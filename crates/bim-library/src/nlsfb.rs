@@ -219,6 +219,7 @@ impl SystemType {
             SystemGroup::MetalStud => "22",
             SystemGroup::Cladding => "41",
             SystemGroup::Floor => "23",
+            SystemGroup::Roof => "27",
             SystemGroup::Ceiling => "45",
         }
     }
@@ -278,7 +279,7 @@ mod tests {
         }
         let column = library.linear_types.iter().find(|t| t.role == LinearRole::Column).unwrap();
         let pile = library.linear_types.iter().find(|t| t.role == LinearRole::Pile);
-        assert_eq!((column.nlsfb().as_str(), pile.map(|p| p.nlsfb())), ("28", pile.map(|_| "17".to_string())));
+        assert_eq!((column.nlsfb().as_str(), pile.map(|p| p.nlsfb()).as_deref()), ("28", Some("17")));
     }
 
     #[test]

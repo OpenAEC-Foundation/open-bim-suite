@@ -2,9 +2,9 @@
 //!
 //! The boxes around two elements say where they may meet; this says whether they do. The surfaces
 //! are cut against each other triangle by triangle: where they cross lies a curve, and how far one
-//! reaches into the other is read from the box around that curve and the corners of each inside
-//! the other (its shortest side). Faces that
-//! lie against each other do not cross. An element wholly inside another has no crossing; it is
+//! reaches into the other is read from that curve and the corners of each inside the other: how
+//! wide those lie, seen the way they lie closest, square to one of the faces that cross. Faces
+//! that lie against each other do not cross. An element wholly inside another has no crossing; it is
 //! found by a ray from one of its points.
 
 use glam::Vec3;
@@ -88,6 +88,9 @@ fn bounds(mesh: &[Triangle]) -> Option<(Vec3, Vec3)> {
     Some(points.fold((first, first), |(lo, hi), &p| (lo.min(p), hi.max(p))))
 }
 
+/// The ways to look at faces that cross, at most: a round thing has a face every way.
+const WAYS: usize = 40;
+
 /// What the elements with triangles `a` and `b` do to each other.
 pub fn meeting(a: &[Triangle], b: &[Triangle]) -> Option<Meeting> {
     let ((a_lo, a_hi), (b_lo, b_hi)) = (bounds(a)?, bounds(b)?);
@@ -102,40 +105,57 @@ pub fn meeting(a: &[Triangle], b: &[Triangle]) -> Option<Meeting> {
     };
     let near_a: Vec<_> = a.iter().filter_map(reach).collect();
     let near_b: Vec<_> = b.iter().filter_map(reach).collect();
-    let mut curve: Option<(Vec3, Vec3)> = None;
+    let mut shared: Vec<Vec3> = Vec::new();
+    // along the axes and square to the faces that cross
+    let mut ways = vec![Vec3::X, Vec3::Y, Vec3::Z];
     for (ta, a_lo, a_hi) in &near_a {
         for (tb, b_lo, b_hi) in &near_b {
             if a_lo.cmpgt(*b_hi).any() || b_lo.cmpgt(*a_hi).any() {
                 continue;
             }
             if let Some((p, q)) = crossing(ta, tb) {
-                let (c_lo, c_hi) = curve.unwrap_or((p, p));
-                curve = Some((c_lo.min(p).min(q), c_hi.max(p).max(q)));
-            }
-        }
-    }
-    if let Some((mut c_lo, mut c_hi)) = curve {
-        // what the two share is bounded by the curve and by the corners of each that lie inside
-        // the other: the shortest side of the box around those is how far they reach in
-        for (near, other) in [(&near_a, b), (&near_b, a)] {
-            for (t, ..) in near {
-                for &p in t {
-                    if !(p.cmplt(lo).any() || p.cmpgt(hi).any() || (p.cmpge(c_lo).all() && p.cmple(c_hi).all())) && inside(p, other) {
-                        (c_lo, c_hi) = (c_lo.min(p), c_hi.max(p));
+                shared.extend([p, q]);
+                for t in [ta, tb] {
+                    let way = (t[1] - t[0]).cross(t[2] - t[0]).normalize_or_zero();
+                    if ways.len() < WAYS && way != Vec3::ZERO && ways.iter().all(|w| w.dot(way).abs() < 0.999_9) {
+                        ways.push(way);
                     }
                 }
             }
         }
-        return Some(Meeting { crossing: true, inside: false, depth: (c_hi - c_lo).min_element(), at: (c_lo + c_hi) * 0.5 });
     }
-    // no crossing: apart, or one wholly inside the other
-    let within = |inner: &[Triangle], (i_lo, i_hi): (Vec3, Vec3), outer: &[Triangle]| {
-        inside((inner[0][0] + inner[0][1] + inner[0][2]) / 3.0, outer).then(|| {
+    if !shared.is_empty() {
+        // what the two share is bounded by the curve and by the corners of each that lie inside
+        // the other
+        for (near, other) in [(&near_a, b), (&near_b, a)] {
+            for (t, ..) in near {
+                for &p in t {
+                    if !(p.cmplt(lo).any() || p.cmpgt(hi).any() || shared.contains(&p)) && inside(p, other) {
+                        shared.push(p);
+                    }
+                }
+            }
+        }
+        // (from one of them: far from the origin the way there would eat the millimetres)
+        let first = shared[0];
+        let wide = |way: &Vec3| {
+            let (low, high) = shared.iter().map(|p| (*p - first).dot(*way)).fold((0.0f32, 0.0f32), |(low, high), d| (low.min(d), high.max(d)));
+            high - low
+        };
+        let depth = ways.iter().map(wide).fold(f32::INFINITY, f32::min);
+        let (c_lo, c_hi) = shared.iter().fold((first, first), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
+        return Some(Meeting { crossing: true, inside: false, depth, at: (c_lo + c_hi) * 0.5 });
+    }
+    // no crossing: apart, or one wholly inside the other (one that is not within the box of the
+    // other is not: it lies against it, and the point tried may fall just within its face)
+    let within = |inner: &[Triangle], (i_lo, i_hi): (Vec3, Vec3), outer: &[Triangle], (o_lo, o_hi): (Vec3, Vec3)| {
+        let fits = i_lo.cmpge(o_lo - Vec3::splat(1e-4)).all() && i_hi.cmple(o_hi + Vec3::splat(1e-4)).all();
+        (fits && inside((inner[0][0] + inner[0][1] + inner[0][2]) / 3.0, outer)).then(|| {
             let size = i_hi - i_lo;
             Meeting { crossing: false, inside: true, depth: size.min_element(), at: (i_lo + i_hi) * 0.5 }
         })
     };
-    within(a, (a_lo, a_hi), b).or_else(|| within(b, (b_lo, b_hi), a))
+    within(a, (a_lo, a_hi), b, (b_lo, b_hi)).or_else(|| within(b, (b_lo, b_hi), a, (a_lo, a_hi)))
 }
 
 /// The answer for one pair, as the command gives it.
@@ -184,10 +204,32 @@ mod tests {
     }
 
     #[test]
+    fn how_far_one_reaches_into_another_does_not_depend_on_how_they_stand() {
+        // the ends of two beams in line a centimetre into each other, laid askew
+        let turned = |mesh: Vec<Triangle>| -> Vec<Triangle> { mesh.into_iter().map(|t| t.map(|p| glam::Quat::from_rotation_z(0.6) * p + Vec3::new(80.0, -12.0, 3.0))).collect() };
+        let (first, second) = (turned(block([0.0, 0.0, 0.0], [5.0, 0.6, 0.65])), turned(block([4.99, 0.01, 0.1], [9.0, 0.59, 0.64])));
+        let m = meeting(&first, &second).expect("they meet");
+        assert!(m.crossing && (m.depth - 0.01).abs() < 1e-3, "depth {}", m.depth);
+    }
+
+    #[test]
     fn faces_lying_against_each_other_do_not_meet() {
         let wall = block([0.0, -2.0, 0.0], [0.2, 2.0, 3.0]);
         let beam = block([-1.0, -0.1, 1.0], [0.0, 0.1, 1.3]);
         assert_eq!(meeting(&beam, &wall), None);
+    }
+
+    #[test]
+    fn a_beam_that_runs_on_in_line_with_another_does_not_lie_inside_it() {
+        // their end faces a hair into each other, as rounding leaves them
+        let first = block([0.0, 0.0, 0.0], [5.0, 0.4, 0.6]);
+        let mut second = block([4.999_98, 0.0, 0.0], [9.0, 0.4, 0.6]);
+        // (whichever of its faces is tried first)
+        for _ in 0..second.len() {
+            second.rotate_left(1);
+            assert_eq!(meeting(&first, &second), None);
+            assert_eq!(meeting(&second, &first), None);
+        }
     }
 
     #[test]

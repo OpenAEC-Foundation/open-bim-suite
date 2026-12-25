@@ -10,17 +10,19 @@
 //! - **Every size is the connector's own.** What does not fit is refused
 //!   ([`Refusal::BoltsDoNotFit`]); [`fitted`] looks for the nearest sizes that do.
 
+use crate::bolt;
 use crate::element::{LinearDef, PartSolid};
 use crate::join::{butt_frame, butt_to_profile, end_welds, fillet, in_line, ring, JoinResult, Member, MemberEnd, ProfileFace};
 use crate::precast;
 use crate::profile::{Profile, ProfileDef};
 use crate::solid::{Axes, Plane, Solid};
 use crate::Refusal;
+use bim_library::bolt::{Bolt, Grade};
 use bim_library::joint::{Form, Joint, Material, Param as P, Place};
 use glam::{DVec2, DVec3};
 
 const PLATE: &str = "IfcPlate";
-const BOLT: &str = "IfcMechanicalFastener";
+pub(crate) const BOLT: &str = bolt::CLASS;
 const PART: &str = "IfcBuildingElementPart";
 
 /// Where a straight line across a profile enters and leaves it: the values along `dir` where
@@ -38,6 +40,18 @@ fn crossings(profile: &Profile, dir: DVec2, e: DVec2, s: f64) -> Vec<f64> {
     }
     at.sort_by(|a, b| b.total_cmp(a));
     at
+}
+
+/// How thick `first` is under the point `at` of a face of it that looks along `n`: its flange, its
+/// web, or the wall of a tube.
+pub(crate) fn steel_under(first: &Member, at: DVec3, n: DVec3) -> f64 {
+    let across = n.cross(first.axes.z);
+    let flat = |d: DVec3| DVec2::new(d.dot(first.axes.x), d.dot(first.axes.y));
+    let q = at - first.start();
+    let level = flat(n).dot(flat(q));
+    let through = crossings(&first.profile, flat(n), flat(across), flat(q).dot(flat(across)) + 1e-7);
+    // the first stretch of steel at or under the face
+    through.chunks_exact(2).find(|c| c[1] < level - 1e-6).map_or(0.0, |c| level.min(c[0]) - c[1])
 }
 
 /// The sizes of a member's section a connector is laid out by, in the profile's own axes.
@@ -173,14 +187,7 @@ impl<'a> Branch<'a> {
     /// The thickness of the first member under the face at (`u`, `v`): of its flange, its web,
     /// or the wall of a tube.
     fn grip(&self, u: f64, v: f64) -> f64 {
-        let first = self.first;
-        let across = self.n.cross(first.axes.z);
-        let flat = |d: DVec3| DVec2::new(d.dot(first.axes.x), d.dot(first.axes.y));
-        let q = self.at(u, v, 0.0) - first.start();
-        let level = flat(self.n).dot(flat(q));
-        let through = crossings(&first.profile, flat(self.n), flat(across), flat(q).dot(flat(across)) + 1e-7);
-        // the first stretch of steel at or under the face
-        through.chunks_exact(2).find(|c| c[1] < level - 1e-6).map_or(0.0, |c| level.min(c[0]) - c[1])
+        steel_under(self.first, self.at(u, v, 0.0), self.n)
     }
 
     /// Whether the point (`u`, `v`) of the face lies on the first member, `edge` from its ends.
@@ -190,12 +197,25 @@ impl<'a> Branch<'a> {
     }
 }
 
+/// A bolt through a face of the first member (see [`Make::faced`]), and which part and which bolt
+/// of the join it is.
+struct Faced {
+    at: DVec3,
+    n: DVec3,
+    plate: f64,
+    part: usize,
+    bolt: usize,
+}
+
 /// What is being made, with the sizes it is made by.
 struct Make<'a> {
     j: &'a Joint,
     r: JoinResult,
     /// The holes in the first member: two branches on both sides of a web share theirs.
     drilled: Vec<(DVec3, DVec3)>,
+    /// The bolts through a face of the first member: where, along which way out of it, and the
+    /// plate under their heads. A plate on the other side of a web gets the same bolts.
+    faced: Vec<Faced>,
     /// Along the first member, where it has stiffeners.
     stations: Vec<f64>,
 }
@@ -295,7 +315,74 @@ impl Make<'_> {
         self.solid(PLATE, self.metal(), outline, holes, o, x, z, thick)
     }
 
-    /// A bolt (or a dowel, a nail) from `from` to `to` along `dir` through `at`.
+    fn grade(&self) -> Grade {
+        Grade::of_code(self.get(P::BoltGrade)).unwrap_or_default()
+    }
+
+    /// Whether there is a washer under the head and under the nut.
+    fn washers(&self) -> (bool, bool) {
+        let n = self.j.count(P::Washers);
+        (n == 0, n < 2)
+    }
+
+    /// A bolt through what is between `from` and `to` along `dir` through `at`, with its nut and
+    /// washers: its head on the side of `to`, or on the other when it is turned round. On timber
+    /// its washers are three times as wide as it is.
+    fn set(&mut self, at: DVec3, dir: DVec3, from: f64, to: f64) -> Result<(), Refusal> {
+        let (dir, from, to) = if self.j.on(P::BoltTurn) { (-dir, -to, -from) } else { (dir, from, to) };
+        let d = self.get(P::Bolt);
+        let on_timber = matches!(self.j.form, Form::Lap | Form::Step);
+        match Bolt::for_grip(d, to - from, self.grade(), if on_timber { (true, true) } else { self.washers() }, on_timber.then_some((3.0 * d, 0.3 * d))) {
+            Some(b) => self.r.fasten(b, at, dir, from, to),
+            None => self.bolt(at, dir, from - self.out(), to + self.out(), "steel"),
+        }
+    }
+
+    /// A bolt that ends `deep` in a solid member, its head on what lies `to` over that.
+    fn ending(&mut self, at: DVec3, dir: DVec3, deep: f64, to: f64) -> Result<(), Refusal> {
+        let washer = self.washers().0 || matches!(self.j.form, Form::Lap | Form::Step);
+        match bolt::ending(self.get(P::Bolt), deep, to, self.grade(), washer) {
+            Some(b) => self.r.fasten(b, at, dir, -deep, to),
+            None => self.bolt(at, dir, -deep, to + self.out(), "steel"),
+        }
+    }
+
+    /// The bolt of a plate `t` thick at (`u`, `v`) on the face `b` sits on, and its hole: through a
+    /// flange or a wall, or a hand deep into a solid member.
+    fn on_face(&mut self, b: &Branch, u: f64, v: f64, t: f64) -> Result<(), Refusal> {
+        let (at, grip) = (b.at(u, v, 0.0), b.grip(u, v));
+        // a plate on the other side of the web there: one bolt through both
+        let same = |f: &&Faced| f.n.dot(b.n) < -0.99 && (at - f.at).cross(b.n).length() < 0.002 && (at - f.at).length() < 0.08;
+        if let Some((far, part, bolt)) = self.faced.iter().find(same).map(|f| ((at - f.at).dot(b.n) + f.plate, f.part, f.bolt)) {
+            let count = self.r.bolts.len();
+            self.set(at, b.n, -far, t)?;
+            if let Some(whole) = self.r.parts.pop() {
+                self.r.parts[part] = whole;
+            }
+            if let Some(whole) = self.r.bolts.pop().filter(|_| count > bolt) {
+                self.r.bolts[bolt] = whole;
+            }
+            return Ok(());
+        }
+        if grip <= 0.06 {
+            self.faced.push(Faced { at, n: b.n, plate: t, part: self.r.parts.len(), bolt: self.r.bolts.len() });
+        }
+        let deep = if grip > 0.06 {
+            self.ending(at, b.n, grip.min(0.12), t)?;
+            grip.min(0.12)
+        } else {
+            self.set(at, b.n, -grip, t)?;
+            grip
+        };
+        self.drill(0, at, b.n, -deep - 0.001, 0.001, self.get(P::Hole))
+    }
+
+    fn screw(&mut self, at: DVec3, dir: DVec3, deep: f64, to: f64) -> Result<(), Refusal> {
+        self.r.parts.push(bolt::screw(self.get(P::Bolt), at, dir, deep, to)?);
+        Ok(())
+    }
+
+    /// A plain rod (a dowel, a bar, a peg) from `from` to `to` along `dir` through `at`.
     fn bolt(&mut self, at: DVec3, dir: DVec3, from: f64, to: f64, material: &str) -> Result<(), Refusal> {
         let x = dir.any_orthonormal_vector();
         self.solid(BOLT, material, disc(self.get(P::Bolt) / 2.0), Vec::new(), at + dir * from, x, dir, to - from)
@@ -316,6 +403,23 @@ impl Make<'_> {
         let axes = Axes::new(at + dir * from, dir.any_orthonormal_vector(), dir)?;
         self.r.removals.push((k, Solid::extrude(&Profile::new(disc(size / 2.0), Vec::new())?, &axes, to - from)?));
         Ok(())
+    }
+
+    /// Holes for the bolts at `spots` along `dir`, `through` deep on both sides, in part `part`:
+    /// in the leg of an angle, which is one body.
+    fn pierce(&mut self, part: usize, spots: &[DVec3], dir: DVec3, through: f64) -> Result<(), Refusal> {
+        let round = Profile::new(disc(self.get(P::Hole).max(self.get(P::Bolt)) / 2.0), Vec::new())?;
+        for at in spots {
+            let hole = Solid::extrude(&round, &Axes::new(*at - dir * through, dir.any_orthonormal_vector(), dir)?, 2.0 * through)?;
+            self.r.parts[part].solid = crate::boolean(&self.r.parts[part].solid, &hole, crate::BooleanOp::Difference)?;
+        }
+        Ok(())
+    }
+
+    /// How far a bolt's washer reaches from its middle.
+    fn washer(&self) -> f64 {
+        let d = self.get(P::Bolt);
+        Bolt::for_grip(d, 0.02, self.grade(), (true, true), None).and_then(|b| b.washer()).map_or(d, |w| w.0 / 2.0)
     }
 
     /// Takes `outline` × `depth` out of member `k`.
@@ -477,6 +581,64 @@ impl Make<'_> {
         self.plate(slope, &[], a + b.m.axes.x * ((s.lo.x + s.hi.x) / 2.0) - z * (wide / 2.0), x, z, wide)
     }
 
+    /// A rib in the corner between an end plate and the flange of the member welded to it: from
+    /// `a`, where the flange's outer face meets the plate, to `c` at the plate's edge, and along
+    /// the member `into`. Its corner is cut clear of the flange's weld, its two tips are square.
+    /// `n` is out of the plate. Nothing where the plate does not stand out.
+    fn rib(&mut self, a: DVec3, c: DVec3, into: DVec3, n: DVec3, thick: f64) -> Result<(), Refusal> {
+        let along = c - a;
+        let up = (along - into * along.dot(into)).normalize_or_zero();
+        let height = along.dot(up);
+        if height < 0.03 {
+            return Ok(());
+        }
+        let snip = (self.get(P::Weld) * std::f64::consts::SQRT_2 + 0.002).clamp(0.01, 0.4 * height);
+        let tip = (0.25 * height).min(0.02);
+        // under 30 degrees, on whole 5 mm
+        let length = or(self.get(P::RibLength), (height * 3f64.sqrt() / 0.005).round() * 0.005).max(tip + snip + 0.01);
+        let flat = |p: DVec3| DVec2::new((p - a).dot(into), (p - a).dot(up));
+        let (top, corner) = (flat(c), flat(a + along.normalize() * snip));
+        let outline = vec![DVec2::new(snip, 0.0), DVec2::new(length, 0.0), DVec2::new(length, tip), top + DVec2::X * tip, top, corner];
+        let z = into.cross(up);
+        self.plate(outline, &[], a - z * (thick / 2.0), into, z, thick)?;
+        for side in [-z, z] {
+            let on = |q: DVec2| a + into * q.x + up * q.y + side * (thick / 2.0);
+            self.weld(on(DVec2::new(snip, 0.0)), on(DVec2::new(length, 0.0)), up, side)?;
+            self.weld(on(corner), on(top), n, side)?;
+        }
+        Ok(())
+    }
+
+    /// How thick the ribs on a member's end plate are, and where across the plate they stand:
+    /// over its web, or in the middle of the plate where a bolt is in the way there. `spots` are
+    /// the bolts across.
+    fn rib_place(&self, s: &Section, web: f64, mid: f64, spots: &[f64]) -> Result<(f64, f64), Refusal> {
+        let own = if s.open() { ((s.web.1 - s.web.0) * 1000.0 - 1e-6).ceil() / 1000.0 } else { 0.01 };
+        let thick = or(self.get(P::RibThickness), own.clamp(0.008, 0.02));
+        let clear = |v: &f64| spots.iter().all(|q| (q - v).abs() > thick / 2.0 + 0.9 * self.get(P::Bolt));
+        [web, mid].into_iter().find(clear).map(|v| (v, thick)).ok_or(Refusal::BoltsDoNotFit)
+    }
+
+    /// The ribs on an end plate that ends at `u0` and `u1`: over the branch, and under it for two.
+    fn plate_ribs(&mut self, b: &Branch, t: f64, (u0, u1): (f64, f64), across: &[f64], (above, below): (bool, bool)) -> Result<(), Refusal> {
+        let n = self.j.count(P::PlateRibs);
+        if n == 0 {
+            return Ok(());
+        }
+        let x = if b.s.open() { (b.s.web.0 + b.s.web.1) / 2.0 } else { (b.s.lo.x + b.s.hi.x) / 2.0 };
+        let (v, thick) = self.rib_place(&b.s, b.on_face(x, 0.0).y, (b.lo.y + b.hi.y) / 2.0, across)?;
+        for (on, y, edge) in [(above, b.s.hi.y, u1), (below && n > 1, b.s.lo.y, u0)] {
+            let foot = b.on_face(x, y).x;
+            // nothing where the plate ends short of the flange
+            if on && (edge - foot) * y.signum() > 0.0 {
+                // (on a slope the flange meets the plate's near face further on than its far one)
+                let a = b.at(foot, v, 0.0) + b.into * (t / b.into.dot(b.n));
+                self.rib(a, b.at(edge, v, t), b.into, b.n, thick)?;
+            }
+        }
+        Ok(())
+    }
+
     /// The rows of bolts of a plate on the end of a section from `lo` to `hi` (with flanges
     /// `flange` thick), `top` and `bottom` past it: a row in the middle of what stands out where
     /// that holds one, the others spread between the flanges.
@@ -542,14 +704,11 @@ impl Make<'_> {
         }
         self.plate(rect(u0, v0, u1, v1), &spots, b.o, b.u, b.n, t)?;
         for s in &spots {
-            let (at, grip) = (b.at(s.x, s.y, 0.0), b.grip(s.x, s.y));
-            // through a flange or a wall; a hand deep into a solid member
-            let deep = if grip > 0.06 { grip.min(0.12) } else { grip + self.out() };
-            self.bolt(at, b.n, -deep, t + self.out(), "steel")?;
-            self.drill(0, at, b.n, -deep - 0.001, 0.001, hole)?;
+            self.on_face(b, s.x, s.y, t)?;
         }
         self.stop(k, b, t)?;
         self.weld_end(b.m, b.o + b.into * (t / b.into.dot(b.n)), b.into)?;
+        self.plate_ribs(b, t, (u0, u1), &across, (!(haunched && over > 0.0), !haunched))?;
         self.moment(b, t, haunched, over > 0.0, lo, hi)
     }
 
@@ -617,10 +776,10 @@ impl Make<'_> {
                 self.weld(b.o + x * w + b.u * (mid - height / 2.0), b.o + x * w + b.u * (mid + height / 2.0), b.n, dir)?;
             }
         }
-        let (from, to) = (if sides.len() > 1 { w0 - t } else { w0 } - self.out(), w1 + t + self.out());
+        let (from, to) = (if sides.len() > 1 { w0 - t } else { w0 }, w1 + t);
         for s in &spots {
             let at = b.at(s.x, 0.0, s.y);
-            self.bolt(at, x, from, to, "steel")?;
+            self.set(at, x, from, to)?;
             self.drill(k, at, x, w0 - 0.002, w1 + 0.002, self.get(P::Hole))?;
         }
         self.r.trims.push((k, b.which, Plane { point: b.o + b.n * start, normal: -b.n }));
@@ -642,6 +801,7 @@ impl Make<'_> {
         let (w0, w1) = b.s.web;
         let two = self.j.count(P::Sides) > 1;
         let ups: Vec<f64> = centred(rows, pitch).into_iter().map(|u| mid + u).collect();
+        let on_web: Vec<DVec3> = ups.iter().map(|u| b.o + b.u * *u + b.n * (leg - edge)).collect();
         for (web, side) in [(w1, x), (w0, -x)].into_iter().take(if two { 2 } else { 1 }) {
             let out = web.abs() * if (web * side.dot(x)) < 0.0 { -1.0 } else { 1.0 };
             let room = if side.dot(b.v) > 0.0 { b.free.1.y } else { -b.free.0.y };
@@ -657,21 +817,21 @@ impl Make<'_> {
                 outline.reverse();
             }
             self.plate(outline, &[], o, b.n, b.u, height)?;
-            for u in &ups {
-                let at = b.o + side * (out + leg - edge) + b.u * *u;
+            let angle = self.r.parts.len() - 1;
+            let on_face: Vec<DVec3> = ups.iter().map(|u| b.o + side * (out + leg - edge) + b.u * *u).collect();
+            self.pierce(angle, &on_face, b.n, 2.0 * t)?;
+            self.pierce(angle, &on_web.iter().map(|at| *at + side * out).collect::<Vec<_>>(), side, 2.0 * t)?;
+            for at in on_face {
                 let p = DVec2::new((at - b.o).dot(b.u), (at - b.o).dot(b.v));
                 let grip = b.grip(p.x, p.y);
                 if !b.on_first(p.x, p.y, hole) || grip <= 0.0 {
                     return Err(Refusal::BoltsDoNotFit);
                 }
-                let deep = if grip > 0.06 { grip.min(0.12) } else { grip + self.out() };
-                self.bolt(at, b.n, -deep, t + self.out(), "steel")?;
-                self.drill(0, at, b.n, -deep - 0.001, 0.001, hole)?;
+                self.on_face(b, p.x, p.y, t)?;
             }
         }
-        for u in &ups {
-            let at = b.o + b.u * *u + b.n * (leg - edge);
-            self.bolt(at, x, if two { w0 - t } else { w0 } - self.out(), w1 + t + self.out(), "steel")?;
+        for at in on_web {
+            self.set(at, x, if two { w0 - t } else { w0 }, w1 + t)?;
             self.drill(k, at, x, w0 - 0.002, w1 + 0.002, hole)?;
         }
         self.stop(k, b, gap)?;
@@ -697,6 +857,10 @@ impl Make<'_> {
                 outline.reverse();
             }
             self.plate(outline, &[], b.at(level, v0, 0.0), b.n, b.v, v1 - v0)?;
+            let angle = self.r.parts.len() - 1;
+            for (at, dir) in [(b.at(level + down * (leg - edge), 0.0, 0.0), b.n), (b.at(level, 0.0, leg - edge), b.u)] {
+                self.pierce(angle, &[at + b.v * (mid - gauge / 2.0), at + b.v * (mid + gauge / 2.0)], dir, 2.0 * t)?;
+            }
             if down < 0.0 && self.j.count(P::Ribs) > 0 {
                 // a rib under the seat, from leg to leg
                 let mut rib: Vec<DVec2> = [(t, t), (leg, t), (leg, t + 0.01), (t + 0.01, leg), (t, leg)].iter().map(|(n, u)| DVec2::new(*n, u * s)).collect();
@@ -711,13 +875,15 @@ impl Make<'_> {
                 if !b.on_first(u, v, hole) || grip <= 0.0 {
                     return Err(Refusal::BoltsDoNotFit);
                 }
-                let deep = if grip > 0.06 { grip.min(0.12) } else { grip + self.out() };
-                self.bolt(b.at(u, v, 0.0), b.n, -deep, t + self.out(), "steel")?;
-                self.drill(0, b.at(u, v, 0.0), b.n, -deep - 0.001, 0.001, hole)?;
+                self.on_face(b, u, v, t)?;
                 // through the branch's flange, or a hand into a solid one
                 let into = if b.s.open() { b.s.flange } else { (0.5 * b.s.depth()).min(0.1) };
                 let at = b.at(level, v, leg - edge);
-                self.bolt(at, b.u * -down, -t - self.out(), into + if b.s.open() { self.out() } else { 0.0 }, "steel")?;
+                if b.s.open() {
+                    self.set(at, b.u * -down, -t, into)?;
+                } else {
+                    self.ending(at, b.u * down, into, t)?;
+                }
                 self.drill(k, at, b.u * -down, -0.002, into + 0.002, hole)?;
             }
         }
@@ -861,7 +1027,7 @@ impl Make<'_> {
             let (from, to) = (offsets.iter().copied().fold(wide.0, f64::min), offsets.iter().map(|o| o + t).fold(wide.1, f64::max));
             for r in 0..rows {
                 let at = a + b.into * (edge + pitch * r as f64);
-                self.bolt(at, w, from - self.out(), to + self.out(), "steel")?;
+                self.set(at, w, from, to)?;
                 self.drill(k, at, w, wide.0 - 0.002, wide.1 + 0.002, hole)?;
             }
             if slotted {
@@ -906,14 +1072,29 @@ impl Make<'_> {
             return Err(Refusal::BoltsDoNotFit);
         }
         let _ = x;
+        let side = n.cross(y);
+        let ribs = if self.j.on(P::Round) { 0 } else { self.j.count(P::PlateRibs) };
         for (k, end, dir, m) in [(0, e0, -n, first), (1, e1, n, second)] {
             self.plate(outline.clone(), &spots, if k == 0 { p - n * t } else { p }, y, n, t)?;
             self.r.trims.push((k, end, Plane { point: p + dir * t, normal: -dir }));
             self.weld_end(m, p + dir * t, dir)?;
+            if ribs > 0 {
+                let own = if k == 0 { s } else { other };
+                let across: Vec<f64> = spots.iter().map(|q| q.y).collect();
+                let web = if own.open() { (own.web.0 + own.web.1) / 2.0 } else { 0.0 };
+                let (v, thick) = self.rib_place(&own, web * m.axes.x.dot(side).signum(), (lo.x + hi.x) / 2.0, &across)?;
+                // the second member may lie the other way up
+                let (under, over) = if m.axes.y.dot(y) > 0.0 { (own.lo.y, own.hi.y) } else { (-own.hi.y, -own.lo.y) };
+                for (foot, edge) in [(over, hi.y + self.get(P::Top)), (under, lo.y - self.get(P::Bottom))].into_iter().take(ribs) {
+                    if (edge - foot) * foot.signum() > 0.0 {
+                        let on = |u: f64| p + dir * t + y * u + side * v;
+                        self.rib(on(foot), on(edge), dir, dir, thick)?;
+                    }
+                }
+            }
         }
-        let side = n.cross(y);
         for q in spots {
-            self.bolt(p + y * q.x + side * q.y, n, -t - self.out(), t + self.out(), "steel")?;
+            self.set(p + y * q.x + side * q.y, n, -t, t)?;
         }
         Ok(())
     }
@@ -949,7 +1130,7 @@ impl Make<'_> {
             }
             for q in &spots {
                 let at = p + y * (mid + q.y) + n * q.x;
-                self.bolt(at, z, if sides > 1 { w0 - t } else { w0 } - self.out(), w1 + t + self.out(), "steel")?;
+                self.set(at, z, if sides > 1 { w0 - t } else { w0 }, w1 + t)?;
                 self.drill(member(q.x), at, z, w0 - 0.002, w1 + 0.002, hole)?;
             }
         }
@@ -984,7 +1165,7 @@ impl Make<'_> {
                 }
                 for q in &spots {
                     let at = o + n * q.x + side * q.y;
-                    self.bolt(at, z, -s.flange - if flanges > 1 { t } else { 0.0 } - self.out(), t + self.out(), "steel")?;
+                    self.set(at, z, -s.flange - if flanges > 1 { t } else { 0.0 }, t)?;
                     self.drill(member(q.x), at, z, -s.flange - 0.002, 0.002, hole)?;
                 }
             }
@@ -1054,7 +1235,7 @@ impl Make<'_> {
             let (from, to) = (offsets.iter().copied().fold(wide.0, f64::min), offsets.iter().map(|o| o + t).fold(wide.1, f64::max));
             for r in 0..rows {
                 let at = a + into[i] * (edge + pitch * r as f64);
-                self.bolt(at, w, from - self.out(), to + self.out(), "steel")?;
+                self.set(at, w, from, to)?;
                 // (each member its own: they are drilled apart)
                 let axes = Axes::new(at + w * (wide.0 - 0.002), into[i], w)?;
                 self.r.removals.push((i, Solid::extrude(&Profile::new(disc(hole / 2.0), Vec::new())?, &axes, wide.1 - wide.0 + 0.004)?));
@@ -1139,7 +1320,11 @@ impl Make<'_> {
         self.plate(outline.clone(), &flat, base + n * grout, x, n, t)?;
         let lift = grout + t;
         for q in &spots {
-            self.bolt(base + x * q.x + y * q.y, n, -length, lift + self.out(), "steel")?;
+            let at = base + x * q.x + y * q.y;
+            match bolt::anchor(self.get(P::Bolt), length, lift, self.grade(), self.j.count(P::Washers) < 2) {
+                Some(b) => self.r.fasten(b, at, n, -length, lift)?,
+                None => self.bolt(at, n, -length, lift + self.out(), "steel")?,
+            }
         }
         if self.get(P::Key) > 0.0 {
             let half = (0.35 * s.width()).min(0.05);
@@ -1241,10 +1426,12 @@ impl Make<'_> {
         let square = spans.iter().any(|(_, d, ..)| d.dot(dir).abs() < 0.9);
         // the bolts of each beam from the middle: past its own end, and clear of the column's steel
         let steel = c.open() || !column.profile.holes().is_empty();
+        // (its washer beside the column's weld)
+        let room = (0.6 * hole).max(self.washer() + 1.5 * self.get(P::Weld));
         let free = |at: DVec3| {
             let q = at - top;
             let q = DVec2::new(q.dot(column.axes.x), q.dot(column.axes.y));
-            precast || !steel || !crossings(&column.profile, DVec2::Y, DVec2::X, q.x + 1e-7).chunks_exact(2).any(|r| q.y < r[0] + 0.6 * hole && q.y > r[1] - 0.6 * hole)
+            precast || !steel || !crossings(&column.profile, DVec2::Y, DVec2::X, q.x + 1e-7).chunks_exact(2).any(|r| q.y < r[0] + room && q.y > r[1] - room)
         };
         let mut offs = Vec::new();
         for (b, d, half, from) in &spans {
@@ -1264,17 +1451,22 @@ impl Make<'_> {
                 for off in &sides {
                     let at = foot + *d * a + across * *off;
                     spots.push(DVec2::new((at - foot).dot(dir), (at - foot).dot(y)));
-                    let high = if precast { self.get(P::Length) / 2.0 } else if s.open() { s.flange + self.out() } else { 0.1 };
-                    // down through the plate, clear of the column's own steel, or into the concrete
-                    let low = if precast { self.get(P::Length) / 2.0 } else { t + self.out() };
+                    let long = self.get(P::Length) / 2.0;
                     if precast {
-                        self.drill(0, at, up, -low - t, 0.0, hole)?;
+                        self.drill(0, at, up, -long - t, 0.0, hole)?;
                     }
                     if done.iter().all(|p| p.distance(at) > 1e-4) {
-                        self.bolt(at, up, -low, high, "steel")?;
+                        // up from under the plate, clear of the column's own steel
+                        if precast {
+                            self.bolt(at, up, -long, long, "steel")?;
+                        } else if s.open() {
+                            self.set(at, up, -t, s.flange)?;
+                        } else {
+                            self.ending(at, -up, 0.1, t)?;
+                        }
                         done.push(at);
                     }
-                    self.drill(k + 1, at, up, -0.002, if precast { high + 0.01 } else if s.open() { s.flange + 0.002 } else { 0.1 }, hole)?;
+                    self.drill(k + 1, at, up, -0.002, if precast { long + 0.01 } else if s.open() { s.flange + 0.002 } else { 0.1 }, hole)?;
                 }
             }
         }
@@ -1423,7 +1615,7 @@ impl Make<'_> {
         if self.get(P::Bolt) > 0.0 {
             // a bolt along the middle of the brace's foot, square to the first member
             let grip = b.grip(0.0, 0.0);
-            self.bolt(b.o, b.n, -grip - self.out(), 0.12, "steel")?;
+            self.ending(b.o, -b.n, 0.12, grip)?;
             self.drill(0, b.o, b.n, -grip - 0.001, 0.0, self.get(P::Bolt))?;
             self.drill(k, b.o, b.n, -deep, 0.121, self.get(P::Bolt))?;
         }
@@ -1534,7 +1726,7 @@ impl Make<'_> {
             self.cut(1, below, p - z * (wide / 2.0), n, z, wide)?;
             for d in spread(bolts, -0.55 * half, 0.55 * half) {
                 let at = p + n * d;
-                self.bolt(at, y, s.lo.y - self.out(), s.hi.y + self.out(), "steel")?;
+                self.set(at, y, s.lo.y, s.hi.y)?;
                 for k in [0, 1] {
                     let axes = Axes::new(at + y * (s.lo.y - 0.001), n, y)?;
                     self.r.removals.push((k, Solid::extrude(&Profile::new(disc(self.get(P::Hole).max(self.get(P::Bolt)) / 2.0), Vec::new())?, &axes, s.depth() + 0.002)?));
@@ -1589,7 +1781,7 @@ impl Make<'_> {
         let screws: Vec<DVec2> = spread(rows, -high / 2.0 + edge, high / 2.0 - edge).into_iter().flat_map(|u| spread(columns, -wide / 2.0 + edge, wide / 2.0 - edge).into_iter().map(move |v| DVec2::new(u, v))).collect();
         self.plate(rect(-high / 2.0, -wide / 2.0, high / 2.0, wide / 2.0), &screws, b.o, b.u, b.n, t)?;
         for s in &screws {
-            self.bolt(b.at(s.x, s.y, 0.0), b.n, -self.get(P::Depth), t + 0.003, "steel")?;
+            self.screw(b.at(s.x, s.y, 0.0), b.n, self.get(P::Depth), t)?;
         }
         let holes: Vec<DVec2> = spread(dowels, -high / 2.0 + edge, high / 2.0 - edge).into_iter().enumerate().map(|(i, u)| DVec2::new(u, long - edge - if i % 2 == 1 && long > 5.0 * edge { 1.5 * edge } else { 0.0 })).collect();
         let z = b.u.cross(b.n);
@@ -1622,8 +1814,8 @@ impl Make<'_> {
             let (a, c) = ((v + s * t).min(v + s * (t + leg)), (v + s * t).max(v + s * (t + leg)));
             self.plate(rect(foot, a, foot + high, c), &[], b.o, b.u, b.n, t)?;
             for u in spread(nails, foot + 0.15 * high, foot + 0.9 * high) {
-                self.bolt(b.at(u, v + s * (t + leg / 2.0), 0.0), b.n, -self.get(P::Depth), t + 0.002, "steel")?;
-                self.bolt(b.at(u, v, long * 0.6), b.v * -s, -t - 0.002, self.get(P::Depth).min(0.45 * (v1 - v0)), "steel")?;
+                self.screw(b.at(u, v + s * (t + leg / 2.0), 0.0), b.n, self.get(P::Depth), t)?;
+                self.screw(b.at(u, v, long * 0.6), b.v * s, self.get(P::Depth).min(0.45 * (v1 - v0)), t)?;
             }
         }
         self.stop(k, b, gap)?;
@@ -1655,7 +1847,7 @@ impl Make<'_> {
         let (gap, pad, edge, half) = (self.get(P::Gap), self.get(P::Thickness), self.get(P::Edge), self.get(P::Length) / 2.0);
         let hole = self.get(P::Hole);
         let fill = if self.j.of == Material::Timber { "hardwood" } else { "grout" };
-        let at_joint = |make: &mut Self, k: usize, m: &Member, o: DVec3, n: DVec3, deep: f64, both: bool| -> Result<(), Refusal> {
+        let at_joint = |make: &mut Self, k: usize, m: &Member, o: DVec3, n: DVec3, deep: f64, joint: f64| -> Result<(), Refusal> {
             let s = Section::of(m);
             let (x, y) = (m.axes.x, m.axes.y);
             let turn = n.cross(x).dot(y).signum();
@@ -1665,7 +1857,6 @@ impl Make<'_> {
                 return Err(Refusal::BoltsDoNotFit);
             }
             let spots: Vec<DVec2> = spread(rows, a.y, b.y).into_iter().flat_map(|y| spread(columns, a.x, b.x).into_iter().map(move |x| DVec2::new(x, y))).collect();
-            let joint = gap + pad;
             if joint > 0.0 {
                 let holes: Vec<Vec<DVec2>> = spots.iter().map(|q| ring(DVec2::new(q.x, q.y * turn), hole)).collect();
                 let outline: Vec<DVec2> = m.profile.outer().iter().map(|q| DVec2::new(q.x, q.y * turn)).collect();
@@ -1677,20 +1868,35 @@ impl Make<'_> {
                 make.drill(0, at, n, -deep - 0.01, 0.001, hole)?;
                 make.drill(k, at, n, joint - 0.001, joint + half + 0.01, hole)?;
             }
-            let _ = both;
             Ok(())
         };
-        if let ([a, b], Ok(((e0, e1), p, n))) = (members, in_line(&members[0], &members[1.min(members.len() - 1)])) {
-            let _ = a;
-            self.r.trims.push((0, e0, Plane { point: p, normal: n }));
-            self.r.trims.push((1, e1, Plane { point: p + n * (gap + pad), normal: -n }));
-            return at_joint(self, 1, b, p, n, half, true);
+        if let [a, b] = members {
+            match crate::join::over_a_joint(a, b, BED) {
+                // drawn with their joint between them: that is as thick as it is drawn
+                Ok((_, p, n, drawn)) if drawn > 0.0 => {
+                    let deep = half.min(0.9 * (a.end() - a.start()).length());
+                    return at_joint(self, 1, b, p, n, deep, drawn);
+                }
+                Ok(((e0, e1), p, n, _)) => {
+                    // the bed lies under the foot of the upper, whichever comes first, and the
+                    // slab a column stands on keeps its top
+                    let p = if n.z < -0.5 { p - n * (gap + pad) } else { p };
+                    if (a.end_of(e0).0 - p).dot(n).abs() > 1e-9 {
+                        self.r.trims.push((0, e0, Plane { point: p, normal: n }));
+                    }
+                    self.r.trims.push((1, e1, Plane { point: p + n * (gap + pad), normal: -n }));
+                    let deep = half.min(0.9 * (a.end() - a.start()).length());
+                    return at_joint(self, 1, b, p, n, deep, gap + pad);
+                }
+                Err(why) if a.axes.z.cross(b.axes.z).length() < 1e-6 => return Err(why),
+                Err(_) => {}
+            }
         }
         for k in 1..members.len() {
             let b = Branch::of(&members[0], &members[k])?;
             let grip = b.grip(0.0, 0.0);
             self.stop(k, &b, gap + pad)?;
-            at_joint(self, k, b.m, b.o, b.n, half.min(0.9 * grip), false)?;
+            at_joint(self, k, b.m, b.o, b.n, half.min(0.9 * grip), gap + pad)?;
         }
         Ok(())
     }
@@ -1954,8 +2160,11 @@ fn meeting(members: &[Member]) -> Result<(DVec3, Vec<MemberEnd>), Refusal> {
     Err(Refusal::NotTouching)
 }
 
-/// How far two beams resting on each other's end may turn from each other, in radians.
-pub(crate) const SEAT_TURN: f64 = 0.12;
+/// How far two beams resting on each other's end may turn from each other: the sine of the angle,
+/// 15 degrees, as at the bends of a front on a curve.
+pub(crate) const SEAT_TURN: f64 = 0.26;
+/// How far (m) a precast column may be drawn above what it stands on: that is its bed of mortar.
+pub(crate) const BED: f64 = 0.1;
 
 /// The members as the blocks a connector between precast slabs and walls joins; none for a
 /// connector of another kind.
@@ -1973,7 +2182,7 @@ pub fn cuts(j: &Joint, members: &[Member]) -> Result<JoinResult, Refusal> {
         return precast::cuts(j, &blocks?);
     }
     j.check().map_err(|_| Refusal::NotPositive)?;
-    let mut make = Make { j, r: JoinResult::default(), drilled: Vec::new(), stations: Vec::new() };
+    let mut make = Make { j, r: JoinResult::default(), drilled: Vec::new(), faced: Vec::new(), stations: Vec::new() };
     match (j.form, members) {
         (Form::Splice, [a, b]) => make.splice(a, b)?,
         (Form::Cover, [a, b]) => make.cover(a, b)?,
@@ -1990,8 +2199,8 @@ pub fn cuts(j: &Joint, members: &[Member]) -> Result<JoinResult, Refusal> {
             if j.form == Form::Foot { make.foot(0, m, which, q, into)? } else { make.socket(0, m, which, q, into)? }
         }
         (Form::Foot | Form::Socket, [host, m]) => {
-            let (which, base, n) = match in_line(host, m) {
-                Ok(((_, e), p, n)) => (e, p, n),
+            let (which, base, n) = match crate::join::over_a_joint(host, m, if j.form == Form::Socket { BED } else { 0.0 }) {
+                Ok(((_, e), p, n, _)) => (e, p, n),
                 Err(_) => {
                     let b = Branch::of(host, m)?;
                     (b.which, b.o, b.n)
@@ -2229,11 +2438,15 @@ pub fn picture(j: &Joint, size: usize) -> Result<Vec<u8>, Refusal> {
         });
     }
     // what is cast in a recess is left out: its bars show
-    if matches!(j.form, Form::Hammer | Form::Slot | Form::SeamBar | Form::Ducts) {
+    if matches!(j.form, Form::Hammer | Form::Slot | Form::Infill | Form::SeamBar | Form::Ducts | Form::WallSeam) {
         let members = usize::from(j.members);
         // (a wall over its starter bars is lifted off them)
         if j.form == Form::Ducts {
             parts[1].solid = parts[1].solid.translated(DVec3::Z * (j.get(P::Length) + 0.1));
+        }
+        // (and what is beside a joint is moved off the bars in it)
+        if matches!(j.form, Form::SeamBar | Form::WallSeam) {
+            parts[1].solid = parts[1].solid.translated(DVec3::X * 0.4);
         }
         let mut k = 0;
         parts.retain(|p| {
@@ -2241,11 +2454,8 @@ pub fn picture(j: &Joint, size: usize) -> Result<Vec<u8>, Refusal> {
             k <= members || p.class != precast::PART || p.material.as_deref() == Some("rubber")
         });
     }
-    // twice as fine, brought down at the end
-    let n = 2 * size;
     let out = DVec3::new(0.62, -0.74, if j.place == Place::Base || j.place == Place::Top { 0.35 } else { 0.5 }).normalize();
-    let right = DVec3::Z.cross(out).normalize();
-    let up = out.cross(right);
+    let (right, up) = crate::picture::across(out);
     // framed on the parts that are not members (or, where there are none, on the joint itself)
     let (mut lo, mut hi) = (DVec2::splat(f64::INFINITY), DVec2::splat(f64::NEG_INFINITY));
     for p in parts.iter().skip(usize::from(j.members)) {
@@ -2266,83 +2476,7 @@ pub fn picture(j: &Joint, size: usize) -> Result<Vec<u8>, Refusal> {
         let most = if j.of == Material::Precast { 0.55 } else { 0.24 };
         (lo, hi) = (lo.min(DVec2::splat(-most)), hi.max(DVec2::splat(most)));
     }
-    let (mid, scale) = ((lo + hi) / 2.0, n as f64 / ((hi - lo).max_element() * 1.7));
-    let mut depth = vec![f64::NEG_INFINITY; n * n];
-    // which part, and which way its face looks: where either changes there is an edge
-    let mut seen: Vec<(u32, DVec3)> = vec![(0, DVec3::ZERO); n * n];
-    let mut colour = vec![[0u8; 3]; n * n];
-    let light = (out * 0.6 + up * 0.7 + right * -0.35).normalize();
-    for (id, part) in parts.iter().enumerate() {
-        let member = id < usize::from(j.members);
-        let base: [f64; 3] = match (part.class, part.material.as_deref().unwrap_or("")) {
-            ("IfcFastener", _) => [214.0, 96.0, 40.0],
-            (BOLT, "hardwood") => [120.0, 78.0, 44.0],
-            (BOLT, _) => [70.0, 74.0, 84.0],
-            (_, "timber") => [222.0, 184.0, 134.0],
-            (_, "hardwood") => [150.0, 100.0, 60.0],
-            (_, "concrete") => [196.0, 197.0, 194.0],
-            (_, "grout") => [170.0, 166.0, 156.0],
-            (_, "rubber") => [60.0, 60.0, 64.0],
-            (_, "aluminium") => [168.0, 190.0, 206.0],
-            _ if member => [186.0, 196.0, 208.0],
-            _ => [92.0, 132.0, 184.0],
-        };
-        let mesh = crate::mesh::Mesh::of(&part.solid)?;
-        for t in mesh.indices.chunks_exact(3).map(|t| [0, 1, 2].map(|k| mesh.positions[t[k] as usize])) {
-            let normal = (t[1] - t[0]).cross(t[2] - t[0]).normalize_or_zero();
-            if normal.dot(out) <= 0.0 {
-                continue;
-            }
-            let p = t.map(|c| DVec2::new((c.dot(right) - mid.x) * scale + n as f64 / 2.0, n as f64 / 2.0 - (c.dot(up) - mid.y) * scale));
-            let z = t.map(|c| c.dot(out));
-            let area = (p[1] - p[0]).perp_dot(p[2] - p[0]);
-            if area.abs() < 1e-9 {
-                continue;
-            }
-            let shade = 0.55 + 0.45 * normal.dot(light).max(0.0);
-            let rgb = base.map(|c| (c * shade).round().clamp(0.0, 255.0) as u8);
-            let (a, b) = (p[0].min(p[1]).min(p[2]), p[0].max(p[1]).max(p[2]));
-            let clampi = |v: f64| v.clamp(0.0, n as f64) as usize;
-            for y in clampi(a.y)..clampi(b.y.ceil()) {
-                for x in clampi(a.x)..clampi(b.x.ceil()) {
-                    let q = DVec2::new(x as f64 + 0.5, y as f64 + 0.5);
-                    let w1 = (q - p[0]).perp_dot(p[2] - p[0]) / area;
-                    let w2 = (p[1] - p[0]).perp_dot(q - p[0]) / area;
-                    if w1 < 0.0 || w2 < 0.0 || w1 + w2 > 1.0 {
-                        continue;
-                    }
-                    let deep = z[0] + w1 * (z[1] - z[0]) + w2 * (z[2] - z[0]);
-                    let i = y * n + x;
-                    if deep > depth[i] {
-                        depth[i] = deep;
-                        seen[i] = (id as u32 + 1, normal);
-                        colour[i] = rgb;
-                    }
-                }
-            }
-        }
-    }
-    let mut image = Vec::with_capacity(size * size * 4);
-    for y in 0..size {
-        for x in 0..size {
-            let (mut sum, mut cover) = ([0u32; 3], 0u32);
-            for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-                let i = (2 * y + dy) * n + 2 * x + dx;
-                let edge = [(1usize, 0usize), (0, 1)].iter().any(|(ax, ay)| {
-                    let (bx, by) = (2 * x + dx + ax, 2 * y + dy + ay);
-                    bx < n && by < n && (seen[by * n + bx].0 != seen[i].0 || seen[by * n + bx].1.dot(seen[i].1) < 0.8 && seen[i].0 != 0)
-                });
-                if seen[i].0 != 0 || edge {
-                    cover += 1;
-                    let c = if edge { [40, 44, 52] } else { colour[i] };
-                    (0..3).for_each(|k| sum[k] += u32::from(c[k]));
-                }
-            }
-            let c = sum.map(|v| v.checked_div(cover).unwrap_or(0) as u8);
-            image.extend([c[0], c[1], c[2], (cover * 255 / 4) as u8]);
-        }
-    }
-    Ok(image)
+    crate::picture::draw(&parts, usize::from(j.members), out, (lo, hi), size)
 }
 
 /// How much of `a` and `b` is in both (m³): what a test looks for between parts that should
@@ -2355,6 +2489,64 @@ fn shared(a: &Solid, b: &Solid) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_cage_of_a_beam_cut_off_at_the_side_of_another_ends_before_the_cut() {
+        let beam = |a: DVec3, b: DVec3| crate::Shape::Linear(LinearDef { start: a, end: b, profile: ProfileDef::Rectangle { width: 0.4, height: 0.5 }, roll: 0.0, role: Default::default() });
+        // square to the side of the other, and askew to it; cut off at its end, and at its start
+        for (away, turned) in [(DVec3::new(4.0, 0.0, 0.0), false), (DVec3::new(4.0, 2.0, 0.0), false), (DVec3::new(4.0, 2.0, 0.0), true)] {
+            let mut m = crate::Model::default();
+            let through = m.add(crate::Element::in_project(&m.grid.clone(), "Through", None, beam(DVec3::new(0.0, -3.0, 0.0), DVec3::new(0.0, 3.0, 0.0)))).unwrap();
+            let (a, b) = if turned { (DVec3::ZERO, away) } else { (away, DVec3::ZERO) };
+            let mut e = crate::Element::in_project(&m.grid.clone(), "Beam", None, beam(a, b));
+            e.reinforcement = Some(crate::reinforcement::Reinforcement { spacing: 0.1, ..Default::default() });
+            let id = m.add(e).unwrap();
+            assert!(m.tongues(id).is_empty());
+            m.add(crate::Element::in_project(&m.grid.clone(), "Butt", None, crate::Shape::Connection(crate::ConnectionDef::new(crate::ConnectionKind::Butt, through, id)))).unwrap();
+            let tongues = m.tongues(id);
+            assert!(tongues.len() == 1 && !tongues[0].is_left(), "{tongues:?}");
+            let parts = m.evaluate(id).unwrap();
+            let bars: Vec<&crate::Part> = parts.iter().filter(|p| p.class == crate::reinforcement::BAR_CLASS).collect();
+            assert!(bars.len() > 30, "{}", bars.len());
+            for bar in &bars {
+                let steel = bar.solid.volume();
+                assert!((steel - shared(&bar.solid, &parts[0].solid)).abs() < 1e-3 * steel, "{away} {turned}: {:?} sticks out", bar.solid.bounds());
+            }
+            // and it is listed as it is made
+            let e = m.get(id).unwrap();
+            let crate::Shape::Linear(l) = &e.shape else { panic!() };
+            let rows = e.reinforcement.as_ref().unwrap().rows_cut(&l.profile.profile().unwrap(), away.length(), &e.extras, &tongues).unwrap();
+            assert_eq!(rows.iter().map(|r| r.count as usize).sum::<usize>(), bars.len(), "{rows:?}");
+        }
+    }
+
+    #[test]
+    fn an_end_with_several_connections_is_cut_by_the_one_that_leaves_it_shortest() {
+        let line = |a: DVec3, b: DVec3, width: f64| crate::Shape::Linear(LinearDef { start: a, end: b, profile: ProfileDef::Rectangle { width, height: 0.5 }, roll: 0.0, role: Default::default() });
+        let mut m = crate::Model::default();
+        let grid = m.grid;
+        let add = |m: &mut crate::Model, shape| m.add(crate::Element::in_project(&grid, "Member", None, shape)).unwrap();
+        let through = add(&mut m, line(DVec3::ZERO, DVec3::new(0.0, 6.0, 0.0), 0.6));
+        let other = add(&mut m, line(DVec3::new(-6.0, -1.0, 0.0), DVec3::ZERO, 0.4));
+        let id = add(&mut m, line(DVec3::ZERO, DVec3::new(6.0, 0.0, 0.0), 0.4));
+        let mut e = m.get(id).unwrap().clone();
+        e.reinforcement = Some(Default::default());
+        m.edit_connected(vec![e], &[]).unwrap();
+        // cut at the side of the beam square to it, and joined with the one it runs on in, whichever
+        // of the two is made first: concrete and cage both end at the side of the beam
+        let kinds = [(crate::ConnectionKind::Butt, through), (crate::ConnectionKind::Mitre, other)];
+        for order in [[0, 1], [1, 0]] {
+            let mut m = m.clone();
+            for (kind, with) in order.map(|i| kinds[i]) {
+                add(&mut m, crate::Shape::Connection(crate::ConnectionDef::new(kind, with, id)));
+            }
+            let parts = m.evaluate(id).unwrap();
+            let concrete = parts[0].solid.bounds().0.x;
+            let cage = parts.iter().filter(|p| p.class == crate::reinforcement::BAR_CLASS).map(|p| p.solid.bounds().0.x).fold(f64::INFINITY, f64::min);
+            assert!((concrete - 0.3).abs() < 1e-6 && cage > concrete && cage - concrete < 0.05, "{order:?} {concrete} {cage}");
+            assert!(shared(&parts[0].solid, &m.evaluate(through).unwrap()[0].solid) < 1e-6);
+        }
+    }
 
     #[test]
     fn precast_beams_rest_on_each_others_end_and_may_turn_a_little() {
@@ -2423,6 +2615,13 @@ mod tests {
         let mut groups = m.connector_groups(&[third, ids[0], ids[1]], &seat);
         groups.sort();
         assert_eq!(groups, vec![vec![ids[0], ids[1]], vec![ids[1], third]]);
+        // at a bend of 14 degrees they still rest on each other and stay clear of each other
+        let bend = 14f64.to_radians();
+        let mut m = m.clone();
+        let bent = [(at + DVec3::Y * 20.0 - DVec3::X * 3.0, at + DVec3::Y * 20.0), (at + DVec3::Y * 20.0, at + DVec3::Y * 20.0 + DVec3::new(bend.cos(), bend.sin(), 0.0) * 3.0)].map(|(a, b)| m.add(crate::Element::in_project(&m.grid.clone(), "Beam", None, beam(a, b))).unwrap());
+        m.connect_with(&bent, &seat.with(P::Gauge, 0.15), "Seat").unwrap();
+        let after: Vec<Solid> = bent.iter().map(|id| m.evaluate(*id).unwrap().remove(0).solid).collect();
+        assert_eq!(crate::boolean(&after[0], &after[1], crate::BooleanOp::Intersection).err(), Some(Refusal::Empty));
         // beams at a corner are refused
         let away = m.add(crate::Element::in_project(&m.grid.clone(), "Beam", None, beam(at, at + DVec3::Y * 3.0))).unwrap();
         assert!(m.connect_with(&[ids[0], away], &seat, "Seat").is_err());
@@ -2437,6 +2636,86 @@ mod tests {
             let work: Vec<_> = (0..4).map(|t| scope.spawn(move || all.iter().skip(t).step_by(4).filter_map(|e| check(&e.joint).err().map(|why| format!("{}: {why}", e.key))).collect::<Vec<_>>())).collect();
             work.into_iter().flat_map(|w| w.join().unwrap()).collect()
         })
+    }
+
+    #[test]
+    fn a_ribbed_end_plate_has_a_rib_on_every_flange_it_stands_out_past_clear_of_its_bolts() {
+        let plates = |parts: &[PartSolid]| parts.iter().filter(|p| p.class == PLATE).cloned().collect::<Vec<_>>();
+        // what a connector has more than it has without ribs: a rib is thin across the web
+        let ribs = |j: &Joint, members: &[Member]| {
+            let all = plates(&cuts(j, members).unwrap().parts);
+            let plain = plates(&cuts(&j.with(P::PlateRibs, 0.0), members).unwrap().parts).len();
+            let bolts: Vec<Solid> = cuts(j, members).unwrap().parts.into_iter().filter(|p| p.class == BOLT).map(|p| p.solid).collect();
+            let new: Vec<Solid> = all.into_iter().map(|p| p.solid).filter(|s| { let (lo, hi) = s.bounds(); hi.y - lo.y < 0.011 && hi.x - lo.x < 0.3 }).collect();
+            assert!(new.iter().all(|r| bolts.iter().all(|b| shared(r, b) == 0.0)), "a rib through a bolt");
+            assert_eq!(plates(&cuts(j, members).unwrap().parts).len() - plain, new.len());
+            new
+        };
+        let steel = |from: [f64; 3], to: [f64; 3], profile: &str, roll: f64| Member::of(&LinearDef { start: from.into(), end: to.into(), profile: ProfileDef::steel(profile).unwrap(), roll, role: Default::default() }).unwrap();
+        let column = steel([0.0, 0.0, -2.0], [0.0, 0.0, 2.0], "HEB 300", std::f64::consts::FRAC_PI_2);
+        let beam = steel([0.0, 0.0, 0.0], [3.0, 0.0, 0.0], "IPE 400", 0.0);
+        let entry = |key: &str| bim_library::joint::entry(key).unwrap().joint;
+        let j = entry("steel.end-plate.rib");
+        let one = ribs(&j, &[column.clone(), beam.clone()]);
+        assert_eq!(one.len(), 1);
+        // from the plate's face on the flange to its edge, 90 up and 155 along
+        let (lo, hi) = one[0].bounds();
+        assert!((lo.x - 0.17).abs() < 1e-6 && (hi.x - lo.x - 0.155).abs() < 1e-6 && (lo.z - 0.2).abs() < 1e-6 && (hi.z - 0.29).abs() < 1e-6, "{lo} {hi}");
+        assert_eq!(ribs(&entry("steel.end-plate.ribs"), &[column.clone(), beam.clone()]).len(), 2);
+        // its own length and thickness
+        let own = ribs(&j.with(P::RibLength, 0.12).with(P::RibThickness, 0.01), &[column.clone(), beam.clone()]);
+        let (lo, hi) = own[0].bounds();
+        assert!((hi.x - lo.x - 0.12).abs() < 1e-6 && (hi.y - lo.y - 0.01).abs() < 1e-6);
+        // a plate flush with the beam has no place for one, nor a bolt in the middle of the plate
+        assert!(ribs(&j.with(P::Top, 0.0), &[column.clone(), beam]).is_empty());
+        // on a rafter they follow its slope: against the plate and on the flange, not in either
+        let rafter = steel([0.0, 0.0, 0.0], [3.0, 0.0, 0.6], "IPE 400", 0.0);
+        let made = cuts(&entry("steel.end-plate.ribs"), &[column.clone(), rafter.clone()]).unwrap();
+        let on = ribs(&entry("steel.end-plate.ribs"), &[column, rafter.clone()]);
+        assert_eq!(on.len(), 2);
+        let end = made.trims.iter().find(|t| t.0 == 1).unwrap();
+        let body = crate::join::finish(&rafter, (end.1 == MemberEnd::Start).then_some(end.2), (end.1 == MemberEnd::End).then_some(end.2), &[], &[]).unwrap();
+        for rib in &on {
+            assert!(shared(rib, &body) < 1e-7, "a rib in the rafter");
+            assert!(made.parts.iter().filter(|p| p.class == PLATE && p.solid.volume() > 2e-3).all(|p| shared(rib, &p.solid) < 1e-7), "a rib in the plate");
+            assert!(shared(&rib.translated(-DVec3::X * 0.002), made.parts.iter().filter(|p| p.class == PLATE).map(|p| &p.solid).max_by(|a, b| a.volume().total_cmp(&b.volume())).unwrap()) > 0.0, "a rib off the plate");
+        }
+    }
+
+    #[test]
+    fn a_connector_has_real_bolts_of_its_class_and_length_which_may_be_turned_round() {
+        let entry = |key: &str| bim_library::joint::entry(key).unwrap().joint;
+        let made = |j: &Joint| cuts(j, &example(j).iter().map(Member::of).collect::<Result<Vec<_>, _>>().unwrap()).unwrap();
+        let names = |j: &Joint| made(j).bolts.iter().map(|b| format!("{} {}", b.name(), b.grade.name())).collect::<Vec<_>>();
+        let j = entry("steel.end-plate.flush");
+        // through a flange of 12 and a plate of 15: 27 + 6 of washers + a nut of 18 + a thread
+        assert_eq!(names(&j), ["M20 × 55 8.8"; 4]);
+        assert_eq!(names(&j.with(P::BoltGrade, Grade::Hv.code())), ["M20 × 55 10.9 HV"; 4]);
+        assert_eq!(names(&j.typed(P::Bolt, 16.0).unwrap().with(P::Washers, 1.0)), ["M16 × 50 8.8"; 4]);
+        // its head on the plate, or in the column
+        let heads = |j: &Joint| {
+            let r = made(j);
+            let bolt = r.parts.iter().find(|p| p.class == BOLT).unwrap().solid.bounds();
+            (bolt.0.x, bolt.1.x)
+        };
+        let (a, b) = (heads(&j), heads(&j.with(P::BoltTurn, 1.0)));
+        // (a head of 12.5 against a nut of 18 with the end of the thread)
+        assert!(a.1 < b.1 - 0.004 && a.0 < b.0 - 0.004 && ((a.1 - a.0) - (b.1 - b.0)).abs() < 1e-9, "{a:?} {b:?}");
+        // two beams on both sides of a web share their bolts: a plate on each side
+        let two = entry("steel.three.web-end-plate");
+        let r = made(&two);
+        assert_eq!((r.bolts.len(), r.parts.iter().filter(|p| p.class == BOLT).count()), (4, 4));
+        let plate = two.get(P::Thickness);
+        assert!(r.bolts.iter().all(|b| b.length > 2.0 * plate + 0.0075 + 0.018), "{:?}", r.bolts[0]);
+        // the angles of a cleat are drilled: their body is less than the angle
+        let cleats = entry("steel.cleats.double");
+        let (t, leg) = (cleats.get(P::Thickness), cleats.get(P::Leg));
+        let r = made(&cleats);
+        let angle = r.parts.iter().find(|p| p.class == PLATE).unwrap();
+        let (lo, hi) = angle.solid.bounds();
+        let hole = Profile::new(disc(cleats.get(P::Hole) / 2.0), Vec::new()).unwrap().area();
+        let whole = (2.0 * leg - t) * t * (hi.z - lo.z);
+        assert!((whole - angle.solid.volume() - 2.0 * cleats.get(P::Rows) * hole * t).abs() < 1e-9, "{} of {whole}", angle.solid.volume());
     }
 
     #[test]
@@ -2467,6 +2746,24 @@ mod tests {
                 }
             }
             let (members, rest) = parts.split_at(usize::from(j.members));
+            // a head, a washer or a nut stands free of the steel round it, and is held by some
+            // (an anchor stands in its foundation)
+            if j.of == Material::Steel && j.form != Form::Foot {
+                let bolts: Vec<&PartSolid> = rest.iter().filter(|p| p.class == BOLT).collect();
+                for (i, bolt) in bolts.iter().enumerate() {
+                    let (lo, hi) = bolt.solid.bounds();
+                    for other in parts.iter().filter(|o| !std::ptr::eq(*o, *bolt) && !matches!(o.material.as_deref(), Some("concrete" | "grout" | crate::precast::IN_SITU))).filter(|o| o.class != BOLT || !bolts[..i].iter().any(|b| std::ptr::eq(*b, *o))) {
+                        let (a, b) = other.solid.bounds();
+                        if (a - hi).max(lo - b).max_element() > -1e-6 {
+                            continue;
+                        }
+                        let both = shared(&bolt.solid, &other.solid);
+                        if both > 2e-8 {
+                            return Err(format!("a bolt at {lo} {hi} with {:.0} mm³ in a {} {:?}", both * 1e9, other.class, other.solid.bounds()));
+                        }
+                    }
+                }
+            }
             for (i, a) in members.iter().enumerate() {
                 for b in &members[..i] {
                     let both = shared(&a.solid, &b.solid);

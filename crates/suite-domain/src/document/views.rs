@@ -80,6 +80,8 @@ pub enum ShapeKind {
     Circle,
     Arc,
     Ellipse,
+    /// A smooth curve through points, open or closed.
+    Spline,
     /// A closed outline filled in: a region of the drawing shown as one thing.
     Region,
     /// A closed outline that hides what the view draws within it.
@@ -87,7 +89,7 @@ pub enum ShapeKind {
 }
 
 impl ShapeKind {
-    pub const ALL: [ShapeKind; 7] = [ShapeKind::Polyline, ShapeKind::Rectangle, ShapeKind::Circle, ShapeKind::Arc, ShapeKind::Ellipse, ShapeKind::Region, ShapeKind::Mask];
+    pub const ALL: [ShapeKind; 8] = [ShapeKind::Polyline, ShapeKind::Rectangle, ShapeKind::Circle, ShapeKind::Arc, ShapeKind::Ellipse, ShapeKind::Spline, ShapeKind::Region, ShapeKind::Mask];
 
     /// Whether its outline is filled: in the drawing's ink, or to hide what lies under it.
     pub fn fills(self) -> bool {
@@ -102,6 +104,7 @@ impl ShapeKind {
             ShapeKind::Circle => "circle",
             ShapeKind::Arc => "arc",
             ShapeKind::Ellipse => "ellipse",
+            ShapeKind::Spline => "spline",
             ShapeKind::Region => "region",
             ShapeKind::Mask => "mask",
         }
@@ -207,6 +210,9 @@ pub struct PlanView {
     pub symbol_hits: Vec<SymbolHit>,
     pub corner_labels: bool,
     pub office_symbol_lines: usize,
+    /// The pens of the lines it draws by itself, in their order: so many lines, their colour and
+    /// their width (millimetres on paper). Lines past them have the usual pen.
+    pub symbol_pens: Vec<(usize, [u8; 3], f64)>,
     pub symbol_fills: Vec<Fill>,
     /// What its colour scheme (kept in its presentation) fills and says, made again from the model
     /// whenever the view is cut: a fill per room or area, and the notes of the legend; the notes
@@ -228,7 +234,8 @@ pub struct PlanView {
 }
 
 impl SectionView {
-    /// What its mark on a floor plan says: a section its letter (the last word of "Section A"),
+    /// What its mark on a floor plan says: a section its letter (the last word of "Section A", and
+    /// of "Section A-A" the A that stands at each end),
     /// an elevation the side it looks at (the first word of "North elevation").
     pub fn mark(&self) -> String {
         if let Some(mark) = self.presentation["mark"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
@@ -238,7 +245,12 @@ impl SectionView {
             SectionKind::Section => self.name.rsplit(' ').next(),
             SectionKind::Elevation | SectionKind::Isometric => self.name.split(' ').next(),
         };
-        word.unwrap_or(&self.name).to_string()
+        let word = word.unwrap_or(&self.name);
+        // its letter stands at both ends of its line: "A-A" says it for the two of them
+        match word.split_once('-') {
+            Some((one, other)) if one == other && !one.is_empty() && self.kind == SectionKind::Section => one.to_string(),
+            _ => word.to_string(),
+        }
     }
 }
 
@@ -249,6 +261,8 @@ pub enum PileLegendField {
     Advice,
     Execution,
     Datum,
+    /// How its table is laid out: `lengths` for a column per length, else a row per pile tip.
+    Layout,
     Foot(String),
     Uncut(String),
     Cutoff(String),
@@ -316,6 +330,8 @@ pub struct SectionView {
     pub lines: Vec<[[f64; 2]; 2]>,
     /// The line type each of those lines holds (see [`PlanView::line_types`]).
     pub line_types: Vec<Option<String>>,
+    /// The labels of elements on it (see [`Label`]); how far one was moved is in (u, v).
+    pub labels: Vec<Label>,
     /// The section type it holds, by name; none: it is of the type whose values it has, if any.
     pub ty: Option<String>,
     /// Which runs of those lines are one shape each (a rectangle, a circle).
@@ -329,6 +345,29 @@ pub struct SectionView {
     pub discipline: Option<bim_library::drawing::Discipline>,
     /// The elements hidden in it with Hide or Isolate.
     pub hidden: Arc<UnitKeySet>,
+    /// What it says and draws by itself, made again from the model with every change.
+    pub own: OwnMarks,
+}
+
+/// Plans, sections and sheets that were made in one go: a drawing set (see
+/// [`Document::take_pages`]).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Pages {
+    pub plans: Vec<PlanView>,
+    pub sections: Vec<SectionView>,
+    pub sheets: Vec<Sheet>,
+}
+
+/// What a section or an elevation says and draws by itself: its texts, its lines with their pens
+/// (as [`PlanView::symbol_pens`]) and its fills.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct OwnMarks {
+    pub tags: Vec<Note>,
+    pub symbols: Vec<[[f64; 2]; 2]>,
+    pub pens: Vec<(usize, [u8; 3], f64)>,
+    pub fills: Vec<Fill>,
+    /// Which of those texts are its labels (as [`PlanView::tag_targets`]).
+    pub tag_targets: Vec<(usize, TagTarget)>,
 }
 
 impl SectionView {

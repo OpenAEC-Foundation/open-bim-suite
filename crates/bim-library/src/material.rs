@@ -208,7 +208,8 @@ impl Material {
 /// of material. The materials NEN 47 has no sign for are drawn by their hatch kind.
 fn starter_sign(key: &str) -> Option<&'static str> {
     Some(match key {
-        "concrete" | "topping-concrete" => "openaec-5",
+        // (a joint between concrete units is cast full on site)
+        "concrete" | "topping-concrete" | "in-situ-concrete" | "grout" => "openaec-5",
         "steel" | "galvanised-steel" => "openaec-18",
         "aluminium" | "zinc" | "copper" => "openaec-19",
         "roofing" => "openaec-24",
@@ -326,10 +327,13 @@ pub fn common() -> Vec<Material> {
         m("planting", "beplanting", "planting", "Bepflanzung", "plantation", Generic, [80, 130, 70]),
         // a roof and what grows on it
         m("roof-tile", "dakpannen", "roof tiles", "Dachziegel", "tuiles", Brick, [165, 85, 60]),
+        m("concrete-roof-tile", "betonpannen", "concrete roof tiles", "Betondachsteine", "tuiles en béton", Generic, [88, 90, 94]),
         m("reed", "riet", "reed", "Reet", "chaume", Generic, [190, 165, 110]),
         m("sedum", "sedum", "sedum", "Sedum", "sedum", Generic, [110, 150, 90]),
         m("roof-substrate", "daktuinsubstraat", "roof garden substrate", "Dachsubstrat", "substrat de toiture", Generic, [120, 95, 75]),
         m("drainage-layer", "drainagelaag", "drainage layer", "Dränschicht", "couche drainante", Generic, [95, 100, 105]),
+        // what closes the joints between precast parts: told from the parts by its colour
+        m("in-situ-concrete", "beton, in het werk gestort", "concrete, cast in situ", "Ortbeton", "béton coulé en place", Concrete, [138, 148, 156]),
         // more of what a floor and a partition are made of
         m("anhydrite-screed", "anhydriet dekvloer", "anhydrite screed", "Anhydritestrich", "chape anhydrite", Concrete, [225, 222, 212]),
         m("concrete-paver", "betontegels", "concrete pavers", "Betonplatten", "dalles en béton", Concrete, [160, 160, 156]),
@@ -449,7 +453,7 @@ mod tests {
     #[test]
     fn the_common_kinds_of_material_are_in_the_general_library_each_once() {
         let common = common();
-        assert_eq!(common.len(), 55);
+        assert_eq!(common.len(), 57);
         let library = crate::Library::starter();
         assert_eq!(library.materials.len(), starter().len() + common.len());
         let mut keys: Vec<&str> = library.materials.iter().map(|m| m.key.as_str()).collect();
@@ -478,7 +482,7 @@ mod tests {
         let library = crate::Library::starter();
         let sign = |key: &str| library.material(key).unwrap_or_else(|| panic!("{key}")).sign.clone();
         // concrete: cast in situ is the sign of concrete, a plank or a slab made in a factory is precast
-        assert_eq!((sign("concrete").as_deref(), sign("topping-concrete").as_deref()), (Some("openaec-5"), Some("openaec-5")));
+        assert_eq!((sign("concrete").as_deref(), sign("in-situ-concrete").as_deref()), (Some("openaec-5"), Some("openaec-5")));
         assert_eq!((sign("hollow-core-concrete").as_deref(), sign("wide-slab").as_deref()), (Some("openaec-6"), Some("openaec-6")));
         // timber: the sign of softwood, and the catalogue's own for cross-laminated timber
         assert_eq!((sign("glulam").as_deref(), sign("clt").as_deref()), (Some("openaec-12"), Some("openaec-12-spruce-clt")));
@@ -488,7 +492,7 @@ mod tests {
         let without: Vec<&str> = library.materials.iter().filter(|m| m.sign.is_none()).map(|m| m.key.as_str()).collect();
         assert_eq!(
             without,
-            ["timber-frame-insulated", "gypsum-board", "breather-membrane", "vapour-control-membrane", "metal-stud-insulated", "air", "mortar", "glue", "grout", "mineral-fibre", "generic", "damp-proof-course", "paint", "textile", "grass", "planting", "roof-tile", "reed", "sedum", "roof-substrate", "drainage-layer"]
+            ["timber-frame-insulated", "gypsum-board", "breather-membrane", "vapour-control-membrane", "metal-stud-insulated", "air", "mortar", "glue", "mineral-fibre", "generic", "damp-proof-course", "paint", "textile", "grass", "planting", "roof-tile", "concrete-roof-tile", "reed", "sedum", "roof-substrate", "drainage-layer"]
         );
         // every sign a material names is a hatch of the catalogue
         assert!(library.materials.iter().all(|m| m.sign.is_none() || m.catalogue_hatch().is_some()));

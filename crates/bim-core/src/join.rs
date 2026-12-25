@@ -8,12 +8,14 @@
 //! [`finish`] then makes a member's body: its profile swept between its trims, with its additions
 //! united and its removals taken out.
 
+use crate::bolt;
 use crate::boolean::{boolean, BooleanOp};
 use crate::element::{linear_axes, LinearDef, PartSolid};
 use crate::model::JOIN_TOLERANCE;
 use crate::profile::Profile;
 use crate::solid::{Axes, Face, Plane, Solid};
 use crate::Refusal;
+use bim_library::bolt::{Bolt, Grade};
 use bim_library::meeting::Meeting;
 use glam::{DVec2, DVec3};
 use serde::{Deserialize, Serialize};
@@ -68,6 +70,22 @@ impl Member {
     /// The farthest its profile reaches from its axis.
     pub(crate) fn radius(&self) -> f64 {
         self.profile.outer().iter().map(|p| p.length()).fold(0.0, f64::max)
+    }
+}
+
+/// How far along a member with `axes` a plane crosses its axis; none for one along it.
+pub(crate) fn along(axes: &Axes, plane: &Plane) -> Option<f64> {
+    let across = plane.normal.dot(axes.z);
+    (across.abs() > 1e-9).then(|| (plane.point - axes.origin).dot(plane.normal) / across)
+}
+
+/// Whether cutting end `which` at `now` rather than at `before` (see [`along`]) leaves the member
+/// shorter. As long, the later one cuts.
+pub(crate) fn shorter(which: MemberEnd, before: Option<f64>, now: Option<f64>) -> bool {
+    match (before, now, which) {
+        (Some(before), Some(now), MemberEnd::Start) => now > before - 1e-9,
+        (Some(before), Some(now), MemberEnd::End) => now < before + 1e-9,
+        (before, now, _) => now.is_some() || before.is_none(),
     }
 }
 
@@ -191,26 +209,81 @@ impl Default for BasePlate {
     }
 }
 
-/// A transition between two runs of a building service in one line (metres).
+/// A transition between two runs of a building service in one line, or between two that lie beside
+/// each other and run the same way (metres).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Transition {
-    /// The fitting's length, half of it taken from each run.
+    /// The fitting's length, half of it taken from each run. Between two runs beside each other it
+    /// is at least that: longer where the runs lie farther apart, either way.
     pub length: f64,
     pub role: crate::element::LinearRole,
+    /// How it goes from the one line to the other; none for two runs in one line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offset: Option<Offset>,
 }
 
 impl Transition {
     /// A transition 300 mm long.
     pub fn of(role: crate::element::LinearRole) -> Self {
-        Self { length: 0.3, role }
+        Self { length: 0.3, role, offset: None }
     }
+
+    /// One between two runs beside each other.
+    pub fn beside(role: crate::element::LinearRole, offset: Offset) -> Self {
+        Self { offset: Some(offset), ..Self::of(role) }
+    }
+}
+
+/// How a fitting goes from one run to another that lies beside it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Offset {
+    /// Straight, its sides slanted: also an eccentric reducer, one side of which runs on.
+    Straight,
+    /// Bent out and back again, leaving each run along its line.
+    Round,
+}
+
+impl Offset {
+    pub const ALL: [Offset; 2] = [Offset::Straight, Offset::Round];
+
+    /// The sections of its body: how far along each lies, and how far aside (both 0 to 1).
+    fn sections(offset: Option<Offset>) -> Vec<(f64, f64)> {
+        match offset {
+            Some(Offset::Round) => (0..=ROUND).map(|k| k as f64 / ROUND as f64).map(|s| (s, s * s * (3.0 - 2.0 * s))).collect(),
+            Some(Offset::Straight) | None => vec![(0.0, 0.0), (1.0, 1.0)],
+        }
+    }
+}
+
+/// How many pieces a bent offset is made of.
+const ROUND: usize = 12;
+/// How far apart the ends of two runs may lie that one offset joins (metres).
+const OFFSET_REACH: f64 = 3.0;
+
+/// The ends of `first` and `second` (each a start and an end) that an offset joins: those nearest
+/// each other of two that run the same way, the one on beyond the other. None when they do not,
+/// or lie too far apart.
+pub(crate) fn offset_ends(first: (DVec3, DVec3), second: (DVec3, DVec3)) -> Option<(MemberEnd, MemberEnd)> {
+    let of = |line: (DVec3, DVec3), end| if end == MemberEnd::Start { (line.0, (line.1 - line.0).normalize_or_zero()) } else { (line.1, (line.0 - line.1).normalize_or_zero()) };
+    let ends = [MemberEnd::Start, MemberEnd::End];
+    ends.iter()
+        .flat_map(|&p| ends.iter().map(move |&s| (p, s)))
+        .filter(|&(p, s)| {
+            let (into0, into1) = (of(first, p).1, of(second, s).1);
+            into0.cross(into1).length() < 1e-6 && into0.dot(into1) < 0.0
+        })
+        .map(|(p, s)| ((p, s), of(first, p).0.distance(of(second, s).0)))
+        .filter(|(_, apart)| *apart <= OFFSET_REACH)
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(ends, _)| ends)
 }
 
 /// How many sides a transition has around.
 const TRANSITION_SIDES: usize = 32;
 
-/// A bend between two runs of a building service (metres). The fitting is made of straight
-/// pieces of the runs' profile, each turning at most [`BEND_STEP`].
+/// A bend between two runs of a building service (metres). The fitting is one body, the runs'
+/// profile turned round in steps of at most [`BEND_STEP`].
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Bend {
     /// The radius of the bend's centre line, as a multiple of the profile's size in the plane of
@@ -218,12 +291,58 @@ pub struct Bend {
     pub radius: f64,
     /// What the runs are, and so what the fitting is.
     pub role: crate::element::LinearRole,
+    /// How its body goes round the turn.
+    #[serde(default, skip_serializing_if = "BendMake::is_smooth")]
+    pub make: BendMake,
+}
+
+/// How the body of a bend goes round its turn. Each keeps to the same arc, so the runs stop at
+/// the same place whichever it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BendMake {
+    /// Round, as an elbow or a run that is bent itself.
+    #[default]
+    Smooth,
+    /// Of straight pieces, each turned at most [`GORE`] from the one before it.
+    Segments,
+    /// Of two straight pieces that meet in one sharp corner.
+    Mitre,
+}
+
+impl BendMake {
+    pub const ALL: [BendMake; 3] = [BendMake::Smooth, BendMake::Segments, BendMake::Mitre];
+
+    fn is_smooth(&self) -> bool {
+        *self == BendMake::Smooth
+    }
+
+    /// The sections of a body that turns by `turn`: how far round each lies, and how many times
+    /// farther from the axis of the turn its points lie than those of the profile. Between two of
+    /// them the body is straight: the seams of straight pieces lie halfway each turn, and are
+    /// larger than the profile as they are cut at a slant.
+    fn sections(self, turn: f64) -> Vec<(f64, f64)> {
+        let pieces = |most: f64| ((turn / most - 1e-9).ceil() as usize).max(1);
+        let seams = match self {
+            BendMake::Smooth => {
+                let steps = pieces(BEND_STEP);
+                return (0..=steps).map(|s| (turn * s as f64 / steps as f64, 1.0)).collect();
+            }
+            BendMake::Segments => pieces(GORE),
+            BendMake::Mitre => 1,
+        };
+        let each = turn / seams as f64;
+        let mut all = vec![(0.0, 1.0)];
+        all.extend((0..seams).map(|s| (each * (s as f64 + 0.5), 1.0 / (each / 2.0).cos())));
+        all.push((turn, 1.0));
+        all
+    }
 }
 
 impl Bend {
     /// A bend with a centre-line radius of once the profile's size.
     pub fn of(role: crate::element::LinearRole) -> Self {
-        Self { radius: 1.0, role }
+        Self { radius: 1.0, role, make: BendMake::Smooth }
     }
 }
 
@@ -234,17 +353,109 @@ pub struct Tee {
     /// fitting's branch.
     pub length: f64,
     pub role: crate::element::LinearRole,
+    /// How the branch leaves the run it ends on. A branch that is not square to that run leaves
+    /// it as it comes, whatever this says.
+    #[serde(default, skip_serializing_if = "TeeMake::is_straight")]
+    pub make: TeeMake,
+    /// A branch that leans along the run does so against its direction, not with it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub turned: bool,
 }
 
-impl Tee {
-    /// A tee whose branch is 100 mm long.
-    pub fn of(role: crate::element::LinearRole) -> Self {
-        Self { length: 0.1, role }
+/// How the branch of a tee leaves the run it ends on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TeeMake {
+    /// Square to it, of one size.
+    #[default]
+    Straight,
+    /// The same, on a collar set on the run.
+    Saddle,
+    /// Widening to one side, as far as the branch is long.
+    Shoe,
+    /// Widening all round, half as far as the branch is long.
+    Cone,
+    /// At 45° to it, up to where the branch's own run begins.
+    Wye,
+}
+
+impl TeeMake {
+    pub const ALL: [TeeMake; 5] = [TeeMake::Straight, TeeMake::Saddle, TeeMake::Shoe, TeeMake::Cone, TeeMake::Wye];
+
+    fn is_straight(&self) -> bool {
+        *self == TeeMake::Straight
+    }
+
+    /// Whether it looks one way along the run, so that it can be turned to the other.
+    pub fn leans(self) -> bool {
+        matches!(self, TeeMake::Shoe | TeeMake::Wye)
     }
 }
 
-/// The most one piece of a bend turns (radians): 15°.
+/// How far the collar of a saddle reaches past the branch, and how thick it is (metres).
+const COLLAR: (f64, f64) = (0.03, 0.003);
+
+impl Tee {
+    /// A tee whose branch is 100 mm long and leaves the run straight.
+    pub fn of(role: crate::element::LinearRole) -> Self {
+        Self { length: 0.1, role, make: TeeMake::Straight, turned: false }
+    }
+}
+
+/// A cap on an open end of a run of a building service (metres). It is a connection of the one
+/// run, which it closes within the run's own length.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Cap {
+    /// How much of the run's end the fitting is.
+    pub length: f64,
+    /// Whether it closes the end of the run; else its start.
+    pub at_end: bool,
+    pub role: crate::element::LinearRole,
+}
+
+impl Cap {
+    /// A cap 20 mm long on the run's end.
+    pub fn of(role: crate::element::LinearRole) -> Self {
+        Self { length: 0.02, at_end: true, role }
+    }
+
+    /// The end of the run it closes.
+    pub fn end(&self) -> MemberEnd {
+        if self.at_end { MemberEnd::End } else { MemberEnd::Start }
+    }
+}
+
+/// What cap `c` does to `run`: the run stops short by the length of the cap, which fills the
+/// outline of its profile from there to its end.
+pub(crate) fn cap(run: &Member, c: &Cap) -> Result<JoinResult, Refusal> {
+    if !(c.length.is_finite() && c.length > crate::LINEAR_TOLERANCE) {
+        return Err(Refusal::NotPositive);
+    }
+    if c.length >= run.length - crate::LINEAR_TOLERANCE {
+        return Err(Refusal::TooShortForFitting);
+    }
+    let which = c.end();
+    let (at, into) = run.end_of(which);
+    let stop = Plane { point: at + into * c.length, normal: -into };
+    // (the cap ends where the run does: its other plane looks the other way)
+    let inner = Plane { point: stop.point, normal: into };
+    let filled = Profile::new(run.profile.outer().to_vec(), Vec::new())?;
+    let solid = match which {
+        MemberEnd::Start => Solid::sweep_between(&filled, &run.axes, run.square_end(which), inner),
+        MemberEnd::End => Solid::sweep_between(&filled, &run.axes, inner, run.square_end(which)),
+    }?;
+    let mut result = JoinResult::default();
+    result.trims.push((0, which, stop));
+    result.parts.push(PartSolid { class: c.role.fitting_class(), solid, material: None });
+    Ok(result)
+}
+
+/// The most a bend turns from one section of its body to the next (radians): 15°.
 pub const BEND_STEP: f64 = std::f64::consts::PI / 12.0;
+
+/// The most one straight piece of a segmented bend is turned from the piece before it (radians):
+/// 30°, so three seams in a quarter turn.
+pub const GORE: f64 = std::f64::consts::PI / 6.0;
 
 /// A fin plate's sizes (metres). Editable geometric defaults, not a checked structural design.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -336,6 +547,32 @@ pub struct JoinResult {
     pub additions: Vec<(usize, Solid)>,
     /// The join's own parts (plates, bolts, welds).
     pub parts: Vec<PartSolid>,
+    /// Its bolts and anchors, for a schedule of them.
+    pub bolts: Vec<Bolt>,
+}
+
+impl JoinResult {
+    /// Adds `bolt`, holding what is between `from` and `to` along `dir` through `at`.
+    pub(crate) fn fasten(&mut self, bolt: Bolt, at: DVec3, dir: DVec3, from: f64, to: f64) -> Result<(), Refusal> {
+        self.parts.push(bolt::part(&bolt, at, dir, from, to)?);
+        self.bolts.push(bolt);
+        Ok(())
+    }
+
+    /// A bolt of diameter `d` through what is between `from` and `to`, of the usual class; a
+    /// plain rod for a diameter no bolt has.
+    fn bolted(&mut self, d: f64, at: DVec3, dir: DVec3, from: f64, to: f64) -> Result<(), Refusal> {
+        match Bolt::for_grip(d, to - from, Grade::default(), (true, true), None) {
+            Some(bolt) => self.fasten(bolt, at, dir, from, to),
+            None => self.rod(d, at, dir, from - BOLT_OUT, to + BOLT_OUT),
+        }
+    }
+
+    fn rod(&mut self, d: f64, at: DVec3, dir: DVec3, from: f64, to: f64) -> Result<(), Refusal> {
+        let axes = Axes::new(at + dir * from, dir.any_orthonormal_vector(), dir)?;
+        self.parts.push(PartSolid { class: bolt::CLASS, solid: Solid::extrude(&Profile::circle(d)?, &axes, to - from)?, material: Some(STEEL.to_string()) });
+        Ok(())
+    }
 }
 
 /// What a join of `kind` does to `members`, all in one frame. A mitre and a butt take two
@@ -446,12 +683,20 @@ fn end_plate(first: &Member, second: &Member, plate: &EndPlate, result: &mut Joi
     let body = Solid::extrude(&Profile::new(outline, holes)?, &axes, plate.thickness)?;
     result.parts.push(PartSolid { class: "IfcPlate", solid: body, material: steel() });
     // the bolts, through the plate and into the first member, which gets their holes
-    let bolt = Profile::circle(plate.bolt)?;
     let hole = Profile::circle(plate.hole)?;
     for c in spots {
         let at = face.point + u * c.x + v * c.y;
         let into = Axes::new(at - n * BOLT_IN, u, n)?;
-        result.parts.push(PartSolid { class: "IfcMechanicalFastener", solid: Solid::extrude(&bolt, &into, BOLT_IN + plate.thickness + BOLT_OUT)?, material: steel() });
+        // through a flange or a wall, or a hand deep into a solid member
+        let grip = crate::connector::steel_under(first, at, n);
+        if grip > 0.0 && grip < BOLT_IN - 0.005 {
+            result.bolted(plate.bolt, at, n, -grip, plate.thickness)?;
+        } else {
+            match bolt::ending(plate.bolt, BOLT_IN, plate.thickness, Grade::default(), true) {
+                Some(b) => result.fasten(b, at, n, -BOLT_IN, plate.thickness)?,
+                None => result.rod(plate.bolt, at, n, -BOLT_IN, plate.thickness + BOLT_OUT)?,
+            }
+        }
         result.removals.push((0, Solid::extrude(&hole, &into, BOLT_IN + 0.005)?));
     }
     // the welds that hold the second on the plate
@@ -521,12 +766,10 @@ fn fin_plate(first: &Member, second: &Member, plate: &FinPlate, result: &mut Joi
     let steel = || Some(STEEL.to_string());
     result.parts.push(PartSolid { class: "IfcPlate", solid: Solid::extrude(&Profile::new(outline, holes)?, &axes, plate.thickness)?, material: steel() });
     // the bolts: through the web and the plate, their heads and nuts past both
-    let bolt = Profile::circle(plate.bolt)?;
     let hole = Profile::circle(plate.hole)?;
     for c in spots {
         let at = axes.point(c);
-        let through = Axes::new(at - across * (2.0 * web + BOLT_OUT), n, across)?;
-        result.parts.push(PartSolid { class: "IfcMechanicalFastener", solid: Solid::extrude(&bolt, &through, 2.0 * web + plate.thickness + 2.0 * BOLT_OUT)?, material: steel() });
+        result.bolted(plate.bolt, at, across, -2.0 * web, plate.thickness)?;
         let drilled = Axes::new(at - across * (2.0 * web + 0.005), n, across)?;
         result.removals.push((1, Solid::extrude(&hole, &drilled, 2.0 * web + 0.01)?));
     }
@@ -602,12 +845,10 @@ fn gusset(first: &Member, second: &Member, plate: &Gusset, result: &mut JoinResu
     let steel = || Some(STEEL.to_string());
     result.parts.push(PartSolid { class: "IfcPlate", solid: Solid::extrude(&Profile::new(outline, holes)?, &axes, plate.thickness)?, material: steel() });
     // the bolts: through the brace's web (or the whole of a hollow brace) and the plate
-    let bolt = Profile::circle(plate.bolt)?;
     let hole = Profile::circle(plate.hole)?;
     for c in spots {
         let at = axes.point(c);
-        let through = Axes::new(at - w * (2.0 * side + BOLT_OUT), into, w)?;
-        result.parts.push(PartSolid { class: "IfcMechanicalFastener", solid: Solid::extrude(&bolt, &through, 2.0 * side + plate.thickness + 2.0 * BOLT_OUT)?, material: steel() });
+        result.bolted(plate.bolt, at, w, -2.0 * side, plate.thickness)?;
         let drilled = Axes::new(at - w * (2.0 * side + 0.005), into, w)?;
         result.removals.push((1, Solid::extrude(&hole, &drilled, 2.0 * side + 0.01)?));
     }
@@ -712,6 +953,26 @@ pub(crate) fn nearly_in_line(first: &Member, second: &Member, turn: f64) -> Resu
     Ok(((e0, e1), (q0 + q1) / 2.0, along))
 }
 
+/// As [`in_line`], also for two members drawn with a joint of at most `apart` between their ends (a
+/// column on a bed of mortar): the point is then the first's end, and last comes how wide that
+/// joint is, zero where they meet.
+pub(crate) fn over_a_joint(first: &Member, second: &Member, apart: f64) -> Result<((MemberEnd, MemberEnd), DVec3, DVec3, f64), Refusal> {
+    let near = match in_line(first, second) {
+        Ok((ends, p, n)) => return Ok((ends, p, n, 0.0)),
+        Err(why) => why,
+    };
+    let ends = [MemberEnd::Start, MemberEnd::End];
+    for (e0, e1) in ends.iter().flat_map(|&p| ends.iter().map(move |&s| (p, s))) {
+        let ((q0, into0), (q1, n)) = (first.end_of(e0), second.end_of(e1));
+        let between = q1 - q0;
+        let wide = between.dot(n);
+        if into0.cross(n).length() < 1e-6 && into0.dot(n) < 0.0 && wide > 0.0 && wide < apart + 1e-6 && (between - n * wide).length() < JOIN_TOLERANCE {
+            return Ok(((e0, e1), q0, n, wide));
+        }
+    }
+    Err(near)
+}
+
 /// A splice of two members in one line: each stops a plate's thickness short of where they meet;
 /// the two plates, as large as the larger profile and `margin` more on every side, lie against
 /// each other; two rows of bolts sit in the margin past the profile's height (an I's flanges),
@@ -752,11 +1013,8 @@ fn splice(first: &Member, second: &Member, plate: &EndPlate, result: &mut JoinRe
     for from in [p - n * plate.thickness, p] {
         result.parts.push(PartSolid { class: "IfcPlate", solid: Solid::extrude(&outline, &Axes::new(from, u, n)?, plate.thickness)?, material: steel() });
     }
-    let bolt = Profile::circle(plate.bolt)?;
     for c in spots {
-        let at = p + u * c.x + v * c.y;
-        let through = Axes::new(at - n * (plate.thickness + BOLT_OUT), u, n)?;
-        result.parts.push(PartSolid { class: "IfcMechanicalFastener", solid: Solid::extrude(&bolt, &through, 2.0 * (plate.thickness + BOLT_OUT))?, material: steel() });
+        result.bolted(plate.bolt, p + u * c.x + v * c.y, n, -plate.thickness, plate.thickness)?;
     }
     // each member welded to its own plate
     let (at, into) = axis_on(first, e0, p - n * plate.thickness, n);
@@ -802,11 +1060,12 @@ fn base_plate(first: &Member, second: &Member, plate: &BasePlate, result: &mut J
     let steel = || Some(STEEL.to_string());
     result.parts.push(PartSolid { class: "IfcPlate", solid: Solid::extrude(&Profile::new(outline.clone(), holes)?, &Axes::new(foot + n * plate.grout, u, n)?, plate.thickness)?, material: steel() });
     result.parts.push(PartSolid { class: "IfcBuildingElementPart", solid: Solid::extrude(&Profile::new(outline, Vec::new())?, &Axes::new(foot, u, n)?, plate.grout)?, material: Some(GROUT.to_string()) });
-    let anchor = Profile::circle(plate.bolt)?;
     for c in spots {
         let at = foot + u * c.x + v * c.y;
-        let through = Axes::new(at - n * plate.length, u, n)?;
-        result.parts.push(PartSolid { class: "IfcMechanicalFastener", solid: Solid::extrude(&anchor, &through, plate.length + lift + BOLT_OUT)?, material: steel() });
+        match bolt::anchor(plate.bolt, plate.length, lift, Grade::default(), true) {
+            Some(b) => result.fasten(b, at, n, -plate.length, lift)?,
+            None => result.rod(plate.bolt, at, n, -plate.length, lift + BOLT_OUT)?,
+        }
     }
     // the column welded to its plate
     let (at, into) = axis_on(second, which, foot + n * lift, n);
@@ -815,7 +1074,8 @@ fn base_plate(first: &Member, second: &Member, plate: &BasePlate, result: &mut J
 }
 
 /// A bend between `first` and `second`, whose nearest ends meet: both stop where the bend's arc
-/// leaves their axis, and the fitting follows the arc in straight pieces of the first's profile.
+/// leaves their axis, and the fitting is the first's profile turned along the arc: one body, its
+/// sections as large as the runs they meet.
 fn bend(first: &Member, second: &Member, b: &Bend, result: &mut JoinResult) -> Result<(), Refusal> {
     if !(b.radius.is_finite() && b.radius >= 0.5) {
         return Err(Refusal::NotPositive);
@@ -846,37 +1106,108 @@ fn bend(first: &Member, second: &Member, b: &Bend, result: &mut JoinResult) -> R
         outlet += to * length;
         let x = glam::DQuat::from_axis_angle(axis, turn) * first.axes.x;
         let inlet = Member { axes: Axes::new(t1, x, to)?, length, profile: first.profile.clone() };
-        transition_body(&inlet, second, t1, outlet, b.role, result)?;
+        transition_body(&inlet, second, (t1, outlet, to), &Offset::sections(None), b.role, result)?;
     }
     result.trims.push((0, e0, Plane { point: t0, normal: from }));
     result.trims.push((1, e1, Plane { point: outlet, normal: -to }));
     let centre = t0 + inward * radius;
-    let turned = |v: DVec3, angle: f64| glam::DQuat::from_axis_angle(axis, angle) * v;
-    let pieces = ((turn / BEND_STEP).ceil() as usize).max(1);
-    let step = turn / pieces as f64;
     // the profile keeps the side it shows in the first member: its frame runs with the member
-    let with = if e0 == MemberEnd::End { 1.0 } else { -1.0 };
-    for k in 0..pieces {
-        let (a0, a1) = (step * k as f64, step * (k + 1) as f64);
-        let (p0, p1) = (centre + turned(t0 - centre, a0), centre + turned(t0 - centre, a1));
-        let middle = (a0 + a1) / 2.0;
-        let axes = Axes::new(p0, turned(first.axes.x, middle), turned(from, middle) * with)?;
-        let (start, end) = (Plane { point: p0, normal: -turned(from, a0) }, Plane { point: p1, normal: turned(from, a1) });
-        let solid = if with > 0.0 { Solid::sweep_between(&first.profile, &axes, start, end) } else { Solid::sweep_between(&first.profile, &axes, end, start) }?;
-        result.parts.push(PartSolid { class: b.role.fitting_class(), solid, material: None });
-    }
+    let with = e0 == MemberEnd::End;
+    let solid = revolved(&first.profile, &Axes { origin: t0, ..first.axes }, with, centre, axis, &b.make.sections(turn))?;
+    result.parts.push(PartSolid { class: b.role.fitting_class(), solid, material: None });
     Ok(())
+}
+
+/// `profile` in the frame `at` turned round the line through `centre` along `axis`: one closed
+/// body with a flat section at each of `at_turns` (see [`BendMake::sections`]). `with`: the turn sets off
+/// along the frame's `z`, else against it. What of the profile lies on the axis stays where it
+/// is, so a bend whose inner side is a sharp corner closes there; a profile that reaches past the
+/// axis is refused.
+fn revolved(profile: &Profile, at: &Axes, with: bool, centre: DVec3, axis: DVec3, at_turns: &[(f64, f64)]) -> Result<Solid, Refusal> {
+    let steps = at_turns.len() - 1;
+    let outwards = (at.origin - centre).try_normalize().ok_or(Refusal::Degenerate)?;
+    let mut positions: Vec<DVec3> = Vec::new();
+    // per ring of the profile and per section, the number of each of its points
+    let mut rings: Vec<Vec<Vec<u32>>> = Vec::new();
+    for (k, ring) in std::iter::once(profile.outer()).chain(profile.holes().iter().map(|h| &h[..])).enumerate() {
+        // the outline runs round to the left as seen along the turn, a hole to the right
+        let area: f64 = (0..ring.len()).map(|i| ring[i].perp_dot(ring[(i + 1) % ring.len()])).sum();
+        let forward = (area > 0.0) == ((k == 0) == with);
+        let ring: Vec<DVec2> = if forward { ring.to_vec() } else { ring.iter().rev().copied().collect() };
+        let mut sections = vec![Vec::with_capacity(ring.len()); steps + 1];
+        for q in ring {
+            let from = at.origin + at.x * q.x + at.y * q.y - centre;
+            let out = from.dot(outwards);
+            if out < -crate::LINEAR_TOLERANCE {
+                return Err(Refusal::NotPositive);
+            }
+            let still = out < crate::LINEAR_TOLERANCE;
+            for (s, section) in sections.iter_mut().enumerate() {
+                if s > 0 && still {
+                    section.push(positions.len() as u32 - 1);
+                    continue;
+                }
+                section.push(positions.len() as u32);
+                let (turn, farther) = at_turns[s];
+                positions.push(centre + glam::DQuat::from_axis_angle(axis, turn) * (from + outwards * (out * (farther - 1.0))));
+            }
+        }
+        rings.push(sections);
+    }
+    let mut faces = vec![
+        Face { rings: rings.iter().map(|sections| sections[0].iter().rev().copied().collect()).collect() },
+        Face { rings: rings.iter().map(|sections| sections[steps].clone()).collect() },
+    ];
+    for sections in &rings {
+        for pair in sections.windows(2) {
+            let (here, next) = (&pair[0], &pair[1]);
+            for i in 0..here.len() {
+                let j = (i + 1) % here.len();
+                // (an edge on the axis makes no side, a point on it a side of three)
+                let mut side = vec![here[i], here[j], next[j], next[i]];
+                side.dedup();
+                if side.len() > 1 && side.first() == side.last() {
+                    side.pop();
+                }
+                if side.len() >= 3 {
+                    faces.push(Face { rings: vec![side] });
+                }
+            }
+        }
+    }
+    let solid = Solid { positions, faces };
+    solid.check()?;
+    Ok(solid)
 }
 
 /// A tee between `first` (which runs through) and `second`, which ends on its side: the second
 /// stops `length` short of the first's face, and the fitting's branch, of the second's profile,
-/// reaches from that face to the second's end.
+/// reaches from that face to the second's end. Between two hollow profiles the first has a hole
+/// where the branch leaves it, as wide as the branch is inside.
 fn tee(first: &Member, second: &Member, t: &Tee, result: &mut JoinResult) -> Result<(), Refusal> {
     if !(t.length.is_finite() && t.length > crate::LINEAR_TOLERANCE) {
         return Err(Refusal::NotPositive);
     }
     let (which, face) = butt(first, second)?;
     let (_, into) = second.end_of(which);
+    if t.make != TeeMake::Straight && into.dot(-face.normal) > 1.0 - 1e-9 {
+        if t.length >= second.length - crate::LINEAR_TOLERANCE {
+            return Err(Refusal::TooShortForFitting);
+        }
+        result.trims.push((1, which, Plane { point: face.point - face.normal * t.length, normal: face.normal }));
+        return branch(first, second, t, (which, face.point), result);
+    }
+    if let ([_], [bore]) = (first.profile.holes(), second.profile.holes()) {
+        // through the one wall: from the axis of the first to past its face
+        let (_, axis, n) = butt_frame(first, second)?;
+        let bore = Profile::new(bore.clone(), Vec::new())?;
+        let (from, to) = (Plane { point: axis, normal: -n }, Plane { point: face.point + n * (t.length / 2.0), normal: n });
+        let hole = match which {
+            MemberEnd::Start => Solid::sweep_between(&bore, &second.axes, from, to),
+            MemberEnd::End => Solid::sweep_between(&bore, &second.axes, to, from),
+        }?;
+        result.removals.push((0, hole));
+    }
     // along the branch, from the face outwards: how far its axis is from the face to its stop
     let slant = (-face.normal).dot(into).abs().max(1e-9);
     let stop = Plane { point: face.point - face.normal * t.length, normal: face.normal };
@@ -900,12 +1231,114 @@ fn tee(first: &Member, second: &Member, t: &Tee, result: &mut JoinResult) -> Res
     Ok(())
 }
 
+/// The branch of a tee that is not straight, square to `first`, from its face (`at`) to where the
+/// second's `end` stops, and the hole in the first under it.
+fn branch(first: &Member, second: &Member, t: &Tee, (end, at): (MemberEnd, DVec3), result: &mut JoinResult) -> Result<(), Refusal> {
+    let (q, out) = second.end_of(end);
+    let middle = q + out * (at - q).dot(out);
+    let along = if t.turned { -first.axes.z } else { first.axes.z };
+    let across = out.cross(along);
+    // how far the middle of the branch lies beside the middle of the run, and how wide that is
+    let beside = (middle - at).dot(across);
+    let side = DVec2::new(across.dot(first.axes.x), across.dot(first.axes.y));
+    let width = |ring: &[DVec2]| ring.iter().map(|p| p.dot(side).abs()).fold(0.0, f64::max);
+    let radius = first.radius();
+    let rim = first.profile.outer();
+    let round = rim.len() >= 8 && rim.iter().all(|p| (p.length() - radius).abs() < radius * 1e-5);
+    // how far the face of a round run lies below its top, at a place across it
+    let below = |v: f64| if round { radius - (radius * radius - (v + beside).powi(2)).max(0.0).sqrt() } else { 0.0 };
+    // a ring of the branch's profile, round to the left as seen from its run: along and across
+    let flat = |ring: &[DVec2]| -> Vec<DVec2> {
+        let mut ring: Vec<DVec2> = ring.iter().map(|q| second.axes.x * q.x + second.axes.y * q.y).map(|d| DVec2::new(d.dot(along), d.dot(across))).collect();
+        if (0..ring.len()).map(|i| ring[i].perp_dot(ring[(i + 1) % ring.len()])).sum::<f64>() < 0.0 {
+            ring.reverse();
+        }
+        ring
+    };
+    // the same ring where it stands on the run, no wider than `limit` allows
+    let foot = |ring: &[DVec2], limit: f64| -> Vec<DVec2> {
+        let far = ring.iter().fold(DVec2::splat(1e-9), |far, p| far.max(p.abs()));
+        let grown = |p: DVec2, by: f64| {
+            let wide = p + p / far * by;
+            let most = limit.max((p.y + beside).abs());
+            DVec2::new(wide.x, (wide.y + beside).clamp(-most, most) - beside)
+        };
+        ring.iter()
+            .map(|&p| match t.make {
+                TeeMake::Straight => p,
+                TeeMake::Saddle => grown(p, COLLAR.0),
+                TeeMake::Cone => grown(p, t.length / 2.0),
+                TeeMake::Shoe => p + DVec2::X * (t.length * (p.x / far.x).max(0.0)),
+                TeeMake::Wye => p + DVec2::X * (t.length + below(p.y)),
+            })
+            .collect()
+    };
+    let outer = flat(second.profile.outer());
+    let base = foot(&outer, width(rim));
+    // it has to stand on the run
+    let start = (middle - first.start()).dot(first.axes.z);
+    let reach = base.iter().map(|p| start + along.dot(first.axes.z) * p.x);
+    if reach.clone().fold(f64::INFINITY, f64::min) < -crate::LINEAR_TOLERANCE || reach.fold(f64::NEG_INFINITY, f64::max) > first.length + crate::LINEAR_TOLERANCE {
+        return Err(Refusal::TooShortForFitting);
+    }
+    // each ring from the run to the end of the branch: its places, and how high they lie
+    type Section = Vec<(DVec2, f64)>;
+    let on_run = |ring: &[DVec2], height: f64| -> Section { ring.iter().map(|&p| (p, height - below(p.y))).collect() };
+    let level = |ring: &[DVec2], height: f64| -> Section { ring.iter().map(|&p| (p, height)).collect() };
+    let collar = COLLAR.1.min(t.length / 2.0);
+    let mut rings: Vec<Vec<Section>> = vec![if t.make == TeeMake::Saddle {
+        vec![on_run(&base, 0.0), on_run(&base, collar), on_run(&outer, collar), level(&outer, t.length)]
+    } else {
+        vec![on_run(&base, 0.0), level(&outer, t.length)]
+    }];
+    for hole in second.profile.holes() {
+        let hole = flat(hole);
+        // (the collar of a saddle lies round the branch only)
+        let inner = if t.make == TeeMake::Saddle { hole.clone() } else { foot(&hole, first.profile.holes().first().map_or(f64::INFINITY, |h| width(h))) };
+        if let ([_], [_]) = (first.profile.holes(), second.profile.holes()) {
+            // through the one wall: from the axis of the first to past its face
+            let axes = Axes::new(middle, along, out)?;
+            let depth = (at - first.start()).dot(out);
+            let (from, to) = (Plane { point: middle - out * depth, normal: -out }, Plane { point: middle + out * (t.length / 2.0), normal: out });
+            result.removals.push((0, Solid::sweep_between(&Profile::new(inner.clone(), Vec::new())?, &axes, from, to)?));
+        }
+        rings.push(vec![on_run(&inner, 0.0), level(&hole, t.length)]);
+    }
+    let mut positions: Vec<DVec3> = Vec::new();
+    let mut faces = vec![Face { rings: Vec::new() }, Face { rings: Vec::new() }];
+    for (k, mut sections) in rings.into_iter().enumerate() {
+        if k > 0 {
+            // a hole runs round the other way
+            sections.iter_mut().for_each(|s| s.reverse());
+        }
+        let (first, n) = (positions.len() as u32, sections[0].len() as u32);
+        let top = first + n * (sections.len() as u32 - 1);
+        faces[0].rings.push((first..first + n).rev().collect());
+        faces[1].rings.push((top..top + n).collect());
+        for section in 0..sections.len() as u32 - 1 {
+            for i in 0..n {
+                let (a, b) = (first + n * section + i, first + n * section + (i + 1) % n);
+                faces.push(Face { rings: vec![vec![a, b, b + n]] });
+                faces.push(Face { rings: vec![vec![a, b + n, a + n]] });
+            }
+        }
+        positions.extend(sections.iter().flatten().map(|(p, height)| middle + along * p.x + across * p.y + out * *height));
+    }
+    let solid = Solid { positions, faces };
+    solid.check()?;
+    result.parts.push(PartSolid { class: t.role.fitting_class(), solid, material: None });
+    Ok(())
+}
+
 /// A transition between `first` and `second`, which lie in one line and whose nearest ends meet:
 /// each stops half the fitting's length short, and the fitting goes from the outline of the first
 /// to that of the second. It is hollow when both profiles are (one hole each); else solid.
 fn transition(first: &Member, second: &Member, t: &Transition, result: &mut JoinResult) -> Result<(), Refusal> {
     if !(t.length.is_finite() && t.length > crate::LINEAR_TOLERANCE) {
         return Err(Refusal::NotPositive);
+    }
+    if let Some(offset) = t.offset {
+        return offset_piece(first, second, t, offset, result);
     }
     let ends = [MemberEnd::Start, MemberEnd::End];
     let (e0, e1) = ends
@@ -932,50 +1365,133 @@ fn transition(first: &Member, second: &Member, t: &Transition, result: &mut Join
     let (t0, t1) = (q0 + into0 * half, q1 + into1 * half);
     result.trims.push((0, e0, Plane { point: t0, normal: along }));
     result.trims.push((1, e1, Plane { point: t1, normal: -along }));
-    transition_body(first, second, t0, t1, t.role, result)
+    transition_body(first, second, (t0, t1, along), &Offset::sections(None), t.role, result)
 }
 
-/// Also used by a reducing elbow. The axes of both profiles are taken at
+/// A transition between two runs beside each other: it bridges what lies between their ends, and
+/// takes a piece of each where that is less than its length. Its length is never less than how
+/// far aside it goes, so it slants 45° at most.
+fn offset_piece(first: &Member, second: &Member, t: &Transition, offset: Offset, result: &mut JoinResult) -> Result<(), Refusal> {
+    let line = |m: &Member| (m.end_of(MemberEnd::Start).0, m.end_of(MemberEnd::End).0);
+    let (a, b) = (line(first), line(second));
+    if (a.1 - a.0).cross(b.1 - b.0).length() > 1e-6 * first.length * second.length {
+        return Err(Refusal::NotInLine);
+    }
+    let (e0, e1) = offset_ends(a, b).ok_or(Refusal::NotTouching)?;
+    let ((q0, into0), (q1, into1)) = (first.end_of(e0), second.end_of(e1));
+    let along = -into0;
+    let between = (q1 - q0).dot(along);
+    let aside = (q1 - q0 - along * between).length();
+    let length = t.length.max(aside).max(between);
+    let taken = (length - between) / 2.0;
+    if taken >= first.length - crate::LINEAR_TOLERANCE || taken >= second.length - crate::LINEAR_TOLERANCE {
+        return Err(Refusal::TooShortForFitting);
+    }
+    let (t0, t1) = (q0 + into0 * taken, q1 + into1 * taken);
+    result.trims.push((0, e0, Plane { point: t0, normal: along }));
+    result.trims.push((1, e1, Plane { point: t1, normal: -along }));
+    transition_body(first, second, (t0, t1, along), &Offset::sections(Some(offset)), t.role, result)
+}
+
+/// Also used by a reducing elbow. From the face at `t0` to the one at `t1`, both square to
+/// `along`, over `sections` (see [`Offset::sections`]). The axes of both profiles are taken at
 /// the actual mating faces, independent of which way each run was drawn.
-fn transition_body(first: &Member, second: &Member, t0: DVec3, t1: DVec3, role: crate::LinearRole, result: &mut JoinResult) -> Result<(), Refusal> {
-    let along = (t1 - t0).try_normalize().ok_or(Refusal::TooShortForFitting)?;
+fn transition_body(first: &Member, second: &Member, (t0, t1, along): (DVec3, DVec3, DVec3), sections: &[(f64, f64)], role: crate::LinearRole, result: &mut JoinResult) -> Result<(), Refusal> {
     let frame = Axes::new(t0, first.axes.x, along)?;
-    // a ring of a member's profile at `at`, where the frame's directions meet it
-    let ring = |m: &Member, at: DVec3, outline: &[DVec2]| -> Result<Vec<DVec3>, Refusal> {
-        (0..TRANSITION_SIDES)
-            .map(|k| {
-                let d = DVec2::from_angle(std::f64::consts::TAU * k as f64 / TRANSITION_SIDES as f64);
+    let far = (t1 - t0).dot(along);
+    if far < crate::LINEAR_TOLERANCE {
+        return Err(Refusal::TooShortForFitting);
+    }
+    let aside = t1 - t0 - along * far;
+    // the directions its sides go by: all round, and the corners of both profiles
+    let step = std::f64::consts::TAU / TRANSITION_SIDES as f64;
+    let mut round: Vec<f64> = (0..TRANSITION_SIDES).map(|k| step * k as f64).collect();
+    for m in [first, second] {
+        for ring in std::iter::once(m.profile.outer()).chain(m.profile.holes().iter().map(|h| &h[..])).filter(|ring| ring.len() < TRANSITION_SIDES / 2) {
+            for q in ring {
+                let dir = m.axes.x * q.x + m.axes.y * q.y;
+                round.push(dir.dot(frame.y).atan2(dir.dot(frame.x)).rem_euclid(std::f64::consts::TAU));
+            }
+        }
+    }
+    round.sort_by(f64::total_cmp);
+    round.dedup_by(|a, b| *a - *b < 1e-6);
+    // an open profile (a cable tray) does not reach every way: its outline goes over into the
+    // other's point by point, where both have as many
+    let open = |m: &Member| round.iter().any(|angle| {
+        let d = DVec2::from_angle(*angle);
+        let dir = frame.x * d.x + frame.y * d.y;
+        reach(m.profile.outer(), DVec2::new(dir.dot(m.axes.x), dir.dot(m.axes.y))).is_none()
+    });
+    let by_point = (open(first) || open(second)) && first.profile.holes().is_empty() && second.profile.holes().is_empty();
+    // how far a ring of a member's profile reaches each way
+    let ring = |m: &Member, outline: &[DVec2]| -> Result<Vec<DVec3>, Refusal> {
+        round
+            .iter()
+            .map(|angle| {
+                let d = DVec2::from_angle(*angle);
                 let dir = frame.x * d.x + frame.y * d.y;
                 let own = DVec2::new(dir.dot(m.axes.x), dir.dot(m.axes.y));
-                Ok(at + dir * reach(outline, own).ok_or(Refusal::Degenerate)?)
+                Ok(dir * reach(outline, own).ok_or(Refusal::Degenerate)?)
             })
             .collect()
     };
-    let mut positions = ring(first, t0, first.profile.outer())?;
-    positions.extend(ring(second, t1, second.profile.outer())?);
-    let n = TRANSITION_SIDES as u32;
-    let mut rings: Vec<Vec<u32>> = vec![(0..n).collect()];
+    let mut outlines = vec![if by_point { point_by_point(first, second, along)? } else { (ring(first, first.profile.outer())?, ring(second, second.profile.outer())?) }];
     if let ([h0], [h1]) = (first.profile.holes(), second.profile.holes()) {
-        positions.extend(ring(first, t0, h0)?);
-        positions.extend(ring(second, t1, h1)?);
-        rings.push((0..n).rev().map(|i| 2 * n + i).collect());
+        outlines.push((ring(first, h0)?, ring(second, h1)?));
     }
-    // ring i lies at the first's end, i + n at the second's
+    let n = outlines[0].0.len() as u32;
+    let last = sections.len() as u32 - 1;
+    let mut positions = Vec::with_capacity(outlines.len() * sections.len() * n as usize);
+    let mut rings: Vec<Vec<u32>> = Vec::new();
+    for (from, to) in &outlines {
+        // (a hole runs round the other way)
+        let start = positions.len() as u32;
+        rings.push(if rings.is_empty() { (start..start + n).collect() } else { (start..start + n).rev().collect() });
+        for (s, out) in sections {
+            let at = t0 + along * (far * s) + aside * *out;
+            positions.extend(from.iter().zip(to).map(|(a, b)| at + a.lerp(*b, *s)));
+        }
+    }
+    // point i of a ring lies at the first's end, i + n * last at the second's
     let mut faces = vec![
         Face { rings: rings.iter().map(|r| r.iter().rev().copied().collect()).collect() },
-        Face { rings: rings.iter().map(|r| r.iter().map(|i| i + n).collect()).collect() },
+        Face { rings: rings.iter().map(|r| r.iter().map(|i| i + n * last).collect()).collect() },
     ];
     for r in &rings {
-        for k in 0..r.len() {
-            let (a, b) = (r[k], r[(k + 1) % r.len()]);
-            faces.push(Face { rings: vec![vec![a, b, b + n]] });
-            faces.push(Face { rings: vec![vec![a, b + n, a + n]] });
+        for section in 0..last {
+            for k in 0..r.len() {
+                let (a, b) = (r[k] + n * section, r[(k + 1) % r.len()] + n * section);
+                faces.push(Face { rings: vec![vec![a, b, b + n]] });
+                faces.push(Face { rings: vec![vec![a, b + n, a + n]] });
+            }
         }
     }
     let solid = Solid { positions, faces };
     solid.check()?;
     result.parts.push(PartSolid { class: role.fitting_class(), solid, material: None });
     Ok(())
+}
+
+/// The outlines of two members from their axes, counter-clockwise seen against `along`, each point
+/// of the one beside the point of the other it goes over into.
+fn point_by_point(first: &Member, second: &Member, along: DVec3) -> Result<(Vec<DVec3>, Vec<DVec3>), Refusal> {
+    let outline = |m: &Member| {
+        let mut points: Vec<DVec3> = m.profile.outer().iter().map(|q| m.axes.x * q.x + m.axes.y * q.y).collect();
+        if m.axes.z.dot(along) < 0.0 {
+            points.reverse();
+        }
+        points
+    };
+    let (a, mut b) = (outline(first), outline(second));
+    if a.len() != b.len() {
+        return Err(Refusal::Degenerate);
+    }
+    // the point to begin with is the one that brings the two nearest to each other
+    let apart = |by: usize| -> f64 { a.iter().zip(b.iter().cycle().skip(by)).map(|(p, q)| p.distance_squared(*q)).sum() };
+    let by = (0..b.len()).min_by(|x, y| apart(*x).total_cmp(&apart(*y))).ok_or(Refusal::Degenerate)?;
+    b.rotate_left(by);
+    Ok((a, b))
 }
 
 /// How far `outline` reaches from the origin in direction `dir` (a unit vector): the farthest
@@ -1291,7 +1807,9 @@ mod tests {
         // the bolts go through both plates, past the profile's height
         let bolt = r.parts.iter().find(|p| p.class == "IfcMechanicalFastener").unwrap();
         let (lo, hi) = bolt.solid.bounds();
-        assert!((lo.x - (4.0 - 0.04)).abs() < 1e-9 && (hi.x - 4.04).abs() < 1e-9, "{lo} {hi}");
+        // M20 × 60: 30 of plates, two washers, a nut and a thread; its head past the second plate
+        assert!((lo.x - (4.018 - 0.06)).abs() < 1e-9 && (hi.x - 4.0305).abs() < 1e-9, "{lo} {hi}");
+        assert_eq!(r.bolts.iter().map(Bolt::name).collect::<Vec<_>>(), ["M20 × 60"; 4]);
         assert!(lo.z.abs().min(hi.z.abs()) > 0.2, "outside the profile: {lo} {hi}");
         assert!(r.removals.is_empty());
         // members at an angle, or apart, are no splice
@@ -1317,9 +1835,10 @@ mod tests {
             assert!((r.parts[0].solid.volume() - (0.36 * 0.36 - 4.0 * hole) * 0.02).abs() < 1e-12);
             assert!((r.parts[1].solid.volume() - 0.36 * 0.36 * 0.03).abs() < 1e-12);
             assert_eq!(r.parts[1].material.as_deref(), Some(GROUT));
-            // an anchor: 400 into what is below, through grout and plate, 25 past for its nut
+            // an anchor M24 × 480: 400 into what is below, through grout and plate, with a washer,
+            // its nut and a thread past that
             let (lo, hi) = r.parts[2].solid.bounds();
-            assert!((lo.z - (top - 0.4)).abs() < 1e-9 && (hi.z - (top + 0.075)).abs() < 1e-9, "{lo} {hi}");
+            assert!((lo.z - (top - 0.4015)).abs() < 1e-9 && (hi.z - (top + 0.0785)).abs() < 1e-9, "{lo} {hi}");
             assert!(r.removals.is_empty() && r.additions.is_empty());
         };
         // on a pile in one line with it

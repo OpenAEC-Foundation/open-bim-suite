@@ -183,12 +183,80 @@ pub mod tests {
     }
 
     #[test]
+    fn a_value_of_a_colour_scheme_takes_the_colour_typed_and_gives_it_back() {
+        let mut app = App::default();
+        app.set_model(model_with_spaces());
+        let level = Arc::<str>::from(app.document.levels()[0].path.as_str());
+        let _ = app.update(Message::NewPlan(level));
+        let plan: Arc<str> = Arc::from(app.document.plans()[0].path.as_str());
+        app.cut_view(&plan);
+        type_in(&mut app, ViewField::ColourScheme, "Name");
+        let filled = |app: &App, colour: [u8; 3]| app.document.view_fills(&plan).filter(|f| f.color == colour).count();
+        let kitchen = app.scheme_rows[&*plan].iter().find(|r| r.value == "Kitchen").expect("a row").clone();
+        let (usual, own) = (kitchen.color, [1, 2, 200]);
+        assert_eq!(filled(&app, usual), kitchen.count + 1, "its rooms and its swatch");
+        assert!(shows(&app, "Kitchen"));
+        // while it is no colour yet the field keeps it, and nothing changes
+        let typed = |app: &mut App, text: &str| drop(app.update(Message::SchemeColour(plan.clone(), "Kitchen".into(), text.into())));
+        typed(&mut app, "#0102c");
+        assert_eq!((app.scheme_colour_text(&plan, &kitchen).as_str(), filled(&app, usual)), ("#0102c", kitchen.count + 1));
+        typed(&mut app, "#0102c8");
+        assert_eq!((filled(&app, usual), filled(&app, own)), (0, kitchen.count + 1));
+        let row = app.scheme_rows[&*plan].iter().find(|r| r.value == "Kitchen").unwrap().clone();
+        assert_eq!(app.scheme_colour_text(&plan, &row), "#0102c8");
+        // it is kept in the file, and is one step to take back
+        assert!(serde_json::to_string(&app.document.ifcx_drawing_nodes()).unwrap().contains("Kitchen"));
+        let _ = app.update(Message::Undo);
+        assert_eq!((filled(&app, usual), filled(&app, own)), (kitchen.count + 1, 0));
+        let _ = app.update(Message::Redo);
+        assert_eq!(filled(&app, own), kitchen.count + 1);
+        // nothing typed: the usual colour
+        typed(&mut app, "");
+        assert_eq!(filled(&app, usual), kitchen.count + 1);
+    }
+
+    #[test]
+    fn the_legend_of_a_colour_scheme_is_a_view_of_its_own_that_goes_on_the_sheet_and_follows_the_plan() {
+        let mut app = App::default();
+        app.set_model(model_with_spaces());
+        let level = Arc::<str>::from(app.document.levels()[0].path.as_str());
+        let _ = app.update(Message::NewPlan(level));
+        let plan = app.document.plans()[0].path.clone();
+        app.cut_view(&plan);
+        let sheet = app.document.add_sheet("Rooms");
+        app.place_on_sheet(&sheet, &plan);
+        type_in(&mut app, ViewField::ColourScheme, "Name");
+        assert_eq!(app.view_field_text(&plan, ViewField::ColourLegend), "beside");
+        type_in(&mut app, ViewField::ColourLegend, "own");
+        // the plan keeps its rooms, the legend has its swatches and its words
+        let legend = app.document.plans().iter().find(|p| p.presentation["legend"]["colours_of"] == plan.as_str()).map(|p| p.path.clone()).expect("a view of its own");
+        assert_eq!((app.document.view_fills(&plan).count(), app.document.view_tags(&plan).len()), (3, 0));
+        assert_eq!((app.document.view_fills(&legend).count(), app.document.view_tags(&legend).len()), (2, 3));
+        // it lies on the sheet of the plan, whole
+        let placed = app.document.sheet(&sheet).unwrap().views.iter().find(|v| v.plan == legend).expect("on the sheet").at;
+        let (lo, hi) = app.document.plan(&legend).unwrap().crop.unwrap();
+        assert!(placed[0] + lo[0] > 0.2 && placed[0] + hi[0] < 0.42 && placed[1] + hi[1] < 0.297, "{placed:?} {lo:?} {hi:?}");
+        assert!(app.document.view_tags(&legend).iter().all(|n| (lo[1]..=hi[1]).contains(&n.at[1])));
+        // another parameter: the legend says that
+        type_in(&mut app, ViewField::ColourScheme, "Department");
+        assert!(app.document.view_tags(&legend).iter().any(|n| n.text.starts_with("Common")));
+        // none at all, and beside the drawing again
+        type_in(&mut app, ViewField::ColourLegend, "none");
+        assert!(app.document.view_tags(&plan).is_empty() && app.document.view_fills(&plan).count() == 3);
+        type_in(&mut app, ViewField::ColourLegend, "beside");
+        assert_eq!(app.document.view_tags(&plan).len(), 3);
+        // taking it away and undoing it brings back what there was
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.view_field_text(&plan, ViewField::ColourLegend), "none");
+    }
+
+    #[test]
     fn the_view_section_has_fields_for_what_can_be_typed() {
         let (mut app, _) = app_with_plan();
-        assert!(shows(&app, "Cut height (m)"));
-        assert!(shows(&app, "View depth (m)"));
+        assert!(shows(&app, "Cut height (mm)"));
+        assert!(shows(&app, "View depth (mm)"));
         let _ = app.update(Message::SelectTab(0));
         assert!(shows(&app, "3D view"));
-        assert!(!shows(&app, "Cut height (m)"), "the 3D view has none");
+        assert!(!shows(&app, "Cut height (mm)"), "the 3D view has none");
     }
 }

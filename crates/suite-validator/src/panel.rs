@@ -15,6 +15,9 @@ pub use commands::CommandsExt;
 pub mod optimizer;
 pub use optimizer::OptimizerExt;
 mod events;
+pub mod grip;
+mod issue_list;
+pub use issue_list::IssueListExt;
 mod report_jobs;
 pub use report_jobs::ReportJobsExt;
 mod run;
@@ -64,13 +67,14 @@ use std::time::Instant;
 
 /// The most clashes and findings a list shows; the reports hold all.
 const SHOWN: usize = 300;
-/// The most clashes a run keeps.
-const MOST_CLASHES: usize = 5000;
 /// The room the box around a finding leaves around its element, as part of the element's own
 /// half diagonal, and no less and no more than these (metres).
 const FINDING_ROOM: f32 = 0.75;
 const FINDING_ROOM_MIN: f32 = 0.5;
 const FINDING_ROOM_MAX: f32 = 3.0;
+/// The least and the most a rule set may ask a run to keep: a list of more than this is not
+/// looked through, and would fill the memory.
+const CLASH_LIMITS: std::ops::RangeInclusive<usize> = 1..=200_000;
 
 pub use crate::app::kinds::validator::collab::State;
 use crate::app::kinds::validator::collab::ClashTold;
@@ -81,11 +85,11 @@ fn asks_checks(set: &RuleSet) -> bool {
     set.model_checks || set.ils || set.rooms.on || !set.ids.is_empty() || set.info_rules.iter().any(|r| r.on && !r.class.trim().is_empty() && !r.property.trim().is_empty()) || set.clashes.iter().any(|r| r.on && !is_clash(r))
 }
 
-/// Whether a test looks for clashes: elements in, too near or above each other. The others (in
+/// Whether a test looks for clashes: elements in, too near, above or in the way of each other. The others (in
 /// sight, steel around frames, a size, something that has to be inside) say how good a model is,
 /// and run with the checks.
 fn is_clash(rule: &ClashRule) -> bool {
-    matches!(rule.kind, ClashKind::Hard | ClashKind::Clearance | ClashKind::Above)
+    matches!(rule.kind, ClashKind::Hard | ClashKind::Clearance | ClashKind::Above | ClashKind::Free)
 }
 
 /// Whether a rule set holds clash tests: its own, pairs of its matrix or pairs of classes (on or
@@ -416,6 +420,11 @@ pub impl State {
         }
     }
 
+    /// The most clashes a run keeps, as the rule set says.
+    fn most_clashes(&self) -> usize {
+        self.rules().map_or(RuleSet::default().clash_limit, |r| r.clash_limit).clamp(*CLASH_LIMITS.start(), *CLASH_LIMITS.end())
+    }
+
     /// Reads the pictures of the viewpoints that were not read yet, and forgets those of
     /// viewpoints that are gone.
     fn refresh_pictures(&mut self) {
@@ -462,6 +471,8 @@ pub impl State {
             self.statuses = STATUSES.iter().map(|&s| Label(s, status_label(s, l))).collect();
             self.priorities = PRIORITIES.iter().map(|&s| Label(s, priority_label(s, l))).collect();
             self.groupings = groupings(l);
+            self.issue_orders = issue_list::issue_orders(l);
+            self.issue_groupings = issue_list::issue_groupings(l);
             self.labelled = Some(l);
         }
         let mut people: Vec<String> = std::iter::once(self.author.clone())
@@ -486,7 +497,7 @@ pub impl State {
         if who != self.filter_people {
             self.filter_people = who;
         }
-        let amounts: Vec<f32> = self.rules().map(|r| r.clashes.iter().map(|c| match c.kind { ClashKind::Hard => c.tolerance_mm, ClashKind::Clearance | ClashKind::Above => c.clearance_mm, ClashKind::Sight => c.sight_m, ClashKind::Frame => c.frame_reach_mm, ClashKind::Measure | ClashKind::Must => 0.0 }).collect()).unwrap_or_default();
+        let amounts: Vec<f32> = self.rules().map(|r| r.clashes.iter().map(|c| match c.kind { ClashKind::Hard => c.tolerance_mm, ClashKind::Clearance | ClashKind::Above | ClashKind::Free => c.clearance_mm, ClashKind::Sight => c.sight_m, ClashKind::Frame => c.frame_reach_mm, ClashKind::Measure | ClashKind::Must => 0.0 }).collect()).unwrap_or_default();
         // what is typed stays as typed while it says the same amount
         let same = |typed: &String, amount: f32| typed.trim().replace(',', ".").parse::<f32>().ok() == Some(amount);
         if amounts.len() != self.amounts.len() || !self.amounts.iter().zip(&amounts).all(|(t, a)| same(t, *a) || t.trim().is_empty() || t.ends_with(['.', ','])) {
@@ -509,6 +520,10 @@ pub impl State {
             if self.room_amounts.len() != 9 || !self.room_amounts.iter().zip(values).all(|(t, v)| same(t, v) || t.trim().is_empty() || t.ends_with(['.', ','])) {
                 self.room_amounts = values.iter().map(|v| v.to_string()).collect();
             }
+        }
+        let limit = self.most_clashes();
+        if self.clash_limit.0 != limit {
+            self.clash_limit = (limit, limit.to_string());
         }
         if let Some(mm) = self.rules().map(|r| r.matrix_tolerance_mm) {
             let typed = &self.matrix_amount;
@@ -539,6 +554,9 @@ pub impl State {
     /// Rows and pending jobs use the element indices of the previous scene.
     fn model_changed_impl(&mut self) {
         self.clash_cut = None;
+        // the solids of the model before are let go, what the tests found between its elements stays
+        // for those that did not change; a run still going keeps its own until it stops
+        self.clash_kept = run::without_solids(&self.clash_kept);
         self.discard_checks();
         self.rerun = (self.clashing || !self.clashes.is_empty() || !self.clashes_aside.is_empty()) && self.clash_set_places().iter().any(|&k| self.rule_sets[k].auto_rerun);
         if self.clashing {
@@ -597,7 +615,7 @@ mod tests {
 
     /// Two boxes as elements 1 and 2 of one layer, the second sunk into the first.
     pub(crate) fn two_blocks() -> Model {
-        let mut layer = Layer { name: "Walls".into(), color: [0.8; 3], positions: Vec::new(), normals: Vec::new(), colors: None, indices: Vec::new(), elements: Vec::new(), props: Vec::new(), hidden: false, points: false, lines: Vec::new(), line_elements: Vec::new(), splats: None, texturing: None };
+        let mut layer = Layer { name: "Walls".into(), color: [0.8; 3], positions: Vec::new(), normals: Vec::new(), colors: None, indices: Vec::new(), elements: Vec::new(), props: Vec::new(), hidden: false, points: false, lines: Vec::new(), inside: Vec::new(), line_elements: Vec::new(), splats: None, texturing: None };
         for (id, lo, hi) in [(1u64, [0.0f32, 0.0, 0.0], [4.0f32, 0.2, 3.0]), (2, [1.0, -1.0, 1.0], [1.3, 1.0, 1.3])] {
             let first = layer.indices.len() as u32;
             let base = (layer.positions.len() / 3) as u32;
@@ -727,7 +745,7 @@ mod tests {
     #[test]
     fn a_sign_behind_a_wall_is_out_of_sight() {
         // a room of 8 × 6 m; a wall across it at x = 4; a sign at x = 7 on the far side wall
-        let mut layer = Layer { name: "L".into(), color: [0.8; 3], positions: Vec::new(), normals: Vec::new(), colors: None, indices: Vec::new(), elements: Vec::new(), props: Vec::new(), hidden: false, points: false, lines: Vec::new(), line_elements: Vec::new(), splats: None, texturing: None };
+        let mut layer = Layer { name: "L".into(), color: [0.8; 3], positions: Vec::new(), normals: Vec::new(), colors: None, indices: Vec::new(), elements: Vec::new(), props: Vec::new(), hidden: false, points: false, lines: Vec::new(), inside: Vec::new(), line_elements: Vec::new(), splats: None, texturing: None };
         let boxes: [(u64, &str, &str, [f32; 3], [f32; 3]); 3] = [(1, "IfcSpace", "0.01", [0.0, 0.0, 0.0], [8.0, 6.0, 3.0]), (2, "IfcWall", "Wand", [4.0, 0.0, 0.0], [4.1, 6.0, 3.0]), (3, "IfcBuildingElementProxy", "Vluchtwegbord", [7.9, 2.8, 2.2], [7.95, 3.2, 2.4])];
         for (id, class, name, lo, hi) in boxes {
             let first = layer.indices.len() as u32;
@@ -759,7 +777,7 @@ mod tests {
     fn a_frame_test_finds_the_steel_missing_around_windows_and_doors() {
         // a sandwich wall along x with a window (posts and a lintel, no sill) and a door (nothing
         // around it); a window in a brick wall is not tested
-        let mut layer = Layer { name: "L".into(), color: [0.8; 3], positions: Vec::new(), normals: Vec::new(), colors: None, indices: Vec::new(), elements: Vec::new(), props: Vec::new(), hidden: false, points: false, lines: Vec::new(), line_elements: Vec::new(), splats: None, texturing: None };
+        let mut layer = Layer { name: "L".into(), color: [0.8; 3], positions: Vec::new(), normals: Vec::new(), colors: None, indices: Vec::new(), elements: Vec::new(), props: Vec::new(), hidden: false, points: false, lines: Vec::new(), inside: Vec::new(), line_elements: Vec::new(), splats: None, texturing: None };
         let boxes: [(u64, &str, &str, [f32; 3], [f32; 3]); 8] = [
             (1, "IfcWall", "Sandwichpaneel 120", [0.0, 0.0, 0.0], [6.0, 0.135, 3.0]),
             (2, "IfcWindow", "Raam", [1.0, 0.03, 1.0], [1.9, 0.1, 2.8]),

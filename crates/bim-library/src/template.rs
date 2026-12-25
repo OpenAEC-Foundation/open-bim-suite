@@ -43,6 +43,9 @@ use serde_json::{json, Value};
 /// The attribute of a view template's node.
 pub const VIEW_TEMPLATE: &str = "openaec::viewtemplate";
 
+/// The key of the template the sheet of a prefab unit of a framed system is laid out by.
+pub const UNIT_SHEET: &str = "fabrication-wood-element";
+
 /// The design phases of a Dutch building project, as the standard task description (DNR-STB)
 /// has them, and the permit application between the final and the technical design.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -203,10 +206,26 @@ pub enum SheetPart {
     BarSchedule,
     /// The list of what is cast in.
     CastInSchedule,
+    /// Of a prefab unit of a framed system: square on, cut upright, cut level.
+    Front,
+    Upright,
+    Level,
+    /// Its timber and boards, how much that is, all the units, and the notes.
+    MaterialList,
+    Quantities,
+    UnitList,
+    Notes,
+    /// A QR code with what the unit is, or that opens its page.
+    Code,
+    /// Nothing: what follows in the row stands a column further.
+    Empty,
 }
 
 impl SheetPart {
-    pub const ALL: [SheetPart; 6] = [SheetPart::Plan, SheetPart::LongSection, SheetPart::CrossSection, SheetPart::Isometric, SheetPart::BarSchedule, SheetPart::CastInSchedule];
+    pub const ALL: [SheetPart; 15] = [
+        SheetPart::Plan, SheetPart::LongSection, SheetPart::CrossSection, SheetPart::Isometric, SheetPart::BarSchedule, SheetPart::CastInSchedule,
+        SheetPart::Front, SheetPart::Upright, SheetPart::Level, SheetPart::MaterialList, SheetPart::Quantities, SheetPart::UnitList, SheetPart::Notes, SheetPart::Code, SheetPart::Empty,
+    ];
 
     /// Its name in Dutch and in English.
     pub fn name(self, lang: Lang) -> &'static str {
@@ -217,6 +236,15 @@ impl SheetPart {
             SheetPart::Isometric => ("isometrie", "isometric view"),
             SheetPart::BarSchedule => ("buigstaat", "bar schedule"),
             SheetPart::CastInSchedule => ("instortstaat", "cast-in schedule"),
+            SheetPart::Front => ("vooraanzicht", "front view"),
+            SheetPart::Upright => ("verticale doorsnede", "upright section"),
+            SheetPart::Level => ("horizontale doorsnede", "level section"),
+            SheetPart::MaterialList => ("materiaalstaat", "material list"),
+            SheetPart::Quantities => ("hoeveelhedenstaat", "quantities"),
+            SheetPart::UnitList => ("elementenoverzicht", "list of elements"),
+            SheetPart::Notes => ("renvooi", "notes"),
+            SheetPart::Code => ("QR-code", "QR code"),
+            SheetPart::Empty => ("leeg", "empty"),
         };
         if lang == Lang::Nl { nl } else { en }
     }
@@ -224,6 +252,12 @@ impl SheetPart {
     /// Whether it is a table, else a view of the piece.
     pub fn is_schedule(self) -> bool {
         matches!(self, SheetPart::BarSchedule | SheetPart::CastInSchedule)
+    }
+
+    /// Whether only the sheet of a prefab unit has it.
+    pub fn of_unit(self) -> bool {
+        use SheetPart::*;
+        matches!(self, Front | Upright | Level | MaterialList | Quantities | UnitList | Notes | Code)
     }
 }
 
@@ -242,9 +276,18 @@ pub struct SheetLayout {
     pub label_bars: bool,
     #[serde(default)]
     pub label_cast_in: bool,
+    /// What its QR code opens: an address with `{project}`, `{element}` and `{drawing}` in it;
+    /// empty: the code says itself what the unit is.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub address: String,
 }
 
 impl SheetLayout {
+    /// Whether it is the sheet of a prefab unit, not of an assembly.
+    pub fn of_unit(&self) -> bool {
+        self.rows.iter().flatten().any(|p| p.of_unit())
+    }
+
     /// The parts in words, the rows apart by a slash: "plan, isometric view / long section".
     pub fn text(&self, lang: Lang) -> String {
         self.rows.iter().map(|row| row.iter().map(|part| part.name(lang)).collect::<Vec<_>>().join(", ")).collect::<Vec<_>>().join(" / ")
@@ -258,7 +301,7 @@ impl SheetLayout {
         let rows: Option<Vec<Vec<SheetPart>>> = text.split('/').map(words).filter(|row| !row.is_empty()).map(|row| row.iter().map(|w| part(w)).collect()).collect();
         let rows = rows.filter(|rows| !rows.is_empty())?;
         let all: Vec<SheetPart> = rows.iter().flatten().copied().collect();
-        (0..all.len()).all(|k| !all[..k].contains(&all[k])).then_some(rows)
+        (0..all.len()).all(|k| all[k] == SheetPart::Empty || !all[..k].contains(&all[k])).then_some(rows)
     }
 }
 
@@ -299,6 +342,9 @@ pub struct ViewTemplate {
     pub dimensions: bool,
     #[serde(default)]
     pub levels: bool,
+    /// A view made new of its kind of drawing follows it from the start.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub for_new: bool,
     /// The key of the drawing set that annotates it, when it has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drawing_set: Option<String>,
@@ -474,6 +520,7 @@ pub fn starter() -> Vec<ViewTemplate> {
             rules,
             dimensions: phase >= Final,
             levels: phase >= Final && key != "detail",
+            for_new: false,
             drawing_set: drawing_set.map(str::to_string),
             sheet: None,
         }
@@ -509,6 +556,7 @@ fn layers() -> Vec<ViewTemplate> {
         rules,
         dimensions: true,
         levels: true,
+        for_new: false,
         drawing_set: None,
         sheet: None,
     };
@@ -525,9 +573,9 @@ fn layers() -> Vec<ViewTemplate> {
     let hatched = || Look { hatched: Some(true), ..Look::default() };
     use SheetPart::*;
     // a piece as it is made: measured in chains, and what is cast in labelled
-    let made = |rows: Vec<Vec<SheetPart>>| Some(SheetLayout { rows, chains: true, label_bars: false, label_cast_in: true });
+    let made = |rows: Vec<Vec<SheetPart>>| Some(SheetLayout { rows, chains: true, label_cast_in: true, ..SheetLayout::default() });
     // the bars in it: labelled, with the whole sizes of the piece
-    let bars_in = |rows: Vec<Vec<SheetPart>>| Some(SheetLayout { rows, chains: false, label_bars: true, label_cast_in: false });
+    let bars_in = |rows: Vec<Vec<SheetPart>>| Some(SheetLayout { rows, label_bars: true, ..SheetLayout::default() });
     let sheet = |of: ViewTemplate, sheet: Option<SheetLayout>| ViewTemplate { sheet, ..of };
     let formwork = || vec![rule("reinforcement", "wapening", "reinforcement", &BARS, hidden())];
     // (the bars are what it is about: the concrete round them is thin and not hatched)
@@ -545,6 +593,25 @@ fn layers() -> Vec<ViewTemplate> {
         rule("openings", "deuren en ramen", "doors and windows", &["IfcDoor", "IfcWindow"], Look { hatched: Some(false), ..shown() }),
     ]);
     architecture.names = Names::new("bouwkundig", "architectural", "Architektur", "architecture");
+    // the piles are what it is about: the foundation on them in outline, and nothing else
+    let mut piles = drawing("structure-pile-plan", "structure", "palenplan", "pile plan", "pile-plan", 100, vec![
+        rule("piles", "palen", "piles", &["IfcPile"], Look { hatched: Some(false), ..pens("0.5", "0.5") }),
+        rule("foundation", "fundering", "foundation", &["IfcFooting"], Look { hatched: Some(false), ..pens("0.25", "0.18") }),
+    ]);
+    let coded = |cut: &str, beyond: &str| Rule {
+        filter: Filter { classes: vec!["IfcBeam".into(), "IfcSlab".into()], codes: vec!["11".into(), "13".into(), "16".into()], ..Filter::default() },
+        ..rule("foundation-by-code", "funderingsbalken en -platen", "foundation beams and slabs", &[], Look { hatched: Some(false), ..pens(cut, beyond) })
+    };
+    piles.rules.push(coded("0.25", "0.18"));
+    (piles.otherwise.hidden, piles.for_new) = (true, true);
+    // the foundation as it is cut or seen, on piles, with what stands on it thin
+    let mut foundation = drawing("structure-foundation-plan", "structure", "funderingsplattegrond", "foundation plan", "foundation-plan", 50, vec![
+        rule("foundation", "fundering", "foundation", &["IfcFooting"], pens("0.5", "0.35")),
+        rule("piles", "palen", "piles", &["IfcPile"], Look { hatched: Some(false), ..pens("0.25", "0.18") }),
+        rule("above", "wat op de fundering staat", "what stands on the foundation", &["IfcWall", "IfcColumn", "IfcSlab"], Look { hatched: Some(false), ..pens("0.25", "0.13") }),
+    ]);
+    foundation.rules.insert(0, coded("0.5", "0.35"));
+    (foundation.otherwise.hidden, foundation.for_new) = (true, true);
     let mut plan = drawing("architecture-plan", "architecture", "plattegrond", "floor plan", "floor-plan", 50, Vec::new());
     plan.drawing_set = Some("architectural-plan-50".into());
     vec![
@@ -561,6 +628,8 @@ fn layers() -> Vec<ViewTemplate> {
             rule("openings", "deuren, ramen en vliesgevels", "doors, windows and curtain walls", &["IfcDoor", "IfcWindow", "IfcCurtainWall", "IfcPlate"], faint()),
         ]),
         drawing("structure-plan", "structure", "plattegrond", "plan", "structural-plan", 50, Vec::new()),
+        piles,
+        foundation,
         drawing("structure-section", "structure", "doorsnede", "section", "section", 50, Vec::new()),
         drawing("structure-detail", "structure", "detail", "detail", "structural-detail", 10, Vec::new()),
         layer("services", "general", "installaties", "MEP", faint(), vec![
@@ -589,6 +658,11 @@ fn layers() -> Vec<ViewTemplate> {
         // a hull: a floor with walls round it, watertight, that floats
         layer("fabrication-prefab-concrete-hull", "fabrication-prefab-concrete", "betonbak", "concrete hull", shown(), vec![
             rule("above", "wat op de bak staat", "what stands on the hull", &["IfcRoof", "IfcCovering", "IfcCurtainWall", "IfcDoor", "IfcWindow"], hidden()),
+            // (its walls and floors of building systems, not the concrete of the hull itself)
+            Rule {
+                filter: Filter { classes: vec!["IfcWall".into(), "IfcSlab".into()], property: Some(("Building system".into(), String::new())), ..Filter::default() },
+                ..rule("systems-above", "bouwsystemen op de bak", "building systems on the hull", &[], hidden())
+            },
         ]),
         sheet(layer("fabrication-prefab-concrete-hull-formwork", "fabrication-prefab-concrete-hull", "vormtekening", "formwork drawing", shown(), formwork()), made(vec![vec![Plan, Isometric, CastInSchedule], vec![LongSection, CrossSection]])),
         sheet(layer("fabrication-prefab-concrete-hull-reinforcement", "fabrication-prefab-concrete-hull", "wapeningstekening", "reinforcement drawing", shown(), reinforcement()), bars_in(vec![vec![Plan, Isometric, BarSchedule], vec![LongSection, CrossSection]])),
@@ -597,6 +671,13 @@ fn layers() -> Vec<ViewTemplate> {
             rule("panels", "elementen en beplating", "panels and sheathing", &["IfcWall", "IfcSlab", "IfcRoof", "IfcPlate", "IfcCovering"], pens("0.35", "0.18")),
             rule("connections", "verbindingsmiddelen", "fixings", &["IfcFastener", "IfcMechanicalFastener", "IfcDiscreteAccessory"], pens("0.25", "0.18")),
         ]), made(vec![vec![Plan, Isometric], vec![LongSection, CrossSection]])),
+        // a prefab unit as the workshop makes it: its drawings to the left, its lists to the right
+        sheet(layer(UNIT_SHEET, "fabrication-wood", "elementtekening", "element drawing", shown(), Vec::new()), made(vec![
+            vec![Upright, Front, MaterialList, Code],
+            vec![Empty, Level, Quantities, UnitList],
+            vec![Empty, Empty, Isometric],
+            vec![Empty, Empty, Notes],
+        ])),
     ]
 }
 
@@ -655,6 +736,12 @@ mod tests {
         assert_eq!(keys("fabrication-prefab-concrete"), ["fabrication-prefab-concrete-formwork", "fabrication-prefab-concrete-reinforcement"]);
         assert_eq!(keys("fabrication-steel"), ["fabrication-steel"]);
         assert!(keys("architecture").is_empty());
+        // the sheet of a prefab unit is no drawing of an assembly; an empty place may come twice
+        assert_eq!(keys("fabrication-wood"), ["fabrication-wood"]);
+        let unit = library.template_known(UNIT_SHEET).unwrap().sheet.clone().unwrap();
+        assert!(unit.of_unit() && unit.rows.iter().flatten().any(|p| *p == SheetPart::Code));
+        assert!(unit.text(Lang::Nl).starts_with("verticale doorsnede, vooraanzicht, materiaalstaat, QR-code / leeg, horizontale doorsnede, hoeveelhedenstaat"));
+        assert_eq!([Lang::Nl, Lang::En].map(|lang| SheetLayout::rows_of(&unit.text(lang))), [Some(unit.rows.clone()), Some(unit.rows.clone())]);
         // both show the piece from a corner; the bars are on the second alone
         let drawings = library.sheet_templates("fabrication-prefab-concrete-hull");
         for (t, bars) in drawings.iter().zip([false, true]) {
@@ -805,4 +892,24 @@ mod tests {
         assert!(template.look(&furniture).hidden && template.look(&wall) == before.0);
     }
 
+    #[test]
+    fn a_pile_plan_shows_the_piles_and_the_foundation_and_a_library_says_what_new_views_follow() {
+        let mut library = crate::Library::starter();
+        let pile = |library: &crate::Library| library.template_for_new("pile-plan");
+        assert_eq!(pile(&library).as_deref(), Some("structure-pile-plan"));
+        assert_eq!(library.template_for_new("floor-plan"), None, "a floor plan is drawn as it was");
+        let look = |key: &str, element: &Described| layered_look(&crate::Library::starter().template_pile(key), element);
+        assert!(!look("structure-pile-plan", &element("IfcPile")).hidden && !look("structure-pile-plan", &element("IfcFooting")).hidden);
+        assert!(["IfcWall", "IfcSlab", "IfcFurniture"].iter().all(|class| look("structure-pile-plan", &element(class)).hidden));
+        let raft = Described { code: "13.2".into(), ..element("IfcSlab") };
+        assert!(!look("structure-pile-plan", &raft).hidden);
+        assert!(!look("structure-foundation-plan", &element("IfcWall")).hidden && look("structure-foundation-plan", &element("IfcFurniture")).hidden);
+        // the library's own copy says itself whether it is for new views
+        let own = library.view_templates.iter_mut().find(|t| t.key == "structure-pile-plan").expect("the starter library has it");
+        own.for_new = false;
+        let own = own.clone();
+        assert_eq!(pile(&library), None);
+        library.view_templates.push(ViewTemplate { key: "ours".into(), for_new: true, ..own });
+        assert_eq!(pile(&library).as_deref(), Some("ours"));
+    }
 }

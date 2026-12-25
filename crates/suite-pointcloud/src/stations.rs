@@ -21,6 +21,9 @@ use std::path::{Path, PathBuf};
 /// How far ahead of the eye the camera looks when it stands where a scanner stood (metres).
 pub const REACH: f32 = 3.0;
 
+/// How far a photo may colour points, to choose from (metres).
+const REACHES: [crate::Amount; 5] = [crate::Amount(5, "m"), crate::Amount(10, "m"), crate::Amount(20, "m"), crate::Amount(50, "m"), crate::Amount(100, "m")];
+
 /// What the file says about its stations and photos.
 pub fn read(file: &Path) -> Result<Found, String> {
     let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -200,6 +203,16 @@ pub impl App {
         }
         let marks = if self.cloud.stations.marks { K::Secondary } else { K::Quiet };
         card = card.push(w::button(look, l.text("In de 3D-weergave tonen", "Show in the 3D view"), marks, D::Compact, None, Some(go(Event::StationMarks))));
+        if crate::photo_colour::has_photos(found) {
+            let reach = self.cloud.settings.reach;
+            card = card
+                .push(w::property_row(
+                    look,
+                    l.text("Een foto kleurt punten tot", "A photo colours points up to"),
+                    w::select(look, &REACHES[..], Some(crate::Amount(reach, "m")), move |a: crate::Amount| go(Event::Set(crate::Setting::Reach(a.0))), D::Compact),
+                ))
+                .push(w::button(look, l.text("Punten met fotokleur exporteren…", "Export points in photo colour…"), K::Secondary, D::Compact, None, (!self.meshing).then(|| go(Event::Export(crate::Export::Photos)))));
+        }
         let picked = self.cloud.stations.picked.as_ref().filter(|(file, _)| *file == cloud.file).map(|(_, i)| *i);
         let mut list = column![].spacing(2);
         for (i, station) in found.list.iter().enumerate().take(200) {

@@ -19,8 +19,10 @@ use crate::{Category, Editor, Item, LibrariesMessage, Shelf, Source};
 use crate::app::type_follow::{linear_links, use_note, TypeRef};
 use crate::app::{App, Message, FONT, FONT_BOLD};
 use crate::theme::Palette;
+use crate::free_shape;
+use glam::DVec2;
 use bim_library::profile::{steel, steel_profiles};
-use bim_library::{Lang, Library, LibraryError, LinearRole, LinearType, ProfileShape, Series, SteelProfile};
+use bim_library::{Lang, Library, LibraryError, LinearRole, LinearType, PileKind, PileSymbol, ProfileShape, Series, SteelProfile};
 use iced::widget::text::Wrapping;
 use openaec_ui::design::a11y::menu::pick_list;
 use openaec_ui::design::a11y::action::button;
@@ -109,6 +111,33 @@ pub fn retype(library: &mut Library, id: &str, at: usize, typed: &str) -> Result
             t.profile = profile;
             t.designation = None;
         }
+    })
+}
+
+/// Changes the corners of the free shape of type `id`.
+fn reshape(library: &mut Library, id: &str, reshape: impl FnOnce(&mut Vec<Vec<DVec2>>) -> Option<()>) -> Result<(), LibraryError> {
+    let no = || LibraryError::BadProfile("corner".into());
+    let mut rings = free_shape::rings(&library.linear_type(id).ok_or(LibraryError::NoKey)?.profile);
+    reshape(&mut rings).ok_or_else(no)?;
+    let profile = free_shape::of_rings(rings).ok_or_else(no)?;
+    change(library, id, |t| {
+        t.profile = profile;
+        t.designation = None;
+    })
+}
+
+/// A square opening more in `shape`, a fifth of its smaller side, where it fits: the middle first.
+fn with_opening(shape: &ProfileShape) -> Option<ProfileShape> {
+    let size = shape.size();
+    [0.2, 0.1, 0.05].into_iter().find_map(|part| {
+        let half = ((size.min_element() * part * 500.0).round() / 1000.0).max(0.001);
+        let mut places: Vec<DVec2> = (1..12).flat_map(|i| (1..12).map(move |j| DVec2::new(f64::from(i) / 12.0 - 0.5, f64::from(j) / 12.0 - 0.5) * size)).collect();
+        places.sort_by(|a, b| a.length().total_cmp(&b.length()));
+        places.into_iter().find_map(|at| {
+            let mut rings = free_shape::rings(shape);
+            rings.push([(-half, -half), (half, -half), (half, half), (-half, half)].map(|(x, y)| at + DVec2::new(x, y)).to_vec());
+            free_shape::of_rings(rings).filter(|next| next.check().is_ok())
+        })
     })
 }
 
@@ -242,6 +271,10 @@ pub impl App {
     /// What a message does: nothing to tell about (`None`), or a change that was taken or refused.
     fn profile_apply(&mut self, message: ProfileMessage) -> Option<Result<(), LibraryError>> {
         let picked = self.profile_view.picked.clone();
+        // a corner is picked of a free shape only
+        if !picked.as_deref().and_then(|id| self.library.linear_type(id)).is_some_and(|t| matches!(t.profile, ProfileShape::Polygon { .. })) {
+            self.profile_view.corner = None;
+        }
         match message {
             ProfileMessage::Open(role) => {
                 let view = &mut self.profile_view;
@@ -278,6 +311,8 @@ pub impl App {
             ProfileMessage::Bearing(bears) => picked.as_deref().map(|id| change(&mut self.library, id, |t| t.delivery.load_bearing = bears)),
             ProfileMessage::External(external) => picked.as_deref().map(|id| change(&mut self.library, id, |t| t.delivery.is_external = external)),
             ProfileMessage::FireRating(typed) => picked.as_deref().map(|id| change(&mut self.library, id, |t| t.delivery.fire_rating = Some(typed.trim().to_string()).filter(|rating| !rating.is_empty()))),
+            ProfileMessage::PileKind(kind) => picked.as_deref().map(|id| change(&mut self.library, id, |t| t.pile = kind)),
+            ProfileMessage::Symbol(symbol) => picked.as_deref().map(|id| change(&mut self.library, id, |t| t.symbol = symbol)),
             ProfileMessage::Named(name) => picked.as_deref().map(|id| change(&mut self.library, id, |t| t.name = (!name.trim().is_empty()).then_some(name))),
             ProfileMessage::Role(role) => picked.as_deref().map(|id| change(&mut self.library, id, |t| t.role = role).map(|()| {
                 // the page follows the type to its role, unless it shows the steel table
@@ -288,7 +323,9 @@ pub impl App {
             })),
             ProfileMessage::Material(key) => picked.as_deref().map(|id| change(&mut self.library, id, |t| t.material = key)),
             ProfileMessage::Definition(definition) => picked.as_deref().map(|id| {
-                let next = self.library.linear_type(id).filter(|t| t.profile.ifc().0 != definition).and_then(|t| like(&t.profile, definition));
+                self.profile_view.corner = None;
+                let free = |t: &LinearType| matches!(t.profile, ProfileShape::Polygon { .. });
+                let next = self.library.linear_type(id).filter(|t| free(t) || t.profile.ifc().0 != definition).and_then(|t| like(&t.profile, definition));
                 match next {
                     // (it is no profile of the steel table any more)
                     Some(profile) => change(&mut self.library, id, |t| {
@@ -298,6 +335,61 @@ pub impl App {
                     None => Ok(()),
                 }
             }),
+            ProfileMessage::Free => picked.as_deref().map(|id| {
+                let free = self.library.linear_type(id).ok_or(LibraryError::NoKey)?.profile.free()?;
+                self.profile_view.corner = None;
+                change(&mut self.library, id, |t| {
+                    t.profile = free;
+                    t.designation = None;
+                })
+            }),
+            ProfileMessage::PickCorner(ring, at) => {
+                self.profile_view.corner = Some((ring, at));
+                self.profile_view.draft = None;
+                None
+            }
+            ProfileMessage::Corner { ring, at, new, to } => picked.as_deref().map(|id| {
+                reshape(&mut self.library, id, |rings| {
+                    let corners = rings.get_mut(ring)?;
+                    if new && at <= corners.len() {
+                        corners.insert(at, DVec2::from_array(to));
+                    } else {
+                        *corners.get_mut(at)? = DVec2::from_array(to);
+                    }
+                    Some(())
+                })?;
+                self.profile_view.corner = Some((ring, at));
+                Ok(())
+            }),
+            ProfileMessage::RemoveCorner => picked.as_deref().zip(self.profile_view.corner).map(|(id, (ring, at))| {
+                reshape(&mut self.library, id, |rings| {
+                    let corners = rings.get_mut(ring).filter(|corners| at < corners.len())?;
+                    corners.remove(at);
+                    if ring > 0 && corners.len() < 3 {
+                        rings.remove(ring);
+                    }
+                    Some(())
+                })?;
+                self.profile_view.corner = None;
+                Ok(())
+            }),
+            ProfileMessage::AddOpening => picked.as_deref().map(|id| {
+                let shape = &self.library.linear_type(id).ok_or(LibraryError::NoKey)?.profile;
+                let next = with_opening(shape).ok_or_else(|| LibraryError::BadProfile("no room for an opening".into()))?;
+                change(&mut self.library, id, |t| t.profile = next)
+            }),
+            ProfileMessage::Done if self.profile_view.corner.is_some() => match (picked.as_deref(), self.profile_view.corner, self.profile_view.draft.clone()) {
+                // the place of the picked corner, typed from the lower left of the shape
+                (Some(id), Some((ring, at)), Some((axis, typed))) => Some((|| {
+                    let value = taken("", &typed).ok_or_else(|| LibraryError::BadProfile(typed.trim().to_string()))?;
+                    let from = free_shape::corner(&self.library.linear_type(id).ok_or(LibraryError::NoKey)?.profile);
+                    reshape(&mut self.library, id, |rings| {
+                        rings.get_mut(ring)?.get_mut(at)?[axis.min(1)] = from[axis.min(1)] + value;
+                        Some(())
+                    })
+                })()),
+                _ => None,
+            },
             ProfileMessage::Done => match (picked.as_deref(), self.profile_view.draft.clone()) {
                 (Some(id), Some((attribute, typed))) => Some(retype(&mut self.library, id, attribute, &typed)),
                 _ => None,
@@ -413,12 +505,33 @@ pub impl App {
         let (role_name, material_name, profile_name) = (l.text("Rol", "Role"), l.text("Materiaal", "Material"), l.text("Profiel", "Profile"));
         let role = pick_list(roles, role_now, |c: Choice| ProfileMessage::Role(LinearRole::ALL.into_iter().find(|r| r.name() == c.key).unwrap_or(LinearRole::Column))).text_size(12).padding([2, 6]).width(Fill);
         let material = pick_list(materials, material_now, |c: Choice| ProfileMessage::Material(c.key)).text_size(12).padding([2, 6]).width(Fill);
-        let profile = pick_list(ProfileShape::IFC.to_vec(), Some(definition), ProfileMessage::Definition).text_size(12).padding([2, 6]).width(Fill);
+        // the definitions with sizes of their own by IFC's name, and the free shape
+        let free_key = "free";
+        let free_now = matches!(t.profile, ProfileShape::Polygon { .. });
+        let mut definitions: Vec<Choice> = ProfileShape::IFC.iter().map(|name| Choice { key: name.to_string(), label: name.to_string() }).collect();
+        definitions.push(Choice { key: free_key.into(), label: l.text("Vrije vorm", "Free shape").into() });
+        let definition_now = definitions.iter().find(|c| c.key == if free_now { free_key } else { definition }).cloned();
+        let profile = pick_list(definitions, definition_now, |c: Choice| ProfileShape::IFC.into_iter().find(|name| *name == c.key).map_or(ProfileMessage::Free, ProfileMessage::Definition)).text_size(12).padding([2, 6]).width(Fill);
         let mut fields = Column::new()
             .spacing(6)
             .push(stacked(p, role_name, a11y::named(role, Aria::ComboBox, role_name)))
             .push(stacked(p, material_name, a11y::named(material, Aria::ComboBox, material_name)))
             .push(stacked(p, profile_name, a11y::named(profile, Aria::ComboBox, profile_name)));
+        // what a pile plan draws a pile of it with
+        if t.role == LinearRole::Pile {
+            let name = l.text("Soort paal", "Kind of pile");
+            let as_made = Choice { key: String::new(), label: l.text("Volgens materiaal en schacht", "By its material and shaft").into() };
+            let kinds: Vec<Choice> = std::iter::once(as_made).chain(PileKind::ALL.map(|k| Choice { key: k.label(Lang::En).into(), label: k.label(lang).into() })).collect();
+            let now = kinds.iter().find(|c| c.key == t.pile.map_or("", |k| k.label(Lang::En))).cloned();
+            let list = pick_list(kinds, now, |c: Choice| ProfileMessage::PileKind(PileKind::ALL.into_iter().find(|k| k.label(Lang::En) == c.key))).text_size(12).padding([2, 6]).width(Fill);
+            fields = fields.push(stacked(p, name, a11y::named(list, Aria::ComboBox, name)));
+            let name = l.text("Symbool op palenplan", "Symbol on a pile plan");
+            let by_size = Choice { key: String::new(), label: l.text("Volgens de maat", "By its size").into() };
+            let symbols: Vec<Choice> = std::iter::once(by_size).chain(PileSymbol::ALL.map(|s| Choice { key: s.label(Lang::En).into(), label: s.label(lang).into() })).collect();
+            let now = symbols.iter().find(|c| c.key == t.symbol.map_or("", |s| s.label(Lang::En))).cloned();
+            let list = pick_list(symbols, now, |c: Choice| ProfileMessage::Symbol(PileSymbol::ALL.into_iter().find(|s| s.label(Lang::En) == c.key))).text_size(12).padding([2, 6]).width(Fill);
+            fields = fields.push(stacked(p, name, a11y::named(list, Aria::ComboBox, name)));
+        }
         // the attributes of its definition, named as IFC names them
         for (k, (name, value)) in attributes.iter().copied().enumerate() {
             let now = match &view.draft {
@@ -428,6 +541,26 @@ pub impl App {
             let input = a11y::named(text_input("", &now).on_input(move |typed| ProfileMessage::Typed(k, typed)).on_submit(ProfileMessage::Done).size(12).padding([2, 6]), Aria::TextField, name);
             let unit = text(if angle(name) { "°" } else { "mm" }).size(11).color(p.text_muted).width(22);
             fields = fields.push(labelled(p, name, row![input, unit].spacing(4).align_y(Center).into()));
+        }
+        if free_now {
+            let hint = l.text("Sleep een hoek, of het rondje halverwege een zijde voor een nieuwe hoek.", "Drag a corner, or the dot halfway a side for a new corner.");
+            fields = fields.push(text(hint).size(11).color(p.text_muted).wrapping(Wrapping::Word));
+            let place = view.corner.and_then(|(ring, at)| free_shape::rings(&t.profile).get(ring)?.get(at).copied()).map(|q| q - free_shape::corner(&t.profile));
+            if let Some(place) = place {
+                for (k, name) in [l.text("X vanaf links", "X from the left"), l.text("Y vanaf onder", "Y from the bottom")].into_iter().enumerate() {
+                    let now = match &view.draft {
+                        Some((at, typed)) if *at == k => typed.clone(),
+                        _ => shown("", place[k], lang),
+                    };
+                    let input = a11y::named(text_input("", &now).on_input(move |typed| ProfileMessage::Typed(k, typed)).on_submit(ProfileMessage::Done).size(12).padding([2, 6]), Aria::TextField, name);
+                    fields = fields.push(labelled(p, name, row![input, text("mm").size(11).color(p.text_muted).width(22)].spacing(4).align_y(Center).into()));
+                }
+            }
+            let act = |label: &'static str, message: Option<ProfileMessage>| button(text(label).size(12).color(p.text_secondary)).padding([3, 8]).style(move |_, s| p.row_button(s)).on_press_maybe(message);
+            fields = fields.push(row![act(l.text("Hoek verwijderen", "Remove corner"), place.map(|_| ProfileMessage::RemoveCorner)), act(l.text("Gat toevoegen", "Add opening"), Some(ProfileMessage::AddOpening))].spacing(4).wrap());
+        } else {
+            let label = l.text("Bewerken als vrije vorm", "Edit as a free shape");
+            fields = fields.push(a11y::named(button(text(label).size(12).color(p.text_secondary)).padding([3, 8]).style(move |_, s| p.row_button(s)).on_press(ProfileMessage::Free), Aria::Button, label));
         }
         if let Ok(props) = t.profile.props() {
             fields = fields.push(text(format!("A {:.1} cm² · Iy {:.0} cm⁴ · Iz {:.0} cm⁴", props.area * 1e4, props.iu * 1e8, props.iv * 1e8)).size(11).color(p.text_secondary));
@@ -447,10 +580,18 @@ pub impl App {
             let refused = l.text("Niet overgenomen: het profiel zou dan niet meer kloppen.", "Not taken: the profile would no longer hold together.");
             text(format!("{refused} ({why})")).size(11).color(p.accent).wrapping(Wrapping::Word)
         });
+        // a free shape is worked on in its drawing
+        let drawing: Element<'_, ProfileMessage> = if free_now {
+            let [r, g, b] = library.material(&t.material).map_or([95, 100, 110], |m| m.colour);
+            let editor = free_shape::ShapeEditor { rings: free_shape::rings(&t.profile), size: t.profile.size(), picked: view.corner, fill: iced::Color::from_rgb8(r, g, b), palette: p };
+            iced::widget::canvas(editor).width(Fill).height(260).into()
+        } else {
+            profile_outline(p, &t.profile, library.material(&t.material), 130.0)
+        };
         let pane: Column<'_, ProfileMessage> = column![
             text(title).size(14).font(FONT_BOLD).color(p.text).wrapping(Wrapping::Word),
             text(format!("{class} · {predefined}")).size(11).color(p.text_muted),
-            profile_outline(p, &t.profile, library.material(&t.material), 130.0),
+            drawing,
             fields,
             row![act(l.text("Dupliceren", "Duplicate"), ProfileMessage::Duplicate), act(l.text("Verwijderen", "Remove"), ProfileMessage::Remove), Space::new().width(Fill)].spacing(4),
         ]

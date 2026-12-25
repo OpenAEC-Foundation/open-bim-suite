@@ -1,5 +1,5 @@
 // Copies the resolved viewport frame into iced's render target, with the ambient shadows of
-// the model where they are on.
+// the model and those of the sun where they are on.
 
 struct BlitParams {
     // xy: top-left of the viewport in target pixels
@@ -12,14 +12,44 @@ struct BlitParams {
     // the depth shading of point clouds: x on (1), y how strong, z the distance of the
     // neighbours it compares with (pixels)
     cloud: vec4<f32>,
+    // the shadows of the sun: from the frame back to the world, and from the world to the view
+    // from the sun
+    back: mat4x4<f32>,
+    from_sun: mat4x4<f32>,
+    // xyz: towards the sun, w: on (1)
+    sun: vec4<f32>,
+    // x: the size of a texel of its depth (metres), y: how deep it looks (metres), z: the height
+    // of the ground, w: the frame holds linear colours (1) or encoded ones (0)
+    sun_view: vec4<f32>,
 };
 
 @group(0) @binding(0) var frame: texture_2d<f32>;
 @group(0) @binding(1) var<uniform> blit: BlitParams;
 // the depth of the model's opaque surfaces, drawn once more for the shadows
-@group(0) @binding(2) var depth: texture_depth_2d;
+@group(0) @binding(2) var depth: texture_2d<f32>;
 // the same with the points of the clouds drawn over it
-@group(0) @binding(3) var cloud_depth: texture_depth_2d;
+@group(0) @binding(3) var cloud_depth: texture_2d<f32>;
+// how far the opaque surfaces lie from the sun
+@group(0) @binding(4) var sun_depth: texture_2d<f32>;
+// WebGL 2 reads a depth only through a sampler that does not filter
+@group(0) @binding(5) var pixels: sampler;
+
+// The middle of a pixel of a texture of a size.
+fn middle(p: vec2<i32>, size: vec2<u32>) -> vec2<f32> {
+    return (vec2<f32>(p) + vec2<f32>(0.5)) / vec2<f32>(size);
+}
+
+fn depth_at(p: vec2<i32>) -> f32 {
+    return textureSampleLevel(depth, pixels, middle(p, textureDimensions(depth)), 0.0).x;
+}
+
+fn cloud_depth_at(p: vec2<i32>) -> f32 {
+    return textureSampleLevel(cloud_depth, pixels, middle(p, textureDimensions(cloud_depth)), 0.0).x;
+}
+
+fn sun_depth_at(p: vec2<i32>) -> f32 {
+    return textureSampleLevel(sun_depth, pixels, middle(p, textureDimensions(sun_depth)), 0.0).x;
+}
 
 @vertex
 fn vs_blit(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
@@ -40,7 +70,7 @@ fn distance_of(d: f32) -> f32 {
 // overhangs and behind what stands in front. Opposite points are taken in pairs, so a flat
 // surface seen at a slant stays as it is.
 fn shadow(p: vec2<i32>) -> f32 {
-    let d = textureLoad(depth, p, 0);
+    let d = depth_at(p);
     if (d >= 1.0) {
         return 0.0;
     }
@@ -59,7 +89,7 @@ fn shadow(p: vec2<i32>) -> f32 {
         let step = vec2<f32>(cos(angle), sin(angle)) * r;
         for (var side = -1; side <= 1; side = side + 2) {
             let q = clamp(p + vec2<i32>(step * f32(side)), vec2<i32>(0, 0), last);
-            let other = distance_of(textureLoad(depth, q, 0));
+            let other = distance_of(depth_at(q));
             sum = sum + clamp((z - other) / blit.reach.y, -1.0, 1.0);
         }
     }
@@ -75,13 +105,90 @@ fn dome(p: vec2<i32>, d: f32) -> f32 {
     for (var k = 0; k < 8; k = k + 1) {
         let angle = f32(k) * 0.7853982;
         let q = clamp(p + vec2<i32>(round(vec2<f32>(cos(angle), sin(angle)) * blit.cloud.z)), vec2<i32>(0, 0), last);
-        let other = textureLoad(cloud_depth, q, 0);
+        let other = cloud_depth_at(q);
         // the background is no neighbour: an edge against it stays as it is
         if (other < 1.0) {
             sum = sum + max(0.0, z - log2(distance_of(other)));
         }
     }
     return 1.0 - exp(-sum / 8.0 * blit.cloud.y);
+}
+
+// The point of the world drawn at a pixel, at a depth.
+fn world_at(p: vec2<i32>, d: f32) -> vec3<f32> {
+    let size = vec2<f32>(textureDimensions(depth));
+    let at = (vec2<f32>(p) + vec2<f32>(0.5)) / size;
+    let h = blit.back * vec4<f32>(at.x * 2.0 - 1.0, 1.0 - at.y * 2.0, d, 1.0);
+    return h.xyz / h.w;
+}
+
+// The step along a surface from a pixel to the one beside it, on the side where the surface goes
+// on (the nearer in depth).
+fn step_along(p: vec2<i32>, d: f32, w: vec3<f32>, by: vec2<i32>) -> vec3<f32> {
+    let last = vec2<i32>(textureDimensions(depth)) - vec2<i32>(1, 1);
+    let a = clamp(p + by, vec2<i32>(0, 0), last);
+    let b = clamp(p - by, vec2<i32>(0, 0), last);
+    let da = depth_at(a);
+    let db = depth_at(b);
+    if (any(b == p) || abs(da - d) < abs(db - d)) {
+        if (any(a != p)) {
+            return world_at(a, da) - w;
+        }
+    }
+    return w - world_at(b, db);
+}
+
+// How much light a pixel is left with where the sun does not reach it (1: it does). What faces
+// away from the sun has no light of it to lose. Where nothing is drawn the ground is.
+fn sunlit(p: vec2<i32>) -> f32 {
+    let d = depth_at(p);
+    let start = world_at(p, 0.0);
+    var w = vec3<f32>(0.0);
+    var n = vec3<f32>(0.0, 0.0, 1.0);
+    if (d < 1.0) {
+        w = world_at(p, d);
+        n = cross(step_along(p, d, w, vec2<i32>(1, 0)), step_along(p, d, w, vec2<i32>(0, 1)));
+        let long = length(n);
+        if (long < 1e-12) {
+            return 1.0;
+        }
+        n = n / long;
+        if (dot(n, start - w) < 0.0) {
+            n = -n;
+        }
+    } else {
+        let ray = world_at(p, 0.999) - start;
+        let t = (blit.sun_view.z - start.z) / ray.z;
+        if (ray.z >= 0.0 || t <= 0.0) {
+            return 1.0;
+        }
+        w = start + ray * t;
+    }
+    let faces = dot(n, blit.sun.xyz);
+    if (faces < 0.02) {
+        return 1.0;
+    }
+    // off the surface a little, or it would shade itself
+    let c = blit.from_sun * vec4<f32>(w + n * blit.sun_view.x * 1.5, 1.0);
+    if (abs(c.x) >= 1.0 || abs(c.y) >= 1.0) {
+        return 1.0;
+    }
+    let size = vec2<i32>(textureDimensions(sun_depth));
+    let at = vec2<i32>(floor(vec2<f32>(c.x * 0.5 + 0.5, 0.5 - c.y * 0.5) * vec2<f32>(size)));
+    let near = c.z - (0.002 + blit.sun_view.x * 0.5 / max(faces, 0.2)) / blit.sun_view.y;
+    var hidden = 0.0;
+    for (var i = -1; i <= 1; i = i + 1) {
+        for (var k = -1; k <= 1; k = k + 1) {
+            let q = clamp(at + vec2<i32>(i, k), vec2<i32>(0, 0), size - vec2<i32>(1, 1));
+            let other = sun_depth_at(q);
+            if (other < 1.0 && other < near) {
+                hidden = hidden + 1.0 / 9.0;
+            }
+        }
+    }
+    // the light without the sun over that with it, as `shade` in scene.wgsl has them
+    let left = mix(1.0, 0.46 / (0.46 + 0.55 * faces), hidden);
+    return select(pow(left, 1.0 / 2.2), left, blit.sun_view.w > 0.5);
 }
 
 @fragment
@@ -91,14 +198,18 @@ fn fs_blit(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     // a point of a cloud lies in front of the surfaces at its pixel
     var point = false;
     if (blit.cloud.x > 0.5) {
-        let d = textureLoad(cloud_depth, p, 0);
-        point = d < 1.0 && d < textureLoad(depth, p, 0);
+        let d = cloud_depth_at(p);
+        point = d < 1.0 && d < depth_at(p);
         if (point) {
             return vec4<f32>(color.rgb * (1.0 - dome(p, d)), color.a);
         }
     }
-    if (blit.ambient.x < 0.5) {
-        return color;
+    var light = 1.0;
+    if (blit.sun.w > 0.5) {
+        light = sunlit(p);
     }
-    return vec4<f32>(color.rgb * (1.0 - shadow(p)), color.a);
+    if (blit.ambient.x > 0.5) {
+        light = light * (1.0 - shadow(p));
+    }
+    return vec4<f32>(color.rgb * light, color.a);
 }

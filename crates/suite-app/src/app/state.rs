@@ -10,13 +10,36 @@ pub struct ModelEntry {
     /// The discipline and the party that made it (typed; kept in the project).
     pub discipline: String,
     pub party: String,
+    /// When its file was written last as it was read (none where there is no file), and whether
+    /// it was written again since.
+    pub written: Option<std::time::SystemTime>,
+    pub newer: bool,
+}
+
+/// When the file at `path` was written last.
+fn written(path: &std::path::Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
 
 impl ModelEntry {
     pub fn new(model: Arc<Model>, first_layer: usize) -> Self {
         let layers = first_layer..first_layer + model.layers.len();
         let layer_visibility = model.layers.iter().map(|layer| !layer.hidden).collect();
-        Self { model, visible: true, layers, layer_visibility, placed: origin::Placed::default(), discipline: String::new(), party: String::new() }
+        let written = written(&model.path);
+        Self { model, visible: true, layers, layer_visibility, placed: origin::Placed::default(), discipline: String::new(), party: String::new(), written, newer: false }
+    }
+
+    /// Looks whether its file was written again since it was read. (One that is away for a
+    /// moment, as while another program writes it, says nothing.)
+    pub fn look_at_file(&mut self) {
+        if let (Some(then), Some(now)) = (self.written, written(&self.model.path)) {
+            self.newer = then != now;
+        }
+    }
+
+    /// Its file as it is now is what is open: this program wrote it.
+    pub fn file_is_read(&mut self) {
+        (self.written, self.newer) = (written(&self.model.path), false);
     }
 }
 
@@ -133,6 +156,10 @@ pub struct App {
     /// Where Save (Ctrl+S) writes without asking: the file or project saved to, or opened as a
     /// project, last.
     pub save_target: Option<SaveTarget>,
+    /// The IFCX file the project came from, as it was opened or last saved: a save goes into it
+    /// and keeps what others wrote there. A save under way fills in its own; another project
+    /// gets another.
+    pub opened: Arc<std::sync::Mutex<Option<export::ifcx_keep::Opened>>>,
     pub viewport_size: (f32, f32),
     /// The last press was a finger's, not the mouse's: the hint shows the touch gestures.
     pub fingers: bool,
@@ -187,6 +214,7 @@ pub struct App {
     pub explorer_open: [bool; 7],
     /// The explorer's tab shown.
     pub explorer_tab: ExplorerTab,
+    pub element_tree: crate::app::common::element_tree::TreeState,
     /// The project's library: materials, layered build-ups and linear types.
     pub library: bim_library::Library,
     /// The Library tab's open groups and pick.
@@ -218,6 +246,11 @@ pub struct App {
     pub sheet_pan: [f64; 2],
     /// The cut of every floor plan placed on a sheet, by the plan's path.
     pub cuts: std::collections::HashMap<String, Arc<crate::drawing::Cut>>,
+    /// What the colour scheme of each floor plan last coloured, a row to a value.
+    pub scheme_rows: std::collections::HashMap<String, Vec<crate::drawing::colour_fill::Row>>,
+    /// The colour being typed for a value of a plan's scheme: the plan, the value and what is
+    /// typed so far, while that is no colour.
+    pub scheme_typing: Option<(String, String, String)>,
     /// The drawings laid on the levels.
     pub underlays: Vec<crate::underlay::Underlay>,
     /// The layers whose elements were given colours of their own (`color_elements`): the model,
@@ -247,8 +280,12 @@ pub struct App {
     pub(in crate::app) kept_faces: caps::KeptCutFaces,
     /// The views stand in the 3D view on their planes; what they were drawn from, and their names.
     pub views_in_3d: bool,
+    /// The drawings show with thin lines, however wide they are on paper.
+    pub thin_lines: bool,
     /// The 3D view draws ambient shadows (in its shaded styles).
     pub ambient: bool,
+    /// The sun that lights the 3D view and throws its shadows.
+    pub sun: suite_domain::view3d::sun::Sun,
     /// What a drag with each mouse button does in the viewport (kept between sessions).
     pub mouse_buttons: crate::viewport::MouseButtons,
     /// What W, A, S and D do in the 3D view: fly, walk or nothing (a setting).
@@ -302,6 +339,8 @@ pub struct App {
     /// The label tool of a floor plan is on: a click labels the element there (`false`), or every
     /// element of its kind on the level (`true`).
     pub label_tool: Option<bool>,
+    /// A value being typed in the picked label: which label of which plan, its field, the text.
+    pub label_typed: Option<(Arc<str>, usize, crate::document::LabelField, String)>,
     /// The label type the tool makes (its name); empty: the first the document has.
     pub label_type: String,
     pub reference_target: Option<(Arc<str>, usize)>,
@@ -313,8 +352,14 @@ pub struct App {
     pub drawing_on_paper: bool,
     /// The section tool of the sheets is on: two clicks on a floor plan draw a section.
     pub section_tool: bool,
-    /// What is picked on the sheet shown: a placed view or a dimension.
+    /// The line the section tool asks for is where a camera stands and what it looks at.
+    pub camera_tool: bool,
+    /// What is picked on the sheet shown, when that is one thing: a placed view or a dimension.
     pub sheet_pick: Option<paper::SheetPick>,
+    /// All that is picked on the sheet shown, when that is more than one thing.
+    pub sheet_picks: Vec<paper::SheetPick>,
+    /// The field of a sheet's title block being typed into on the sheet, and what it said before.
+    pub title_typing: Option<(std::sync::Arc<str>, bim_library::house::Field, String)>,
     /// The cut height being typed for a floor plan: its path and the text.
     pub cut_edit: Option<(String, String)>,
     /// The view taken from the Views list while the mouse button is down, to drop on a sheet.
@@ -349,6 +394,10 @@ pub struct App {
     /// The lines drawn on the view picked beside `mark_pick` (a box drawn over several): they
     /// count only while that one is a line (see `App::lines_picked`).
     pub more_marks: Vec<usize>,
+    /// The dimensions and texts a selection box took (see `App::marks_picked`).
+    pub boxed_marks: Vec<crate::app::marks::MarkPick>,
+    /// The outlines of what is selected on the view shown, kept until either changes.
+    pub outlines_seen: marks::OutlinesSeen,
     /// Groups of layers opened in the explorer (closed by default).
     pub open_layer_groups: HashSet<String>,
     pub collapsed_view_groups: HashSet<&'static str>,
@@ -362,6 +411,8 @@ pub struct App {
     /// Schedules open in a document tab, in tab order, and the one shown under the viewport.
     pub open_schedules: Vec<usize>,
     pub active_schedule: Option<usize>,
+    /// The schedules put together in the project, as they were last worked out.
+    pub own_tables: super::common::own_schedules::OwnTables,
     /// The table of the shown schedule: scrolled offset and height (logical pixels).
     pub schedule_scroll: (f32, f32),
     /// The IFC tab: how the model's IFCX file is built up.
@@ -381,6 +432,7 @@ pub struct App {
     pub buildup_view: crate::app::kinds::library::buildups::BuildUpView,
     /// The material edited on the Library page, and what is being typed of it.
     pub material_view: crate::app::kinds::library::materials::MaterialView,
+    pub price_view: crate::app::kinds::library::prices::PriceView,
     pub code_view: crate::app::kinds::library::codes::CodeView,
     pub object_view: crate::app::kinds::library::objects::ObjectView,
     pub connection_view: crate::app::kinds::library::connections::ConnectionView,
@@ -389,9 +441,13 @@ pub struct App {
     pub online: crate::app::kinds::library::online::OnlineView,
     pub drawing_set_view: crate::app::kinds::library::drawing_sets::DrawingSetView,
     pub view_template_view: crate::app::kinds::library::view_templates::ViewTemplateView,
+    /// The sample building as the template shown there draws it.
+    pub template_samples: crate::app::drawings::template_sample::Drawn,
     /// The house style the project follows: how its sheets and documents look.
     pub house: bim_library::house::HouseStyle,
     pub house_view: crate::app::kinds::library::house::HouseView,
+    /// The house styles kept on this machine, to choose in any project.
+    pub house_styles: Vec<bim_library::house::HouseStyle>,
     /// The linear type edited on the Library page, the role whose types show and what of the
     /// steel table shows.
     pub profile_view: crate::app::kinds::library::profiles::ProfileView,
@@ -426,6 +482,8 @@ pub struct App {
     pub viewport_origin: (f32, f32),
     /// Remote control (the MCP server): listening, and the calls waiting for an answer.
     pub remote: crate::app::kinds::remote::base::RemoteState,
+    /// The agents seen at work when something is made over remote control.
+    pub crew: crate::app::common::crew::Crew,
     /// The exploded view: on or off (the amounts are kept while off, as the section box), the
     /// mode asked for and the amount per axis (percent).
     pub explode_on: bool,
@@ -570,6 +628,7 @@ impl Default for App {
             status: Status::Ready,
             save_schema: export::IfcSchema::default(),
             save_target: None,
+            opened: Arc::default(),
             viewport_size: (1000.0, 700.0),
             fingers: false,
             initial_view: None,
@@ -596,6 +655,7 @@ impl Default for App {
             more_grids: Vec::new(),
             explorer_open: [false, false, true, false, false, false, false],
             explorer_tab: ExplorerTab::Model,
+            element_tree: Default::default(),
             library: bim_library::Library::starter(),
             library_view: crate::app::kinds::library::explorer_tab::LibraryView::default(),
             #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
@@ -613,6 +673,8 @@ impl Default for App {
             sheet_zoom: 1.0,
             sheet_pan: [0.; 2],
             cuts: Default::default(),
+            scheme_rows: Default::default(),
+            scheme_typing: None,
             underlays: Vec::new(),
             painted: Vec::new(),
             overlay_lines: Arc::new(Vec::new()),
@@ -627,7 +689,9 @@ impl Default for App {
             cut_faces_running: false,
             kept_faces: Default::default(),
             views_in_3d: false,
+            thin_lines: false,
             ambient: false,
+            sun: Default::default(),
             mouse_buttons: Default::default(),
             key_navigation: Default::default(),
             point_size: 2.5,
@@ -655,12 +719,16 @@ impl Default for App {
             dimension_tool: false,
             dimension_aligned: false,
             label_tool: None,
+            label_typed: None,
             label_type: String::new(),
             reference_target: None,
             annotates: true,
             drawing_on_paper: true,
             section_tool: false,
+            camera_tool: false,
             sheet_pick: None,
+            sheet_picks: Vec::new(),
+            title_typing: None,
             cut_edit: None,
             dragging_view: None,
             note_tool: false,
@@ -675,6 +743,8 @@ impl Default for App {
             note_edit: None,
             mark_pick: None,
             more_marks: Vec::new(),
+            boxed_marks: Vec::new(),
+            outlines_seen: Default::default(),
             open_layer_groups: HashSet::new(),
             collapsed_view_groups: HashSet::new(),
             open_sheets: Vec::new(),
@@ -684,6 +754,7 @@ impl Default for App {
             draft_pick: None,
             open_schedules: Vec::new(),
             active_schedule: None,
+            own_tables: Default::default(),
             schedule_scroll: (0.0, 0.0),
             ifc: IfcTab::default(),
             booklet: paper::Booklet::default(),
@@ -693,15 +764,18 @@ impl Default for App {
             standard_view: crate::app::kinds::library::standards::StandardView::default(),
             buildup_view: crate::app::kinds::library::buildups::BuildUpView::default(),
             material_view: crate::app::kinds::library::materials::MaterialView::default(),
+            price_view: crate::app::kinds::library::prices::PriceView::default(),
             code_view: crate::app::kinds::library::codes::CodeView::default(),
             object_view: crate::app::kinds::library::objects::ObjectView::default(),
-            connection_view: crate::app::kinds::library::connections::ConnectionView::default(),
+            connection_view: crate::app::kinds::library::connections::ConnectionView { recent: crate::app::kinds::library::connections::kept_recent(), ..Default::default() },
             service_view: crate::app::kinds::library::services::ServiceView::default(),
             online: crate::app::kinds::library::online::OnlineView::default(),
             drawing_set_view: crate::app::kinds::library::drawing_sets::DrawingSetView::default(),
             view_template_view: crate::app::kinds::library::view_templates::ViewTemplateView::default(),
-            house: bim_library::house::HouseStyle::starter(),
+            template_samples: Default::default(),
+            house: crate::app::kinds::library::house::first_style(crate::app::kinds::library::house::kept_styles()),
             house_view: crate::app::kinds::library::house::HouseView::default(),
+            house_styles: crate::app::kinds::library::house::kept_styles(),
             profile_view: crate::app::kinds::library::profiles::ProfileView::default(),
             system_view: crate::app::kinds::library::systems::SystemView::default(),
             follow_refused: Vec::new(),
@@ -717,6 +791,7 @@ impl Default for App {
             remarks: Vec::new(),
             viewport_origin: (0.0, 0.0),
             remote: Default::default(),
+            crew: Default::default(),
             explode_on: false,
             explode_mode: ExplodeMode::Storeys,
             explode: [0.0; 3],
@@ -775,7 +850,9 @@ impl App {
         // how the 3D view draws is set for the app, not for a project
         (app.ambient, app.grid_heads_hidden, app.grid_dims, app.levels_3d) = (self.ambient, self.grid_heads_hidden, self.grid_dims, self.levels_3d);
         app.gizmo_parts = self.gizmo_parts;
+        app.sun = self.sun;
         app.front_cut = self.front_cut;
+        app.thin_lines = self.thin_lines;
         app.point_size = self.point_size;
         app.cloud_depth = self.cloud_depth;
         app.cloud_color = self.cloud_color;
@@ -795,6 +872,7 @@ impl App {
         self.viewport_origin = from.viewport_origin;
         self.fingers = from.fingers;
         self.remote.enabled = from.remote.enabled;
+        (self.crew.on, self.crew.agents, self.crew.seconds, self.crew.orbit) = (from.crew.on, from.crew.agents.clone(), from.crew.seconds, from.crew.orbit);
         self.mouse_buttons = from.mouse_buttons;
     }
 

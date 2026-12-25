@@ -300,6 +300,52 @@ fn the_pick_index_skips_blocks_and_finds_the_same_triangle() {
     );
 }
 
+#[test]
+fn the_pick_index_finds_what_a_walk_past_every_triangle_finds_and_looks_at_few() {
+    use crate::model::Layer;
+    // three layers of triangles strewn about, from numbers that are the same every time
+    let mut seed = 7u32;
+    let mut next = move || { seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223); (seed >> 8) as f32 / (1u32 << 24) as f32 };
+    let layers: Vec<Layer> = (0..3).map(|l| {
+        let mut layer = Layer { name: format!("{l}"), ..Layer::default() };
+        for i in 0..12_000u32 {
+            let at = [100.0 * (i / 300) as f32 / 40.0 + next(), 100.0 * next(), 20.0 * next()];
+            for _ in 0..3 { layer.positions.extend(at.map(|v| v + 3.0 * next())); }
+            layer.indices.extend([3 * i, 3 * i + 1, 3 * i + 2]);
+        }
+        layer
+    }).collect();
+    let model = Model::new(PathBuf::from("strewn.obj"), "OBJ", layers);
+    let index = PickIndex::new(&model);
+    let still = |_: usize, _: u32| Vec3::ZERO;
+    let (looked, mut hits) = (std::cell::Cell::new(0usize), 0);
+    let hidden = |_: usize, _: u32| { looked.set(looked.get() + 1); false };
+    let all = |_: usize, _: u32| false;
+    for n in 0..300 {
+        let from = Vec3::new(150.0 * next() - 25.0, 150.0 * next() - 25.0, 40.0 * next() - 10.0);
+        let dir = Vec3::new(next() - 0.5, next() - 0.5, 0.4 * (next() - 0.5));
+        let visible = [true, n % 3 != 0, true];
+        let keep = |p: Vec3| n % 4 != 0 || p.x < 60.0;
+        let plain = pick_triangle(&model, &visible, from, dir, &still, &keep, &|_, _| false, None);
+        assert_eq!(pick_triangle(&model, &visible, from, dir, &still, &keep, &hidden, Some(&index)), plain, "ray {n}");
+        hits += usize::from(plain.is_some());
+        // whether something stands before a place on the ray: the nearest hit lies before it
+        let Some((l, t)) = plain else {
+            assert!(blocks_ray(&model, &visible, from, dir, &still, &keep, &all, Some(&index), f32::INFINITY).is_none(), "ray {n}");
+            continue;
+        };
+        let at = face_at(&model.layers[l], t, from, dir).unwrap().0;
+        let way = (at - from).dot(dir) / dir.length_squared();
+        for (until, stands) in [(way * 0.99, false), (way * 1.01, true)] {
+            for index in [Some(&index), None] {
+                assert_eq!(blocks_ray(&model, &visible, from, dir, &still, &keep, &all, index, until).is_some(), stands, "ray {n} until {until}");
+            }
+        }
+    }
+    assert!(hits > 50, "{hits}");
+    assert!(looked.get() < 300 * 36_000 / 4, "looked at {}", looked.get());
+}
+
 /// Two unit squares facing +Z side by side: element 10 at x 0..1, element 20 at x 2..3.
 fn two_squares() -> Arc<Model> {
     use crate::model::Layer;
@@ -336,6 +382,39 @@ fn named_square(name: &str, id: u64, x: f32) -> Arc<Model> {
         ..Layer::default()
     };
     Arc::new(Model::new(PathBuf::from(format!("{name}.rvt")), "Revit", vec![layer]))
+}
+
+#[test]
+fn a_file_written_again_can_be_read_again_in_its_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("structure.obj");
+    let square = |x: f32| format!("v {x} 0 0\nv {} 0 0\nv {x} 1 0\nf 1 2 3\n", x + 1.0);
+    std::fs::write(&path, square(0.0)).unwrap();
+    let mut app = App::default();
+    app.set_model(named_square("architect", 7, 0.0));
+    app.add_model(Arc::new(loaders::load(&path).unwrap()));
+    app.models[1].placed.moved = glam::DVec3::new(5.0, 0.0, 0.0);
+    let _ = app.update(Message::LookAtFiles);
+    assert!(!app.newer_file(0) && !app.newer_file(1));
+    // another program writes it
+    std::fs::write(&path, square(3.0)).unwrap();
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+    std::fs::File::options().write(true).open(&path).unwrap().set_modified(later).unwrap();
+    let _ = app.update(Message::LookAtFiles);
+    assert!(app.newer_file(1) && !app.newer_file(0));
+    let mut ui = test_ui(&app, iced::Size::new(1400.0, 1000.0));
+    assert!(ui.find("Newer version on disk").is_ok());
+    drop(ui);
+    let _ = app.update(Message::RereadModel(1));
+    assert_eq!(app.replacing, Some(1));
+    let _ = app.update(Message::Loaded(loaders::load(&path).map(Arc::new)));
+    assert_eq!((app.models.len(), app.models[1].placed.moved.x), (2, 5.0), "in its place, moved as it was");
+    assert!(!app.newer_file(1));
+    // what this program writes itself is not news
+    std::fs::File::options().write(true).open(&path).unwrap().set_modified(later + std::time::Duration::from_secs(5)).unwrap();
+    app.saved_to(&path);
+    let _ = app.update(Message::LookAtFiles);
+    assert!(!app.newer_file(1));
 }
 
 #[test]
@@ -465,9 +544,11 @@ fn a_coordinate_base_places_each_model_by_its_internal_origin_site_or_map_point(
     app.set_base(1, origin::Base::Site).unwrap();
     assert_eq!(app.models[1].placed.moved, DVec3::new(106.0, 200.0, 0.0));
     assert_eq!(app.models[1].placed.base, "site");
-    // the map points: the second lies 10.5, 5, 1 from the first as its map conversion says
+    // the map: the second file's zero lies 10.5, 5, 1 from the first's, and its internal origin
+    // 10, 5 further from that zero than the first's from its own
     app.set_base(1, origin::Base::Map).unwrap();
-    assert_eq!(app.models[1].placed.moved, DVec3::new(10.5, 5.0, 1.0));
+    assert_eq!(app.models[1].placed.moved, DVec3::new(20.5, 10.0, 1.0));
+    assert_eq!(app.models[1].placed.turned, 0.0);
     // a typed move is no base any more; the file's own coordinates are the base 'as loaded'
     app.set_base(1, origin::Base::Loaded).unwrap();
     assert_eq!((app.models[1].placed.moved, app.models[1].placed.base.as_str()), (DVec3::ZERO, ""));
@@ -539,7 +620,7 @@ fn an_added_model_is_laid_on_the_first_by_the_grids_they_share() {
     use crate::model::GridLine;
     let with_grids = |name: &str, id: u64, x: f32, off: [f32; 2]| {
         let mut model = (*named_square(name, id, x)).clone();
-        let g = |n: &str, a: [f32; 2], b: [f32; 2]| GridLine { name: n.into(), a: [a[0] + off[0], a[1] + off[1], 0.0], b: [b[0] + off[0], b[1] + off[1], 0.0] };
+        let g = |n: &str, a: [f32; 2], b: [f32; 2]| GridLine { name: n.into(), a: [a[0] + off[0], a[1] + off[1], 0.0], b: [b[0] + off[0], b[1] + off[1], 0.0], rise: 0.0, bare: [false; 2] };
         model.project.grids = vec![g("1", [0.0, -5.0], [0.0, 5.0]), g("A", [-5.0, 0.0], [5.0, 0.0]), g("2", [6.0, -5.0], [6.0, 5.0])];
         Arc::new(model)
     };

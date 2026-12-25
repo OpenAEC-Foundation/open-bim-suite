@@ -13,11 +13,14 @@ pub(crate) fn hooks() -> Hooks {
         add_pile_legend: App::add_pile_legend_impl,
         anchor_last_dimension: App::anchor_last_dimension_impl,
         hold_drawing: App::hold_drawing_impl,
+        sample_building: suite_modeller::sample_building::sample_building,
         label_says: App::label_says_impl,
+        label_values: App::label_values_impl,
         place_label: App::place_label_impl,
         dimension_value_field: App::dimension_value_field_impl,
         drawn_picked: App::drawn_picked_impl,
         first_mark: App::first_mark_impl,
+        bar_exchange: App::bar_exchange_impl,
         level_added: App::level_added_impl,
         rebar_signs: App::rebar_signs_impl,
         rebar_lines: App::rebar_lines_impl,
@@ -56,6 +59,8 @@ pub(crate) fn hooks() -> Hooks {
         collab_go_to: |app, a0| app.collab_go_to_impl(a0),
         #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
         collab_marks: App::collab_marks_impl,
+        #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+        collab_lengths: App::collab_lengths_impl,
         #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
         refresh_package_index: App::refresh_package_index_impl,
         #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]

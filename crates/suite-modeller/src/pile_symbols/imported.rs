@@ -266,7 +266,7 @@ pub(crate) fn project_symbols(
             angle: 0.,
             face: crate::typeface::Face::from_json(symbol.font.as_ref()),
             level: false,
-            ty: None,
+            ty: None, rule: None,
         };
         bind_offset(
             plan,
@@ -383,7 +383,7 @@ pub(crate) fn member_labels(
             align: Align::Left,
             face: crate::typeface::Face::from_json(label.font.as_ref()),
             level: false,
-            ty: None,
+            ty: None, rule: None,
         };
         bind_offset(
             plan,

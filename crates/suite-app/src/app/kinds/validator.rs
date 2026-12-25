@@ -204,6 +204,13 @@ pub struct State {
     pub issues_changed: bool,
     /// The topic shown, by its guid.
     pub topic: Option<String>,
+    /// The issues ticked in the list, by their guids: what is saved or sent together.
+    pub ticked: std::collections::HashSet<String>,
+    /// How the list of issues is ordered and grouped, and what those are chosen from.
+    pub issue_order: crate::app::kinds::validator::state::IssueOrder,
+    pub issue_grouping: crate::app::kinds::validator::state::IssueGrouping,
+    pub issue_orders: Vec<Choice>,
+    pub issue_groupings: Vec<Choice>,
     pub comment: String,
     pub author: String,
     /// The rule sets to choose from: the built-in ones, then those opened; and the one in use.
@@ -358,10 +365,19 @@ pub struct State {
     pub bounds: Vec<[String; 2]>,
     /// The tolerance of the matrix as typed, and the ways to group in the list to choose from.
     pub matrix_amount: String,
+    /// The most clashes a run keeps: the number the text is of, and the text as typed.
+    pub clash_limit: (usize, String),
+    /// What the last run made of the model and found per test, for the next run to begin with.
+    pub clash_kept: crate::app::kinds::validator::state::KeptRun,
+    /// The column of the matrix picked (by its discipline), and its width as typed.
+    pub matrix_column: Option<usize>,
+    pub matrix_column_width: String,
     pub groupings: Vec<GroupChoice>,
     pub checking: bool,
     pub show_check_settings: bool,
     pub finding_group: Option<(Option<String>, String)>,
+    /// How high the list of models over the tabs was dragged; none: as many rows as it needs.
+    pub models_height: Option<f32>,
     pub finding_page: usize,
     pub clash_cut: Option<crate::section::SectionBox>,
     pub clashing: bool,
@@ -449,6 +465,11 @@ impl Default for State {
             issues_path: None,
             issues_changed: false,
             topic: None,
+            ticked: Default::default(),
+            issue_order: Default::default(),
+            issue_grouping: Default::default(),
+            issue_orders: Vec::new(),
+            issue_groupings: Vec::new(),
             comment: String::new(),
             author,
             rule_sets: Vec::new(),
@@ -497,6 +518,10 @@ impl Default for State {
             show_advanced: false,
             open_group: None,
             matrix_amount: String::new(),
+            clash_limit: Default::default(),
+            clash_kept: Default::default(),
+            matrix_column: None,
+            matrix_column_width: String::new(),
             inform: Default::default(),
             views: Default::default(),
             classify: Default::default(),
@@ -507,11 +532,7 @@ impl Default for State {
             share_removed: Vec::new(),
             share_known: HashMap::new(),
             share_seen: 0,
-            house: {
-                let house: crate::export::report::House = house_file().and_then(|f| std::fs::read(f).ok()).and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
-                crate::export::report::set_house(house.clone());
-                house
-            },
+            house: house_file().and_then(|f| std::fs::read(f).ok()).and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default(),
             only_mine: false,
             setup_open: false,
             server: server_file().and_then(|f| std::fs::read(f).ok()).and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default(),
@@ -543,6 +564,7 @@ impl Default for State {
             checking: false,
             show_check_settings: true,
             finding_group: None,
+            models_height: None,
             finding_page: 0,
             clash_cut: None,
             clashing: false,
@@ -625,7 +647,13 @@ pub enum Event {
     SaveIssuesTo(Option<PathBuf>),
     /// Put away the overview of what the last exchange of issues changed.
     ChangesClose,
-    /// The issue picked in the list as a BCF file of its own: asks where, then writes.
+    /// An issue ticked in the list or not any more, and all the list shows ticked or none.
+    TickIssue(String, bool),
+    TickShown(bool),
+    /// How the list of issues is ordered and grouped.
+    OrderIssues(crate::app::kinds::validator::state::IssueOrder),
+    GroupIssues(crate::app::kinds::validator::state::IssueGrouping),
+    /// The issues ticked, else the one picked, as a BCF file of their own: asks where, then writes.
     SaveSelection,
     SaveSelectionTo(Option<PathBuf>),
     SaveRules,
@@ -714,6 +742,8 @@ pub enum Event {
     ClashSightNames(usize, String),
     /// The walls a frame test takes, by type or name, as typed.
     ClashFrameWalls(usize, String),
+    /// Whether a test for room to work asks it before and behind the device.
+    ClashBothSides(usize, bool),
     ClashSightShare(usize, String),
     ClashKindOf(usize, ClashKind),
     ClashAmount(usize, String),
@@ -866,7 +896,20 @@ pub enum Event {
     RemoveDiscipline(usize),
     DisciplineName(usize, String),
     DisciplineSide(usize, Side),
+    /// The column of the matrix (by its discipline) picked to move or widen, or none.
+    MatrixColumnPick(Option<usize>),
+    /// The picked column one place to the left (-1) or right (1).
+    MatrixColumnMove(i32),
+    /// The head of a column dragged so many places, its edge to this width.
+    MatrixColumnDrop(usize, i32),
+    MatrixColumnSize(usize, f32),
+    /// How high the list of models is, dragged; none: as many rows as it needs.
+    ModelsHeight(Option<f32>),
+    /// The width of the picked column, as typed.
+    MatrixColumnWidth(String),
     MatrixAmount(String),
+    /// The most clashes a run keeps, as typed.
+    ClashLimit(String),
     MatrixBetween(bool),
     Cancel,
     Dismiss,
@@ -1049,6 +1092,8 @@ pub struct RuleSet {
     /// (pixels). A discipline not named here follows the ones that are, in its own order, at the
     /// usual width; a name that is no discipline is left out.
     pub matrix_columns: Vec<MatrixColumn>,
+    /// The most clashes a run keeps: one that finds as many stops there.
+    pub clash_limit: usize,
     pub selection_sets: Vec<SelectionSet>,
     pub takeoffs: Vec<Takeoff>,
     /// Views made of rules: what to hide, colour and make see-through.
@@ -1085,6 +1130,7 @@ impl Default for RuleSet {
             matrix_tolerance_mm: 2.0,
             matrix_between_models: true,
             matrix_columns: Vec::new(),
+            clash_limit: 5000,
             selection_sets: Vec::new(),
             takeoffs: Vec::new(),
             views: Vec::new(),
@@ -1125,6 +1171,9 @@ pub enum ClashKind {
     /// hold, of the elements of the second side (a smoke detector), a count or a sum of their
     /// measure within the bounds ("at least one per room").
     Must,
+    /// Room to work at a device (the first side): the space before it or behind it, or both,
+    /// as wide and high as it is and as deep as the clearance, has to be free of the second side.
+    Free,
 }
 
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
@@ -1186,6 +1235,9 @@ pub struct ClashRule {
     /// the walls whose openings are tested, by their type or name (`*sandwich*`; empty: all).
     pub frame_reach_mm: f32,
     pub frame_walls: String,
+    /// A test for room to work: the space before and the one behind both have to be free,
+    /// not only one of them.
+    pub both_sides: bool,
     /// A measure test: what is measured of each element of the first side, and the bounds it
     /// has to stay within (0: not asked): metres cubed, squared or plain, as the measure says.
     pub measure: Measure,
@@ -1214,12 +1266,15 @@ pub enum Measure {
     Height,
     /// How many elements (of the second side, inside each of the first side's).
     Count,
+    /// The way it looks: the bearing of its largest upright face, in degrees from the model's
+    /// north, clockwise.
+    Orientation,
 }
 
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 impl Default for ClashRule {
     fn default() -> Self {
-        ClashRule { name: String::new(), a: Selector::default(), b: Selector::default(), kind: ClashKind::Hard, tolerance_mm: 2.0, clearance_mm: 50.0, on: true, between_models: false, storeys: String::new(), property: String::new(), value: String::new(), pair_tolerances: String::new(), sight_m: 20.0, sight_blocked_pct: 50.0, sight_names: String::new(), frame_reach_mm: 250.0, frame_walls: String::new(), measure: Measure::Volume, bound_min: 0.0, bound_max: 0.0, except: String::new(), severity: Severity::Moderate, accept: false }
+        ClashRule { name: String::new(), a: Selector::default(), b: Selector::default(), kind: ClashKind::Hard, tolerance_mm: 2.0, clearance_mm: 50.0, on: true, between_models: false, storeys: String::new(), property: String::new(), value: String::new(), pair_tolerances: String::new(), sight_m: 20.0, sight_blocked_pct: 50.0, sight_names: String::new(), frame_reach_mm: 250.0, frame_walls: String::new(), both_sides: false, measure: Measure::Volume, bound_min: 0.0, bound_max: 0.0, except: String::new(), severity: Severity::Moderate, accept: false }
     }
 }
 
@@ -1268,6 +1323,22 @@ pub struct Takeoff {
     pub value: String,
     /// The properties the rows are grouped by; none: a row for each element.
     pub group_by: Vec<String>,
+    /// A property whose values each get a column, with `shows` summed for every row and value;
+    /// empty: the columns are the number and the quantities.
+    pub across: String,
+    pub shows: Amount,
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// What the cells of a takeoff with a property across say.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Amount {
+    #[default]
+    Count,
+    Length,
+    Area,
+    Volume,
 }
 
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
@@ -1291,6 +1362,8 @@ pub struct RuleView {
 pub struct Classification {
     pub name: String,
     pub classes: Vec<ClassDef>,
+    /// Every class that takes an element is one of its classes, not only the first.
+    pub all: bool,
 }
 
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
@@ -1611,9 +1684,13 @@ pub struct State {
     pub colour_by: String,
     pub legend: Vec<LegendRow>,
     pub painted: Arc<HashMap<u64, [u8; 3]>>,
+    /// Those colours are those of an issue's viewpoint: what it does not name looks as it does.
+    pub of_viewpoint: bool,
     pub set_name: String,
     /// The takeoff being set up.
     pub draft: Takeoff,
+    /// The amount the bars beside its settings are of.
+    pub bars_of: crate::app::kinds::validator::rules::Amount,
 }
 
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
@@ -1643,6 +1720,11 @@ pub enum Event {
     TakeoffFilter(Key),
     TakeoffValue(String),
     TakeoffGroup(usize, Key),
+    /// The property whose values become columns, and what is summed under them.
+    TakeoffAcross(Key),
+    TakeoffShows(crate::app::kinds::validator::rules::Amount),
+    /// The amount the bars of the takeoff are of.
+    TakeoffBars(crate::app::kinds::validator::rules::Amount),
     MakeTakeoff,
     KeepTakeoff,
     RunTakeoff(usize),
@@ -1787,6 +1869,10 @@ pub struct State {
     pub generation: u64,
     /// The elements sorted per classification: for which model, change and rule set.
     pub sorted: Mutex<HashMap<String, (u64, u64, usize, Sorted)>>,
+    /// The classes the lists of clashes and findings are held to, as codes (`2*`); empty: all.
+    pub filter: String,
+    /// The elements of those classes, for which model, change, rule set and filter.
+    pub filtered: Mutex<Option<((u64, u64, usize, String), Arc<std::collections::HashSet<u64>>)>>,
     /// The classifications and class pairs of a project that was opened, until they are put in
     /// the rule set in use.
     pub pending: Option<Adopting>,
@@ -1819,6 +1905,10 @@ pub enum Event {
     RemoveClass(usize),
     /// A class a place up (-1) or down (1): the first class that takes an element wins.
     MoveClass(usize, i32),
+    /// Whether every class that takes an element counts.
+    All(bool),
+    /// The classes the lists of clashes and findings are held to.
+    Filter(String),
     Code(usize, String),
     ClassName(usize, String),
     Colour(usize, Pick<Option<[u8; 3]>>),
@@ -1850,8 +1940,9 @@ pub enum Event {
 }
 
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-/// Per element, the class and the rule of it that took it.
-pub type Sorted = Arc<HashMap<u64, (usize, usize)>>;
+/// Per element, the classes that took it and the rule of each that did, in the order of the
+/// classes: one, unless the classification lets every class count.
+pub type Sorted = Arc<HashMap<u64, Vec<(usize, usize)>>>;
 }
 
 pub mod cloud {
@@ -2061,6 +2152,81 @@ impl OnClick {
 }
 
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// What a run of the clash tests keeps for the next one: the elements as solids while the model
+/// is the same, and what each test found, also for the model as it is after a change. The Validator knows what is in it; it is shared with the
+/// thread the tests run on.
+pub type KeptRun = Arc<std::sync::Mutex<Option<Arc<dyn std::any::Any + Send + Sync>>>>;
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// How the list of issues is ordered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum IssueOrder {
+    #[default]
+    AsKept,
+    Title,
+    Status,
+    Priority,
+    Assigned,
+    Due,
+    /// The last changed first.
+    Changed,
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+impl IssueOrder {
+    pub const ALL: [IssueOrder; 7] = [IssueOrder::AsKept, IssueOrder::Title, IssueOrder::Status, IssueOrder::Priority, IssueOrder::Assigned, IssueOrder::Due, IssueOrder::Changed];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            IssueOrder::AsKept => "none",
+            IssueOrder::Title => "title",
+            IssueOrder::Status => "status",
+            IssueOrder::Priority => "priority",
+            IssueOrder::Assigned => "assigned_to",
+            IssueOrder::Due => "due_date",
+            IssueOrder::Changed => "changed",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<IssueOrder> {
+        IssueOrder::ALL.into_iter().find(|o| o.key() == s.trim())
+    }
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// What the issues of the list are put together by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum IssueGrouping {
+    #[default]
+    Off,
+    Status,
+    Priority,
+    Kind,
+    Assigned,
+    Label,
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+impl IssueGrouping {
+    pub const ALL: [IssueGrouping; 6] = [IssueGrouping::Off, IssueGrouping::Status, IssueGrouping::Priority, IssueGrouping::Kind, IssueGrouping::Assigned, IssueGrouping::Label];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            IssueGrouping::Off => "none",
+            IssueGrouping::Status => "status",
+            IssueGrouping::Priority => "priority",
+            IssueGrouping::Kind => "type",
+            IssueGrouping::Assigned => "assigned_to",
+            IssueGrouping::Label => "label",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<IssueGrouping> {
+        IssueGrouping::ALL.into_iter().find(|g| g.key() == s.trim())
+    }
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// What a check of one model gave.
 #[derive(Debug, Clone)]
 pub struct Checked {
@@ -2224,7 +2390,7 @@ impl Reach {
     /// those of the two elements (min, max).
     pub fn of(kind: Kind, depth: f32, a: (Vec3, Vec3), b: (Vec3, Vec3)) -> Reach {
         match kind {
-            Kind::Near | Kind::Above => Reach::Near,
+            Kind::Near | Kind::Above | Kind::Blocked => Reach::Near,
             Kind::Hidden | Kind::Unframed | Kind::Measured(_) | Kind::Counted(_) => Reach::Partly,
             Kind::Inside => Reach::Through,
             Kind::Crossing => {
@@ -2425,5 +2591,8 @@ pub enum Kind {
     /// An element (a room) that holds too few or too many (a must-rule): it is both `a` and
     /// `b`, and the distance is the count or sum it holds.
     Counted(crate::app::kinds::validator::rules::Measure),
+    /// The second stands in the space to work at the first (a test for room): how far from it is
+    /// the distance.
+    Blocked,
 }
 }

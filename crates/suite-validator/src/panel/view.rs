@@ -1,5 +1,6 @@
 use crate::ext::validator::*;
 use super::*;
+use crate::app::kinds::validator::state::{IssueGrouping, IssueOrder};
 use iced::widget::column;
 
 /// The room between the rows of the panel, the same everywhere.
@@ -82,7 +83,7 @@ fn status_tone(status: &str) -> Option<Tone> {
 /// The kinds an issue can be, as BCF names them.
 pub(crate) const KINDS: [&str; 5] = ["Issue", "Clash", "Remark", "Request", "Fault"];
 
-fn kind_label(kind: &str, l: Language) -> String {
+pub(crate) fn kind_label(kind: &str, l: Language) -> String {
     match kind {
         "Issue" => l.text("Issue", "Issue").to_string(),
         "Clash" => l.text("Clash", "Clash").to_string(),
@@ -337,14 +338,14 @@ pub impl App {
         let logo = state.house.logo.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned());
         list = list.push(
             column![
-                w::secondary(look, l.text("Huisstijl van de rapporten", "House style of the reports")),
+                w::secondary(look, l.text("Huisstijl van de rapporten (wat leeg is, volgt de huisstijl van het project)", "House style of the reports (what is empty follows the house style of the project)")),
                 row![
                     container(w::text_field(look, l.text("Naam van het bureau", "Name of the firm"), &state.house.company, Some(|t| go(Event::House(0, t))), D::Compact, None)).width(Length::FillPortion(3)),
                     container(w::text_field(look, l.text("Kleur #RRGGBB", "Colour #RRGGBB"), &state.house.accent, Some(|t| go(Event::House(1, t))), D::Compact, (!state.house.accent_reads()).then_some(l.text("Schrijf de kleur als #RRGGBB", "Write the colour as #RRGGBB")))).width(Length::FillPortion(2)),
                 ]
                 .spacing(6),
                 row![
-                    w::secondary(look, logo.unwrap_or_else(|| l.text("Logo van Open BIM Suite", "Logo of Open BIM Suite").to_string())).width(Length::Fill),
+                    w::secondary(look, logo.unwrap_or_else(|| l.text("Logo van de huisstijl", "Logo of the house style").to_string())).width(Length::Fill),
                     w::button(look, l.text("Logo kiezen", "Choose logo"), K::Secondary, D::Compact, None, Some(go(Event::HouseLogo))),
                     w::button(look, l.text("Standaard", "Default"), K::Quiet, D::Compact, None, state.house.logo.is_some().then(|| go(Event::HouseLogoOff))),
                 ]
@@ -365,16 +366,7 @@ pub impl App {
                 ))
                 .into();
         }
-        let needle = state.search.trim().to_lowercase();
-        let fits = |t: &Topic| {
-            let said = [&t.title, &t.description, &t.assigned_to, &t.kind].iter().any(|s| s.to_lowercase().contains(&needle)) || t.labels.iter().any(|s| s.to_lowercase().contains(&needle));
-            let me = state.author.trim().to_lowercase();
-            let mine = !state.only_mine || (!me.is_empty() && t.assigned_to.to_lowercase().contains(&me));
-            let status = state.status_filter.is_empty() || status_label(&t.status, l) == status_label(&state.status_filter, l);
-            let whose = state.assignee_filter.is_empty() || t.assigned_to == state.assignee_filter;
-            (needle.is_empty() || said) && (state.show_closed || !closed(&t.status)) && mine && status && whose
-        };
-        let shown: Vec<&Topic> = state.issues.topics.iter().filter(|t| fits(t)).collect();
+        let shown = state.issues_listed();
         list = list.push(w::text_field(look, l.text("Zoeken in issues", "Search issues"), &state.search, Some(|t| go(Event::Search(t))), D::Compact, None));
         // the list narrowed to a status and to whom the issues are assigned
         let status_now = state.filter_statuses.iter().find(|c| c.0 > 0 && status_label(STATUSES[c.0 - 1], l) == status_label(&state.status_filter, l)).or(state.filter_statuses.first()).cloned();
@@ -386,8 +378,22 @@ pub impl App {
             ]
             .spacing(8),
         );
+        // and put in order and under headings
+        let order_now = IssueOrder::ALL.iter().position(|o| *o == state.issue_order).and_then(|k| state.issue_orders.get(k)).cloned();
+        let grouping_now = IssueGrouping::ALL.iter().position(|g| *g == state.issue_grouping).and_then(|k| state.issue_groupings.get(k)).cloned();
+        list = list.push(
+            row![
+                column![w::mono_label(look, l.text("Sorteren", "Sort")), w::select_named(look, l.text("Issues sorteren op", "Sort issues by"), &state.issue_orders, order_now, |c: Choice| go(Event::OrderIssues(IssueOrder::ALL[c.0])), D::Compact)].spacing(2).width(Length::FillPortion(1)),
+                column![w::mono_label(look, l.text("Groeperen", "Group")), w::select_named(look, l.text("Issues groeperen op", "Group issues by"), &state.issue_groupings, grouping_now, |c: Choice| go(Event::GroupIssues(IssueGrouping::ALL[c.0])), D::Compact)].spacing(2).width(Length::FillPortion(1)),
+            ]
+            .spacing(8),
+        );
         let name = state.issues_path.as_ref().and_then(|path| path.file_name()).map(|n| n.to_string_lossy().into_owned());
         let mut facts = vec![format!("{} / {}", shown.len(), state.issues.topics.len())];
+        let ticked = state.issues_ticked().len();
+        if ticked > 0 {
+            facts.push(format!("{ticked} {}", l.text("aangevinkt", "ticked")));
+        }
         facts.extend(name);
         if state.issues_changed {
             facts.push(l.text("gewijzigd", "changed").to_string());
@@ -401,8 +407,26 @@ pub impl App {
             .spacing(6)
             .align_y(Alignment::Center),
         );
+        let all = !shown.is_empty() && shown.iter().all(|t| state.ticked.contains(&t.guid));
+        list = list.push(w::checkbox(look, l.text("Alles aanvinken, om samen op te slaan of te versturen", "Tick all, to save or send together"), all, Some(|on| go(Event::TickShown(on)))));
+        // how many stand under each heading: the list itself may stop before the last
+        let mut counts: HashMap<String, usize> = HashMap::new();
+        if state.issue_grouping != IssueGrouping::Off {
+            for t in &shown {
+                *counts.entry(state.issue_heading(t)).or_default() += 1;
+            }
+        }
+        let (more, mut heading) = (shown.len().saturating_sub(SHOWN), None);
         for topic in shown.into_iter().take(SHOWN) {
             let picked = state.topic.as_deref() == Some(topic.guid.as_str());
+            if state.issue_grouping != IssueGrouping::Off {
+                let now = state.issue_heading(topic);
+                if heading.as_ref() != Some(&now) {
+                    let words = format!("{now} · {}", counts.get(&now).copied().unwrap_or(0));
+                    list = list.push(named(w::heading(look, words.clone(), 12.0), Node::new(Role::Label, words)));
+                    heading = Some(now);
+                }
+            }
             let mut about = vec![kind_label(&topic.kind, l)];
             if !topic.priority.is_empty() {
                 about.push(priority_label(&topic.priority, l));
@@ -425,10 +449,21 @@ pub impl App {
             if let Some((small, _)) = small {
                 line = line.push(iced::widget::image(small.clone()).width(56).height(42).content_fit(iced::ContentFit::Cover));
             }
-            list = list.push(named(button(line.push(words)).width(Length::Fill).padding([5, 6]).style(move |_, s| p.ribbon_button(picked, s)).on_press(go(Event::Topic((!picked).then(|| topic.guid.clone())))), Node::new(Role::Row, format!("{}: {}", l.text("Issue", "Issue"), topic.title)).selected(picked).value(topic.status.clone())));
+            let ticked = state.ticked.contains(&topic.guid);
+            let guid = topic.guid.clone();
+            list = list.push(
+                row![
+                    named(w::checkbox(look, "", ticked, Some(move |on| go(Event::TickIssue(guid.clone(), on)))), Node::new(Role::CheckBox, format!("{}: {}", l.text("Aanvinken", "Tick"), topic.title)).checked(ticked)),
+                    named(button(line.push(words)).width(Length::Fill).padding([5, 6]).style(move |_, s| p.ribbon_button(picked, s)).on_press(go(Event::Topic((!picked).then(|| topic.guid.clone())))), Node::new(Role::Row, format!("{}: {}", l.text("Issue", "Issue"), topic.title)).selected(picked).value(topic.status.clone())),
+                ]
+                .align_y(Alignment::Center),
+            );
             if picked {
                 list = list.push(self.collab_topic(look, l, topic));
             }
+        }
+        if more > 0 {
+            list = list.push(w::secondary(look, format!("+{more}")));
         }
         list.into()
     }
@@ -618,9 +653,25 @@ pub impl App {
             let tick = free.then_some(move |on| go(event(k, on)));
             rows = rows.push(row![container(w::checkbox(look, name, ticked(k), tick)).width(Length::Fill), w::secondary(look, entry.model.format.clone())].spacing(6).align_y(Alignment::Center));
         }
-        // many models: their list scrolls in a few rows, so the results keep their room
-        let rows: Element<'a, Message> = if self.models.len() > 6 { scrollable(container(rows).padding(iced::Padding { right: 10.0, ..iced::Padding::ZERO })).height(140).into() } else { rows.into() };
-        Some(column![w::mono_label(look, l.text("Modellen", "Models")), rows].spacing(4).into())
+        // many models: their list scrolls in a few rows, so the results keep their room; the edge
+        // under it is dragged for more or fewer
+        const FEW: f32 = 140.0;
+        const MOST: f32 = 600.0;
+        let height = match self.collab.models_height {
+            Some(height) => Some(height.clamp(super::grip::LEAST_HEIGHT, MOST)),
+            None if self.models.len() > 6 => Some(FEW),
+            None => None,
+        };
+        let shown = self.models.len() as f32 * 22.0;
+        let rows: Element<'a, Message> = match height {
+            Some(height) => scrollable(container(rows).padding(iced::Padding { right: 10.0, ..iced::Padding::ZERO })).height(height).into(),
+            None => rows.into(),
+        };
+        let p = self.theme.palette();
+        let grip = iced::widget::canvas(super::grip::ListEdge { height: height.unwrap_or(shown), line: p.border }).width(Length::Fill).height(9);
+        let says = l.text("Slepen: meer of minder modellen in beeld. Dubbelklik: weer zoals het was.", "Drag: more or fewer models in view. Double click: back as it was.");
+        let edge = w::with_tooltip(look, named(grip, Node::new(Role::Label, l.text("Rand van de lijst met modellen", "Edge of the list of models"))), says, None);
+        Some(column![w::mono_label(look, l.text("Modellen", "Models")), rows, edge].spacing(4).into())
     }
 
     /// The checks to run: one field that opens into the rule sets, each with a tick and what it
@@ -1154,6 +1205,9 @@ pub impl App {
             .align_y(Alignment::Center),
         );
         head = head.push(w::checkbox(look, l.text("Verberg wat voldoet", "Hide passed"), state.only_failed, Some(|on| go(Event::OnlyFailed(on)))));
+        head = head.push(self.class_filter_field(look, l));
+        // the findings held to the classes asked: those on an element of one of them
+        let filter = self.class_filter();
         // a rule's card: raised, with an edge, the accent edge when it is open
         let card = move |content: Element<'a, Message>, open: bool| -> Element<'a, Message> {
             container(content)
@@ -1196,6 +1250,7 @@ pub impl App {
                 list = list.push(w::secondary(look, format!("IDS · {}", report.ids_title)));
             }
             let mut any = false;
+            let in_class = |f: &bim_validator_core::Finding| filter.as_ref().is_none_or(|ids| self.finding_element(checked.model, f.express_id).is_some_and(|id| ids.contains(&id)));
             for (s, spec) in report.specifications.iter().enumerate() {
                 if spec.source == bim_validator_core::RuleSource::ModelChecks && spec.identifier.as_deref() == Some(FILE_CHECK_ERROR) {
                     any = true;
@@ -1211,6 +1266,11 @@ pub impl App {
                 if state.only_failed && spec.status == ValidationStatus::Passed {
                     continue;
                 }
+                // held to a class: only the rules an element of it does not meet, and how many
+                let held = filter.as_ref().map(|_| spec.findings.iter().filter(|f| f.status != ValidationStatus::Passed && in_class(f)).count());
+                if held == Some(0) {
+                    continue;
+                }
                 any = true;
                 // a rule opens only when there is something to show: one that passed does nothing
                 let more = !spec.reasons.is_empty() || spec.findings.iter().any(|f| f.status != ValidationStatus::Passed);
@@ -1224,7 +1284,9 @@ pub impl App {
                 let line = column![
                     w::body(look, title),
                     row![
-                        w::secondary(look, if spec.applicable_count == 0 && spec.source == bim_validator_core::RuleSource::Ids && spec.status != ValidationStatus::NotCheckable {
+                        w::secondary(look, if let Some(held) = held {
+                            format!("{held} {}", l.text("in deze klasse", "in this class"))
+                        } else if spec.applicable_count == 0 && spec.source == bim_validator_core::RuleSource::Ids && spec.status != ValidationStatus::NotCheckable {
                             l.text("Geen objecten gevonden", "No matching objects").to_string()
                         } else {
                             format!("{} / {} {}", spec.passed_count, spec.applicable_count, l.text("voldoen", "pass"))
@@ -1249,7 +1311,7 @@ pub impl App {
                     }
                     const PAGE: usize = 40;
                     let mut groups = std::collections::BTreeMap::new();
-                    for f in spec.findings.iter().filter(|f| f.status != ValidationStatus::Passed) {
+                    for f in spec.findings.iter().filter(|f| f.status != ValidationStatus::Passed && in_class(f)) {
                         groups.entry((f.storey.as_ref(), &f.entity_type)).or_insert_with(Vec::new).push(f);
                     }
                     let grouped = groups.len() > 1;
@@ -1328,7 +1390,9 @@ pub impl App {
                 }
             }
             if !any {
-                list = list.push(w::secondary(look, if report.specifications.is_empty() { l.text("Geen controles uitgevoerd.", "No checks performed.") } else { l.text("Alle uitgevoerde controles voldoen.", "All completed checks passed.") }));
+                list = list.push(w::secondary(look, if filter.is_some() {
+                    l.text("Geen bevindingen in deze klasse.", "No findings in this class.")
+                } else if report.specifications.is_empty() { l.text("Geen controles uitgevoerd.", "No checks performed.") } else { l.text("Alle uitgevoerde controles voldoen.", "All completed checks passed.") }));
             }
         }
         // the head stays, the cards scroll under it, and nothing of the panel above
@@ -1488,16 +1552,18 @@ impl std::fmt::Display for KindChoice {
 }
 
 /// What a clash test can look for. (The other kinds are checks: see [`is_clash`].)
-pub(super) const KIND_CHOICES_NL: [KindChoice; 3] = [
+pub(super) const KIND_CHOICES_NL: [KindChoice; 4] = [
     KindChoice { kind: ClashKind::Hard, label: "Harde clash" },
     KindChoice { kind: ClashKind::Clearance, label: "Vrije ruimte" },
     KindChoice { kind: ClashKind::Above, label: "Boven elkaar" },
+    KindChoice { kind: ClashKind::Free, label: "Werkruimte" },
 ];
 
-pub(super) const KIND_CHOICES_EN: [KindChoice; 3] = [
+pub(super) const KIND_CHOICES_EN: [KindChoice; 4] = [
     KindChoice { kind: ClashKind::Hard, label: "Hard clash" },
     KindChoice { kind: ClashKind::Clearance, label: "Clearance" },
     KindChoice { kind: ClashKind::Above, label: "Above each other" },
+    KindChoice { kind: ClashKind::Free, label: "Room to work" },
 ];
 
 /// The name of a built-in rule in the language of the window: Dutch by the rule's code, the name

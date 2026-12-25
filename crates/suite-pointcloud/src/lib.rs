@@ -28,6 +28,7 @@ pub mod bag;
 pub mod index;
 pub mod ortho;
 pub mod pane;
+pub mod photo_colour;
 pub mod points;
 pub mod register;
 pub mod scan_project;
@@ -87,7 +88,38 @@ impl std::fmt::Display for Width {
 
 pub use crate::app::kinds::pointcloud::base::grouped;
 
-pub use crate::app::kinds::pointcloud::base::Settings;
+pub use crate::app::kinds::pointcloud::base::{Faces, Settings};
+
+/// A choice of one of the settings of the search for faces: the number and what follows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Amount(pub u16, pub &'static str);
+
+impl std::fmt::Display for Amount {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.1 {
+            // the least face is kept in square decimetres
+            "m²" => write!(f, "{:.2} m²", self.0 as f32 / 100.0),
+            unit => write!(f, "{} {unit}", self.0),
+        }
+    }
+}
+
+const FACE_DISTANCES: [Amount; 6] = [Amount(5, "mm"), Amount(10, "mm"), Amount(20, "mm"), Amount(30, "mm"), Amount(50, "mm"), Amount(100, "mm")];
+const FACE_ANGLES: [Amount; 5] = [Amount(5, "°"), Amount(10, "°"), Amount(15, "°"), Amount(20, "°"), Amount(30, "°")];
+const FACE_AREAS: [Amount; 6] = [Amount(5, "m²"), Amount(10, "m²"), Amount(25, "m²"), Amount(50, "m²"), Amount(100, "m²"), Amount(400, "m²")];
+const FACE_VOXELS: [Amount; 5] = [Amount(10, "mm"), Amount(20, "mm"), Amount(30, "mm"), Amount(50, "mm"), Amount(100, "mm")];
+
+/// The settings of the search for faces as the library takes them.
+fn face_config(faces: Faces) -> pointcloud_core::surfaces::SurfaceDetectConfig {
+    pointcloud_core::surfaces::SurfaceDetectConfig {
+        distance_tolerance: faces.distance as f64 / 1000.0,
+        angle_tolerance_deg: faces.angle as f64,
+        min_region_area: faces.area as f64 / 100.0,
+        voxel_size: faces.voxel as f64 / 1000.0,
+        detect_cylinders: faces.cylinders,
+        ..Default::default()
+    }
+}
 
 pub use crate::app::kinds::pointcloud::base::Setting;
 
@@ -238,6 +270,8 @@ pub impl App {
                     Setting::Sample(p) => s.sample = p,
                     Setting::Share(p) => s.share = p,
                     Setting::View(v) => s.view = v,
+                    Setting::Faces(f) => s.faces = f,
+                    Setting::Reach(m) => s.reach = m,
                 }
             }
             Event::Inspect => {
@@ -271,6 +305,7 @@ pub impl App {
                 let stem = cloud.file.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "cloud".to_string());
                 let (title, name, filters): (&str, String, &[(&str, &[&str])]) = match what {
                     Export::Points => ("Export points", format!("{stem}.laz"), &[("LAZ", &["laz"]), ("LAS", &["las"]), ("E57", &["e57"]), ("PLY", &["ply"]), ("XYZ", &["xyz"]), ("PTS", &["pts"]), ("CSV", &["csv"])]),
+                    Export::Photos => (l.text("Punten in de kleur van de foto's", "Points in the colour of the photos"), format!("{stem}-photos.laz"), &[("LAZ", &["laz"]), ("LAS", &["las"]), ("E57", &["e57"]), ("PLY", &["ply"]), ("XYZ", &["xyz"]), ("PTS", &["pts"]), ("CSV", &["csv"])]),
                     Export::Mesh => match &self.cloud.last {
                         Some(mesh) => ("Export mesh", file_name(&mesh.file), &[("OBJ", &["obj"]), ("PLY", &["ply"]), ("STL", &["stl"]), ("DXF", &["dxf"]), ("DWG", &["dwg"]), ("IFC", &["ifc"])]),
                         None => return Task::none(),
@@ -278,6 +313,10 @@ pub impl App {
                     Export::Ortho => (l.text("Bovenaanzicht exporteren", "Export top view"), format!("{stem}-top.png"), &[("PNG", &["png"])]),
                     Export::Texture => match &self.cloud.last {
                         Some(mesh) => (l.text("Mesh met textuur exporteren", "Export mesh with texture"), format!("{}.obj", mesh.file.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| stem.clone())), &[("OBJ", &["obj"])]),
+                        None => return Task::none(),
+                    },
+                    Export::Faces => match self.cloud.last.as_ref().and_then(|mesh| mesh.faces_file.as_ref()) {
+                        Some(file) => (l.text("Vlakken exporteren", "Export faces"), file_name(file), &[("JSON", &["json"])]),
                         None => return Task::none(),
                     },
                     Export::Drawing if self.active_section().is_some() => ("Export section drawing", format!("{stem}-section.dxf"), &[("DXF", &["dxf"]), ("DWG", &["dwg"])]),
@@ -299,6 +338,7 @@ pub impl App {
                 let saying = format!("Writing {}…", file_name(&to));
                 match what {
                     Export::Points => return self.cloud_job(saying, move |stop| export_points(&cloud.file, &to, settings.share, section, stop).map(Done::Wrote)),
+                    Export::Photos => return self.cloud_job(saying, move |stop| photo_colour::export(&cloud, &to, settings.reach, section, stop).map(Done::Wrote)),
                     Export::Mesh => {
                         if let Some(mesh) = self.cloud.last.clone() {
                             return self.cloud_job(saying, move |_| export_mesh(&mesh.source, &to).map(Done::Wrote));
@@ -313,6 +353,11 @@ pub impl App {
                             return self.cloud_job(saying, move |stop| ortho::export_texture(&mesh.source, &to, stop).map(Done::Wrote));
                         }
                     }
+                    Export::Faces => {
+                        if let Some(file) = self.cloud.last.as_ref().and_then(|mesh| mesh.faces_file.clone()) {
+                            return self.cloud_job(saying, move |_| export_faces(&file, &to).map(Done::Wrote));
+                        }
+                    }
                     Export::Drawing => {
                         if let Some(section) = section {
                             return self.cloud_job(saying, move |stop| drawing(&cloud.file, &to, section, settings.view, stop).map(Done::Wrote));
@@ -321,7 +366,7 @@ pub impl App {
                 }
             }
             Event::Cancel => self.cloud.stop.store(true, Ordering::Relaxed),
-            Event::Picking | Event::Pick(_) | Event::Delete | Event::Type(..) | Event::Shift | Event::Scale => self.points_event(event),
+            Event::Picking | Event::Pick(_) | Event::Delete | Event::Thin | Event::Type(..) | Event::Shift | Event::Scale => self.points_event(event),
             Event::Index | Event::Detail => return self.index_event(event),
             Event::BuildingsLod(_) | Event::Buildings => return self.buildings_event(event),
             Event::RegisterRole(..) | Event::RegisterPicking | Event::RegisterDelete(_) | Event::RegisterClear | Event::RegisterApply | Event::RegisterRefine => return self.register_event(event),
@@ -408,6 +453,28 @@ pub impl App {
                 l.text("Aandeel van de punten (gesloten)", "Share of the points (closed)"),
                 w::select(look, &SHARES[..], Some(Share(s.sample)), move |p: Share| go(Event::Set(Setting::Sample(p.0))), D::Regular),
             ))
+            .push(w::mono_label(look, l.text("Vlakken zoeken", "Finding faces")))
+            .push(w::property_row(
+                look,
+                l.text("Een punt ligt op een vlak tot", "A point lies on a face up to"),
+                w::select(look, &FACE_DISTANCES[..], Some(Amount(s.faces.distance, "mm")), move |a: Amount| go(Event::Set(Setting::Faces(Faces { distance: a.0, ..s.faces }))), D::Regular),
+            ))
+            .push(w::property_row(
+                look,
+                l.text("En staat gedraaid tot", "And is turned up to"),
+                w::select(look, &FACE_ANGLES[..], Some(Amount(s.faces.angle, "°")), move |a: Amount| go(Event::Set(Setting::Faces(Faces { angle: a.0, ..s.faces }))), D::Regular),
+            ))
+            .push(w::property_row(
+                look,
+                l.text("Kleinste vlak", "Least face"),
+                w::select(look, &FACE_AREAS[..], Some(Amount(s.faces.area, "m²")), move |a: Amount| go(Event::Set(Setting::Faces(Faces { area: a.0, ..s.faces }))), D::Regular),
+            ))
+            .push(w::property_row(
+                look,
+                l.text("Voxel om mee te beginnen", "Voxel to begin with"),
+                w::select(look, &FACE_VOXELS[..], Some(Amount(s.faces.voxel, "mm")), move |a: Amount| go(Event::Set(Setting::Faces(Faces { voxel: a.0, ..s.faces }))), D::Regular),
+            ))
+            .push(w::checkbox(look, l.text("Ook ronde kolommen en leidingen", "Round columns and pipes as well"), s.faces.cylinders, Some(move |on| go(Event::Set(Setting::Faces(Faces { cylinders: on, ..s.faces }))))))
             .push(w::secondary(look, match &self.cloud.last {
                 Some(mesh) => format!("{}: {}", file_name(&mesh.file), mesh.figures()),
                 None => String::new(),
@@ -499,6 +566,7 @@ pub fn mesh(cloud: &Source, kind: Mesh, settings: &Settings, section: Option<Ori
     let cell = settings.voxel.map_or(0.0, |mm| mm as f64 / 1000.0);
     let mut deviation = None;
     let mut faces = None;
+    let mut faces_file = None;
     let (vertices, triangles) = match kind {
         Mesh::Terrain => {
             let config = pointcloud_core::MeshConfig { max_vertices: settings.vertices, ..Default::default() };
@@ -528,11 +596,15 @@ pub fn mesh(cloud: &Source, kind: Mesh, settings: &Settings, section: Option<Ori
             let layers = [surfaces::SurfaceSource { points: pointcloud_core::region_source::RegionSource::new(&points, Some(&index), Default::default()), cloud: Some(&points) }];
             let region = section.map_or(pointcloud_core::region_source::EVERYWHERE, |b| b.aabb());
             let accept = |_: usize, _: u64, p: &pointcloud_core::Point| inside(p);
-            let found = surfaces::detect_surfaces(&layers, 0, region, &Default::default(), &accept, &mut |_| keep_going()).map_err(say)?;
+            let found = surfaces::detect_surfaces(&layers, 0, region, &face_config(settings.faces), &accept, &mut |_| keep_going()).map_err(say)?;
             if found.planes.is_empty() && found.cylinders.is_empty() {
                 return Err(format!("No faces found in {name}"));
             }
             surfaces::write_faces_obj(&found, &source, &[]).map_err(say)?;
+            // what is known of each face beside it, to export when asked
+            let json = source.with_extension("json");
+            surfaces::write_faces_json(&found, &name, &json).map_err(say)?;
+            faces_file = Some(json);
             let count = |class: FaceClass| found.planes.iter().filter(|f| f.class == class).count();
             faces = Some([count(FaceClass::Wall), count(FaceClass::Floor), count(FaceClass::Ceiling), count(FaceClass::Sloped), found.cylinders.len()]);
             let mesh = pointcloud_core::read_obj_mesh(&source).map_err(say)?;
@@ -543,7 +615,7 @@ pub fn mesh(cloud: &Source, kind: Mesh, settings: &Settings, section: Option<Ori
 
     // how the triangles hang together, corners at one position counted as one
     let topology = pointcloud_core::mesh_topology_by_position(&pointcloud_core::read_obj_mesh(&source).map_err(say)?);
-    Ok(Meshed { file: shown, source, vertices, triangles, seconds: start.elapsed().as_secs_f32(), open_edges: topology.open_edges, parts: topology.components, deviation, faces })
+    Ok(Meshed { file: shown, source, vertices, triangles, seconds: start.elapsed().as_secs_f32(), open_edges: topology.open_edges, parts: topology.components, deviation, faces, faces_file })
 }
 
 /// Writes the mesh of `source`, in the coordinates of the cloud's file and Z up as the library
@@ -605,6 +677,13 @@ pub fn export_mesh(source: &Path, to: &Path) -> Result<String, String> {
     let mesh = pointcloud_core::read_obj_mesh(source).map_err(say)?;
     pointcloud_core::write_mesh(&mesh, to, format, &[]).map_err(say)?;
     Ok(format!("Wrote {}: {} vertices, {} triangles", file_name(to), grouped(mesh.vertices.len() as u64), grouped(mesh.triangles.len() as u64)))
+}
+
+/// Writes the faces found last (`source`, made with them) to `to` as JSON.
+pub fn export_faces(source: &Path, to: &Path) -> Result<String, String> {
+    let l = crate::app::widgets::generated_language();
+    std::fs::copy(source, to).map_err(|e| format!("Cannot write {}: {e}", file_name(to)))?;
+    Ok(l.text("{name} geschreven", "Wrote {name}").replace("{name}", &file_name(to)))
 }
 
 /// Draws the points of `file` in a slab at a face of `section` (the top face for a plan) to `to`,
@@ -764,6 +843,17 @@ mod tests {
         let [walls, floors, ceilings, _, _] = done.faces.unwrap();
         assert!(walls == 4 && floors + ceilings == 2, "{}", done.figures());
         assert!(done.file.is_file() && done.triangles > 0);
+        // each face with what is known of it, as JSON where asked
+        let to = folder.join("faces.json");
+        let said = export_faces(done.faces_file.as_ref().unwrap(), &to).unwrap();
+        assert!(said.contains("faces.json"), "{said}");
+        let json = std::fs::read_to_string(&to).unwrap();
+        assert_eq!((json.matches("\"type\": \"plane\"").count(), json.matches("\"class\": \"wall\"").count()), (6, 4), "{json}");
+
+        // a least face larger than any wall leaves the floor and the ceiling
+        let settings = Settings { faces: Faces { area: 1100, ..Faces::default() }, ..Settings::default() };
+        let [walls, floors, ceilings, _, _] = mesh(&cloud, Mesh::Faces, &settings, None, &AtomicBool::new(false)).unwrap().faces.unwrap();
+        assert_eq!((walls, floors + ceilings), (0, 2));
         let _ = std::fs::remove_dir_all(&folder);
     }
 

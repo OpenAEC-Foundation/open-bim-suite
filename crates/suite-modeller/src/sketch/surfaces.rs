@@ -67,11 +67,8 @@ pub(super) fn open(
 }
 
 fn parse(i: usize, s: &str) -> Option<f64> {
-    s.trim()
-        .replace(',', ".")
-        .parse::<f64>()
-        .ok()
-        .filter(|v| v.is_finite() && (i != 1 || *v > 0.))
+    // (a length may have its unit behind it)
+    crate::document::parse_elevation(s).filter(|v| i != 1 || *v > 0.)
 }
 
 pub(super) fn apply(sketch: &mut Sketch, action: SurfaceAction) {
@@ -145,6 +142,7 @@ pub(super) fn apply(sketch: &mut Sketch, action: SurfaceAction) {
             sketch.second = None;
             sketch.cursor = None;
             sketch.vertex = None;
+            sketch.corners.clear();
             sketch.picked = None;
             sketch.pending = None;
             sketch.tracing = None;
@@ -292,8 +290,8 @@ pub(super) fn options(
     .spacing(4)]
     .spacing(4);
     let fields = [
-        (l.text("Bovenkant (m)", "Top (m)"), page.top),
-        (l.text("Dikte (m)", "Depth (m)"), edit.thickness + g.extra),
+        (l.text("Bovenkant (mm)", "Top (mm)"), page.top),
+        (l.text("Dikte (mm)", "Depth (mm)"), edit.thickness + g.extra),
         (l.text("Helling X (%)", "Slope X (%)"), g.gradient.x * 100.),
         (l.text("Helling Y (%)", "Slope Y (%)"), g.gradient.y * 100.),
         (
@@ -316,11 +314,14 @@ pub(super) fn options(
                 .trim_end_matches('.')
                 .to_string()
         });
+        // the first two are lengths, the others slopes
+        let length = i < 2;
+        let value = if length { crate::element_props::shown_mm(&value) } else { value };
         let field = text_input("", &value)
             .size(12)
             .padding([2, 5])
             .width(84)
-            .on_input(move |s| Message::SurfaceEdit(SurfaceAction::Value(i, s)));
+            .on_input(move |s| Message::SurfaceEdit(SurfaceAction::Value(i, if length { crate::element_props::typed_mm(&s) } else { s })));
         panel = panel.push(
             row![
                 text(label).size(12).width(Fill).color(p.text_secondary),

@@ -3,17 +3,20 @@
 //! profile on IFCX, through ifccad. Millimetres: a view 1:1, a sheet at paper size. One layer per
 //! pen, with the pen's line weight; lines of another width (what is cut and what is seen beyond it,
 //! as a view's kind of drawing draws them) go on a layer of their own, named after the pen and the
-//! width.
+//! width. The fills lie under the lines, as solid hatches on a layer of their own.
 
 use crate::drawing2d::{Align, Drawing2d, Pen, Space};
+use opencaddocument::entities::hatch::{BoundaryEdge, BoundaryPath, Hatch, PolylineEdge};
 use opencaddocument::entities::{Dimension, DimensionAligned, DimensionLinear, Line, Text, TextHorizontalAlignment};
 use opencaddocument::tables::{DimStyle, Layer};
-use opencaddocument::{Document, Dwg, Dxf, EntityType, Format, Ifcx, LineWeight, Vector3};
+use opencaddocument::{Document, Dwg, Dxf, EntityType, Format, Ifcx, LineWeight, Vector2, Vector3};
 
 /// Millimetres per metre.
 const MM: f64 = 1000.0;
 /// The dimension style of the drawing's dimensions.
 const STYLE: &str = "O3V";
+/// The layer of the fills, apart from the lines: a reader that wants lines alone puts it off.
+const FILL: &str = "O3V-Fill";
 /// `INSUNITS` of millimetres.
 const MILLIMETRES: i16 = 4;
 
@@ -30,6 +33,27 @@ fn layer_of(pen: Pen, width: f64) -> String {
     } else {
         format!("{}-{:03}", pen.name(), (width * 100.0).round() as i64)
     }
+}
+
+/// The fills of a drawing as solid hatches, in the order they are drawn in. White on the bare
+/// paper shows nothing, and is a white block on the dark ground a CAD program has: white counts
+/// from the first area of a colour on, where it may lie over it.
+fn fills(d: &Drawing2d) -> Vec<Hatch> {
+    d.polygons
+        .iter()
+        .skip_while(|area| area.color == [255; 3])
+        .filter(|area| area.points.len() > 2)
+        .map(|area| {
+            let mut hatch = Hatch::solid();
+            hatch.common.layer = FILL.into();
+            let [r, g, b] = area.color;
+            hatch.common.color = opencaddocument::Color::from_rgb(r, g, b);
+            let mut edge = BoundaryPath::external();
+            edge.add_edge(BoundaryEdge::Polyline(PolylineEdge::new(area.points.iter().map(|q| Vector2::new(q[0] * MM, q[1] * MM)).collect(), true)));
+            hatch.add_path(edge);
+            hatch
+        })
+        .collect()
 }
 
 /// The drawing in the shared CAD model.
@@ -49,6 +73,15 @@ pub fn cad_document(d: &Drawing2d) -> Document {
             let _ = doc.layers.add(layer);
         }
     }
+    let fills = fills(d);
+    if !fills.is_empty() {
+        let mut layer = Layer::new(FILL);
+        layer.handle = doc.allocate_handle();
+        let _ = doc.layers.add(layer);
+    }
+    for hatch in fills {
+        let _ = doc.add_entity(EntityType::Hatch(Box::new(hatch)));
+    }
     // Use native CAD dimension entities and retain the view's paper style.
     let unit = MM / d.paper_per_unit();
     let mut styles = Vec::new();
@@ -63,6 +96,7 @@ pub fn cad_document(d: &Drawing2d) -> Document {
         style.dimtsz = 0.0;
         match dim.style.tick {
             crate::document::Tick::Slash => style.dimtsz = dim.style.tick_size * unit,
+            crate::document::Tick::Ring => style.dimblk_name = "_DOTBLANK".into(),
             crate::document::Tick::Dot => style.dimblk_name = "_DOT".into(),
             crate::document::Tick::None => style.dimblk_name = "_NONE".into(),
             crate::document::Tick::Arrow => {}
@@ -70,6 +104,8 @@ pub fn cad_document(d: &Drawing2d) -> Document {
         style.dimexo = dim.style.gap * unit;
         style.dimexe = dim.style.extension * unit;
         style.dimgap = 0.001 * unit;
+        style.dimse1 = !dim.style.witness_lines;
+        style.dimse2 = !dim.style.witness_lines;
         style.dimdec = dim.style.decimals as i16;
         // (the drawing is in millimetres)
         style.dimlfac = dim.style.unit.per_metre() / 1000.0;
@@ -159,7 +195,7 @@ pub fn ifccad(d: &Drawing2d) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::drawing2d::{Align, Dim2d, Line2d, Pen, Space, Text2d};
+    use crate::drawing2d::{Align, Dim2d, Line2d, Pen, Polygon2d, Space, Text2d};
     use opencaddocument::{EntityType, Format, LineWeight};
 
     /// Two cut walls of 8 m and 5 m, a line beyond, a text and an 8 m dimension, at 1:100.
@@ -175,8 +211,8 @@ mod tests {
                 Line2d::new(Pen::Cut, [8.0, 0.0], [8.0, 5.0]),
                 Line2d::new(Pen::Beyond, [1.0, 1.0], [7.0, 1.0]),
             ],
-            texts: vec![Text2d { family: None, bold: false, color: None, pen: Pen::Text, at: [1.0, 2.0], height: 0.25, text: "Kamer ë".into(), align: Align::Left, angle: 0.0 }],
-            dimensions: vec![Dim2d { first_witness: true, units_per_paper_metre: 100., witnesses: [[0.0, 0.0], [8.0, 0.0]], from: [0.0, 0.0], to: [8.0, 0.0], value: 8.0, offset: 0.6, text_height: 0.25, style: crate::document::DimensionStyle::standard() }],
+            texts: vec![Text2d { family: None, bold: false, italic: false, color: None, pen: Pen::Text, at: [1.0, 2.0], height: 0.25, text: "Kamer ë".into(), align: Align::Left, angle: 0.0 }],
+            dimensions: vec![Dim2d { first_witness: true, shift: 0.0, units_per_paper_metre: 100., witnesses: [[0.0, 0.0], [8.0, 0.0]], from: [0.0, 0.0], to: [8.0, 0.0], value: 8.0, offset: 0.6, text_height: 0.25, style: crate::document::DimensionStyle::standard() }],
         }
     }
 
@@ -218,6 +254,31 @@ mod tests {
     }
 
     #[test]
+    fn the_fills_are_solid_hatches_under_the_lines_on_a_layer_of_their_own() {
+        let area = |x: f64, color| Polygon2d { points: vec![[x, 0.0], [x + 1.0, 0.0], [x + 1.0, 0.2], [x, 0.2]], color };
+        let d = Drawing2d { polygons: vec![area(0.0, [255; 3]), area(2.0, [230, 190, 155]), area(4.0, [255; 3])], ..drawing() };
+        for (bytes, format) in [(dwg(&d).unwrap(), &opencaddocument::Dwg as &dyn Format), (dxf(&d).unwrap(), &opencaddocument::Dxf)] {
+            let (read, _) = format.read(&bytes).unwrap();
+            let kinds: Vec<(bool, f64)> = read
+                .entities()
+                .filter_map(|e| match e {
+                    EntityType::Hatch(h) => {
+                        assert!(h.is_solid && h.common.layer == FILL, "{}", format.name());
+                        let BoundaryEdge::Polyline(edge) = &h.paths[0].edges[0] else { panic!("a polyline") };
+                        Some((true, edge.vertices.iter().map(|v| v.x).fold(f64::MAX, f64::min)))
+                    }
+                    EntityType::Line(_) => Some((false, 0.0)),
+                    _ => None,
+                })
+                .collect();
+            // the white on bare paper is left out, the white over a colour is there
+            assert_eq!(kinds[..3], [(true, 2000.0), (true, 4000.0), (false, 0.0)], "{}", format.name());
+        }
+        // without fills there is no layer for them
+        assert!(cad_document(&drawing()).layers.get(FILL).is_none());
+    }
+
+    #[test]
     fn a_sheet_dimension_shows_the_model_length() {
         let d = Drawing2d {
             polygons: Vec::new(),
@@ -227,7 +288,7 @@ mod tests {
             paper: Some([0.42, 0.297]),
             lines: Vec::new(),
             texts: Vec::new(),
-            dimensions: vec![Dim2d { first_witness: true, units_per_paper_metre: 1., witnesses: [[0.1, 0.1], [0.18, 0.1]], from: [0.1, 0.1], to: [0.18, 0.1], value: 8.0, offset: 0.006, text_height: 0.0025, style: crate::document::DimensionStyle::standard() }],
+            dimensions: vec![Dim2d { first_witness: true, shift: 0.0, units_per_paper_metre: 1., witnesses: [[0.1, 0.1], [0.18, 0.1]], from: [0.1, 0.1], to: [0.18, 0.1], value: 8.0, offset: 0.006, text_height: 0.0025, style: crate::document::DimensionStyle::standard() }],
         };
         for (bytes, format) in [(dwg(&d).unwrap(), &opencaddocument::Dwg as &dyn Format), (dxf(&d).unwrap(), &opencaddocument::Dxf)] {
             let (read, _) = format.read(&bytes).unwrap();
@@ -242,7 +303,7 @@ mod tests {
     #[test]
     fn texts_and_dimension_texts_stand_where_they_are_drawn() {
         let mut d = drawing();
-        d.texts.push(Text2d { family: None, bold: false, color: None, pen: Pen::Text, at: [8.0, 6.0], height: 0.25, text: "Noord".into(), align: Align::Right, angle: 0.0 });
+        d.texts.push(Text2d { family: None, bold: false, italic: false, color: None, pen: Pen::Text, at: [8.0, 6.0], height: 0.25, text: "Noord".into(), align: Align::Right, angle: 0.0 });
         let doc = cad_document(&d);
         let right = doc.entities().find_map(|e| match e {
             EntityType::Text(t) if t.value == "Noord" => Some(t.clone()),

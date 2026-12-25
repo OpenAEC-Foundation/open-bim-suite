@@ -17,7 +17,7 @@ pub mod structural;
 pub mod view3d;
 
 // The short paths the modules use among themselves.
-pub use drawing::{element_drawing, hatching, primitives as drawing2d, raster, sheet_layout, title_block, typeface, underlay};
+pub use drawing::{element_drawing, hatching, primitives as drawing2d, raster, sheet_layout, signs, title_block, typeface, underlay};
 pub use export::ifcx_structure;
 pub use export::ifcx_cards;
 pub use scene::{surface_pattern, align, cloud_color, cloud_detail, cloud_edit, cloud_ortho, cloud_register, cloud_stations, element_class, fields, history, model, phasing, selection, units};

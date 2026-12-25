@@ -1,4 +1,4 @@
-//! Picking, deleting, moving and scaling the points of the cloud shown.
+//! Picking, deleting, thinning out, moving and scaling the points of the cloud shown.
 //!
 //! The behaviour follows the point cloud application of the same owner: a rectangle dragged over
 //! the view picks every point inside it (wherever it lies in depth), the picked points show in
@@ -31,6 +31,9 @@ pub fn on_screen(view_proj: glam::Mat4, size: (f32, f32), p: [f32; 3]) -> Option
     let depth = c.z / c.w;
     (0.0..=1.0).contains(&depth).then(|| [(c.x / c.w + 1.0) * 0.5 * size.0, (1.0 - c.y / c.w) * 0.5 * size.1])
 }
+
+/// The points are thinned out to this distance until another is typed, in millimetres.
+pub const SPACING: &str = "20";
 
 /// A number typed the Dutch or the English way.
 pub fn number(text: &str) -> Option<f32> {
@@ -137,7 +140,14 @@ pub impl App {
                     self.status = said(l.text("{n} punten verwijderd", "{n} points deleted").replace("{n}", &crate::grouped(n as u64)));
                 }
             }
+            Event::Thin => {
+                let typed = &self.cloud.points.spacing;
+                let Some(spacing) = number(if typed.trim().is_empty() { SPACING } else { typed }).filter(|s| *s > 0.0) else { return };
+                let n = self.change_points(|edits, layers, target| edits.thin(layers, target, spacing / 1000.0), false);
+                self.status = said(l.text("{n} punten weg bij het uitdunnen", "{n} points gone in thinning out").replace("{n}", &crate::grouped(n as u64)));
+            }
             Event::Type(field, value) => match field {
+                Typed::Spacing => self.cloud.points.spacing = value,
                 Typed::Shift(axis) => self.cloud.points.shift[axis.min(2)] = value,
                 Typed::Factor => self.cloud.points.factor = value,
                 Typed::Pixel => self.cloud.ortho_pixel = value,
@@ -221,10 +231,18 @@ pub impl App {
         let picked_text = if picked > 0 {
             l.text("{n} punten gekozen", "{n} points picked").replace("{n}", &crate::grouped(picked as u64))
         } else {
-            l.text("Geen punten gekozen: verplaatsen en schalen gaan over de hele wolk.", "No points picked: moving and scaling cover the whole cloud.").to_string()
+            l.text("Geen punten gekozen: uitdunnen, verplaatsen en schalen gaan over de hele wolk.", "No points picked: thinning out, moving and scaling cover the whole cloud.").to_string()
         };
         card = card.push(w::secondary(look, picked_text));
         card = card.push(w::button(look, l.text("Gekozen punten verwijderen", "Delete the picked points"), K::Danger, D::Compact, None, (picked > 0).then(|| go(Event::Delete))));
+        // one point left in every so many millimetres
+        card = card
+            .push(w::property_row(
+                look,
+                l.text("Afstand tussen punten (mm)", "Distance between points (mm)"),
+                w::text_field(look, SPACING, &points.spacing, Some(move |t: String| go(Event::Type(Typed::Spacing, t))), D::Compact, None),
+            ))
+            .push(w::button(look, l.text("Punten uitdunnen", "Thin out points"), K::Secondary, D::Compact, None, open.then(|| go(Event::Thin))));
         // move and scale
         let field = |axis: usize, name: &'static str| {
             w::property_row(look, name, w::text_field(look, "0", &points.shift[axis], Some(move |t: String| go(Event::Type(Typed::Shift(axis), t))), D::Compact, None))
@@ -242,6 +260,7 @@ pub impl App {
             .push(w::button(look, l.text("Punten schalen", "Scale points"), K::Secondary, D::Compact, None, open.then(|| go(Event::Scale))));
         let note = match last {
             Some(Kind::Delete) => l.text("Laatste stap: punten verwijderd. Ctrl+Z maakt hem ongedaan.", "Last step: points deleted. Ctrl+Z takes it back."),
+            Some(Kind::Thin) => l.text("Laatste stap: punten uitgedund. Ctrl+Z maakt hem ongedaan.", "Last step: points thinned out. Ctrl+Z takes it back."),
             Some(Kind::Move) => l.text("Laatste stap: punten verplaatst. Ctrl+Z maakt hem ongedaan.", "Last step: points moved. Ctrl+Z takes it back."),
             Some(Kind::Scale) => l.text("Laatste stap: punten geschaald. Ctrl+Z maakt hem ongedaan.", "Last step: points scaled. Ctrl+Z takes it back."),
             Some(Kind::Align) => l.text("Laatste stap: wolk over een andere gelegd. Ctrl+Z maakt hem ongedaan.", "Last step: cloud laid over another. Ctrl+Z takes it back."),

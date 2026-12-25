@@ -137,6 +137,9 @@ pub struct Viewport3D<'a> {
     /// A left drag draws a selection box instead of orbiting (the Modeller's Select tool); then
     /// Shift + middle drag orbits.
     pub drag_selects: bool,
+    /// Nothing but grips and marks lies over it: the wheel zooms and the middle button pans on
+    /// those too.
+    pub reaches: bool,
     /// Shift and the right button place the 3D cursor ([`Navigate::Cursor3d`]): in the Modeller.
     pub cursor3d: bool,
     /// What a drag with each button does.
@@ -238,12 +241,22 @@ where
             std::mem::take(&mut state.hovering).then(|| shader::Action::publish(Message::from(Navigate::HoverOff)))
         };
 
+        // a grip under the pointer lifts it off the scene; a zoom or a pan is meant for the scene
+        let through = match event {
+            Event::Mouse(mouse::Event::WheelScrolled { .. } | mouse::Event::ButtonPressed(mouse::Button::Middle)) => true,
+            Event::Mouse(mouse::Event::CursorMoved { .. }) => state.drag.is_some(),
+            _ => false,
+        };
+        let over_grip = cursor.is_levitating();
+        let cursor = if self.reaches && through { cursor.land() } else { cursor };
+
         match event {
             Event::Window(iced::window::Event::RedrawRequested(now)) => {
                 // Wheel events often have several redraws between them. Keep
                 // the moving detail level through those gaps, then request a
                 // single full-detail frame even when the pointer is stationary.
-                if state.seen.is_some_and(|seen| seen != self.camera) {
+                let turned = state.seen.is_some_and(|seen| seen != self.camera);
+                if turned {
                     state.settle_at = Some(*now + Duration::from_millis(120));
                 }
                 state.seen = Some(self.camera);
@@ -251,8 +264,14 @@ where
                     if *now >= deadline {
                         state.settle_at = None;
                     } else if state.bounds == bounds && (state.hover.is_none() || !self.hover || state.drag.is_some()) {
-                        return Some(shader::Action::request_redraw_at(deadline));
+                        // soon once more where the hand pauses: by then it is known what this
+                        // very view hides, and what came round a corner is drawn
+                        let next = if turned { (*now + Duration::from_millis(30)).min(deadline) } else { deadline };
+                        return Some(shader::Action::request_redraw_at(next));
                     }
+                }
+                if state.bounds == bounds && render::edges_to_come() && state.hover.is_none() {
+                    return Some(shader::Action::request_redraw_at(*now + Duration::from_millis(100)));
                 }
                 if state.bounds == bounds {
                     // at most one hover a frame, however fast the mouse reports
@@ -423,7 +442,7 @@ where
             }
             Event::Mouse(mouse::Event::WheelScrolled { delta }) => {
                 let at = cursor.position_in(bounds)?;
-                if self.hover {
+                if self.hover && !over_grip {
                     // the view changes under the cursor: find what is there again
                     state.hover = Some(at);
                 }
@@ -602,6 +621,10 @@ mod tests {
 
     /// A mouse event in a viewport whose left drag draws a box when `drag_selects`.
     fn mouse_event_with(state: &mut State, event: mouse::Event, at: Point, drag_selects: bool) -> Option<Navigate> {
+        mouse_event_at(state, event, mouse::Cursor::Available(at), drag_selects)
+    }
+
+    fn mouse_event_at(state: &mut State, event: mouse::Event, cursor: mouse::Cursor, drag_selects: bool) -> Option<Navigate> {
         let offsets = Arc::default();
         let marks = Arc::default();
         let settings = RenderSettings {
@@ -617,6 +640,7 @@ mod tests {
             caps: false,
             grids: false,
             ambient: false,
+            sun: None,
             point_size: 2.5,
             cloud_depth: false,
             cloud_color: Default::default(),
@@ -632,6 +656,7 @@ mod tests {
             looks: &offsets,
             hover: false,
             drag_selects,
+            reaches: true,
             cursor3d: true,
             buttons: MouseButtons::default(),
             crosshair: false,
@@ -645,7 +670,7 @@ mod tests {
             faces: Default::default(),
             caps: Default::default(),
         };
-        shader::Program::<Navigate>::update(&view, state, &Event::Mouse(event), bounds(), mouse::Cursor::Available(at))?.into_inner().0
+        shader::Program::<Navigate>::update(&view, state, &Event::Mouse(event), bounds(), cursor)?.into_inner().0
     }
 
     #[test]
@@ -672,6 +697,18 @@ mod tests {
         mouse_event(&mut state, mouse::Event::ButtonPressed(mouse::Button::Left), Point::new(200.0, 150.0));
         let pick = mouse_event(&mut state, mouse::Event::ButtonReleased(mouse::Button::Left), Point::new(200.0, 150.0));
         assert!(matches!(pick, Some(Navigate::Pick { .. })), "{pick:?}");
+    }
+
+    #[test]
+    fn the_wheel_zooms_under_a_grip() {
+        let mut state = State::default();
+        let wheel = mouse::Event::WheelScrolled { delta: mouse::ScrollDelta::Lines { x: 0.0, y: 1.0 } };
+        for cursor in [mouse::Cursor::Available(Point::new(200.0, 150.0)), mouse::Cursor::Levitating(Point::new(200.0, 150.0))] {
+            let zoom = mouse_event_at(&mut state, wheel, cursor, false);
+            assert!(matches!(zoom, Some(Navigate::Zoom { x, y, .. }) if x == 100.0 && y == 100.0), "{zoom:?}");
+        }
+        let down = mouse::Event::ButtonPressed(mouse::Button::Left);
+        assert!(mouse_event_at(&mut state, down, mouse::Cursor::Levitating(Point::new(200.0, 150.0)), false).is_none() && state.drag.is_none(), "the grip has the click");
     }
 
     #[test]

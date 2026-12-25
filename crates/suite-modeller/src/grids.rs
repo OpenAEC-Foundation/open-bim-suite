@@ -3,7 +3,11 @@
 //!
 //! - **The tool.** Two clicks on the work plane make a grid line; the second is put in line with
 //!   the first when nearly so, as a wall's is. The line names itself (a number when it runs
-//!   north-south, else a letter: see `bim_core::datum`), is picked, and the tool goes off.
+//!   north-south, else a letter: see `bim_core::datum`), is picked, and the tool goes off. With
+//!   Curved on in the right pane a third click gives the point its arc goes through (or a number
+//!   typed then says how far it bows out). The properties pane says it too, in the field Rise, for
+//!   any grid line: 0 makes it straight. A copy or a series beside a curved one runs about the
+//!   same centre.
 //! - **Where they show.** The grid lines are part of what the modelled project shows, so the
 //!   viewport draws them as it draws the grid lines of an opened file: in 3D at the lowest level,
 //!   in a floor plan over its cut, in a section where it crosses them.
@@ -113,6 +117,34 @@ pub fn side(start: DVec2, end: DVec2, toward: Option<DVec2>) -> DVec2 {
     if perp.x < -1e-9 || (perp.x.abs() <= 1e-9 && perp.y < 0.0) { -perp } else { perp }
 }
 
+/// The line `apart` metres beside grid line `line`: to the side `toward` (the cursor) lies on, else
+/// to the usual one (see [`side`]). Beside a curved one it runs about the same centre; `None` where
+/// no room is left for it there.
+pub fn beside(line: &bim_core::GridDef, toward: Option<DVec2>, apart: f64) -> Option<bim_core::Course> {
+    let course = line.course();
+    if !course.is_curved() {
+        let way = side(line.start, line.end, toward) * apart;
+        return Some(bim_core::Course::straight(line.start + way, line.end + way));
+    }
+    let left = match toward {
+        Some(c) => {
+            let t = course.nearest(c);
+            course.way(t).perp_dot(c - course.at(t)) >= 0.0
+        }
+        None => side(line.start, line.end, None).dot((line.end - line.start).perp()) > 0.0,
+    };
+    course.beside(if left { apart } else { -apart })
+}
+
+/// Grid line `line` through `map`: a curved one through its middle too, so it bows the right way
+/// after a mirror.
+fn mapped(line: &bim_core::GridDef, map: &crate::transform::Map) -> bim_core::Course {
+    let (start, end) = (map.plan(line.start), map.plan(line.end));
+    let course = line.course();
+    let curved = course.is_curved().then(|| bim_core::Course::through(start, map.plan(course.at(0.5)), end)).flatten();
+    curved.unwrap_or(bim_core::Course::straight(start, end))
+}
+
 /// What of the shift `by` a move or copy of the grid `lines` keeps: when they all run the same way,
 /// only what is square to them (a grid line slides sideways as a whole, never along itself); else
 /// the shift as it is.
@@ -148,12 +180,12 @@ pub impl App {
     fn add_grid_series(&mut self, apart: &[f64]) -> bool {
         let Some(index) = self.picked_modelled_grid() else { return false };
         let Some(line) = self.modeller.model.grids().get(index).cloned() else { return false };
-        // square to the line, towards the right, or upwards for a line that runs across
-        let side = side(line.start, line.end, None);
         let mut offset = 0.0;
         for d in apart {
             offset += d;
-            if let Ok(made) = self.modeller.model.add_grid(line.start + side * offset, line.end + side * offset) {
+            // square to the line, towards the right, or upwards for a line that runs across
+            let Some(beside) = beside(&line, None, offset) else { break };
+            if let Ok(made) = self.modeller.model.add_grid_along(beside) {
                 self.lock_if_asked(made);
             }
         }
@@ -174,16 +206,16 @@ pub impl App {
         let mut refused = false;
         for &index in indices {
             let Some(line) = self.modeller.model.grids().get(index).cloned() else { continue };
-            let (start, end) = (map.plan(line.start), map.plan(line.end));
+            let course = mapped(&line, map);
             let made = if copy {
                 // a copy is a line of its own: free, or locked at once when new ones are
-                let made = self.modeller.model.add_grid(start, end).ok();
+                let made = self.modeller.model.add_grid_along(course).ok();
                 if let Some(made) = made {
                     self.lock_if_asked(made);
                 }
                 made
             } else {
-                match self.modeller.model.set_grid(index, bim_core::GridDef { start, end, ..line }) {
+                match self.modeller.model.set_grid(index, line.along(course)) {
                     Ok(()) => Some(index),
                     // a locked line stays where it is, and stays picked
                     Err(bim_core::Refusal::Locked) => {
@@ -241,8 +273,8 @@ pub impl App {
             offset += d;
             last.clear();
             for line in &lines {
-                let way = side(line.start, line.end, toward) * offset;
-                if let Ok(made) = self.modeller.model.add_grid(line.start + way, line.end + way) {
+                let Some(beside) = beside(line, toward, offset) else { continue };
+                if let Ok(made) = self.modeller.model.add_grid_along(beside) {
                     self.lock_if_asked(made);
                     last.push(made);
                 }
@@ -315,7 +347,7 @@ pub impl App {
             return false;
         }
         self.pick_grid(None);
-        self.modeller.grid_length = None;
+        (self.modeller.grid_length, self.modeller.grid_rise) = (None, None);
         self.pick_modelled_grids(&all);
         true
     }
@@ -325,6 +357,47 @@ pub impl App {
         let Some(typed) = self.modeller.grid_length.take() else { return };
         let Ok(length) = typed.trim().replace(',', ".").parse::<f64>() else { return };
         self.set_picked_grid_length(length / 1000.);
+    }
+
+    /// Enter in the field of the rise: the picked grid lines bow out by what was typed
+    /// (millimetres, to the left of the way they run; below zero to the right), or are straight
+    /// for 0. Their ends stay.
+    fn apply_grid_rise(&mut self) {
+        let Some(typed) = self.modeller.grid_rise.take() else { return };
+        let Ok(rise) = typed.trim().replace(',', ".").parse::<f64>() else { return };
+        if rise.is_finite() {
+            self.change_picked_grids(|line| bim_core::GridDef { rise: rise / 1000., ..line });
+        }
+    }
+
+    /// The picked grid lines show no bubble at the ends (start, end) that `bare` says. A locked one
+    /// too: it stays where it is.
+    fn set_grid_bubbles(&mut self, bare: [bool; 2]) {
+        self.change_picked_grids(|line| bim_core::GridDef { bare, ..line });
+    }
+
+    /// Every picked grid line of the modelled project becomes what `change` makes of it, in one
+    /// step to take back; the locked ones stay as they are, and the status line says so.
+    fn change_picked_grids(&mut self, change: impl Fn(bim_core::GridDef) -> bim_core::GridDef) {
+        let indices = self.picked_modelled_grids();
+        let (mut changed, mut refused) = (false, false);
+        for &index in &indices {
+            let Some(line) = self.modeller.model.grids().get(index).cloned() else { continue };
+            let new = change(line.clone());
+            if new == line {
+                continue;
+            }
+            match self.modeller.model.set_grid(index, new) {
+                Ok(()) => changed = true,
+                Err(bim_core::Refusal::Locked) => refused = true,
+                Err(_) => {}
+            }
+        }
+        self.modeller.refusal = refused.then_some(bim_core::Refusal::Locked);
+        if changed {
+            self.show_modelled();
+            self.pick_modelled_grids(&indices);
+        }
     }
 
     /// Gives the picked grid lines of the modelled project the length `length` (metres): each keeps
@@ -342,8 +415,9 @@ pub impl App {
         let (mut changed, mut refused) = (false, false);
         for &index in &indices {
             let Some(line) = self.modeller.model.grids().get(index).cloned() else { continue };
-            let along = (line.end - line.start).normalize_or_zero();
-            match self.modeller.model.set_grid(index, bim_core::GridDef { end: line.start + along * length, ..line }) {
+            let course = line.course();
+            let course = course.part(0.0, length / course.length());
+            match self.modeller.model.set_grid(index, line.along(course)) {
                 Ok(()) => changed = true,
                 Err(bim_core::Refusal::Locked) => refused = true,
                 Err(_) => {}
@@ -363,7 +437,8 @@ pub impl App {
     }
 
     fn can_edit_grid_ends(&self) -> bool {
-        self.modeller.in_modeller && self.selecting() && self.sel.items().is_empty()
+        // (a view that says itself how far its grid lines run has grips of its own)
+        self.modeller.in_modeller && self.own_look().is_none() && self.selecting() && self.sel.items().is_empty()
             && self.picked_grid.is_some() && !self.picked_modelled_grids().is_empty()
     }
 
@@ -478,6 +553,10 @@ pub impl App {
                 // (a drag takes a line from close by only: one that starts beside it is a box)
                 let Some(g) = self.grid_within(from.0, from.1, width, height, None, crate::annotations::PICK) else { return false };
                 let end = self.grid_end_at(g, from.0, from.1, width, height);
+                // the length a view says itself is no length of the model
+                if end.is_some() && self.own_look().is_some() {
+                    return false;
+                }
                 // In perspective a datum can be far behind the objects being boxed.
                 if !self.camera.ortho && end.is_none() && !self.grids_picked().contains(&g) {
                     return false;
@@ -535,7 +614,7 @@ pub impl App {
                     // the bubble of one end: that end of every grid line follows along its own line by the
                     // distance the cursor went along the one held, rounded to 10 mm
                     let way = |line: &bim_core::GridDef| {
-                        let along = (line.end - line.start).normalize_or_zero();
+                        let along = line.course().way(end as f64);
                         if end == 1 { along } else { -along }
                     };
                     let outward = drag.before.get(drag.held).map_or(DVec2::ZERO, way);
@@ -547,8 +626,14 @@ pub impl App {
                             let delta = outward * by;
                             if edit.selected.contains(&(shown,0)) { moved.start += delta; }
                             if edit.selected.contains(&(shown,1)) { moved.end += delta; }
-                        } else if end == 1 { moved.end += way(&line) * by; }
-                        else { moved.start += way(&line) * by; }
+                        } else {
+                            // (a curved one gets longer along its arc)
+                            let course = line.course();
+                            if by <= 0.01 - course.length() {
+                                continue;
+                            }
+                            moved = moved.along(if end == 1 { course.longer(0.0, by) } else { course.longer(by, 0.0) });
+                        }
                         // it may shorten to a hand's width, not to nothing or past its other end
                         if (moved.end - moved.start).dot((line.end - line.start).normalize_or_zero()) < 0.01 {
                             continue;
@@ -580,6 +665,9 @@ pub impl App {
     /// Which end of the shown grid line `shown` (0: start, 1: end) the viewport point (x, y) lies
     /// on by its bubble; `None` when it lies on the line.
     fn grid_end_at(&self, shown: usize, x: f32, y: f32, width: f32, height: f32) -> Option<usize> {
+        if self.own_look().is_some() {
+            return self.run_bubbles(shown, width, height)?.into_iter().find(|(_, c, radius)| c.distance(iced::Point::new(x, y)) <= radius.max(6.0)).map(|(end, ..)| end);
+        }
         let view_proj = self.camera.view_proj(width / height);
         let datum = self.datums().into_iter().find(|d| matches!(d.kind, crate::annotations::DatumKind::Grid(g) if g == shown))?;
         let ends = datum.bubbles(&view_proj, (width, height))?;
@@ -687,7 +775,13 @@ pub impl App {
         use openaec_ui::design::a11y::action::button;
         use iced::widget::{container, stack, text};
         use iced::{Center, Fill, Padding};
+        // (not where a view draws the line at a length of its own: its end in the model is elsewhere)
+        if self.own_look().is_some() {
+            return None;
+        }
         let line = self.modelled_grid_lines().into_iter().nth(self.picked_modelled_grid()?)?;
+        // (the way a curved one comes to its end)
+        let line = if line.is_curved() { line.part(0.98, 1.0) } else { line };
         let (width, height) = (self.viewport_size.0.max(1.0), self.viewport_size.1.max(1.0));
         let (a, b) = (glam::Vec3::from_array(line.a).as_dvec3(), glam::Vec3::from_array(line.b).as_dvec3());
         let (a, b) = (self.on_screen(a, width, height)?, self.on_screen(b, width, height)?);
@@ -791,23 +885,90 @@ pub impl App {
             self.modeller.points.push(p);
             return p;
         };
+        if let Some(end) = self.modeller.points.get(1).copied().filter(|_| self.modeller.grid_curved) {
+            // the point its arc goes through
+            match bim_core::Course::through(first.truncate(), p.truncate(), end.truncate()) {
+                Some(course) => self.finish_grid(course),
+                None => self.modeller.refusal = Some(bim_core::Refusal::ZeroLength),
+            }
+            return p;
+        }
         let p = self.drawing_end(Some(p)).unwrap_or(p);
         self.modeller.length_typed.clear();
+        self.grid_end(p);
+        p
+    }
+
+    /// The second point of the Grid tool: the end of a straight line; a curved one then waits for
+    /// the point its arc goes through.
+    fn grid_end(&mut self, p: DVec3) {
+        let Some(first) = self.modeller.points.first().copied() else { return };
+        if !self.modeller.grid_curved {
+            return self.finish_grid(bim_core::Course::straight(first.truncate(), p.truncate()));
+        }
+        if first.truncate().distance(p.truncate()) <= bim_core::LINEAR_TOLERANCE {
+            self.modeller.refusal = Some(bim_core::Refusal::ZeroLength);
+            return;
+        }
+        self.modeller.points.truncate(1);
+        self.modeller.points.push(p);
+    }
+
+    /// A number typed when the Grid tool waits for the point of the arc: how far it bows out, to
+    /// the side the cursor is on. False when it waits for no such point.
+    fn grid_rise_typed(&mut self, rise: f64) -> bool {
+        let (true, [start, end]) = (self.modeller.grid_curved, self.modeller.points.as_slice()) else { return false };
+        let (start, end) = (start.truncate(), end.truncate());
+        let right = self.modeller.cursor.is_some_and(|c| (end - start).perp_dot(c.truncate() - start) < 0.0);
+        self.finish_grid(bim_core::Course { start, end, rise: if right { -rise } else { rise } });
+        true
+    }
+
+    /// The Grid tool has all its points: the line is made and picked, and the tool goes off.
+    fn finish_grid(&mut self, course: bim_core::Course) {
+        self.modeller.length_typed.clear();
         self.modeller.points.clear();
-        match self.add_grid_line(first.truncate(), p.truncate()) {
+        match self.add_grid_course(course) {
             Ok(_) => {
                 self.modeller.grid_tool = false;
                 self.modeller.cursor = None;
             }
             Err(refusal) => self.modeller.refusal = Some(refusal),
         }
-        p
+    }
+
+    /// The options of the Grid tool while it is on, for the right pane: a straight line, or one
+    /// curved through a third point.
+    fn grid_tool_options(&self, p: crate::theme::Palette, l: Language) -> Option<iced::Element<'static, crate::app::Message>> {
+        use crate::app::Message;
+        use iced::widget::{column, container, row, text};
+        use openaec_ui::design::a11y;
+        if !self.modeller.grid_tool {
+            return None;
+        }
+        let choice = |label: &'static str, on: bool, curved: bool| a11y::named(iced::widget::button(text(label).size(12)).padding([3, 10]).style(move |_, s| p.ribbon_button(on, s)).on_press(Message::GridCurved(curved)), a11y::Role::Button, label);
+        let curved = self.modeller.grid_curved;
+        let how = if curved {
+            l.text("Klik het begin, het eind en een punt van de boog, of typ de pijl in mm.", "Click the start, the end and a point of the arc, or type its rise in mm.")
+        } else {
+            l.text("Klik het begin en het eind, of typ de lengte in mm.", "Click the start and the end, or type the length in mm.")
+        };
+        Some(
+            container(column![row![choice(l.text("Recht", "Straight"), !curved, false), choice(l.text("Gebogen", "Curved"), curved, true)].spacing(6), text(how).size(11).color(p.text_muted)].spacing(6))
+                .padding([2, 8])
+                .into(),
+        )
     }
 
     /// Adds a grid line from `start` to `end` (scene coordinates) to the modelled project, shows
     /// it and picks it; returns its index among the project's grid lines.
     fn add_grid_line(&mut self, start: DVec2, end: DVec2) -> Result<usize, bim_core::Refusal> {
-        let index = self.modeller.model.add_grid(start, end)?;
+        self.add_grid_course(bim_core::Course::straight(start, end))
+    }
+
+    /// [`GridsExt::add_grid_line`] along any course: a curved one too.
+    fn add_grid_course(&mut self, course: bim_core::Course) -> Result<usize, bim_core::Refusal> {
+        let index = self.modeller.model.add_grid_along(course)?;
         self.lock_if_asked(index);
         self.show_modelled();
         let shown = self.shown_grid(index);
@@ -837,7 +998,7 @@ pub impl App {
             self.modeller.model.remove_grid(index);
         }
         self.modeller.refusal = (!kept.is_empty()).then_some(bim_core::Refusal::Locked);
-        self.modeller.grid_length = None;
+        (self.modeller.grid_length, self.modeller.grid_rise) = (None, None);
         // the places of those that stay, after the others went
         let kept: Vec<usize> = kept.iter().map(|&i| i - removed.iter().filter(|&&r| r < i).count()).collect();
         self.set_picked_grids(Vec::new());
@@ -852,24 +1013,15 @@ pub impl App {
     /// they cross, a file's grids with the project's.
     fn grid_snap_points(&self) -> Vec<DVec3> {
         // (the project's own and those the view shows of the files open beside it)
-        let grids = crate::snaps::SnapsExt::shown_grid_segments(self);
+        let grids = crate::snaps::SnapsExt::shown_grid_courses(self);
         if grids.is_empty() {
             return Vec::new();
         }
         let (z, _, _) = self.work_plane();
-        let mut points: Vec<DVec3> = grids.iter().flat_map(|g| [g.0.extend(z), g.1.extend(z)]).collect();
+        let mut points: Vec<DVec3> = grids.iter().flat_map(|g| [g.start.extend(z), g.end.extend(z)]).collect();
         for (i, g) in grids.iter().enumerate() {
             for other in &grids[i + 1..] {
-                let (r, s) = (g.1 - g.0, other.1 - other.0);
-                let denom = r.perp_dot(s);
-                if denom.abs() < 1e-12 * r.length() * s.length() {
-                    continue;
-                }
-                let d = other.0 - g.0;
-                let (t, u) = (d.perp_dot(s) / denom, d.perp_dot(r) / denom);
-                if (0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u) {
-                    points.push((g.0 + r * t).extend(z));
-                }
+                points.extend(g.crossings(other).into_iter().map(|p| p.extend(z)));
             }
         }
         points
@@ -880,7 +1032,9 @@ pub impl App {
         if !self.modeller.grid_tool {
             return None;
         }
-        let hint = if self.modeller.points.is_empty() {
+        let hint = if self.modeller.points.len() == 2 {
+            l.text("Klik een punt van de boog of typ de pijl in mm · Esc: opnieuw", "Click a point of the arc or type its rise in mm · Esc: start again")
+        } else if self.modeller.points.is_empty() {
             l.text("Klik het beginpunt · Esc: stoppen", "Click the start point · Esc: stop")
         } else {
             l.text("Klik het eindpunt · Esc: opnieuw", "Click the end point · Esc: start again")
@@ -898,8 +1052,15 @@ pub impl App {
         if !self.modeller.grid_tool {
             return None;
         }
-        let cursor = self.drawing_end(self.modeller.cursor)?;
         let points: Vec<glam::Vec3> = self.modeller.points.iter().map(|p| p.as_vec3()).collect();
+        if let [start, end] = self.modeller.points[..] {
+            // the arc through the cursor, each of its pieces a face of two corners
+            let cursor = self.modeller.cursor?;
+            let course = bim_core::Course::through(start.truncate(), cursor.truncate(), end.truncate()).unwrap_or(bim_core::Course::straight(start.truncate(), end.truncate()));
+            let faces = course.points().windows(2).map(|w| vec![vec![w[0].extend(start.z).as_vec3(), w[1].extend(start.z).as_vec3()]]).collect();
+            return Some(PlacingOverlay { faces, points, cursor: cursor.as_vec3(), view_proj: self.camera.view_proj(self.aspect()) * self.model_matrix(), ink, mark: self.snap_mark(), readout: None });
+        }
+        let cursor = self.drawing_end(self.modeller.cursor)?;
         // the line as a face of two corners: its outline is the line
         // a length typed gives the line's end, not the cursor
         let end = self.typed_end().unwrap_or(cursor);
@@ -947,6 +1108,24 @@ mod tests {
         // a diagonal one stays a unit vector, square to it
         let d = side(v(0.0, 0.0), v(4.0, 4.0), None);
         assert!((d.length() - 1.0).abs() < 1e-12 && d.dot(v(1.0, 1.0)).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_curved_grid_line_is_copied_about_its_centre_and_mirrored_as_it_bows() {
+        let mut model = bim_core::Model::new(bim_core::TileGrid::default());
+        model.add_grid_along(bim_core::Course { start: v(-10.0, 0.0), end: v(10.0, 0.0), rise: 2.0 }).unwrap();
+        let line = model.grids()[0].clone();
+        let (centre, radius) = line.course().circle().unwrap();
+        // up by itself, down when the cursor is below it
+        let up = beside(&line, None, 7.2).unwrap();
+        assert!(up.circle().unwrap().0.distance(centre) < 1e-6 && (up.circle().unwrap().1 - radius - 7.2).abs() < 1e-6);
+        let down = beside(&line, Some(v(0.0, 1.0)), 3.0).unwrap();
+        assert!((down.circle().unwrap().1 - radius + 3.0).abs() < 1e-6);
+        assert!(beside(&line, Some(v(0.0, 1.0)), 90.0).is_none());
+        let flipped = mapped(&line, &crate::transform::Map::Flip { on: DVec2::ZERO, along: DVec2::X });
+        assert!(flipped.at(0.5).distance(v(0.0, -2.0)) < 1e-9, "{flipped:?}");
+        let turned = mapped(&line, &crate::transform::Map::Turn { about: DVec2::ZERO, angle: std::f64::consts::FRAC_PI_2 });
+        assert!(turned.at(0.5).distance(v(-2.0, 0.0)) < 1e-9, "{turned:?}");
     }
 
     #[test]

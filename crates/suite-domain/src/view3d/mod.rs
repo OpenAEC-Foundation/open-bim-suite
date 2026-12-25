@@ -7,4 +7,5 @@ pub mod occlusion;
 pub mod caps;
 pub mod explode;
 pub mod section;
+pub mod sun;
 pub mod views3d;

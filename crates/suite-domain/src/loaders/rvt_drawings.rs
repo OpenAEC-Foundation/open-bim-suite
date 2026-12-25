@@ -1359,7 +1359,7 @@ pub(super) fn dimension_marks(o: &ObjectView, project: &dyn Fn([f64; 3]) -> [f64
                 let s = [(t[0] + up[0]) * size, (t[1] + up[1]) * size];
                 marks.lines.push([[q[0] - s[0], q[1] - s[1]], [q[0] + s[0], q[1] + s[1]]]);
             }
-            crate::document::Tick::Dot => {
+            crate::document::Tick::Dot | crate::document::Tick::Ring => {
                 let r = size / 2.0;
                 let ring: Vec<[f64; 2]> = (0..=12).map(|i| (std::f64::consts::TAU * i as f64 / 12.0).sin_cos()).map(|(s, c)| [q[0] + r * c, q[1] + r * s]).collect();
                 marks.lines.extend(ring.windows(2).map(|w| [w[0], w[1]]));
@@ -1427,7 +1427,7 @@ fn end_mark(marks: &mut DimensionMarks, style: &crate::document::DimensionStyle,
             let (l, r) = ([back[0] + wing[0], back[1] + wing[1]], [back[0] - wing[0], back[1] - wing[1]]);
             marks.lines.extend([[q, l], [l, r], [r, q]]);
         }
-        crate::document::Tick::Slash | crate::document::Tick::Dot => {
+        crate::document::Tick::Slash | crate::document::Tick::Dot | crate::document::Tick::Ring => {
             let s = [(d[0] + up[0]) * size, (d[1] + up[1]) * size];
             marks.lines.push([[q[0] - s[0], q[1] - s[1]], [q[0] + s[0], q[1] + s[1]]]);
         }

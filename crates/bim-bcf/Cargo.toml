@@ -9,5 +9,7 @@ description = "Bounded native BCF 2.1 archive round trips"
 roxmltree = "0.20"
 zip = { version = "2.4", default-features = false, features = ["deflate"] }
 serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value", "float_roundtrip"] }
+base64 = "0.22"
 uuid = { version = "1", features = ["v4", "v5"] }
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }

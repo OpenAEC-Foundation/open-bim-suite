@@ -2,11 +2,7 @@ use openaec_ui::Language;
 
 /// What a ribbon group is known by in the settings: its first command.
 pub(super) fn group_key(group: &(&'static str, Vec<RibbonPart>)) -> &'static str {
-    match group.1.first() {
-        Some(RibbonPart::Large(id)) => id,
-        Some(RibbonPart::Smalls(ids)) => ids.first().copied().unwrap_or(""),
-        None => "",
-    }
+    group.1.first().and_then(|part| part.ids().first().copied()).unwrap_or("")
 }
 
 /// Whether a group holds the changes to what is selected: it stands at the right of the ribbon,
@@ -26,6 +22,7 @@ pub(super) fn large_modify((label, parts): &(&'static str, Vec<RibbonPart>)) -> 
             // (the radial array goes with the small ones)
             RibbonPart::Smalls(ids) if ids.contains(&"model.align") => big.push(RibbonPart::Smalls(vec!["model.align", "edit.offset", "model.array-radial"])),
             RibbonPart::Smalls(ids) => big.push(RibbonPart::Smalls(ids.clone())),
+            RibbonPart::Menu(menu) => big.push(RibbonPart::Menu(menu.clone())),
         }
     }
     (label, big)
@@ -66,11 +63,11 @@ impl Discipline {
     pub fn of_group(key: &str) -> &'static [Discipline] {
         use Discipline::*;
         match key {
-            "model.wall" | "model.column" => &[Architecture, Structure],
+            "model.wall" | "model.beam" => &[Architecture, Structure],
             "model.frame" => &[Architecture],
             "model.system" => &[Architecture, Structure, Fabrication],
-            "model.zone" => &[Structure],
-            "model.butt" | "model.rebar" => &[Structure, Fabrication],
+            "model.pile" => &[Structure],
+            "model.connector" | "model.rebar" => &[Structure, Fabrication],
             "model.number" => &[Structure, Fabrication],
             _ => &[],
         }
@@ -110,6 +107,29 @@ pub(super) fn reordered(all: &[String], shown: &[String], from: usize, to: usize
 pub(super) enum RibbonPart {
     Large(&'static str),
     Smalls(Vec<&'static str>),
+    /// One button with a list of commands under it: what is used less than what stands beside it.
+    Menu(RibbonMenu),
+}
+
+/// A button of the ribbon that opens a list of commands.
+#[derive(Debug, Clone)]
+pub(super) struct RibbonMenu {
+    /// What it is known by while it is open.
+    pub key: &'static str,
+    pub label: &'static str,
+    pub icon: &'static str,
+    pub ids: Vec<&'static str>,
+}
+
+impl RibbonPart {
+    /// The commands it holds.
+    pub fn ids(&self) -> Vec<&'static str> {
+        match self {
+            RibbonPart::Large(id) => vec![*id],
+            RibbonPart::Smalls(ids) => ids.clone(),
+            RibbonPart::Menu(menu) => menu.ids.clone(),
+        }
+    }
 }
 
 /// The side of a small ribbon button that shows its icon only (a narrow window).

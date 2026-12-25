@@ -4,6 +4,8 @@
 // pile of the models with the section and the length of the line it is ordered by, so the order
 // stands at its place in 3D beside the design.
 
+import { SCHEMA } from "../../schema.js";
+
 /**
  * The lines of a pile specification in the text of a supplier's calculation: `28 220*220 18.50
  * 4 ø 9.3` is 28 piles of 220 x 220 mm, 18.50 m long, with 4 strands of 9.3 mm. A line may carry
@@ -196,6 +198,6 @@ export function orderedModel({ piles, lines, match, order, title }) {
     { path: project, children: { Site: site }, attributes: { "bsi::ifc::class": ifc("IfcProject"), "bsi::ifc::prop::Name": title } },
     { path: site, children, attributes: { "bsi::ifc::class": ifc("IfcSite"), "bsi::ifc::prop::Name": "Piles as ordered" } },
   );
-  const ifcx = { header: { id: uuid(), ifcxVersion: "ifcx_alpha", dataVersion: "1.0.0", author: "Open BIM Platform", timestamp: new Date().toISOString() }, imports: [], schemas: {}, data };
+  const ifcx = { header: { id: uuid(), ifcxVersion: "ifcx_alpha", dataVersion: "1.0.0", author: "Open BIM Platform", timestamp: new Date().toISOString() }, imports: [{ uri: SCHEMA }], schemas: {}, data };
   return { ifcx, counts };
 }

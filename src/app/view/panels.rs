@@ -1,6 +1,7 @@
 use super::*;
 use openaec_ui::design::a11y::action::button;
 use super::column;
+use crate::loaders::ifc_facts::Facet;
 
 #[easy_ext::ext(PanelsExt)]
 pub impl App {
@@ -75,6 +76,12 @@ pub impl App {
                 .style(move |_, status| if picked { p.ribbon_button(true, status) } else { p.row_button(status) })
                 .on_press(Message::PickModel(i));
             body = body.push(row![eye, name].spacing(2).align_y(Center));
+            // its file was written since: read it again
+            if self.newer_file(i) {
+                let said = text(l.text("Nieuwere versie op schijf", "Newer version on disk")).size(11).color(p.accent).width(Fill);
+                let read = button(text(l.text("Bijwerken", "Update")).size(11)).padding([2, 8]).style(move |_, status| p.ribbon_button(false, status)).on_press(Message::RereadModel(i));
+                body = body.push(row![said, read].spacing(6).align_y(Center).padding(Padding { top: 0.0, right: 4.0, bottom: 2.0, left: 46.0 }));
+            }
             if !open {
                 continue;
             }
@@ -292,6 +299,10 @@ pub impl App {
                 .into()
         };
         let prop = |k: &str, v: String| prop_row(p, k.to_string(), v);
+        // the Grid tool: a straight line or a curved one
+        if let Some(rows) = self.grid_tool_options(p, l) {
+            content = content.push(section(l.text("Stramienas", "Grid axis"))).push(rows).push(rule::horizontal(1));
+        }
         // the spacings of a series of grid lines, asked for by the plus: on top, to type at once
         if let Some(rows) = self.grid_series_options(p, l) {
             content = content.push(section(l.text("Reeks stramienen", "Series of grid lines"))).push(rows).push(rule::horizontal(1));
@@ -311,15 +322,19 @@ pub impl App {
         if let Some(field) = self.field_properties(p, l) {
             content = content.push(section(l.text("Veld", "Field"))).push(field).push(rule::horizontal(1));
         }
-        // the numbering that is open
-        if let Some(rows) = self.numbering_panel(p, l) {
-            content = content.push(section(l.text("Nummering", "Numbering"))).push(rows).push(rule::horizontal(1));
-        }
         // the type of what is selected, or of what the tool on places: one selector for everything
-        if let Some(rows) = self.sheet_type_selector(p, l).or_else(|| self.type_selector(p, l)) {
+        // (area reinforcement picked has none: that of its slab would be taken for its own)
+        let own_type = self.picked_area().is_none();
+        if let Some(rows) = self.sheet_type_selector(p, l).or_else(|| self.type_selector(p, l)).filter(|_| own_type) {
             content = content.push(section(l.text("Type", "Type"))).push(rows).push(rule::horizontal(1));
         }
-        if self.selected.is_none() && self.structural.selected.is_empty() && self.picked_grid.is_none() && drawn.is_none() {
+        // a tool on: its sizes and settings, right under its type and before those of the view
+        if let Some(rows) = self.placement_bar(p, l).filter(|_| self.modeller.rehosting.is_none() && self.modeller.draining.is_none()) {
+            let name = self.modeller.tool.map_or("", |(t, _)| self.placed_name(t, t.label(l)));
+            content = content.push(section(name)).push(rows).push(rule::horizontal(1));
+        }
+        if let Some(rows) = self.rebar_bar(l) { content = content.push(rows); }
+        if self.selected.is_none() && self.structural.selected.is_empty() && self.picked_grid.is_none() && drawn.is_none() && self.mark_pick.is_none() {
             if let Some(view) = self.view_properties(p, l) {
                 content = content.push(section(l.text("Weergave", "View"))).push(view).push(rule::horizontal(1));
             }
@@ -384,15 +399,13 @@ pub impl App {
         if let Some(rows) = self.turn_options(p, l) {
             content = content.push(section(l.text("Draaien", "Rotate"))).push(rows).push(rule::horizontal(1));
         }
-        // a tool on: its type and sizes
-        if let Some(rows) = self.placement_bar(p, l) {
-            let name = self.modeller.tool.map_or("", |(t, _)| t.label(l));
-            content = content.push(section(name)).push(rows).push(rule::horizontal(1));
-        }
-        if let Some(rows) = self.rebar_bar(l) { content = content.push(rows); }
         // the connectors to pick from
         if let Some(rows) = self.connector_list(p, l) {
             content = content.push(section(l.text("Verbinding kiezen", "Pick a connector"))).push(rows).push(rule::horizontal(1));
+        }
+        // the Cover tool on: the cover it gives the face that is clicked
+        if let Some(rows) = self.cover_bar(p, l) {
+            content = content.push(section(l.text("Dekking", "Cover"))).push(rows).push(rule::horizontal(1));
         }
         // a sheet of the file: its export
         if self.active_sheet.is_some() && self.active_doc_sheet.is_none() {
@@ -400,7 +413,11 @@ pub impl App {
         }
         // a schedule's table shows: the export of the schedules
         if self.schedule_export_shown() {
-            content = content.push(section(l.text("Staten", "Schedules"))).push(self.schedule_export_control(p)).push(rule::horizontal(1));
+            content = content.push(section(l.text("Staten", "Schedules")));
+            if let Some(own) = self.own_schedule_pane(p, l).filter(|_| self.annotates) {
+                content = content.push(own);
+            }
+            content = content.push(self.schedule_export_control(p, l)).push(rule::horizontal(1));
         }
         // the view shown: how it shows, what a tool on waits for, or what is picked on it
         // a level picked in 3D
@@ -433,6 +450,22 @@ pub impl App {
         // a modelled element's definition, typed in
         if let Some(rows) = self.element_properties(p, l) {
             content = content.push(section(l.text("Definitie", "Definition"))).push(rows).push(rule::horizontal(1));
+        }
+        // what the project asks of their kind
+        if let Some(rows) = self.asked_rows(p, l) {
+            content = content.push(section(l.text("Gevraagd door het project", "Asked by the project"))).push(rows).push(rule::horizontal(1));
+        }
+        // the circuit that feeds them, or the circuits of a board
+        if let Some(rows) = self.circuit_rows(p, l) {
+            content = content.push(section(l.text("Elektra", "Electrical"))).push(rows).push(rule::horizontal(1));
+        }
+        // the phase they are made in and the one they go in
+        if let Some(rows) = self.phase_rows(p, l) {
+            content = content.push(section(l.text("Bouwfase", "Building phase"))).push(rows).push(rule::horizontal(1));
+        }
+        // the loads of the floors selected
+        if let Some(rows) = self.floor_load_rows(p, l) {
+            content = content.push(section(l.text("Belasting", "Load"))).push(rows).push(rule::horizontal(1));
         }
         // several connectors: their sizes together
         if let Some(rows) = self.connectors_together(p, l) {
@@ -484,6 +517,16 @@ pub impl App {
             }
             // the order Revit's properties palette uses, unknown keys after
             props.sort_by_key(|(k, _)| PROP_ORDER.iter().position(|o| o.0 == k).unwrap_or(PROP_ORDER.len()));
+            // what its IFC file says besides: the attributes with these, the rest under headings
+            let mut facts = element.map(|id| self.element_facts(id)).unwrap_or_default();
+            facts.retain(|f| {
+                if f.facet != Facet::Attributes {
+                    return true;
+                }
+                let more: Vec<(String, String)> = f.rows.iter().filter(|(k, _)| k != "Class" && !props.iter().any(|(own, _)| own == k)).cloned().collect();
+                props.extend(more);
+                false
+            });
             if sounding {
                 const ORDER: &[&str] = &["Name", "RD X [m]", "RD Y [m]", "Maaiveld [m NAP]", "Einddiepte gecorrigeerd [m]", "Meetregels", "Bron"];
                 props.retain(|(k, _)| !matches!(k.as_str(), "GEF (bronbestand)" | "SHA-256 GEF" | "Diepte-intervallen (NAP, qc, RGB)" | "Class" | "Path" | "Id" | "Objecttype" | "Laag"));
@@ -509,6 +552,28 @@ pub impl App {
                 content = content.push(row![container(prop_row(p, label, v)).width(Fill), pick].spacing(2).align_y(Center));
             }
             content = content.push(rule::horizontal(1));
+            for f in facts {
+                let made = format!("{} · {}", l.text("Materiaal", "Material"), f.name);
+                let title = match f.facet {
+                    Facet::Attributes => l.text("Kenmerken", "Attributes"),
+                    Facet::Type => l.text("Type", "Type"),
+                    Facet::Classification => l.text("Classificatie", "Classification"),
+                    Facet::Material if f.name.is_empty() => l.text("Materiaal", "Material"),
+                    Facet::Material => made.as_str(),
+                    Facet::PartOf => l.text("Onderdeel van", "Part of"),
+                    Facet::PropertySet | Facet::Quantities => f.name.as_str(),
+                };
+                content = content.push(section(title));
+                for (k, v) in f.rows {
+                    let said = match v.as_str() {
+                        "true" => l.text("Ja", "Yes").to_string(),
+                        "false" => l.text("Nee", "No").to_string(),
+                        _ => v,
+                    };
+                    content = content.push(prop_row(p, property_label(&k, l), said));
+                }
+                content = content.push(rule::horizontal(1));
+            }
             if let Some((data, id)) = parameters.filter(|_| self.sel.len() == 1) {
                 let record = &data["elements"][&id];
                 let key = record["symbol"].as_u64().map(|n| n.to_string()).unwrap_or_default();
@@ -676,10 +741,15 @@ pub impl App {
             content = content.push(rule::horizontal(1));
         }
 
+        // models put together have no file of their own
+        let together = model.format == "Multiple models";
+        let name = if together && l == Language::Dutch { model.file_name().replace(" models", " modellen") } else { model.file_name() };
         content = content
             .push(section(l.text("Bestand", "File")))
-            .push(prop(l.text("Naam", "Name"), model.file_name()))
-            .push(prop(l.text("Formaat", "Format"), model.format.clone()))
+            .push(prop(l.text("Naam", "Name"), name))
+            .push(prop(l.text("Formaat", "Format"), if together { l.text("Meerdere modellen", "Multiple models").to_string() } else { model.format.to_string() }))
+            // the release of the shared schema the file says it was written by
+            .push(model.project.info.iter().find(|(k, _)| k == "IFCX schema").map(|(_, v)| prop(l.text("IFCX-schema", "IFCX schema"), v.clone())))
             .push(prop(l.text("Grootte", "Size"), format_bytes(model.file_size)))
             .push(prop(l.text("Map", "Folder"), model.path.parent().map(|d| d.display().to_string()).unwrap_or_default()))
             .push(prop(l.text("Laadtijd", "Load time"), format!("{:.2} s", model.load_time.as_secs_f32())))
@@ -700,7 +770,7 @@ pub impl App {
                 if model.source_y_up != self.flip_up { l.text("Y (omgezet)", "Y (converted)").into() } else { "Z".into() },
             ));
         // the scrollbar gets its own strip next to the text
-        let id = iced::widget::Id::new("properties");
+        let id = crate::app::drawings::view_looks::PANE;
         crate::swipe::swipe(id.clone(), false, scrollable(content).id(id).height(Fill).spacing(4))
     }
 
@@ -868,6 +938,11 @@ pub(crate) fn property_label(key: &str, l: Language) -> String {
     if l != Language::Dutch {
         return key.to_string();
     }
+    for (said, own) in [("Layer ", "Laag"), ("Material ", "Materiaal")] {
+        if let Some(n) = key.strip_prefix(said).filter(|n| n.parse::<u32>().is_ok()) {
+            return format!("{own} {n}");
+        }
+    }
     match key {
         "Name" => "Naam",
         "Base element" => "Basiselement",
@@ -881,7 +956,12 @@ pub(crate) fn property_label(key: &str, l: Language) -> String {
         "Profile" => "Profiel",
         "Grade" => "Sterkteklasse",
         "Layers" => "Lagen",
+        "IsExternal" => "Buiten",
+        "LoadBearing" => "Dragend",
+        "FireRating" => "Brandwerendheid",
         "Reinforcement" => "Wapening",
+        "Cover" => "Dekking",
+        "Area reinforcement" => "Vlakwapening",
         "Service" => "Systeem",
         "Service type" => "Soort systeem",
         "System type" => "Systeemtype",
@@ -890,6 +970,20 @@ pub(crate) fn property_label(key: &str, l: Language) -> String {
         "Risers" => "Optreden",
         "Riser height" => "Optredehoogte",
         "Going" => "Aantrede",
+        "Description" => "Omschrijving",
+        "ObjectType" => "Objecttype",
+        "PredefinedType" => "Vast type",
+        "LongName" => "Lange naam",
+        "Class" => "Klasse",
+        "IfcProject" => "Project",
+        "IfcSite" => "Terrein",
+        "IfcBuilding" => "Gebouw",
+        "IfcBuildingStorey" => "Bouwlaag",
+        "IfcSpace" => "Ruimte",
+        "IfcZone" | "IfcSpatialZone" => "Zone",
+        "IfcSystem" | "IfcDistributionSystem" => "Installatiesysteem",
+        "IfcGroup" | "Group" => "Groep",
+        "IfcElementAssembly" | "Assembly" => "Samenstel",
         "Pile type" => "Paaltype",
         "Head level" => "Paalkopniveau",
         "Tip level" => "Paalpuntniveau",
@@ -912,6 +1006,7 @@ mod property_label_tests {
     #[test]
     fn the_keys_of_a_modelled_elements_properties_are_named_in_the_language_of_the_window() {
         assert_eq!(property_label("Base element", Language::Dutch), "Basiselement");
+        assert_eq!((property_label("Layer 2", Language::Dutch), property_label("Layer thickness", Language::Dutch)), ("Laag 2".into(), "Layer thickness".into()));
         assert_eq!(property_label("Thickness", Language::Dutch), "Dikte");
         assert_eq!(property_label("class", Language::Dutch), "Klasse");
         assert_eq!(property_label("Thickness", Language::English), "Thickness");

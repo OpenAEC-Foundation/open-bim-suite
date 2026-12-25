@@ -184,6 +184,12 @@ impl Face {
         lines.join("\n")
     }
 
+    /// Whether `text` in this face is its letters and nothing else: no rule under it, no tabs, and
+    /// its letters as wide as the font has them.
+    pub fn plain(&self, text: &str) -> bool {
+        !self.underline && (self.width - 1.0).abs() <= 1e-3 && !text.contains('\t')
+    }
+
     /// Draws a text of a canvas in this face: `text` as it would be drawn, its font replaced.
     pub fn fill(&self, frame: &mut Frame, text: canvas::Text) {
         // in its own colour, as dark or light as the drawing's ink is meant to be seen
@@ -194,7 +200,7 @@ impl Face {
             return self.fill_tabbed(frame, text);
         }
         if !self.underline && !wide {
-            frame.fill_text(text);
+            fill_text(frame, text);
             return;
         }
         let at = text.position;
@@ -232,7 +238,7 @@ impl Face {
             if wide {
                 frame.scale_nonuniform(Vector::new(self.width, 1.0));
             }
-            frame.fill_text(canvas::Text { position: Point::ORIGIN, ..text });
+            fill_text(frame, canvas::Text { position: Point::ORIGIN, ..text });
             for (x, w, y) in rules {
                 frame.stroke(&Path::line(Point::new(x, y), Point::new(x + w, y)), Stroke::default().with_color(color).with_width((size * 0.06).max(1.0)));
             }
@@ -284,6 +290,55 @@ impl Face {
     }
 }
 
+/// The size in pixels above which the letters of a drawing are filled as shapes. Up to it a letter
+/// is a small picture on the graphics card, made once for each size it is written in; a drawing
+/// that is zoomed in far would have pictures as large as the window made at every step, until
+/// there is no room for those of the panels.
+pub const LETTERS: f32 = 48.0;
+
+/// Writes a text of a drawing: in the letters of the screen, or as shapes when it is larger than
+/// [`LETTERS`].
+pub fn fill_text(frame: &mut Frame, text: canvas::Text) {
+    if text.size.0 > LETTERS {
+        text.draw_with(|letter, color| frame.fill(&letter, color));
+    } else {
+        frame.fill_text(text);
+    }
+}
+
+/// [`fill_text`] for a `frame` that is not turned or scaled: nothing for a text of large letters
+/// far beside it ([`may_show`]).
+pub fn fill_text_near(frame: &mut Frame, text: canvas::Text) {
+    if may_show(frame, text.position, &text.content, text.size.0) {
+        fill_text(frame, text);
+    }
+}
+
+/// Whether a text at `at` may show in a `frame` that is not turned or scaled: always for one in
+/// ordinary letters, and for a larger one unless it lies far beside the frame. Zoomed in far most
+/// texts do, and each would be filled as shapes for nothing.
+pub fn may_show(frame: &Frame, at: Point, wording: &str, size: f32) -> bool {
+    size <= LETTERS || comes_near(frame.size(), at, reach(wording, size))
+}
+
+/// Whether a text at `at` comes within a layer's `size` of the layer, whichever way it is turned.
+pub fn in_reach(layer: iced::Size, at: Point, wording: &str, size: f32) -> bool {
+    comes_near(layer, at, reach(wording, size))
+}
+
+/// How far a text reaches from the point it is written at, at most, whichever way it is turned.
+fn reach(wording: &str, size: f32) -> f32 {
+    let (lines, longest) = wording.lines().fold((0, 0), |(n, most), line| (n + 1, most.max(line.chars().count() + 8 * line.matches('\t').count())));
+    size * (longest as f32 * 1.2 + lines as f32 * 1.5)
+}
+
+/// Whether what reaches `reach` around `at` comes within a frame's `size` of the frame. (A frame
+/// may be kept wider than it shows, its origin up to a third within it.)
+fn comes_near(size: iced::Size, at: Point, reach: f32) -> bool {
+    let near = |at: f32, long: f32| at + reach >= -long && at - reach <= 2.0 * long;
+    near(at.x, size.width) && near(at.y, size.height)
+}
+
 /// The family and PostScript names supplied by the installed Swiss condensed face.
 pub const SWISS_CONDENSED: &str = "Swis721 Cn BT";
 pub const SWISS_POSTSCRIPT: &str = "Swiss721BT-RomanCondensed";
@@ -296,9 +351,14 @@ pub fn swiss_condensed() -> Option<&'static [u8]> {
 
 pub const ARIAL_NARROW: &str = "Arial Narrow";
 
-pub fn arial_narrow() -> Option<&'static [u8]> {
+pub fn arial_narrow(bold: bool) -> Option<&'static [u8]> {
     static REGULAR: OnceLock<Option<Vec<u8>>> = OnceLock::new();
-    REGULAR.get_or_init(|| installed_ttf("arialn.ttf", "ArialNarrow")).as_deref()
+    static BOLD: OnceLock<Option<Vec<u8>>> = OnceLock::new();
+    if bold {
+        BOLD.get_or_init(|| installed_ttf("arialnb.ttf", "ArialNarrow-Bold")).as_deref()
+    } else {
+        REGULAR.get_or_init(|| installed_ttf("arialn.ttf", "ArialNarrow")).as_deref()
+    }
 }
 
 pub fn calibri(bold: bool) -> Option<&'static [u8]> {
@@ -311,6 +371,16 @@ pub fn calibri(bold: bool) -> Option<&'static [u8]> {
     }
 }
 
+/// Segoe UI upright or in italics, where the system has it.
+pub fn segoe_ui_of(bold: bool, italic: bool) -> Option<&'static [u8]> {
+    static ITALIC: OnceLock<Option<Vec<u8>>> = OnceLock::new();
+    if italic && !bold {
+        ITALIC.get_or_init(|| installed_ttf("segoeuii.ttf", "SegoeUI-Italic")).as_deref()
+    } else {
+        segoe_ui(bold)
+    }
+}
+
 pub fn segoe_ui(bold: bool) -> Option<&'static [u8]> {
     static REGULAR: OnceLock<Option<Vec<u8>>> = OnceLock::new();
     static BOLD: OnceLock<Option<Vec<u8>>> = OnceLock::new();
@@ -319,6 +389,49 @@ pub fn segoe_ui(bold: bool) -> Option<&'static [u8]> {
     } else {
         REGULAR.get_or_init(|| installed_ttf("segoeui.ttf", "SegoeUI")).as_deref()
     }
+}
+
+/// The file of the installed face of `family` nearest to the weight and slant asked for, with its
+/// PostScript name, for a file that embeds the letters it is set in. None when the system lacks
+/// the family, or when its file may not go into another file as it is: one without TrueType
+/// outlines, one of several faces, one of all weights at once, or one its maker does not let be
+/// embedded.
+pub fn installed_file(family: &str, bold: bool, italic: bool) -> Option<(&'static [u8], &'static str)> {
+    type Found = Option<(&'static [u8], &'static str)>;
+    static KNOWN: OnceLock<Mutex<HashMap<(String, bool, bool), Found>>> = OnceLock::new();
+    let named = self::family(family)?;
+    let mut known = KNOWN.get_or_init(Default::default).lock().ok()?;
+    let key = (named.to_string(), bold, italic);
+    if let Some(found) = known.get(&key) {
+        return *found;
+    }
+    let find = || {
+        use iced::advanced::graphics::text::cosmic_text::{Stretch, Style};
+        let mut fonts = iced::advanced::graphics::text::font_system().write().ok()?;
+        let db = fonts.raw().db();
+        let weight: u16 = if bold { 700 } else { 400 };
+        let face = db
+            .faces()
+            .filter(|f| f.index == 0 && f.families.iter().any(|(n, _)| n == named) && (f.style != Style::Normal) == italic)
+            .min_by_key(|f| (f.stretch != Stretch::Normal, f.weight.0.abs_diff(weight)))?;
+        let name: String = face.post_script_name.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')).collect();
+        let bytes = db.with_face_data(face.id, |bytes, _| may_embed(bytes).then(|| bytes.to_vec())).flatten()?;
+        // (the faces a file is set in are few, and each is read once)
+        (!name.is_empty()).then(|| (&*Box::leak(bytes.into_boxed_slice()), &*Box::leak(name.into_boxed_str())))
+    };
+    let found = find();
+    known.insert(key, found);
+    found
+}
+
+/// Whether a font file may be embedded whole as a TrueType font.
+fn may_embed(bytes: &[u8]) -> bool {
+    use ttf_parser::Permissions::{Editable, Installable, PreviewAndPrint};
+    if ttf_parser::fonts_in_collection(bytes).is_some() {
+        return false;
+    }
+    let Ok(face) = ttf_parser::Face::parse(bytes, 0) else { return false };
+    face.tables().glyf.is_some() && !face.is_variable() && face.is_outline_embedding_allowed() && matches!(face.permissions(), Some(Editable | Installable | PreviewAndPrint))
 }
 
 fn installed_ttf(file: &str, postscript: &str) -> Option<Vec<u8>> {
@@ -345,7 +458,9 @@ fn family(name: &str) -> Option<&'static str> {
             if let Some(bytes) = swiss_condensed() { fonts.load_font(std::borrow::Cow::Borrowed(bytes)); }
         }
         if name.eq_ignore_ascii_case(ARIAL_NARROW) {
-            if let Some(bytes) = arial_narrow() { fonts.load_font(std::borrow::Cow::Borrowed(bytes)); }
+            for bold in [false, true] {
+                if let Some(bytes) = arial_narrow(bold) { fonts.load_font(std::borrow::Cow::Borrowed(bytes)); }
+            }
         }
         if name.eq_ignore_ascii_case("Calibri") {
             for bold in [false, true] {
@@ -356,6 +471,7 @@ fn family(name: &str) -> Option<&'static str> {
             for bold in [false, true] {
                 if let Some(bytes) = segoe_ui(bold) { fonts.load_font(std::borrow::Cow::Borrowed(bytes)); }
             }
+            if let Some(bytes) = segoe_ui_of(false, true) { fonts.load_font(std::borrow::Cow::Borrowed(bytes)); }
         }
         let spelled = fonts.raw().db().faces().flat_map(|f| f.families.iter()).find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(n, _)| n.clone());
         // a name lives as long as the app: the fonts of a file are few
@@ -370,11 +486,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_large_text_far_beside_the_view_is_not_drawn() {
+        let size = iced::Size::new(800.0, 600.0);
+        let far = reach("wall 12", 100.0);
+        assert!(comes_near(size, Point::new(400.0, 300.0), far));
+        // one that starts beside the view and runs into it
+        assert!(comes_near(size, Point::new(-300.0, 300.0), far));
+        assert!(!comes_near(size, Point::new(-5000.0, 300.0), far));
+        assert!(!comes_near(size, Point::new(400.0, 9000.0), far));
+        // the same point, for a text long enough to reach it
+        assert!(comes_near(size, Point::new(-5000.0, 300.0), reach(&"long ".repeat(12), 100.0)));
+    }
+
+    #[test]
     fn a_face_keeps_what_it_says_as_an_attribute() {
         assert_eq!(Face::default().to_json(), None);
         let face = Face { family: Arc::from("Arial"), bold: true, italic: false, underline: true, width: 0.8, tab: 3.5, color: Some([255, 255, 255]) };
         assert_eq!(Face::from_json(face.to_json().as_ref()), face);
         assert_eq!(Face::from_json(None), Face::default());
+    }
+
+    #[test]
+    fn the_file_of_an_installed_family_is_found_by_its_name() {
+        assert!(installed_file("No Such Family 12345", false, false).is_none());
+        assert!(!may_embed(b"no font"));
+        // the app's own face is one that may
+        assert!(may_embed(crate::INTER_REGULAR));
+        // (a computer without this family has nothing to find)
+        let Some((upright, name)) = installed_file("arial", false, false) else { return };
+        assert_eq!(name, "ArialMT");
+        let (bold, name) = installed_file("Arial", true, false).expect("its bold face");
+        assert!(name == "Arial-BoldMT" && bold != upright, "{name}");
     }
 
     #[test]

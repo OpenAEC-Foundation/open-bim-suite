@@ -53,6 +53,39 @@ pub enum ProfileShape {
     /// `nib_h` high stands out at the left, its top at the left seat. An L beam has one
     /// shoulder (`left` 0), an inverted T two, a ring beam a nib for the outer leaf.
     Ledge { h: f64, b: f64, web: f64, left: f64, left_seat: f64, right_seat: f64, nib: f64, nib_h: f64 },
+    /// Any shape, by the corners of its outline and of its openings.
+    Polygon { outer: Vec<[f64; 2]>, #[serde(default, skip_serializing_if = "Vec::is_empty")] holes: Vec<Vec<[f64; 2]>> },
+}
+
+/// Whether two sides of the closed rings cross or touch other than where one follows the other.
+fn crosses(rings: &[&[[f64; 2]]]) -> bool {
+    let sides: Vec<(usize, usize, usize, DVec2, DVec2)> =
+        rings.iter().enumerate().flat_map(|(r, ring)| ring.iter().enumerate().map(move |(k, p)| (r, k, ring.len(), DVec2::from_array(*p), DVec2::from_array(ring[(k + 1) % ring.len()])))).collect();
+    let side = |a: DVec2, b: DVec2, p: DVec2| (b - a).perp_dot(p - a);
+    let on = |a: DVec2, b: DVec2, p: DVec2| side(a, b, p).abs() < 1e-12 && (p - a).dot(p - b) <= 0.0;
+    sides.iter().enumerate().any(|(i, &(r, k, n, a, b))| {
+        sides[i + 1..].iter().any(|&(s, m, _, c, d)| {
+            if r == s && (m == k + 1 || (k == 0 && m == n - 1)) {
+                // neighbours share a corner; they may not run back over each other
+                let (shared, p, q) = if m == k + 1 { (b, a, d) } else { (a, b, c) };
+                return side(shared, p, q).abs() < 1e-12 && (p - shared).dot(q - shared) > 0.0;
+            }
+            (side(a, b, c) * side(a, b, d) < 0.0 && side(c, d, a) * side(c, d, b) < 0.0) || on(a, b, c) || on(a, b, d) || on(c, d, a) || on(c, d, b)
+        })
+    })
+}
+
+/// Whether `p` lies inside a closed ring.
+fn inside(ring: &[[f64; 2]], p: [f64; 2]) -> bool {
+    (0..ring.len()).filter(|&k| {
+        let (a, b) = (ring[k], ring[(k + 1) % ring.len()]);
+        (a[1] > p[1]) != (b[1] > p[1]) && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]
+    }).count() % 2 == 1
+}
+
+/// The bounding box of a ring.
+fn bounds(ring: &[[f64; 2]]) -> (DVec2, DVec2) {
+    ring.iter().map(|p| DVec2::from_array(*p)).fold((DVec2::INFINITY, DVec2::NEG_INFINITY), |(lo, hi), p| (lo.min(p), hi.max(p)))
 }
 
 /// A profile's area and second moments, about its centroid.
@@ -67,6 +100,17 @@ pub struct ProfileProps {
 }
 
 impl ProfileShape {
+    /// A flat oval tube: a rectangle `width` by `height` with round ends, of wall `wall`.
+    pub fn flat_oval(width: f64, height: f64, wall: f64) -> Self {
+        let r = width.min(height) / 2.0;
+        ProfileShape::Rhs { h: height, b: width, t: wall, r_out: r, r_in: (r - wall).max(0.0) }
+    }
+
+    /// Whether it is a flat oval: a tube whose ends are round.
+    pub fn is_flat_oval(&self) -> bool {
+        matches!(*self, ProfileShape::Rhs { h, b, r_out, .. } if (h - b).abs() > 1e-9 && r_out > 0.0 && (2.0 * r_out - h.min(b)).abs() < 1e-9)
+    }
+
     /// The same shape in the structural model's terms.
     pub fn structural(&self) -> Shape {
         match *self {
@@ -79,7 +123,50 @@ impl ProfileShape {
             ProfileShape::Rhs { h, b, t, r_out, r_in } => Shape::Rhs { b, h, t, r_out, r_in },
             ProfileShape::Chs { d, t } => Shape::Chs { d, t },
             ProfileShape::Ledge { .. } => Shape::Polygon { outer: self.ledge_corners(), holes: Vec::new() },
+            ProfileShape::Polygon { ref outer, ref holes } => {
+                let ring = |ring: &Vec<[f64; 2]>| ring.iter().map(|p| DVec2::from_array(*p)).collect();
+                Shape::Polygon { outer: ring(outer), holes: holes.iter().map(ring).collect() }
+            }
         }
+    }
+
+    /// The same profile as a shape of any form, by its corners: its fillets and its tapers square,
+    /// a round one in short sides.
+    pub fn free(&self) -> Result<ProfileShape, LibraryError> {
+        let square = match *self {
+            ProfileShape::I { h, b, tw, tf, .. } => ProfileShape::I { h, b, tw, tf, r: 0.0, slope: 0.0 },
+            ProfileShape::U { h, b, tw, tf, .. } => ProfileShape::U { h, b, tw, tf, r: 0.0, slope: 0.0 },
+            ProfileShape::L { h, b, t, .. } => ProfileShape::L { h, b, t, r1: 0.0, r2: 0.0 },
+            ProfileShape::T { h, b, tw, tf, .. } => ProfileShape::T { h, b, tw, tf, r: 0.0 },
+            ProfileShape::Rhs { h, b, t, .. } => ProfileShape::Rhs { h, b, t, r_out: 0.0, r_in: 0.0 },
+            _ => self.clone(),
+        };
+        let (outer, holes) = square.rings(self.size().max_element() / 50.0)?;
+        let ring = |ring: Vec<DVec2>| {
+            let mut out: Vec<[f64; 2]> = Vec::new();
+            for p in ring {
+                // a thousandth of a millimetre; a corner that stands twice once
+                let p = (p * 1e6).round() / 1e6;
+                if out.last().is_none_or(|l| DVec2::from_array(*l).distance(p) > 1e-6) {
+                    out.push(p.to_array());
+                }
+            }
+            if out.len() > 1 && DVec2::from_array(out[0]).distance(DVec2::from_array(out[out.len() - 1])) <= 1e-6 {
+                out.pop();
+            }
+            out
+        };
+        Ok(ProfileShape::Polygon { outer: ring(outer), holes: holes.into_iter().map(ring).collect() }.centred())
+    }
+
+    /// A free shape moved so that the middle of its bounding box is on the axis; another profile
+    /// as it is.
+    pub fn centred(self) -> ProfileShape {
+        let ProfileShape::Polygon { outer, holes } = self else { return self };
+        let (lo, hi) = bounds(&outer);
+        let middle = (lo + hi) / 2.0;
+        let moved = |ring: Vec<[f64; 2]>| ring.into_iter().map(|p| (DVec2::from_array(p) - middle).to_array()).collect();
+        ProfileShape::Polygon { outer: moved(outer), holes: holes.into_iter().map(moved).collect() }
     }
 
     /// The corners of a ledge beam, counter-clockwise from the foot of its block, about the
@@ -116,6 +203,19 @@ impl ProfileShape {
                 return Err(LibraryError::BadProfile("the web, the seats or the nib do not lie within the beam".into()));
             }
         }
+        if let ProfileShape::Polygon { outer, holes } = self {
+            let rings: Vec<&[[f64; 2]]> = std::iter::once(outer).chain(holes).map(Vec::as_slice).collect();
+            if rings.iter().any(|ring| ring.len() < 3 || ring.iter().flatten().any(|v| !v.is_finite())) {
+                return Err(LibraryError::BadProfile("a ring needs three corners".into()));
+            }
+            if crosses(&rings) {
+                return Err(LibraryError::BadProfile("the sides cross or touch each other".into()));
+            }
+            let within = |k: usize, hole: &[[f64; 2]]| inside(outer, hole[0]) && holes.iter().enumerate().all(|(m, other)| m == k || !inside(other, hole[0]));
+            if !holes.iter().enumerate().all(|(k, hole)| within(k, hole)) {
+                return Err(LibraryError::BadProfile("an opening does not lie within the outline".into()));
+            }
+        }
         section::check(&self.structural()).map_err(|e| LibraryError::BadProfile(format!("{e:?}")))
     }
 
@@ -126,6 +226,10 @@ impl ProfileShape {
             ProfileShape::Circle { diameter: d } | ProfileShape::Chs { d, .. } => DVec2::splat(d),
             ProfileShape::I { h, b, .. } | ProfileShape::U { h, b, .. } | ProfileShape::L { h, b, .. } | ProfileShape::T { h, b, .. } | ProfileShape::Rhs { h, b, .. } => DVec2::new(b, h),
             ProfileShape::Ledge { h, b, nib, .. } => DVec2::new(b + nib, h),
+            ProfileShape::Polygon { ref outer, .. } => {
+                let (lo, hi) = bounds(outer);
+                hi - lo
+            }
         }
     }
 
@@ -162,6 +266,8 @@ impl ProfileShape {
             ProfileShape::T { h, b, tw, tf, r } => ("IfcTShapeProfileDef", vec![h, b, tw, tf, r]),
             ProfileShape::Rhs { h, b, t, r_out, r_in } => ("IfcRectangleHollowProfileDef", vec![b, h, t, r_in, r_out]),
             ProfileShape::Chs { d, t } => ("IfcCircleHollowProfileDef", vec![d / 2.0, t]),
+            // its corners are no attributes of their own (`crate::ifcx::profile_value` has them)
+            ProfileShape::Polygon { ref holes, .. } => return (if holes.is_empty() { "IfcArbitraryClosedProfileDef" } else { "IfcArbitraryProfileDefWithVoids" }, Vec::new()),
             ProfileShape::Ledge { h, b, web, left, left_seat, right_seat, nib, nib_h } => ("IfcArbitraryClosedProfileDef", vec![h, b, web, left, left_seat, right_seat, nib, nib_h]),
         };
         let names = Self::ifc_attributes(definition).unwrap_or_default();
@@ -245,6 +351,10 @@ impl ProfileShape {
             (Ledge { .. }, Ledge { .. }) => {
                 let sizes = |p: &ProfileShape| p.ifc().1.into_iter().map(|(_, v)| v).collect::<Vec<_>>();
                 all(&sizes(self), &sizes(other))
+            }
+            (Polygon { outer: a, holes: h }, Polygon { outer: b, holes: k }) => {
+                let ring = |a: &Vec<[f64; 2]>, b: &Vec<[f64; 2]>| a.len() == b.len() && a.iter().zip(b).all(|(p, q)| all(p, q));
+                ring(a, b) && h.len() == k.len() && h.iter().zip(k).all(|(a, b)| ring(a, b))
             }
             _ => false,
         }
@@ -538,6 +648,75 @@ impl LinearRole {
     }
 }
 
+/// What a pile plan and its legend mark the shaft of a pile with, so that they tell the types
+/// apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PileSymbol {
+    /// Two lines across the shaft.
+    Cross,
+    /// The same, with two opposite quarters filled.
+    Hourglass,
+    /// The shaft alone.
+    Open,
+    Solid,
+    /// One quarter filled.
+    Quarter,
+    /// One half filled.
+    Half,
+}
+
+impl PileSymbol {
+    pub const ALL: [Self; 6] = [Self::Cross, Self::Hourglass, Self::Open, Self::Solid, Self::Quarter, Self::Half];
+
+    pub fn label(self, lang: Lang) -> &'static str {
+        let [nl, en, de, fr] = match self {
+            Self::Cross => ["Kruis", "Cross", "Kreuz", "Croix"],
+            Self::Hourglass => ["Kruis, twee delen gevuld", "Cross, two parts filled", "Kreuz, zwei Teile gefüllt", "Croix, deux parties pleines"],
+            Self::Open => ["Open", "Open", "Offen", "Vide"],
+            Self::Solid => ["Gevuld", "Filled", "Gefüllt", "Plein"],
+            Self::Quarter => ["Kwart gevuld", "Quarter filled", "Viertel gefüllt", "Quart plein"],
+            Self::Half => ["Half gevuld", "Half filled", "Halb gefüllt", "Demi plein"],
+        };
+        match lang {
+            Lang::Nl => nl,
+            Lang::En => en,
+            Lang::De => de,
+            Lang::Fr => fr,
+        }
+    }
+}
+
+/// How a pile is made where its material and shaft do not say it: it names the type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PileKind {
+    /// A steel tube, driven.
+    SteelTube,
+    /// Screwed into the ground, its shaft cast as the tube comes out.
+    Screw,
+    /// Cast in a bored hole.
+    Bored,
+}
+
+impl PileKind {
+    pub const ALL: [Self; 3] = [Self::SteelTube, Self::Screw, Self::Bored];
+
+    pub fn label(self, lang: Lang) -> &'static str {
+        let [nl, en, de, fr] = match self {
+            Self::SteelTube => ["Stalen buispaal", "Steel tube pile", "Stahlrohrpfahl", "Pieu tubulaire en acier"],
+            Self::Screw => ["Schroefpaal", "Screw pile", "Schraubpfahl", "Pieu vissé"],
+            Self::Bored => ["Boorpaal", "Bored pile", "Bohrpfahl", "Pieu foré"],
+        };
+        match lang {
+            Lang::Nl => nl,
+            Lang::En => en,
+            Lang::De => de,
+            Lang::Fr => fr,
+        }
+    }
+}
+
 /// A linear type: a role, a material and a profile; a steel designation when it is a profile of
 /// the steel table.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -559,17 +738,23 @@ pub struct LinearType {
     /// its role and its code.
     #[serde(default, skip_serializing_if = "crate::ils::Delivery::is_empty")]
     pub delivery: crate::ils::Delivery,
+    /// What a pile of it is drawn with on a pile plan and in its legend; none: a mark by its size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub symbol: Option<PileSymbol>,
+    /// How a pile of it is made; none: as its material and its shaft say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pile: Option<PileKind>,
 }
 
 impl LinearType {
     pub fn new(id: &str, role: LinearRole, material: &str, profile: ProfileShape) -> Self {
-        Self { id: id.into(), role, material: material.into(), profile, designation: None, name: None, code: None, delivery: Default::default() }
+        Self { id: id.into(), role, material: material.into(), profile, designation: None, name: None, code: None, delivery: Default::default(), symbol: None, pile: None }
     }
 
     /// A type of `role` of the steel profile `designation`, of steel.
     pub fn steel(id: &str, role: LinearRole, designation: &str) -> Option<Self> {
         let p = steel(designation)?;
-        Some(Self { id: id.into(), role, material: "steel".into(), profile: p.shape.clone(), designation: Some(p.designation.clone()), name: None, code: None, delivery: Default::default() })
+        Some(Self { id: id.into(), role, material: "steel".into(), profile: p.shape.clone(), designation: Some(p.designation.clone()), name: None, code: None, delivery: Default::default(), symbol: None, pile: None })
     }
 
     /// Checks it against `materials`: an id, a known material, a profile that checks.
@@ -592,6 +777,16 @@ impl LinearType {
         }
         if let Some(designation) = &self.designation {
             return designation.clone();
+        }
+        if let Some(kind) = self.pile.filter(|_| self.role == LinearRole::Pile) {
+            let mm = |v: f64| crate::millimetres(v, lang);
+            let (s, round) = (self.profile.size(), self.profile.round());
+            let size = match self.profile {
+                ProfileShape::Chs { d, t } => format!("{}x{}", mm(d), mm(t)),
+                _ if round => mm(s.x),
+                _ => format!("{}x{}", mm(s.x), mm(s.y)),
+            };
+            return format!("{} {size}", kind.label(lang));
         }
         let material = materials.iter().find(|m| m.key == self.material).map_or(self.material.as_str(), |m| m.name(lang));
         let mut chars = material.chars();
@@ -618,7 +813,23 @@ impl LinearType {
 pub fn starter() -> Vec<LinearType> {
     use LinearRole::*;
     let rect = |w: f64, d: f64| ProfileShape::Rectangle { width: w, depth: d };
-    vec![
+    // piles: square ones that are driven and round ones cast in the ground, by their size alone
+    // (what one bears is calculated, not looked up here)
+    let driven = [220, 250, 290, 320, 350, 380, 400, 450].map(|w| LinearType::new(&format!("pile.precast-{w}x{w}"), Pile, "precast-concrete", rect(w as f64 / 1000.0, w as f64 / 1000.0)));
+    let cast = [300, 400, 500, 600].map(|d| LinearType::new(&format!("pile.in-situ-round-{d}"), Pile, "in-situ-concrete", ProfileShape::Circle { diameter: d as f64 / 1000.0 })).map(|t| LinearType { symbol: Some(PileSymbol::Quarter), ..t });
+    // steel tubes that are driven (their outside and their wall in millimetres) and piles that
+    // are screwed in, each with a mark of its own on the pile plan
+    let tubes = [(168.3, 8.0), (219.1, 10.0), (273.0, 10.0), (323.9, 10.0), (406.4, 12.5)].map(|(d, t)| LinearType {
+        symbol: Some(PileSymbol::Open),
+        pile: Some(PileKind::SteelTube),
+        ..LinearType::new(&format!("pile.steel-tube-{d}x{t}"), Pile, "steel", ProfileShape::Chs { d: d / 1000.0, t: t / 1000.0 })
+    });
+    let screwed = [360, 410, 460].map(|d| LinearType {
+        symbol: Some(PileSymbol::Half),
+        pile: Some(PileKind::Screw),
+        ..LinearType::new(&format!("pile.screw-{d}"), Pile, "in-situ-concrete", ProfileShape::Circle { diameter: d as f64 / 1000.0 })
+    });
+    let mut types = vec![
         LinearType::new("column.concrete-300x300", Column, "concrete", rect(0.3, 0.3)),
         LinearType::new("column.concrete-round-300", Column, "concrete", ProfileShape::Circle { diameter: 0.3 }),
         LinearType::new("column.steel-200x200", Column, "steel", rect(0.2, 0.2)),
@@ -650,7 +861,9 @@ pub fn starter() -> Vec<LinearType> {
         LinearType::new("beam.precast-l-400x600", Beam, "concrete", ProfileShape::Ledge { h: 0.6, b: 0.4, web: 0.25, left: 0.0, left_seat: 0.3, right_seat: 0.3, nib: 0.0, nib_h: 0.1 }),
         LinearType::new("beam.precast-inverted-t-600x600", Beam, "concrete", ProfileShape::Ledge { h: 0.6, b: 0.6, web: 0.3, left: 0.15, left_seat: 0.3, right_seat: 0.3, nib: 0.0, nib_h: 0.1 }),
         LinearType::new("beam.precast-ring-570x1030", Beam, "concrete", ProfileShape::Ledge { h: 1.03, b: 0.5, web: 0.25, left: 0.1, left_seat: 0.413, right_seat: 0.68, nib: 0.07, nib_h: 0.15 }),
-    ]
+    ];
+    types.extend(driven.into_iter().chain(cast).chain(tubes).chain(screwed));
+    types
 }
 
 /// Open BIM Studio's steel table, per series: nominal size (0 when the designation is its
@@ -880,13 +1093,18 @@ mod tests {
 
     #[test]
     fn linear_types_are_named_by_rule() {
-        let materials = material::starter();
+        let materials = [material::starter(), material::common()].concat();
         let types = starter();
         let name = |id: &str, lang| types.iter().find(|t| t.id == id).unwrap().rule_name(&materials, lang);
         assert_eq!(name("column.concrete-300x300", Lang::Nl), "Beton 300x300");
         assert_eq!(name("column.concrete-round-300", Lang::Nl), "Beton rond 300");
         assert_eq!(name("column.concrete-round-300", Lang::De), "Beton rund 300");
         assert_eq!(name("skirting.timber-12x70", Lang::En), "Timber 12x70");
+        assert_eq!((name("pile.precast-320x320", Lang::Nl), name("pile.in-situ-round-500", Lang::En)), ("Prefab beton 320x320".to_string(), "Concrete, cast in situ round 500".to_string()));
+        assert_eq!((name("pile.steel-tube-219.1x10", Lang::Nl), name("pile.steel-tube-273x10", Lang::En), name("pile.screw-410", Lang::Nl)), ("Stalen buispaal 219.1x10".to_string(), "Steel tube pile 273x10".to_string(), "Schroefpaal 410".to_string()));
+        // piles made another way have another mark on the pile plan; the driven ones go by size
+        let mark = |id: &str| types.iter().find(|t| t.id == id).unwrap().symbol;
+        assert_eq!(["pile.precast-320x320", "pile.in-situ-round-500", "pile.steel-tube-273x10", "pile.screw-410"].map(mark), [None, Some(PileSymbol::Quarter), Some(PileSymbol::Open), Some(PileSymbol::Half)]);
         let hea = LinearType::steel("column.hea-200", LinearRole::Column, "HEA 200").unwrap();
         assert_eq!(hea.rule_name(&materials, Lang::Fr), "HEA 200");
         assert_eq!(hea.material, "steel");
@@ -922,7 +1140,7 @@ mod tests {
 
     #[test]
     fn linear_types_are_checked() {
-        let materials = material::starter();
+        let materials = [material::starter(), material::common()].concat();
         for t in starter() {
             assert_eq!(t.check(&materials), Ok(()), "{}", t.id);
         }
@@ -959,6 +1177,28 @@ mod tests {
         assert!(hea.same(&ProfileShape::I { h: h + 5e-6, b, tw, tf, r, slope }));
         assert!(!hea.same(&ProfileShape::I { h: h + 2e-5, b, tw, tf, r, slope }));
         assert!(!hea.same(&ProfileShape::U { h, b, tw, tf, r, slope }));
+    }
+
+    #[test]
+    fn a_free_shape_starts_from_any_profile_and_refuses_sides_that_cross() {
+        for shape in [steel("HEA 200").unwrap(), steel("UPN 200").unwrap(), steel("SHS 100x100x5").unwrap(), steel("CHS 114.3x5").unwrap_or(steel("RD 8").unwrap())].map(|p| &p.shape) {
+            let free = shape.free().unwrap();
+            free.check().unwrap();
+            assert!((free.size() - shape.size()).abs().max_element() < 1e-3, "{shape:?}");
+            assert_eq!(free.rings(1e-4).unwrap().1.len(), shape.rings(1e-4).unwrap().1.len());
+            // through IFC and back, openings and all
+            assert!(crate::ifcx::profile_of(&crate::ifcx::profile_value(&free, None)).unwrap().same(&free));
+        }
+        let ProfileShape::Polygon { outer, .. } = steel("HEA 200").unwrap().shape.free().unwrap() else { panic!() };
+        assert_eq!(outer.len(), 12, "an I has twelve corners");
+        let of = |outer: &[[f64; 2]], holes: Vec<Vec<[f64; 2]>>| ProfileShape::Polygon { outer: outer.to_vec(), holes };
+        let square = [[-0.1, -0.1], [0.1, -0.1], [0.1, 0.1], [-0.1, 0.1]];
+        let hole = |at: f64| vec![[at - 0.02, -0.02], [at + 0.02, -0.02], [at + 0.02, 0.02], [at - 0.02, 0.02]];
+        let holed = of(&square, vec![hole(0.05), hole(-0.05)]);
+        assert!(holed.check().is_ok() && (holed.props().unwrap().area - (0.04 - 2.0 * 0.0016)).abs() < 1e-9);
+        for bad in [of(&[[-0.1, -0.1], [0.1, 0.1], [0.1, -0.1], [-0.1, 0.1]], vec![]), of(&square[..2], vec![]), of(&square, vec![hole(0.3)]), of(&square, vec![hole(0.1)]), of(&square, vec![hole(0.0), hole(0.01)])] {
+            assert!(bad.check().is_err(), "{bad:?}");
+        }
     }
 
     #[test]

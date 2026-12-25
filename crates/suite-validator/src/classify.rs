@@ -9,15 +9,16 @@ use crate::panel::{ask_file, Side};
 use crate::inform::Key;
 use crate::rule_views::Pick;
 use crate::app::{App, Message};
-use crate::collab::rules::{fits, ClashRule, ClassDef, ClassPair, ClassRule, Classification, Condition, RuleSet, Selector, Severity};
+use crate::collab::rules::{fits, BETWEEN_CLASSES, ClashRule, ClassDef, ClassPair, ClassRule, Classification, Condition, RuleSet, Selector, Severity};
 use crate::selection::Pickable;
 use iced::widget::{button, column, container, row, Space};
 use iced::{Alignment, Element, Length, Task};
 use openaec_ui::design::a11y::{node as named, Node, Role};
 use openaec_ui::design::widgets::{self as w, ButtonKind as K, Density as D, Tone};
+use openaec_ui::design::site;
 use openaec_ui::design::Look;
 use openaec_ui::Language;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 /// How a classification's class reads as a property of an element.
@@ -81,12 +82,64 @@ pub impl App {
     fn class_rule_takes(&self, model: &crate::model::Model, id: u64, layer: usize, rule: &ClassRule) -> bool {
         let value = |key: &str| self.inform_value(model, id, layer, key).unwrap_or_default();
         rule.take.takes_element(id, &value(crate::inform::MODEL), &model.layers[layer].name, &value(crate::inform::CLASS))
-            && rule.conditions.iter().all(|c| c.property.is_empty() || (!c.property.starts_with(CLASSIFICATION) && fits(&c.value, &value(&c.property))))
+            && rule.conditions.iter().all(|c| {
+                c.property.is_empty()
+                    || (!c.property.starts_with(CLASSIFICATION)
+                        // of the classes and groups its file gives it, any
+                        && if [crate::inform::IN_FILE, crate::inform::GROUPS].contains(&c.property.as_str()) { value(&c.property).split(BETWEEN_CLASSES).any(|class| fits(&c.value, class)) } else { fits(&c.value, &value(&c.property)) })
+            })
+    }
+
+    /// The elements the lists of clashes and findings are held to: those of a class whose code or
+    /// name fits the filter, in any classification of the rule set. None: no filter.
+    fn class_filter(&self) -> Option<Arc<HashSet<u64>>> {
+        let state = &self.collab.classify;
+        let pattern = state.filter.trim();
+        if pattern.is_empty() {
+            return None;
+        }
+        let stamp = (self.model.as_ref()?.id, state.generation, self.collab.rule_set, pattern.to_string());
+        if let Some((of, ids)) = state.filtered.lock().ok()?.as_ref() {
+            if *of == stamp {
+                return Some(ids.clone());
+            }
+        }
+        let mut ids = HashSet::new();
+        for classification in self.collab.rules().map(|r| r.classifications.as_slice()).unwrap_or(&[]) {
+            let wanted: Vec<bool> = classification.classes.iter().map(|c| fits(pattern, &c.code) || fits(pattern, &c.name) || fits(pattern, &c.label())).collect();
+            let Some(sorted) = self.sorted_by(&classification.name) else { continue };
+            ids.extend(sorted.iter().filter(|(_, took)| took.iter().any(|&(c, _)| wanted[c])).map(|(&id, _)| id));
+        }
+        let ids = Arc::new(ids);
+        if let Ok(mut kept) = state.filtered.lock() {
+            *kept = Some((stamp, ids.clone()));
+        }
+        Some(ids)
+    }
+
+    /// The element of the scene a finding on `express_id` of open model `model` is about.
+    fn finding_element(&self, model: usize, express_id: u32) -> Option<u64> {
+        self.model.as_ref()?.element_with_key(crate::model::ElementKey { model: model as u32, source: u64::from(express_id) })
+    }
+
+    /// The field of that filter, over a list; nothing when the rule set has no classification.
+    fn class_filter_field<'a>(&'a self, look: Look, l: Language) -> Option<Element<'a, Message>> {
+        self.collab.rules().filter(|r| !r.classifications.is_empty())?;
+        let filter = &self.collab.classify.filter;
+        Some(
+            row![
+                w::secondary(look, l.text("Alleen klasse", "Only class")).width(90),
+                container(w::text_field(look, l.text("alle; bijv. 21 of 5*", "all; e.g. 21 or 5*"), filter, Some(|t| Message::Collab(crate::panel::Event::Classes(Event::Filter(t)))), D::Compact, None)).width(Length::Fill),
+            ]
+            .spacing(4)
+            .align_y(Alignment::Center)
+            .into(),
+        )
     }
 
     /// The elements of the model sorted by classification `name`: for each, the first class one
-    /// of whose rules takes it. Worked out again when the model, the rule set or the
-    /// classifications changed.
+    /// of whose rules takes it, or every such class where the classification says so. Worked out
+    /// again when the model, the rule set or the classifications changed.
     fn sorted_by(&self, name: &str) -> Option<Sorted> {
         let model = self.model.clone()?;
         let classification = self.classification(name)?;
@@ -98,13 +151,10 @@ pub impl App {
         }
         let mut sorted = HashMap::new();
         for (id, layer) in App::inform_elements(&model) {
-            'classes: for (c, class) in classification.classes.iter().enumerate() {
-                for (r, rule) in class.rules.iter().enumerate() {
-                    if self.class_rule_takes(&model, id, layer, rule) {
-                        sorted.insert(id, (c, r));
-                        break 'classes;
-                    }
-                }
+            let mut took = classification.classes.iter().enumerate().filter_map(|(c, class)| Some((c, class.rules.iter().position(|rule| self.class_rule_takes(&model, id, layer, rule))?)));
+            let took: Vec<(usize, usize)> = if classification.all { took.collect() } else { took.next().into_iter().collect() };
+            if !took.is_empty() {
+                sorted.insert(id, took);
             }
         }
         let sorted: Sorted = Arc::new(sorted);
@@ -135,7 +185,7 @@ pub impl App {
             let Some(sorted) = self.sorted_by(&pair.classification) else { continue };
             let side = |pattern: &str| -> Vec<u64> {
                 let wanted: Vec<bool> = classification.classes.iter().map(|c| fits(pattern, &c.code)).collect();
-                let mut ids: Vec<u64> = elements.iter().filter(|(id, _)| sorted.get(id).is_some_and(|&(c, _)| wanted[c])).map(|&(id, _)| id).collect();
+                let mut ids: Vec<u64> = elements.iter().filter(|(id, _)| sorted.get(id).is_some_and(|took| took.iter().any(|&(c, _)| wanted[c]))).map(|&(id, _)| id).collect();
                 ids.sort_unstable();
                 ids
             };
@@ -162,11 +212,11 @@ pub impl App {
     fn class_labels(&self, ids: &[u64]) -> Vec<String> {
         let mut labels: Vec<String> = Vec::new();
         for c in self.collab.rules().map(|r| r.classifications.clone()).unwrap_or_default() {
-            for &id in ids {
-                if let Some(class) = self.class_value(id, &key_of(&c.name)) {
-                    if !labels.contains(&class) {
-                        labels.push(class);
-                    }
+            let Some(sorted) = self.sorted_by(&c.name) else { continue };
+            for &(class, _) in ids.iter().filter_map(|id| sorted.get(id)).flatten() {
+                let class = c.classes[class].label();
+                if !labels.contains(&class) {
+                    labels.push(class);
                 }
             }
         }
@@ -177,11 +227,14 @@ pub impl App {
         self.collab.rules_mut()?.class_matrix.get_mut(k)
     }
 
-    /// Element `id`'s class in the classification of property `key` (`@classification:<name>`).
+    /// Element `id`'s class in the classification of property `key` (`@classification:<name>`);
+    /// all of them where it has more.
     fn class_value(&self, id: u64, key: &str) -> Option<String> {
         let name = key.strip_prefix(CLASSIFICATION)?;
-        let (c, _) = *self.sorted_by(name)?.get(&id)?;
-        Some(self.classification(name)?.classes.get(c)?.label())
+        let sorted = self.sorted_by(name)?;
+        let classes = &self.classification(name)?.classes;
+        let labels: Vec<String> = sorted.get(&id)?.iter().filter_map(|&(c, _)| Some(classes.get(c)?.label())).collect();
+        (!labels.is_empty()).then(|| labels.join(BETWEEN_CLASSES))
     }
 
     /// The classifications changed: the elements are sorted again, and what shows them is
@@ -232,7 +285,7 @@ pub impl App {
         let l = self.collab.language;
         let changes = !matches!(
             event,
-            Event::Pick(_) | Event::Open(_) | Event::Select(_) | Event::ColourBy | Event::Import | Event::Export | Event::Exported(_)
+            Event::Pick(_) | Event::Filter(_) | Event::Open(_) | Event::Select(_) | Event::ColourBy | Event::Import | Event::Export | Event::Exported(_)
                 | Event::AddPair | Event::RemovePair(_) | Event::PairA(..) | Event::PairB(..) | Event::PairTolerance(..) | Event::PairSeverity(..) | Event::PairAccept(..) | Event::PairOn(..)
         );
         match event {
@@ -241,7 +294,7 @@ pub impl App {
                 self.collab.classify.open = None;
             }
             Event::New => {
-                let blank = Classification { name: l.text("Classificatie", "Classification").to_string(), classes: vec![ClassDef { code: "1".into(), name: l.text("Klasse", "Class").to_string(), colour: Some([214, 40, 40]), rules: vec![ClassRule::default()] }] };
+                let blank = Classification { all: false, name: l.text("Classificatie", "Classification").to_string(), classes: vec![ClassDef { code: "1".into(), name: l.text("Klasse", "Class").to_string(), colour: Some([214, 40, 40]), rules: vec![ClassRule::default()] }] };
                 if let Err(e) = self.add_classification(blank) {
                     self.collab_note(Tone::Warning, e);
                 }
@@ -293,6 +346,15 @@ pub impl App {
                         self.collab.classify.open = Some(to as usize);
                     }
                 }
+            }
+            Event::All(on) => {
+                if let Some(cl) = self.classification_mut() {
+                    cl.all = on;
+                }
+            }
+            Event::Filter(filter) => {
+                self.collab.classify.filter = filter;
+                self.collab.finding_page = 0;
             }
             Event::Code(c, code) => {
                 if let Some(class) = self.class_mut(c) {
@@ -348,7 +410,10 @@ pub impl App {
                 let Some(name) = self.collab.rules().and_then(|r| r.classifications.get(self.collab.classify.picked)).map(|c| c.name.clone()) else { return Task::none() };
                 let Some(model) = self.model.clone() else { return Task::none() };
                 let sorted = self.sorted_by(&name).unwrap_or_default();
-                let ids: Vec<u64> = App::inform_elements(&model).into_iter().map(|(id, _)| id).filter(|id| sorted.get(id).map(|&(c, _)| c) == class).collect();
+                let ids: Vec<u64> = App::inform_elements(&model).into_iter().map(|(id, _)| id).filter(|id| match class {
+                    Some(class) => sorted.get(id).is_some_and(|took| took.iter().any(|&(c, _)| c == class)),
+                    None => !sorted.contains_key(id),
+                }).collect();
                 if self.collab.isolate {
                     self.collab_go_to(ids);
                 } else {
@@ -494,7 +559,7 @@ pub impl App {
                 let mut unclassified = Vec::new();
                 for (id, layer) in App::inform_elements(&model) {
                     match sorted.get(&id) {
-                        Some(&(c, _)) => *per_class[c].entry(file(id, layer)).or_default() += 1,
+                        Some(took) => took.iter().for_each(|&(c, _)| *per_class[c].entry(file(id, layer)).or_default() += 1),
                         None => unclassified.push((id, layer)),
                     }
                 }
@@ -566,11 +631,28 @@ pub impl App {
             .push(tools)
             .push(row![w::secondary(look, l.text("Naam", "Name")).width(90), container(w::text_field(look, l.text("Naam", "Name"), &classification.name, Some(move |t: String| go(Event::Name(t))), D::Compact, None)).width(Length::Fill)].spacing(4).align_y(Alignment::Center));
         let sorted = self.sorted_by(&classification.name).unwrap_or_default();
-        let total = self.model.as_ref().map_or(0, |m| App::inform_elements(m).len());
-        let mut counts = vec![0usize; classification.classes.len()];
-        for &(c, _) in sorted.values() {
-            counts[c] += 1;
+        // how many elements each class has per open model, and those without one
+        let which = |id: u64| self.model.as_ref().map_or(0, |m| m.element_key(id).model);
+        let mut per_model: Vec<BTreeMap<u32, usize>> = vec![BTreeMap::new(); classification.classes.len()];
+        for (&id, took) in sorted.iter() {
+            took.iter().for_each(|&(c, _)| *per_model[c].entry(which(id)).or_default() += 1);
         }
+        let counts: Vec<usize> = per_model.iter().map(|m| m.values().sum()).collect();
+        let (mut total, mut none_per_model) = (0usize, BTreeMap::<u32, usize>::new());
+        for (id, _) in self.model.as_ref().map(|m| App::inform_elements(m)).unwrap_or_default() {
+            total += 1;
+            if !sorted.contains_key(&id) {
+                *none_per_model.entry(which(id)).or_default() += 1;
+            }
+        }
+        // the totals per model, said under a class where more models are open
+        let models = |totals: &BTreeMap<u32, usize>| -> Vec<String> {
+            if self.models.len() < 2 {
+                return Vec::new();
+            }
+            let name = |k: u32| self.models.get(k as usize).and_then(|e| e.model.path.file_name()).map_or_else(|| (k + 1).to_string(), |n| n.to_string_lossy().into_owned());
+            totals.iter().map(|(&k, n)| format!("{} · {n}", name(k))).collect()
+        };
         out = out.push(
             row![
                 w::secondary(look, format!("{} {} · {} {}", sorted.len(), l.text("ingedeeld", "classified"), total.saturating_sub(sorted.len()), l.text("niet", "not"))).width(Length::Fill),
@@ -580,10 +662,11 @@ pub impl App {
             .spacing(4)
             .align_y(Alignment::Center),
         );
+        out = out.push(w::checkbox(look, l.text("Alle treffers: een element mag in meer klassen", "All matches: an element may be in more classes"), classification.all, Some(move |on| go(Event::All(on)))));
         // the element selected: which class took it, and by which rule
         if let [Pickable::Element(id)] = self.sel.items() {
             let said = match sorted.get(id) {
-                Some(&(c, r)) => format!("{}: {} · {} {}", l.text("Selectie", "Selection"), classification.classes[c].label(), l.text("regel", "rule"), r + 1),
+                Some(took) => format!("{}: {}", l.text("Selectie", "Selection"), took.iter().map(|&(c, r)| format!("{} · {} {}", classification.classes[c].label(), l.text("regel", "rule"), r + 1)).collect::<Vec<_>>().join(", ")),
                 None => format!("{}: {}", l.text("Selectie", "Selection"), l.text("niet ingedeeld", "not classified")),
             };
             out = out.push(w::secondary(look, said));
@@ -609,6 +692,9 @@ pub impl App {
             );
             if !open {
                 continue;
+            }
+            for line in models(&per_model[c]) {
+                out = out.push(container(w::secondary(look, line)).padding(iced::Padding { left: 26.0, ..iced::Padding::ZERO }));
             }
             let colour_now = colour_list.iter().find(|p| p.value == class.colour).cloned();
             let mut detail = column![
@@ -664,6 +750,9 @@ pub impl App {
                         .spacing(4)
                         .align_y(Alignment::Center),
                     );
+                    if let Some(wrong) = crate::collab::rules::pattern_error(&condition.value) {
+                        detail = detail.push(site::chip(look, &format!("{}: {wrong}", l.text("Geen geldige reguliere expressie", "Not a valid regular expression")), Some(Tone::Error)));
+                    }
                 }
                 detail = detail.push(w::button(look, l.text("Voorwaarde toevoegen", "Add condition"), K::Quiet, D::Compact, None, Some(go(Event::AddCondition(c, r)))));
             }
@@ -671,7 +760,7 @@ pub impl App {
             out = out.push(container(detail).padding([4, 0]));
         }
         let unclassified = total.saturating_sub(sorted.len());
-        out.push(
+        out = out.push(
             row![
                 w::body(look, l.text("Niet ingedeeld", "Not classified")).width(Length::Fill),
                 w::secondary(look, unclassified.to_string()),
@@ -679,11 +768,14 @@ pub impl App {
             ]
             .spacing(6)
             .align_y(Alignment::Center),
-        )
-        .push(w::button(look, l.text("Klasse toevoegen", "Add class"), K::Secondary, D::Compact, None, Some(go(Event::AddClass))))
+        );
+        for line in models(&none_per_model) {
+            out = out.push(container(w::secondary(look, line)).padding(iced::Padding { left: 26.0, ..iced::Padding::ZERO }));
+        }
+        out.push(w::button(look, l.text("Klasse toevoegen", "Add class"), K::Secondary, D::Compact, None, Some(go(Event::AddClass))))
         .push(w::secondary(look, l.text(
-            "De eerste klasse die een element neemt, wint: zet de nauwste bovenaan. Waarden: * voor alles, ? voor één teken, | tussen keuzes, hoofdletters maken niet uit.",
-            "The first class that takes an element wins: put the narrowest on top. Values: * for anything, ? for one character, | between choices, any case.",
+            "De eerste klasse die een element neemt, wint: zet de nauwste bovenaan. Waarden: * voor alles, ? voor één teken, | tussen keuzes, hoofdletters maken niet uit. Tussen schuine strepen staat een reguliere expressie: /^W-\\d{3}/.",
+            "The first class that takes an element wins: put the narrowest on top. Values: * for anything, ? for one character, | between choices, any case. Between slashes stands a regular expression: /^W-\\d{3}/.",
         )))
         .push(self.class_matrix_panel(look, l, &classification.name))
         .into()

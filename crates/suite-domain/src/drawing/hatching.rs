@@ -4,6 +4,7 @@
 
 use crate::drawing::{Cut, Fill, Segment};
 use crate::model::Model;
+use crate::surface_pattern::{PatternGrid, SurfacePattern};
 use bim_library::{DrawingStandard, HatchKind, HatchPattern};
 
 /// A face takes about this many hatch lines at most; a larger one gets a coarser hatch.
@@ -21,10 +22,70 @@ pub fn hatch(cut: &mut Cut, model: &Model, standard: DrawingStandard, scale: f64
 /// [`hatch`], with the looks a view gives its elements otherwise (`looks`, by element: the
 /// filters of a Revit view) over what they are made of.
 pub fn hatch_with(cut: &mut Cut, model: &Model, standard: DrawingStandard, scale: f64, looks: Option<&std::collections::HashMap<u64, Look>>) {
+    hatch_as(cut, model, standard, scale, looks, Whole::Parts);
+}
+
+/// How much of an element a cut through it shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Whole {
+    /// Its outline, filled in one tone.
+    Plain,
+    /// One hatch, that of its main material, without the lines between its layers.
+    Main,
+    /// Its layers, each in the hatch of its material.
+    #[default]
+    Parts,
+}
+
+impl From<bim_library::template::Detail> for Whole {
+    fn from(detail: bim_library::template::Detail) -> Self {
+        use bim_library::template::Detail;
+        match detail {
+            Detail::Outline => Whole::Plain,
+            Detail::Coarse => Whole::Main,
+            Detail::Layers | Detail::Full => Whole::Parts,
+        }
+    }
+}
+
+/// The tone of what is cut where no more than its outline is shown.
+const OUTLINE_TONE: [u8; 3] = [208, 208, 208];
+
+/// The face each cut face of an element of several parts is hatched as: the one of its largest
+/// part, that reads as its main material. (Position in the cut's fills, for each of them.)
+fn main_parts(cut: &Cut) -> Vec<usize> {
+    use std::collections::HashMap;
+    let area = |fill: &Fill| {
+        let of = |l: &Vec<[f32; 2]>| (0..l.len()).map(|k| (l[k], l[(k + 1) % l.len()])).map(|(a, b)| a[0] * b[1] - b[0] * a[1]).sum::<f32>().abs() / 2.0;
+        fill.loops.iter().map(of).sum::<f32>()
+    };
+    let mut sizes: HashMap<(usize, u64), Vec<(Option<u32>, f32, usize)>> = HashMap::new();
+    for (k, fill) in cut.fills.iter().enumerate() {
+        let Some(element) = fill.element else { continue };
+        let parts = sizes.entry((fill.layer, element)).or_default();
+        match parts.iter_mut().find(|p| p.0 == fill.part) {
+            Some(part) => part.1 += area(fill),
+            None => parts.push((fill.part, area(fill), k)),
+        }
+    }
+    let main: HashMap<(usize, u64), usize> = sizes.into_iter().filter_map(|(of, parts)| Some((of, parts.into_iter().max_by(|a, b| a.1.total_cmp(&b.1))?.2))).collect();
+    cut.fills.iter().enumerate().map(|(k, fill)| fill.element.and_then(|e| main.get(&(fill.layer, e)).copied()).unwrap_or(k)).collect()
+}
+
+/// [`hatch_with`]; `whole`: how much it shows of an element whose own look says nothing of that.
+pub fn hatch_as(cut: &mut Cut, model: &Model, standard: DrawingStandard, scale: f64, looks: Option<&std::collections::HashMap<u64, Look>>, whole: Whole) {
     let mut patterns = Vec::with_capacity(cut.fills.len());
-    for fill in &mut cut.fills {
-        let pattern = fill_pattern(model, fill, standard).at(scale);
-        let pattern = match fill.element.and_then(|e| looks?.get(&e)) {
+    let look_of = |fill: &Fill| fill.element.and_then(|e| looks?.get(&e));
+    let shows = |fill: &Fill| look_of(fill).and_then(|look| look.whole).unwrap_or(whole);
+    let main = if cut.fills.iter().any(|fill| shows(fill) == Whole::Main) { main_parts(cut) } else { Vec::new() };
+    let made: Vec<Pattern> = cut.fills.iter().enumerate().map(|(k, fill)| match shows(fill) {
+        Whole::Plain => Pattern { fill: Some(OUTLINE_TONE), line: OUTLINE_TONE, ..Pattern::default() },
+        Whole::Main => fill_pattern(model, &cut.fills[main[k]], standard),
+        Whole::Parts => fill_pattern(model, fill, standard),
+    }).collect();
+    for (fill, pattern) in cut.fills.iter_mut().zip(made) {
+        let pattern = pattern.at(scale);
+        let pattern = match look_of(fill) {
             Some(look) => look.apply(pattern),
             None => pattern,
         };
@@ -76,6 +137,24 @@ pub fn pieces(model: &Model, standard: DrawingStandard) -> std::collections::Has
         let piece = top(&mut head, id);
         let next = numbers.len() as u32 + 1;
         out.insert(id, *numbers.entry(piece).or_insert(next));
+    }
+    out
+}
+
+/// The pieces of a model that is cast in one: every element hatched alike is of one piece with the
+/// others, whether the file says they are joined or not (an element to its piece, from 1).
+pub fn pieces_alike(model: &Model, standard: DrawingStandard) -> std::collections::HashMap<u64, u32> {
+    let mut kinds: Vec<Pattern> = Vec::new();
+    let mut out = std::collections::HashMap::new();
+    for (layer, l) in model.layers.iter().enumerate() {
+        for e in &l.elements {
+            let pattern = pattern_of(model, layer, Some(e.0), standard);
+            let piece = kinds.iter().position(|k| *k == pattern).unwrap_or_else(|| {
+                kinds.push(pattern);
+                kinds.len() - 1
+            });
+            out.insert(e.0, piece as u32 + 1);
+        }
     }
     out
 }
@@ -181,12 +260,39 @@ pub struct PartMaterial {
     pub name: String,
     pub kind: HatchKind,
     pub pattern: Option<Pattern>,
+    /// What a face of it shows where a section or an elevation sees it, if anything.
+    pub face: Option<FacePattern>,
+}
+
+/// The hatch of a face seen: its lines on the face, and the scale it is drawn from (1 : `from`;
+/// 0: on every drawing). A smaller drawing shows the face bare.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FacePattern {
+    pub pattern: SurfacePattern,
+    pub from: f64,
+}
+
+impl FacePattern {
+    /// Whether a drawing at 1 : `scale` draws it.
+    pub fn drawn_at(&self, scale: f64) -> bool {
+        self.from <= 0.0 || scale <= self.from + 1e-9
+    }
+}
+
+/// The hatch material `m` of `library` has for a face seen, under the library's chosen hatch
+/// standard. None where it names none, and at a level of detail that is an outline alone.
+pub fn face_pattern(library: &bim_library::Library, m: &bim_library::Material) -> Option<FacePattern> {
+    let own = library.material_hatch(&m.key).filter(|_| library.hatches_cuts())?;
+    let (rows, _) = own.face_hatch()?.rows();
+    let line = rows.first()?.colour;
+    let grids = rows.into_iter().map(|row| PatternGrid { angle: row.angle, origin: row.origin, shift: row.shift, offset: row.offset, dashes: row.dashes }).collect();
+    Some(FacePattern { pattern: SurfacePattern { line, grids }, from: own.from })
 }
 
 /// The materials of `library` as the parts of a model name them: in the library's order, each
 /// with its hatch kind and its own hatch of the hatch catalogue where it has one.
 pub fn part_materials(library: &bim_library::Library) -> Vec<PartMaterial> {
-    library.materials.iter().map(|m| PartMaterial { name: m.name(bim_library::Lang::En).to_string(), kind: m.hatch, pattern: cut_pattern(library, m) }).collect()
+    library.materials.iter().map(|m| PartMaterial { name: m.name(bim_library::Lang::En).to_string(), kind: m.hatch, pattern: cut_pattern(library, m), face: face_pattern(library, m) }).collect()
 }
 
 /// The hatch of a cut through material `m` of `library` under the library's chosen hatch
@@ -281,6 +387,8 @@ pub struct Look {
     pub surface: Option<[u8; 3]>,
     /// How transparent its surfaces are, in percent (0: as its material).
     pub transparency: u8,
+    /// How much of it a cut shows; none: as the drawing does.
+    pub whole: Option<Whole>,
 }
 
 impl Look {
@@ -303,6 +411,7 @@ impl Look {
             pens: [self.pens[0].or(under.pens[0]), self.pens[1].or(under.pens[1])],
             surface: self.surface.or(under.surface),
             transparency: if self.transparency > 0 { self.transparency } else { under.transparency },
+            whole: self.whole.or(under.whole),
         }
     }
 
@@ -452,50 +561,6 @@ fn grid_lines(loops: &[Vec<[f32; 2]>], grid: &Grid, unit: f64) -> Vec<(i32, Segm
     out
 }
 
-/// A polygon cut back to the rectangle `lo`–`hi`, side by side.
-fn within(mut polygon: Vec<[f64; 2]>, lo: [f64; 2], hi: [f64; 2]) -> Vec<[f64; 2]> {
-    for (axis, at, above) in [(0, lo[0], true), (0, hi[0], false), (1, lo[1], true), (1, hi[1], false)] {
-        let inside = |p: &[f64; 2]| if above { p[axis] >= at } else { p[axis] <= at };
-        let mut out = Vec::with_capacity(polygon.len() + 4);
-        for k in 0..polygon.len() {
-            let (a, b) = (polygon[k], polygon[(k + 1) % polygon.len()]);
-            if inside(&a) {
-                out.push(a);
-            }
-            if inside(&a) != inside(&b) {
-                let t = (at - a[axis]) / (b[axis] - a[axis]);
-                out.push([a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])]);
-            }
-        }
-        polygon = out;
-    }
-    polygon
-}
-
-impl Fill {
-    /// Its outlines within `crop` (all of them without one), each cut back on its own, which
-    /// keeps what the even-odd rule fills.
-    pub fn cropped(&self, crop: Option<([f64; 2], [f64; 2])>) -> Vec<Vec<[f64; 2]>> {
-        let wide = self.loops.iter().map(|l| l.iter().map(|p| p.map(f64::from)).collect::<Vec<_>>());
-        match crop {
-            None => wide.collect(),
-            Some((lo, hi)) => wide.map(|l| within(l, lo, hi)).filter(|l| l.len() >= 3).collect(),
-        }
-    }
-
-    /// The hatch lines to draw when a row is `apart` on the medium (pixels, or what `least` is
-    /// in): every row, or every n-th when they would stand closer than `least`.
-    pub fn lines(&self, apart: f32, least: f32) -> impl Iterator<Item = &Segment> {
-        let every = if apart > 0.0 && apart < least { (least / apart).ceil() as i32 } else { 1 };
-        self.rows.iter().filter(move |(row, _)| row.rem_euclid(every) == 0).map(|(_, s)| s)
-    }
-
-    /// How far apart its rows are (metres of the drawing); 0 without lines.
-    pub fn spacing(&self) -> f32 {
-        self.apart
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -532,7 +597,7 @@ mod tests {
     fn box_layer(name: &str) -> Layer {
         let positions = vec![0., 0., 0., 4., 0., 0., 4., 2., 0., 0., 2., 0., 0., 0., 3., 4., 0., 3., 4., 2., 3., 0., 2., 3.];
         let indices = vec![0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7];
-        Layer { name: name.into(), color: [0.5; 3], normals: vec![0.0; positions.len()], positions, colors: None, indices, elements: Vec::new(), props: Vec::new(), hidden: false, points: false, lines: Vec::new(), line_elements: Vec::new(), splats: None, texturing: None }
+        Layer { name: name.into(), color: [0.5; 3], normals: vec![0.0; positions.len()], positions, colors: None, indices, elements: Vec::new(), props: Vec::new(), hidden: false, points: false, lines: Vec::new(), inside: Vec::new(), line_elements: Vec::new(), splats: None, texturing: None }
     }
 
     fn model(layers: Vec<Layer>) -> Model {
@@ -559,6 +624,14 @@ mod tests {
         hatch(&mut joined, &model, DrawingStandard::Nen47, 100.0);
         assert!(between(&joined) < 1e-3, "joined: the line is gone ({})", between(&joined));
         assert_eq!(joined.fills.iter().map(|f| f.element).collect::<Vec<_>>(), [Some(1), Some(2)], "the elements stay apart");
+        // cast in one, it goes without the file saying so
+        model.project.joins.clear();
+        let mut cast = cut_at(&model, Shown::all(), 1.5);
+        hatch(&mut cast, &model, DrawingStandard::Nen47, 100.0);
+        cast.join_alike();
+        assert!(between(&cast) < 1e-3, "cast in one: the line is gone ({})", between(&cast));
+        let pieces = pieces_alike(&model, DrawingStandard::Nen47);
+        assert_eq!(pieces[&1], pieces[&2]);
         // of another material the line stays, joined or not
         let mut brick = box_layer("Wanden metselwerk");
         brick.elements = vec![(1, 0, 36)];
@@ -572,6 +645,42 @@ mod tests {
         let mut mixed = cut_at(&model, Shown::all(), 1.5);
         hatch(&mut mixed, &model, DrawingStandard::Nen47, 100.0);
         assert!(between(&mixed) > 1.9, "brick against concrete: {}", between(&mixed));
+        mixed.join_alike();
+        assert!(between(&mixed) > 1.9, "cast in one only what is hatched alike");
+        let pieces = pieces_alike(&model, DrawingStandard::Nen47);
+        assert_ne!(pieces[&1], pieces[&2]);
+    }
+
+    #[test]
+    fn drawn_coarse_a_face_of_several_materials_has_the_hatch_of_the_largest() {
+        let square = |x: f32, wide: f32, part: u32| Fill { layer: 0, element: Some(7), part: Some(part), loops: vec![vec![[x, 0.0], [x + wide, 0.0], [x + wide, 4.0], [x, 4.0]]], ..Fill::default() };
+        // three layers, and an element of its own beside them
+        let other = Fill { element: Some(8), part: None, ..square(1.0, 0.1, 0) };
+        let cut = Cut { fills: vec![square(0.0, 0.1, 0), square(0.1, 0.214, 1), square(0.314, 0.012, 2), other], ..Cut::default() };
+        assert_eq!(main_parts(&cut), [1, 1, 1, 3]);
+    }
+
+    #[test]
+    fn an_element_shows_as_much_as_its_own_look_says_whatever_the_drawing_does() {
+        let mut model = model(vec![box_layer("Walls")]);
+        let material = |name: &str, kind| PartMaterial { name: name.into(), kind, pattern: None, face: None };
+        model.project.part_materials = vec![material("Brick", HatchKind::Brick), material("Insulation", HatchKind::Insulation), material("Concrete", HatchKind::Concrete)];
+        let square = |x: f32, wide: f32, part: u32, element: u64| Fill { layer: 0, element: Some(element), part: Some(part), loops: vec![vec![[x, 0.0], [x + wide, 0.0], [x + wide, 4.0], [x, 4.0]]], ..Fill::default() };
+        // two walls of three layers, apart
+        let fills: Vec<Fill> = [(0.0, 7), (9.0, 8)].into_iter().flat_map(|(x, e)| [square(x, 0.1, 0, e), square(x + 0.1, 0.14, 1, e), square(x + 0.24, 0.2, 2, e)]).collect();
+        let drawn = |whole: Whole, own: Option<Whole>| {
+            let mut cut = Cut { fills: fills.clone(), ..Cut::default() };
+            let looks = std::collections::HashMap::from([(8, Look { whole: own, ..Look::default() })]);
+            hatch_as(&mut cut, &model, DrawingStandard::Nen47, 20.0, Some(&looks), whole);
+            // how many different faces each of the two has
+            [7, 8].map(|e| {
+                let mut faces: Vec<_> = cut.fills.iter().filter(|f| f.element == Some(e)).map(|f| f.look).collect();
+                faces.dedup();
+                faces.len()
+            })
+        };
+        assert_eq!((drawn(Whole::Parts, None), drawn(Whole::Main, None), drawn(Whole::Plain, None)), ([3, 3], [1, 1], [1, 1]));
+        assert_eq!((drawn(Whole::Parts, Some(Whole::Plain)), drawn(Whole::Plain, Some(Whole::Parts)), drawn(Whole::Main, Some(Whole::Parts))), ([3, 1], [1, 3], [1, 3]));
     }
 
     #[test]

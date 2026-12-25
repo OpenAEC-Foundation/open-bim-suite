@@ -33,21 +33,30 @@ pub enum CastInKind {
     Channel,
     /// A plate cast in a face (instortplaat).
     Plate,
+    /// A hammerhead recess (hamerkopsparing): see [`crate::recess`].
+    Hammerhead,
+    /// A slot recess (sleufsparing): see [`crate::recess`].
+    Slot,
 }
 
 /// The wall of a sleeve (metres).
-const SLEEVE_WALL: f64 = 0.004;
+pub(crate) const SLEEVE_WALL: f64 = 0.004;
 
 /// How much concrete an item that does not go through is left with behind it (metres).
 pub const COVER: f64 = 0.02;
 
 impl CastInKind {
+    /// The recesses: nothing but the hole they leave.
+    pub const RECESSES: [CastInKind; 2] = [CastInKind::Hammerhead, CastInKind::Slot];
+
+    /// What is cast in.
     pub const ALL: [CastInKind; 5] = [CastInKind::Coupler, CastInKind::LiftingAnchor, CastInKind::Sleeve, CastInKind::Channel, CastInKind::Plate];
 
     /// Its IFC class: a sleeve is a void filler, which has no class of its own here.
     pub fn class(self) -> &'static str {
         match self {
             CastInKind::Sleeve => "IfcBuildingElementProxy",
+            CastInKind::Hammerhead | CastInKind::Slot => "IfcOpeningElement",
             _ => "IfcDiscreteAccessory",
         }
     }
@@ -62,6 +71,11 @@ impl CastInKind {
         self == CastInKind::Sleeve
     }
 
+    /// Whether it is a recess: nothing but a hole in its host.
+    pub fn recess(self) -> bool {
+        matches!(self, CastInKind::Hammerhead | CastInKind::Slot)
+    }
+
     /// The size it usually has: its width and depth across its axis, its length along it.
     pub fn usual(self) -> DVec3 {
         match self {
@@ -70,6 +84,9 @@ impl CastInKind {
             CastInKind::Sleeve => DVec3::new(0.11, 0.11, 0.2),
             CastInKind::Channel => DVec3::new(0.075, 0.2, 0.3),
             CastInKind::Plate => DVec3::new(0.15, 0.15, 0.01),
+            // (along the edge, in from it, and deep)
+            CastInKind::Hammerhead => DVec3::new(0.45, 0.215, 0.15),
+            CastInKind::Slot => DVec3::new(0.1, 0.6, 0.12),
         }
     }
 
@@ -86,6 +103,10 @@ impl CastInKind {
             (CastInKind::Channel, false) => "Channel",
             (CastInKind::Plate, true) => "Instortplaat",
             (CastInKind::Plate, false) => "Cast-in plate",
+            (CastInKind::Hammerhead, true) => "Hamerkopsparing",
+            (CastInKind::Hammerhead, false) => "Hammerhead recess",
+            (CastInKind::Slot, true) => "Sleufsparing",
+            (CastInKind::Slot, false) => "Slot recess",
         }
     }
 
@@ -98,7 +119,7 @@ impl CastInKind {
             CastInKind::LiftingAnchor => format!("Ø{}×{}", mm(size.x), mm(size.z)),
             CastInKind::Sleeve => format!("Ø{}", mm(size.x)),
             CastInKind::Channel => format!("UNP{}", mm(size.y)),
-            CastInKind::Plate => format!("{}×{}×{}", mm(size.x), mm(size.y), mm(size.z)),
+            CastInKind::Plate | CastInKind::Hammerhead | CastInKind::Slot => format!("{}×{}×{}", mm(size.x), mm(size.y), mm(size.z)),
         }
     }
 }
@@ -114,6 +135,9 @@ pub struct CastIn {
     /// What it is called in a list: M30, UNP200.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub designation: String,
+    /// The neck of a hammerhead recess.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub neck: Option<crate::recess::Neck>,
 }
 
 /// A point on a face of an element, and the way the face looks.
@@ -128,7 +152,7 @@ pub struct FaceHit {
 
 /// The frame of an item: its placement point at the origin, its `z` along its axis, its section's
 /// `x` horizontal when the axis is not vertical, turned by the rotation of the point.
-fn frame(p: &PointDef, c: &CastIn) -> Result<Axes, Refusal> {
+pub(crate) fn frame(p: &PointDef, c: &CastIn) -> Result<Axes, Refusal> {
     let axis = c.axis.try_normalize().ok_or(Refusal::ZeroLength)?;
     let hint = if axis.z.abs() > 0.999 { DVec3::X } else { DVec3::Z.cross(axis) };
     let base = Axes::new(p.at, hint, axis)?;
@@ -143,7 +167,7 @@ fn section(kind: CastInKind, size: DVec3, hollow: bool) -> Result<Profile, Refus
         CastInKind::Coupler | CastInKind::LiftingAnchor => Profile::circle(size.x),
         CastInKind::Sleeve if hollow && size.x > 3.0 * SLEEVE_WALL => Profile::new(ring(size.x)?, vec![ring(size.x - 2.0 * SLEEVE_WALL)?]),
         CastInKind::Sleeve => Profile::circle(size.x),
-        CastInKind::Plate => Profile::rectangle(size.x, size.y),
+        CastInKind::Plate | CastInKind::Hammerhead | CastInKind::Slot => Profile::rectangle(size.x, size.y),
         CastInKind::Channel => {
             // a U: its web on the side of its width's start, its flanges at the top and the foot
             let (b, h) = (size.x, size.y);
@@ -181,7 +205,7 @@ pub fn hole(p: &PointDef, c: &CastIn) -> Result<Solid, Refusal> {
 /// Where the ray from `from` along `dir` meets `solid` (its positions moved by `offset`): the
 /// distance along `dir` and the outward normal of the face met. Only faces that look against the
 /// ray (`entering`), or those that look along it.
-fn ray_face(solid: &Solid, offset: DVec3, from: DVec3, dir: DVec3, entering: bool) -> Option<(f64, DVec3)> {
+pub(crate) fn ray_face(solid: &Solid, offset: DVec3, from: DVec3, dir: DVec3, entering: bool) -> Option<(f64, DVec3)> {
     let mut best: Option<(f64, DVec3)> = None;
     for face in &solid.faces {
         let Some(outer) = face.rings.first() else { continue };
@@ -219,17 +243,67 @@ fn ray_face(solid: &Solid, offset: DVec3, from: DVec3, dir: DVec3, entering: boo
 }
 
 impl Model {
-    /// Whether `e` can hold cast-in items: a wall or a slab.
+    /// Whether `e` can hold cast-in items: a wall, a slab, or a floor laid of planks.
     fn holds(e: &Element) -> bool {
-        matches!(&e.shape, Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. } | PlanarForm::Slab { .. }, .. }))
+        match &e.shape {
+            Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. } | PlanarForm::Slab { .. }, .. }) => true,
+            Shape::System(s) => s.lies(),
+            _ => false,
+        }
+    }
+
+    /// A box around `e` in project coordinates, no smaller than it is, from its definition alone:
+    /// what a ray misses need not be made. `None` for one whose reach its definition does not say
+    /// at once.
+    pub(crate) fn roughly(&self, e: &Element) -> Option<(DVec3, DVec3)> {
+        if e.fitted.is_some() || e.surface.is_some() || e.studio.is_some() || e.under.is_some() || e.on.is_some() {
+            return None;
+        }
+        let (plan, low, high, room): (Vec<DVec2>, f64, f64, f64) = match &e.shape {
+            Shape::Planar(p @ PlanarDef { form: PlanarForm::Wall { start, end, base, height }, .. }) => (vec![*start, *end], *base, base + height, p.total_thickness()),
+            Shape::Planar(p @ PlanarDef { form: PlanarForm::Slab { outline, top, bulges, slope: None, .. }, .. }) if bulges.iter().all(|b| *b == 0.0) => (outline.clone(), top - p.total_thickness(), *top, 0.0),
+            Shape::System(s) if s.lies() => {
+                let across = (s.end - s.start).try_normalize()?.perp() * s.height;
+                let deep = s.member.max_element() + s.panel;
+                (s.outline.iter().copied().chain([s.start, s.end, s.start + across, s.end + across]).collect(), s.base - deep, s.base + deep, 0.0)
+            }
+            _ => return None,
+        };
+        let (lo, hi) = plan.iter().fold((DVec2::INFINITY, DVec2::NEG_INFINITY), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
+        let (origin, room) = (self.grid.origin(e.tile), DVec2::splat(room + 0.5).extend(0.5));
+        Some((lo.extend(low) + origin - room, hi.extend(high) + origin + room))
     }
 
     /// The face of a wall or a slab the ray from `from` along `dir` (project coordinates) meets
     /// first, with the element that has it; none when it meets none.
     pub fn face_hit(&self, from: DVec3, dir: DVec3) -> Option<FaceHit> {
         let dir = dir.try_normalize()?;
+        // nearest first, by where the ray enters the box around each
+        let mut near: Vec<(f64, &Element)> = self
+            .iter()
+            .filter(|e| Self::holds(e))
+            .filter_map(|e| {
+                let Some((lo, hi)) = self.roughly(e) else { return Some((0.0, e)) };
+                let (a, b) = ((lo - from) / dir, (hi - from) / dir);
+                // (a ray along a side of the box that lies between its planes: no bound from them)
+                let (mut enter, mut leave) = (0.0_f64, f64::INFINITY);
+                for k in 0..3 {
+                    if dir[k].abs() < 1e-12 {
+                        if from[k] < lo[k] || from[k] > hi[k] { return None }
+                        continue;
+                    }
+                    enter = enter.max(a[k].min(b[k]));
+                    leave = leave.min(a[k].max(b[k]));
+                }
+                (enter <= leave).then_some((enter, e))
+            })
+            .collect();
+        near.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut best: Option<(f64, FaceHit)> = None;
-        for e in self.iter().filter(|e| Self::holds(e)) {
+        for (enter, e) in near {
+            if best.as_ref().is_some_and(|(b, _)| *b < enter) {
+                break;
+            }
             let Ok(parts) = self.body(e) else { continue };
             let offset = self.grid.origin(e.tile);
             for part in &parts {
@@ -274,7 +348,7 @@ impl Model {
         }
         let shape = Shape::Point(PointDef { at: hit.point, rotation: 0.0, size, opening: None, mirrored: false, role: crate::PointRole::CastIn });
         let mut element = Element::in_project(grid, name, level, shape);
-        element.cast_in = Some(CastIn { kind, host: hit.host, axis, designation: kind.designation(size) });
+        element.cast_in = Some(CastIn { kind, host: hit.host, axis, designation: kind.designation(size), neck: None });
         Ok(element)
     }
 }

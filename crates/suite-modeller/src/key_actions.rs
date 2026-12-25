@@ -34,6 +34,7 @@ pub impl ModelKey {
             ModelKey::DrawEllipse => l.text("Ellips", "Ellipse"),
             ModelKey::CreateSimilar => l.text("Vergelijkbaar maken", "Create Similar"),
             ModelKey::SelectInstances => l.text("Alle exemplaren selecteren", "Select all instances"),
+            ModelKey::MatchType => l.text("Type overnemen", "Match type"),
             ModelKey::Grab => l.text("Pakken: de selectie volgt de muis", "Grab: the selection follows the mouse"),
             ModelKey::Move => TransformKind::Move.label(l),
             ModelKey::Copy => TransformKind::Copy.label(l),
@@ -54,6 +55,7 @@ pub impl ModelKey {
             ModelKey::Extend => crate::app::drawn_edit::PairKind::Extend.label(l),
             ModelKey::Offset => l.text("Offset", "Offset"),
             ModelKey::JoinMitre => l.text("Verstek verbinden", "Join with a mitre"),
+            ModelKey::JoinLast => l.text("Verbinden met het laatst gebruikte type", "Join with the type last used"),
             ModelKey::Group => l.text("Groeperen", "Group"),
             ModelKey::Ungroup => l.text("Groep opheffen", "Ungroup"),
             ModelKey::Wireframe => l.text("Draadmodel", "Wireframe"),
@@ -107,7 +109,8 @@ pub fn command_id(key: ModelKey) -> Option<&'static str> {
         ModelKey::Group => "model.group",
         ModelKey::Ungroup => "model.ungroup",
         ModelKey::SelectInstances => "selection.instances",
-        ModelKey::CreateSimilar | ModelKey::Grab | ModelKey::LevelUp | ModelKey::LevelDown | ModelKey::JoinMitre => return None,
+        ModelKey::MatchType => "model.match-type",
+        ModelKey::CreateSimilar | ModelKey::Grab | ModelKey::LevelUp | ModelKey::LevelDown | ModelKey::JoinMitre | ModelKey::JoinLast => return None,
     })
 }
 
@@ -115,31 +118,10 @@ pub fn command_id(key: ModelKey) -> Option<&'static str> {
 /// alone ("WA, W"). None when no key gives it.
 pub fn aliases_of(id: &str) -> Option<String> {
     let pairs = super::keys::PAIRS.iter().filter(|(_, k)| command_id(*k) == Some(id)).map(|(p, _)| p.to_ascii_uppercase());
+    let pairs = pairs.chain(super::keys::COMMANDS.iter().filter(|(_, c)| *c == id).map(|(p, _)| p.to_ascii_uppercase()));
     let singles = super::keys::SINGLE.iter().filter(|(_, k)| command_id(*k) == Some(id)).map(|(c, _)| c.to_ascii_uppercase().to_string());
     let all: Vec<String> = pairs.chain(singles).collect();
     (!all.is_empty()).then(|| all.join(", "))
-}
-
-/// The Modeller's keys for the shortcuts page: each letter, pair and page key with what it does.
-pub fn key_list<'a, M: 'a>(look: openaec_ui::design::Look, l: Language) -> iced::Element<'a, M> {
-    use openaec_ui::design::widgets as w;
-    let mut rows = iced::widget::column![w::mono_label(look, "MODELLER")].spacing(4);
-    let keys = super::keys::SINGLE.iter().map(|(c, k)| (c.to_ascii_uppercase().to_string(), *k));
-    let pairs = super::keys::PAIRS.iter().map(|(p, k)| (p.to_ascii_uppercase(), *k));
-    let pages = [("PgUp".to_string(), ModelKey::LevelUp), ("PgDn".to_string(), ModelKey::LevelDown)];
-    for (key, command) in keys.chain(pairs).chain(pages) {
-        rows = rows.push(w::property_row(look, command.label(l), w::secondary(look, key).into()));
-    }
-    // the 3D cursor has its own gestures (see `cursor3d`)
-    let cursor = [
-        (l.text("3D-cursor plaatsen", "Place the 3D cursor"), l.text("Shift + rechtermuisknop", "Shift + right button")),
-        (l.text("3D-cursor naar de oorsprong", "3D cursor home"), "Shift+C"),
-        (l.text("Roteren om de 3D-cursor", "Rotate about the 3D cursor"), "RO, Enter"),
-    ];
-    for (what, key) in cursor {
-        rows = rows.push(w::property_row(look, what, w::secondary(look, key).into()));
-    }
-    rows.into()
 }
 
 /// Whether the command a key gives is one Enter and Space run again: a tool or an edit, not a
@@ -259,6 +241,7 @@ pub impl App {
             }
             ModelKey::CreateSimilar => self.create_similar(l),
             ModelKey::SelectInstances => self.select_instances(),
+            ModelKey::MatchType => self.toggle_match_type(),
             ModelKey::DrawLine | ModelKey::DrawPolyline | ModelKey::DrawRectangle | ModelKey::DrawCircle | ModelKey::DrawArc | ModelKey::DrawEllipse => {
                 use crate::app::drawings::marks::DrawKind;
                 let kind = match key {
@@ -333,6 +316,7 @@ pub impl App {
             ModelKey::Extend => self.toggle_pair_edit(crate::app::drawn_edit::PairKind::Extend),
             ModelKey::Offset => self.toggle_offset(),
             ModelKey::JoinMitre => self.join_mitre_selected(l),
+            ModelKey::JoinLast => self.join_as_last(l),
             ModelKey::Group => {
                 crate::groups::GroupsExt::group_selected(self);
             }
@@ -355,5 +339,30 @@ pub impl App {
             return;
         };
         self.put_join(l.text("Verbinding", "Connection"), made);
+    }
+
+    /// JT: the connection selected, or the one of the two elements selected (made where they have
+    /// none), gets the type last given to one of its sort: a fitting that of a fitting, a join of
+    /// two walls that of walls.
+    fn join_as_last(&mut self, l: Language) {
+        use bim_library::connection::Between;
+        self.modeller.refusal = None;
+        let picked = self.selected_bodies_in_order();
+        if let [a, b] = picked[..] {
+            let between = |c: &bim_core::ConnectionDef| c.kind != bim_core::ConnectionKind::Cut && c.joins(a) && c.joins(b);
+            let there = self.modeller.model.iter().find(|e| matches!(&e.shape, bim_core::Shape::Connection(c) if between(c))).map(|e| e.id);
+            match there {
+                Some(id) => self.select_modelled(id),
+                None => self.put_join(l.text("Verbinding", "Connection"), bim_core::ConnectionDef::new(bim_core::ConnectionKind::Butt, a, b)),
+            }
+        }
+        let Some(bim_core::Shape::Connection(now)) = self.defined().map(|e| e.shape.clone()) else { return };
+        let planar = now.members().all(|id| self.modeller.model.get(id).is_some_and(|e| e.base() == bim_core::BaseKind::Planar));
+        let fits = |id: &&String| {
+            self.library.connection_type(id).is_some_and(|t| t.between == if planar { Between::Planars } else { Between::Members } && t.recipe.is_fitting() == now.kind.is_fitting())
+        };
+        if let Some(last) = self.connection_view.recent.iter().find(fits).cloned() {
+            let _ = self.update(Message::JoinType(last));
+        }
     }
 }

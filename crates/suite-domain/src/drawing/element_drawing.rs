@@ -224,7 +224,7 @@ pub fn element_drawings(model: &Model, element: &Element, named: &dyn Fn(&str) -
     let dim = |d: &mut Drawing2d, from: [f64; 2], to: [f64; 2], rows: f64| {
         let value = (to[0] - from[0]).hypot(to[1] - from[1]);
         if value > LINEAR_TOLERANCE {
-            d.dimensions.push(Dim2d { first_witness: true, units_per_paper_metre: off / OFFSET, witnesses: [from,to], from, to, value, offset: off * rows, text_height: text, style: crate::document::DimensionStyle::standard() });
+            d.dimensions.push(Dim2d { first_witness: true, shift: 0.0, units_per_paper_metre: off / OFFSET, witnesses: [from,to], from, to, value, offset: off * rows, text_height: text, style: crate::document::DimensionStyle::standard() });
         }
     };
     let outline = |d: &mut Drawing2d, pen: Pen, m: &Member, lo: f64| {
@@ -398,7 +398,7 @@ pub fn element_drawings(model: &Model, element: &Element, named: &dyn Fn(&str) -
     }
     // a frame of several units: last, where each of them stands in it
     if units.len() > 1 {
-        drawings.push(overview(element, &units, &members, &openings, start, s.height));
+        drawings.push(overview(element, &units, &members, &openings, start, s.height, &s.outline));
     }
     drawings
 }
@@ -407,7 +407,7 @@ pub fn element_drawings(model: &Model, element: &Element, named: &dyn Fn(&str) -
 /// unit as its outline with its number under it, the frame's members thin inside it, its openings
 /// crossed; the units' lengths, the frame's length and its height dimensioned, and the list of
 /// the units with their sizes. The site puts the units up from it.
-fn overview(element: &Element, units: &[f64], members: &[Member], openings: &[bim_core::Opening], start: f64, height: f64) -> Drawing2d {
+fn overview(element: &Element, units: &[f64], members: &[Member], openings: &[bim_core::Opening], start: f64, height: f64, face: &[DVec2]) -> Drawing2d {
     let (text, off) = (TEXT * PLAN_SCALE, OFFSET * PLAN_SCALE);
     let mut d = Drawing2d { polygons: Vec::new(), images: Vec::new(), name: format!("{} {} overview", element.name, element.id.0), space: Space::Model { scale: PLAN_SCALE }, paper: None, lines: Vec::new(), texts: Vec::new(), dimensions: Vec::new() };
     let rectangle = |d: &mut Drawing2d, pen: Pen, u: (f64, f64), v: (f64, f64)| {
@@ -416,7 +416,13 @@ fn overview(element: &Element, units: &[f64], members: &[Member], openings: &[bi
         }
     };
     for m in members {
-        rectangle(&mut d, Pen::Beyond, (m.u.0 - start, m.u.1 - start), m.v);
+        match m.shape {
+            Some(shape) => (0..shape.n).for_each(|i| {
+                let (a, b) = (shape.points[i], shape.points[(i + 1) % shape.n]);
+                d.lines.push(Line2d::new(Pen::Beyond, [a[0] - start, a[1]], [b[0] - start, b[1]]));
+            }),
+            None => rectangle(&mut d, Pen::Beyond, (m.u.0 - start, m.u.1 - start), m.v),
+        }
     }
     for o in openings {
         let (a, b, foot, head) = (o.along - start, o.along + o.width - start, o.sill, o.sill + o.height);
@@ -428,22 +434,49 @@ fn overview(element: &Element, units: &[f64], members: &[Member], openings: &[bi
     let mut lo = 0.0;
     let mut y = -(off * 5.0 + text);
     let title = format!("{} · {} × {} mm · 1:{}", element.name, mm(total), mm(height), PLAN_SCALE as i64);
-    d.texts.push(Text2d { family: None, bold: false, color: None, pen: Pen::Text, at: [0.0, y], height: text * 1.4, text: title, align: Align::Left, angle: 0.0 });
+    d.texts.push(Text2d { family: None, bold: false, italic: false, color: None, pen: Pen::Text, at: [0.0, y], height: text * 1.4, text: title, align: Align::Left, angle: 0.0 });
     y -= text * 1.4 * 1.8;
     for (k, length) in units.iter().enumerate() {
         let mark = bim_core::system::mark(element, k + 1);
-        rectangle(&mut d, Pen::Cut, (lo, lo + length), (0.0, height));
-        d.dimensions.push(Dim2d { first_witness: true, units_per_paper_metre: off / OFFSET, witnesses: [[lo, height], [lo + length, height]], from: [lo, height], to: [lo + length, height], value: *length, offset: off, text_height: text, style: crate::document::DimensionStyle::standard() });
+        // (a unit of a gable as the gable is there)
+        let own = between(face, start + lo, start + lo + length);
+        if own.len() < 3 {
+            rectangle(&mut d, Pen::Cut, (lo, lo + length), (0.0, height));
+        }
+        for (i, a) in own.iter().enumerate().filter(|_| own.len() >= 3) {
+            let b = own[(i + 1) % own.len()];
+            d.lines.push(Line2d::new(Pen::Cut, [a.x - start, a.y], [b.x - start, b.y]));
+        }
+        d.dimensions.push(Dim2d { first_witness: true, shift: 0.0, units_per_paper_metre: off / OFFSET, witnesses: [[lo, height], [lo + length, height]], from: [lo, height], to: [lo + length, height], value: *length, offset: off, text_height: text, style: crate::document::DimensionStyle::standard() });
         // its number large under it, clear of its members and openings; its whole mark in the list
-        d.texts.push(Text2d { family: None, bold: false, color: None, pen: Pen::Text, at: [lo + length / 2.0, -text * 2.4], height: text * 2.0, text: (k + 1).to_string(), align: Align::Center, angle: 0.0 });
-        d.texts.push(Text2d { family: None, bold: false, color: None, pen: Pen::Text, at: [0.0, y], height: text, text: format!("{}  {mark} · {} × {} mm", k + 1, mm(*length), mm(height)), align: Align::Left, angle: 0.0 });
+        d.texts.push(Text2d { family: None, bold: false, italic: false, color: None, pen: Pen::Text, at: [lo + length / 2.0, -text * 2.4], height: text * 2.0, text: (k + 1).to_string(), align: Align::Center, angle: 0.0 });
+        d.texts.push(Text2d { family: None, bold: false, italic: false, color: None, pen: Pen::Text, at: [0.0, y], height: text, text: format!("{}  {mark} · {} × {} mm", k + 1, mm(*length), mm(height)), align: Align::Left, angle: 0.0 });
         y -= text * 1.8;
         lo += length;
     }
     // the whole length under the numbers
-    d.dimensions.push(Dim2d { first_witness: true, units_per_paper_metre: off / OFFSET, witnesses: [[total, 0.0], [0.0, 0.0]], from: [total, 0.0], to: [0.0, 0.0], value: total, offset: off * 2.5, text_height: text, style: crate::document::DimensionStyle::standard() });
-    d.dimensions.push(Dim2d { first_witness: true, units_per_paper_metre: off / OFFSET, witnesses: [[0.0, 0.0], [0.0, height]], from: [0.0, 0.0], to: [0.0, height], value: height, offset: off, text_height: text, style: crate::document::DimensionStyle::standard() });
+    d.dimensions.push(Dim2d { first_witness: true, shift: 0.0, units_per_paper_metre: off / OFFSET, witnesses: [[total, 0.0], [0.0, 0.0]], from: [total, 0.0], to: [0.0, 0.0], value: total, offset: off * 2.5, text_height: text, style: crate::document::DimensionStyle::standard() });
+    d.dimensions.push(Dim2d { first_witness: true, shift: 0.0, units_per_paper_metre: off / OFFSET, witnesses: [[0.0, 0.0], [0.0, height]], from: [0.0, 0.0], to: [0.0, height], value: height, offset: off, text_height: text, style: crate::document::DimensionStyle::standard() });
     d
+}
+
+/// What of the outline `face` lies from `lo` to `hi` along it.
+fn between(face: &[DVec2], lo: f64, hi: f64) -> Vec<DVec2> {
+    let mut out = face.to_vec();
+    for (at, way) in [(lo, 1.0), (hi, -1.0)] {
+        let from = std::mem::take(&mut out);
+        for (i, a) in from.iter().enumerate() {
+            let b = from[(i + 1) % from.len()];
+            let (da, db) = ((a.x - at) * way, (b.x - at) * way);
+            if da >= 0.0 {
+                out.push(*a);
+            }
+            if (da > 0.0 && db < 0.0) || (da < 0.0 && db > 0.0) {
+                out.push(*a + (b - *a) * (da / (da - db)));
+            }
+        }
+    }
+    out
 }
 
 /// The scale a laying plan is drawn at: 1 : 50.
@@ -528,12 +561,29 @@ fn laying_plan(model: &Model, element: &Element, s: &bim_core::SystemDef, named:
     let dim = |d: &mut Drawing2d, from: [f64; 2], to: [f64; 2], rows: f64| {
         let value = (to[0] - from[0]).hypot(to[1] - from[1]);
         if value > LINEAR_TOLERANCE {
-            d.dimensions.push(Dim2d { first_witness: true, units_per_paper_metre: off / OFFSET, witnesses: [from,to], from, to, value, offset: off * rows, text_height: text, style: crate::document::DimensionStyle::standard() });
+            d.dimensions.push(Dim2d { first_witness: true, shift: 0.0, units_per_paper_metre: off / OFFSET, witnesses: [from,to], from, to, value, offset: off * rows, text_height: text, style: crate::document::DimensionStyle::standard() });
         }
     };
-    // over it the seams between its slabs, under it its length, to its left its width
+    // over it the seams between its slabs, under it its length, to its left its width: on the
+    // grid the slabs are laid on, from the middle of a joint to that of the next and from edge to
+    // edge of the floor (its slabs are a few millimetres narrower than their grid)
+    let length = (s.end - s.start).length();
+    if lo[0].abs() < 0.005 {
+        lo[0] = 0.0;
+    }
+    if (hi[0] - length).abs() < 0.005 {
+        hi[0] = length;
+    }
     seams.sort_by(f64::total_cmp);
-    seams.dedup_by(|a, b| (*a - *b).abs() < 0.05);
+    let mut grid = vec![lo[0]];
+    for joint in seams.chunk_by(|a, b| b - a < 0.05) {
+        let middle = (joint[0] + joint[joint.len() - 1]) / 2.0;
+        if middle - lo[0] > 0.05 && hi[0] - middle > 0.05 {
+            grid.push(middle);
+        }
+    }
+    grid.push(hi[0]);
+    let seams = grid;
     if seams.len() > 2 && seams.len() <= SEAMS + 8 {
         for pair in seams.windows(2) {
             dim(&mut d, [pair[0], hi[1]], [pair[1], hi[1]], 1.0);
@@ -556,7 +606,7 @@ fn laying_plan(model: &Model, element: &Element, s: &bim_core::SystemDef, named:
             }
         }
         for (long, n) in list {
-            d.texts.push(Text2d { family: None, bold: false, color: None, pen: Pen::Text, at: [0.0, y], height: text, text: format!("{n} × {} L={long}", named("steel")), align: Align::Left, angle: 0.0 });
+            d.texts.push(Text2d { family: None, bold: false, italic: false, color: None, pen: Pen::Text, at: [0.0, y], height: text, text: format!("{n} × {} L={long}", named("steel")), align: Align::Left, angle: 0.0 });
             y -= text * 1.8;
         }
     }
@@ -656,7 +706,7 @@ fn elevation(model: &Model, element: &Element, s: &bim_core::SystemDef, leaf: &L
     let dim = |d: &mut Drawing2d, from: [f64; 2], to: [f64; 2], rows: f64| {
         let value = (to[0] - from[0]).hypot(to[1] - from[1]);
         if value > LINEAR_TOLERANCE {
-            d.dimensions.push(Dim2d { first_witness: true, units_per_paper_metre: off / OFFSET, witnesses: [from, to], from, to, value, offset: off * rows, text_height: text, style: crate::document::DimensionStyle::standard() });
+            d.dimensions.push(Dim2d { first_witness: true, shift: 0.0, units_per_paper_metre: off / OFFSET, witnesses: [from, to], from, to, value, offset: off * rows, text_height: text, style: crate::document::DimensionStyle::standard() });
         }
     };
     let joint = leaf.member.map_or(0.0, |(_, size)| size.x);
@@ -729,7 +779,7 @@ fn elevation(model: &Model, element: &Element, s: &bim_core::SystemDef, leaf: &L
     }
     list.sort_by(|a, b| b.0.cmp(&a.0));
     for (long, n) in list {
-        d.texts.push(Text2d { family: None, bold: false, color: None, pen: Pen::Text, at: [0.0, y], height: text, text: format!("{n} × {} {width}×{depth} L={long}", named(made_of)), align: Align::Left, angle: 0.0 });
+        d.texts.push(Text2d { family: None, bold: false, italic: false, color: None, pen: Pen::Text, at: [0.0, y], height: text, text: format!("{n} × {} {width}×{depth} L={long}", named(made_of)), align: Align::Left, angle: 0.0 });
         y -= text * 1.8;
     }
     // the lintels: as thick as the panels, alike ones counted together, the longest first
@@ -743,7 +793,7 @@ fn elevation(model: &Model, element: &Element, s: &bim_core::SystemDef, leaf: &L
     }
     over.sort_by(|a, b| b.0 .1.cmp(&a.0 .1));
     for ((high, long, material), n) in over {
-        d.texts.push(Text2d { family: None, bold: false, color: None, pen: Pen::Text, at: [0.0, y], height: text, text: format!("{n} × {} {thick}×{high} L={long}", named(material)), align: Align::Left, angle: 0.0 });
+        d.texts.push(Text2d { family: None, bold: false, italic: false, color: None, pen: Pen::Text, at: [0.0, y], height: text, text: format!("{n} × {} {thick}×{high} L={long}", named(material)), align: Align::Left, angle: 0.0 });
         y -= text * 1.8;
     }
     Some(d)
@@ -759,21 +809,51 @@ fn open_plan(model: &Model, element: &Element, s: &bim_core::SystemDef, t: &bim_
     let parts = model.evaluate(element.id).ok()?;
     let (text, off) = (TEXT * PLAN_SCALE, OFFSET * PLAN_SCALE);
     let mut d = Drawing2d { polygons: Vec::new(), images: Vec::new(), name: format!("{} {}", element.name, element.id.0), space: Space::Model { scale: PLAN_SCALE }, paper: None, lines: Vec::new(), texts: Vec::new(), dimensions: Vec::new() };
+    // a point in its face: along its line, across it (up the slope of one that slopes, so every
+    // rafter has its own length), and how high over the face
+    let sloping = s.slopes();
+    let (sin, cos) = if sloping { s.pitch.sin_cos() } else { (0.0, 1.0) };
+    let faced = |q: &glam::DVec3| {
+        let flat = DVec2::new(q.x, q.y) - s.start;
+        let (over, z) = (flat.dot(left), q.z - s.base);
+        ([flat.dot(dir), over * cos + z * sin], z * cos - over * sin)
+    };
+    let deep = |p: &bim_core::Part| {
+        let (lo, hi) = p.solid.positions.iter().map(|q| faced(q).1).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), n| (lo.min(n), hi.max(n)));
+        hi - lo
+    };
     // every part as the rectangle it covers, with where its underside is
     let boxed = |p: &bim_core::Part| {
         let (mut a, mut b, mut under) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2], f64::INFINITY);
         for q in &p.solid.positions {
-            let flat = DVec2::new(q.x, q.y) - s.start;
-            let at = [flat.dot(dir), flat.dot(left)];
-            (a, b, under) = ([a[0].min(at[0]), a[1].min(at[1])], [b[0].max(at[0]), b[1].max(at[1])], under.min(q.z));
+            let (at, n) = faced(q);
+            (a, b, under) = ([a[0].min(at[0]), a[1].min(at[1])], [b[0].max(at[0]), b[1].max(at[1])], under.min(n));
         }
         (a, b, under)
     };
     let own = || parts.iter().filter(|p| p.tile == element.tile);
-    let members: Vec<([f64; 2], [f64; 2], f64)> = own().filter(|p| p.class == "IfcMember" && p.material.as_deref() == Some(t.member_material.as_str())).map(boxed).collect();
+    let timber = || own().filter(|p| p.class == "IfcMember" && p.material.as_deref() == Some(t.member_material.as_str()));
+    // (of a sloping roof the rafters are drawn, not the tiles; its battens are listed)
+    let rafter = |p: &&bim_core::Part| !sloping || deep(p) > 0.9 * s.member.y;
+    let mut members: Vec<([f64; 2], [f64; 2], f64)> = timber().filter(rafter).map(boxed).collect();
+    // one that an opening cuts through is the two that are left of it, either side of the hole
+    for o in s.openings.iter().filter(|_| !sloping) {
+        let hole = [(o.along, o.along + o.width), (o.sill, o.sill + o.height)];
+        members = members.into_iter().flat_map(|(a, b, under)| {
+            let long = usize::from(b[1] - a[1] > b[0] - a[0]);
+            let ((from, to), (side, other)) = (hole[long], hole[1 - long]);
+            if side > a[1 - long] + 1e-6 || other < b[1 - long] - 1e-6 || from >= b[long] || to <= a[long] {
+                return vec![(a, b, under)];
+            }
+            let (mut before, mut after) = (b, a);
+            (before[long], after[long]) = (from, to);
+            [(a, before, under), (after, b, under)].into_iter().filter(|(a, b, _)| b[long] - a[long] > 1e-4).collect()
+        }).collect();
+    }
+    let members = members;
     // the boards that are seen: of the layer that hangs lowest
     let by_height = |a: &&bim_library::SystemLayer, b: &&bim_library::SystemLayer| if over { b.offset.total_cmp(&a.offset) } else { a.offset.total_cmp(&b.offset) };
-    let lining = t.layers.iter().filter(|l| l.panels.thickness >= MEMBRANE && l.panels.material != "air").min_by(by_height);
+    let lining = t.layers.iter().filter(|_| !sloping).filter(|l| l.panels.thickness >= MEMBRANE && l.panels.material != "air").min_by(by_height);
     let all: Vec<([f64; 2], [f64; 2], f64)> = lining.map(|l| own().filter(|p| p.class == "IfcPlate" && p.material.as_deref() == Some(l.panels.material.as_str())).map(boxed).collect()).unwrap_or_default();
     // (of several layers of one material: the lowest of a ceiling, the highest of a deck)
     let lowest = all.iter().map(|b| b.2).fold(f64::INFINITY, f64::min);
@@ -787,11 +867,26 @@ fn open_plan(model: &Model, element: &Element, s: &bim_core::SystemDef, t: &bim_
             d.lines.push(Line2d::new(pen, p, q));
         }
     };
-    for (a, b, _) in &members {
-        rectangle(if boards.is_empty() { Pen::Cut } else { Pen::Detail }, *a, *b);
+    if !sloping {
+        for (a, b, _) in &members {
+            rectangle(if boards.is_empty() { Pen::Cut } else { Pen::Detail }, *a, *b);
+        }
     }
     for (a, b, _) in &boards {
         rectangle(Pen::Cut, *a, *b);
+    }
+    // a rafter as it is cut: at a hip or a valley askew
+    for p in timber().filter(|p| sloping && rafter(p)) {
+        let points: Vec<[f64; 2]> = p.solid.positions.iter().map(|q| faced(q).0).collect();
+        match Shape2::of(&points) {
+            Some(shape) => (0..shape.n).for_each(|i| d.lines.push(Line2d::new(Pen::Cut, shape.points[i], shape.points[(i + 1) % shape.n]))),
+            None => {
+                let (a, b, _) = boxed(p);
+                for (p, q) in [([a[0], a[1]], [b[0], a[1]]), ([b[0], a[1]], [b[0], b[1]]), ([b[0], b[1]], [a[0], b[1]]), ([a[0], b[1]], [a[0], a[1]])] {
+                    d.lines.push(Line2d::new(Pen::Cut, p, q));
+                }
+            }
+        }
     }
     // as large as its boards are; without boards as its members reach
     let measured: Vec<&([f64; 2], [f64; 2], f64)> = if boards.is_empty() { members.iter().collect() } else { boards.clone() };
@@ -799,7 +894,7 @@ fn open_plan(model: &Model, element: &Element, s: &bim_core::SystemDef, t: &bim_
     let dim = |d: &mut Drawing2d, from: [f64; 2], to: [f64; 2], rows: f64| {
         let value = (to[0] - from[0]).hypot(to[1] - from[1]);
         if value > LINEAR_TOLERANCE {
-            d.dimensions.push(Dim2d { first_witness: true, units_per_paper_metre: off / OFFSET, witnesses: [from, to], from, to, value, offset: off * rows, text_height: text, style: crate::document::DimensionStyle::standard() });
+            d.dimensions.push(Dim2d { first_witness: true, shift: 0.0, units_per_paper_metre: off / OFFSET, witnesses: [from, to], from, to, value, offset: off * rows, text_height: text, style: crate::document::DimensionStyle::standard() });
         }
     };
     // over it the seams between its boards along it, to its right those across it; without
@@ -839,16 +934,20 @@ fn open_plan(model: &Model, element: &Element, s: &bim_core::SystemDef, t: &bim_
     let mut y = lo[1] - (off * 2.5 + text);
     let size = |b: &([f64; 2], [f64; 2], f64)| (mm((b.1[0] - b.0[0]).min(b.1[1] - b.0[1])), mm((b.1[0] - b.0[0]).max(b.1[1] - b.0[1])));
     let before = d.texts.len();
+    let mut numbers = Vec::new();
     if let Some(l) = lining.filter(|_| !boards.is_empty()) {
         let thick = bim_library::millimetres(l.panels.thickness, bim_library::Lang::En);
         let thick = thick.trim_end_matches(" mm");
         let counted: Vec<(i64, i64)> = boards.iter().flat_map(|b| std::iter::repeat_n(size(b), layers.max(1))).collect();
-        write_list(&mut d, y, text, title, &counted, &|width, long| format!("{thick} × {width} × {long}"));
+        numbers = write_list(&mut d, y, text, title, &counted, &|width, long| format!("{thick} × {width} × {long}"));
     } else {
-        d.texts.push(Text2d { family: None, bold: false, color: None, pen: Pen::Text, at: [0.0, y], height: text * 1.4, text: title, align: Align::Left, angle: 0.0 });
+        d.texts.push(Text2d { family: None, bold: false, italic: false, color: None, pen: Pen::Text, at: [0.0, y], height: text * 1.4, text: title, align: Align::Left, angle: 0.0 });
     }
     // the members under one another after the boards, alike ones counted together, the longest first
     let lines = d.texts[before..].iter().filter(|t| t.at[0] == 0.0).count();
+    // every board its number in the list
+    let faces: Vec<Member> = boards.iter().map(|b| Member { u: (b.0[0], b.1[0]), v: (b.0[1], b.1[1]), shape: None }).collect();
+    number(&mut d, &faces, &numbers, 0.0, text);
     y -= text * 1.8 * (1.4 + lines as f64 - 1.0) + text * 0.9;
     let mut list: Vec<(i64, usize)> = Vec::new();
     for m in &members {
@@ -860,10 +959,96 @@ fn open_plan(model: &Model, element: &Element, s: &bim_core::SystemDef, t: &bim_
     }
     list.sort_by(|a, b| b.0.cmp(&a.0));
     for (long, n) in list {
-        d.texts.push(Text2d { family: None, bold: false, color: None, pen: Pen::Text, at: [0.0, y], height: text, text: format!("{n} × {} {width}×{depth} L={long}", named(&t.member_material)), align: Align::Left, angle: 0.0 });
+        d.texts.push(Text2d { family: None, bold: false, italic: false, color: None, pen: Pen::Text, at: [0.0, y], height: text, text: format!("{n} × {} {width}×{depth} L={long}", named(&t.member_material)), align: Align::Left, angle: 0.0 });
+        y -= text * 1.8;
+    }
+    // the battens of a sloping roof: how many of each size, and their length together
+    let mut battens: std::collections::BTreeMap<(i64, i64), (usize, f64)> = Default::default();
+    for p in timber().filter(|p| !rafter(p)) {
+        let (a, b, _) = boxed(p);
+        let (wide, high) = (b[0] - a[0], b[1] - a[1]);
+        let of = battens.entry((mm(wide.min(high)), mm(deep(p)))).or_default();
+        *of = (of.0 + 1, of.1 + wide.max(high));
+    }
+    for ((wide, thick), (n, metres)) in battens {
+        d.texts.push(Text2d { family: None, bold: false, italic: false, color: None, pen: Pen::Text, at: [0.0, y], height: text, text: format!("{n} × {} {wide}×{thick} · {metres:.1} m", named(&t.member_material)), align: Align::Left, angle: 0.0 });
         y -= text * 1.8;
     }
     Some(d)
+}
+
+/// Which drawing of `element` drawing `d` of [`element_drawings`] is, whatever the element is called:
+/// "-2" the frame of its second unit, "-2 L4 timber" a layer of that, " overview", "" its only one.
+pub fn part_of<'a>(d: &'a Drawing2d, element: &Element) -> &'a str {
+    d.name.strip_prefix(&format!("{} {}", element.name, element.id.0)).unwrap_or(&d.name)
+}
+
+/// The number of the unit the drawing `part` (see [`part_of`]) is of, from 1; none for one of the
+/// whole element.
+pub fn unit_of(part: &str) -> Option<usize> {
+    part.strip_prefix('-')?.split(' ').next()?.parse().ok()
+}
+
+/// A drawing as what a view draws by itself.
+pub struct Marks {
+    pub notes: Vec<crate::document::Note>,
+    /// Its lines, the widest first, and their pens (so many lines, their colour, their width in
+    /// millimetres on paper).
+    pub lines: Vec<[[f64; 2]; 2]>,
+    pub pens: Vec<(usize, [u8; 3], f64)>,
+    pub fills: Vec<crate::document::Fill>,
+    /// What it takes in: lower left and upper right.
+    pub lo: [f64; 2],
+    pub hi: [f64; 2],
+}
+
+/// Drawing `d` of `element` as the texts and the lines of a view at its scale, its dimensions as
+/// slashes. On a sheet a unit goes by the element's name and its own number ("W01-2"): the
+/// sheet is named so too.
+pub fn marks(d: &Drawing2d, element: &Element) -> Marks {
+    use crate::document::{Align as Side, Note, Tick};
+    let scale = match d.space { Space::Model { scale } => scale, _ => 1.0 };
+    let mut made = Marks { notes: Vec::new(), lines: Vec::new(), pens: Vec::new(), fills: Vec::new(), lo: [f64::INFINITY; 2], hi: [f64::NEG_INFINITY; 2] };
+    for pen in [Pen::Cut, Pen::Detail, Pen::Beyond] {
+        let before = made.lines.len();
+        made.lines.extend(d.lines.iter().filter(|l| l.pen == pen).map(|l| [l.a, l.b]));
+        made.pens.push((made.lines.len() - before, [0; 3], pen.weight_mm()));
+    }
+    let mut texts: Vec<Text2d> = d.texts.clone();
+    let whole = format!("{} {}-", element.name, element.id.0);
+    for t in &mut texts {
+        t.text = t.text.replace(&whole, &format!("{}-", element.name));
+    }
+    let before = made.lines.len();
+    for dim in &d.dimensions {
+        let mut dim = dim.clone();
+        dim.style.tick = Tick::Slash;
+        made.lines.extend(dim.lines());
+        texts.push(dim.label());
+    }
+    made.pens.push((made.lines.len() - before, [0; 3], Pen::Dimension.weight_mm()));
+    let mut reach = |p: [f64; 2]| {
+        made.lo = [made.lo[0].min(p[0]), made.lo[1].min(p[1])];
+        made.hi = [made.hi[0].max(p[0]), made.hi[1].max(p[1])];
+    };
+    made.lines.iter().flatten().for_each(|p| reach(*p));
+    for t in texts {
+        let (from, to) = match t.align {
+            Align::Left => (0.0, t.width()),
+            Align::Center => (-t.width() / 2.0, t.width() / 2.0),
+            Align::Right => (-t.width(), 0.0),
+        };
+        let (sin, cos) = t.angle.sin_cos();
+        for (x, y) in [(from, 0.0), (to, 0.0), (from, t.height), (to, t.height)] {
+            reach([t.at[0] + x * cos - y * sin, t.at[1] + x * sin + y * cos]);
+        }
+        let align = match t.align { Align::Left => Side::Left, Align::Center => Side::Center, Align::Right => Side::Right };
+        made.notes.push(Note { at: t.at, text: t.text, size: t.height / scale, align, angle: t.angle, level: false, ty: None, rule: None, face: Default::default() });
+    }
+    // a hair of room, so that a line at the edge is drawn whole
+    let room = 0.001 * scale;
+    (made.lo, made.hi) = ([made.lo[0] - room, made.lo[1] - room], [made.hi[0] + room, made.hi[1] + room]);
+    made
 }
 
 /// Whether a drawing of [`element_drawings`] is a unit's frame, not a layer's or the overview.
@@ -885,7 +1070,7 @@ fn write_list(d: &mut Drawing2d, mut y: f64, text: f64, title: String, parts: &[
     }
     list.sort_by(|a, b| b.0 .1.cmp(&a.0 .1).then(b.0 .0.cmp(&a.0 .0)));
     let mut write = |x: f64, size: f64, line: String, down: bool| {
-        d.texts.push(Text2d { family: None, bold: false, color: None, pen: Pen::Text, at: [x, y], height: size, text: line, align: Align::Left, angle: 0.0 });
+        d.texts.push(Text2d { family: None, bold: false, italic: false, color: None, pen: Pen::Text, at: [x, y], height: size, text: line, align: Align::Left, angle: 0.0 });
         if down {
             y -= size * 1.8;
         }
@@ -898,11 +1083,10 @@ fn write_list(d: &mut Drawing2d, mut y: f64, text: f64, title: String, parts: &[
     list.into_iter().map(|(key, _)| key).collect()
 }
 
-/// No number stands through another: one that would is put a step higher.
 /// Writes at every one of `parts` (drawn from `lo` along) its number in the list `numbers` of
 /// [`write_list`]: in the middle of a board, beside a member that stands (those that follow one
 /// another a step higher each, so their numbers stay apart), inside the frame along a member
-/// that lies.
+/// that lies. No number stands through another: one that would is put a step higher.
 fn number(d: &mut Drawing2d, parts: &[Member], numbers: &[(i64, i64)], lo: f64, text: f64) {
     let top = parts.iter().map(|m| m.v.1).fold(f64::NEG_INFINITY, f64::max);
     let foot = parts.iter().map(|m| m.v.0).fold(f64::INFINITY, f64::min);
@@ -932,16 +1116,32 @@ fn number(d: &mut Drawing2d, parts: &[Member], numbers: &[(i64, i64)], lo: f64, 
         // clear of the numbers put before it: a step higher until it is (members standing
         // against one another have their numbers over one another, not through one another)
         let wide = label.chars().count() as f64 * text * 0.7;
-        let mut at = at;
+        let hits = |at: [f64; 2]| taken.iter().any(|r| at[0] < r[2] + 0.2 * text && at[0] + wide > r[0] - 0.2 * text && at[1] < r[3] + 0.3 * text && at[1] + text > r[1] - 0.3 * text);
+        // and clear of the lines of the parts: a place beside its part where it stands through
+        // none, when there is one; else the first
+        let crossed = |at: [f64; 2]| parts.iter().any(|o| {
+            let (u, v) = ((o.u.0 - lo, o.u.1 - lo), o.v);
+            let over = at[0] < u.1 && at[0] + wide > u.0 && at[1] < v.1 && at[1] + text > v.0;
+            over && !(at[0] > u.0 && at[0] + wide < u.1 && at[1] > v.0 && at[1] + text < v.1)
+        });
+        let places: Vec<[f64; 2]> = if du.min(dv) > 4.0 * text {
+            vec![at]
+        } else if m.upright() {
+            let beside = [m.u.1 - lo + 0.4 * text, m.u.0 - lo - 0.4 * text - wide];
+            std::iter::once(at).chain(beside.into_iter().flat_map(|x| [0.0, 0.12, -0.12, 0.24, -0.24, 0.36].map(|k| [x, at[1] + k * dv])).filter(|p| p[1] > m.v.0 && p[1] + text < m.v.1)).collect()
+        } else {
+            let other = if at[1] < m.v.0 { m.v.1 + 0.4 * text } else { m.v.0 - 1.4 * text };
+            [at[1], other].into_iter().flat_map(|y| [0.0, 1.5, -1.5, 3.0, -3.0, 4.5, -4.5, 6.0, -6.0].map(|k| [at[0] + k * text, y])).filter(|p| p[0] > m.u.0 - lo && p[0] + wide < m.u.1 - lo).collect()
+        };
+        let mut at = places.into_iter().find(|p| !hits(*p) && !crossed(*p)).unwrap_or(at);
         for _ in 0..12 {
-            let hit = taken.iter().any(|r| at[0] < r[2] + 0.2 * text && at[0] + wide > r[0] - 0.2 * text && at[1] < r[3] + 0.3 * text && at[1] + text > r[1] - 0.3 * text);
-            if !hit {
+            if !hits(at) {
                 break;
             }
             at[1] += 1.6 * text;
         }
         taken.push([at[0], at[1], at[0] + wide, at[1] + text]);
-        d.texts.push(Text2d { family: None, bold: false, color: None, pen: Pen::Text, at, height: text, text: label, align: Align::Left, angle: 0.0 });
+        d.texts.push(Text2d { family: None, bold: false, italic: false, color: None, pen: Pen::Text, at, height: text, text: label, align: Align::Left, angle: 0.0 });
     }
 }
 
@@ -961,7 +1161,7 @@ mod tests {
     }
 
     fn typed(length: f64, openings: Vec<Opening>, id: &str) -> (Model, bim_core::ElementId) {
-        let generic = SystemDef { start: DVec2::new(2.0, 1.0), end: DVec2::new(2.0, 1.0 + length), base: 0.5, height: 2.7, spacing: DVec2::new(1.5, 1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings, breaks: Vec::new(), outline: Vec::new(), grid: None, division: None };
+        let generic = SystemDef { start: DVec2::new(2.0, 1.0), end: DVec2::new(2.0, 1.0 + length), base: 0.5, height: 2.7, spacing: DVec2::new(1.5, 1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings, breaks: Vec::new(), outline: Vec::new(), grid: None, division: None, pitch: 0.0 };
         let s = generic.typed_from(&Library::starter(), id).unwrap();
         let mut m = Model::new(TileGrid::default());
         let grid = m.grid;
@@ -1032,7 +1232,7 @@ mod tests {
 
     #[test]
     fn what_is_not_a_frame_has_no_element_drawing() {
-        let curtain = SystemDef { start: DVec2::ZERO, end: DVec2::new(3.0, 0.0), base: 0.0, height: 3.0, spacing: DVec2::new(1.5, 1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None };
+        let curtain = SystemDef { start: DVec2::ZERO, end: DVec2::new(3.0, 0.0), base: 0.0, height: 3.0, spacing: DVec2::new(1.5, 1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None, pitch: 0.0 };
         let mut m = Model::new(TileGrid::default());
         let grid = m.grid;
         let id = m.add(Element::in_project(&grid, "Curtain wall", None, Shape::System(curtain))).unwrap();
@@ -1199,7 +1399,7 @@ mod tests {
 
     #[test]
     fn a_floor_of_joists_gets_a_plan_of_its_joists_and_its_deck() {
-        let generic = SystemDef { start: DVec2::new(1.0, 1.0), end: DVec2::new(5.4, 1.0), base: 3.0, height: 4.8, spacing: DVec2::new(1.5, 1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), division: None, grid: None };
+        let generic = SystemDef { start: DVec2::new(1.0, 1.0), end: DVec2::new(5.4, 1.0), base: 3.0, height: 4.8, spacing: DVec2::new(1.5, 1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), division: None, pitch: 0.0, grid: None };
         let s = generic.laid(Library::starter().system_type("system.timber-floor-220").unwrap()).unwrap();
         let mut m = Model::new(TileGrid::default());
         let grid = m.grid;
@@ -1218,7 +1418,7 @@ mod tests {
     #[test]
     fn a_ceiling_on_channels_gets_a_laying_plan_of_its_boards_and_channels() {
         let ceiling = |id: &str| {
-            let generic = SystemDef { grid: None, start: DVec2::new(1.0, 1.0), end: DVec2::new(5.8, 1.0), base: 2.6, height: 3.6, spacing: DVec2::new(1.5, 1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), division: None };
+            let generic = SystemDef { grid: None, start: DVec2::new(1.0, 1.0), end: DVec2::new(5.8, 1.0), base: 2.6, height: 3.6, spacing: DVec2::new(1.5, 1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), division: None, pitch: 0.0 };
             let s = generic.laid(Library::starter().system_type(id).unwrap()).unwrap();
             let mut m = Model::new(TileGrid::default());
             let grid = m.grid;
@@ -1251,7 +1451,7 @@ mod tests {
     #[test]
     fn a_floor_system_gets_a_laying_plan() {
         use bim_core::OpeningFraming;
-        let generic = SystemDef { start: DVec2::new(1.0, 1.0), end: DVec2::new(5.8, 1.0), base: 3.0, height: 6.0, spacing: DVec2::new(1.5, 1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None };
+        let generic = SystemDef { start: DVec2::new(1.0, 1.0), end: DVec2::new(5.8, 1.0), base: 3.0, height: 6.0, spacing: DVec2::new(1.5, 1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None, pitch: 0.0 };
         let mut s = generic.laid(Library::starter().system_type("system.hollow-core-200").unwrap()).unwrap();
         // an opening that takes the second slab out over a metre, and a core through the fourth
         s.openings = vec![Opening { along: 1.5, sill: 2.0, width: 0.8, height: 1.0, framing: None }, Opening { along: 4.0, sill: 1.0, width: 0.2, height: 0.2, framing: Some(OpeningFraming { round: true, ..Default::default() }) }];
@@ -1265,9 +1465,9 @@ mod tests {
         assert!(d.lines.iter().filter(|l| l.pen == Pen::Cut).count() > 5 * 4 + 8);
         assert_eq!(d.lines.iter().filter(|l| l.pen == Pen::Detail).count(), 2 * 4);
         let values: Vec<i64> = d.dimensions.iter().map(|x| mm(x.value)).collect();
-        assert!(values.contains(&4800) && values.contains(&6000) && values.iter().filter(|v| **v == 1200).count() >= 2, "{values:?}");
+        assert!(values.contains(&4800) && values.contains(&6000) && values.iter().filter(|v| **v == 1200).count() == 4, "{values:?}");
         let texts: Vec<&str> = d.texts.iter().map(|t| t.text.as_str()).collect();
-        assert!(texts[0].contains("hollow-core-concrete 200") && texts[0].contains("1:50"), "{texts:?}");
-        assert!(texts.contains(&"2 × 200 × 1190 × 6000") && texts.contains(&"1 × 200 × 1180 × 6000") && texts.contains(&"1 × 200 × 1180 × 3000") && texts.contains(&"2 × steel L=1180"), "{texts:?}");
+        assert!(texts[0].contains("4800 × 6000 mm") && texts[0].contains("hollow-core-concrete 200") && texts[0].contains("1:50"), "{texts:?}");
+        assert!(texts.contains(&"3 × 200 × 1197 × 6000") && texts.contains(&"1 × 200 × 1197 × 3000") && texts.contains(&"2 × steel L=1180"), "{texts:?}");
     }
 }

@@ -173,7 +173,7 @@ impl Sketch {
                 openings: vec![],
                 breaks: vec![],
                 outline: vec![],
-                division: None,
+                division: None, pitch: 0.0,
             }),
             Self::Trim { at, rotation, size } => Shape::Point(PointDef {
                 at,

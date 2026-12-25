@@ -15,22 +15,34 @@
 //! - Geometry is derived from element definitions ([`element`]). Solids and meshes are never the
 //!   source of truth and never change the definitions.
 
+pub mod bolt;
 pub mod boolean;
 pub mod cast_in;
+pub mod crossing;
+pub mod recess;
 pub mod void;
+pub mod curve;
 pub mod datum;
 mod delta;
+pub mod dormer;
 pub mod element;
 pub mod exact;
+pub mod flow;
+pub mod excavation;
 pub mod group;
 pub mod join;
 pub mod kind_data;
 mod joins;
+pub mod service_system;
 mod line_join;
+pub mod massing;
 pub mod mesh;
 pub mod model;
 pub mod nap;
 pub mod numbering;
+pub mod paint;
+pub mod parallel;
+pub mod picture;
 pub mod options;
 pub mod pile;
 pub mod predicates;
@@ -41,22 +53,26 @@ pub mod precast;
 pub mod fitted;
 pub mod frame_joints;
 pub mod surface;
+pub mod silhouette;
 pub mod studio;
 pub mod solid;
 pub mod system;
+pub mod ties;
 pub mod tile;
+pub mod electric;
 pub mod tilt;
 
 pub use boolean::{boolean, BooleanOp};
 pub use cast_in::{CastIn, CastInKind, FaceHit};
+pub use recess::Neck;
 pub use void::VoidForm;
-pub use datum::GridDef;
+pub use datum::{Course, GridDef};
 pub use group::Group;
-pub use element::{JoinRules, Make, Connector, Fixity, BaseKind, BayPanel, LinearKind, LinearRole, OwnGrid, PointRole, Service, StairShape, OpeningKind, SlabRole, Slope, Top, BuildUpDef, ConnectionDef, ConnectionKind, EdgeFinish, LineJoin, Element, ElementId, LayerDef, LinearDef, Opening, OpeningFraming, PlanarDef, PointDef, Shape, SystemDef, Division};
+pub use element::{Phased, JoinRules, Make, Connector, Fixity, BaseKind, BayPanel, LinearKind, LinearRole, FloorLoad, FloorLoads, OwnGrid, PointRole, Service, StairShape, StairSizes, OpeningKind, SlabRole, Slope, Top, BuildUpDef, ConnectionDef, ConnectionKind, EdgeFinish, LineJoin, Element, ElementId, LayerDef, LinearDef, Opening, OpeningFraming, PlanarDef, PlanarForm, PointDef, Shape, SystemDef, Division};
 pub use kind_data::{BarInfo, LinearData, PileInfo};
 pub use joins::{WallFinish, WallJoint, WallJointAt};
 pub use mesh::Mesh;
-pub use model::{Model, Part};
+pub use model::{is_block, Model, Part, ServicePort, ServicePorts};
 pub use nap::LevelBasis;
 pub use profile::{Profile, ProfileDef};
 pub use solid::{Axes, Plane, Solid};
@@ -101,6 +117,8 @@ pub enum Refusal {
     Parallel,
     /// The members of a connection do not meet: no end of one lies at the other.
     NotTouching,
+    /// The runs go through no wall and no floor without an opening there.
+    HasRoom,
     /// The tile size is not a whole number of metres between 1 m and 100 km.
     BadTileSize,
     /// A boolean would leave nothing.
@@ -116,6 +134,8 @@ pub enum Refusal {
     /// An end plate's bolts do not fit beside the member's profile or along it, or a recess in a
     /// slab or a wall.
     BoltsDoNotFit,
+    /// Bars across a joint lie in the concrete on wide slabs, which these floors do not have.
+    NoTopping,
     /// A splice takes two members in one line, end to end.
     NotInLine,
     /// Reinforcement is given to a member with a rectangular section.
@@ -146,6 +166,8 @@ pub enum Refusal {
     NotPile,
     /// A driving zone was asked of something that is not one (a slab with a zone's values).
     NotZone,
+    /// What is drawn in plan was drawn in a section, or anything in an elevation.
+    InPlan,
 }
 
 impl Refusal {
@@ -169,6 +191,7 @@ impl Refusal {
             Refusal::SameMember => "An element cannot be joined to itself.",
             Refusal::Parallel => "Parallel members cannot be joined.",
             Refusal::NotTouching => "The members do not meet.",
+            Refusal::HasRoom => "Nothing to make: these runs go straight through no wall or floor, or there is an opening already.",
             Refusal::BadTileSize => "The tile size must be whole metres, from 1 m to 100 km.",
             Refusal::Empty => "Nothing would be left.",
             Refusal::MarkTaken => "Another assembly has this mark.",
@@ -176,6 +199,7 @@ impl Refusal {
             Refusal::NoBody => "A connection has no body to cut with.",
             Refusal::TwoMembers => "This join takes two members.",
             Refusal::BoltsDoNotFit => "The bolts or the sizes of the connector do not fit.",
+            Refusal::NoTopping => "These bars lie in the concrete on wide slabs: pick a wide slab floor.",
             Refusal::NotInLine => "The members do not lie in one line.",
             Refusal::NotRectangular => "Only a section with square corners takes this reinforcement.",
             Refusal::BarsDoNotFit => "The bars do not fit in the section.",
@@ -190,6 +214,7 @@ impl Refusal {
             Refusal::WallJoin => "Two walls are joined butt, mitre or kept apart.",
             Refusal::NotPile => "That is not a pile.",
             Refusal::NotZone => "That is not a driving zone.",
+            Refusal::InPlan => "This is drawn in a floor plan or in 3D.",
         }
     }
 }

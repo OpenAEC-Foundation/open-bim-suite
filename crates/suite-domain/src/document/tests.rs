@@ -306,6 +306,24 @@ fn sheets_hold_floor_plans_that_move_on_the_paper() {
 }
 
 #[test]
+fn a_level_mark_of_a_rule_is_known_in_the_file_and_the_users_once_moved() {
+    let mut document = Document::from_model(&model_with(&[("00", 0.0)]));
+    let section = document.add_section("Section A", [0.0, 0.0], [8.0, 0.0], 6.0).unwrap();
+    assert!(document.place_rule_level(&section, ("levels", 4, 0), [9.0, 3.0]) && document.place_rule_level(&section, ("levels", 5, 0), [9.0, 6.0]));
+    // asked again it goes where it belongs now; one the user moved stays
+    assert!(!document.place_rule_level(&section, ("levels", 4, 0), [9.0, 3.2]));
+    assert!(document.move_note(&section, 1, [10.0, 6.0]) && !document.place_rule_level(&section, ("levels", 5, 0), [9.0, 6.5]));
+    let nodes: Vec<(String, Value)> = document.ifcx_drawing_nodes().into_iter().map(|n| (n["path"].as_str().unwrap().to_string(), n["attributes"].clone())).collect();
+    let mut again = Document::from_model(&model_with(&[("00", 0.0)]));
+    again.adopt_ifcx(&nodes);
+    let marks = |d: &Document| d.view_notes(&section).unwrap().iter().map(|n| (n.at, n.text.clone(), n.rule.clone().map(|m| (m.element, m.by_hand)))).collect::<Vec<_>>();
+    assert_eq!(marks(&again), [([9.0, 3.2], "+3.200".to_string(), Some((4, false))), ([10.0, 6.0], "+6.000".to_string(), Some((5, true)))]);
+    // no rule asks for them any more: the user's stays, and one taken off does not come back
+    assert_eq!(again.keep_rule_levels(&section, &[]), 1);
+    assert!(again.remove_note(&section, 0) && !again.place_rule_level(&section, ("levels", 5, 0), [9.0, 6.0]));
+}
+
+#[test]
 fn a_level_mark_says_its_height_follows_a_move_and_comes_back_from_the_file() {
     let mut document = Document::from_model(&model_with(&[("00", 0.0)]));
     let level = document.levels()[0].path.clone();
@@ -474,6 +492,36 @@ fn dimension_chain_edits_keep_order_anchors_and_independent_totals_on_reopen() {
     assert_eq!(&again.plan(&plan).unwrap().dimensions, ds);
     assert!(again.remove_dimension_reference(&plan, 0, 1));
     assert!(!again.remove_dimension_reference(&plan, 0, 1));
+}
+
+#[test]
+fn a_figure_moved_along_its_line_and_a_ring_style_come_back_from_a_file() {
+    let mut doc = Document::default();
+    doc.add_level("Ground", 0.0).unwrap();
+    let level = doc.levels()[0].path.clone();
+    let plan = doc.add_plan(&level).unwrap();
+    let ring = DimensionStyle { name: "Ring".into(), tick: Tick::Ring, witness_lines: false, overshoot: 0.0018, label_gap: 0.00186, opaque: true, ..DimensionStyle::standard() };
+    doc.set_dimension_style(ring.clone());
+    let mut chain = Dimension { chain: None, from: [0.0, 0.0], to: [3.0, 0.0], style: 1, anchors: [None, None] };
+    chain.set_references(&[([0.0, 0.0], None), ([1.0, 0.0], None), ([3.0, 0.0], None)], [1.0, 0.0]);
+    assert!(chain.set_figure_shift(0, -0.004));
+    assert!(!chain.set_figure_shift(2, 0.001), "there are two figures");
+    // as long as it measures the same stretches the figure stays where it was put
+    let refs: Vec<_> = chain.references().collect();
+    chain.set_references(&refs, [1.0, 0.0]);
+    assert_eq!((chain.figure_shift(0), chain.figure_shift(1)), (-0.004, 0.0));
+    doc.plans[0].dimensions.push(chain.clone());
+
+    let nodes: Vec<(String, Value)> = doc.ifcx_drawing_nodes().iter().map(|n| (n["path"].as_str().unwrap().to_string(), n["attributes"].clone())).collect();
+    let mut read = Document::default();
+    read.add_level("Ground", 0.0).unwrap();
+    read.adopt_ifcx(&nodes);
+    let back = &read.plan(&plan).unwrap().dimensions[0];
+    assert_eq!(back, &chain);
+    assert_eq!(read.dimension_style(back.style), &ring);
+    // back in the middle nothing of it is kept
+    assert!(chain.set_figure_shift(0, 0.0));
+    assert_eq!(chain.figure_shift(0), 0.0);
 }
 
 #[test]
@@ -662,7 +710,7 @@ fn views_keep_their_notes_and_save_them_in_ifcx() {
     assert!(!document.set_note_text(&plan, 1, ""), "a note keeps a text");
     assert!(!document.move_note(&plan, 7, [0.0, 0.0]));
     let notes = document.view_notes(&plan).unwrap();
-    assert_eq!(notes, [Note { at: [1.0, 2.0], text: "Kitchen".into(), size: NOTE_HEIGHT, align: Align::Left, angle: 0.0, face: Default::default(), level: false, ty: None }, Note { at: [5.0, 2.5], text: "Hall 2".into(), size: NOTE_HEIGHT, align: Align::Left, angle: 0.0, face: Default::default(), level: false, ty: None }]);
+    assert_eq!(notes, [Note { at: [1.0, 2.0], text: "Kitchen".into(), size: NOTE_HEIGHT, align: Align::Left, angle: 0.0, face: Default::default(), level: false, ty: None, rule: None }, Note { at: [5.0, 2.5], text: "Hall 2".into(), size: NOTE_HEIGHT, align: Align::Left, angle: 0.0, face: Default::default(), level: false, ty: None, rule: None }]);
     assert!(document.remove_note(&plan, 0));
     assert!(!document.remove_note(&plan, 3));
     // saved with the drawings and taken over again
@@ -670,8 +718,8 @@ fn views_keep_their_notes_and_save_them_in_ifcx() {
         document.ifcx_drawing_nodes().into_iter().map(|n| (n["path"].as_str().unwrap().to_string(), n["attributes"].clone())).collect();
     let mut again = Document::from_model(&model_with(&[("00", 0.0)]));
     again.adopt_ifcx(&nodes);
-    assert_eq!(again.view_notes(&plan).unwrap(), [Note { at: [5.0, 2.5], text: "Hall 2".into(), size: NOTE_HEIGHT, align: Align::Left, angle: 0.0, face: Default::default(), level: false, ty: None }]);
-    assert_eq!(again.view_notes(&section).unwrap(), [Note { at: [0.5, 3.0], text: "Roof +3.000".into(), size: NOTE_HEIGHT, align: Align::Left, angle: 0.0, face: Default::default(), level: false, ty: None }]);
+    assert_eq!(again.view_notes(&plan).unwrap(), [Note { at: [5.0, 2.5], text: "Hall 2".into(), size: NOTE_HEIGHT, align: Align::Left, angle: 0.0, face: Default::default(), level: false, ty: None, rule: None }]);
+    assert_eq!(again.view_notes(&section).unwrap(), [Note { at: [0.5, 3.0], text: "Roof +3.000".into(), size: NOTE_HEIGHT, align: Align::Left, angle: 0.0, face: Default::default(), level: false, ty: None, rule: None }]);
 }
 
 #[test]
@@ -797,6 +845,15 @@ fn a_section_that_looks_the_other_way_keeps_what_is_drawn_on_it_in_place() {
     assert_eq!((d.from, d.to), ([0.5, 1.0], [3.0, 2.0]));
     assert_eq!(doc.section(&s).unwrap().notes[0].at, [1.0, 2.0]);
     assert!(!doc.flip_section("none"));
+}
+
+#[test]
+fn a_section_named_with_its_letter_twice_has_it_once_at_each_end() {
+    let mut doc = Document::default();
+    for (name, mark) in [("Section A", "A"), ("Doorsnede A-A", "A"), ("Section 12-12", "12"), ("Section A-B", "A-B"), ("Section -", "-")] {
+        let path = doc.add_section(name, [0.0, 0.0], [5.0, 0.0], 1.0).expect("a section");
+        assert_eq!(doc.section(&path).unwrap().mark(), mark, "{name}");
+    }
 }
 
 #[test]

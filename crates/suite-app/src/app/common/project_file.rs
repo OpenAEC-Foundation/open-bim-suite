@@ -6,7 +6,7 @@
 //! its place is what opens next time. A source is named by its path from the project file where
 //! it lies on the same drive, so a project folder can be moved or shared as a whole.
 //!
-//! It is an IFCX file with one node that holds the project (`openaec::project`), written first
+//! It is an IFCX file with one node that holds the project (`o3v::project`), written first
 //! so the start of the file says what it is.
 
 use crate::app::{App, Message, Status};
@@ -18,7 +18,10 @@ use serde::{Deserialize, Serialize};
 use std::path::{Component, Path, PathBuf};
 
 /// The attribute of the node that holds the project.
-pub(crate) const MARK: &str = "openaec::project";
+pub(crate) const MARK: &str = "o3v::project";
+/// The name [`MARK`] replaces, which IFCX Explorer has for something else: still read, never
+/// written.
+const LEGACY_MARK: &str = "openaec::project";
 /// How much of a file is read to see whether it is a project.
 pub(crate) const HEAD: usize = 4096;
 /// The end of the name a project file is offered with.
@@ -197,20 +200,20 @@ impl Project {
     /// The project as the text of its file.
     pub fn write(&self) -> String {
         let project = serde_json::to_value(self).unwrap_or_default();
-        // the project's node first: the start of the file says what it is
         let file = serde_json::json!({
             "data": [{ "path": crate::document::uuid("openaec/project"), "attributes": { MARK: project } }],
             "header": { "id": "", "ifcxVersion": "ifcx_alpha", "dataVersion": "1.0.0", "author": "Open BIM Suite", "timestamp": "" },
-            "imports": [],
+            "imports": [bim_library::schema::import()],
             "schemas": {},
         });
-        serde_json::to_string_pretty(&file).unwrap_or_default()
+        // its nodes start within the part [`Self::peek`] reads
+        serde_json::to_string_pretty(&bim_library::schema::Ordered(&file)).unwrap_or_default()
     }
 
     /// The project a file's text holds; none for a file that is not a project.
     pub fn read(text: &str) -> Option<Self> {
         let file: serde_json::Value = serde_json::from_str(text).ok()?;
-        let node = file.get("data")?.as_array()?.iter().find_map(|node| node.get("attributes")?.get(MARK))?;
+        let node = file.get("data")?.as_array()?.iter().find_map(|node| node.get("attributes").and_then(|a| a.get(MARK).or_else(|| a.get(LEGACY_MARK))))?;
         serde_json::from_value(node.clone()).ok()
     }
 
@@ -223,7 +226,8 @@ impl Project {
         }
         let mut head = vec![0u8; HEAD];
         let n = std::fs::File::open(path).ok()?.read(&mut head).ok()?;
-        if !String::from_utf8_lossy(&head[..n]).contains(MARK) {
+        let start = String::from_utf8_lossy(&head[..n]);
+        if !start.contains(MARK) && !start.contains(LEGACY_MARK) {
             return None;
         }
         Self::read(&std::fs::read_to_string(path).ok()?)
@@ -698,7 +702,9 @@ mod tests {
         let file: serde_json::Value = serde_json::from_str(&text).unwrap();
         assert_eq!(file["header"]["ifcxVersion"], "ifcx_alpha");
         assert_eq!(Project::read(r#"{"header":{},"data":[{"path":"a","attributes":{"bsi::ifc::class":{"code":"IfcWall"}}}]}"#), None);
-        // a file written before a field was there still reads
+        assert_eq!(file["imports"][0]["uri"].as_str().and_then(bim_library::schema::release_of), Some(bim_library::schema::RELEASE));
+        assert!(!text.contains(LEGACY_MARK));
+        // a file written before a field was there, and under the name of before, still reads
         let old = r#"{"data":[{"path":"p","attributes":{"openaec::project":{"version":1,"models":[{"path":"a.ifc"}]}}}]}"#;
         let read = Project::read(old).expect("a project");
         assert_eq!(read.models, vec![Source { path: "a.ifc".into(), visible: true, moved: [0.0; 3], zero: [0.0; 3], turned: 0.0, discipline: String::new(), party: String::new(), pattern: String::new(), base: String::new() }]);

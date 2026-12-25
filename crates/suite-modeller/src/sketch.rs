@@ -90,6 +90,18 @@ pub const RAMP_RISE: f64 = 1.0;
 pub const MEET: f64 = 1e-4;
 /// A click this near a point or a line takes it (logical pixels).
 const REACH: f32 = 12.0;
+/// How far from the face of a wall something may stand for its corners and edges to be landed on
+/// (metres).
+const BESIDE: f64 = 1.0;
+
+/// What a point of a sketch lands on besides its own points: corners, and lines plumb (at so far
+/// along) and level (at so high), each with the stretch it runs over.
+#[derive(Default)]
+pub struct FaceGuides {
+    corners: Vec<DVec2>,
+    plumb: Vec<(f64, (f64, f64))>,
+    level: Vec<(f64, (f64, f64))>,
+}
 /// A point clicked this near a line of the sketch is put on it (logical pixels).
 const ON_LINE: f32 = 4.0;
 /// A click is rounded to this (metres).
@@ -447,6 +459,11 @@ pub impl ProfileDrag {
             }
         }
     }
+
+    /// Where the points selected by themselves are once moved `by`.
+    fn corners_at(&self, by: DVec2) -> Vec<DVec2> {
+        self.corners.iter().map(|p| *p + by).collect()
+    }
 }
 #[easy_ext::ext(ProfileMoveExt)]
 pub impl Sketch {
@@ -456,30 +473,52 @@ pub impl Sketch {
         let targets = match (self.vertex, chosen.last().and_then(|k|self.segments.get(*k))) {
             (Some(p), _) => [p,p],
             (_,Some(s)) => [s.a,s.b],
-            _ => return,
+            _ => match self.corners.first() {
+                Some(p) => [*p, *p],
+                None => return,
+            },
         };
         // a selection of several lines goes as a whole: the ends of every one of them
-        let with = if self.vertex.is_some() { Vec::new() } else { chosen.iter().filter_map(|k| self.segments.get(*k)).flat_map(|s| [s.a, s.b]).collect() };
+        let with = self.marked();
         let mut m = super::point_move::PointMove::default();
         m.origin = self.cursor;
-        let drag = ProfileDrag { before: self.segments.clone(), targets, with };
+        let drag = ProfileDrag { before: self.segments.clone(), targets, with, corners: self.corners.clone() };
         self.moving = Some(ProfileMove { motion: m, drag });
     }
 
-    fn grab_wall_edge(&mut self, i: usize) {
-        if self.face.is_none() || self.tool != SketchTool::Pick ||
-            !self.segments.get(i).is_some_and(|s| s.bulge == 0.) {
+    /// Whether line `i` is an arc with a grip in its middle (a side of a circle or an ellipse is
+    /// not: that is one curve).
+    fn bends(&self, i: usize) -> bool {
+        self.tool == SketchTool::Pick && self.segments.get(i).is_some_and(|s| s.bulge != 0.0 && !s.curve)
+    }
+
+    /// The grip of line `i` taken: a straight side of a wall's profile moves, an arc bends.
+    fn grab_edge(&mut self, i: usize) {
+        let side = self.face.is_some() && self.tool == SketchTool::Pick && self.segments.get(i).is_some_and(|s| s.bulge == 0.0);
+        if !side && !self.bends(i) {
             return;
         }
         let s = self.segments[i];
         self.vertex = None;
+        self.corners.clear();
         self.choose(vec![i]);
-        self.held = Some(ProfileDrag { before: self.segments.clone(), targets: [s.a, s.b], with: Vec::new() });
+        self.held = Some(ProfileDrag { before: self.segments.clone(), targets: [s.a, s.b], with: Vec::new(), corners: Vec::new() });
     }
 
     fn drag_grip(&mut self, p: DVec2) {
         let Some(drag) = &self.held else { return };
         let [a, b] = drag.targets;
+        // an arc: its ends stay, its middle comes as far from the line between them as the pointer
+        if let Some(i) = self.picked.filter(|i| self.vertex.is_none() && drag.before.get(*i).is_some_and(|s| s.bulge != 0.0)) {
+            let chord = b - a;
+            let rise = ((p - (a + b) / 2.0).dot(chord.normalize_or_zero().perp()) / ROUND).round() * ROUND;
+            if let Some(s) = self.segments.get_mut(i).filter(|_| chord.length() > MEET) {
+                s.bulge = -2.0 * rise / chord.length();
+            }
+            self.cursor = Some(p);
+            self.error = None;
+            return;
+        }
         let by = if self.vertex.is_some() {
             self.vertex = Some(p);
             p - a
@@ -490,6 +529,7 @@ pub impl Sketch {
             normal * (((p - a).dot(normal) / ROUND).round() * ROUND)
         };
         drag.apply(&mut self.segments, by);
+        self.corners = drag.corners_at(by);
         self.cursor = Some(p);
         self.error = None;
     }
@@ -509,6 +549,7 @@ pub impl Sketch {
             DVec2::new(along,d.z)
         } else {d.truncate()};
         m.drag.apply(&mut self.segments, by);
+        self.corners = m.drag.corners_at(by);
         if self.vertex.is_some() { self.vertex = Some(m.drag.targets[0]+by); }
         self.error = None;
         delta.is_some() && (d == DVec3::ZERO || by.length_squared()>1e-20)
@@ -807,68 +848,30 @@ fn ellipse(centre: DVec2, axis_end: DVec2, p: DVec2) -> Vec<Segment> {
     (0..ARCS).map(|k| Segment { curve: true, ..Segment::through(at(k as f64), at(k as f64 + 1.0), at(k as f64 + 0.5)) }).collect()
 }
 
-/// The point `t` (0 to 1) of the way from `p1` to `p2` of the centripetal Catmull-Rom curve
-/// through `p0`, `p1`, `p2` and `p3`: smooth, and without the loops and cusps the uniform one
-/// makes where points lie unevenly.
-fn catmull_rom(p0: DVec2, p1: DVec2, p2: DVec2, p3: DVec2, t: f64) -> DVec2 {
-    let knot = |a: DVec2, b: DVec2| a.distance(b).sqrt().max(1e-9);
-    let (t0, t1) = (0.0, knot(p0, p1));
-    let t2 = t1 + knot(p1, p2);
-    let t3 = t2 + knot(p2, p3);
-    let u = t1 + (t2 - t1) * t;
-    let mix = |a: DVec2, b: DVec2, ta: f64, tb: f64| a * ((tb - u) / (tb - ta)) + b * ((u - ta) / (tb - ta));
-    let (a1, a2, a3) = (mix(p0, p1, t0, t1), mix(p1, p2, t1, t2), mix(p2, p3, t2, t3));
-    let (b1, b2) = (mix(a1, a2, t0, t2), mix(a2, a3, t1, t3));
-    mix(b1, b2, t1, t2)
-}
-
 /// The curve through `points` as short straight lines, each point one of the ends: smooth through
 /// them, and running on to the first point again where `closed`. Two points are one line.
 pub fn spline_segments(points: &[DVec2], closed: bool) -> Vec<Segment> {
-    let mut through: Vec<DVec2> = Vec::with_capacity(points.len());
-    for p in points {
-        if through.last().is_none_or(|last| last.distance(*p) > MEET) {
-            through.push(*p);
-        }
-    }
-    let n = through.len();
-    if n < 2 {
-        return Vec::new();
-    }
-    let closed = closed && n >= 3;
-    let spans = if closed { n } else { n - 1 };
-    let at = |k: isize| -> DVec2 {
-        match (closed, k) {
-            (true, k) => through[k.rem_euclid(n as isize) as usize],
-            // an open curve runs on past its ends as straight as it came
-            (false, k) if k < 0 => through[0] * 2.0 - through[1],
-            (false, k) if k >= n as isize => through[n - 1] * 2.0 - through[n - 2],
-            (false, k) => through[k as usize],
-        }
-    };
-    let mut curve = vec![through[0]];
-    for span in 0..spans as isize {
-        let (p0, p1, p2, p3) = (at(span - 1), at(span), at(span + 1), at(span + 2));
-        // a longer span gets more chords: about one to half a metre, between 8 and 24
-        let chords = ((p1.distance(p2) / 0.5).ceil() as usize).clamp(8, 24);
-        for k in 1..chords {
-            curve.push(catmull_rom(p0, p1, p2, p3, k as f64 / chords as f64));
-        }
-        curve.push(p2);
-    }
-    // a closed curve ends exactly where it began, so the lines make a loop
-    if closed {
-        if let Some(last) = curve.last_mut() {
-            *last = through[0];
-        }
-    }
-    curve.windows(2).map(|w| Segment { curve: true, ..Segment::line(w[0], w[1]) }).collect()
+    bim_core::curve::through(points, closed).windows(2).map(|w| Segment { curve: true, ..Segment::line(w[0], w[1]) }).collect()
 }
 
 /// How far the end of a line taken over may lie from the corner it is made to end in (metres):
 /// the sides of two walls that meet end short of their corner or run past it by a wall's
 /// thickness.
 const CORNER: f64 = 1.0;
+
+/// Whether two outlines, both the same way round, lie on either side of an edge they share.
+fn beside(one: &[DVec2], other: &[DVec2]) -> bool {
+    let edges = |ring: &[DVec2]| -> Vec<(DVec2, DVec2)> { (0..ring.len()).map(|k| (ring[k], ring[(k + 1) % ring.len()])).collect() };
+    let others = edges(other);
+    edges(one).into_iter().any(|(a, b)| {
+        let Some(way) = (b - a).try_normalize() else { return false };
+        others.iter().any(|(c, d)| {
+            let (s, t) = ((*c - a).dot(way), (*d - a).dot(way));
+            // (the shared edge runs the other way in the one beside it)
+            way.perp_dot(*c - a).abs() <= MEET && way.perp_dot(*d - a).abs() <= MEET && t < s && s.min(a.distance(b)) - t.max(0.0) > MEET
+        })
+    })
+}
 
 /// Whether `line` runs between `a` and `b`, either way.
 fn same_line(a: DVec2, b: DVec2, line: &Segment) -> bool {
@@ -946,7 +949,8 @@ pub impl App {
     fn open_sketch(&mut self, element: ElementId) {
         self.drop_grab();
         let Some(shape) = self.modeller.model.get(element).map(|e| e.shape_in_project(&self.modeller.model.grid)) else { return };
-        let surface = self.modeller.model.get(element).and_then(|e| e.surface.clone());
+        // (the planes of a slab that falls to drains follow its outline: that alone is drawn)
+        let surface = self.modeller.model.get(element).and_then(|e| e.surface.clone()).filter(|s| s.falls.is_none());
         self.open_profile(Some(element), None, shape, surface);
     }
 
@@ -1016,6 +1020,9 @@ pub impl App {
                     let dir = (s.end - s.start).try_normalize().unwrap_or(DVec2::X);
                     let at = |u: f64, v: f64| s.start + dir * u + dir.perp() * v;
                     let holes = s.openings.iter().filter(|o| !o.framing.is_some_and(|f| f.round)).map(|o| vec![at(o.along, o.sill), at(o.along + o.width, o.sill), at(o.along + o.width, o.sill + o.height), at(o.along, o.sill + o.height)]).collect();
+                    if s.slopes() {
+                        rise = Some((s.start, dir.perp() * s.pitch.tan()));
+                    }
                     let (outline, bulges) = with_arcs(&outline);
                     (outline, holes, s.base, bulges)
                 }
@@ -1043,7 +1050,7 @@ pub impl App {
                 rise = Some((page.origin, page.grade.gradient));
             }
         }
-        self.modeller.sketch = Some(Sketch { surface, file, vertex: None, moving: None, rise, element, new: None, stair: false, zone: false, body: false, path: Vec::new(), slopes: Vec::new(), top, segments, tool: SketchTool::Pick, first: None, second: None, cursor: None, picked: None, selection: Vec::new(), tracing: None, held: None, error: None, pending: None, spline: Vec::new(), face });
+        self.modeller.sketch = Some(Sketch { surface, file, vertex: None, corners: Vec::new(), moving: None, rise, element, new: None, stair: false, zone: false, body: false, bars: None, path: Vec::new(), slopes: Vec::new(), top, segments, tool: SketchTool::Pick, first: None, second: None, cursor: None, picked: None, selection: Vec::new(), tracing: None, held: None, error: None, pending: None, spline: Vec::new(), face });
         // the element is left out of the view while its lines are drawn
         self.update_units();
     }
@@ -1062,7 +1069,7 @@ pub impl App {
     fn open_new_sketch(&mut self, name: &'static str) {
         let (z, storey, level) = self.work_plane();
         let top = super::slab_top(z, storey, &self.modeller.placement.of(super::ModelTool::Slab));
-        self.modeller.sketch = Some(Sketch { surface: None, file: None, vertex: None, moving: None, rise: None, element: None, new: Some((name, level)), stair: false, zone: false, body: false, path: Vec::new(), slopes: Vec::new(), top, segments: Vec::new(), tool: SketchTool::Line, first: None, second: None, cursor: None, picked: None, selection: Vec::new(), tracing: None, held: None, error: None, pending: None, spline: Vec::new(), face: None });
+        self.modeller.sketch = Some(Sketch { surface: None, file: None, vertex: None, corners: Vec::new(), moving: None, rise: None, element: None, new: Some((name, level)), stair: false, zone: false, body: false, bars: None, path: Vec::new(), slopes: Vec::new(), top, segments: Vec::new(), tool: SketchTool::Line, first: None, second: None, cursor: None, picked: None, selection: Vec::new(), tracing: None, held: None, error: None, pending: None, spline: Vec::new(), face: None });
     }
 
     /// The Stair tool's Sketch: opens an empty sketch for a new stair, with the Line tool on, or
@@ -1076,7 +1083,7 @@ pub impl App {
         let (z, _, level) = self.work_plane();
         let top = z + self.modeller.placement.of(super::ModelTool::Stair).offset;
         self.modeller.points.clear();
-        self.modeller.sketch = Some(Sketch { surface: None, file: None, vertex: None, moving: None, rise: None, element: None, new: Some((name, level)), stair: true, zone: false, body: false, path: Vec::new(), slopes: Vec::new(), top, segments: Vec::new(), tool: SketchTool::Line, first: None, second: None, cursor: None, picked: None, selection: Vec::new(), tracing: None, held: None, error: None, pending: None, spline: Vec::new(), face: None });
+        self.modeller.sketch = Some(Sketch { surface: None, file: None, vertex: None, corners: Vec::new(), moving: None, rise: None, element: None, new: Some((name, level)), stair: true, zone: false, body: false, bars: None, path: Vec::new(), slopes: Vec::new(), top, segments: Vec::new(), tool: SketchTool::Line, first: None, second: None, cursor: None, picked: None, selection: Vec::new(), tracing: None, held: None, error: None, pending: None, spline: Vec::new(), face: None });
     }
 
     /// The sketch of a new floor or stair leaves, and its tool with it.
@@ -1131,7 +1138,7 @@ pub impl App {
                 _ => {}
             }
         }
-        lines.extend(self.modeller.model.grids().iter().map(|g| Segment::line(g.start, g.end)));
+        lines.extend(self.modeller.model.grids().iter().map(|g| Segment { a: g.start, b: g.end, bulge: -2.0 * g.rise / g.start.distance(g.end).max(1e-9), curve: false }));
         let reach = |s: &Segment| {
             let (sx, sy) = self.on_screen(s.at(s.along(at)).extend(sketch.top), width, height)?;
             Some((sx - x).hypot(sy - y)).filter(|d| *d <= REACH)
@@ -1166,19 +1173,104 @@ pub impl App {
         })
     }
 
+    /// What stands and lies in the face of the wall whose profile is open: the corners near it (as
+    /// points of the sketch), and the lines plumb and level that a point lands on, each with the
+    /// place it is at and the stretch it runs over. The grid lines that cross the face, the levels,
+    /// and the edges of what stands within [`BESIDE`] of it.
+    fn face_guides(&self, face: Face, except: ElementId) -> FaceGuides {
+        let snaps = self.modeller.snaps;
+        let (origin, along) = (face.origin.truncate(), face.along.truncate());
+        let mut guides = FaceGuides::default();
+        const ALL: (f64, f64) = (f64::NEG_INFINITY, f64::INFINITY);
+        if snaps.grid {
+            for course in self.shown_grid_courses() {
+                let points = course.points();
+                for w in points.windows(2) {
+                    let (a, r) = (w[0], w[1] - w[0]);
+                    let across = along.perp_dot(r);
+                    // (a straight one runs on past its ends, a curved one only as far as it goes)
+                    let on = |s: f64| !course.is_curved() || (0.0..=1.0).contains(&s);
+                    if across.abs() <= 1e-6 * r.length() || !on((a - origin).perp_dot(along) / across) {
+                        continue;
+                    }
+                    guides.plumb.push(((a - origin).perp_dot(r) / across, ALL));
+                }
+            }
+        }
+        if snaps.line {
+            guides.level.extend(self.document.levels().iter().map(|l| (l.elevation - face.origin.z, ALL)));
+        }
+        let mut rings = super::snaps::SnapsExt::face_outlines_except(self, except);
+        for e in self.modeller.model.iter().filter(|e| e.id != except) {
+            if let Shape::Planar(p) = e.shape_in_project(&self.modeller.model.grid) {
+                let thick = p.total_thickness();
+                if let bim_core::element::PlanarForm::Slab { outline, top, .. } = p.form {
+                    rings.push((outline, top - thick, top));
+                }
+            }
+        }
+        for (ring, foot, top) in rings {
+            let (foot, top) = (foot - face.origin.z, top - face.origin.z);
+            // (how far along the face, how far off it)
+            let there: Vec<(f64, f64)> = ring.iter().map(|q| ((*q - origin).dot(along), (*q - origin).perp_dot(along))).collect();
+            // it crosses the face, or a side of it is near
+            let (lo, hi) = there.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), (_, off)| (lo.min(*off), hi.max(*off)));
+            if lo > BESIDE || hi < -BESIDE {
+                continue;
+            }
+            for k in 0..there.len() {
+                let (a, b) = (there[k], there[(k + 1) % there.len()]);
+                if snaps.line {
+                    let run = (a.0.min(b.0), a.0.max(b.0));
+                    guides.level.extend([(foot, run), (top, run)]);
+                }
+                if a.1.abs() <= BESIDE {
+                    if snaps.line {
+                        guides.plumb.push((a.0, (foot, top)));
+                    }
+                    if snaps.end {
+                        guides.corners.extend([DVec2::new(a.0, foot), DVec2::new(a.0, top)]);
+                    }
+                }
+                // where the side goes through the face
+                if a.1 * b.1 < 0.0 {
+                    let at = a.0 + (b.0 - a.0) * a.1 / (a.1 - b.1);
+                    if snaps.line {
+                        guides.plumb.push((at, (foot, top)));
+                    }
+                    if snaps.end {
+                        guides.corners.extend([DVec2::new(at, foot), DVec2::new(at, top)]);
+                    }
+                }
+            }
+        }
+        guides
+    }
+
     /// Where a click at viewport point (x, y) lands in the sketch: on a point of the sketch or of
     /// another element near the cursor, else on the sketch's plane, rounded; and with Shift
     /// held, straight on from the last point of the line being drawn.
     fn sketch_point(&self, x: f32, y: f32, width: f32, height: f32, but: Option<DVec2>) -> Option<DVec2> {
         let sketch = self.modeller.sketch.as_ref()?;
-        let own = sketch.points().into_iter().filter(|p| but.is_none_or(|b| b.distance(*p) > MEET));
+        // (of a drag: the points that do not move with it, where they were, so a point brought onto
+        // another stays there)
+        let own: Vec<DVec2> = match sketch.held.as_ref().or(sketch.moving.as_ref().map(|m| &m.drag)).filter(|_| but.is_some()) {
+            Some(drag) => drag.before.iter().flat_map(|s| [s.a, s.b]).filter(|p| !drag.targets.iter().chain(&drag.with).any(|t| t.distance(*p) <= MEET)).collect(),
+            None => sketch.points().into_iter().filter(|p| but.is_none_or(|b| b.distance(*p) > MEET)).collect(),
+        };
         // a floor's sketch takes the points of other elements too, in plan; a wall's its own
         let others: Vec<DVec2> = if sketch.face.is_none() { self.snap_points_except(sketch.element.unwrap_or(ElementId(0))).into_iter().map(|q| q.truncate()).collect() } else { Vec::new() };
         // in plan the model is there to draw to: the corners of the faces of its elements and the
         // middles of their sides, seen at the element's foot or at its top (with perspective the
         // top of a wall does not lie over its foot)
-        let plan = sketch.face.is_none() && but.is_none();
+        let plan = sketch.face.is_none();
         let except = sketch.element.unwrap_or(ElementId(0));
+        let mut guides = sketch.face.map(|face| self.face_guides(face, except)).unwrap_or_default();
+        // a point that is dragged also lands level with and plumb to the others
+        if but.is_some() && (self.modeller.snaps.ortho || self.modeller.snaps.line) {
+            guides.plumb.extend(own.iter().map(|p| (p.x, (f64::NEG_INFINITY, f64::INFINITY))));
+            guides.level.extend(own.iter().map(|p| (p.y, (f64::NEG_INFINITY, f64::INFINITY))));
+        }
         let level = sketch.lift(DVec2::ZERO).z;
         let seen = |q: DVec2, heights: [f64; 3]| heights.into_iter().filter_map(|z| self.on_screen(q.extend(z), width, height)).map(|s| (s.0 - x).hypot(s.1 - y)).min_by(f32::total_cmp);
         let mut corners: Vec<(DVec2, f32)> = Vec::new();
@@ -1196,7 +1288,9 @@ pub impl App {
             }
         }
         let near = own
+            .into_iter()
             .chain(others)
+            .chain(std::mem::take(&mut guides.corners))
             .filter_map(|q| self.on_screen(sketch.lift(q), width, height).map(|s| (q, (s.0 - x).hypot(s.1 - y))))
             .chain(corners)
             .filter(|(_, d)| *d <= REACH)
@@ -1238,7 +1332,7 @@ pub impl App {
                 match self.sketch_line_within(x, y, width, height, ON_LINE).filter(|_| but.is_none()) {
                     // the rounded point brought onto the line, so it stays on round figures
                     Some((index, at)) => sketch.segments.get(index).map(|s| s.at(s.along(rounded.unwrap_or(at)))),
-                    None => on_model().or(rounded),
+                    None => on_model().or_else(|| rounded.map(|p| self.on_guides(p, &guides, width, height))),
                 }
             }
         }?;
@@ -1281,6 +1375,51 @@ pub impl App {
             },
             _ => free,
         })
+    }
+
+    /// How far the points being moved (G) go with the cursor at `p`, when one of them then lands on
+    /// something: the one nearest to what it lands on. None while a distance is typed.
+    fn snapped_move(&self, p: DVec2, width: f32, height: f32) -> Option<DVec2> {
+        let m = self.modeller.sketch.as_ref()?.moving.as_ref()?;
+        let origin = m.motion.origin.filter(|_| m.motion.typed.is_empty())?;
+        let round = |q: DVec2| (q / ROUND).round() * ROUND;
+        let mut points: Vec<DVec2> = Vec::new();
+        for q in m.drag.targets.iter().chain(&m.drag.with) {
+            if points.len() < 4 && !points.iter().any(|k| k.distance(*q) <= MEET) {
+                points.push(*q);
+            }
+        }
+        points
+            .into_iter()
+            .filter_map(|from| {
+                let to = from + (p - origin);
+                let (x, y) = self.on_screen(self.modeller.sketch.as_ref()?.lift(to), width, height)?;
+                let on = self.sketch_point(x, y, width, height, Some(from))?;
+                // (a point that lands on nothing comes back rounded)
+                (on.distance(round(to)) > 1e-6).then(|| (on - from, on.distance(to)))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(by, _)| by)
+    }
+
+    /// `p` brought onto the nearest plumb and the nearest level line of `guides` within
+    /// [`ON_LINE`] on the screen (nearer than a corner needs, or no point could be put beside one): onto their crossing where both are.
+    fn on_guides(&self, p: DVec2, guides: &FaceGuides, width: f32, height: f32) -> DVec2 {
+        let Some(sketch) = self.modeller.sketch.as_ref() else { return p };
+        let seen = |q: DVec2| self.on_screen(sketch.lift(q), width, height).map(|(x, y)| Vec2::new(x, y));
+        let Some(here) = seen(p) else { return p };
+        let nearest = |lines: &[(f64, (f64, f64))], across: f64, put: &dyn Fn(f64) -> DVec2| {
+            lines
+                .iter()
+                .filter(|(_, (lo, hi))| across >= *lo - ROUND && across <= *hi + ROUND)
+                .filter_map(|(at, _)| Some((*at, seen(put(*at))?.distance(here))))
+                .filter(|(_, d)| *d <= ON_LINE)
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .map(|(at, _)| at)
+        };
+        let x = nearest(&guides.plumb, p.y, &|x| DVec2::new(x, p.y));
+        let y = nearest(&guides.level, p.x, &|y| DVec2::new(p.x, y));
+        DVec2::new(x.unwrap_or(p.x), y.unwrap_or(p.y))
     }
 
     /// The line of the sketch under viewport point (x, y), and the point of the sketch's plane
@@ -1356,6 +1495,9 @@ pub impl App {
                 let under = self.sketch_line_under(x, y, width, height).map(|(index, _)| index);
                 if let Some(sketch) = self.modeller.sketch.as_mut() {
                     sketch.vertex = None;
+                    if !add {
+                        sketch.corners.clear();
+                    }
                     // a click on a line selects it; with Shift it joins the selection, or leaves
                     // it when it was in it; a click on nothing lets the selection go
                     let mut chosen = sketch.chosen();
@@ -1373,8 +1515,9 @@ pub impl App {
         true
     }
 
-    /// A drag over the viewport while the sketch is open: with the Pick tool, the lines inside the
-    /// box are selected when it is done (Shift adds them to the selection). The box is read as the
+    /// A drag over the viewport while the sketch is open: with the Pick tool, the points inside the
+    /// box are selected when it is done, with the lines that lie between them, so a move takes
+    /// those points and no others (Shift adds to the selection). Over no point it takes lines: the box is read as the
     /// box selection of the model is in the Modeller: drawn from left to right it takes the lines it
     /// touches, drawn from right to left only those wholly inside (the other way round in a fixed
     /// view). False when no sketch is open.
@@ -1392,6 +1535,9 @@ pub impl App {
             let side = |p: Vec2, q: Vec2, r: Vec2| (q - p).perp_dot(r - p);
             side(a, b, c) * side(a, b, d) <= 0.0 && side(c, d, a) * side(c, d, b) <= 0.0
         };
+        // (the points, before the lines: a line with one end in the box does not come with it)
+        let points: Vec<DVec2> = sketch.points().into_iter().filter(|p| self.on_screen(sketch.lift(*p), width, height).is_some_and(|(x, y)| inside(Vec2::new(x, y)))).collect();
+        let crossing = crossing && points.is_empty();
         let inner: Vec<usize> = sketch.segments.iter().enumerate().filter(|(_, s)| {
             // the points of the line on the screen: a line with a point out of sight is not taken
             let shown: Option<Vec<Vec2>> = s.chords().into_iter().map(|p| self.on_screen(sketch.lift(p), width, height).map(|(x, y)| Vec2::new(x, y))).collect();
@@ -1401,7 +1547,8 @@ pub impl App {
             }
             shown.iter().any(|p| inside(*p)) || shown.windows(2).any(|w| (0..4).any(|k| crosses(w[0], w[1], corners[k], corners[(k + 1) % 4])))
         }).map(|(i, _)| i).collect();
-        let mut chosen = if add { sketch.chosen() } else { Vec::new() };
+        let (mut chosen, mut corners) = if add { (sketch.chosen(), sketch.vertex.into_iter().chain(sketch.corners.iter().copied()).collect::<Vec<_>>()) } else { Default::default() };
+        corners.extend(points);
         for i in inner {
             if !chosen.contains(&i) {
                 chosen.push(i);
@@ -1409,6 +1556,7 @@ pub impl App {
         }
         if let Some(sketch) = self.modeller.sketch.as_mut() {
             sketch.vertex = None;
+            sketch.corners = corners;
             sketch.choose(chosen);
         }
         true
@@ -1424,11 +1572,12 @@ pub impl App {
         // Avoid rebuilding every snap candidate in the project on each mouse move.
         if self.modeller.sketch.as_ref().is_some_and(|s| s.tool == SketchTool::Pick) {
             let at = self.sketch_plane_point(x,y,width,height);
+            let snapped = at.and_then(|p| self.snapped_move(p, width, height));
             let sketch = self.modeller.sketch.as_mut().unwrap();
             sketch.cursor = at;
             if let (Some(m),Some(p)) = (&mut sketch.moving,at) {
                 let origin = *m.motion.origin.get_or_insert(p);
-                let d = ((p-origin)/ROUND).round()*ROUND;
+                let d = snapped.unwrap_or(((p-origin)/ROUND).round()*ROUND);
                 m.motion.cursor = sketch.face.map_or(d.extend(0.), |f| f.along*d.x + DVec3::Z*d.y);
                 sketch.preview_move();
             }
@@ -1449,6 +1598,14 @@ pub impl App {
         true
     }
 
+    /// The two letters of the sketch's commands: as they come, or as the user set them.
+    fn sketch_pairs(&self) -> Vec<(String, SketchKey)> {
+        match &self.modeller.sketch_pairs {
+            Some(own) => own.iter().filter_map(|(letters, k)| Some((letters.clone(), KEY_PAIRS.get(*k)?.1))).collect(),
+            None => KEY_PAIRS.iter().map(|(letters, k)| (letters.to_string(), *k)).collect(),
+        }
+    }
+
     /// A key in the sketch. The tools take two letters, as elsewhere in the Modeller: LI line, RC
     /// rectangle, CI circle, AR arc, EL ellipse, SP spline, PK pick lines, TR trim, CO copy and
     /// LP a stair's climb line (the same pair again lets the tool go); CL closes a chain of lines
@@ -1456,6 +1613,7 @@ pub impl App {
     /// Esc lets it go. H, alone, takes the slope of the picked line of a roof's outline away or
     /// gives it back.
     fn sketch_key(&mut self, key: char) {
+        let pairs = self.sketch_pairs();
         let Some(sketch) = self.modeller.sketch.as_mut() else { return };
         if let Some(m) = &mut sketch.moving {
             m.motion.key(key);
@@ -1477,17 +1635,17 @@ pub impl App {
             return;
         }
         let Some(first) = sketch.pending.take() else {
-            sketch.pending = KEY_PAIRS.iter().any(|(pair, _)| pair.starts_with(key)).then_some(key);
+            sketch.pending = pairs.iter().any(|(pair, _)| pair.starts_with(key)).then_some(key);
             return;
         };
         let pair: String = [first, key].iter().collect();
-        match KEY_PAIRS.iter().find(|(p, _)| *p == pair) {
+        match pairs.iter().find(|(p, _)| *p == pair) {
             Some((_, SketchKey::Close)) => {
                 sketch.close_chain();
             }
             Some((_, SketchKey::Tool(tool))) => self.sketch_set_tool(*tool),
             // no such pair: the second letter may start one of its own
-            None => sketch.pending = KEY_PAIRS.iter().any(|(p, _)| p.starts_with(key)).then_some(key),
+            None => sketch.pending = pairs.iter().any(|(p, _)| p.starts_with(key)).then_some(key),
         }
     }
 
@@ -1517,6 +1675,7 @@ pub impl App {
         }
         sketch.second = None;
         sketch.vertex = None;
+        sketch.corners.clear();
         sketch.picked = None;
     }
 
@@ -1561,6 +1720,7 @@ pub impl App {
             return true;
         }
         sketch.held = None;
+        sketch.corners.clear();
         // every line selected goes, from the last, so the places of the others hold
         let chosen = sketch.chosen();
         sketch.picked = None;
@@ -1579,12 +1739,15 @@ pub impl App {
         if let Some(drag) = sketch.held.take().or_else(|| sketch.moving.take().map(|m| m.drag)) {
             sketch.segments = drag.before;
             if sketch.vertex.is_some() { sketch.vertex = Some(drag.targets[0]); }
+            sketch.corners = drag.corners;
             return true;
         }
         if sketch.pending.take().is_some() {
             // a letter waiting for its pair goes, and nothing else
-        } else if sketch.tool == SketchTool::Pick && sketch.first.is_none() && sketch.picked.is_some() {
+        } else if sketch.tool == SketchTool::Pick && sketch.first.is_none() && (sketch.picked.is_some() || !sketch.corners.is_empty()) {
             // the lines selected are let go; the sketch stays
+            sketch.vertex = None;
+            sketch.corners.clear();
             sketch.picked = None;
             sketch.selection.clear();
         } else if !sketch.spline.is_empty() {
@@ -1693,6 +1856,12 @@ pub impl App {
                 return;
             }
         };
+        // area reinforcement: every loop an area, the largest first
+        if let Some((id, k)) = sketch.bars {
+            let mut rings: Vec<Vec<DVec2>> = rings.iter().map(|ring| { let (corners, bows) = apart(ring); bowed(&corners, &bows) }).collect();
+            rings.sort_by(|a, b| area2(b).abs().total_cmp(&area2(a).abs()));
+            return self.finish_area_sketch(id, k, rings);
+        }
         let (element, new, top, zone) = (sketch.element, sketch.new.clone(), sketch.top, sketch.zone);
         let first = sketch.segments.first().map(|line| line.b - line.a);
         let grid = self.modeller.model.grid;
@@ -1741,10 +1910,24 @@ pub impl App {
                     let mut made = Vec::new();
                     for (plane, slope) in planes {
                         let mut part = shape.clone();
-                        let Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, holes, bulges, slope: rises, .. }, .. }) = &mut part else { return };
-                        (*outline, *rises) = (plane, slope);
-                        holes.clear();
-                        bulges.clear();
+                        match &mut part {
+                            Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, holes, bulges, slope: rises, .. }, .. }) => {
+                                (*outline, *rises) = (plane, slope);
+                                holes.clear();
+                                bulges.clear();
+                            }
+                            // a building system: its line is the plane's eave, the plane to its left
+                            Shape::System(s) => {
+                                let n = plane.len();
+                                let edge = slope.map_or(0, |s| s.edge);
+                                (s.start, s.end) = (plane[edge % n], plane[(edge + 1) % n]);
+                                s.pitch = slope.map_or(0.0, |s| s.angle);
+                                let up = (s.end - s.start).normalize_or_zero().perp();
+                                s.height = plane.iter().map(|p| (*p - s.start).dot(up)).fold(0.0, f64::max);
+                                s.outline = plane;
+                            }
+                            _ => return,
+                        }
                         match self.add_element(name, level.clone(), part) {
                             Ok(id) => made.push(id),
                             // a plane the kernel cannot make: none of the roof is made
@@ -1756,6 +1939,7 @@ pub impl App {
                             }
                         }
                     }
+                    self.mitre_roof(&made);
                     self.leave_sketch();
                     if let Some(first) = made.first() {
                         self.select_modelled(*first);
@@ -2017,7 +2201,10 @@ pub impl App {
         let Shape::Planar(PlanarDef { form: PlanarForm::Stair { shape: lies, .. }, .. }) = &mut shape else { return };
         *lies = match drawn {
             Some(outline) => outline,
-            None => bim_core::StairShape::Run { path, width: self.modeller.placement.of(super::ModelTool::Stair).width },
+            None => {
+                let s = self.modeller.placement.of(super::ModelTool::Stair);
+                bim_core::StairShape::Run { path, width: s.width, winders: s.winders }
+            }
         };
         let name = self.placed_name(super::ModelTool::Stair, name);
         match self.add_element(name, level, shape) {
@@ -2035,16 +2222,35 @@ pub impl App {
     fn sketch_event(&mut self, event: EditEvent) -> bool {
         let Some(sketch) = self.modeller.sketch.as_mut() else { return false };
         match event {
-            EditEvent::Press { index, .. } => {
+            EditEvent::Press { index, add } => {
                 if sketch.confirm_move() { return true; }
                 let points = sketch.points();
                 let Some(&p) = points.get(index) else {
-                    sketch.grab_wall_edge(index - points.len());
+                    sketch.grab_edge(index - points.len());
                     return true;
                 };
                 match sketch.tool {
+                    // Shift or Ctrl: the point joins the points selected, or leaves them
+                    SketchTool::Pick if add => {
+                        let mut marked = sketch.marked();
+                        let before = marked.len();
+                        marked.retain(|q| q.distance(p) > MEET);
+                        if marked.len() == before {
+                            marked.push(p);
+                        }
+                        let mut chosen = sketch.chosen();
+                        chosen.retain(|i| [sketch.segments[*i].a, sketch.segments[*i].b].iter().all(|e| marked.iter().any(|q| q.distance(*e) <= MEET)));
+                        sketch.choose(chosen);
+                        sketch.vertex = None;
+                        sketch.corners = marked;
+                    }
                     SketchTool::Pick => {
-                        sketch.held = Some(ProfileDrag { before: sketch.segments.clone(), targets: [p, p], with: Vec::new() });
+                        // one of several points selected: they go together (a point of a line that
+                        // is selected goes alone: the line itself is moved with G)
+                        let marked = if sketch.corners.is_empty() { Vec::new() } else { sketch.marked() };
+                        let several = marked.iter().any(|q| q.distance(p) <= MEET) && marked.iter().any(|q| q.distance(p) > MEET);
+                        sketch.corners = if several { marked } else { Vec::new() };
+                        sketch.held = Some(ProfileDrag { before: sketch.segments.clone(), targets: [p, p], with: sketch.corners.clone(), corners: sketch.corners.clone() });
                         sketch.vertex = Some(p);
                         sketch.cursor = Some(p);
                         sketch.picked = None;
@@ -2076,6 +2282,19 @@ pub impl App {
         let chosen: Vec<&Segment> = sketch.chosen().into_iter().filter_map(|i| sketch.segments.get(i)).collect();
         // with Pick lines, the line a click takes lights up before the click
         let lit: Vec<&Segment> = if chosen.is_empty() { sketch.tracing.as_ref().filter(|_| sketch.tool == SketchTool::Trace).into_iter().collect() } else { chosen.clone() };
+        // as in a mesh: a line between two points selected by themselves is lit whole, one with a
+        // single end selected fades out towards its other end
+        let marked = if sketch.tool == SketchTool::Pick { sketch.marked() } else { Vec::new() };
+        let is_marked = |p: DVec2| marked.iter().any(|q| q.distance(p) <= MEET);
+        let others = || sketch.segments.iter().enumerate().filter(|(i, _)| !sketch.chosen().contains(i)).map(|(_, s)| s);
+        let lit: Vec<&Segment> = lit.into_iter().chain(others().filter(|s| [s.a, s.b].iter().all(|p| sketch.corners.iter().any(|q| q.distance(*p) <= MEET)))).collect();
+        let fading: Vec<Vec<Vec3>> = others().filter(|s| is_marked(s.a) != is_marked(s.b)).map(|s| {
+            let mut chords: Vec<Vec3> = s.chords().into_iter().map(up).collect();
+            if is_marked(s.b) {
+                chords.reverse();
+            }
+            chords
+        }).collect();
         // the lines lit one after the other, a point that shows nowhere between them
         let lit_points: Vec<Vec3> = lit.iter().enumerate().flat_map(|(k, s)| (k > 0).then_some(Vec3::NAN).into_iter().chain(s.chords().into_iter().map(up))).collect();
         // a stair's line shows with the lines of its outline
@@ -2090,12 +2309,15 @@ pub impl App {
                 .map(|(i, s)| (i, [up(s.a), up(s.b)]))
                 .collect()
         });
+        let arc_grips = (0..sketch.segments.len()).filter(|i| sketch.moving.is_none() && sketch.bends(*i)).map(|i| (i, up(sketch.segments[i].at(0.5)))).collect();
         Some(EditOverlay {
             wall_edges,
+            arc_grips,
             mesh: None,
             selected_sketch_line: Some(lit_points),
+            fading,
             // the ends of the picked line, and the point held, show filled
-            picked: points.iter().map(|p| sketch.vertex.is_some_and(|h| h.distance(*p) <= MEET) || chosen.iter().any(|s| [s.a, s.b].iter().any(|e| e.distance(*p) <= MEET))).collect(),
+            picked: points.iter().map(|p| is_marked(*p)).collect(),
             points: points.iter().map(|p| up(*p)).collect(),
             closed: false,
             lines: Some(lines),
@@ -2151,6 +2373,33 @@ pub impl App {
             .push(self.sketch_slope_row(p, l))
             .push(container(iced::widget::row![finish, cancel].spacing(3)).padding(iced::Padding::default().left(8)));
         Some(container(bar.wrap()).padding([0, 2]).into())
+    }
+
+    /// Joins the planes `made` of one roof along the ridges and hips they share: each pair by a
+    /// mitre, so that none runs through another. A pair the kernel cannot join stays as it is.
+    fn mitre_roof(&mut self, made: &[ElementId]) {
+        let grid = self.modeller.model.grid;
+        let ring = |id: &ElementId| match self.modeller.model.get(*id)?.shape_in_project(&grid) {
+            Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, .. }, .. }) => Some((*id, outline)),
+            _ => None,
+        };
+        let planes: Vec<(ElementId, Vec<DVec2>)> = made.iter().filter_map(ring).collect();
+        let word = if self.modeller.join_word.is_empty() { "Connection" } else { self.modeller.join_word };
+        let mut joined = false;
+        for (k, (a, ring)) in planes.iter().enumerate() {
+            for (b, other) in &planes[k + 1..] {
+                if !beside(ring, other) {
+                    continue;
+                }
+                let n = self.modeller.model.iter().filter(|e| matches!(e.shape, Shape::Connection(_))).count() + 1;
+                let level = self.modeller.model.get(*a).and_then(|e| e.level.clone());
+                let mitre = bim_core::ConnectionDef::new(bim_core::ConnectionKind::Mitre, *a, *b);
+                joined |= self.modeller.model.add(bim_core::Element::in_project(&grid, format!("{word} {n}"), level, Shape::Connection(mitre))).is_ok();
+            }
+        }
+        if joined {
+            self.show_modelled();
+        }
     }
 
     /// Whether the sketch open is a new roof's: the Slab tool makes a roof.
@@ -2400,7 +2649,7 @@ pub impl App {
         let (z, _, level) = self.work_plane();
         self.modeller.points.clear();
         self.modeller.refusal = None;
-        self.modeller.sketch = Some(Sketch { surface: None, file: None, vertex: None, moving: None, rise: None, element: None, new: Some(("Zone", level)), stair: false, zone: true, body: false, path: Vec::new(), slopes: Vec::new(), top: z, segments: Vec::new(), tool: SketchTool::Line, first: None, second: None, cursor: None, picked: None, selection: Vec::new(), tracing: None, held: None, error: None, pending: None, spline: Vec::new(), face: None });
+        self.modeller.sketch = Some(Sketch { surface: None, file: None, vertex: None, corners: Vec::new(), moving: None, rise: None, element: None, new: Some(("Zone", level)), stair: false, zone: true, body: false, bars: None, path: Vec::new(), slopes: Vec::new(), top: z, segments: Vec::new(), tool: SketchTool::Line, first: None, second: None, cursor: None, picked: None, selection: Vec::new(), tracing: None, held: None, error: None, pending: None, spline: Vec::new(), face: None });
     }
 
     /// Draws the face of a free body on the work plane with `tool`; the tool that is on stops it.
@@ -2509,6 +2758,11 @@ pub impl App {
     fn sketch_hint(&self, l: Language) -> Option<String> {
         let sketch = self.modeller.sketch.as_ref()?;
         if let (Some(drag), Some(i)) = (&sketch.held, sketch.picked) {
+            if drag.before.get(i).is_some_and(|s| s.bulge != 0.0) {
+                let s = sketch.segments.get(i)?;
+                let label = l.text("Boog buigen: hoogte", "Bend arc: rise");
+                return Some(format!("{label} {:.0} mm · Esc", s.at(0.5).distance((s.a + s.b) / 2.0) * 1000.0));
+            }
             let label = l.text("Rand verplaatsen", "Move edge");
             let mm = sketch.segments.get(i)?.a.distance(drag.targets[0]) * 1000.;
             return Some(format!("{label} · {mm:.0} mm · Esc"));
@@ -2565,6 +2819,8 @@ pub impl App {
         let why = sketch.error.map(|e| e.reason(l)).or_else(|| self.modeller.refusal.map(|r| l.translate(r.reason())));
         let name = if sketch.stair {
             l.text("Trapschets", "Stair sketch")
+        } else if sketch.bars.is_some() {
+            l.text("Vlakwapening", "Area reinforcement")
         } else if sketch.face.is_some() {
             l.text("Wandprofiel bewerken", "Edit wall profile")
         } else {
@@ -2581,7 +2837,14 @@ pub impl App {
         };
         Some(match why {
             Some(why) => format!("{name}: {why} · {hint}"),
-            None => format!("{name}: {hint}"),
+            None => {
+                // a new floor: which way its slabs go, and whether it shows where it is drawn
+                let slab = super::ModelTool::Slab;
+                let new = sketch.new.is_some() && !sketch.stair && sketch.face.is_none() && self.modeller.tool.is_some_and(|(t, _)| t == slab);
+                let laid = new && sketch.segments.is_empty() && self.floor_type(&self.modeller.placement.of(slab)).is_some();
+                let bears = if laid { l.text(" · de platen rusten op de lijn die je het eerst tekent", " · the slabs bear on the line drawn first") } else { "" };
+                format!("{name}: {hint}{bears}{}", if new { self.unseen_note(slab, l) } else { String::new() })
+            }
         })
     }
 }

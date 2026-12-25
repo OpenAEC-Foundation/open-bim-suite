@@ -10,7 +10,8 @@ use crate::ext::modeller::*;
 use crate::app::{prop_row, App, Message};
 use crate::theme::Palette;
 use bim_core::{nap, Element, ElementId, LevelBasis};
-use iced::widget::{checkbox, column, pick_list, row, text};
+use iced::widget::{checkbox, column, row, text};
+use openaec_ui::design::a11y::menu::pick_list;
 use iced::Element as Widget;
 use iced::{Center, Length};
 use openaec_ui::design::a11y;
@@ -301,7 +302,7 @@ pub impl App {
             };
             rows = rows.push(value(head, F::PileHead(datum), head_given)).push(value(tip, F::PileTip(datum), tip_given));
         }
-        rows = rows.push(prop_row(p, l.text("Paallengte (m)", "Pile length (m)").to_string(), format!("{:.3}", values.levels.length())));
+        rows = rows.push(crate::element_props::given_row(p, l.text("Paallengte (m)", "Pile length (m)"), format!("{:.4}", values.levels.length())));
         rows = rows.push(value(l.text("Conusweerstand (sondering)", "Cone resistance (sounding)"), F::PileCone, cone_given));
         if head_given || tip_given || cone_given {
             rows = rows.push(text(l.text("Vergrendeld aan de zone: deze waarde komt van de zone.", "Locked to the zone: this value comes from the zone.")).size(11).color(p.text_secondary));

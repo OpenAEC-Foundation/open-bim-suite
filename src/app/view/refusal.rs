@@ -24,6 +24,7 @@ fn dutch(refusal: Refusal) -> Option<&'static str> {
         Refusal::SameMember => "Een element kan niet met zichzelf worden verbonden.",
         Refusal::Parallel => "Evenwijdige elementen kunnen niet worden verbonden.",
         Refusal::NotTouching => "De elementen raken elkaar niet.",
+        Refusal::HasRoom => "Niets te maken: deze leidingen gaan nergens dwars door een wand of vloer, of daar zit al een opening.",
         Refusal::BadTileSize => "De tegelmaat moet een heel aantal meters zijn, van 1 m tot 100 km.",
         Refusal::Empty => "Er zou niets overblijven.",
         Refusal::MarkTaken => "Een ander samenstel heeft dit merk al.",
@@ -31,6 +32,7 @@ fn dutch(refusal: Refusal) -> Option<&'static str> {
         Refusal::NoBody => "Een verbinding heeft geen lichaam om mee te snijden.",
         Refusal::TwoMembers => "Deze verbinding vraagt twee elementen.",
         Refusal::BoltsDoNotFit => "De bouten of de maten van de verbinding passen niet.",
+        Refusal::NoTopping => "Deze staven liggen in het beton op breedplaten: kies een breedplaatvloer.",
         Refusal::NotInLine => "De elementen liggen niet op één lijn.",
         Refusal::NotRectangular => "Alleen een doorsnede met haakse hoeken krijgt deze wapening.",
         Refusal::BarsDoNotFit => "De staven passen niet in de doorsnede.",
@@ -45,6 +47,7 @@ fn dutch(refusal: Refusal) -> Option<&'static str> {
         Refusal::WallJoin => "Twee wanden worden stomp of op verstek verbonden, of los gehouden.",
         Refusal::NotPile => "Dat is geen paal.",
         Refusal::NotZone => "Dat is geen heizone.",
+        Refusal::InPlan => "Dit teken je in een plattegrond of in 3D.",
         #[allow(unreachable_patterns)]
         _ => return None,
     })
@@ -67,7 +70,7 @@ mod tests {
         assert_eq!(refusal_text(Refusal::WallJoin, Language::Dutch), "Twee wanden worden stomp of op verstek verbonden, of los gehouden.");
         assert_eq!(refusal_text(Refusal::WallJoin, Language::English), Refusal::WallJoin.reason());
         // none of the reasons that a person meets stays English in Dutch
-        for r in [Refusal::TooFewPoints, Refusal::ZeroLength, Refusal::NotPositive, Refusal::OpeningsOverlap, Refusal::Locked, Refusal::NotPile, Refusal::NotZone, Refusal::NoLayers, Refusal::BarsDoNotFit] {
+        for r in [Refusal::TooFewPoints, Refusal::ZeroLength, Refusal::NotPositive, Refusal::OpeningsOverlap, Refusal::Locked, Refusal::NotPile, Refusal::NotZone, Refusal::NoLayers, Refusal::BarsDoNotFit, Refusal::NoTopping, Refusal::InPlan] {
             assert_ne!(refusal_text(r, Language::Dutch), r.reason(), "{r:?}");
         }
     }

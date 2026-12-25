@@ -59,7 +59,12 @@ async fn webgpu() -> Option<bool> {
 /// Opens `url` in a new browser tab (in the installed Android app: in Chrome).
 pub fn open_url(url: &str) -> Result<(), String> {
     let window = web_sys::window().ok_or("no window")?;
-    window.open_with_url_and_target(url, "_blank").map(|_| ()).map_err(|e| format!("Open {url}: {e:?}"))
+    // a page that may open no other (the frame of the workplace) says the address instead
+    match window.open_with_url_and_target(url, "_blank") {
+        Ok(Some(_)) => Ok(()),
+        Ok(None) => Err(format!("This page cannot open another one: {url}")),
+        Err(e) => Err(format!("Open {url}: {e:?}")),
+    }
 }
 
 /// Files that arrive from the page: the one in `?file=URL` at start, then every file dropped

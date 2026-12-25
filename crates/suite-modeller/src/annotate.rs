@@ -63,24 +63,30 @@ const REACH: i32 = 6;
 
 /// How far `wanted` is moved to lie clear of the boxes `taken` and the `lines`: nothing when it
 /// is clear where it stands, else the nearest clear place found in steps of its own height (going
-/// up and to the sides before down); nothing again when no place within reach is clear.
+/// up and to the sides before down). When no place within reach is clear of both, one clear of
+/// the boxes will do: a line through a label reads better than two texts over each other.
+/// Nothing again when there is none of those either.
 pub fn nudge_clear(wanted: Boxed, taken: &[Boxed], lines: &[(DVec2, DVec2)]) -> DVec2 {
     let clear = |at: Boxed| !taken.iter().any(|t| at.overlaps(t)) && !lines.iter().any(|(a, b)| at.crossed_by(*a, *b));
     if clear(wanted) {
         return DVec2::ZERO;
     }
+    // only what lies within reach can be in its way
+    let reach = Boxed { centre: wanted.centre, half: wanted.half * f64::from(2 * REACH + 1) };
+    let lines: Vec<(DVec2, DVec2)> = lines.iter().copied().filter(|(a, b)| reach.crossed_by(*a, *b)).collect();
+    let taken: Vec<Boxed> = taken.iter().copied().filter(|t| reach.overlaps(t)).collect();
+    let apart = |at: Boxed| !taken.iter().any(|t| at.overlaps(t));
     let step = DVec2::new(wanted.half.y * 2.0, wanted.half.y * 2.0);
     let mut candidates: Vec<(i32, i32)> = (-REACH..=REACH).flat_map(|x| (-REACH..=REACH).map(move |y| (x, y))).filter(|c| *c != (0, 0)).collect();
     // nearest first; at equal distance up before down, then right before left
     candidates.sort_by_key(|&(x, y)| (x * x + y * y, -y, -x));
-    for (x, y) in candidates {
-        // sideways steps are as wide as the label, not as high
-        let by = DVec2::new(f64::from(x) * wanted.half.x * 2.0, f64::from(y) * step.y);
-        if clear(wanted.moved(by)) {
-            return by;
-        }
+    // sideways steps are as wide as the label, not as high
+    let places: Vec<DVec2> = candidates.into_iter().map(|(x, y)| DVec2::new(f64::from(x) * wanted.half.x * 2.0, f64::from(y) * step.y)).filter(|by| apart(wanted.moved(*by))).collect();
+    let free = |by: &&DVec2| { let at = wanted.moved(**by); !lines.iter().any(|(a, b)| at.crossed_by(*a, *b)) };
+    if let Some(by) = places.iter().find(free) {
+        return *by;
     }
-    DVec2::ZERO
+    if apart(wanted) { DVec2::ZERO } else { places.first().copied().unwrap_or(DVec2::ZERO) }
 }
 
 #[cfg(test)]
@@ -103,6 +109,14 @@ mod tests {
         assert!(!at(0.0, 0.0).moved(by).overlaps(&at(0.0, 0.0)));
         // boxes that only touch are clear
         assert!(!at(0.0, 0.0).overlaps(&at(2.0, 0.0)));
+    }
+
+    #[test]
+    fn a_label_with_lines_all_round_it_still_moves_off_another_text() {
+        let lines: Vec<(DVec2, DVec2)> = (-60..=60).map(|k| f64::from(k) * 0.1).map(|y| (DVec2::new(-40.0, y), DVec2::new(40.0, y))).collect();
+        let by = nudge_clear(at(0.0, 0.0), &[at(0.1, 0.1)], &lines);
+        assert!(by != DVec2::ZERO && !at(0.0, 0.0).moved(by).overlaps(&at(0.1, 0.1)), "{by}");
+        assert_eq!(nudge_clear(at(0.0, 0.0), &[], &lines), DVec2::ZERO, "nothing gained by moving");
     }
 
     #[test]

@@ -23,13 +23,20 @@
 //!   net a whole line, of the top net a dashed one), the line it is spread along with a dot
 //!   where the two cross, and its mark, diameter, spacing and net ("(1) Ø10-150 ondernet").
 //!   Of a wall with cages round its openings, as a precast panel's drawing has them: see
-//!   [`cage_drawing`]. Such a drawing is named a reinforcement drawing, and its text block lists the bars.
+//!   [`cage_drawing`]. Such a drawing is named a reinforcement drawing.
 //! - **Ducts and starter bars** of the connections with what stands under and on it (see
 //!   [`Coupling`]): the ducts dashed with a row of dimensions of their own along the foot, the
 //!   starter bars a short way out of the top with theirs over it, and how many in the text block.
 //! - **Alone**: the other elements of the model are hidden in the view.
-//! - **A text block** under it: its name, its type or profile, its sizes in millimetres, its
-//!   strength class and its volume.
+//! - **What it is** under it: its mark and how many of it there are, its name, its type or
+//!   profile, its sizes in millimetres, its strength class, its volume and its weight. Of a
+//!   reinforced element in a table, with the bending schedule of its bars beside it: each a view of
+//!   its own on the sheet, made again with every change; of any other, a few lines of text in the
+//!   view.
+//! - **Several elements** selected give a sheet for every mark among them: equal pieces have one.
+//! - **The sheet of a mark** is what its piece is made from: its bars count from 1 on it, and a
+//!   reinforced one is drawn at 1:20 on the paper that takes.
+//! - **Made again**: [`App::remake_drawing`] puts the drawing of now on a sheet made before.
 //! - **The sheet**: A3, named after the element, the view at the largest usual scale that fits.
 //!   Cages are drawn no smaller than 1:20, on the paper that takes: their bars lie close.
 //! - **No grid lines or levels** through a reinforcement drawing: they would run through its bars.
@@ -46,6 +53,7 @@ use crate::drawing::{Ink, Inked, Segment};
 use bim_core::reinforcement::BarKind;
 use bim_library::annotate::Described;
 use bim_library::template::layered_look;
+use suite_domain::drawing::primitives::DRAWING_WORDS;
 use openaec_ui::Language;
 
 /// The scales an element drawing can have (1 : this), the largest first.
@@ -134,9 +142,10 @@ pub fn frame(shape: &Shape) -> Option<Frame> {
             let volume = profile.area() * length;
             let (a, b) = (l.start.truncate(), l.end.truncate());
             if (b - a).length() < 1e-6 {
-                // a column: seen along the project's y, as wide as its profile
+                // a column: seen square to its own side, however it is turned, as wide as its profile
                 let reach = width.max(0.2) / 2.0;
-                let (side, _, _) = side(a - DVec2::X * reach, a + DVec2::X * reach, depth / 2.0, 0.0, 0.0);
+                let own = bim_core::element::linear_axes(l).ok()?.0.x.truncate();
+                let (side, _, _) = side(a - own * reach, a + own * reach, depth / 2.0, 0.0, 0.0);
                 let (low, high) = (l.start.z.min(l.end.z), l.start.z.max(l.end.z));
                 return Some(Frame { side, lo: DVec2::new(reach - width / 2.0, low), hi: DVec2::new(reach + width / 2.0, high), across: Vec::new(), up: Vec::new(), sizes: [width, length, depth], volume });
             }
@@ -169,6 +178,10 @@ pub struct Slice {
     pub level: Option<f64>,
     /// Whether it stands over the elevation, else to the right of it.
     pub over: bool,
+    /// Whether it is what is seen from above, which the elevation has no letter for.
+    pub top: bool,
+    /// How far to the left the element reaches in it: a halved end stands out past `lo`.
+    pub left: f64,
     /// The element in its drawing, and how far to the right and up what is written there reaches.
     pub lo: DVec2,
     pub hi: DVec2,
@@ -184,14 +197,35 @@ impl Slice {
     fn upright(mark: char, near: DVec2, into: DVec2, thick: f64, depth: f64, (lo, hi): (f64, f64)) -> Self {
         let (from, to) = (near - into * BESIDE, near + into * (thick + BESIDE));
         let (lo, hi) = (DVec2::new(BESIDE, lo), DVec2::new(BESIDE + thick, hi));
-        Self { mark, from: from.to_array(), to: to.to_array(), depth, level: None, over: false, lo, hi, reach: hi, notes: Vec::new(), chains: Vec::new() }
+        Self { mark, from: from.to_array(), to: to.to_array(), depth, level: None, over: false, top: false, left: lo.x, lo, hi, reach: hi, notes: Vec::new(), chains: Vec::new() }
     }
 
     /// Level at height `z` through what `frame` shows; `None` for what has no elevation.
     fn level(mark: char, frame: &Frame, z: f64, depth: f64) -> Option<Self> {
         let (from, to, deep) = frame.side?;
         let (lo, hi) = (DVec2::new(frame.lo.x, OUT), DVec2::new(frame.hi.x, deep - OUT));
-        Some(Self { mark, from, to, depth, level: Some(z), over: false, lo, hi, reach: hi, notes: Vec::new(), chains: Vec::new() })
+        Some(Self { mark, from, to, depth, level: Some(z), over: false, top: false, left: lo.x, lo, hi, reach: hi, notes: Vec::new(), chains: Vec::new() })
+    }
+
+    /// A level member of section `profile` seen from above, whose ends are `ends`, with the bars
+    /// that stand in it at `bars` (along it and across it, in this view): its steps up its side,
+    /// and along its foot and up its other end where those bars are.
+    fn seen_from_above(frame: &Frame, ends: &Ends, profile: &bim_core::Profile, bars: &[DVec2], scale: f64) -> Option<Self> {
+        const OVER: f64 = 0.01;
+        let mut slice = Self::level('T', frame, frame.hi.y + OVER, frame.hi.y - frame.lo.y + OVER)?;
+        (slice.over, slice.top, slice.left) = (true, true, ends.from);
+        slice.hi.x = ends.to;
+        slice.reach = slice.hi;
+        let middle = (slice.lo.y + slice.hi.y) / 2.0;
+        let along = once(bars.iter().map(|b| b.x).chain([ends.from, ends.to]).collect());
+        slice.chains.push(along.into_iter().rev().map(|x| [x, slice.lo.y]).collect());
+        slice.chains.push(once(profile.outer().iter().map(|p| middle + p.x).collect()).into_iter().map(|y| [ends.from, y]).collect());
+        if !bars.is_empty() {
+            let across = once(bars.iter().map(|b| b.y).chain([slice.lo.y, slice.hi.y]).collect());
+            slice.chains.push(across.into_iter().rev().map(|y| [ends.to, y]).collect());
+            slice.reach.x += 1.5 * scale * STEP;
+        }
+        Some(slice)
     }
 }
 
@@ -253,6 +287,7 @@ pub fn kind_colour(kind: BarKind) -> (&'static str, &'static str, [u8; 3]) {
         BarKind::Bottom | BarKind::NetBottom => ("onder", "bottom", [205, 40, 60]),
         BarKind::Stirrup => ("beugel", "stirrup", [40, 150, 70]),
         BarKind::Lying => ("liggend", "lying", [225, 130, 0]),
+        BarKind::Side => ("flank", "side", [0, 150, 160]),
         BarKind::Standing => ("staand", "standing", [115, 70, 200]),
         BarKind::Extra => ("bijleg", "extra", [150, 85, 40]),
     }
@@ -313,10 +348,20 @@ pub fn ends(shape: &Shape, frame: &Frame, tongues: &[bim_core::reinforcement::To
     if (l.end.z - l.start.z).abs() > 1e-6 {
         return found;
     }
-    let low = profile.outer().iter().map(|p| p.y).fold(f64::INFINITY, f64::min);
+    let (low, high) = profile.outer().iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| (lo.min(p.y), hi.max(p.y)));
     let length = (l.end - l.start).length();
     for t in tongues {
         let at_start = t.from + t.to < length;
+        if t.lo <= low + 1e-6 && t.hi >= high - 1e-6 && t.is_left() {
+            // it reaches on, as high as it is
+            if at_start { found.from = found.from.min(frame.lo.x + t.from) } else { found.to = found.to.max(frame.lo.x + t.to) }
+            continue;
+        }
+        if !t.is_left() {
+            // cut off: it is that much shorter
+            if at_start { found.from = found.from.max(frame.lo.x + t.to) } else { found.to = found.to.min(frame.lo.x + t.from) }
+            continue;
+        }
         // the height of the cut: the side of what is left that is not a side of the section
         let cut = frame.lo.y + if t.lo > low + 1e-3 { t.lo } else { t.hi } - low;
         found.cuts.push(frame.lo.x + t.cut);
@@ -332,6 +377,32 @@ pub fn ends(shape: &Shape, frame: &Frame, tongues: &[bim_core::reinforcement::To
 }
 
 /// The dashes of a line at 1 : `scale`.
+/// `frame` of a standing member as high as its connections make it.
+pub fn standing_as_made(shape: &Shape, mut frame: Frame, tongues: &[bim_core::reinforcement::Tongue]) -> Frame {
+    let Shape::Linear(l) = shape else { return frame };
+    let length = (l.end - l.start).length();
+    if length < 1e-6 || (l.end - l.start).truncate().length() > 1e-6 {
+        return frame;
+    }
+    let (mut from, mut to) = (0.0, length);
+    for t in tongues {
+        // (cut off it stops before the tongue, else it takes the tongue with it)
+        match (t.from + t.to < length, t.is_left()) {
+            (true, left) => from = if left { t.from.min(from) } else { t.to.max(from) },
+            (false, left) => to = if left { t.to.max(to) } else { t.from.min(to) },
+        }
+    }
+    if to - from != length {
+        let up = l.end.z > l.start.z;
+        let (below, above) = if up { (from, length - to) } else { (length - to, from) };
+        frame.lo.y += below;
+        frame.hi.y -= above;
+        frame.volume *= (to - from) / length;
+        frame.sizes[1] = to - from;
+    }
+    frame
+}
+
 fn dashes([a, b]: Segment, scale: f64) -> Vec<Segment> {
     // on paper (metres): a dash and the gap after it
     const DASH: (f64, f64) = (0.003, 0.0015);
@@ -405,7 +476,48 @@ pub fn coupling(model: &bim_core::Model, id: bim_core::ElementId, frame: &Frame)
     found
 }
 
+/// Where the bars of the connections of level member `id` stand in it, along it and across it in
+/// the view of it from above: the dowels of its halved ends and heads, not its starter bars.
+fn dowels(model: &bim_core::Model, id: bim_core::ElementId, frame: &Frame, ends: &Ends) -> Vec<DVec2> {
+    let mut found: Vec<DVec2> = Vec::new();
+    let Some((from, to, deep)) = frame.side else { return found };
+    let from = DVec2::from(from);
+    let along = (DVec2::from(to) - from).normalize_or_zero();
+    for c in model.connections_of(id) {
+        let Shape::Connection(def) = &c.shape else { continue };
+        if !matches!(&def.kind, bim_core::ConnectionKind::Joint(j) if j.form != bim_library::joint::Form::Ducts) {
+            continue;
+        }
+        for part in model.evaluate(c.id).unwrap_or_default() {
+            let (lo, hi) = part.solid.bounds();
+            let size = hi - lo;
+            // (a bar that stands, and goes into this member)
+            if size.z < 3.0 * size.x.max(size.y) || size.x.max(size.y) > 0.05 {
+                continue;
+            }
+            let at = model.grid.origin(part.tile);
+            let centre = ((lo + hi) / 2.0 + at).truncate() - from;
+            let p = DVec2::new(frame.lo.x + centre.dot(along), centre.dot(along.perp()));
+            let inside = p.x > ends.from && p.x < ends.to && p.y > OUT && p.y < deep - OUT && hi.z + at.z > frame.lo.y + 0.01 && lo.z + at.z < frame.hi.y - 0.01;
+            if inside && !found.iter().any(|q| q.distance(p) < 1e-3) {
+                found.push(p);
+            }
+        }
+    }
+    found
+}
+
 impl Coupling {
+    /// Its starter bars as they are seen from above: rounds as thick as they are, at `place` in
+    /// the drawing.
+    fn rounds(&self, frame: &Frame, place: impl Fn(DVec3) -> DVec3) -> Vec<Segment> {
+        let around = |k: usize| glam::Vec2::from_angle(k as f32 * std::f32::consts::TAU / 16.0) * (self.bar / 2.0) as f32;
+        self.starters.iter().flat_map(|x| {
+            let at = place(DVec3::new(*x, frame.hi.y, self.deep)).truncate().as_vec2();
+            (0..16).map(move |k| [(at + around(k)).to_array(), (at + around(k + 1)).to_array()])
+        }).collect()
+    }
+
     /// How far its starter bars are drawn out of the top (metres on paper).
     const OUT: f64 = 0.008;
 
@@ -479,14 +591,18 @@ pub fn bar_drawing(e: &Element, shape: &Shape, frame: &Frame, scale: f64, mark: 
         (Slice::level('A', frame, at, LOOK)?, DVec2::new(lo.x - min.x, OUT - min.y))
     } else {
         let along = (l.end - l.start).truncate().normalize();
-        let half = (l.start.truncate() + l.end.truncate()) / 2.0 - along * (OFF_MIDDLE * scale).min(length / 4.0);
+        // (halfway what is left of it: the size of its length stands there)
+        let left = ends(shape, frame, tongues);
+        let middle = (left.from + left.to) / 2.0 - lo.x;
+        let half = l.start.truncate() + along * (middle - (OFF_MIDDLE * scale).min(length / 4.0));
         let into = along.perp();
         (Slice::upright('A', half + into * min.x, into, max.x - min.x, LOOK, (lo.y, hi.y)), DVec2::new(BESIDE - min.x, lo.y - min.y))
     };
     // its sizes: along its foot and up its side, through the steps of a stepped one
-    let blocks = bim_core::reinforcement::section_blocks(&profile)?;
+    let (blocks, round) = bim_core::reinforcement::caged(&profile)?;
     drawing.fine = blocks.len() > 1;
-    let outer = profile.outer();
+    let square = [blocks[0].0, blocks[0].1];
+    let outer = if round { &square[..] } else { profile.outer() };
     slice.chains.push(once(outer.iter().map(|p| origin.x + p.x).collect()).into_iter().rev().map(|x| [x, slice.lo.y]).collect());
     slice.chains.push(once(outer.iter().map(|p| origin.y + p.y).collect()).into_iter().map(|y| [slice.lo.x, y]).collect());
     // what they are, beside the section and under each other: the top bars, the stirrups, the
@@ -499,15 +615,18 @@ pub fn bar_drawing(e: &Element, shape: &Shape, frame: &Frame, scale: f64, mark: 
     use bim_core::reinforcement::Extra;
     let stretches: Vec<&Extra> = e.extras.iter().filter(|x| matches!(x, Extra::Stirrups { .. } | Extra::Bars { .. })).collect();
     // (a stepped section: the bars in its corners before the stirrups, a row for each block)
-    let below = mark + usize::from(r.top.count > 0);
+    let tops = if round { 0 } else { r.top.count };
+    let below = mark + usize::from(tops > 0);
     let corner = below + usize::from(r.bottom.count > 0);
     let corners = rows.iter().find(|b| b.kind == bim_core::reinforcement::BarKind::Lying);
-    let usual = corner + usize::from(corners.is_some());
+    let sides = rows.iter().find(|b| b.kind == bim_core::reinforcement::BarKind::Side);
+    let side = corner + usize::from(corners.is_some());
+    let usual = side + usize::from(sides.is_some());
     let of = |x: &Extra| if matches!(x, Extra::Stirrups { .. }) { blocks.len() } else { 1 };
     let has_usual = rows.len() > usual - mark + stretches.iter().map(|x| of(x)).sum::<usize>();
     let marks = |first: usize, many: usize| if many > 1 { format!("({first}-{})", first + many - 1) } else { format!("({first})") };
     let mut texts = Vec::new();
-    if r.top.count > 0 {
+    if tops > 0 {
         texts.push(format!("({mark}) {}Ø{}", r.top.count, mm(r.top.diameter)));
     }
     if has_usual {
@@ -519,7 +638,15 @@ pub fn bar_drawing(e: &Element, shape: &Shape, frame: &Frame, scale: f64, mark: 
     if let Some(c) = corners {
         texts.push(format!("({corner}) {}Ø{}", c.count, mm(c.diameter)));
     }
+    if let Some(c) = sides {
+        texts.push(format!("({side}) {}Ø{}", c.count, mm(c.diameter)));
+    }
     let mut next = usual + if has_usual { blocks.len() } else { 0 };
+    // a pile cap: its top bars across, after its stirrups
+    if r.basket && tops > 0 {
+        texts.push(format!("({next}) {}Ø{}", r.top.count, mm(r.top.diameter)));
+        next += 1;
+    }
     for stretch in &stretches {
         let m = marks(next, of(stretch));
         next += of(stretch);
@@ -558,8 +685,8 @@ pub fn net_drawing(e: &Element, shape: &Shape, frame: &Frame, scale: f64, openin
     // on paper (metres): half a tick, the dot
     const TICK: f64 = 0.0012;
     const DOT: f64 = 0.0007;
-    let (Some(n), Shape::Planar(p)) = (&e.nets, shape) else { return None };
-    let bars = n.laid(p, openings, &e.extras).ok()?;
+    let (Some(all), Shape::Planar(p)) = (e.plate_bars(), shape) else { return None };
+    let bars = all.laid(p, openings).ok()?;
     if bars.iter().any(|b| b.cage.is_some()) {
         return Some(cage_drawing(&bars, p.total_thickness(), frame, scale, openings, mark, words));
     }
@@ -572,6 +699,11 @@ pub fn net_drawing(e: &Element, shape: &Shape, frame: &Frame, scale: f64, openin
     let mm = |v: f64| (v * 1000.0).round() as i64;
     let rows = bim_core::reinforcement::net_groups(&bars);
     let mut drawing = BarDrawing::default();
+    // the outline of each area
+    for area in &e.bar_areas {
+        let ring = area.placed(&p.form);
+        drawing.lines.extend((0..ring.len()).map(|i| [(ring[i] + lift).to_array(), (ring[(i + 1) % ring.len()] + lift).to_array()]));
+    }
     for (k, row) in rows.iter().enumerate() {
         let first = row[0];
         let u = (first.b - first.a).normalize_or_zero();
@@ -605,15 +737,18 @@ pub fn net_drawing(e: &Element, shape: &Shape, frame: &Frame, scale: f64, openin
             Some(Extra::Line { diameter, spacing, .. }) if first.drop > 0.0 => format!("({}) {} Ø{}-{}", mark + k, words[2], mm(*diameter), mm(*spacing)),
             Some(Extra::Line { diameter, spacing, .. }) => format!("({}) {} Ø{}-{} {}", mark + k, words[3], mm(*diameter), mm(*spacing), words[4 + usize::from(first.top)]),
             _ => {
-                let net = if first.top { n.top.unwrap_or(n.bottom) } else { n.bottom };
-                format!("({}) Ø{}-{} {}", mark + k, mm(net.diameter), mm(net.spacing), words[usize::from(first.top)])
+                let area = first.area.and_then(|a| e.bar_areas.get(a));
+                let (above, below) = area.map_or((e.nets.and_then(|n| n.top), e.nets.map(|n| n.bottom)), |a| (a.top, a.bottom));
+                let spacing = if first.top { above } else { below }.map_or(0.0, |n| n.spacing);
+                let of = area.map_or(String::new(), |a| format!(", {}", a.name));
+                format!("({}) Ø{}-{} {}{of}", mark + k, mm(first.diameter), mm(spacing), words[usize::from(first.top)])
             }
         };
         drawing.notes.push(((cross + DVec2::splat(letter * 0.5)).to_array(), text));
     }
     // a wall's starters and head hairpins, marked on after the rows of its nets: the standing leg
     // of the middle bar of each row, with the line the row is spread along
-    let bent = bim_core::reinforcement::bent_groups(&n.bent(p, openings, &e.extras, footing).unwrap_or_default());
+    let bent = bim_core::reinforcement::bent_groups(&all.bent(p, openings, footing).unwrap_or_default());
     for (j, row) in bent.iter().enumerate() {
         let first = &row[0];
         let Some(shown) = row.get(row.len() / 2) else { continue };
@@ -759,8 +894,9 @@ struct Part {
 }
 
 impl App {
-    /// The lines of the text block of `e`'s drawing.
-    pub(crate) fn element_text(&self, e: &Element, shape: &Shape, frame: &Frame, l: Language) -> Vec<String> {
+    /// What `e` is, for its drawing: what each thing is called and what it is, and whether the text
+    /// block names it.
+    fn element_data(&self, e: &Element, shape: &Shape, frame: &Frame, l: Language) -> Vec<(&'static str, String, bool)> {
         let lang = crate::app::kinds::library::explorer_tab::lang(l);
         let kind = match shape {
             Shape::Planar(p) => p.build_up.as_ref().map(|b| self.library.name(&b.id, lang).unwrap_or_else(|| b.id.clone())),
@@ -769,39 +905,84 @@ impl App {
             _ => None,
         };
         let mm = |v: f64| format!("{}", (v * 1000.0).round() as i64);
-        let mut lines = vec![e.name.clone()];
-        lines.extend(kind);
-        lines.push(format!("{} × {} × {} mm", mm(frame.sizes[0]), mm(frame.sizes[1]), mm(frame.sizes[2])));
+        let mut data = Vec::new();
+        if let Some(mark) = &e.mark {
+            let number = self.modeller.model.iter().filter(|o| o.mark.as_ref() == Some(mark) && o.class() == e.class()).count();
+            data.push((l.text("Merk", "Mark"), format!("{mark} · {number}×"), true));
+        }
+        data.push((l.text("Element", "Element"), e.name.clone(), false));
+        data.extend(kind.map(|kind| (l.text("Type", "Type"), kind, false)));
+        data.push((l.text("Afmetingen", "Dimensions"), format!("{} × {} × {} mm", mm(frame.sizes[0]), mm(frame.sizes[1]), mm(frame.sizes[2])), false));
         if let Some(grade) = &e.grade {
-            lines.push(format!("{}: {grade}", l.text("Sterkteklasse", "Grade")));
+            data.push((l.text("Sterkteklasse", "Grade"), grade.clone(), true));
         }
         if frame.volume > 0.0 {
-            lines.push(format!("{}: {:.3} m³", l.text("Volume", "Volume"), frame.volume));
+            data.push((l.text("Volume", "Volume"), format!("{:.3} m³", frame.volume), true));
+        }
+        if let Some(weight) = self.element_weight(e) {
+            data.push((l.text("Gewicht", "Weight"), format!("{weight:.0} kg"), true));
         }
         if let Some(Ok(bars)) = crate::app::common::bars::bars_of(&self.modeller.model, e) {
-            let weight: f64 = bars.iter().map(|b| b.weight()).sum();
+            // as the bending shop makes them: cut to their centre lines, long ones in pieces that lap
+            let rules = self.document.bar_rules().in_concrete(e.grade.as_deref());
+            let weight: f64 = bars.iter().flat_map(|b| b.pieces(&rules)).map(|(piece, count)| piece.weight() * f64::from(count)).sum();
             let what = match (&e.reinforcement, &e.nets) {
                 (Some(r), _) => crate::app::common::bars::bars_text(r),
                 (_, Some(n)) => crate::app::common::bars::nets_text(n, matches!(shape, Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. })) && !self.modeller.model.openings_of(e.id).is_empty(), l.text("onder", "bottom"), l.text("boven", "top")),
                 _ => String::new(),
             };
-            lines.push(format!("{}: {what}", l.text("Wapening", "Reinforcement")));
-            lines.push(format!("{}: {weight:.0} kg", l.text("Wapeningsstaal", "Reinforcing steel")));
-            // the bars, as the bending schedule lists them
-            let mark = self.first_mark(e.id);
-            lines.push(format!("{}:", l.text("Buigstaat", "Bar schedule")));
-            for (k, bar) in bars.iter().enumerate() {
-                use bim_core::reinforcement::BarShape;
-                let form = match bar.shape {
-                    BarShape::Stirrup(a, b) => format!("{} {} × {}", l.text("beugel", "stirrup"), mm(a), mm(b)),
-                    BarShape::Hairpin(a, b) => format!("{} {} × {}", l.text("haarspeld", "hairpin"), mm(a), mm(b)),
-                    BarShape::Starter(a, b) => format!("{} {} × {}", l.text("stek", "starter"), mm(a), mm(b)),
-                    BarShape::Straight => l.text("recht", "straight").to_string(),
-                };
-                lines.push(format!("({}) {} Ø{} L = {} {form}", mark + k, bar.count, mm(bar.diameter), mm(bar.length)));
+            if !what.is_empty() {
+                data.push((l.text("Wapening", "Reinforcement"), what, true));
             }
+            for area in &e.bar_areas {
+                let net = |n: bim_core::reinforcement::Net, word| format!("Ø{}-{} {word}", mm(n.diameter), mm(n.spacing));
+                let nets: Vec<String> = area.bottom.map(|n| net(n, l.text("onder", "bottom"))).into_iter().chain(area.top.map(|n| net(n, l.text("boven", "top")))).collect();
+                data.push((l.text("Vlakwapening", "Area reinforcement"), format!("{}: {}", area.name, nets.join(", ")), true));
+            }
+            data.push((l.text("Wapeningsstaal", "Reinforcing steel"), format!("{weight:.0} kg"), true));
         }
-        lines
+        data
+    }
+
+    /// `frame` of `e` as long as it is made: its connections make a member shorter.
+    fn as_made(&self, e: &Element, shape: &Shape, frame: &Frame) -> Frame {
+        let mut made = frame.clone();
+        let ends = ends(shape, frame, &self.modeller.model.tongues(e.id));
+        if ends.to - ends.from != frame.hi.x - frame.lo.x {
+            made.sizes[0] = ends.to - ends.from;
+            made.volume = self.made_volume(e).unwrap_or(frame.volume);
+        }
+        made
+    }
+
+    /// The rows of the table that says what element `id` is.
+    pub fn element_rows(&self, id: bim_core::ElementId, l: Language) -> Vec<[String; 2]> {
+        let model = &self.modeller.model;
+        let Some(e) = model.get(id) else { return Vec::new() };
+        let mut shape = e.shape_in_project(&model.grid);
+        if let Shape::Planar(p @ PlanarDef { form: PlanarForm::Wall { .. }, .. }) = &mut shape {
+            p.openings = model.openings_of(e.id);
+        }
+        let Some(frame) = frame(&shape).map(|f| standing_as_made(&shape, f, &model.tongues(e.id))) else { return Vec::new() };
+        let mut rows: Vec<[String; 2]> = self.element_data(e, &shape, &self.as_made(e, &shape, &frame), l).into_iter().map(|(what, is, _)| [what.to_string(), is]).collect();
+        rows.extend(coupling(model, e.id, &frame).text(l).into_iter().map(|text| [l.text("Aansluiting", "Coupling").to_string(), text]));
+        rows
+    }
+
+    /// What one piece of a concrete or steel element weighs (kg), its recesses taken off; its bars
+    /// count with the concrete. None for what is made of something else.
+    fn element_weight(&self, e: &Element) -> Option<f64> {
+        let grade = e.grade.as_deref()?;
+        let density = if grade.starts_with('C') && grade.contains('/') { 2500.0 } else if grade.starts_with('S') { 7850.0 } else { return None };
+        self.made_volume(e).map(|volume| volume * density)
+    }
+
+    /// The volume of an element as it is made (m³), its recesses taken off; its bars count with
+    /// the concrete. None for one without solids.
+    fn made_volume(&self, e: &Element) -> Option<f64> {
+        let parts = self.modeller.model.evaluate(e.id).ok()?;
+        let volume: f64 = parts.iter().filter(|p| p.class != bim_core::reinforcement::BAR_CLASS).map(|p| p.solid.volume()).sum();
+        (volume > 0.0).then_some(volume)
     }
 
     /// The place of the modelled elements among the models shown, as their keys have it.
@@ -830,14 +1011,15 @@ impl App {
     /// Nothing for another view, or an element of `without`.
     pub fn element_bars(&self, path: &str, without: &std::collections::HashSet<u64>, scale: f64) -> ElementBars {
         let shown = self.document.view_presentation(path);
-        let Some(id) = shown["element"].as_u64().filter(|id| shown["bars"] == true && !without.contains(id)) else { return Default::default() };
+        let from_above = shown["from_above"] == true;
+        let Some(id) = shown["element"].as_u64().filter(|id| (shown["bars"] == true || from_above) && !without.contains(id)) else { return Default::default() };
         let model = &self.modeller.model;
         let Some(e) = model.get(bim_core::ElementId(id)) else { return Default::default() };
         let mut shape = e.shape_in_project(&model.grid);
         if let Shape::Planar(p @ PlanarDef { form: PlanarForm::Wall { .. }, .. }) = &mut shape {
             p.openings = model.openings_of(e.id);
         }
-        let Some(frame) = frame(&shape) else { return Default::default() };
+        let Some(frame) = frame(&shape).map(|f| standing_as_made(&shape, f, &model.tongues(e.id))) else { return Default::default() };
         // the element's own drawing in the view, wherever that looks from
         let plane = self.document.section(path).map(|s| s.plane());
         let place = |p: DVec3| match (&plane, frame.side) {
@@ -849,8 +1031,11 @@ impl App {
             }
             _ => p,
         };
-        let drawing = self.drawn_bars(e, &shape, &frame, scale, 1, Language::Dutch);
         let coupled = coupling(model, e.id, &frame);
+        if from_above {
+            return ElementBars { plain: coupled.rounds(&frame, place), ..Default::default() };
+        }
+        let drawing = self.drawn_bars(e, &shape, &frame, scale, 1, Language::Dutch);
         let placed = |b: SeenBar| SeenBar { a: place(b.a), b: place(b.b), ..b };
         // each with its kind, and whether it is dashed as a line
         let mut bars: Vec<Picked> = coupled.bars(&frame, scale).into_iter().map(|b| Picked { bar: placed(b), kind: BarKind::Extra, dashed: false }).collect();
@@ -934,20 +1119,101 @@ impl App {
             let id = group.id;
             return self.assembly_drawing(id, l);
         }
-        let Some(e) = self.defined().cloned() else { return };
+        let mut drawn = Vec::new();
+        for e in self.pieces_to_draw() {
+            // a drawing of it from before its sections were views of their own is made again
+            let outdated = self.document.sheets().iter().map(|s| s.path.clone()).find(|s| self.drawn_element(s) == Some((e.id, true)));
+            match outdated {
+                Some(sheet) => {
+                    self.remake_drawing(&sheet, l);
+                    drawn.push(sheet);
+                }
+                None => drawn.extend(self.draw_element(&e, None, l)),
+            }
+        }
+        if let Some(first) = drawn.first() {
+            self.tag_plans();
+            self.open_doc_sheet(first);
+        }
+    }
+
+    /// The elements selected that a drawing can be made of, one of every mark among them.
+    pub fn pieces_to_draw(&self) -> Vec<Element> {
+        let mut marks = std::collections::HashSet::new();
+        self.selected_modelled().iter().filter_map(|id| self.modeller.model.get(*id))
+            .filter(|e| frame(&e.shape_in_project(&self.modeller.model.grid)).is_some())
+            .filter(|e| e.mark.as_ref().is_none_or(|m| marks.insert((e.class(), m.clone()))))
+            .cloned().collect()
+    }
+
+    /// The element sheet `path` is the drawing of, and whether it was made before the sections and
+    /// the tables of a drawing were views of their own: such a view names its element only by what
+    /// it is called.
+    pub fn drawn_element(&self, path: &str) -> Option<(bim_core::ElementId, bool)> {
+        let sheet = self.document.sheet(path)?;
+        sheet.views.iter().find_map(|v| {
+            let data = self.document.view_presentation(&v.plan);
+            if let Some(id) = data["element"].as_u64() {
+                return self.modeller.model.get(bim_core::ElementId(id)).filter(|e| frame(&e.shape_in_project(&self.modeller.model.grid)).is_some()).map(|e| (e.id, false));
+            }
+            let name = self.document.view_name(&v.plan)?;
+            let of = DRAWING_WORDS.iter().find_map(|word| name.strip_prefix(word)?.strip_prefix(' '))?;
+            let numbered = of.rsplit_once(" (").filter(|(_, n)| n.strip_suffix(')').is_some_and(|n| n.parse::<u32>().is_ok())).map(|(of, _)| of);
+            let named = |name: &str| self.modeller.model.iter().find(|e| e.name == name && frame(&e.shape_in_project(&self.modeller.model.grid)).is_some());
+            named(of).or_else(|| named(numbered?)).map(|e| (e.id, true))
+        })
+    }
+
+    /// Makes the drawing on sheet `path` again from its element as it is now: the views of it that
+    /// stand there give way to new ones. The sheet keeps its number and what its title block says,
+    /// and whatever else was placed on it.
+    pub fn remake_drawing(&mut self, path: &str, l: Language) {
+        let Some((id, _)) = self.drawn_element(path) else { return };
+        let (Some(e), Some(sheet)) = (self.modeller.model.get(id).cloned(), self.document.sheet(path).cloned()) else { return };
+        let mut old = Vec::new();
+        for view in sheet.views {
+            let data = self.document.view_presentation(&view.plan);
+            let own = data["element"].as_u64() == Some(id.0)
+                || data["element"].is_null() && self.document.view_name(&view.plan).is_some_and(|n| DRAWING_WORDS.iter().any(|w| n.strip_prefix(w).is_some_and(|n| n.trim_start().starts_with(&e.name))));
+            if own {
+                old.push(view.plan);
+            }
+        }
+        for view in &old {
+            // (they come back as one drawing with a step taken back)
+            if self.document.view_presentation(view)["drawing"].is_null() {
+                self.present(view, "drawing", old[0].as_str().into());
+            }
+            self.close_plan(view);
+            if !self.document.remove_section(view) {
+                self.document.remove_plan(view);
+            }
+            self.cuts.remove(view.as_str());
+        }
+        self.cut_epoch += 1;
+        if self.draw_element(&e, Some(path), l).is_some() {
+            self.tag_plans();
+            self.open_doc_sheet(path);
+        }
+    }
+
+    /// Draws `e` on the sheet `onto`, or on a new one named after it, and gives that; none for what
+    /// has no drawing.
+    fn draw_element(&mut self, e: &Element, onto: Option<&str>, l: Language) -> Option<String> {
         let mut shape = e.shape_in_project(&self.modeller.model.grid);
         // the doors and windows standing in a wall open it as its own openings do
         if let Shape::Planar(p @ PlanarDef { form: PlanarForm::Wall { .. }, .. }) = &mut shape {
             p.openings = self.modeller.model.openings_of(e.id);
         }
-        let Some(frame) = frame(&shape) else { return };
-        let reinforced = e.reinforcement.is_some() || e.nets.is_some();
+        let frame = standing_as_made(&shape, frame(&shape)?, &self.modeller.model.tongues(e.id));
+        let called = e.mark.as_ref().unwrap_or(&e.name).clone();
+        let reinforced = e.reinforcement.is_some() || e.plate_bars().is_some();
         let word = if reinforced { l.text("Wapeningstekening", "Reinforcement drawing") } else { l.text("Elementtekening", "Element drawing") };
-        let mut name = format!("{word} {}", e.name);
+        let mut name = format!("{word} {called}");
         let mut n = 1;
         while self.document.sections().iter().any(|s| s.name == name) || self.document.plans().iter().any(|p| p.name == name) {
             n += 1;
-            name = format!("{word} {} ({n})", e.name);
+            name = format!("{word} {called} ({n})");
         }
         let view = match frame.side {
             Some((from, to, depth)) => self.document.add_section_of(SectionKind::Elevation, &name, from, to, depth),
@@ -960,19 +1226,31 @@ impl App {
                 plan
             }
         };
-        let Some(view) = view else { return };
+        let view = view?;
         let mut scale = scale_for(frame.hi - frame.lo);
-        let mark = self.first_mark(e.id);
+        let mark = if e.mark.is_some() { 1 } else { self.first_mark(e.id) };
         let tongues = self.modeller.model.tongues(e.id);
         let ends = ends(&shape, &frame, &tongues);
-        let draw = |scale: f64| self.drawn_bars(&e, &shape, &frame, scale, mark, l);
+        // the ducts and starter bars of its connections with what stands under and on it
+        let coupled = coupling(&self.modeller.model, e.id, &frame);
+        // a level member with halved ends or bars out of its top is seen from above too
+        let above = match &shape {
+            Shape::Linear(l) if (l.end.z - l.start.z).abs() < 1e-6 && !(ends.cuts.is_empty() && coupled.starters.is_empty()) => {
+                l.profile.profile().ok().map(|profile| (profile, dowels(&self.modeller.model, e.id, &frame, &ends)))
+            }
+            _ => None,
+        };
+        let draw = |scale: f64| self.drawn_bars(e, &shape, &frame, scale, mark, l).map(|mut b| {
+            b.slices.extend(above.as_ref().and_then(|(profile, bars)| Slice::seen_from_above(&frame, &ends, profile, bars, scale)));
+            b
+        });
         let mut bars = draw(scale);
         if let Some(b) = bars.as_ref().filter(|b| !b.slices.is_empty()) {
             // with sections beside it and over it, the scale leaves room for them
             let room = |b: &BarDrawing, scale: f64| b.room(ends.to - ends.from, frame.hi.y - frame.lo.y, scale);
             let mut fits = scale_for(room(b, scale));
             // the steps of a section and small bars are read at 1 : 20, on larger paper
-            if fits > CAGE_SCALE && b.fine {
+            if fits > CAGE_SCALE && (b.fine || e.mark.is_some()) {
                 let large = draw(CAGE_SCALE).map(|b| room(&b, CAGE_SCALE) / CAGE_SCALE);
                 if large.is_some_and(|r| r.x <= CAGE_ROOM[0] && r.y <= CAGE_ROOM[1]) {
                     fits = CAGE_SCALE;
@@ -989,8 +1267,6 @@ impl App {
                 self.document.add_note(&view, *at, text);
             }
         }
-        // the ducts and starter bars of its connections with what stands under and on it
-        let coupled = coupling(&self.modeller.model, e.id, &frame);
         // a dimension's line lies to the left of the way it is measured, a step from its points:
         // along the foot it is measured from the end back, so its line lies under the element
         // along its foot: through its openings and its cut ends, then its whole length
@@ -1037,15 +1313,19 @@ impl App {
             columns = 2.0;
         }
         self.document.add_dimension(&view, [ends.from - (columns - 1.0) * step, lo.y], [ends.from - (columns - 1.0) * step, hi.y]);
-        // its text block under the dimensions
-        let line = scale * NOTE_HEIGHT * 1.6;
-        let mut text = self.element_text(&e, &shape, &frame, l);
-        text.extend(coupled.text(l));
+        // what it is, under the dimensions: in tables of their own, or in lines of text
         let top = lo.y - (rows + 2.0) * step;
-        for (k, row) in text.iter().enumerate() {
-            self.document.add_note(&view, [lo.x, top - (k + 1) as f64 * line], row);
+        let tables = if reinforced { self.element_tables(&name, e, scale, l) } else { Vec::new() };
+        let mut low = top;
+        if tables.is_empty() {
+            let line = scale * NOTE_HEIGHT * 1.6;
+            let mut text: Vec<String> = self.element_data(e, &shape, &self.as_made(e, &shape, &frame), l).into_iter().map(|(what, is, named)| if named { format!("{what}: {is}") } else { is }).collect();
+            text.extend(coupled.text(l));
+            for (k, row) in text.iter().enumerate() {
+                self.document.add_note(&view, [lo.x, top - (k + 1) as f64 * line], row);
+            }
+            low -= (text.len() + 1) as f64 * line;
         }
-        let low = top - (text.len() + 1) as f64 * line;
         let crop = ([ends.from - (columns + 2.0) * step, low], [hi.x.max(ends.to) + 2.0 * step, over + 2.0 * step]);
         self.document.set_crop(&view, Some(crop));
         // (a plan of the model shows no marks of an element's own drawing)
@@ -1064,20 +1344,46 @@ impl App {
         self.document.set_view_hidden(&view, others.clone());
         // its sections, each at its place beside or over the elevation, which shows their marks
         let point = |p: [f64; 2]| DVec2::from(p);
-        let mut parts = vec![Part { view: view.clone(), crop, origin: lo, at: DVec2::ZERO, caption: l.text("Aanzicht", "Elevation").to_string() }];
+        let seen = if frame.side.is_some() { l.text("Aanzicht", "Elevation") } else { l.text("Plattegrond", "Plan") };
+        let mut parts = vec![Part { view: view.clone(), crop, origin: lo, at: DVec2::ZERO, caption: seen.to_string() }];
+        let mut marks = Vec::new();
         for slice in bars.iter().flat_map(|b| &b.slices) {
             let span = if slice.level.is_some() { (lo.x, hi.x) } else { (lo.y, hi.y) };
             let Some(part) = self.slice_view(&name, e.id, slice, span, scale, l) else { continue };
             self.document.set_view_hidden(&part.view, others.clone());
+            if !slice.top {
+                marks.push(part.view.clone());
+            }
             // the first corner of the element in it straight over or beside that in the elevation
             let (own, all) = ((point(part.crop.0) - part.origin) / scale, (point(crop.1) - lo) / scale);
             let at = if slice.over { DVec2::new(0.0, all.y + BETWEEN + CAPTION - own.y) } else { DVec2::new(all.x + BETWEEN - own.x, 0.0) };
             parts.push(Part { at, ..part });
         }
-        let sheet = self.document.add_sheet(&name);
+        let sheet = match onto {
+            Some(sheet) => {
+                // (its title is the drawing's, unless it was given one)
+                if self.document.sheet(sheet).is_some_and(|s| DRAWING_WORDS.iter().any(|w| s.name.starts_with(w))) {
+                    self.document.set_title_value(sheet, bim_library::house::Field::Title, name.clone());
+                }
+                sheet.to_string()
+            }
+            None => self.document.add_sheet(&name),
+        };
+        for made in parts.iter().map(|p| &p.view).chain(&tables) {
+            self.present(made, "drawing", view.as_str().into());
+        }
         if parts.len() > 1 {
-            let marks: Vec<&String> = parts[1..].iter().map(|p| &p.view).collect();
             self.present(&view, "section_marks", serde_json::json!(marks));
+        }
+        // the tables beside each other under the elevation, in line with where the element starts
+        let mut from = DVec2::new((crop.0[0] - lo.x) / scale, (low - lo.y) / scale - BETWEEN - CAPTION);
+        from.x = from.x.max(0.0);
+        for table in tables {
+            let Some((_, Some(crop))) = self.document.view_marks(&table) else { continue };
+            parts.push(Part { view: table, crop, origin: DVec2::ZERO, at: from, caption: String::new() });
+            from.x += (crop.1[0] - crop.0[0]) / scale + BETWEEN;
+        }
+        if parts.len() > 1 {
             self.lay_out(&sheet, &parts, scale);
         } else {
             // on A3, or the smallest larger paper it fits on
@@ -1095,14 +1401,32 @@ impl App {
                 }
             }
         }
+        Some(sheet)
+    }
+
+    /// The tables of reinforced element `e` in the drawing `name`: what it is, and the bending
+    /// schedule of its bars. Each is a view of its own that shows nothing of the model. None in a
+    /// project without levels, which a floor plan stands on.
+    fn element_tables(&mut self, name: &str, e: &Element, scale: f64, l: Language) -> Vec<String> {
+        let Some(level) = e.level.clone().filter(|v| self.document.levels().iter().any(|l| l.path == *v)).or_else(|| self.document.levels().first().map(|l| l.path.clone())) else { return Vec::new() };
+        let mut made = Vec::new();
+        for (of, word) in [("element", l.text("Elementgegevens", "Element data")), ("bars", l.text("Buigstaat", "Bar schedule"))] {
+            let title = format!("{name} · {word}");
+            let Some(view) = self.document.add_plan_of(&level, PlanKind::Floor, &title) else { continue };
+            self.document.set_view_name(&view, &title);
+            self.document.set_view_scale(&view, scale);
+            self.document.set_view_presentation(&view, serde_json::json!({ "schedule": { "of": of, "element": e.id.0 }, "element": e.id.0, "grids": false, "section_marks": false, "sheet_caption": false }));
+            made.push(view);
+        }
+        // (their rows, and how large they are)
         self.tag_plans();
-        self.open_doc_sheet(&sheet);
+        made
     }
 
     /// Makes the view of `slice` of element `id` in the drawing `name`: it cuts the model, and has
     /// what the bars are and the sizes written in it. Its mark runs over `span` of the elevation.
     fn slice_view(&mut self, name: &str, id: bim_core::ElementId, slice: &Slice, span: (f64, f64), scale: f64, l: Language) -> Option<Part> {
-        let word = format!("{} {m}-{m}", l.text("Doorsnede", "Section"), m = slice.mark);
+        let word = if slice.top { l.text("Bovenaanzicht", "Top view").to_string() } else { format!("{} {m}-{m}", l.text("Doorsnede", "Section"), m = slice.mark) };
         let view = self.document.add_section_of(SectionKind::Section, &format!("{name} · {word}"), slice.from, slice.to, slice.depth)?;
         if let Some(z) = slice.level {
             self.document.set_section_level(&view, z);
@@ -1118,6 +1442,9 @@ impl App {
         ] {
             self.present(&view, key, value);
         }
+        if slice.top {
+            self.present(&view, "from_above", true.into());
+        }
         for (at, text) in &slice.notes {
             self.document.add_note(&view, *at, text);
         }
@@ -1129,7 +1456,7 @@ impl App {
         let step = scale * STEP;
         let (foot, side) = (!slice.chains.is_empty(), slice.chains.len() > 1);
         let crop = (
-            [slice.lo.x - if side { 2.0 } else { 0.5 } * step, slice.lo.y - if foot { 2.0 } else { 0.5 } * step],
+            [slice.left.min(slice.lo.x) - if side { 2.0 } else { 0.5 } * step, slice.lo.y - if foot { 2.0 } else { 0.5 } * step],
             [slice.reach.x.max(slice.hi.x) + 0.5 * step, slice.reach.y.max(slice.hi.y) + 0.5 * step],
         );
         self.document.set_crop(&view, Some(crop));
@@ -1158,9 +1485,16 @@ impl App {
             self.document.set_scale(sheet, i, scale);
             self.present(&part.view, "origin", serde_json::json!(part.origin.to_array()));
             self.document.put_placed(sheet, i, (part.at + shift).to_array());
+            if part.caption.is_empty() {
+                continue;
+            }
             // its caption is its own, under what it shows, and no frame stands round it
             let foot = (DVec2::from(part.crop.0) - part.origin) / scale - DVec2::Y * CAPTION * 0.6;
             self.present(&part.view, "sheet_caption", false.into());
+            // (a table has its title)
+            if part.caption.is_empty() {
+                continue;
+            }
             self.present(&part.view, "caption", serde_json::json!({"text": part.caption, "offset": foot.to_array()}));
         }
     }

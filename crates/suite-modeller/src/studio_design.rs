@@ -270,7 +270,7 @@ pub fn apply(
         }
         (Shape::Planar(p), ModelTool::Stair) => {
             let PlanarForm::Stair {
-                shape: StairShape::Run { path, width },
+                shape: StairShape::Run { path, width, .. },
                 height,
                 risers,
                 railing,
@@ -296,6 +296,7 @@ pub fn apply(
     let mut next = old.reshaped(&grid, shape);
     next.studio = Some(Box::new(design));
     next.object_type = None;
+    next.type_connectors.clear();
     app.modeller
         .model
         .replace(next)

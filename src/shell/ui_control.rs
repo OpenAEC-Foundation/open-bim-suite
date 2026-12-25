@@ -1,6 +1,8 @@
 use super::*;
 
 #[cfg(not(target_arch = "wasm32"))]
+mod button;
+#[cfg(not(target_arch = "wasm32"))]
 mod files;
 #[cfg(not(target_arch = "wasm32"))]
 mod menus;
@@ -20,6 +22,9 @@ impl Studio {
     pub fn ui_command(&mut self, call: crate::remote::RemoteCall) -> Task<Msg> {
         use crate::ui_control as ui;
         use serde_json::json;
+        if call.cmd == "ui_button" {
+            return self.button_command(call);
+        }
         // the clicks are laid out at the window's size: asked for first when it is not known
         if !self.sized {
             self.sized = true;
@@ -37,10 +42,10 @@ impl Studio {
             };
             let mut messages = Vec::new();
             {
-                let mut renderer = ui::renderer();
-                let mut interface = iced_test::runtime::UserInterface::build(self.view(), size, Default::default(), &mut renderer);
+                let mut renderer = ui::kept_renderer();
+                let mut interface = iced_test::runtime::UserInterface::build(self.view(), size, Default::default(), &mut *renderer);
                 let wheel = iced::mouse::Event::WheelScrolled { delta: iced::mouse::ScrollDelta::Lines { x: 0.0, y: y as f32 } };
-                let _ = interface.update(&[iced::Event::Mouse(wheel)], iced::mouse::Cursor::Available(at), &mut renderer, &mut iced_test::core::clipboard::Null, &mut messages);
+                let _ = interface.update(&[iced::Event::Mouse(wheel)], iced::mouse::Cursor::Available(at), &mut *renderer, &mut iced_test::core::clipboard::Null, &mut messages);
             }
             let answered = !messages.is_empty();
             let start = std::time::Instant::now();
@@ -107,13 +112,13 @@ impl Studio {
                         // the click, on a copy of the window laid out at `size`, on the control
                         // within `bounds`
                         let run = |size: iced::Size, bounds: Option<iced::Rectangle>| -> Vec<Msg> {
-                            let mut renderer = ui::renderer();
-                            let mut interface = iced_test::runtime::UserInterface::build(self.view(), size, Default::default(), &mut renderer);
+                            let mut renderer = ui::kept_renderer();
+                            let mut interface = iced_test::runtime::UserInterface::build(self.view(), size, Default::default(), &mut *renderer);
                             let mut messages = Vec::new();
                             let at = bounds.and_then(|b| ui::aim(b, size)).or(point);
                             let cursor = at.map_or(iced::mouse::Cursor::Unavailable, iced::mouse::Cursor::Available);
                             let mut send = |events: Vec<iced::Event>| {
-                                let _ = interface.update(&events, cursor, &mut renderer, &mut iced_test::core::clipboard::Null, &mut messages);
+                                let _ = interface.update(&events, cursor, &mut *renderer, &mut iced_test::core::clipboard::Null, &mut messages);
                             };
                             if at.is_some() { send(iced_test::simulator::click().collect()); }
                         match call.cmd.as_str() {
@@ -183,10 +188,12 @@ impl Studio {
                                     .collect(),
                             };
                         }
+                        // (a key that does nothing in a field that shows does nothing there either)
+                        let shows = !covered && first.is_some_and(|b| ui::aim(b, size).is_some());
                         // nothing answered: the control may lie past the end of the list it is in,
                         // out of view; the window is laid out tall enough to show it, and the same
                         // control (by its name and role, the same one of those) is clicked there
-                        if messages.is_empty() && call.cmd != "ui_key" {
+                        if messages.is_empty() && !(call.cmd == "ui_key" && shows) {
                             if let Some(Ok((k, f))) = &target {
                                 let same = |g: &openaec_ui::design::a11y::Found| g.node.name == f.node.name && g.node.role == f.node.role;
                                 let before = found[..*k].iter().filter(|g| same(g)).count();
@@ -211,6 +218,8 @@ impl Studio {
                         let answered = !messages.is_empty();
                         if dry {
                             Ok(json!({ "control": what, "messages": said, "answered": answered, "dry_run": true }))
+                        } else if let Err(why) = self.may_save(&messages, &args) {
+                            Err(why)
                         } else {
                             let tasks: Vec<Task<Msg>> = messages.into_iter().map(|m| self.update(m)).collect();
                             call.answer(Ok(json!({ "control": what, "messages": said, "answered": answered })));

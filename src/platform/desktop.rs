@@ -41,6 +41,14 @@ use std::sync::Arc;
 #[path="headless.rs"]
 pub(crate) mod headless;
 
+#[cfg(feature = "modeller")]
+#[path = "server.rs"]
+pub mod server;
+
+#[cfg(feature = "modeller")]
+#[path = "cli.rs"]
+pub mod cli;
+
 #[derive(Default)]
 struct Args {
     headless: bool,
@@ -280,6 +288,10 @@ pub fn main() {
 /// (`open-bim-modeller`, `open-bim-validator`).
 pub fn main_as(edition: crate::product::Edition) {
     crate::app::wiring::install();
+    #[cfg(feature = "modeller")]
+    if std::env::args_os().nth(1).is_some_and(|a| a == "--cli") {
+        cli::main(std::env::args().skip(2));
+    }
     #[cfg(feature = "validator")]
     if let Some(command) = std::env::args_os().nth(1).and_then(|a| a.to_str()?.strip_prefix("--headless-json=" ).map(str::to_owned)) {
         crate::managed::fix_work_folder(false);
@@ -387,8 +399,8 @@ fn save_as(args: &Args, out: &std::path::Path) -> Result<(), String> {
         let mut app = App::default();
         app.modeller.in_modeller = true;
         app.set_model(Arc::new(model));
-        let scene = app.model.as_ref().ok_or("Missing project")?;
-        export::save_schema(scene, &app.document_now(), out, true, args.schema)?;
+        let scene = app.model.clone().ok_or("Missing project")?;
+        crate::app::write_model(&app.opened_file(), scene, app.document_now(), out, true, args.schema)?;
         return Ok(());
     }
     export::save_schema(&model, &crate::document::Document::from_model(&model), out, true, args.schema)?;

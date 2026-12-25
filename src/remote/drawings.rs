@@ -230,7 +230,7 @@ pub fn command(app: &mut App, a: &Value) -> Answer {
                 return Err("from and to are the same point: a section runs between two".into());
             }
             let before = app.document.sections().len();
-            app.new_section(from, to, "Section");
+            app.new_section(from, to, crate::app::generated_language().text("Doorsnede", "Section"));
             if app.document.sections().len() == before {
                 return Err("the section was not made".into());
             }
@@ -276,6 +276,44 @@ pub fn command(app: &mut App, a: &Value) -> Answer {
             let (_, path) = named(&sheets(app), word(a, "sheet").ok_or("sheet is required")?, "sheet")?;
             let _ = app.update(Message::ArrangeSheet(path.as_str().into()));
         }
+        // the dimensions a view usually has: over all, and between its grid lines or its levels
+        "dimensions" => {
+            let path = view_to_mark(app, a)?;
+            let before = marked(app, &path);
+            let _ = app.update(Message::StandardDimensions(path.as_str().into()));
+            let mut out = listed(app);
+            out["added"] = json!(marked(app, &path) - before);
+            return Ok(out);
+        }
+        // dimensions of the agent's own: a line through two or more points, or a list of those
+        "dimension" => {
+            let path = view_to_mark(app, a)?;
+            let given = a.get("points").and_then(|v| v.as_array()).filter(|p| !p.is_empty()).ok_or("points is [[x, y], [x, y], ...], or a list of those, in metres of the view")?;
+            let chains: Vec<Vec<[f64; 2]>> = if given[0].get(0).is_some_and(|p| p.is_array()) {
+                given.iter().map(|c| serde_json::from_value(c.clone())).collect::<Result<_, _>>()
+            } else {
+                serde_json::from_value(json!(given)).map(|c| vec![c])
+            }
+            .map_err(|_| "points is [[x, y], [x, y], ...], or a list of those, in metres of the view")?;
+            let kept = app.document.clone();
+            for (k, chain) in chains.iter().enumerate() {
+                if !app.document.add_dimension_chain(&path, chain) {
+                    app.document = kept;
+                    return Err(format!("dimension {}: two or more points, each further along than the one before. Nothing was added", k + 1));
+                }
+                app.anchor_last_dimension(&path);
+            }
+            let mut out = listed(app);
+            out["added"] = json!(chains.len());
+            return Ok(out);
+        }
+        "text" => {
+            let path = view_to_mark(app, a)?;
+            let at = point(a, "at")?;
+            if !app.document.add_note(&path, at, word(a, "text").ok_or("text is required")?) {
+                return Err("the text was not placed".into());
+            }
+        }
         "remove" => {
             let wanted = word(a, "name").ok_or("name is required: a view or a sheet")?;
             if let Some(p) = app.document.plans().iter().find(|p| p.name.eq_ignore_ascii_case(wanted) || p.path == wanted).map(|p| p.path.clone()) {
@@ -300,7 +338,8 @@ pub fn command(app: &mut App, a: &Value) -> Answer {
                 let is_plan = view.as_deref().is_some_and(|v| app.document.plan(v).is_some());
                 match wanted {
                     "dimension" | "text" if view.is_none() && !on_sheet => return Err("open a 2D view or a sheet first: dimensions and texts are put on those, not on the 3D view".into()),
-                    "tag" | "tag_all" | "coordinate" if !is_plan => return Err("open a floor plan first: tags and coordinates are put on a floor plan".into()),
+                    "tag" | "tag_all" if !view.as_deref().is_some_and(|v| app.document.takes_labels(v)) => return Err("open a floor plan, a section or an elevation first: tags are put on those".into()),
+                    "coordinate" if !is_plan => return Err("open a floor plan first: coordinates are put on a floor plan".into()),
                     "tag" | "tag_all" if app.modeller.model.iter().next().is_none() && app.model.is_none() => return Err("nothing to tag: no model is shown".into()),
                     "level" if view.is_none() || is_plan => return Err("open a section first: a level mark says a height in a section".into()),
                     _ => {}
@@ -321,10 +360,10 @@ pub fn command(app: &mut App, a: &Value) -> Answer {
                 app.coordinate_tool = wanted == "coordinate";
             }
         }
-        // a tag by the element at a point of the floor plan that shows, as a click of the tool puts it
+        // a tag by the element at a point of the view that shows, as a click of the tool puts it
         "tag" => {
             let at = point(a, "at")?;
-            let view = app.shown_view().filter(|v| app.document.plan(v).is_some()).map(str::to_string).ok_or("open a floor plan first: tags are put on a floor plan")?;
+            let view = app.shown_view().filter(|v| app.document.takes_labels(v)).map(str::to_string).ok_or("open a floor plan, a section or an elevation first: tags are put on those")?;
             let before = app.document.view_labels(&view).len();
             tools_off(app);
             if let Some(kind) = word(a, "tag_type") {
@@ -340,9 +379,21 @@ pub fn command(app: &mut App, a: &Value) -> Answer {
             out["says"] = json!(labels[before.min(labels.len())..].iter().take(20).map(|l| l.last.clone()).collect::<Vec<_>>());
             return Ok(out);
         }
-        other => return Err(format!("unknown action '{other}': list, export, import, write, new_plan, new_section, new_sheet, open, show_3d, format, place, arrange, remove, tool or tag")),
+        other => return Err(format!("unknown action '{other}': list, export, import, write, new_plan, new_section, new_sheet, open, show_3d, format, place, arrange, dimensions, dimension, text, remove, tool or tag")),
     }
     Ok(listed(app))
+}
+
+/// The view an action marks: the one named, else the one that shows.
+fn view_to_mark(app: &App, a: &Value) -> Result<String, String> {
+    match word(a, "view") {
+        Some(name) => named(&views(app), name, "view").map(|v| v.1),
+        None => app.shown_view().map(str::to_string).ok_or("view is required: no 2D view shows".into()),
+    }
+}
+
+fn marked(app: &App, view: &str) -> usize {
+    app.document.view_marks(view).map_or(0, |(d, _)| d.len())
 }
 
 fn flag(a: &Value, key: &str) -> Option<bool> {

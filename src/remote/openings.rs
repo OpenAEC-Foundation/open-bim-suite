@@ -22,13 +22,14 @@ fn listed(app: &App) -> Value {
         .filter_map(|e| {
             let form = e.void_form()?;
             let Shape::Point(p) = e.shape_in_project(&model.grid) else { return None };
-            let walls: Vec<u64> = model.iter().filter(|w| model.cutting_openings(w).iter().any(|(id, _)| *id == e.id)).map(|w| w.id.0).collect();
-            Some(json!({ "id": e.id.0, "name": e.name, "at": p.at.to_array(), "width": mm(p.size.x), "height": mm(p.size.z), "length": mm(p.size.y), "draft": mm(form.draft), "draft_degrees": form.angle(p.size.y).to_degrees(), "wide": if form.left { "inside" } else { "outside" }, "clearance": mm(form.clearance), "around": form.around.map(|f| f.0), "walls": walls }))
+            let walls: Vec<u64> = model.iter().filter(|w| model.lies_in(w, e) || model.cutting_openings(w).iter().any(|(id, _)| *id == e.id)).map(|w| w.id.0).collect();
+            Some(json!({ "id": e.id.0, "name": e.name, "at": p.at.to_array(), "in": if form.lying { "floor" } else { "wall" }, "round": form.round, "width": mm(p.size.x), "height": mm(if form.lying { p.size.y } else { p.size.z }), "length": mm(form.through(p.size)), "draft": mm(form.draft), "draft_degrees": form.angle(form.through(p.size)).to_degrees(), "wide": match (form.lying, form.left) { (false, true) => "inside", (false, false) => "outside", (true, true) => "underside", (true, false) => "top" }, "clearance": mm(form.clearance), "around": form.around.map(|f| f.0), "walls": walls }))
         })
         .collect()
 }
 
-/// `action`: `list` (without one); `place` (`wall`, `along`, `sill`, `width`, `height`); `around`
+/// `action`: `list` (without one); `place` (`wall`, `along`, `sill`, `width`, `height`, or `floor` with
+/// `x` and `y` of its middle, in metres, and `round`: its width is its diameter); `around`
 /// (`elements`: doors and windows); `set` (`elements`: openings, and what of them is other).
 /// `draft`, `wide` and `clearance` go with each. Sizes in mm. Each is one step to take back.
 /// Answers with the openings as they are then.
@@ -42,18 +43,26 @@ pub fn openings(app: &mut App, a: &Value) -> Answer {
     let size = |key: &str| Ok::<_, String>(mm(key)?.filter(|v| *v > 0.0));
     let left = match a.get("wide").and_then(Value::as_str) {
         None => None,
-        Some("inside") => Some(true),
-        Some("outside") => Some(false),
-        Some(_) => return Err("wide: inside or outside".into()),
+        Some("inside" | "underside") => Some(true),
+        Some("outside" | "top") => Some(false),
+        Some(_) => return Err("wide: inside or outside, of one in a floor underside or top".into()),
     };
     let (draft, clearance) = (mm("draft")?, mm("clearance")?);
-    let form = VoidForm { draft: draft.unwrap_or(0.0), left: left.unwrap_or(false), clearance: clearance.unwrap_or(CLEARANCE), around: None };
+    let form = VoidForm { draft: draft.unwrap_or(0.0), left: left.unwrap_or(false), clearance: clearance.unwrap_or(CLEARANCE), round: a.get("round").and_then(Value::as_bool).unwrap_or(false), ..Default::default() };
     match a.get("action").and_then(Value::as_str).unwrap_or("list") {
         "list" => {}
         "place" => {
-            let wall = a.get("wall").and_then(Value::as_u64).ok_or("wall: the id of a wall")?;
             let need = |v: Option<f64>, key: &str| v.ok_or(format!("{key}: in mm"));
-            let (along, width, height) = (need(mm("along")?, "along")?, need(size("width")?, "width")?, need(size("height")?, "height")?);
+            if let Some(floor) = a.get("floor").and_then(Value::as_u64) {
+                let at = |key: &str| a.get(key).and_then(Value::as_f64).filter(|v| v.is_finite()).ok_or(format!("{key}: of the middle of the opening, in metres"));
+                let width = need(size("width")?, "width")?;
+                let length = if form.round { width } else { need(size("height")?, "height")? };
+                app.void_through(ElementId(floor), glam::DVec2::new(at("x")?, at("y")?), glam::DVec2::new(width, length), form).map_err(|r| r.to_string())?;
+                app.show_modelled();
+                return Ok(json!({ "openings": listed(app) }));
+            }
+            let wall = a.get("wall").and_then(Value::as_u64).ok_or("wall: the id of a wall, or floor: that of a level slab")?;
+            let (along, width, height) = (need(mm("along")?, "along")?, need(size("width")?, "width")?, if form.round { size("width")?.unwrap_or_default() } else { need(size("height")?, "height")? });
             app.void_in(ElementId(wall), along, mm("sill")?.unwrap_or(0.0), width, height, form).map_err(|r| r.to_string())?;
             app.show_modelled();
         }
@@ -69,7 +78,8 @@ pub fn openings(app: &mut App, a: &Value) -> Answer {
                 let Some(e) = app.modeller.model.get(id) else { return Err(format!("no element {}", id.0)) };
                 let Some(mut form) = e.void_form() else { return Err(format!("{} is no opening", id.0)) };
                 let Shape::Point(p) = e.shape_in_project(&grid) else { continue };
-                let mut out = e.reshaped(&grid, Shape::Point(PointDef { size: glam::DVec3::new(width.unwrap_or(p.size.x), p.size.y, height.unwrap_or(p.size.z)), ..p }));
+                let mut out = e.reshaped(&grid, Shape::Point(PointDef { size: if form.lying { glam::DVec3::new(width.unwrap_or(p.size.x), height.unwrap_or(p.size.y), p.size.z) } else { glam::DVec3::new(width.unwrap_or(p.size.x), p.size.y, height.unwrap_or(p.size.z)) }, ..p }));
+                form.round = a.get("round").and_then(Value::as_bool).unwrap_or(form.round);
                 form.draft = draft.unwrap_or(form.draft);
                 form.left = left.unwrap_or(form.left);
                 form.clearance = clearance.unwrap_or(form.clearance);

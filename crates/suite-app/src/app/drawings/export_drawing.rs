@@ -3,7 +3,7 @@
 //! where the dialog says (desktop) or downloaded (browser).
 
 use crate::app::{App, Message};
-use crate::drawing2d::{sheet_drawing_with_style, view_drawing, Datum2, Drawing2d};
+use crate::drawing2d::{sheet_drawing_with_style, Datum2, Drawing2d};
 use crate::export::drawing::{file_name, write, DrawingFormat};
 use crate::theme::Palette;
 use openaec_ui::design::a11y::action::button;
@@ -47,9 +47,7 @@ impl App {
         let view = self.shown_view()?.to_string();
         self.cut_view(&view);
         let rules = self.view_rules(&view);
-        let mut drawing = view_drawing(&self.document, &view, self.cuts.get(&view)?, &rules)?;
-        drawing.datums(&self.view_datums(&view), &rules.grid, &|z| self.document.level_label(z));
-        Some(drawing)
+        crate::drawing2d::view_drawing_with(&self.document, &view, self.cuts.get(&view)?, &rules, &self.view_datums(&view))
     }
 
     /// Writes the drawing of the sheet or view shown to `path`, in the format its extension names
@@ -113,12 +111,22 @@ impl App {
             // a grid line being dragged or edited shows where it is going
             return model.project.grids.iter().enumerate().filter_map(|(i, g)| {
                 let g = self.grid_as_edited(i, g);
+                if g.is_curved() {
+                    let mut course = g.course();
+                    if let Some((lo, hi)) = plan.crop {
+                        let (from, to) = course.within(|_, p| (lo[0]..=hi[0]).contains(&p.x) && (lo[1]..=hi[1]).contains(&p.y))?;
+                        course = course.part(from, to);
+                    }
+                    let points = course.points();
+                    let via = points[1..points.len() - 1].iter().map(|p| p.to_array()).collect();
+                    return Some(Datum2 { name: g.name.clone(), a: course.start.to_array(), b: course.end.to_array(), level: None, via, bare: g.bare });
+                }
                 let (a, b) = (flat(g.a), flat(g.b));
                 let (a, b) = match plan.crop {
                     Some((lo, hi)) => crate::drawing2d::clip(a, b, lo, hi)?,
                     None => (a, b),
                 };
-                Some(Datum2 { name: g.name.clone(), a, b, level: None, one_head: false })
+                Some(Datum2 { name: g.name.clone(), a, b, level: None, via: Vec::new(), bare: g.bare })
             }).collect();
         }
         let Some(s) = self.document.section(view) else { return Vec::new() };
@@ -127,7 +135,8 @@ impl App {
         self.section_datums(s, &model.project.grids)
             .into_iter()
             .map(|d| Datum2 {
-                one_head: matches!(d.kind, crate::annotations::DatumKind::Grid(_)),
+                bare: [matches!(d.kind, crate::annotations::DatumKind::Grid(_)), false],
+                via: Vec::new(),
                 a: uv(d.line.a),
                 b: uv(d.line.b),
                 level: match d.kind {

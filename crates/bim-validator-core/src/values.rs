@@ -190,6 +190,28 @@ pub(crate) fn pattern_match(pattern: &str, s: &str) -> Result<bool, String> {
     })
 }
 
+/// Whether the regular expression `expression` finds anything in `text`, any case (`^` and `$`
+/// tie it to the ends). An error says what is wrong with the expression.
+pub fn expression_finds(expression: &str, text: &str) -> Result<bool, String> {
+    thread_local! { static FOUND: std::cell::RefCell<std::collections::HashMap<String, Result<oxixml_regex::Regex, String>>> = std::cell::RefCell::new(std::collections::HashMap::new()); }
+    if expression.len() > 4096 || text.len() > 1024 * 1024 {
+        return Err("the expression or the text is too long".into());
+    }
+    FOUND.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if !cache.contains_key(expression) {
+            if cache.len() >= 128 {
+                cache.clear();
+            }
+            cache.insert(expression.to_string(), oxixml_regex::Regex::xpath(expression, "i").map_err(|e| e.to_string()));
+        }
+        match &cache[expression] {
+            Ok(regex) => regex.try_is_match(text).map_err(|e| e.to_string()),
+            Err(e) => Err(e.clone()),
+        }
+    })
+}
+
 pub fn nearly_equal(a: f64, b: f64) -> bool {
     a >= (b - b.abs() * 1e-6 - 1e-6).next_down() && a <= (b + b.abs() * 1e-6 + 1e-6).next_up()
 }

@@ -236,7 +236,7 @@ impl canvas::Program<Message> for DraftDrawing {
         let p = self.palette;
         let mut frame = Frame::new(renderer, bounds.size());
         let label = |frame: &mut Frame, content: String, position: Point, size: f32, color: Color, align: alignment::Horizontal, vertical: alignment::Vertical| {
-            frame.fill_text(canvas::Text {
+            crate::typeface::fill_text(frame, canvas::Text {
                 content,
                 position,
                 align_x: align.into(),
@@ -340,7 +340,7 @@ impl canvas::Program<Message> for DraftDrawing {
                         frame.fill(&head, color);
                     }
                 }
-                Tick::Dot => {
+                Tick::Dot | Tick::Ring => {
                     for q in [a, b] {
                         frame.fill(&Path::circle(q, (tick / 2.0).max(1.0)), color);
                     }

@@ -330,6 +330,13 @@ fn part_fields<'a>(p: Palette, l: Language, t: &SystemType, part: Part, view: &S
                 ]
                 .spacing(10),
             );
+            fields = fields.push(
+                iced::widget::checkbox(framing.top_between)
+                    .label(l.text("Bovenregels tussen de eindstijlen", "Top plates between the end studs"))
+                    .on_toggle(move |on| SystemMessage::TopBetween(part, on))
+                    .size(14)
+                    .text_size(12),
+            );
             fields = fields.push(stacked(
                 p,
                 l.text("Prefab-elementen tot (leeg: in één stuk)", "Prefab units up to (empty: in one piece)"),
@@ -448,6 +455,13 @@ pub impl App {
                     }
                 })
             }),
+            SystemMessage::TopBetween(part, between) => picked.as_deref().map(|id| {
+                change(&mut self.library, id, |t| {
+                    if let Some((_, Some(Members { framing: Some(framing), .. }), _)) = part_mut(t, part) {
+                        framing.top_between = between;
+                    }
+                })
+            }),
             SystemMessage::AddLayer(out) => picked.as_deref().map(|id| {
                 let mut added = None;
                 change(&mut self.library, id, |t| added = Some(t.add_layer(out))).map(|()| self.system_view.part = added.map_or(Part::Face, Part::Layer))
@@ -491,6 +505,12 @@ pub impl App {
 
     /// The right pane of the Project page while a system type is picked: its editor.
     fn system_pane(&self, p: Palette, l: Language) -> Element<'_, Message> {
+        // (a type with many layers is longer than the pane is high)
+        scrollable(iced::widget::container(self.system_editor(p, l)).padding(iced::Padding { right: 12.0, ..iced::Padding::ZERO }).width(Fill)).height(Fill).into()
+    }
+
+    /// The editor of the picked system type, as long as it is.
+    fn system_editor(&self, p: Palette, l: Language) -> Element<'_, Message> {
         use crate::explorer_tab::{system_cut, system_face, system_group_label};
         let lang = crate::explorer_tab::lang(l);
         let view = &self.system_view;
@@ -618,8 +638,7 @@ pub impl App {
             Element::from(editor).map(Message::SystemType),
         ]
         .spacing(8);
-        // (a type with many layers is longer than the pane is high)
-        scrollable(container(pane).padding(iced::Padding { top: 8.0, right: 14.0, bottom: 8.0, left: 8.0 }).width(Length::Fill)).height(Fill).into()
+        container(pane).padding(iced::Padding { top: 8.0, right: 14.0, bottom: 8.0, left: 8.0 }).width(Length::Fill).into()
     }
 }
 

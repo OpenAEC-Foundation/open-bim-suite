@@ -31,7 +31,7 @@ impl Document {
             name = format!("{base} ({n})");
         }
         let path = self.new_path("plan", level);
-        self.plans.push(PlanView { orthophoto: None, images: Vec::new(), path: path.clone(), name, level: level.to_string(), kind, cut, depth, scale: SHEET_SCALE, drawing: None, presentation: Value::Null, dimensions: Vec::new(), notes: Vec::new(), labels: Vec::new(), lines: Vec::new(), line_types: Vec::new(), shapes: Vec::new(), tags: Vec::new(), pile_symbols: kind.structural(), pile_tag_marks: false, pile_offsets: Default::default(), pile_tags: Vec::new(), tag_targets: Vec::new(), symbol_hits: Vec::new(), corner_labels: false, office_symbol_lines: 0, symbol_fills: Vec::new(), scheme_fills: Vec::new(), scheme_notes: Vec::new(), symbols: Vec::new(), fills: Vec::new(), crop: None, discipline: None, layers: LayerSwitches::new(), hidden: Arc::default() });
+        self.plans.push(PlanView { orthophoto: None, images: Vec::new(), path: path.clone(), name, level: level.to_string(), kind, cut, depth, scale: SHEET_SCALE, drawing: None, presentation: Value::Null, dimensions: Vec::new(), notes: Vec::new(), labels: Vec::new(), lines: Vec::new(), line_types: Vec::new(), shapes: Vec::new(), tags: Vec::new(), pile_symbols: kind.structural(), pile_tag_marks: false, pile_offsets: Default::default(), pile_tags: Vec::new(), tag_targets: Vec::new(), symbol_hits: Vec::new(), symbol_pens: Vec::new(), corner_labels: false, office_symbol_lines: 0, symbol_fills: Vec::new(), scheme_fills: Vec::new(), scheme_notes: Vec::new(), symbols: Vec::new(), fills: Vec::new(), crop: None, discipline: None, layers: LayerSwitches::new(), hidden: Arc::default() });
         Some(path)
     }
 
@@ -51,12 +51,132 @@ impl Document {
         }
     }
 
+    /// Keeps the view at `path`, about to be removed, for when that is taken back.
+    pub(super) fn set_aside(&mut self, path: &str) {
+        if let Some(plan) = self.plans.iter().find(|p| p.path == path) {
+            self.aside.0.retain(|p| p.path != path);
+            self.aside.0.push(plan.clone());
+        }
+        if let Some(section) = self.sections.iter().find(|s| s.path == path) {
+            self.aside.1.retain(|s| s.path != path);
+            self.aside.1.push(section.clone());
+        }
+        if let Some(view) = self.views_3d.iter().find(|v| v.path == path) {
+            self.aside.2.retain(|v| v.path != path);
+            self.aside.2.push(view.clone());
+        }
+    }
+
+    /// Makes the 3D views those there were at `then`, as [`Self::set_views_there`] does the others.
+    fn set_views_3d_there(&mut self, then: &super::Annotations) -> bool {
+        let there: Vec<&str> = then.views_3d.iter().map(|(path, _)| path.as_str()).collect();
+        if self.views_3d.iter().map(|v| v.path.as_str()).eq(there.iter().copied()) {
+            return false;
+        }
+        let since: Vec<String> = self.views_3d.iter().map(|v| v.path.clone()).filter(|p| !there.contains(&p.as_str())).collect();
+        for path in &since {
+            self.remove_view_3d(path);
+        }
+        for path in &there {
+            if self.view_3d(path).is_some() {
+                continue;
+            }
+            if let Some(i) = self.aside.2.iter().position(|v| v.path == *path) {
+                let view = self.aside.2.remove(i);
+                self.views_3d.push(view);
+            }
+        }
+        self.views_3d.sort_by_key(|v| there.iter().position(|p| *p == v.path));
+        true
+    }
+
+    /// Makes the plans, sections and 3D views those there were at `then`, in that order: one
+    /// removed since is back, one made since is gone. Whether anything changed.
+    pub fn set_views_there(&mut self, then: &super::Annotations) -> bool {
+        let in_3d = self.set_views_3d_there(then);
+        let there: Vec<&str> = then.views.iter().map(|v| v.path.as_str()).collect();
+        if self.plans.iter().map(|p| p.path.as_str()).chain(self.sections.iter().map(|s| s.path.as_str())).eq(there.iter().copied()) {
+            return in_3d;
+        }
+        let since: Vec<String> = self.plans.iter().map(|p| &p.path).chain(self.sections.iter().map(|s| &s.path)).filter(|p| !there.contains(&p.as_str())).cloned().collect();
+        for path in &since {
+            if !self.remove_section(path) {
+                self.remove_plan(path);
+            }
+        }
+        for path in there.iter().filter(|p| self.view_name(p).is_none()).copied().collect::<Vec<_>>() {
+            if let Some(i) = self.aside.0.iter().position(|p| p.path == path) {
+                let plan = self.aside.0.remove(i);
+                self.plans.push(plan);
+            } else if let Some(i) = self.aside.1.iter().position(|s| s.path == path) {
+                let section = self.aside.1.remove(i);
+                self.sections.push(section);
+            }
+        }
+        let place = |path: &str| there.iter().position(|p| *p == path);
+        self.plans.sort_by_key(|p| place(&p.path));
+        self.sections.sort_by_key(|s| place(&s.path));
+        true
+    }
+
+    /// Before the sheets are as they were `then`: the views they had that were removed with a
+    /// drawing made again are in the project again, and those a drawing made since brought (each
+    /// says which drawing it is of: `drawing` in its presentation) leave it with their sheet.
+    pub(super) fn swap_views(&mut self, then: &[super::Sheet]) {
+        for view in then.iter().flat_map(|s| &s.views).filter(|v| self.view_name(&v.plan).is_none()).map(|v| v.plan.clone()).collect::<Vec<_>>() {
+            if let Some(i) = self.aside.0.iter().position(|p| p.path == view) {
+                let plan = self.aside.0.remove(i);
+                self.plans.push(plan);
+            } else if let Some(i) = self.aside.1.iter().position(|s| s.path == view) {
+                let section = self.aside.1.remove(i);
+                self.sections.push(section);
+            }
+        }
+        let drawing = |path: &str| self.view_presentation(path)["drawing"].as_str().map(str::to_string);
+        let placed = |sheets: &[super::Sheet]| sheets.iter().flat_map(|s| &s.views).map(|v| v.plan.clone()).collect::<Vec<_>>();
+        let still: Vec<String> = placed(then).iter().filter_map(|v| drawing(v)).collect();
+        let gone: Vec<String> = placed(&self.sheets).into_iter().filter(|v| drawing(v).is_some_and(|d| !still.contains(&d))).collect();
+        for view in gone {
+            if !self.remove_section(&view) {
+                self.remove_plan(&view);
+            }
+        }
+    }
+
     /// Removes the floor plan at `path`, and it from the sheets.
     pub fn remove_plan(&mut self, path: &str) -> bool {
+        self.set_aside(path);
         let before = self.plans.len();
         self.plans.retain(|p| p.path != path);
         self.drop_orphan_plans();
         self.plans.len() < before
+    }
+
+    /// The paths of the plans, sections and sheets there are.
+    pub fn page_paths(&self) -> std::collections::HashSet<String> {
+        self.plans.iter().map(|p| &p.path).chain(self.sections.iter().map(|s| &s.path)).chain(self.sheets.iter().map(|s| &s.path)).cloned().collect()
+    }
+
+    /// Takes the plans, sections and sheets named in `paths` out of the document.
+    pub fn take_pages(&mut self, paths: &std::collections::HashSet<String>) -> Pages {
+        fn split<T>(all: &mut Vec<T>, out: impl Fn(&T) -> bool) -> Vec<T> {
+            let (gone, kept) = std::mem::take(all).into_iter().partition(out);
+            *all = kept;
+            gone
+        }
+        Pages {
+            plans: split(&mut self.plans, |p| paths.contains(&p.path)),
+            sections: split(&mut self.sections, |s| paths.contains(&s.path)),
+            sheets: split(&mut self.sheets, |s| paths.contains(&s.path)),
+        }
+    }
+
+    /// Puts plans, sections and sheets taken out with [`Document::take_pages`] back, after the
+    /// others.
+    pub fn put_pages(&mut self, pages: &Pages) {
+        self.plans.extend(pages.plans.iter().cloned());
+        self.sections.extend(pages.sections.iter().cloned());
+        self.sheets.extend(pages.sheets.iter().cloned());
     }
 
     /// The sections and elevations, in the order they were made.
@@ -75,6 +195,51 @@ impl Document {
         self.add_section_of(SectionKind::Section, name, from, to, depth)
     }
 
+    /// Makes a view of what view `path` shows within `crop`, called `name`, at 1 to `scale`: it
+    /// cuts and shows the model as that view does, and nothing is drawn on it yet. Its path; none
+    /// when `path` is no plan and no section, or the crop is empty.
+    pub fn add_detail(&mut self, path: &str, name: &str, crop: ([f64; 2], [f64; 2]), scale: f64) -> Option<String> {
+        let (lo, hi) = crop;
+        if !(lo[0] < hi[0] && lo[1] < hi[1] && scale > 0.0) {
+            return None;
+        }
+        let taken = |n: &str| self.plans.iter().map(|p| &p.name).chain(self.sections.iter().map(|s| &s.name)).any(|other| same_name(other, n));
+        let name = std::iter::once(name.to_string()).chain((2..).map(|n| format!("{name} ({n})"))).find(|n| !taken(n))?;
+        let new = self.new_path("detail", &name);
+        // (its look stays; what was drawn for the other scale, and where that stood, does not)
+        let bare = |shown: &Value| {
+            let mut out = shown.clone();
+            if let Some(all) = out.as_object_mut() {
+                all.retain(|key, _| matches!(key.as_str(), "drawingStyle" | "look" | "grids" | "section_marks" | "sheet_frame" | "sheet_caption" | "template") || key == crate::drawing::view_look::CLASSES);
+                if let Some(look) = all.get_mut("look").and_then(Value::as_object_mut) {
+                    look.remove("runs");
+                }
+            }
+            out
+        };
+        if let Some(from) = self.plans.iter().find(|p| p.path == path) {
+            let of = PlanView { path: new.clone(), name, scale, presentation: bare(&from.presentation), images: Vec::new(), orthophoto: None, dimensions: Vec::new(), notes: Vec::new(), labels: Vec::new(), lines: Vec::new(), line_types: Vec::new(), shapes: Vec::new(), tags: Vec::new(), pile_tags: Vec::new(), tag_targets: Vec::new(), symbol_hits: Vec::new(), symbol_fills: Vec::new(), scheme_fills: Vec::new(), scheme_notes: Vec::new(), symbols: Vec::new(), office_symbol_lines: 0, fills: Vec::new(), crop: Some(crop), ..from.clone() };
+            self.plans.push(of);
+        } else {
+            let from = self.sections.iter().find(|s| s.path == path)?;
+            let of = SectionView { path: new.clone(), name, scale, presentation: bare(&from.presentation), dimensions: Vec::new(), notes: Vec::new(), labels: Vec::new(), lines: Vec::new(), line_types: Vec::new(), shapes: Vec::new(), fills: Vec::new(), crop: Some(crop), ..from.clone() };
+            self.sections.push(of);
+        }
+        Some(new)
+    }
+
+    /// Makes a view that shows nothing of the model, to draw a legend or a note on, at full size.
+    pub fn add_empty_view(&mut self, level: &str, name: &str) -> Option<String> {
+        let path = self.add_plan_of(level, PlanKind::Floor, "")?;
+        let plan = self.plans.iter_mut().find(|p| p.path == path)?;
+        plan.presentation = serde_json::json!({"legend": {}, "grids": false, "section_marks": false});
+        (plan.scale, plan.crop) = (1.0, Some(([0.0; 2], [0.2, 0.15])));
+        let taken = |n: &str| self.plans.iter().any(|p| p.path != path && same_name(&p.name, n));
+        let name = std::iter::once(name.to_string()).chain((2..).map(|n| format!("{name} ({n})"))).find(|n| !taken(n))?;
+        self.set_view_name(&path, &name);
+        Some(path)
+    }
+
     /// Makes a section or elevation along `from` → `to` (at least 10 cm long), looking `depth`
     /// beyond it, and gives its path.
     pub fn add_section_of(&mut self, kind: SectionKind, name: &str, from: [f64; 2], to: [f64; 2], depth: f64) -> Option<String> {
@@ -83,7 +248,7 @@ impl Document {
             return None;
         }
         let path = self.new_path("section", name);
-        self.sections.push(SectionView { path: path.clone(), name: name.to_string(), kind, from, to, depth, scale: SHEET_SCALE, drawing: None, presentation: Value::Null, dimensions: Vec::new(), notes: Vec::new(), lines: Vec::new(), line_types: Vec::new(), ty: None, shapes: Vec::new(), fills: Vec::new(), crop: None, discipline: None, layers: LayerSwitches::new(), hidden: Arc::default() });
+        self.sections.push(SectionView { path: path.clone(), name: name.to_string(), kind, from, to, depth, scale: SHEET_SCALE, drawing: None, presentation: Value::Null, dimensions: Vec::new(), notes: Vec::new(), labels: Vec::new(), lines: Vec::new(), line_types: Vec::new(), ty: None, shapes: Vec::new(), fills: Vec::new(), crop: None, discipline: None, layers: LayerSwitches::new(), hidden: Arc::default(), own: OwnMarks::default() });
         Some(path)
     }
 
@@ -158,6 +323,7 @@ impl Document {
 
     /// Removes a section or elevation, and it from the sheets.
     pub fn remove_section(&mut self, path: &str) -> bool {
+        self.set_aside(path);
         let before = self.sections.len();
         self.sections.retain(|s| s.path != path);
         self.drop_orphan_plans();
@@ -222,6 +388,7 @@ impl Document {
 
     /// Removes the 3D view at `path`.
     pub fn remove_view_3d(&mut self, path: &str) -> bool {
+        self.set_aside(path);
         let before = self.views_3d.len();
         self.views_3d.retain(|v| v.path != path);
         self.views_3d.len() < before
@@ -300,6 +467,9 @@ impl Document {
             PileLegendField::Advice => legend["advice"] = value.into(),
             PileLegendField::Execution => legend["execution"] = value.into(),
             PileLegendField::Datum => legend["datum"] = value.into(),
+            PileLegendField::Layout => {
+                if value.is_empty() { legend.as_object_mut().map(|l| l.remove("layout")); } else { legend["layout"] = value.into(); }
+            }
             PileLegendField::Cutoff(key) | PileLegendField::Foot(key) | PileLegendField::Uncut(key) => {
                 if !legend["rows"].as_array().into_iter().flatten().any(|r| r["key"].as_str() == Some(key.as_str())) { return false; }
                 let property = match field { PileLegendField::Foot(_) => "foot", PileLegendField::Uncut(_) => "uncut", _ => "cutoffs" };
@@ -384,6 +554,15 @@ impl Document {
         }
     }
 
+    /// Takes these elements out of the lists of piles of the legends: they are piles no longer.
+    pub fn leave_out_of_legends(&mut self, ids: &[u64]) {
+        for plan in &mut self.plans {
+            if let Some(listed) = plan.presentation.pointer_mut("/legend/elementIds").and_then(|v| v.as_array_mut()) {
+                listed.retain(|v| v.as_u64().is_none_or(|id| !ids.contains(&id)));
+            }
+        }
+    }
+
     /// Gives every floor plan what it says and draws by itself: `of` makes them for a plan.
     pub fn set_plan_tags(&mut self, of: impl Fn(&mut PlanView) -> (Vec<Note>, Vec<[[f64; 2]; 2]>)) {
         for p in &mut self.plans {
@@ -393,6 +572,7 @@ impl Document {
             p.symbol_fills.clear();
             p.corner_labels = false;
             p.office_symbol_lines = 0;
+            p.symbol_pens.clear();
             (p.tags, p.symbols) = of(p);
             // what its colour scheme says stays
             let legend = p.scheme_notes.clone();
@@ -433,11 +613,53 @@ impl Document {
         true
     }
 
+    /// Gives every section and elevation what it says and draws by itself: `of` makes it.
+    pub fn set_section_marks(&mut self, of: impl Fn(&SectionView) -> OwnMarks) {
+        for s in &mut self.sections {
+            s.own = of(s);
+        }
+    }
+
+    /// How far the texts and lines of a view reach: its crop, and for a detail the room round it
+    /// where its dimensions and texts stand.
+    pub fn marks_crop(&self, path: &str) -> Option<([f64; 2], [f64; 2])> {
+        let (lo, hi) = self.view_marks(path)?.1?;
+        let room = &self.view_presentation(path)["workshop"]["room"];
+        let by = |i: usize| room[i].as_f64().filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(0.0);
+        Some(([lo[0] - by(0), lo[1] - by(1)], [hi[0] + by(2), hi[1] + by(3)]))
+    }
+
     /// The regions of a view filled in one colour that are no model, drawn under its lines.
     pub fn view_fills(&self, path: &str) -> impl Iterator<Item = &Fill> {
         let plan = self.plan(path);
         let authored = plan.map(|p| p.fills.as_slice()).or_else(|| self.section(path).map(|s| s.fills.as_slice())).unwrap_or_default();
-        authored.iter().chain(plan.into_iter().flat_map(|p| p.scheme_fills.iter().chain(&p.symbol_fills)))
+        let own = self.section(path).map(|s| s.own.fills.as_slice()).unwrap_or_default();
+        authored.iter().chain(own).chain(plan.into_iter().flat_map(|p| p.scheme_fills.iter().chain(&p.symbol_fills)))
+    }
+
+    /// The regions of a view filled by hand: the first of [`Document::view_fills`].
+    pub fn own_fills(&self, path: &str) -> &[Fill] {
+        self.plan(path).map(|p| p.fills.as_slice()).or_else(|| self.section(path).map(|s| s.fills.as_slice())).unwrap_or_default()
+    }
+
+    /// Puts `fill` in place of region `k` filled by hand on a view, or takes that away (`None`):
+    /// whether that changed anything.
+    pub fn set_fill(&mut self, path: &str, k: usize, fill: Option<Fill>) -> bool {
+        if self.own_fills(path).get(k).is_none_or(|now| Some(now) == fill.as_ref()) {
+            return false;
+        }
+        let fills = match self.plans.iter_mut().find(|p| p.path == path) {
+            Some(plan) => &mut plan.fills,
+            None => match self.sections.iter_mut().find(|s| s.path == path) {
+                Some(section) => &mut section.fills,
+                None => return false,
+            },
+        };
+        match fill {
+            Some(fill) => fills[k] = fill,
+            None => drop(fills.remove(k)),
+        }
+        true
     }
 
     /// The colour scheme of a floor plan: what its rooms or areas are filled by.
@@ -471,6 +693,12 @@ impl Document {
     }
 
     /// Store drawing overrides alongside the existing crop, symbols and source metadata.
+    /// Whether the lines of view `path` leave room for the texts on it: on a structural plan, where
+    /// nearly every text stands on beams and grid lines.
+    pub fn clears_texts(&self, path: &str) -> bool {
+        self.plan(path).is_some_and(|p| p.kind == super::PlanKind::Structural && !p.presentation["schedule"].is_object() && !p.presentation["legend"].is_object())
+    }
+
     pub fn set_view_presentation(&mut self, path: &str, value: Value) -> bool {
         let target = if let Some(plan) = self.plans.iter_mut().find(|p| p.path == path) {
             &mut plan.presentation
@@ -505,6 +733,12 @@ impl Document {
         let mut pens: Vec<_> = starts.iter().enumerate().map(|(i, &(at, rgb, width))| (at..starts.get(i+1).map_or(count, |p| p.0), rgb, width)).collect();
         if let Some(plan) = self.plan(path).filter(|p| p.office_symbol_lines > 0) {
             pens.push((count..count + plan.office_symbol_lines, [0,0,0], 0.18));
+        } else if let Some(own) = self.plan(path).map(|p| &p.symbol_pens).or_else(|| self.section(path).map(|s| &s.own.pens)) {
+            let mut from = count;
+            for &(lines, colour, width) in own {
+                pens.push((from..from + lines, colour, width));
+                from += lines;
+            }
         }
         pens
     }

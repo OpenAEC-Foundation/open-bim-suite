@@ -8,7 +8,7 @@
 use crate::ext::validator::*;
 use crate::panel::{field, Side};
 use crate::app::{App, Message};
-use crate::collab::rules::{matches, SelectionSet, Takeoff};
+use crate::collab::rules::{value_matches, Amount, SelectionSet, Takeoff, BETWEEN_CLASSES};
 use crate::explode::UnitOwner;
 use crate::model::{Model, Schedule, ScheduleRow};
 use crate::selection::Pickable;
@@ -22,6 +22,42 @@ use openaec_ui::Language;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
+/// The most values of a property that get a column of their own in a takeoff; the values with the
+/// fewest elements then share one.
+const MOST_ACROSS: usize = 30;
+
+/// The most bars under a takeoff; the longest go first.
+const MOST_BARS: usize = 20;
+
+/// The rows of a takeoff as bars, the longest first: which row, what it is of, the text of the
+/// amount in `column` and the amount itself.
+pub fn takeoff_bars(schedule: &Schedule, leading: usize, column: usize) -> Vec<(usize, String, String, f32)> {
+    let mut bars: Vec<(usize, String, String, f32)> = schedule.rows.iter().enumerate().filter(|(_, r)| !r.total).filter_map(|(k, r)| {
+        let said = r.cells.get(column)?.clone()?;
+        // (a star says that not every element was closed)
+        let amount = said.trim_end_matches([' ', '*']).parse::<f32>().ok().filter(|v| *v > 0.0)?;
+        Some((k, r.cells.iter().take(leading).flatten().map(String::as_str).collect::<Vec<_>>().join(" · "), said, amount))
+    }).collect();
+    bars.sort_by(|a, b| b.3.total_cmp(&a.3));
+    bars
+}
+
+/// What the cells of a takeoff may say, to choose from.
+fn amount_choices(l: Language) -> &'static [AmountChoice] {
+    const NL: [AmountChoice; 4] = [AmountChoice(Amount::Count, "Aantal"), AmountChoice(Amount::Length, "Lengte (m)"), AmountChoice(Amount::Area, "Oppervlak (m²)"), AmountChoice(Amount::Volume, "Volume (m³)")];
+    const EN: [AmountChoice; 4] = [AmountChoice(Amount::Count, "Count"), AmountChoice(Amount::Length, "Length (m)"), AmountChoice(Amount::Area, "Area (m²)"), AmountChoice(Amount::Volume, "Volume (m³)")];
+    if l == Language::Dutch { &NL } else { &EN }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct AmountChoice(Amount, &'static str);
+
+impl std::fmt::Display for AmountChoice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.1)
+    }
+}
+
 /// The properties every element has: its model, its layer, its class.
 pub const MODEL: &str = "@model";
 pub const LAYER: &str = "@layer";
@@ -32,6 +68,12 @@ pub const TYPE: &str = "@type";
 /// The material, whatever the file calls it: `Material`, else the first property whose name
 /// says material (`Pset_Pieters.Materiaal`, `Materials`), else the material of its layer.
 pub const MATERIAL: &str = "@material";
+
+/// The classes the IFC file itself gives the element or its type, their code first.
+pub const IN_FILE: &str = "@classes-in-file";
+
+/// The groups, systems and zones the IFC file puts the element in, itself or by what holds it.
+pub const GROUPS: &str = "@groups-in-file";
 
 /// The material of an element by its properties, as [`MATERIAL`] reads it.
 pub(crate) fn material_of(props: &str) -> Option<String> {
@@ -48,6 +90,13 @@ pub(crate) fn material_of(props: &str) -> Option<String> {
             k.contains("material") || k.contains("materiaal") || k.contains("materiau") || k.contains("werkstoff")
         })
         .find_map(|(_, v)| v.as_str().map(str::to_string).filter(|v| !v.trim().is_empty()))
+}
+
+/// A colour as BCF writes it: `RRGGBB` or `AARRGGBB`, hexadecimal.
+fn colour_of_hex(written: &str) -> Option<[u8; 3]> {
+    let hex = written.trim().trim_start_matches('#');
+    let n = u32::from_str_radix(hex, 16).ok().filter(|_| matches!(hex.len(), 6 | 8))?;
+    Some([(n >> 16) as u8, (n >> 8) as u8, n as u8])
 }
 
 /// The colour of the elements without the value coloured by.
@@ -163,6 +212,14 @@ pub impl App {
                 (!bare.is_empty()).then(|| bare.to_string())
             }),
             MATERIAL => material_of(props),
+            IN_FILE => {
+                let classes: Vec<String> = self.facts_source().classes(id).into_iter().map(|(_, class)| class).filter(|c| !c.trim().is_empty()).collect();
+                (!classes.is_empty()).then(|| classes.join(BETWEEN_CLASSES))
+            }
+            GROUPS => {
+                let groups: Vec<String> = self.facts_source().groups(id).into_iter().filter(|g| !g.trim().is_empty()).collect();
+                (!groups.is_empty()).then(|| groups.join(BETWEEN_CLASSES))
+            }
             k if k.starts_with(crate::classify::CLASSIFICATION) => self.class_value(id, k),
             _ => prop_value(props, key).filter(|v| !v.trim().is_empty()),
         }
@@ -202,6 +259,10 @@ pub impl App {
         let classified: Vec<Key> = self.collab.rules().map_or_else(Vec::new, |r| r.classifications.iter().map(|c| key(&crate::classify::key_of(&c.name), &format!("{}: {}", l.text("Classificatie", "Classification"), c.name))).collect());
         self.collab.inform.keys = [key("", "—"), key(MODEL, l.text("Model", "Model")), key(LAYER, l.text("Laag", "Layer")), key(CLASS, l.text("Klasse", "Class")), key(TYPE, l.text("Type", "Type")), key(MATERIAL, l.text("Materiaal", "Material"))]
             .into_iter()
+            // what the files say themselves, where one is open that can
+            .chain(self.models.iter().any(|e| e.model.project.facts.is_some()).then(|| {
+                [key(IN_FILE, l.text("Classificatie in het bestand (IFC)", "Classification in the file (IFC)")), key(GROUPS, l.text("Groep, systeem of zone (IFC)", "Group, system or zone (IFC)"))]
+            }).into_iter().flatten())
             .chain(classified)
             .chain(found.into_iter().map(|(k, _)| key(&k, &k)))
             .collect();
@@ -216,6 +277,7 @@ pub impl App {
     /// Colours the model by property `key` (none: as it is): a colour for each value, the most
     /// common first, grey for the elements without one.
     fn colour_by(&mut self, key: &str) {
+        self.collab.inform.of_viewpoint = false;
         self.collab.inform.colour_by = key.to_string();
         let mut legend: Vec<LegendRow> = Vec::new();
         let mut painted = HashMap::new();
@@ -226,7 +288,8 @@ pub impl App {
             let mut ids: Vec<Vec<u64>> = vec![Vec::new(); classification.classes.len()];
             let mut without = Vec::new();
             for (id, _) in Self::inform_elements(&model) {
-                match sorted.get(&id) {
+                // one with more classes is shown in the first of them
+                match sorted.get(&id).and_then(|took| took.first()) {
                     Some(&(c, _)) => ids[c].push(id),
                     None => without.push(id),
                 }
@@ -266,22 +329,67 @@ pub impl App {
         self.update_units();
     }
 
+    /// Gives the elements an issue's viewpoint names the colours it gives them (hexadecimal, as
+    /// BCF writes them), and takes those of the viewpoint shown before away. One without colours
+    /// leaves what the user coloured by a property as it is.
+    fn colour_as_viewpoint(&mut self, coloring: &[(String, Vec<u64>)]) {
+        let mut legend: Vec<LegendRow> = Vec::new();
+        for (written, ids) in coloring {
+            let Some(color) = colour_of_hex(written).filter(|_| !ids.is_empty()) else { continue };
+            match legend.iter_mut().find(|row| row.color == color) {
+                Some(row) => row.ids.extend(ids),
+                None => legend.push(LegendRow { value: format!("#{:02X}{:02X}{:02X}", color[0], color[1], color[2]), color, ids: ids.clone() }),
+            }
+        }
+        let state = &mut self.collab.inform;
+        if legend.is_empty() && !state.of_viewpoint {
+            return;
+        }
+        state.of_viewpoint = !legend.is_empty();
+        state.colour_by.clear();
+        state.painted = Arc::new(legend.iter().flat_map(|row| row.ids.iter().map(|&id| (id, row.color))).collect());
+        state.legend = legend;
+        self.update_units();
+    }
+
+    /// The colours the model shows, each with its elements: for the viewpoint of an issue. None
+    /// of a model with so many that they do not belong in an issue.
+    fn colours_shown(&self) -> Vec<([u8; 3], Vec<u64>)> {
+        const MOST: usize = 5000;
+        let painted = &self.collab.inform.painted;
+        if painted.len() > MOST {
+            return Vec::new();
+        }
+        let mut out: Vec<([u8; 3], Vec<u64>)> = Vec::new();
+        for (&id, &color) in painted.iter() {
+            match out.iter_mut().find(|(c, _)| *c == color) {
+                Some((_, ids)) => ids.push(id),
+                None => out.push((color, vec![id])),
+            }
+        }
+        out.iter_mut().for_each(|(_, ids)| ids.sort_unstable());
+        out.sort();
+        out
+    }
+
     /// The look of each unit when the model is coloured by a property: its value's colour, the
-    /// elements without a value grey and see-through. None when it is not coloured.
+    /// elements without a value grey and see-through (coloured by a viewpoint: as they are).
+    /// None when it is not coloured.
     fn painted_looks_impl(&self, units: usize, owner: impl Fn(usize) -> Option<UnitOwner>) -> Option<Vec<[f32; 4]>> {
         let painted = &self.collab.inform.painted;
         if painted.is_empty() {
             return None;
         }
+        let rest = |pack: f32| if self.collab.inform.of_viewpoint { [0.0; 4] } else { [pack, 0.0, 0.6, 0.0] };
         let pack = |[r, g, b]: [u8; 3]| ((u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b)) + 1) as f32;
         Some(
             (0..units)
                 .map(|u| match owner(u).filter(|_| u > 0) {
                     Some(UnitOwner::Element(id)) => match painted.get(&id) {
                         Some(&c) => [pack(c), 0.0, 0.0, 0.0],
-                        None => [pack(NONE), 0.0, 0.6, 0.0],
+                        None => rest(pack(NONE)),
                     },
-                    _ if u > 0 => [pack(NONE), 0.0, 0.6, 0.0],
+                    _ if u > 0 => rest(pack(NONE)),
                     _ => [0.0; 4],
                 })
                 .collect(),
@@ -293,7 +401,7 @@ pub impl App {
         let Some(model) = self.model.clone() else { return Vec::new() };
         let elements = Self::inform_elements(&model);
         if !set.property.is_empty() {
-            return elements.into_iter().filter(|&(id, layer)| self.inform_value(&model, id, layer, &set.property).is_some_and(|v| matches(&set.value, &v))).map(|(id, _)| id).collect();
+            return elements.into_iter().filter(|&(id, layer)| self.inform_value(&model, id, layer, &set.property).is_some_and(|v| value_matches(&set.property, &set.value, &v))).map(|(id, _)| id).collect();
         }
         let wanted: HashSet<&str> = set.keys.iter().map(String::as_str).collect();
         elements.into_iter().map(|(id, _)| id).filter(|&id| wanted.contains(lasting_key(&model, id).as_str())).collect()
@@ -311,7 +419,7 @@ pub impl App {
                 let class = self.inform_value(&model, id, layer, CLASS).unwrap_or_default();
                 takeoff.take.takes_element(id, &file(id), &model.layers[layer].name, &class)
             })
-            .filter(|&(id, layer)| takeoff.property.is_empty() || self.inform_value(&model, id, layer, &takeoff.property).is_some_and(|v| matches(&takeoff.value, &v)))
+            .filter(|&(id, layer)| takeoff.property.is_empty() || self.inform_value(&model, id, layer, &takeoff.property).is_some_and(|v| value_matches(&takeoff.property, &takeoff.value, &v)))
             .collect();
         // each element's quantities, once
         let measure = |id: u64| -> (f32, f32, Option<f32>) {
@@ -339,6 +447,61 @@ pub impl App {
             groups.entry(key).or_default().push(id);
         }
         let number = |v: f32, places: usize| format!("{v:.places$}");
+        let name = if takeoff.name.trim().is_empty() { l.text("Uittrekstaat", "Takeoff").to_string() } else { takeoff.name.trim().to_string() };
+        if !takeoff.across.is_empty() {
+            // each element's value and amount, once
+            let value: HashMap<u64, String> = taken.iter().map(|&(id, layer)| (id, self.inform_value(&model, id, layer, &takeoff.across).filter(|v| !v.is_empty()).unwrap_or_else(|| "—".to_string()))).collect();
+            let amount: HashMap<u64, Option<f32>> = taken.iter().map(|&(id, _)| (id, match takeoff.shows {
+                Amount::Count => Some(1.0),
+                Amount::Length => Some(measure(id).0),
+                Amount::Area => Some(measure(id).1),
+                Amount::Volume => measure(id).2,
+            })).collect();
+            let mut many: BTreeMap<&str, usize> = BTreeMap::new();
+            value.values().for_each(|v| *many.entry(v).or_default() += 1);
+            let mut heads: Vec<&str> = many.keys().copied().collect();
+            let rest = l.text("Overige", "Other");
+            if heads.len() > MOST_ACROSS {
+                heads.sort_by_key(|v| std::cmp::Reverse(many[v]));
+                heads.truncate(MOST_ACROSS);
+                heads.sort_unstable();
+                heads.push(rest);
+            }
+            let column: HashMap<&str, usize> = heads.iter().enumerate().map(|(k, v)| (*v, k)).collect();
+            // the cells of some elements: one per value, and all together
+            let summed = |ids: &[u64]| -> Vec<Option<String>> {
+                let mut sums = vec![(0usize, 0.0f32, true); heads.len() + 1];
+                for id in ids {
+                    let at = column.get(value[id].as_str()).copied().unwrap_or(heads.len() - 1);
+                    for k in [at, heads.len()] {
+                        sums[k].0 += 1;
+                        sums[k].1 += amount[id].unwrap_or(0.0);
+                        sums[k].2 &= amount[id].is_some();
+                    }
+                }
+                sums.into_iter().map(|(n, sum, whole)| Some(match takeoff.shows {
+                    _ if n == 0 => String::new(),
+                    Amount::Count => n.to_string(),
+                    Amount::Volume => format!("{}{}", number(sum, 3), if whole { "" } else { " *" }),
+                    _ => number(sum, 2),
+                })).collect()
+            };
+            let leading = takeoff.group_by.len().max(1);
+            columns.truncate(leading);
+            columns.extend(heads.iter().map(|v| v.to_string()));
+            columns.push(l.text("Totaal", "Total").to_string());
+            let mut rows: Vec<ScheduleRow> = Vec::new();
+            for (key, ids) in groups {
+                let mut cells: Vec<Option<String>> = key.into_iter().take(leading).map(|v| Some(if v.is_empty() { "—".to_string() } else { v })).collect();
+                cells.extend(summed(&ids));
+                rows.push(ScheduleRow { cells, images: Vec::new(), elements: ids, total: false });
+            }
+            let all: Vec<u64> = taken.iter().map(|e| e.0).collect();
+            let mut cells: Vec<Option<String>> = (0..leading).map(|k| Some(if k == 0 { l.text("Totaal", "Total").to_string() } else { String::new() })).collect();
+            cells.extend(summed(&all));
+            rows.push(ScheduleRow { cells, images: Vec::new(), elements: all, total: true });
+            return Some(Schedule { name: name.clone(), title: name, columns, rows, computed: true });
+        }
         let mut rows = Vec::new();
         let mut total = (0usize, 0.0f32, 0.0f32, 0.0f32, true);
         for (key, ids) in groups {
@@ -362,7 +525,6 @@ pub impl App {
         let mut cells: Vec<Option<String>> = (0..leading).map(|k| Some(if k == 0 { l.text("Totaal", "Total").to_string() } else { String::new() })).collect();
         cells.extend([Some(total.0.to_string()), Some(number(total.1, 2)), Some(number(total.2, 2)), Some(if total.4 { number(total.3, 3) } else { format!("{} *", number(total.3, 3)) })]);
         rows.push(ScheduleRow { cells, images: Vec::new(), elements: taken.iter().map(|e| e.0).collect(), total: true });
-        let name = if takeoff.name.trim().is_empty() { l.text("Uittrekstaat", "Takeoff").to_string() } else { takeoff.name.trim().to_string() };
         Some(Schedule { name: name.clone(), title: name, columns, rows, computed: true })
     }
 
@@ -480,6 +642,9 @@ pub impl App {
                     group.push(key.key);
                 }
             }
+            Event::TakeoffAcross(key) => self.collab.inform.draft.across = key.key,
+            Event::TakeoffShows(amount) => self.collab.inform.draft.shows = amount,
+            Event::TakeoffBars(amount) => self.collab.inform.bars_of = amount,
             Event::MakeTakeoff => {
                 let draft = self.collab.inform.draft.clone();
                 return self.show_takeoff(&draft);
@@ -577,6 +742,12 @@ pub impl App {
                     for g in a.get("group_by").and_then(|v| v.as_array()).into_iter().flatten().filter_map(|g| g.as_str()).take(2) {
                         draft.group_by.push(key_named(self, g)?.key);
                     }
+                    if let Some(across) = text("across") {
+                        draft.across = key_named(self, &across)?.key;
+                    }
+                    if let Some(shows) = text("shows") {
+                        draft.shows = serde_json::from_value(json!(shows.to_lowercase())).map_err(|_| format!("shows: count, length, area or volume, not {shows}"))?;
+                    }
                     self.collab.inform.draft = draft;
                     if text("action").as_deref() == Some("keep") {
                         let _ = self.inform_handle(Event::KeepTakeoff);
@@ -606,13 +777,15 @@ pub impl App {
             w::heading(look, l.text("Inkleuren op eigenschap", "Colour by property"), 13.0),
             row![
                 container(w::select_named(look, l.text("Kleuren op", "Colour by"), &state.keys, picked, move |k: Key| go(Event::ColourBy(k)), D::Compact)).width(Length::Fill),
-                w::button(look, l.text("Uit", "Off"), K::Quiet, D::Compact, None, (!state.colour_by.is_empty()).then(|| go(Event::ColourBy(Key { key: String::new(), label: String::new() })))),
+                w::button(look, l.text("Uit", "Off"), K::Quiet, D::Compact, None, (!state.colour_by.is_empty() || state.of_viewpoint).then(|| go(Event::ColourBy(Key { key: String::new(), label: String::new() })))),
             ]
             .spacing(4)
             .align_y(Alignment::Center),
         ]
         .spacing(4);
-        if state.colour_by.is_empty() {
+        if state.of_viewpoint {
+            out = out.push(w::secondary(look, l.text("De kleuren zijn die van het gekozen issue.", "The colours are those of the issue picked.")));
+        } else if state.colour_by.is_empty() {
             out = out.push(w::secondary(look, l.text("Kies een eigenschap: elk element krijgt de kleur van zijn waarde.", "Choose a property: each element takes the colour of its value.")));
         }
         for (k, row) in state.legend.iter().enumerate().take(200) {
@@ -710,6 +883,20 @@ pub impl App {
             let title = if k == 0 { l.text("Groeperen op", "Group by") } else { l.text("en dan op", "then by") };
             out = out.push(row![label(title), container(w::select_named(look, title, &state.keys, now, move |key: Key| go(Event::TakeoffGroup(k, key)), D::Compact)).width(Length::Fill)].spacing(4).align_y(Alignment::Center));
         }
+        // a column per value of a property, with one amount under them
+        let across = key_of(&draft.across).or_else(|| key_of(""));
+        let choices = amount_choices(l);
+        let shows = choices.iter().find(|c| c.0 == draft.shows).copied();
+        let mut line = row![
+            label(l.text("Kolom per", "A column per")),
+            container(w::select_named(look, l.text("Kolom per", "A column per"), &state.keys, across, move |key: Key| go(Event::TakeoffAcross(key)), D::Compact)).width(Length::FillPortion(3)),
+        ]
+        .spacing(4)
+        .align_y(Alignment::Center);
+        if !draft.across.is_empty() {
+            line = line.push(container(w::select_named(look, l.text("In de cellen", "In the cells"), choices, shows, move |c: AmountChoice| go(Event::TakeoffShows(c.0)), D::Compact)).width(Length::FillPortion(2)));
+        }
+        out = out.push(line);
         out = out.push(
             row![
                 w::button(look, l.text("Staat maken", "Make takeoff"), K::Primary, D::Compact, None, self.model.is_some().then(|| go(Event::MakeTakeoff))),
@@ -722,6 +909,7 @@ pub impl App {
             "Lengte is de langste zijde, oppervlak het grootste vlak naar één kant (zijkant van een wand, bovenkant van een vloer), volume alleen van gesloten elementen (* waar niet alle elementen gesloten zijn).",
             "Length is the longest side, area the largest face turned one way (a wall's side, a slab's top), volume only of closed elements (* where not all elements are closed).",
         )));
+        out = out.push(self.takeoff_chart(look, l));
         let kept = self.collab.rules().map(|r| r.takeoffs.as_slice()).unwrap_or(&[]);
         if !kept.is_empty() {
             out = out.push(w::divider(look)).push(w::heading(look, l.text("In de regelset", "In the rule set"), 13.0));
@@ -739,11 +927,61 @@ pub impl App {
         }
         out.into()
     }
+
+    /// The rows of the takeoff made last as bars, the longest first; a click on one selects its
+    /// elements, as a click on its row in the table does.
+    fn takeoff_chart<'a>(&'a self, look: Look, l: Language) -> Element<'a, Message> {
+        let state = &self.collab.inform;
+        let named_as = if state.draft.name.trim().is_empty() { l.text("Uittrekstaat", "Takeoff") } else { state.draft.name.trim() };
+        let Some((index, schedule)) = self.schedules.iter().enumerate().find(|(_, s)| s.computed && s.name == named_as) else { return Space::new().into() };
+        let choices = amount_choices(l);
+        // the headings of the table say what it was made of, whatever is chosen since
+        let of = choices.iter().position(|c| c.0 == state.bars_of).unwrap_or(0);
+        let plain = schedule.columns.len() > 4 && schedule.columns[schedule.columns.len() - 3] == choices[1].1;
+        let (leading, column_of) = if plain { (schedule.columns.len() - 4, schedule.columns.len() - 4 + of) } else { (state.draft.group_by.len().max(1), schedule.columns.len() - 1) };
+        let bars = takeoff_bars(schedule, leading, column_of);
+        let Some(most) = bars.first().map(|b| b.3) else { return Space::new().into() };
+        let mut head = row![w::heading(look, l.text("Grafiek", "Chart"), 13.0), Space::new().width(Length::Fill)].spacing(6).align_y(Alignment::Center);
+        head = if plain {
+            head.push(container(w::select_named(look, l.text("Grafiek van", "Chart of"), choices, choices.get(of).copied(), move |c: AmountChoice| Message::Collab(crate::panel::Event::Inform(Event::TakeoffBars(c.0))), D::Compact)).width(130))
+        } else {
+            head.push(w::secondary(look, schedule.columns[column_of].clone()))
+        };
+        let mut out = column![w::divider(look), head].spacing(4);
+        let accent = look.color.accent;
+        let p = self.theme.palette();
+        for (k, name, said, amount) in bars.iter().take(MOST_BARS).cloned() {
+            let share = ((amount / most) * 1000.0).round().clamp(1.0, 1000.0) as u16;
+            let mut bar = row![container(Space::new()).width(Length::FillPortion(share)).height(10).style(move |_| container::Style { background: Some(accent.into()), border: iced::border::rounded(2), ..Default::default() })];
+            if share < 1000 {
+                bar = bar.push(Space::new().width(Length::FillPortion(1000 - share)));
+            }
+            let line = column![
+                row![w::body(look, name.clone()).width(Length::Fill), w::secondary(look, said.clone())].spacing(6),
+                bar.width(Length::Fill),
+            ]
+            .spacing(2);
+            out = out.push(named(button(line).width(Length::Fill).padding([3, 6]).style(move |_, s| p.row_button(s)).on_press(Message::ScheduleRow(index, k)), Node::new(Role::Row, format!("{name}: {said}"))));
+        }
+        if bars.len() > MOST_BARS {
+            out = out.push(w::secondary(look, format!("+ {} {}", bars.len() - MOST_BARS, l.text("rijen in de tabel", "rows in the table"))));
+        }
+        out.into()
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_bars_of_a_takeoff_go_from_long_to_short_without_its_total() {
+        let row = |cells: [&str; 3], total: bool| ScheduleRow { cells: cells.iter().map(|c| Some(c.to_string())).collect(), total, ..Default::default() };
+        let table = Schedule { name: "T".into(), title: "T".into(), columns: vec!["Class".into(), "Count".into(), "Volume (m³)".into()], rows: vec![row(["Wall", "2", "2.400"], false), row(["Slab", "1", "7.500 *"], false), row(["Door", "3", ""], false), row(["Total", "6", "9.900 *"], true)], computed: true };
+        let bars = takeoff_bars(&table, 1, 2);
+        assert_eq!(bars.iter().map(|b| (b.0, b.1.as_str(), b.3)).collect::<Vec<_>>(), [(1, "Slab", 7.5), (0, "Wall", 2.4)], "what has no amount has no bar");
+        assert_eq!(takeoff_bars(&table, 1, 1)[0].1, "Door");
+    }
 
     #[test]
     fn neighbouring_values_get_colours_apart() {

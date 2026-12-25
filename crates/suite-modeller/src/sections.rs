@@ -28,6 +28,7 @@ pub impl App {
         self.cuts.remove(path);
         self.cut_epoch += 1;
         self.follow_dimensions();
+        self.tag_plans();
     }
 
     /// The path of the section at place `index` among the document's.
@@ -43,7 +44,7 @@ pub impl App {
         }
     }
 
-    /// Enter in the depth field of the picked section's mark: the metres typed.
+    /// Enter in the depth field of the picked section's mark: the length typed.
     fn apply_section_depth(&mut self) {
         let Some(text) = self.modeller.section_depth.take() else { return };
         let Some(path) = (match self.mark_pick {

@@ -22,6 +22,20 @@ pub mod tests {
         (s[0][0] - s[1][0]).hypot(s[0][1] - s[1][1])
     }
 
+    /// The rows of the table `of` ("element", "bars") on the drawings, each its cells in a line.
+    fn table(app: &App, of: &str) -> Vec<String> {
+        let plan = app.document.plans().iter().find(|p| p.presentation["schedule"]["of"] == of).expect("the table");
+        let mut rows: Vec<(i64, String)> = Vec::new();
+        for n in &plan.tags {
+            let y = (n.at[1] * 1e6).round() as i64;
+            match rows.iter_mut().find(|(at, _)| *at == y) {
+                Some((_, row)) => *row += &format!(" | {}", n.text),
+                None => rows.push((y, n.text.clone())),
+            }
+        }
+        rows.into_iter().map(|(_, row)| row).collect()
+    }
+
     fn wall() -> Shape {
         Shape::Planar(PlanarDef {
             form: PlanarForm::Wall { start: DVec2::new(1.0, 2.0), end: DVec2::new(7.0, 2.0), base: 0.0, height: 3.0 },
@@ -65,6 +79,91 @@ pub mod tests {
     }
 
     #[test]
+    fn several_elements_give_a_sheet_for_every_mark_with_its_amount_and_its_weight() {
+        let mut app = App::default();
+        app.new_model("Level 0");
+        let mut beam = |y: f64, long: f64, mark: &str| {
+            let shape = Shape::Linear(LinearDef { role: Default::default(), start: DVec3::new(0.0, y, 3.0), end: DVec3::new(long, y, 3.0), profile: ProfileDef::Rectangle { width: 0.4, height: 0.5 }, roll: 0.0 });
+            let id = app.add_element("Beam", None, shape).unwrap();
+            let mut e = app.modeller.model.get(id).unwrap().clone();
+            (e.mark, e.grade) = (Some(mark.into()), Some("C45/55".into()));
+            app.modeller.model.edit_connected(vec![e], &[]).unwrap();
+            id
+        };
+        let ids = [beam(0.0, 5.0, "B1"), beam(4.0, 6.0, "B2"), beam(8.0, 5.0, "B1")];
+        app.show_modelled();
+        app.select_modelled_all(&ids);
+        assert_eq!(app.pieces_to_draw().len(), 2);
+        let _ = app.update(Message::ElementDrawing(Language::English));
+        let names: Vec<&str> = app.document.sheets().iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["Element drawing B1", "Element drawing B2"]);
+        let said: Vec<&str> = app.document.sections().iter().find(|s| s.name.ends_with("B1")).unwrap().notes.iter().map(|n| n.text.as_str()).collect();
+        // 5 x 0,4 x 0,5 m of concrete
+        assert!(said.contains(&"Mark: B1 · 2×") && said.contains(&"Weight: 2500 kg"), "{said:?}");
+    }
+
+    #[test]
+    fn several_members_get_one_strength_class_on_enter_as_one_step() {
+        use crate::app::kinds::modeller::element_props::ElementField;
+        let mut app = App::default();
+        app.new_model("Level 0");
+        let ids = [0.0, 4.0, 8.0].map(|y| {
+            let shape = Shape::Linear(LinearDef { role: Default::default(), start: DVec3::new(0.0, y, 3.0), end: DVec3::new(5.0, y, 3.0), profile: ProfileDef::Rectangle { width: 0.4, height: 0.5 }, roll: 0.0 });
+            app.add_element("Beam", None, shape).unwrap()
+        });
+        app.show_modelled();
+        app.select_modelled_all(&ids);
+        app.keep_model_history();
+        let grades = |app: &App| ids.map(|id| app.modeller.model.get(id).unwrap().grade.clone());
+        let before = grades(&app);
+        for typed in ["C4", "C45/5", "C45/55"] {
+            let _ = app.update(Message::ElementField(ElementField::Grade, typed.into()));
+            assert_eq!(grades(&app), before, "not before Enter");
+        }
+        let _ = app.update(Message::ElementFieldDone);
+        assert_eq!((grades(&app), app.selected_modelled().len()), ([(); 3].map(|_| Some("C45/55".to_string())), 3));
+        let _ = app.update(Message::Undo);
+        assert_eq!(grades(&app), before, "one step");
+    }
+
+    #[test]
+    fn the_sheet_of_a_reinforced_mark_counts_its_bars_from_one_in_a_table() {
+        let mut app = App::default();
+        app.new_model("Level 0");
+        let mut last = None;
+        for (y, mark) in [(0.0, "B1"), (4.0, "B2")] {
+            let shape = Shape::Linear(LinearDef { role: Default::default(), start: DVec3::new(0.0, y, 3.0), end: DVec3::new(7.0, y, 3.0), profile: ProfileDef::Rectangle { width: 0.5, height: 0.54 }, roll: 0.0 });
+            let id = app.add_element("Beam", None, shape).unwrap();
+            app.select_modelled(id);
+            let _ = app.update(Message::Reinforce(true));
+            let mut e = app.modeller.model.get(id).unwrap().clone();
+            e.mark = Some(mark.into());
+            app.modeller.model.edit_connected(vec![e], &[]).unwrap();
+            last = Some(id);
+        }
+        app.show_modelled();
+        let last = last.unwrap();
+        app.select_modelled(last);
+        let _ = app.update(Message::ElementDrawing(Language::English));
+        // the bars of the second beam count from 1 on its own sheet, in the section and in the table
+        let section = app.document.sections().iter().find(|s| s.name.ends_with("Section A-A")).unwrap();
+        assert!(section.notes.iter().any(|n| n.text.starts_with("(1) ")), "{:?}", section.notes);
+        assert_eq!(section.scale, 20.0);
+        let elevation = app.document.sections().iter().find(|s| s.name == "Reinforcement drawing B2").unwrap();
+        assert!(elevation.notes.iter().all(|n| !n.text.starts_with('(') && n.text != "Bar schedule:"), "{:?}", elevation.notes);
+        let table = app.document.plans().iter().find(|p| p.name == "Reinforcement drawing B2 · Bar schedule").unwrap().path.clone();
+        let cells: Vec<String> = app.document.view_tags(&table).iter().map(|n| n.text.clone()).collect();
+        let rows = suite_modeller::element_props::bars_of(&app.modeller.model, app.modeller.model.get(last).unwrap()).unwrap().unwrap().len();
+        assert!(cells[0] == "Bar schedule" && (1..=rows).all(|n| cells.contains(&n.to_string())), "{cells:?}");
+        // what it is stands in a table beside it, its mark with it
+        let data = app.document.plans().iter().find(|p| p.name == "Reinforcement drawing B2 · Element data").unwrap().path.clone();
+        let cells: Vec<String> = app.document.view_tags(&data).iter().map(|n| n.text.clone()).collect();
+        assert!(["Mark", "B2 · 1×", "Volume"].iter().all(|t| cells.iter().any(|c| c == t)), "{cells:?}");
+        let [sheet] = app.document.sheets() else { panic!() };
+        assert_eq!(sheet.views.len(), 4, "the elevation, its section and the two tables");
+    }
+
+    #[test]
     fn a_reinforced_beam_is_drawn_with_its_bars_its_stirrups_and_its_section() {
         let mut app = App::default();
         app.new_model("Level 0");
@@ -105,7 +204,10 @@ pub mod tests {
         // on the sheet they are two, the section right of the beam at its height; the beam's
         // elevation shows the section's mark, up over all of it, and no floor plan does
         let sheet = app.document.sheets()[0].clone();
-        let [a, b] = &sheet.views[..] else { panic!("{:?}", sheet.views) };
+        let [a, b, data, bars] = &sheet.views[..] else { panic!("{:?}", sheet.views) };
+        // what it is and its bending schedule are views of their own, beside each other under it
+        assert!(data.at[1] < a.at[1] && (data.at[1] - bars.at[1]).abs() < 1e-9 && bars.at[0] > data.at[0], "{:?}", sheet.views);
+        assert_eq!(app.document.view_name(&bars.plan).as_deref(), Some("Reinforcement drawing Beam 1 · Bar schedule"));
         assert!(a.plan == own && b.plan == path && a.scale == b.scale && b.at[0] > a.at[0] && (b.at[1] - a.at[1]).abs() < 1e-9);
         let marks = crate::drawing2d::plan_sections(&app.document, &own);
         assert!(matches!(&marks[..], [(name, from, to)] if name == "A" && (from[0] - cut).abs() < 1e-9 && (to[0] - cut).abs() < 1e-9 && from[1] < 2.75 && to[1] > 3.25), "{marks:?}");
@@ -139,9 +241,11 @@ pub mod tests {
         app.select_modelled(id);
         app.type_element_field(crate::app::kinds::modeller::element_props::ElementField::BottomBars, "3".into());
         let view = app.document.section(&own).unwrap();
-        let text: Vec<&str> = view.notes.iter().map(|n| n.text.as_str()).collect();
-        assert!(text.contains(&"(3) 40 Ø8 L = 1488 stirrup 232 × 432") && view.name.starts_with("Reinforcement drawing"), "{text:?}");
-        assert!(text.contains(&"Reinforcement: 2Ø12 + 3Ø16, Ø8-150"), "{text:?}");
+        assert!(view.name.starts_with("Reinforcement drawing") && view.notes.is_empty(), "{:?}", view.notes);
+        let bars = table(&app, "bars");
+        assert!(bars.iter().any(|r| r.starts_with("3 | stirrup | 8 | 40 | stirrup | 232 | 432 | 1468 | ")), "{bars:?}");
+        let data = table(&app, "element");
+        assert!(data.contains(&"Reinforcement | 2Ø12 + 3Ø16, Ø8-150".to_string()) && data.contains(&"Element | Beam 1".to_string()), "{data:?}");
         // without reinforcement: no lines of its own
         app.select_modelled(id);
         let _ = app.update(Message::Reinforce(false));
@@ -267,6 +371,48 @@ pub mod tests {
     }
 
     #[test]
+    fn a_turned_column_is_drawn_square_to_its_own_sides() {
+        let mut app = App::default();
+        app.new_model("Level 0");
+        let column = Shape::Linear(LinearDef { role: Default::default(), start: DVec3::new(4.0, 4.0, 0.0), end: DVec3::new(4.0, 4.0, 3.0), profile: ProfileDef::Rectangle { width: 0.5, height: 0.23 }, roll: 0.9 });
+        let mut e = Element::in_project(&bim_core::TileGrid::default(), "Column", None, column);
+        e.reinforcement = Some(Default::default());
+        let id = app.modeller.model.add(e).unwrap();
+        app.show_modelled();
+        app.select_modelled(id);
+        let _ = app.update(Message::ElementDrawing(Language::English));
+        let [elevation, section] = app.document.sections() else { panic!() };
+        let (elevation, section) = (elevation.path.clone(), section.path.clone());
+        app.cut_view(&section);
+        let points: Vec<[f32; 2]> = app.cuts.get(&section).expect("cut").fills.iter().flat_map(|f| &f.loops).flatten().copied().collect();
+        let span = |points: &[[f32; 2]], k: usize| points.iter().map(|p| p[k]).fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(v), b.max(v)));
+        let size = |points: &[[f32; 2]], k: usize| span(points, k).1 - span(points, k).0;
+        assert!((size(&points, 0) - 0.5).abs() < 1e-3 && (size(&points, 1) - 0.23).abs() < 1e-3, "{points:?}");
+        // its sizes stand along the sides of what is cut
+        let sizes = &app.document.section(&section).unwrap().dimensions;
+        assert!(sizes.iter().any(|d| (d.length() - 0.5).abs() < 1e-6 && (d.from[1] as f32 - span(&points, 1).0).abs() < 1e-3), "{sizes:?}");
+        // the elevation has its bars within its width, less the cover on both sides
+        let bars: Vec<[f32; 2]> = bars_in(&app, &elevation).into_iter().flatten().collect();
+        assert!(size(&bars, 0) > 0.42 && size(&bars, 0) < 0.45, "{:?}", span(&bars, 0));
+    }
+
+    #[test]
+    fn a_column_is_as_long_on_its_drawing_as_its_connections_make_it() {
+        use crate::app::drawings::element_drawing::{frame, standing_as_made};
+        let shape = |from: f64, to: f64| Shape::Linear(LinearDef { role: Default::default(), start: DVec3::new(4.0, 4.0, from), end: DVec3::new(4.0, 4.0, to), profile: ProfileDef::Rectangle { width: 0.4, height: 0.4 }, roll: 0.0 });
+        let tongue = |from: f64, to: f64, half: f64| bim_core::reinforcement::Tongue { from, to, lo: -half, hi: half, cut: from };
+        let made = |shape: &Shape, tongues: &[bim_core::reinforcement::Tongue]| {
+            let f = standing_as_made(shape, frame(shape).unwrap(), tongues);
+            [f.lo.y, f.hi.y, f.sizes[1], f.volume / 0.16].map(|v| (v * 1000.0).round() as i64)
+        };
+        let up = shape(1.0, 4.0);
+        assert_eq!(made(&up, &[]), [1000, 4000, 3000, 3000]);
+        assert_eq!(made(&up, &[tongue(3.0, 3.04, 0.2)]), [1000, 4040, 3040, 3040], "up to what it carries");
+        assert_eq!(made(&up, &[tongue(2.9, 3.0, 0.0), tongue(0.0, 0.05, 0.0)]), [1050, 3900, 2850, 2850], "cut off at both ends");
+        assert_eq!(made(&shape(4.0, 1.0), &[tongue(-0.04, 0.0, 0.2)]), [1000, 4040, 3040, 3040], "drawn from the top down");
+    }
+
+    #[test]
     fn the_sections_of_a_turned_panel_stand_straight() {
         let mut app = App::default();
         app.new_model("Level 0");
@@ -357,6 +503,48 @@ pub mod tests {
     }
 
     #[test]
+    fn a_drawing_of_an_older_version_is_made_again_in_views_of_its_own_on_its_sheet() {
+        let mut app = App::default();
+        app.new_model("Level 0");
+        let beam = Shape::Linear(LinearDef { role: Default::default(), start: DVec3::new(0.0, 0.0, 3.0), end: DVec3::new(6.0, 0.0, 3.0), profile: ProfileDef::Rectangle { width: 0.3, height: 0.5 }, roll: 0.0 });
+        let id = app.add_element("Beam", None, beam).unwrap();
+        app.select_modelled(id);
+        let _ = app.update(Message::Reinforce(true));
+        // as an older version left it: one view with everything in it, known by its name alone
+        let old = app.document.add_section_of(SectionKind::Elevation, "Reinforcement drawing Beam 1 (2)", [0.0, -0.2], [6.0, -0.2], 0.4).unwrap();
+        app.document.add_note(&old, [0.0, 2.0], "(1) 2Ø12");
+        let sheet = app.document.add_sheet("Reinforcement drawing Beam 1 (2)");
+        app.document.place_plan(&sheet, &old).unwrap();
+        // and another view someone put beside it
+        let other = app.document.add_section("Own section", [0.0, 5.0], [6.0, 5.0], 1.0).unwrap();
+        app.document.place_plan(&sheet, &other).unwrap();
+        let number = app.document.sheet(&sheet).unwrap().number.clone();
+        // (as a file opened with it)
+        app.settle_modelled();
+        assert_eq!(app.drawn_element(&sheet), Some((id, true)));
+        // the button of the element makes that drawing again: no second sheet
+        app.select_modelled(id);
+        let _ = app.update(Message::ElementDrawing(Language::English));
+        let views = |app: &App| app.document.sheet(&sheet).unwrap().views.iter().map(|v| app.document.view_name(&v.plan).unwrap().to_string()).collect::<Vec<_>>();
+        let name = "Reinforcement drawing Beam 1";
+        let made = ["Own section".to_string(), name.to_string(), format!("{name} · Section A-A"), format!("{name} · Element data"), format!("{name} · Bar schedule")];
+        assert_eq!(views(&app), made);
+        assert!(app.document.sheets().len() == 1 && app.document.section(&old).is_none());
+        let now = app.document.sheet(&sheet).unwrap();
+        assert_eq!((now.number.as_str(), now.name.as_str()), (number.as_str(), name));
+        assert_eq!(app.drawn_element(&sheet), Some((id, false)));
+        // one step back: the old view stands there again
+        let _ = app.update(Message::Undo);
+        assert_eq!(views(&app), ["Reinforcement drawing Beam 1 (2)", "Own section"]);
+        let _ = app.update(Message::Redo);
+        assert_eq!(views(&app), made);
+        // made again from its sheet: as many views as before
+        let _ = app.update(Message::RemakeDrawing(std::sync::Arc::from(sheet.as_str()), Language::English));
+        assert_eq!(views(&app), made);
+        assert_eq!((app.document.sections().len(), app.document.sheets().len()), (3, 1));
+    }
+
+    #[test]
     fn a_panel_gets_cages_round_its_windows_its_equals_the_same_and_a_drawing_with_sections() {
         let mut app = App::default();
         app.new_model("Level 0");
@@ -402,7 +590,7 @@ pub mod tests {
         assert!((level.level().unwrap() - (0.955 + 1.259 / 2.0)).abs() < 1e-9 && across.level().is_none());
         // beside each other and over each other in line: three views to pick one by one
         let sheet = app.document.sheets()[0].clone();
-        let [a, b, c] = &sheet.views[..] else { panic!("{:?}", sheet.views) };
+        let [a, b, c, _, _] = &sheet.views[..] else { panic!("{:?}", sheet.views) };
         assert!((b.at[1] - a.at[1]).abs() < 1e-9 && b.at[0] > a.at[0] + 7.176 / 20.0 && (c.at[0] - a.at[0]).abs() < 1e-9 && c.at[1] > a.at[1] + 3.28 / 20.0);
         let marks: Vec<String> = crate::drawing2d::plan_sections(&app.document, &view.path).into_iter().map(|(m, ..)| m).collect();
         assert_eq!(marks, ["A", "B"]);
@@ -491,8 +679,9 @@ pub mod tests {
         let _ = app.update(Message::ElementDrawing(Language::English));
         let view = app.document.plans().iter().find(|v| v.name.starts_with("Reinforcement drawing")).expect("the drawing");
         let text: Vec<&str> = view.notes.iter().map(|n| n.text.as_str()).collect();
-        assert_eq!(&text[..4], ["(1) Ø10-150 bottom net", "(2) Ø10-150 bottom net", "(3) Ø8-150 top net", "(4) Ø8-150 top net"]);
-        assert!(text.contains(&"Reinforcement: bottom Ø10-150 #, top Ø8-150 #") && text.contains(&"(2) 40 Ø10 L = 3940 straight"), "{text:?}");
+        assert_eq!(text, ["(1) Ø10-150 bottom net", "(2) Ø10-150 bottom net", "(3) Ø8-150 top net", "(4) Ø8-150 top net"]);
+        let (data, bars) = (table(&app, "element"), table(&app, "bars"));
+        assert!(data.contains(&"Reinforcement | bottom Ø10-150 #, top Ø8-150 #".to_string()) && bars.iter().any(|r| r.starts_with("2 | bottom net | 10 | 40 | straight | 3940 | ")), "{data:?} {bars:?}");
         // a dot per row; the bottom bars whole lines, as long as the slab less its cover
         assert!(view.shapes.is_empty() && view.lines.is_empty());
         let path = view.path.clone();
@@ -524,7 +713,42 @@ pub mod tests {
     }
 
     #[test]
-    fn a_beam_halved_at_its_ends_has_its_cuts_dimensioned_and_its_bars_within_them() {
+    fn the_section_of_a_shortened_beam_stands_clear_of_the_size_of_its_length() {
+        use bim_core::reinforcement::Tongue;
+        let beam = Shape::Linear(LinearDef { role: Default::default(), start: DVec3::ZERO, end: DVec3::new(7.2, 0.0, 0.0), profile: ProfileDef::Rectangle { width: 0.5, height: 0.54 }, roll: 0.0 });
+        let mut e = Element::in_project(&bim_core::TileGrid::default(), "Beam", None, beam.clone());
+        e.reinforcement = Some(Default::default());
+        let frame = frame(&beam).unwrap();
+        // 300 is cut off its start, nothing off its end: its size stands at 3750
+        let cut = [Tongue { from: 0.0, to: 0.3, lo: 0.0, hi: 0.0, cut: 0.3 }];
+        for (tongues, middle) in [(&cut[..], 3.75), (&[][..], 3.6)] {
+            let d = bar_drawing(&e, &beam, &frame, 20.0, 1, tongues).unwrap();
+            assert!((d.slices[0].from[0] - (middle - 0.12)).abs() < 1e-9, "{middle}: {:?}", d.slices[0].from);
+        }
+    }
+
+    #[test]
+    fn a_pile_cap_is_drawn_with_the_marks_of_its_basket() {
+        use bim_core::reinforcement::{Bars, Reinforcement};
+        let mut app = App::default();
+        app.new_model("Level 0");
+        let grid = app.modeller.model.grid;
+        let shape = Shape::Linear(LinearDef { role: Default::default(), start: DVec3::new(0.0, 0.0, -1.2), end: DVec3::ZERO, profile: ProfileDef::Rectangle { width: 3.1, height: 2.2 }, roll: 0.0 });
+        let mut e = Element::in_project(&grid, "Cap", None, shape);
+        e.reinforcement = Some(Reinforcement { cover: 0.05, top: Bars { count: 5, diameter: 0.012 }, bottom: Bars { count: 13, diameter: 0.025 }, side: Bars { count: 14, diameter: 0.016 }, stirrup: 0.01, spacing: 0.2, basket: true, ..Default::default() });
+        let id = app.modeller.model.add(e).unwrap();
+        app.select_modelled(id);
+        let _ = app.update(Message::ElementDrawing(Language::English));
+        // the marks stand in its sections, beside the bars
+        let notes: Vec<&str> = app.document.sections().iter().flat_map(|v| &v.notes).map(|n| n.text.as_str()).collect();
+        for mark in ["(1) 5Ø12", "(2) 13Ø25", "(3) 14Ø16", "(4) Ø10-200", "(5) 5Ø12"] {
+            assert!(notes.contains(&mark), "{mark}: {notes:?}");
+        }
+    }
+
+    /// Three edge beams halved onto each other with dowels of `dowel` metres (0: none), and the
+    /// drawing made of the middle one.
+    fn halved_beams(dowel: f64) -> App {
         use bim_library::joint::Param;
         let ring = bim_library::ProfileShape::Ledge { h: 1.03, b: 0.5, web: 0.25, left: 0.1, left_seat: 0.413, right_seat: 0.68, nib: 0.07, nib_h: 0.15 };
         let mut app = App::default();
@@ -537,14 +761,35 @@ pub mod tests {
             e.reinforcement = Some(Default::default());
             app.modeller.model.add(e).unwrap()
         }).collect();
-        let seat = bim_library::joint::entry("precast.lap.beams").unwrap().joint.with(Param::Length, 0.2).with(Param::Height, 0.413).with(Param::Bolt, 0.0);
+        let seat = bim_library::joint::entry("precast.lap.beams").unwrap().joint.with(Param::Length, 0.2).with(Param::Height, 0.413).with(Param::Bolt, dowel);
         for pair in ids.windows(2) {
             app.modeller.model.connect_with(pair, &seat, "Seat").unwrap();
         }
         app.select_modelled(ids[1]);
         let _ = app.update(Message::ElementDrawing(Language::English));
+        app
+    }
+
+    /// The sizes of a dimension line, in millimetres.
+    fn millimetres(d: &crate::document::Dimension) -> Vec<i64> {
+        d.intervals().map(|(_, [a, b])| ((b[0] - a[0]).hypot(b[1] - a[1]) * 1000.0).round() as i64).collect()
+    }
+
+    #[test]
+    fn a_beam_seen_from_above_has_the_dowels_of_its_halved_ends_dimensioned() {
+        let app = halved_beams(0.016);
+        let top = app.document.sections().iter().find(|v| v.name.ends_with("Top view")).expect("its view from above");
+        let sizes: Vec<Vec<i64>> = top.dimensions.iter().map(millimetres).collect();
+        // along it a dowel's place in each end, across it the two of an end 120 apart
+        assert!(sizes.iter().any(|s| s.len() == 3 && (s.iter().sum::<i64>() - 7400).abs() <= 1), "{sizes:?}");
+        assert!(sizes.iter().any(|s| s.len() == 3 && (s.iter().sum::<i64>() - 570).abs() <= 1 && (s[1] - 120).abs() <= 1), "{sizes:?}");
+    }
+
+    #[test]
+    fn a_beam_halved_at_its_ends_has_its_cuts_dimensioned_and_its_bars_within_them() {
+        let app = halved_beams(0.0);
+        let mm = millimetres;
         let view = app.document.sections().iter().find(|v| v.name.starts_with("Reinforcement drawing")).expect("the drawing");
-        let mm = |d: &crate::document::Dimension| d.intervals().map(|(_, [a, b])| ((b[0] - a[0]).hypot(b[1] - a[1]) * 1000.0).round() as i64).collect::<Vec<_>>();
         let sizes: Vec<Vec<i64>> = view.dimensions.iter().map(mm).collect();
         // along its foot the tongues and what is between them, then all of it; up both ends the cut
         assert!(sizes.iter().any(|s| s.len() == 3 && (s[0] - 220).abs() <= 1 && (s[2] - 220).abs() <= 1), "{sizes:?}");
@@ -558,6 +803,16 @@ pub mod tests {
         let (from, to) = view.dimensions.iter().filter(|d| d.references().count() == 2 && d.length() > 7.0).map(|d| (d.to[0], d.from[0])).next().unwrap();
         let shown = bars_in(&app, &view.path).into_iter().flatten().map(|p| f64::from(p[0])).collect::<Vec<_>>();
         assert!(!shown.is_empty() && shown.iter().all(|x| *x > from + 0.02 && *x < to - 0.02), "{from} {to}");
+        // seen from above, over the elevation: as long as it is with its ends, and its steps up its
+        // side; the elevation has no letter for it
+        let top = app.document.sections().iter().find(|v| v.name.ends_with("Top view")).expect("its view from above");
+        let sizes: Vec<Vec<i64>> = top.dimensions.iter().map(mm).collect();
+        assert!(sizes.iter().any(|s| *s == [7400]), "{sizes:?}");
+        assert!(sizes.iter().any(|s| s.len() == 4 && s.iter().sum::<i64>() == 570), "{sizes:?}");
+        assert_eq!(view.presentation["section_marks"].as_array().map(Vec::len), Some(1));
+        let sheet = app.document.sheets().last().unwrap();
+        let at = |path: &str| sheet.views.iter().find(|v| v.plan == path).map(|v| v.at).unwrap();
+        assert!(at(&top.path)[1] > at(&view.path)[1] && (at(&top.path)[0] - at(&view.path)[0]).abs() < 1e-9, "{:?} {:?}", at(&top.path), at(&view.path));
     }
 
     #[test]

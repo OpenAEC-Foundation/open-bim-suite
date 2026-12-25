@@ -659,11 +659,11 @@ impl Planned {
             "bcf.issue" => l.text("Een issue van de weergave zoals die nu is: camera, selectie, wat verborgen is en een afbeelding", "An issue of the view as it is: camera, selection, what is hidden and a picture"),
             "bcf.open" => l.text("Issues openen uit een BCF-bestand (2.0, 2.1 of 3.0); wat er al is, wordt ermee samengevoegd", "Open issues from a BCF file (2.0, 2.1 or 3.0); what is here already is merged with it"),
             "bcf.save" => l.text("Alle issues opslaan als BCF-bestand, in de gekozen versie", "Save all the issues as a BCF file, in the version chosen"),
-            "bcf.save-selection" => l.text("Het issue dat in de lijst is gekozen opslaan als een BCF-bestand op zich", "Save the issue picked in the list as a BCF file of its own"),
+            "bcf.save-selection" => l.text("De aangevinkte issues, of anders het gekozen issue, opslaan als een BCF-bestand op zich, met hun standpunten", "Save the issues ticked, or else the one picked, as a BCF file of their own, with their viewpoints"),
             "bcf.v21" => l.text("BCF-bestanden schrijven als versie 2.1", "Write BCF files as version 2.1"),
             "bcf.v30" => l.text("BCF-bestanden schrijven als versie 3.0", "Write BCF files as version 3.0"),
-            "bcf.send" => l.text("De issues als BCF-bestand versturen aan de partij die in het paneel staat", "Send the issues as a BCF file to the party named in the pane"),
-            "bcf.open-only" => l.text("Alleen de open issues versturen: de gesloten blijven weg", "Send the open issues only: the closed ones stay out"),
+            "bcf.send" => l.text("De issues als BCF-bestand versturen aan de partij die in het paneel staat: de aangevinkte, of anders alle", "Send the issues as a BCF file to the party named in the pane: those ticked, or else all"),
+            "bcf.open-only" => l.text("Alleen de open issues versturen: de gesloten blijven weg, tenzij ze zijn aangevinkt", "Send the open issues only: the closed ones stay out, unless they are ticked"),
             "bcf.report" => l.text("De issues als pagina, met bij elk issue de afbeelding en de opmerkingen", "The issues as a page, each with its picture and its comments"),
             "bcf.pdf" => l.text("De issues als PDF-rapport in de huisstijl", "The issues as a PDF report in the house style"),
             "bcf.server-setup" => l.text("Het adres en het token van een BCF-server invullen in het paneel", "Fill in the address and the token of a BCF server in the pane"),
@@ -711,13 +711,13 @@ impl Planned {
     }
 
     /// Whether the project, which has `state`, can do it now: what works on issues waits for the
-    /// first one, and saving one alone for one picked in the list.
+    /// first one, and saving some alone for one ticked or picked in the list.
     #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
     pub fn enabled(self, state: &crate::app::kinds::validator::collab::State) -> bool {
         let issues = !state.issues.topics.is_empty();
         match self.id {
             "bcf.save" | "bcf.send" | "bcf.report" | "bcf.pdf" => issues,
-            "bcf.save-selection" => state.topic.as_ref().is_some_and(|guid| state.issues.topics.iter().any(|t| &t.guid == guid)),
+            "bcf.save-selection" => state.issues.topics.iter().any(|t| state.ticked.contains(&t.guid) || state.topic.as_ref() == Some(&t.guid)),
             "bcf.server-connect" => !state.running && !state.server.base.trim().is_empty(),
             "bcf.server-sync" => !state.running && state.server.ready(),
             "bcf.server-off" => !state.server.base.trim().is_empty(),

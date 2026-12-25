@@ -19,7 +19,7 @@ export function indexGraph(file, models = [], shortName = (name) => name) {
   }
   for (const node of [...nodes.values()]) {
     const { attrs, rows } = node;
-    const project = attrs["openaec::project"];
+    const project = attrs["o3v::project"] ?? attrs["openaec::project"];
     node.type = attrs["bsi::ifc::class"]?.code ?? (project ? "Project" : "Node");
     const name = attrs["bsi::ifc::prop::Name"] ?? attrs["bsi::ifc::prop::name"] ?? attrs["openaec::platform"]?.name;
     if (typeof name === "string") node.name = name;

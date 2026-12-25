@@ -24,6 +24,29 @@ impl PartialEq for PlacedImage {
     }
 }
 
+/// A PNG or JPEG as the data URI a house style keeps its logo in; why not when it is neither.
+pub fn data_uri(bytes: &[u8]) -> Result<String, String> {
+    PlacedImage::new(bytes.to_vec(), [[0.0, 0.0], [1.0, 1.0]])?;
+    let kind = if matches!(image::guess_format(bytes), Ok(ImageFormat::Jpeg)) { "jpeg" } else { "png" };
+    Ok(format!("data:image/{kind};base64,{}", STANDARD.encode(bytes)))
+}
+
+/// The bytes a data URI holds, written in base64 or as they are (as an SVG may be); none when it
+/// is no data URI or does not read.
+pub fn of_data_uri(uri: &str) -> Option<Vec<u8>> {
+    let (head, data) = uri.strip_prefix("data:")?.split_once(',')?;
+    if head.ends_with(";base64") {
+        return STANDARD.decode(data.trim()).ok();
+    }
+    let (mut out, mut rest) = (Vec::with_capacity(data.len()), data.as_bytes());
+    while let Some((&byte, after)) = rest.split_first() {
+        let coded = (byte == b'%').then(|| after.get(..2)).flatten().and_then(|hex| u8::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok());
+        out.push(coded.unwrap_or(byte));
+        rest = if coded.is_some() { &after[2..] } else { after };
+    }
+    Some(out)
+}
+
 impl PlacedImage {
     pub fn sheet_background(presentation: &Value, paper: [f64; 2]) -> Option<Self> {
         let source = presentation.get("image")?.as_str()?;

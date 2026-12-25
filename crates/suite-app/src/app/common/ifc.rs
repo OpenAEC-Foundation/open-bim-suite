@@ -517,6 +517,8 @@ impl App {
             }
         }
         rows = rows.push(bar);
+        // what changed since it was opened, the properties given to an element among it
+        rows = rows.push(button(text(l.text("Opnieuw lezen", "Read again")).size(12)).padding([3, 8]).style(move |_, st| p.ribbon_button(false, st)).on_press(Message::OpenIfc));
         // under the 3D view it can be closed; the IFCX page is left by its tab
         if !self.ifc.full {
             rows = rows.push(button(text(l.text("Sluiten", "Close")).size(12)).padding([3, 8]).style(move |_, st| p.ribbon_button(false, st)).on_press(Message::CloseIfc));

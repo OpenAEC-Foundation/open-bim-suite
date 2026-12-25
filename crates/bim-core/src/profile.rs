@@ -198,6 +198,14 @@ pub enum ProfileDef {
 }
 
 impl ProfileDef {
+    /// Whether its left and its right side differ: an angle, a channel, a ledge beam. Such a
+    /// member shows another side when it is mirrored or runs the other way.
+    pub fn sided(&self) -> bool {
+        let Ok(profile) = self.profile() else { return false };
+        let near = |ring: &[DVec2], p: DVec2| ring.iter().any(|q| q.distance(p) < 1e-6);
+        !profile.outer().iter().all(|p| near(profile.outer(), DVec2::new(-p.x, p.y)))
+    }
+
     /// The checked profile.
     pub fn profile(&self) -> Result<Profile, Refusal> {
         match self {
@@ -230,11 +238,39 @@ impl ProfileDef {
             ProfileDef::Catalogue { designation, .. } => designation.clone(),
         }
     }
+
+    /// What a structural drawing says of it: its width and height for a rectangle, a ledge beam and
+    /// an outline of its own, the diameter of a round, also of a type with a name of its own; else
+    /// as [`Self::name`].
+    pub fn size_text(&self) -> String {
+        match self {
+            ProfileDef::Catalogue { shape: bim_library::ProfileShape::Rectangle { width, depth }, .. } => ProfileDef::Rectangle { width: *width, height: *depth }.name(),
+            ProfileDef::Catalogue { shape: bim_library::ProfileShape::Circle { diameter }, .. } => ProfileDef::Circle { diameter: *diameter }.name(),
+            ProfileDef::Catalogue { shape: bim_library::ProfileShape::Ledge { h, b, .. }, .. } => ProfileDef::Rectangle { width: *b, height: *h }.name(),
+            ProfileDef::Polygon { outer, .. } => {
+                let (lo, hi) = outer.iter().fold((DVec2::INFINITY, DVec2::NEG_INFINITY), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
+                ProfileDef::Rectangle { width: hi.x - lo.x, height: hi.y - lo.y }.name()
+            }
+            _ => self.name(),
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_drawing_says_the_size_of_a_section_whatever_its_type_is_called() {
+        let named = |shape| ProfileDef::Catalogue { designation: "Edge beam 2".into(), shape }.size_text();
+        use bim_library::ProfileShape as S;
+        assert_eq!(named(S::Rectangle { width: 0.4, depth: 0.6 }), "400×600");
+        assert_eq!(named(S::Circle { diameter: 0.4 }), "Ø400");
+        assert_eq!(named(S::Ledge { h: 1.03, b: 0.57, web: 0.25, left: 0.0, left_seat: 0.4, right_seat: 0.7, nib: 0.0, nib_h: 0.0 }), "570×1030");
+        assert_eq!(ProfileDef::Polygon { outer: [[0.0, -0.25], [0.2, -0.2], [0.2, 0.0], [0.0, 0.0]].map(DVec2::from).to_vec(), holes: vec![] }.size_text(), "200×250");
+        // a rolled section is known by its name
+        assert_eq!(ProfileDef::steel("HEB 240").unwrap().size_text(), "HEB 240");
+    }
 
     fn v(x: f64, y: f64) -> DVec2 {
         DVec2::new(x, y)

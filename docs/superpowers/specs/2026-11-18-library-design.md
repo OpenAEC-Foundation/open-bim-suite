@@ -152,7 +152,7 @@ in the right pane, with a drawing of what it makes above its fields.
   series, every profile a tile with its outline; a click gives it to the picked type or makes a
   type of it. A type of another library is edited as a copy in the project.
 - **A profile in the file**: the node of a linear type keeps its profile as IFC has it, in
-  `openaec::profile`: the `class` of the definition, `ProfileType`, `ProfileName` for a profile
+  `o3v::profile`: the `class` of the definition, `ProfileType`, `ProfileName` for a profile
   of the steel table, and the definition's attributes by their IFC names, lengths in metres and
   a slope in radians. It stands beside `openaec::lineartype`, which older readers take the
   profile from. Reading takes the profile from the IFC form when the node has one (attributes
@@ -160,7 +160,7 @@ in the right pane, with a drawing of what it makes above its fields.
   its IFC attributes; a changed profile is a profile of the steel table only when it is named
   as one and is that one. IFCX has no schema for profiles yet, so the attribute is the suite's.
 - **Systems** (curtain walls, frames, timber and steel frames, metal stud partitions, mass timber,
-  masonry, precast walls, sandwich panels, cladding, floors, ceilings), `src/app/systems.rs`: the Project page lists them a group at a time, under
+  masonry, precast walls, sandwich panels, cladding, floors, ceilings, roofs), `src/app/systems.rs`: the Project page lists them a group at a time, under
   the build-ups, each with how deep it is. The editor has the face as the kernel generates it,
   a section, and the type's parts from the exterior (or the top) in: the face and the layers
   across it. One part is open at a time and shows its fields: panels (material, thickness), grid

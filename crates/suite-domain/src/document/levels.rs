@@ -130,6 +130,22 @@ impl Document {
         self.retext_level_marks(false);
     }
 
+    /// What the reinforcement of the project is detailed with.
+    pub fn bar_rules(&self) -> bim_core::reinforcement::detailing::Detailing {
+        self.bar_rules
+    }
+
+    /// Details the reinforcement with `rules`; what cannot be (no positive strength or stock
+    /// length, a part lapped outside 0 to 1) is left as it was. Whether it was taken.
+    pub fn set_bar_rules(&mut self, rules: bim_core::reinforcement::detailing::Detailing) -> bool {
+        let fine = |v: f64| v.is_finite() && v > 0.0;
+        if !(fine(rules.fck) && fine(rules.fyk) && fine(rules.stock) && fine(rules.life) && rules.lapped >= 0.0 && rules.lapped <= 1.0) {
+            return false;
+        }
+        self.bar_rules = rules;
+        true
+    }
+
     /// A height relative to the project zero as text, on the basis chosen.
     pub fn level_label(&self, z: f64) -> String {
         bim_core::nap::level_label(z, self.reference_height, self.level_basis)
@@ -157,6 +173,10 @@ impl Document {
 
     /// A floor plan goes with its level, and a placed view with its floor plan.
     pub(super) fn drop_orphan_plans(&mut self) {
+        let gone: Vec<String> = self.plans.iter().filter(|p| self.level(&p.level).is_none()).map(|p| p.path.clone()).collect();
+        for path in &gone {
+            self.set_aside(path);
+        }
         let levels = &self.levels;
         self.plans.retain(|p| levels.iter().any(|l| l.path == p.level));
         let (plans, sections) = (&self.plans, &self.sections);

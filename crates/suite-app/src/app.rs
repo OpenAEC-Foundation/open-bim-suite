@@ -72,7 +72,7 @@ use iced::widget::text::Wrapping;
 use iced::{Background, Border, Color, Padding, Shadow};
 use openaec_ui::Language;
 use iced::widget::{
-    button, column, container, row, rule, scrollable, svg, text, Space,
+    column, container, row, rule, scrollable, svg, text, Space,
 };
 use iced::{keyboard, window, Center, Element, Fill, Font, Length, Task, Theme};
 use std::collections::HashSet;
@@ -95,4 +95,4 @@ pub use state::*;
 pub use tasks::*;
 pub use widgets::*;
 
-pub use crate::scene::pick::{face_at, pick_triangle, PickIndex};
+pub use crate::scene::pick::{blocks_ray, face_at, pick_triangle, PickIndex};

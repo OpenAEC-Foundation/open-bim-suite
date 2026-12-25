@@ -47,7 +47,7 @@ pub(super) struct Void {
 pub(super) struct OwnVoid {
     pub name: String,
     pub properties: Vec<(String, String)>,
-    /// Its body when it has a draft (world): it is no box then.
+    /// Its body when it is no box across a wall: with a draft, round, or down through a floor (world).
     pub tapered: Option<bim_core::Solid>,
 }
 
@@ -89,6 +89,33 @@ impl Extrusion {
     }
 }
 
+/// What the building services of a model are in IFC: the ports of its elements, which of them are
+/// connected, and the systems. The elements are those of the model shown.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(super) struct Services {
+    pub ports: Vec<Port>,
+    /// The connected ports, by their place in the list.
+    pub pairs: Vec<(usize, usize)>,
+    pub systems: Vec<DistributionSystem>,
+}
+
+/// A port of an element (world).
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Port {
+    pub of: u64,
+    pub at: DVec3,
+    /// Its predefined type and that of its system.
+    pub kind: &'static str,
+    pub system: &'static str,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct DistributionSystem {
+    pub name: String,
+    pub kind: &'static str,
+    pub members: Vec<u64>,
+}
+
 /// The modelled elements of `model`, or none when it has none.
 pub(super) fn read(model: &Model) -> Option<Modelled> {
     let key = crate::export::ifcx::DEFINITION;
@@ -110,6 +137,11 @@ pub(super) fn read(model: &Model) -> Option<Modelled> {
         for joint in definitions {
             kernel.insert(joint);
         }
+    }
+    // what the user says of its systems: their names go with them
+    let said = model.project.types.iter().find_map(|node| node["attributes"].get(crate::export::ifcx::SYSTEMS));
+    if let Some(systems) = said.and_then(|said| serde_json::from_value(said.clone()).ok()) {
+        kernel.keep_systems(systems);
     }
     (!shown.is_empty()).then_some(Modelled { model: kernel, grid, shown, of_shown })
 }
@@ -149,6 +181,7 @@ impl Modelled {
                 });
                 let own = void.and_then(|e| self.own_void(e, wall, thickness));
                 let volume = match void.and_then(|e| e.void_form().map(|f| (e, f))) {
+                    Some((e, form)) if form.round => self.model.void_solid(e.id, wall, 0.0).map_or(0.0, |s| s.volume()),
                     // between its clear opening and its wide face, no lower than the wall
                     Some((e, form)) => match &e.shape {
                         Shape::Point(d) => {
@@ -173,8 +206,65 @@ impl Modelled {
                 });
             }
         }
+        // those that go down through a floor
+        for slab in self.model.iter().filter(|e| e.tilt.is_none()) {
+            let Some(&host) = self.shown.get(&slab.id) else { continue };
+            for id in self.model.floor_voids(slab) {
+                let Some(e) = self.model.get(id) else { continue };
+                let (Shape::Point(p), Some(solid)) = (e.shape_in_project(&self.grid), self.model.void_solid(id, slab, 0.0)) else { continue };
+                // (a shaft goes on past this floor: here it is what it takes out of it)
+                let (foot, deep) = match slab.shape_in_project(&self.grid) {
+                    Shape::Planar(s) => match s.form {
+                        PlanarForm::Slab { top, .. } => (top - s.total_thickness(), s.total_thickness()),
+                        _ => (p.at.z, p.size.z),
+                    },
+                    _ => (p.at.z, p.size.z),
+                };
+                out.push(Void {
+                    host,
+                    filler: None,
+                    origin: p.at.truncate().extend(foot),
+                    along: DVec2::from_angle(p.rotation),
+                    width: p.size.x,
+                    depth: p.size.y,
+                    height: deep,
+                    volume: solid.volume(),
+                    own: self.own_void(e, slab, deep),
+                });
+            }
+        }
         out.sort_by_key(|v| (v.host, v.filler));
         out
+    }
+
+    /// Its building services. Where a service has several systems that are not connected, they
+    /// are numbered. A connection between two ports is left out when an element of it is not shown.
+    pub fn services(&self) -> Services {
+        let found = self.model.service_ports();
+        let mut services = Services::default();
+        let mut place = vec![None; found.ports.len()];
+        for (k, port) in found.ports.iter().enumerate() {
+            let Some(&of) = self.shown.get(&port.element) else { continue };
+            let kind = match port.role {
+                bim_core::LinearRole::Duct => "DUCT",
+                bim_core::LinearRole::Pipe => "PIPE",
+                bim_core::LinearRole::CableTray => "CABLECARRIER",
+                _ => "NOTDEFINED",
+            };
+            place[k] = Some(services.ports.len());
+            services.ports.push(Port { of, at: port.at, kind, system: port.service.map_or("NOTDEFINED", |s| s.ifc_system()) });
+        }
+        services.pairs = found.pairs.iter().filter_map(|(a, b)| Some((place[*a]?, place[*b]?))).collect();
+        let systems = self.model.service_systems();
+        for (k, (service, members)) in systems.iter().enumerate() {
+            let same = |all: &[(bim_core::Service, Vec<ElementId>)]| all.iter().filter(|(s, _)| s == service).count();
+            let name = if same(&systems) > 1 { format!("{} {}", service.name(), same(&systems[..=k])) } else { service.name().to_string() };
+            let own = self.model.named_system(*service, members).map(|s| s.name.trim()).filter(|name| !name.is_empty());
+            let name = own.map_or(name, str::to_string);
+            let members = members.iter().filter_map(|id| self.shown.get(id).copied()).collect();
+            services.systems.push(DistributionSystem { name, kind: service.ifc_system(), members });
+        }
+        services
     }
 
     /// What opening element `e` in `wall` is besides a hole.
@@ -182,11 +272,13 @@ impl Modelled {
         let form = e.void_form()?;
         let Shape::Point(p) = &e.shape else { return None };
         let origin = self.grid.origin(wall.tile);
-        let tapered = (form.draft > 0.0).then(|| self.model.void_solid(e.id, wall, 0.05)).flatten().map(|s| s.translated(origin));
+        let tapered = (form.draft > 0.0 || form.round || form.lying).then(|| self.model.void_solid(e.id, wall, 0.05)).flatten().map(|s| s.translated(origin));
         let mm = |v: f64| format!("{:.1} mm", v * 1000.0);
-        let mut properties = vec![("Width".to_string(), mm(p.size.x)), ("Height".to_string(), mm(p.size.z)), ("Length".to_string(), mm(thickness)), ("Draft".to_string(), mm(form.draft))];
+        // (across a floor its other size lies in plan)
+        let mut properties = if form.round { vec![("Diameter".to_string(), mm(p.size.x))] } else { vec![("Width".to_string(), mm(p.size.x)), ("Height".to_string(), mm(if form.lying { p.size.y } else { p.size.z }))] };
+        properties.extend([("Length".to_string(), mm(thickness)), ("Draft".to_string(), mm(form.draft))]);
         if form.draft > 0.0 {
-            properties.push(("WideSide".to_string(), if form.left { "interior" } else { "exterior" }.to_string()));
+            properties.push(("WideSide".to_string(), match (form.lying, form.left) { (false, true) => "interior", (false, false) => "exterior", (true, true) => "underside", (true, false) => "top" }.to_string()));
         }
         if let Some(frame) = form.around.and_then(|id| self.model.get(id)) {
             properties.extend([("Clearance".to_string(), mm(form.clearance)), ("Follows".to_string(), frame.name.clone())]);

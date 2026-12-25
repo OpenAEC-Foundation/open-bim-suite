@@ -153,7 +153,7 @@ impl Diagram {
             angle: 0.0,
             align: Align::Left,
             level: false,
-            ty: None,
+            ty: None, rule: None,
             face: Face::of("Calibri"),
         });
         self.notes.last_mut().unwrap()
@@ -379,7 +379,8 @@ pub fn draw(
         r.symbol.draw(
             centre,
             unit * 2.35 / r.symbol.radius,
-            true,
+            !r.own,
+            r.mark,
             &mut d.lines,
             &mut plan.symbol_fills,
         );

@@ -1,3 +1,4 @@
+import { isProjectNode } from "./src/schema.js";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
@@ -48,7 +49,7 @@ const keepsProjects = () => ({
         try {
           const text = Buffer.concat(parts).toString("utf8");
           const file = JSON.parse(text);
-          if (!existsSync(join(folder, name)) || !file.data?.some((n) => n.attributes?.["openaec::project"])) throw new Error("not a project file of this folder");
+          if (!existsSync(join(folder, name)) || !file.data?.some(isProjectNode)) throw new Error("not a project file of this folder");
           writeFileSync(join(folder, name), text);
           response.statusCode = 204;
           response.end();

@@ -4,9 +4,12 @@
 //! properties with splitters, status bar, settings with themes and own shortcuts, and one command
 //! list for buttons, menus and shortcuts. The viewer (`App`) fills the workspace and the panels.
 
+#[cfg(not(target_arch = "wasm32"))]
+mod agents;
 mod commands;
 mod design_studio;
 mod feedback;
+mod keymap;
 mod prefs;
 mod products;
 mod projects;
@@ -18,7 +21,7 @@ mod ribbon_data;
 mod tests;
 mod ui_control;
 mod update;
-mod view;
+pub(crate) mod view;
 
 use crate::app::ext::*;
 use feedback::*;
@@ -37,7 +40,7 @@ use crate::viewport::{MouseAction, MouseButtons};
 use crate::viewport::render::RenderMode;
 use openaec_ui::design::chrome::{self as ch, WindowActions, WindowIcons};
 use openaec_ui::design::command::{self as cm, Command, Shortcut, ShortcutKey};
-use openaec_ui::design::shortcuts::{self as sc, Keymap};
+use keymap::{KeyCache, Keymap, ShortcutsMsg};
 use openaec_ui::design::tiles as t;
 use openaec_ui::design::update::{self as upd, Available};
 use openaec_ui::design::widgets::{self as w, ButtonKind as K, Density as D, DocumentTab};
@@ -61,6 +64,10 @@ const RECENT: usize = 8;
 /// At or below this width (a phone, or a narrow browser window) the layout is compact: the ribbon
 /// scrolls sideways and folds away, and a side panel takes the place of the 3D view.
 const COMPACT_WIDTH: f32 = 720.0;
+
+/// From this width on the message, the version, the snaps and the angles of the Modeller fit on
+/// one line of the status bar.
+const STATUS_ONE_LINE: f32 = 1800.0;
 
 /// The viewport palette for a theme: the 3D background and grid of the nearest viewport theme.
 pub(crate) fn viewport_kind(theme: ThemeId) -> ThemeKind {
@@ -108,6 +115,8 @@ pub enum Dialog {
     Cloud,
     /// A series of sheets exported at once: which, and as what.
     SheetsExport,
+    /// Elements get their numbers by a rule; open as long as the app has a numbering open.
+    Numbering,
     /// Work not saved would be lost: by closing the window (None) or project tab `i`.
     Unsaved(Option<usize>),
     /// Copies of work not saved that a run left (it crashed): recover them, or throw them away.
@@ -163,6 +172,9 @@ pub enum SettingsPage {
     Shortcuts,
     /// The extension manager: the integrated tools, each switched on or off.
     Extensions,
+    /// Whether an AI agent may use the app, and which folders.
+    #[cfg(not(target_arch = "wasm32"))]
+    Agents,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -195,11 +207,15 @@ pub enum Msg {
     Product(Product),
     RibbonTab(usize),
     Backstage(bool),
+    /// The release of the shared schema each of the recent files says it is written by.
+    RecentSchemas(Vec<(PathBuf, String)>),
     OpenRecent(PathBuf),
     Dialog(Option<Dialog>),
     Feedback(FeedbackMsg),
     SettingsPage(SettingsPage),
-    Shortcuts(sc::Message),
+    #[cfg(not(target_arch = "wasm32"))]
+    Agents(agents::AgentsMsg),
+    Shortcuts(ShortcutsMsg),
     Theme(ThemeId),
     Workspace(WorkspaceSetting),
     /// A ribbon group (by its first command) shown or not; and all of them shown again.
@@ -213,12 +229,16 @@ pub enum Msg {
     Discipline(Option<Discipline>, bool),
     /// The extension manager: an integrated tool switched on or off.
     Extension(Product, bool),
+    /// The extension of a country ("nl") switched on or off.
+    CountryExtension(&'static str, bool),
     TextSize(TextSize),
     Statusbar(StatusbarSetting),
     Language(Language),
     Scale(f64),
     ToggleLeft,
     ToggleRight,
+    /// What the view shows and how, in the pane at the right.
+    ViewLooks,
     SplitterPress(Side),
     SplitterMove(Point),
     SplitterRelease,
@@ -314,12 +334,19 @@ pub struct Studio {
     recovered: Vec<PathBuf>,
     keymap_path: Option<PathBuf>,
     keymap: Keymap,
-    shortcuts: sc::Editor,
+    /// What a key press needs of the keys, made when it is first asked for.
+    key_cache: std::sync::OnceLock<KeyCache>,
+    shortcuts: keymap::Editor,
     backstage: bool,
+    /// What the file page says of the recent files: the release of the shared schema of each.
+    recent_schemas: std::collections::HashMap<PathBuf, String>,
     dialog: Option<Dialog>,
     /// What the feedback form holds while it is open.
     feedback: Feedback,
     settings_page: SettingsPage,
+    /// What the user chose about AI agents, as it was read last.
+    #[cfg(not(target_arch = "wasm32"))]
+    agents: crate::remote::choice::Choice,
     update: Option<Available>,
     maximized: bool,
     last_title_press: Option<Instant>,
@@ -419,7 +446,8 @@ impl Studio {
                 let l = self.l();
                 self.update(Msg::App(Message::ModelKey(key, l)))
             }
-            Step::Letter(c) => match cm::find(&self.commands(), &iced::keyboard::Key::Character(c.to_string().into()), iced::keyboard::Modifiers::empty()) {
+            Step::Command(id) => self.run_key(id),
+            Step::Letter(c) => match self.find_key(&iced::keyboard::Key::Character(c.to_string().into()), iced::keyboard::Modifiers::empty()) {
                 Some(message) => self.update(message),
                 None => Task::none(),
             },
@@ -447,11 +475,15 @@ impl Studio {
             recovered: Vec::new(),
             keymap_path: None,
             keymap: Keymap::default(),
-            shortcuts: sc::Editor::default(),
+            key_cache: Default::default(),
+            shortcuts: Default::default(),
             backstage: false,
+            recent_schemas: Default::default(),
             dialog: None,
             feedback: Feedback::default(),
             settings_page: SettingsPage::General,
+            #[cfg(not(target_arch = "wasm32"))]
+            agents: Default::default(),
             update: None,
             maximized: false,
             last_title_press: None,
@@ -546,6 +578,13 @@ impl Studio {
     /// A phone or a narrow window: see [`COMPACT_WIDTH`].
     fn compact(&self) -> bool {
         self.width <= COMPACT_WIDTH
+    }
+
+    /// The height of the status bar in a window of `width`: the Modeller's snaps and angles take
+    /// a line of their own where they would push the message and the version off the first.
+    pub(crate) fn status_height(&self, width: f32) -> f32 {
+        let line = openaec_ui::design::shell::STATUSBAR;
+        if self.product() == Product::Modeller && width > COMPACT_WIDTH && width < STATUS_ONE_LINE { 2.0 * line } else { line }
     }
 
     /// Whether the side panel shows: from the preferences, or in the compact layout the one panel

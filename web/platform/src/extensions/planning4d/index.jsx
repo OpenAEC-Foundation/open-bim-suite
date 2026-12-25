@@ -12,7 +12,7 @@ import { KINDS, MACHINES, onLevel, addDays, daysBetween, elementsOf, sequence as
 // The tab keeps the tasks and their links (`openaec::platform.planning4d` in the project file);
 // the pane beside the model has the day, as a slider that can play.
 
-const platformOf = (project) => project.source.data.find((n) => n.attributes?.["openaec::project"])?.attributes?.["openaec::platform"] ?? {};
+const platformOf = (project) => project.source.data.find((n) => n.attributes?.["o3v::project"])?.attributes?.["openaec::platform"] ?? {};
 const saved = (project) => ({ source: "", tasks: [], links: {}, kinds: {}, uses: {}, ...(platformOf(project).planning4d ?? {}) });
 // the cages a project reinforces its footing beams with, until it says its own (mm): a beam takes
 // the cage of its width, else the first

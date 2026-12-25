@@ -80,7 +80,7 @@ fn words(a: &str, b: &str, kind: Kind, reach: Reach, copy: bool, l: Language) ->
         return None;
     }
     // (what lies above comes first, whatever it is)
-    let (a, b) = if kind == Kind::Above || of_any(a, &SERVICES) || !of_any(b, &SERVICES) && of_any(b, &STRUCTURE) { (a, b) } else { (b, a) };
+    let (a, b) = if matches!(kind, Kind::Above | Kind::Blocked) || of_any(a, &SERVICES) || !of_any(b, &SERVICES) && of_any(b, &STRUCTURE) { (a, b) } else { (b, a) };
     let (first, second) = (class_word(a, l)?, class_word(b, l)?);
     let capital = |s: &str| s.chars().next().map(|c| c.to_uppercase().collect::<String>() + &s[c.len_utf8()..]).unwrap_or_default();
     Some(if copy {
@@ -90,6 +90,7 @@ fn words(a: &str, b: &str, kind: Kind, reach: Reach, copy: bool, l: Language) ->
             (Kind::Near, _) => l.text("te dicht bij", "too near"),
             (Kind::Hidden, _) => l.text("niet te zien achter", "out of sight behind"),
             (Kind::Above, _) => l.text("boven", "above"),
+            (Kind::Blocked, _) => l.text("zonder werkruimte door", "without room to work by"),
             (Kind::Inside, _) => l.text("in", "inside"),
             (Kind::Unframed, _) => l.text("zonder staal in", "without steel in"),
             (_, Reach::Through) => l.text("door", "through"),

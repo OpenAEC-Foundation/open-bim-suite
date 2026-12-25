@@ -57,28 +57,43 @@ icons! {
     "ifc.compare-files", "export.ifc-report", "page.next", "page.previous", "validation.highlight-failures", "validation.clear-highlights",
 }
 
+/// The icons the suite draws itself, one master for both sizes.
+const OWN: &[(&str, &str)] = &[
+    ("panel.grow", include_str!("../../../../assets/icons/panel-grow.svg")),
+    ("panel.shrink", include_str!("../../../../assets/icons/panel-shrink.svg")),
+    ("modeller.axis", include_str!("../../../../assets/icons/modeller-axis.svg")),
+    ("modeller.level", include_str!("../../../../assets/icons/modeller-level.svg")),
+    ("sketch.spline", include_str!("../../../../assets/icons/sketch-spline.svg")),
+    ("sign.cloud", include_str!("../../../../assets/icons/sign-cloud.svg")),
+    ("sign.radius", include_str!("../../../../assets/icons/sign-radius.svg")),
+    ("sign.slope", include_str!("../../../../assets/icons/sign-slope.svg")),
+    ("site.rain", include_str!("../../../../assets/icons/site-rain.svg")),
+    ("sign.repeat", include_str!("../../../../assets/icons/sign-repeat.svg")),
+    ("system.timber-frame", include_str!("../../../../assets/icons/system-timber-frame.svg")),
+    ("system.mass-timber", include_str!("../../../../assets/icons/system-mass-timber.svg")),
+    ("system.steel-frame", include_str!("../../../../assets/icons/system-steel-frame.svg")),
+    ("system.metal-stud", include_str!("../../../../assets/icons/system-metal-stud.svg")),
+    ("system.masonry", include_str!("../../../../assets/icons/system-masonry.svg")),
+    ("system.precast", include_str!("../../../../assets/icons/system-precast.svg")),
+    ("system.sandwich-panel", include_str!("../../../../assets/icons/system-sandwich-panel.svg")),
+    ("system.cladding", include_str!("../../../../assets/icons/system-cladding.svg")),
+    ("system.window-frame", include_str!("../../../../assets/icons/system-window-frame.svg")),
+    ("system.floor", include_str!("../../../../assets/icons/system-floor.svg")),
+    ("system.roof", include_str!("../../../../assets/icons/system-roof.svg")),
+    ("system.ceiling", include_str!("../../../../assets/icons/system-ceiling.svg")),
+    ("sketch.copy", include_str!("../../../../assets/icons/sketch-copy.svg")),
+];
+
+/// Whether there is an icon `id`.
+pub fn has(id: &str) -> bool {
+    IDS.contains(&id) || OWN.iter().any(|(own, _)| *own == id)
+}
+
 /// The SVG text of an icon, unpacked once. Panics for an id that is not in the list, like
 /// `openaec_icons::Icon::from_id(..).unwrap()` does in the Blueprint.
 pub fn svg(id: &str, size: Size) -> &'static str {
-    match id {
-        "modeller.axis" => return include_str!("../../../../assets/icons/modeller-axis.svg"),
-        "modeller.level" => return include_str!("../../../../assets/icons/modeller-level.svg"),
-        "sketch.spline" => return include_str!("../../../../assets/icons/sketch-spline.svg"),
-        "system.timber-frame" => return include_str!("../../../../assets/icons/system-timber-frame.svg"),
-        "system.mass-timber" => return include_str!("../../../../assets/icons/system-mass-timber.svg"),
-        "system.steel-frame" => return include_str!("../../../../assets/icons/system-steel-frame.svg"),
-        "system.metal-stud" => return include_str!("../../../../assets/icons/system-metal-stud.svg"),
-        "system.masonry" => return include_str!("../../../../assets/icons/system-masonry.svg"),
-        "system.precast" => return include_str!("../../../../assets/icons/system-precast.svg"),
-        "system.sandwich-panel" => return include_str!("../../../../assets/icons/system-sandwich-panel.svg"),
-        "system.cladding" => return include_str!("../../../../assets/icons/system-cladding.svg"),
-        "system.window-frame" => return include_str!("../../../../assets/icons/system-window-frame.svg"),
-        "system.floor" => return include_str!("../../../../assets/icons/system-floor.svg"),
-        "system.ceiling" => return include_str!("../../../../assets/icons/system-ceiling.svg"),
-        "sketch.copy" => return include_str!("../../../../assets/icons/sketch-copy.svg"),
-        "panel.grow" => return include_str!("../../../../assets/icons/panel-grow.svg"),
-        "panel.shrink" => return include_str!("../../../../assets/icons/panel-shrink.svg"),
-        _ => {}
+    if let Some((_, text)) = OWN.iter().find(|(own, _)| *own == id) {
+        return text;
     }
     static CACHE: OnceLock<Mutex<HashMap<(String, Size), &'static str>>> = OnceLock::new();
     let mut cache = CACHE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
@@ -109,7 +124,8 @@ mod tests {
 
     #[test]
     fn every_icon_unpacks_in_both_sizes() {
-        for id in IDS {
+        for id in IDS.iter().copied().chain(OWN.iter().map(|(id, _)| *id)) {
+            assert!(has(id), "{id}");
             for size in [Size::S16, Size::S24] {
                 assert!(svg(id, size).contains("<svg"), "{id} {size:?}");
             }

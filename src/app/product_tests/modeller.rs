@@ -35,7 +35,7 @@ pub mod browser {
         let _ = app.document.add_section("Section A", [5.0, -1.0], [5.0, 7.0], 20.0);
         let ui = |app: &App, label: &str| simulator(app).find(label).is_ok();
         // the views and the building components, as the reference modeller's browser has them
-        for label in ["Views", "FLOOR PLANS", "ELEVATIONS", "North", "SECTIONS", "Section A", "Building components", "Walls", "Slabs", "Building systems", "Connections"] {
+        for label in ["Views", "FLOOR PLANS", "ELEVATIONS", "North", "SECTIONS", "Section A", "Building components", "Walls", "Slabs", "Curtain walls", "Connections"] {
             assert!(ui(&app, label), "{label}");
         }
         // the levels and the grid lines are the model explorer's
@@ -166,16 +166,18 @@ pub mod cursor3d {
     }
 
     #[test]
-    fn a_fresh_cursor_is_the_base_of_a_move_and_rotate_turns_about_it_on_enter() {
+    fn enter_takes_the_cursor_as_the_base_of_a_move_and_the_centre_of_a_rotate() {
         let mut app = modelling();
         app.set_model_tool(Some((ModelTool::Wall, "Wall")));
         click(&mut app, 0.0, 0.0);
         click(&mut app, 4.0, 0.0);
         app.set_model_tool(None);
         app.select_modelled(bim_core::ElementId(1));
-        // the cursor on the wall's end; Move goes from there with one click
+        // the cursor on the wall's end; Move, Enter: it goes from there with one click
         place(&mut app, 4.0, 0.0);
         app.begin_transform(TransformKind::Move);
+        assert_eq!(app.modeller.transform.as_ref().map(|t| t.points.len()), Some(0));
+        let _ = app.update(Message::MeasureFinish);
         assert_eq!(app.modeller.transform.as_ref().map(|t| t.points.len()), Some(1));
         click(&mut app, 4.0, 2.0);
         assert_eq!(ends(&app, 1), (DVec2::new(0.0, 2.0), DVec2::new(4.0, 2.0)));
@@ -428,8 +430,71 @@ pub mod dim_refs {
         assert!(!app.set_dimension_length(&plan, 1, 5.0));
     }
 
+    /// Where wall `id` lies across the plan.
+    fn y_of(app: &App, id: u64) -> f64 {
+        edit_points(&app.modeller.model.get(ElementId(id)).unwrap().shape_in_project(&app.modeller.model.grid)).0[0].y
+    }
+
+    #[test]
+    fn a_dimension_that_divides_equally_keeps_the_wall_between_in_the_middle() {
+        let (mut app, plan) = dimensioned();
+        app.set_model_tool(Some((ModelTool::Wall, "Wall")));
+        click(&mut app, 0.0, 8.0);
+        click(&mut app, 6.0, 8.0);
+        app.set_model_tool(None);
+        let _ = app.update(Message::InsertDimensionReference(plan.clone(), 0, [2.0, 8.0]));
+        assert_eq!(dimension(&app, &plan).references().filter(|(_, a)| a.is_some()).count(), 3);
+        app.keep_model_history();
+        let _ = app.update(Message::KeepDimension(plan.clone(), 0, true));
+        assert!((y_of(&app, 2) - 4.0).abs() < 1e-9, "{}", y_of(&app, 2));
+        let says = |app: &App| {
+            let d = dimension(app, &plan);
+            let style = app.document.dimension_style(0).clone();
+            d.intervals().map(|(_, [a, b])| style.figure(d.interval_value(a, b, &style))).collect::<Vec<_>>()
+        };
+        assert_eq!(says(&app), ["EQ", "EQ"]);
+        // one step back: the wall and the dimension as they were
+        let _ = app.update(Message::Undo);
+        assert!((y_of(&app, 2) - 3.0).abs() < 1e-9 && dimension(&app, &plan).keep().is_none());
+        let _ = app.update(Message::Redo);
+        assert!((y_of(&app, 2) - 4.0).abs() < 1e-9 && says(&app) == ["EQ", "EQ"]);
+        // the wall at its end moved: the one between follows, in that step
+        app.select_modelled(ElementId(3));
+        app.transform_elements(&[ElementId(3)], &Map::Shift(DVec3::Y * 2.0), false);
+        let _ = app.update(Message::ToggleGrid);
+        assert!((y_of(&app, 2) - 5.0).abs() < 1e-9);
+        assert_eq!(app.selected_modelled(), [ElementId(3)], "what was selected still is");
+        let _ = app.update(Message::Undo);
+        assert_eq!([2, 3].map(|id| y_of(&app, id).round()), [4.0, 8.0]);
+    }
+
+    #[test]
+    fn a_locked_dimension_keeps_two_walls_as_far_apart_whichever_moves() {
+        let (mut app, plan) = dimensioned();
+        let _ = app.update(Message::KeepDimension(plan.clone(), 0, false));
+        for (moved, by, at) in [(1, 1.0, [1.0, 4.0]), (2, -0.5, [0.5, 3.5])] {
+            app.transform_elements(&[ElementId(moved)], &Map::Shift(DVec3::Y * by), false);
+            let _ = app.update(Message::ToggleGrid);
+            assert!([1, 2].map(|id| y_of(&app, id)).iter().zip(at).all(|(a, b)| (a - b).abs() < 1e-9), "{at:?}");
+            assert!(!dimension(&app, &plan).broken());
+        }
+        // along the walls nothing is kept
+        app.transform_elements(&[ElementId(1)], &Map::Shift(DVec3::X), false);
+        let _ = app.update(Message::ToggleGrid);
+        assert!((y_of(&app, 2) - 3.5).abs() < 1e-9);
+        // a length typed is what it is locked at from then on
+        assert!(app.set_dimension_length(&plan, 0, 4.0));
+        let _ = app.update(Message::ToggleGrid);
+        assert!((y_of(&app, 1) - 0.5).abs() < 1e-9 && (y_of(&app, 2) - 4.5).abs() < 1e-9);
+        // unlocked it only measures
+        let _ = app.update(Message::KeepDimension(plan.clone(), 0, false));
+        app.transform_elements(&[ElementId(2)], &Map::Shift(DVec3::Y), false);
+        let _ = app.update(Message::ToggleGrid);
+        assert!((y_of(&app, 1) - 0.5).abs() < 1e-9);
+    }
+
     /// The two walls with their floor plan open in its tab (no dimension yet): the plan's name.
-    fn plan_open() -> (App, Arc<str>) {
+    pub(super) fn plan_open() -> (App, Arc<str>) {
         let (mut app, _) = dimensioned();
         let level = app.document.levels()[0].path.clone();
         let _ = app.update(Message::NewPlan(Arc::from(level.as_str())));
@@ -611,6 +676,40 @@ pub mod dim_refs {
         app.document.section(section).unwrap().dimensions[index].clone()
     }
 
+    #[test]
+    fn a_dimension_in_a_section_measures_to_the_centre_the_faces_or_the_grids() {
+        use suite_modeller::DimensionReference as R;
+        // the walls stand at u = 1 and u = 4; clicked 20 mm beside their axes
+        let clicked = ([1.02, 1.0], [3.98, 1.0]);
+        let measured = |choice: R| {
+            let (mut app, section) = sectioned(&[]);
+            app.modeller.model.insert_grid(bim_core::GridDef { name: "A".into(), start: glam::DVec2::new(-1.0, 0.1), end: glam::DVec2::new(7.0, 0.1), z_offsets: [0.0; 2], locked: false, rise: 0.0, bare: [false; 2] }).unwrap();
+            app.modeller.dimension_reference = choice;
+            let _ = app.update(Message::AddDimension(section.clone(), clicked.0, clicked.1));
+            (app, section)
+        };
+        let (app, section) = measured(R::Centre);
+        let d = section_dimension(&app, &section, 0);
+        assert!((d.from[0] - 1.0).abs() < 1e-9 && (d.to[0] - 4.0).abs() < 1e-9, "{d:?}");
+        // the faces: they follow the thickness of the wall
+        let (mut app, section) = measured(R::Faces);
+        let thick = |app: &App| match app.modeller.model.get(ElementId(1)).unwrap().shape_in_project(&app.modeller.model.grid) {
+            Shape::Planar(p) => p.total_thickness(),
+            _ => panic!("no wall"),
+        };
+        let d = section_dimension(&app, &section, 0);
+        assert!((d.length() - (3.0 - thick(&app))).abs() < 1e-9, "between the walls: {d:?}");
+        app.transform_elements(&[ElementId(2)], &Map::Shift(DVec3::new(0.0, 1.0, 0.0)), false);
+        assert!((section_dimension(&app, &section, 0).length() - (4.0 - thick(&app))).abs() < 1e-9);
+        // the grid line at y = 0.1 stands at u = 1.1; there is none by the other end
+        let (mut app, section) = measured(R::Grids);
+        let d = section_dimension(&app, &section, 0);
+        assert!((d.from[0] - 1.1).abs() < 1e-9 && d.anchors[0].is_some_and(|a| a.grid) && d.anchors[1].is_none(), "{d:?}");
+        app.modeller.model.set_grid(0, bim_core::GridDef { name: "A".into(), start: glam::DVec2::new(-1.0, 0.5), end: glam::DVec2::new(7.0, 0.5), z_offsets: [0.0; 2], locked: false, rise: 0.0, bare: [false; 2] }).unwrap();
+        app.follow_dimensions();
+        assert!((section_dimension(&app, &section, 0).from[0] - 1.5).abs() < 1e-9, "it follows the line");
+    }
+
     fn wall_height(app: &App, id: u64) -> f64 {
         match app.modeller.model.get(ElementId(id)).unwrap().shape_in_project(&app.modeller.model.grid) {
             Shape::Planar(PlanarDef { form: PlanarForm::Wall { height, .. }, .. }) => height,
@@ -672,6 +771,28 @@ pub mod dim_refs {
         let (p, _) = edit_points(&app.modeller.model.get(ElementId(2)).unwrap().shape_in_project(&app.modeller.model.grid));
         assert!((p[0].y - 3.6).abs() < 1e-9 && (p[1].y - 3.6).abs() < 1e-9 && p[0].z.abs() < 1e-9, "{p:?}");
         assert!((section_dimension(&app, &section, 0).length() - 3.6).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_dimension_in_an_elevation_holds_on_follows_and_moves_the_wall() {
+        let (mut app, _) = dimensioned();
+        app.make_elevations(["North", "East", "South", "West"]);
+        // from the east looking west: u runs north, as y does
+        let east = app.document.sections().iter().find(|s| s.name == "East").unwrap().clone();
+        assert_eq!(east.kind, crate::document::SectionKind::Elevation);
+        let path: Arc<str> = Arc::from(east.path.as_str());
+        let u = |y: f64| y - east.from[1];
+        let _ = app.update(Message::AddDimension(path.clone(), [u(0.0), 1.0], [u(3.0), 1.0]));
+        let d = section_dimension(&app, &path, 0);
+        assert_eq!(d.anchors.map(|a| a.map(|a| a.element)), [Some(1), Some(2)]);
+        assert!((d.length() - 3.0).abs() < 1e-9, "{d:?}");
+        // the wall moved: the dimension follows
+        app.transform_elements(&[ElementId(2)], &Map::Shift(DVec3::new(0.0, 1.0, 0.0)), false);
+        assert!((section_dimension(&app, &path, 0).length() - 4.0).abs() < 1e-9);
+        // a length typed: the wall moves
+        assert!(app.set_dimension_length(&path, 0, 3.6));
+        let (p, _) = edit_points(&app.modeller.model.get(ElementId(2)).unwrap().shape_in_project(&app.modeller.model.grid));
+        assert!((p[0].y - 3.6).abs() < 1e-9, "{p:?}");
     }
 
     /// The two walls with a section along x = 2 from y = -1 to y = 5 (looking west), made as the
@@ -1091,7 +1212,7 @@ pub mod element_props {
         let mut app = App::default();
         app.new_model("Level 0");
         let window = Opening { along: 1.2, sill: 0.9, width: 1.2, height: 1.2, framing: None };
-        let generic = bim_core::SystemDef { start: DVec2::ZERO, end: DVec2::new(7.2, 0.0), base: 0.0, height: 2.7, spacing: DVec2::new(1.5, 1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: vec![window], breaks: Vec::new(), outline: Vec::new(), grid: None, division: None };
+        let generic = bim_core::SystemDef { start: DVec2::ZERO, end: DVec2::new(7.2, 0.0), base: 0.0, height: 2.7, spacing: DVec2::new(1.5, 1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: vec![window], breaks: Vec::new(), outline: Vec::new(), grid: None, division: None, pitch: 0.0 };
         let frame = generic.typed_from(&bim_library::Library::starter(), "system.timber-frame-140").unwrap();
         app.add_element("Frame", None, Shape::System(frame)).unwrap();
         app.select_modelled(ElementId(1));
@@ -1196,7 +1317,7 @@ pub mod element_props {
         use bim_core::SystemDef;
         let mut app = App::default();
         app.new_model("Level 0");
-        let s = SystemDef { start: DVec2::ZERO, end: DVec2::new(5.0, 0.0), base: 0.0, height: 2.7, spacing: DVec2::splat(1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None };
+        let s = SystemDef { start: DVec2::ZERO, end: DVec2::new(5.0, 0.0), base: 0.0, height: 2.7, spacing: DVec2::splat(1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None, pitch: 0.0 };
         let id = app.add_element("Curtain wall", None, Shape::System(s)).unwrap();
         app.select_modelled(id);
         let system = |app: &App| match app.modeller.model.get(id).unwrap().shape_in_project(&app.modeller.model.grid) {
@@ -1240,7 +1361,7 @@ pub mod element_props {
         let mut app = App::default();
         app.new_model("Level 0");
         let frame = |app: &App, start: DVec2, end: DVec2, id: &str| {
-            let s = SystemDef { start, end, base: 0.0, height: 2.7, spacing: DVec2::splat(1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None };
+            let s = SystemDef { start, end, base: 0.0, height: 2.7, spacing: DVec2::splat(1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None, pitch: 0.0 };
             Shape::System(s.typed_from(&app.library, id).unwrap())
         };
         let outer = frame(&app, DVec2::ZERO, DVec2::new(4.8, 0.0), "system.timber-frame-140");
@@ -1289,7 +1410,7 @@ pub mod element_props {
         let mut app = App::default();
         app.new_model("Level 0");
         let frame = |app: &App, start: DVec2, end: DVec2| {
-            let s = SystemDef { start, end, base: 0.0, height: 2.7, spacing: DVec2::splat(1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None };
+            let s = SystemDef { start, end, base: 0.0, height: 2.7, spacing: DVec2::splat(1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None, pitch: 0.0 };
             Shape::System(s.typed_from(&app.library, "system.timber-frame-140").unwrap())
         };
         let (long, short) = (frame(&app, DVec2::ZERO, DVec2::new(4.8, 0.0)), frame(&app, DVec2::new(4.8, 0.0), DVec2::new(4.8, 3.0)));
@@ -1400,7 +1521,7 @@ pub mod element_props {
         use suite_modeller::transform::{transformed, Map};
         let mut app = App::default();
         app.new_model("Level 0");
-        let generic = bim_core::SystemDef { start: DVec2::ZERO, end: DVec2::new(4.8, 0.0), base: 3.0, height: 6.0, spacing: DVec2::splat(1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None };
+        let generic = bim_core::SystemDef { start: DVec2::ZERO, end: DVec2::new(4.8, 0.0), base: 3.0, height: 6.0, spacing: DVec2::splat(1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None, pitch: 0.0 };
         let floor = generic.laid(app.library.system_type("system.hollow-core-200").unwrap()).unwrap();
         let id = app.add_element("Floor", None, Shape::System(floor)).unwrap();
         app.select_modelled(id);
@@ -2723,6 +2844,84 @@ pub mod grips {
     }
 
     #[test]
+    fn in_perspective_a_walls_end_takes_no_point_of_a_storey_below_that_shows_under_the_cursor() {
+        let mut app = App::default();
+        app.new_model("Level 0");
+        let wall = |a: DVec2, b: DVec2, base: f64| bim_core::Shape::Planar(bim_core::PlanarDef { form: bim_core::element::PlanarForm::Wall { start: a, end: b, base, height: 2.0 }, thickness: 0.2, openings: Vec::new(), build_up: None });
+        let high = app.add_element("Wall", None, wall(DVec2::ZERO, DVec2::new(5.0, 0.0), 6.0)).unwrap();
+        // seen from 14 m above the wall's foot, a point 6 m lower at 20 / 14 of the way from the
+        // middle shows where the wall is to end
+        let middle = DVec2::new(2.5, 0.0);
+        let goal = DVec2::new(1.0, 0.8);
+        let below = middle + (goal - middle) * 20.0 / 14.0;
+        app.add_element("Wall", None, wall(below, below + DVec2::new(-4.0, 1.0), 0.0)).unwrap();
+        app.select_modelled(high);
+        app.camera.set_preset(crate::viewport::camera::ViewPreset::Top);
+        (app.camera.ortho, app.camera.distance) = (false, 14.0);
+        app.camera.target = (app.model_matrix()).transform_point3(glam::Vec3::new(2.5, 0.0, 6.0));
+        let (w, h) = app.viewport_size;
+        let to = app.on_screen(goal.extend(6.0), w, h).unwrap();
+        let low = app.on_screen(below.extend(0.0), w, h).unwrap();
+        assert!((to.0 - low.0).hypot(to.1 - low.1) < 12.0, "the low point shows there too: {to:?} {low:?}");
+        let from = app.handles_shown().unwrap()[0].unwrap();
+        assert_eq!(app.drag_handle(from, to), Some(0));
+        let (start, _) = ends(&app, high.0);
+        assert!((start - goal).length() < 0.03, "{start}");
+    }
+
+    #[test]
+    fn ctrl_and_a_click_on_an_end_picks_it_and_g_and_mv_move_it() {
+        use crate::app::modeller::keys::ModelKey;
+        for key in [ModelKey::Grab, ModelKey::Move] {
+            let mut app = modelling();
+            walls(&mut app, &[(0.0, 0.0), (5.0, 0.0)]);
+            app.select_modelled(ElementId(1));
+            let steps = app.modeller.model.clone();
+            let _ = app.update(Message::Edit(EditEvent::Press { index: 1, add: true }));
+            let _ = app.update(Message::Edit(EditEvent::Release));
+            assert!(app.points_picked() && app.modeller.edit.as_ref().unwrap().picked == [1]);
+            assert_eq!(app.modeller.model, steps, "nothing moved yet");
+            let _ = app.update(Message::ModelKey(key, openaec_ui::Language::English));
+            assert!(app.edit_follows_cursor());
+            let (x, y) = app.on_screen(DVec3::new(7.0, 2.0, 0.0), 1000.0, 800.0).unwrap();
+            // MV asks for its base point first: until that click nothing moves
+            if key == ModelKey::Move {
+                assert!(app.edit_hover(x, y, 1000.0, 800.0));
+                let (bx, by) = app.on_screen(DVec3::new(5.0, 0.0, 0.0), 1000.0, 800.0).unwrap();
+                assert!(app.edit_hover(bx + 3.0, by, 1000.0, 800.0));
+                assert_eq!(app.modeller.edit.as_ref().unwrap().grab.as_ref().unwrap().delta, DVec3::ZERO);
+                app.edit_click();
+                assert_eq!(ends(&app, 1), (DVec2::ZERO, DVec2::new(5.0, 0.0)));
+                assert!(app.edit_follows_cursor(), "the base point is said, the move goes on");
+            }
+            assert!(app.edit_hover(x, y, 1000.0, 800.0));
+            app.edit_click();
+            assert_eq!(ends(&app, 1), (DVec2::ZERO, DVec2::new(7.0, 2.0)));
+        }
+    }
+
+    #[test]
+    fn a_wall_selected_on_a_plan_lights_up_whole_also_where_the_plan_does_not_cut_it() {
+        let mut app = modelling();
+        walls(&mut app, &[(0.0, 0.0), (5.0, 0.0)]);
+        let level = app.document.levels()[0].path.clone();
+        let plan = app.document.add_plan(&level).unwrap();
+        assert!(app.selected_outlines(&plan).is_empty());
+        app.select_modelled(ElementId(1));
+        let outlines = app.selected_outlines(&plan);
+        assert_eq!((outlines.len(), outlines[0].1.len()), (1, 1), "{outlines:?}");
+        let xs = outlines[0].1[0].iter().map(|p| p[0]);
+        assert!(xs.clone().fold(f64::MAX, f64::min).abs() < 1e-3 && (xs.fold(f64::MIN, f64::max) - 5.0).abs() < 1e-3);
+        assert!(std::sync::Arc::ptr_eq(&outlines, &app.selected_outlines(&plan)), "kept until something changes");
+        // seen from aside its whole face
+        let side = app.document.add_section("A", [-1.0, -2.0], [6.0, -2.0], 10.0).unwrap();
+        assert_eq!(app.selected_outlines(&side).len(), 1);
+        // and not from a section that looks the other way
+        let away = app.document.add_section("B", [6.0, -2.0], [-1.0, -2.0], 10.0).unwrap();
+        assert!(app.selected_outlines(&away).is_empty());
+    }
+
+    #[test]
     fn the_middle_grip_moves_the_wall_and_the_walls_joined_to_it_follow() {
         let mut app = modelling();
         // three walls in a U, open to the south: 1 west, 2 north, 3 east
@@ -3124,10 +3323,95 @@ pub mod openings {
         let whole = 6.0 * 3.0;
         let face = |app: &App, wall: u64| app.modeller.model.evaluate(ElementId(wall)).unwrap().iter().map(|p| p.solid.volume()).sum::<f64>() / app.modeller.model.get(ElementId(wall)).map(|e| match &e.shape { Shape::Planar(p) => p.total_thickness(), _ => 1.0 }).unwrap();
         assert!((face(&app, 1) - whole).abs() < 1e-6 && face(&app, 2) < whole - 1.0, "{} {}", face(&app, 1), face(&app, 2));
+        // the wall put on another level takes its door along
+        let height = |app: &App| match app.modeller.model.get(door).unwrap().shape_in_project(&app.modeller.model.grid) { Shape::Point(p) => p.at.z, _ => panic!() };
+        let (below, _) = (height(&app), app.document.add_level("Level 1", 3.0).unwrap());
+        let first = app.document.levels().iter().find(|l| l.name == "Level 1").unwrap().path.clone();
+        app.select_modelled(ElementId(2));
+        let _ = app.update(Message::Top(suite_modeller::tops::TopMessage::Base(first.clone())));
+        assert_eq!((app.modeller.refusal, cut(&app, 2)), (None, 1));
+        assert!((height(&app) - below - 3.0).abs() < 1e-9);
+        assert_eq!(app.modeller.model.get(door).unwrap().level, Some(first));
         // the wall deleted, its door still stands
         app.select_modelled(ElementId(2));
         let _ = app.update(Message::DeletePicked);
         assert!(app.modeller.model.get(ElementId(2)).is_none() && app.modeller.model.get(door).is_some());
+    }
+
+    #[test]
+    fn a_roof_falls_to_the_drains_clicked_and_keeps_them_when_its_outline_changes() {
+        use suite_app::app::kinds::modeller::falls::FallMessage;
+        use bim_core::{PlanarDef, PlanarForm};
+        let mut app = a_wall();
+        app.modeller.in_modeller = true;
+        let form = |x: f64| PlanarForm::Slab { outline: vec![DVec2::new(x, 2.0), DVec2::new(9.0, 2.0), DVec2::new(9.0, 8.0), DVec2::new(x, 8.0)], holes: Vec::new(), top: 3.0, bulges: Vec::new(), role: bim_core::SlabRole::Roof, slope: None };
+        let roof = app.add_element("Roof", None, Shape::Planar(PlanarDef { form: form(1.0), thickness: 0.3, openings: Vec::new(), build_up: None })).unwrap();
+        app.keep_model_history();
+        app.select_modelled(roof);
+        let volume = |app: &App| app.modeller.model.evaluate(roof).unwrap().iter().map(|p| p.solid.volume()).sum::<f64>();
+        let level = volume(&app);
+        let _ = app.update(crate::app::Message::Falls(FallMessage::Place));
+        click(&mut app, 3.0, 5.0);
+        app.keep_model_history();
+        click(&mut app, 7.0, 5.0);
+        app.keep_model_history();
+        let drains = |app: &App| {
+            let e = app.modeller.model.get(roof).unwrap();
+            let Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, .. }, .. }) = e.shape_in_project(&app.modeller.model.grid) else { panic!() };
+            e.surface.as_ref().and_then(|s| s.falls.as_ref()).map_or(Vec::new(), |f| f.drains.iter().map(|d| (outline[0] + *d).round()).collect())
+        };
+        assert_eq!(drains(&app), [DVec2::new(3.0, 5.0), DVec2::new(7.0, 5.0)]);
+        assert!(volume(&app) < level - 0.1, "thinner at the drains");
+        assert_eq!(app.modeller.tool.map(|t| t.0), Some(ModelTool::Void), "the next click places the next");
+        app.set_model_tool(None);
+        // the underside falls along: as thick everywhere
+        let _ = app.update(crate::app::Message::Falls(FallMessage::Even(true)));
+        assert!((volume(&app) - level).abs() < 1e-3);
+        let _ = app.update(crate::app::Message::Falls(FallMessage::Typed("2,5".into())));
+        let _ = app.update(crate::app::Message::Falls(FallMessage::Apply));
+        assert_eq!(app.modeller.model.get(roof).unwrap().surface.as_ref().unwrap().falls.as_ref().unwrap().fall, 0.025);
+        // its first corner moves: the drains stay where they are
+        let was = app.modeller.model.get(roof).unwrap().clone();
+        let wider = was.reshaped(&app.modeller.model.grid, Shape::Planar(PlanarDef { form: form(0.0), thickness: 0.3, openings: Vec::new(), build_up: None }));
+        app.modeller.model.replace(wider).unwrap();
+        app.show_modelled();
+        assert_eq!(drains(&app), [DVec2::new(3.0, 5.0), DVec2::new(7.0, 5.0)]);
+        app.keep_model_history();
+        for left in [2, 2, 2, 1, 0] {
+            let _ = app.update(crate::app::Message::Undo);
+            assert_eq!(drains(&app).len(), left);
+        }
+    }
+
+    #[test]
+    fn a_window_goes_to_another_wall_with_its_size_and_its_sill() {
+        let mut app = a_wall();
+        app.modeller.in_modeller = true;
+        let form = bim_core::element::PlanarForm::Wall { start: glam::DVec2::new(8.0, 0.0), end: glam::DVec2::new(8.0, 6.0), base: 0.0, height: 3.0 };
+        let other = app.add_element("Wall", None, Shape::Planar(bim_core::PlanarDef { form, thickness: 0.2, openings: Vec::new(), build_up: None })).unwrap();
+        app.set_model_tool(Some((ModelTool::Window, "Window")));
+        click(&mut app, 4.0, 0.0);
+        app.set_model_tool(None);
+        let window = app.modeller.model.iter().find(|e| e.class() == "IfcWindow").unwrap().id;
+        let first = app.modeller.model.hosted_openings(app.modeller.model.get(ElementId(1)).unwrap());
+        assert_eq!(first.len(), 1);
+        app.keep_model_history();
+        app.select_modelled(window);
+        let _ = app.update(crate::app::Message::PickWall);
+        // beside the walls: it waits
+        click(&mut app, 3.0, 2.0);
+        assert_eq!(app.modeller.rehosting, Some(window));
+        click(&mut app, 8.0, 3.0);
+        assert_eq!((app.modeller.rehosting, app.modeller.tool), (None, None));
+        app.keep_model_history();
+        let model = &app.modeller.model;
+        assert!(model.hosted_openings(model.get(ElementId(1)).unwrap()).is_empty());
+        let now = model.hosted_openings(model.get(other).unwrap());
+        assert_eq!((now.len(), now[0].0), (1, window), "the same window");
+        let (was, now) = (first[0].1, now[0].1);
+        assert!((now.width - was.width).abs() < 1e-9 && (now.height - was.height).abs() < 1e-9 && (now.sill - was.sill).abs() < 1e-9, "{now:?}");
+        let _ = app.update(crate::app::Message::Undo);
+        assert_eq!(app.modeller.model.hosted_openings(app.modeller.model.get(ElementId(1)).unwrap()).len(), 1, "one step");
     }
 
     #[test]
@@ -3159,7 +3443,7 @@ pub mod openings {
         app.camera.ortho = true;
         app.camera.target = Vec3::ZERO;
         app.camera.distance = 40.0 / (app.camera.fov_y * 0.5).tan();
-        let s = SystemDef { start: DVec2::ZERO, end: DVec2::new(6.0, 0.0), base: 0.0, height: 2.7, spacing: DVec2::splat(1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None };
+        let s = SystemDef { start: DVec2::ZERO, end: DVec2::new(6.0, 0.0), base: 0.0, height: 2.7, spacing: DVec2::splat(1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None, pitch: 0.0 };
         let id = app.add_element("Curtain wall", None, Shape::System(s)).unwrap();
         let framed = |app: &App| app.modeller.model.openings_of(id);
         // a curtain wall is no wall to put a door in: the door placed there stands free
@@ -3197,7 +3481,7 @@ pub mod openings {
         app.camera.ortho = true;
         app.camera.target = Vec3::ZERO;
         app.camera.distance = 40.0 / (app.camera.fov_y * 0.5).tan();
-        let s = SystemDef { start: DVec2::ZERO, end: DVec2::new(6.0, 0.0), base: 0.0, height: 2.7, spacing: DVec2::splat(1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None };
+        let s = SystemDef { start: DVec2::ZERO, end: DVec2::new(6.0, 0.0), base: 0.0, height: 2.7, spacing: DVec2::splat(1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None, pitch: 0.0 };
         let id = app.add_element("Curtain wall", None, Shape::System(s)).unwrap();
         app.select_modelled(id);
         for (kind, boards) in [("system.metal-stud-75-1", 2), ("system.metal-stud-100-2", 4)] {
@@ -3399,7 +3683,9 @@ pub mod placement {
         // a roof: the types offered are the library's roof types
         place(&mut app, PlaceMessage::Role(bim_core::SlabRole::Roof));
         let kinds = app.kinds(ModelTool::Slab, Language::English).unwrap();
-        let roofs: Vec<String> = app.library.names(bim_library::Role::Roof, bim_library::Lang::En).into_iter().map(|(_, n)| n).collect();
+        let mut roofs: Vec<String> = app.library.names(bim_library::Role::Roof, bim_library::Lang::En).into_iter().map(|(_, n)| n).collect();
+        // and the building systems of a roof after them
+        roofs.extend(app.library.system_types_of(bim_library::SystemGroup::Roof).map(|t| app.library.system_name(&t.id, bim_library::Lang::En).unwrap()));
         assert_eq!(kinds.iter().skip(1).map(|k| k.name.clone()).collect::<Vec<_>>(), roofs);
         place(&mut app, PlaceMessage::Field(PlaceField::Offset, "3".into()));
         click(&mut app, 0.0, 0.0);
@@ -3556,7 +3842,7 @@ pub mod placement {
         click(&mut app, 0.0, 6.0);
         click(&mut app, 4.8, 6.0);
         assert!(system(&app, 2).system_type.is_none());
-        assert_eq!(app.modeller.model.get(ElementId(2)).unwrap().name, "Curtain wall 2");
+        assert_eq!(app.modeller.model.get(ElementId(2)).unwrap().name, "Curtain wall 1");
         // the frame's studs, plates and layers are its type's: far more than a generic grid as long
         let parts = |id| app.modeller.model.evaluate(ElementId(id)).unwrap().len();
         assert!(parts(1) > parts(2), "{} {}", parts(1), parts(2));
@@ -3582,7 +3868,7 @@ pub mod placement {
     }
 
     /// The Slab tool with the hollow-core type on, and the lines drawn through `rings`, finished.
-    fn slab_floor(rings: &[&[(f64, f64)]]) -> crate::app::App {
+    pub(super) fn slab_floor(rings: &[&[(f64, f64)]]) -> crate::app::App {
         let mut app = modelling();
         app.start_model_tool(Some((ModelTool::Slab, "Vloer")));
         let choices = app.kinds(ModelTool::Slab, openaec_ui::Language::English).unwrap();
@@ -3691,7 +3977,8 @@ pub mod placement {
             assert_eq!(SystemPreset::ALL.iter().filter(|p| p.group == group).count(), usize::from(group != SystemGroup::CurtainWall), "{group:?}");
         }
         let name = ModelTool::System.label(Language::Dutch);
-        for preset in SystemPreset::ALL {
+        // (a roof is sketched, and the slabs of a floor are laid in an outline: tests of their own)
+        for preset in SystemPreset::ALL.into_iter().filter(|p| !matches!(p.group, SystemGroup::Floor | SystemGroup::Roof)) {
             let mut app = modelling();
             let _ = app.update(Message::SystemTool(preset.group, name));
             assert_eq!((app.modeller.tool.map(|t| t.0), app.system_group()), (Some(ModelTool::System), preset.group));
@@ -3709,6 +3996,231 @@ pub mod placement {
             let _ = app.update(Message::Undo);
             assert_eq!(app.modeller.model.len(), 0, "{}", preset.id);
         }
+    }
+
+    /// The planes of the roofs made as systems: the area in plan, the pitch in degrees, the type.
+    fn system_roofs(app: &App) -> Vec<(f64, f64, String)> {
+        let grid = app.modeller.model.grid;
+        app.modeller.model.iter().filter_map(|e| match e.shape_in_project(&grid) {
+            Shape::System(s) if s.lies() => {
+                let o = &s.outline;
+                let area = (0..o.len()).map(|i| o[i].perp_dot(o[(i + 1) % o.len()])).sum::<f64>().abs() / 2.0;
+                // (the clicks fall within a pixel of 8 by 6)
+                Some((area.round(), (s.pitch.to_degrees() * 1e6).round() / 1e6, s.system_type?.id))
+            }
+            _ => None,
+        }).collect()
+    }
+
+    /// The roof systems' button, then a rectangle of 8 by 6 drawn and finished.
+    fn system_roof(app: &mut App, kind: &str) {
+        let _ = app.update(Message::SystemTool(bim_library::SystemGroup::Roof, ModelTool::System.label(Language::Dutch)));
+        assert!(app.roof_system_on() && app.sketching_roof(), "the button opens the sketch of a roof");
+        app.place_message(PlaceMessage::Kind(Some(kind.into())));
+        crate::app::product_tests::modeller::sketch::type_keys(app, "rc");
+        click(app, 0.0, 0.0);
+        click(app, 8.0, 6.0);
+        let _ = app.update(Message::EditMode);
+        assert_eq!(app.modeller.refusal, None, "{kind}");
+    }
+
+    #[test]
+    fn the_roof_systems_button_makes_a_hip_roof_of_every_pitched_type_and_one_plane_of_a_flat_one() {
+        for t in bim_library::Library::starter().system_types_of(bim_library::SystemGroup::Roof) {
+            let mut app = modelling();
+            system_roof(&mut app, &t.id);
+            let mut made = system_roofs(&app);
+            made.sort_by(|a, b| a.0.total_cmp(&b.0));
+            match t.pitch {
+                Some(pitch) => assert_eq!(made, [9.0, 9.0, 15.0, 15.0].map(|area| (area, pitch, t.id.clone()))),
+                None => assert_eq!(made, [(48.0, 0.0, t.id.clone())]),
+            }
+            let ids: Vec<ElementId> = app.modeller.model.iter().map(|e| e.id).collect();
+            for id in ids {
+                let parts = app.modeller.model.evaluate(id).unwrap_or_else(|e| panic!("{}: {e}", t.id));
+                assert!(parts.iter().all(|p| bim_core::Mesh::of(&p.solid).is_ok()), "{}", t.id);
+            }
+            assert!(app.modeller.model.iter().next().unwrap().name.starts_with("Dak"));
+            let _ = app.update(Message::Undo);
+            assert_eq!(app.modeller.model.len(), 0, "{}: one step", t.id);
+        }
+    }
+
+    #[test]
+    fn the_plain_roof_button_and_the_roof_systems_button_keep_apart() {
+        let mut app = modelling();
+        let press = |app: &mut App| { let _ = app.update(Message::SystemTool(bim_library::SystemGroup::Roof, "Curtain wall")); };
+        press(&mut app);
+        assert_eq!(app.modeller.placement.of(ModelTool::Slab).sill, 40.0, "the pitch of clay tiles");
+        press(&mut app);
+        assert!(app.modeller.tool.is_none() && app.modeller.sketch.is_none(), "pressed again: off");
+        let _ = app.update(Message::RoofTool("Roof"));
+        assert!(!app.roof_system_on() && app.sketching_roof(), "the plain roof has no system");
+        press(&mut app);
+        assert!(app.roof_system_on() && app.modeller.sketch.is_some(), "straight to the systems");
+    }
+
+    #[test]
+    fn a_roof_system_changes_its_pitch_and_its_type_moves_mirrors_and_takes_a_wall_under_it() {
+        use bim_core::{element::PlanarForm, PlanarDef};
+        let mut app = modelling();
+        system_roof(&mut app, "system.roof-tiles-clay");
+        let grid = app.modeller.model.grid;
+        // the plane that rises from the south side
+        let id = app.modeller.model.iter().find(|e| matches!(e.shape_in_project(&grid), Shape::System(s) if s.start.y.abs() < 1e-9 && s.end.y.abs() < 1e-9)).unwrap().id;
+        app.select_modelled(id);
+        assert!(app.assignable_systems("system.roof-slate").contains(&id));
+        assert_eq!(app.assign_system_type("system.roof-slate"), 1);
+        let now = |app: &App| match app.modeller.model.get(id).unwrap().shape_in_project(&grid) { Shape::System(s) => s, _ => panic!() };
+        assert!((now(&app).pitch.to_degrees() - 40.0).abs() < 1e-9, "another type keeps the pitch");
+        // mirrored over a line along y it rises the same way, over one along x the other way
+        let volume = |app: &App| app.modeller.model.evaluate(id).unwrap().iter().map(|p| p.solid.volume()).sum::<f64>();
+        let (before, was) = (volume(&app), now(&app));
+        let mirrored = suite_modeller::transform::transformed(&Shape::System(was.clone()), &suite_modeller::transform::Map::Flip { on: DVec2::ZERO, along: DVec2::X }).unwrap();
+        let Shape::System(m) = &mirrored else { panic!() };
+        let top = |s: &bim_core::SystemDef| bim_core::system::parts(s).unwrap().iter().map(|p| p.solid.bounds().1).fold(DVec3::NEG_INFINITY, |a, b| a.max(b));
+        assert!((top(m).z - top(&was).z).abs() < 1e-6 && top(m).y < 1e-6, "it rises away from its eave");
+        assert!((bim_core::system::parts(m).unwrap().iter().map(|p| p.solid.volume()).sum::<f64>() - before).abs() < 0.02 * before);
+        // a wall up its slope reaches its underside
+        let wall = Shape::Planar(PlanarDef { form: PlanarForm::Wall { start: DVec2::new(4.0, 0.5), end: DVec2::new(4.0, 2.5), base: 0.0, height: 9.0 }, thickness: 0.1, openings: Vec::new(), build_up: None });
+        let wall = app.add_element("Wall", None, wall).unwrap();
+        let mut e = app.modeller.model.get(wall).unwrap().clone();
+        assert_eq!(app.modeller.model.slab_above(&e).map(|a| a.0), Some(id));
+        e.under = Some(id);
+        app.modeller.model.replace(e).unwrap();
+        let high = app.modeller.model.evaluate(wall).unwrap().iter().map(|p| p.solid.bounds().1.z).fold(0.0, f64::max);
+        let (sin, cos) = was.pitch.sin_cos();
+        let expected = was.base + 2.5 * sin / cos - now(&app).thickness() / cos;
+        assert!((high - expected).abs() < 1e-6, "{high} {expected}");
+    }
+
+    #[test]
+    fn a_system_has_the_class_of_what_it_is_in_the_explorer_and_in_ifc() {
+        use bim_library::SystemGroup as G;
+        for (group, class, written) in [
+            (G::CurtainWall, "IfcCurtainWall", ("=IFCCURTAINWALL(", ".NOTDEFINED.")),
+            (G::Frame, "IfcWindow", ("=IFCWINDOW(", ".WINDOW.")),
+            (G::TimberFrame, "IfcWall", ("=IFCWALL(", ".STANDARD.")),
+            (G::Masonry, "IfcWall", ("=IFCWALL(", ".STANDARD.")),
+            (G::Precast, "IfcWall", ("=IFCWALL(", ".ELEMENTEDWALL.")),
+            (G::Cladding, "IfcCovering", ("=IFCCOVERING(", ".CLADDING.")),
+            (G::Ceiling, "IfcCovering", ("=IFCCOVERING(", ".CEILING.")),
+            (G::Floor, "IfcSlab", ("=IFCSLAB(", ".FLOOR.")),
+            (G::Roof, "IfcRoof", ("=IFCSLAB(", ".ROOF.")),
+        ] {
+            let mut app = modelling();
+            let t = app.library.system_types_of(group).next().unwrap().clone();
+            app.set_model_tool(Some((ModelTool::System, "System")));
+            place(&mut app, PlaceMessage::Kind(Some(t.id.clone())));
+            click(&mut app, 0.0, 0.0);
+            click(&mut app, 4.0, 3.0);
+            let e = app.modeller.model.iter().next().unwrap().clone();
+            assert_eq!(e.class(), class, "{group:?}");
+            let scene = app.model.clone().unwrap();
+            assert!(scene.layers.iter().all(|l| l.name.starts_with(class) && l.name.contains(" › ") == (group == G::CurtainWall)), "{group:?}: {:?}", scene.layers.iter().map(|l| &l.name).collect::<Vec<_>>());
+            let ifc = String::from_utf8(crate::export::to_bytes(&scene, &app.document_now(), "system.ifc").unwrap()).unwrap();
+            let line = ifc.lines().find(|l| l.contains(written.0)).unwrap_or_else(|| panic!("{group:?}: no {}", written.0));
+            assert!(line.contains(written.1), "{line}");
+            assert!(group == G::CurtainWall || !ifc.contains("=IFCCURTAINWALL("), "{group:?}");
+            // a file of before the group was kept: the id of the type says it
+            let mut old = serde_json::to_value(&e).unwrap();
+            fn forget(v: &mut serde_json::Value) {
+                match v {
+                    serde_json::Value::Object(o) => {
+                        if o.contains_key("member_material") {
+                            assert!(o.remove("group").is_some());
+                        }
+                        o.values_mut().for_each(forget);
+                    }
+                    serde_json::Value::Array(a) => a.iter_mut().for_each(forget),
+                    _ => {}
+                }
+            }
+            forget(&mut old);
+            assert_eq!(serde_json::from_value::<bim_core::Element>(old).unwrap().class(), class);
+        }
+    }
+
+    #[test]
+    fn the_floor_button_lays_slabs_in_an_outline_and_no_solid_floor_is_called_a_slab_floor() {
+        use bim_core::Shape;
+        use bim_library::SystemGroup;
+        let mut app = modelling();
+        let floor = |app: &mut App| { let _ = app.update(Message::SystemTool(SystemGroup::Floor, "Vliesgevel")); };
+        floor(&mut app);
+        assert!(app.modeller.sketch.is_some() && app.system_tool_on(SystemGroup::Floor));
+        let picked = app.modeller.placement.of(ModelTool::Slab).kind.unwrap();
+        assert!(app.library.system_type(&picked).unwrap().whole, "{picked}");
+        // the slabs go first in the list, and what is only of their material is not in it
+        let names: Vec<String> = app.kinds(ModelTool::Slab, Language::English).unwrap().into_iter().map(|c| c.name).collect();
+        assert!(names[1].starts_with("Hollow-core slab") && names[1].contains("1200"), "{names:?}");
+        assert!(!names.iter().any(|n| n == "Hollow-core slab 200"), "{names:?}");
+        for p in [(0.0, 0.0), (6.0, 0.0), (6.0, 4.8), (0.0, 4.8), (0.0, 0.0)] {
+            app.sketch_place_at(DVec2::new(p.0, p.1));
+        }
+        let _ = app.update(Message::EditMode);
+        assert!(matches!(&app.modeller.model.iter().next().unwrap().shape, Shape::System(s) if s.lies() && s.base == 0.0), "{:?}", app.modeller.refusal);
+        // pressed once more it is off
+        app.start_model_tool(None);
+        floor(&mut app);
+        floor(&mut app);
+        assert!(app.modeller.tool.is_none() && app.modeller.sketch.is_none());
+        // a wall of a system is called what it is while it is drawn
+        let _ = app.update(Message::SystemTool(SystemGroup::TimberFrame, "Vliesgevel"));
+        assert_ne!(app.placed_name(ModelTool::System, "Vliesgevel"), "Vliesgevel");
+    }
+
+    #[test]
+    fn what_does_not_show_in_the_plan_open_says_so_in_the_hint() {
+        let (mut app, _) = crate::app::product_tests::modeller::dim_refs::plan_open();
+        // a slab lies on the level of the plan: it shows
+        assert_eq!(app.unseen_note(ModelTool::Slab, Language::English), "");
+        // a beam with its top far above the cut does not
+        let beam = ModelTool::Linear(bim_core::LinearKind::Beam);
+        let mut s = app.modeller.placement.of(beam);
+        s.height = Some(3.0);
+        app.modeller.placement.set(beam, s.clone());
+        assert!(app.unseen_note(beam, Language::English).contains("3000 mm above the level"), "{}", app.unseen_note(beam, Language::English));
+        s.height = Some(0.0);
+        app.modeller.placement.set(beam, s);
+        assert_eq!(app.unseen_note(beam, Language::English), "");
+    }
+
+    #[test]
+    fn a_length_is_shown_and_typed_in_millimetres() {
+        use suite_modeller::element_props::{shown_mm, typed_mm};
+        assert_eq!((shown_mm("0.2605").as_str(), shown_mm("-3.000").as_str(), shown_mm("").as_str()), ("260.5", "-3000", ""));
+        // what is typed stays as it is typed, and is read as metres
+        assert_eq!(shown_mm(&typed_mm("26,")), "26,");
+        for (typed, metres) in [("260", 0.26), ("260,5", 0.2605), ("260 mm", 0.26), ("-120", -0.12)] {
+            assert!((crate::document::parse_elevation(&typed_mm(typed)).unwrap() - metres).abs() < 1e-12, "{typed}");
+        }
+        // half of the unit typed is no length yet
+        assert!(crate::document::parse_elevation(&typed_mm("260 m")).is_none());
+        // an empty field stays empty: a height left out means up to the next level
+        assert_eq!(typed_mm(""), "");
+    }
+
+    #[test]
+    fn a_floor_of_one_piece_is_laid_with_slabs_by_picking_their_type() {
+        use bim_core::Shape;
+        let mut app = modelling();
+        app.set_model_tool(Some((ModelTool::Slab, "Vloer")));
+        click(&mut app, 0.0, 0.0);
+        click(&mut app, 4.8, 7.2);
+        app.set_model_tool(None);
+        app.select_modelled(ElementId(1));
+        let choices = app.type_choices(Language::English).unwrap();
+        assert!(choices.options.iter().any(|c| c.id.as_deref() == Some("system.hollow-core-260")));
+        let _ = app.update(Message::TypeSelect(suite_modeller::type_select::TypeSelectMessage::Pick(Some("system.hollow-core-260".into()))));
+        let made = app.modeller.model.get(ElementId(1)).unwrap().shape_in_project(&app.modeller.model.grid);
+        let Shape::System(s) = made else { panic!("{:?}", app.modeller.refusal) };
+        // over the same outline, its slabs the short way: six of 1200 on a side of 7.2
+        assert!((s.start.distance(s.end) - 7.2).abs() < 1e-9 && (s.height - 4.8).abs() < 1e-9 && s.base == 0.0, "{s:?}");
+        let count = |app: &App| app.modeller.model.evaluate(ElementId(1)).unwrap().iter().filter(|p| p.material.as_deref() == Some("hollow-core-concrete")).count();
+        assert_eq!(count(&app), 6);
+        let _ = app.update(Message::Undo);
+        assert!(matches!(app.modeller.model.get(ElementId(1)).unwrap().shape, Shape::Planar(_)));
     }
 
     #[test]
@@ -3736,7 +4248,8 @@ pub mod placement {
         let volume = |id: &str, s: &bim_core::SystemDef| bim_core::system::parts(s).unwrap_or_else(|e| panic!("{id}: {e}")).iter().map(|p| p.solid.volume()).sum::<f64>();
         for t in &app.library.system_types {
             let mut a = modelling();
-            let _ = a.update(Message::SystemTool(t.group, "Curtain wall"));
+            // (a roof type laid with the System tool is one slope over its rectangle)
+            a.set_model_tool(Some((ModelTool::System, "Curtain wall")));
             place(&mut a, PlaceMessage::Kind(Some(t.id.clone())));
             click(&mut a, 0.0, 0.0);
             click(&mut a, 4.8, if t.lying.is_some() { 3.6 } else { 0.0 });
@@ -3895,6 +4408,46 @@ pub mod placement {
         let level = app.modeller.model.iter().last().unwrap();
         let Shape::Linear(l) = level.shape_in_project(&app.modeller.model.grid) else { panic!() };
         assert!((l.end.z - l.start.z).abs() < 1e-9, "{l:?}");
+    }
+
+    #[test]
+    fn create_similar_works_for_every_object() {
+        use bim_core::{ConnectionDef, ConnectionKind, LinearKind, LinearRole};
+        let mut app = modelling();
+        app.modeller.in_modeller = true;
+        let wall = |y: f64| Shape::Planar(PlanarDef { form: PlanarForm::Wall { start: DVec2::new(0., y), end: DVec2::new(4., y), base: 0., height: 3. }, thickness: 0.2, openings: Vec::new(), build_up: None });
+        let line = |role| Shape::Linear(bim_core::LinearDef { start: DVec3::ZERO, end: DVec3::X * 3., profile: bim_core::ProfileDef::Rectangle { width: 0.1, height: 0.1 }, roll: 0., role });
+        let a = app.add_element("Wall", None, wall(0.)).unwrap();
+        let b = app.add_element("Wall", None, wall(2.)).unwrap();
+        let beam = app.add_element("Beam", None, line(LinearRole::default())).unwrap();
+        let post = app.add_element("Beam", None, Shape::Linear(bim_core::LinearDef { start: DVec3::X * 3., end: DVec3::new(3., 3., 0.), profile: bim_core::ProfileDef::Rectangle { width: 0.1, height: 0.1 }, roll: 0., role: LinearRole::default() })).unwrap();
+        let joint = app.add_element("Joint", None, Shape::Connection(ConnectionDef::new(ConnectionKind::Butt, post, beam))).unwrap();
+        let similar = |app: &mut App, ids: &[ElementId]| {
+            app.select_tool();
+            app.modeller.transform = None;
+            app.modeller.pair_edit = None;
+            app.select_modelled_all(ids);
+            assert!(app.can_create_similar(), "{ids:?}");
+            app.create_similar(Language::English);
+            (app.modeller.tool.map(|t| t.0), app.modeller.transform.as_ref().map(|t| (t.kind, t.elements.len())), app.modeller.pair_edit.is_some())
+        };
+        use suite_modeller::transform::TransformKind::Copy;
+        assert_eq!(similar(&mut app, &[a]), (Some(ModelTool::Wall), None, false));
+        assert_eq!(similar(&mut app, &[a, b]), (Some(ModelTool::Wall), None, false), "two of a kind: one more like them");
+        assert_eq!(similar(&mut app, &[beam]), (Some(ModelTool::Linear(LinearKind::Beam)), None, false));
+        assert_eq!(similar(&mut app, &[a, beam]), (None, Some((Copy, 2)), false), "different things: a copy of them");
+        assert_eq!(similar(&mut app, &[joint]), (None, None, false), "a join in 3D: said that it needs a floor plan");
+        assert!(matches!(&app.status, crate::app::Status::Error(why) if why.contains("floor plan")));
+        let level = app.document.levels()[0].path.clone();
+        let plan = app.document.add_plan(&level).unwrap();
+        let _ = app.update(crate::app::Message::OpenPlan(plan.into()));
+        assert_eq!(similar(&mut app, &[joint]), (None, None, true), "a join over a floor plan: the tool that joins");
+        // nothing picked: said, not passed over
+        app.select_tool();
+        app.sel.clear();
+        app.modeller.pair_edit = None;
+        app.create_similar(Language::English);
+        assert!(matches!(app.status, crate::app::Status::Error(_)) && app.modeller.tool.is_none());
     }
 
     #[test]
@@ -4097,6 +4650,19 @@ pub mod rebar {
         app.cut_view(&path);
         let cut = app.cuts.get(&path).expect("cut").clone();
         assert!(cut.rounds.len() >= bars);
+        // drawn so small that they would run together it has none, on a sheet of that scale too;
+        // unless they are switched on in it
+        let sheet = app.document.add_sheet("Section");
+        app.document.place_plan(&sheet, &path).unwrap();
+        for (scale, shown) in [(100.0, false), (50.0, true), (100.0, false)] {
+            app.scale_placed_view(&sheet, 0, scale);
+            assert_eq!(app.document.view_scale(&path), Some(scale));
+            app.cut_view(&path);
+            assert_eq!(!app.cuts[&path].rounds.is_empty(), shown, "1 : {scale}");
+            // (a layer with very many bars is in parts)
+            assert_eq!(app.discipline_default(&path, "IfcPile › IfcReinforcingBar (part 2/4)", false), shown, "1 : {scale}");
+        }
+        app.scale_placed_view(&sheet, 0, 50.0);
         let faces: Vec<_> = cut.fills.iter().filter(|f| f.element == Some(beam.0)).collect();
         assert!(faces.len() == 1 && faces[0].loops.len() == 1, "{:?}", faces.iter().map(|f| (f.part, f.loops.len(), f.rows.len())).collect::<Vec<_>>());
         // of no material told, with bars in it: it is cut as concrete
@@ -4113,6 +4679,215 @@ pub mod rebar {
         assert!(faces.len() == 1 && faces[0].loops.len() == 1, "{:?}", faces.iter().map(|f| (f.part, f.loops.len(), f.rows.len())).collect::<Vec<_>>());
         // a section that goes through nothing reinforced shows none
         assert!(app.rebar_signs([10.0, -1.0], [10.0, 1.0], 10.0) == Default::default());
+    }
+
+    #[test]
+    fn a_face_that_is_clicked_gets_the_cover_chosen_and_the_nets_lie_inside_it() {
+        use bim_core::reinforcement::Cover;
+        let (mut app, beam, slab) = model();
+        // the usual nets lie 30 inside every face
+        let _ = app.update(Message::RebarTool(RebarTool::Usual));
+        click(&mut app, DVec3::new(3.0, 4.0, 0.0));
+        let nets = |app: &App| app.modeller.model.get(slab).unwrap().nets.unwrap();
+        let highest = |app: &App| {
+            let e = app.modeller.model.get(slab).unwrap();
+            let bim_core::Shape::Planar(p) = e.shape_in_project(&app.modeller.model.grid) else { panic!("a slab") };
+            nets(app).lines(&p, &[], &[], &e.covers()).unwrap().iter().map(|l| l.a.z + l.diameter / 2.0).fold(f64::MIN, f64::max)
+        };
+        assert!(nets(&app).cover.is_none() && (highest(&app) + 0.03).abs() < 1e-9);
+        // the Cover tool, 45 typed: a click on the slab seen from above is its top
+        let _ = app.update(Message::RebarTool(RebarTool::Cover));
+        let _ = app.update(Message::CoverDepth("45".into()));
+        click(&mut app, DVec3::new(3.0, 4.0, 0.0));
+        let cover = |app: &App| app.modeller.model.get(slab).unwrap().covers();
+        assert_eq!(cover(&app), Cover { top: 0.045, ..Cover::default() });
+        assert!((highest(&app) + 0.045).abs() < 1e-9 && app.modeller.rebar_tool == Some(RebarTool::Cover), "the tool stays on");
+        // what is no cover gives none, and a beam has no faces for it
+        let _ = app.update(Message::CoverDepth("x".into()));
+        click(&mut app, DVec3::new(3.0, 4.0, 0.0));
+        let _ = app.update(Message::CoverDepth("50".into()));
+        click(&mut app, DVec3::new(1.0, 0.0, 3.25));
+        assert!(cover(&app).top == 0.045 && app.modeller.model.get(beam).unwrap().cover.is_none());
+        // seen from the front: its side, the first of its outline
+        app.camera.set_preset(crate::viewport::camera::ViewPreset::Front);
+        app.camera.ortho = true;
+        app.camera.distance = 40.0 / (app.camera.fov_y * 0.5).tan();
+        // (the slab is selected, but its handles make way: they would take the click)
+        app.select_modelled(slab);
+        assert!(app.handles_shown().is_none_or(|h| h.is_empty()));
+        click(&mut app, DVec3::new(3.0, 2.0, -0.12));
+        assert_eq!(cover(&app).sides, [(0, 0.05)]);
+        // one step of undo takes it back
+        let _ = app.update(Message::Undo);
+        assert!(cover(&app).sides.is_empty() && cover(&app).top == 0.045);
+        let _ = app.update(Message::Redo);
+        // typed in the properties; a cover the nets do not fit in is refused
+        app.select_modelled(slab);
+        app.type_element_field(ElementField::CoverSides, "0,035".into());
+        app.type_element_field(ElementField::CoverBottom, "0,3".into());
+        assert!(cover(&app).side == 0.035 && cover(&app).bottom == 0.03 && app.modeller.refusal.is_some());
+        let _ = app.update(Message::CoverSideClear(0));
+        assert!(cover(&app).sides.is_empty());
+        // the nets given a cover of their own go by that, and back again
+        let _ = app.update(Message::CoverOwn(true));
+        app.type_element_field(ElementField::Cover, "0,06".into());
+        assert!(nets(&app).cover == Some(0.06) && (highest(&app) + 0.06).abs() < 1e-9 && cover(&app).top == 0.045);
+        let _ = app.update(Message::CoverOwn(false));
+        assert!(nets(&app).cover.is_none() && (highest(&app) + 0.045).abs() < 1e-9);
+        // it is shown with the element's properties
+        let scene = app.model.clone().unwrap();
+        assert!(scene.element_props(slab.0).iter().any(|(k, v)| k == "Cover" && v == "top 45, bottom 30, sides 35"));
+    }
+
+    #[test]
+    fn area_reinforcement_is_drawn_on_a_slab_picked_changed_and_taken_away_as_an_object() {
+        use crate::app::rebar::{AreaField, AreaMessage};
+        use bim_core::reinforcement::{BarArea, BarKind, Frame};
+        let l = Language::English;
+        let (mut app, beam, slab) = model();
+        app.modeller.in_modeller = true;
+        let _ = app.update(Message::RebarTool(RebarTool::Usual));
+        click(&mut app, DVec3::new(3.0, 4.0, 0.0));
+        let e = |app: &App| app.modeller.model.get(slab).unwrap().clone();
+        let rows = |app: &App| suite_modeller::element_props::bars_of(&app.modeller.model, &e(app)).unwrap().unwrap();
+        let base = rows(&app);
+        // the tool takes no beam; on a slab it opens a sketch, the first corner where it is clicked
+        let _ = app.update(Message::RebarTool(RebarTool::Area));
+        click(&mut app, DVec3::new(1.0, 0.0, 3.25));
+        assert!(app.modeller.sketch.is_none() && app.modeller.model.get(beam).unwrap().bar_areas.is_empty());
+        click(&mut app, DVec3::new(2.0, 4.0, 0.0));
+        let draw = |app: &mut App, a: DVec2, b: DVec2| {
+            let sketch = app.modeller.sketch.as_mut().expect("a sketch");
+            assert!(sketch.bars.is_some_and(|(id, _)| id == slab));
+            sketch.segments = suite_modeller::sketch::rectangle(a, b).to_vec();
+            sketch.first = None;
+            let _ = app.update(Message::EditMode);
+        };
+        assert!(app.modeller.sketch.as_ref().is_some_and(|s| s.first.is_some()));
+        // one beside the slab is refused, and the sketch stays open
+        draw(&mut app, DVec2::new(20.0, 20.0), DVec2::new(22.0, 22.0));
+        assert!(app.modeller.sketch.is_some() && app.modeller.refusal.is_some() && e(&app).bar_areas.is_empty());
+        draw(&mut app, DVec2::new(1.0, 3.0), DVec2::new(3.0, 5.0));
+        assert!(app.modeller.sketch.is_none() && app.modeller.refusal.is_none());
+        let area = |app: &App| e(app).bar_areas[0].clone();
+        assert!(e(&app).bar_areas.len() == 1 && (area(&app).surface() - 4.0).abs() < 1e-9 && app.picked_area() == Some(0));
+        // the nets of the slab are as they were, its own bars come after them
+        assert_eq!(rows(&app)[..base.len()], base[..]);
+        assert!(rows(&app)[base.len()..].iter().all(|r| r.area == Some(0)));
+        let listed = app.schedules.iter().find(|s| s.name == "Bar schedule").unwrap();
+        assert!(listed.rows.last().unwrap().cells.iter().flatten().any(|c| c.contains(&area(&app).name)));
+        // one step of undo, and back
+        let _ = app.update(Message::Undo);
+        assert!(e(&app).bar_areas.is_empty() && app.picked_area().is_none());
+        let _ = app.update(Message::Redo);
+        // a click selects the slab, a second one in the area the area, one beside it the slab again
+        app.sel.clear();
+        app.selection_changed();
+        click(&mut app, DVec3::new(2.0, 4.0, 0.0));
+        assert!(app.defined().is_some_and(|e| e.id == slab) && app.picked_area().is_none());
+        click(&mut app, DVec3::new(2.0, 4.0, 0.0));
+        assert_eq!(app.picked_area(), Some(0));
+        assert!(app.handles_shown().is_none_or(|h| h.is_empty()));
+        click(&mut app, DVec3::new(5.0, 4.0, 0.0));
+        assert!(app.defined().is_some_and(|e| e.id == slab) && app.picked_area().is_none());
+        // its sizes, typed in millimetres; a net goes with a diameter of 0, but not the last one
+        let _ = app.update(Message::Area(AreaMessage::Pick(slab, 0), l));
+        let kind = |app: &mut App, of: AreaField, typed: &str| app.type_element_field(ElementField::Area(0, of), typed.into());
+        kind(&mut app, AreaField::BottomBar, "16");
+        kind(&mut app, AreaField::BottomSpacing, "100");
+        kind(&mut app, AreaField::TopBar, "0");
+        kind(&mut app, AreaField::BottomBar, "0");
+        kind(&mut app, AreaField::Name, "Column strip");
+        assert!(area(&app).top.is_none() && area(&app).bottom.is_some_and(|n| (n.diameter, n.spacing) == (0.016, 0.1)) && area(&app).name == "Column strip");
+        // what does not fit is refused
+        kind(&mut app, AreaField::Cover, "240");
+        assert!(area(&app).cover.is_none() && app.modeller.refusal.is_some());
+        // instead of the net below, lapped by the rules: the bars there are its own
+        let _ = app.update(Message::Area(AreaMessage::Instead(0, true), l));
+        let _ = app.update(Message::Area(AreaMessage::Lap(0), l));
+        assert!(area(&app).instead && area(&app).beyond > 0.4 && area(&app).beyond < 1.5);
+        let below = |rows: &[bim_core::reinforcement::BarRow]| rows.iter().filter(|r| r.kind == BarKind::NetBottom && r.area.is_none()).map(|r| r.length * f64::from(r.count)).sum::<f64>();
+        assert!(below(&rows(&app)) < below(&base) - 40.0);
+        // its outline again as a sketch
+        let _ = app.update(Message::Area(AreaMessage::Outline(0), l));
+        assert_eq!(app.modeller.sketch.as_ref().map(|s| s.segments.len()), Some(4));
+        draw(&mut app, DVec2::new(1.0, 3.0), DVec2::new(4.0, 5.0));
+        assert!((area(&app).surface() - 6.0).abs() < 1e-9 && area(&app).name == "Column strip" && e(&app).bar_areas.len() == 1);
+        // mirrored with its slab it lies at the other side, and a file keeps it
+        let shape = |app: &App| match e(app).shape_in_project(&app.modeller.model.grid) { Shape::Planar(p) => p.form, _ => panic!("a slab") };
+        let written = serde_json::to_value(e(&app)).unwrap();
+        assert_eq!(serde_json::from_value::<bim_core::Element>(written).unwrap().bar_areas, e(&app).bar_areas);
+        assert!(area(&app).placed(&shape(&app)).iter().all(|p| p.x > 0.99 && p.x < 4.01) && Frame::of(&shape(&app)).is_some());
+        // Esc goes back to the slab, Delete takes the area and not its slab
+        let _ = app.update(Message::Area(AreaMessage::Pick(slab, 0), l));
+        let _ = app.update(Message::Escape);
+        assert!(app.picked_area().is_none() && app.defined().is_some_and(|e| e.id == slab));
+        let _ = app.update(Message::Area(AreaMessage::Pick(slab, 0), l));
+        let _ = app.update(Message::DeletePicked);
+        assert!(e(&app).bar_areas.is_empty() && rows(&app) == base);
+        // a slab with an area alone is reinforced too
+        let mut alone = e(&app);
+        alone.nets = None;
+        alone.bar_areas = vec![BarArea::new("Area 1", vec![DVec2::ZERO, DVec2::new(2.0, 0.0), DVec2::new(2.0, 2.0)])];
+        app.modeller.model.replace(alone).unwrap();
+        assert!(!rows(&app).is_empty() && app.modeller.model.evaluate(slab).unwrap().len() > 10);
+    }
+
+    #[test]
+    fn what_is_drawn_in_a_slab_is_mirrored_with_it() {
+        use bim_core::reinforcement::BarArea;
+        let (mut app, _, slab) = model();
+        let mut e = app.modeller.model.get(slab).unwrap().clone();
+        e.bar_areas = vec![BarArea::new("Area 1", vec![DVec2::new(1.0, 1.0), DVec2::new(2.0, 1.0), DVec2::new(2.0, 3.0), DVec2::new(1.0, 3.0)])];
+        app.modeller.model.replace(e).unwrap();
+        // over the line x = 10: what lay from 1 to 2 lies from 18 to 19
+        app.select_modelled(slab);
+        app.transform_elements_alone(&[slab], &suite_modeller::transform::Map::Flip { on: DVec2::new(10.0, 0.0), along: DVec2::Y }, false);
+        let e = app.modeller.model.get(slab).unwrap();
+        let Shape::Planar(p) = e.shape_in_project(&app.modeller.model.grid) else { panic!("a slab") };
+        let ring = e.bar_areas[0].placed(&p.form);
+        let (lo, hi) = ring.iter().fold((DVec2::MAX, DVec2::MIN), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
+        assert!(lo.distance(DVec2::new(18.0, 3.0)) < 1e-9 && hi.distance(DVec2::new(19.0, 5.0)) < 1e-9, "{lo} {hi}");
+    }
+
+    #[test]
+    fn with_the_dutch_extension_a_face_gets_the_cover_its_exposure_class_asks() {
+        use bim_core::reinforcement::{detailing::Detailing, CoverFace};
+        let (mut app, _, slab) = model();
+        app.modeller.netherlands = true;
+        let _ = app.update(Message::RebarTool(RebarTool::Usual));
+        click(&mut app, DVec3::new(3.0, 4.0, 0.0));
+        let e = |app: &App| app.modeller.model.get(slab).unwrap().clone();
+        // XC4 on top of a slab of C30/37 for 50 years: S4, 30 + 5
+        let _ = app.update(Message::RebarTool(RebarTool::Cover));
+        let _ = app.update(Message::CoverClass("XC4".into()));
+        click(&mut app, DVec3::new(3.0, 4.0, 0.0));
+        let cover = e(&app).covers();
+        assert_eq!((cover.top, cover.bottom, cover.class_at(CoverFace::Top)), (0.035, 0.03, Some("XC4")));
+        let short = |app: &App| app.dutch_covers(&e(app)).iter().map(|(face, _, asked, short)| (*face, asked.structural_class, asked.nominal, *short)).collect::<Vec<_>>();
+        assert_eq!(short(&app), [(CoverFace::Top, 4, 35.0, false)]);
+        // made for 100 years it asks more, and the face is told to be short of it
+        let rules = app.document.bar_rules();
+        let _ = app.update(Message::BarRules(Detailing { life: 100.0, ..rules }));
+        assert_eq!(short(&app), [(CoverFace::Top, 6, 45.0, true)]);
+        app.select_modelled(slab);
+        let _ = app.update(Message::CoverByClass);
+        assert!(e(&app).covers().top == 0.045 && !short(&app)[0].3);
+        // the conditions are kept with the project
+        assert!(serde_json::to_string(&app.document.ifcx_drawing_nodes()).unwrap().contains(r#""life":100.0"#));
+        // stronger concrete of the slab itself asks a class less
+        let mut strong = e(&app);
+        strong.grade = Some("C40/50".into());
+        app.modeller.model.replace(strong).unwrap();
+        assert_eq!(short(&app), [(CoverFace::Top, 5, 40.0, false)]);
+        // a cover typed for the tool gives a face no class; without the extension a class is not used
+        let _ = app.update(Message::CoverDepth("50".into()));
+        click(&mut app, DVec3::new(3.0, 4.0, 0.0));
+        assert!(e(&app).covers().top == 0.05 && e(&app).covers().classes.is_empty());
+        app.modeller.netherlands = false;
+        let _ = app.update(Message::CoverClass("XC4".into()));
+        click(&mut app, DVec3::new(3.0, 4.0, 0.0));
+        assert!(e(&app).covers().top == 0.05 && e(&app).covers().classes.is_empty());
     }
 
     #[test]
@@ -4204,7 +4979,7 @@ pub mod rebar {
         // 2.94 of line takes 20 hairpins: a row of the schedule, and in the model three rods each
         let listed = app.schedules.iter().find(|s| s.name == "Bar schedule").unwrap();
         let last: Vec<String> = listed.rows.last().unwrap().cells[1..9].iter().map(|c| c.clone().unwrap_or_default()).collect();
-        assert_eq!(last, ["5", "hairpins", "8", "20", "hairpin", "600", "146", "1346"]);
+        assert_eq!(last, ["5", "hairpins", "8", "20", "hairpin", "600", "146", "1321"]);
         // the drawing names them at the line
         app.select_modelled(slab);
         let _ = app.update(Message::ElementDrawing(Language::English));
@@ -4240,7 +5015,7 @@ pub mod rebar {
         // they are listed with the bars of the wall: 60 of 1700, and rods stand in the model
         let listed = app.schedules.iter().find(|s| s.name == "Bar schedule").unwrap();
         let last: Vec<String> = listed.rows.last().unwrap().cells[1..9].iter().map(|c| c.clone().unwrap_or_default()).collect();
-        assert_eq!(last, ["5", "starters", "8", "60", "starter", "900", "800", "1700"]);
+        assert_eq!(last, ["5", "starters", "8", "60", "starter", "900", "800", "1691"]);
         // one undo takes the starters and the nets given with them away together
         let _ = app.update(Message::Undo);
         app.select_modelled(wall);
@@ -5295,7 +6070,7 @@ pub mod sketch {
         assert_eq!(made.len(), 1);
         let (base, height, risers, shape) = stair_of(&app, made[0]);
         assert_eq!((base, height, risers), (0.0, 3.0, 17));
-        assert_eq!(shape, bim_core::StairShape::Run { path: vec![DVec2::new(1.0, 1.0), DVec2::new(5.0, 1.0)], width: 1.0 });
+        assert_eq!(shape, bim_core::StairShape::Run { path: vec![DVec2::new(1.0, 1.0), DVec2::new(5.0, 1.0)], width: 1.0, winders: 0 });
         assert_eq!(app.modeller.model.evaluate(made[0]).unwrap().len(), 16);
         // with the strip's Railing on (as it starts) the next has balusters and handrails too
         app.place_message(PlaceMessage::Railing(true));
@@ -5311,16 +6086,65 @@ pub mod sketch {
         click(&mut app, 1.0, 5.0);
         click(&mut app, 1.0, 8.0);
         let (_, _, risers, shape) = stair_of(&app, stairs(&app)[1]);
-        assert_eq!((risers, shape), (13, bim_core::StairShape::Run { path: vec![DVec2::new(1.0, 5.0), DVec2::new(1.0, 8.0)], width: 1.0 }));
+        assert_eq!((risers, shape), (13, bim_core::StairShape::Run { path: vec![DVec2::new(1.0, 5.0), DVec2::new(1.0, 8.0)], width: 1.0, winders: 0 }));
         // its steps are typed in its properties, and it shows what they come to
         let second = stairs(&app)[1];
         app.set_model_tool(None);
         app.select_modelled(second);
         let _ = app.update(Message::ElementField(suite_modeller::element_props::ElementField::Risers, "16".into()));
         assert_eq!(stair_of(&app, second).2, 16);
+        let el = app.modeller.model.get(second).unwrap();
+        assert_eq!(app.element_field_text(el, suite_modeller::element_props::ElementField::Risers), "16", "a count, not a length");
         let scene = app.model.as_ref().unwrap();
         let going: Vec<String> = scene.elements_with("Risers", "16").iter().flat_map(|e| scene.element_props(*e)).filter(|(k, _)| k == "Going" || k == "Riser height").map(|(_, v)| v).collect();
         assert_eq!(going, ["200 mm", "187.5 mm"]);
+        // the extension for the Netherlands holds it to the limits of the building decree
+        let says = |app: &App, words: &str| crate::app::test_ui(app, iced::Size::new(1400.0, 2400.0)).find(words).is_ok();
+        let least = "Meets the least sizes of an existing building";
+        app.modeller.netherlands = false;
+        assert!(!says(&app, least));
+        app.modeller.netherlands = true;
+        assert!(says(&app, least));
+        // ten steps of 300 mm are too high
+        let _ = app.update(Message::ElementField(suite_modeller::element_props::ElementField::Risers, "10".into()));
+        assert!(!says(&app, least) && says(&app, "Riser 300 mm: at most 220 mm"));
+    }
+
+    #[test]
+    fn a_spiral_stair_stands_round_the_first_click_and_mirrored_turns_the_other_way() {
+        use suite_modeller::element_props::ElementField as F;
+        use suite_modeller::placement::{PlaceField, PlaceMessage};
+        let mut app = modelling();
+        let _ = app.update(Message::ModelTool(Some((suite_modeller::ModelTool::Stair, "Stair"))));
+        app.place_message(PlaceMessage::Field(PlaceField::Height, "3".into()));
+        app.place_message(PlaceMessage::Spiral(true));
+        click(&mut app, 1.0, 1.0);
+        click(&mut app, 2.0, 1.0);
+        let made = stairs(&app);
+        assert_eq!(made.len(), 1, "{:?}", app.modeller.refusal);
+        let turned = |app: &App| match stair_of(app, stairs(app)[0]).3 {
+            bim_core::StairShape::Spiral { centre, foot, width, turn } => (centre, foot, width, turn),
+            other => panic!("{other:?}"),
+        };
+        let (centre, foot, width, turn) = turned(&app);
+        assert!(centre.distance(DVec2::ONE) < 1e-9 && foot.distance(DVec2::new(2.1, 1.0)) < 1e-9 && width == 1.0);
+        // 16 treads of 250 mm on the middle of their length, 600 mm from the centre
+        assert!((turn - 4.0 / 0.6).abs() < 1e-9);
+        // its turn is typed, in one step to take back
+        app.set_model_tool(None);
+        app.select_modelled(made[0]);
+        app.keep_model_history();
+        let _ = app.update(Message::ElementField(F::Turn, "-270".into()));
+        assert!((turned(&app).3.to_degrees() + 270.0).abs() < 1e-9);
+        let _ = app.update(Message::Undo);
+        assert!((turned(&app).3 - turn).abs() < 1e-9);
+        // the next one drawn turns the other way
+        let _ = app.update(Message::ModelTool(Some((suite_modeller::ModelTool::Stair, "Stair"))));
+        app.place_message(PlaceMessage::Mirrored(true));
+        click(&mut app, 8.0, 1.0);
+        click(&mut app, 9.0, 1.0);
+        let last = *stairs(&app).last().unwrap();
+        assert!(matches!(stair_of(&app, last).3, bim_core::StairShape::Spiral { turn, .. } if turn < 0.0));
     }
 
     #[test]
@@ -5362,7 +6186,7 @@ pub mod sketch {
         let made = stairs(&app);
         assert_eq!(made.len(), 2, "{:?}", app.modeller.refusal);
         let (.., shape) = stair_of(&app, made[1]);
-        assert_eq!(shape, bim_core::StairShape::Run { path: vec![DVec2::new(20.0, 0.0), DVec2::new(23.0, 0.0), DVec2::new(23.0, 3.0)], width: 1.0 });
+        assert_eq!(shape, bim_core::StairShape::Run { path: vec![DVec2::new(20.0, 0.0), DVec2::new(23.0, 0.0), DVec2::new(23.0, 3.0)], width: 1.0, winders: 0 });
         assert_eq!(app.modeller.model.evaluate(made[1]).unwrap().len(), 16);
         // one step takes it back
         let _ = app.update(Message::Undo);
@@ -5434,9 +6258,12 @@ pub mod sketch {
         assert_eq!(made.iter().map(|r| r.0).collect::<Vec<_>>(), [9.0, 9.0, 21.0, 21.0], "{:?}", app.modeller.refusal);
         assert!(made.iter().all(|r| r.1.is_some_and(|s| (s.angle.to_degrees() - 30.0).abs() < 1e-9)));
         assert!(app.modeller.sketch.is_none() && app.modeller.tool.is_none());
+        // the ridge and the four hips are mitres, so that no plane runs through another
+        let mitres = |app: &App| app.modeller.model.iter().filter(|e| matches!(&e.shape, Shape::Connection(c) if c.kind == bim_core::ConnectionKind::Mitre)).count();
+        assert_eq!(mitres(&app), 5);
         // one step takes the whole roof back
         let _ = app.update(Message::Undo);
-        assert!(roofs(&app).is_empty());
+        assert!(roofs(&app).is_empty() && mitres(&app) == 0);
         // the short sides without a slope (H on the picked line), the long ones at 45: a gable roof
         let _ = app.update(Message::RoofTool("Roof"));
         app.place_message(PlaceMessage::Field(PlaceField::Sill, "45".into()));
@@ -5521,6 +6348,46 @@ pub mod sketch {
         let _ = app.update(Message::EditProfile);
         assert!(app.modeller.sketch.is_some());
         super::edit::check_tab_navigation(&app);
+    }
+
+    #[test]
+    fn an_arc_of_a_sketch_bends_by_the_grip_in_its_middle() {
+        let mut app = modelling();
+        let form = PlanarForm::Wall { start: DVec2::ZERO, end: DVec2::X * 4., base: 1., height: 3. };
+        let id = app.add_element("Wall", None, Shape::Planar(PlanarDef { form, thickness: 0.2, openings: Vec::new(), build_up: None })).unwrap();
+        app.select_modelled(id);
+        let _ = app.update(Message::EditProfile);
+        // the top, 3 m above the foot, as an arc that rises 2 m
+        let sketch = app.modeller.sketch.as_mut().unwrap();
+        let (a, b) = (sketch.segments[2].a, sketch.segments[2].b);
+        sketch.segments[2] = Segment::through(a, b, DVec2::new(2., 5.));
+        let before = sketch.segments.clone();
+        let overlay = app.sketch_overlay(Color::BLACK, Color::WHITE).unwrap();
+        assert_eq!((overlay.wall_edges.unwrap().len(), overlay.arc_grips.len(), overlay.arc_grips[0].0), (3, 1, 2));
+        let press = EditEvent::Press { index: overlay.points.len() + 2, add: false };
+        app.sketch_event(press);
+        let middle = |app: &App| app.modeller.sketch.as_ref().unwrap().segments[2].at(0.5);
+        for (to, height) in [(DVec2::new(2.3, 6.504), 6.5), (DVec2::new(1.0, 3.2), 3.2), (DVec2::new(2., 4.8), 4.8)] {
+            app.modeller.sketch.as_mut().unwrap().drag_grip(to);
+            assert!(middle(&app).distance(DVec2::new(2., height)) < 1e-9, "{}", middle(&app));
+        }
+        let sketch = app.modeller.sketch.as_ref().unwrap();
+        assert_eq!((sketch.segments[2].a, sketch.segments[2].b), (a, b), "its ends stay");
+        assert!(loops(&sketch.segments).is_ok(), "{:?}", sketch.segments);
+        let hint = app.sketch_hint(Language::English).unwrap();
+        assert!(hint.contains("1800 mm"), "{hint}");
+        // Esc puts it back; let go, the wall takes it, as one step
+        app.sketch_escape();
+        assert_eq!(app.modeller.sketch.as_ref().unwrap().segments, before);
+        app.sketch_event(press);
+        app.modeller.sketch.as_mut().unwrap().drag_grip(DVec2::new(2., 4.8));
+        app.sketch_event(EditEvent::Release);
+        let _ = app.update(Message::EditProfile);
+        assert!(app.modeller.sketch.is_none(), "taken: {:?}", app.modeller.refusal);
+        app.select_modelled(id);
+        let _ = app.update(Message::EditProfile);
+        let again = &app.modeller.sketch.as_ref().unwrap().segments;
+        assert!(again.iter().any(|s| s.bulge != 0. && s.at(0.5).distance(DVec2::new(2., 4.8)) < 0.02), "{again:?}");
     }
 
     #[test]
@@ -5717,7 +6584,7 @@ pub mod slab_handles {
     pub fn lying_selected() -> (App, ElementId) {
         let mut app = modelling();
         let library = bim_library::Library::starter();
-        let generic = SystemDef { start: DVec2::ZERO, end: DVec2::new(3.6, 0.0), base: 3.0, height: 6.0, spacing: DVec2::new(1.2, 6.0), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None };
+        let generic = SystemDef { start: DVec2::ZERO, end: DVec2::new(3.6, 0.0), base: 3.0, height: 6.0, spacing: DVec2::new(1.2, 6.0), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None, pitch: 0.0 };
         let floor = generic.laid(library.system_type("system.hollow-core-260").unwrap()).unwrap();
         let id = app.add_element("Floor", None, Shape::System(floor)).unwrap();
         app.keep_model_history();
@@ -5894,7 +6761,7 @@ pub mod spaces {
 
 
     pub fn wall(a: (f64, f64), b: (f64, f64)) -> Bound {
-        Bound { a: DVec2::new(a.0, a.1), b: DVec2::new(b.0, b.1), half: 0.1 }
+        Bound { a: DVec2::new(a.0, a.1), b: DVec2::new(b.0, b.1), half: 0.1, reach: 0.1 }
     }
 
     pub fn areas(bounds: &[Bound]) -> Vec<f64> {
@@ -6009,6 +6876,18 @@ pub mod spaces {
         app.set_model_tool(None);
         let tags: Vec<String> = app.document.view_tags(&plan).iter().map(|n| n.text.clone()).collect();
         assert_eq!(tags, ["Space 1", "25.84 m²"]);
+        // a tag dragged on the plan stays where it was put, name and area together, as one step
+        let ats = |app: &App| app.document.view_tags(&plan).iter().map(|n| n.at).collect::<Vec<_>>();
+        let made = ats(&app);
+        let to = [made[0][0] + 1.0, made[0][1] + 0.5];
+        let _ = app.update(crate::app::Message::MoveNote(plan.as_str().into(), 0, to));
+        let near = |a: [f64; 2], b: [f64; 2]| DVec2::from(a).distance(b.into()) < 1e-9;
+        assert!(near(ats(&app)[0], to) && near(ats(&app)[1], [made[1][0] + 1.0, made[1][1] + 0.5]), "{:?}", ats(&app));
+        app.undo_step();
+        assert!(near(ats(&app)[0], made[0]) && near(ats(&app)[1], made[1]), "{:?}", ats(&app));
+        app.redo_step();
+        assert!(near(ats(&app)[0], to));
+        app.undo_step();
         let swing = app.document.view_symbols(&plan);
         assert_eq!(swing.len(), 15, "the leaf open (three sides of it) and the quarter circle in twelve chords");
         // the leaf stands square to the wall at the hinge on its jamb, as long as the door is
@@ -6071,6 +6950,49 @@ pub mod structure {
         add("Beam", None, DVec3::new(3.0, 0.0, 2.6), DVec3::new(3.0, 5.0, 2.6), ProfileDef::Rectangle { width: 0.2, height: 0.4 });
         add("Column", Some("S355"), DVec3::new(3.0, 2.0, 0.0), DVec3::new(3.0, 2.0, 3.0), ProfileDef::steel("HEA 200").unwrap());
         model
+    }
+
+    /// A column that hangs under its storey and stands on the one below is no pile. Registered as
+    /// one by hand it is, until it is taken out again, one step each; a column that goes into the
+    /// ground is a pile by itself and offers no way out.
+    #[test]
+    fn a_column_of_a_storey_is_a_pile_only_when_registered_and_can_be_taken_out_again() {
+        use crate::app::{App, Message};
+        use bim_core::LinearKind;
+        let mut app = App::default();
+        app.new_model("Ground");
+        let ground = app.document.levels()[0].elevation;
+        let first = app.document.add_level("First", ground + 4.0).unwrap();
+        let storey = app.document.levels()[first].path.clone();
+        let grid = app.modeller.model.grid;
+        let column = |x: f64, foot: f64, head: f64| Element::in_project(&grid, "Column", Some(storey.to_string()), Shape::Linear(LinearDef { role: Default::default(),
+            start: DVec3::new(x, 0.0, ground + foot), end: DVec3::new(x, 0.0, ground + head), profile: ProfileDef::Rectangle { width: 0.4, height: 0.4 }, roll: 0.0 }));
+        let standing = app.modeller.model.add(column(0.0, 0.0, 3.4)).unwrap();
+        let driven = app.modeller.model.add(column(5.0, -12.0, -0.5)).unwrap();
+        app.show_modelled();
+        app.settle_modelled();
+        let kind = |app: &App, id| app.modeller.model.get(id).unwrap().linear_kind();
+        assert_eq!((kind(&app, standing), kind(&app, driven)), (Some(LinearKind::Column), Some(LinearKind::Pile)));
+
+        // with both selected there is something to register, and with that done to take out
+        let switches = |app: &App| app.pile_switches(&[standing, driven], openaec_ui::Language::English).len();
+        app.select_modelled(standing);
+        assert_eq!((switches(&app), app.may_release_pile(app.modeller.model.get(standing).unwrap())), (1, false));
+        let _ = app.update(Message::DesignatePiles);
+        assert_eq!(kind(&app, standing), Some(LinearKind::Pile));
+        assert_eq!(app.selected_modelled(), vec![standing], "it stays selected");
+        assert_eq!((switches(&app), app.may_release_pile(app.modeller.model.get(standing).unwrap())), (1, true));
+        assert!(!app.may_release_pile(app.modeller.model.get(driven).unwrap()));
+        let _ = app.update(Message::ReleasePiles);
+        assert_eq!(kind(&app, standing), Some(LinearKind::Column));
+        let _ = app.update(Message::Undo);
+        assert_eq!(kind(&app, standing), Some(LinearKind::Pile));
+        let _ = app.update(Message::Redo);
+        assert_eq!(kind(&app, standing), Some(LinearKind::Column));
+
+        app.select_modelled(driven);
+        let _ = app.update(Message::ReleasePiles);
+        assert_eq!(kind(&app, driven), Some(LinearKind::Pile));
     }
 
     #[test]
@@ -6174,8 +7096,38 @@ pub mod structure {
         let cells: Vec<Vec<String>> = listed.rows.iter().map(|r| r.cells.iter().map(|c| c.clone().unwrap_or_default()).collect()).collect();
         assert_eq!(cells[0], ["Beam 1", "1", "top", "12", "2", "straight", "", "", "5940", "10.5"]);
         assert_eq!(cells[1][..9], ["Beam 1", "2", "bottom", "16", "3", "straight", "", "", "5940"]);
-        assert_eq!(cells[2][..9], ["Beam 1", "3", "stirrup", "8", "40", "stirrup", "232", "432", "1488"]);
+        // a stirrup is cut to the length of its centre line round its five bends
+        assert_eq!(cells[2][..9], ["Beam 1", "3", "stirrup", "8", "40", "stirrup", "232", "432", "1468"]);
         assert_eq!(listed.rows[0].elements, vec![id.0]);
+        // for the bending shop: a line a mark, the thickest bars first
+        let exchange = app.bar_exchange().expect("the bending schedule");
+        let lines: Vec<&str> = exchange.lines().collect();
+        assert_eq!(lines.len(), 3);
+        assert!(lines[0].contains("@p1@l5940@n3@") && lines[0].contains("@d16@gB500B@") && lines[2].contains("@p3@l1520@n40@") && lines[2].contains("@Gl80@w135@l240@w90@l440@w90@l240@w90@l440@w135@l80@w0@C"), "{exchange}");
+        // a beam longer than the bars are delivered in: its bars are pieces that lap (4a, 4b)
+        let long = app.add_element("Long", app.work_plane().2, Shape::Linear(LinearDef { role: Default::default(), start: DVec3::new(0.0, 8.0, 3.0), end: DVec3::new(20.0, 8.0, 3.0), profile: ProfileDef::Rectangle { width: 0.3, height: 0.5 }, roll: 0.0 })).unwrap();
+        select(&mut app, long);
+        let _ = app.update(Message::Reinforce(true));
+        let listed = app.schedules.iter().find(|s| s.name == "Bar schedule").unwrap();
+        let of_long: Vec<Vec<String>> = listed.rows.iter().filter(|r| r.elements == vec![long.0]).map(|r| r.cells[1..5].iter().chain(&r.cells[8..9]).map(|c| c.clone().unwrap_or_default()).collect()).collect();
+        // top bars Ø12, held poorly: a lap of 1.5 × 613 mm, in whole centimetres 920
+        assert_eq!(of_long[..2], [["4a", "top", "12", "2", "12000"], ["4b", "top", "12", "2", "8860"]], "{of_long:?}");
+        assert!(of_long[2][0] == "5a" && of_long[4][..2] == ["6", "stirrup"], "{of_long:?}");
+        // the rules of the project: bars delivered 16 m long, a quarter of them lapped at one place
+        let rules = app.document.bar_rules();
+        let _ = app.update(Message::BarRules(bim_core::reinforcement::detailing::Detailing { stock: 16.0, lapped: 0.25, ..rules }));
+        let listed = app.schedules.iter().find(|s| s.name == "Bar schedule").unwrap();
+        let top: Vec<String> = listed.rows.iter().filter(|r| r.elements == vec![long.0]).take(2).map(|r| r.cells[8].clone().unwrap_or_default()).collect();
+        // a lap of 613 mm, in whole centimetres 620: 16 m and 19.94 - 16 + 0.62
+        assert_eq!(top, ["16000", "4560"]);
+        // they are kept with the file, and rules that cannot be are not taken
+        assert!(serde_json::to_string(&app.document.ifcx_drawing_nodes()).unwrap().contains(r#""bar_rules":{"fck":30.0,"fyk":500.0,"lapped":0.25,"stock":16.0}"#));
+        let _ = app.update(Message::BarRules(bim_core::reinforcement::detailing::Detailing { stock: 0.0, ..rules }));
+        assert_eq!(app.document.bar_rules().stock, 16.0);
+        let _ = app.update(Message::BarRules(rules));
+        select(&mut app, long);
+        let _ = app.update(Message::Reinforce(false));
+        assert!(app.modeller.model.get(long).unwrap().reinforcement.is_none());
         // an I section takes none
         select(&mut app, steel);
         let _ = app.update(Message::Reinforce(true));
@@ -6198,20 +7150,38 @@ pub mod structure {
         let path = level.clone().unwrap();
         // 4.2 m wide (three planks of 1200 and a narrow one) spanning 6 m
         let t = app.library.system_type("system.hollow-core-200").unwrap().clone();
-        let generic = SystemDef { grid: None, start: DVec2::ZERO, end: DVec2::new(4.2, 0.0), base: t.lying.unwrap(), height: 6.0, spacing: DVec2::splat(0.6), member: DVec2::new(0.045, 0.14), panel: 0.012, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), division: None };
+        let generic = SystemDef { grid: None, start: DVec2::ZERO, end: DVec2::new(4.2, 0.0), base: t.lying.unwrap(), height: 6.0, spacing: DVec2::splat(0.6), member: DVec2::new(0.045, 0.14), panel: 0.012, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), division: None, pitch: 0.0 };
         let floor = app.add_element("Floor", level, Shape::System(generic.clone().laid(&t).unwrap())).unwrap();
         // a second floor beside it, spanning 4 m: other planks, another mark
         let short = SystemDef { start: DVec2::new(5.0, 0.0), end: DVec2::new(7.4, 0.0), height: 4.0, ..generic.clone() };
         app.add_element("Floor", app.work_plane().2, Shape::System(short.laid(&t).unwrap())).unwrap();
         let planks = planks(&app.modeller.model, &app.library, &path);
-        // Standard-width planks retain the edge half-joints and a narrower closing plank.
+        // Standard-width planks are 3 apart at their foot, and a narrower one closes the floor.
         let first: Vec<&Plank> = planks.iter().filter(|p| p.floor == floor).collect();
         assert_eq!(first.len(), 4, "{planks:?}");
-        assert_eq!(first.iter().map(|p| p.sizes).collect::<Vec<_>>(), [[6000,1190,200],[6000,1180,200],[6000,1180,200],[6000,590,200]]);
-        assert!(first.iter().all(|p| p.turned) && first[1].mark == first[2].mark);
+        assert_eq!(first.iter().map(|p| p.sizes).collect::<Vec<_>>(), [[6000,1197,200],[6000,1197,200],[6000,1197,200],[6000,599,200]]);
+        assert!(first.iter().all(|p| (p.angle - std::f64::consts::FRAC_PI_2).abs() < 1e-9) && first[1].mark == first[2].mark);
+        // one laid askew has the same planks, each named along the way it spans
+        {
+            let on = |x: f64, y: f64| DVec2::new(20.0, 0.0) + DVec2::from_angle(0.5).rotate(DVec2::new(x, y));
+            let mut other = App::default();
+            let _ = other.update(Message::NewModel("Level 0"));
+            let level = other.work_plane().2;
+            let askew = SystemDef { start: on(0.0, 0.0), end: on(4.2, 0.0), ..generic.clone() };
+            other.add_element("Floor", level.clone(), Shape::System(askew.laid(&t).unwrap())).unwrap();
+            let own = suite_modeller::structure::planks(&other.modeller.model, &other.library, &level.unwrap());
+            let mut sizes: Vec<_> = own.iter().map(|p| p.sizes).collect();
+            sizes.sort();
+            // (the narrow one is 598.5 wide, which rounds either way)
+            assert!(matches!(sizes[..], [[6000, 598 | 599, 200], [6000, 1197, 200], [6000, 1197, 200], [6000, 1197, 200]]), "{sizes:?}");
+            assert!(own.iter().all(|p| (p.angle - (0.5 - std::f64::consts::FRAC_PI_2)).abs() < 1e-9), "{own:?}");
+            let foot = own.iter().map(|p| (p.at - on(0.0, 0.0)).dot(DVec2::from_angle(0.5))).fold(f64::INFINITY, f64::min);
+            assert!((0.25..0.7).contains(&foot), "{foot}");
+        }
         let other: Vec<&Plank> = planks.iter().filter(|p| p.floor != floor).collect();
         assert!(!other.is_empty() && other.iter().all(|p| p.sizes[0] == 4000 && p.mark != first[0].mark), "{planks:?}");
-        assert_eq!(planks.iter().map(|p| p.mark).max(), Some(4));
+        // whole and narrow of 6 m, and whole of 4 m
+        assert_eq!(planks.iter().map(|p| p.mark).collect::<std::collections::BTreeSet<_>>(), [1, 2, 3].into(), "{planks:?}");
         // a wide-slab floor: its planks of 60 count, its joints and its topping do not
         let wide = app.library.system_type("system.wide-slab-200").unwrap().clone();
         let slab = SystemDef { start: DVec2::new(10.0, 0.0), end: DVec2::new(14.8, 0.0), ..generic.clone() };
@@ -6227,6 +7197,49 @@ pub mod structure {
         assert_eq!(number, planks.len());
         assert_eq!(listed.rows.iter().map(|r| r.cells[1].as_deref().unwrap()).collect::<Vec<_>>(), (1..=planks.iter().map(|p| p.mark).max().unwrap()).map(|n| format!("P{n}")).collect::<Vec<_>>());
         assert!(listed.rows.iter().any(|r| r.elements == vec![floor.0]));
+        // the plan may say how each field spans instead: its outline, an arrow and what it is
+        app.keep_model_history();
+        let _ = app.update(Message::NewPlanOf(path.as_str().into(), crate::document::PlanKind::Structural, "structure"));
+        let plan = app.document.plans().iter().find(|p| p.kind == crate::document::PlanKind::Structural).unwrap().path.clone();
+        app.keep_model_history();
+        let _ = app.update(Message::OpenPlan(plan.as_str().into()));
+        let said = |app: &App| app.document.view_tags(&plan).iter().map(|n| n.text.clone()).collect::<Vec<_>>();
+        assert_eq!((said(&app).len(), app.document.view_symbols(&plan).len()), (planks.len(), 0));
+        // the cores of its planks are not dashed as what lies under a floor is (these floors lie 3 m
+        // over their level)
+        let _ = app.update(Message::ViewField(crate::app::common::view_props::ViewField::Cut, "4000".into()));
+        app.cut_view(&plan);
+        assert!(!app.cuts[&plan].below.is_empty() && app.cuts[&plan].hidden.is_empty(), "{}", app.cuts[&plan].hidden.len());
+        let _ = app.update(Message::ViewField(crate::app::common::view_props::ViewField::FloorNames, "span".into()));
+        app.cut_view(&plan);
+        assert!(app.cuts[&plan].below.is_empty() && app.cuts[&plan].hidden.is_empty(), "nor are its joints drawn");
+        let spans = said(&app);
+        assert_eq!(spans.len(), 3, "{spans:?}");
+        assert!(spans.iter().filter(|t| t.contains("200")).count() == 3 && spans.iter().all(|t| !t.starts_with('P')), "{spans:?}");
+        let lines = app.document.view_symbols(&plan).to_vec();
+        assert_eq!(lines.len(), 3 * 7, "four sides, an arrow and its two barbs each");
+        // the arrow of the first: along the 6 m it spans, over seven tenths of that
+        let long = |[a, b]: &[[f64; 2]; 2]| (b[0] - a[0], b[1] - a[1]);
+        assert!(lines.iter().map(long).any(|(x, y)| x.abs() < 1e-9 && (y - 4.2).abs() < 1e-9), "{lines:?}");
+        // the loads typed for two floors at once stand in the field of each, one step to take back
+        {
+            use crate::app::modeller::element_props::ElementField;
+            use bim_core::FloorLoad;
+            app.select_modelled_all(&[floor, slab]);
+            app.keep_model_history();
+            let _ = app.update(Message::ElementField(ElementField::Load(FloorLoad::Imposed), "4".into()));
+            let with = |app: &App, line: &str| said(app).iter().filter(|t| t.lines().any(|own| own == line)).count();
+            assert_eq!((with(&app, "imposed 4 kN/m²"), app.selected_modelled().len()), (2, 2), "{:?}", said(&app));
+            let _ = app.update(Message::ElementField(ElementField::Load(FloorLoad::Finish), "1,2".into()));
+            assert_eq!((with(&app, "imposed 4 kN/m²"), with(&app, "finish 1.2 kN/m²")), (2, 2), "{:?}", said(&app));
+            assert!(app.floor_load_rows(app.theme.palette(), openaec_ui::Language::English).is_some());
+            let _ = app.update(Message::Undo);
+            assert_eq!((with(&app, "imposed 4 kN/m²"), with(&app, "finish 1.2 kN/m²")), (2, 0), "{:?}", said(&app));
+            let _ = app.update(Message::Undo);
+            assert_eq!(said(&app), spans);
+        }
+        let _ = app.update(Message::Undo);
+        assert_eq!(said(&app).len(), planks.len(), "one step back");
     }
 }
 
@@ -6338,6 +7351,61 @@ pub mod take_over {
             designation, shape: bim_library::ProfileShape::Rectangle {width:0.3,depth:0.5}
         } if designation == "Concrete beam 300x500"));
         assert_eq!(app.modeller.taken.len(), 1);
+    }
+
+    /// The house with grid lines A (along its wall 7) and 1 (across it).
+    fn house_on_grids() -> Arc<Model> {
+        let mut model = Arc::try_unwrap(house()).unwrap();
+        let line = |name: &str, a: [f32; 3], b: [f32; 3]| crate::model::GridLine { name: name.into(), a, b, rise: 0.0, bare: [false; 2] };
+        model.project.grids = vec![line("A", [-1.0, 0.0, 0.0], [7.0, 0.0, 0.0]), line("1", [0.0, -1.0, 0.0], [0.0, 5.0, 0.0])];
+        Arc::new(model)
+    }
+
+    #[test]
+    fn the_grid_lines_of_the_file_come_with_the_first_wall_taken_over_and_only_once() {
+        use glam::DVec2;
+        let mut app = App::default();
+        app.set_model(house_on_grids());
+        app.modeller.in_modeller = true;
+        select(&mut app, 7);
+        let source = app.source_gripped().expect("a wall to take over");
+        assert!(app.take_over(source).is_some());
+        let grids: Vec<(String, DVec2, DVec2)> = app.modeller.model.grids().iter().map(|g| (g.name.clone(), g.start, g.end)).collect();
+        assert_eq!(grids, vec![("A".to_string(), DVec2::new(-1.0, 0.0), DVec2::new(7.0, 0.0)), ("1".to_string(), DVec2::new(0.0, -1.0), DVec2::new(0.0, 5.0))]);
+        // a second time adds none
+        app.take_grids_over(&grids);
+        assert_eq!(app.modeller.model.grids().len(), 2);
+    }
+
+    #[test]
+    fn a_wall_of_a_file_that_was_moved_and_turned_is_taken_over_where_the_scene_shows_it_with_its_grid_lines() {
+        use glam::DVec2;
+        let mut app = App::default();
+        app.set_model(Arc::new(Model::new(PathBuf::from("C:/work/site.ifc"), "IFC", vec![boxed(1, [-20.0, -20.0, -1.0], [-19.0, -19.0, 0.0])])));
+        app.add_model(house_on_grids());
+        app.models[1].placed.moved = DVec3::new(10.0, 5.0, 1.5);
+        app.models[1].placed.turned = 90.0;
+        app.replace_models();
+        app.modeller.in_modeller = true;
+        let scene = app.model.clone().unwrap();
+        let shown = scene.element_with_key(ElementKey { model: 1, source: 7 }).unwrap();
+        let mesh = scene.element_bounds(shown).unwrap();
+        let line = scene.project.grids.iter().find(|g| g.name == "A").expect("the file's grid line in the scene").clone();
+        select(&mut app, shown);
+        let source = app.source_gripped().expect("a wall to take over");
+        let Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, end, base, .. }, .. }) = &source.shape else { panic!() };
+        // the wall's axis runs through the middle of its mesh in the scene, not where the file drew it
+        let middle = (*start + *end) / 2.0;
+        let centre = DVec2::new(f64::from(mesh.min[0] + mesh.max[0]) / 2.0, f64::from(mesh.min[1] + mesh.max[1]) / 2.0);
+        assert!(middle.distance(centre) < 1e-3, "{middle} is not {centre}");
+        assert!((start.distance(*end) - 6.0).abs() < 1e-6 && (start.x - end.x).abs() < 1e-6, "turned a quarter: along y, {start} {end}");
+        assert!((base - f64::from(mesh.min[2])).abs() < 1e-3, "{base}");
+        // and the grid lines come where the scene shows them
+        assert!(app.take_over(source).is_some());
+        let taken = app.modeller.model.grids().iter().find(|g| g.name == "A").expect("grid line A taken over").clone();
+        let shown_line = [DVec2::new(f64::from(line.a[0]), f64::from(line.a[1])), DVec2::new(f64::from(line.b[0]), f64::from(line.b[1]))];
+        assert!(taken.start.distance(shown_line[0]) < 1e-3 && taken.end.distance(shown_line[1]) < 1e-3, "{taken:?} is not {shown_line:?}");
+        assert!((taken.start.x - taken.end.x).abs() < 1e-3, "turned with the file: {taken:?}");
     }
 
     #[test]
@@ -6567,7 +7635,9 @@ pub mod take_over {
             let cached = Model::combine_edited(&sources, m, t, &[], &mut cache);
             let reuse = ExplodeIndex::rebuild(&cached, Some((&b, &ib)));
             let full = ExplodeIndex::new(&fresh);
-            assert_eq!(reuse.vertex_units, full.vertex_units);
+            // the numbers may differ (what stays keeps its own), what they stand for does not
+            let owners = |i: &ExplodeIndex| i.vertex_units.iter().map(|l| l.iter().map(|&u| i.owner(u as usize)).collect::<Vec<_>>()).collect::<Vec<_>>();
+            assert_eq!(owners(&reuse), owners(&full));
             assert_eq!(cached.bounds.min, fresh.bounds.min);
             assert_eq!(cached.bounds.max, fresh.bounds.max);
             for (old, new) in fresh.layers.iter().zip(&cached.layers) {
@@ -6575,6 +7645,48 @@ pub mod take_over {
                 assert_eq!(old.positions, new.positions);
             }
         }
+    }
+
+    #[test]
+    fn a_change_leaves_the_layers_it_does_not_touch_as_they_were() {
+        use bim_core::{Element, LinearDef, ProfileDef, Shape};
+        let mut app = App::default();
+        app.new_model("Level 0");
+        let member = |a: DVec3, b: DVec3| Shape::Linear(LinearDef { start: a, end: b, profile: ProfileDef::Rectangle { width: 0.3, height: 0.3 }, roll: 0.0, role: Default::default() });
+        let add = |app: &mut App, name: &str, x: f64, up: bool| {
+            let a = DVec3::new(x, 0.0, 0.0);
+            let e = Element::in_project(&app.modeller.model.grid, name, None, member(a, if up { a + DVec3::Z * 3.0 } else { a + DVec3::Y * 4.0 }));
+            let id = app.modeller.model.add(e).unwrap();
+            app.show_modelled();
+            id
+        };
+        let column = add(&mut app, "Column", 0.0, true);
+        let beam = add(&mut app, "Beam", 20.0, false);
+        let layer = |app: &App, id: bim_core::ElementId| app.model.as_ref().unwrap().layers.iter().position(|l| l.elements.iter().any(|e| e.0 == id.0)).unwrap();
+        assert_ne!(layer(&app, column), layer(&app, beam));
+        let (before, units) = (app.model.clone().unwrap(), app.explode_index.clone().unwrap());
+        // a column more: the layer of the beam is the same one, down to the numbers of its vertices
+        let second = add(&mut app, "Column", 5.0, true);
+        let (after, now) = (app.model.clone().unwrap(), app.explode_index.clone().unwrap());
+        let (c, b) = (layer(&app, column), layer(&app, beam));
+        assert!(after.layers.shared_with(b, &before.layers) && !after.layers.shared_with(c, &before.layers));
+        assert!(Arc::ptr_eq(&units.vertex_units[b], &now.vertex_units[b]));
+        assert_eq!(units.element_unit(beam.0), now.element_unit(beam.0));
+        assert_ne!(now.element_unit(second.0), now.element_unit(beam.0));
+        // the column goes: its number is given out again, to nobody else's harm
+        let free = now.element_unit(column.0);
+        app.modeller.model.remove(column);
+        app.show_modelled();
+        assert_eq!(app.explode_index.as_ref().unwrap().element_unit(column.0), None);
+        let third = add(&mut app, "Column", 9.0, true);
+        let last = app.explode_index.clone().unwrap();
+        assert_eq!(last.element_unit(third.0), free);
+        assert_eq!(last.len(), now.len());
+        let made_anew = crate::explode::ExplodeIndex::new(app.model.as_ref().unwrap());
+        for id in [beam, second, third] {
+            assert_eq!(last.unit_bounds(last.element_unit(id.0).unwrap() as u32), made_anew.unit_bounds(made_anew.element_unit(id.0).unwrap() as u32));
+        }
+        assert_eq!((last.rest(), last.storeys()), (made_anew.rest(), made_anew.storeys()));
     }
 
     #[test]
@@ -6975,6 +8087,39 @@ pub mod tops {
     }
 
     #[test]
+    fn the_properties_put_an_element_on_another_base_level() {
+        use crate::app::Message;
+        let (mut app, ground, first) = two_levels();
+        let w = wall(&mut app, &ground, 2.0);
+        app.select_modelled(w);
+        app.keep_model_history();
+        let shown = |app: &App| crate::app::test_ui_of(iced::Size::new(340.0, 2600.0), app.base_level_row(app.modeller.model.get(w).unwrap(), app.theme.palette(), openaec_ui::Language::English).unwrap()).find("Base level").is_ok();
+        assert!(shown(&app), "the level is there to choose");
+        // it goes up with the level, as high as it was, and is one step to take back
+        let _ = app.update(Message::Top(TopMessage::Base(first.clone())));
+        assert!(close(stands(&app, w), (3.0, 2.0)), "{:?}", stands(&app, w));
+        assert_eq!(app.modeller.model.get(w).unwrap().level.as_deref(), Some(first.as_str()));
+        assert_eq!(app.selected_modelled(), vec![w], "it stays selected");
+        let _ = app.update(Message::Undo);
+        assert!(close(stands(&app, w), (0.0, 2.0)));
+        assert_eq!(app.modeller.model.get(w).unwrap().level.as_deref(), Some(ground.as_str()));
+        // a wall whose top reaches the first floor cannot stand on it: nothing changes
+        app.select_modelled(w);
+        let _ = app.update(Message::Top(TopMessage::Level(Some(first.clone()))));
+        let _ = app.update(Message::Top(TopMessage::Base(first.clone())));
+        assert!(app.modeller.refusal.is_some());
+        assert!(close(stands(&app, w), (0.0, 3.0)), "{:?}", stands(&app, w));
+        assert_eq!(app.modeller.model.get(w).unwrap().level.as_deref(), Some(ground.as_str()));
+        // a beam goes too, as far under the level as it lay
+        let beam = Shape::Linear(LinearDef { start: DVec3::new(0.0, 5.0, -0.2), end: DVec3::new(4.0, 5.0, -0.2), profile: ProfileDef::Rectangle { width: 0.2, height: 0.4 }, roll: 0.0, role: Default::default() });
+        let b = app.add_element("Beam", Some(ground), beam).unwrap();
+        app.select_modelled(b);
+        let _ = app.update(Message::Top(TopMessage::Base(first)));
+        let Shape::Linear(l) = app.modeller.model.get(b).unwrap().shape_in_project(&app.modeller.model.grid) else { panic!() };
+        assert!((l.start.z - 2.8).abs() < 1e-9 && (l.end.z - 2.8).abs() < 1e-9);
+    }
+
+    #[test]
     fn the_wall_tool_reaches_the_level_above() {
         use suite_modeller::ModelTool;
         use crate::app::Message;
@@ -7010,9 +8155,10 @@ pub mod transform {
     #![allow(dead_code)]
     use suite_modeller::*;
     use suite_modeller::transform::*;
+    use super::modeller_lib::modelling;
     use crate::app::App;
     use bim_core::element::{Opening, PlanarForm};
-    use bim_core::{ElementId, Shape};
+    use bim_core::{ElementId, LinearDef, Shape};
     use glam::{DVec2, DVec3};
 
 
@@ -7177,6 +8323,31 @@ pub mod transform {
         click(&mut app, 0.0, 5.0);
         let (a, b) = ends(&app, id);
         assert!(near(a, [0.0, 0.0]) && near(b, [0.0, 4.0]), "a quarter turn: {a} {b}");
+    }
+
+    #[test]
+    fn x_and_y_typed_while_turning_in_3d_are_the_axis_it_turns_about() {
+        let mut app = modelling();
+        let run = |a: DVec3, b: DVec3| Shape::Linear(LinearDef { start: a, end: b, profile: bim_core::ProfileDef::Circle { diameter: 0.1 }, roll: 0.0, role: bim_core::LinearRole::Pipe });
+        let id = app.add_element("Pipe", None, run(DVec3::ZERO, DVec3::new(4.0, 0.0, 0.0))).unwrap();
+        let _ = app.update(Message::Escape);
+        app.select_modelled(id);
+        app.keep_model_history();
+        let _ = app.update(Message::Transform(TransformKind::Rotate));
+        assert!(app.turns_in_3d());
+        // X, then Y in its place; the same key again is upright
+        for (key, axis) in [('x', Some(DVec3::X)), ('y', Some(DVec3::Y)), ('y', None), ('y', Some(DVec3::Y)), ('z', None), ('y', Some(DVec3::Y))] {
+            let _ = app.update(Message::ToolAxis(key));
+            assert_eq!(app.modeller.transform.as_ref().unwrap().upright, axis, "{key}");
+        }
+        click(&mut app, 0.0, 0.0);
+        enter(&mut app, "-90");
+        let grid = app.modeller.model.grid;
+        let Shape::Linear(l) = app.modeller.model.get(id).unwrap().shape_in_project(&grid) else { panic!("a pipe") };
+        assert!(l.start.length() < 1e-6 && (l.end - DVec3::new(0.0, 0.0, 4.0)).length() < 1e-6, "a riser now: {l:?}");
+        let _ = app.update(Message::Undo);
+        let Shape::Linear(l) = app.modeller.model.get(id).unwrap().shape_in_project(&grid) else { panic!("a pipe") };
+        assert!((l.end.x - 4.0).abs() < 1e-6, "in one step");
     }
 
     /// The walls of the model as they lie, in the order they were made.
@@ -7480,6 +8651,202 @@ pub mod transform {
         assert!((p.openings[0].along - 2.6).abs() < 1e-9, "{:?}", p.openings);
     }
 
+    /// A ledge beam from (`x`, 0) to (`x` + 6, 0), its nib to the south, with closer stirrups over
+    /// its first metre.
+    fn a_ledge_beam(app: &mut App, x: f64) -> ElementId {
+        use bim_core::{LinearDef, ProfileDef};
+        let shape = bim_library::ProfileShape::Ledge { h: 1.0, b: 0.5, web: 0.2, left: 0.1, left_seat: 0.4, right_seat: 0.7, nib: 0.1, nib_h: 0.2 };
+        let profile = ProfileDef::Catalogue { designation: "Ledge".into(), shape };
+        let id = app.add_element("Beam", None, Shape::Linear(LinearDef { start: DVec3::new(x, 0.0, 3.0), end: DVec3::new(x + 6.0, 0.0, 3.0), profile, roll: 0.0, role: Default::default() })).unwrap();
+        let mut e = app.modeller.model.get(id).cloned().unwrap();
+        e.reinforcement = Some(Default::default());
+        e.extras = vec![bim_core::reinforcement::Extra::Stirrups { from: 0.0, to: 1.0, diameter: 0.008, spacing: 0.1, sort: None }];
+        app.modeller.model.replace(e).unwrap();
+        app.show_modelled();
+        id
+    }
+
+    /// How far a member of [`a_ledge_beam`] stands out below its shoulder, to the south and to the
+    /// north, and the middle of its closer stirrups.
+    fn ledge_sides(app: &App, id: ElementId) -> (f64, f64, f64) {
+        let model = &app.modeller.model;
+        let e = model.get(id).unwrap();
+        let origin = model.grid.origin(e.tile);
+        let (mut south, mut north) = (f64::MAX, f64::MIN);
+        let concrete = model.evaluate(id).unwrap().into_iter().find(|p| p.class != bim_core::reinforcement::BAR_CLASS).unwrap();
+        for p in bim_core::Mesh::of(&concrete.solid).unwrap().positions {
+            let p = origin + p;
+            // (between the underside of the nib and its top)
+            if p.z > 2.65 && p.z < 2.95 { (south, north) = (south.min(p.y), north.max(p.y)); }
+        }
+        let Shape::Linear(l) = e.shape_in_project(&model.grid) else { panic!() };
+        let bim_core::reinforcement::Extra::Stirrups { from, to, .. } = e.extras[0] else { panic!() };
+        (south, north, (l.start + (l.end - l.start).normalize() * ((from + to) / 2.0)).x)
+    }
+
+    #[test]
+    fn a_beam_whose_sides_differ_is_mirrored_with_its_profile_and_its_reinforcement() {
+        let (mut app, _) = a_wall();
+        let id = a_ledge_beam(&mut app, 0.0);
+        let was = ledge_sides(&app, id);
+        assert!((was.0 + 0.3).abs() < 1e-6 && (was.2 - 0.5).abs() < 1e-9, "the nib is at the south: {was:?}");
+        app.select_modelled(id);
+        let _ = app.update(Message::Transform(TransformKind::Mirror));
+        // across x = 10: its image has the nib at the south too, and its closer stirrups at the far end
+        click(&mut app, 10.0, -3.0);
+        click(&mut app, 10.0, 3.0);
+        let image = app.selected_modelled()[0];
+        assert_ne!(image, id);
+        let now = ledge_sides(&app, image);
+        assert!((now.0 - was.0).abs() < 1e-6 && (now.1 - was.1).abs() < 1e-6 && (now.2 - 19.5).abs() < 1e-9, "{now:?} of {was:?}");
+    }
+
+    #[test]
+    fn beams_are_flipped_about_their_own_axis_in_one_step() {
+        let (mut app, _) = a_wall();
+        let ids = [a_ledge_beam(&mut app, 0.0), a_ledge_beam(&mut app, 20.0)];
+        let was = ids.map(|id| ledge_sides(&app, id));
+        app.keep_model_history();
+        app.select_modelled(ids[0]);
+        app.select_modelled_all(&ids);
+        let _ = app.update(Message::FlipMembers);
+        for (id, was) in ids.iter().zip(was) {
+            let now = ledge_sides(&app, *id);
+            // the sides change places, the stirrups stay where they are
+            assert!((now.0 + was.1).abs() < 1e-6 && (now.1 + was.0).abs() < 1e-6 && (now.2 - was.2).abs() < 1e-9, "{now:?} of {was:?}");
+        }
+        assert_eq!(app.selected_modelled().len(), 2, "they stay selected");
+        let _ = app.update(Message::Undo);
+        assert_eq!(ids.map(|id| ledge_sides(&app, id)), was);
+        // a beam that is the same on both sides has nothing to flip
+        let plain = app.add_element("Beam", None, Shape::Linear(bim_core::LinearDef { start: DVec3::new(0.0, 9.0, 3.0), end: DVec3::new(6.0, 9.0, 3.0), profile: bim_core::ProfileDef::Rectangle { width: 0.3, height: 0.5 }, roll: 0.0, role: Default::default() })).unwrap();
+        app.select_modelled(plain);
+        assert!(app.members_to_flip().is_empty());
+    }
+
+    #[test]
+    fn the_reinforcement_of_a_beam_is_given_to_those_of_its_type_without_any() {
+        use bim_core::reinforcement::Extra;
+        let (mut app, _) = a_wall();
+        let ids: Vec<_> = (0..4).map(|k| a_ledge_beam(&mut app, 20.0 * f64::from(k))).collect();
+        let change = |app: &mut App, id, f: &dyn Fn(&mut bim_core::Element)| { let mut e = app.modeller.model.get(id).cloned().unwrap(); f(&mut e); app.modeller.model.replace(e).unwrap(); };
+        // the first with closer stirrups at both ends; the second has its own; the third is longer
+        // and the fourth has another profile, both without any
+        let closer = |from: f64, to: f64| Extra::Stirrups { from, to, diameter: 0.008, spacing: 0.1, sort: None };
+        change(&mut app, ids[0], &|e| e.extras = vec![closer(0.2, 1.2), closer(4.8, 5.8)]);
+        change(&mut app, ids[2], &|e| { (e.reinforcement, e.extras) = (None, Vec::new()); if let Shape::Linear(l) = &mut e.shape { l.end.x += 2.0; } });
+        change(&mut app, ids[3], &|e| { (e.reinforcement, e.extras) = (None, Vec::new()); if let Shape::Linear(l) = &mut e.shape { l.profile = bim_core::ProfileDef::Rectangle { width: 0.3, height: 0.5 }; } });
+        app.show_modelled();
+        app.keep_model_history();
+        let own = app.modeller.model.get(ids[1]).cloned();
+        app.select_modelled(ids[0]);
+        let _ = app.update(Message::ReinforceType);
+        let get = |app: &App, k: usize| app.modeller.model.get(ids[k]).cloned().unwrap();
+        assert_eq!(get(&app, 2).reinforcement, get(&app, 0).reinforcement);
+        let Extra::Stirrups { from, to, .. } = get(&app, 2).extras[1] else { panic!() };
+        assert!((from - 6.8).abs() < 1e-9 && (to - 7.8).abs() < 1e-9, "as far from its own end: {from} {to}");
+        assert_eq!(get(&app, 2).extras[0], closer(0.2, 1.2));
+        assert!(Some(get(&app, 1)) == own && get(&app, 3).reinforcement.is_none());
+        let _ = app.update(Message::Undo);
+        assert!(get(&app, 2).reinforcement.is_none() && get(&app, 2).extras.is_empty());
+    }
+
+    #[test]
+    fn a_beam_gets_closer_stirrups_and_more_bars_at_a_press() {
+        use bim_core::reinforcement::Extra;
+        use crate::app::kinds::modeller::rebar::MemberExtra;
+        let (mut app, _) = a_wall();
+        let line = bim_core::LinearDef { role: Default::default(), start: DVec3::new(0.0, 20.0, 3.0), end: DVec3::new(7.0, 20.0, 3.0), profile: bim_core::ProfileDef::Rectangle { width: 0.5, height: 0.54 }, roll: 0.0 };
+        let id = app.add_element("Beam", None, Shape::Linear(line)).unwrap();
+        app.show_modelled();
+        app.keep_model_history();
+        app.select_modelled(id);
+        let _ = app.update(Message::Reinforce(true));
+        let extras = |app: &App| app.modeller.model.get(id).unwrap().extras.clone();
+        let _ = app.update(Message::ExtraAdd(MemberExtra::EndStirrups));
+        let r = app.modeller.model.get(id).unwrap().reinforcement.unwrap();
+        let [Extra::Stirrups { from: a, to: b, spacing, .. }, Extra::Stirrups { from: c, to: d, .. }] = extras(&app)[..] else { panic!("{:?}", extras(&app)) };
+        assert!((a - r.cover).abs() < 1e-9 && (b - a - 1.0).abs() < 1e-9 && (d - 7.0 + r.cover).abs() < 1e-9 && (d - c - 1.0).abs() < 1e-9);
+        assert_eq!(spacing, r.spacing / 2.0);
+        let _ = app.update(Message::ExtraAdd(MemberExtra::Below));
+        let _ = app.update(Message::ExtraAdd(MemberExtra::EndTops));
+        assert!(matches!(extras(&app)[2..], [Extra::Bars { top: false, .. }, Extra::Bars { top: true, .. }, Extra::Bars { top: true, .. }]));
+        // a step each
+        let _ = app.update(Message::Undo);
+        assert_eq!(extras(&app).len(), 3);
+        let _ = app.update(Message::Undo);
+        let _ = app.update(Message::Undo);
+        assert!(extras(&app).is_empty());
+    }
+
+    #[test]
+    fn a_pile_cap_gets_a_basket_and_a_column_a_cage() {
+        use bim_core::reinforcement::BarKind;
+        let (mut app, _) = a_wall();
+        let block = |app: &mut App, x: f64, width: f64, height: f64, up: f64| {
+            let line = bim_core::LinearDef { role: Default::default(), start: DVec3::new(x, 20.0, -up), end: DVec3::new(x, 20.0, 0.0), profile: bim_core::ProfileDef::Rectangle { width, height }, roll: 0.0 };
+            app.add_element("Column", None, Shape::Linear(line)).unwrap()
+        };
+        let (cap, column) = (block(&mut app, 0.0, 2.2, 3.1, 1.2), block(&mut app, 10.0, 0.4, 0.4, 3.0));
+        app.show_modelled();
+        app.keep_model_history();
+        let given = |app: &App, id| app.modeller.model.get(id).unwrap().reinforcement;
+        app.select_modelled(column);
+        let _ = app.update(Message::Reinforce(true));
+        assert!(given(&app, column).is_some_and(|r| !r.basket));
+        app.select_modelled(cap);
+        let _ = app.update(Message::Reinforce(true));
+        let laid = given(&app, cap).unwrap();
+        assert!(laid.basket && laid.bottom.count == 14 && laid.side.count == 20, "{laid:?}");
+        let rows = laid.bars(&bim_core::Profile::rectangle(2.2, 3.1).unwrap(), 1.2).unwrap();
+        assert_eq!(rows.iter().map(|b| b.kind).collect::<Vec<_>>(), [BarKind::Top, BarKind::Bottom, BarKind::Side, BarKind::Stirrup, BarKind::Top]);
+        // its sizes are those of a basket, and it can be a cage again: a step each
+        let _ = app.update(Message::Basket(false));
+        assert!(!given(&app, cap).unwrap().basket);
+        let _ = app.update(Message::Undo);
+        assert_eq!(given(&app, cap), Some(laid));
+        let _ = app.update(Message::Undo);
+        assert_eq!(given(&app, cap), None);
+        // the caps have a schedule of their own: equal ones under one mark, what has none last
+        app.select_modelled(cap);
+        let _ = app.update(Message::Reinforce(true));
+        {
+            let more = [("PO10", 4.0, 2.2), ("PO2", 30.0, 1.0), ("PO2", 34.0, 1.0)].map(|(mark, x, wide)| {
+                let id = block(&mut app, x, wide, 2.2, 1.2);
+                let mut e = app.modeller.model.get(id).unwrap().clone();
+                (e.mark, e.reinforcement) = (Some(mark.into()), Some(laid));
+                app.modeller.model.edit_connected(vec![e], &[]).unwrap();
+                id
+            });
+            app.show_modelled();
+            let listed = app.schedules.iter().find(|s| ["Poerenstaat", "Pile cap schedule"].contains(&s.name.as_str())).expect("a schedule");
+            let said: Vec<String> = listed.rows.iter().map(|r| r.cells.iter().enumerate().filter(|(k, _)| *k != 5 && *k != 6 && *k != 7).map(|(_, c)| c.clone().unwrap_or_default()).collect::<Vec<_>>().join(" ")).collect();
+            assert_eq!((listed.columns.len(), said.len()), (9, 4), "{said:?}");
+            assert_eq!(said[..3], ["PO2 2 2200 1000 1200 5.3", "PO10 1 2200 2200 1200 5.8", " 1 3100 2200 1200 8.2"]);
+            assert!(said[3].contains(" 4 ") && said[3].ends_with(" 19.3"), "{said:?}");
+            assert_eq!(listed.rows[0].elements, [more[1].0, more[2].0]);
+            // on a sheet it is a table that says the same, and follows it
+            let name = listed.name.clone();
+            app.keep_model_history();
+            let _ = app.update(Message::NewSheet("Caps"));
+            let sheet: std::sync::Arc<str> = app.active_doc_sheet.as_deref().unwrap().into();
+            assert!(app.schedules_to_place(app.document.sheet(&sheet).unwrap()).contains(&name));
+            let _ = app.update(Message::PlaceSchedule(sheet.clone(), name.clone()));
+            let placed = app.document.sheet(&sheet).unwrap().views[0].plan.clone();
+            assert!(!app.schedules_to_place(app.document.sheet(&sheet).unwrap()).contains(&name), "once on a sheet");
+            let table = |app: &App| app.document.view_tags(&placed).iter().map(|n| n.text.clone()).collect::<Vec<_>>();
+            let all = table(&app);
+            assert!([&name[..], "PO2", "PO10", "2200", "19.3"].iter().all(|t| all.iter().any(|a| a == t)), "{all:?}");
+            app.select_modelled(more[0]);
+            let _ = app.update(Message::DeletePicked);
+            assert!(!table(&app).iter().any(|t| t == "PO10"), "{:?}", table(&app));
+            let _ = app.update(Message::Undo);
+            assert_eq!(table(&app), all);
+            let _ = app.update(Message::Undo);
+            assert!(app.document.sheet(&sheet).is_some_and(|s| s.views.is_empty()), "placing it is a step");
+        }
+    }
+
     #[test]
     fn align_moves_the_wall_square_to_the_line_clicked_first() {
         let (mut app, id) = a_wall();
@@ -7757,9 +9124,35 @@ pub mod type_follow {
     }
 
     #[test]
+    fn an_element_says_what_its_type_says_for_a_delivery_and_the_file_has_it_in_ifcs_own_sets() {
+        let mut app = project();
+        let id = "wall.cavity-pir-360";
+        let a = app.add_element("Wall", None, wall(&app, 0.0, id)).unwrap();
+        let shown = |app: &App| app.modeller.shown.and_then(|at| app.models.iter().find(|e| e.model.id == at)).expect("the model shows").model.clone();
+        let said = |app: &App, key: &str| shown(app).element_props(a.0).into_iter().find(|(k, _)| k == key).map(|(_, v)| v);
+        // an external wall by its code; a fire rating nobody filled in is not made up
+        assert_eq!((said(&app, "IsExternal").as_deref(), said(&app, "FireRating")), (Some("true"), None));
+        let _ = app.update(Message::BuildUp(BuildUpMessage::Pick(id.into())));
+        let _ = app.update(Message::BuildUp(BuildUpMessage::FireRating("60".into())));
+        assert_eq!(said(&app, "FireRating").as_deref(), Some("60"));
+        // the strength classes of its layers, each once
+        let layer = app.library.buildup(id).unwrap().layers[0].material.clone();
+        app.library.materials.iter_mut().find(|m| m.key == layer).unwrap().grade = Some("C20/25".into());
+        app.show_modelled();
+        assert_eq!(said(&app, "Grade").map(|g| g.matches("C20/25").count()), Some(1));
+        let mut out = Vec::new();
+        crate::export::ifc::write(&shown(&app), &app.document, "delivery.ifc", &mut out).unwrap();
+        let step = String::from_utf8(out).unwrap();
+        for line in ["'IsExternal',$,IFCBOOLEAN(.T.),$", "'FireRating',$,IFCLABEL('60'),$", "'Pset_WallCommon'", "'Pset_MaterialConcrete'"] {
+            assert!(step.contains(line), "{line}");
+        }
+        assert_eq!(step.matches("'IsExternal'").count(), 1, "not twice");
+    }
+
+    #[test]
     fn systems_follow_their_type() {
         let mut app = project();
-        let line = |y: f64| SystemDef { start: DVec2::new(0.0, y), end: DVec2::new(6.0, y), base: 0.0, height: 2.7, spacing: DVec2::splat(1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None };
+        let line = |y: f64| SystemDef { start: DVec2::new(0.0, y), end: DVec2::new(6.0, y), base: 0.0, height: 2.7, spacing: DVec2::splat(1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None, pitch: 0.0 };
         let frame = app.add_element("Frame", None, Shape::System(line(0.0).typed_from(&app.library, "system.timber-frame-140").unwrap())).unwrap();
         let masonry = app.add_element("Masonry", None, Shape::System(line(8.0).typed_from(&app.library, "system.masonry-waal-stretcher").unwrap())).unwrap();
         let untyped = app.add_element("Curtain wall", None, Shape::System(line(16.0))).unwrap();
@@ -7835,6 +9228,45 @@ pub mod type_follow {
         let _ = app.update(Message::Undo);
         assert_eq!(profile(&app, a), ProfileDef::Catalogue { designation: name.clone(), shape: t.profile.clone() });
         assert_eq!(app.type_use(TypeRef::Linear(&first)), Use { elements: vec![a], stale: Vec::new() });
+    }
+
+    #[test]
+    fn a_column_of_a_concrete_type_is_of_concrete_and_looks_so() {
+        let mut app = project();
+        let concrete = app.library.linear_types_of(LinearRole::Column).find(|t| t.material == "concrete").unwrap().id.clone();
+        let id = app.add_element("Column", None, column(&app, 0.0, &concrete)).unwrap();
+        let shown = app.modeller.kept.shown[&id].clone().expect("a column shows");
+        let grey = app.library.material("concrete").unwrap().colour;
+        assert_eq!(shown[0].colours[0][..3], grey[..3]);
+        assert!(shown[0].props.contains("\"Material\":\"concrete\""), "{}", shown[0].props);
+        // one of no type looks so once there are bars in it
+        let shape = |x: f64| Shape::Linear(LinearDef { role: Default::default(), start: DVec3::new(x, 5.0, 0.0), end: DVec3::new(x, 5.0, 3.0), profile: ProfileDef::Rectangle { width: 0.31, height: 0.31 }, roll: 0.0 });
+        let id = app.add_element("Column", None, shape(4.0)).unwrap();
+        let colour = |app: &App| app.modeller.kept.shown[&id].as_ref().unwrap()[0].colours[0];
+        assert_ne!(colour(&app)[..3], grey[..3]);
+        app.select_modelled(id);
+        let _ = app.update(Message::Reinforce(true));
+        assert!(app.modeller.model.get(id).unwrap().reinforcement.is_some());
+        assert_eq!(colour(&app)[..3], grey[..3]);
+    }
+
+    #[test]
+    fn typing_at_a_linear_type_makes_only_its_own_members_again() {
+        let mut app = project();
+        let types: Vec<String> = app.library.linear_types_of(LinearRole::Column).map(|t| t.id.clone()).collect();
+        let a = app.add_element("Column", None, column(&app, 0.0, &types[0])).unwrap();
+        let b = app.add_element("Column", None, column(&app, 20.0, &types[1])).unwrap();
+        let shown = |app: &App, id: ElementId| app.modeller.kept.shown[&id].clone().expect("a column shows");
+        let _ = app.update(Message::Profile(ProfileMessage::Pick(types[0].clone())));
+        // a name, a profile and a code: the column of the type each time, the other never
+        for message in [ProfileMessage::Named("K1".into()), ProfileMessage::Coded(Some("28.99".into()))] {
+            let (own, other) = (shown(&app, a), shown(&app, b));
+            let _ = app.update(Message::Profile(message));
+            assert!(!std::sync::Arc::ptr_eq(&own, &shown(&app, a)));
+            assert!(std::sync::Arc::ptr_eq(&other, &shown(&app, b)), "a column of another type is kept");
+        }
+        // (and all of it is as when it is all made again: `show_modelled` compares that in a test)
+        assert!(shown(&app, a)[0].props.contains("28.99"), "{}", shown(&app, a)[0].props);
     }
 
     #[test]
@@ -8208,6 +9640,40 @@ pub mod modeller_lib {
     }
 
     #[test]
+    fn a_flat_oval_duct_is_drawn_and_a_rectangular_one_becomes_oval_by_its_type() {
+        use suite_modeller::placement::PlaceMessage;
+        let mut app = modelling();
+        let oval = |app: &App| -> Vec<(bool, Option<String>)> {
+            app.modeller.model.iter().filter_map(|e| match &e.shape {
+                Shape::Linear(l) => Some((matches!(&l.profile, bim_core::ProfileDef::Catalogue { shape, .. } if shape.is_flat_oval()), e.service_type.clone())),
+                _ => None,
+            }).collect()
+        };
+        let ty = "duct.oval-galvanised";
+        // offered with the ducts that have a width and a height, and drawn with its round ends
+        let _ = app.update(Message::LinearTool(bim_core::LinearKind::Duct, false));
+        assert!(app.type_choices(openaec_ui::Language::Dutch).is_some_and(|c| c.options.iter().any(|c| c.id.as_deref() == Some(ty))));
+        app.place_message(PlaceMessage::Kind(Some(ty.into())));
+        click(&mut app, 0.0, 0.0);
+        click(&mut app, 4.0, 0.0);
+        app.set_model_tool(None);
+        assert_eq!(oval(&app), [(true, Some(ty.to_string()))]);
+        // a rectangular one takes the type from the list, in one step
+        let _ = app.update(Message::LinearTool(bim_core::LinearKind::Duct, false));
+        app.place_message(PlaceMessage::Kind(Some("duct.rectangular-galvanised".into())));
+        click(&mut app, 0.0, 5.0);
+        click(&mut app, 4.0, 5.0);
+        app.set_model_tool(None);
+        assert!(!oval(&app)[1].0);
+        let id = app.modeller.model.iter().last().unwrap().id;
+        app.select_modelled(id);
+        let _ = app.update(Message::TypeSelect(suite_modeller::type_select::TypeSelectMessage::Pick(Some(ty.into()))));
+        assert_eq!(oval(&app)[1], (true, Some(ty.to_string())));
+        let _ = app.update(Message::Undo);
+        assert!(!oval(&app)[1].0);
+    }
+
+    #[test]
     fn ducts_drawn_one_after_another_get_a_bend_where_they_turn_and_a_branch_gets_a_tee() {
         let mut app = modelling();
         app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Duct), "Duct")));
@@ -8287,7 +9753,14 @@ pub mod modeller_lib {
         assert_eq!(app.modeller.tool.map(|t| t.0), Some(ModelTool::Linear(K::Pipe)));
         let _ = app.update(Message::LinearTool(K::Pipe, false));
         assert!(app.modeller.tool.is_none(), "pressed again, it stops");
-        assert_eq!(ModelTool::LINEAR.map(|p| p.id), ["model.column", "model.beam", "mep.duct", "mep.round-duct", "mep.pipe", "mep.cable-tray"]);
+        assert_eq!(ModelTool::LINEAR.map(|p| p.id), ["model.column", "model.beam", "mep.duct", "mep.round-duct", "mep.pipe", "mep.cable-tray", "model.pile"]);
+        // a pile is the same element, its head at the level clicked on
+        let _ = app.update(Message::LinearTool(K::Pile, false));
+        click(&mut app, 20.0, 0.0);
+        let (kind, shape) = last(&app);
+        let Shape::Linear(pile) = shape else { panic!() };
+        assert_eq!(kind, Some(K::Pile));
+        assert!(pile.end.z.abs() < 1e-9 && (pile.start.z + 10.0).abs() < 1e-9, "{pile:?}");
     }
 
     #[test]
@@ -8308,7 +9781,7 @@ pub mod modeller_lib {
         let fittings: Vec<_> = app.modeller.model.iter().filter(|e| e.class() == "IfcDuctFitting").map(|e| e.id).collect();
         assert_eq!(fittings.len(), 2);
         for id in fittings {
-            assert_eq!(app.modeller.model.evaluate(id).unwrap().len(), 6);
+            assert_eq!(app.modeller.model.evaluate(id).unwrap().len(), 1, "a bend is one body");
         }
         // and on, at the same height but smaller: a transition
         app.place_message(PlaceMessage::Field(PlaceField::Width, "0.2".into()));
@@ -8391,6 +9864,356 @@ pub mod modeller_lib {
         app.select_modelled(boiler);
         app.create_similar(Language::English);
         assert_eq!(app.tool_settings().map(|(tool, s)| (tool, s.appliance, s.service, s.width)), Some((ModelTool::Appliance, PointRole::Boiler, Some(Service::HeatingSupply), 0.45)));
+    }
+
+    #[test]
+    fn a_run_takes_a_size_of_its_type_from_the_list_of_the_strip() {
+        use suite_modeller::placement::{PlaceField, PlaceMessage};
+        let mut app = modelling();
+        app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Pipe), "Pipe")));
+        let sizes = |app: &App| app.tool_options(Language::Dutch).into_iter().find(|(name, ..)| *name == "size").map(|(_, sizes, picked)| (sizes.len(), picked));
+        assert_eq!(sizes(&app), None, "a pipe of no type is typed");
+        let series = app.library.service_types_of(bim_library::service::Carrier::Pipe).find(|t| t.sizes.len() > 2).unwrap().clone();
+        let _ = app.update(Message::Place(PlaceMessage::Kind(Some(series.id.clone()))));
+        let last = series.sizes.last().unwrap();
+        let _ = app.update(Message::Place(PlaceMessage::Size(last.nominal.clone())));
+        assert_eq!(sizes(&app), Some((series.sizes.len(), last.nominal.clone())));
+        assert_eq!(app.tool_settings().unwrap().1.width, last.width);
+        // the remote control picks in the list too; what the type is not made in is not there
+        let first = &series.sizes[0];
+        assert!(app.pick_tool_option("size", &first.nominal, Language::Dutch) && !app.pick_tool_option("size", "9999", Language::Dutch));
+        click(&mut app, 0.0, 0.0);
+        click(&mut app, 3.0, 0.0);
+        let run = app.modeller.model.iter().last().unwrap();
+        assert_eq!(run.service_type.as_deref(), Some(series.id.as_str()));
+        let Shape::Linear(l) = &run.shape else { panic!("a run") };
+        assert!((l.profile.profile().unwrap().outer().iter().map(|p| p.x).fold(f64::MIN, f64::max) * 2.0 - first.width).abs() < 1e-3);
+        // the list is in the pane while the type is, and goes with it
+        let shows = |app: &App| iced_test::simulator(app.placement_bar(crate::theme::ThemeKind::Light.palette(), Language::Dutch).unwrap()).find("Maat").is_ok();
+        assert!(shows(&app));
+        app.place_message(PlaceMessage::Field(PlaceField::Width, "0.0333".into()));
+        assert!(!shows(&app));
+    }
+
+    #[test]
+    fn a_pile_is_placed_of_a_type_of_the_library_and_changed_to_another() {
+        use suite_modeller::placement::PlaceMessage;
+        use suite_modeller::type_select::{Current, TypeSelectMessage};
+        let mut app = modelling();
+        app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Pile), "Pile")));
+        let offered = app.tool_types(Language::English).unwrap().0;
+        for wanted in ["pile.precast-320x320", "pile.in-situ-round-500", "pile.steel-tube-273x10", "pile.screw-410"] {
+            assert!(offered.iter().any(|(id, _)| id.as_deref() == Some(wanted)), "{wanted} in {offered:?}");
+        }
+        let _ = app.update(Message::Place(PlaceMessage::Kind(Some("pile.precast-320x320".into()))));
+        click(&mut app, 2.0, 3.0);
+        app.set_model_tool(None);
+        let id = app.modeller.model.iter().last().unwrap().id;
+        assert!(app.modeller.model.get(id).unwrap().is_pile());
+        let name = |app: &App| {
+            let Shape::Linear(l) = &app.modeller.model.get(id).unwrap().shape else { panic!("a pile is linear") };
+            l.profile.name()
+        };
+        assert_eq!(name(&app), "Precast concrete 320x320");
+        app.select_modelled(id);
+        assert!(matches!(app.type_choices(Language::English).unwrap().current, Current::Type(t) if t.id.as_deref() == Some("pile.precast-320x320")));
+        let _ = app.update(Message::TypeSelect(TypeSelectMessage::Pick(Some("pile.in-situ-round-500".into()))));
+        assert_eq!(name(&app), "Concrete, cast in situ round 500");
+        let _ = app.update(Message::Undo);
+        assert_eq!(name(&app), "Precast concrete 320x320", "one step");
+    }
+
+    #[test]
+    fn a_pile_plan_and_its_legend_show_the_symbol_of_the_pile_type() {
+        use crate::app::profiles::ProfileMessage;
+        use bim_library::PileSymbol;
+        use suite_modeller::placement::PlaceMessage;
+        let mut app = modelling();
+        app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Pile), "Pile")));
+        for (id, x) in [("pile.precast-320x320", 0.0), ("pile.in-situ-round-500", 3.0)] {
+            let _ = app.update(Message::Place(PlaceMessage::Kind(Some(id.into()))));
+            click(&mut app, x, 0.0);
+        }
+        app.set_model_tool(None);
+        let level = app.document.levels()[0].path.clone();
+        let legend = app.add_pile_legend(&level, "Legend").unwrap();
+        let fills = |app: &App| app.document.plan(&legend).unwrap().symbol_fills.len();
+        assert_eq!(fills(&app), 1, "a cross by its size, and the quarter of a cast pile");
+        for (id, symbol) in [("pile.precast-320x320", PileSymbol::Solid), ("pile.in-situ-round-500", PileSymbol::Hourglass)] {
+            let _ = app.update(Message::Profile(ProfileMessage::Pick(id.into())));
+            let _ = app.update(Message::Profile(ProfileMessage::Symbol(Some(symbol))));
+        }
+        assert_eq!(fills(&app), 3, "one filled shaft and two quarters");
+        {
+            let mut pane = crate::app::test_ui_of(iced::Size::new(340.0, 2000.0), suite_library::profiles::ProfilesExt::profile_pane(&app, app.theme.palette(), Language::English));
+            assert!(pane.find("Symbol on a pile plan").is_ok());
+        }
+        // the legend names both types
+        let text: String = app.document.plan(&legend).unwrap().tags.iter().map(|n| n.text.clone() + "\n").collect();
+        assert!(text.contains("Precast concrete 320x320") && text.contains("Concrete, cast in situ round 500"), "{text}");
+        // kept with the type in the library's file
+        let file = bim_library::ifcx::file(&app.library, "a", "b", "2026-01-01T00:00:00Z");
+        assert_eq!(bim_library::ifcx::read(&file).unwrap().linear_type("pile.in-situ-round-500").unwrap().symbol, Some(PileSymbol::Hourglass));
+        let _ = app.update(Message::Undo);
+        assert_eq!((app.library.linear_type("pile.in-situ-round-500").unwrap().symbol, fills(&app)), (Some(PileSymbol::Quarter), 2), "one step");
+        // how it is made names it, here and on the legend
+        let _ = app.update(Message::Profile(ProfileMessage::PileKind(Some(bim_library::PileKind::Bored))));
+        let text: String = app.document.plan(&legend).unwrap().tags.iter().map(|n| n.text.clone() + "\n").collect();
+        assert!(text.contains("Bored pile 500"), "{text}");
+    }
+
+    #[test]
+    fn a_pile_plan_without_grids_gives_the_places_of_its_piles_and_the_whole() {
+        let mut app = modelling();
+        app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Pile), "Pile")));
+        for (x, y) in [(0.0, 0.0), (2.0, 0.0), (5.0, 0.0), (0.0, 3.0), (5.0, 3.0)] {
+            click(&mut app, x, y);
+        }
+        app.set_model_tool(None);
+        app.show_modelled();
+        let level = app.document.levels()[0].path.clone();
+        app.new_plan_of(&level, crate::document::PlanKind::StructuralUp, "Pile plan");
+        let plan: Arc<str> = app.document.plans().iter().find(|p| p.kind == crate::document::PlanKind::StructuralUp).map(|p| Arc::from(p.path.as_str())).unwrap();
+        let _ = app.update(Message::StandardDimensions(plan.clone()));
+        let mut lengths: Vec<i64> = app.document.plan(&plan).unwrap().dimensions.iter().flat_map(|d| d.intervals().map(|(_, [a, b])| ((b[0] - a[0]).hypot(b[1] - a[1]) * 1000.0).round() as i64).collect::<Vec<_>>()).collect();
+        lengths.sort();
+        assert_eq!(lengths, [2000, 3000, 3000, 5000], "between the piles, the depth and the whole width");
+    }
+
+    #[test]
+    fn a_pile_plan_goes_on_a_sheet_with_its_grids_symbols_numbers_and_dimensions() {
+        use suite_modeller::placement::PlaceMessage;
+        let mut app = modelling();
+        for (name, start, end) in [("1", [0.0, -2.0], [0.0, 8.0]), ("2", [5.4, -2.0], [5.4, 8.0]), ("A", [-2.0, 0.0], [8.0, 0.0]), ("B", [-2.0, 6.0], [8.0, 6.0])] {
+            app.modeller.model.insert_grid(bim_core::GridDef { name: name.into(), start: start.into(), end: end.into(), z_offsets: [0.0; 2], locked: false, rise: 0.0, bare: [false; 2] }).unwrap();
+        }
+        app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Pile), "Pile")));
+        for (id, x) in [("pile.steel-tube-273x10", 0.0), ("pile.screw-410", 5.4)] {
+            let _ = app.update(Message::Place(PlaceMessage::Kind(Some(id.into()))));
+            for y in [0.0, 6.0] {
+                click(&mut app, x, y);
+            }
+        }
+        app.set_model_tool(None);
+        app.show_modelled();
+        let level = app.document.levels()[0].path.clone();
+        app.new_plan_of(&level, crate::document::PlanKind::StructuralUp, "Pile plan");
+        let plan: Arc<str> = app.document.plans().iter().find(|p| p.kind == crate::document::PlanKind::StructuralUp).map(|p| Arc::from(p.path.as_str())).expect("the pile plan");
+        let _ = app.update(Message::StandardDimensions(plan.clone()));
+        app.new_sheet("Piles");
+        let sheet: Arc<str> = Arc::from(app.document.sheets()[0].path.as_str());
+        let _ = app.update(Message::PlaceOnSheet(sheet.clone(), plan.clone()));
+        let drawn = app.sheet_drawing(&crate::app::drawings::sheet_export::SheetRef::Doc(sheet.to_string())).expect("the sheet as it is exported");
+        let texts: Vec<&str> = drawn.texts.iter().map(|t| t.text.as_str()).collect();
+        for grid in ["1", "2", "A", "B"] {
+            assert!(texts.contains(&grid), "grid {grid}: {texts:?}");
+        }
+        for number in ["01", "02", "03", "04"] {
+            assert!(texts.iter().any(|t| t.lines().any(|l| l.trim() == number)), "pile {number}: {texts:?}");
+        }
+        // the distances between the piles, and the marks of the two types: half a shaft filled for
+        // each of the two screwed piles
+        let lengths: Vec<i64> = app.document.plan(&plan).unwrap().dimensions.iter().flat_map(|d| d.intervals().map(|(_, [a, b])| ((b[0] - a[0]).hypot(b[1] - a[1]) * 1000.0).round() as i64).collect::<Vec<_>>()).collect();
+        assert!(lengths.contains(&5400) && lengths.contains(&6000), "{lengths:?}");
+        assert!(!drawn.dimensions.is_empty() || drawn.texts.iter().any(|t| t.text.contains("5400")), "the dimensions go along");
+        assert!(drawn.polygons.len() >= 2, "{} filled marks", drawn.polygons.len());
+    }
+
+    #[test]
+    fn an_object_type_has_connectors_of_its_own_and_its_elements_follow_them() {
+        use crate::app::kinds::library::objects::{Field, ObjectMessage};
+        use bim_core::{PointRole, Service};
+        use bim_library::object::Side;
+        use suite_modeller::placement::PlaceMessage;
+        let mut app = modelling();
+        app.set_model_tool(Some((ModelTool::Appliance, "Appliance")));
+        app.place_message(PlaceMessage::Appliance(PointRole::Light));
+        let _ = app.update(Message::Place(PlaceMessage::Kind(Some("object.luminaire".into()))));
+        click(&mut app, 2.0, 3.0);
+        let first = app.modeller.model.iter().last().unwrap().id;
+        let connectors = |app: &App, id| -> Vec<(DVec3, Option<Service>)> { app.modeller.model.connectors(id).into_iter().map(|(c, _)| (c.at, c.service)).collect() };
+        let at_only = |found: Vec<(DVec3, Option<Service>)>, at: DVec3| assert!(found.len() == 1 && found[0].0.distance(at) < 1e-9, "{found:?}");
+        at_only(connectors(&app, first), DVec3::new(2.0, 3.0, 2.6));
+        // one of its own takes the place of that one, on the side and of the service picked
+        let send = |app: &mut App, message: ObjectMessage| drop(app.update(Message::Object(message)));
+        send(&mut app, ObjectMessage::Pick("object.luminaire".into()));
+        send(&mut app, ObjectMessage::AddConnector);
+        at_only(connectors(&app, first), DVec3::new(2.0, 3.3, 2.56));
+        send(&mut app, ObjectMessage::ConnectorSide(0, Side::Left));
+        send(&mut app, ObjectMessage::ConnectorService(0, Some(Service::Data)));
+        send(&mut app, ObjectMessage::Typed(Field::Connector(0, 0), "100".into()));
+        let near = |found: Vec<(DVec3, Option<Service>)>, at: DVec3| assert!(found.len() == 1 && found[0].0.distance(at) < 1e-9 && found[0].1 == Some(Service::Data), "{found:?}");
+        near(connectors(&app, first), DVec3::new(1.7, 3.1, 2.56));
+        // outside the side it is on it is not taken
+        send(&mut app, ObjectMessage::Typed(Field::Connector(0, 0), "900".into()));
+        assert!(app.object_view.refused.is_some());
+        near(connectors(&app, first), DVec3::new(1.7, 3.1, 2.56));
+        // a cable to a pipe: the service does not go along
+        send(&mut app, ObjectMessage::ConnectorRole(0, bim_library::LinearRole::Pipe));
+        assert_eq!(app.library.object_type("object.luminaire").unwrap().connectors[0].service, None);
+        // one step takes the change of the type and of its elements back
+        let _ = app.update(Message::Undo);
+        near(connectors(&app, first), DVec3::new(1.7, 3.1, 2.56));
+        assert_eq!(app.library.object_type("object.luminaire").unwrap().connectors[0].service.as_deref(), Some("data"));
+        // the next one placed has it at once (a tool that is on goes off when it is picked again)
+        app.set_model_tool(None);
+        app.set_model_tool(Some((ModelTool::Appliance, "Appliance")));
+        app.place_message(PlaceMessage::Appliance(PointRole::Light));
+        let _ = app.update(Message::Place(PlaceMessage::Kind(Some("object.luminaire".into()))));
+        click(&mut app, 6.0, 3.0);
+        let second = app.modeller.model.iter().last().unwrap().id;
+        assert_ne!(first, second);
+        near(connectors(&app, second), DVec3::new(5.7, 3.1, 2.56));
+    }
+
+    #[test]
+    fn a_fire_damper_is_put_in_the_duct_under_the_cursor_and_the_flow_goes_through_it() {
+        use crate::app::kinds::modeller::element_props::ElementField;
+        use bim_core::{ElementId, PointRole, Service};
+        use suite_modeller::placement::PlaceMessage;
+        let mut app = modelling();
+        app.modeller.in_modeller = true;
+        app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Duct), "Duct")));
+        app.place_message(PlaceMessage::Service(Some(Service::SupplyAir)));
+        app.place_service_runs(&serde_json::json!({"runs":[
+            {"start":[0,0,2.7],"end":[8,0,2.7],"width":0.5},
+            {"start":[4,0,2.7],"end":[4,3,2.7],"width":0.2},
+            {"start":[8,0,2.7],"end":[8,3,2.7],"width":0.2}
+        ]})).unwrap();
+        let of = |app: &App, class: &str| -> Vec<ElementId> { app.modeller.model.iter().filter(|e| e.class() == class).map(|e| e.id).collect() };
+        let at = |app: &mut App, x: f64, y: f64, z: f64| {
+            let (sx, sy) = app.on_screen(DVec3::new(x, y, z), 1000.0, 800.0).unwrap();
+            let _ = app.update(Message::Navigate(Navigate::Pick { x: sx, y: sy, width: 1000.0, height: 800.0, add: false }));
+        };
+        let main = of(&app, "IfcDuctSegment")[0];
+        // (the ducts were not made by a message: a step of their own)
+        app.keep_model_history();
+        app.set_model_tool(Some((ModelTool::Appliance, "Appliance")));
+        app.place_message(PlaceMessage::Appliance(PointRole::FireDamper));
+        // it is shown in the duct before it is clicked
+        let (sx, sy) = app.on_screen(DVec3::new(2.0, 0.0, 2.7), 1000.0, 800.0).unwrap();
+        app.model_hover(sx, sy, 1000.0, 800.0);
+        assert!(matches!(app.placing(), Some(Shape::Point(p)) if (p.at.x - 2.0).abs() < 0.02 && p.at.z > 2.0), "{:?}", app.placing());
+        at(&mut app, 2.0, 0.0, 2.7);
+        assert_eq!((of(&app, "IfcDuctSegment").len(), of(&app, "IfcDamper").len()), (4, 1), "{:?}", app.modeller.refusal);
+        let damper = app.modeller.model.get(of(&app, "IfcDamper")[0]).unwrap().clone();
+        let Shape::Point(p) = damper.shape_in_project(&app.modeller.model.grid) else { panic!("a point") };
+        assert!((p.at.x - 2.0).abs() < 0.02 && p.at.y.abs() < 1e-6 && (p.at.z + p.size.z / 2.0 - 2.7).abs() < 1e-6 && p.size.y >= 0.5, "{p:?}");
+        assert_eq!((damper.name.as_str(), damper.service), ("Fire damper 1", Some(Service::SupplyAir)));
+        assert!(app.modeller.model.connectors(damper.id).iter().all(|(_, run)| run.is_some()), "a duct ends on either side");
+        // one step takes it out and makes the duct whole again
+        let _ = app.update(Message::Undo);
+        assert_eq!((of(&app, "IfcDuctSegment").len(), of(&app, "IfcDamper").len()), (3, 0));
+        let _ = app.update(Message::Redo);
+        assert_eq!((of(&app, "IfcDuctSegment").len(), of(&app, "IfcDamper").len()), (4, 1));
+        // too near the end: refused, nothing is placed; beside the ducts it stands by itself
+        app.set_model_tool(None);
+        app.set_model_tool(Some((ModelTool::Appliance, "Appliance")));
+        app.place_message(PlaceMessage::Appliance(PointRole::Damper));
+        at(&mut app, 0.05, 0.0, 2.7);
+        assert_eq!((app.modeller.refusal, of(&app, "IfcDamper").len()), (Some(bim_core::Refusal::TooShortForFitting), 1));
+        at(&mut app, 2.0, 5.0, 0.0);
+        assert_eq!((of(&app, "IfcDuctSegment").len(), of(&app, "IfcDamper").len()), (4, 2));
+        // two terminals at the ends of the branches, given their flow together
+        app.place_message(PlaceMessage::Appliance(PointRole::AirTerminal));
+        app.place_service_points(&serde_json::json!({"size":[0.3,0.3,0.1],"points":[{"at":[4,3,2.6]},{"at":[8,3,2.6]}]})).unwrap();
+        app.set_model_tool(None);
+        let terminals = of(&app, "IfcAirTerminal");
+        app.select_modelled_all(&terminals);
+        let _ = app.update(Message::ElementField(ElementField::Flow, "150".into()));
+        assert!(app.modeller.flows.is_empty(), "not before Enter");
+        let _ = app.update(Message::ElementFieldDone);
+        let hourly = |app: &App, id| app.modeller.flows.get(&id).map(|f| f.hourly);
+        assert_eq!(hourly(&app, main), Some(300.0), "{:?}", app.modeller.flows);
+        assert_eq!(app.modeller.flows.values().filter(|f| f.hourly == 150.0).count(), 2);
+        let _ = app.update(Message::Undo);
+        assert!(app.modeller.flows.is_empty());
+        let _ = app.update(Message::Redo);
+        // a text that is no figure changes nothing, an empty one takes the flow away
+        app.select_modelled_all(&terminals);
+        for (typed, left) in [("much", Some(300.0)), ("", None)] {
+            let _ = app.update(Message::ElementField(ElementField::Flow, typed.into()));
+            let _ = app.update(Message::ElementFieldDone);
+            assert_eq!(hourly(&app, main), left, "{typed}");
+        }
+    }
+
+    #[test]
+    fn a_duct_takes_the_smallest_size_of_its_type_for_the_speed_typed() {
+        use crate::app::kinds::modeller::element_props::ElementField;
+        use bim_core::{ElementId, PointRole, Service};
+        use suite_modeller::placement::PlaceMessage;
+        let mut app = modelling();
+        app.modeller.in_modeller = true;
+        let _ = app.update(Message::LinearTool(bim_core::LinearKind::Duct, true));
+        let ty = app.library.service_types.iter().find(|t| t.carrier == bim_library::service::Carrier::Duct && t.section == bim_library::service::Section::Round).expect("a round duct").id.clone();
+        app.place_message(PlaceMessage::Kind(Some(ty.clone())));
+        app.place_message(PlaceMessage::Service(Some(Service::SupplyAir)));
+        click(&mut app, 0.0, 0.0);
+        click(&mut app, 4.0, 0.0);
+        app.set_model_tool(None);
+        let duct = app.modeller.model.iter().find(|e| e.class() == "IfcDuctSegment").unwrap().id;
+        let end = match app.modeller.model.get(duct).unwrap().shape_in_project(&app.modeller.model.grid) { Shape::Linear(l) => l.end, _ => panic!("a duct") };
+        app.set_model_tool(Some((ModelTool::Appliance, "Appliance")));
+        app.place_message(PlaceMessage::Appliance(PointRole::AirTerminal));
+        let terminal = ElementId(app.place_service_points(&serde_json::json!({"size":[0.3,0.3,0.1],"points":[{"at":[end.x,end.y,end.z - 0.1]}]})).unwrap()["created"][0].as_u64().unwrap());
+        app.set_model_tool(None);
+        app.select_modelled(terminal);
+        let _ = app.update(Message::ElementField(ElementField::Flow, "600".into()));
+        let _ = app.update(Message::ElementFieldDone);
+        let air = app.modeller.model.get(terminal).unwrap();
+        assert!(app.modeller.flows.contains_key(&duct), "{:?} {:?} {:?} {end}", air.flow, air.service, air.connectors());
+        let state = |app: &App| -> (f64, f64) {
+            let Shape::Linear(l) = &app.modeller.model.get(duct).unwrap().shape else { panic!("a duct") };
+            (bim_core::flow::clear_area(&l.profile), app.modeller.flows[&duct].speed.unwrap())
+        };
+        let areas: Vec<f64> = app.library.service_type(&ty).unwrap().sizes.iter().map(|s| std::f64::consts::PI * (s.width / 2.0 - s.wall).powi(2)).collect();
+        // (a circle is drawn as a polygon a little smaller)
+        let smallest = |limit: f64| areas.iter().copied().filter(|a| 600.0 / 3600.0 / a <= limit * 0.99).fold(f64::INFINITY, f64::min);
+        // it starts in a size that is neither of the two asked for after
+        app.select_modelled(duct);
+        let _ = app.update(Message::ElementField(ElementField::SpeedLimit, "1".into()));
+        let _ = app.update(Message::SizeRuns);
+        let was = state(&app);
+        assert!(was.1 <= 1.0, "{was:?}");
+        for (typed, limit) in [("4", 4.0), ("2.5", 2.5)] {
+            let _ = app.update(Message::ElementField(ElementField::SpeedLimit, typed.into()));
+            let _ = app.update(Message::SizeRuns);
+            let (area, speed) = state(&app);
+            assert!(speed <= limit && (area / smallest(limit) - 1.0).abs() < 0.03, "{typed}: {area} {speed} {}", smallest(limit));
+            assert_eq!(app.modeller.model.get(duct).unwrap().service_type.as_deref(), Some(ty.as_str()));
+        }
+        // each time one step
+        let _ = app.update(Message::Undo);
+        assert!(state(&app).1 > 2.5);
+        let _ = app.update(Message::Undo);
+        assert_eq!(state(&app), was);
+    }
+
+    #[test]
+    fn an_appliance_is_placed_of_a_type_of_the_library_that_gives_its_size() {
+        use suite_modeller::placement::{PlaceField, PlaceMessage};
+        use bim_core::PointRole;
+        let mut app = modelling();
+        app.set_model_tool(Some((ModelTool::Appliance, "Appliance")));
+        app.place_message(PlaceMessage::Appliance(PointRole::Light));
+        // only the lights are offered for a light
+        let (types, picked) = app.tool_types(Language::English).unwrap();
+        assert_eq!((types, picked), (vec![(None, "Generic".to_string()), (Some("object.luminaire".to_string()), "luminaire".to_string())], None));
+        let _ = app.update(Message::Place(PlaceMessage::Kind(Some("object.luminaire".into()))));
+        click(&mut app, 2.0, 3.0);
+        let e = app.modeller.model.iter().last().unwrap().clone();
+        let Shape::Point(p) = &e.shape else { panic!("a point") };
+        assert_eq!((e.object_type.as_deref(), p.size, p.at.z, e.class()), (Some("object.luminaire"), DVec3::new(0.6, 0.6, 0.08), 2.52, "IfcLightFixture"));
+        assert_eq!(app.modeller.model.connectors(e.id).len(), 1, "a cable comes to it");
+        // another size is no longer of the type, and another kind of thing neither
+        app.place_message(PlaceMessage::Field(PlaceField::Width, "1.2".into()));
+        assert_eq!(app.tool_settings().unwrap().1.kind, None);
+        let _ = app.update(Message::Place(PlaceMessage::Kind(Some("object.luminaire".into()))));
+        app.place_message(PlaceMessage::Appliance(PointRole::Outlet));
+        assert_eq!(app.tool_settings().unwrap().1.kind, None);
+        click(&mut app, 5.0, 3.0);
+        assert_eq!(app.modeller.model.iter().last().unwrap().object_type, None);
     }
 
     #[test]
@@ -8559,7 +10382,7 @@ pub mod modeller_lib {
         let mut app = modelling();
         assert!(app.modeller.model.grids().is_empty());
         let scene = std::sync::Arc::make_mut(app.model.as_mut().expect("the project's scene"));
-        scene.project.grids.push(crate::model::GridLine { name: "A".into(), a: [3.0, -5.0, 0.0], b: [3.0, 20.0, 0.0] });
+        scene.project.grids.push(crate::model::GridLine { name: "A".into(), a: [3.0, -5.0, 0.0], b: [3.0, 20.0, 0.0], rise: 0.0, bare: [false; 2] });
         app.set_model_tool(Some((ModelTool::Wall, "Wall")));
         click(&mut app, 3.04, 1.0);
         click(&mut app, 8.0, 1.0);
@@ -8567,7 +10390,7 @@ pub mod modeller_lib {
         // and its end is a point to land on
         let mut app = modelling();
         let scene = std::sync::Arc::make_mut(app.model.as_mut().unwrap());
-        scene.project.grids.push(crate::model::GridLine { name: "A".into(), a: [3.0, -5.0, 0.0], b: [3.0, 20.0, 0.0] });
+        scene.project.grids.push(crate::model::GridLine { name: "A".into(), a: [3.0, -5.0, 0.0], b: [3.0, 20.0, 0.0], rise: 0.0, bare: [false; 2] });
         app.set_model_tool(Some((ModelTool::Wall, "Wall")));
         click(&mut app, 3.05, -4.96);
         click(&mut app, 8.0, -5.0);
@@ -8695,6 +10518,32 @@ pub mod modeller_lib {
     }
 
     #[test]
+    fn a_pile_cap_sawed_by_a_beam_is_whole_again_when_it_is_joined_again() {
+        let mut app = modelling();
+        let member = |a: [f64; 3], b: [f64; 3], side: f64| Shape::Linear(bim_core::LinearDef { start: a.into(), end: b.into(), profile: bim_core::ProfileDef::Rectangle { width: side, height: side }, roll: 0.0, role: Default::default() });
+        // the cap 1.2 high
+        let block = Shape::Linear(bim_core::LinearDef { start: DVec3::new(0.0, 0.0, -1.47), end: DVec3::new(0.0, 0.0, -0.27), profile: bim_core::ProfileDef::Rectangle { width: 2.2, height: 2.2 }, roll: 0.0, role: Default::default() });
+        let beam = app.add_element("Beam", None, member([-3.0, 0.0, -0.57], [3.0, 0.0, -0.57], 0.6)).unwrap();
+        let cap = app.add_element("Cap", None, block).unwrap();
+        let joints: Vec<ElementId> = app.modeller.model.iter().filter(|e| e.base() == bim_core::BaseKind::Connection).map(|e| e.id).collect();
+        for id in joints {
+            app.modeller.model.remove(id);
+        }
+        app.modeller.model.add(Element::in_project(&bim_core::TileGrid::default(), "Old", None, Shape::Connection(bim_core::ConnectionDef::new(ConnectionKind::Butt, beam, cap)))).unwrap();
+        app.show_modelled();
+        let volume = |app: &App, id| app.modeller.model.evaluate(id).unwrap().iter().map(|p| p.solid.volume()).sum::<f64>();
+        let whole = 2.2 * 2.2 * 1.2;
+        assert!(volume(&app, cap) < whole - 1.0, "sawed: {}", volume(&app, cap));
+        // (as an opened file stands: the step below is its first)
+        app.settle_modelled();
+        app.select_modelled(cap);
+        let _ = app.update(Message::JoinAgain);
+        assert!((volume(&app, cap) - whole).abs() < 1e-9 && (volume(&app, beam) - 0.36 * 3.8).abs() < 1e-9, "{} {}", volume(&app, cap), volume(&app, beam));
+        let _ = app.update(Message::Undo);
+        assert!(volume(&app, cap) < whole - 1.0, "one step back");
+    }
+
+    #[test]
     fn beams_drawn_corner_to_corner_are_joined_and_picked_by_their_mark() {
         let mut app = modelling();
         app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Beam), "Beam")));
@@ -8706,7 +10555,13 @@ pub mod modeller_lib {
         assert_eq!(joins.len(), 1, "the chained beams meet at a corner");
         let joint = joins[0].id;
         assert!(matches!(&joins[0].shape, Shape::Connection(c) if c.kind == ConnectionKind::Mitre));
-        // its mark at the corner, at the beams' height
+        // nothing selected: no mark over the model; a member selected: the mark of its join, at the
+        // corner and at the beams' height
+        app.sel.clear();
+        app.selection_changed();
+        assert!(app.join_marks(iced::Color::BLACK, iced::Color::WHITE).is_none());
+        let beam = app.modeller.model.iter().find(|e| e.base() == bim_core::BaseKind::Linear).unwrap().id;
+        app.select_modelled(beam);
         let marks = app.join_marks(iced::Color::BLACK, iced::Color::WHITE).expect("a mark");
         assert_eq!(marks.marks.len(), 1);
         assert!((marks.marks[0].1 - Vec3::new(4.0, 0.0, 2.8)).length() < 1e-4, "{}", marks.marks[0].1);
@@ -8727,10 +10582,103 @@ pub mod modeller_lib {
     }
 
     #[test]
+    fn the_mark_of_a_join_behind_a_floor_is_left_out_but_for_one_just_under_it() {
+        let mut app = modelling();
+        // three frames of two beams: on the floor, just under it, far below it, beside each other
+        // in plan so that none hides the one under it
+        let mut beams = Vec::new();
+        for (z, d) in [(4.0, 0.3), (2.7, -0.3), (1.0, 0.0)] {
+            let line = |a: DVec3, b: DVec3| Shape::Linear(bim_core::LinearDef { start: a + DVec3::new(d, -d, 0.0), end: b + DVec3::new(d, -d, 0.0), profile: bim_core::ProfileDef::Rectangle { width: 0.1, height: 0.1 }, roll: 0., role: Default::default() });
+            let one = app.add_element("Beam", None, line(DVec3::new(1.0, 1.0, z), DVec3::new(4.0, 1.0, z))).unwrap();
+            let two = app.add_element("Beam", None, line(DVec3::new(4.0, 1.0, z), DVec3::new(4.0, 4.0, z))).unwrap();
+            app.add_element("Joint", None, Shape::Connection(bim_core::ConnectionDef::new(ConnectionKind::Butt, one, two))).unwrap();
+            beams.extend([one, two]);
+        }
+        let slab = |outline: Vec<glam::DVec2>, holes| Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, holes, bulges: Vec::new(), top: 3.2, role: bim_core::SlabRole::Floor, slope: None }, thickness: 0.2, openings: Vec::new(), build_up: None });
+        let ring = |lo: f64, hi: f64| vec![glam::DVec2::new(lo, lo), glam::DVec2::new(hi, lo), glam::DVec2::new(hi, hi), glam::DVec2::new(lo, hi)];
+        let floor = app.add_element("Slab", None, slab(ring(0.0, 9.0), Vec::new())).unwrap();
+        let heights = |app: &mut App| {
+            app.select_modelled_all(&beams);
+            let mut z: Vec<i32> = app.join_marks(iced::Color::BLACK, iced::Color::WHITE).map_or(Vec::new(), |m| m.marks.iter().map(|m| (m.1.z * 10.0).round() as i32).collect());
+            z.sort_unstable();
+            // (beams that meet are joined by themselves too)
+            z.dedup();
+            z
+        };
+        app.fit();
+        // from above, without perspective and with it
+        for ortho in [true, false] {
+            app.camera.ortho = ortho;
+            assert_eq!(heights(&mut app), [27, 40], "{ortho}");
+        }
+        // hidden, it hides nothing; nor does a wire model
+        app.mode = crate::viewport::render::RenderMode::Wireframe;
+        assert_eq!(heights(&mut app), [10, 27, 40]);
+        app.mode = Default::default();
+        // through a hole it is seen
+        let mut e = app.modeller.model.get(floor).unwrap().clone();
+        e.shape = slab(ring(0.0, 9.0), vec![ring(0.5, 4.5)]);
+        app.modeller.model.replace(e).unwrap();
+        app.show_modelled();
+        app.camera.ortho = true;
+        assert_eq!(heights(&mut app), [10, 27, 40]);
+        // a floor of hollow-core slabs hides as a cast one does, and is seen through at its opening
+        app.modeller.model.remove(floor);
+        let generic = SystemDef { start: glam::DVec2::ZERO, end: glam::DVec2::new(9.0, 0.0), base: 3.2, height: 9.0, spacing: SYSTEM_SPACING, member: SYSTEM_MEMBER, panel: SYSTEM_PANEL, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None, pitch: 0.0 };
+        let mut laid = generic.laid(app.library.system_type("system.hollow-core-200").unwrap()).unwrap();
+        let slabs = app.add_element("Slab", None, Shape::System(laid.clone())).unwrap();
+        assert_eq!(heights(&mut app), [27, 40]);
+        // (an opening as wide as the slabs beside it can carry, looked through from right above)
+        laid.openings.push(bim_core::Opening { along: 3.55, sill: 0.5, width: 0.9, height: 1.0, framing: None });
+        app.camera.pitch = 1.55;
+        let mut e = app.modeller.model.get(slabs).unwrap().clone();
+        e.shape = Shape::System(laid);
+        app.modeller.model.replace(e).unwrap();
+        app.show_modelled();
+        assert_eq!(heights(&mut app), [10, 27, 40]);
+    }
+
+    #[test]
+    fn the_mark_of_a_join_deep_behind_a_wall_is_left_out_from_every_side() {
+        let mut app = modelling();
+        // pairs of beams along a wall: against its back, 0.5 m and 3.2 m behind its face
+        let mut beams = Vec::new();
+        for y in [0.0, 0.3, 3.0] {
+            let line = |a: f64, b: f64, z: f64| Shape::Linear(bim_core::LinearDef { start: DVec3::new(a, y, 1.5), end: DVec3::new(b, y, z), profile: bim_core::ProfileDef::Rectangle { width: 0.05, height: 0.05 }, roll: 0., role: Default::default() });
+            let one = app.add_element("Beam", None, line(1.0, 4.0, 1.5)).unwrap();
+            let two = app.add_element("Beam", None, line(4.0, 7.0, 2.5)).unwrap();
+            app.add_element("Joint", None, Shape::Connection(bim_core::ConnectionDef::new(ConnectionKind::Butt, one, two))).unwrap();
+            beams.extend([one, two]);
+        }
+        app.add_element("Wall", None, Shape::Planar(PlanarDef { form: PlanarForm::Wall { start: glam::DVec2::new(0.0, -0.1), end: glam::DVec2::new(8.0, -0.1), base: 0.0, height: 3.0 }, thickness: 0.2, openings: Vec::new(), build_up: None })).unwrap();
+        app.select_modelled_all(&beams);
+        app.fit();
+        let depths = |app: &App| {
+            let mut y: Vec<i32> = app.join_marks(iced::Color::BLACK, iced::Color::WHITE).map_or(Vec::new(), |m| m.marks.iter().map(|m| (m.1.y * 10.0).round() as i32).collect());
+            y.sort_unstable();
+            y.dedup();
+            y
+        };
+        let (front, back) = (-std::f32::consts::FRAC_PI_2, std::f32::consts::FRAC_PI_2);
+        for ortho in [true, false] {
+            app.camera.ortho = ortho;
+            app.camera.pitch = 0.05;
+            // before the wall only what lies against it, turned a little too; behind it everything
+            for yaw in [front, front + 0.6] {
+                app.camera.yaw = yaw;
+                assert_eq!(depths(&app), [0, 3], "{ortho} {yaw}");
+            }
+            app.camera.yaw = back;
+            app.camera.pitch = 0.3;
+            assert_eq!(depths(&app), [0, 3, 30], "{ortho}");
+        }
+    }
+
+    #[test]
     fn two_timber_frames_are_connected_at_their_corner() {
         let mut app = modelling();
         let frame = |a: (f64, f64), b: (f64, f64)| {
-            let s = SystemDef { start: glam::DVec2::new(a.0, a.1), end: glam::DVec2::new(b.0, b.1), base: 0.0, height: 2.7, spacing: SYSTEM_SPACING, member: SYSTEM_MEMBER, panel: SYSTEM_PANEL, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None };
+            let s = SystemDef { start: glam::DVec2::new(a.0, a.1), end: glam::DVec2::new(b.0, b.1), base: 0.0, height: 2.7, spacing: SYSTEM_SPACING, member: SYSTEM_MEMBER, panel: SYSTEM_PANEL, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None, pitch: 0.0 };
             Shape::System(s.typed_from(&bim_library::Library::starter(), "system.timber-frame-140").unwrap())
         };
         let long = app.add_element("Frame", None, frame((0.0, 0.0), (4.8, 0.0))).unwrap();
@@ -8747,7 +10695,10 @@ pub mod modeller_lib {
         app.connect_selected(ConnectionKind::Butt, "Connection");
         assert!(app.modeller.refusal.is_none(), "{:?}", app.modeller.refusal);
         assert_eq!(through(&app), Some(true));
-        // its mark at the corner picks it; turned round, the long one runs through again
+        app.select_modelled(long);
+        // its mark at the corner, seen from outside, picks it; turned round, the long one runs
+        // through again
+        (app.camera.yaw, app.camera.pitch) = (-std::f32::consts::FRAC_PI_4, 0.3);
         let marks = app.join_marks(iced::Color::BLACK, iced::Color::WHITE).expect("a mark");
         assert!((marks.marks[0].1 - Vec3::new(4.8, 0.0, 1.35)).length() < 1e-4, "{}", marks.marks[0].1);
         let _ = app.update(Message::PickJoin(marks.marks[0].0));
@@ -8962,8 +10913,8 @@ pub mod services_more2 {
     #![allow(dead_code)]
     use suite_modeller::*;
     use super::modeller_lib::*;
-    use crate::app::{App};
-    use bim_core::{Shape};
+    use crate::app::{App, Message};
+    use bim_core::{ConnectionDef, ConnectionKind, LinearDef, Shape};
     use suite_modeller::ModelTool;
 
 
@@ -9009,6 +10960,434 @@ pub mod services_more2 {
         app.select_network();
         assert_eq!(app.selected_modelled().len(), 7, "a radiator, four pipes and two bends");
         assert_eq!(PointRole::Radiator.class(), "IfcSpaceHeater");
+        // in IFC: each part with its ports, connected, in a system for the supply and one for the
+        // return that both hold the radiator
+        let ifc = crate::export::to_bytes(app.model.as_ref().unwrap(), &app.document, "heating.ifc").unwrap();
+        let ifc = String::from_utf8(ifc).unwrap();
+        let count = |what: &str| ifc.lines().filter(|line| line.contains(what)).count();
+        assert_eq!([count("=IFCDISTRIBUTIONPORT("), count("=IFCRELNESTS("), count("=IFCRELCONNECTSPORTS(")], [14, 7, 6]);
+        assert!(ifc.contains(",.NOTDEFINED.,.PIPE.,.HEATING.)"), "{ifc}");
+        let of = |line: &str| line.split('=').next().unwrap().to_string();
+        let heater = ifc.lines().find(|line| line.contains("=IFCSPACEHEATER(")).map(of).unwrap();
+        for name in ["Heating supply", "Heating return"] {
+            let system = ifc.lines().find(|line| line.contains("=IFCDISTRIBUTIONSYSTEM(") && line.contains(&format!("'{name}'"))).map(of).unwrap_or_else(|| panic!("{name} in {ifc}"));
+            let group = ifc.lines().find(|line| line.contains("=IFCRELASSIGNSTOGROUP(") && line.ends_with(&format!(",$,{system});"))).unwrap();
+            let members = group.split('(').nth(2).unwrap().split(')').next().unwrap();
+            assert_eq!(members.split(',').count(), 4, "two pipes, a bend and the radiator: {group}");
+            assert!(members.split(',').any(|m| m == heater), "{group}");
+        }
+    }
+
+    #[test]
+    fn runs_are_drawn_by_their_side_and_at_the_height_of_their_top_or_bottom() {
+        use suite_modeller::placement::{LevelOn, LocationLine, PlaceField};
+        let mut app = modelling();
+        app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Duct), "Duct")));
+        app.place_message(PlaceMessage::Location(LocationLine::Exterior));
+        app.place_message(PlaceMessage::LevelOn(LevelOn::Bottom));
+        app.place_message(PlaceMessage::Field(PlaceField::Height, "2.5".into()));
+        for (x, y) in [(0.0, 0.0), (10.0, 0.0), (10.0, 8.0)] {
+            click(&mut app, x, y);
+        }
+        let runs = |app: &App| -> Vec<(DVec3, DVec3)> {
+            let model = &app.modeller.model;
+            model.iter().filter_map(|e| match e.shape_in_project(&model.grid) { Shape::Linear(l) => Some((l.start, l.end)), _ => None }).collect()
+        };
+        let near = |a: DVec3, x: f64, y: f64, z: f64| assert!(a.distance(DVec3::new(x, y, z)) < 1e-6, "{a} for {x} {y} {z}");
+        // 400 × 200, its right side on the line and its underside at 2.5
+        let made = runs(&app);
+        assert_eq!(made.len(), 2, "no riser between them");
+        near(made[0].0, 0.0, 0.2, 2.6);
+        near(made[0].1, 9.8, 0.2, 2.6);
+        near(made[1].0, 9.8, 0.2, 2.6);
+        near(made[1].1, 9.8, 8.0, 2.6);
+        let fittings = |app: &App| app.modeller.model.iter().filter_map(|e| match &e.shape { Shape::Connection(c) => c.kind.meeting().map(bim_library::meeting::Meeting::english), _ => None }).collect::<Vec<_>>();
+        assert_eq!(fittings(&app), ["Bend"]);
+        // straight on in a smaller size: on the axis of the one before, with a transition
+        app.place_message(PlaceMessage::Field(PlaceField::Width, "0.2".into()));
+        app.place_message(PlaceMessage::Field(PlaceField::Depth, "0.1".into()));
+        click(&mut app, 10.0, 16.0);
+        let made = runs(&app);
+        near(made[2].0, 9.8, 8.0, 2.6);
+        near(made[2].1, 9.8, 16.0, 2.6);
+        assert_eq!(fittings(&app), ["Bend", "Transition"]);
+        // a new run that starts on another keeps to that point; one that starts free has its
+        // own underside at the height
+        app.modeller.points.clear();
+        click(&mut app, 20.0, 0.0);
+        click(&mut app, 20.0, 5.0);
+        near(runs(&app)[3].0, 19.9, 0.0, 2.55);
+        app.modeller.points.clear();
+        click(&mut app, 9.8, 16.0);
+        click(&mut app, 14.0, 16.0);
+        near(runs(&app)[4].0, 9.8, 16.0, 2.6);
+    }
+
+    #[test]
+    fn a_bend_has_the_radius_of_the_type_of_its_runs() {
+        let mut app = modelling();
+        // a type with a bend of its own radius
+        let mut series = app.library.service_types_of(bim_library::service::Carrier::Pipe).next().unwrap().clone();
+        series.id = "service.pipe.long".into();
+        series.fittings.radius = 2.5;
+        app.library.add_service_type(series).unwrap();
+        app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Pipe), "Pipe")));
+        let radii = |app: &App| -> Vec<f64> {
+            app.modeller.model.iter().filter_map(|e| match &e.shape { Shape::Connection(ConnectionDef { kind: ConnectionKind::Bend(b), .. }) => Some(b.radius), _ => None }).collect()
+        };
+        for (x, y) in [(0.0, 0.0), (3.0, 0.0), (3.0, 3.0)] {
+            click(&mut app, x, y);
+        }
+        assert_eq!(radii(&app), [1.0], "a pipe of no type has the kernel's own bend");
+        app.modeller.points.clear();
+        let _ = app.update(Message::Place(PlaceMessage::Kind(Some("service.pipe.long".into()))));
+        for (x, y) in [(0.0, 10.0), (3.0, 10.0), (3.0, 13.0)] {
+            click(&mut app, x, y);
+        }
+        assert_eq!(radii(&app), [1.0, 2.5]);
+    }
+
+    #[test]
+    fn a_smaller_duct_goes_on_with_its_top_in_line_when_its_type_reduces_eccentrically() {
+        let mut app = modelling();
+        let series = app.library.service_types_of(bim_library::service::Carrier::Duct).find(|t| t.fittings.transition == bim_library::service::TransitionStyle::Eccentric).unwrap().clone();
+        let size = |height: f64| series.sizes.iter().find(|s| (s.height - height).abs() < 1e-6).unwrap().nominal.clone();
+        app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Duct), "Duct")));
+        let _ = app.update(Message::Place(PlaceMessage::Kind(Some(series.id.clone()))));
+        let _ = app.update(Message::Place(PlaceMessage::Size(size(0.3))));
+        click(&mut app, 0.0, 0.0);
+        click(&mut app, 4.0, 0.0);
+        let _ = app.update(Message::Place(PlaceMessage::Size(size(0.2))));
+        click(&mut app, 8.0, 0.0);
+        // and round a corner in the same size
+        click(&mut app, 8.0, 4.0);
+        let runs: Vec<(f64, f64)> = app.modeller.model.iter().filter_map(|e| match e.shape_in_project(&app.modeller.model.grid) {
+            Shape::Linear(l) => Some((l.start.z, l.end.z)),
+            _ => None,
+        }).collect();
+        assert_eq!(runs.len(), 3, "no riser of 50 mm between them");
+        for (start, end) in &runs[1..] {
+            assert!((start - runs[0].0 - 0.05).abs() < 1e-6 && (end - start).abs() < 1e-9, "{runs:?}");
+        }
+        let kinds: Vec<&ConnectionKind> = app.modeller.model.iter().filter_map(|e| match &e.shape { Shape::Connection(c) => Some(&c.kind), _ => None }).collect();
+        assert!(matches!(kinds[..], [ConnectionKind::Transition(bim_core::join::Transition { offset: Some(bim_core::join::Offset::Straight), .. }), ConnectionKind::Bend(_)]), "{kinds:?}");
+    }
+
+    #[test]
+    fn runs_get_a_sleeve_or_an_opening_where_they_go_through_a_wall_in_one_step() {
+        use suite_modeller::placement::PlaceField;
+        use crate::app::kinds::modeller::element_props::ElementField;
+        let mut app = modelling();
+        app.set_model_tool(Some((ModelTool::Wall, "Wall")));
+        click(&mut app, 2.0, -4.0);
+        click(&mut app, 2.0, 4.0);
+        app.modeller.points.clear();
+        app.set_model_tool(None);
+        let wall = app.modeller.model.iter().next().unwrap().id;
+        let mut runs = Vec::new();
+        for (kind, y) in [(bim_core::LinearKind::Pipe, -2.0), (bim_core::LinearKind::Duct, 2.0)] {
+            let _ = app.update(Message::LinearTool(kind, false));
+            app.place_message(PlaceMessage::Field(PlaceField::Height, "1".into()));
+            click(&mut app, 0.0, y);
+            click(&mut app, 5.0, y);
+            app.modeller.points.clear();
+            app.set_model_tool(None);
+            runs.push(app.modeller.model.iter().find(|e| e.linear_kind() == Some(kind)).unwrap().id);
+        }
+        let volume = |app: &App| -> f64 { app.modeller.model.evaluate(wall).unwrap().iter().map(|p| p.solid.volume()).sum() };
+        let (whole, count) = (volume(&app), app.modeller.model.iter().count());
+        app.select_modelled_all(&runs);
+        let _ = app.update(Message::SleeveRuns);
+        assert_eq!(app.modeller.refusal, None);
+        let made = |app: &App| (app.modeller.model.cast_ins_of(wall).len(), app.modeller.model.iter().filter(|e| e.void_form().is_some()).count());
+        assert_eq!((made(&app), app.modeller.model.iter().count()), ((1, 1), count + 2), "the pipe a sleeve, the duct an opening");
+        assert_eq!(app.selected_modelled(), runs, "the runs stay selected");
+        // the hole of the opening is that of the duct with a centimetre all round
+        let opening = app.modeller.model.iter().find(|e| e.void_form().is_some()).unwrap();
+        let Shape::Point(hole) = opening.shape_in_project(&app.modeller.model.grid) else { panic!("an opening") };
+        let Shape::Linear(duct) = app.modeller.model.get(runs[1]).unwrap().shape_in_project(&app.modeller.model.grid) else { panic!("a duct") };
+        assert!((hole.at.z + hole.size.z / 2.0 - duct.start.z).abs() < 1e-3 && (hole.at.y - 2.0).abs() < 1e-3, "{hole:?} {duct:?}");
+        assert!(volume(&app) < whole - 1e-3);
+        // once is enough
+        let _ = app.update(Message::SleeveRuns);
+        assert_eq!((made(&app), app.modeller.refusal), ((1, 1), Some(bim_core::Refusal::HasRoom)));
+        // a duct made larger gets an opening that fits in place of the one too tight for it
+        let hole = |app: &App| match app.modeller.model.iter().find(|e| e.void_form().is_some()).unwrap().shape {
+            Shape::Point(ref p) => p.size.x,
+            _ => panic!("an opening"),
+        };
+        let was = hole(&app);
+        app.select_modelled(runs[1]);
+        let _ = app.update(Message::ElementField(ElementField::Width, "0.8".into()));
+        let _ = app.update(Message::ElementFieldDone);
+        let _ = app.update(Message::SleeveRuns);
+        assert_eq!((made(&app), app.modeller.refusal), ((1, 1), None));
+        assert!((hole(&app) - 0.82).abs() < 1e-3 && was < 0.8, "{was} {}", hole(&app));
+        for _ in 0..2 {
+            let _ = app.update(Message::Undo);
+        }
+        assert!((hole(&app) - was).abs() < 1e-9);
+        let _ = app.update(Message::Undo);
+        assert_eq!((made(&app), app.modeller.model.iter().count()), ((0, 0), count), "both are one step");
+        assert!((volume(&app) - whole).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_open_ends_of_a_run_are_capped_in_one_step() {
+        let mut app = modelling();
+        app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Pipe), "Pipe")));
+        app.place_message(PlaceMessage::Service(Some(Service::ColdWater)));
+        click(&mut app, 0.0, 0.0);
+        click(&mut app, 4.0, 0.0);
+        app.modeller.points.clear();
+        app.set_model_tool(None);
+        let run = app.modeller.model.iter().next().unwrap().id;
+        app.select_modelled(run);
+        let caps = |app: &App| -> Vec<(String, Option<Service>)> {
+            app.modeller.model.iter().filter(|e| matches!(&e.shape, Shape::Connection(ConnectionDef { kind: ConnectionKind::Cap(_), .. }))).map(|e| (e.name.clone(), e.service)).collect()
+        };
+        assert!(app.selected_open_runs());
+        let _ = app.update(Message::CapOpenEnds);
+        assert_eq!(caps(&app), [("Cap 1".to_string(), Some(Service::ColdWater)), ("Cap 2".to_string(), Some(Service::ColdWater))]);
+        assert!(app.modeller.model.open_service_ends(run).is_empty() && !app.selected_open_runs());
+        assert_eq!(app.selected_modelled(), [run], "the run stays selected");
+        // a cap says what it is and takes a type of the library, on the end it is on
+        let cap = app.modeller.model.iter().find(|e| e.name == "Cap 1").unwrap().id;
+        app.select_modelled(cap);
+        let pane = app.element_properties(crate::theme::ThemeKind::Light.palette(), openaec_ui::Language::Dutch).expect("the definition");
+        assert!(iced_test::simulator(pane).find("Lengte (mm)").is_ok());
+        let _ = app.update(Message::ElementField(suite_modeller::element_props::ElementField::FittingLength, "0,05".into()));
+        let kind = |app: &App| match &app.modeller.model.get(cap).unwrap().shape { Shape::Connection(c) => c.kind, _ => panic!("a connection") };
+        let ConnectionKind::Cap(typed) = kind(&app) else { panic!("a cap") };
+        assert_eq!(typed.length, 0.05);
+        let _ = app.update(Message::JoinType("services.cap.pipe".into()));
+        assert_eq!(kind(&app), ConnectionKind::Cap(bim_core::join::Cap { length: 0.02, ..typed }));
+        for _ in 0..3 {
+            let _ = app.update(Message::Undo);
+        }
+        assert!(caps(&app).is_empty(), "both caps are one step");
+    }
+
+    #[test]
+    fn a_riser_through_several_levels_gets_a_branch_on_each_and_what_is_of_no_system_is_listed_apart() {
+        use suite_modeller::placement::PlaceField;
+        use bim_core::Service;
+        use openaec_ui::Language::English;
+        use suite_modeller::explorer::ExplorerMessage;
+        let mut app = modelling();
+        app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Pipe), "Pipe")));
+        app.place_message(PlaceMessage::Service(Some(Service::ColdWater)));
+        // nine metres up from one point, with both clicks on it
+        app.place_message(PlaceMessage::Field(PlaceField::Height, "0".into()));
+        app.place_message(PlaceMessage::Field(PlaceField::Offset, "9".into()));
+        click(&mut app, 0.0, 0.0);
+        click(&mut app, 0.0, 0.0);
+        app.place_message(PlaceMessage::Field(PlaceField::Offset, "0".into()));
+        // a branch on two storeys, and a run on from its top
+        for height in ["3", "6", "9"] {
+            app.modeller.points.clear();
+            app.place_message(PlaceMessage::Field(PlaceField::Height, height.into()));
+            click(&mut app, 0.0, 0.0);
+            click(&mut app, 4.0, 0.0);
+        }
+        let grid = app.modeller.model.grid;
+        let runs: Vec<LinearDef> = app.modeller.model.iter().filter_map(|e| match e.shape_in_project(&grid) { Shape::Linear(l) => Some(l), _ => None }).collect();
+        let upright: Vec<&LinearDef> = runs.iter().filter(|l| (l.end - l.start).truncate().length() < 1e-6).collect();
+        assert_eq!((runs.len(), upright.len()), (4, 1), "the riser stays one, and no branch needs another: {runs:?}");
+        assert!((upright[0].end.z - upright[0].start.z - 9.0).abs() < 1e-9);
+        let kinds: Vec<_> = app.modeller.model.iter().filter_map(|e| match &e.shape { Shape::Connection(c) => Some(c.kind), _ => None }).collect();
+        assert_eq!(kinds.iter().filter(|k| matches!(k, ConnectionKind::Tee(_))).count(), 2, "{kinds:?}");
+        assert_eq!(kinds.iter().filter(|k| matches!(k, ConnectionKind::Bend(_))).count(), 1, "{kinds:?}");
+        assert_eq!(app.modeller.systems.len(), 1, "all of it is one system");
+        assert_eq!(app.modeller.refusal, None);
+        // one pipe elsewhere, of nothing: the tree has it apart from the systems, and picks it
+        app.modeller.points.clear();
+        app.place_message(PlaceMessage::Service(None));
+        click(&mut app, 0.0, 20.0);
+        click(&mut app, 4.0, 20.0);
+        app.set_model_tool(None);
+        let _ = app.update(Message::Explorer(ExplorerMessage::Toggle("systems".into())));
+        let rows = app.explorer_rows(English);
+        let row = rows.iter().find(|r| r.label == "Of no system").expect("a row of its own");
+        assert_eq!(row.beside, "1");
+        let _ = app.update(Message::Explorer(row.on_click.clone()));
+        let picked = app.selected_modelled();
+        assert!(picked.len() == 1 && app.modeller.model.get(picked[0]).unwrap().service.is_none());
+    }
+
+    #[test]
+    fn a_run_takes_the_service_it_starts_on_and_a_network_changes_service_as_one() {
+        use bim_core::Service;
+        let mut app = modelling();
+        app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Pipe), "Pipe")));
+        app.place_message(PlaceMessage::Service(Some(Service::ColdWater)));
+        click(&mut app, 0.0, 0.0);
+        click(&mut app, 6.0, 0.0);
+        app.modeller.points.clear();
+        // with no service in the strip the next one, from the end of the first, is of the first's
+        app.place_message(PlaceMessage::Service(None));
+        click(&mut app, 6.0, 0.0);
+        click(&mut app, 6.0, 5.0);
+        app.modeller.points.clear();
+        // one that starts on nothing is of none, and one of another service is not of this network
+        click(&mut app, 0.0, 20.0);
+        click(&mut app, 6.0, 20.0);
+        app.modeller.points.clear();
+        app.set_model_tool(None);
+        let services = |app: &App| app.modeller.model.iter().map(|e| (e.class(), e.service)).collect::<Vec<_>>();
+        let (pipe, bend) = ("IfcPipeSegment", "IfcPipeFitting");
+        let cold = Some(Service::ColdWater);
+        assert_eq!(services(&app), [(pipe, cold), (pipe, cold), (bend, cold), (pipe, None)]);
+        app.keep_model_history();
+        // the service picked for one of them: the network follows, its bend too, the loose one not
+        let first = app.modeller.model.iter().next().unwrap().id;
+        app.select_modelled(first);
+        let _ = app.update(Message::NetworkService(Some(Service::HotWater)));
+        let hot = Some(Service::HotWater);
+        assert_eq!(services(&app), [(pipe, hot), (pipe, hot), (bend, hot), (pipe, None)]);
+        assert_eq!(app.modeller.refusal, None);
+        let _ = app.update(Message::Undo);
+        assert_eq!(services(&app), [(pipe, cold), (pipe, cold), (bend, cold), (pipe, None)], "one step back");
+        // the tree lists them by what they are
+        assert_eq!(app.component_counts(), [(pipe, 3), (bend, 1)]);
+    }
+
+    #[test]
+    fn a_system_has_a_name_and_a_colour_and_a_run_gets_another_beside_it() {
+        use bim_core::Service;
+        use suite_modeller::element_props::ElementField as F;
+        let mut app = modelling();
+        app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Pipe), "Pipe")));
+        app.place_message(PlaceMessage::Service(Some(Service::ColdWater)));
+        for (x, y) in [(0.0, 0.0), (6.0, 0.0), (6.0, 5.0)] {
+            click(&mut app, x, y);
+        }
+        app.set_model_tool(None);
+        let runs = |app: &App| app.modeller.model.iter().filter(|e| matches!(e.shape, Shape::Linear(_))).map(|e| e.id).collect::<Vec<_>>();
+        let first = runs(&app)[0];
+        assert_eq!(app.modeller.systems.len(), 1);
+        app.keep_model_history();
+        app.select_modelled(first);
+        // typed in the pane: the tree, the colour in 3D and the IFC follow
+        for typed in 1..="Cold west".len() {
+            let _ = app.update(Message::ElementField(F::SystemName, "Cold west"[..typed].into()));
+        }
+        let _ = app.update(Message::ElementFieldDone);
+        let _ = app.update(Message::ElementField(F::SystemColour, "#ff0080".into()));
+        let _ = app.update(Message::ElementFieldDone);
+        assert_eq!(app.system_label(0, openaec_ui::Language::Dutch), "Cold west");
+        let colours = |app: &App| app.model.as_ref().unwrap().layers.iter().filter(|l| l.name.contains("IfcPipe")).map(|l| l.colors.as_ref().and_then(|c| c.first()).map_or_else(|| l.color.map(|c| (c * 255.0).round() as u8), |c| [c[0], c[1], c[2]])).collect::<Vec<_>>();
+        assert!(colours(&app).iter().all(|c| *c == [255, 0, 128]) && !colours(&app).is_empty(), "{:?}", colours(&app));
+        let ifc = String::from_utf8(crate::export::to_bytes(app.model.as_ref().unwrap(), &app.document, "water.ifc").unwrap()).unwrap();
+        assert!(ifc.lines().any(|line| line.contains("=IFCDISTRIBUTIONSYSTEM(") && line.contains("'Cold west'")));
+        let _ = app.update(Message::Undo);
+        assert!(colours(&app).iter().all(|c| *c != [255, 0, 128]), "the colour is one step");
+        let _ = app.update(Message::Undo);
+        assert!(app.modeller.model.named_systems().is_empty(), "the name typed is one step");
+        let _ = app.update(Message::Redo);
+        // one beside it, 200 mm to its left, with a bend of its own and of the same service
+        app.select_modelled(first);
+        let _ = app.update(Message::ElementField(F::Beside, "200".into()));
+        let _ = app.update(Message::RunBeside);
+        assert_eq!(app.modeller.refusal, None);
+        assert_eq!(app.component_counts(), [("IfcPipeSegment", 4), ("IfcPipeFitting", 2)]);
+        let made = app.selected_modelled()[0];
+        let grid = app.modeller.model.grid;
+        let Shape::Linear(l) = app.modeller.model.get(made).unwrap().shape_in_project(&grid) else { panic!("a run") };
+        assert!((l.start.y - 0.2).abs() < 1e-6 && (l.end.x - 5.8).abs() < 1e-6, "{l:?}");
+        assert_eq!(app.modeller.model.get(made).unwrap().service, Some(Service::ColdWater));
+        // the bend of the first is made of straight pieces, in one step
+        let bend = app.modeller.model.iter().find(|e| matches!(&e.shape, Shape::Connection(c) if c.primary == first || c.secondary == first)).unwrap().id;
+        let make = |app: &App| match &app.modeller.model.get(bend).unwrap().shape { Shape::Connection(c) => match c.kind { ConnectionKind::Bend(b) => b, _ => panic!("a bend") }, _ => panic!("a join") };
+        app.select_modelled(bend);
+        let round = make(&app);
+        let _ = app.update(Message::JoinKind(ConnectionKind::Bend(bim_core::join::Bend { make: bim_core::join::BendMake::Segments, ..round })));
+        assert_eq!((make(&app).make, app.modeller.refusal), (bim_core::join::BendMake::Segments, None));
+        let _ = app.update(Message::Undo);
+        assert_eq!(make(&app), round);
+        // it is a system of its own: the name stays with the first
+        assert_eq!(app.modeller.systems.len(), 2);
+        assert!(app.modeller.model.named_system_of(first).is_some() && app.modeller.model.named_system_of(made).is_none());
+        let _ = app.update(Message::Undo);
+        assert_eq!(runs(&app).len(), 2, "all of it is one step");
+    }
+
+    #[test]
+    fn a_connection_is_given_to_every_meeting_alike_in_one_step() {
+        use bim_core::join::FinPlate;
+        let mut app = modelling();
+        let member = |a: DVec3, b: DVec3, size: f64| Shape::Linear(bim_core::LinearDef { start: a, end: b, profile: bim_core::ProfileDef::Rectangle { width: size, height: size }, roll: 0.0, role: bim_core::LinearRole::Member });
+        // a girder with three equal beams on its side, a heavier one, and one at a slant
+        let girder = app.add_element("Beam", None, member(DVec3::ZERO, DVec3::new(20.0, 0.0, 0.0), 0.4)).unwrap();
+        let mut on = |x: f64, to: f64, size: f64| {
+            let beam = app.add_element("Beam", None, member(DVec3::new(x, 0.0, 0.0), DVec3::new(to, 4.0, 0.0), size)).unwrap();
+            let joined = app.modeller.model.connections_of(beam).next().map(|e| e.id);
+            joined.unwrap_or_else(|| app.add_element("Connection", None, Shape::Connection(bim_core::ConnectionDef::new(ConnectionKind::Butt, girder, beam))).unwrap())
+        };
+        let joints = [on(2.0, 2.0, 0.3), on(6.0, 6.0, 0.3), on(10.0, 10.0, 0.3), on(14.0, 14.0, 0.35), on(16.0, 18.0, 0.3)];
+        let _ = app.update(Message::Escape);
+        app.select_modelled(joints[0]);
+        let plate = ConnectionKind::FinPlate(FinPlate::default());
+        let _ = app.update(Message::JoinKind(plate));
+        assert_eq!(app.modeller.refusal, None);
+        let kinds = |app: &App| joints.map(|id| match &app.modeller.model.get(id).unwrap().shape { Shape::Connection(c) => c.kind == plate, _ => false });
+        assert_eq!(kinds(&app), [true, false, false, false, false]);
+        let _ = app.update(Message::JoinAlike);
+        assert_eq!(kinds(&app), [true, true, true, false, false], "only those of the same members at the same angle");
+        assert_eq!(app.selected_modelled(), [joints[0]]);
+        let _ = app.update(Message::Undo);
+        assert_eq!(kinds(&app), [true, false, false, false, false]);
+    }
+
+    #[test]
+    fn two_runs_beside_each_other_are_joined_by_one_fitting() {
+        use bim_core::join::{Offset, Transition};
+        let mut app = modelling();
+        let pipe = |a: DVec3, b: DVec3| Shape::Linear(bim_core::LinearDef { start: a, end: b, profile: bim_core::ProfileDef::Circle { diameter: 0.1 }, roll: 0.0, role: bim_core::LinearRole::Pipe });
+        let a = app.add_element("Pipe", None, pipe(DVec3::ZERO, DVec3::new(3.0, 0.0, 0.0))).unwrap();
+        let b = app.add_element("Pipe", None, pipe(DVec3::new(3.4, 0.5, 0.0), DVec3::new(6.0, 0.5, 0.0))).unwrap();
+        let _ = app.update(Message::Escape);
+        app.select_modelled_group(&[a, b]);
+        let _ = app.update(Message::OffsetRuns);
+        assert_eq!(app.modeller.refusal, None);
+        let made = |app: &App| app.modeller.model.iter().find_map(|e| match &e.shape { Shape::Connection(c) => match c.kind { ConnectionKind::Transition(t) => Some((e.id, t)), _ => None }, _ => None });
+        let (joint, round) = made(&app).expect("one fitting");
+        assert_eq!((round.offset, app.selected_modelled()), (Some(Offset::Round), vec![joint]));
+        // straight instead, in the pane, in one step
+        let _ = app.update(Message::JoinKind(ConnectionKind::Transition(Transition { offset: Some(Offset::Straight), ..round })));
+        assert_eq!(made(&app).unwrap().1.offset, Some(Offset::Straight));
+        let _ = app.update(Message::Undo);
+        assert_eq!(made(&app).unwrap().1.offset, Some(Offset::Round));
+        let _ = app.update(Message::Undo);
+        assert!(made(&app).is_none(), "the fitting is one step");
+        // two that cross have no such fitting
+        let c = app.add_element("Pipe", None, pipe(DVec3::new(0.0, 5.0, 0.0), DVec3::new(0.0, 9.0, 0.0))).unwrap();
+        app.select_modelled_group(&[a, c]);
+        let _ = app.update(Message::OffsetRuns);
+        assert_eq!(app.modeller.refusal, Some(bim_core::Refusal::NotInLine));
+    }
+
+    #[test]
+    fn the_inside_bottom_of_a_pipe_is_typed_and_takes_the_run_along() {
+        use suite_modeller::element_props::ElementField as F;
+        let mut app = modelling();
+        app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Pipe), "Pipe")));
+        app.place_message(PlaceMessage::Service(Some(bim_core::Service::Waste)));
+        click(&mut app, 0.0, 0.0);
+        click(&mut app, 5.0, 0.0);
+        app.set_model_tool(None);
+        let id = app.modeller.model.iter().next().unwrap().id;
+        app.select_modelled(id);
+        let line = |app: &App| match app.modeller.model.get(id).unwrap().shape_in_project(&app.modeller.model.grid) { Shape::Linear(l) => l, _ => unreachable!() };
+        let before = line(&app);
+        let bim_core::ProfileDef::Catalogue { shape: bim_library::ProfileShape::Chs { d, t }, .. } = before.profile else { panic!("{:?}", before.profile) };
+        app.type_element_field(F::Invert, "-0.8".into());
+        app.finish_element_field();
+        let after = line(&app);
+        assert!((after.start.z - (-0.8 + d / 2.0 - t)).abs() < 1e-9, "{after:?}");
+        assert!(((after.end.z - after.start.z) - (before.end.z - before.start.z)).abs() < 1e-9, "its fall is kept");
+        let e = app.defined().unwrap().clone();
+        assert_eq!(app.element_field_text(&e, F::Invert), "-0.800");
     }
 
     #[test]
@@ -9120,6 +11499,7 @@ pub mod snaps_more2 {
         app.modeller.snaps.toggle(Snap::Intersection);
         app.modeller.snaps.toggle(Snap::Perpendicular);
         app.modeller.snaps.toggle(Snap::Center);
+        app.modeller.snaps.toggle(Snap::Tangent);
         assert!(Snap::ALL.iter().filter(|s| app.modeller.snaps.is(**s)).count() == 1);
         // the cursor's point carries the mark of its snap: the grid, with all snaps on again
         app.modeller.snaps = Snaps::default();
@@ -9293,6 +11673,14 @@ pub mod select_t1 {
         assert!(!app.selecting());
         let _ = app.update(Message::SelectTool);
         assert!(app.selecting());
+        // the tools that draw on a view as well
+        let _ = app.update(Message::DrawTool(Some(crate::app::marks::DrawKind::Line)));
+        assert!(!app.selecting());
+        let _ = app.update(Message::SelectTool);
+        assert!(app.selecting() && app.draw_tool.is_none());
+        let _ = app.update(Message::DrawTool(Some(crate::app::marks::DrawKind::Line)));
+        app.modeller.in_modeller = true;
+        assert!(app.right_click_ends_command() && app.draw_tool.is_none());
     }
 
     #[test]
@@ -9512,7 +11900,7 @@ pub mod lib_more3 {
     fn tab_on_a_framed_wall_opens_its_sketch_and_a_rectangle_in_it_is_a_framed_opening() {
         use suite_modeller::sketch::{Segment, SketchError};
         let mut app = App::default();
-        let generic = bim_core::SystemDef { grid: None, start: glam::DVec2::new(2.0, 1.0), end: glam::DVec2::new(6.8, 1.0), base: 0.0, height: 2.7, spacing: glam::DVec2::new(1.5, 1.5), member: glam::DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), division: None };
+        let generic = bim_core::SystemDef { grid: None, start: glam::DVec2::new(2.0, 1.0), end: glam::DVec2::new(6.8, 1.0), base: 0.0, height: 2.7, spacing: glam::DVec2::new(1.5, 1.5), member: glam::DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), division: None, pitch: 0.0 };
         let s = generic.typed_from(&app.library, "system.timber-frame-140").unwrap();
         let grid = app.modeller.model.grid;
         let id = app.modeller.model.add(Element::in_project(&grid, "Frame", None, Shape::System(s))).unwrap();
@@ -9562,7 +11950,7 @@ pub mod lib_more3 {
     fn an_opening_sketched_in_brickwork_goes_to_the_courses_and_gets_a_lintel() {
         use suite_modeller::sketch::Segment;
         let mut app = App::default();
-        let generic = bim_core::SystemDef { grid: None, start: glam::DVec2::new(2.0, 1.0), end: glam::DVec2::new(6.4, 1.0), base: 0.0, height: 2.5, spacing: glam::DVec2::new(1.5, 1.5), member: glam::DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), division: None };
+        let generic = bim_core::SystemDef { grid: None, start: glam::DVec2::new(2.0, 1.0), end: glam::DVec2::new(6.4, 1.0), base: 0.0, height: 2.5, spacing: glam::DVec2::new(1.5, 1.5), member: glam::DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), division: None, pitch: 0.0 };
         let s = generic.typed_from(&app.library, "system.masonry-waal-stretcher").unwrap();
         let grid = app.modeller.model.grid;
         let id = app.modeller.model.add(Element::in_project(&grid, "Wall", None, Shape::System(s))).unwrap();
@@ -9592,7 +11980,7 @@ pub mod lib_more3 {
     fn a_timber_frame_is_exported_as_an_assembly_for_every_prefab_unit() {
         // 7.2 m of timber frame: three units of 2400
         let mut app = App::default();
-        let generic = bim_core::SystemDef { grid: None, start: glam::DVec2::new(2.0, 1.0), end: glam::DVec2::new(9.2, 1.0), base: 0.0, height: 2.7, spacing: glam::DVec2::new(1.5, 1.5), member: glam::DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), division: None };
+        let generic = bim_core::SystemDef { grid: None, start: glam::DVec2::new(2.0, 1.0), end: glam::DVec2::new(9.2, 1.0), base: 0.0, height: 2.7, spacing: glam::DVec2::new(1.5, 1.5), member: glam::DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), division: None, pitch: 0.0 };
         let s = generic.typed_from(&app.library, "system.timber-frame-140").unwrap();
         let grid = app.modeller.model.grid;
         let id = app.modeller.model.add(Element::in_project(&grid, "Frame", None, Shape::System(s))).unwrap();
@@ -9611,7 +11999,7 @@ pub mod lib_more3 {
         let file: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         let nodes = file["data"].as_array().unwrap();
         let class = |n: &serde_json::Value| n["attributes"]["bsi::ifc::class"]["code"].as_str().unwrap_or_default().to_string();
-        let frame = nodes.iter().find(|n| class(n) == "IfcCurtainWall").unwrap();
+        let frame = nodes.iter().find(|n| class(n) == "IfcWall").unwrap();
         assert!(frame["attributes"].get("usd::usdgeom::mesh").is_none() && frame["attributes"].get("openaec::obs::modelElement").is_some());
         let children: Vec<&str> = frame["children"].as_object().unwrap().values().filter_map(|v| v.as_str()).collect();
         let made: Vec<&serde_json::Value> = nodes.iter().filter(|n| class(n) == "IfcElementAssembly").collect();
@@ -9619,7 +12007,7 @@ pub mod lib_more3 {
         for n in &made {
             assert!(children.contains(&n["path"].as_str().unwrap()));
             assert!(!n["attributes"]["usd::usdgeom::mesh"]["points"].as_array().unwrap().is_empty());
-            assert_eq!(n["attributes"]["bsi::ifc::prop::Length"], "2.400 m");
+            assert_eq!(n["attributes"]["bsi::ifc::prop::Length"], 2.4);
         }
         // read back: the one frame, to be edited as before
         let source = crate::loaders::Source::Bytes { name: "frame.ifcx".into(), data: Arc::new(bytes) };
@@ -9628,9 +12016,10 @@ pub mod lib_more3 {
         back.set_model(Arc::new(loaded));
         assert_eq!(back.modeller.model.iter().count(), 1);
 
-        // IFC: the curtain wall without a shape, three assemblies made in the workshop, part of it
+        // IFC: the wall without a shape, three assemblies made in the workshop, part of it
         let ifc = String::from_utf8(crate::export::to_bytes(&scene, &app.document, "frame.ifc").expect("IFC")).unwrap();
-        let wall = ifc.lines().find(|l| l.contains("=IFCCURTAINWALL(")).unwrap();
+        let wall = ifc.lines().find(|l| l.contains("=IFCWALL(")).unwrap();
+        assert!(wall.contains(".STANDARD."), "{wall}");
         assert!(wall.contains(",$,'1',"), "no shape: {wall}");
         let made: Vec<&str> = ifc.lines().filter(|l| l.contains("=IFCELEMENTASSEMBLY(")).collect();
         assert_eq!(made.len(), 3);
@@ -9802,7 +12191,7 @@ pub mod element_props_more3 {
         let mut app = App::default();
         app.new_model("Level 0");
         let window = Opening { along: 1.2, sill: 0.9, width: 1.2, height: 1.2, framing: None };
-        let generic = bim_core::SystemDef { start: DVec2::ZERO, end: DVec2::new(7.2, 0.0), base: 0.0, height: 2.7, spacing: DVec2::new(1.5, 1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: vec![window], breaks: Vec::new(), outline: Vec::new(), grid: None, division: None };
+        let generic = bim_core::SystemDef { start: DVec2::ZERO, end: DVec2::new(7.2, 0.0), base: 0.0, height: 2.7, spacing: DVec2::new(1.5, 1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: vec![window], breaks: Vec::new(), outline: Vec::new(), grid: None, division: None, pitch: 0.0 };
         let frame = generic.typed_from(&bim_library::Library::starter(), "system.timber-frame-140").unwrap();
         app.add_element("Frame", None, Shape::System(frame)).unwrap();
         app.select_modelled(ElementId(1));
@@ -9853,7 +12242,7 @@ pub mod element_props_more3 {
         for (of, trimmed) in [("system.hollow-core-200", true), ("system.wide-slab-200", false)] {
             let mut app = App::default();
             app.new_model("Level 0");
-            let generic = bim_core::SystemDef { grid: None, start: DVec2::ZERO, end: DVec2::new(4.8, 0.0), base: 3.0, height: 6.0, spacing: DVec2::splat(1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), division: None };
+            let generic = bim_core::SystemDef { grid: None, start: DVec2::ZERO, end: DVec2::new(4.8, 0.0), base: 3.0, height: 6.0, spacing: DVec2::splat(1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), division: None, pitch: 0.0 };
             let floor = generic.laid(app.library.system_type(of).unwrap()).unwrap();
             let id = app.add_element("Floor", None, Shape::System(floor)).unwrap();
             let volume = |app: &App| app.modeller.model.evaluate(id).unwrap().iter().map(|p| p.solid.volume()).sum::<f64>();
@@ -10026,7 +12415,7 @@ pub mod structure_more3 {
             p.lines.push([[0.0, 0.0], [10.0, 0.0]]);
             for (i, text) in ["Legenda", "Type", "Symbool", "Schacht [mm]", "Aantal", "Lengte [m]", "Punt [m NAP]", "Kop [m NAP]",
                 "T1", "300 × 300", "2", "4,00", "+0,50", "+4,50", "Paalnummers 01 t/m 02. Toelichting"].into_iter().enumerate() {
-                p.notes.push(Note { at: [1000.0, 1000.0-i as f64*0.4], text: text.into(), size: NOTE_HEIGHT, angle: 0.0,
+                p.notes.push(Note { rule: None, at: [1000.0, 1000.0-i as f64*0.4], text: text.into(), size: NOTE_HEIGHT, angle: 0.0,
                     align: Align::Left, level: false, face: Default::default(), ty: None });
             }
             (vec![], vec![])
@@ -10102,6 +12491,61 @@ pub mod structure_more3 {
             assert!((lo[0]..=hi[0]).contains(x) && (lo[1]..=hi[1]).contains(y));
         }
     }
+
+    #[test]
+    fn a_pile_legend_counts_the_piles_by_length_and_a_pile_plan_leaves_the_columns_unnamed() {
+        use crate::app::{App, Message};
+        use crate::document::{PileLegendField, PlanKind};
+        let mut app = App::default();
+        app.new_model("Ground");
+        let level = app.document.levels()[0].path.clone();
+        let square = |side: f64| ProfileDef::Rectangle { width: side, height: side };
+        // three of 350, of which two up to 8 m, and one of 450
+        for (i, (side, length)) in [(0.35, 7.93), (0.35, 7.83), (0.35, 8.43), (0.45, 8.0)].into_iter().enumerate() {
+            let x = i as f64 * 3.0;
+            let shape = Shape::Linear(LinearDef { role: Default::default(), start: DVec3::new(x, 0.0, -0.5 - length), end: DVec3::new(x, 0.0, -0.5), profile: square(side), roll: 0.3 });
+            let id = app.add_element("Pile", Some(level.clone()), shape).unwrap();
+            let mut pile = app.modeller.model.get(id).unwrap().clone();
+            pile.kind_data.pile_mut().number = Some(i as u64 + 1);
+            app.modeller.model.insert(pile);
+        }
+        // on the piles a cap, on that a column
+        for (side, from, to) in [(1.2, -0.5, 0.0), (0.4, 0.0, 3.0)] {
+            let shape = Shape::Linear(LinearDef { role: Default::default(), start: DVec3::new(0.0, 0.0, from), end: DVec3::new(0.0, 0.0, to), profile: square(side), roll: 0.0 });
+            app.add_element("Column", Some(level.clone()), shape).unwrap();
+        }
+        app.show_modelled();
+        let plan = app.document.add_plan_of(&level, PlanKind::StructuralUp, "piles").unwrap();
+        let path = app.add_pile_legend(&level, "Legend").unwrap();
+        app.tag_plans();
+        let said = |app: &App, path: &str| app.document.view_tags(path).iter().map(|n| n.text.clone()).collect::<Vec<_>>();
+        let names = said(&app, &plan);
+        assert!(!names.iter().any(|t| t.contains("400")), "{names:?}");
+        assert!(["01", "02", "03", "04"].iter().all(|n| names.iter().any(|t| t == n)), "{names:?}");
+        let before = said(&app, &path);
+        // (what was made above is a step of its own)
+        app.keep_model_history();
+        let _ = app.update(Message::PileLegendField(path.as_str().into(), PileLegendField::Layout, "lengths".into()));
+        let table = said(&app, &path);
+        // title, the head, a row for each size, the totals and what the lengths are
+        let wanted = ["Paallegenda", "Paal [mm]", "Aantal", "8,00 m", "8,50 m", "350 × 350", "3", "2", "1", "450 × 450", "1", "1", "–", "Totaal", "4", "3", "1", "Paallengte naar boven afgerond op 0,5 m."];
+        assert_eq!(table, wanted);
+        let view = app.document.plan(&path).unwrap();
+        let (lo, hi) = view.crop.unwrap();
+        assert!(view.symbols.iter().flatten().all(|[x, y]| (lo[0]..=hi[0]).contains(x) && (lo[1]..=hi[1]).contains(y)));
+        assert_eq!(view.symbol_fills.len(), 2, "the slender one is marked with two triangles, the thick one is left open");
+        let _ = app.update(Message::Undo);
+        assert_eq!(said(&app, &path), before, "one step back");
+        // the plan names the piles alone when that is picked for it, and the cap again after a step back
+        let _ = app.update(Message::OpenPlan(plan.as_str().into()));
+        assert!(names.iter().any(|t| t.contains("1200")), "{names:?}");
+        let _ = app.update(Message::ViewField(crate::app::common::view_props::ViewField::MemberNames, "piles".into()));
+        let mut numbers = said(&app, &plan);
+        numbers.sort();
+        assert_eq!(numbers, ["01", "02", "03", "04"]);
+        let _ = app.update(Message::Undo);
+        assert!(said(&app, &plan).iter().any(|t| t.contains("1200")));
+    }
 }
 
 pub mod spaces_more3 {
@@ -10115,7 +12559,7 @@ pub mod spaces_more3 {
 
 
     fn wall(a: (f64, f64), b: (f64, f64)) -> Bound {
-        Bound { a: DVec2::new(a.0, a.1), b: DVec2::new(b.0, b.1), half: 0.1 }
+        Bound { a: DVec2::new(a.0, a.1), b: DVec2::new(b.0, b.1), half: 0.1, reach: 0.1 }
     }
 
     fn areas(bounds: &[Bound]) -> Vec<f64> {
@@ -10496,6 +12940,61 @@ pub mod join_finishes {
     }
 
     #[test]
+    fn one_pick_joins_the_beams_on_every_column_selected_and_undoes_in_one_step() {
+        let mut app = App::default();
+        app.new_model("Level 0");
+        let mut add = |start: glam::DVec3, end: glam::DVec3, height: f64| {
+            app.add_element("member", None, Shape::Linear(LinearDef { start, end, profile: ProfileDef::Rectangle { width: 0.4, height }, roll: 0.0, role: Default::default() })).unwrap()
+        };
+        let at = |k: i32, z: f64| glam::DVec3::new(f64::from(k) * 5.0, 0.0, z);
+        let mut ids: Vec<_> = (0..4).map(|k| add(at(k, 0.0), at(k, 3.0), 0.4)).collect();
+        ids.extend((0..3).map(|k| add(at(k, 3.27), at(k + 1, 3.27), 0.5)));
+        // of three beams in a row the list has what joins two of them, after what joins three
+        app.annotates = true;
+        app.select_modelled_all(&ids[4..]);
+        let _ = app.update(Message::Connector(crate::app::kinds::modeller::connectors::ConnectorMessage::Open(true)));
+        let _ = app.update(Message::Connector(crate::app::kinds::modeller::connectors::ConnectorMessage::Typed("halved onto".into())));
+        let lap = bim_library::joint::entry("precast.lap.beams").unwrap();
+        {
+            let mut ui = crate::app::test_ui(&app, iced::Size::new(1400.0, 900.0));
+            assert!(ui.find(lap.en.as_str()).is_ok() || ui.find(lap.nl.as_str()).is_ok(), "the list shows it");
+        }
+        app.select_modelled_all(&ids);
+        pick_connector(&mut app, "precast.head.two");
+        assert_eq!(connectors(&app).len(), 2, "refused: {:?}", app.modeller.refusal);
+        let _ = app.update(Message::Undo);
+        assert!(connectors(&app).is_empty(), "one step");
+    }
+
+    #[test]
+    fn a_beam_picked_with_the_columns_at_both_its_ends_gets_a_corbel_on_each() {
+        use crate::app::kinds::modeller::connectors::ConnectorMessage;
+        let mut app = App::default();
+        app.new_model("Level 0");
+        let mut add = |start: [f64; 3], end: [f64; 3], height: f64| {
+            app.add_element("member", None, Shape::Linear(LinearDef { start: start.into(), end: end.into(), profile: ProfileDef::Rectangle { width: 0.4, height }, roll: 0.0, role: Default::default() })).unwrap()
+        };
+        let ids = [add([0.0; 3], [0.0, 0.0, 4.0], 0.4), add([5.0, 0.0, 0.0], [5.0, 0.0, 4.0], 0.4), add([0.2, 0.0, 3.0], [4.8, 0.0, 3.0], 0.5)];
+        app.annotates = true;
+        app.select_modelled_all(&ids);
+        let shows = |app: &App, key: &str| {
+            let entry = bim_library::joint::entry(key).unwrap();
+            let mut ui = crate::app::test_ui(app, iced::Size::new(1400.0, 900.0));
+            ui.find(entry.en.as_str()).is_ok() || ui.find(entry.nl.as_str()).is_ok()
+        };
+        let _ = app.update(Message::Connector(ConnectorMessage::Open(true)));
+        let _ = app.update(Message::Connector(ConnectorMessage::Typed("on a corbel with a dowel".into())));
+        assert!(shows(&app, "precast.corbel.dapped"), "one of two elements, with three selected");
+        // what cannot be made of these three is shown too, instead of that nothing was found
+        let _ = app.update(Message::Connector(ConnectorMessage::Typed("four short slots".into())));
+        assert!(shows(&app, "precast.slot.four"));
+        pick_connector(&mut app, "precast.corbel.dowel");
+        assert_eq!(connectors(&app).len(), 2, "refused: {:?}", app.modeller.refusal);
+        let _ = app.update(Message::Undo);
+        assert!(connectors(&app).is_empty(), "one step");
+    }
+
+    #[test]
     fn a_connector_is_picked_from_the_catalogue_and_its_sizes_are_typed_in_millimetres() {
         use bim_library::joint::Param;
         use crate::app::kinds::modeller::connectors::ConnectorMessage;
@@ -10522,10 +13021,60 @@ pub mod join_finishes {
             // each is a step of its own
             let _ = app.update(Message::Undo);
             assert!((connectors(&app)[0].1.shown(Param::Thickness) - was).abs() < 1e-6);
+            // typed a key at a time it is one step, and typed anew another
+            let shown = |app: &App| connectors(app)[0].1.shown(Param::Height);
+            let high = shown(&app);
+            app.select_modelled(made[0].0);
+            for typed in ["1", "15", "150", "1", "14", "140"] {
+                let _ = app.update(Message::ElementField(ElementField::Joint(Param::Height), typed.into()));
+            }
+            assert!((shown(&app) - 140.0).abs() < 1e-6, "{:?}", app.modeller.refusal);
+            let _ = app.update(Message::Undo);
+            assert!((shown(&app) - 150.0).abs() < 1e-6, "{}", shown(&app));
+            let _ = app.update(Message::Undo);
+            assert!((shown(&app) - high).abs() < 1e-6, "{}", shown(&app));
             let _ = app.update(Message::Undo);
             assert!(connectors(&app).is_empty());
             assert_eq!(app.modeller.model.iter().count(), before);
         }
+    }
+
+    #[test]
+    fn a_connection_shows_and_lists_its_bolts_and_another_class_is_picked_from_a_list() {
+        use bim_library::joint::Param;
+        let (mut app, column, beam) = i_column_and_beam();
+        app.select_modelled(column);
+        app.select_modelled_all(&[column, beam]);
+        pick_connector(&mut app, "steel.end-plate.extended");
+        let id = connectors(&app).first().unwrap_or_else(|| panic!("refused: {:?}", app.modeller.refusal)).0;
+        let listed = |app: &App| {
+            let s = app.schedules.iter().find(|s| ["Boutenstaat", "Bolt schedule"].contains(&s.name.as_str())).expect("a bolt schedule");
+            assert_eq!(s.columns.len(), 9);
+            s.rows.iter().map(|r| (r.cells.iter().take(3).map(|c| c.clone().unwrap_or_default()).collect::<Vec<_>>(), r.elements.clone())).collect::<Vec<_>>()
+        };
+        let bolts = app.modeller.model.bolts(id);
+        let first = listed(&app);
+        assert_eq!(first[0], (vec![bolts.len().to_string(), bolts[0].name(), "8.8".to_string()], vec![id.0]));
+        // the pane says them, with what one carries
+        {
+            let mut ui = crate::app::test_ui(&app, iced::Size::new(1400.0, 1600.0));
+            let said = format!("{} × {} – 8.8", bolts.len(), bolts[0].name());
+            assert!(ui.find(said.as_str()).is_ok(), "{said}");
+            assert!(ui.find(format!("Fv,Rd {:.0} kN · Ft,Rd {:.0} kN", bolts[0].shear(), bolts[0].tension()).as_str()).is_ok());
+        }
+        // another class and another diameter, each one step; the hole goes with the diameter
+        let _ = app.update(Message::ElementField(ElementField::Joint(Param::BoltGrade), "3".into()));
+        assert_eq!(listed(&app)[0].0[2], "10.9");
+        let _ = app.update(Message::ElementField(ElementField::Joint(Param::Bolt), "16".into()));
+        assert!(listed(&app)[0].0[1].starts_with("M16 × "), "{:?} {:?}", listed(&app), app.modeller.refusal);
+        assert_eq!(connectors(&app)[0].1.shown(Param::Hole), 18.0);
+        let _ = app.update(Message::Undo);
+        assert!(listed(&app)[0].0[1].starts_with(bolts[0].name().split(' ').next().unwrap()) && listed(&app)[0].0[2] == "10.9");
+        let _ = app.update(Message::Undo);
+        assert_eq!(listed(&app), first);
+        // and without the connection nothing is listed
+        let _ = app.update(Message::Undo);
+        assert!(connectors(&app).is_empty() && listed(&app).is_empty());
     }
 
     #[test]
@@ -10545,6 +13094,23 @@ pub mod join_finishes {
         let now = connectors(&app);
         assert_eq!(now.len(), 1, "one in the place of the other: {:?}", app.modeller.refusal);
         assert_ne!(now[0].1.form, first.form);
+    }
+
+    #[test]
+    fn a_search_finds_a_connector_of_another_material_than_the_members() {
+        use crate::app::kinds::modeller::connectors::ConnectorMessage;
+        use bim_library::joint::Material;
+        let (mut app, column, beam) = i_column_and_beam();
+        app.select_modelled_all(&[column, beam]);
+        let _ = app.update(Message::Connector(ConnectorMessage::Open(true)));
+        assert_eq!(app.connectors_listed().1, Some(Material::Steel));
+        let _ = app.update(Message::Connector(ConnectorMessage::Typed("cast strip".into())));
+        let (_, of, listed) = app.connectors_listed();
+        assert_eq!(of, None);
+        assert!(listed.iter().any(|e| e.key == "precast.infill.middle"), "{}", listed.len());
+        // with steel chosen by hand only what is of steel is looked through
+        let _ = app.update(Message::Connector(ConnectorMessage::Of(Some(Material::Steel))));
+        assert!(app.connectors_listed().2.is_empty());
     }
 
     #[test]
@@ -10685,12 +13251,15 @@ pub mod join_finishes {
         let line = |a: DVec3, b: DVec3| Shape::Linear(LinearDef { start: a, end: b, profile: ProfileDef::Rectangle { width: 0.1, height: 0.2 }, roll: 0.0, role: Default::default() });
         let one = app.add_element("Beam", None, line(DVec3::new(0.0, 0.0, 3.0), DVec3::new(4.0, 0.0, 3.0))).unwrap();
         let two = app.add_element("Beam", None, line(DVec3::new(4.0, 0.0, 3.0), DVec3::new(4.0, 4.0, 3.0))).unwrap();
-        // the two are joined where they are drawn
+        // the two are joined where they are drawn: marked while one of them is selected
+        app.sel.clear();
+        assert!(marks(&app).is_none());
+        app.select_modelled(one);
         assert_eq!(marks(&app).unwrap().marks.len(), 1);
         app.select_modelled(one);
         let _ = app.update(Message::HideSelection);
-        assert_eq!(marks(&app).map(|m| m.marks.len()), Some(1), "one of its members still shows");
         app.select_modelled(two);
+        assert_eq!(marks(&app).map(|m| m.marks.len()), Some(1), "one of its members still shows");
         let _ = app.update(Message::HideSelection);
         assert!(marks(&app).is_none());
     }
@@ -10742,6 +13311,50 @@ pub mod join_finishes {
     }
 
     #[test]
+    fn trim_brings_two_walls_together_and_selects_their_join_which_takes_a_filled_gap() {
+        use super::grips::{click, ends, modelling};
+        use bim_core::EdgeFinish;
+        let mut app = modelling();
+        app.modeller.in_modeller = true;
+        let a = app.add_element("Wall", None, wall(DVec2::ZERO, DVec2::new(5.0, 0.0))).unwrap();
+        let b = app.add_element("Wall", None, wall(DVec2::new(8.0, 2.0), DVec2::new(8.0, 6.0))).unwrap();
+        let level = app.document.levels()[0].path.clone();
+        let _ = app.update(Message::NewPlan(level.as_str().into()));
+        app.finish_animation();
+        app.viewport_size = (1000.0, 800.0);
+        app.keep_model_history();
+        let before = app.modeller.model.clone();
+        let _ = app.update(Message::ModelKey(crate::app::modeller::keys::ModelKey::Trim, Language::English));
+        click(&mut app, 1.0, 0.0);
+        assert_eq!(app.modeller.pair_edit.as_ref().and_then(|e| e.element).map(|e| e.0), Some(a));
+        assert!(app.pair_hint(Language::English).unwrap().contains("second wall"));
+        click(&mut app, 8.0, 5.0);
+        assert_eq!((ends(&app, a.0), ends(&app, b.0)), ((DVec2::ZERO, DVec2::new(8.0, 0.0)), (DVec2::new(8.0, 0.0), DVec2::new(8.0, 6.0))));
+        let join = app.selected_modelled()[0];
+        assert_eq!(line_of(&app, join).0, ConnectionKind::Mitre);
+        app.keep_model_history();
+        {
+            let mut ui = crate::app::test_ui(&app, iced::Size::new(1400.0, 1200.0));
+            for word in ["Half lap", "No gap", "Prefab, 10 mm"] {
+                assert!(ui.find(word).is_ok(), "{word}");
+            }
+        }
+        let _ = app.update(Message::JoinGap(Some(0.01)));
+        assert_eq!(app.modeller.model.evaluate(join).unwrap().len(), 1, "the filling");
+        let _ = app.update(Message::JoinFinish(EdgeFinish::Lap));
+        assert_eq!(app.modeller.model.wall_joints(a)[0].finish, WallFinish::Lap);
+        let _ = app.update(Message::JoinFilled(false));
+        assert!(app.modeller.model.evaluate(join).unwrap().is_empty());
+        let _ = app.update(Message::ElementField(ElementField::JoinGap, "0,02".into()));
+        assert_eq!(line_of(&app, join).1.gap, Some(0.02));
+        // every change one step back, the trim with its join too
+        for _ in 0..5 {
+            let _ = app.update(Message::Undo);
+        }
+        assert_eq!(app.modeller.model, before);
+    }
+
+    #[test]
     fn the_finish_and_the_bevel_of_a_selected_join_are_set_in_its_properties() {
         use bim_core::EdgeFinish;
         let mut app = App::default();
@@ -10767,13 +13380,13 @@ pub mod join_finishes {
         let _ = app.update(Message::JoinFinish(EdgeFinish::Bevel));
         // a bevel as far out as the corner reaches is a plain mitre
         assert_eq!(app.modeller.model.wall_joints(a)[0].finish, WallFinish::Mitre);
-        // the distance shows once it is a bevel, and is typed in metres
+        // the distance shows once it is a bevel, in millimetres
         {
             let mut ui = crate::app::test_ui(&app, iced::Size::new(1400.0, 900.0));
-            assert!(ui.find("Bevel distance (m)").is_ok());
+            assert!(ui.find("Bevel distance (mm)").is_ok());
         }
         let _ = app.update(Message::ElementField(ElementField::Bevel, "0,05".into()));
-        assert_eq!(line_of(&app, join).1, bim_core::LineJoin { finish: Some(EdgeFinish::Bevel), bevel: Some(0.05) });
+        assert_eq!(line_of(&app, join).1, bim_core::LineJoin { finish: Some(EdgeFinish::Bevel), bevel: Some(0.05), ..Default::default() });
         assert_eq!(app.modeller.model.wall_joints(a)[0].finish, WallFinish::Bevel);
         // nothing at or below zero
         let _ = app.update(Message::ElementField(ElementField::Bevel, "0".into()));
@@ -11429,6 +14042,32 @@ pub mod options_loose_ends {
         app
     }
 
+    #[test]
+    fn the_quantities_in_the_pane_are_added_up_from_the_bodies_already_made() {
+        use suite_modeller::options::quantities_shown;
+        let mut app = house();
+        let same = |app: &App, what: &str| {
+            let (model, kept) = (&app.modeller.model, &app.modeller.kept);
+            let known = model.volumes_of(|e| kept.shown.get(&e.id).map(|_| 0.0));
+            assert!(known.is_some(), "{what}: the body of every wall and slab is there");
+            let (shown, made) = (quantities_shown(model, kept), quantities(model));
+            assert_eq!(shown.elements, made.elements, "{what}");
+            assert!((shown.walls - made.walls).abs() < 1e-6 && (shown.slabs - made.slabs).abs() < 1e-6, "{what}: {shown:?}, not {made:?}");
+            shown
+        };
+        let base = same(&app, "the base");
+        assert!(base.walls > 1.0 && base.slabs > 1.0);
+        let variant = app.modeller.options.variants.last().expect("a variant").name.clone();
+        send(&mut app, OptionsMessage::Activate(Some(variant)));
+        assert_ne!(same(&app, "a variant"), base);
+        // a wall more, that crosses another
+        let level = app.document.levels().first().map(|l| l.path.clone());
+        let shape = Shape::Planar(PlanarDef { form: PlanarForm::Wall { start: DVec2::new(1.0, -1.0), end: DVec2::new(1.0, 2.0), base: 0.0, height: 3.0 }, thickness: 0.2, openings: Vec::new(), build_up: None });
+        let before = same(&app, "before the wall");
+        app.add_element("Wall", level, shape).unwrap();
+        assert!(same(&app, "a wall more").walls > before.walls);
+    }
+
     /// The elements (without joins) of the model shown.
     fn bodies(app: &App) -> BTreeSet<ElementId> {
         app.modeller.model.iter().filter(|e| !matches!(e.shape, Shape::Connection(_))).map(|e| e.id).collect()
@@ -11845,6 +14484,7 @@ pub mod labels {
     use crate::document::{LabelField, LabelType};
     use bim_core::ElementId;
     use glam::DVec3;
+    use std::sync::Arc;
 
     fn said(app: &App, plan: &str) -> Vec<(String, [f64; 2])> {
         app.document.view_tags(plan).iter().map(|n| (n.text.clone(), n.at)).collect()
@@ -11855,7 +14495,7 @@ pub mod labels {
     }
 
     fn height_type() -> LabelType {
-        LabelType { name: "Height".into(), fields: vec![LabelField::Name, LabelField::Height], separator: " h=".into(), prefix: "[".into(), suffix: " m]".into(), size: 0.0025, frame: true, leader: true, along: false }
+        LabelType { name: "Height".into(), fields: vec![LabelField::Name, LabelField::Height], separator: " h=".into(), prefix: "[".into(), suffix: " m]".into(), size: 0.0025, text_type: None, face: Default::default(), frame: bim_library::annotate::Frame::Rectangle, leader: true, place: bim_library::annotate::Place::Above }
     }
 
     #[test]
@@ -11881,6 +14521,118 @@ pub mod labels {
     }
 
     #[test]
+    fn a_door_is_labelled_in_its_swing_and_a_label_has_the_letters_of_a_text_type() {
+        use crate::app::drawings::label_types::{LabelTypeChange as C, LabelTypeText};
+        use bim_library::annotate::Place;
+        let (mut app, plan) = super::dim_refs::dimensioned();
+        let door = |rotation: f64| bim_core::Shape::Point(bim_core::PointDef { at: DVec3::new(2.0, 0.0, 0.0), rotation, size: DVec3::new(0.93, 0.04, 2.315), opening: Some(bim_core::OpeningKind::Door), mirrored: false, role: Default::default() });
+        let id = app.add_element("Door", None, door(0.0)).unwrap();
+        app.document.set_label_type(LabelType { place: Place::Centre, leader: false, frame: bim_library::annotate::Frame::None, ..height_type() });
+        assert!(app.label_element(&plan, id, "Height"));
+        let middle = said(&app, &plan)[0].1;
+        // on the side its leaf opens to, half its width from the wall
+        let edit = |app: &mut App, change: C| drop(app.update(Message::EditLabelType("Height".into(), change)));
+        edit(&mut app, C::Place(Place::Swing));
+        let swung = said(&app, &plan)[0].1;
+        assert!((swung[0] - middle[0]).abs() < 1e-9 && (0.38..0.47).contains(&(swung[1] - middle[1])), "{middle:?} {swung:?}");
+        // turned round it opens to the other side, and the label goes along
+        let mut e = app.modeller.model.get(id).unwrap().clone();
+        e = e.reshaped(&app.modeller.model.grid, door(std::f64::consts::PI));
+        app.modeller.model.replace(e).unwrap();
+        app.tag_plans();
+        assert!((said(&app, &plan)[0].1[1] - middle[1] + (swung[1] - middle[1])).abs() < 1e-9);
+        // the letters of a text type, that follow when it changes
+        let head = |size: f64, family: &str| crate::document::TextType { name: "Head".into(), size, face: crate::typeface::Face { family: family.into(), ..Default::default() }, align: crate::document::Align::Center };
+        app.document.set_text_type(head(0.005, "Arial"));
+        edit(&mut app, C::TextType(Some("Head".into())));
+        let letters = |app: &App| { let n = &app.document.view_tags(&plan)[0]; (n.size, n.face.family.to_string()) };
+        assert_eq!(letters(&app), (0.005, "Arial".into()));
+        app.document.set_text_type(head(0.007, "Georgia"));
+        app.tag_plans();
+        assert_eq!(letters(&app), (0.007, "Georgia".into()));
+        // a height typed is its own again
+        edit(&mut app, C::Typed(LabelTypeText::Size, "3".into()));
+        assert_eq!(letters(&app), (0.003, String::new()));
+    }
+
+    #[test]
+    fn a_label_says_the_top_of_steel_of_a_beam() {
+        let (mut app, plan) = super::dim_refs::dimensioned();
+        let beam = bim_core::Shape::Linear(bim_core::LinearDef { start: DVec3::new(0.0, 6.0, 3.0), end: DVec3::new(5.0, 6.0, 3.0), profile: bim_core::ProfileDef::Rectangle { width: 0.1, height: 0.2 }, roll: 0.0, role: Default::default() });
+        let id = app.add_element("Beam", None, beam).unwrap();
+        let mut e = app.modeller.model.get(id).unwrap().clone();
+        app.document.set_label_type(LabelType { name: "Top".into(), fields: vec![LabelField::TopOfSteel], prefix: "b.k.st. ".into(), suffix: String::new(), frame: bim_library::annotate::Frame::None, leader: false, ..height_type() });
+        assert!(app.label_element(&plan, id, "Top"));
+        // no steel: it has nothing to say
+        assert!(said(&app, &plan).iter().all(|(t, _)| !t.contains("b.k.st.")));
+        e.grade = Some("S235".into());
+        app.modeller.model.replace(e).unwrap();
+        app.tag_plans();
+        assert!(said(&app, &plan).iter().any(|(t, _)| t == "b.k.st. +3.100"), "{:?}", said(&app, &plan));
+    }
+
+    #[test]
+    fn a_picked_label_is_changed_in_the_panel_and_a_value_typed_in_it_changes_its_element() {
+        use crate::app::marks::MarkPick;
+        use crate::app::LabelChange as C;
+        let (mut app, plan) = super::dim_refs::dimensioned();
+        app.document.set_label_type(height_type());
+        assert!(app.label_element(&plan, ElementId(2), "Height"));
+        app.keep_model_history();
+        app.open_plan(&plan);
+        app.annotates = true;
+        // the label is the only text on the plan
+        assert_eq!(app.document.label_of_text(&plan, 0), Some(0));
+        app.pick_mark(Some(MarkPick::Note(0)));
+        let send = |app: &mut App, change: C| { let _ = app.update(Message::ChangeLabel(plan.clone(), 0, change)); };
+        send(&mut app, C::Leader(Some(false)));
+        send(&mut app, C::Turn(Some(1.0)));
+        let label = app.document.view_labels(&plan)[0].clone();
+        assert_eq!((label.leader, label.angle), (Some(false), Some(1.0)));
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.document.view_labels(&plan)[0].angle, None, "one step back");
+        // the leader pulled to a place of the view: it ends there, and goes along with the wall
+        send(&mut app, C::Point([2.5, 0.75]));
+        let ends = |app: &App| app.document.plan(&plan).unwrap().symbols.last().unwrap()[1];
+        assert!((glam::DVec2::from(ends(&app)) - glam::DVec2::new(2.5, 0.75)).length() < 1e-9, "{:?}", ends(&app));
+        let before = app.document.view_labels(&plan)[0].clone();
+        assert_eq!((before.leader, before.tip.is_some()), (Some(true), true));
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.document.view_labels(&plan)[0].tip, None, "one step back");
+        // the height typed in the label makes the wall as high
+        assert!(app.label_values(&plan, 0).iter().any(|(f, v)| *f == LabelField::Height && v.starts_with('3')));
+        send(&mut app, C::Value(LabelField::Height, "3.4".into()));
+        assert!(said(&app, &plan)[0].0.contains("3.40"), "{:?}", said(&app, &plan));
+        // Delete takes the label off, not the wall
+        app.pick_mark(Some(MarkPick::Note(0)));
+        assert!(app.remove_marks_picked());
+        assert!(app.document.view_labels(&plan).is_empty() && app.modeller.model.get(ElementId(2)).is_some());
+    }
+
+    #[test]
+    fn a_label_says_the_area_the_material_and_any_property_of_its_element() {
+        let (mut app, plan) = super::dim_refs::dimensioned();
+        let fields = vec![LabelField::Area, LabelField::Property("Base element".into()), LabelField::Property("No such".into())];
+        assert_eq!(fields.iter().map(|f| LabelField::from_key(&f.key()).unwrap()).collect::<Vec<_>>(), fields, "the file gives them back");
+        app.document.set_label_type(LabelType { fields, separator: " | ".into(), prefix: String::new(), suffix: String::new(), ..height_type() });
+        assert!(app.label_element(&plan, ElementId(2), "Height"));
+        let e = app.modeller.model.get(ElementId(2)).unwrap().clone();
+        let bim_core::Shape::Planar(bim_core::PlanarDef { form: bim_core::element::PlanarForm::Wall { start, end, height, .. }, .. }) = &e.shape else { panic!() };
+        assert_eq!(said(&app, &plan)[0].0, format!("{:.2} m² | {}", start.distance(*end) * height, e.base().name()));
+        // its type's material, from the library
+        let build_up = app.library.buildups.iter().find(|b| b.role == bim_library::Role::Wall && b.layers.len() == 1).expect("a wall of one layer").clone();
+        let named = app.library.material(&build_up.layers[0].material).unwrap().name(bim_library::Lang::En).to_string();
+        let mut wall = e;
+        if let bim_core::Shape::Planar(p) = &mut wall.shape {
+            p.build_up = Some(bim_core::BuildUpDef { id: build_up.id.clone(), layers: vec![bim_core::LayerDef { material: build_up.layers[0].material.clone(), thickness: 0.2, cavity: false }] });
+        }
+        app.modeller.model.replace(wall).unwrap();
+        app.document.set_label_type(LabelType { fields: vec![LabelField::Material], prefix: String::new(), suffix: String::new(), ..height_type() });
+        app.show_modelled();
+        assert_eq!(said(&app, &plan)[0].0, named);
+    }
+
+    #[test]
     fn a_label_whose_element_is_gone_says_so_and_is_whole_again_when_it_comes_back() {
         let (mut app, plan) = super::dim_refs::dimensioned();
         assert!(app.label_element(&plan, ElementId(2), "Name and level"));
@@ -11903,6 +14655,80 @@ pub mod labels {
         // and the labels are in the file
         let nodes: Vec<(String, serde_json::Value)> = app.document.ifcx_drawing_nodes().into_iter().map(|n| (n["path"].as_str().unwrap().to_string(), n["attributes"].clone())).collect();
         assert!(nodes.iter().any(|(_, a)| a["o3v::view::plan"]["labels"].as_array().is_some_and(|l| l.len() == 2)));
+    }
+
+    #[test]
+    fn a_label_type_is_changed_in_the_pane_and_its_labels_follow_a_step_at_a_time() {
+        use crate::app::drawings::label_types::{LabelTypeChange as C, LabelTypeText as T};
+        use crate::app::marks::MarkPick;
+        use bim_library::annotate::{Frame, Place};
+        let (mut app, plan) = super::dim_refs::dimensioned();
+        for id in [1, 2] {
+            assert!(app.label_element(&plan, ElementId(id), "Name and level"));
+        }
+        app.keep_model_history();
+        app.open_plan(&plan);
+        app.annotates = true;
+        app.pick_mark(Some(MarkPick::Note(0)));
+        assert_eq!(app.picked_label(), Some((plan.to_string(), 0)));
+        let send = |app: &mut App, name: &str, change: C| { let _ = app.update(Message::EditLabelType(name.into(), change)); };
+        send(&mut app, "Name and level", C::Typed(T::Prefix, "<".into()));
+        send(&mut app, "Name and level", C::Add(LabelField::Text("d=".into())));
+        assert!(said(&app, &plan).iter().all(|(t, _)| t.starts_with('<') && t.ends_with("d=")), "{:?}", said(&app, &plan));
+        // the name typed letter by letter is one step, and the labels stay of it
+        for name in ["Wal", "Wall"] {
+            let now = app.document.view_labels(&plan)[0].ty.clone();
+            send(&mut app, &now, C::Typed(T::Name, name.into()));
+        }
+        assert!(app.document.view_labels(&plan).iter().all(|l| l.ty == "Wall"));
+        let _ = app.update(Message::Undo);
+        assert!(app.document.view_labels(&plan).iter().all(|l| l.ty == "Name and level"));
+        let _ = app.update(Message::Undo);
+        assert!(said(&app, &plan).iter().all(|(t, _)| t.starts_with('<') && !t.ends_with("d=")));
+        // one like it for the label picked alone
+        app.pick_mark(Some(MarkPick::Note(0)));
+        send(&mut app, "Name and level", C::Copy);
+        send(&mut app, "Name and level (2)", C::Frame(Frame::Circle));
+        send(&mut app, "Name and level (2)", C::Place(Place::Right));
+        assert_eq!(app.document.view_labels(&plan).iter().map(|l| l.ty.as_str()).collect::<Vec<_>>(), ["Name and level (2)", "Name and level"]);
+        assert_eq!(app.document.label_type("Name and level").unwrap().frame, Frame::None);
+        assert_eq!(app.document.plan(&plan).unwrap().symbols.len(), 32, "a circle round the one");
+        let _ = app.label_type_rows("Name and level (2)", app.theme.palette(), openaec_ui::Language::English);
+    }
+
+    #[test]
+    fn a_section_labels_the_walls_it_cuts_and_its_labels_move_and_are_kept() {
+        let (mut app, _) = super::dim_refs::dimensioned();
+        // across both walls (at y 0 and y 3), looking along them
+        let section: std::sync::Arc<str> = app.document.add_section_of(crate::document::SectionKind::Section, "A", [2.0, -1.0], [2.0, 5.0], 1.0).unwrap().into();
+        app.keep_model_history();
+        app.annotates = true;
+        let _ = app.update(Message::LabelType("Name and level".into()));
+        let _ = app.update(Message::LabelTool(Some(false)));
+        // between the walls stands nothing; at u 4 the second wall is cut
+        let _ = app.update(Message::LabelAt(section.clone(), [2.5, 1.5]));
+        assert!(app.document.view_labels(&section).is_empty());
+        let _ = app.update(Message::LabelAt(section.clone(), [4.0, 1.0]));
+        assert_eq!(app.document.view_labels(&section).iter().map(|l| l.element).collect::<Vec<_>>(), [2]);
+        let at = app.document.view_tags(&section)[0].at;
+        assert!((at[0] - 4.0).abs() < 1e-6 && at[1] > 1.0 && at[1] < 3.0, "at the middle of the wall: {at:?}");
+        // it is picked, dragged and put back as one step
+        assert_eq!(app.document.label_of_text(&section, 0), Some(0));
+        let _ = app.update(Message::MoveNote(section.clone(), 0, [4.5, at[1]]));
+        assert!((app.document.view_tags(&section)[0].at[0] - 4.5).abs() < 1e-6);
+        let _ = app.update(Message::Undo);
+        assert!((app.document.view_tags(&section)[0].at[0] - 4.0).abs() < 1e-6);
+        // all of its kind: the other wall it cuts too
+        let _ = app.update(Message::LabelTool(Some(true)));
+        let _ = app.update(Message::LabelAt(section.clone(), [4.0, 1.0]));
+        assert_eq!(app.document.view_labels(&section).len(), 2);
+        // kept in the file
+        let nodes: Vec<(String, serde_json::Value)> = app.document.ifcx_drawing_nodes().into_iter().map(|n| (n["path"].as_str().unwrap().to_string(), n["attributes"].clone())).collect();
+        assert!(nodes.iter().any(|(_, a)| a["o3v::view::section"]["labels"].as_array().is_some_and(|l| l.len() == 2)));
+        // the wall gone: its label says so
+        let _ = app.modeller.model.remove(ElementId(2));
+        app.tag_plans();
+        assert!(app.document.view_tags(&section).iter().any(|n| n.text.starts_with(suite_modeller::labels::GONE)));
     }
 
     #[test]
@@ -12015,6 +14841,33 @@ pub mod labels {
     }
 
     #[test]
+    fn a_wall_is_put_on_the_floor_below_from_the_pane_and_let_go_in_one_step_each() {
+        let mut app = super::modeller_lib::modelling();
+        app.modeller.in_modeller = true;
+        let form = bim_core::element::PlanarForm::Slab { outline: vec![glam::DVec2::new(-1.0, -1.0), glam::DVec2::new(5.0, -1.0), glam::DVec2::new(5.0, 3.0), glam::DVec2::new(-1.0, 3.0)], holes: Vec::new(), top: -0.5, bulges: Vec::new(), role: Default::default(), slope: None };
+        let floor = app.add_element("Floor", None, bim_core::Shape::Planar(bim_core::PlanarDef { form, thickness: 0.2, openings: Vec::new(), build_up: None })).unwrap();
+        let wall = app.add_element("Wall", None, plain_wall((0.0, 1.0), (4.0, 1.0))).unwrap();
+        app.keep_model_history();
+        app.select_modelled(wall);
+        let state = |app: &App| {
+            let e = app.modeller.model.get(wall).unwrap();
+            let bim_core::Shape::Planar(bim_core::PlanarDef { form: bim_core::element::PlanarForm::Wall { base, height, .. }, .. }) = &e.shape else { panic!() };
+            (e.on, (base * 1000.0).round() / 1000.0, (height * 1000.0).round() / 1000.0)
+        };
+        assert_eq!(state(&app), (None, 0.0, 3.0));
+        let _ = app.update(crate::app::Message::AttachBase(true));
+        assert_eq!(state(&app), (Some(floor), -0.5, 3.5), "down to the floor, its top where it was");
+        let mut ui = crate::app::test_ui(&app, iced::Size::new(1400.0, 900.0));
+        assert!(ui.find("Let go of the foot").is_ok());
+        drop(ui);
+        let _ = app.update(crate::app::Message::AttachBase(false));
+        assert_eq!(state(&app), (None, -0.5, 3.5));
+        let _ = app.update(crate::app::Message::Undo);
+        let _ = app.update(crate::app::Message::Undo);
+        assert_eq!(state(&app), (None, 0.0, 3.0));
+    }
+
+    #[test]
     fn applying_a_drawing_set_labels_what_its_rules_speak_of_and_marks_it() {
         use crate::document::AnnotateMode;
         let (mut app, plan) = super::dim_refs::dimensioned();
@@ -12046,6 +14899,41 @@ pub mod labels {
     }
 
     #[test]
+    fn the_dimension_rules_of_a_drawing_set_place_dimensions_that_follow_and_leave_the_users_alone() {
+        use crate::document::AnnotateMode;
+        let (mut app, plan) = super::dim_refs::dimensioned();
+        let own = app.document.plan(&plan).unwrap().dimensions.len();
+        assert!(app.follow_drawing_set(&plan, Some("architectural-plan-100"), AnnotateMode::Manual));
+        let of = |app: &App, element: u64| app.document.plan(&plan).unwrap().dimensions.iter().filter(|d| d.rule().is_some_and(|m| m.element == element)).cloned().collect::<Vec<_>>();
+        // each wall its length, and nothing twice
+        let (first, second) = (of(&app, 1), of(&app, 2));
+        assert_eq!((first.len(), second.len()), (1, 1), "{first:?} {second:?}");
+        assert!((first[0].length() - 6.0).abs() < 1e-9 && first[0].holds_on());
+        let again = app.apply_drawing_set(&plan);
+        assert_eq!((again.dimensions, again.dimensions_removed), (0, 0));
+        // the plan has the dimension of the user and one of each wall
+        assert_eq!(app.document.plan(&plan).unwrap().dimensions.len(), own + 2);
+        // taken off by the user: it does not come back
+        let at = app.document.plan(&plan).unwrap().dimensions.iter().position(|d| d.rule().is_some_and(|m| m.element == 1)).unwrap();
+        assert!(app.document.remove_dimension(&plan, at));
+        app.apply_drawing_set(&plan);
+        assert!(of(&app, 1).is_empty());
+        // its line moved by the user: it stays where it was put, also when its wall goes
+        let at = app.document.plan(&plan).unwrap().dimensions.iter().position(|d| d.rule().is_some_and(|m| m.element == 2)).unwrap();
+        app.document.dimension_mut(&plan, at).unwrap().shift_baseline([0.0, 1.5]);
+        let moved = of(&app, 2);
+        app.apply_drawing_set(&plan);
+        assert_eq!(of(&app, 2), moved);
+        // marked, so the rules leave it alone from now on
+        assert!(moved[0].rule().unwrap().by_hand);
+        // a new wall gets its own, and one that is gone takes it along
+        app.add_element("Wall", None, plain_wall((0.0, 8.0), (4.0, 8.0))).unwrap();
+        assert_eq!(app.apply_drawing_set(&plan).dimensions, 1);
+        app.modeller.model.remove(bim_core::ElementId(3));
+        assert_eq!(app.apply_drawing_set(&plan).dimensions_removed, 1);
+    }
+
+    #[test]
     fn labels_the_rules_place_do_not_lie_over_each_other() {
         use crate::document::AnnotateMode;
         let (mut app, plan) = super::dim_refs::dimensioned();
@@ -12065,6 +14953,55 @@ pub mod labels {
     }
 
     #[test]
+    fn labels_the_rules_place_keep_clear_of_a_text_and_of_the_figure_of_a_dimension() {
+        use crate::document::AnnotateMode;
+        let (mut app, plan) = super::dim_refs::dimensioned();
+        let path: Arc<str> = Arc::from(&plan[..]);
+        assert!(app.follow_drawing_set(&plan, Some("architectural-plan-100"), AnnotateMode::Manual));
+        app.tag_plans();
+        let stood = |app: &App| -> Vec<(u64, glam::DVec2)> {
+            let labels = app.document.view_labels(&plan);
+            labels.iter().map(|l| (l.element, glam::DVec2::from(app.document.view_tags(&plan).iter().find(|n| n.text == l.last && !n.text.is_empty()).unwrap().at))).collect()
+        };
+        let before = stood(&app);
+        // a dimension whose figure falls right on the label of the first wall
+        let at = before[0].1;
+        let _ = app.update(Message::AddDimension(path, [at.x - 2.0, at.y - 0.9], [at.x + 2.0, at.y - 0.9]));
+        app.apply_drawing_set(&plan);
+        app.tag_plans();
+        let after = stood(&app);
+        assert_ne!(before[0].1, after[0].1, "moved off the figure");
+        // applied once more: it stays where it is
+        app.apply_drawing_set(&plan);
+        app.tag_plans();
+        assert_eq!(stood(&app), after);
+    }
+
+    #[test]
+    fn the_label_of_a_door_stands_clear_of_its_leaf_and_swing_with_its_frame_whole() {
+        use crate::document::AnnotateMode;
+        let (mut app, plan) = super::dim_refs::dimensioned();
+        let size = glam::DVec3::new(0.93, 0.1, 2.115);
+        let door = bim_core::PointDef { at: glam::DVec3::new(3.0, 0.0, 0.0), rotation: 0.0, size, opening: Some(bim_core::OpeningKind::Door), mirrored: false, role: Default::default() };
+        let door = app.add_element("Door", None, bim_core::Shape::Point(door)).unwrap();
+        app.tag_plans();
+        let swing = app.document.plan(&plan).unwrap().symbols.clone();
+        assert!(swing.len() > 10, "its leaf and its arc: {}", swing.len());
+        assert!(app.follow_drawing_set(&plan, Some("architectural-plan-100"), AnnotateMode::Manual));
+        app.tag_plans();
+        let label = app.document.view_labels(&plan).iter().find(|l| l.element == door.0).expect("a label of the door").clone();
+        assert_ne!(label.nudge, [0.0, 0.0], "moved aside");
+        let at = app.document.view_tags(&plan).iter().find(|n| n.text == label.last).unwrap().at;
+        // (a circle of a good 3 mm on paper round its text)
+        for l in &swing {
+            for t in 0..=10 {
+                let p = glam::DVec2::from(l[0]).lerp(glam::DVec2::from(l[1]), f64::from(t) / 10.0);
+                assert!((p - glam::DVec2::from(at)).length() > 0.3, "{p} lies in the label at {at:?}");
+            }
+        }
+    }
+
+    #[test]
     fn a_view_template_carries_the_drawing_set_so_a_new_plan_of_its_kind_is_annotated_when_it_is_made() {
         use crate::document::AnnotateMode;
         let (mut app, plan) = super::dim_refs::dimensioned();
@@ -12079,6 +15016,80 @@ pub mod labels {
         let (mut plain, plan) = super::dim_refs::dimensioned();
         assert!(plain.use_view_template(&plan, "floor-plan-vo-200"));
         assert!(plain.document.view_labels(&plan).is_empty() && plain.document.view_annotation(&plan).set.is_none());
+    }
+
+    #[test]
+    fn a_drawing_set_gives_a_section_level_marks_floor_thicknesses_and_storey_heights() {
+        use super::modeller_lib::modelling;
+        use crate::document::AnnotateMode;
+        use bim_core::{element::PlanarForm, PlanarDef, Shape};
+        let mut app = modelling();
+        let slab = |top: f64, thick: f64| {
+            let outline = [(0.0, 0.0), (6.0, 0.0), (6.0, 4.0), (0.0, 4.0)].map(|(x, y)| glam::DVec2::new(x, y)).to_vec();
+            Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, holes: Vec::new(), top, bulges: Vec::new(), role: Default::default(), slope: None }, thickness: thick, openings: Vec::new(), build_up: None })
+        };
+        let low = app.add_element("Slab", None, slab(0.0, 0.2)).unwrap();
+        let high = app.add_element("Slab", None, slab(3.0, 0.25)).unwrap();
+        let view = app.document.add_section("Section A", [-1.0, 2.0], [7.0, 2.0], 5.0).unwrap();
+        assert!(!app.follow_drawing_set(&view, Some("no-such-set"), AnnotateMode::Auto));
+        assert!(app.follow_drawing_set(&view, Some("architectural-section-50"), AnnotateMode::Auto));
+        let heights = |app: &App| app.document.view_notes(&view).unwrap().iter().filter(|n| n.level).map(|n| (n.at[1], n.text.clone())).collect::<Vec<_>>();
+        let thick = |app: &App| app.document.section(&view).unwrap().dimensions.iter().map(|d| (d.length() * 1000.0).round()).collect::<Vec<_>>();
+        assert_eq!(heights(&app).iter().map(|h| h.0).collect::<Vec<_>>(), [0.0, 3.0]);
+        assert_eq!(thick(&app), [200.0, 250.0]);
+        // beside what is drawn, which ends at 7 metres along the section
+        assert!(app.document.view_notes(&view).unwrap().iter().all(|n| n.at[0] > 7.0));
+        // a floor that goes up takes its mark and its dimension along
+        let mut e = app.modeller.model.get(high).unwrap().clone();
+        e.shape = slab(3.2, 0.3);
+        app.modeller.model.replace(e).unwrap();
+        app.tag_plans();
+        assert_eq!((heights(&app)[1].0, thick(&app)[1]), (3.2, 300.0));
+        // what the user moved stays, what the user took off does not come back
+        assert!(app.document.move_note(&view, 1, [9.0, 3.2]) && app.document.remove_note(&view, 0));
+        app.tag_plans();
+        let marks = app.document.view_notes(&view).unwrap();
+        assert_eq!((marks.len(), marks[0].at), (1, [9.0, 3.2]));
+        app.modeller.model.remove(low);
+        app.tag_plans();
+        assert_eq!(thick(&app), [300.0]);
+    }
+
+    #[test]
+    fn a_drawing_set_gives_a_section_the_heights_of_openings_and_the_places_between_the_grids() {
+        use super::modeller_lib::modelling;
+        use bim_core::Shape;
+        use bim_library::annotate::{Gives, Measure};
+        let mut app = modelling();
+        let mut wall = plain_wall((0.0, 0.0), (6.0, 0.0));
+        if let Shape::Planar(p) = &mut wall {
+            let window = |along: f64, sill: f64| bim_core::Opening { along, sill, width: 1.0, height: 1.5, framing: None };
+            p.openings = vec![window(1.0, 0.9), window(3.0, 0.9)];
+        }
+        let wall = app.add_element("Wall", None, wall).unwrap();
+        for x in [-1.0, 7.0] {
+            app.modeller.model.add_grid(glam::DVec2::new(x, -3.0), glam::DVec2::new(x, 3.0)).unwrap();
+        }
+        // a wall across the section, 2 m from the one line and 6 m from the other
+        let cross = app.add_element("Wall", None, plain_wall((1.0, -1.5), (1.0, -0.5))).unwrap();
+        let set = |chain: bool| {
+            let mut set = app.library.drawing_sets.iter().find(|s| s.key == "architectural-section-50").unwrap().clone();
+            let mut rule = set.rules[0].clone();
+            rule.filter = Default::default();
+            set.rules = [("heights", Measure::Openings), ("grids", Measure::Grids)].map(|(key, measure)| bim_library::annotate::Rule { key: key.into(), gives: Gives::Dimension { measure, chain }, ..rule.clone() }).to_vec();
+            set
+        };
+        let (each, whole) = (set(false), set(true));
+        // it looks at the wall from the south
+        let view = app.document.add_section("Section A", [-2.0, -2.0], [8.0, -2.0], 5.0).unwrap();
+        let made = |app: &App| app.document.section(&view).unwrap().dimensions.iter().map(|d| (d.rule().unwrap().element, d.intervals().map(|(_, [a, b])| ((b[0] - a[0]).hypot(b[1] - a[1]) * 1000.0).round()).collect::<Vec<_>>())).collect::<Vec<_>>();
+        assert_eq!(app.apply_section_rules(&view, &each).0, 2, "windows alike give one, what runs along the section no place: {:?}", made(&app));
+        assert_eq!(made(&app), [(wall.0, vec![1500.0]), (cross.0, vec![2000.0])]);
+        app.apply_section_rules(&view, &whole);
+        assert_eq!(made(&app), [(wall.0, vec![900.0, 1500.0, 600.0]), (cross.0, vec![6000.0, 2000.0])]);
+        // the line of the one stands under the wall
+        let d = &app.document.section(&view).unwrap().dimensions[1];
+        assert!(d.from[0] > d.to[0] && d.holds_on(), "{d:?}");
     }
 
     #[test]
@@ -12108,7 +15119,7 @@ pub mod labels {
         assert!(app.use_drawing_set_labels(&set, bim_library::Lang::En) > 0);
         let ty = app.document.label_type("profile").expect("named after the set's own name for it");
         assert_eq!(ty.fields, [LabelField::Name, LabelField::Profile, LabelField::Grade]);
-        assert!(ty.along && !ty.frame && !ty.leader);
+        assert_eq!((ty.place, ty.frame, ty.leader), (bim_library::annotate::Place::Along, bim_library::annotate::Frame::None, false));
         assert!((ty.size - 0.0025).abs() < 1e-12);
         // a wall's type and thickness with a fixed text read from the wall
         let slab = app.library.drawing_sets.iter().flat_map(|s| &s.labels).find(|l| l.key == "slab").expect("a slab label").clone();
@@ -12386,3 +15397,5 @@ pub mod stair_studio {
 }
 
 mod cast_in;
+mod recesses;
+mod drawings;

@@ -15,6 +15,7 @@ use crate::profile::{Profile, ProfileDef};
 use crate::solid::{Axes, Plane, Solid};
 use crate::tile::{TileGrid, TileKey};
 use bim_library::meeting::Meeting;
+use bim_library::object::TypeConnector;
 use crate::{positive, Refusal, LINEAR_TOLERANCE};
 use glam::{DVec2, DVec3};
 use serde::{Deserialize, Serialize};
@@ -88,9 +89,19 @@ pub enum PointRole {
     AirTerminal,
     Sanitary,
     Valve,
+    /// A meter in a pipe.
+    Meter,
+    /// A head of a sprinkler installation.
+    Sprinkler,
+    /// A damper in a duct, one that closes in a fire, and one that takes the noise.
+    Damper,
+    FireDamper,
+    Silencer,
     Tank,
     Outlet,
     Light,
+    /// A distribution board: its circuits feed the other appliances (see [`crate::electric`]).
+    Board,
     /// Something cast into a concrete element: see [`crate::cast_in`]. Its [`Element::cast_in`]
     /// says which and where; its class is that of the kind.
     CastIn,
@@ -98,7 +109,7 @@ pub enum PointRole {
 
 impl PointRole {
     /// The roles of the installations: terminals and appliances.
-    pub const APPLIANCES: [PointRole; 11] = [
+    pub const APPLIANCES: [PointRole; 17] = [
         PointRole::Radiator,
         PointRole::Boiler,
         PointRole::Pump,
@@ -107,9 +118,15 @@ impl PointRole {
         PointRole::AirTerminal,
         PointRole::Sanitary,
         PointRole::Valve,
+        PointRole::Meter,
+        PointRole::Sprinkler,
+        PointRole::Damper,
+        PointRole::FireDamper,
+        PointRole::Silencer,
         PointRole::Tank,
         PointRole::Outlet,
         PointRole::Light,
+        PointRole::Board,
     ];
 
     pub fn is_object(&self) -> bool {
@@ -128,9 +145,14 @@ impl PointRole {
             PointRole::AirTerminal => "IfcAirTerminal",
             PointRole::Sanitary => "IfcSanitaryTerminal",
             PointRole::Valve => "IfcValve",
+            PointRole::Meter => "IfcFlowMeter",
+            PointRole::Sprinkler => "IfcFireSuppressionTerminal",
+            PointRole::Damper | PointRole::FireDamper => "IfcDamper",
+            PointRole::Silencer => "IfcDuctSilencer",
             PointRole::Tank => "IfcTank",
             PointRole::Outlet => "IfcOutlet",
             PointRole::Light => "IfcLightFixture",
+            PointRole::Board => "IfcElectricDistributionBoard",
             PointRole::CastIn => "IfcDiscreteAccessory",
         }
     }
@@ -147,9 +169,15 @@ impl PointRole {
             PointRole::AirTerminal => (DVec3::new(0.3, 0.3, 0.1), 2.5),
             PointRole::Sanitary => (DVec3::new(0.4, 0.7, 0.4), 0.0),
             PointRole::Valve => (DVec3::new(0.1, 0.1, 0.15), 1.0),
+            PointRole::Meter => (DVec3::new(0.15, 0.1, 0.12), 1.0),
+            PointRole::Sprinkler => (DVec3::new(0.06, 0.06, 0.06), 2.6),
+            PointRole::Damper => (DVec3::new(0.2, 0.25, 0.25), 2.5),
+            PointRole::FireDamper => (DVec3::new(0.3, 0.3, 0.3), 2.5),
+            PointRole::Silencer => (DVec3::new(0.9, 0.35, 0.35), 2.5),
             PointRole::Tank => (DVec3::new(0.6, 0.6, 1.5), 0.0),
             PointRole::Outlet => (DVec3::new(0.08, 0.04, 0.08), 0.3),
             PointRole::Light => (DVec3::new(0.3, 0.3, 0.1), 2.5),
+            PointRole::Board => (DVec3::new(0.6, 0.2, 0.8), 1.2),
             PointRole::CastIn => (DVec3::new(0.15, 0.15, 0.01), 0.0),
         }
     }
@@ -491,12 +519,14 @@ pub enum Service {
     Waste,
     RainWater,
     Gas,
+    /// The water of a sprinkler installation or a fire hose.
+    FireWater,
     Power,
     Data,
 }
 
 impl Service {
-    pub const ALL: [Service; 12] = [
+    pub const ALL: [Service; 13] = [
         Service::SupplyAir,
         Service::ReturnAir,
         Service::ExhaustAir,
@@ -507,9 +537,33 @@ impl Service {
         Service::Waste,
         Service::RainWater,
         Service::Gas,
+        Service::FireWater,
         Service::Power,
         Service::Data,
     ];
+
+    /// Its key: what a file and a type of the library hold it by.
+    pub fn key(self) -> &'static str {
+        match self {
+            Service::SupplyAir => "supply_air",
+            Service::ReturnAir => "return_air",
+            Service::ExhaustAir => "exhaust_air",
+            Service::HeatingSupply => "heating_supply",
+            Service::HeatingReturn => "heating_return",
+            Service::ColdWater => "cold_water",
+            Service::HotWater => "hot_water",
+            Service::Waste => "waste",
+            Service::RainWater => "rain_water",
+            Service::Gas => "gas",
+            Service::FireWater => "fire_water",
+            Service::Power => "power",
+            Service::Data => "data",
+        }
+    }
+
+    pub fn of_key(key: &str) -> Option<Service> {
+        Service::ALL.into_iter().find(|s| s.key() == key)
+    }
 
     /// The role of the runs that carry it.
     pub fn role(self) -> LinearRole {
@@ -533,6 +587,7 @@ impl Service {
             Service::Waste => "Waste water",
             Service::RainWater => "Rain water",
             Service::Gas => "Gas",
+            Service::FireWater => "Fire water",
             Service::Power => "Power",
             Service::Data => "Data",
         }
@@ -549,6 +604,7 @@ impl Service {
             Service::Waste => "WASTEWATER",
             Service::RainWater => "RAINWATER",
             Service::Gas => "GAS",
+            Service::FireWater => "FIREPROTECTION",
             Service::Power => "ELECTRICAL",
             Service::Data => "DATA",
         }
@@ -841,13 +897,27 @@ pub enum PlanarForm {
     },
 }
 
+fn none(count: &usize) -> bool {
+    *count == 0
+}
+
 /// Where the treads of a stair lie in plan.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StairShape {
     /// Along a line from its foot, `width` wide: a flight on every stretch of `path`, and a
-    /// landing (a tread as wide as the stair is) on every corner of it.
-    Run { path: Vec<DVec2>, width: f64 },
+    /// landing (a tread as wide as the stair is) on every corner of it, or that landing cut into
+    /// `winders` treads that turn round its inner corner.
+    Run {
+        path: Vec<DVec2>,
+        width: f64,
+        #[serde(default, skip_serializing_if = "none")]
+        winders: usize,
+    },
+    /// Round `centre`: `foot` is where the front of its lowest tread meets its outer edge, and it
+    /// turns `turn` radians on its way up (above zero: anticlockwise). Its treads are `width`
+    /// long, measured from the outer edge.
+    Spiral { centre: DVec2, foot: DVec2, width: f64, turn: f64 },
     /// Within an outline: the outline is cut into treads across the way it climbs, from `foot`
     /// to `head`. What of the outline lies before the foot or past the head is left out.
     Outline { outline: Vec<DVec2>, foot: DVec2, head: DVec2 },
@@ -859,6 +929,7 @@ impl StairShape {
         match self {
             StairShape::Run { path, .. } => Box::new(path.iter_mut()),
             StairShape::Outline { outline, foot, head } => Box::new(outline.iter_mut().chain([foot, head])),
+            StairShape::Spiral { centre, foot, .. } => Box::new([centre, foot].into_iter()),
         }
     }
 }
@@ -868,15 +939,33 @@ impl StairShape {
 pub const RAILING_HEIGHT: f64 = 0.9;
 pub const RAILING_SIZE: f64 = 0.04;
 
+/// The widest eye of a spiral stair that a newel fills, across (metres).
+const NEWEL: f64 = 0.4;
+
 /// The railing of a stair along a line: on both sides of every flight a baluster on the middle of
-/// every tread, and a handrail from each to the next. A landing and a stair in an outline have
-/// none.
+/// every tread, and a handrail from each to the next; of a spiral one the same along its outer
+/// edge. A landing, winders and a stair in an outline have none.
 pub fn stair_railing(base: f64, height: f64, risers: usize, shape: &StairShape) -> Result<Vec<Solid>, Refusal> {
-    let StairShape::Run { .. } = shape else { return Ok(Vec::new()) };
     let rise = height / risers.max(1) as f64;
     let inset = RAILING_SIZE;
     let bar = Profile::rectangle(RAILING_SIZE, RAILING_SIZE)?;
     let mut solids = Vec::new();
+    if let StairShape::Spiral { centre, foot, turn, .. } = shape {
+        let (treads, out) = (stair_treads(risers, shape)?.len(), *foot - *centre);
+        let out = out * (1.0 - inset / out.length());
+        let mut before: Option<DVec3> = None;
+        for k in 0..treads {
+            let at = *centre + DVec2::from_angle(turn * (k as f64 + 0.5) / treads as f64).rotate(out);
+            let low = at.extend(base + (k + 1) as f64 * rise);
+            let top = low + DVec3::Z * RAILING_HEIGHT;
+            solids.push(Solid::extrude(&bar, &Axes::new(low, DVec3::X, DVec3::Z)?, RAILING_HEIGHT)?);
+            if let Some(a) = before.replace(top) {
+                solids.push(Solid::extrude(&bar, &Axes::new(a, DVec3::Z, top - a)?, a.distance(top))?);
+            }
+        }
+        return Ok(solids);
+    }
+    let StairShape::Run { .. } = shape else { return Ok(Vec::new()) };
     // the tops of the balusters of the tread before, on its right and its left side
     let mut before: Option<([DVec3; 2], DVec2)> = None;
     for (ring, step, landing) in stair_steps(risers, shape)? {
@@ -905,6 +994,42 @@ pub fn stair_railing(base: f64, height: f64, risers: usize, shape: &StairShape) 
     Ok(solids)
 }
 
+/// The sizes a stair is judged by (metres).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StairSizes {
+    /// How high every step is.
+    pub riser: f64,
+    /// The shallowest tread, on the line in the middle of the stair.
+    pub tread: f64,
+    /// None for a stair in an outline, which has no one width.
+    pub width: Option<f64>,
+    /// The size of its landings, both ways, where it has any.
+    pub landing: Option<f64>,
+}
+
+/// The sizes of a stair `height` high of `risers` steps.
+pub fn stair_sizes(height: f64, risers: usize, shape: &StairShape) -> Result<StairSizes, Refusal> {
+    let steps = stair_steps(risers, shape)?;
+    let riser = height / risers as f64;
+    let sizes = |tread, width, landing| StairSizes { riser, tread, width, landing };
+    Ok(match shape {
+        StairShape::Run { path, width, winders } => {
+            // a tread's front runs from corner 0 to 1 (see `stair_steps`)
+            let straight = steps.iter().filter(|(_, _, landing)| !landing).map(|(ring, ..)| ring[0].distance(ring[1])).fold(f64::INFINITY, f64::min);
+            let turns = || path.windows(3).map(|p| (p[1] - p[0]).angle_to(p[2] - p[1]).abs());
+            if *winders > 1 {
+                // round the inner corner, half the width out
+                let turned = turns().map(|turn| turn / *winders as f64 * width / 2.0).fold(f64::INFINITY, f64::min);
+                sizes(straight.min(turned), Some(*width), None)
+            } else {
+                sizes(straight, Some(*width), (path.len() > 2).then_some(*width))
+            }
+        }
+        StairShape::Spiral { centre, foot, width, turn } => sizes(turn.abs() * (centre.distance(*foot) - width / 2.0) / (risers - 1) as f64, Some(*width), None),
+        StairShape::Outline { foot, head, .. } => sizes(foot.distance(*head) / (risers - 1) as f64, None, None),
+    })
+}
+
 /// The fewest steps a stair has.
 pub const FEWEST_RISERS: usize = 2;
 
@@ -928,7 +1053,7 @@ fn stair_steps(risers: usize, shape: &StairShape) -> Result<Vec<(Vec<DVec2>, usi
         ring
     };
     match shape {
-        StairShape::Run { path, width } => {
+        StairShape::Run { path, width, winders } => {
             if path.len() < 2 || !positive(*width) || path.iter().any(|p| !p.is_finite()) {
                 return Err(Refusal::NotPositive);
             }
@@ -947,7 +1072,7 @@ fn stair_steps(risers: usize, shape: &StairShape) -> Result<Vec<(Vec<DVec2>, usi
                 runs.push((from, dir, length));
             }
             // the treads that are no landing, shared out by the flights' lengths, one each at least
-            let landings = flights - 1;
+            let landings = (flights - 1).saturating_mul((*winders).max(1));
             if treads < landings + flights {
                 return Err(Refusal::NotPositive);
             }
@@ -980,11 +1105,57 @@ fn stair_steps(risers: usize, shape: &StairShape) -> Result<Vec<(Vec<DVec2>, usi
                     let (end, corner) = (*from + *dir * *length, path[i + 1]);
                     let across = way.perp() * half;
                     let points = [end - left, end + left, next - across, next + across, corner + (*dir - way) * half, corner - (*dir - way) * half];
-                    step += 1;
-                    out.push((hull(&points), step, true));
+                    let whole = hull(&points);
+                    // winders: the landing cut by lines from its inner corner, each as far round
+                    // from the last as the next
+                    let bend = dir.perp_dot(way).atan2(dir.dot(way));
+                    let inner = if bend > 0.0 { (end + left + next + across) / 2.0 } else { (end - left + next - across) / 2.0 };
+                    // (out over the end of this flight, away from the inner corner)
+                    let out_there = if bend > 0.0 { -dir.perp() } else { dir.perp() };
+                    let n = (*winders).max(1);
+                    for k in 0..n {
+                        let mut ring = whole.clone();
+                        for (line, past) in [(k, true), (k + 1, false)] {
+                            if line > 0 && line < n {
+                                let ray = DVec2::from_angle(bend * line as f64 / n as f64).rotate(out_there);
+                                // (what lies further round is on the side the stair climbs to)
+                                ring = clip(&ring, inner, ray.perp() * bend.signum(), 0.0, past);
+                            }
+                        }
+                        if ring.len() < 3 {
+                            return Err(Refusal::NotPositive);
+                        }
+                        step += 1;
+                        out.push((ring, step, true));
+                    }
                 }
             }
             Ok(out)
+        }
+        StairShape::Spiral { centre, foot, width, turn } => {
+            let out = *foot - *centre;
+            let (outer, inner) = (out.length(), out.length() - width);
+            if !outer.is_finite() || !positive(*width) || inner < -LINEAR_TOLERANCE || !turn.is_finite() || turn.abs() < 1e-3 || turn.abs() > 20.0 * std::f64::consts::PI {
+                return Err(Refusal::NotPositive);
+            }
+            let each = turn / treads as f64;
+            if each.abs() >= std::f64::consts::PI {
+                return Err(Refusal::NotPositive);
+            }
+            let chords = (each.abs() / CHORD_TURN).ceil().max(1.0) as usize;
+            let on = |angle: f64, r: f64| *centre + DVec2::from_angle(angle).rotate(out) * (r / outer);
+            Ok((0..treads)
+                .map(|k| {
+                    let along = |i: usize| each * (k as f64 + i as f64 / chords as f64);
+                    let mut ring: Vec<DVec2> = (0..=chords).map(|i| on(along(i), outer)).collect();
+                    if inner <= LINEAR_TOLERANCE {
+                        ring.push(*centre);
+                    } else {
+                        ring.extend((0..=chords).rev().map(|i| on(along(i), inner)));
+                    }
+                    (ccw(ring), k + 1, false)
+                })
+                .collect())
         }
         StairShape::Outline { outline, foot, head } => {
             if outline.len() < 3 || outline.iter().chain([foot, head]).any(|p| !p.is_finite()) {
@@ -1038,7 +1209,7 @@ fn clip(ring: &[DVec2], origin: DVec2, dir: DVec2, at: f64, keep_past: bool) -> 
 }
 
 /// The convex outline round `points`, anticlockwise.
-fn hull(points: &[DVec2]) -> Vec<DVec2> {
+pub(crate) fn hull(points: &[DVec2]) -> Vec<DVec2> {
     let mut sorted = points.to_vec();
     sorted.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
     sorted.dedup_by(|a, b| a.distance(*b) <= LINEAR_TOLERANCE);
@@ -1071,6 +1242,13 @@ pub fn stair_solids(thickness: f64, base: f64, height: f64, risers: usize, shape
         let foot = (top - rise - thickness).max(0.0);
         let axes = Axes::new(DVec3::new(0.0, 0.0, base + foot), DVec3::X, DVec3::Z)?;
         solids.push(Solid::extrude(&Profile::new(ring, Vec::new())?, &axes, top - foot)?);
+    }
+    // the treads of a spiral stair with a small eye stand on a newel, up to its handrail
+    if let StairShape::Spiral { centre, foot, width, .. } = shape {
+        let eye = 2.0 * (centre.distance(*foot) - width);
+        if eye > LINEAR_TOLERANCE && eye <= NEWEL {
+            solids.push(Solid::extrude(&Profile::circle(eye)?, &Axes::new(centre.extend(base), DVec3::X, DVec3::Z)?, height + RAILING_HEIGHT)?);
+        }
     }
     Ok(solids)
 }
@@ -1330,6 +1508,15 @@ pub struct SystemDef {
     /// panel of its own (see [`OwnGrid`]); none: equal bays about `spacing`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grid: Option<OwnGrid>,
+    /// A lying system that slopes (a roof's plane): how steeply it rises from its line, the
+    /// eave, to its left (radians). Its top is at its `base` there; its width, its outline and
+    /// its openings are measured in plan.
+    #[serde(default, skip_serializing_if = "is_level")]
+    pub pitch: f64,
+}
+
+fn is_level(pitch: &f64) -> bool {
+    *pitch == 0.0
 }
 
 /// The grid of a curtain wall that is its own, in place of equal bays: where its lines stand
@@ -1454,6 +1641,9 @@ pub enum ConnectionKind {
     /// Two runs of a building service in one line with different profiles: a fitting goes from
     /// the one into the other (see [`crate::join::Transition`]).
     Transition(crate::join::Transition),
+    /// A cap on an open end of a run of a building service (see [`crate::join::Cap`]). It has the
+    /// one run as its primary and its secondary.
+    Cap(crate::join::Cap),
     /// The two are not joined where they meet: two building systems that would meet at a corner
     /// or a T junction are each made as they are alone, and two linear members get no join.
     Apart,
@@ -1466,6 +1656,9 @@ pub enum Fixity {
     Pinned,
     /// It passes moments on.
     Rigid,
+    /// It passes moments on and turns with them: a rotational spring (see
+    /// [`ConnectionDef::stiffness`]).
+    SemiRigid,
 }
 
 impl ConnectionKind {
@@ -1485,6 +1678,7 @@ impl ConnectionKind {
             ConnectionKind::Bend(_) => Some(Meeting::Bend),
             ConnectionKind::Tee(_) => Some(Meeting::Tee),
             ConnectionKind::Transition(_) => Some(Meeting::Transition),
+            ConnectionKind::Cap(_) => Some(Meeting::Cap),
             _ => None,
         }
     }
@@ -1525,6 +1719,11 @@ pub enum EdgeFinish {
     /// The mitre with its outer corner cut off square to it, at the bevel distance from the
     /// joint ([`LineJoin::bevel`]; by default the thicker element's thickness).
     Bevel,
+    /// A half lap of two walls: each keeps half its thickness where they meet. At a corner the
+    /// outer half of the primary runs on to the secondary's outer face and its inner half stops at
+    /// the inner one, the secondary filling what is left; two in line reach half a thickness past
+    /// each other. An end on another wall's side stops there, as a square one.
+    Lap,
 }
 
 /// The properties of a join where planar elements meet along a line (two walls, a wall and a
@@ -1540,6 +1739,17 @@ pub struct LineJoin {
     /// None: the thicker element's thickness.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bevel: Option<f64>,
+    /// How far apart two walls are kept where they meet (metres, above zero): the joint of prefab
+    /// elements, filled unless `open`. None: they touch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gap: Option<f64>,
+    /// With a gap: the end that stops is square to its own wall, and the filling takes the wedge
+    /// that leaves; else it runs parallel to the face it stops at.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub square_end: bool,
+    /// The gap is left open: nothing fills it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub open: bool,
 }
 
 impl LineJoin {
@@ -1554,12 +1764,17 @@ impl LineJoin {
         self.bevel.unwrap_or(thicker)
     }
 
-    /// Whether what it sets can be: a bevel distance set is above zero.
+    /// Whether what it sets can be: a bevel distance and a gap set are above zero.
     pub fn check(&self) -> Result<(), crate::Refusal> {
-        match self.bevel {
-            Some(d) if !(d.is_finite() && d > crate::LINEAR_TOLERANCE) => Err(crate::Refusal::NotPositive),
-            _ => Ok(()),
+        if [self.bevel, self.gap].into_iter().flatten().any(|d| !(d.is_finite() && d > crate::LINEAR_TOLERANCE)) {
+            return Err(crate::Refusal::NotPositive);
         }
+        Ok(())
+    }
+
+    /// Whether its joint is a body of its own: a gap that is filled.
+    pub fn filled(&self) -> bool {
+        self.gap.is_some() && !self.open
     }
 }
 
@@ -1583,12 +1798,27 @@ pub struct ConnectionDef {
     /// How planar elements meeting along a line are finished there; plain for others.
     #[serde(default, skip_serializing_if = "LineJoin::is_plain")]
     pub line: LineJoin,
+    /// Its rotational stiffness in kNm/rad, where it is known: as its type has it or as it was
+    /// typed, never worked out here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stiffness: Option<f64>,
 }
 
 impl ConnectionDef {
     /// A connection of `kind` between `primary` and `secondary`, with plain properties.
     pub fn new(kind: ConnectionKind, primary: ElementId, secondary: ElementId) -> Self {
-        Self { kind, primary, secondary, others: Vec::new(), line: LineJoin::default() }
+        Self { kind, primary, secondary, others: Vec::new(), line: LineJoin::default(), stiffness: None }
+    }
+
+    /// Refuses a stiffness that is none: not above zero, or no number.
+    pub(crate) fn check_stiffness(&self) -> Result<(), crate::Refusal> {
+        if self.stiffness.is_some_and(|k| !(k.is_finite() && k > 0.0)) { Err(crate::Refusal::NotPositive) } else { Ok(()) }
+    }
+
+    /// What it is to the analysis model: semi-rigid where its stiffness is given, else as its
+    /// kind says (see [`ConnectionKind::fixity`]).
+    pub fn fixity(&self) -> Option<Fixity> {
+        self.kind.fixity().map(|f| if self.stiffness.is_some() { Fixity::SemiRigid } else { f })
     }
 
     /// A connection of `kind` between all of `members` (the first is the primary, the second
@@ -1668,6 +1898,13 @@ pub struct Element {
     /// The nets in a slab or a wall, when they are given.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nets: Option<crate::reinforcement::Nets>,
+    /// Nets over a part of a slab or a wall, besides those all over it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bar_areas: Vec<crate::reinforcement::BarArea>,
+    /// The concrete cover of a slab or a wall, when it was given one; else the usual one (see
+    /// [`Element::covers`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cover: Option<crate::reinforcement::Cover>,
     /// Reinforcement drawn besides the usual one: stirrups or bars over a stretch of a
     /// reinforced member, bars along a line in a slab with nets.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1677,14 +1914,25 @@ pub struct Element {
     pub service: Option<Service>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub service_type: Option<String>,
+    /// How much a terminal of an installation takes or gives (cubic metres an hour), when it is
+    /// said: what the runs to it carry follows (see [`crate::Model::flows`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flow: Option<f64>,
     /// The object type of the library (by its id) a door, a window, an object or a stair is of,
     /// when it is of one: its size is then the type's. An earlier file has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub object_type: Option<String>,
+    /// The connectors of its object type, where that has its own (see [`Element::connectors`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub type_connectors: Vec<TypeConnector>,
     /// The roof or floor whose underside a wall reaches up to: what of the wall lies above it,
     /// within its outline, is cut away (see `Model::body`). None: the wall is as high as it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub under: Option<ElementId>,
+    /// The floor or roof a wall stands on: what of the wall lies below its top face, within its
+    /// outline, is cut away. None: the wall goes down to its own base.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<ElementId>,
     /// Immutable component identity in the source document, independent of the current profile.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<Box<std::collections::BTreeMap<String, String>>>,
@@ -1716,10 +1964,89 @@ pub struct Element {
     /// [`crate::numbering`]). A pile and an assembly have marks of their own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mark: Option<String>,
+    /// Properties the user gave it, each a name with what it says, in their order: among them when
+    /// it is built and what it costs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub facts: Vec<(String, String)>,
+    /// The phases of the project it is made in and demolished in, when it says so.
+    #[serde(default, skip_serializing_if = "Phased::is_unsaid")]
+    pub phase: Phased,
+    /// What it takes of the electric installation, or what it feeds (see [`crate::electric`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub electric: Option<Box<crate::electric::Electric>>,
+    /// What its faces are kept flush with (see [`crate::ties`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ties: Vec<crate::ties::Tie>,
+    /// The sides finished in a material of their own (see [`crate::paint`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub paint: Vec<crate::paint::Paint>,
     /// What it is turned by out of its upright place, when it is (see [`crate::tilt`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tilt: Option<crate::tilt::Tilt>,
+    /// The loads a floor is laid out for, when they are given: what its structural plan says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loads: Option<FloorLoads>,
     pub shape: Shape,
+}
+
+/// In which phase of the project an element is made and in which it is demolished, by the names
+/// the project has for them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Phased {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub made: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gone: Option<String>,
+}
+
+impl Phased {
+    fn is_unsaid(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// A load on a floor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FloorLoad {
+    /// What its use puts on it.
+    Imposed,
+    /// Light partitions, spread over it.
+    Partitions,
+    /// Its finish: a screed, tiles, a ceiling under it.
+    Finish,
+}
+
+/// The loads on a floor besides its own weight (kN/m²), 0 where there is none.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FloorLoads {
+    pub imposed: f64,
+    pub partitions: f64,
+    pub finish: f64,
+}
+
+impl FloorLoads {
+    pub fn of(&self, load: FloorLoad) -> f64 {
+        match load {
+            FloorLoad::Imposed => self.imposed,
+            FloorLoad::Partitions => self.partitions,
+            FloorLoad::Finish => self.finish,
+        }
+    }
+
+    pub fn with(mut self, load: FloorLoad, value: f64) -> Self {
+        match load {
+            FloorLoad::Imposed => self.imposed = value,
+            FloorLoad::Partitions => self.partitions = value,
+            FloorLoad::Finish => self.finish = value,
+        }
+        self
+    }
+
+    /// Whether there is no load at all.
+    pub fn is_none(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 impl Element {
@@ -1729,12 +2056,71 @@ impl Element {
     pub fn in_project(grid: &TileGrid, name: impl Into<String>, level: Option<String>, mut shape: Shape) -> Self {
         let tile = shape.placement().map_or(TileKey::default(), |p| grid.tile_of(p));
         shape.translate(-grid.origin(tile));
-        Self { id: ElementId(0), name: name.into(), tile, level, top: None, grade: None, service: None, service_type: None, object_type: None, under: None, reinforcement: None, nets: None, extras: Vec::new(), kind_data: Default::default(), zone: None, source: None, studio: None, surface: None, fitted: None, wall_profile: Vec::new(), wall_curves: Vec::new(), reinforcement_areas: Vec::new(), cast_in: None, void: None, mark: None, tilt: None, shape }
+        Self { id: ElementId(0), name: name.into(), tile, level, top: None, grade: None, service: None, service_type: None, flow: None, object_type: None, type_connectors: Vec::new(), under: None, on: None, reinforcement: None, nets: None, bar_areas: Vec::new(), cover: None, extras: Vec::new(), kind_data: Default::default(), zone: None, source: None, studio: None, surface: None, fitted: None, wall_profile: Vec::new(), wall_curves: Vec::new(), reinforcement_areas: Vec::new(), cast_in: None, void: None, mark: None, facts: Vec::new(), phase: Phased::default(), electric: None, ties: Vec::new(), paint: Vec::new(), tilt: None, loads: None, shape }
+    }
+
+    /// Where the runs of the building services connect to it, in the frame of its tile: the
+    /// connectors of its object type, else those of its role. None on what is no point element.
+    pub fn connectors(&self) -> Vec<Connector> {
+        match &self.shape {
+            Shape::Point(p) => p.connectors_as(&self.type_connectors),
+            _ => Vec::new(),
+        }
     }
 
     /// The same element (its id, name, level, top, grade and service) with `shape`, given in project coordinates.
     pub fn reshaped(&self, grid: &TileGrid, shape: Shape) -> Self {
-        Self { id: self.id, kind_data: self.kind_data.clone(), zone: self.zone.clone(), source: self.source.clone(), studio: self.studio.clone(), surface: self.surface.clone(), fitted: self.fitted.clone(), wall_profile: self.wall_profile.clone(), wall_curves: self.wall_curves.clone(), reinforcement_areas: self.reinforcement_areas.clone(), cast_in: self.cast_in.clone(), void: self.void, mark: self.mark.clone(), tilt: self.tilt, top: self.top.clone(), grade: self.grade.clone(), service: self.service, service_type: self.service_type.clone(), object_type: self.object_type.clone(), under: self.under, reinforcement: self.reinforcement, nets: self.nets, extras: self.extras.clone(), ..Self::in_project(grid, self.name.clone(), self.level.clone(), shape) }
+        // a side with a cover of its own keeps it when its outline gets or loses a corner
+        let outline = |shape: &Shape| match shape {
+            Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, .. }, .. }) => outline.clone(),
+            _ => Vec::new(),
+        };
+        let cover = self.cover.clone().map(|c| if c.sides.is_empty() && c.classes.is_empty() { c } else { c.follow(&outline(&self.shape_in_project(grid)), &outline(&shape)) });
+        // what is drawn in a slab stays where it is when the outline itself changes; a slab that
+        // is moved or turned takes it along
+        let (mut bar_areas, mut extras) = (self.bar_areas.clone(), self.extras.clone());
+        if !bar_areas.is_empty() || !extras.is_empty() {
+            if let (Shape::Planar(was), Shape::Planar(now)) = (self.shape_in_project(grid), &shape) {
+                if !crate::reinforcement::same_outline(&was.form, &now.form) {
+                    crate::reinforcement::carried(&mut bar_areas, &mut extras, &was.form, &now.form, |p| p);
+                }
+            }
+        }
+        // the drains of a slab stay where they are too: they are told from its first point
+        let mut surface = self.surface.clone();
+        if let Some(falls) = surface.as_mut().and_then(|s| s.falls.as_mut()) {
+            if let (Shape::Planar(was), Shape::Planar(now)) = (self.shape_in_project(grid), &shape) {
+                if let (PlanarForm::Slab { outline: a, .. }, PlanarForm::Slab { outline: b, .. }) = (&was.form, &now.form) {
+                    if let (Some(a), Some(b), false) = (a.first(), b.first(), crate::reinforcement::same_outline(&was.form, &now.form)) {
+                        falls.drains.iter_mut().for_each(|d| *d += *a - *b);
+                    }
+                }
+            }
+        }
+        Self { id: self.id, kind_data: self.kind_data.clone(), zone: self.zone.clone(), source: self.source.clone(), studio: self.studio.clone(), surface, fitted: self.fitted.clone(), wall_profile: self.wall_profile.clone(), wall_curves: self.wall_curves.clone(), reinforcement_areas: self.reinforcement_areas.clone(), cast_in: self.cast_in.clone(), void: self.void, mark: self.mark.clone(), facts: self.facts.clone(), phase: self.phase.clone(), electric: self.electric.clone(), ties: self.ties.clone(), paint: self.paint.clone(), tilt: self.tilt, loads: self.loads, top: self.top.clone(), grade: self.grade.clone(), service: self.service, service_type: self.service_type.clone(), object_type: self.object_type.clone(), type_connectors: self.type_connectors.clone(), under: self.under, on: self.on, reinforcement: self.reinforcement, nets: self.nets, bar_areas, cover, extras, ..Self::in_project(grid, self.name.clone(), self.level.clone(), shape) }
+    }
+
+    /// The reinforcement of a slab or a wall: its nets, its areas and what is drawn besides.
+    /// `None` when it has none.
+    pub fn plate_bars(&self) -> Option<crate::reinforcement::PlateBars<'_>> {
+        (self.nets.is_some() || !self.bar_areas.is_empty()).then(|| crate::reinforcement::PlateBars { nets: self.nets, areas: &self.bar_areas, extras: &self.extras, cover: self.covers() })
+    }
+
+    /// The covers its reinforcement keeps, for a drawing to name: that of each face of a slab or a
+    /// wall, or that on the stirrups of a member. Empty without reinforcement.
+    pub fn bar_covers(&self) -> Vec<f64> {
+        match (self.plate_bars(), &self.reinforcement) {
+            (Some(bars), _) => {
+                let cover = bars.nets.map_or_else(|| bars.cover.clone(), |n| n.covers(&bars.cover));
+                [cover.top, cover.bottom, cover.side].into_iter().chain(cover.sides.iter().map(|s| s.1)).collect()
+            }
+            (None, r) => r.iter().map(|r| r.cover).collect(),
+        }
+    }
+
+    /// The concrete cover of its faces: its own, else the usual one.
+    pub fn covers(&self) -> crate::reinforcement::Cover {
+        self.cover.clone().unwrap_or_default()
     }
 
     /// Its definition in project coordinates.
@@ -1806,9 +2192,7 @@ impl Element {
             Shape::Planar(PlanarDef { form: PlanarForm::Slab { role: SlabRole::Ramp, .. }, .. }) => "IfcRamp",
             Shape::Planar(PlanarDef { form: PlanarForm::Slab { .. }, .. }) => "IfcSlab",
             Shape::Planar(PlanarDef { form: PlanarForm::Stair { .. }, .. }) => "IfcStair",
-            // a system that lies is a floor or a ceiling, one that stands a wall of its members
-            Shape::System(s) if s.lies() => if s.system_type.as_ref().is_some_and(|t| t.ceiling) { "IfcCovering" } else { "IfcSlab" },
-            Shape::System(_) => "IfcCurtainWall",
+            Shape::System(s) => s.group().ifc_class(),
             // a join with parts of its own is an assembly of them; one without is a relation only
             Shape::Connection(ConnectionDef { kind: ConnectionKind::EndPlate(_) | ConnectionKind::FinPlate(_) | ConnectionKind::Splice(_) | ConnectionKind::BasePlate(_) | ConnectionKind::Gusset(_), .. }) => "IfcElementAssembly",
             // a connector is one too, but for a joint that is only the shape of its members
@@ -1817,6 +2201,9 @@ impl Element {
             Shape::Connection(ConnectionDef { kind: ConnectionKind::Bend(b), .. }) => b.role.fitting_class(),
             Shape::Connection(ConnectionDef { kind: ConnectionKind::Tee(t), .. }) => t.role.fitting_class(),
             Shape::Connection(ConnectionDef { kind: ConnectionKind::Transition(t), .. }) => t.role.fitting_class(),
+            Shape::Connection(ConnectionDef { kind: ConnectionKind::Cap(c), .. }) => c.role.fitting_class(),
+            // the filled joint between two walls
+            Shape::Connection(c) if matches!(c.kind, ConnectionKind::Butt | ConnectionKind::Mitre) && c.line.filled() => "IfcElementAssembly",
             Shape::Connection(_) => "IfcRelConnectsElements",
         }
     }
@@ -1872,7 +2259,7 @@ impl Shape {
             Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, top, .. }, .. }) => outline.first().map(|p| p.extend(*top)),
             Shape::Planar(PlanarDef { form: PlanarForm::Stair { base, shape, .. }, .. }) => match shape {
                 StairShape::Run { path, .. } => path.first().map(|p| p.extend(*base)),
-                StairShape::Outline { foot, .. } => Some(foot.extend(*base)),
+                StairShape::Outline { foot, .. } | StairShape::Spiral { foot, .. } => Some(foot.extend(*base)),
             },
             Shape::System(s) => Some(s.start.extend(s.base)),
             Shape::Connection(_) => None,
@@ -1989,14 +2376,18 @@ impl PointRole {
     /// Its connectors in the box of its element: where (across the width and the depth from
     /// −0.5 to 0.5, up the height from 0 to 1), the way out, and what connects.
     fn connections(self) -> &'static [([f64; 3], [f64; 3], LinearRole, Option<Service>)] {
-        use LinearRole::{Duct, Pipe};
+        use LinearRole::{CableTray, Duct, Pipe};
         const LEFT: [f64; 3] = [-1.0, 0.0, 0.0];
         const RIGHT: [f64; 3] = [1.0, 0.0, 0.0];
         const BACK: [f64; 3] = [0.0, 1.0, 0.0];
         const DOWN: [f64; 3] = [0.0, 0.0, -1.0];
         const UP: [f64; 3] = [0.0, 0.0, 1.0];
         match self {
-            PointRole::Object | PointRole::Outlet | PointRole::Light | PointRole::CastIn => &[],
+            PointRole::Object | PointRole::CastIn => &[],
+            // a cable comes to an outlet from the wall behind it (power or data: as the outlet
+            // is of), to a light from above
+            PointRole::Outlet => &[([0.0, 0.5, 0.5], BACK, CableTray, None)],
+            PointRole::Light | PointRole::Board => &[([0.0, 0.0, 1.0], UP, CableTray, Some(Service::Power))],
             PointRole::Radiator => &[([-0.5, 0.0, 0.1], LEFT, Pipe, Some(Service::HeatingSupply)), ([0.5, 0.0, 0.1], RIGHT, Pipe, Some(Service::HeatingReturn))],
             PointRole::Boiler => &[
                 ([-0.36, 0.0, 0.0], DOWN, Pipe, Some(Service::HeatingSupply)),
@@ -2006,8 +2397,9 @@ impl PointRole {
                 ([0.36, 0.0, 0.0], DOWN, Pipe, Some(Service::HeatingReturn)),
                 ([0.0, 0.0, 1.0], UP, Duct, Some(Service::ExhaustAir)),
             ],
-            PointRole::Pump | PointRole::Valve => &[([-0.5, 0.0, 0.5], LEFT, Pipe, None), ([0.5, 0.0, 0.5], RIGHT, Pipe, None)],
-            PointRole::Fan => &[([-0.5, 0.0, 0.5], LEFT, Duct, None), ([0.5, 0.0, 0.5], RIGHT, Duct, None)],
+            PointRole::Sprinkler => &[([0.0, 0.0, 1.0], UP, Pipe, Some(Service::FireWater))],
+            PointRole::Pump | PointRole::Valve | PointRole::Meter => &[([-0.5, 0.0, 0.5], LEFT, Pipe, None), ([0.5, 0.0, 0.5], RIGHT, Pipe, None)],
+            PointRole::Fan | PointRole::Damper | PointRole::FireDamper | PointRole::Silencer => &[([-0.5, 0.0, 0.5], LEFT, Duct, None), ([0.5, 0.0, 0.5], RIGHT, Duct, None)],
             PointRole::AirHandlingUnit => &[
                 ([-0.5, -0.25, 0.5], LEFT, Duct, Some(Service::ReturnAir)),
                 ([-0.5, 0.25, 0.5], LEFT, Duct, Some(Service::ExhaustAir)),
@@ -2028,11 +2420,26 @@ impl PointDef {
     /// Its connectors: where the runs of the building services connect to it, by its role. A
     /// door, a window or an object has none.
     pub fn connectors(&self) -> Vec<Connector> {
+        self.connectors_as(&[])
+    }
+
+    /// Its connectors when its type has `own` ones; with none, those of its role.
+    pub fn connectors_as(&self, own: &[TypeConnector]) -> Vec<Connector> {
         if self.opening.is_some() {
             return Vec::new();
         }
         let (sin, cos) = self.rotation.sin_cos();
         let turned = |v: DVec3| DVec3::new(v.x * cos - v.y * sin, v.x * sin + v.y * cos, v.z);
+        if !own.is_empty() {
+            return own
+                .iter()
+                .map(|c| {
+                    let (at, out) = c.placed(self.size.to_array());
+                    let service = c.service.as_deref().and_then(Service::of_key);
+                    Connector { at: self.at + turned(DVec3::from_array(at)), out: turned(DVec3::from_array(out)), role: LinearRole::of_library(c.role), service, size: c.size }
+                })
+                .collect();
+        }
         self.role
             .connections()
             .iter()
@@ -2048,8 +2455,8 @@ impl PointDef {
 }
 
 /// The stubs of a point element's connectors: a short round piece standing out of it at each.
-fn stub_solids(p: &PointDef) -> Vec<Solid> {
-    p.connectors()
+fn stub_solids(p: &PointDef, own: &[TypeConnector]) -> Vec<Solid> {
+    p.connectors_as(own)
         .into_iter()
         .filter_map(|c| {
             let across = if c.out.z.abs() > 0.5 { DVec3::X } else { DVec3::Z };
@@ -2065,12 +2472,13 @@ pub const FRAME_DEPTH: f64 = 0.09;
 pub const PANE: f64 = 0.02;
 
 /// The solids of a door or a window: its frame (a door has none under its leaf) and what fills
-/// it, a leaf or a pane of glass (marked true). One too small for a frame is a single block.
-pub fn opening_solids(p: &PointDef) -> Result<Vec<(Solid, bool)>, Refusal> {
+/// it, a leaf or a pane of glass (marked true). One too small for a frame is a single block, and
+/// so is an object, with its connectors (`own`: those of its type, see [`PointDef::connectors_as`]).
+pub fn opening_solids(p: &PointDef, own: &[TypeConnector]) -> Result<Vec<(Solid, bool)>, Refusal> {
     let (w, h, f) = (p.size.x, p.size.z, FRAME_WIDTH);
     let Some(kind) = p.opening.filter(|k| *k != OpeningKind::Void && w > 3.0 * f && h > 3.0 * f) else {
         // a block, and the stubs of its connectors when it is an appliance
-        return Ok(std::iter::once(point_solid(p)?).chain(stub_solids(p)).map(|solid| (solid, false)).collect());
+        return Ok(std::iter::once(point_solid(p)?).chain(stub_solids(p, own)).map(|solid| (solid, false)).collect());
     };
     let depth = p.size.y.max(FRAME_DEPTH);
     let (sin, cos) = p.rotation.sin_cos();
@@ -2761,7 +3169,7 @@ mod tests {
 
     #[test]
     fn a_system_fills_its_domain_with_members_and_panels() {
-        let s = SystemDef { start: DVec2::ZERO, end: DVec2::new(3.0, 0.0), base: 0.0, height: 3.0, spacing: DVec2::new(1.5, 1.5), member: DVec2::new(0.05, 0.15), panel: 0.03, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None };
+        let s = SystemDef { start: DVec2::ZERO, end: DVec2::new(3.0, 0.0), base: 0.0, height: 3.0, spacing: DVec2::new(1.5, 1.5), member: DVec2::new(0.05, 0.15), panel: 0.03, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None, pitch: 0.0 };
         let parts = system_parts(&s).unwrap();
         let members = parts.iter().filter(|p| p.class == "IfcMember").count();
         let panels = parts.iter().filter(|p| p.class == "IfcPlate").count();
@@ -2835,8 +3243,57 @@ mod tests {
     }
 
     #[test]
+    fn winders_turn_round_the_inner_corner_in_place_of_a_landing() {
+        let area = |ring: &[DVec2]| (0..ring.len()).map(|i| ring[i].perp_dot(ring[(i + 1) % ring.len()])).sum::<f64>() / 2.0;
+        // to the left and to the right
+        for y in [3.0, -3.0] {
+            let shape = |winders: usize| StairShape::Run { path: vec![DVec2::ZERO, DVec2::X * 3.0, DVec2::new(3.0, y)], width: 1.0, winders };
+            let treads = stair_treads(16, &shape(3)).unwrap();
+            // the winders are shallower on the middle line than the treads of the flights
+            let (wound, landed) = (stair_sizes(3.0, 16, &shape(3)).unwrap(), stair_sizes(3.0, 16, &shape(0)).unwrap());
+            assert!(wound.landing.is_none() && landed.landing == landed.width && wound.width == landed.width);
+            assert!((wound.riser - 0.1875).abs() < 1e-12 && wound.tread <= landed.width.unwrap() / 2.0 * std::f64::consts::FRAC_PI_2 / 3.0 + 1e-9, "{wound:?}");
+            assert_eq!(treads.iter().map(|t| t.1).collect::<Vec<_>>(), (1..=15).collect::<Vec<_>>());
+            let inner = DVec2::new(2.5, 0.5 * y.signum());
+            let (corner, straight): (Vec<_>, Vec<_>) = treads.iter().partition(|t| t.0.iter().any(|p| p.distance(inner) < 1e-9) && t.0.iter().all(|p| p.x > 2.5 - 1e-9 && p.y * y.signum() < 0.5 + 1e-9));
+            assert_eq!((corner.len(), straight.len()), (3, 12));
+            // together they are the landing, the middle one of them its outer corner
+            assert!((corner.iter().map(|t| area(&t.0)).sum::<f64>() - 1.0).abs() < 1e-9);
+            assert!(corner.iter().all(|t| area(&t.0) > 0.2));
+            assert!(corner[1].0.iter().any(|p| p.distance(DVec2::new(3.5, -0.5 * y.signum())) < 1e-9));
+            // they climb the way the stair does: the first lies against the first flight
+            assert!(corner[0].0.iter().filter(|p| (p.x - 2.5).abs() < 1e-9).count() >= 2);
+            // a file from before winders is a stair with a landing
+            assert_eq!(stair_treads(16, &shape(0)).unwrap(), stair_treads(16, &shape(1)).unwrap());
+            assert!(!serde_json::to_string(&shape(0)).unwrap().contains("winders"));
+        }
+    }
+
+    #[test]
+    fn a_spiral_stair_turns_round_its_newel() {
+        let shape = |turn: f64| StairShape::Spiral { centre: DVec2::ZERO, foot: DVec2::X, width: 0.9, turn };
+        let turn = 1.5 * std::f64::consts::PI;
+        let treads = stair_treads(16, &shape(turn)).unwrap();
+        assert_eq!(treads.len(), 15);
+        // each turns 18 degrees, from the foot on
+        let at = |ring: &[DVec2]| ring.iter().copied().sum::<DVec2>() / ring.len() as f64;
+        assert!((at(&treads[0].0).to_angle().to_degrees() - 9.0).abs() < 1e-6);
+        assert!((at(&treads[1].0).to_angle().to_degrees() - 27.0).abs() < 1e-6);
+        assert!(at(&stair_treads(16, &shape(-turn)).unwrap()[0].0).y < 0.0);
+        assert!(treads.iter().flat_map(|t| &t.0).all(|p| (0.1 - 1e-9..=1.0 + 1e-9).contains(&p.length())));
+        let stair = |railing: bool, width: f64| planar_solids(&PlanarDef { form: PlanarForm::Stair { base: 0.0, height: 3.0, risers: 16, shape: StairShape::Spiral { centre: DVec2::ZERO, foot: DVec2::X, width, turn }, railing }, thickness: 0.05, openings: Vec::new(), build_up: None });
+        // its treads and its newel; a baluster on each and a handrail between them
+        assert_eq!(stair(false, 0.9).unwrap().len(), 15 + 1);
+        assert_eq!(stair(true, 0.9).unwrap().len(), 15 + 1 + 15 + 14);
+        assert!(stair(true, 0.9).unwrap().iter().all(|s| s.check().is_ok()));
+        // round a wide eye there is no newel, and treads longer than it is wide do not fit
+        assert_eq!(stair(false, 0.5).unwrap().len(), 15);
+        assert!(stair(false, 1.2).is_err());
+    }
+
+    #[test]
     fn a_stair_drawn_as_a_line_has_a_tread_on_every_step_but_the_last() {
-        let stair = |path: Vec<DVec2>, risers: usize| PlanarDef { form: PlanarForm::Stair { base: 0.0, height: 3.0, risers, shape: StairShape::Run { path, width: 1.0 }, railing: false }, thickness: 0.15, openings: Vec::new(), build_up: None };
+        let stair = |path: Vec<DVec2>, risers: usize| PlanarDef { form: PlanarForm::Stair { base: 0.0, height: 3.0, risers, shape: StairShape::Run { path, width: 1.0, winders: 0 }, railing: false }, thickness: 0.15, openings: Vec::new(), build_up: None };
         // 16 steps of 187.5 mm over 3.75 m: 15 treads of 250 mm
         let straight = stair(vec![DVec2::ZERO, DVec2::new(3.75, 0.0)], 16);
         let solids = planar_solids(&straight).unwrap();

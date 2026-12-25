@@ -43,6 +43,7 @@ fn the_keys_of_the_starter_types_that_meet_are_the_same() {
             "services.bend.cable-tray",
             "services.tee.cable-tray",
             "services.transition.cable-tray",
+            "planar.mitre",
         ]
     );
 }
@@ -62,10 +63,10 @@ fn a_recipe_is_named_in_every_language_as_before() {
 #[test]
 fn the_fitting_styles_of_a_service_type_are_written_as_before() {
     assert_eq!(BendStyle::ALL.map(|b| written(&b)), [json!("elbow"), json!("segmented"), json!("mitre"), json!("bent")]);
-    assert_eq!(TeeStyle::ALL.map(|t| written(&t)), [json!("tee"), json!("saddle"), json!("wye")]);
+    assert_eq!(TeeStyle::ALL.map(|t| written(&t)), [json!("tee"), json!("saddle"), json!("wye"), json!("shoe"), json!("cone")]);
     assert_eq!(TransitionStyle::ALL.map(|t| written(&t)), [json!("concentric"), json!("eccentric")]);
     assert_eq!(BendStyle::ALL.map(|b| b.name(Lang::En)), ["elbow", "segmented bend", "mitre", "bent, without a fitting"]);
     assert_eq!(BendStyle::ALL.map(|b| b.name(Lang::Nl)), ["bochtstuk", "segmentbocht", "verstek", "gebogen, zonder hulpstuk"]);
-    assert_eq!(TeeStyle::ALL.map(|t| t.name(Lang::Nl)), ["T-stuk", "zadelstuk", "Y-stuk 45°"]);
+    assert_eq!(TeeStyle::ALL.map(|t| t.name(Lang::Nl)), ["T-stuk", "zadelstuk", "Y-stuk 45°", "schoenstuk", "conische aftakking"]);
     assert_eq!(TransitionStyle::ALL.map(|t| t.name(Lang::En)), ["concentric reducer", "eccentric reducer"]);
 }

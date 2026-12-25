@@ -13,7 +13,7 @@
 
 use std::io::Write;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use web_time::Instant;
 
 /// The values of `--gpu-backend`, a comma list as `WGPU_BACKEND` takes it.
@@ -27,6 +27,26 @@ const PRESENT_MODES: [&str; 4] = ["vsync", "no_vsync", "fifo", "mailbox"];
 const INTEL: u32 = 0x8086;
 /// `gpu.log` stops growing here (wgpu may warn every frame).
 const LOG_LIMIT: u64 = 256 * 1024;
+
+/// The GPU the window asks for, the fastest there is, and the one iced said it took.
+static ASKED: OnceLock<String> = OnceLock::new();
+static FASTEST: OnceLock<String> = OnceLock::new();
+static TAKEN: OnceLock<String> = OnceLock::new();
+
+/// The GPU that draws the window, as far as it is known, and a faster one that does not.
+pub fn drawing() -> Option<(String, Option<String>)> {
+    let draws = TAKEN.get().or(ASKED.get())?.clone();
+    let faster = FASTEST.get().filter(|f| !draws.contains(f.as_str())).cloned();
+    Some((draws, faster))
+}
+
+/// The adapter in what iced logs when it chose one: "Selected: AdapterInfo { name: …, backend: … }".
+fn taken(message: &str) -> Option<String> {
+    let info = message.strip_prefix("Selected: AdapterInfo")?;
+    let field = |key: &str| info.lines().find_map(|line| line.trim().strip_prefix(key)).map(|v| v.trim().trim_end_matches(',').trim_matches('"').to_string());
+    let name = field("name:").filter(|n| !n.is_empty())?;
+    Some(field("backend:").map_or(name.clone(), |backend| format!("{name}, {backend}")))
+}
 
 /// Checks a `--gpu-backend` value.
 pub fn parse_backend(value: &str) -> Result<String, String> {
@@ -63,7 +83,14 @@ pub fn configure(backend: Option<String>, present_mode: Option<String>, dir: Opt
         None => {}
     }
     #[cfg(windows)]
-    let gpu = dxgi_gpu();
+    let gpu = dxgi_gpu(false);
+    #[cfg(windows)]
+    if let Some(gpu) = &gpu {
+        let _ = ASKED.set(gpu.name.clone());
+        // (without a preference of its own the window asks for the fastest)
+        let fastest = if std::env::var_os("WGPU_POWER_PREF").is_some() { dxgi_gpu(true).map(|g| g.name) } else { Some(gpu.name.clone()) };
+        let _ = fastest.map(|name| FASTEST.set(name));
+    }
     #[cfg(not(windows))]
     let gpu: Option<String> = None;
     let mut choice = "as set";
@@ -115,11 +142,11 @@ impl std::fmt::Display for Gpu {
 /// unless `WGPU_POWER_PREF` says otherwise), as wgpu ranks them: a laptop with a discrete GPU
 /// gets that one. DXGI alone answers in milliseconds, where wgpu opens a device per adapter.
 #[cfg(windows)]
-fn dxgi_gpu() -> Option<Gpu> {
+fn dxgi_gpu(fastest: bool) -> Option<Gpu> {
     use iced::wgpu;
     use windows::core::Interface;
     use windows::Win32::Graphics::Dxgi::*;
-    let preference = match wgpu::PowerPreference::from_env() {
+    let preference = match wgpu::PowerPreference::from_env().filter(|_| !fastest) {
         Some(wgpu::PowerPreference::LowPower) => DXGI_GPU_PREFERENCE_MINIMUM_POWER,
         Some(wgpu::PowerPreference::None) => DXGI_GPU_PREFERENCE_UNSPECIFIED,
         _ => DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE,
@@ -165,6 +192,9 @@ impl log::Log for GpuLog {
         if !self.enabled(record.metadata()) {
             return;
         }
+        if let Some(name) = taken(&record.args().to_string()) {
+            let _ = TAKEN.set(name);
+        }
         let line = format!("[{:7.3}] {} {}: {}\n", self.start.elapsed().as_secs_f32(), record.level(), record.target(), record.args());
         eprint!("{line}");
         let mut file = self.file.lock().unwrap_or_else(|e| e.into_inner());
@@ -190,6 +220,13 @@ fn install_log(dir: Option<&Path>) {
 mod tests {
     use super::*;
     use iced::wgpu;
+
+    #[test]
+    fn the_adapter_taken_is_read_from_what_iced_says() {
+        let info = wgpu::AdapterInfo { name: "Fast GPU 3".into(), vendor: 1, device: 2, device_type: wgpu::DeviceType::DiscreteGpu, driver: String::new(), driver_info: String::new(), backend: wgpu::Backend::Vulkan };
+        assert_eq!(taken(&format!("Selected: {info:#?}")).as_deref(), Some("Fast GPU 3, Vulkan"));
+        assert_eq!(taken("Selected format: Bgra8Unorm with alpha mode: Auto"), None);
+    }
 
     #[test]
     fn overrides_take_what_wgpu_and_iced_read() {

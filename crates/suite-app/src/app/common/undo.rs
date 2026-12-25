@@ -5,14 +5,15 @@
 //! The project's library and its drawing standard are part of a step of the model: a change of a
 //! type is taken back with the elements that followed it, and a change of the library or the
 //! standard alone is a step too, with or without a model. Typing in one field of a Library
-//! editor that takes every keystroke, or dragging its sliders, is one step.
+//! editor that takes every keystroke, or dragging its sliders, is one step; so is typing on in a
+//! field of the element selected.
 
 use crate::app::kinds::library::buildups::BuildUpMessage;
 use crate::app::kinds::library::materials::MaterialMessage;
 use crate::app::kinds::modeller::base::Step;
 use crate::app::kinds::library::profiles::ProfileMessage;
 use crate::app::kinds::library::standards::{Field, Setting, StandardMessage};
-use crate::app::{App, Message};
+use crate::app::{App, Message, ViewField};
 use bim_library::Lang;
 use std::sync::Arc;
 
@@ -20,6 +21,10 @@ use std::sync::Arc;
 /// a slider at every move: what is typed or dragged there in one go is one step to take back.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Typing {
+    /// The scale, the cut or the depth typed for a view (its path).
+    View(String, ViewField),
+    /// The address of the project.
+    ProjectAddress,
     /// The classes typed for a rule (its key) of a view template (its key).
     ViewTemplateClasses(String, String),
     /// The property typed for a rule (its key) of a view template (its key).
@@ -36,6 +41,8 @@ pub enum Typing {
     BuildUpRating(String),
     /// The price typed for a material (its key).
     MaterialPrice(String),
+    /// The price typed for a type (the path of its node).
+    TypePrice(String),
     /// The physics typed for a material (its key).
     MaterialProperty(String),
     /// A field of a view template (its key).
@@ -68,17 +75,67 @@ pub enum Typing {
     ProfileName(String),
     /// A field of a setting of the drawing standard, in a language.
     Standard(Setting, Field, Lang),
+    /// An own line of the general notes (their view).
+    GeneralNote(Arc<str>, usize),
+    /// A field of the mark picked on a view.
+    Mark(String, crate::app::drawings::marks::MarkPick, crate::signs::edit::Field),
+    /// A field of how a view (its path) looks.
+    Look(String, crate::drawing::view_look::Field),
+    /// A text of a label type; its name is another with every key, so that is not kept.
+    LabelType(Option<String>, crate::app::drawings::label_types::LabelTypeText),
+    /// A size of the type of the dimension picked.
+    DimensionSize(crate::app::drawings::view_looks::DimensionSize),
+    /// Where a view of a sheet (its path, the view's place) stands: across, or up.
+    Placed(String, usize, bool),
+    /// The place of a figure of a dimension along its line: the view, the dimension, the figure.
+    Figure(String, usize, usize),
+    /// A mark of a view that follows the pointer in a drag.
+    Drag(String, crate::app::drawings::marks::MarkPick),
+    /// A view (its place on the sheet) dragged over a sheet.
+    PlacedView(Arc<str>, usize),
+    /// All that is picked on a sheet, dragged over it.
+    PickedOnSheet(Arc<str>),
+    /// The title of a view dragged over a sheet.
+    PlacedTitle(Arc<str>, usize),
+    /// A field of a sheet's title block.
+    SheetField(Arc<str>, bim_library::house::Field),
+    /// A row of a sheet's revisions, its date or its text.
+    SheetRevision(Arc<str>, usize, bool),
+    /// A field of a pile legend (its path).
+    PileLegend(Arc<str>, crate::document::PileLegendField),
+    /// A field of the modelled elements selected.
+    Element(Vec<bim_core::ElementId>, crate::app::kinds::modeller::element_props::ElementField),
+}
+
+/// Whether `now` is `before` with one character typed or taken away: the next keystroke in a
+/// field, not another value picked or put in at once.
+fn one_keystroke(before: &str, now: &str) -> bool {
+    let (a, b): (Vec<char>, Vec<char>) = (before.chars().collect(), now.chars().collect());
+    let same = a.iter().zip(&b).take_while(|(p, q)| p == q).count();
+    let (short, long) = if a.len() < b.len() { (&a, &b) } else { (&b, &a) };
+    long.len() == short.len() + 1 && short[same..] == long[same + 1..]
 }
 
 impl App {
+    /// The path of the node of the type picked in the project: what a price is typed for.
+    pub fn priced_type(&self) -> Option<String> {
+        use bim_library::ifcx::{buildup_path, linear_type_path, system_type_path};
+        let buildup = self.buildup_view.picked.as_deref().filter(|id| self.library.buildup(id).is_some()).map(buildup_path);
+        let linear = || self.profile_view.picked.as_deref().filter(|id| self.library.linear_type(id).is_some()).map(linear_type_path);
+        let system = || self.system_view.picked.as_deref().filter(|id| self.library.system_type(id).is_some()).map(system_type_path);
+        buildup.or_else(linear).or_else(system)
+    }
+
     /// The field `message` types into, when it is one that takes every keystroke.
     pub fn typing_of(&self, message: &Message) -> Option<Typing> {
         match message {
+            Message::MoveTitle(sheet, i, _) => Some(Typing::PlacedTitle(sheet.clone(), *i)),
             Message::Material(MaterialMessage::Named(lang, _)) => Some(Typing::MaterialName(self.material_view.picked.clone()?, *lang)),
             Message::Material(MaterialMessage::Hex(_) | MaterialMessage::Channel(..) | MaterialMessage::Shown) => Some(Typing::MaterialColour(self.material_view.picked.clone()?)),
             Message::House(crate::app::kinds::library::house::HouseMessage::Typed(field, _, _)) => Some(Typing::House(*field)),
             Message::Material(MaterialMessage::Property(..)) => Some(Typing::MaterialProperty(self.material_view.picked.clone()?)),
             Message::Material(MaterialMessage::Priced(..)) => Some(Typing::MaterialPrice(self.material_view.picked.clone()?)),
+            Message::Price(crate::app::kinds::library::prices::PriceMessage::Typed(..)) => Some(Typing::TypePrice(self.priced_type()?)),
             Message::Material(MaterialMessage::Graded(_)) => Some(Typing::MaterialGrade(self.material_view.picked.clone()?)),
             Message::Material(MaterialMessage::From(_)) => Some(Typing::MaterialScale(self.material_view.picked.clone()?)),
             Message::Material(MaterialMessage::StandardNamed(_)) => Some(Typing::HatchStandard(self.library.hatch_standard()?.key.clone())),
@@ -98,9 +155,48 @@ impl App {
             Message::SystemType(crate::app::kinds::library::systems::SystemMessage::FireRating(_)) => Some(Typing::SystemRating(self.system_view.picked.clone()?)),
             Message::Profile(ProfileMessage::FireRating(_)) => Some(Typing::ProfileRating(self.profile_view.picked.clone()?)),
             Message::Profile(ProfileMessage::Named(_)) => Some(Typing::ProfileName(self.profile_view.picked.clone()?)),
+            Message::ViewField(field @ (ViewField::Scale | ViewField::Cut | ViewField::Depth), _) => Some(Typing::View(self.properties_view()?, *field)),
+            Message::ViewLook(view, field, _) => Some(Typing::Look(view.to_string(), field.clone())),
+            Message::EditLabelType(name, crate::app::drawings::label_types::LabelTypeChange::Typed(what, _)) => {
+                Some(Typing::LabelType((*what != crate::app::drawings::label_types::LabelTypeText::Name).then(|| name.clone()), *what))
+            }
+            Message::DimensionSize(size, _) => Some(Typing::DimensionSize(*size)),
+            Message::FigureShift(view, k, figure, _) => Some(Typing::Figure(view.to_string(), *k, *figure)),
+            Message::PlacedTyped(sheet, k, up, _) => Some(Typing::Placed(sheet.to_string(), *k, *up)),
+            Message::TypeMark(field, _) => Some(Typing::Mark(self.shown_view()?.to_string(), self.mark_pick?, *field)),
+            Message::MoveNote(view, k, _) => Some(Typing::Drag(view.to_string(), crate::app::drawings::marks::MarkPick::Note(*k))),
+            Message::CropPlan(view, Some(_)) => Some(Typing::Drag(view.to_string(), crate::app::drawings::marks::MarkPick::Crop)),
+            Message::DragOnSheet(sheet, i, _) => Some(Typing::PlacedView(sheet.clone(), *i)),
+            Message::ShiftPicked(sheet, _, true) => Some(Typing::PickedOnSheet(sheet.clone())),
+            Message::ProjectAddress(_) => Some(Typing::ProjectAddress),
+            Message::SheetField(sheet, field, _) => Some(Typing::SheetField(sheet.clone(), *field)),
+            Message::SheetRevision(sheet, row, date, _) => Some(Typing::SheetRevision(sheet.clone(), *row, *date)),
+            Message::PileLegendField(path, field, _) if *field != crate::document::PileLegendField::Layout => Some(Typing::PileLegend(path.clone(), field.clone())),
+            Message::GeneralNote(view, k, _) => Some(Typing::GeneralNote(view.clone(), *k)),
+            Message::ElementField(field, _) => Some(Typing::Element(self.selected_modelled(), *field)),
             Message::Standard(StandardMessage::Typed(field, _, lang)) => Some(Typing::Standard(self.standard_view.picked.clone()?, *field, *lang)),
             _ => None,
         }
+    }
+
+    /// Before a message is handled: a value of an element that is not the next keystroke of the
+    /// one typed there is a step of its own (another choice picked, a value typed anew).
+    pub fn look_at_typing(&mut self, message: &Message) {
+        // pressing on a view of a sheet begins a drag: a step of its own, also of the same view
+        if matches!(message, Message::PickOnSheet(_) | Message::PickAllOnSheet(_)) {
+            self.last_typing = None;
+        }
+        if let Message::ElementField(field, typed) = message {
+            let on = self.modeller.typing.as_ref().is_some_and(|(_, f, before)| f == field && one_keystroke(before, typed));
+            if !on {
+                self.last_typing = None;
+            }
+        }
+    }
+
+    /// What is typed or dragged next is a step of its own.
+    pub fn end_typing(&mut self) {
+        self.last_typing = None;
     }
 
     /// Before a message is handled: when the history has not looked at the library and the
@@ -120,6 +216,9 @@ impl App {
         if base.annotations.is_none() {
             base.annotations = Some(Arc::new(self.document.annotations()));
         }
+        if base.sheets.is_none() {
+            base.sheets = Some(Arc::new(self.document.sheets().to_vec()));
+        }
     }
 
     /// Whether the project's library or its drawing standard is no longer as the history last
@@ -127,7 +226,7 @@ impl App {
     pub(crate) fn setup_changed(&mut self) -> bool {
         self.look_at_setup();
         let base = &self.modeller.base;
-        base.library.as_deref() != Some(&self.library) || base.standard.as_deref() != Some(&self.standard) || base.house.as_deref() != Some(&self.house) || !base.annotations.as_deref().is_some_and(|a| self.document.annotations_are(a))
+        base.library.as_deref() != Some(&self.library) || base.standard.as_deref() != Some(&self.standard) || base.house.as_deref() != Some(&self.house) || !base.annotations.as_deref().is_some_and(|a| self.document.annotations_are(a)) || !base.sheets.as_deref().is_some_and(|s| self.document.sheets_are(s))
     }
 
     /// The id of a type that follows the general library but is not as the general library has it
@@ -138,7 +237,7 @@ impl App {
 
     /// A move being made in edit mode or with a grip: the model changes at every move of the
     /// cursor, and is one step once it is put down.
-    pub(crate) fn moving(&self) -> bool {
+    pub fn moving(&self) -> bool {
         self.modeller.edit.as_ref().is_some_and(|e| e.grab.is_some()) || self.modeller.grab.is_some() || self.modeller.grid_drag.is_some() || self.modeller.grid_edit.is_some()
     }
 
@@ -160,6 +259,7 @@ impl App {
             return;
         }
         let typing = self.step_typing.take();
+        self.look_at_setup();
         let setup_changed = self.setup_changed();
         // a type that follows the general library is changed there, not here: a step that changed
         // one is taken back at once, with the elements that followed it, and the status says why
@@ -172,7 +272,7 @@ impl App {
         // a line drawn on a view, moved or removed: a step as a change of the model is
         let drawn_changed = !self.document.drawn_is(&self.modeller.base.drawn)
             || self.document.dimensions_3d != self.modeller.base.dimensions_3d;
-        if !self.modeller.touched && !setup_changed && !drawn_changed {
+        if !self.modeller.touched && !setup_changed && !drawn_changed && self.modeller.drawing_sets_there == self.modeller.base.drawing_sets {
             // the levels changed without the model (a level of the form, a file added): no step,
             // and what later steps are measured against has them
             if self.document.levels() != self.modeller.base.levels.as_slice() {
@@ -184,7 +284,7 @@ impl App {
         let base = &self.modeller.base;
         let model_same = self.modeller.model == *base.model;
         let options_same = self.modeller.options == *base.options;
-        if model_same && self.modeller.mesh_changes == base.mesh_changes && options_same && self.modeller.taken == base.taken && self.modeller.project_file == base.project_file && self.document.levels() == base.levels.as_slice() && !setup_changed && !drawn_changed {
+        if model_same && self.modeller.mesh_changes == base.mesh_changes && options_same && self.modeller.drawing_sets_there == base.drawing_sets && self.modeller.taken == base.taken && self.modeller.project_file == base.project_file && self.document.levels() == base.levels.as_slice() && !setup_changed && !drawn_changed {
             return;
         }
         // (a step that left the elements as they were shares them with the step before)
@@ -227,9 +327,14 @@ impl App {
                 Some(kept) if self.document.annotations_are(kept) => kept.clone(),
                 _ => Arc::new(self.document.annotations()),
             }),
+            sheets: Some(match &self.modeller.base.sheets {
+                Some(kept) if kept.as_slice() == self.document.sheets() => kept.clone(),
+                _ => Arc::new(self.document.sheets().to_vec()),
+            }),
             dimensions_3d: self.document.dimensions_3d.clone(),
             drawn: if self.document.drawn_is(&self.modeller.base.drawn) { self.modeller.base.drawn.clone() } else { Arc::new(self.document.drawn()) },
             options: if self.modeller.options == *self.modeller.base.options { self.modeller.base.options.clone() } else { Arc::new(self.modeller.options.clone()) },
+            drawing_sets: self.modeller.drawing_sets_there.clone(),
         }
     }
 
@@ -286,7 +391,7 @@ impl App {
     /// A grid line drawn, as the Grid tool draws one: a change to save.
     pub fn modeller_insert_grid_for_test(&mut self) {
         let n = self.modeller.model.grids().len();
-        let grid = bim_core::GridDef { name: format!("T{n}"), start: glam::DVec2::new(n as f64, 0.0), end: glam::DVec2::new(n as f64, 5.0), z_offsets: [0.; 2], locked: false };
+        let grid = bim_core::GridDef { name: format!("T{n}"), start: glam::DVec2::new(n as f64, 0.0), end: glam::DVec2::new(n as f64, 5.0), z_offsets: [0.; 2], locked: false, rise: 0.0, bare: [false; 2] };
         let _ = self.modeller.model.insert_grid(grid);
     }
 
@@ -307,7 +412,15 @@ impl App {
         }
         let model = self.model.clone()?;
         let document = self.document_now();
-        Some(move || crate::export::to_bytes(&model, &document, "recovery.ifcx"))
+        let opened = self.opened_file();
+        Some(move || {
+            // with what others wrote in the file it came from, as a save has it
+            let from = opened.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            match crate::export::ifcx_keep::bytes(from.as_ref(), model.clone(), document.clone(), "recovery.ifcx") {
+                Ok((bytes, _)) => Ok(bytes),
+                Err(_) => crate::export::to_bytes(&model, &document, "recovery.ifcx"),
+            }
+        })
     }
 
     /// Whether the modelled project has changes that were not saved: closing it would lose them.
@@ -322,6 +435,9 @@ impl App {
     /// The project was written to `path`: when that keeps the modelled project (its IFCX file or
     /// a project file), it is saved as it is now.
     pub fn saved_to(&mut self, path: &std::path::Path) {
+        for entry in self.models.iter_mut().filter(|entry| entry.model.path == path) {
+            entry.file_is_read();
+        }
         let ext = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();
         if ext == "ifcx" || crate::app::project_file::Project::peek(path).is_some() {
             self.modeller.saved = Some(self.modelled_step());
@@ -391,15 +507,84 @@ impl App {
             self.document.set_levels(step.levels.to_vec());
         }
         self.document.dimensions_3d = step.dimensions_3d.clone();
+        // the drawing sets that were there, before the sheets that show their views: one made since
+        // goes, one taken back comes again
+        self.restore_drawing_sets(&step.drawing_sets);
+        // the views there were: one made since goes, one removed comes again. The 3D view shown is
+        // kept as it stands now, for when it is put again
+        if let Some(path) = self.active_plan.clone().filter(|path| self.document.view_3d(path).is_some()) {
+            let slot = self.view_slot();
+            self.keep_view_3d(&path, &slot);
+        }
+        let views = step.annotations.as_ref().is_some_and(|then| self.document.set_views_there(then));
+        if views {
+            self.cut_epoch += 1;
+        }
+        // the sheets as they stood, before what is on their views: a drawing's views come and go
+        // with its sheet
+        let sheets = step.sheets.as_ref().filter(|then| !self.document.sheets_are(then) || self.document.sheets_lack(then)).cloned();
+        if let Some(then) = &sheets {
+            self.document.set_sheets(then);
+            self.cut_epoch += 1;
+        }
         // what was drawn on the views as it stood
         if !self.document.drawn_is(&step.drawn) {
+            let ranges = |app: &Self| app.document.plans().iter().map(|p| (p.path.clone(), p.cut, p.depth)).collect::<Vec<_>>();
+            let before = ranges(self);
             self.document.set_drawn(&step.drawn);
+            self.view_typing = None;
+            // a plan cut at another height shows another part of the model
+            for (path, ..) in ranges(self).into_iter().filter(|now| !before.contains(now)) {
+                self.view_changed(&path);
+            }
             self.mark_pick = None;
             self.more_marks.clear();
+            self.boxed_marks.clear();
         }
         // the marks and types as they stood: a type is taken back with the marks that followed it
         if let Some(then) = step.annotations.as_ref().filter(|then| !self.document.annotations_are(then)) {
+            let cropped: Vec<String> = then.views.iter().filter(|v| self.document.view_marks(&v.path).is_some_and(|(_, crop)| crop != v.crop)).map(|v| v.path.clone()).collect();
+            let followed: Vec<(String, Option<String>)> = then.views.iter().map(|v| (v.path.clone(), self.view_template_of(&v.path).map(str::to_string))).collect();
+            // what is cut is drawn otherwise in a view whose look or colour scheme goes back
+            const DRAWN_BY: [&str; 5] = ["phase", "drawingStyle", crate::drawing::view_look::CLASSES, "colourScheme", "colour_legend"];
+            let shown = |app: &Self, view: &str| DRAWN_BY.map(|key| app.document.view_presentation(view)[key].clone());
+            let looked: Vec<_> = then.views.iter().map(|v| (v.path.clone(), shown(self, &v.path))).collect();
             self.document.set_annotations(then);
+            for (view, before) in looked {
+                if shown(self, &view) != before {
+                    self.cut_again(&view);
+                }
+            }
+            // a view that follows another template again shows other things
+            for (view, before) in followed {
+                if self.view_template_of(&view) != before.as_deref() {
+                    self.refresh_discipline(&view);
+                }
+            }
+            // a view cropped otherwise shows more or less of the model
+            if !cropped.is_empty() {
+                self.tag_plans();
+            }
+            for view in &cropped {
+                self.fit_plan_section(view);
+            }
+            self.mark_pick = self.mark_pick.filter(|m| self.mark_stands(*m));
+            self.modeller.mark_typed = None;
+        }
+        // the tab of a sheet that is gone closes, and of a view
+        if sheets.is_some() || views {
+            let gone: Vec<_> = self.open_plans.iter().filter(|v| self.document.view_name(&v.path).is_none() && self.document.view_3d(&v.path).is_none()).map(|v| v.path.to_string()).collect();
+            for view in gone {
+                self.close_plan(&view);
+            }
+            let gone: Vec<String> = self.open_doc_sheets.iter().filter(|s| self.document.sheet(s).is_none()).cloned().collect();
+            for sheet in gone {
+                self.close_doc_sheet(&sheet);
+            }
+            self.pick_on_sheet(None);
+            if let Some(sheet) = self.active_doc_sheet.clone() {
+                self.cut_placed_plans(&sheet);
+            }
         }
         self.show_file_edits(step.taken.clone(), step.mesh_changes.clone());
         self.modeller.base = step;
@@ -411,12 +596,17 @@ impl App {
         // (a project with no model, in Library, gets none shown by a step taken back)
         if self.modeller.shown.is_some() || !self.modeller.model.is_empty() {
             self.show_modelled();
+        } else {
+            self.list_own_schedules();
         }
         // what follows the model by itself (the dimensions of a drawing, the labels of a plan) was
         // made again from it and may differ a hair from what the step kept: that is no change of
         // the user's, and would be a step that ends what can be redone
         if !self.modeller.base.annotations.as_deref().is_some_and(|a| self.document.annotations_are(a)) {
             self.modeller.base.annotations = Some(Arc::new(self.document.annotations()));
+        }
+        if self.modeller.base.sheets.as_deref().is_none_or(|s| s.as_slice() != self.document.sheets()) {
+            self.modeller.base.sheets = Some(Arc::new(self.document.sheets().to_vec()));
         }
         if !self.document.drawn_is(&self.modeller.base.drawn) {
             self.modeller.base.drawn = Arc::new(self.document.drawn());

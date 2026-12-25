@@ -43,6 +43,8 @@ pub use crate::app::kinds::site::terrain::Facts;
 
 pub use crate::app::kinds::site::terrain::Done;
 
+pub use crate::app::kinds::site::terrain::Rain;
+
 /// The names a surface's layers get, in the language of the interface.
 #[derive(Debug, Clone)]
 pub struct Words {
@@ -107,6 +109,74 @@ pub fn surface_model(tin: &Tin, interval: f64, level: f64, source: &str, words: 
     }
     let facts = Facts { points: tin.points.len(), triangles: tin.triangles.len(), low: low + level, high: high + level, contours: lines.line_elements.len(), skipped };
     (Model::new(PathBuf::from(&words.model), "Terrain", vec![ground, lines]), facts)
+}
+
+/// The names of the model of the rain and its layers, in the language of the interface.
+#[derive(Debug, Clone)]
+pub struct RainWords {
+    pub model: String,
+    pub streams: String,
+    pub pools: String,
+}
+
+/// The part of a surface that has to drain through a place before a stream is drawn there.
+const STREAM: f64 = 0.01;
+/// Water less deep than this is no pool: a height model is no better than that (metres).
+const POOL: f64 = 0.05;
+
+/// Where rain runs over a surface and where it stays: each stream a line, each pool the water
+/// that stands in it. `level` is the height of the source at the project's zero level.
+pub fn rain_model(tin: &Tin, level: f64, words: &RainWords) -> (Model, Rain) {
+    let runs = bim_civil::Drainage::of(tin);
+    let (streams, pools) = (runs.streams(tin, tin.area() * STREAM), runs.pools(tin, POOL));
+    let mut lines = Layer { name: words.streams.clone(), color: [0.10, 0.38, 0.78], ..Layer::default() };
+    for (k, stream) in streams.iter().enumerate() {
+        let (start, first) = (lines.vertex_count() as u32, lines.lines.len() as u32);
+        for p in &stream.points {
+            // over the contours, so it shows where they cross
+            lines.positions.extend([p[0] as f32, p[1] as f32, (p[2] + 2.0 * OVER) as f32]);
+            lines.normals.extend([0.0, 0.0, 1.0]);
+        }
+        for i in 0..stream.points.len() as u32 - 1 {
+            lines.lines.extend([start + i, start + i + 1]);
+        }
+        let element = k as u64 + 1;
+        lines.line_elements.push((element, first, lines.lines.len() as u32 - first));
+        let length: f64 = stream.points.windows(2).map(|p| DVec3::from(p[0]).distance(p[1].into())).sum();
+        lines.props.push((element, serde_json::json!({ "Name": words.streams, "Drains (m²)": stream.area.round(), "Length (m)": round(length) }).to_string()));
+    }
+    let mut water = Layer { name: words.pools.clone(), color: [0.36, 0.62, 0.90], ..Layer::default() };
+    for (k, pool) in pools.iter().enumerate() {
+        let first = water.indices.len() as u32;
+        let mut area = 0.0;
+        for t in &pool.triangles {
+            let wet = bim_civil::drainage::under_water(tin.triangles[*t as usize].map(|i| tin.points[i as usize]), pool.level);
+            if wet.len() < 3 {
+                continue;
+            }
+            let start = water.vertex_count() as u32;
+            for p in &wet {
+                water.positions.extend([p[0] as f32, p[1] as f32, (pool.level + OVER) as f32]);
+                water.normals.extend([0.0, 0.0, 1.0]);
+            }
+            for i in 1..wet.len() as u32 - 1 {
+                water.indices.extend([start, start + i, start + i + 1]);
+                let (a, b, c) = (wet[0], wet[i as usize], wet[i as usize + 1]);
+                area += ((b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])).abs() / 2.0;
+            }
+        }
+        let element = (streams.len() + k) as u64 + 1;
+        water.elements.push((element, first, water.indices.len() as u32 - first));
+        water.props.push((element, serde_json::json!({
+            "Name": words.pools,
+            "Depth (m)": round(pool.depth()),
+            "Water level (m)": round(pool.level + level),
+            "Area (m²)": (area * 10.0).round() / 10.0,
+            "Volume (m³)": (pool.volume * 10.0).round() / 10.0,
+        }).to_string()));
+    }
+    let facts = Rain { streams: streams.len(), pools: pools.len(), volume: pools.iter().map(|p| p.volume).sum() };
+    (Model::new(PathBuf::from(&words.model), "Terrain", vec![lines, water]), facts)
 }
 
 /// A height to the millimetre, for a property.
@@ -188,6 +258,20 @@ pub impl App {
                 let typed = self.gis.terrain.level.trim().replace(',', ".").parse::<f64>().ok().filter(|v| v.is_finite());
                 self.gis.terrain.measured = typed.zip(self.kept_surface()).map(|(level, kept)| (level, kept.tin.volume(level - kept.level)));
             }
+            Message::Rain(l) => {
+                let Some((model, tin, level)) = self.kept_surface().filter(|_| !self.gis.terrain.working).map(|kept| (kept.model, kept.tin.clone(), kept.level)) else { return Task::none() };
+                let words = RainWords {
+                    model: l.text("Regenwater", "Rainwater").to_string(),
+                    streams: l.text("Waterloop", "Water course").to_string(),
+                    pools: l.text("Plas", "Pool").to_string(),
+                };
+                self.gis.terrain.working = true;
+                return rain_task(model, tin, level, words);
+            }
+            Message::Rained(ground, model, rain) => {
+                self.gis.terrain.working = false;
+                self.take_rain(ground, model, rain);
+            }
             Message::Done(done) => {
                 self.gis.terrain.working = false;
                 match done {
@@ -260,6 +344,27 @@ pub impl App {
         self.gis.terrain.note = Some(Note::Loaded(done.facts));
     }
 
+    /// Lays the rain over the surface it was worked out for, in place of that worked out before;
+    /// nothing when that surface was closed in the meantime.
+    fn take_rain(&mut self, ground: u64, model: Arc<Model>, rain: Rain) {
+        let Some(moved) = self.models.iter().find(|entry| entry.model.id == ground).map(|entry| entry.placed.moved) else { return };
+        let before = self.gis.terrain.rain.take().and_then(|(id, _)| self.models.iter().position(|entry| entry.model.id == id));
+        if let Some(i) = before {
+            self.models.remove(i);
+            self.gis.fetched.retain(|id| self.models.iter().any(|entry| entry.model.id == *id));
+            self.reindex_model_layers();
+        }
+        let id = model.id;
+        self.add_model(model);
+        // it goes with the ground: no zero point of its own
+        self.gis.fetched.push(id);
+        if let Some(entry) = self.models.last_mut() {
+            entry.placed.moved = moved;
+        }
+        self.replace_models();
+        self.gis.terrain.rain = Some((id, rain));
+    }
+
     /// The terrain section of the GIS tab.
     fn terrain_section(&self, p: Palette, l: Language) -> Element<'static, AppMessage> {
         let section = |title: &str| text(title.to_uppercase()).size(11).font(crate::app::FONT_BOLD).color(p.group_label);
@@ -318,11 +423,46 @@ pub impl App {
                 rows = rows.push(plain(format!("{} {level:.2} m: {:.0} m³", l.text("Onder", "Below"), volume.below)));
             }
         }
+        // where rain runs over it
+        if self.kept_surface().is_some() {
+            rows = rows.push(
+                button(text(l.text("Waar loopt regenwater heen?", "Where does rain run?")).size(12))
+                    .padding([4, 12])
+                    .style(move |_, s| p.ribbon_button(false, s))
+                    .on_press_maybe(ready.then(|| send(Message::Rain(l)))),
+            );
+            if let Some((_, rain)) = state.rain.as_ref().filter(|(id, _)| self.models.iter().any(|entry| entry.model.id == *id)) {
+                rows = rows.push(plain(format!("{}: {}", l.text("Waterlopen", "Water courses"), rain.streams)));
+                rows = rows.push(plain(format!("{}: {} ({:.1} m³)", l.text("Plassen", "Pools"), rain.pools, rain.volume)));
+                rows = rows.push(note(l.text("Alleen het maaiveld telt: niets zakt weg en er zijn geen kolken of riolen. Plassen vanaf 5 cm diep.", "Only the ground counts: nothing soaks away and there are no gullies or sewers. Pools from 5 cm deep.").to_string()));
+            }
+        }
         rows = rows.push(note(
             l.text("Terrein laden haalt de hoogtes van het maaiveld uit het Actueel Hoogtebestand Nederland (AHN) via PDOK, voor de plek en straal hierboven. Onder gebouwen en water heeft het geen hoogte: daar is het terrein aangevuld vanaf de rand.", "Load terrain fetches the ground heights from the national height model of the Netherlands (AHN) through PDOK, for the place and radius above. Under buildings and water it has no height: there the terrain is filled in from the edge.").to_string(),
         ));
         rows.into()
     }
+}
+
+/// Works out the rain over a surface on a worker thread.
+#[cfg(not(target_arch = "wasm32"))]
+fn rain_task(ground: u64, tin: Arc<Tin>, level: f64, words: RainWords) -> Task<AppMessage> {
+    let (tx, rx) = iced::futures::channel::oneshot::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(rain_model(&tin, level, &words));
+    });
+    Task::perform(rx, move |made| {
+        AppMessage::Gis(crate::gis::Message::Terrain(match made {
+            Ok((model, rain)) => Message::Rained(ground, Arc::new(model), rain),
+            Err(_) => Message::Done(Some(Err("the rain was not worked out".into()))),
+        }))
+    })
+}
+
+#[cfg(target_arch = "wasm32")]
+fn rain_task(ground: u64, tin: Arc<Tin>, level: f64, words: RainWords) -> Task<AppMessage> {
+    let (model, rain) = rain_model(&tin, level, &words);
+    Task::done(AppMessage::Gis(crate::gis::Message::Terrain(Message::Rained(ground, Arc::new(model), rain))))
 }
 
 /// The ground in `bounds` as a surface in the coordinates of `frame`.

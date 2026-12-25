@@ -26,7 +26,19 @@ impl App {
         let file = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         self.status = Status::Saving { file, since: Instant::now() };
         let schema = std::mem::take(&mut self.save_schema);
-        save_task(model, self.document_now(), path, replace, schema)
+        save_task(self.opened_file(), model, self.document_now(), path, replace, schema)
+    }
+
+    /// The IFCX file a save goes into; none for several files together, which are written as one
+    /// new file.
+    pub fn opened_file(&self) -> OpenedFile {
+        if self.models.len() > 1 { Arc::default() } else { self.opened.clone() }
+    }
+
+    /// Keeps the IFCX file `model` was read from, with the project as it is right after opening.
+    fn keep_opened(&mut self, model: &Model, now: Arc<Model>, document: Document) {
+        let opened = model.project.source_text.clone().map(|text| export::ifcx_keep::Opened::new(model.path.clone(), text, now, document));
+        self.opened = Arc::new(std::sync::Mutex::new(opened));
     }
 
     pub fn set_model(&mut self, model: Arc<Model>) {
@@ -58,6 +70,8 @@ impl App {
         // the file with its levels is where the modelled project's history starts
         self.settle_modelled();
         self.adopt_elements(&model);
+        let now = self.model.clone().unwrap_or_else(|| model.clone());
+        self.keep_opened(&model, now, self.document_now());
     }
 
     pub fn add_model(&mut self, model: Arc<Model>) {
@@ -216,7 +230,7 @@ impl App {
         // Build expensive picking data on the existing edge worker before
         // the first wheel event. An edited scene gets its own slot by id.
         let pick = (model.triangle_count() >= 250_000).then(|| Arc::new(std::sync::OnceLock::new()));
-        self.pick_index = pick.clone().map(|slot| (model.id, slot));
+        self.pick_index = Some((model.id, pick.clone().unwrap_or_default()));
         self.nav.wheel = None;
         self.nav.flat = None;
         crate::viewport::render::precompute_edges(&model, pick);
@@ -254,6 +268,7 @@ impl App {
         self.cuts.clear();
         self.cut_epoch += 1;
         self.sheet_pick = None;
+        self.sheet_picks.clear();
         self.cut_edit = None;
         self.view_typing = None;
         self.mark_pick = None;
@@ -261,6 +276,7 @@ impl App {
         self.active_schedule = None;
         self.close_ifc();
         self.schedules.clear();
+        self.own_tables = Default::default();
         self.schedules_pending = false;
         self.open_sheets.clear();
         self.open_drafts.clear();
@@ -446,6 +462,12 @@ impl App {
         }
     }
 
+    /// Whether the file of model `i` was written since it was read and can be read again: not
+    /// the project that is worked in, whose own changes would be lost.
+    pub fn newer_file(&self, i: usize) -> bool {
+        self.models.get(i).is_some_and(|entry| entry.newer && self.modeller.shown != Some(entry.model.id)) && (self.models.len() > 1 || !self.unsaved())
+    }
+
     /// Puts `model`, a new revision of model `i`'s file, in its place: shown or not, moved and
     /// turned as the one it replaces.
     pub fn replace_model(&mut self, i: usize, model: Arc<Model>) {
@@ -459,6 +481,11 @@ impl App {
         entry.placed = placed;
         entry.visible = visible;
         let now = entry.model.file_name();
+        if self.models.len() == 1 {
+            // what the project adds to the new revision (a level of its own) counts as a change
+            let model = entry.model.clone();
+            self.keep_opened(&model, model.clone(), Document::from_model(&model));
+        }
         self.models[i] = entry;
         // the layers of the models after it shift by what the new revision has more or less
         self.reindex_model_layers();

@@ -16,6 +16,61 @@ const MIN_SIZE: f32 = 1e-3;
 /// Handles react this close to the pointer (logical pixels).
 const HANDLE_REACH: f32 = 10.0;
 
+/// What the section box and plane of a view leave of a model, for its parts by the boxes round them.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Cut {
+    pub section: Option<SectionBox>,
+    /// The section plane: its normal, towards what it cuts away, and how far along that it lies
+    /// (world).
+    pub plane: Option<[f32; 4]>,
+    /// Model to world.
+    pub model: Mat4,
+}
+
+impl Cut {
+    /// The face number of the section plane, after the six of the box (two an axis).
+    pub const PLANE: u32 = 6;
+
+    /// From where to where the model box from `min` to `max` reaches along what `along` measures,
+    /// with room for how exact that is.
+    fn reach(&self, min: Vec3, max: Vec3, along: impl Fn(Vec3) -> f32) -> (f32, f32) {
+        let (lo, hi, far) = (0..8).fold((f32::INFINITY, f32::NEG_INFINITY, 0.0_f32), |(lo, hi, far), k| {
+            let corner = Vec3::new(if k & 1 == 0 { min.x } else { max.x }, if k & 2 == 0 { min.y } else { max.y }, if k & 4 == 0 { min.z } else { max.z });
+            let world = self.model.transform_point3(corner);
+            let at = along(world);
+            (lo.min(at), hi.max(at), far.max(world.abs().max_element()))
+        });
+        let room = far * 4e-6 + 1e-5;
+        (lo - room, hi + room)
+    }
+
+    /// Whether something of the model box from `min` to `max` may be left.
+    pub fn leaves(&self, min: Vec3, max: Vec3) -> bool {
+        self.section.is_none_or(|s| self.in_box(&s, min, max)) && self.plane.is_none_or(|p| self.reach(min, max, |w| w.dot(Vec3::new(p[0], p[1], p[2]))).0 <= p[3])
+    }
+
+    fn in_box(&self, s: &SectionBox, min: Vec3, max: Vec3) -> bool {
+        (0..3).all(|axis| {
+            let (lo, hi) = self.reach(min, max, |w| s.to_local(w)[axis]);
+            lo <= s.max[axis] && hi >= s.min[axis]
+        })
+    }
+
+    /// Whether `face` may cut through the model box from `min` to `max`: a closed body it does not
+    /// cut has nothing to fill there.
+    pub fn crosses(&self, face: u32, min: Vec3, max: Vec3) -> bool {
+        let across = |(lo, hi): (f32, f32), at: f32| lo <= at && hi >= at;
+        if face == Self::PLANE {
+            return self.plane.is_some_and(|p| across(self.reach(min, max, |w| w.dot(Vec3::new(p[0], p[1], p[2]))), p[3]));
+        }
+        let axis = (face / 2) as usize;
+        self.section.is_some_and(|s| {
+            let at = if face % 2 == 1 { s.max[axis] } else { s.min[axis] };
+            across(self.reach(min, max, |w| s.to_local(w)[axis]), at) && self.in_box(&s, min, max)
+        })
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SectionBox {
     /// Limits in the frame of the box: the world turned by −`turn` about the vertical through
@@ -708,6 +763,33 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cut_leaves_what_it_reaches_and_crosses_what_lies_on_a_face() {
+        let quarter = std::f32::consts::FRAC_PI_4;
+        let of = |turn: f32, model: Mat4| Cut { section: Some(SectionBox { min: Vec3::ZERO, max: Vec3::new(4.0, 2.0, 3.0), turn, pivot: Vec3::ZERO }), plane: None, model };
+        let unit = |x: f32, y: f32, z: f32| (Vec3::new(x, y, z), Vec3::new(x + 1.0, y + 1.0, z + 1.0));
+        let cut = of(0.0, Mat4::IDENTITY);
+        let faces = |cut: &Cut, (min, max): (Vec3, Vec3)| (0..=Cut::PLANE).filter(|f| cut.crosses(*f, min, max)).collect::<Vec<_>>();
+        // within it, through one side, through a corner, beside it, and in line with a side but past it
+        assert!(cut.leaves(unit(1.0, 0.5, 1.0).0, unit(1.0, 0.5, 1.0).1) && faces(&cut, unit(1.0, 0.5, 1.0)).is_empty());
+        assert_eq!(faces(&cut, unit(3.5, 0.5, 1.0)), [1]);
+        assert_eq!(faces(&cut, unit(-0.5, 1.5, 2.5)), [0, 3, 5]);
+        for beside in [unit(5.0, 0.5, 1.0), unit(1.0, -2.0, 1.0), unit(3.5, 5.0, 1.0)] {
+            assert!(!cut.leaves(beside.0, beside.1) && faces(&cut, beside).is_empty());
+        }
+        // a face that just touches counts: too much is drawn sooner than too little
+        assert_eq!(faces(&cut, unit(4.0, 0.5, 1.0)), [1]);
+        // turned, and with a model that is moved
+        let turned = of(quarter, Mat4::IDENTITY);
+        assert!(turned.leaves(unit(1.5, 1.5, 1.0).0, unit(1.5, 1.5, 1.0).1) && !turned.leaves(unit(3.0, -1.0, 1.0).0, unit(3.0, -1.0, 1.0).1));
+        let moved = of(0.0, Mat4::from_translation(Vec3::new(10.0, 0.0, 0.0)));
+        assert_eq!(faces(&moved, unit(-6.5, 0.5, 1.0)), [1]);
+        // the plane alone: what lies past it goes
+        let plane = Cut { section: None, plane: Some([0.0, 0.0, 1.0, 1.5]), model: Mat4::IDENTITY };
+        assert_eq!((faces(&plane, unit(0.0, 0.0, 1.0)), faces(&plane, unit(0.0, 0.0, 0.0))), (vec![Cut::PLANE], vec![]));
+        assert!(plane.leaves(unit(0.0, 0.0, 1.0).0, unit(0.0, 0.0, 1.0).1) && !plane.leaves(unit(0.0, 0.0, 2.0).0, unit(0.0, 0.0, 2.0).1));
+    }
 
     #[test]
     fn a_plane_on_a_face_cuts_the_side_it_faces() {

@@ -95,6 +95,8 @@ impl App {
             points.edits.goto(layers, steps);
             points.picked = Default::default();
         });
+        // what the step was said to have done no longer holds
+        self.status = crate::app::Status::Ready;
     }
 }
 

@@ -1,0 +1,14 @@
+[package]
+name = "bim-projection"
+version = "0.1.0"
+description = "Headless drawing projection: cuts, visible and covered edges and cut faces of a model's triangles"
+authors = ["Open BIM Suite Contributors"]
+license = "LGPL-3.0-or-later"
+edition = "2021"
+rust-version = "1.96"
+repository = "https://github.com/OpenAEC-Foundation/open-bim-suite"
+publish = false
+
+[dependencies]
+# Vectors (MIT OR Apache-2.0)
+glam = "0.30"

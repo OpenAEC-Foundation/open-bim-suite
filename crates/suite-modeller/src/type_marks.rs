@@ -112,6 +112,8 @@ impl TypeProvider for Texts {
             _ => return None,
         }
         app.document.set_text_type(t);
+        // (labels take their letters from it too)
+        app.tag_plans();
         Some(id.to_string())
     }
 }
@@ -343,4 +345,79 @@ impl TypeProvider for Grids {
     }
 }
 
+/// The titles of the views on a sheet.
+pub struct ViewTitles;
 
+impl ViewTitles {
+    fn of<'s>(s: &'s Subject) -> Option<(&'s str, usize)> {
+        match s {
+            Subject::Mark(Mark::ViewTitle(sheet, k)) => Some((sheet, *k)),
+            _ => None,
+        }
+    }
+    fn get(app: &App, id: &str) -> Option<crate::document::ViewTitleType> {
+        app.document.view_title_types().iter().find(|t| t.name == id).cloned()
+    }
+}
+
+impl TypeProvider for ViewTitles {
+    fn category(&self, s: &Subject) -> Option<String> {
+        Self::of(s).map(|_| "text".to_string())
+    }
+    fn options(&self, app: &App, _: &str, _: Language) -> Vec<Choice> {
+        choices(app.document.view_title_types().iter().map(|t| (t.name.clone(), t.name.clone())))
+    }
+    fn current(&self, app: &App, s: &Subject) -> Option<String> {
+        let (sheet, k) = Self::of(s)?;
+        let view = app.document.sheet(sheet)?.views.get(k)?;
+        // (a caption a drawing gives itself is of no type until it gets one)
+        app.document.placed_caption(view).is_none().then(|| app.document.view_title_type_of(view).name.clone())
+    }
+    fn retype(&self, _: &App, s: &Subject, id: &str) -> Option<Retyped> {
+        let (sheet, k) = Self::of(s)?;
+        let (sheet, id) = (sheet.to_string(), id.to_string());
+        Some(Retyped::Mark(Box::new(move |app| {
+            app.document.set_placed_title_type(&sheet, k, &id);
+        })))
+    }
+    fn duplicable(&self, app: &App, id: &str) -> bool {
+        Self::get(app, id).is_some()
+    }
+    fn duplicate(&self, app: &mut App, id: &str, _: Language) -> Option<String> {
+        let mut copy = Self::get(app, id)?;
+        let taken: Vec<String> = app.document.view_title_types().iter().map(|t| t.name.clone()).collect();
+        copy.name = copy_name(id, &taken);
+        let name = copy.name.clone();
+        app.document.set_view_title_type(copy);
+        Some(name)
+    }
+    fn deletable(&self, app: &App, id: &str) -> bool {
+        id != STANDARD_TYPE && self.duplicable(app, id)
+    }
+    fn delete(&self, app: &mut App, id: &str) -> bool {
+        app.document.remove_view_title_type(id)
+    }
+    fn fields(&self, app: &App, id: &str, l: Language) -> Vec<TypeField> {
+        let Some(t) = Self::get(app, id) else { return Vec::new() };
+        let field = |key, label: &str, value: f64| TypeField { key, label: label.to_string(), value: shown(value), editable: true };
+        vec![
+            name_field(l, id),
+            field("size", l.text("Hoogte naam [mm op papier]", "Height of the name [mm on paper]"), t.size * 1000.0),
+            field("scale_size", l.text("Hoogte schaal [mm op papier; 0: geen]", "Height of the scale [mm on paper; 0: none]"), t.scale_size * 1000.0),
+            field("line", l.text("Lijn onder de naam [mm; 0: geen]", "Line under the name [mm; 0: none]"), t.line),
+        ]
+    }
+    fn set_field(&self, app: &mut App, id: &str, key: &str, value: &str) -> Option<String> {
+        let mut t = Self::get(app, id)?;
+        let or_none = || value.trim().replace(',', ".").parse::<f64>().ok().filter(|v| v.is_finite() && *v >= 0.0);
+        match key {
+            "name" => return app.document.rename_view_title_type(id, value).then(|| value.trim().to_string()),
+            "size" => t.size = metres(value)?,
+            "scale_size" => t.scale_size = or_none()? / 1000.0,
+            "line" => t.line = or_none()?,
+            _ => return None,
+        }
+        app.document.set_view_title_type(t);
+        Some(id.to_string())
+    }
+}

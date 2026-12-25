@@ -173,6 +173,7 @@ pub struct Text2d {
     /// A specified font family uses nominal em height, in drawing units.
     pub family: Option<Arc<str>>,
     pub bold: bool,
+    pub italic: bool,
     pub color: Option<[u8; 3]>,
     pub pen: Pen,
     pub at: [f64; 2],
@@ -213,6 +214,8 @@ pub struct Dim2d {
     pub value: f64,
     pub offset: f64,
     pub text_height: f64,
+    /// How far its figure was moved along the line from the middle (units).
+    pub shift: f64,
     /// End marks and witness line spacing in paper metres.
     pub style: crate::document::DimensionStyle,
 }
@@ -243,9 +246,15 @@ impl Dim2d {
         for (q, mark) in self.witnesses.into_iter().zip([a,b]).skip(usize::from(!self.first_witness)) {
             let distance = (mark[0] - q[0]) * n[0] + (mark[1] - q[1]) * n[1];
             let side = if distance < 0.0 { -1.0 } else { 1.0 };
-            lines.push([add(q, n, side * gap.min(distance.abs())), add(mark, n, side * extension)]);
+            if self.style.witness_lines {
+                lines.push([add(q, n, side * gap.min(distance.abs())), add(mark, n, side * extension)]);
+            } else {
+                lines.push([add(mark, n, -extension), add(mark, n, extension)]);
+            }
         }
-        lines.push([a,b]);
+        // on past its ends as far as its style says, and under a figure that was moved off it
+        let (low, high) = self.reach();
+        lines.push([add(a, u, low), add(a, u, high)]);
         use crate::document::Tick;
         for (q, inward) in [(a, 1.0), (b, -1.0)].into_iter().skip(usize::from(!self.first_witness)) {
             match self.style.tick {
@@ -259,10 +268,48 @@ impl Dim2d {
                     let (l, r) = (add(back, n, tick * 0.27), add(back, n, -tick * 0.27));
                     lines.extend([[q, l], [l, r], [r, q]]);
                 }
+                Tick::Ring => {
+                    let at = |k: usize| {
+                        let (sin, cos) = (std::f64::consts::TAU * k as f64 / BUBBLE_SIDES as f64).sin_cos();
+                        [q[0] + cos * tick / 2.0, q[1] + sin * tick / 2.0]
+                    };
+                    lines.extend((0..BUBBLE_SIDES).map(|k| [at(k), at(k + 1)]));
+                }
                 Tick::None => {}
             }
         }
         lines
+    }
+
+    /// Where along `from` → `to` its line begins and ends (units from `from`).
+    fn reach(&self) -> (f64, f64) {
+        let over = self.style.overshoot * self.units_per_paper_metre;
+        let run = (self.to[0] - self.from[0]).hypot(self.to[1] - self.from[1]);
+        if self.shift == 0.0 {
+            return (-over, run + over);
+        }
+        let (middle, half) = (run / 2.0 + self.shift, self.figure_width() / 2.0);
+        ((-over).min(middle - half), (run + over).max(middle + half))
+    }
+
+    /// How wide its figure is (units), by its typeface where that is known.
+    pub fn figure_width(&self) -> f64 {
+        let text = self.style.figure(self.value);
+        match self.style.label_family() {
+            Some(family) => crate::signs::em_width(&text, &family, false, false) * self.text_height,
+            None => text.chars().count() as f64 * self.text_height * CHARACTER,
+        }
+    }
+
+    /// What of the drawing is left out behind its figure, for a style that asks for it.
+    pub fn behind(&self) -> Option<Vec<[f64; 2]>> {
+        if !(self.style.opaque && self.style.aligned_text) {
+            return None;
+        }
+        let label = self.label();
+        let (sin, cos) = label.angle.sin_cos();
+        let (half, low, high) = (self.figure_width() / 2.0, -0.25 * label.height, 1.08 * label.height);
+        Some([(-half, low), (half, low), (half, high), (-half, high)].map(|(x, y)| [label.at[0] + x * cos - y * sin, label.at[1] + x * sin + y * cos]).to_vec())
     }
 
     /// Its text: the value in whole millimetres, level and centred beside the line, clear of it
@@ -273,16 +320,17 @@ impl Dim2d {
         let h = self.text_height;
         let w = text.chars().count() as f64 * h * CHARACTER;
         let clear = n[0].abs() * w / 2.0 + n[1].abs() * h / 2.0 + self.units_per_paper_metre * 0.0015;
-        let middle = [(self.from[0] + self.to[0]) / 2.0, (self.from[1] + self.to[1]) / 2.0];
+        let along = self.axes().map_or([1.0, 0.0], |(u, _)| u);
+        let middle = add([(self.from[0] + self.to[0]) / 2.0, (self.from[1] + self.to[1]) / 2.0], along, self.shift);
         let angle = self.style.label_angle(self.to[0]-self.from[0], self.to[1]-self.from[1]);
         let at = if self.style.aligned_text {
             let (sin, cos) = angle.sin_cos();
-            add(add(middle, n, self.offset), [-sin,cos], crate::document::DimensionStyle::ALIGNED_LABEL_GAP * self.units_per_paper_metre)
+            add(add(middle, n, self.offset), [-sin,cos], self.style.label_gap * self.units_per_paper_metre)
         } else {
             let centre = add(middle, n, self.offset + clear);
             [centre[0], centre[1]-h/2.]
         };
-        Text2d { family: self.style.label_family(), bold: false, color: None, pen: Pen::Dimension, at, height: h, text, align: Align::Center, angle }
+        Text2d { family: self.style.label_family(), bold: false, italic: false, color: None, pen: Pen::Dimension, at, height: h, text, align: Align::Center, angle }
     }
 }
 
@@ -294,9 +342,35 @@ pub struct Datum2 {
     pub a: [f64; 2],
     pub b: [f64; 2],
     pub level: Option<f64>,
-    /// A grid line has a bubble at `b` only: it stands upright in a section or an elevation, where
-    /// its bubble is over the building.
-    pub one_head: bool,
+    /// The points a curved grid line runs through between its ends; empty for a straight one.
+    pub via: Vec<[f64; 2]>,
+    /// The ends (`a`, `b`) of a grid line without a bubble. One that stands upright in a section or
+    /// an elevation has its bubble at `b` only, over the building.
+    pub bare: [bool; 2],
+}
+
+impl Datum2 {
+    /// The points it is drawn through.
+    pub fn points(&self) -> Vec<[f64; 2]> {
+        std::iter::once(self.a).chain(self.via.iter().copied()).chain([self.b]).collect()
+    }
+
+    /// The same, a grid line `past` further on at each end that has a bubble.
+    pub fn extended(&self, past: f64) -> Vec<[f64; 2]> {
+        let mut points = self.points();
+        if self.level.is_some() {
+            return points;
+        }
+        let last = points.len() - 1;
+        for (end, next, bare) in [(0, 1, self.bare[0]), (last, last - 1, self.bare[1])] {
+            let (dx, dy) = (points[end][0] - points[next][0], points[end][1] - points[next][1]);
+            let run = dx.hypot(dy);
+            if !bare && run > 1e-9 {
+                points[end] = [points[end][0] + dx / run * past, points[end][1] + dy / run * past];
+            }
+        }
+        points
+    }
 }
 
 /// `grid` with its dashes made to fit a line `length` millimetres of paper long: it begins and
@@ -341,6 +415,31 @@ pub struct Drawing2d {
     pub dimensions: Vec<Dim2d>,
 }
 
+impl Datum2 {
+    /// The room its bubbles take on paper, or its name when it is a level that says its height as
+    /// `label` gives it: points of the view, and how far it reaches from there.
+    pub fn reaches(&self, label: &dyn Fn(f64) -> String) -> Vec<crate::sheet_layout::Reach> {
+        use crate::sheet_layout::Reach;
+        let (dx, dy) = (self.b[0] - self.a[0], self.b[1] - self.a[1]);
+        let run = dx.hypot(dy);
+        if run <= 0.0 {
+            return Vec::new();
+        }
+        if let Some(z) = self.level {
+            let long = TEXT * 0.6 + format!("{} {}", self.name, label(z)).chars().count() as f64 * TEXT * CHARACTER;
+            let right = if self.a[0] > self.b[0] { self.a } else { self.b };
+            return vec![Reach { at: right, paper: [0.0, TEXT, long, TEXT] }];
+        }
+        let u = [dx / run, dy / run];
+        [(self.a, [-u[0], -u[1]]), (self.b, u)]
+            .into_iter()
+            .zip(self.bare)
+            .filter(|(_, bare)| !bare)
+            .map(|((at, out), _)| Reach { at, paper: [BUBBLE - out[0] * BUBBLE, BUBBLE - out[1] * BUBBLE, BUBBLE + out[0] * BUBBLE, BUBBLE + out[1] * BUBBLE] })
+            .collect()
+    }
+}
+
 impl Drawing2d {
     /// Draws grid lines and levels as the view's tab shows them: a grid with a bubble and its name
     /// past both ends, a level with its name and height past its right end.
@@ -350,16 +449,23 @@ impl Drawing2d {
         let unit = 1.0 / self.paper_per_unit();
         let (r, h) = (BUBBLE * unit, TEXT * unit);
         for d in datums {
-            let (dx, dy) = (d.b[0] - d.a[0], d.b[1] - d.a[1]);
-            let run = dx.hypot(dy);
-            if run <= 0.0 {
-                continue;
+            let points = d.points();
+            let way = |p: [f64; 2], q: [f64; 2]| {
+                let (dx, dy) = (q[0] - p[0], q[1] - p[1]);
+                let run = dx.hypot(dy);
+                (run > 0.0).then(|| ([dx / run, dy / run], run))
+            };
+            let run: f64 = points.windows(2).filter_map(|w| way(w[0], w[1])).map(|(_, run)| run).sum();
+            // the way it leaves its first end, and the way it comes to its last
+            let (Some((u, _)), Some((w, _))) = (way(points[0], points[1]), way(points[points.len() - 2], points[points.len() - 1])) else { continue };
+            let fitted = fitted_dashes(grid, run / unit * 1000.0);
+            let mut phase = 0.0;
+            for pair in points.windows(2) {
+                self.dashed(Pen::Grids, pair[0], pair[1], &fitted, unit / 1000.0, &mut phase);
             }
-            let u = [dx / run, dy / run];
-            self.dashed(Pen::Grids, d.a, d.b, &fitted_dashes(grid, run / unit * 1000.0), unit / 1000.0, &mut 0.0);
             match d.level {
                 None => {
-                    for (end, out) in [(d.a, [-u[0], -u[1]]), (d.b, u)].into_iter().skip(usize::from(d.one_head)) {
+                    for (end, out, _) in [(d.a, [-u[0], -u[1]], d.bare[0]), (d.b, w, d.bare[1])].into_iter().filter(|(_, _, bare)| !bare) {
                         let c = add(end, out, r);
                         let point = |k: usize| {
                             let t = std::f64::consts::TAU * k as f64 / BUBBLE_SIDES as f64;
@@ -368,14 +474,14 @@ impl Drawing2d {
                         for k in 0..BUBBLE_SIDES {
                             self.line_as(Pen::Grids, point(k), point(k + 1), grid);
                         }
-                        self.texts.push(Text2d { family: None, bold: false, color: None, pen: Pen::Grids, at: [c[0], c[1] - h / 2.0], height: h, text: d.name.clone(), align: Align::Center, angle: 0.0 });
+                        self.texts.push(Text2d { family: None, bold: false, italic: false, color: None, pen: Pen::Grids, at: [c[0], c[1] - h / 2.0], height: h, text: d.name.clone(), align: Align::Center, angle: 0.0 });
                     }
                 }
                 Some(z) => {
                     let label = format!("{} {}", d.name, label(z));
                     let gap = h * 0.6;
                     let right = if d.a[0] > d.b[0] { add(d.a, [-u[0], -u[1]], gap) } else { add(d.b, u, gap) };
-                    self.texts.push(Text2d { family: None, bold: false, color: None, pen: Pen::Grids, at: [right[0], right[1] - h / 2.0], height: h, text: label, align: Align::Left, angle: 0.0 });
+                    self.texts.push(Text2d { family: None, bold: false, italic: false, color: None, pen: Pen::Grids, at: [right[0], right[1] - h / 2.0], height: h, text: label, align: Align::Left, angle: 0.0 });
                 }
             }
         }
@@ -528,7 +634,7 @@ impl Drawing2d {
     }
 
     fn turned_text(&mut self, at: [f64; 2], height: f64, text: impl Into<String>, align: Align, angle: f64) {
-        self.texts.push(Text2d { family: None, bold: false, color: None, pen: Pen::Text, at, height, text: text.into(), align, angle });
+        self.texts.push(Text2d { family: None, bold: false, italic: false, color: None, pen: Pen::Text, at, height, text: text.into(), align, angle });
     }
 
     /// The regions of a view filled in one colour that are no model: drawn first, so the cut faces'
@@ -540,8 +646,74 @@ impl Drawing2d {
         }
     }
 
+    /// Nothing drawn of the view since line `from` shows within this convex outline.
+    fn mask(&mut self, points: Vec<[f64; 2]>, from: usize) {
+        let (lo, hi) = points.iter().fold(([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]), |(lo, hi), p| ([lo[0].min(p[0]), lo[1].min(p[1])], [hi[0].max(p[0]), hi[1].max(p[1])]));
+        let clear = |l: &Line2d| (0..2).any(|i| l.a[i].max(l.b[i]) < lo[i] || l.a[i].min(l.b[i]) > hi[i]);
+        let (mut more, mut gone) = (Vec::new(), Vec::new());
+        for (k, line) in self.lines.iter_mut().enumerate().skip(from).filter(|(_, l)| !clear(l)) {
+            let mut pieces = crate::signs::outside(line.a, line.b, &points).into_iter();
+            match pieces.next() {
+                Some((a, b)) => (line.a, line.b) = (a, b),
+                None => gone.push(k),
+            }
+            more.extend(pieces.map(|(a, b)| Line2d { a, b, ..line.clone() }));
+        }
+        for k in gone.into_iter().rev() {
+            self.lines.remove(k);
+        }
+        self.lines.extend(more);
+        self.polygons.push(Polygon2d { points, color: [255; 3] });
+    }
+
+    /// The signs of a view, and its grid lines and levels where the view says how those look;
+    /// `from` is the first line of the view, `dims` its first dimension.
+    #[allow(clippy::too_many_arguments)]
+    fn view_signs(&mut self, doc: &Document, view: &str, scale: f64, datums: &[Datum2], to: &dyn Fn([f64; 2]) -> [f64; 2], from: usize, dims: usize) {
+        use crate::signs::Op;
+        let unit = to([1.0, 0.0])[0] - to([0.0, 0.0])[0];
+        for op in crate::signs::art(doc, view, scale, datums) {
+            match op {
+                Op::Mask(points) => self.mask(points.into_iter().map(to).collect(), from),
+                Op::Area(points, color) => self.polygons.push(Polygon2d { points: points.into_iter().map(to).collect(), color }),
+                Op::Line(a, b, width, color) => self.lines.push(Line2d { pen: Pen::Detail, a: to(a), b: to(b), width, color: Some(color) }),
+                Op::Text(t) => self.texts.push(Text2d { at: to(t.at), height: t.height * unit, ..t }),
+            }
+        }
+        for behind in self.dimensions[dims..].iter().filter_map(Dim2d::behind).collect::<Vec<_>>() {
+            self.mask(behind, from);
+        }
+        if doc.clears_texts(view) {
+            let room = doc.marks_crop(view);
+            for n in doc.view_notes(view).unwrap_or(&[]).iter().chain(doc.view_tags(view)).filter(|n| !n.level && crop_segment(n.at, n.at, room).is_some()) {
+                for corners in n.rooms(n.size * scale) {
+                    self.mask(corners.map(|[x, y]| to([n.at[0] + x, n.at[1] + y])).to_vec(), from);
+                }
+            }
+        }
+    }
+
+    /// The regions and the masks drawn on a view, under the lines drawn on it: a region in the
+    /// grey its ink gives, a mask over what the view drew since line `from`.
+    fn view_regions(&mut self, doc: &Document, view: &str, to: &dyn Fn([f64; 2]) -> [f64; 2], from: usize) {
+        use crate::document::ShapeKind;
+        for shape in doc.view_shapes(view).iter().filter(|s| s.kind.fills()) {
+            let Some(lines) = doc.view_lines(view).get(shape.run()).filter(|l| l.len() > 2) else { continue };
+            let points: Vec<[f64; 2]> = lines.iter().map(|l| to(l[0])).collect();
+            if shape.kind == ShapeKind::Region {
+                self.polygons.push(Polygon2d { points, color: [174; 3] });
+                continue;
+            }
+            // (what lies behind is cut off by one convex piece at a time)
+            let flat: Vec<f64> = points.iter().flatten().copied().collect();
+            for t in earcutr::earcut(&flat, &[], 2).unwrap_or_default().chunks_exact(3) {
+                self.mask(t.iter().map(|k| points[*k]).collect(), from);
+            }
+        }
+    }
+
     fn view_details(&mut self, doc: &Document, view: &str, to: &dyn Fn([f64; 2]) -> [f64; 2]) {
-        let crop = doc.view_marks(view).and_then(|(_, crop)| crop);
+        let crop = doc.marks_crop(view);
         let pens = doc.detail_pens(view);
         let lines = doc.view_lines(view).iter().chain(doc.view_symbols(view));
         for (index, &[a, b]) in lines.enumerate() {
@@ -582,7 +754,7 @@ impl Drawing2d {
     /// of the view's drawing per paper metre (its scale), drawn as `rules` say.
     /// `to` keeps lengths but for that scale (it moves, turns and scales alike both ways).
     #[allow(clippy::too_many_arguments)]
-    fn view(&mut self, cut: Option<&Cut>, crop: Option<([f64; 2], [f64; 2])>, marks: (&[Dimension], &[Note]), doc: &Document, to: &dyn Fn([f64; 2]) -> [f64; 2], unit: f64, per_metre: f64, rules: &Rules) {
+    fn view(&mut self, cut: Option<&Cut>, crop: Option<([f64; 2], [f64; 2])>, marks: (&[Dimension], &[Note], Option<([f64; 2], [f64; 2])>), doc: &Document, to: &dyn Fn([f64; 2]) -> [f64; 2], unit: f64, per_metre: f64, rules: &Rules) {
         if let Some(cut) = cut {
             // the hatch lines of the cut faces, at least 0.7 mm apart on paper, where the view's
             // kind of drawing hatches what is cut
@@ -612,9 +784,14 @@ impl Drawing2d {
             for segments in [&cut.hidden, &cut.faint_hidden] {
                 self.stroked(Pen::Beyond, segments, crop, to, &rules.hidden, per_mm);
             }
-            let inked = cut.inked.iter().map(|i| (if i.cut { Pen::Cut } else { Pen::Beyond }, &i.lines));
-            for (pen, segments) in [(Pen::Beyond, &cut.faint_below), (Pen::Beyond, &cut.faint_segments), (Pen::Beyond, &cut.below), (Pen::Cut, &cut.segments)].into_iter().chain(inked) {
+            for (pen, segments) in [(Pen::Beyond, &cut.faint_below), (Pen::Beyond, &cut.faint_segments), (Pen::Beyond, &cut.below), (Pen::Cut, &cut.segments)] {
                 self.stroked(pen, segments, crop, to, if pen == Pen::Cut { &rules.cut } else { &rules.beyond }, per_mm);
+            }
+            // those with a pen of their own, as wide as on screen
+            for inked in &cut.inked {
+                let (pen, plain) = if inked.cut { (Pen::Cut, &rules.cut) } else { (Pen::Beyond, &rules.beyond) };
+                let stroke = Drawn { width: f64::from(inked.ink.wide(plain.width as f32, inked.cut)), ..plain.clone() };
+                self.stroked(pen, &inked.lines, crop, to, &stroke, per_mm);
             }
         }
         if let Some(cut) = cut {
@@ -622,23 +799,27 @@ impl Drawing2d {
             for round in cut.rounds.iter().filter(|r| r.within(crop)) {
                 let across = f64::from(round.radius) * per_metre * 1000.0;
                 let stroke = Drawn { width: rules.cut.width.min(across / 2.0), ..rules.cut.clone() };
+                if cut.dots {
+                    let points = round.lines().into_iter().map(|[a, _]| to(a)).collect();
+                    self.polygons.push(Polygon2d { points, color: rules.cut.colour.unwrap_or_default() });
+                }
                 for [a, b] in round.lines() {
                     self.line_as(Pen::Cut, to(a), to(b), &stroke);
                 }
             }
         }
-        let (dimensions, notes) = marks;
+        let (dimensions, notes, room) = marks;
         for d in dimensions {
             let style = doc.dimension_style(d.style);
             let height = if style.label_family().is_some() { style.paper_font_size() } else { rules.text };
             for (i, (actual, [a,b])) in d.intervals().enumerate() {
-                self.dimensions.push(Dim2d { first_witness: i == 0, from: to(a), to: to(b), witnesses: actual.map(to), units_per_paper_metre: unit,
+                self.dimensions.push(Dim2d { first_witness: i == 0, from: to(a), to: to(b), witnesses: actual.map(to), units_per_paper_metre: unit, shift: d.figure_shift(i) * unit,
                     value: d.interval_value(a,b,doc.dimension_style(d.style)), offset: d.paper_offset() * unit,
                     style: style.clone(), text_height: height * unit });
             }
         }
         for n in notes {
-            if crop_segment(n.at, n.at, crop).is_none() { continue; }
+            if crop_segment(n.at, n.at, room).is_none() { continue; }
             let align = match n.align {
                 crate::document::Align::Left => Align::Left,
                 crate::document::Align::Center => Align::Center,
@@ -660,7 +841,7 @@ impl Drawing2d {
             for (k, row) in n.text.lines().enumerate().filter(|(_, row)| !row.trim().is_empty()) {
                 let down = k as f64 * height * unit * 1.3;
                 let at = [at[0] + sin * down, at[1] - cos * down];
-                self.texts.push(Text2d { family: family.clone(), bold: n.face.bold, color: n.face.color, pen: Pen::Text, at, height: height * unit, text: row.to_string(), align, angle: n.angle });
+                self.texts.push(Text2d { family: family.clone(), bold: n.face.bold, italic: n.face.italic, color: n.face.color, pen: Pen::Text, at, height: height * unit, text: row.to_string(), align, angle: n.angle });
             }
         }
     }
@@ -734,9 +915,14 @@ pub fn plan_sections(doc: &Document, path: &str) -> Vec<(String, [f64; 2], [f64;
     plan_section_marks(doc, path).into_iter().map(|(_, mark, a, b)| (mark, a, b)).collect()
 }
 
+/// What the drawings of elements are called before the element's name: a view of an older version
+/// says only by this that it is one.
+pub const DRAWING_WORDS: [&str; 4] = ["Wapeningstekening", "Reinforcement drawing", "Elementtekening", "Element drawing"];
+
 /// The same, each with the place of its section among the document's sections. A plan shows all
-/// but those of one element's or one assembly's own drawing, unless it names the ones it shows
-/// (`section_marks` in its presentation); an elevation those it names.
+/// but those of one element's or one assembly's own drawing and the details of a section, which the
+/// section's own frame points at, unless it names the ones it shows (`section_marks` in its
+/// presentation); an elevation those it names.
 pub fn plan_section_marks(doc: &Document, path: &str) -> Vec<(usize, String, [f64; 2], [f64; 2])> {
     if let Some(view) = doc.section(path) {
         return elevation_section_marks(doc, view);
@@ -747,7 +933,11 @@ pub fn plan_section_marks(doc: &Document, path: &str) -> Vec<(usize, String, [f6
     let show = marks.as_bool().or_else(|| sections.map(|_| true))
         .unwrap_or_else(|| plan.drawing.as_deref() != Some("pile-plan") && !doc.view_is_schedule(path));
     if !show { return Vec::new(); }
-    doc.sections().iter().enumerate().filter(|(_, s)| s.is_upright() && (sections.is_some() || s.presentation["element"].is_null())).filter_map(|(k, s)| {
+    // a detail stands on the very line of the section it is of: marked too, their letters would
+    // stand on each other
+    let framed: Vec<(&str, _)> = doc.sections().iter().flat_map(|of| doc.view_signs(&of.path).iter().filter(|s| s["kind"] == "callout").filter_map(|s| Some((s["view"].as_str()?, (of.from, of.to))))).collect();
+    let detail = |s: &crate::document::SectionView| framed.iter().any(|(path, line)| *path == s.path && *line == (s.from, s.to));
+    doc.sections().iter().enumerate().filter(|(_, s)| s.is_upright() && s.presentation["dependent"].is_null() && (sections.is_some() || s.presentation["element"].is_null() && !detail(s) && !DRAWING_WORDS.iter().any(|w| s.name.starts_with(w)))).filter_map(|(k, s)| {
         if sections.is_some_and(|paths| !paths.iter().any(|p| p.as_str() == Some(s.path.as_str()))) {
             return None;
         }
@@ -793,7 +983,8 @@ fn elevation_section_marks(doc: &Document, view: &crate::document::SectionView) 
 
 /// The dimensions and texts of a view.
 fn marks<'a>(doc: &'a Document, path: &str) -> (&'a [Dimension], Vec<Note>, Option<([f64; 2], [f64; 2])>) {
-    let (dimensions, crop) = doc.view_marks(path).unwrap_or((&[], None));
+    let crop = doc.view_marks(path).and_then(|(_, crop)| crop);
+    let dimensions = doc.view_dimensions(path);
     // its own texts, then what the model says on it by itself (the names of its spaces)
     (dimensions, doc.view_notes(path).unwrap_or(&[]).iter().chain(doc.view_tags(path)).cloned().collect(), crop)
 }
@@ -808,15 +999,26 @@ pub fn drawn_scale(doc: &Document, path: &str) -> f64 {
 /// and texts, at the scale of the first sheet it is placed on (else its own), cut back to its
 /// crop and drawn as `rules` say.
 pub fn view_drawing(doc: &Document, path: &str, cut: &Cut, rules: &Rules) -> Option<Drawing2d> {
+    view_drawing_with(doc, path, cut, rules, &[])
+}
+
+/// The same with the view's grid lines and levels.
+pub fn view_drawing_with(doc: &Document, path: &str, cut: &Cut, rules: &Rules, datums: &[Datum2]) -> Option<Drawing2d> {
     let name = doc.view_name(path)?.to_string();
     let scale = drawn_scale(doc, path);
     let (dimensions, notes, crop) = marks(doc, path);
     let mut d = Drawing2d { polygons: Vec::new(), images: Vec::new(), name, space: Space::Model { scale }, paper: None, lines: Vec::new(), texts: Vec::new(), dimensions: Vec::new() };
     if let Some(photo) = doc.plan(path).and_then(|p| p.orthophoto.as_ref()) { d.images.extend(photo.image.placed(crop, |q| q)); }
+    d.images.extend(cut.shade.iter().filter_map(|i| i.placed(crop, |q| q)));
     d.images.extend(doc.view_images(path).iter().filter_map(|i| i.placed(crop, |q| q)));
     d.view_fills(doc, path, &|q| q);
-    d.view(Some(cut), crop, (dimensions, &notes), doc, &|q| q, scale, scale, rules);
+    d.view(Some(cut), crop, (dimensions, &notes, doc.marks_crop(path)), doc, &|q| q, scale, scale, rules);
+    d.view_regions(doc, path, &|q| q, 0);
     d.view_details(doc, path, &|q| q);
+    if !crate::signs::has_look(doc, path) {
+        d.datums(datums, &rules.grid, &|z| doc.level_label(z));
+    }
+    d.view_signs(doc, path, scale, datums, &|q| q, 0, 0);
     Some(d)
 }
 
@@ -848,7 +1050,9 @@ pub fn sheet_drawing_with_style(doc: &Document, style: &bim_library::house::Hous
         let middle = doc.view_origin(&v.plan).or_else(|| extent.map(|(lo, hi)| [(lo[0] + hi[0]) as f64 / 2.0, (lo[1] + hi[1]) as f64 / 2.0])).unwrap_or_default();
         let to = |q: [f64; 2]| v.to_paper(middle, q);
         if let Some(photo) = doc.plan(&v.plan).and_then(|p| p.orthophoto.as_ref()) { d.images.extend(photo.image.placed(crop, &to)); }
+        d.images.extend(c.iter().filter_map(|c| c.shade.as_ref()?.placed(crop, to)));
         d.images.extend(doc.view_images(&v.plan).iter().filter_map(|i| i.placed(crop, &to)));
+        let (first_line, first_dimension) = (d.lines.len(), d.dimensions.len());
         let (lo, hi) = match (crop, extent) {
             (Some((lo, hi)), _) => (to(lo), to(hi)),
             (None, Some((lo, hi))) => {
@@ -859,13 +1063,18 @@ pub fn sheet_drawing_with_style(doc: &Document, style: &bim_library::house::Hous
         let drawn = c.as_ref().is_some_and(|c| crate::drawing::drawn(c).next().is_some());
         let rules = rules(&v.plan, v.scale);
         d.view_fills(doc, &v.plan, &to);
-        d.view(c.as_deref().filter(|_| drawn), crop, (dimensions, &notes), doc, &to, 1.0, v.scale, &rules);
+        d.view(c.as_deref().filter(|_| drawn), crop, (dimensions, &notes, doc.marks_crop(&v.plan)), doc, &to, 1.0, v.scale, &rules);
         // the lines drawn on the view that are no model, and those the model draws by itself
+        d.view_regions(doc, &v.plan, &to, first_line);
         d.view_details(doc, &v.plan, &to);
         // its grid lines and levels, as its own tab shows them
-        let placed: Vec<Datum2> = datums(&v.plan).into_iter().map(|m| Datum2 { a: to(m.a), b: to(m.b), ..m }).collect();
-        d.datums(&placed, &rules.grid, &|z| doc.level_label(z));
-        if doc.view_has_sheet_caption(&v.plan) && (!drawn || crop.is_some()) {
+        let own = datums(&v.plan);
+        if !crate::signs::has_look(doc, &v.plan) {
+            let placed: Vec<Datum2> = own.iter().map(|m| Datum2 { a: to(m.a), b: to(m.b), via: m.via.iter().map(|p| to(*p)).collect(), ..m.clone() }).collect();
+            d.datums(&placed, &rules.grid, &|z| doc.level_label(z));
+        }
+        d.view_signs(doc, &v.plan, v.scale, &own, &to, first_line, first_dimension);
+        if if drawn { crop.is_some() && doc.view_has_sheet_frame(&v.plan) } else { doc.view_has_sheet_caption(&v.plan) } {
             d.rectangle(Pen::Frame, lo, hi);
         }
         for (label, a, b) in plan_sections(doc, &v.plan) {
@@ -873,12 +1082,16 @@ pub fn sheet_drawing_with_style(doc: &Document, style: &bim_library::house::Hous
         }
         if !doc.placed_view_has_title(v) { continue; }
         if let Some((pos, note)) = doc.placed_caption(v) {
-            d.text(pos, note.size, note.text, Align::Left);
+            d.texts.push(Text2d { family: Some(note.face.family.clone()), bold: note.face.bold, italic: note.face.italic, color: None, pen: Pen::Text, at: pos, height: note.size, text: note.text, align: Align::Left, angle: 0.0 });
             continue;
         }
-        let name = doc.view_name(&v.plan).unwrap_or_default().to_string();
-        d.text([lo[0], lo[1] - 0.009], 0.003, name, Align::Left);
-        d.text([lo[0], lo[1] - 0.0135], 0.0022, format!("1:{}", v.scale), Align::Left);
+        let Some(title) = doc.placed_title(v, lo) else { continue };
+        for (at, size, words) in title.rows {
+            d.text(at, size, words, Align::Left);
+        }
+        if let Some((a, b, width)) = title.line {
+            d.lines.push(Line2d { width, ..Line2d::new(Pen::Frame, a, b) });
+        }
     }
     Some(d)
 }
@@ -908,7 +1121,7 @@ pub fn model_sheet_drawing(doc: &Document, sheet: &crate::model::Sheet, cut: &dy
         let leading = f64::from(t.size) * 1.3;
         for (k, row) in t.text.lines().enumerate() {
             let at = on_paper(t.at);
-            d.texts.push(Text2d { family: None, bold: false, color: None, pen: Pen::Text, at: [at[0], at[1] - k as f64 * leading], height: f64::from(t.size) * 0.7, text: row.to_string(), align, angle: 0.0 });
+            d.texts.push(Text2d { family: None, bold: false, italic: false, color: None, pen: Pen::Text, at: [at[0], at[1] - k as f64 * leading], height: f64::from(t.size) * 0.7, text: row.to_string(), align, angle: 0.0 });
         }
     }
     for v in &sheet.viewports {
@@ -932,7 +1145,7 @@ pub fn model_sheet_drawing(doc: &Document, sheet: &crate::model::Sheet, cut: &dy
         };
         let per_metre = if ratio > 0.0 { 1.0 / ratio } else { SHEET_SCALE };
         d.view_fills(doc, path, &to);
-        d.view(c.as_deref(), crop, (dimensions, &notes), doc, &to, 1.0, per_metre, &Rules::default());
+        d.view(c.as_deref(), crop, (dimensions, &notes, crop), doc, &to, 1.0, per_metre, &Rules::default());
         d.view_details(doc, path, &to);
         // its title, where the sheet has it
         if let Some(label) = v.label {
@@ -1059,7 +1272,7 @@ mod tests {
         assert!(last_of([18, 52, 86]) < first_of([192; 3]), "the scheme's fill is drawn first, under the cut faces' colour");
         // an SVG paints in the order of the drawing: the fills, then the lines
         let svg = crate::export::svg::svg(&d);
-        let (fill, grey, lines) = (svg.find("#123456").unwrap(), svg.find("#c0c0c0").unwrap(), svg.find("<path").unwrap());
+        let (fill, grey, lines) = (svg.find("#123456").unwrap(), svg.find("#c0c0c0").unwrap(), svg.find("stroke=").unwrap());
         assert!(fill < grey && grey < lines, "fill {fill}, wall {grey}, lines {lines}");
     }
 
@@ -1096,7 +1309,7 @@ mod tests {
 
     #[test]
     fn dimension_dots_are_standard_and_explicit_slashes_are_preserved() {
-        let mut dim = Dim2d { first_witness: true, units_per_paper_metre: 100., witnesses: [[0.0, 0.0], [8.0, 0.0]], from: [0.0, 0.0], to: [8.0, 0.0], value: 8.0, offset: 0.6, text_height: 0.25, style: crate::document::DimensionStyle::standard() };
+        let mut dim = Dim2d { first_witness: true, shift: 0.0, units_per_paper_metre: 100., witnesses: [[0.0, 0.0], [8.0, 0.0]], from: [0.0, 0.0], to: [8.0, 0.0], value: 8.0, offset: 0.6, text_height: 0.25, style: crate::document::DimensionStyle::standard() };
         use crate::document::{DimensionStyle, Tick};
         assert_eq!(dim.style.tick, Tick::Dot);
         assert_eq!(dim.lines().len(), 3);
@@ -1129,6 +1342,53 @@ mod tests {
         // the right wall is outside; the lower and upper walls are cut back to x = 4
         assert_eq!(count(&d, Pen::Cut), 3);
         assert!(d.lines.iter().all(|l| l.a[0] <= 4.0 + 1e-9 && l.b[0] <= 4.0 + 1e-9), "{:?}", d.lines);
+    }
+
+    #[test]
+    fn a_title_looks_as_its_type_has_it_and_goes_where_its_view_goes() {
+        let (mut doc, plan) = plan();
+        let sheet = doc.add_sheet("Blad");
+        doc.place_plan(&sheet, &plan).unwrap();
+        doc.put_placed(&sheet, 0, [0.09, 0.12]);
+        let render = |doc: &Document| sheet_drawing(doc, &sheet, &|_| None, &|_| vec![], &|_, _| Rules::default()).unwrap();
+        let name = doc.view_name(&plan).unwrap().to_owned();
+        let at = |d: &Drawing2d, words: &str| d.texts.iter().find(|t| t.text == words).map(|t| t.at);
+        let plain = render(&doc);
+        let first = at(&plain, &name).unwrap();
+        // moved, it keeps its distance to the view when that moves
+        assert!(doc.move_placed_title(&sheet, 0, [0.02, -0.01]));
+        let near = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).abs() < 1e-9 && (a[1] - b[1]).abs() < 1e-9;
+        assert!(near(at(&render(&doc), &name).unwrap(), [first[0] + 0.02, first[1] - 0.01]));
+        doc.put_placed(&sheet, 0, [0.19, 0.17]);
+        assert!(near(at(&render(&doc), &name).unwrap(), [first[0] + 0.12, first[1] + 0.04]));
+        // a type with a line under the name, and one without the scale
+        assert!(!doc.set_placed_title_type(&sheet, 0, "No such type"));
+        assert!(doc.set_placed_title_type(&sheet, 0, "With line"));
+        let lined = render(&doc);
+        assert_eq!(lined.lines.len(), plain.lines.len() + 1);
+        let scale = format!("1:{}", doc.sheet(&sheet).unwrap().views[0].scale);
+        // (the title block says the scale too)
+        let scales = |d: &Drawing2d| d.texts.iter().filter(|t| t.text == scale).count();
+        let with = scales(&lined);
+        assert_eq!(scales(&plain), with);
+        // kept in the file, with a type taken away there staying away
+        assert!(doc.remove_view_title_type("Name only"));
+        doc.set_view_title_type(crate::document::ViewTitleType { name: "Large".into(), size: 0.005, scale_size: 0.0, line: 0.5, row: String::new() });
+        doc.set_placed_title_type(&sheet, 0, "Large");
+        let nodes = doc.ifcx_drawing_nodes().into_iter().map(|n| (n["path"].as_str().unwrap().to_owned(), n["attributes"].clone())).collect::<Vec<_>>();
+        let mut reopened = Document::default();
+        reopened.add_level("Begane grond", 0.0).unwrap();
+        reopened.adopt_ifcx(&nodes);
+        assert_eq!(reopened.sheet(&sheet).unwrap().views, doc.sheet(&sheet).unwrap().views);
+        assert_eq!(reopened.view_title_types(), doc.view_title_types());
+        let large = render(&reopened);
+        assert_eq!(scales(&large), with - 1);
+        assert_eq!(large.texts.iter().find(|t| t.text == name).unwrap().height, 0.005);
+        // named otherwise the title follows; removed, it is of the standard type
+        assert!(reopened.rename_view_title_type("Large", "Office"));
+        assert_eq!(reopened.sheet(&sheet).unwrap().views[0].title_type.as_deref(), Some("Office"));
+        assert!(reopened.remove_view_title_type("Office") && !reopened.remove_view_title_type("Standard"));
+        assert_eq!(scales(&render(&reopened)), with);
     }
 
     #[test]
@@ -1165,6 +1425,26 @@ mod tests {
         assert!(title_x(&render(&reopened)).is_empty());
         let sheet_node = reopened.ifcx_drawing_nodes().into_iter().find(|n| n["path"] == sheet).unwrap();
         assert!(sheet_node["attributes"]["o3v::sheet"]["views"][1].get("showTitle").is_none());
+    }
+
+    #[test]
+    fn a_cropped_view_has_a_frame_and_a_structural_one_only_when_it_says_so() {
+        let (mut doc, plan) = plan();
+        let sheet = doc.add_sheet("Blad");
+        doc.place_plan(&sheet, &plan).unwrap();
+        let cut = Arc::new(room());
+        let frames = |doc: &Document| count(&sheet_drawing(doc, &sheet, &|p| (p == plan).then(|| cut.clone()), &|_| Vec::new(), &|_, _| Rules::default()).unwrap(), Pen::Frame);
+        let whole = frames(&doc);
+        doc.set_crop(&plan, Some(([-1.0, -1.0], [9.0, 6.0])));
+        let framed = frames(&doc);
+        assert!(framed > whole);
+        doc.set_view_drawing(&plan, Some("structural-section".into()));
+        assert_eq!(frames(&doc), whole);
+        let frame = crate::drawing::view_look::Field::Frame;
+        assert!(doc.set_view_look(&plan, &frame, "on", &[]));
+        assert_eq!(frames(&doc), framed);
+        assert!(doc.set_view_look(&plan, &frame, "", &[]));
+        assert_eq!(frames(&doc), whole);
     }
 
     #[test]
@@ -1228,6 +1508,41 @@ mod tests {
     }
 
     #[test]
+    fn the_lines_of_a_structural_plan_leave_room_for_its_texts() {
+        let mut doc = Document::default();
+        doc.add_level("Begane grond", 0.0).unwrap();
+        let level = doc.levels()[0].path.clone();
+        for (kind, pieces) in [(crate::document::PlanKind::Structural, 2), (crate::document::PlanKind::Floor, 1)] {
+            let plan = doc.add_plan_of(&level, kind, &format!("{kind:?}")).unwrap();
+            doc.set_view_scale(&plan, 100.0);
+            assert!(doc.add_note(&plan, [5.0, 0.0], "400×600"));
+            // a beam's side through the text, and one clear of it
+            let cut = Cut { segments: vec![[[0.0, 0.1], [10.0, 0.1]], [[0.0, 2.0], [10.0, 2.0]]], ..Cut::default() };
+            let d = view_drawing(&doc, &plan, &cut, &Rules::default()).unwrap();
+            let on = |y: f64| d.lines.iter().filter(|l| l.pen == Pen::Cut && (l.a[1] - y).abs() < 1e-6).collect::<Vec<_>>();
+            assert_eq!((on(0.1).len(), on(2.0).len()), (pieces, 1), "{kind:?}");
+            let drawn: f64 = on(0.1).iter().map(|l| (l.b[0] - l.a[0]).abs()).sum();
+            // seven letters of 250 mm high at this scale
+            assert!(if pieces == 2 { (8.5..9.2).contains(&drawn) } else { (drawn - 10.0).abs() < 1e-6 }, "{drawn}");
+        }
+    }
+
+    #[test]
+    fn a_detail_of_a_section_is_not_marked_on_a_plan_as_well() {
+        let (mut doc, path) = plan();
+        let section = doc.add_section("Section A", [2., -20.], [2., 30.], 10.).unwrap();
+        let detail = doc.add_detail(&section, "Detail 1", ([0., 0.], [2., 2.]), 10.).unwrap();
+        let said = |doc: &Document| plan_sections(doc, &path).into_iter().map(|(mark, ..)| mark).collect::<Vec<_>>();
+        assert_eq!(said(&doc).len(), 2, "no frame says where it is");
+        assert!(doc.set_view_presentation(&section, serde_json::json!({"signs": [{"kind": "callout", "from": [0, 0], "to": [2, 2], "text": "1", "view": detail}]})));
+        assert_eq!(said(&doc), ["A"]);
+        // named by the plan it is marked all the same
+        assert!(doc.set_view_presentation(&path, serde_json::json!({"section_marks": [detail]})));
+        assert_eq!(said(&doc).len(), 1);
+        assert_ne!(said(&doc), ["A"]);
+    }
+
+    #[test]
     fn a_sheets_edges_frames_and_section_marks_are_on_the_frame_pen() {
         let (mut doc, plan) = plan();
         let sheet = doc.add_sheet("Plattegronden");
@@ -1247,7 +1562,7 @@ mod tests {
         assert!(count(&chain, Pen::Frame) as f64 >= count(&base, Pen::Frame) as f64 + 2.0 * periods.floor() + 2.0, "{} at 1:{scale}", count(&chain, Pen::Frame));
         let d = sheet_drawing(&doc, &sheet, &|_| None, &|_| Vec::new(), &|_, _| whole(None)).unwrap();
         // a level of the view goes with it: its line and its name at the right end, at the view's place
-        let with = sheet_drawing(&doc, &sheet, &|_| None, &|_| vec![Datum2 { name: "01".into(), a: [-1.0, 3.0], b: [1.0, 3.0], level: Some(3.0), one_head: false }], &|_, _| whole(None)).unwrap();
+        let with = sheet_drawing(&doc, &sheet, &|_| None, &|_| vec![Datum2 { name: "01".into(), a: [-1.0, 3.0], b: [1.0, 3.0], level: Some(3.0), via: Vec::new(), bare: [false; 2] }], &|_, _| whole(None)).unwrap();
         assert!(count(&with, Pen::Grids) > count(&d, Pen::Grids));
         assert_eq!(with.texts.iter().filter(|t| t.text == "01 +3.000").count(), 1);
         assert_eq!(count(&d, Pen::Frame), count(&base, Pen::Frame) + 3);
@@ -1263,7 +1578,7 @@ mod tests {
         let sheet = doc.add_sheet("Plattegronden");
         doc.place_plan(&sheet, &plan).unwrap();
         let level = |doc: &Document| {
-            let datum = || vec![Datum2 { name: "01".into(), a: [-1.0, 3.0], b: [1.0, 3.0], level: Some(3.0), one_head: false }];
+            let datum = || vec![Datum2 { name: "01".into(), a: [-1.0, 3.0], b: [1.0, 3.0], level: Some(3.0), via: Vec::new(), bare: [false; 2] }];
             let d = sheet_drawing(doc, &sheet, &|_| None, &|_| datum(), &|_, _| Rules::default()).unwrap();
             d.texts.iter().filter(|t| t.text.starts_with("01 ")).map(|t| t.text.clone()).collect::<Vec<_>>()
         };
@@ -1312,12 +1627,12 @@ mod tests {
         // grid lines in their own style: the width and colour of the bubbles too, and no dashes
         // for a continuous one
         let mut with = d.clone();
-        with.datums(&[Datum2 { name: "A".into(), a: [0.0, -1.0], b: [0.0, 6.0], level: Some(0.0), one_head: false }], &line(0.35, &[], Some([0, 150, 0])), &|z| format!("{z:+.3}"));
+        with.datums(&[Datum2 { name: "A".into(), a: [0.0, -1.0], b: [0.0, 6.0], level: Some(0.0), via: Vec::new(), bare: [false; 2] }], &line(0.35, &[], Some([0, 150, 0])), &|z| format!("{z:+.3}"));
         let grids: Vec<&Line2d> = with.lines.iter().filter(|l| l.pen == Pen::Grids).collect();
         assert!(grids.len() == 1 && grids[0].width == 0.35 && grids[0].color == Some([0, 150, 0]) && grids[0].b == [0.0, 6.0], "{grids:?}");
         // a pattern that cannot be drawn (no length at all) draws the line whole
         let mut odd = d.clone();
-        odd.datums(&[Datum2 { name: "A".into(), a: [0.0, -1.0], b: [0.0, 6.0], level: Some(0.0), one_head: false }], &line(0.35, &[0.0, 0.0], None), &|z| format!("{z:+.3}"));
+        odd.datums(&[Datum2 { name: "A".into(), a: [0.0, -1.0], b: [0.0, 6.0], level: Some(0.0), via: Vec::new(), bare: [false; 2] }], &line(0.35, &[0.0, 0.0], None), &|z| format!("{z:+.3}"));
         assert_eq!(odd.lines.iter().filter(|l| l.pen == Pen::Grids).count(), 1);
     }
 
@@ -1332,8 +1647,8 @@ mod tests {
         let (doc, plan) = plan();
         let mut d = view_drawing(&doc, &plan, &room(), &Rules::default()).unwrap();
         d.datums(&[
-            Datum2 { name: "A".into(), a: [0.0, -1.0], b: [0.0, 6.0], level: None, one_head: false },
-            Datum2 { name: "01".into(), a: [-1.0, 3.0], b: [9.0, 3.0], level: Some(3.0), one_head: false },
+            Datum2 { name: "A".into(), a: [0.0, -1.0], b: [0.0, 6.0], level: None, via: Vec::new(), bare: [false; 2] },
+            Datum2 { name: "01".into(), a: [-1.0, 3.0], b: [9.0, 3.0], level: Some(3.0), via: Vec::new(), bare: [false; 2] },
         ], &Rules::default().grid, &|z| format!("{z:+.3}"));
         let grid_lines = d.lines.iter().filter(|l| l.pen == Pen::Grids).count();
         // the two lines, and a round bubble at both ends of the grid

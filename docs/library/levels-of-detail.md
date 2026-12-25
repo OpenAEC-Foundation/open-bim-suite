@@ -59,11 +59,15 @@ kept in the project's library file). At 200 what is cut through a material of th
 outline alone: no hatch and no fill. At 350 and 500 it is hatched as before. An element that is
 not of a material of the library keeps the hatch of its layer.
 
+## The level of a drawing
+
+A drawing shows what its template asks (`ViewTemplate::level`: an outline is 200, one hatch and
+the layers 350, all of it 500), and a rule of the template may ask another level of its own
+elements. What the view says itself, for all or for one kind of element, stands over the template.
+"All of it" is drawn as the layers are.
+
 ## Not yet
 
-- A view template names the level it asks (`ViewTemplate::level`: an outline is 200, one hatch
-  and the layers 350, all of it 500), and its editor draws a sample wall at it. A drawing of the
-  Modeller does not follow a template yet, so it shows every element as it did.
 - Objects are the same at every level.
 - The levels of a linear type and a system type are shown in the Library. A drawing of the
   Modeller draws a member and a system as it did, at every level.

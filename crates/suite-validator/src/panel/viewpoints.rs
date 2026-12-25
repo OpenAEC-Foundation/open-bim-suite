@@ -220,6 +220,29 @@ pub impl App {
         self.collab_frame_selection();
     }
 
+    /// The shortest distances to draw, each from the one element to the other: those of the
+    /// clashes a picture is taken of, else of the clash picked, else of the group open.
+    fn collab_nearest(&self) -> Vec<[Vec3; 2]> {
+        // so many lines are still read; a group of more is looked at clash by clash
+        const MOST: usize = 60;
+        let state = &self.collab;
+        let of = |c: &ClashRow| c.nearest.map(|pair| pair.map(Vec3::from_array));
+        if state.clash_shot_back.is_some() {
+            return state.clash_shots.first().map(|(_, rows)| rows.iter().filter_map(of).take(MOST).collect()).unwrap_or_default();
+        }
+        match (state.clash.and_then(|k| state.clashes.get(k)), state.open_group) {
+            (Some(clash), _) => of(clash).into_iter().collect(),
+            (None, Some(g)) => state.clashes.iter().filter(|c| c.group == g).filter_map(of).take(MOST).collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The length of each of those distances: where it is written, half way, and the text.
+    fn collab_lengths_impl(&self) -> Vec<(Vec3, String)> {
+        let matrix = self.model_matrix();
+        self.collab_nearest().into_iter().map(|[p, q]| (matrix.transform_point3((p + q) * 0.5), format!("{} mm", (p.distance(q) * 1000.0).round()))).collect()
+    }
+
     /// The lines the 3D view draws for the clash picked: a cross where its elements clash, and
     /// the gap between them. (The edges of the elements: `App::pointed_edges`.)
     fn collab_marks_impl(&self) -> Vec<crate::views3d::Colored> {
@@ -235,11 +258,9 @@ pub impl App {
             let up = |p: &[f32; 3]| world(Vec3::from_array(*p) + Vec3::Z * 0.1);
             lines.extend(walk.windows(2).map(|w| ([up(&w[0]), up(&w[1])], ROUTE)));
         }
+        // clashes on clearance: the line across the gap, between the two nearest points
+        lines.extend(self.collab_nearest().into_iter().map(|[p, q]| ([world(p), world(q)], NEAREST)));
         let Some(clash) = self.collab.clash.and_then(|k| self.collab.clashes.get(k)) else { return lines };
-        // a clash on clearance: the line across the gap, between the two nearest points
-        if let Some([p, q]) = clash.nearest {
-            lines.push(([world(Vec3::from_array(p)), world(Vec3::from_array(q))], NEAREST));
-        }
         let at = Vec3::from_array(clash.at);
         let reach = model.element_bounds(clash.a).map_or(0.3, |b| (b.radius() * 0.08).clamp(0.08, 0.5));
         for axis in [Vec3::X, Vec3::Y, Vec3::Z] {
@@ -273,7 +294,9 @@ pub impl App {
                 self.isolate_selection();
             }
         }
+        let coloring: Vec<(String, Vec<u64>)> = view.coloring.iter().map(|(color, list)| (color.clone(), ids(list))).collect();
         self.collab_select(ids(&view.selection));
+        self.colour_as_viewpoint(&coloring);
         // the panel isolates what is clicked: the issue's own elements alone
         if self.collab.isolate && view.exceptions.is_empty() && !view.selection.is_empty() && !self.sel.is_empty() {
             self.isolate_selection();
@@ -367,6 +390,13 @@ pub impl App {
         }
         if let Some(plane) = self.plane {
             view.clipping_planes.push(ClippingPlane { location: self.collab_to_world(plane.normal * plane.offset), direction: plane.normal.as_dvec3().to_array() });
+        }
+        // the colours it shows go with it
+        for (color, ids) in self.colours_shown() {
+            let named: Vec<String> = ids.into_iter().filter_map(|id| self.collab_guid_of(id)).collect();
+            if !named.is_empty() {
+                view.coloring.push((format!("FF{:02X}{:02X}{:02X}", color[0], color[1], color[2]), named));
+            }
         }
         // what is measured and remarked in the view goes with it
         for result in &self.measure.results {

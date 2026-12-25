@@ -44,6 +44,17 @@ impl App {
         self.camera = self.fitted(self.camera);
     }
 
+    /// `fit` for a film: the model fills the picture, and stays in it while the camera goes round.
+    pub fn fit_close(&mut self, turning: bool) {
+        self.fit();
+        if self.active_doc_sheet.is_some() {
+            return;
+        }
+        if let Some(b) = self.visible_model_bounds().or_else(|| self.framing_bounds()) {
+            self.camera.fit_close(&b, self.aspect(), 0.85, turning);
+        }
+    }
+
     /// `camera` framing the whole model.
     pub fn fitted(&self, mut camera: Camera) -> Camera {
         if let Some(b) = self.visible_model_bounds().or_else(|| self.framing_bounds()) {
@@ -125,7 +136,7 @@ impl App {
         }
         let mut b = framed.unwrap_or_else(Bounds::empty);
         for g in grids {
-            for p in [g.a, g.b] {
+            for p in g.points() {
                 b.extend([p[0] - GRID_MARGIN, p[1] - GRID_MARGIN, p[2]]);
                 b.extend([p[0] + GRID_MARGIN, p[1] + GRID_MARGIN, p[2]]);
             }

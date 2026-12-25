@@ -78,10 +78,11 @@ pub(super) fn choose(
         Message::Pointcloud(crate::app::pointcloud::Event::Export(kind)) => {
             use crate::app::pointcloud::{Event, Export};
             let target = save(match kind {
-                Export::Points => &["laz", "las", "e57", "ply", "xyz", "pts", "csv"],
+                Export::Points | Export::Photos => &["laz", "las", "e57", "ply", "xyz", "pts", "csv"],
                 Export::Mesh => &["obj", "ply", "stl", "dxf", "dwg", "ifc"],
                 Export::Ortho => &["png"],
                 Export::Texture => &["obj"],
+                Export::Faces => &["json"],
                 Export::Drawing => &["dxf", "dwg"],
             })?;
             Message::Pointcloud(Event::ExportTo(*kind, target))
@@ -111,6 +112,7 @@ pub(super) fn choose(
             Message::SavePicked(save(&["ifcx", "ifc"])?)
         }
         Message::RenderDialog => Message::RenderPicked(save(&["png"])?),
+        Message::Crew(crate::app::common::crew::CrewMessage::FilmDialog) => Message::Crew(crate::app::common::crew::CrewMessage::FilmPicked(save(&["mp4"])?)),
         Message::BuildFilmDialog => Message::BuildFilmPicked(save(&["mp4", "usda"])?),
         Message::OpenDialog | Message::AddDialog => {
             open()?;
@@ -145,7 +147,7 @@ pub(super) fn choose(
                     check(match kind {
                         File::Ids => &["ids"],
                         File::Rules => &["json"],
-                        File::Bcf => &["bcfzip", "bcf"],
+                        File::Bcf => &["bcfzip", "bcf", "ifcx"],
                     })?;
                     E::Opened(*kind, Some(path))
                 }
@@ -158,8 +160,8 @@ pub(super) fn choose(
                 E::Export(kind) => E::ExportTo(*kind, save(&[kind.destination().1])?),
                 E::ExportIssues => E::ExportTo(Report::IssuesHtml, save(&["html"])?),
                 E::SaveRules => E::SaveRulesTo(save(&["json"])?),
-                E::SaveIssues => E::SaveIssuesTo(save(&["bcfzip", "bcf"])?),
-                E::Send => E::SendTo(save(&["bcfzip", "bcf"])?),
+                E::SaveIssues => E::SaveIssuesTo(save(&["bcfzip", "bcf", "ifcx"])?),
+                E::Send => E::SendTo(save(&["bcfzip", "bcf", "ifcx"])?),
                 _ => return Err("not a file button".into()),
             })
         }

@@ -127,6 +127,10 @@ pub(crate) fn connection(model: &Model, c: &ConnectionDef) -> Result<(), Refusal
     if !matches!(c.kind, ConnectionKind::Butt | ConnectionKind::Mitre | ConnectionKind::Apart) {
         return Err(Refusal::WallJoin);
     }
+    // a half lap and a gap are made between walls only
+    if c.line.gap.is_some() || c.finish() == EdgeFinish::Lap {
+        return Err(Refusal::WallJoin);
+    }
     let tile = TileKey::default();
     let (a, b) = (leaf(model, c.primary, tile)?, leaf(model, c.secondary, tile)?);
     let ((alo, ahi), (blo, bhi)) = (bounds(&a.parts), bounds(&b.parts));
@@ -278,7 +282,7 @@ mod tests {
 
     fn join(m: &mut Model, kind: ConnectionKind, primary: ElementId, secondary: ElementId, finish: Option<EdgeFinish>) -> Result<ElementId, crate::Refusal> {
         let grid = m.grid;
-        let c = ConnectionDef { line: LineJoin { finish, bevel: None }, ..ConnectionDef::new(kind, primary, secondary) };
+        let c = ConnectionDef { line: LineJoin { finish, bevel: None, ..Default::default() }, ..ConnectionDef::new(kind, primary, secondary) };
         m.add(Element::in_project(&grid, "j", None, Shape::Connection(c)))
     }
 
@@ -332,7 +336,7 @@ mod tests {
         // before it: the corner of the section past it, a right-angled triangle of area h², goes,
         // half from each: h²/2 × 4 m = 2h² ≈ 0.0167157 more off each
         let grid = m.grid;
-        let c = ConnectionDef { line: LineJoin { finish: Some(EdgeFinish::Bevel), bevel: Some(0.05) }, ..ConnectionDef::new(ConnectionKind::Mitre, w, f) };
+        let c = ConnectionDef { line: LineJoin { finish: Some(EdgeFinish::Bevel), bevel: Some(0.05), ..Default::default() }, ..ConnectionDef::new(ConnectionKind::Mitre, w, f) };
         m.add(Element::in_project(&grid, "j", None, Shape::Connection(c))).unwrap();
         let h = 0.1 * 2f64.sqrt() - 0.05;
         assert!(close(volume(&m, w), wall_alone - 0.08 - 2.0 * h * h) && close(volume(&m, f), floor_alone - 0.08 - 2.0 * h * h), "{} {}", volume(&m, w), volume(&m, f));
@@ -382,6 +386,31 @@ mod tests {
         let off = 6.0 * (0.04 * 2f64.sqrt() + 0.02);
         assert!((volume(&m, near) - (v_near - off)).abs() < 1e-9, "{} vs {}", volume(&m, near), v_near - off);
         assert!((volume(&m, far) - (v_far - off)).abs() < 1e-9, "{} vs {}", volume(&m, far), v_far - off);
+    }
+
+    #[test]
+    fn the_planes_of_a_hip_roof_mitred_along_ridge_and_hips_have_nothing_in_common() {
+        let p = DVec2::new;
+        let angle = 30f64.to_radians();
+        let planes = crate::element::roof_planes(&[p(0.0, 0.0), p(10.0, 0.0), p(10.0, 6.0), p(0.0, 6.0)], &[angle; 4]).unwrap();
+        let mut m = Model::new(TileGrid::default());
+        let ids: Vec<ElementId> = planes.into_iter().map(|(outline, slope)| add(&mut m, Shape::Planar(PlanarDef {
+            form: PlanarForm::Slab { outline, holes: Vec::new(), top: 3.0, bulges: Vec::new(), role: crate::SlabRole::Roof, slope },
+            thickness: 0.25, openings: Vec::new(), build_up: None,
+        }))).collect();
+        let pairs: Vec<_> = (0..4).flat_map(|a| (a + 1..4).map(move |b| (a, b))).collect();
+        let overlap = |m: &Model| pairs.iter().map(|(a, b)| common(m, ids[*a], ids[*b])).sum::<f64>();
+        assert!(overlap(&m) > 0.1, "unjoined they run through each other");
+        for (a, b) in &pairs {
+            // (the two triangles do not meet)
+            let _ = join(&mut m, ConnectionKind::Mitre, ids[*a], ids[*b], None);
+        }
+        assert!(overlap(&m) < 1e-6, "{}", overlap(&m));
+        // each still has its whole upper face: the outline at 30 degrees
+        for id in &ids {
+            let faces = m.evaluate(*id).unwrap();
+            assert!(faces.iter().all(|part| part.solid.check().is_ok()));
+        }
     }
 
     #[test]

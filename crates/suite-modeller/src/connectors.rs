@@ -22,6 +22,7 @@ use iced::widget::text::Wrapping;
 use iced::widget::{checkbox, column, container, row, text, text_input, Column};
 use iced::{Center, Element as Widget, Length};
 use openaec_ui::design::a11y::action::button;
+use openaec_ui::design::a11y::menu::pick_list;
 use openaec_ui::design::a11y::{self, Role};
 use openaec_ui::Language;
 use std::sync::OnceLock;
@@ -65,11 +66,39 @@ fn material(m: Material, l: Language) -> &'static str {
 
 /// Whether `count` elements selected can take `entry`: as many as it joins, or any number for one
 /// that stands on a single element (a base plate, the recesses of a floor): each gets its own;
-/// for one of precast slabs and walls, which is made wherever those selected meet, and for one of
-/// two members in a line, which is made at every joint of a row of them.
+/// for one of precast slabs and walls, which is made wherever those selected meet, for one of
+/// two members in a line, which is made at every joint of a row of them, and for one of beams on a
+/// column head, which is made on every column that carries as many.
 fn joins(entry: &Entry, count: usize) -> bool {
     let members = usize::from(entry.joint.members);
-    count == members || count > members && (members == 1 || members <= 3 && bim_core::precast::joins_blocks(entry.joint.form) || members == 2 && entry.joint.place == joint::Place::Line)
+    count == members || count > members && bim_core::Model::connects_many(&entry.joint)
+}
+
+/// A value to pick for a size, as it is typed, and what it is called.
+#[derive(Debug, Clone, PartialEq)]
+struct Choice(String, String);
+
+impl std::fmt::Display for Choice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.1)
+    }
+}
+
+/// What there is to pick from for a size instead of typing it; nothing for one that is typed.
+/// A preloaded set only with a size it is made in, and the other way round.
+fn choices(j: &Joint, p: Param, l: Language) -> Vec<Choice> {
+    let hv = bim_library::bolt::Grade::Hv.code();
+    let made = |j: Joint| !(p == Param::Bolt || p == Param::BoltGrade) || j.get(Param::BoltGrade) != hv || j.preloadable();
+    if p == Param::Bolt && j.bolted() {
+        let own = j.shown(p);
+        let mut all: Vec<f64> = bim_library::bolt::Size::all().map(|d| (d * 1e4).round() / 10.0).filter(|d| *d >= 10.0 && made(j.with(p, d / 1000.0))).collect();
+        if !all.contains(&own) {
+            all.push(own);
+            all.sort_by(f64::total_cmp);
+        }
+        return all.into_iter().map(|d| Choice(d.to_string(), format!("M{d}"))).collect();
+    }
+    p.choices().iter().enumerate().filter(|(k, _)| made(j.with(p, *k as f64))).map(|(k, (nl, en))| Choice(k.to_string(), l.text2(nl, en).to_string())).collect()
 }
 
 /// Whether a size says nothing while another is off: the depth of a haunch that is not there.
@@ -77,7 +106,8 @@ fn idle(j: &Joint, p: Param) -> bool {
     match p {
         Param::HaunchDepth | Param::HaunchBoth => j.get(Param::Haunch) == 0.0,
         Param::RibHeight => !j.on(Param::Ribs),
-        Param::Hole => j.get(Param::Bolt) == 0.0,
+        Param::RibLength | Param::RibThickness => !j.on(Param::PlateRibs),
+        Param::Hole | Param::BoltGrade => j.get(Param::Bolt) == 0.0,
         // where along the joint: in the middle, or from its start at a pitch
         Param::Pitch => j.count(Param::Number) == 1,
         Param::Seam => j.members != 1,
@@ -196,6 +226,8 @@ pub impl App {
     }
 
     /// The connectors the list shows: for how many members, of what they are, and those found.
+    /// With a few elements selected those of as many members come first, then those that are made
+    /// on each of them or wherever they meet: a row of four beams takes the joint of two.
     fn connectors_listed(&self) -> (Option<u8>, Option<Material>, Vec<&'static Entry>) {
         let pick = &self.modeller.connectors;
         let ids = self.connector_members();
@@ -207,7 +239,10 @@ pub impl App {
             }
             use bim_library::ProfileShape as P;
             // a beam with ledges or of a concrete grade is of concrete, a rolled section of steel
-            let concrete = |e: &bim_core::Element, l: &bim_core::LinearDef| matches!(l.profile, ProfileDef::Catalogue { shape: P::Ledge { .. }, .. }) || e.grade.as_deref().is_some_and(|g| g.trim_start().starts_with('C') && g.contains('/'));
+            // (and one of a type of the library that is of concrete)
+            let links = suite_app::app::type_follow::linear_links(&self.library);
+            let of_type = |e: &bim_core::Element| suite_app::app::type_follow::link_of(&links, e).and_then(|link| self.library.linear_type(&link.id)).is_some_and(|t| t.material.contains("concrete"));
+            let concrete = |e: &bim_core::Element, l: &bim_core::LinearDef| of_type(e) || matches!(l.profile, ProfileDef::Catalogue { shape: P::Ledge { .. }, .. }) || e.grade.as_deref().is_some_and(|g| g.trim_start().starts_with('C') && g.contains('/'));
             let rolled = |l: &bim_core::LinearDef| match &l.profile {
                 ProfileDef::Catalogue { shape, designation } => !matches!(shape, P::Rectangle { .. } | P::Circle { .. } | P::Ledge { .. }) || bim_library::profile::steel(designation).is_some(),
                 ProfileDef::ISection { .. } => true,
@@ -219,7 +254,23 @@ pub impl App {
             let precast = !steel && members().any(|e| match &e.shape { Shape::Linear(l) => concrete(e, l), _ => true });
             if precast { Some(Material::Precast) } else { steel.then_some(Material::Steel) }
         });
-        (members, of, joint::find(members, of, &pick.typed))
+        let mut found = joint::find(members, of, &pick.typed);
+        if pick.members.is_none() && members.is_some() {
+            found.extend(joint::find(None, of, &pick.typed).into_iter().filter(|e| Some(e.joint.members) != members && joins(e, ids.len())));
+        }
+        // none for as many as are selected: those there are, each says how many it needs
+        if found.is_empty() && pick.members.is_none() && members.is_some() {
+            found = joint::find(None, of, &pick.typed);
+            if !found.is_empty() {
+                return (None, of, found);
+            }
+        }
+        // what is typed is of another material than the elements suggest: a search finds it
+        if found.is_empty() && pick.of.is_none() && of.is_some() && !pick.typed.trim().is_empty() {
+            let members = pick.members.flatten();
+            return (members, None, joint::find(members, None, &pick.typed));
+        }
+        (members, of, found)
     }
 
     fn connector_message(&mut self, message: ConnectorMessage) {
@@ -378,7 +429,30 @@ pub impl App {
         }
         rows = rows.push(buttons.wrap());
         let Some(e) = self.defined() else { return rows };
+        // the bolts these sizes ask for
+        rows = self.bolt_rows(p, l, rows, e.id);
         self.size_rows(p, l, rows, &j, |param| self.element_field_text(e, ElementField::Joint(param)))
+    }
+
+    /// The bolts connection `id` is made with: how many of which size, length and class, and what
+    /// one of them carries.
+    fn bolt_rows(&self, p: Palette, l: Language, mut rows: Column<'static, Message>, id: ElementId) -> Column<'static, Message> {
+        let Some(bolts) = self.modeller.kept.shown.get(&id).and_then(|s| s.as_ref()?.first()).map(|s| &s.bolts) else { return rows };
+        let mut kinds: Vec<(bim_library::bolt::Bolt, usize)> = Vec::new();
+        for b in bolts {
+            match kinds.iter_mut().find(|(k, _)| k == b) {
+                Some((_, n)) => *n += 1,
+                None => kinds.push((*b, 1)),
+            }
+        }
+        for (b, n) in &kinds {
+            let label = if b.kind == bim_library::bolt::Kind::Anchor { l.text("Ankers", "Anchors") } else { l.text("Bouten", "Bolts") };
+            rows = rows.push(prop_row(p, label.to_string(), format!("{n} × {} – {}", b.name(), b.grade.name())));
+        }
+        if let Some((b, _)) = kinds.first() {
+            rows = rows.push(prop_row(p, l.text("Per bout", "Per bolt").to_string(), format!("Fv,Rd {:.0} kN · Ft,Rd {:.0} kN", b.shear(), b.tension())));
+        }
+        rows
     }
 
     /// The sizes of connector `j` to type in, each showing what `value` says of it.
@@ -391,6 +465,12 @@ pub impl App {
                     checkbox(j.on(param)).label(name).on_toggle(move |on| Message::ElementField(field, if on { "1" } else { "0" }.into())).size(14).text_size(12),
                     a11y::Node::new(a11y::Role::CheckBox, name).checked(j.on(param)),
                 )),
+                _ if !choices(j, param, l).is_empty() => {
+                    let (now, all) = (value(param), choices(j, param, l));
+                    let picked = all.iter().find(|c| c.0 == now).cloned();
+                    let pick = pick_list(all, picked, move |c: Choice| Message::ElementField(field, c.0)).placeholder(name).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
+                    rows.push(row![text(name).size(12).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph).width(Length::FillPortion(2)), pick].spacing(8).align_y(Center))
+                }
                 unit => {
                     let label = match unit {
                         Unit::Length => format!("{name} (mm)"),
@@ -424,6 +504,20 @@ impl Text2 for Language {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_preloaded_set_is_offered_only_in_the_sizes_it_is_made_in() {
+        let j = joint::entry("steel.end-plate.flush").unwrap().joint;
+        let told = |j: &Joint, p: Param| choices(j, p, Language::English).into_iter().map(|c| c.1).collect::<Vec<_>>();
+        assert_eq!((told(&j, Param::Bolt).len(), told(&j, Param::BoltGrade).len()), (20, 7));
+        let hv = j.with(Param::BoltGrade, bim_library::bolt::Grade::Hv.code());
+        assert_eq!(told(&hv, Param::Bolt), ["M12", "M16", "M20", "M22", "M24", "M27", "M30", "M36"]);
+        assert!(told(&j.with(Param::Bolt, 0.010), Param::BoltGrade).iter().all(|c| !c.contains("HV")));
+        // each is typed as the number it stands for
+        for c in choices(&j, Param::BoltGrade, Language::English) {
+            assert!(c.1.contains(j.typed(Param::BoltGrade, c.0.parse().unwrap()).map(|j| bim_library::bolt::Grade::of_code(j.get(Param::BoltGrade)).unwrap().name()).unwrap()));
+        }
+    }
 
     #[test]
     fn the_sheet_holds_the_picture_of_every_connector() {

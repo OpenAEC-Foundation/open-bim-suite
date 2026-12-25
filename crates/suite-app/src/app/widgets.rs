@@ -203,7 +203,18 @@ pub fn prop_row(p: Palette, label: String, value: String) -> Element<'static, Me
     .into()
 }
 
-/// The header of an explorer group: open/closed arrow, title, optional tag, count.
+/// A picture of the window. A minimised window has no size, and no picture can be made of it: it
+/// gives an empty one, 0 by 0.
+pub fn window_picture() -> Task<iced::window::Screenshot> {
+    use iced::window;
+    window::latest().and_then(|id| {
+        window::size(id).then(move |size| match size.width >= 1.0 && size.height >= 1.0 {
+            true => window::screenshot(id),
+            false => Task::done(window::Screenshot::new(Vec::new(), iced::Size::new(0, 0), 1.0)),
+        })
+    })
+}
+
 /// Separates a group from a layer in a layer name: "Panel Be1 › STUD".
 pub const LAYER_GROUP: &str = " › ";
 
@@ -215,6 +226,7 @@ pub fn layer_group(name: &str) -> (Option<&str>, &str) {
     }
 }
 
+/// The header of an explorer group: open/closed arrow, title, optional tag, count.
 pub fn group_header(p: Palette, title: &str, tag: Option<&'static str>, count: usize, open: bool, msg: Message) -> Element<'static, Message> {
     use openaec_ui::icons::Icon;
     let arrow = svg(svg::Handle::from_memory(if open { Icon::DisclosureExpanded } else { Icon::DisclosureCollapsed }.bytes()))

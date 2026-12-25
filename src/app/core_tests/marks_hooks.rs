@@ -77,7 +77,7 @@ pub mod tests {
         let _ = app.update(Message::StandardDimensions(plan.clone()));
         assert_eq!(lengths(&app, &plan).len(), 2, "nothing twice");
         // with grids at x = 0, 3, 8 and y = 0, 5: a chain below, the overall 1 m further out
-        let grid = |name: &str, a: [f32; 2], b: [f32; 2]| crate::model::GridLine { name: name.into(), a: [a[0], a[1], 0.0], b: [b[0], b[1], 0.0] };
+        let grid = |name: &str, a: [f32; 2], b: [f32; 2]| crate::model::GridLine { name: name.into(), a: [a[0], a[1], 0.0], b: [b[0], b[1], 0.0], rise: 0.0, bare: [false; 2] };
         let grids = vec![grid("1", [0.0, -1.0], [0.0, 6.0]), grid("2", [3.0, -1.0], [3.0, 6.0]), grid("3", [8.0, -1.0], [8.0, 6.0]), grid("A", [-1.0, 0.0], [9.0, 0.0]), grid("B", [-1.0, 5.0], [9.0, 5.0])];
         let (mut app, plan2) = plan_shown_with(grids);
         let _ = app.update(Message::StandardDimensions(plan2.clone()));
@@ -91,6 +91,14 @@ pub mod tests {
         let made = lengths(&app, &section);
         assert!(made.contains(&3000.0), "{made:?}");
         assert!(made.contains(&3000.0) && made.iter().any(|&l| l >= 8000.0), "{made:?}");
+        // the heights are clear of the level lines, that begin 1 m before the room, and their figures
+        let heights: Vec<f64> = app.document.view_marks(&section).unwrap().0.iter().filter(|d| d.from[0] == d.to[0]).map(|d| d.from[0]).collect();
+        assert!(!heights.is_empty() && heights.iter().all(|u| *u < 0.0), "{heights:?}");
+        // at another scale they stand elsewhere: those that were there make room
+        app.document.set_view_scale(&section, 100.0);
+        let _ = app.update(Message::StandardDimensions(Arc::from(section.as_str())));
+        let sorted = |mut v: Vec<f64>| { v.sort_by(f64::total_cmp); v };
+        assert_eq!(sorted(lengths(&app, &section)), sorted(made), "nothing twice at another scale");
     }
 
     #[test]
@@ -362,6 +370,170 @@ pub mod tests {
         assert!(!matches!(picked(34.,-3.),Some(Message::PickMark(Some(MarkPick::Note(0))))));
     }
 
+    fn drag_to(app: &mut App, from: Point, to: Point) -> Option<Message> {
+        let marks = layer(app);
+        let mut state = MarksState::default();
+        let pressed = message(press(&marks, &mut state, from));
+        if let Some(pick) = pressed {
+            let _ = app.update(pick);
+        }
+        let marks = layer(app);
+        let at = mouse::Cursor::Available(to);
+        let moved = canvas::Program::update(&marks, &mut state, &iced::Event::Mouse(mouse::Event::CursorMoved { position: to }), bounds(), at);
+        assert!(message(moved).is_none(), "nothing changes until it is let go");
+        message(canvas::Program::update(&marks, &mut state, &iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)), bounds(), at))
+    }
+
+    #[test]
+    fn the_grips_of_a_picked_dimension_move_its_points_and_its_line_one_step_each() {
+        let (mut app, plan) = plan_shown();
+        let _ = app.update(Message::AddDimension(plan.clone(), [1.0, 2.0], [4.0, 2.0]));
+        app.pick_mark(Some(MarkPick::Dimension(0)));
+        let grips = |app: &App| {
+            let marks = layer(app);
+            marks.dimension_grips(&marks.screen(bounds())).map_or(Vec::new(), |(_, g)| g)
+        };
+        let of = |app: &App| app.document.view_marks(&plan).unwrap().0[0].clone();
+        let first = of(&app);
+        assert_eq!(grips(&app).len(), 3, "both ends and the line");
+        // the last point goes to where it is let go
+        let at = grips(&app)[1].1;
+        let there = on_screen(&app, [6.0, 2.0]);
+        let sent = drag_to(&mut app, at, there).expect("a move");
+        assert!(matches!(sent, Message::MoveDimensionReference(_, 0, 1, _)), "{sent:?}");
+        let _ = app.update(sent);
+        assert!((of(&app).length() - 5.0).abs() < 0.05, "{}", of(&app).length());
+        // the line goes off it, and what it measures stays
+        let (_, line) = grips(&app)[2];
+        let longer = of(&app);
+        let sent = drag_to(&mut app, line, line + iced::Vector::new(0.0, -40.0)).expect("a move");
+        assert!(matches!(sent, Message::ShiftDimensionLine(_, 0, _)), "{sent:?}");
+        let _ = app.update(sent);
+        assert_eq!((of(&app).from, of(&app).to), (longer.from, longer.to));
+        assert_ne!(of(&app).measured_ends(), longer.measured_ends());
+        app.undo_step();
+        assert_eq!(of(&app), longer);
+        app.undo_step();
+        assert_eq!(of(&app), first);
+        // a press that goes nowhere changes nothing
+        app.pick_mark(Some(MarkPick::Dimension(0)));
+        let at = grips(&app)[0].1;
+        assert!(drag_to(&mut app, at, at).is_none());
+        // Escape lets go of it
+        let _ = app.update(Message::Escape);
+        assert!(app.mark_pick.is_none());
+        app.pick_mark(Some(MarkPick::Dimension(0)));
+        // twice soon after each other: its witness lines are edited
+        let mut state = MarksState::default();
+        assert!(message(press(&layer(&app), &mut state, at)).is_none());
+        let sent = message(press(&layer(&app), &mut state, at)).expect("a second click");
+        assert!(matches!(sent, Message::ArmDimensionReference(Some(_))), "{sent:?}");
+    }
+
+    #[test]
+    fn a_box_drawn_to_the_left_takes_the_dimensions_and_texts_it_touches() {
+        let (mut app, plan) = plan_shown();
+        let view: Arc<str> = plan.clone();
+        let _ = app.update(Message::AddDimension(view.clone(), [20.0, 20.0], [30.0, 20.0]));
+        let _ = app.update(Message::AddDimension(view.clone(), [20.0, 40.0], [30.0, 40.0]));
+        let _ = app.update(Message::AddNote(view, [24.0, 21.0], "Kitchen".into()));
+        let (p, q) = (on_screen(&app, [23.0, 19.0]), on_screen(&app, [27.0, 23.0]));
+        let (lo, hi) = (Point::new(p.x.min(q.x), p.y.min(q.y)), Point::new(p.x.max(q.x), p.y.max(q.y)));
+        let size = bounds().size();
+        let boxed = |app: &mut App, a: Point, b: Point| {
+            let _ = app.update(Message::Navigate(crate::viewport::Navigate::Box { x0: a.x, y0: a.y, x1: b.x, y1: b.y, width: size.width, height: size.height, done: true, add: false }));
+        };
+        boxed(&mut app, hi, lo);
+        assert_eq!(app.marks_picked(), [MarkPick::Dimension(0), MarkPick::Note(0)]);
+        // drawn to the right only what lies in it whole
+        boxed(&mut app, lo, hi);
+        assert!(!app.marks_picked().contains(&MarkPick::Dimension(0)));
+        boxed(&mut app, hi, lo);
+        // a move takes them all, whole, in one step; Delete too
+        let before = app.document.annotations();
+        let _ = app.update(Message::ShiftMark(plan.clone(), MarkPick::Dimension(0), [1.0, 2.0]));
+        let dims = |app: &App| app.document.view_marks(&plan).unwrap().0.iter().map(|d| d.from).collect::<Vec<_>>();
+        assert_eq!(dims(&app), [[21.0, 22.0], [20.0, 40.0]]);
+        assert_eq!(app.document.view_notes(&plan).unwrap()[0].at, [25.0, 23.0]);
+        app.undo_step();
+        assert!(app.document.annotations_are(&before));
+        boxed(&mut app, hi, lo);
+        let _ = app.update(Message::DeletePicked);
+        assert_eq!(dims(&app), [[20.0, 40.0]]);
+        assert!(app.document.view_notes(&plan).unwrap().is_empty() && app.marks_picked().is_empty());
+        app.undo_step();
+        assert!(app.document.annotations_are(&before));
+    }
+
+    #[test]
+    fn a_text_dragged_moves_once_when_it_is_let_go() {
+        let (mut app, plan) = plan_shown();
+        let _ = app.update(Message::AddNote(plan.clone(), [2.0, 3.0], "Kitchen".into()));
+        let on_it = on_screen(&app, [2.0, 3.0]) + iced::Vector::new(6.0, -5.0);
+        let sent = drag_to(&mut app, on_it, on_it + iced::Vector::new(60.0, 0.0)).expect("a move");
+        assert!(matches!(sent, Message::MoveNote(_, 0, _)), "{sent:?}");
+        let _ = app.update(sent);
+        assert!(app.document.view_notes(&plan).unwrap()[0].at[0] > 2.0);
+        app.undo_step();
+        assert_eq!(app.document.view_notes(&plan).unwrap()[0].at, [2.0, 3.0]);
+    }
+
+    #[test]
+    fn a_picked_text_turns_by_its_grip_and_takes_steps_of_fifteen_degrees() {
+        let (mut app, plan) = plan_shown();
+        let _ = app.update(Message::AddNote(plan.clone(), [4.0, 2.0], "Kitchen".into()));
+        let _ = app.update(Message::PickMark(None));
+        let grip = |app: &App| { let marks = layer(app); marks.turn_grip(&marks.screen(bounds()), None) };
+        assert!(grip(&app).is_none(), "no grip on what is not picked");
+        let _ = app.update(Message::PickMark(Some(MarkPick::Note(0))));
+        let (_, from) = grip(&app).expect("a grip");
+        let about = on_screen(&app, [4.0, 2.0]);
+        assert!(from.x > about.x + 14.0, "past the end of the text");
+        // to nearly where the grip of an upright text is: upright, in one step
+        let upright = { let marks = layer(&app); marks.turn_grip(&marks.screen(bounds()), Some(std::f64::consts::FRAC_PI_2)).unwrap().1 };
+        let sent = drag_to(&mut app, from, upright + iced::Vector::new(1.0, 0.0)).expect("a turn");
+        assert!(matches!(sent, Message::TurnNote(_, 0, _)), "{sent:?}");
+        let _ = app.update(sent);
+        let note = |app: &App| app.document.view_notes(&plan).unwrap()[0].clone();
+        assert!((note(&app).angle - std::f64::consts::FRAC_PI_2).abs() < 1e-9 && note(&app).at == [4.0, 2.0], "{:?}", note(&app).angle);
+        let (_, up) = grip(&app).expect("it goes along");
+        assert!(up.y < about.y - 14.0);
+        app.undo_step();
+        assert_eq!(note(&app).angle, 0.0);
+    }
+
+    #[test]
+    fn the_leader_of_a_picked_label_is_pulled_by_its_end_or_out_of_a_label_without_one() {
+        use crate::document::{LabelsSaid, Note, Stands};
+        let (mut app, plan) = plan_shown();
+        assert!(app.document.add_label(&plan, 7, "Profile"));
+        // the label stands at (4, 2), its element at (3, 1)
+        let say = |app: &mut App| app.document.add_label_tags(|_, _, labels| {
+            labels[0].stands = Stands(Some([3.0, 1.0]));
+            let note = Note { at: [4.0, 2.0], text: "HEA 200".into(), size: 0.0025, align: crate::document::Align::Center, angle: 0.0, face: Default::default(), level: false, ty: None, rule: None };
+            LabelsSaid { notes: vec![note], lines: Vec::new(), whose: vec![(0, 0)] }
+        });
+        say(&mut app);
+        let grip = |app: &App| { let marks = layer(app); marks.leader_grip(&marks.screen(bounds())) };
+        let _ = app.update(Message::PickMark(None));
+        assert!(grip(&app).is_none(), "no grip on what is not picked");
+        let _ = app.update(Message::PickMark(Some(MarkPick::Note(0))));
+        // without a leader: before the start of its text; pulled to a place, that is where it ends
+        let from = grip(&app).expect("a grip");
+        assert!(from.x < on_screen(&app, [4.0, 2.0]).x - 14.0);
+        let to = on_screen(&app, [2.0, 0.5]);
+        let sent = drag_to(&mut app, from, to).expect("a leader");
+        let Message::ChangeLabel(_, 0, crate::app::LabelChange::Point(at)) = sent else { panic!("{sent:?}") };
+        assert!((at[0] - 2.0).abs() < 0.02 && (at[1] - 0.5).abs() < 0.02, "{at:?}");
+        // with one: on its end, where that was pulled to from the element
+        let label = &mut app.document.view_labels_mut(&plan).unwrap()[0];
+        (label.leader, label.tip) = (Some(true), Some([-1.0, 0.5]));
+        assert!(grip(&app).unwrap().distance(on_screen(&app, [2.0, 1.5])) < 1.0);
+        // a click on it without a pull changes nothing
+        let at = grip(&app).unwrap();
+        assert!(drag_to(&mut app, at, at).is_none());
+    }
+
     #[test]
     fn a_double_click_on_a_text_types_into_it_where_it_stands() {
         let (mut app, plan) = plan_shown();
@@ -572,7 +744,9 @@ pub mod tests {
         assert_eq!(app.note_text, "Kitchen", "its wording to edit");
         let moved = iced::Event::Mouse(mouse::Event::CursorMoved { position: Point::ORIGIN });
         let to = on_screen(&app, [4.0, 1.0]) + iced::Vector::new(6.0, -5.0);
-        let drag = message(canvas::Program::update(&marks, &mut state, &moved, bounds(), mouse::Cursor::Available(to))).expect("a move");
+        assert!(message(canvas::Program::update(&marks, &mut state, &moved, bounds(), mouse::Cursor::Available(to))).is_none());
+        let up = iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
+        let drag = message(canvas::Program::update(&marks, &mut state, &up, bounds(), mouse::Cursor::Available(to))).expect("a move");
         let _ = app.update(drag);
         let note = &app.document.view_notes(&plan).unwrap()[0];
         assert!((note.at[0] - 4.0).abs() < 1e-3 && (note.at[1] - 1.0).abs() < 1e-3, "{note:?}");
@@ -593,7 +767,7 @@ pub mod tests {
 
     #[test]
     fn a_plan_drawn_on_paper_marks_the_grid_lines_picked_and_locked() {
-        let g = |name: &str, a: [f32; 2], b: [f32; 2]| crate::model::GridLine { name: name.into(), a: [a[0], a[1], 0.0], b: [b[0], b[1], 0.0] };
+        let g = |name: &str, a: [f32; 2], b: [f32; 2]| crate::model::GridLine { name: name.into(), a: [a[0], a[1], 0.0], b: [b[0], b[1], 0.0], rise: 0.0, bare: [false; 2] };
         let (mut app, _) = plan_shown_with(vec![g("A", [-1.0, 1.0], [9.0, 1.0]), g("B", [-1.0, 4.0], [9.0, 4.0])]);
         assert!(app.drawing_on_paper);
         // none to begin with

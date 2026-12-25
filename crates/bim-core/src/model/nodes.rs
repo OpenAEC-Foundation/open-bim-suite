@@ -104,6 +104,7 @@ impl Model {
                 .additions
                 .extend(one.additions.into_iter().map(|(k, s)| (index(k), s)));
             result.parts.extend(one.parts);
+            result.bolts.extend(one.bolts);
         }
         Ok((ids, result))
     }
@@ -131,12 +132,23 @@ impl Model {
             if coupling(old.kind) != coupling(kind) {
                 continue;
             }
+            // (floors lie on more than one support: a strip takes the place of the one on its own)
+            if matches!(kind, ConnectionKind::Joint(j) if j.form == bim_library::joint::Form::Infill) {
+                if old.primary == c.primary {
+                    remove.push(e.id);
+                }
+                continue;
+            }
             // (a connector of one member names it twice: a cap or a base plate stays)
             if old.kind == ConnectionKind::Cut || old.primary == old.secondary || old.members().filter(|a| c.joins(*a)).count() < 2
             {
                 continue;
             }
             if !old.members().all(|a| c.joins(a)) {
+                // (a wall over a floor on two walls is coupled to each of them)
+                if coupling(kind).is_some() {
+                    continue;
+                }
                 return Err(Refusal::TwoMembers);
             }
             remove.push(e.id);
@@ -169,7 +181,10 @@ impl Model {
         } else {
             next.add(element)?
         };
-        for &member in ids {
+        // (a strip on a support takes nothing off what it lies between: a floor with all its
+        // recesses is not made again for each of the beams under it)
+        let takes = !matches!(kind, ConnectionKind::Joint(j) if j.form == bim_library::joint::Form::Infill);
+        for &member in ids.iter().filter(|_| takes) {
             if next.evaluate(member)?.is_empty() {
                 return Err(Refusal::TooShortForFitting);
             }
@@ -178,12 +193,57 @@ impl Model {
         Ok(id)
     }
 
+    /// Makes tee `id` one fitting with the tee that stands on the same place of its main run: two
+    /// branches on either side are a cross. The id of what is left, the older of the two; none when
+    /// no other stands there, or the two do not go together.
+    pub(super) fn cross_with(&mut self, id: ElementId) -> Option<ElementId> {
+        let Shape::Connection(c) = &self.get(id)?.shape else { return None };
+        if !matches!(c.kind, ConnectionKind::Tee(_)) {
+            return None;
+        }
+        let (main, branch, at) = (c.primary, c.secondary, self.movable_node(id)?);
+        let (members, kind, name) = self.connections_of(main).find_map(|e| {
+            let Shape::Connection(o) = &e.shape else { return None };
+            let same = e.id != id && o.primary == main && matches!(o.kind, ConnectionKind::Tee(_)) && self.movable_node(e.id)?.distance(at) < TOUCH;
+            same.then(|| (o.members().chain([branch]).collect::<Vec<_>>(), o.kind, e.name.clone()))
+        })?;
+        self.connect_node(&members, kind, &name).ok()
+    }
+
+    /// Fitting `id` of three runs or more without the branch that is gone, or that no longer
+    /// comes to it; none when it is no such fitting, or nothing of it is left. Those of `moved` go
+    /// first: a branch that slid along the run is no longer at the place of the others.
+    pub(super) fn without_branch(&self, id: ElementId, moved: &[ElementId]) -> Option<Element> {
+        let element = self.get(id)?;
+        let Shape::Connection(c) = &element.shape else { return None };
+        if c.others.is_empty() || !c.kind.is_fitting() {
+            return None;
+        }
+        let made = |members: &[ElementId]| -> Option<ConnectionDef> {
+            let of = ConnectionDef::of(c.kind, members).filter(|of| of.primary == c.primary)?;
+            let rest = ConnectionDef { secondary: of.secondary, others: of.others, ..c.clone() };
+            self.check_connection(&rest).is_ok().then_some(rest)
+        };
+        let left: Vec<ElementId> = c.members().filter(|m| self.elements.contains_key(m)).collect();
+        let gone = left.len() < 1 + 1 + c.others.len();
+        let stayed: Vec<ElementId> = left.iter().copied().filter(|m| !moved.contains(m)).collect();
+        let rest = made(&left).filter(|_| gone).or_else(|| made(&stayed).filter(|_| stayed.len() < left.len())).or_else(|| {
+            (1..left.len()).find_map(|k| {
+                let mut fewer = left.clone();
+                fewer.remove(k);
+                made(&fewer)
+            })
+        })?;
+        Some(Element { shape: Shape::Connection(rest), ..element.clone() })
+    }
+
     /// The handle, G and Move all address the same node in project space.
     pub fn movable_node(&self, id: ElementId) -> Option<DVec3> {
         let Shape::Connection(c) = &self.get(id)?.shape else {
             return None;
         };
-        if matches!(c.kind, ConnectionKind::Apart | ConnectionKind::Cut) {
+        // (an offset follows the two runs it joins, which each lie where they are put)
+        if matches!(c.kind, ConnectionKind::Apart | ConnectionKind::Cut | ConnectionKind::Transition(join::Transition { offset: Some(_), .. })) {
             return None;
         }
         // a connector of one member, or one that joins a member beside its end (a beam that runs
@@ -231,9 +291,16 @@ impl Model {
         let mut next = self.clone();
         let mut affected = BTreeSet::new();
         let mut point_moves = BTreeMap::new();
+        // those of which only what is said of them changed: their solids need no trying
+        let mut said = BTreeSet::new();
         for element in changed {
             let id = element.id;
             let old = self.get(id).ok_or(Refusal::Missing)?;
+            if crate::delta::only_words(&element, old) {
+                said.insert(id);
+                next.insert(element);
+                continue;
+            }
             match (
                 old.shape_in_project(&self.grid),
                 element.shape_in_project(&self.grid),
@@ -256,11 +323,11 @@ impl Model {
                     }
                 }
                 (Shape::Point(a), Shape::Point(b))
-                    if a != b && !a.connectors().is_empty() =>
+                    if (a != b || old.type_connectors != element.type_connectors) && !old.connectors().is_empty() =>
                 {
                     // Translation alone is insufficient when the type changes
                     // the equipment dimensions or a port turns with the body.
-                    let new_ports = b.connectors();
+                    let new_ports = b.connectors_as(&element.type_connectors);
                     for (i,(old,run)) in self.connectors(id).into_iter().enumerate() {
                         let Some(run) = run else { continue };
                         let port = new_ports.get(i).filter(|p| p.role == old.role
@@ -474,6 +541,7 @@ impl Model {
             }
         }
         *self = next;
+        affected.append(&mut said);
         Ok(affected.into_iter().collect())
     }
 }

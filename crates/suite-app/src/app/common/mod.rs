@@ -1,10 +1,14 @@
 //! Shared parts of the products: layers, levels, views, navigation, grids, undo, the project file and the IFC data.
 
 pub mod layers;
+pub mod crew;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod crew_film;
 pub mod levels;
 pub mod views;
 pub mod view_props;
 pub mod navigation;
+pub mod sun;
 pub mod walk;
 pub mod undo;
 pub mod bars;
@@ -19,6 +23,10 @@ pub(crate) mod later;
 pub(crate) mod precut;
 pub mod project_file;
 pub mod schedules;
+pub mod own_schedules;
+pub mod phases;
+pub mod element_tree;
+pub mod facts;
 pub mod ifc;
 pub(crate) mod ifc_graph;
 pub mod ifc_cards;

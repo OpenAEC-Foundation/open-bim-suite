@@ -4,7 +4,7 @@ import { readCommunication, withCommunication, readIssues, replied } from "../sr
 import { catalogue, appliesTo, filterTopics } from "../src/extensions/options/catalogue.js";
 import { importMail } from "../src/mail.js";
 
-const project = { data: [{ path: "project", attributes: { "openaec::project": { models: [] } } }] };
+const project = { data: [{ path: "project", attributes: { "o3v::project": { models: [] } } }] };
 const plots = ["01", "02"].map((number) => ({ number, id: "p" + number, type: "a", options: [] }));
 const types = [{ id: "a", name: "Type A", options: [{ id: "k", name: "Kitchen", document: "offer.ifc", plots: ["p01"] }] }];
 const buyer = { option: "k", plot: "p01" };

@@ -803,6 +803,22 @@ mod tests {
     }
 
     #[test]
+    fn a_face_with_a_hole_in_it_stays_one_face() {
+        let slab = cuboid(v(0.0, 0.0, 0.0), v(5.0, 4.0, 0.25));
+        let mut drilled = slab.clone();
+        for (x, y) in [(1.2, 2.9), (3.0, 1.1), (3.15, 2.0)] {
+            let axes = Axes::new(v(x, y, -0.1), DVec3::X, DVec3::Z).unwrap();
+            let ring = (0..16).map(|k| glam::DVec2::from_angle(std::f64::consts::TAU * k as f64 / 16.0) * 0.06).collect();
+            let hole = Solid::extrude(&Profile::new(ring, Vec::new()).unwrap(), &axes, 0.5).unwrap();
+            drilled = boolean_whole(&drilled, &hole, BooleanOp::Difference).unwrap();
+        }
+        // four sides, a top and a bottom with three holes each, and the walls of the holes
+        assert_eq!(drilled.faces.len(), 4 + 2 + 3 * 16);
+        assert_eq!(drilled.faces.iter().filter(|f| f.rings.len() == 4 && f.rings[0].len() == 4).count(), 2);
+        assert_eq!(drilled.positions.len(), 8 + 3 * 32);
+    }
+
+    #[test]
     fn a_cutter_flush_with_both_faces_of_the_wall() {
         // the hard case: the cutter's faces lie exactly in the wall's
         let wall = cuboid(v(0.0, 0.0, 0.0), v(5.0, 0.2, 3.0));

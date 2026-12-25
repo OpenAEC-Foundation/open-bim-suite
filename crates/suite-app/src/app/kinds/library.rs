@@ -23,6 +23,8 @@ pub struct LibrariesView {
     pub page: Page,
     /// The 3D view shows its thing with its layers pulled apart.
     pub apart: bool,
+    /// The item the picked one of the project is compared with, by its key.
+    pub beside: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -45,6 +47,10 @@ pub enum LibrariesMessage {
     Apart(bool),
     /// Put this text on the clipboard: the IFCX code of a thing.
     Copy(String),
+    /// Take the types and materials out of the project's library that nothing in the project uses.
+    Purge,
+    /// Compare the picked item of the project with this one of its kind, or with none.
+    Beside(Option<String>),
 }
 
 /// Where library content comes from.
@@ -333,7 +339,8 @@ pub enum LibraryMessage {
     /// Give the selected modelled systems this system type (its id).
     AssignSystem(String),
     Import,
-    /// Add the types of the INB template to the project's library.
+    /// Add the types of the Dutch library to the project's: those of the INB template, the
+    /// materials beside them and the usual layered build-ups.
     AddInb,
     /// The name and bytes of the library file picked.
     Imported(Option<(String, Vec<u8>)>),
@@ -343,6 +350,10 @@ pub enum LibraryMessage {
     ExportPart(Part),
     /// The file written, or why not; `None` when the dialog was cancelled.
     Exported(Option<Result<String, String>>),
+    /// Save the prices of the project's library as a catalogue of articles for an estimate.
+    ExportPrices,
+    /// What was written, or why not; `None` when the dialog was cancelled.
+    PricesExported(Option<Result<String, String>>),
 }
 
 /// One item of the project's library, by its key, that is given back alone.
@@ -389,6 +400,7 @@ pub fn system_group_label(group: SystemGroup, l: Language) -> &'static str {
         SystemGroup::SandwichPanel => l.text("Sandwichpanelen", "Sandwich panels"),
         SystemGroup::Cladding => l.text("Gevelbekleding", "Cladding"),
         SystemGroup::Floor => l.text("Vloeren", "Floors"),
+        SystemGroup::Roof => l.text("Daken", "Roofs"),
         SystemGroup::Ceiling => l.text("Plafonds", "Ceilings"),
     }
 }
@@ -766,8 +778,8 @@ pub enum CodeMessage {
 pub mod objects {
 use crate::app::kinds::library::base::Shelf;
 use bim_library::lod::Lod;
-use bim_library::object::ObjectGroup;
-use bim_library::Lang;
+use bim_library::object::{ObjectGroup, Side};
+use bim_library::{Lang, LinearRole};
 
 /// Which object the right pane shows, why the last change was refused, and what is typed in a
 /// field that does not hold together yet.
@@ -806,6 +818,17 @@ pub enum ObjectMessage {
     /// A property more, to be named.
     AddProperty,
     RemoveProperty(usize),
+    /// A connector for the building services more.
+    AddConnector,
+    RemoveConnector(usize),
+    /// The side the connector at this place is on.
+    ConnectorSide(usize, Side),
+    /// The kind of run it takes.
+    ConnectorRole(usize, LinearRole),
+    /// The service it is of, or that of its object (none).
+    ConnectorService(usize, Option<bim_core::Service>),
+    /// The elements of the picked object type are made as it is now.
+    Follow,
 }
 
 /// A field of an object that is typed into.
@@ -821,6 +844,9 @@ pub enum Field {
     Property(usize),
     /// The value of its property at this place.
     Value(usize),
+    /// Of its connector at this place: where it is on its side (0, 1) or its diameter (2), in
+    /// millimetres.
+    Connector(usize, usize),
 }
 
 /// A level to pick: "LOD 300".
@@ -863,6 +889,49 @@ pub struct ConnectionView {
     pub find: String,
 }
 
+/// Where the types last given to a join are kept on this machine: beside the preferences.
+#[cfg(not(target_arch = "wasm32"))]
+fn recent_file() -> Option<std::path::PathBuf> {
+    // a test starts as a first run: it does not take over what the person did on this machine
+    if crate::testing::active() {
+        return None;
+    }
+    Some(crate::ui::host_io::settings_dir()?.join("connections-used.txt"))
+}
+
+/// The keys in a file of the last used types: one a line, five at most, each once.
+pub fn recent_in(text: &str) -> Vec<String> {
+    let mut keys: Vec<String> = Vec::new();
+    for key in text.lines().map(str::trim).filter(|key| !key.is_empty()) {
+        if keys.len() < 5 && !keys.iter().any(|k| k == key) {
+            keys.push(key.to_string());
+        }
+    }
+    keys
+}
+
+/// The types last given to a join on this machine, the latest first.
+pub fn kept_recent() -> Vec<String> {
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(text) = recent_file().and_then(|file| std::fs::read_to_string(file).ok()) {
+        return recent_in(&text);
+    }
+    Vec::new()
+}
+
+/// Keeps the types last given to a join on this machine. That it cannot is no matter to the
+/// join that was given its type: the next start lists none.
+pub fn keep_recent(recent: &[String]) {
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(file) = recent_file() {
+        if let Some(folder) = file.parent() {
+            let _ = std::fs::create_dir_all(folder);
+        }
+        let _ = std::fs::write(file, recent.join("\n"));
+    }
+    let _ = recent;
+}
+
 #[derive(Debug, Clone)]
 pub enum ConnectionMessage {
     /// Show this type of the source shown.
@@ -887,8 +956,11 @@ pub enum Field {
     Thickness,
     /// An end plate's margin past the profile; a fin plate's edge distance.
     Margin,
-    /// A fin plate's gap to the face.
+    /// A fin plate's gap to the face; how far apart a line join keeps its elements (empty: it
+    /// says nothing of it).
     Gap,
+    /// How far from the joint a line join's bevel cuts the mitre off (empty: as the kernel does).
+    Bevel,
     Bolt,
     Hole,
     Rows,
@@ -898,6 +970,8 @@ pub enum Field {
     Length,
     /// A bend's radius, as a multiple of the profile.
     Radius,
+    /// A joint's rotational stiffness in kNm/rad, where it is known.
+    Stiffness,
 }
 }
 
@@ -926,6 +1000,8 @@ pub enum ServiceMessage {
     Take(Shelf, String),
     /// Take this cover type of another library into the project's.
     TakeCover(Shelf, String),
+    /// Make the elements of the picked type as the type is now.
+    Follow,
     /// A copy of the picked type of the project, under a key of its own.
     Copy,
     /// Remove the picked type from the project's library.
@@ -1023,6 +1099,9 @@ pub enum DrawingSetMessage {
     Move(String, bool),
     RuleRemove(String),
     RuleAdd,
+    /// A label type more, and one (its key) that no rule gives taken away.
+    LabelAdd,
+    LabelRemove(String),
     Gives(String, GivesChoice),
     /// Turn a rule (its key) on or off.
     RuleOn(String, bool),
@@ -1044,6 +1123,13 @@ pub enum Field {
     Codes(String),
     /// The fields a label type (its key) reads, as words.
     Fields(String),
+    /// What the name of the type of a rule's elements has in it, and the property they have.
+    TypePart(String),
+    Property(String),
+    RuleName(String),
+    LabelName(String),
+    /// What stands between two fields of a label type.
+    Separator(String),
 }
 
 /// What a rule gives, as it is picked: a label of the set or a dimension.
@@ -1123,6 +1209,8 @@ pub enum Field {
     Scale,
     /// What stands on the sheet of a piece, in rows; empty: it makes no sheet.
     Sheet,
+    /// What the QR code on that sheet opens.
+    Address,
 }
 
 /// Something of the picked template that is on or off.
@@ -1130,6 +1218,8 @@ pub enum Field {
 pub enum Flag {
     Dimensions,
     Levels,
+    /// Views made new of its kind of drawing follow it.
+    ForNew,
     /// Whether what no rule takes is hatched where it is cut.
     Hatched,
     /// Of the sheet of a piece: measured in chains, the bars labelled, what is cast in labelled.
@@ -1144,7 +1234,7 @@ pub enum Flag {
 }
 
 pub mod house {
-use bim_library::house::Terminator;
+use bim_library::house::{HouseStyle, Terminator};
 use bim_library::Lang;
 
 /// Which colour is set, which sheet format the sample shows, what is being typed that was not
@@ -1158,10 +1248,58 @@ pub struct HouseView {
     /// What the last `brand.yaml` did: how many things were taken from one, or where one was
     /// saved.
     pub brand: Option<String>,
+    /// The house style file last saved or opened, by its name.
+    pub file: Option<String>,
+}
+
+/// Where the house styles kept on this machine are: beside the preferences.
+#[cfg(not(target_arch = "wasm32"))]
+fn kept_file() -> Option<std::path::PathBuf> {
+    // a test starts as a first run: it does not take over what the person kept on this machine
+    if crate::testing::active() {
+        return None;
+    }
+    Some(crate::ui::host_io::settings_dir()?.join("house-styles.ifcx"))
+}
+
+/// The house styles kept on this machine; one that no longer reads is left out with the rest.
+pub fn kept_styles() -> Vec<HouseStyle> {
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(value) = kept_file().and_then(|file| std::fs::read(file).ok()).and_then(|bytes| serde_json::from_slice(&bytes).ok()) {
+        return bim_library::house::read(&value).unwrap_or_default();
+    }
+    Vec::new()
+}
+
+/// The house style a project starts with, until a file brings its own: the one kept last on this
+/// machine, else the suite's.
+pub fn first_style(mut kept: Vec<HouseStyle>) -> HouseStyle {
+    kept.pop().unwrap_or_else(HouseStyle::starter)
+}
+
+/// Keeps `styles` on this machine, for every project; a new one starts with the last.
+pub fn keep_styles(styles: &[HouseStyle]) -> Result<(), String> {
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(file) = kept_file() {
+        let data: Vec<serde_json::Value> = styles.iter().map(bim_library::house::node).collect();
+        let whole = serde_json::json!({"header": {"id": "house-styles", "ifcxVersion": "ifcx_alpha", "dataVersion": "1.0.0", "author": "", "timestamp": ""}, "imports": [], "schemas": {}, "data": data});
+        if let Some(folder) = file.parent() {
+            std::fs::create_dir_all(folder).map_err(|why| why.to_string())?;
+        }
+        return std::fs::write(file, whole.to_string()).map_err(|why| why.to_string());
+    }
+    let _ = styles;
+    Ok(())
 }
 
 #[derive(Debug, Clone)]
 pub enum HouseMessage {
+    /// The project takes this house style whole, by its key.
+    Style(String),
+    /// The sheets have the drawing frame of this house style.
+    Frame(String),
+    /// Keep the project's house style on this machine, to choose in any project.
+    Keep,
     /// Set this colour, by its key.
     Colour(String),
     /// A colour more, of the office's own.
@@ -1172,8 +1310,15 @@ pub enum HouseMessage {
     Sheet(String),
     Typed(Typed, String, Lang),
     Terminator(Terminator),
+    /// The drawings of the project write their dimensions as the house style says.
+    UseDimensions,
     /// The hatch standard the office hatches by (its key); none: the library's own choice.
     HatchStandard(Option<String>),
+    /// Pick a picture for the logo.
+    OpenLogo,
+    /// The bytes of the picture picked; none: nothing was picked.
+    LogoRead(Option<Vec<u8>>),
+    RemoveLogo,
     /// Pick a `brand.yaml` of the OpenAEC Blueprint to take the name, the colours and the
     /// typefaces from.
     OpenBrand,
@@ -1183,6 +1328,18 @@ pub enum HouseMessage {
     SaveBrand,
     /// The name of the file it was saved as, or why not; none: nothing was picked.
     BrandSaved(Option<Result<String, String>>),
+    /// Save the whole house style as a file of its own (IFCX), to take to another project.
+    SaveFile,
+    /// The name of the file it was saved as, or why not; none: nothing was picked.
+    FileSaved(Option<Result<String, String>>),
+    /// Pick a file with a house style in it, for the project to take over whole.
+    OpenFile,
+    /// The name and the bytes of the file picked; none: nothing was picked.
+    FileRead(Option<(String, Vec<u8>)>),
+    /// A sheet format more: a copy of the one the sample shows.
+    AddSheet,
+    /// Removes the sheet format the sample shows.
+    RemoveSheet,
 }
 
 /// A field of the house style that is typed.
@@ -1196,6 +1353,7 @@ pub enum Typed {
     Phone,
     Email,
     Website,
+    Slogan,
     Registration,
     TextFont,
     HeadingFont,
@@ -1208,6 +1366,37 @@ pub enum Typed {
     Gap,
     Overshoot,
     BlockWidth,
+    /// The name of the sheet format the sample shows, and its sizes.
+    SheetKey,
+    SheetWidth,
+    SheetHeight,
+    /// A margin of it: left, top, right or bottom.
+    SheetMargin(usize),
+}
+}
+
+pub mod prices {
+use super::materials::Price;
+use bim_library::cost::Unit;
+
+/// The price of the type picked in the project as it is being typed, and why it is not taken.
+#[derive(Debug, Clone, Default)]
+pub struct PriceView {
+    /// The type (the path of its node), the fields, the unit and whether it was checked.
+    pub draft: Option<(String, [String; 11], Unit, bool)>,
+    pub refused: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub enum PriceMessage {
+    /// Typed as a part of the price, or as where it is from.
+    Typed(Price, String),
+    /// The unit it is per.
+    Unit(Unit),
+    /// Whether it was checked against its source.
+    Verified(bool),
+    /// Take the price away.
+    Remove,
 }
 }
 
@@ -1221,6 +1410,8 @@ use bim_library::LinearRole;
 pub struct ProfileView {
     pub role: Option<LinearRole>,
     pub picked: Option<String>,
+    /// The corner of a free shape that is picked: its ring (the outline first), its place in it.
+    pub corner: Option<(usize, usize)>,
     pub draft: Option<(usize, String)>,
     pub find: String,
     pub series: Option<&'static str>,
@@ -1254,11 +1445,25 @@ pub enum ProfileMessage {
     External(Option<bool>),
     /// Typed as its fire rating; empty for none.
     FireRating(String),
+    /// What a pile of it is drawn with on a pile plan; none: a mark by its size.
+    Symbol(Option<bim_library::PileSymbol>),
+    /// How a pile of it is made, which names it; none: as its material and its shaft say.
+    PileKind(Option<bim_library::PileKind>),
     Role(LinearRole),
     /// The material, by its key.
     Material(String),
     /// Another of IFC's profile definitions, about the size of the one it had.
     Definition(&'static str),
+    /// The profile as a free shape, by its corners.
+    Free,
+    /// Pick this corner of the free shape: its ring, its place in it.
+    PickCorner(usize, usize),
+    /// A corner of the free shape goes to `to` (metres); a new one is put in at `at`.
+    Corner { ring: usize, at: usize, new: bool, to: [f64; 2] },
+    /// The picked corner goes, and an opening with fewer than three with it.
+    RemoveCorner,
+    /// A square opening more in the free shape.
+    AddOpening,
     /// Typed as the value of an attribute of the profile definition.
     Typed(usize, String),
     /// Enter: the typed value is taken.
@@ -1336,6 +1541,8 @@ pub enum SystemMessage {
     Members(Part, Lie),
     /// How many plates lie at a frame's head (`true`) or its foot.
     Plates(Part, bool, u8),
+    /// The top plates of a framed part between its end studs, or over them.
+    TopBetween(Part, bool),
     /// A layer more at the exterior (`true`) or the interior, against the outermost there.
     AddLayer(bool),
     RemoveLayer(usize),

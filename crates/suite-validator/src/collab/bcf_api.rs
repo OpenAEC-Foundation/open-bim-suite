@@ -184,9 +184,12 @@ pub fn projects(server: &Server) -> Result<Vec<(String, String)>, String> {
 pub use crate::app::kinds::validator::bcf_api::Seen;
 
 /// Brings the issues here and those of the project on the server to the same; `removed` are the
-/// issues taken away here since the last time, `seen` what both sides said then.
+/// issues taken away here since the last time, `seen` what both sides said then. With `only`, no
+/// others than those issues are written to the server; the rest waits for another time. What the
+/// server has comes in either way.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn sync(server: &Server, issues: &mut Issues, removed: &[String], seen: &mut Seen) -> Result<Synced, String> {
+pub fn sync(server: &Server, issues: &mut Issues, removed: &[String], seen: &mut Seen, only: &[String]) -> Result<Synced, String> {
+    let goes = |guid: &String| only.is_empty() || only.contains(guid);
     let (token, topics) = (server.token.as_str(), server.url(&format!("projects/{}/topics", server.project)));
     let mut done = Synced::default();
     for guid in removed {
@@ -252,7 +255,7 @@ pub fn sync(server: &Server, issues: &mut Issues, removed: &[String], seen: &mut
                 }
                 let mut wrote = false;
                 let has_new_comments = mine.comments.iter().any(|c| !lacking.contains(&c.guid));
-                if newer_here || has_new_comments {
+                if goes(&mine.guid) && (newer_here || has_new_comments) {
                     if newer_here {
                         wire::send("PUT", &format!("{topics}/{}", mine.guid), token, &topic_json(mine))?;
                     }
@@ -278,11 +281,18 @@ pub fn sync(server: &Server, issues: &mut Issues, removed: &[String], seen: &mut
                     done.pulled += 1;
                 }
                 let there_now = if wrote { said_now(&mine.guid)? } else { said };
-                seen.insert(mine.guid.clone(), (there_now, stamp(mine).to_string()));
+                if newer_here && !wrote {
+                    // held back: what it said here the last time stays known, so that it still counts as changed
+                    if let Some((there, _)) = seen.get_mut(&mine.guid) {
+                        *there = there_now;
+                    }
+                } else {
+                    seen.insert(mine.guid.clone(), (there_now, stamp(mine).to_string()));
+                }
             }
         }
     }
-    for topic in issues.topics.iter().filter(|t| !there.iter().any(|x| x.guid == t.guid)) {
+    for topic in issues.topics.iter().filter(|t| goes(&t.guid) && !there.iter().any(|x| x.guid == t.guid)) {
         wire::send("POST", &topics, token, &topic_json(topic))?;
         push_views(topic, &[])?;
         push_comments(topic, &[])?;
@@ -304,7 +314,7 @@ pub fn projects(_: &Server) -> Result<Vec<(String, String)>, String> {
 }
 
 #[cfg(target_arch = "wasm32")]
-pub fn sync(_: &Server, _: &mut Issues, _: &[String], _: &mut Seen) -> Result<Synced, String> {
+pub fn sync(_: &Server, _: &mut Issues, _: &[String], _: &mut Seen, _: &[String]) -> Result<Synced, String> {
     Err("not in the browser".into())
 }
 
@@ -420,7 +430,7 @@ mod tests {
         topic.viewpoints.push(view);
         an.topics.push(topic);
         let (mut an_seen, mut bo_seen) = (Seen::new(), Seen::new());
-        assert_eq!(sync(&server, &mut an, &[], &mut an_seen).unwrap().pushed, 1);
+        assert_eq!(sync(&server, &mut an, &[], &mut an_seen, &[]).unwrap().pushed, 1);
         {
             let s = kept.lock().unwrap();
             assert_eq!(s["topics"][0]["title"], "Leiding door wand");
@@ -428,24 +438,45 @@ mod tests {
         }
         // another takes it over, with the comment and the view
         let mut bo = Issues::new();
-        assert_eq!(sync(&server, &mut bo, &[], &mut bo_seen).unwrap().pulled, 1);
+        assert_eq!(sync(&server, &mut bo, &[], &mut bo_seen, &[]).unwrap().pulled, 1);
         let got = &bo.topics[0];
         assert_eq!((got.title.as_str(), got.comments.len(), got.viewpoints.len()), ("Leiding door wand", 1, 1));
         assert_eq!(got.viewpoints[0].selection, ["0abc"]);
         assert_eq!(got.viewpoints[0].camera.map(|c| c.position), Some([1.0, 2.0, 3.0]));
         // bo comments: it goes to the server, and an gets it
         bo.topics[0].comment("Ik", "bo", None);
-        assert_eq!(sync(&server, &mut bo, &[], &mut bo_seen).unwrap().pushed, 1);
-        let done = sync(&server, &mut an, &[], &mut an_seen).unwrap();
+        assert_eq!(sync(&server, &mut bo, &[], &mut bo_seen, &[]).unwrap().pushed, 1);
+        let done = sync(&server, &mut an, &[], &mut an_seen, &[]).unwrap();
         assert_eq!((done.pulled, an.topics[0].comments.len()), (1, 2));
         // nothing new: nothing goes
-        assert!(sync(&server, &mut an, &[], &mut an_seen).unwrap().nothing());
-        assert!(sync(&server, &mut bo, &[], &mut bo_seen).unwrap().nothing());
+        assert!(sync(&server, &mut an, &[], &mut an_seen, &[]).unwrap().nothing());
+        assert!(sync(&server, &mut bo, &[], &mut bo_seen, &[]).unwrap().nothing());
+        // only what is ticked goes: a new issue and a changed one wait until they are asked for
+        {
+            let (mut mine, mut mine_seen) = (an.clone(), an_seen.clone());
+            let old = mine.topics[0].guid.clone();
+            mine.topics[0].title.push_str(" (north)");
+            mine.topics[0].modified_date = "2099-01-01T00:00:00Z".into();
+            let mut new = mine.topics[0].clone();
+            (new.guid, new.title) = ("0b1e5c1e-0000-4000-8000-000000000001".into(), "A second".into());
+            (new.comments, new.viewpoints) = (Vec::new(), Vec::new());
+            mine.topics.push(new.clone());
+            let nothing_ticked_of_these = ["0b1e5c1e-0000-4000-8000-00000000ffff".to_string()];
+            assert_eq!(sync(&server, &mut mine, &[], &mut mine_seen, &nothing_ticked_of_these).unwrap().pushed, 0);
+            assert_eq!(sync(&server, &mut mine, &[], &mut mine_seen, &[old]).unwrap().pushed, 1, "the changed one alone");
+            assert_eq!(sync(&server, &mut mine, &[], &mut mine_seen, &[]).unwrap().pushed, 1, "and the new one, once nothing is ticked");
+            // (gone again: what follows is about the first)
+            let gone = [new.guid];
+            mine.topics.retain(|t| t.guid != gone[0]);
+            sync(&server, &mut mine, &gone, &mut mine_seen, &[]).unwrap();
+            (an, an_seen) = (mine, mine_seen);
+            sync(&server, &mut bo, &[], &mut bo_seen, &[]).unwrap();
+        }
         // an closes it: it goes to the server, though the server's clock is behind an's
         an.topics[0].status = "Closed".into();
         an.topics[0].modified_date = "2026-12-01T00:00:00Z".into();
-        assert_eq!(sync(&server, &mut an, &[], &mut an_seen).unwrap().pushed, 1);
-        let got = sync(&server, &mut bo, &[], &mut bo_seen).unwrap();
+        assert_eq!(sync(&server, &mut an, &[], &mut an_seen, &[]).unwrap().pushed, 1);
+        let got = sync(&server, &mut bo, &[], &mut bo_seen, &[]).unwrap();
         assert_eq!(got.pulled, 1, "{got:?} {bo_seen:?} {}", kept.lock().unwrap()["topics"]);
         assert_eq!(bo.topics[0].status, "Closed");
     }

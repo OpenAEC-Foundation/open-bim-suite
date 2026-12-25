@@ -7,12 +7,16 @@
 //! sheet that shows the style as it is set. What is typed is taken when the style still holds
 //! together; otherwise it stays in its field and the pane says why not.
 //!
+//! How the house style writes dimensions is how the project's standard dimension type draws them:
+//! a change of the one changes the other, and a button gives the drawings all of it.
+//!
 //! The house style is kept with the project, in its IFCX file, and a change of it is a step to
 //! take back, as a change of the library or the drawing standard is.
 
 use crate::app::{App, Message, FONT_BOLD};
 use crate::theme::Palette;
-use bim_library::house::{Colour, Field, HouseStyle, SheetFormat, Terminator};
+use crate::document::Tick;
+use bim_library::house::{Colour, DimensionStyle, Field, HouseStyle, SheetFormat, Terminator};
 use bim_library::{Lang, Names};
 use iced::mouse;
 use iced::widget::canvas::{self, Frame, Path, Stroke, Text};
@@ -41,13 +45,56 @@ fn name_mut(names: &mut Names, lang: Lang) -> &mut String {
     }
 }
 
-/// `typed` in field `field` of `style` (of colour `colour` for the colour's fields); none when
-/// it is no value for that field.
-pub fn set(style: &HouseStyle, field: Typed, typed: &str, colour: Option<&str>, lang: Lang) -> Option<HouseStyle> {
+/// The mark at the end of a dimension line of the house style as a drawing draws it, and its
+/// size there (metres on paper): a drawing has half the length of a stroke, and an arrow and a
+/// dot whole.
+fn end_of(d: &DimensionStyle) -> (Tick, f64) {
+    let size = d.terminator_size / 1000.0;
+    match d.terminator {
+        Terminator::Tick => (Tick::Slash, size / 2.0),
+        Terminator::Arrow => (Tick::Arrow, size),
+        Terminator::Dot => (Tick::Dot, size),
+    }
+}
+
+/// Gives `style`, a drawing's, all the house style says of dimensions.
+pub fn take_dimensions(now: &DimensionStyle, style: &mut crate::document::DimensionStyle) {
+    (style.tick, style.tick_size) = end_of(now);
+    (style.size, style.font_size_pt) = (now.text_height / 1000.0, None);
+    (style.gap, style.extension) = (now.gap / 1000.0, now.overshoot / 1000.0);
+}
+
+/// Gives `style` what differs between how the house style wrote dimensions (`was`) and how it
+/// does now: what a drawing was given apart stays where the house style did not change.
+pub fn follow_dimensions(was: &DimensionStyle, now: &DimensionStyle, style: &mut crate::document::DimensionStyle) {
+    let mut all = style.clone();
+    take_dimensions(now, &mut all);
+    if (was.terminator, was.terminator_size) != (now.terminator, now.terminator_size) {
+        (style.tick, style.tick_size) = (all.tick, all.tick_size);
+    }
+    if was.text_height != now.text_height {
+        (style.size, style.font_size_pt) = (all.size, None);
+    }
+    if was.gap != now.gap {
+        style.gap = all.gap;
+    }
+    if was.overshoot != now.overshoot {
+        style.extension = all.extension;
+    }
+}
+
+/// `typed` in field `field` of `style` (of colour `colour` for the colour's fields, of sheet
+/// format `sheet` for the sheet's); none when it is no value for that field.
+pub fn set(style: &HouseStyle, field: Typed, typed: &str, colour: Option<&str>, sheet: Option<&str>, lang: Lang) -> Option<HouseStyle> {
     let mut next = style.clone();
     let text = typed.to_string();
     let size = || crate::standards::number(typed);
+    let format = next.sheets.iter_mut().find(|s| Some(s.key.as_str()) == sheet);
     match field {
+        Typed::SheetKey => format?.key = text.trim().to_string(),
+        Typed::SheetWidth => format?.width = size()?,
+        Typed::SheetHeight => format?.height = size()?,
+        Typed::SheetMargin(side) => *format?.margins.get_mut(side)? = size()?,
         Typed::Name => next.company.name = text,
         Typed::Address => next.company.address = text,
         Typed::Postcode => next.company.postcode = text,
@@ -56,6 +103,7 @@ pub fn set(style: &HouseStyle, field: Typed, typed: &str, colour: Option<&str>, 
         Typed::Phone => next.company.phone = text,
         Typed::Email => next.company.email = text,
         Typed::Website => next.company.website = text,
+        Typed::Slogan => next.company.slogan = text,
         Typed::Registration => next.company.registration = text,
         Typed::TextFont => next.fonts.text = text,
         Typed::HeadingFont => next.fonts.heading = text,
@@ -77,12 +125,58 @@ pub fn add_colour(style: &mut HouseStyle) -> String {
     key
 }
 
+/// A sheet format more: a copy of `of`, with a name of its own; that name.
+pub fn add_sheet(style: &mut HouseStyle, of: &SheetFormat) -> String {
+    let key = (2..).map(|n| format!("{}-{n}", of.key)).find(|key| style.sheet(key).is_none()).unwrap_or_default();
+    style.sheets.push(SheetFormat { key: key.clone(), ..of.clone() });
+    key
+}
+
+/// The house style as a file of its own: IFCX with the style's node alone.
+pub fn house_bytes(style: &HouseStyle, name: &str) -> Vec<u8> {
+    let file = bim_library::house::file(style, name, &format!("Open BIM Suite {}", suite_app::version::app()), &crate::export::ifcx::timestamp());
+    serde_json::to_vec(&file).unwrap_or_default()
+}
+
+/// The first house style in the bytes of an IFCX file: one of its own, or that of a project.
+pub fn house_of(bytes: &[u8]) -> Result<HouseStyle, String> {
+    let file: serde_json::Value = serde_json::from_slice(bytes).map_err(|why| why.to_string())?;
+    let styles = bim_library::house::read(&file).map_err(|why| why.to_string())?;
+    styles.into_iter().next().ok_or_else(|| "no house style in it".to_string())
+}
+
+/// A name for the file of a house style: the office's, in what a file name may hold.
+fn file_name(style: &HouseStyle) -> String {
+    let name: String = style.company.name.trim().chars().map(|c| if c.is_alphanumeric() || matches!(c, ' ' | '-' | '_') { c } else { '-' }).collect();
+    format!("{name}.ifcx")
+}
+
 fn rgb(c: [u8; 3]) -> Color {
     Color::from_rgb8(c[0], c[1], c[2])
 }
 
 fn mm(v: f64) -> String {
     bim_library::millimetres(v / 1000.0, Lang::En)
+}
+
+/// `yaml` of file `path` with the logo it names in it, as a data URI; without one it can take (a
+/// PNG or a JPEG of at most 4 MB) as it is.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn with_logo(yaml: String, path: &std::path::Path) -> String {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let logo = bim_library::house::brand_value(&yaml, "logos", "main").and_then(|name| {
+        let kind = match name.rsplit('.').next()?.to_ascii_lowercase().as_str() {
+            "png" => "png",
+            "jpg" | "jpeg" => "jpeg",
+            _ => return None,
+        };
+        let bytes = std::fs::read(path.parent()?.join(&name)).ok().filter(|bytes| bytes.len() <= 4 << 20)?;
+        Some((name, format!("data:image/{kind};base64,{}", STANDARD.encode(bytes))))
+    });
+    match logo {
+        Some((name, uri)) => yaml.replacen(&name, &uri, 1),
+        None => yaml,
+    }
 }
 
 #[easy_ext::ext(HouseExt)]
@@ -95,10 +189,18 @@ pub impl App {
                     // (read through the handle, so it works in the browser too)
                     async move {
                         let file = dialog.pick_file().await?;
-                        Some(String::from_utf8(file.read().await).map_err(|why| why.to_string()))
+                        let text = String::from_utf8(file.read().await).map_err(|why| why.to_string());
+                        // the logo beside it comes along
+                        #[cfg(not(target_arch = "wasm32"))]
+                        let text = text.map(|text| with_logo(text, file.path()));
+                        Some(text)
                     },
                     |read| Message::House(HouseMessage::BrandRead(read)),
                 );
+            }
+            HouseMessage::OpenLogo => {
+                let dialog = rfd::AsyncFileDialog::new().set_title("Logo").add_filter("PNG, JPEG", &["png", "jpg", "jpeg"]);
+                return Task::perform(async move { Some(dialog.pick_file().await?.read().await) }, |read| Message::House(HouseMessage::LogoRead(read)));
             }
             HouseMessage::SaveBrand => {
                 let text = self.house.brand();
@@ -111,10 +213,37 @@ pub impl App {
                     |saved| Message::House(HouseMessage::BrandSaved(saved)),
                 );
             }
+            HouseMessage::OpenFile => {
+                let dialog = rfd::AsyncFileDialog::new().set_title("IFCX").add_filter("IFCX", &["ifcx", "json"]);
+                return Task::perform(
+                    async move {
+                        let file = dialog.pick_file().await?;
+                        Some((file.file_name(), file.read().await))
+                    },
+                    |read| Message::House(HouseMessage::FileRead(read)),
+                );
+            }
+            HouseMessage::SaveFile => {
+                let (style, name) = (self.house.clone(), file_name(&self.house));
+                let dialog = rfd::AsyncFileDialog::new().set_title("IFCX").set_file_name(&name).add_filter("IFCX", &["ifcx"]);
+                return Task::perform(
+                    async move {
+                        let file = dialog.save_file().await?;
+                        let bytes = house_bytes(&style, &file.file_name());
+                        Some(file.write(&bytes).await.map(|()| file.file_name()).map_err(|why| why.to_string()))
+                    },
+                    |saved| Message::House(HouseMessage::FileSaved(saved)),
+                );
+            }
             _ => {}
         }
         let before = self.house.clone();
         self.house_apply(message);
+        // what changed in how the style writes dimensions changes on the drawings
+        let (was, now) = (&before.dimensions, &self.house.dimensions);
+        if was != now {
+            self.document.edit_dimension_style(0, |style| follow_dimensions(was, now, style));
+        }
         // the project's file holds its house style: what the model shows is made again
         if self.house != before && self.modeller.shown.is_some() {
             self.show_modelled();
@@ -135,11 +264,33 @@ pub impl App {
                     self.house_view.colour = None;
                 }
             }
+            HouseMessage::Style(key) => {
+                if let Some(mut style) = self.offered_styles().into_iter().find(|s| s.key == key) {
+                    // (one that names no hatch standard leaves the project's)
+                    style.hatch_standard = style.hatch_standard.or_else(|| self.house.hatch_standard.clone());
+                    self.house = style;
+                    self.house_view = HouseView { sheet: self.house_view.sheet.take(), ..HouseView::default() };
+                    self.follow_house_hatches();
+                }
+            }
+            HouseMessage::Frame(key) => {
+                if let Some(style) = self.offered_styles().into_iter().find(|s| s.key == key) {
+                    self.house.frame = (key != self.house.key).then(|| Box::new(bim_library::house::HouseStyle { frame: None, ..style }));
+                }
+            }
+            HouseMessage::Keep => {
+                self.house_styles.retain(|s| s.key != self.house.key);
+                self.house_styles.push(self.house.clone());
+                self.house_view.refused = crate::app::kinds::library::house::keep_styles(&self.house_styles).err();
+            }
             HouseMessage::Sheet(key) => self.house_view.sheet = Some(key),
             HouseMessage::Typed(field, typed, lang) => {
-                let taken = set(&self.house, field, &typed, self.house_view.colour.as_deref(), lang).ok_or_else(|| "?".to_string()).and_then(|next| next.check().map(|()| next).map_err(|why| why.to_string()));
+                let sheet = self.sample_sheet().map(|s| s.key.clone());
+                let taken = set(&self.house, field, &typed, self.house_view.colour.as_deref(), sheet.as_deref(), lang).ok_or_else(|| "?".to_string()).and_then(|next| next.check().map(|()| next).map_err(|why| why.to_string()));
                 match taken {
                     Ok(next) => {
+                        // (the format shown stays shown under its new name)
+                        self.house_view.sheet = if field == Typed::SheetKey { Some(typed.trim().to_string()) } else { sheet };
                         self.house = next;
                         (self.house_view.draft, self.house_view.refused) = (None, None);
                     }
@@ -147,8 +298,43 @@ pub impl App {
                 }
             }
             HouseMessage::Terminator(terminator) => self.house.dimensions.terminator = terminator,
+            HouseMessage::UseDimensions => {
+                let now = self.house.dimensions.clone();
+                self.document.edit_dimension_style(0, |style| take_dimensions(&now, style));
+            }
             // (the dialogs are opened in `house_update`)
-            HouseMessage::OpenBrand | HouseMessage::SaveBrand => {}
+            HouseMessage::OpenBrand | HouseMessage::SaveBrand | HouseMessage::OpenLogo | HouseMessage::OpenFile | HouseMessage::SaveFile => {}
+            HouseMessage::AddSheet => {
+                if let Some(of) = self.sample_sheet().cloned() {
+                    let key = add_sheet(&mut self.house, &of);
+                    self.house_view = HouseView { colour: self.house_view.colour.take(), sheet: Some(key), ..HouseView::default() };
+                }
+            }
+            HouseMessage::RemoveSheet => {
+                // (a style has a sheet to draw on)
+                if let Some(key) = self.sample_sheet().map(|s| s.key.clone()).filter(|_| self.house.sheets.len() > 1) {
+                    self.house.sheets.retain(|s| s.key != key);
+                    self.house_view = HouseView { colour: self.house_view.colour.take(), ..HouseView::default() };
+                }
+            }
+            HouseMessage::FileRead(None) | HouseMessage::FileSaved(None) => {}
+            HouseMessage::FileRead(Some((name, bytes))) => match house_of(&bytes) {
+                Ok(mut style) => {
+                    // (one that names no hatch standard leaves the project's)
+                    style.hatch_standard = style.hatch_standard.or_else(|| self.house.hatch_standard.clone());
+                    self.house = style;
+                    self.house_view = HouseView { file: Some(name), ..HouseView::default() };
+                    self.follow_house_hatches();
+                }
+                Err(why) => (self.house_view.file, self.house_view.refused) = (None, Some(why)),
+            },
+            HouseMessage::FileSaved(Some(saved)) => (self.house_view.file, self.house_view.refused) = (saved.clone().ok(), saved.err()),
+            HouseMessage::LogoRead(None) => {}
+            HouseMessage::LogoRead(Some(bytes)) => match crate::raster::data_uri(&bytes) {
+                Ok(uri) => (self.house.logo, self.house_view.refused) = (Some(uri), None),
+                Err(why) => self.house_view.refused = Some(why),
+            },
+            HouseMessage::RemoveLogo => self.house.logo = None,
             HouseMessage::BrandRead(read) => {
                 let taken = match read {
                     None => return,
@@ -252,6 +438,24 @@ pub impl App {
             row![text(label).size(12).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph).width(Length::FillPortion(2)), container(a11y::named(input, Aria::TextField, label)).width(Length::FillPortion(3))].spacing(8).align_y(Center).into()
         };
         let mut fields: Column<'_, HouseMessage> = Column::new().spacing(4);
+        // the whole style of an office, and whose drawing frame the sheets have
+        let offered = self.offered_styles();
+        let named: Vec<Office> = offered.iter().map(|s| Office(s.key.clone(), s.company.name.clone())).collect();
+        for (label, now, set) in [
+            (l.text("Huisstijl", "House style"), &style.key, HouseMessage::Style as fn(String) -> HouseMessage),
+            (l.text("Tekeningkader", "Drawing frame"), &style.framed().key, HouseMessage::Frame),
+        ] {
+            let pick = pick_list(named.clone(), named.iter().find(|o| o.0 == *now).cloned(), move |o: Office| set(o.0)).text_size(12).padding([2, 6]).width(Fill);
+            fields = fields.push(row![text(label).size(12).color(p.text_secondary).width(Length::FillPortion(2)), container(a11y::named(pick, Aria::ComboBox, label)).width(Length::FillPortion(3))].spacing(8).align_y(Center));
+        }
+        let act = |label: &'static str, message: HouseMessage| button(text(label).size(12).color(p.text_secondary)).padding([3, 8]).style(move |_, s| p.row_button(s)).on_press(message);
+        let as_offered = offered.iter().find(|s| s.key == style.key).is_some_and(|s| HouseStyle { hatch_standard: None, ..s.clone() } == HouseStyle { hatch_standard: None, ..style.clone() });
+        if !as_offered {
+            fields = fields.push(text(l.text("Dit project wijkt af van de huisstijl.", "This project differs from the house style.")).size(11).color(p.text_muted).wrapping(Wrapping::Word));
+            fields = fields.push(row![act(l.text("Terug naar de huisstijl", "Back to the house style"), HouseMessage::Style(style.key.clone())), act(l.text("Bewaren voor alle projecten", "Keep for all projects"), HouseMessage::Keep)].spacing(4).wrap());
+        } else if crate::app::kinds::library::house::first_style(self.house_styles.clone()).key != style.key {
+            fields = fields.push(act(l.text("Voor elk nieuw project gebruiken", "Use for every new project"), HouseMessage::Keep));
+        }
         let c = &style.company;
         fields = fields.push(caption(l.text("Bedrijf", "Company")));
         for (field, now, label) in [
@@ -263,6 +467,7 @@ pub impl App {
             (Typed::Phone, &c.phone, l.text("Telefoon", "Phone")),
             (Typed::Email, &c.email, l.text("E-mail", "E-mail")),
             (Typed::Website, &c.website, l.text("Website", "Website")),
+            (Typed::Slogan, &c.slogan, l.text("Slogan", "Slogan")),
             (Typed::Registration, &c.registration, l.text("KvK-nummer", "Trade register")),
         ] {
             fields = fields.push(typed(field, now.clone(), label));
@@ -290,6 +495,13 @@ pub impl App {
         fields = fields.push(typed(Typed::TextHeight, mm(d.text_height), l.text("Teksthoogte", "Text height")));
         fields = fields.push(typed(Typed::Gap, mm(d.gap), l.text("Afstand tot het gemetene", "Gap to what is measured")));
         fields = fields.push(typed(Typed::Overshoot, mm(d.overshoot), l.text("Uitsteek", "Overshoot")));
+        // a project from before this follows a change alone: the button gives its drawings the rest
+        let mut same = self.document.dimension_style(0).clone();
+        take_dimensions(d, &mut same);
+        if same != *self.document.dimension_style(0) {
+            fields = fields.push(text(l.text("De maten op de tekeningen zien er anders uit.", "The dimensions on the drawings look otherwise.")).size(11).color(p.text_muted).wrapping(Wrapping::Word));
+            fields = fields.push(row![act(l.text("Overnemen op de tekeningen", "Use on the drawings"), HouseMessage::UseDimensions), Space::new().width(Fill)]);
+        }
         // the hatch standard the office hatches by: one of the project's, or the library's own choice
         let by_library = Standard(None, l.text("zoals de bibliotheek kiest", "as the library chooses").to_string());
         let standards: Vec<Standard> = std::iter::once(by_library).chain(self.library.hatch_standards.iter().map(|s| Standard(Some(s.key.clone()), s.name(lang).to_string()))).collect();
@@ -299,9 +511,34 @@ pub impl App {
         fields = fields.push(caption(l.text("Arceringen", "Hatches")));
         fields = fields.push(row![text(hatch_name).size(12).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph).width(Length::FillPortion(2)), container(a11y::named(pick, Aria::ComboBox, hatch_name)).width(Length::FillPortion(3))].spacing(8).align_y(Center));
         fields = fields.push(caption(l.text("Titelblok", "Title block")));
+        let mut logo = row![act(l.text("Logo kiezen…", "Choose logo…"), HouseMessage::OpenLogo)].spacing(4);
+        if style.logo.is_some() {
+            logo = logo.push(act(l.text("Logo weghalen", "Remove logo"), HouseMessage::RemoveLogo));
+        }
+        fields = fields.push(logo.push(Space::new().width(Fill)));
         fields = fields.push(typed(Typed::BlockWidth, mm(style.title_block.width), l.text("Breedte (mm)", "Width (mm)")));
+        // the sheet format the sample shows
+        if let Some(sheet) = self.sample_sheet() {
+            fields = fields.push(caption(l.text("Bladformaat (mm)", "Sheet format (mm)")));
+            fields = fields.push(typed(Typed::SheetKey, sheet.key.clone(), l.text("Naam van het formaat", "Name of the format")));
+            fields = fields.push(typed(Typed::SheetWidth, mm(sheet.width), l.text("Breedte van het blad", "Width of the sheet")));
+            fields = fields.push(typed(Typed::SheetHeight, mm(sheet.height), l.text("Hoogte van het blad", "Height of the sheet")));
+            for (side, label) in [l.text("Marge links", "Left margin"), l.text("Marge boven", "Top margin"), l.text("Marge rechts", "Right margin"), l.text("Marge onder", "Bottom margin")].into_iter().enumerate() {
+                fields = fields.push(typed(Typed::SheetMargin(side), mm(sheet.margins[side]), label));
+            }
+            let mut formats = row![act(l.text("Formaat toevoegen", "Add a format"), HouseMessage::AddSheet)].spacing(4);
+            if style.sheets.len() > 1 {
+                formats = formats.push(act(l.text("Formaat verwijderen", "Remove the format"), HouseMessage::RemoveSheet));
+            }
+            fields = fields.push(formats.wrap());
+        }
+        // the whole style to and from a file of its own
+        fields = fields.push(caption(l.text("Hele huisstijl als bestand (IFCX)", "Whole house style as a file (IFCX)")));
+        fields = fields.push(row![act(l.text("Huisstijl openen…", "Open a house style…"), HouseMessage::OpenFile), act(l.text("Huisstijl opslaan…", "Save the house style…"), HouseMessage::SaveFile)].spacing(4).wrap());
+        if let Some(name) = &view.file {
+            fields = fields.push(text(name.clone()).size(11).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph));
+        }
         // the name, the colours and the typefaces to and from a brand.yaml of the OpenAEC Blueprint
-        let act = |label: &'static str, message: HouseMessage| button(text(label).size(12).color(p.text_secondary)).padding([3, 8]).style(move |_, s| p.row_button(s)).on_press(message);
         fields = fields.push(caption(l.text("Huisstijl van OpenAEC Blueprint (brand.yaml)", "House style of OpenAEC Blueprint (brand.yaml)")));
         fields = fields.push(row![act(l.text("Overnemen uit bestand", "Take from a file"), HouseMessage::OpenBrand), act(l.text("Bewaren als bestand", "Save as a file"), HouseMessage::SaveBrand), Space::new().width(Fill)].spacing(4));
         if let Some(did) = &view.brand {
@@ -325,6 +562,16 @@ pub impl App {
 struct Standard(Option<String>, String);
 
 impl std::fmt::Display for Standard {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.1)
+    }
+}
+
+/// A house style by its key, with the office's name, to pick.
+#[derive(Debug, Clone, PartialEq)]
+struct Office(String, String);
+
+impl std::fmt::Display for Office {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.1)
     }
@@ -374,11 +621,32 @@ impl<M> canvas::Program<M> for SampleSheet {
         // the paper and the frame of its drawing area
         frame.fill_rectangle(at(0.0, 0.0), size(sheet.width, sheet.height), colour("background", Color::WHITE));
         frame.stroke(&Path::rectangle(at(0.0, 0.0), size(sheet.width, sheet.height)), thin);
+        // a frame with a stamp of its own shape is drawn as the sheets have it
+        if self.style.has_stamp() {
+            let mut document = suite_app::document::Document::default();
+            let path = document.add_sheet("");
+            let Some(mut blank) = document.sheet(&path).cloned() else { return vec![frame.into_geometry()] };
+            blank.paper = [sheet.width / 1000.0, sheet.height / 1000.0];
+            let block = suite_app::title_block::title_block(&document, &blank, &self.style);
+            let on = |q: [f64; 2]| at(q[0] * 1000.0, sheet.height - q[1] * 1000.0);
+            for shape in block.polygons.iter().filter(|s| !s.points.is_empty()) {
+                let path = Path::new(|b| {
+                    b.move_to(on(shape.points[0]));
+                    shape.points[1..].iter().for_each(|q| b.line_to(on(*q)));
+                    b.close();
+                });
+                frame.fill(&path, rgb(shape.color));
+            }
+            for line in &block.lines {
+                frame.stroke(&Path::line(on(line.a), on(line.b)), Stroke::default().with_color(line.color.map_or(self.ink, rgb)).with_width(0.8));
+            }
+            return vec![frame.into_geometry()];
+        }
         let [area_w, area_h] = sheet.drawing_area();
         let (left, top) = (sheet.margins[0], sheet.margins[1]);
         frame.stroke(&Path::rectangle(at(left, top), size(area_w, area_h)), Stroke::default().with_color(self.ink).with_width(1.0));
         // the title block in the lower right corner of the drawing area
-        let block = &self.style.title_block;
+        let block = &self.style.framed().title_block;
         let (bx, by) = (left + area_w - block.width, top + area_h - block.height());
         for (field, [x, y, w, h]) in block.cells() {
             let corner = at(bx + x, by + y);

@@ -7,6 +7,7 @@
 // its own samples. None of it is kept in the repository.
 //
 //   node local-projects.mjs "<project folder>" ["<more files or folders of the same project>" ...] [-- "<next project folder>" ...]
+import { PROJECT, current } from "./src/schema.js";
 import { copyFileSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -58,18 +59,16 @@ for (const run of runs.filter((r) => r.length > 0)) {
       documents.push({ label: `${label} (${ext.slice(1)})`, path });
     }
   }
-  const project = {
+  const project = current({
     data: [{
       path: randomUUID(),
       attributes: {
-        "openaec::project": { version: 1, models: linked },
+        [PROJECT]: { version: 1, models: linked },
         "openaec::platform": { version: 1, number: title.match(/^\d+/)?.[0] ?? "", name: title.replace(/^\d+\s*/, "") || title, models: described, documents },
       },
     }],
     header: { id: "", ifcxVersion: "ifcx_alpha", dataVersion: "1.0.0", author: "Open BIM Platform", timestamp: new Date().toISOString() },
-    imports: [],
-    schemas: {},
-  };
+  });
   writeFileSync(join(out, `${id}.project.ifcx`), JSON.stringify(project, null, 2));
   names.push(`${id}.project.ifcx`);
   console.log(`${title}: ${linked.length} models, ${documents.length} documents`);

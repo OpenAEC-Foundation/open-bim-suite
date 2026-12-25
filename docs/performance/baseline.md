@@ -83,3 +83,64 @@ Only the first two are in the repository. The table gives fps and p95 frame time
   - hide everything: 5.51 ms (2.65 to 2.96 ms earlier).
 
   On the integrated GPU's run they were 14.56, 10.39 and 5.17 ms. Hiding stays within one frame; box selecting and isolating 100 000 elements take one to two frames. The models of a few thousand elements stay below 0.5 ms. Run the same commands on a computer with integrated graphics only and add its rows here; later phases compare against them.
+
+## Only what shows, 2026-12-24
+
+A project of the Modeller, a building with all its reinforcement (3 414 elements, 28 536 923 triangles, not in the
+repository), on the NVIDIA laptop GPU at 1920x1080 with the edges on (`O3V_BENCH_EDGES=1`, `O3V_BENCH_FRAMES=1`,
+`--throughput --frames 60`; other builds ran beside it). `O3V_NO_OCCLUSION=1` draws everything, as before.
+
+| Scenario | everything, fps | only what shows, fps | p95 before (ms) | p95 now (ms) |
+|---|---:|---:|---:|---:|
+| orbit | 21 | 139 | 51.56 | 9.20 |
+| pan | 20 | 100 | 51.97 | 11.70 |
+| zoom | 19 | 97 | 53.21 | 12.12 |
+| orbit, all selected | 20 | 102 | 51.78 | 12.31 |
+| orbit, half hidden | 26 | 119 | 39.39 | 10.08 |
+
+A frame went from 28.4 to 5.2 million triangles and from 17.7 to 2.9 million edges. Three things do it:
+
+- **Bars in their concrete.** Some 22 million of the triangles are bars that lie wholly in concrete. When an
+  element is made it is worked out which bars lie wholly within its body (`embedded.rs`, `Layer::inside`); the view
+  leaves them out, and does not send them to the graphics card, until that body is cut, seen through, moved apart or
+  switched off.
+- **What lies behind something.** After the opaque surfaces the graphics card is asked, for the box round every part,
+  whether any pixel of it would show (`hidden.rs`); the next frames leave out what did not. Alone this gave 37 fps: a
+  box round the bars of a round pile sticks out of the pile, so it does not see that the bars do not show.
+- **Edges and patterns** go with the parts that are drawn, not with the whole model.
+
+In the first four scenarios one frame of the 60 still took over 16.67 ms (20.7 at most).
+
+With the model cut to its middle half by a section box, its cut faces filled (`O3V_BENCH_CUT=1`):
+
+| Scenario | everything, fps | only what shows, fps | p95 before (ms) | p95 now (ms) |
+|---|---:|---:|---:|---:|
+| orbit | 17 | 288 | 68.61 | 4.12 |
+| pan | 16 | 309 | 67.03 | 3.38 |
+| zoom | 15 | 304 | 69.96 | 3.81 |
+| orbit, all selected | 14 | 334 | 77.02 | 3.20 |
+| orbit, half hidden | 18 | 424 | 59.07 | 2.72 |
+
+Parts the cut takes away whole are not drawn, and a cut face is filled by the bodies that go through it alone, not by
+the whole model once for every face.
+
+On the integrated graphics of the same laptop (`O3V_BENCH_GPU=low`, 30 frames), with only what shows: orbit 32, pan 31
+and zoom 31 fps for the whole model (p95 34 to 40 ms), and 44, 42 and 41 fps with the cut. That is above the 30 fps
+aimed at on average, but not yet in every frame.
+
+Opening the same project from its file until the first picture took 13.0 s and takes 6.2 to 7.4 s: the volume of a body is
+worked out from its triangles once, a joint between two elements is made once and kept, the layers are made beside each
+other, and the tables of bars use the bars already counted.
+
+## Zooming a sheet
+
+The heaviest sheet of the same project (a plan of a whole storey, with 55 grid lines and its dimensions) zooming by itself,
+debug build, while another program was being compiled on the same computer:
+
+| | Frames a second | Cut lines (ms) | Other drawing (ms) | Letters (ms) |
+|---|---|---|---|---|
+| made again at every step (`O3V_PLAIN=1`) | 4 to 6 | 121 to 227 | 9 to 19 | 0.4 to 5.5 |
+| kept while it moves | 50 to 57 | 1.2 to 1.3 | 2.9 to 3.2 | 0.3 |
+
+Measured with `O3V_FRAME_LOG=zoom` and the sheet open. Wheel steps sent through the remote control show fewer frames:
+each of them builds the window once more to find what lies under the point, which a real wheel does not.

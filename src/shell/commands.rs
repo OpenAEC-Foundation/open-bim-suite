@@ -50,6 +50,19 @@ impl Studio {
                 .enabled(loaded && cfg!(not(target_arch = "wasm32")))
                 .detail(l.text("Schrijft een film waarin het model wordt opgebouwd (Blender rendert hem)", "Writes a film in which the model is built up (Blender renders it)"))
                 .dialog(),
+            Command::new("agents.show", l.text("Agents tonen", "Show agents"), go(Message::Crew(crate::app::common::crew::CrewMessage::Toggle)))
+                .icon(small("view.saved"), large("view.saved"))
+                .detail(l.text("Wat een AI via MCP maakt, zie je agents met naam en kleur in de 3D-weergave, de plattegronden en de tekenbladen neerzetten; Esc zet alles er in een keer", "What an AI makes over MCP is put in place by agents with a name and a colour, in the 3D view, the floor plans and the sheets; Esc puts it all there at once"))
+                .toggle(app.crew.on),
+            Command::new("agents.play", l.text("Agents laten bouwen", "Let agents build"), go(Message::Crew(crate::app::common::crew::CrewMessage::Play)))
+                .icon(small("view.saved"), large("view.saved"))
+                .enabled(loaded)
+                .detail(l.text("Tien agents bouwen het project nog eens voor je op: het model, de maatlijnen en de tekenbladen", "Ten agents build the project once more for you: the model, the dimensions and the sheets")),
+            Command::new("agents.film", l.text("Film van agents…", "Film of agents…"), go(Message::Crew(crate::app::common::crew::CrewMessage::FilmDialog)))
+                .icon(small("file.save-as"), large("file.save-as"))
+                .enabled(loaded && cfg!(not(target_arch = "wasm32")))
+                .detail(l.text("Schrijft een video (MP4) waarin tien agents het project opbouwen; ffmpeg moet geïnstalleerd zijn", "Writes a video (MP4) in which ten agents build the project; ffmpeg has to be installed"))
+                .dialog(),
             Command::new("file.export-step", l.text("Exporteren als STEP…", "Export STEP…"), go(Message::ExportStep))
                 .icon(small("file.save-as"), large("file.save-as"))
                 .enabled(self.product() == Product::Modeller && !self.app.modeller.model.is_empty())
@@ -75,6 +88,7 @@ impl Studio {
                 .icon(small("drawing.plan"), large("drawing.plan"))
                 .mode(app.mode == RenderMode::HiddenLine),
             Command::new("view.shadows", l.text("Schaduw", "Shadows"), go(Message::ToggleAmbient)).icon(small("theme.light"), large("theme.light")).toggle(app.ambient),
+            Command::new("view.sun", l.text("Zon", "Sun"), go(Message::ToggleSun)).icon(small("theme.light"), large("theme.light")).toggle(app.sun.on),
             Command::new("view.grid", l.text("Raster", "Grid"), go(Message::ToggleGrid)).icon(small("view.grid"), large("view.grid")).shortcut(key('g')).toggle(app.grid),
             Command::new("view.grid-lines", l.text("Stramien", "Grid lines"), go(Message::ToggleGrids))
                 .icon(small("measure.distance"), large("measure.distance"))
@@ -98,6 +112,10 @@ impl Studio {
                 .icon(small("drawing.plan"), large("drawing.plan"))
                 .toggle(app.levels_3d)
                 .enabled(loaded),
+            Command::new("view.thin-lines", l.text("Dunne lijnen", "Thin lines"), go(Message::ToggleThinLines))
+                .icon(small("draw.line"), large("draw.line"))
+                .detail(l.text("Toont alle lijnen van tekeningen dun op het scherm, hoe ver je ook inzoomt. Op papier en in een PDF houden ze hun eigen dikte.", "Shows every line of a drawing thin on screen, however far you zoom in. On paper and in a PDF they keep their own width."))
+                .toggle(app.thin_lines),
             Command::new("view.gizmo", "Gizmo", go(Message::ToggleGizmo(crate::app::kinds::modeller::gizmo::GizmoSwitch::Shown)))
                 .icon(small("modeller.axis"), large("modeller.axis"))
                 .detail(l.text("De pijlen en ringen van een groep of een selectie tonen. De onderdelen gaan apart aan en uit in de instellingen en rechts bij een groep.", "Show the arrows and rings of a group or a selection. Its parts are switched in the settings and at the right with a group."))
@@ -112,6 +130,10 @@ impl Studio {
                 .toggle(app.flip_up)
                 .enabled(loaded),
             Command::new("view.left", l.text("Verkenner", "Explorer"), Msg::ToggleLeft).icon(small("panel.left"), large("panel.left")).shortcut(Shortcut::ctrl('1')).toggle(self.panel_shown(Side::Left)),
+            Command::new("view.looks", l.text("Zichtbaarheid en opmaak", "Visibility and look"), Msg::ViewLooks)
+                .icon(small("view.saved"), large("view.saved"))
+                .detail(l.text("Toont rechts wat deze weergave laat zien, en hoe: per soort element de lijnen, de kleur en de arcering.", "Shows at the right what this view shows, and how: per kind of element its lines, colour and hatch."))
+                .enabled(loaded),
             Command::new("view.right", l.text("Eigenschappen", "Properties"), Msg::ToggleRight)
                 .icon(small("panel.right"), large("panel.right"))
                 .shortcut(Shortcut::ctrl('2'))
@@ -215,6 +237,10 @@ impl Studio {
             Command::new("gis.surroundings", l.text("Omgeving laden", "Load surroundings"), go(Message::Gis(crate::app::GisMessage::Fetch(l)))).icon(small("drawing.plan"), large("drawing.plan")).detail(l.text("Haalt de percelen en panden rond de plek op die in het tabblad GIS rechts gekozen is.", "Fetches the parcels and buildings around the place chosen in the GIS tab on the right.")),
             Command::new("gis.terrain", l.text("Terrein laden", "Load terrain"), go(Message::Gis(crate::app::GisMessage::Terrain(crate::app::TerrainMessage::Fetch(l))))).icon(small("mesh.surface"), large("mesh.surface")).detail(l.text("Haalt het maaiveld rond de plek op, met hoogtelijnen.", "Fetches the ground around the place, with contours.")),
             Command::new("gis.points", l.text("Oppervlak uit punten", "Surface from points"), go(Message::Gis(crate::app::GisMessage::Terrain(crate::app::TerrainMessage::Pick(l))))).icon(small("file.import"), large("file.import")).detail(l.text("Maakt een oppervlak met hoogtelijnen van een puntenbestand van een landmeter.", "Makes a surface with contours of a surveyor's file of points.")),
+            Command::new("gis.rain", l.text("Regenwater", "Rainwater"), go(Message::Gis(crate::app::GisMessage::Terrain(crate::app::TerrainMessage::Rain(l)))))
+                .icon(small("site.rain"), large("site.rain"))
+                .enabled(app.kept_surface().is_some())
+                .detail(l.text("Laat zien waar regen over het geladen terrein heen loopt en waar plassen blijven staan.", "Shows where rain runs over the terrain loaded and where pools stay.")),
             Command::new("docs.refresh", l.text("Vernieuwen", "Refresh"), go(Message::Docs(crate::app::DocsMessage::Refresh)))
                 .icon(small("view.reset-camera"), large("view.reset-camera"))
                 .enabled(app.docs.folder.is_some()),
@@ -236,7 +262,7 @@ impl Studio {
             Command::new("docs.link", l.text("Koppelen aan selectie", "Link to selection"), go(Message::Docs(crate::app::DocsMessage::Link)))
                 .icon(small("grid.end-couple"), large("grid.end-couple"))
                 .enabled(app.docs_can_link()),
-            Command::new("view.ifc", l.text("IFC-structuur", "IFC structure"), go(Message::OpenIfc))
+            Command::new("view.ifc", l.text("IFC-structuur", "IFC structure"), go(if app.ifc.shown && !app.ifc.full { Message::CloseIfc } else { Message::OpenIfc }))
                 .icon(small("panel.model-tree"), large("panel.model-tree"))
                 .toggle(app.ifc.shown)
                 .enabled(loaded),
@@ -307,6 +333,16 @@ impl Studio {
                 .icon(small("grid.end-couple"), large("grid.end-couple"))
                 .mode(app.modeller.rebar_tool == Some(crate::app::rebar::RebarTool::Hairpins))
                 .enabled(app.modeller.shown.is_some()),
+            // nets over a part of a slab, drawn on it
+            Command::new("model.rebar-area", l.text("Vlakwapening", "Area reinforcement"), go(Message::RebarTool(crate::app::rebar::RebarTool::Area)))
+                .icon(small("draw.filled-area"), large("draw.filled-area"))
+                .mode(app.modeller.rebar_tool == Some(crate::app::rebar::RebarTool::Area))
+                .enabled(app.modeller.shown.is_some()),
+            // the concrete cover of a face: a click on it gives it the cover chosen
+            Command::new("model.rebar-cover", l.text("Dekking", "Cover"), go(Message::RebarTool(crate::app::rebar::RebarTool::Cover)))
+                .icon(small("mesh.surface"), large("mesh.surface"))
+                .mode(app.modeller.rebar_tool == Some(crate::app::rebar::RebarTool::Cover))
+                .enabled(app.modeller.shown.is_some()),
             // a hairpin area drawn on the face of the wall selected (its areas are picked in the view)
             Command::new("model.rebar-hairpin-area", l.text("Haarspeldgebied", "Hairpin area"), go(Message::Reinforcement(crate::app::modeller::reinforcement::Action::Hairpins(app.hairpin_wall().unwrap_or(bim_core::ElementId(0))))))
                 .icon(small("draw.filled-area"), large("draw.filled-area"))
@@ -315,6 +351,10 @@ impl Studio {
             Command::new("model.cut", l.text("Uitsparen", "Cut"), go(Message::Connect(bim_core::ConnectionKind::Cut, l.text("Uitsparing", "Cut-out"))))
                 .icon(small("edit.cut"), large("edit.cut"))
                 .enabled(app.selected_bodies() == 2),
+            Command::new("model.join-again", l.text("Opnieuw verbinden", "Join again"), go(Message::JoinAgain))
+                .icon(small("grid.end-couple"), large("grid.end-couple"))
+                .enabled(app.selected_linear() > 0)
+                .detail(l.text("Verbindt de geselecteerde staven met alles waar ze op aansluiten; een poer blijft heel en de balk stopt ertegen", "Joins the selected members with all they meet; a pile cap stays whole and the beam stops at it")),
             Command::new("model.mitre", l.text("Verstek", "Mitre"), go(Message::Connect(bim_core::ConnectionKind::Mitre, l.text("Verbinding", "Connection"))))
                 .icon(small("draw.l-shape"), large("draw.l-shape"))
                 .enabled(app.selected_linear() == 2),
@@ -322,6 +362,10 @@ impl Studio {
             Command::new("model.join-planes", l.text("Vlakken", "Planes"), go(Message::JoinPlanes(l.text("Verbinding", "Connection"))))
                 .icon(small("draw.l-shape"), large("draw.l-shape"))
                 .enabled(app.selected_planars()),
+            // two elements with faces in one plane: the second follows the first
+            Command::new("model.keep-flush", l.text("Gelijk houden", "Keep flush"), go(Message::TieSelected))
+                .icon(small("grid.end-couple"), large("grid.end-couple"))
+                .enabled(app.tie_wanted().is_some()),
             // three or more walls meeting at one point: one runs through, or all are mitred
             Command::new("model.walls-through", l.text("Eén loopt door", "One runs through"), go(Message::JoinWallsThrough(l.text("Verbinding", "Connection"))))
                 .icon(small("grid.end-couple"), large("grid.end-couple"))
@@ -376,7 +420,7 @@ impl Studio {
                 .enabled(app.collab.clash.is_some() || app.collab.open_group.is_some()),
         ]);
         // a roof by its footprint: the Slab tool making a roof, in its sketch
-        let roofing = app.modeller.sketch.as_ref().is_some_and(|s| s.new.is_some() && !s.stair) && app.modeller.placement.of(crate::app::modeller::ModelTool::Slab).role == bim_core::SlabRole::Roof;
+        let roofing = app.modeller.sketch.as_ref().is_some_and(|s| s.new.is_some() && !s.stair) && app.modeller.placement.of(crate::app::modeller::ModelTool::Slab).role == bim_core::SlabRole::Roof && !app.roof_system_on();
         list.push(Command::new("model.roof", l.text("Dak", "Roof"), go(Message::RoofTool(l.text("Dak", "Roof")))).icon(small("curtain.new"), large("curtain.new")).mode(roofing).enabled(loaded));
         let ceiling = app.modeller.sketch.as_ref().is_some_and(|s| s.new.is_some() && !s.stair) && app.modeller.placement.of(crate::app::modeller::ModelTool::Slab).role == bim_core::SlabRole::Ceiling;
         list.push(
@@ -486,6 +530,13 @@ impl Studio {
                 .toggle(app.modeller.split)
                 .enabled(loaded),
         );
+        list.push(
+            Command::new("model.match-type", l.text("Type overnemen", "Match type"), go(Message::MatchType))
+                .icon(small("construction.types"), large("construction.types"))
+                .detail(l.text("Geeft het type van het ene onderdeel aan de onderdelen van dezelfde soort die je daarna aanklikt.", "Gives the type of one element to the elements of the same sort that you click after it."))
+                .toggle(app.modeller.matching.is_some())
+                .enabled(loaded),
+        );
         // move, copy, turn and mirror what is selected
         list.extend(crate::app::transform::TransformKind::ALL.map(|kind| {
             Command::new(kind.id(), kind.label(l), go(Message::Transform(kind)))
@@ -552,6 +603,7 @@ impl Studio {
         list.push(Command::new("project.grid", l.text("Stramienas", "Grid axis"), go(Message::GridTool)).icon(small("modeller.axis"), large("modeller.axis")).mode(app.modeller.grid_tool).enabled(app.modeller.shown.is_some()));
         list.push(plan("project.floor-plan", l.text("Plattegrond", "Floor plan"), PlanKind::Floor));
         list.push(plan("project.structural-plan", l.text("Constructieplan", "Structural plan"), PlanKind::Structural));
+        list.push(plan("project.pile-plan", l.text("Palenplan", "Pile plan"), PlanKind::StructuralUp).detail(l.text("De constructie van onderaf gezien, getekend als van boven: palen en funderingsbalken.", "The structure seen from below, drawn as from above: piles and foundation beams.")));
         list.push(plan("project.ceiling-plan", l.text("Plafondplan", "Ceiling plan"), PlanKind::Ceiling));
         list.push(Command::new("project.sheet", l.text("Tekenblad", "Sheet"), go(Message::NewSheet(l.text("Tekenblad", "Sheet")))).icon(small("drawing.sheet-new"), large("drawing.sheet-new")).enabled(loaded));
         let sheets = !app.document.sheets().is_empty();
@@ -601,7 +653,7 @@ impl Studio {
             .icon(small("draw.dimension"), large("draw.dimension"))
             .enabled(plan_shown.is_some()),
         );
-        for kind in crate::app::DrawKind::ALL {
+        for kind in crate::app::DrawKind::ALL.into_iter().chain(crate::app::DrawKind::signs()) {
             let icon = kind.icon();
             let on = app.draw_tool == Some(kind);
             let drawable = app.shown_drawing().is_some();
@@ -623,8 +675,8 @@ impl Studio {
             list.push(
                 Command::new(id, l.text(nl, en), go(Message::LabelTool(Some(all))))
                     .icon(small("draw.text"), large("draw.text"))
-                    .toggle(app.label_tool == Some(all) && plan_shown.as_deref().is_some_and(|v| app.document.plan(v).is_some()))
-                    .enabled(plan_shown.as_deref().is_some_and(|v| app.document.plan(v).is_some())),
+                    .toggle(app.label_tool == Some(all) && plan_shown.as_deref().is_some_and(|v| app.document.takes_labels(v)))
+                    .enabled(plan_shown.as_deref().is_some_and(|v| app.document.takes_labels(v))),
             );
         }
         list.push(
@@ -638,17 +690,42 @@ impl Studio {
                 .detail(l.text("Maakt een isometrie van het model, om op een blad te zetten", "Makes an isometric view of the model, to place on a sheet")),
         );
         list.push(
+            Command::new("project.empty-view", l.text("Leeg aanzicht", "Empty view"), go(Message::NewEmptyView(l.text("Leeg aanzicht", "Empty view"), false))).icon(small("drawing.sheet-new"), large("drawing.sheet-new")).enabled(!app.document.levels().is_empty())
+                .detail(l.text("Een weergave zonder model, om een renvooi of een toelichting op te tekenen.", "A view without the model, to draw a legend or a note on.")),
+        );
+        list.push(
+            Command::new("schedule.own", l.text("Eigen staat", "Own schedule"), go(Message::OwnSchedule(crate::app::common::own_schedules::OwnScheduleMessage::New))).icon(small("panel.schedules"), large("panel.schedules")).enabled(loaded && !app.document.levels().is_empty())
+                .detail(l.text("Een tabel van de elementen die je kiest, met eigen kolommen, formules, gelijke rijen samen en een totaal; hij kan op een blad en naar Excel.", "A table of the elements you choose, with columns of your own, formulas, equal rows grouped and a total; it goes on a sheet and to Excel.")),
+        );
+        list.push(
+            Command::new("project.lap-table", l.text("Renvooi wapening", "Reinforcement legend"), go(Message::NewEmptyView(l.text("Renvooi wapening", "Reinforcement legend"), true))).icon(small("view.grid"), large("view.grid")).enabled(!app.document.levels().is_empty())
+                .detail(l.text("De tabel met overlappingslengten; de lengten vul je zelf in.", "The table of lap lengths; you fill in the lengths yourself.")),
+        );
+        list.push(
             Command::new("annotate.section", l.text("Doorsnede", "Section"), go(Message::SectionTool(!app.section_tool)))
                 .icon(small("drawing.section"), large("drawing.section"))
-                .toggle(app.section_tool && sections)
+                .toggle(app.section_tool && !app.camera_tool && sections)
                 .enabled(sections),
+        );
+        list.push(
+            Command::new("annotate.camera", l.text("Camera", "Camera"), go(Message::CameraTool(!(app.camera_tool && app.section_tool))))
+                .icon(small("view.isometric"), large("view.isometric"))
+                .toggle(app.camera_tool && app.section_tool && sections)
+                .enabled(sections)
+                .detail(l.text("Een perspectief op ooghoogte: klik op de plattegrond waar je staat en waar je naar kijkt.", "A perspective at eye height: click on the floor plan where you stand and what you look at.")),
+        );
+        list.push(
+            Command::new("project.dependent-view", l.text("Afhankelijke weergave", "Dependent view"), go(Message::NewDependentView))
+                .icon(small("drawing.plan"), large("drawing.plan"))
+                .enabled(app.shown_view().is_some_and(|v| app.document.plan(v).is_some() || app.document.section(v).is_some()))
+                .detail(l.text("Een deel van deze weergave met een eigen uitsnede; maten, teksten en uiterlijk blijven overal gelijk.", "A part of this view with a crop of its own; dimensions, texts and look stay the same on all.")),
         );
         for tool in crate::app::modeller::ModelTool::ALL.into_iter().chain(crate::app::modeller::ModelTool::OPENINGS).chain(crate::app::modeller::ModelTool::VOIDS).chain(crate::app::modeller::ModelTool::APPLIANCES).chain(crate::app::modeller::ModelTool::CAST_INS) {
             let curtain = tool == crate::app::modeller::ModelTool::System;
             let on = app.modeller.tool.is_some_and(|t| t.0 == tool) && (!curtain || app.system_group() == bim_library::SystemGroup::CurtainWall);
             let action=if curtain {
                 go(Message::SystemTool(bim_library::SystemGroup::CurtainWall, tool.label(l)))
-            } else if cfg!(windows) && tool==crate::app::modeller::ModelTool::Stair {
+            } else if tool == crate::app::modeller::ModelTool::Stair && super::design_studio::present("stair") {
                 Msg::DesignStudio("stair")
             } else {go(Message::ModelTool(Some((tool, tool.label(l)))))};
             list.push(Command::new(tool.id(), tool.label(l),action).icon(small(tool.icon()), large(tool.icon())).mode(on).enabled(loaded));
@@ -656,7 +733,7 @@ impl Studio {
         // the building systems: the generator of the curtain wall with the types of one group
         list.extend(crate::app::modeller::SystemPreset::ALL.map(|p| {
             use crate::app::modeller::ModelTool;
-            let on = app.modeller.tool.is_some_and(|t| t.0 == ModelTool::System) && app.system_group() == p.group;
+            let on = app.system_tool_on(p.group);
             Command::new(p.id, p.label(l), go(Message::SystemTool(p.group, ModelTool::System.label(l))))
                 .icon(small(p.icon), large(p.icon))
                 .mode(on)
@@ -684,7 +761,7 @@ impl Studio {
                 ("mep.supply",SupplyAir), ("mep.return",ReturnAir), ("mep.exhaust",ExhaustAir),
                 ("mep.heat",HeatingSupply), ("mep.heat-return",HeatingReturn), ("mep.gas",Gas),
                 ("mep.cold",ColdWater), ("mep.hot",HotWater), ("mep.waste",Waste),
-                ("mep.rain",RainWater), ("mep.power",Power), ("mep.data",Data),
+                ("mep.rain",RainWater), ("mep.fire-water",FireWater), ("mep.power",Power), ("mep.data",Data),
             ] {
                 let on=app.modeller.tool.is_some_and(|(t,_)|t.service()==Some(service.role()) &&
                     app.modeller.placement.of(t).service==Some(service));
@@ -696,6 +773,14 @@ impl Studio {
                 .icon(small("draw.line"),large("draw.line")).enabled(!app.selected_modelled().is_empty()));
             list.push(Command::new("mep.open",l.text("Open uiteinden","Open ends"),Msg::OpenRuns)
                 .icon(small("draw.line"),large("draw.line")).enabled(loaded));
+            list.push(Command::new("mep.beside",l.text("Evenwijdig","Parallel run"),go(Message::RunBeside))
+                .icon(small("draw.line"),large("draw.line")).enabled(!app.selected_runs().is_empty()));
+            list.push(Command::new("mep.offset",l.text("Sprong","Offset"),go(Message::OffsetRuns))
+                .icon(small("draw.line"),large("draw.line")).enabled(app.selected_beside().is_some()));
+            list.push(Command::new("mep.sleeve",l.text("Doorvoeren","Sleeves"),go(Message::SleeveRuns))
+                .icon(small("draw.line"),large("draw.line")).enabled(!app.selected_runs().is_empty()));
+            list.push(Command::new("mep.cap",l.text("Eindkap","Cap ends"),go(Message::CapOpenEnds))
+                .icon(small("draw.line"),large("draw.line")).enabled(app.selected_open_runs()));
         }
         // the one linear tool, started as the kind of each command
         for preset in crate::app::modeller::ModelTool::LINEAR {
@@ -710,7 +795,7 @@ impl Studio {
             let quick=go(Message::ModelTool(Some((frame, frame.label(l)))));
             list.push(Command::new("studio.quick-frame",l.text("Eenvoudig kozijn","Basic frame"),quick.clone()).icon(small(frame.icon()),large(frame.icon())).enabled(loaded));
             list.push(
-                Command::new("model.frame", l.text("Kozijn", "Frame"), if cfg!(windows){Msg::DesignStudio("frame")}else{quick})
+                Command::new("model.frame", l.text("Kozijn", "Frame"), if super::design_studio::present("frame") { Msg::DesignStudio("frame") } else { quick })
                     .icon(small(frame.icon()), large(frame.icon()))
                     .mode(on)
                     .enabled(loaded),
@@ -741,6 +826,11 @@ impl Studio {
             let show = go(Message::Libraries(crate::app::LibrariesMessage::Source(source)));
             list.push(Command::new(source.command(), source.label(l), show).icon(small(source.icon()), large(source.icon())).mode(app.libraries.source == source).detail(source.purpose(l)));
         }
+        list.push(
+            Command::new("library.purge", l.text("Ongebruikt opruimen", "Purge unused"), go(Message::Libraries(crate::app::LibrariesMessage::Purge)))
+                .icon(small("edit.clear-all"), large("edit.clear-all"))
+                .detail(l.text("Haalt de typen en materialen uit de projectbibliotheek die niets in het project gebruikt. Wat elk nieuw project heeft, blijft.", "Takes the types and materials out of the project's library that nothing in the project uses. What every new project has stays.")),
+        );
         // the Validator's commands: issues, checks, clashes and the rule set
         // Pointcloud: how the points show, the meshes, exports and drawing made of a cloud (on the
         // desktop) and the card with what the file holds and how the jobs are done
@@ -752,7 +842,7 @@ impl Studio {
             #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
             use crate::app::pointcloud::{Event as Cloud, Export, Mesh};
             #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
-            let faces = event(Cloud::Mesh(Mesh::Faces));
+            let (faces, faces_json, found) = (event(Cloud::Mesh(Mesh::Faces)), event(Cloud::Export(Export::Faces)), app.cloud.last.as_ref().is_some_and(|m| m.faces_file.is_some()));
             #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
             let (terrain, surface, closed, smaller, larger) = (event(Cloud::Mesh(Mesh::Terrain)), event(Cloud::Mesh(Mesh::Surface)), event(Cloud::Mesh(Mesh::Closed)), event(Cloud::PointSize(false)), event(Cloud::PointSize(true)));
             #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
@@ -762,7 +852,7 @@ impl Studio {
             #[cfg(not(all(feature = "pointcloud", not(target_arch = "wasm32"))))]
             let (terrain, surface, closed, smaller, larger, points, mesh, drawing, cancel): (Option<Msg>, Option<Msg>, Option<Msg>, Option<Msg>, Option<Msg>, Option<Msg>, Option<Msg>, Option<Msg>, Option<Msg>) = (None, None, None, None, None, None, None, None, None);
             #[cfg(not(all(feature = "pointcloud", not(target_arch = "wasm32"))))]
-            let faces: Option<Msg> = None;
+            let (faces, faces_json, found): (Option<Msg>, Option<Msg>, bool) = (None, None, false);
             let boxed = app.active_section().is_some();
             let mut add = |id: &'static str, label: &'static str, icon: &'static str, message: Option<Msg>, on: bool, detail: &'static str| {
                 list.push(Command::new(id, label, message.clone().unwrap_or(Msg::Dialog(None))).icon(small(icon), large(icon)).enabled(message.is_some() && on).detail(detail));
@@ -775,6 +865,7 @@ impl Studio {
             add("cloud.points-larger", l.text("Punten groter", "Larger points"), "view.zoom-in", larger, loaded, l.text("Tekent de punten van een puntenwolk een stap groter.", "Draws the points of a cloud a step larger."));
             add("cloud.export-points", l.text("Punten exporteren…", "Export points…"), "file.save-as", points, cloud && idle, l.text("Schrijft de punten van de wolk als LAS, LAZ, E57, PLY, XYZ, PTS of CSV: alle punten, een aandeel ervan, of wat in de doorsnedebox ligt.", "Writes the points of the cloud as LAS, LAZ, E57, PLY, XYZ, PTS or CSV: all of them, a share of them, or what lies in the section box."));
             add("cloud.export-mesh", l.text("Mesh exporteren…", "Export mesh…"), "bcf.export", mesh, last && idle, l.text("Schrijft de laatst gemaakte mesh als OBJ, PLY, STL, DXF, DWG of IFC, op de coördinaten van de puntenwolk.", "Writes the mesh made last as OBJ, PLY, STL, DXF, DWG or IFC, at the coordinates of the point cloud."));
+            add("cloud.export-faces", l.text("Vlakken exporteren…", "Export faces…"), "bcf.export", faces_json, found && idle, l.text("Schrijft de laatst gevonden vlakken als JSON: van elk de soort, het vlak, de omtrek, de oppervlakte en hoe goed de punten erop liggen.", "Writes the faces found last as JSON: of each its kind, plane, outline, area and how well the points lie on it."));
             add("cloud.drawing", l.text("Doorsnedetekening…", "Section drawing…"), "drawing.section", drawing, cloud && idle && boxed, l.text("Tekent de punten in een plak bij een vlak van de doorsnedebox als DXF of DWG: de plattegrond bij het bovenvlak, of een aanzicht.", "Draws the points in a slab at a face of the section box as DXF or DWG: the plan at the top face, or an elevation."));
             add("cloud.cancel", l.text("Stoppen", "Stop"), "edit.clear-all", cancel, running, l.text("Stopt de mesh, de export of de tekening die wordt gemaakt.", "Stops the mesh, the export or the drawing that is being made."));
             // picking, deleting, moving and scaling points (the move and scale fields are in the right pane)
@@ -786,9 +877,10 @@ impl Studio {
                 list.push(Command::new("cloud.pick-all", l.text("Alles kiezen", "Pick all"), go(Message::Pointcloud(Cloud::Pick(Pick::All)))).icon(small("object.show"), large("object.show")).enabled(cloud).detail(l.text("Kiest alle punten van de wolk.", "Picks all the points of the cloud.")));
                 list.push(Command::new("cloud.pick-none", l.text("Niets kiezen", "Pick none"), go(Message::Pointcloud(Cloud::Pick(Pick::None)))).icon(small("edit.clear-all"), large("edit.clear-all")).enabled(picked).detail(l.text("Laat de gekozen punten los.", "Lets go of the picked points.")));
                 list.push(Command::new("cloud.delete", l.text("Punten verwijderen", "Delete points"), go(Message::Pointcloud(Cloud::Delete))).icon(small("edit.delete"), large("edit.delete")).enabled(picked).detail(l.text("Haalt de gekozen punten uit de wolk. Ctrl+Z maakt het ongedaan; het bestand blijft ongemoeid.", "Takes the picked points out of the cloud. Ctrl+Z takes it back; the file is left as it is.")));
+                list.push(Command::new("cloud.thin", l.text("Punten uitdunnen", "Thin out points"), go(Message::Pointcloud(Cloud::Thin))).icon(small("view.zoom-out"), large("view.zoom-out")).enabled(cloud).detail(l.text("Laat van de gekozen punten, of van de hele wolk, er één over per stukje ruimte. De afstand staat in het rechterpaneel. Ctrl+Z maakt het ongedaan; het bestand blijft ongemoeid.", "Leaves one of the picked points, or of the whole cloud, in each piece of space. The distance is in the right pane. Ctrl+Z takes it back; the file is left as it is.")));
             }
             #[cfg(not(all(feature = "pointcloud", not(target_arch = "wasm32"))))]
-            for id in ["cloud.pick", "cloud.pick-all", "cloud.pick-none", "cloud.delete"] {
+            for id in ["cloud.pick", "cloud.pick-all", "cloud.pick-none", "cloud.delete", "cloud.thin"] {
                 list.push(Command::new(id, id, go(Message::ToggleCloudDepth)).enabled(false));
             }
             list.push(
@@ -889,19 +981,7 @@ impl Studio {
             }
         }
         // in the Modeller the tooltip of a command names the letters that give it (WA, MV, ...)
-        if self.product() == Product::Modeller {
-            commands = commands
-                .into_iter()
-                .map(|c| match crate::app::modeller::key_actions::aliases_of(c.id) {
-                    Some(letters) => {
-                        let text = format!("{} ({letters})", c.description());
-                        c.detail(&text)
-                    }
-                    None => c,
-                })
-                .collect();
-        }
-        self.keymap.apply(&mut commands);
+        self.with_own_keys(&mut commands);
         commands
     }
 

@@ -15,7 +15,7 @@
 //! stopping against the other, which reaches the corner, or both mitred.
 //!
 //! Framed members (a timber frame's) lie inside the face, square cut: the plates run through along
-//! its foot and its head, the studs stand between them, one at either end and one at every bay's
+//! its foot and its head (or those at the head between the end studs, which then reach it), the studs stand between them, one at either end and one at every bay's
 //! centre from the start, and noggins stand between the studs at every row up from the foot. A
 //! line on an edge member needs no member of its own, and a stud or a noggin that would overlap an
 //! edge member stands against it, so a board's seam always has timber behind it.
@@ -23,7 +23,7 @@
 //! A framed face frames the system's openings (a timber frame's): a king stud either side runs from
 //! plate to plate, a trimmer inside it carries the header over the opening, a window has a sill
 //! under it, and cripple studs stand above the header (over the trimmers too) and below the sill
-//! at the bay's centres. The bottom plates stop at a door. Insulation and boards stop at the openings, a board cut around one
+//! at the bay's centres. The bottom plates of timber run through under a door as well; the track of a cold-formed frame and the battens of a layer stop at it. Insulation and boards stop at the openings, a board cut around one
 //! into rectangles: the strips beside it, then the pieces below and above it. Only framed systems
 //! take openings.
 //!
@@ -52,7 +52,7 @@ use crate::join::{self, JoinKind, Member, MemberEnd};
 use crate::profile::Profile;
 use crate::solid::{Axes, Plane, Solid};
 use crate::{positive, Refusal, LINEAR_TOLERANCE};
-use bim_library::system::{Cores, Corner, Framing, Gauge, Lintel, Pattern, Trimmer, StudStart, SystemLayer, SystemType};
+use bim_library::system::{Cores, Corner, Framing, Gauge, Lintel, Pattern, Trimmer, StudStart, SystemLayer, SystemGroup, SystemType};
 use bim_library::Library;
 use glam::{DVec2, DVec3};
 use serde::{Deserialize, Serialize};
@@ -66,14 +66,18 @@ mod shaped;
 mod tee;
 
 pub(crate) use corner::{connection, connection_node, joined_parts};
-pub use lying::{deck, planks, slab_seams};
-pub use lying::turned;
+pub use lying::{deck, deck_holes, planks, slab_seams};
+pub use lying::{in_place_of, turned};
+pub(crate) use lying::slab_side;
 pub use assembly::{assemblies, mark, Assembly};
 pub use corner::{corners, joined_frame, joined_units, Meeting};
 pub use tee::{tees, Abutment, Tees};
 
 /// The most parts one system is generated as; a system that would have more is refused.
 pub const MAX_PARTS: usize = 50_000;
+/// The narrowest strip a floor of whole slabs is cut to: what is left beside them and narrower
+/// goes with the slab next to it (metres).
+const NARROWEST: f64 = 0.05;
 
 /// A system's type as the system keeps it: copied from the library, so the element is whole
 /// without it. The sizes of the system's own face are its `spacing`, `member` and `panel`; this
@@ -82,6 +86,9 @@ pub const MAX_PARTS: usize = 50_000;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SystemTypeDef {
     pub id: String,
+    /// What it is (a timber frame, a floor, a roof), and so its IFC class; not in older files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<SystemGroup>,
     #[serde(default, skip_serializing_if = "is_stack")]
     pub pattern: Pattern,
     pub member_material: String,
@@ -140,7 +147,27 @@ impl SystemDef {
         self.division.or(t.and_then(|t| t.division)).unwrap_or(if t.is_some_and(|t| t.whole) { Division::FromStart } else { Division::Equal })
     }
 
-    /// Whether the system lies (a floor, a ceiling) rather than stands.
+    /// What it is: what its type says, else (an older file) what the id of its type says, else a
+    /// floor where it lies and a curtain wall where it stands.
+    pub fn group(&self) -> SystemGroup {
+        let Some(t) = &self.system_type else { return SystemGroup::CurtainWall };
+        t.group.or_else(|| SystemGroup::of_id(&t.id)).unwrap_or(if t.lying { SystemGroup::Floor } else { SystemGroup::CurtainWall })
+    }
+
+    /// Whether the system lies and slopes (a roof's plane).
+    pub fn slopes(&self) -> bool {
+        self.lies() && self.pitch.abs() > 1e-9
+    }
+
+    /// How thick a system is across its face, its layers with it (metres).
+    pub fn thickness(&self) -> f64 {
+        let own = self.member.y.max(self.panel) / 2.0;
+        let layers = self.system_type.iter().flat_map(|t| &t.layers);
+        let (lo, hi) = layers.fold((-own, own), |(lo, hi), l| (lo.min(l.offset - l.depth() / 2.0), hi.max(l.offset + l.depth() / 2.0)));
+        hi - lo
+    }
+
+    /// Whether the system lies (a floor, a ceiling, a roof) rather than stands.
     pub fn lies(&self) -> bool {
         self.system_type.as_ref().is_some_and(|t| t.lying)
     }
@@ -165,6 +192,7 @@ impl SystemDef {
         self.panel = t.panels.thickness;
         self.system_type = Some(SystemTypeDef {
             id: t.id.clone(),
+            group: Some(t.group),
             pattern: t.grid.pattern,
             member_material: t.members.material.clone(),
             panel_material: t.panels.material.clone(),
@@ -209,6 +237,8 @@ struct Face<'a> {
     lintel: Option<Lintel>,
     /// The system's own grid, on a face with members on a stacked grid.
     own: Option<&'a crate::element::OwnGrid>,
+    /// Its boards lap: each lies with its foot over the head of the one below.
+    lapped: bool,
 }
 
 impl Face<'_> {
@@ -274,8 +304,10 @@ impl Face<'_> {
     /// The lines that divide `length` in bays of `p` (its rows, when `up`).
     fn cut(&self, length: f64, p: f64, up: bool) -> Vec<f64> {
         let (tol, w) = (LINEAR_TOLERANCE, self.width());
+        // (a slab narrower than its grooved sides are deep is no slab)
+        let least = if self.whole { w.max(NARROWEST) } else { w };
         let from_start = || -> Vec<f64> {
-            let whole = (((length - w - tol) / p).ceil().clamp(1.0, 1e9)) as usize;
+            let whole = (((length - least - tol) / p).ceil().clamp(1.0, 1e9)) as usize;
             (0..whole).map(|i| i as f64 * p).chain(once(length)).collect()
         };
         match if up && self.whole { Division::Equal } else { self.divided() } {
@@ -410,6 +442,7 @@ fn faces(s: &SystemDef) -> Vec<Face<'_>> {
         lintel: t.and_then(|t| t.lintel),
         // (a framed or a bonded face keeps the grid of its type)
         own: s.grid.as_ref().filter(|_| !s.lies() && t.is_none_or(|t| t.framing.is_none() && t.pattern == Pattern::Stack)),
+        lapped: false,
     };
     let layers = t.into_iter().flat_map(|t| &t.layers).map(|l| Face {
         offset: l.offset,
@@ -425,6 +458,7 @@ fn faces(s: &SystemDef) -> Vec<Face<'_>> {
         // a leaf of brickwork among the layers is carried over an opening as the type says
         lintel: t.and_then(|t| t.lintel).filter(|_| l.members.as_ref().is_some_and(|m| m.framing.is_none()) && l.grid.pattern != Pattern::Stack),
         own: None,
+        lapped: l.lapped,
     });
     std::iter::once(own).chain(layers).collect()
 }
@@ -591,6 +625,10 @@ pub fn parts(s: &SystemDef) -> Result<Vec<PartSolid>, Refusal> {
 
 /// The members and panels of system `s`, its faces ending as `ends` say.
 fn build(s: &SystemDef, ends: &Ends) -> Result<Vec<PartSolid>, Refusal> {
+    // a roof's plane is made level, tipped about its eave and cut plumb to its outline
+    if s.slopes() {
+        return lying::sloped(s);
+    }
     // a lying system in an outline is laid over the rectangle that holds it and cut to it
     let bounded = lying::bounded(s)?;
     let (s, outline) = match &bounded {
@@ -607,22 +645,43 @@ fn build(s: &SystemDef, ends: &Ends) -> Result<Vec<PartSolid>, Refusal> {
     // a standing face runs up; a lying one runs level to the left of its line, its layers stacked
     // upwards, the top of the highest at the system's base
     let own = s.member.y.max(s.panel) / 2.0;
-    let above = s.system_type.as_ref().map_or(0.0, |t| t.layers.iter().map(|l| l.offset + l.members.as_ref().map_or(0.0, |m| m.depth).max(l.panels.thickness) / 2.0).fold(own, f64::max));
+    let above = s.system_type.as_ref().map_or(0.0, |t| t.layers.iter().map(|l| l.offset + l.depth() / 2.0).fold(own, f64::max));
     let (up, sunk) = if s.lies() { (DVec3::Z.cross(plan.dir), above) } else { (DVec3::Z, 0.0) };
     let right = plan.dir.cross(up);
     let mut parts = Vec::new();
     for (f, span) in plan.faces.iter().zip(&plan.spans) {
         let origin = s.start.extend(s.base - sunk) + plan.dir * span.lo;
         let line = Line { origin, dir: plan.dir, up, right, length: span.hi - span.lo, height: s.height, phase: span.phase, lead: span.lead, back: span.back, gaps: span.gaps.clone(), posts: span.posts.clone() };
+        let made = parts.len();
         line.generate(f, &span.openings, &span.joints, &mut parts)?;
+        if f.lapped {
+            lap(&mut parts[made..], origin, up, right, f);
+        }
     }
     if s.lies() {
         let length = plan.spans[0].hi - plan.spans[0].lo;
         return lying::finish(s, &plan.faces[0], length, s.base - sunk + own, outline, parts);
     }
     match face {
-        Some(face) => shaped::cut(s, face, parts),
+        // (its frame's joints, along its line)
+        Some(face) => shaped::cut(s, face, &plan.spans[0].joints.iter().map(|u| plan.spans[0].lo + u).collect::<Vec<_>>(), parts),
         None => Ok(parts),
+    }
+}
+
+/// Lays the boards `parts` of face `f` lapped, as tiles and slates lie: each with its foot raised by
+/// half its thickness and its head lowered by as much, so it lies over the head of the one below.
+/// `origin` is the face's foot, `up` runs up it and `right` out of it.
+fn lap(parts: &mut [PartSolid], origin: DVec3, up: DVec3, right: DVec3, f: &Face) {
+    let (row, thickness) = (f.spacing.y, f.panel.0);
+    for part in parts {
+        let at = |p: DVec3| (p - origin).dot(up);
+        // the row it lies in: a cut piece slopes as the whole one does
+        let foot = part.solid.positions.iter().map(|p| at(*p)).fold(f64::INFINITY, f64::min);
+        let foot = ((foot + 1e-6) / row).floor() * row;
+        for p in &mut part.solid.positions {
+            *p += right * (thickness * (0.5 - (at(*p) - foot) / row));
+        }
     }
 }
 
@@ -994,7 +1053,7 @@ impl Line {
 
 impl Frame<'_> {
     /// One unit of a frame, from `start` along to `end`, with `openings` in it (in order): its
-    /// plates, the bottom ones stopping at the doors, its end studs, and between them each
+    /// plates (those of a cold-formed frame or of a layer stopping at the doors), its end studs, and between them each
     /// opening between its king studs, filled between. A member stands `back` in from its start
     /// or from its end where a board's edge needs one, with a pocket between it and the end stud;
     /// and one either side of each of the stretches `posts` that the boards leave open, the pocket
@@ -1005,19 +1064,25 @@ impl Frame<'_> {
         let height = self.line.height;
         let (bottom, top) = (f64::from(framing.bottom_plates) * w, height - f64::from(framing.top_plates) * w);
         let frame = self;
+        // the plate of the timber frame itself runs through under a door; the track of a cold-formed
+        // one and the battens of a layer stop at it
+        let stops = frame.face.gauge.is_some() || frame.face.offset != 0.0;
         for k in 0..framing.bottom_plates {
             let v = (f64::from(k) + 0.5) * w;
             let mut from = start;
-            for o in openings.iter().filter(|o| is_door(o)) {
+            for o in openings.iter().filter(|o| stops && is_door(o)) {
                 frame.track(v, from, o.along, w, k + 1 == framing.bottom_plates)?;
                 from = o.along + o.width;
             }
             frame.track(v, from, end, w, k + 1 == framing.bottom_plates)?;
         }
         for k in 0..framing.top_plates {
-            frame.rail(height - (f64::from(k) + 0.5) * w, start, end, w)?;
+            // over the end studs, or between them
+            let inset = if framing.top_between { w } else { 0.0 };
+            frame.rail(height - (f64::from(k) + 0.5) * w, start + inset, end - inset, w)?;
         }
-        frame.stud(start + w / 2.0, bottom, top)?;
+        let ends_at = if framing.top_between { height } else { top };
+        frame.stud(start + w / 2.0, bottom, ends_at)?;
         let mut from = start + w;
         if let Some(d) = back[0] {
             frame.fill(from, start + d, bottom, top)?;
@@ -1069,7 +1134,7 @@ impl Frame<'_> {
             frame.stud(end - d - w / 2.0, bottom, top)?;
             frame.fill(end - d, end - w, bottom, top)?;
         }
-        frame.post(end - w / 2.0, bottom, top, true)
+        frame.post(end - w / 2.0, bottom, ends_at, true)
     }
 }
 
@@ -1446,7 +1511,7 @@ impl Frame<'_> {
         };
         let (w, seat) = (self.size.x, self.size.x - g.thickness);
         let on_plate = self.plates.0 > 0 && (from - f64::from(self.plates.0) * w).abs() < tol;
-        let under_none = self.plates.1 == 0 && (to - self.line.height).abs() < tol;
+        let under_none = (to - self.line.height).abs() < tol;
         let (lo, hi) = (if on_plate { from - seat } else { from }, if under_none { to } else { to + seat });
         let mut piece = self.line.vertical(self.face, self.size, u, lo, hi)?;
         piece.member.profile = c_section(w, self.size.y - 2.0 * g.thickness, g, turned)?;
@@ -1545,7 +1610,7 @@ mod tests {
     use super::*;
 
     fn system(length: f64, height: f64) -> SystemDef {
-        SystemDef { start: DVec2::ZERO, end: DVec2::new(length, 0.0), base: 0.0, height, spacing: DVec2::new(1.5, 1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), division: None, grid: None }
+        SystemDef { start: DVec2::ZERO, end: DVec2::new(length, 0.0), base: 0.0, height, spacing: DVec2::new(1.5, 1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), division: None, pitch: 0.0, grid: None }
     }
 
     fn typed(length: f64, height: f64, id: &str) -> SystemDef {
@@ -1607,6 +1672,23 @@ mod tests {
 
     fn near(a: [f64; 4], b: [f64; 4]) -> bool {
         a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-9)
+    }
+
+    #[test]
+    fn a_top_plate_can_stand_between_the_end_studs() {
+        let (w, d) = (0.038, 0.14);
+        let between = reframed(typed(2.5, 2.7, "system.timber-frame-140"), Framing::between_studs);
+        let members = frame(&parts(&between).unwrap(), d);
+        let has = |r: [f64; 4]| members.iter().filter(|m| near(**m, r)).count() == 1;
+        // the bottom plate runs through under the studs; the end studs run up to the head and the
+        // top plate lies between them
+        assert!(has([0.0, 0.0, 2.5, w]) && has([w, 2.7 - w, 2.5 - w, 2.7]), "{members:?}");
+        assert!(has([0.0, w, w, 2.7]) && has([2.5 - w, w, 2.5, 2.7]), "{members:?}");
+        // as much timber as with both plates through, in as many pieces
+        let through = frame(&parts(&typed(2.5, 2.7, "system.timber-frame-140")).unwrap(), d);
+        let area = |m: &[[f64; 4]]| m.iter().map(|r| (r[2] - r[0]) * (r[3] - r[1])).sum::<f64>();
+        assert!(through.len() == members.len() && (area(&through) - area(&members)).abs() < 1e-9);
+        assert!(through.iter().any(|r| near(*r, [0.0, 2.7 - w, 2.5, 2.7])));
     }
 
     #[test]
@@ -1750,16 +1832,15 @@ mod tests {
     }
 
     #[test]
-    fn a_door_stops_the_bottom_plate_and_has_no_sill() {
+    fn the_bottom_plate_runs_through_under_a_door_that_has_no_sill() {
         let (w, d) = (0.038, 0.14);
         let door = Opening { along: 0.6, sill: 0.0, width: 0.9, height: 2.1, framing: None };
         let parts = parts(&opened(3.0, 2.7, "system.timber-frame-140", vec![door])).unwrap();
         let members = frame(&parts, d);
         let bottom: Vec<_> = members.iter().filter(|r| r[1].abs() < 1e-9).collect();
-        assert_eq!(bottom.len(), 2, "{bottom:?}");
-        assert!(near(*bottom[0], [0.0, 0.0, 0.6, w]) && near(*bottom[1], [1.5, 0.0, 3.0, w]));
-        // nothing of any layer in the door
-        for p in &parts {
+        assert!(bottom.len() == 1 && near(*bottom[0], [0.0, 0.0, 3.0, w]), "{bottom:?}");
+        // nothing else of any layer in the door
+        for p in parts.iter().filter(|p| p.solid.bounds().1.z > w + 1e-9) {
             let (lo, hi) = p.solid.bounds();
             let apart = hi.x <= 0.6 + 1e-9 || lo.x >= 1.5 - 1e-9 || lo.z >= 2.1 - 1e-9;
             assert!(apart, "{:?} {lo} {hi}", p.material);
@@ -1912,12 +1993,12 @@ mod tests {
         // the boards are cut to the framed opening
         let boards = rects(&made, "plywood");
         assert!(boards.iter().all(|r| r[2] <= 1.19 + 1e-9 || r[0] >= 2.41 - 1e-9 || r[3] <= 0.895 + 1e-9 || r[1] >= 2.115 - 1e-9), "{boards:?}");
-        // a door keeps its foot: the bottom plate stops 10 short of it either side
+        // a door keeps its foot, and the bottom plate runs through under it
         let door = Opening { along: 1.2, sill: 0.0, width: 0.93, height: 2.1, framing: None };
         let s = reframed(opened(3.3, 2.7, "system.timber-frame-140", vec![door]), |f| f.with_clearance(clear));
         let members = frame(&parts(&s).unwrap(), d);
         let bottom: Vec<_> = members.iter().filter(|r| r[1].abs() < 1e-9).collect();
-        assert!(bottom.len() == 2 && (bottom[0][2] - 1.19).abs() < 1e-9 && (bottom[1][0] - 2.14).abs() < 1e-9, "{bottom:?}");
+        assert!(bottom.len() == 1 && near(*bottom[0], [0.0, 0.0, 3.3, 0.038]), "{bottom:?}");
     }
 
     #[test]
@@ -2244,12 +2325,12 @@ mod tests {
             at.sort_by(|a, b| a.0.total_cmp(&b.0));
             at.iter().map(|(a, b)| ((b - a) * 1000.0).round() as i64).collect()
         };
-        // slabs: whole ones from the start unless it is asked otherwise (joints of 20, none at the edges)
-        assert_eq!(widths(None), [1190, 1180, 1180, 1180, 1180, 1180, 1180, 390]);
+        // slabs: whole ones from the start unless it is asked otherwise (3 apart at their feet)
+        assert_eq!(widths(None), [1197, 1197, 1197, 1197, 1197, 1197, 1197, 399]);
         assert_eq!(widths(Some(Division::FromStart)), widths(None));
-        assert_eq!(widths(Some(Division::FromEnd)), [390, 1180, 1180, 1180, 1180, 1180, 1180, 1190]);
-        assert_eq!(widths(Some(Division::Centred)), [790, 1180, 1180, 1180, 1180, 1180, 1180, 790]);
-        assert_eq!(widths(Some(Division::Equal)), [1247, 1237, 1237, 1237, 1237, 1237, 1247]);
+        assert_eq!(widths(Some(Division::FromEnd)), [399, 1197, 1197, 1197, 1197, 1197, 1197, 1197]);
+        assert_eq!(widths(Some(Division::Centred)), [799, 1197, 1197, 1197, 1197, 1197, 1197, 799]);
+        assert_eq!(widths(Some(Division::Equal)), [1254, 1254, 1254, 1254, 1254, 1254, 1254]);
         // a curtain wall: equal bays unless it is asked otherwise
         let wall = system(5.0, 3.0);
         let lines = |division: Option<Division>| faces(&SystemDef { division, ..wall.clone() })[0].lines(5.0).iter().map(|u| (u * 1000.0).round() as i64).collect::<Vec<_>>();

@@ -9,6 +9,7 @@
 //! it, each keeping its height.
 
 use crate::ext::modeller::*;
+use crate::transform::TransformExt as _;
 use crate::app::{App, Message};
 use crate::theme::Palette;
 use bim_core::element::PlanarForm;
@@ -34,7 +35,7 @@ pub(crate) fn has_top(shape: &Shape) -> bool {
 }
 
 /// Where `shape` stands and how high its top is: (base, top), in its own coordinates.
-pub(crate) fn base_and_top(shape: &Shape) -> Option<(f64, f64)> {
+pub fn base_and_top(shape: &Shape) -> Option<(f64, f64)> {
     if !has_top(shape) {
         return None;
     }
@@ -110,6 +111,48 @@ pub impl App {
         Ok(())
     }
 
+    /// Puts element `id` on the level at `path`: it stands as far above that level as it stood
+    /// above its own, and a top that reaches a level stays there. One without a level gets this
+    /// one and stays where it is. When the kernel cannot make it so, nothing changes.
+    fn set_base_level(&mut self, id: ElementId, path: &str) -> Result<(), Refusal> {
+        let Some(element) = self.modeller.model.get(id).cloned() else { return Ok(()) };
+        let Some(to) = self.document.level(path).map(|l| l.elevation) else { return Ok(()) };
+        if element.level.as_deref() == Some(path) {
+            return Ok(());
+        }
+        let from = element.level.as_deref().and_then(|own| self.document.level(own)).map_or(to, |l| l.elevation);
+        let before = self.modeller.model.clone();
+        let result = self.lift_to_level(&element, path, to - from);
+        if result.is_err() {
+            self.modeller.model = before;
+        }
+        self.show_modelled();
+        self.select_modelled(id);
+        result
+    }
+
+    /// Moves `element` up by `dz`, with what is cast into it and joined to it, and puts it and
+    /// what stands in it (its doors and windows) on the level at `path`.
+    fn lift_to_level(&mut self, element: &bim_core::Element, path: &str, dz: f64) -> Result<(), Refusal> {
+        let id = element.id;
+        // (a door moved alone would close its opening here: the wall and its doors go at once)
+        let same = |part: &ElementId| self.modeller.model.get(*part).is_some_and(|e| e.level == element.level);
+        let standing: Vec<ElementId> = self.modeller.model.standing_in(id).into_iter().filter(same).collect();
+        let cast: Vec<ElementId> = self.modeller.model.cast_ins_of(id).into_iter().filter(same).collect();
+        let lifted: Vec<ElementId> = std::iter::once(id).chain(standing).collect();
+        if dz != 0.0 && self.transform_elements(&lifted, &crate::transform::Map::Shift(glam::DVec3::Z * dz), false).is_empty() {
+            return Err(self.modeller.refusal.take().unwrap_or(Refusal::NotPositive));
+        }
+        for part in lifted.into_iter().chain(cast) {
+            let Some(mut e) = self.modeller.model.get(part).cloned() else { continue };
+            e.level = Some(path.to_string());
+            self.modeller.model.replace(e)?;
+        }
+        let moved = fit_tops(&mut self.modeller.model, &|path| self.document.level(path).map(|l| l.elevation))?;
+        self.joins_follow(&moved);
+        Ok(())
+    }
+
     /// A level is gone: the elements that reached it keep their height as their own.
     fn free_tops_of(&mut self, level: &str) {
         let reaching: Vec<bim_core::Element> = self.modeller.model.iter().filter(|e| e.top.as_ref().is_some_and(|t| t.level == level)).cloned().collect();
@@ -157,6 +200,7 @@ pub impl App {
         let Some(e) = self.defined().cloned() else { return };
         self.modeller.refusal = None;
         let result = match message {
+            TopMessage::Base(level) => self.set_base_level(e.id, &level),
             TopMessage::Level(level) => {
                 self.modeller.top_offset = None;
                 self.set_top(e.id, level.map(|level| Top { level, offset: 0.0 }))
@@ -179,8 +223,24 @@ pub impl App {
         }
     }
 
-    /// The rows of an element between levels in the properties: its base level and how far above
-    /// it it stands, the level its top reaches (to choose) and the offset above that (to type).
+    /// The level the element stands on, to choose; none for a connection, which goes with what
+    /// it connects, and in a model without levels.
+    fn base_level_row(&self, e: &bim_core::Element, p: Palette, l: Language) -> Option<Widget<'static, Message>> {
+        let levels = self.document.levels();
+        if levels.is_empty() || matches!(e.shape, Shape::Connection(_)) {
+            return None;
+        }
+        let choices: Vec<TopChoice> = levels.iter().map(|level| TopChoice { level: Some(level.path.clone()), name: level.name.clone() }).collect();
+        let picked = choices.iter().find(|c| c.level == e.level).cloned();
+        let name = l.text("Basisniveau", "Base level");
+        let list = pick_list(choices, picked, |c: TopChoice| Message::Top(TopMessage::Base(c.level.unwrap_or_default())))
+            .placeholder(l.text("geen", "none")).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
+        let label = text(name.to_string()).size(12).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph).width(Length::FillPortion(2));
+        Some(row![label, list].spacing(8).align_y(Center).into())
+    }
+
+    /// The rows of an element between levels in the properties: how far above its base level
+    /// it stands, the level its top reaches (to choose) and the offset above that (to type).
     /// `None` for an element that has no top to set.
     fn top_rows(&self, e: &bim_core::Element, p: Palette, l: Language) -> Option<Widget<'static, Message>> {
         let choices = self.top_choices(e, l);
@@ -188,17 +248,17 @@ pub impl App {
         let level = e.level.as_deref().and_then(|path| self.document.level(path));
         let label = |s: &str| text(s.to_string()).size(12).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph).width(Length::FillPortion(2));
         let mut rows = column![
-            crate::app::prop_row(p, l.text("Basisniveau", "Base level").to_string(), level.map_or_else(|| l.text("geen", "none").to_string(), |v| v.name.clone())),
-            crate::app::prop_row(p, l.text("Basis boven niveau", "Base above level").to_string(), level.map_or_else(String::new, |v| format!("{:.3} m", base - v.elevation))),
+            crate::app::prop_row(p, l.text("Basis boven niveau", "Base above level").to_string(), level.map_or_else(String::new, |v| format!("{} mm", crate::element_props::shown_mm(&format!("{:.4}", base - v.elevation))))),
         ]
         .spacing(5);
         let picked = choices.iter().find(|c| c.level.as_deref() == e.top.as_ref().map(|t| t.level.as_str())).cloned();
         let list = pick_list(choices, picked, |c: TopChoice| Message::Top(TopMessage::Level(c.level))).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
         rows = rows.push(row![label(l.text("Bovenkant", "Top")), list].spacing(8).align_y(Center));
         if let Some(top) = &e.top {
-            let typed = self.modeller.top_offset.as_ref().filter(|(id, _)| *id == e.id).map_or_else(|| format!("{:.3}", top.offset), |(_, typed)| typed.clone());
-            let input = text_input("0.000", &typed).on_input(|typed| Message::Top(TopMessage::Offset(typed))).on_submit(Message::Top(TopMessage::OffsetDone)).size(12).padding([2, 6]).width(Length::FillPortion(3));
-            rows = rows.push(row![label(l.text("Boven dat niveau (m)", "Above that level (m)")), input].spacing(8).align_y(Center));
+            let typed = self.modeller.top_offset.as_ref().filter(|(id, _)| *id == e.id).map_or_else(|| format!("{:.4}", top.offset), |(_, typed)| typed.clone());
+            let typed = crate::element_props::shown_mm(&typed);
+            let input = text_input("0", &typed).on_input(|typed| Message::Top(TopMessage::Offset(crate::element_props::typed_mm(&typed)))).on_submit(Message::Top(TopMessage::OffsetDone)).size(12).padding([2, 6]).width(Length::FillPortion(3));
+            rows = rows.push(row![label(l.text("Boven dat niveau (mm)", "Above that level (mm)")), input].spacing(8).align_y(Center));
         }
         Some(rows.into())
     }

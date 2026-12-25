@@ -10,7 +10,7 @@ import { CONDITIONS, conditionColour, nextMaintenance, openFaults, overdue, take
 // beside the model shows the object of the element that is selected, takes a fault on it, and
 // colours the model by condition or by overdue maintenance.
 
-const saved = (project) => project.source.data.find((n) => n.attributes?.["openaec::project"])?.attributes?.["openaec::platform"]?.fm ?? { assets: [], faults: [] };
+const saved = (project) => project.source.data.find((n) => n.attributes?.["o3v::project"])?.attributes?.["openaec::platform"]?.fm ?? { assets: [], faults: [] };
 const today = () => new Date().toISOString().slice(0, 10);
 const FAULT_STATES = ["Open", "In progress", "Solved"];
 

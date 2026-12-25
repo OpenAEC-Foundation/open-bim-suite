@@ -181,7 +181,7 @@ pub impl App {
         let wait = Task::perform(async { std::thread::sleep(std::time::Duration::from_millis(60)) }, |_| ());
         #[cfg(target_arch = "wasm32")]
         let wait = Task::done(());
-        wait.then(|_| iced::window::latest().and_then(iced::window::screenshot)).map(move |shot| Message::Collab(Event::ReportShot(started, Arc::new(shot))))
+        wait.then(|_| suite_app::app::window_picture()).map(move |shot| Message::Collab(Event::ReportShot(started, Arc::new(shot))))
     }
 
     /// The viewport out of a picture of the window, as PNG.
@@ -257,7 +257,7 @@ pub impl App {
         let wait = Task::perform(async { std::thread::sleep(std::time::Duration::from_millis(60)) }, |_| ());
         #[cfg(target_arch = "wasm32")]
         let wait = Task::done(());
-        wait.then(|_| iced::window::latest().and_then(iced::window::screenshot)).map(|shot| Message::Collab(Event::ClashShot(Arc::new(shot))))
+        wait.then(|_| suite_app::app::window_picture()).map(|shot| Message::Collab(Event::ClashShot(Arc::new(shot))))
     }
 
     /// Restore the scene on completion, cancellation or model replacement.
@@ -290,7 +290,7 @@ pub impl App {
         let blocks = self.report_blocks(job.scope, l, &job.pictures, &job.issue_pictures);
         let title = self.report_title(job.scope, l);
         let date = self.report_date();
-        let pdf = crate::export::report::report_pdf(&cover, &title, &date, &blocks);
+        let pdf = crate::export::report::report_pdf(&self.report_house(), &cover, &title, &date, &blocks);
         match std::fs::write(&job.path, pdf) {
             Ok(()) => self.collab_note(
                 Tone::Success,
@@ -364,6 +364,7 @@ pub impl App {
                         Kind::Inside => "inside",
                         Kind::Near => "clearance",
                         Kind::Above => "above",
+                        Kind::Blocked => "no room",
                         Kind::Measured(_) => "measure",
                         Kind::Counted(_) => "must",
                         Kind::Hidden => "out of sight",

@@ -9,11 +9,15 @@ mod annotation_types;
 mod dimensions;
 mod drawn;
 mod curves;
+mod dependent;
 pub use curves::*;
 mod ifcx;
 mod labels;
 mod levels;
 mod notes;
+pub mod own_schedule;
+pub mod parameters;
+pub mod phases;
 mod sheets;
 
 mod soundings;
@@ -70,6 +74,10 @@ pub struct Document {
     sheets: Vec<Sheet>,
     project_fields: TitleFields,
     pub project_address: String,
+    /// The phases it is built in, the first first; none: it has not said any.
+    phases: Vec<String>,
+    /// The properties it asks of every element of a kind.
+    parameters: Vec<parameters::Parameter>,
     /// How dimensions look; a dimension names one by its place here.
     dimension_styles: DimensionStyles,
     /// The kinds of label the document has made (see [`LabelType::defaults`] for those it has anyway).
@@ -83,6 +91,14 @@ pub struct Document {
     reference_height: Option<f64>,
     /// How a level and a level mark show their height.
     level_basis: bim_core::LevelBasis,
+    /// What the reinforcement of the project is detailed with: the concrete of an element that
+    /// names none, the steel, the length bars are delivered in, and the part lapped at one place.
+    bar_rules: bim_core::reinforcement::detailing::Detailing,
+    /// Views taken out of the project, for when that is taken back (see [`Self::set_sheets`] and
+    /// [`Self::set_views_there`]). Not saved.
+    aside: (Vec<PlanView>, Vec<SectionView>, Vec<View3d>),
+    /// What each main view and its dependents last agreed on. Not saved.
+    agreed: dependent::Agreed,
 }
 
 impl Document {
@@ -151,11 +167,34 @@ impl Document {
     }
 }
 
-/// An elevation as the user types it: metres, a comma or a point, an optional `m`.
+/// An elevation as the user types it: metres, a comma or a point, an optional `m`; or
+/// millimetres with `mm` behind them.
 pub fn parse_elevation(text: &str) -> Option<f64> {
     let text = text.trim();
+    if let Some(mm) = text.strip_suffix("mm") {
+        return mm.trim().replace(',', ".").parse::<f64>().ok().filter(|z| z.is_finite()).map(|z| z / 1000.0);
+    }
     let text = text.strip_suffix('m').unwrap_or(text).trim().replace(',', ".");
     text.parse::<f64>().ok().filter(|z| z.is_finite())
+}
+
+/// A length the model keeps in metres as its field shows it, in millimetres to a tenth: `value`
+/// is the length in metres, or what is being typed (see [`typed_mm`]).
+pub fn shown_mm(value: &str) -> String {
+    if let Some(typed) = value.strip_suffix(" mm") {
+        return typed.to_string();
+    }
+    match value.trim().parse::<f64>() {
+        Ok(v) => format!("{}", (v * 10_000.0).round() / 10.0 + 0.0),
+        Err(_) => value.to_string(),
+    }
+}
+
+/// What is typed in a field of millimetres, with its unit: `number` reads it as metres. An empty
+/// field stays empty. A lone `m` behind it is no value (yet): it is half of `mm`, and a length
+/// taken as metres on the way there would be a thousand times too long.
+pub fn typed_mm(typed: &str) -> String {
+    if typed.trim().is_empty() { typed.to_string() } else { format!("{} mm", typed.strip_suffix("mm").unwrap_or(typed)) }
 }
 
 fn same_name(a: &str, b: &str) -> bool {

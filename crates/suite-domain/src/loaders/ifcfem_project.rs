@@ -81,10 +81,10 @@ pub fn grid(model: &AnalysisModel, project: &serde_json::Value, origin: DVec3, i
     let past = |extent: f64| (extent * GRID_PAST.0).max(GRID_PAST.1);
     let (px, py) = (past(high.x - low.x), past(high.y - low.y));
     for (name, x) in axes("xAxes") {
-        into.grids.push(GridLine { name, a: at(DVec3::new(x, low.y - py, low.z)), b: at(DVec3::new(x, high.y + py, low.z)) });
+        into.grids.push(GridLine { name, a: at(DVec3::new(x, low.y - py, low.z)), b: at(DVec3::new(x, high.y + py, low.z)), rise: 0.0, bare: [false; 2] });
     }
     for (name, y) in axes("yAxes") {
-        into.grids.push(GridLine { name, a: at(DVec3::new(low.x - px, y, low.z)), b: at(DVec3::new(high.x + px, y, low.z)) });
+        into.grids.push(GridLine { name, a: at(DVec3::new(low.x - px, y, low.z)), b: at(DVec3::new(high.x + px, y, low.z)), rise: 0.0, bare: [false; 2] });
     }
     let mut levels: Vec<(String, f32)> = axes("zAxes").into_iter().map(|(name, z)| (name, (z - origin.z) as f32)).collect();
     levels.sort_by(|a, b| a.1.total_cmp(&b.1));

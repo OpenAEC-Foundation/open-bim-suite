@@ -85,6 +85,7 @@ fn says(clash: &ClashRow, l: Language) -> (String, Tone) {
         Kind::Inside => (l.text("ligt erin", "lies inside").to_string(), Tone::Error),
         Kind::Near => (format!("{mm} mm {}", l.text("ertussen", "apart")), Tone::Warning),
         Kind::Above => (format!("{mm} mm {}", l.text("erboven", "above")), Tone::Warning),
+        Kind::Blocked => (format!("{mm} mm {}", l.text("vrij", "free")), Tone::Error),
         Kind::Measured(m) | Kind::Counted(m) => (measured(m), Tone::Error),
         Kind::Hidden => (format!("{:.0}% {}", clash.distance * 100.0, l.text("niet te zien", "out of sight")), Tone::Error),
         Kind::Unframed => (format!("{}: {}", l.text("geen", "no"), crate::collab::frame::words(clash.distance as u8, l == Language::Dutch)), Tone::Error),
@@ -109,7 +110,7 @@ fn short(clash: &ClashRow, l: Language) -> String {
         Decision::Rejected => l.text("afgewezen", "rejected").to_string(),
         Decision::Open if clash.copy => l.text("dubbel", "double").to_string(),
         Decision::Open => match clash.kind {
-            Kind::Crossing | Kind::Near | Kind::Above => format!("{} mm", (clash.distance * 1000.0).round()),
+            Kind::Crossing | Kind::Near | Kind::Above | Kind::Blocked => format!("{} mm", (clash.distance * 1000.0).round()),
             Kind::Inside => l.text("erin", "inside").to_string(),
             Kind::Hidden => format!("{:.0}%", clash.distance * 100.0),
             Kind::Measured(m) | Kind::Counted(m) => crate::collab::measure::value_text(m, clash.distance),
@@ -280,6 +281,17 @@ pub impl App {
         for (k, rule) in rules.clashes.iter().enumerate().filter(|(_, r)| is_clash(r)) {
             list = list.push(self.clash_test(look, l, k, rule));
         }
+        // how many clashes each test keeps
+        let bad = !state.clash_limit.1.trim().parse::<usize>().is_ok_and(|n| CLASH_LIMITS.contains(&n));
+        list = list.push(
+            row![
+                w::secondary(look, l.text("Bewaar per test hooguit", "Keep of a test at most")),
+                container(w::text_field(look, l.text("aantal", "number"), &state.clash_limit.1, Some(|t| go(Event::ClashLimit(t))), D::Compact, bad.then_some(l.text("1 tot 200000", "1 to 200000")))).width(84),
+                w::secondary(look, l.text("clashes", "clashes")),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center),
+        );
         // the disciplines against each other: many tests at once
         let open = state.clash_matrix_open;
         let count = (!rules.matrix.is_empty()).then(|| pill(look, rules.matrix.len(), None));
@@ -346,12 +358,14 @@ pub impl App {
         let means = match rule.kind {
             ClashKind::Clearance => l.text("Er zit te weinig ruimte tussen de elementen.", "There is too little space between the elements."),
             ClashKind::Above => l.text("Het ene element ligt vlak boven het andere.", "One element lies just above the other."),
+            ClashKind::Free => l.text("Er staat iets in de ruimte die je bij een toestel nodig hebt om te werken.", "Something stands in the room needed to work at a device."),
             _ => l.text("De elementen gaan door elkaar heen.", "The elements go through each other."),
         };
         // between what, and when it is a clash
         let (first, second, when, words) = match rule.kind {
             ClashKind::Clearance => (l.text("Tussen", "Between"), l.text("en", "and"), l.text("Nodig", "Needed"), l.text("mm ertussen", "mm in between")),
             ClashKind::Above => (l.text("Wat erboven ligt", "What lies above"), l.text("Wat eronder ligt", "What lies below"), l.text("Binnen", "Within"), l.text("mm erboven", "mm above it")),
+            ClashKind::Free => (l.text("Toestellen", "Devices"), l.text("Wat in de weg staat", "What stands in the way"), l.text("Nodig", "Needed"), l.text("mm vrij", "mm free")),
             _ => (l.text("Tussen", "Between"), l.text("en", "and"), l.text("Toegestaan", "Allowed"), l.text("mm in elkaar", "mm into each other")),
         };
         let typed = state.amounts.get(k).map(String::as_str).unwrap_or("");
@@ -371,6 +385,14 @@ pub impl App {
             ))
             .padding(iced::Padding { left: NAMES + 8.0, ..iced::Padding::ZERO }),
         );
+        // room to work at a device: before or behind it, or both
+        if rule.kind == ClashKind::Free {
+            let label = l.text("Vrij aan voor- én achterkant (anders één van beide)", "Free before and behind (else one of the two)");
+            out = out.push(
+                container(named(w::checkbox(look, label, rule.both_sides, Some(move |on| go(Event::ClashBothSides(k, on)))), Node::new(Role::CheckBox, format!("{} {label}", rule.name)).checked(rule.both_sides)))
+                    .padding(iced::Padding { left: NAMES + 8.0, ..iced::Padding::ZERO }),
+            );
+        }
         // what few tests need lies folded away, with how much of it is filled in
         let used = [!rule.storeys.trim().is_empty(), !rule.property.trim().is_empty(), !rule.except.trim().is_empty(), !rule.a.found_by.trim().is_empty() || !rule.b.found_by.trim().is_empty(), !rule.pair_tolerances.trim().is_empty()].into_iter().filter(|u| *u).count();
         let more = state.clash_rule_more;
@@ -575,6 +597,7 @@ pub impl App {
                 head = head.push(w::text_field(look, l.text("eigenschap, bijv. Systeem", "property, e.g. System"), &state.group_property, Some(|t| go(Event::GroupProperty(t))), D::Compact, None));
             }
         }
+        head = head.push(self.class_filter_field(look, l));
         // (nothing accepted yet: nothing to hide)
         head = head.push((accepted > 0 || !state.show_accepted).then(|| w::checkbox(look, l.text("Verberg wat akkoord is", "Hide accepted"), !state.show_accepted, Some(|on: bool| go(Event::ShowAccepted(!on))))));
 

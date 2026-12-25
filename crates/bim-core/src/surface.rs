@@ -11,13 +11,18 @@ use i_overlay::{
 };
 use serde::{Deserialize, Serialize};
 
+mod falls;
 mod recover;
+pub use falls::Falls;
 pub use recover::recover;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Surface {
     pub base: Grade,
     pub regions: Vec<Region>,
+    /// It falls to drains: its planes follow from them and its outline.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub falls: Option<Falls>,
 }
 
 /// Elevation and depth at the first point, gradients in metres per metre.
@@ -56,6 +61,15 @@ fn profile(poly: &Polygon) -> Result<Profile, Refusal> {
     Profile::new(points(outer), holes.iter().map(points).collect())
 }
 
+/// The area of a polygon with its holes.
+fn area(poly: &Polygon) -> f64 {
+    let of = |ring: &Vec<[f64; 2]>| {
+        let n = ring.len();
+        (0..n).map(|i| DVec2::from_array(ring[i]).perp_dot(DVec2::from_array(ring[(i + 1) % n]))).sum::<f64>().abs() / 2.0
+    };
+    poly.first().map_or(0.0, of) - poly.iter().skip(1).map(of).sum::<f64>()
+}
+
 impl Surface {
     /// Keep the plane equations and relative coordinates through rotation and reflection.
     pub fn map(&mut self, old: DVec2, new: DVec2, map: impl Fn(DVec2) -> DVec2, mirror: bool) {
@@ -68,6 +82,9 @@ impl Surface {
         turn(&mut self.base);
         let delta = new - origin;
         self.base.extra += delta.dot(self.base.taper);
+        for p in self.falls.iter_mut().flat_map(|f| &mut f.drains) {
+            *p = map(old + *p) - new;
+        }
         for region in &mut self.regions {
             turn(&mut region.grade);
             region.offset -= delta.dot(self.base.gradient);
@@ -152,6 +169,19 @@ impl Surface {
                 }
                 Ok(())
             };
+        if let Some(falls) = self.falls.as_ref().filter(|f| !f.drains.is_empty()) {
+            let whole = vec![polygon(&main)];
+            for plane in falls.planes(&bowed(outline, bulges))? {
+                let mask = vec![polygon(&Profile::new(plane.corners.to_vec(), Vec::new())?)];
+                for piece in whole.overlay(&mask, OverlayRule::Intersect, FillRule::EvenOdd) {
+                    // (what rounding leaves along an edge is no plane)
+                    if area(&piece) > 1e-6 {
+                        add(&profile(&piece)?, plane.corners[0], *top, plane.grade)?;
+                    }
+                }
+            }
+            return Ok(parts);
+        }
         if self.regions.is_empty() {
             add(&main, origin, *top, self.base)?;
             return Ok(parts);

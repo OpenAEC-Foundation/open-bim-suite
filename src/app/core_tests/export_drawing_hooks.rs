@@ -81,8 +81,8 @@ pub mod tests {
     #[test]
     fn a_floor_plans_drawing_has_its_grids_and_a_sections_its_levels() {
         let (mut app, _) = plan_shown_with(vec![
-            crate::model::GridLine { name: "A".into(), a: [-2.0, 2.5, 0.0], b: [10.0, 2.5, 0.0] },
-            crate::model::GridLine { name: "1".into(), a: [4.0, -2.0, 0.0], b: [4.0, 7.0, 0.0] },
+            crate::model::GridLine { name: "A".into(), a: [-2.0, 2.5, 0.0], b: [10.0, 2.5, 0.0], rise: 0.0, bare: [false; 2] },
+            crate::model::GridLine { name: "1".into(), a: [4.0, -2.0, 0.0], b: [4.0, 7.0, 0.0], rise: 0.0, bare: [false; 2] },
         ]);
         let d = app.drawing_to_export().unwrap();
         assert!(d.texts.iter().any(|t| t.text == "A") && d.texts.iter().any(|t| t.text == "1"), "{:?}", d.texts);

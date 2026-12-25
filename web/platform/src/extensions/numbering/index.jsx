@@ -11,7 +11,7 @@ import { compared, FIELDS, kept, kindOf, nextName, ordered, partOf, toCsv, usual
 // out with the rules of the Modeller, so both give the same.
 
 const saved = (project) => {
-  const kept = project.source.data.find((n) => n.attributes?.["openaec::project"])?.attributes?.["openaec::platform"]?.numbering;
+  const kept = project.source.data.find((n) => n.attributes?.["o3v::project"])?.attributes?.["openaec::platform"]?.numbering;
   return { rules: kept?.rules ?? [], marks: kept?.marks ?? {} };
 };
 

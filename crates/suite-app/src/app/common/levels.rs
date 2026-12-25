@@ -7,8 +7,8 @@ use crate::document::{parse_elevation, Document, LevelError};
 use crate::theme::Palette;
 use iced::widget::text::Wrapping;
 use openaec_ui::design::a11y::action::button;
-use iced::widget::{column, container, row, rule, scrollable, svg, text, text_input, Column};
-use iced::{Center, Color, Element, Fill, Padding};
+use iced::widget::{column, container, row, text, text_input};
+use iced::{Color, Element, Fill};
 use openaec_ui::Language;
 use openaec_ui::design::a11y::{node as named, Node, Role};
 
@@ -18,6 +18,8 @@ pub enum ExplorerTab {
     /// Models, views, schedules, sheets, rooms and layers.
     #[default]
     Model,
+    /// The elements of every open model in one tree.
+    Elements,
     Levels,
     /// Floor plans (and further views) of the document.
     Views,

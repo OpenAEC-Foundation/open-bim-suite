@@ -5,7 +5,8 @@
 //! nothing unsaved has its copy removed. Closing the window (saved, or Don't save) removes the
 //! copies of this run. Copies left by a run that ended otherwise (a crash, a power cut) are
 //! offered at the next start: recovered, each is copied into the Documents folder under its name
-//! with "(recovered …)" and opened in a tab of its own; else they are thrown away.
+//! with "(recovered …)" and opened in a tab of its own; or thrown away, when that is chosen. The
+//! offer closed without an answer keeps them for the next start.
 
 use super::*;
 use std::path::{Path, PathBuf};

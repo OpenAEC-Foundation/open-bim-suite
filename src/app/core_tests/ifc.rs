@@ -38,6 +38,57 @@ pub mod tests {
     }
 
     #[test]
+    fn an_element_of_an_ifc_file_shows_its_attributes_property_sets_and_zone() {
+        // a space, the kind of element an information requirement for a permit asks most of
+        let step = "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('s.ifc','',(''),(''),'','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n\
+            #1=IFCCARTESIANPOINT((0.,0.,0.));\n\
+            #4=IFCAXIS2PLACEMENT3D(#1,$,$);\n\
+            #5=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#4,$);\n\
+            #6=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\n\
+            #7=IFCUNITASSIGNMENT((#6));\n\
+            #8=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',$,'Test',$,$,$,$,(#5),#7);\n\
+            #11=IFCLOCALPLACEMENT($,#4);\n\
+            #12=IFCCARTESIANPOINT((0.,0.));\n\
+            #13=IFCAXIS2PLACEMENT2D(#12,$);\n\
+            #14=IFCRECTANGLEPROFILEDEF(.AREA.,$,#13,2.,3.);\n\
+            #2=IFCDIRECTION((0.,0.,1.));\n\
+            #15=IFCEXTRUDEDAREASOLID(#14,#4,#2,4.);\n\
+            #16=IFCSHAPEREPRESENTATION(#5,'Body','SweptSolid',(#15));\n\
+            #17=IFCPRODUCTDEFINITIONSHAPE($,$,(#16));\n\
+            #18=IFCSPACE('1YvctVUKr0kugbFTf53O9L',$,'0.01','Where one lives','Residential',#11,#17,'Living room',.ELEMENT.,.INTERNAL.,$);\n\
+            #20=IFCPROPERTYSINGLEVALUE('OccupancyNumber',$,IFCCOUNTMEASURE(37),$);\n\
+            #21=IFCPROPERTYSET('2YvctVUKr0kugbFTf53O9L',$,'Pset_SpaceOccupancyRequirements',$,(#20));\n\
+            #22=IFCRELDEFINESBYPROPERTIES('3YvctVUKr0kugbFTf53O9L',$,$,$,(#18),#21);\n\
+            #23=IFCZONE('4YvctVUKr0kugbFTf53O9L',$,'Dwelling 7',$,$,$);\n\
+            #24=IFCRELASSIGNSTOGROUP('5YvctVUKr0kugbFTf53O9L',$,$,$,(#18),$,#23);\n\
+            ENDSEC;\nEND-ISO-10303-21;\n";
+        let read = |step: String| {
+            let source = crate::loaders::Source::Bytes { name: "space.ifc".into(), data: Arc::new(step.into_bytes()) };
+            Arc::new(crate::loaders::load_with(&source, &Default::default()).expect("a space"))
+        };
+        let mut app = App::default();
+        app.set_model(read(step.to_string()));
+        let pick = |app: &mut App, id: u64| {
+            app.sel.clear();
+            app.sel.extend([Pickable::Element(id)]);
+            app.selection_changed();
+        };
+        pick(&mut app, 18);
+        for wording in ["Where one lives", "Residential", "Living room", "INTERNAL", "OccupancyNumber", "37", "Dwelling 7"] {
+            assert!(shows(&app, wording), "{wording}");
+        }
+        // with a second file beside it, whose elements are numbered on, each says its own
+        app.adding_model = true;
+        let _ = app.update(Message::Loaded(Ok(read(step.replace("Dwelling 7", "Dwelling 8")))));
+        let scene = app.model.clone().unwrap();
+        let second = scene.element_with_key(crate::model::ElementKey { model: 1, source: 18 }).expect("the space of the second file");
+        let zone = |id: u64| app.element_facts(id).into_iter().flat_map(|f| f.rows).find(|(k, _)| k == "IfcZone").map(|(_, v)| v);
+        assert_eq!(zone(second).as_deref(), Some("Dwelling 8"));
+        let first = scene.element_with_key(crate::model::ElementKey { model: 0, source: 18 }).unwrap();
+        assert_eq!(zone(first).as_deref(), Some("Dwelling 7"));
+    }
+
+    #[test]
     fn the_ifc_tab_shows_the_ifcx_save_as_writes() {
         let mut app = app();
         let _ = app.update(Message::OpenIfc);
