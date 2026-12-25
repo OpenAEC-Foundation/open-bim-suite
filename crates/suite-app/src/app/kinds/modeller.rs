@@ -98,6 +98,8 @@ pub struct Modeller {
     pub flows: std::collections::BTreeMap<ElementId, bim_core::flow::Flow>,
     /// How far beside a run the next one is drawn (metres); none typed yet: the usual.
     pub beside: Option<f64>,
+    /// How fast it may flow in a run that is sized by its flow (m/s); none typed yet: the usual.
+    pub speed_limit: Option<f64>,
     /// The Grid tool is on: two clicks draw a grid line (see `grids`).
     pub grid_tool: bool,
     /// The Ramp tool is on, and the point its ramp starts at once that is clicked.
@@ -1128,6 +1130,8 @@ pub enum FactChange {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ElementField {
     Name,
+    /// How fast it may flow in a run that is sized by its flow (m/s).
+    SpeedLimit,
     /// How much a terminal of an installation takes or gives (m³/h); empty: not given.
     Flow,
     AxisLength,

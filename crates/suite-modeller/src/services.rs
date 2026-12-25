@@ -19,6 +19,10 @@ const ON: f64 = 1e-3;
 /// How far beside a run the next one is drawn while no distance was typed (metres).
 pub const BESIDE: f64 = 0.15;
 
+/// How fast air in a duct and water in a pipe usually flow at most (m/s).
+const DUCT_SPEED: f64 = 4.0;
+const PIPE_SPEED: f64 = 1.0;
+
 /// How large the Appliance tool makes a part of a run: along it, across it and high.
 fn part_size(s: &crate::app::kinds::modeller::placement::Settings) -> glam::DVec3 {
     glam::DVec3::new(s.width, s.depth.max(0.01), s.height.unwrap_or(s.appliance.usual().0.z))
@@ -506,6 +510,50 @@ pub impl App {
         }
     }
 
+    /// How fast it may flow in run `e` when it is sized by its flow (m/s): as typed, else what is
+    /// usual in a duct and in a pipe.
+    fn speed_limit(&self, e: &Element) -> f64 {
+        self.modeller.speed_limit.unwrap_or(if e.linear_kind() == Some(bim_core::LinearKind::Duct) { DUCT_SPEED } else { PIPE_SPEED })
+    }
+
+    /// Run `e` in the smallest size of its type in which what it carries flows no faster than the
+    /// limit, or in the largest there is; none when it carries nothing or is of no type.
+    fn sized_by_flow(&self, e: &Element) -> Option<Element> {
+        let hourly = self.modeller.flows.get(&e.id)?.hourly;
+        let series = self.library.service_type(e.service_type.as_deref()?)?;
+        let (Shape::Linear(l), Some(kind)) = (&e.shape, e.linear_kind()) else { return None };
+        let limit = self.speed_limit(e);
+        let mut sizes: Vec<(f64, bim_core::ProfileDef)> = series
+            .sizes
+            .iter()
+            .map(|size| crate::run_profile(Some(series), kind, series.section == bim_library::service::Section::Round, size.width, size.height, Some(size.wall)))
+            .map(|profile| (bim_core::flow::clear_area(&profile), profile))
+            .collect();
+        sizes.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let fits = sizes.iter().position(|(area, _)| hourly / 3600.0 <= limit * area).or(sizes.len().checked_sub(1))?;
+        let profile = sizes.swap_remove(fits).1;
+        Some(Element { shape: Shape::Linear(bim_core::LinearDef { profile, ..l.clone() }), ..e.clone() })
+    }
+
+    /// Gives the runs selected the size their flow asks for: one step to take back.
+    fn size_runs(&mut self) {
+        self.finish_element_field();
+        let runs = self.selected_runs();
+        let changed: Vec<Element> = runs.iter().filter_map(|id| self.modeller.model.get(*id)).filter_map(|e| self.sized_by_flow(e).filter(|sized| sized != e)).collect();
+        if changed.is_empty() {
+            return;
+        }
+        let selected = self.selected_modelled();
+        match self.modeller.model.edit_connected(changed, &[]) {
+            Ok(_) => {
+                self.modeller.refusal = None;
+                self.show_modelled();
+                self.select_modelled_all(&selected);
+            }
+            Err(why) => self.modeller.refusal = Some(why),
+        }
+    }
+
     /// The run of `role` under the cursor and the point of its axis there: in a plan one of the
     /// storey worked on, in 3D the first the cursor's ray meets.
     fn run_under(&self, role: bim_core::LinearRole, x: f32, y: f32, width: f32, height: f32) -> Option<(ElementId, glam::DVec3)> {
@@ -612,6 +660,14 @@ pub impl App {
             rows = rows.push(prop_row(p, l.text("Volumestroom", "Flow").to_string(), format!("{} m³/h", (flow.hourly * 100.0).round() / 100.0)));
             if let Some(speed) = flow.speed {
                 rows = rows.push(prop_row(p, l.text("Snelheid", "Speed").to_string(), format!("{speed:.2} m/s")));
+            }
+            // the size it asks for, of the type the run is of
+            if self.sized_by_flow(e).is_some() {
+                use crate::app::kinds::modeller::element_props::ElementField;
+                let make = l.text("Maat op snelheid", "Size by speed");
+                rows = rows
+                    .push(crate::element_props::field_row(p, l.text("Hoogste snelheid [m/s]", "Highest speed [m/s]"), self.element_field_text(e, ElementField::SpeedLimit), ElementField::SpeedLimit))
+                    .push(a11y::named(button(text(make).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::SizeRuns), a11y::Role::Button, make));
             }
         }
         if let (true, Shape::Linear(run)) = (e.linear_kind().is_some_and(bim_core::LinearKind::is_service), e.shape_in_project(&model.grid)) {

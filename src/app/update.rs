@@ -317,6 +317,7 @@ pub impl App {
             Message::SelectNetwork => self.select_network(),
             Message::CapOpenEnds => self.cap_open_ends(),
             Message::RunBeside => self.run_beside(),
+            Message::SizeRuns => self.size_runs(),
             Message::OffsetRuns => self.offset_runs(),
             Message::StairSketch => self.toggle_stair_sketch(),
             Message::RoofTool(name) => self.start_roof_tool(name),

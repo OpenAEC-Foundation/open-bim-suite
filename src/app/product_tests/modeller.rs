@@ -10136,6 +10136,51 @@ pub mod modeller_lib {
     }
 
     #[test]
+    fn a_duct_takes_the_smallest_size_of_its_type_for_the_speed_typed() {
+        use crate::app::kinds::modeller::element_props::ElementField;
+        use bim_core::{ElementId, PointRole, Service};
+        use suite_modeller::placement::PlaceMessage;
+        let mut app = modelling();
+        let _ = app.update(Message::LinearTool(bim_core::LinearKind::Duct, true));
+        let ty = app.library.service_types.iter().find(|t| t.carrier == bim_library::service::Carrier::Duct && t.section == bim_library::service::Section::Round).expect("a round duct").id.clone();
+        app.place_message(PlaceMessage::Kind(Some(ty.clone())));
+        app.place_message(PlaceMessage::Service(Some(Service::SupplyAir)));
+        click(&mut app, 0.0, 0.0);
+        click(&mut app, 4.0, 0.0);
+        app.set_model_tool(None);
+        let duct = app.modeller.model.iter().find(|e| e.class() == "IfcDuctSegment").unwrap().id;
+        let end = match app.modeller.model.get(duct).unwrap().shape_in_project(&app.modeller.model.grid) { Shape::Linear(l) => l.end, _ => panic!("a duct") };
+        app.set_model_tool(Some((ModelTool::Appliance, "Appliance")));
+        app.place_message(PlaceMessage::Appliance(PointRole::AirTerminal));
+        let terminal = ElementId(app.place_service_points(&serde_json::json!({"size":[0.3,0.3,0.1],"points":[{"at":[end.x,end.y,end.z - 0.1]}]})).unwrap()["created"][0].as_u64().unwrap());
+        app.set_model_tool(None);
+        app.select_modelled(terminal);
+        let _ = app.update(Message::ElementField(ElementField::Flow, "600".into()));
+        let _ = app.update(Message::ElementFieldDone);
+        let state = |app: &App| -> (f64, f64) {
+            let Shape::Linear(l) = &app.modeller.model.get(duct).unwrap().shape else { panic!("a duct") };
+            (bim_core::flow::clear_area(&l.profile), app.modeller.flows[&duct].speed.unwrap())
+        };
+        let areas: Vec<f64> = app.library.service_type(&ty).unwrap().sizes.iter().map(|s| std::f64::consts::PI * (s.width / 2.0 - s.wall).powi(2)).collect();
+        // (a circle is drawn as a polygon a little smaller)
+        let smallest = |limit: f64| areas.iter().copied().filter(|a| 600.0 / 3600.0 / a <= limit * 0.99).fold(f64::INFINITY, f64::min);
+        let was = state(&app);
+        app.select_modelled(duct);
+        for (typed, limit) in [("4", 4.0), ("2.5", 2.5)] {
+            let _ = app.update(Message::ElementField(ElementField::SpeedLimit, typed.into()));
+            let _ = app.update(Message::SizeRuns);
+            let (area, speed) = state(&app);
+            assert!(speed <= limit && (area / smallest(limit) - 1.0).abs() < 0.03, "{typed}: {area} {speed} {}", smallest(limit));
+            assert_eq!(app.modeller.model.get(duct).unwrap().service_type.as_deref(), Some(ty.as_str()));
+        }
+        // each time one step
+        let _ = app.update(Message::Undo);
+        assert!(state(&app).1 > 2.5);
+        let _ = app.update(Message::Undo);
+        assert_eq!(state(&app), was);
+    }
+
+    #[test]
     fn an_appliance_is_placed_of_a_type_of_the_library_that_gives_its_size() {
         use suite_modeller::placement::{PlaceField, PlaceMessage};
         use bim_core::PointRole;

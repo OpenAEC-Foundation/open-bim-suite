@@ -72,12 +72,17 @@ impl Run {
         ends(a, b) || ends(b, a)
     }
 
-    /// The area what flows goes through (square metres): inside the wall of a tube, else its section.
     fn section(&self) -> f64 {
-        let Ok(profile) = self.line.profile.profile() else { return 0.0 };
-        let within = |ring: &[glam::DVec2]| (0..ring.len()).map(|k| ring[k].perp_dot(ring[(k + 1) % ring.len()])).sum::<f64>().abs() / 2.0;
-        profile.holes().iter().map(|h| within(h)).reduce(f64::max).unwrap_or_else(|| profile.area())
+        clear_area(&self.line.profile)
     }
+}
+
+/// The area what flows through a run of `profile` has (square metres): inside the wall of a tube,
+/// else its section; nothing where it has no size.
+pub fn clear_area(profile: &crate::ProfileDef) -> f64 {
+    let Ok(profile) = profile.profile() else { return 0.0 };
+    let within = |ring: &[glam::DVec2]| (0..ring.len()).map(|k| ring[k].perp_dot(ring[(k + 1) % ring.len()])).sum::<f64>().abs() / 2.0;
+    profile.holes().iter().map(|h| within(h)).reduce(f64::max).unwrap_or_else(|| profile.area())
 }
 
 impl Model {

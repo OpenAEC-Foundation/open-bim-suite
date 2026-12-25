@@ -758,6 +758,9 @@ pub enum Message {
     /// The line of runs the selected one is part of is drawn again beside itself, at the distance
     /// typed (see `ElementField::Beside`).
     RunBeside,
+    /// Gives the runs selected the smallest size of their type in which it flows no faster than
+    /// the speed typed.
+    SizeRuns,
     /// Joins the two runs selected, which lie beside each other, by one fitting.
     OffsetRuns,
     /// The Roof tool, named as its roofs are: the Slab tool making a roof, its sketch open.

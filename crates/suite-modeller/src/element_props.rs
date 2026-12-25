@@ -614,6 +614,9 @@ pub impl App {
             let Some(name) = self.document.parameters_of(e.class()).nth(k) else { return String::new() };
             return e.facts.iter().find(|(n, _)| n == name).map_or(String::new(), |(_, value)| value.clone());
         }
+        if field == ElementField::SpeedLimit {
+            return self.speed_limit(e).to_string();
+        }
         if field == ElementField::Beside {
             return format!("{:.0}", self.modeller.beside.unwrap_or(crate::services::BESIDE) * 1000.0);
         }
@@ -746,6 +749,13 @@ pub impl App {
         use ElementField as F;
         if field == F::AxisLength || (e.linear_kind().is_some_and(bim_core::LinearKind::is_service)
             && matches!(field,F::Width|F::Depth|F::Diameter|F::Base|F::Fall|F::Invert|F::Turn)) {
+            self.modeller.typing = Some((e.id, field, typed));
+            return;
+        }
+        if field == ElementField::SpeedLimit {
+            if let Some(speed) = number(&typed).filter(|v| *v >= 0.05 && *v <= 50.0) {
+                self.modeller.speed_limit = Some(speed);
+            }
             self.modeller.typing = Some((e.id, field, typed));
             return;
         }
