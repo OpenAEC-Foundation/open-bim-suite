@@ -24,7 +24,7 @@ fn dutch(refusal: Refusal) -> Option<&'static str> {
         Refusal::SameMember => "Een element kan niet met zichzelf worden verbonden.",
         Refusal::Parallel => "Evenwijdige elementen kunnen niet worden verbonden.",
         Refusal::NotTouching => "De elementen raken elkaar niet.",
-        Refusal::HasRoom => "Geen doorvoer nodig: deze leidingen gaan nergens door een wand of vloer zonder dat er al ruimte is.",
+        Refusal::HasRoom => "Niets te maken: deze leidingen gaan nergens dwars door een wand of vloer, of daar zit al een opening.",
         Refusal::BadTileSize => "De tegelmaat moet een heel aantal meters zijn, van 1 m tot 100 km.",
         Refusal::Empty => "Er zou niets overblijven.",
         Refusal::MarkTaken => "Een ander samenstel heeft dit merk al.",

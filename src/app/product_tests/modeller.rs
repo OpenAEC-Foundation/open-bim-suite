@@ -11110,6 +11110,22 @@ pub mod services_more2 {
         // once is enough
         let _ = app.update(Message::SleeveRuns);
         assert_eq!((made(&app), app.modeller.refusal), ((1, 1), Some(bim_core::Refusal::HasRoom)));
+        // a duct made larger gets an opening that fits in place of the one too tight for it
+        let hole = |app: &App| match app.modeller.model.iter().find(|e| e.void_form().is_some()).unwrap().shape {
+            Shape::Point(ref p) => p.size.x,
+            _ => panic!("an opening"),
+        };
+        let was = hole(&app);
+        app.select_modelled(runs[1]);
+        let _ = app.update(Message::ElementField(ElementField::Width, "0.8".into()));
+        let _ = app.update(Message::ElementFieldDone);
+        let _ = app.update(Message::SleeveRuns);
+        assert_eq!((made(&app), app.modeller.refusal), ((1, 1), None));
+        assert!((hole(&app) - 0.82).abs() < 1e-3 && was < 0.8, "{was} {}", hole(&app));
+        for _ in 0..2 {
+            let _ = app.update(Message::Undo);
+        }
+        assert!((hole(&app) - was).abs() < 1e-9);
         let _ = app.update(Message::Undo);
         assert_eq!((made(&app), app.modeller.model.iter().count()), ((0, 0), count), "both are one step");
         assert!((volume(&app) - whole).abs() < 1e-9);

@@ -3925,6 +3925,6 @@
     "Highest speed [m/s]": "Högsta hastighet [m/s]",
     "Size by speed": "Storlek efter hastighet",
     "Sleeves": "Genomföringar",
-    "No sleeve is needed: these runs go through nothing where they have no room yet.": "Ingen genomföring behövs: dessa ledningar går inte igenom något där det inte redan finns plats."
+    "Nothing to make: these runs go straight through no wall or floor, or there is an opening already.": "Inget att göra: dessa ledningar går inte rakt igenom någon vägg eller något bjälklag, eller så finns det redan en öppning."
   }
 }

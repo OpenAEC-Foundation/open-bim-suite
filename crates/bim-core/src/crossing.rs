@@ -26,6 +26,69 @@ pub struct Crossing {
     pub round: bool,
 }
 
+/// How much larger than a run needs a hole may be and still be one made for that run (metres).
+const OWN: f64 = 0.05;
+
+/// The hole a sleeve or an opening makes, in project coordinates.
+struct Hole {
+    middle: DVec3,
+    /// The way through it, and the two ways across.
+    axis: DVec3,
+    across: [DVec3; 2],
+    /// Half its size across, and how far it goes.
+    half: DVec2,
+    thick: f64,
+    round: bool,
+}
+
+impl Hole {
+    /// That of `e`, when it is a sleeve or an opening with nothing in it.
+    fn of(m: &Model, e: &Element) -> Option<Self> {
+        let sleeve = e.cast_in.as_ref().filter(|c| c.kind == CastInKind::Sleeve);
+        let void = e.void_form();
+        if sleeve.is_none() && void.is_none() {
+            return None;
+        }
+        let Shape::Point(p) = e.shape_in_project(&m.grid) else { return None };
+        if let Some(c) = sleeve {
+            let axis = c.axis.try_normalize()?;
+            let u = axis.any_orthonormal_vector();
+            return Some(Self { middle: p.at + axis * p.size.z / 2.0, axis, across: [u, axis.cross(u)], half: DVec2::splat(p.size.x / 2.0 - SLEEVE_WALL), thick: p.size.z, round: true });
+        }
+        let form = void?;
+        let (sin, cos) = p.rotation.sin_cos();
+        let (wide, deep, middle) = (DVec3::new(cos, sin, 0.0), DVec3::new(-sin, cos, 0.0), p.at + DVec3::Z * p.size.z / 2.0);
+        Some(if form.lying {
+            Self { middle, axis: DVec3::Z, across: [wide, deep], half: DVec2::new(p.size.x, p.size.y) / 2.0, thick: p.size.z, round: form.round }
+        } else {
+            Self { middle, axis: deep, across: [wide, DVec3::Z], half: DVec2::new(p.size.x, p.size.z) / 2.0, thick: p.size.y, round: form.round }
+        })
+    }
+
+    /// Where the line from `from` along `dir` meets the plane `off` along the axis from the
+    /// middle: how far along the line, and where across the hole. None along the plane.
+    fn meet(&self, from: DVec3, dir: DVec3, off: f64) -> Option<(f64, DVec2)> {
+        let lean = dir.dot(self.axis);
+        if lean.abs() < LEAN {
+            return None;
+        }
+        let along = ((self.middle - from).dot(self.axis) + off) / lean;
+        let at = from + dir * along - self.middle;
+        Some((along, DVec2::new(at.dot(self.across[0]), at.dot(self.across[1]))))
+    }
+
+    fn holds(&self, at: DVec2) -> bool {
+        if self.round { at.length() <= self.half.x + 1e-4 } else { at.abs().cmple(self.half + 1e-4).all() }
+    }
+
+    /// Whether a run from `start` to `end` goes all the way through, by its middle.
+    fn passed_by(&self, start: DVec3, end: DVec3) -> bool {
+        let Some(dir) = (end - start).try_normalize() else { return false };
+        let inside = |off: f64| self.meet(start, dir, off).is_some_and(|(along, _)| along >= -1e-6 && along <= start.distance(end) + 1e-6);
+        inside(-self.thick / 2.0) && inside(self.thick / 2.0) && self.meet(start, dir, 0.0).is_some_and(|(_, at)| self.holds(at))
+    }
+}
+
 /// Whether a run can go through `e`: a wall, a slab, or a system of framing or planks.
 fn can_be_crossed(e: &Element) -> bool {
     matches!(&e.shape, Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. } | PlanarForm::Slab { .. }, .. }) | Shape::System(_))
@@ -87,6 +150,38 @@ impl Model {
         }
         found.sort_by(|a, b| a.0.total_cmp(&b.0));
         Ok(found.into_iter().map(|(_, c)| c).collect())
+    }
+
+    /// The sleeves and openings run `id` goes through that are too tight for it, as after it was
+    /// moved or made larger: those made for it alone. One larger than it needs, or one another run
+    /// goes through too, is left as it is.
+    pub fn tight_rooms(&self, id: ElementId) -> Result<Vec<ElementId>, Refusal> {
+        let e = self.get(id).ok_or(Refusal::Missing)?;
+        let Shape::Linear(line) = e.shape_in_project(&self.grid) else { return Err(Refusal::NotLinear) };
+        let axes = linear_axes(&line)?.0;
+        let profile = line.profile.profile()?;
+        let corners: Vec<DVec3> = profile.outer().iter().map(|p| axes.point(*p)).collect();
+        let shared = |hole: &Hole| {
+            self.iter().filter(|other| other.id != id && other.linear_kind().is_some_and(crate::LinearKind::is_service)).any(|other| match other.shape_in_project(&self.grid) {
+                Shape::Linear(l) => hole.passed_by(l.start, l.end),
+                _ => false,
+            })
+        };
+        let mut tight = Vec::new();
+        for room in self.iter() {
+            let Some(hole) = Hole::of(self, room).filter(|h| h.passed_by(line.start, line.end)) else { continue };
+            let ends = [-hole.thick / 2.0, hole.thick / 2.0];
+            let met: Vec<DVec2> = corners.iter().flat_map(|c| ends.map(|off| hole.meet(*c, axes.z, off))).flatten().map(|(_, at)| at).collect();
+            if met.iter().all(|at| hole.holds(*at)) {
+                continue;
+            }
+            let (lo, hi) = met.iter().fold((DVec2::INFINITY, DVec2::NEG_INFINITY), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
+            let (needs, has) = (hi - lo, hole.half * 2.0);
+            if (has.cmplt(needs).any() || has.cmple(needs + OWN).all()) && !shared(&hole) {
+                tight.push(room.id);
+            }
+        }
+        Ok(tight)
     }
 
     /// The sleeve a round run goes through at `c`, with `clearance` free all round it: a tube as
@@ -159,6 +254,34 @@ mod tests {
         // and there is nothing more to make there
         assert_eq!(m.crossings(pipe).unwrap().iter().map(|c| c.host).collect::<Vec<_>>(), [first]);
         assert!(m.crossings(riser).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_sleeve_too_tight_for_its_run_is_known_and_one_for_more_runs_is_left() {
+        let mut m = Model::default();
+        wall(&mut m, [2.0, -4.0], [2.0, 4.0]);
+        let size = |m: &mut Model, id: ElementId, y: f64, diameter: f64| {
+            let line = LinearDef { start: DVec3::new(0.0, y, 1.0), end: DVec3::new(4.0, y, 1.0), profile: ProfileDef::Circle { diameter }, roll: 0.0, role: LinearRole::Pipe };
+            let moved = m.get(id).unwrap().reshaped(&m.grid, Shape::Linear(line));
+            m.edit_connected(vec![moved], &[]).unwrap();
+        };
+        let pipe = run(&mut m, [0.0, 0.0, 1.0], [4.0, 0.0, 1.0], ProfileDef::Circle { diameter: 0.1 });
+        let c = m.crossings(pipe).unwrap()[0];
+        let sleeve = m.add(m.sleeve_at(&c, 0.01)).unwrap();
+        assert_eq!(m.tight_rooms(pipe), Ok(vec![]));
+        // a little aside and a little larger it still goes through; further or larger it does not
+        for (y, diameter, tight) in [(0.005, 0.1, false), (0.02, 0.1, true), (0.0, 0.118, false), (0.0, 0.16, true), (0.0, 0.05, false)] {
+            size(&mut m, pipe, y, diameter);
+            assert_eq!(m.tight_rooms(pipe).unwrap(), if tight { vec![sleeve] } else { vec![] }, "{y} {diameter}");
+        }
+        // wholly out of it, it is no longer its sleeve
+        size(&mut m, pipe, 1.0, 0.1);
+        assert_eq!(m.tight_rooms(pipe), Ok(vec![]));
+        assert_eq!(m.crossings(pipe).unwrap().len(), 1);
+        // two thin pipes in one sleeve: that one is too tight for one of them changes nothing
+        size(&mut m, pipe, 0.0, 0.16);
+        let other = run(&mut m, [0.0, 0.03, 1.0], [4.0, 0.03, 1.0], ProfileDef::Circle { diameter: 0.02 });
+        assert_eq!((m.tight_rooms(pipe).unwrap(), m.tight_rooms(other).unwrap()), (vec![], vec![]));
     }
 
     #[test]

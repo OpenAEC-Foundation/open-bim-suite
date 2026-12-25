@@ -3925,6 +3925,6 @@
     "Highest speed [m/s]": "Velocità massima [m/s]",
     "Size by speed": "Misura in base alla velocità",
     "Sleeves": "Passaggi",
-    "No sleeve is needed: these runs go through nothing where they have no room yet.": "Nessun passaggio necessario: queste condotte non attraversano nulla dove non ci sia già spazio."
+    "Nothing to make: these runs go straight through no wall or floor, or there is an opening already.": "Niente da fare: queste condotte non attraversano alcun muro o solaio, oppure c'è già un'apertura."
   }
 }

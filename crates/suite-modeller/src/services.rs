@@ -106,13 +106,16 @@ pub impl App {
 
     /// Makes room wherever the runs selected go through a wall or a floor: a sleeve round a round
     /// run, an opening round another one or in a framed wall. Where there is room already nothing
-    /// is made, so it can be done again after a run was moved. One step to take back.
+    /// is made, and what has become too tight for its run is made anew, so it can be done again
+    /// after a run was moved or made larger. One step to take back.
     fn sleeve_runs(&mut self) {
         use crate::voids::CLEARANCE;
         let selected = self.selected_modelled();
         let before = self.modeller.model.clone();
         let mut made = false;
         for id in self.selected_runs() {
+            let tight = self.modeller.model.tight_rooms(id).unwrap_or_default();
+            self.modeller.model.remove_all(&tight);
             for c in self.modeller.model.crossings(id).unwrap_or_default() {
                 match self.room_for_run(&c, CLEARANCE) {
                     Ok(_) => made = true,

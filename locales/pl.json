@@ -3925,6 +3925,6 @@
     "Highest speed [m/s]": "Największa prędkość [m/s]",
     "Size by speed": "Rozmiar według prędkości",
     "Sleeves": "Przejścia",
-    "No sleeve is needed: these runs go through nothing where they have no room yet.": "Przepust nie jest potrzebny: te przewody nigdzie nie przechodzą bez istniejącego otworu."
+    "Nothing to make: these runs go straight through no wall or floor, or there is an opening already.": "Nic do zrobienia: te przewody nie przechodzą przez żadną ścianę ani strop albo jest tam już otwór."
   }
 }
