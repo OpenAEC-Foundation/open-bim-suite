@@ -710,12 +710,20 @@ pub(crate) fn check_files(files: Vec<(usize, String, PathBuf)>, rules: &RuleSet,
 }
 
 /// Checks one IFC file on a rule set: each IDS in turn, the built-in checks with the first.
+/// Whether the file of a model is one the checks of the file itself read: an IFC file, zipped or
+/// not, as the viewer opens both.
+pub fn checkable_ifc(path: &std::path::Path) -> bool {
+    path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("ifc") || ext.eq_ignore_ascii_case("ifczip"))
+}
+
 pub(crate) fn check_file(path: &std::path::Path, rules: &RuleSet, cancel: &AtomicBool) -> Result<ValidationReport, String> {
     // the text of the file and every record of it stand in the memory during the check
     if let Some(short) = std::fs::metadata(path).ok().and_then(|m| crate::memory::shortage(m.len().saturating_mul(3))) {
         return Err(shortage_words(short, Language::English));
     }
     let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    // a zipped IFC file is checked as the IFC file in it, the one the viewer opens
+    let bytes = if bytes.starts_with(b"PK\x03\x04") || path.extension().is_some_and(|e| e.eq_ignore_ascii_case("ifczip")) { crate::loaders::unzip_ifc(&bytes)? } else { bytes };
     let ils = rules.ils.then(|| IlsOptions {
         storey_name_pattern: if rules.storey_pattern.trim().is_empty() { bim_validator_core::DEFAULT_STOREY_PATTERN.into() } else { rules.storey_pattern.clone() },
         file_name: path.file_name().map(|n| n.to_string_lossy().into_owned()),

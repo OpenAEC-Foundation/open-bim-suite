@@ -674,7 +674,7 @@ pub impl App {
                     .models
                     .iter()
                     .enumerate()
-                    .filter(|&(k, e)| self.checks_model(k) && e.model.path.extension().is_some_and(|x| x.eq_ignore_ascii_case("ifc")))
+                    .filter(|&(k, e)| self.checks_model(k) && checkable_ifc(&e.model.path))
                     .map(|(k, e)| (k, e.model.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), e.model.path.clone()))
                     .collect();
                 if !self.models.is_empty() && !(0..self.models.len()).any(|k| self.checks_model(k)) {

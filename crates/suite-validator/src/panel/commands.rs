@@ -136,7 +136,7 @@ pub impl App {
                 // (with an IDS file given: that and the rule set, taken together)
                 let rules = self.collab.check_rules().ok_or("no rule set")?;
                 let cancel = AtomicBool::new(false);
-                let files = self.models.iter().enumerate().filter(|(_, e)| e.model.path.extension().is_some_and(|x| x.eq_ignore_ascii_case("ifc")));
+                let files = self.models.iter().enumerate().filter(|(_, e)| checkable_ifc(&e.model.path));
                 let files = files.map(|(model, e)| (model, e.model.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), e.model.path.clone())).collect();
                 let drawn = self.collab.element_tests();
                 // a set of only checks on the elements as drawn asks nothing of the file itself
