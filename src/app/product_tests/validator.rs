@@ -164,8 +164,10 @@ pub mod panel {
         app.section_on = false;
         app.section = None;
         app.collab_show_viewpoint(&saved);
+        // the issue shows the clash in the cut at it, which lies within the box of both elements
         let restored = app.section.unwrap();
-        assert!(app.section_on && restored.min.abs_diff_eq(section.min, 0.0001) && restored.max.abs_diff_eq(section.max, 0.0001));
+        let within = restored.min.cmpge(section.min - Vec3::splat(0.001)).all() && restored.max.cmple(section.max + Vec3::splat(0.001)).all();
+        assert!(app.section_on && within && (restored.max - restored.min).x < (section.max - section.min).x, "{restored:?} in {section:?}");
     }
 
     #[test]
@@ -666,7 +668,7 @@ pub mod panel {
         // the sides: everything, the two groups, the layer and the two classes
         let labels: Vec<String> = app.collab.sides.iter().map(|s| s.to_string()).collect();
         assert_eq!(labels, ["Everything", "Structure", "Services", "Architecture", "Layer: Walls", "Class: IfcPipeSegment", "Class: IfcWall"]);
-        let pipes = app.collab.sides[4].clone();
+        let pipes = app.collab.sides.iter().find(|s| s.to_string() == "Class: IfcPipeSegment").unwrap().clone();
         let _ = app.collab_update(Event::ClashSide(0, true, pipes));
         let rule = app.collab.rules().unwrap().clashes[0].clone();
         assert_eq!((rule.name.as_str(), rule.a.classes.clone(), rule.within()), ("IfcPipeSegment × everything", vec!["IfcPipeSegment".to_string()], false));
