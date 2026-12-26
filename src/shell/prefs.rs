@@ -106,6 +106,13 @@ pub(super) const THEMES: [[Named<ThemeId>; 5]; LANGUAGES] = [
         named(ThemeId::HighContrastDark, "Yüksek karşıtlık koyu"),
         named(ThemeId::HighContrastLight, "Yüksek karşıtlık açık"),
     ],
+    [
+        named(ThemeId::Light, "Világos"),
+        named(ThemeId::Dark, "Sötét"),
+        named(ThemeId::Blueprint, "Blueprint"),
+        named(ThemeId::HighContrastDark, "Nagy kontrasztú sötét"),
+        named(ThemeId::HighContrastLight, "Nagy kontrasztú világos"),
+    ],
 ];
 pub(super) const WORKSPACES: [[Named<WorkspaceSetting>; 3]; LANGUAGES] = [
     [named(WorkspaceSetting::Theme, "Volgt thema"), named(WorkspaceSetting::Light, "Altijd licht"), named(WorkspaceSetting::Dark, "Altijd donker")],
@@ -118,6 +125,7 @@ pub(super) const WORKSPACES: [[Named<WorkspaceSetting>; 3]; LANGUAGES] = [
     [named(WorkspaceSetting::Theme, "Zgodnie z motywem"), named(WorkspaceSetting::Light, "Zawsze jasny"), named(WorkspaceSetting::Dark, "Zawsze ciemny")],
     [named(WorkspaceSetting::Theme, "Följer temat"), named(WorkspaceSetting::Light, "Alltid ljust"), named(WorkspaceSetting::Dark, "Alltid mörkt")],
     [named(WorkspaceSetting::Theme, "Temayı izler"), named(WorkspaceSetting::Light, "Her zaman açık"), named(WorkspaceSetting::Dark, "Her zaman koyu")],
+    [named(WorkspaceSetting::Theme, "A témát követi"), named(WorkspaceSetting::Light, "Mindig világos"), named(WorkspaceSetting::Dark, "Mindig sötét")],
 ];
 pub(super) const STATUSBARS: [[Named<StatusbarSetting>; 2]; LANGUAGES] = [
     [named(StatusbarSetting::Theme, "Volgt thema"), named(StatusbarSetting::Dark, "Altijd donker")],
@@ -130,6 +138,7 @@ pub(super) const STATUSBARS: [[Named<StatusbarSetting>; 2]; LANGUAGES] = [
     [named(StatusbarSetting::Theme, "Zgodnie z motywem"), named(StatusbarSetting::Dark, "Zawsze ciemny")],
     [named(StatusbarSetting::Theme, "Följer temat"), named(StatusbarSetting::Dark, "Alltid mörkt")],
     [named(StatusbarSetting::Theme, "Temayı izler"), named(StatusbarSetting::Dark, "Her zaman koyu")],
+    [named(StatusbarSetting::Theme, "A témát követi"), named(StatusbarSetting::Dark, "Mindig sötét")],
 ];
 
 pub(super) const TEXT_SIZES: [[Named<TextSize>; 3]; LANGUAGES] = [
@@ -143,6 +152,7 @@ pub(super) const TEXT_SIZES: [[Named<TextSize>; 3]; LANGUAGES] = [
     [named(TextSize::Compact, "Kompaktowy"), named(TextSize::Standard, "Standardowy"), named(TextSize::Large, "Duży")],
     [named(TextSize::Compact, "Kompakt"), named(TextSize::Standard, "Standard"), named(TextSize::Large, "Stor")],
     [named(TextSize::Compact, "Kompakt"), named(TextSize::Standard, "Standart"), named(TextSize::Large, "Büyük")],
+    [named(TextSize::Compact, "Tömör"), named(TextSize::Standard, "Normál"), named(TextSize::Large, "Nagy")],
 ];
 
 /// What a mouse button's drag can do.
@@ -157,6 +167,7 @@ const MOUSE_ACTIONS: [[Named<MouseAction>; 3]; LANGUAGES] = [
     [named(MouseAction::Orbit, "Obrót wokół punktu"), named(MouseAction::Look, "Rozglądanie się"), named(MouseAction::Pan, "Przesuwanie")],
     [named(MouseAction::Orbit, "Rotera runt punkt"), named(MouseAction::Look, "Se sig omkring"), named(MouseAction::Pan, "Panorera")],
     [named(MouseAction::Orbit, "Nokta etrafında döndür"), named(MouseAction::Look, "Etrafa bak"), named(MouseAction::Pan, "Kaydır")],
+    [named(MouseAction::Orbit, "Forgatás a pont körül"), named(MouseAction::Look, "Körülnézés"), named(MouseAction::Pan, "Eltolás")],
 ];
 
 /// A page of the settings, scrolling within their height, with room on the right for the bar.
@@ -179,6 +190,7 @@ pub(super) const KEY_NAVIGATION: [[Named<KeyNavigation>; 3]; LANGUAGES] = [
     [named(KeyNavigation::Fly, "Lot w kierunku patrzenia"), named(KeyNavigation::Walk, "Chodzenie, poziomo"), named(KeyNavigation::Off, "Wyłączone")],
     [named(KeyNavigation::Fly, "Flyg dit du tittar"), named(KeyNavigation::Walk, "Gå, vågrätt"), named(KeyNavigation::Off, "Av")],
     [named(KeyNavigation::Fly, "Baktığın yöne uç"), named(KeyNavigation::Walk, "Yürü, yatay"), named(KeyNavigation::Off, "Kapalı")],
+    [named(KeyNavigation::Fly, "Repülés a nézés irányába"), named(KeyNavigation::Walk, "Séta, vízszintesen"), named(KeyNavigation::Off, "Ki")],
 ];
 
 /// A row of the settings: what a drag with one mouse button does.

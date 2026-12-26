@@ -182,7 +182,7 @@ impl App {
     }
 
     /// The Frames tab of the right pane.
-    pub fn frames_tab(&self, p: Palette, l: Language) -> Element<'_, AppMessage> {
+    pub fn frames_tab(&self, p: Palette, l: Language) -> Element<'static, AppMessage> {
         let section = |title: &str| text(title.to_uppercase()).size(11).font(FONT_BOLD).color(p.group_label);
         let note = |words: String| text(words).size(11).color(p.text_muted).wrapping(Wrapping::WordOrGlyph);
         let panel = &self.frames;
