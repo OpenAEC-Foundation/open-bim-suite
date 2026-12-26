@@ -23,7 +23,7 @@ use crate::model::Model;
 use crate::profile::ProfileDef;
 use crate::{ElementId, Refusal};
 use bim_library::ProfileShape;
-use glam::{DVec2, DVec3};
+use glam::DVec3;
 
 /// How two steel members meet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -383,6 +383,7 @@ impl Model {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use glam::DVec2;
     use crate::element::LinearDef;
     use crate::tile::TileGrid;
 
