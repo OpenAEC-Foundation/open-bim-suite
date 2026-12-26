@@ -38,7 +38,8 @@ impl Loader for UrdfLoader {
                 urdf_read::Shape::Solid { kind, mesh } => {
                     props.insert("Geometry".into(), kind.into());
                     let count = mesh.indices.len() as u32;
-                    layers.push(Layer { name: visual.link, color: color.unwrap_or(DEFAULT_COLOR), positions: mesh.positions, normals: mesh.normals, indices: mesh.indices, elements: vec![(id, 0, count)], props: vec![(id, serde_json::Value::Object(props).to_string())], ..Layer::default() });
+                    let colors = visual.color.filter(|c| c[3] < 1.0).map(|c| vec![c.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8); mesh.positions.len() / 3]);
+                    layers.push(Layer { colors, name: visual.link, color: color.unwrap_or(DEFAULT_COLOR), positions: mesh.positions, normals: mesh.normals, indices: mesh.indices, elements: vec![(id, 0, count)], props: vec![(id, serde_json::Value::Object(props).to_string())], ..Layer::default() });
                 }
                 urdf_read::Shape::File { filename, path, placement } => {
                     props.insert("Geometry".into(), "Mesh".into());

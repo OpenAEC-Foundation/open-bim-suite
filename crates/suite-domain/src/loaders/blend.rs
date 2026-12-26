@@ -507,21 +507,10 @@ fn read_mesh(mesh: View) -> Mesh {
     Mesh { points, faces }
 }
 
-/// The triangles of a face: a triangle or a quad as a fan, a larger face cut into ears on its
-/// own plane.
+/// The triangles of a face.
 fn triangles(points: &[Vec3], face: &[u32]) -> Vec<[u32; 3]> {
-    if face.len() <= 4 {
-        return (1..face.len() - 1).map(|k| [face[0], face[k], face[k + 1]]).collect();
-    }
-    let p: Vec<Vec3> = face.iter().map(|v| points[*v as usize]).collect();
-    // Newell's normal, and the two axes it stands on
-    let normal = (0..p.len()).fold(Vec3::ZERO, |n, k| n + p[k].cross(p[(k + 1) % p.len()]));
-    let Some(normal) = normal.try_normalize() else { return Vec::new() };
-    let u = normal.any_orthonormal_vector();
-    let v = normal.cross(u);
-    let flat: Vec<f64> = p.iter().flat_map(|q| [q.dot(u) as f64, q.dot(v) as f64]).collect();
-    let cut = earcutr::earcut(&flat, &[], 2).unwrap_or_default();
-    cut.chunks_exact(3).map(|t| [face[t[0]], face[t[1]], face[t[2]]]).collect()
+    let p: Vec<_> = face.iter().map(|v| points[*v as usize].as_dvec3()).collect();
+    super::polygon::triangles(&p).into_iter().map(|t| t.map(|k| face[k])).collect()
 }
 
 /// The viewport colours of an object's materials: its mesh's, unless a slot is the object's own.

@@ -37,6 +37,9 @@ const FACE_MATERIAL: u16 = 0x4130;
 const MATERIAL: u16 = 0xAFFF;
 const MATERIAL_NAME: u16 = 0xA000;
 const DIFFUSE: u16 = 0xA020;
+const TRANSPARENCY: u16 = 0xA050;
+const PERCENT_U16: u16 = 0x0030;
+const PERCENT_F32: u16 = 0x0031;
 const COLOR_F32: u16 = 0x0010;
 const COLOR_U8: u16 = 0x0011;
 const COLOR_U8_GAMMA: u16 = 0x0012;
@@ -88,6 +91,18 @@ fn color(data: &[u8]) -> Option<[f32; 3]> {
     found
 }
 
+/// How opaque a material is (0..1), from its transparency in percent.
+fn opacity(material: &[u8]) -> f32 {
+    let transparency = chunks(material).find(|(id, _)| *id == TRANSPARENCY).and_then(|(_, body)| {
+        chunks(body).find_map(|(id, percent)| match id {
+            PERCENT_U16 => u16_at(percent, 0).map(f32::from),
+            PERCENT_F32 => f32_at(percent, 0),
+            _ => None,
+        })
+    });
+    1.0 - transparency.filter(|p| p.is_finite()).unwrap_or(0.0).clamp(0.0, 100.0) / 100.0
+}
+
 fn read(data: &[u8]) -> Result<Vec<Layer>, String> {
     let Some((MAIN, main)) = chunks(data).next() else { return Err("3DS: no 3DS main chunk".into()) };
     let editor = chunks(main).find(|(id, _)| *id == EDITOR).map(|(_, b)| b).ok_or("3DS: no 3D editor chunk")?;
@@ -109,6 +124,14 @@ fn read(data: &[u8]) -> Result<Vec<Layer>, String> {
     }
     if layers.is_empty() {
         return Err("3DS: no mesh objects".into());
+    }
+    // glass: the layer of a see-through material carries its colour per corner
+    let see_through = chunks(editor).filter(|(id, _)| *id == MATERIAL).filter_map(|(_, m)| Some((chunks(m).find(|(id, _)| *id == MATERIAL_NAME).map(|(_, b)| cstring(b).0)?, opacity(m)))).filter(|(_, o)| *o < 1.0);
+    for (name, opacity) in see_through {
+        if let Some(layer) = layers.get_mut(&name) {
+            let [r, g, b] = layer.color;
+            layer.colors = Some(vec![[r, g, b, opacity].map(|v| (v * 255.0).round() as u8); layer.vertex_count()]);
+        }
     }
     Ok(layers.into_values().collect())
 }
@@ -230,6 +253,24 @@ pub(super) mod tests {
         assert!(model.layers.iter().all(|l| l.normals.chunks_exact(3).all(|n| n == [0.0, 0.0, 1.0])));
         assert!(model.props.values().all(|p| p.contains("Wall")));
         assert_eq!(model.props.len(), 1);
+    }
+
+    #[test]
+    fn a_see_through_material_is_glass() {
+        let percent = chunk(TRANSPARENCY, &chunk(PERCENT_U16, &50u16.to_le_bytes()));
+        let brick = [chunk(MATERIAL_NAME, b"Brick\0"), chunk(DIFFUSE, &chunk(COLOR_U8, &[255, 0, 0]))].concat();
+        let (solid, glass) = (chunk(MATERIAL, &brick), chunk(MATERIAL, &[brick, percent].concat()));
+        // the first material in the file, and the chunks around it are as much longer
+        let mut data = file();
+        let at = data.windows(solid.len()).position(|w| w == solid).unwrap();
+        data.splice(at..at + solid.len(), glass.iter().copied());
+        for around in [0, at - 6] {
+            let size = u32::from_le_bytes(data[around + 2..around + 6].try_into().unwrap()) + (glass.len() - solid.len()) as u32;
+            data[around + 2..around + 6].copy_from_slice(&size.to_le_bytes());
+        }
+        let layers = read(&data).unwrap();
+        assert_eq!(layers[0].colors.as_deref(), Some(&[[255, 0, 0, 128]; 3][..]));
+        assert!(layers[1].colors.is_none());
     }
 
     #[test]

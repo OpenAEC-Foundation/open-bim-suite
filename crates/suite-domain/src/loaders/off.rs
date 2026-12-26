@@ -1,6 +1,6 @@
 //! Object File Format (.off), as Geomview, CGAL, MeshLab and the shape benchmarks write it: ASCII
 //! `OFF` with its variants `COFF` (vertex colours), `NOFF` (normals), `STOFF` (texture
-//! coordinates) and per-face colours. One layer, flat shaded, polygons fan triangulated; kept
+//! coordinates) and per-face colours. One layer, flat shaded, polygons triangulated; kept
 //! as it is (no axis or unit change). Binary OFF and the 4D variants are not read.
 
 use super::{Loader, Source, DEFAULT_COLOR};
@@ -94,8 +94,8 @@ fn read(text: &str) -> Result<Layer, String> {
             normal += Vec3::new((a.y - b.y) * (a.z + b.z), (a.z - b.z) * (a.x + b.x), (a.x - b.x) * (a.y + b.y));
         }
         let normal = normal.normalize_or_zero();
-        for k in 1..p.len() - 1 {
-            for i in [0, k, k + 1] {
+        for t in super::polygon::triangles(&p.iter().map(|p| p.as_dvec3()).collect::<Vec<_>>()) {
+            for i in t {
                 let c = face_color.or_else(|| point_colors.get(corners[i]).copied().flatten());
                 any_color |= c.is_some();
                 colors.push(c.unwrap_or(default));

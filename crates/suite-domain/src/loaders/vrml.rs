@@ -2,7 +2,7 @@
 //! (`.x3dv`) encodings, gzipped too (`.x3dz`, `.x3dvz`). The scene graph is flattened to world
 //! space: `Transform` (with centre and scale orientation), `Group`, `Switch` (the chosen child),
 //! `LOD` (the most detailed level), `Anchor`, `Billboard`, `Collision` and the CAD nodes; `DEF`
-//! and `USE` instances. Geometry: `IndexedFaceSet` (polygons fan triangulated, `ccw`, colours per
+//! and `USE` instances. Geometry: `IndexedFaceSet` (polygons triangulated, `ccw`, colours per
 //! vertex or face), the triangle, fan, strip and quad sets, `ElevationGrid`, and the primitives
 //! `Box`, `Sphere`, `Cylinder` and `Cone` tessellated; `PointSet` as dots. One layer per material
 //! (its `DEF` name, else its colour), in the `Material` diffuse colour; each `Shape` a pickable
@@ -651,7 +651,7 @@ impl Mesh {
         }
     }
 
-    /// Fan-triangulated polygons, with colours per vertex (`per_vertex`) or per face.
+    /// Triangulated polygons, with colours per vertex (`per_vertex`) or per face.
     fn polygons(&mut self, coords: &[Vec3], polygons: &[Vec<usize>], colors: &[[u8; 4]], color_index: &[f64], per_vertex: bool, ccw: bool) {
         let use_colors = !colors.is_empty();
         let mut corner = 0;
@@ -667,8 +667,8 @@ impl Mesh {
                 colors.get(i).copied().unwrap_or([255; 4])
             };
             if poly.len() >= 3 && poly.iter().all(|&i| i < coords.len()) {
-                for k in 1..poly.len() - 1 {
-                    let mut ids = [0, k, k + 1];
+                // (whatever its `convex` says: many files leave it out)
+                for mut ids in super::polygon::triangles(&poly.iter().map(|&i| coords[i].as_dvec3()).collect::<Vec<_>>()) {
                     if !ccw {
                         ids.swap(1, 2);
                     }

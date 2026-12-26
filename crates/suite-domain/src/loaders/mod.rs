@@ -7,6 +7,7 @@
 //! [`add`] before the app starts.
 
 mod bounds;
+mod polygon;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod damaged;
 

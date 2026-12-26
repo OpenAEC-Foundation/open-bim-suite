@@ -1,7 +1,7 @@
 //! COLLADA (.dae), as SketchUp, Rhino, Blender and many CAD tools export it. The visual scene is
 //! flattened to world space, one layer per scene layer (SketchUp tags) or else per material; each
 //! node with geometry is a pickable element with its name. Triangles, polylists and polygons
-//! (fan triangulated, holes left out), also of skinned controllers; diffuse colours of the
+//! (triangulated, holes left out), also of skinned controllers; diffuse colours of the
 //! effects, textures as the default grey. Units and up axis from `<asset>`; converted to metres,
 //! Z up, flat shaded.
 
@@ -94,6 +94,27 @@ fn local_matrix(node: Node) -> Mat4 {
     m
 }
 
+/// How opaque a shader is (0..1): its `<transparent>` colour times its `<transparency>`, read the
+/// way its `opaque` says. What comes out as invisible was written the other way round, as older
+/// exporters do, and is opaque.
+fn opacity(shader: Node) -> f32 {
+    let transparent = child(shader, "transparent");
+    let amount = child(shader, "transparency").and_then(|t| child(t, "float")).and_then(|f| floats(f).first().copied());
+    if transparent.is_none() && amount.is_none() {
+        return 1.0;
+    }
+    let c = transparent.and_then(|t| child(t, "color")).map(floats).unwrap_or_default();
+    let of = |k: usize| c.get(k).copied().unwrap_or(1.0);
+    let (light, amount) = (0.212671 * of(0) + 0.715160 * of(1) + 0.072169 * of(2), amount.unwrap_or(1.0));
+    let opacity = match transparent.and_then(|t| t.attribute("opaque")) {
+        Some("RGB_ZERO") => 1.0 - amount * light,
+        Some("RGB_ONE") => amount * light,
+        Some("A_ZERO") => 1.0 - amount * of(3),
+        _ => amount * of(3),
+    };
+    if opacity > 0.0 { opacity.min(1.0) } else { 1.0 }
+}
+
 /// RGBA8 of a `<color>` element (r g b a, 0..1).
 fn rgba(color: Node) -> Option<[u8; 4]> {
     let v = floats(color);
@@ -159,13 +180,15 @@ impl<'a, 'i> Scene<'a, 'i> {
         let name = material.attribute("name").or(material.attribute("id")).unwrap_or("Material").to_string();
         let effect = child(material, "instance_effect").and_then(|e| self.resolve(e.attribute("url")));
         // <profile_COMMON><technique><lambert|phong|blinn|constant><diffuse><color>
-        let color = effect
+        let shader = effect
             .and_then(|e| e.descendants().find(|n| n.has_tag_name("technique") && n.parent().is_some_and(|p| p.has_tag_name("profile_COMMON"))))
-            .and_then(|t| t.children().find(Node::is_element))
+            .and_then(|t| t.children().find(|c| matches!(c.tag_name().name(), "lambert" | "phong" | "blinn" | "constant")));
+        let color = shader
             .and_then(|shader| child(shader, "diffuse").or_else(|| child(shader, "emission")))
             .and_then(|d| child(d, "color"))
             .and_then(rgba);
-        (name, color.unwrap_or(default))
+        let [r, g, b, _] = color.unwrap_or(default);
+        (name, [r, g, b, shader.map_or(255, |s| (opacity(s) * 255.0).round() as u8)])
     }
 
     fn mesh(&mut self, mesh: Node, instance: Node, world: Mat4, layer: Option<&str>, name: &str, geometry: &str) {
@@ -204,8 +227,12 @@ impl<'a, 'i> Scene<'a, 'i> {
             for count in counts {
                 // (a polygon that claims more corners than are left has none)
                 let count = if count <= (p.len() / stride).saturating_sub(start) { count } else { break };
-                for k in 1..count.saturating_sub(1) {
-                    let Some(mut t) = [start, start + k, start + k + 1].map(corner).into_iter().collect::<Option<Vec<_>>>() else { continue };
+                // (a corner that is not there takes the triangles it is in with it)
+                let polygon: Vec<Option<Vec3>> = (start..start + count).map(corner).collect();
+                let whole: Option<Vec<_>> = polygon.iter().map(|p| p.map(|p| p.as_dvec3())).collect();
+                let cut = whole.map_or_else(|| (1..count.saturating_sub(1)).map(|k| [0, k, k + 1]).collect(), |p| super::polygon::triangles(&p));
+                for t in cut {
+                    let Some(mut t) = t.map(|k| polygon[k]).into_iter().collect::<Option<Vec<_>>>() else { continue };
                     if mirrored {
                         t.swap(1, 2);
                     }

@@ -5,7 +5,7 @@
 //! scale, transform, inverted pivots, `!resetXformStack!`) and those of its parents; one layer
 //! per bound material (`material:binding` to a `UsdPreviewSurface` diffuse colour); a mesh
 //! without a material is coloured by its `primvars:displayColor` (constant, per face, per vertex
-//! or per face vertex). Polygons are fan triangulated (holes left out), `leftHanded` meshes turned around,
+//! or per face vertex). Polygons are triangulated (holes left out), `leftHanded` meshes turned around,
 //! flat shaded. `upAxis` and `metersPerUnit` (USD default: Y up, centimetres) convert to metres,
 //! Z up. Textures, subdivision, implicit shapes (Cube, Sphere, ..), curves, points, skinning and
 //! animation (the default time is drawn) are not read. In the browser only the file itself is
@@ -223,12 +223,16 @@ fn local_transform(prim: &usd::Prim) -> (DMat4, bool) {
     (m, reset)
 }
 
+fn opaque([r, g, b]: [f32; 3]) -> [f32; 4] {
+    [r, g, b, 1.0]
+}
+
 struct Scene<'s> {
     stage: &'s usd::Stage,
     /// World transforms by prim path.
     worlds: HashMap<String, DMat4>,
     /// Material path to its name and diffuse colour.
-    materials: HashMap<String, (String, [f32; 3])>,
+    materials: HashMap<String, (String, [f32; 4])>,
     layers: BTreeMap<String, Layer>,
     root: DMat4,
 }
@@ -249,8 +253,8 @@ impl Scene<'_> {
         m
     }
 
-    /// The material bound to the prim or its nearest ancestor: name and diffuse colour.
-    fn material(&mut self, prim: &usd::Prim) -> Option<(String, [f32; 3])> {
+    /// The material bound to the prim or its nearest ancestor: name, diffuse colour and opacity.
+    fn material(&mut self, prim: &usd::Prim) -> Option<(String, [f32; 4])> {
         let mut at = Some(prim.clone());
         let mut target = None;
         while let Some(p) = at {
@@ -272,12 +276,13 @@ impl Scene<'_> {
         let mut stack = material.children().unwrap_or_default();
         while let Some(child) = stack.pop() {
             if let Some(c) = attribute(&child, "inputs:diffuseColor").as_ref().and_then(vec3) {
-                color = Some(c.to_array().map(|v| v.clamp(0.0, 1.0) as f32));
+                let opacity = attribute(&child, "inputs:opacity").as_ref().and_then(scalar).filter(|o| o.is_finite()).unwrap_or(1.0);
+                color = Some([c.x, c.y, c.z, opacity].map(|v| v.clamp(0.0, 1.0) as f32));
                 break;
             }
             stack.extend(child.children().unwrap_or_default());
         }
-        let entry = (name, color.unwrap_or(DEFAULT_COLOR));
+        let entry = (name, color.unwrap_or(opaque(DEFAULT_COLOR)));
         self.materials.insert(key, entry.clone());
         Some(entry)
     }
@@ -299,15 +304,9 @@ impl Scene<'_> {
             None => attribute(prim, "primvars:displayColor").map(|v| vec3s(&v)).unwrap_or_default(),
         };
         let interpolation = prim.attribute("primvars:displayColor").get_metadata::<sdf::Value>("interpolation").ok().flatten().and_then(|v| text(&v));
-        let (layer_name, base) = material.unwrap_or_else(|| ("Default".into(), DEFAULT_COLOR));
-        let base_rgba = {
-            let c = colors.first().map(|c| c.to_array().map(|v| v as f32)).unwrap_or(base).map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
-            [c[0], c[1], c[2], 255]
-        };
-        let to_rgba = |c: DVec3| {
-            let c = c.to_array().map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
-            [c[0], c[1], c[2], 255]
-        };
+        let (layer_name, base) = material.unwrap_or_else(|| ("Default".into(), opaque(DEFAULT_COLOR)));
+        let base_rgba = colors.first().map(|c| opaque(c.to_array().map(|v| v as f32))).unwrap_or(base).map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
+        let to_rgba = |c: DVec3| opaque(c.to_array().map(|v| v as f32)).map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
         // per face, per vertex or per face vertex (from the metadata, else from the count)
         let kind = interpolation.unwrap_or_else(|| {
             match colors.len() {
@@ -320,7 +319,7 @@ impl Scene<'_> {
         });
         let layer = self.layers.entry(layer_name.clone()).or_insert_with(|| Layer {
             name: layer_name.clone(),
-            color: if colors.is_empty() { base } else { [base_rgba[0], base_rgba[1], base_rgba[2]].map(|v| v as f32 / 255.0) },
+            color: if colors.is_empty() { [base[0], base[1], base[2]] } else { [base_rgba[0], base_rgba[1], base_rgba[2]].map(|v| v as f32 / 255.0) },
             colors: Some(Vec::new()),
             ..Layer::default()
         });
@@ -351,8 +350,8 @@ impl Scene<'_> {
                 };
                 c.copied().map(to_rgba).unwrap_or(base_rgba)
             };
-            for k in 1..count - 1 {
-                let tri = if flip { [0, k + 1, k] } else { [0, k, k + 1] };
+            for [a, b, c] in super::polygon::triangles(&p) {
+                let tri = if flip { [a, c, b] } else { [a, b, c] };
                 for i in tri {
                     layer.indices.push(layer.vertex_count() as u32);
                     layer.positions.extend(p[i].to_array().map(|v| v as f32));
@@ -402,7 +401,7 @@ fn read(stage: &usd::Stage) -> Result<Vec<Layer>, String> {
     let mut layers: Vec<Layer> = scene.layers.into_values().filter(|l| !l.indices.is_empty()).collect();
     for layer in &mut layers {
         // one colour for the whole layer: no vertex colours
-        if layer.colors.as_ref().is_some_and(|c| c.windows(2).all(|w| w[0] == w[1])) {
+        if layer.colors.as_ref().is_some_and(|c| c.windows(2).all(|w| w[0] == w[1]) && c.first().is_none_or(|c| c[3] == 255)) {
             if let Some(c) = layer.colors.take().and_then(|c| c.first().copied()) {
                 layer.color = [c[0], c[1], c[2]].map(|v| v as f32 / 255.0);
             }
