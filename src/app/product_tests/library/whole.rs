@@ -270,8 +270,8 @@ fn a_code_typed_anew_moves_the_connections_and_services_that_had_it() {
     app.library.service_types[0].code = Some(code.clone());
     let names = suite_library::codes::type_names(&app.library, &code, Lang::En);
     assert!(names.contains(&app.library.connection_types[0].name(Lang::En)) && names.contains(&app.library.service_types[0].name(Lang::En).to_string()), "{names:?}");
-    suite_library::codes::recode(&mut app.library, &code, "99.99").expect("a free code");
-    assert_eq!((app.library.connection_type(&connection).unwrap().code.as_deref(), app.library.service_type(&service).unwrap().code.as_deref()), (Some("99.99"), Some("99.99")));
+    suite_library::codes::recode(&mut app.library, &code, "21.99").expect("a free code");
+    assert_eq!((app.library.connection_type(&connection).unwrap().code.as_deref(), app.library.service_type(&service).unwrap().code.as_deref()), (Some("21.99"), Some("21.99")));
 }
 
 #[test]
