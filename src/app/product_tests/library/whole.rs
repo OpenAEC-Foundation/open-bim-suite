@@ -73,6 +73,20 @@ fn the_library_of_a_project_is_as_it_was_saved_after_it_is_opened() {
 }
 
 #[test]
+fn a_new_project_does_not_get_the_types_of_the_project_before() {
+    let mut app = App::default();
+    // made before there is a project: the project's
+    let first = suite_library::objects::add(&mut app.library, ObjectGroup::Luminaire).unwrap();
+    app.new_model("Level 0");
+    assert!(app.library.object_type(&first).is_some());
+    app.library.materials[0].colour = [1, 2, 3];
+    let _ = app.update(Message::NewModel("Level 0"));
+    let start = Library::starter();
+    assert_eq!((&app.library.materials, &app.library.object_types), (&start.materials, &start.object_types));
+    assert!(!app.can_undo(), "a new project has nothing to take back");
+}
+
+#[test]
 fn types_of_one_name_keep_their_numbers_through_a_save() {
     let mut app = modelled();
     let first = app.library.buildups[0].id.clone();
@@ -112,7 +126,7 @@ fn a_copy_has_a_name_of_its_own_and_what_is_known_of_its_original() {
         suite_library::objects::copy(&mut app.library, &object).unwrap();
         suite_library::services::copy(&mut app.library, &service).unwrap();
         suite_library::materials::add(&mut app.library).unwrap();
-        app.material_update(MaterialMessage::AddStandard);
+        let _ = app.material_update(MaterialMessage::AddStandard);
     }
     let alike = |names: Vec<&str>| names.len() - names.iter().collect::<std::collections::HashSet<_>>().len();
     for lang in Lang::ALL {
@@ -230,6 +244,21 @@ fn a_connection_gets_a_name_of_its_own_and_the_rule_s_again() {
     app.connection_update(ConnectionMessage::Pick(id.clone()));
     app.connection_update(ConnectionMessage::Typed(ConnectionField::Name, String::new()));
     assert_eq!((of(&app).name(Lang::En), of(&app).names), (by_rule, None));
+}
+
+#[test]
+fn a_connection_of_the_project_is_given_a_code_and_a_material() {
+    let mut app = App::default();
+    app.connection_update(ConnectionMessage::Pick("steel.fin-plate.m20-3".into()));
+    app.connection_update(ConnectionMessage::Copy);
+    let id = app.connection_view.picked.clone().unwrap();
+    app.connection_update(ConnectionMessage::Coded(Some("23".into())));
+    app.connection_update(ConnectionMessage::Made(Some("aluminium".into())));
+    let read = bim_library::ifcx::read(&bim_library::ifcx::file(&app.library, "test", "test", "2026-12-26T00:00:00Z")).expect("the library reads");
+    let now = read.connection_type(&id).unwrap();
+    assert_eq!((now.nlsfb().as_deref(), now.material.as_deref()), (Some("23"), Some("aluminium")));
+    app.connection_update(ConnectionMessage::Coded(None));
+    assert_eq!(app.library.connection_type(&id).unwrap().nlsfb().as_deref(), Some("28"), "its family's again");
 }
 
 #[test]

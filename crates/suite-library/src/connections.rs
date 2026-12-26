@@ -392,10 +392,10 @@ pub impl App {
                 self.show_connection(None);
             }
             ConnectionMessage::Favourite => {
-                if let Some(connection) = self.connection_view.picked.clone().and_then(|id| self.library.connection_types.iter_mut().find(|c| c.id == id)) {
-                    connection.favourite = !connection.favourite;
-                }
+                self.connection_change(|c| c.favourite = !c.favourite);
             }
+            ConnectionMessage::Coded(code) => self.connection_change(|c| c.code = code),
+            ConnectionMessage::Made(material) => self.connection_change(|c| c.material = material),
             ConnectionMessage::Find(typed) => self.connection_view.find = typed,
             ConnectionMessage::Typed(field, typed) => {
                 let Some(at) = self.connection_view.picked.as_deref().and_then(|id| self.library.connection_types.iter().position(|c| c.id == id)) else { return };
@@ -420,6 +420,26 @@ pub impl App {
                 }
             }
         }
+    }
+
+    /// Makes `to` of the picked type of the project.
+    fn connection_change(&mut self, to: impl FnOnce(&mut ConnectionType)) {
+        if let Some(connection) = self.connection_view.picked.clone().and_then(|id| self.library.connection_types.iter_mut().find(|c| c.id == id)) {
+            to(connection);
+        }
+    }
+
+    /// The joins of the model with the recipe of type `t`: a join keeps the sizes it was given,
+    /// not the type they are from.
+    fn joins_like(&self, t: &ConnectionType) -> usize {
+        let model = &self.modeller.model;
+        let planar = |c: &bim_core::ConnectionDef| c.members().all(|id| model.get(id).is_some_and(|e| e.base() == bim_core::BaseKind::Planar));
+        let like = |c: &bim_core::ConnectionDef| match (matches!(t.recipe, Recipe::LineJoin { .. }), planar(c)) {
+            (true, true) => line_type_of(&self.library, c).is_some_and(|of| of.id == t.id),
+            (false, false) => recipe(&c.kind) == Some(t.recipe) && c.stiffness == t.stiffness,
+            _ => false,
+        };
+        model.iter().filter(|e| matches!(&e.shape, bim_core::Shape::Connection(c) if like(c))).count()
     }
 
     /// The pane shows type `id`, with nothing typed or refused yet. What was last given to a join
@@ -495,11 +515,19 @@ pub impl App {
             }
         }
         pane = pane.push(line("LOD".to_string(), format!("{} · {}", connection.lod().number(), l.text(says_nl, says_en))));
-        if let Some(code) = connection.nlsfb() {
-            pane = pane.push(line("NL-SfB".to_string(), crate::codes::named(library, &code, lang)));
-        }
-        if let Some(material) = connection.material.as_deref() {
-            pane = pane.push(line(l.text("Materiaal", "Material").to_string(), library.material(material).map_or(material, |m| m.name(lang)).to_string()));
+        if shelf == Shelf::Project {
+            pane = pane.push(crate::codes::picker(p, l, library, connection.family.code().unwrap_or_default(), connection.code.as_deref(), ConnectionMessage::Coded));
+            if connection.recipe.has_parts() {
+                pane = pane.push(crate::objects::material_picker(p, l, library, connection.material.as_deref(), ConnectionMessage::Made));
+            }
+            pane = pane.push(line(l.text("Verbindingen met deze maten in het model", "Joins of these sizes in the model").to_string(), self.joins_like(connection).to_string()));
+        } else {
+            if let Some(code) = connection.nlsfb() {
+                pane = pane.push(line("NL-SfB".to_string(), crate::codes::named(library, &code, lang)));
+            }
+            if let Some(material) = connection.material.as_deref() {
+                pane = pane.push(line(l.text("Materiaal", "Material").to_string(), library.material(material).map_or(material, |m| m.name(lang)).to_string()));
+            }
         }
         if connection.recipe.has_parts() {
             pane = pane.push(text(l.text("De maten zijn een begin om te wijzigen, geen gecontroleerd constructief ontwerp.", "The sizes are a start to change, not a checked structural design.")).size(11).color(p.text_muted).wrapping(Wrapping::Word));

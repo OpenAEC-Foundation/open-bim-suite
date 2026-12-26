@@ -949,6 +949,10 @@ pub enum ConnectionMessage {
     Typed(Field, String),
     /// Make the picked type of the project a favourite, or no longer one.
     Favourite,
+    /// An NL-SfB code of its own, one of the library's; none for its family's.
+    Coded(Option<String>),
+    /// What the plates and bolts of the picked type are of, by its key; none: not said.
+    Made(Option<String>),
     /// Typed to find a type for the selected join.
     Find(String),
 }

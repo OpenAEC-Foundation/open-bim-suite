@@ -210,7 +210,9 @@ pub fn named(library: &Library, code: &str, lang: Lang) -> String {
 /// own when the library does not have it (a type of a file).
 pub(crate) fn choices(l: Language, library: &Library, rule: &str, own: Option<&str>) -> Vec<CodeChoice> {
     let lang = crate::explorer_tab::lang(l);
-    let by_rule = CodeChoice { code: None, label: format!("{} ({})", named(library, rule, lang), l.text("volgens regel", "by rule")) };
+    // (what the rule gives no code is of none)
+    let of_rule = if rule.is_empty() { l.text("geen", "none").to_string() } else { named(library, rule, lang) };
+    let by_rule = CodeChoice { code: None, label: format!("{of_rule} ({})", l.text("volgens regel", "by rule")) };
     let of_library = library.codes.iter().map(|c| CodeChoice { code: Some(c.code.clone()), label: named(library, &c.code, lang) });
     let stray = own.filter(|own| library.code(own).is_none()).map(|own| CodeChoice { code: Some(own.to_string()), label: named(library, own, lang) });
     std::iter::once(by_rule).chain(of_library).chain(stray).collect()

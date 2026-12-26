@@ -207,8 +207,18 @@ pub use crate::app::kinds::library::objects::Level;
 
 pub use crate::app::kinds::library::objects::Made;
 
+/// The line of a type's editor that picks the material it is of, or none.
+pub(crate) fn material_picker<'a, M: Clone + 'a>(p: Palette, l: Language, library: &Library, own: Option<&str>, on: impl Fn(Option<String>) -> M + 'a) -> Element<'a, M> {
+    let lang = crate::explorer_tab::lang(l);
+    let material = l.text("Materiaal", "Material");
+    let none = Made { key: None, label: l.text("geen", "none").to_string() };
+    let made: Vec<Made> = std::iter::once(none).chain(library.materials.iter().map(|m| Made { key: Some(m.key.clone()), label: m.name(lang).to_string() })).collect();
+    let now = made.iter().find(|m| m.key.as_deref() == own).cloned();
+    field(p, material.to_string(), a11y::named(pick_list(made, now, move |made: Made| on(made.key)).text_size(12).padding([2, 6]).width(Fill), Aria::ComboBox, material))
+}
+
 /// A field of the pane: its label, and beside it what sets it.
-fn field<'a>(p: Palette, label: String, control: Element<'a, ObjectMessage>) -> Element<'a, ObjectMessage> {
+fn field<'a, M: 'a>(p: Palette, label: String, control: Element<'a, M>) -> Element<'a, M> {
     row![text(label).size(12).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph).width(Length::FillPortion(2)), container(control).width(Length::FillPortion(3))].spacing(8).align_y(Center).into()
 }
 
@@ -399,11 +409,7 @@ pub impl App {
             let coded = ObjectType { delivery: Default::default(), ..object.clone() };
             fields = fields.push(crate::buildups::delivery_controls(p, l, None, coded.is_external(), &object.delivery, object.missing(), false, ObjectMessage::Bearing, ObjectMessage::External, ObjectMessage::FireRating));
         }
-        let material = l.text("Materiaal", "Material");
-        let none = Made { key: None, label: l.text("geen", "none").to_string() };
-        let made: Vec<Made> = std::iter::once(none).chain(library.materials.iter().map(|m| Made { key: Some(m.key.clone()), label: m.name(lang).to_string() })).collect();
-        let now = made.iter().find(|m| m.key == object.material).cloned();
-        fields = fields.push(field(p, material.to_string(), a11y::named(pick_list(made, now, |made: Made| ObjectMessage::Made(made.key)).text_size(12).padding([2, 6]).width(Fill), Aria::ComboBox, material)));
+        fields = fields.push(material_picker(p, l, library, object.material.as_deref(), ObjectMessage::Made));
         let (class, _, predefined) = object.ifc();
         fields = fields.push(input(Field::Predefined, l.text("IFC-type", "IFC predefined type").to_string()));
         let act = |label: &'static str, message: ObjectMessage| button(text(label).size(12).color(p.text_secondary)).padding([3, 8]).style(move |_, s| p.row_button(s)).on_press(message);
