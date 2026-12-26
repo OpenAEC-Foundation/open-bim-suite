@@ -216,13 +216,11 @@ fn pattern_label(pattern: Pattern, group: SystemGroup, l: Language) -> String {
 /// A layer's distance from the face in millimetres, to the hundredth (a membrane of 0.5 mm has
 /// its centre a quarter of a millimetre from its faces), the interior negative.
 pub fn distance(metres: f64, lang: bim_library::Lang) -> String {
-    let hundredths = (metres * 100_000.0).round() as i64;
-    let text = format!("{}{}.{:02}", if hundredths < 0 { "-" } else { "" }, hundredths.abs() / 100, hundredths.abs() % 100);
-    let text = text.trim_end_matches('0').trim_end_matches('.');
+    let text = crate::document::short_number(metres * 1000.0, 2);
     if lang.decimal_comma() {
         text.replace('.', ",")
     } else {
-        text.to_string()
+        text
     }
 }
 

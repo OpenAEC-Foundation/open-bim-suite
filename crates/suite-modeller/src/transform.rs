@@ -746,7 +746,7 @@ pub impl App {
     /// The factor typed for the scaling so far, when it is one: more than nothing, and no more
     /// than a thousand times.
     fn scale_typed(&self) -> Option<f64> {
-        self.modeller.length_typed.replace(',', ".").parse::<f64>().ok().filter(|f| f.is_finite() && *f >= 0.001 && *f <= 1000.0)
+        crate::document::typed_number(&self.modeller.length_typed).filter(|f| *f >= 0.001 && *f <= 1000.0)
     }
 
     /// Enter with a factor typed: what is scaled comes that many times as far from the base

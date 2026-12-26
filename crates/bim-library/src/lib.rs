@@ -164,11 +164,12 @@ pub const MIN_THICKNESS: f64 = 1e-4;
 /// decimal comma in German and French.
 pub fn millimetres(metres: f64, lang: Lang) -> String {
     let tenths = (metres * 10_000.0).round() as i64;
-    let (whole, rest) = (tenths / 10, (tenths % 10).abs());
+    // (the sign by itself: a whole part of 0 has none)
+    let (sign, whole, rest) = (if tenths < 0 { "-" } else { "" }, tenths.abs() / 10, tenths.abs() % 10);
     if rest == 0 {
-        whole.to_string()
+        format!("{sign}{whole}")
     } else {
-        format!("{whole}{}{rest}", if lang.decimal_comma() { ',' } else { '.' })
+        format!("{sign}{whole}{}{rest}", if lang.decimal_comma() { ',' } else { '.' })
     }
 }
 
@@ -185,6 +186,12 @@ pub fn uuid(seed: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn half_a_millimetre_below_zero_keeps_its_minus() {
+        assert_eq!([-0.0005, -0.0125, -0.36, -0.00001].map(|v| millimetres(v, Lang::En)), ["-0.5", "-12.5", "-360", "0"]);
+        assert_eq!(millimetres(-0.0005, Lang::De), "-0,5");
+    }
 
     #[test]
     fn millimetres_are_whole_or_have_one_decimal() {

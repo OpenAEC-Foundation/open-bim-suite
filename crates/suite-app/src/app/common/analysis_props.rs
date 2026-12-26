@@ -61,7 +61,7 @@ impl App {
 
     /// Takes what is typed in the scale field; a number (with a point or a comma) is drawn at once.
     pub fn type_analysis_scale(&mut self, typed: String) -> Option<Change> {
-        let scale = typed.trim().replace(',', ".").parse::<f32>().ok().filter(|s| s.is_finite() && *s > 0.0);
+        let scale = crate::document::typed_number(&typed).map(|s| s as f32).filter(|s| s.is_finite() && *s > 0.0);
         self.analysis_scale = Some(typed);
         scale.map(Change::ScaleTo)
     }

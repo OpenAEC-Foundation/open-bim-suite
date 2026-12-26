@@ -45,8 +45,7 @@ fn with(e: &Element, change: impl FnOnce(&mut Electric)) -> Element {
 
 /// A figure with one decimal, without it when it is nothing.
 fn figure(v: f64) -> String {
-    let v = (v * 10.0).round() / 10.0;
-    if v.fract() == 0.0 { format!("{v:.0}") } else { format!("{v:.1}") }
+    crate::document::short_number(v, 1)
 }
 
 /// What an element says of the installation, as properties.

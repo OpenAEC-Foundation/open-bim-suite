@@ -604,7 +604,7 @@ pub(super) fn graph(model: &Model, document: &Document, file_name: &str, stable:
                     "bsi::ifc::class": class_value("IfcElementAssembly"),
                     "bsi::ifc::prop::Name": a.mark,
                     "bsi::ifc::prop::Unit": format!("{} / {}", a.number, a.of),
-                    "bsi::ifc::prop::Length": property_value("Length", &format!("{:.3} m", a.length)),
+                    "bsi::ifc::prop::Length": property_value("Length", &crate::document::metres_text(a.length, 3)),
                     "bsi::ifc::prop::Parts": a.parts.to_string(),
                     "bsi::ifc::presentation::diffuseColor": [rgba[0], rgba[1], rgba[2]],
                 }});

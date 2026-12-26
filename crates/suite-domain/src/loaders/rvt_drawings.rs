@@ -218,8 +218,8 @@ impl<'a> Types<'a> {
             _ => (value * FT * 1000.0, ""),
         };
         let mut figure = format!("{number:.decimals$}");
-        if on("m_bSuppressTrailingZeros") && figure.contains('.') {
-            figure = figure.trim_end_matches('0').trim_end_matches('.').to_string();
+        if on("m_bSuppressTrailingZeros") {
+            figure = crate::document::without_zeros(&figure).to_string();
         }
         if on("m_bSuppressLeadingZeros") {
             figure = match figure.strip_prefix("-0.") {
@@ -261,8 +261,8 @@ impl<'a> Types<'a> {
         let name = kind.and_then(|kind| self.dimension_style(kind));
         let said = name.and_then(|name| self.styles.iter().find(|s| s["name"] == name.as_str()));
         let on = |key: &str| said.is_some_and(|s| s[key] == true);
-        if on("trim") && figure.contains('.') {
-            figure = figure.trim_end_matches('0').trim_end_matches('.').to_string();
+        if on("trim") {
+            figure = crate::document::without_zeros(&figure).to_string();
         }
         if on("trim_lead") {
             figure = match figure.strip_prefix("-0.") {
@@ -1526,10 +1526,7 @@ pub(super) fn angular_marks(o: &ObjectView, project: &dyn Fn([f64; 3]) -> [f64; 
     let kind = o.get("m_styleSymbolId").and_then(FieldValue::element).and_then(|k| u64::try_from(k).ok()).and_then(|k| types.doc.object(k));
     let degrees = match &kind {
         Some(kind) => types.formatted(kind, "m_oAngFormatOptions", "autodesk.spec.aec:angle-", sweep),
-        None => {
-            let d = format!("{:.2}", sweep.to_degrees());
-            format!("{}\u{b0}", d.trim_end_matches('0').trim_end_matches('.'))
-        }
+        None => format!("{}\u{b0}", crate::document::short_number(sweep.to_degrees(), 2)),
     };
     let (said, moved, wording) = one_figure(o, project, &degrees);
     let foot = said.unwrap_or(middle);

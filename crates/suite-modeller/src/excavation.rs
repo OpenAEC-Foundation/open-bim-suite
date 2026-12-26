@@ -65,7 +65,7 @@ pub impl App {
             rows = rows.push(row![text(label).size(12).color(p.text_secondary).width(Length::FillPortion(2)), iced::widget::container(input).width(Length::FillPortion(3))].spacing(8).align_y(Center));
         }
         for (label, value) in [
-            (l.text("Diepte", "Depth"), format!("{:.2} m", pit.depth)),
+            (l.text("Diepte", "Depth"), crate::document::metres_text(pit.depth, 2)),
             (l.text("Oppervlakte op maaiveld", "Area at ground level"), format!("{:.1} m²", pit.top)),
             (l.text("Grond eruit", "Ground dug out"), format!("{:.1} m³", pit.dug)),
             (l.text("Aanvulling", "Backfill"), format!("{:.1} m³", pit.back)),

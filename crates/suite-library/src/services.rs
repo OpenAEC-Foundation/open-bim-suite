@@ -133,8 +133,8 @@ fn put(service: &mut ServiceType, field: Field, typed: &str) -> bool {
         }),
         Field::Height(at) => !round && size(&mut service.sizes, at, &|size, value| size.height = value),
         Field::Wall(at) => size(&mut service.sizes, at, &|size, value| size.wall = value),
-        Field::Radius => match typed.trim().replace(',', ".").parse::<f64>() {
-            Ok(value) if value.is_finite() => {
+        Field::Radius => match crate::document::typed_number(typed) {
+            Some(value) => {
                 service.fittings.radius = value;
                 true
             }

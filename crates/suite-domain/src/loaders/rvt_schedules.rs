@@ -407,8 +407,8 @@ fn written_area(format: &NestedObject, square_feet: f64, comma: bool) -> Option<
     let accuracy = format.get("m_accuracy").and_then(FieldValue::as_f64).filter(|a| a.is_finite() && *a > 0.0).unwrap_or(0.01);
     let decimals = (-accuracy.log10()).round().clamp(0.0, 9.0) as usize;
     let mut figure = format!("{:.decimals$}", square_feet * per);
-    if decimals > 0 && format.get("m_bSuppressTrailingZeros").and_then(FieldValue::as_i64) == Some(1) {
-        figure = figure.trim_end_matches('0').trim_end_matches('.').to_string();
+    if format.get("m_bSuppressTrailingZeros").and_then(FieldValue::as_i64) == Some(1) {
+        figure = crate::document::without_zeros(&figure).to_string();
     }
     if comma {
         figure = figure.replace('.', ",");
@@ -439,8 +439,8 @@ fn written(format: &NestedObject, feet: f64, comma: bool) -> Option<String> {
     let decimals = (-accuracy.log10()).round().clamp(0.0, 9.0) as usize;
     let value = feet * per_foot;
     let mut figure = format!("{value:.decimals$}");
-    if decimals > 0 && format.get("m_bSuppressTrailingZeros").and_then(FieldValue::as_i64) == Some(1) {
-        figure = figure.trim_end_matches('0').trim_end_matches('.').to_string();
+    if format.get("m_bSuppressTrailingZeros").and_then(FieldValue::as_i64) == Some(1) {
+        figure = crate::document::without_zeros(&figure).to_string();
     }
     if comma {
         figure = figure.replace('.', ",");

@@ -54,7 +54,7 @@ pub impl App {
 
     /// The angle typed for the picked line of a roof's outline (degrees, 0 to 85).
     fn sketch_slope_typed(&mut self, typed: String) {
-        let Ok(degrees) = typed.trim().replace(',', ".").parse::<f64>() else { return };
+        let Some(degrees) = crate::document::typed_number(&typed) else { return };
         if !(0.0..=85.0).contains(&degrees) || !self.sketching_roof() {
             return;
         }

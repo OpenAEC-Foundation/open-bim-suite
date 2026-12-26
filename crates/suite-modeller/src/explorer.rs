@@ -181,7 +181,7 @@ pub impl App {
             let mut named: Vec<_> = grids.iter().enumerate().collect();
             named.sort_by_key(|(_, g)| counted(&g.name));
             for (i, g) in named.into_iter().take(MOST) {
-                rows.push(ExplorerRow { depth: 2, key: String::new(), label: g.name.clone(), beside: if g.locked { format!("{:.3} m · {}", (g.end - g.start).length(), l.text("Vergrendeld", "Locked")) } else { format!("{:.3} m", (g.end - g.start).length()) }, count: None, open: None, picked: picked_grids.contains(&i), on_click: ExplorerMessage::Grid(i) });
+                rows.push(ExplorerRow { depth: 2, key: String::new(), label: g.name.clone(), beside: if g.locked { format!("{:.3} m · {}", (g.end - g.start).length(), l.text("Vergrendeld", "Locked")) } else { crate::document::metres_text((g.end - g.start).length(), 3) }, count: None, open: None, picked: picked_grids.contains(&i), on_click: ExplorerMessage::Grid(i) });
             }
         }
         // the systems of the building services, and the runs that are of none

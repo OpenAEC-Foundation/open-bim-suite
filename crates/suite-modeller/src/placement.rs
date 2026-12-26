@@ -414,7 +414,7 @@ pub fn fields(tool: ModelTool, round: bool, l: Language) -> Vec<(PlaceField, &'s
 fn shown(s: &Settings, field: PlaceField) -> String {
     // (a recess in millimetres)
     let recess = s.cast_in.recess();
-    let m = |v: f64| if recess { crate::recesses::mm(v) } else { format!("{v:.3}") };
+    let m = |v: f64| if recess { crate::document::short_mm(v) } else { format!("{v:.3}") };
     match field {
         PlaceField::NeckWidth => m(s.neck.width),
         PlaceField::NeckLength => m(s.neck.length),

@@ -57,11 +57,11 @@ pub fn props_of(library: &Library, key: &str) -> [String; 7] {
 /// The physics the fields say, with where they are from; why not when a field is no value.
 pub fn props_read(typed: &[String; 7]) -> Result<(bim_library::physics::Physics, bim_library::aspect::Origin), &'static str> {
     let number = |at: Prop| -> Result<Option<f64>, &'static str> {
-        let text = typed[at.at()].trim().replace(',', ".");
+        let text = typed[at.at()].trim();
         if text.is_empty() {
             return Ok(None);
         }
-        text.parse::<f64>().map(Some).map_err(|_| "a number")
+        crate::document::typed_number(text).map(Some).ok_or("a number")
     };
     let fire = Some(typed[Prop::Fire.at()].trim().to_string()).filter(|class| !class.is_empty());
     let physics = bim_library::physics::Physics { density: number(Prop::Density)?, conductivity: number(Prop::Conductivity)?, specific_heat: number(Prop::SpecificHeat)?, vapour_resistance: number(Prop::Vapour)?, fire_class: fire };
@@ -96,11 +96,11 @@ pub fn price_at(library: &Library, item: &str, unit: bim_library::cost::Unit) ->
 pub fn price_read(typed: &[String; 11], unit: bim_library::cost::Unit, verified: bool) -> Result<(bim_library::cost::Cost, bim_library::aspect::Origin), &'static str> {
     let text = |at: Price| typed[at.at()].trim().to_string();
     let number = |at: Price| -> Result<f64, &'static str> {
-        let text = text(at).replace(',', ".");
+        let text = text(at);
         if text.is_empty() {
             return Ok(0.0);
         }
-        text.parse::<f64>().map_err(|_| "a number")
+        crate::document::typed_number(&text).ok_or("a number")
     };
     let index = match (text(Price::IndexName), number(Price::IndexValue)?) {
         (name, value) if name.is_empty() && value == 0.0 => None,
@@ -298,8 +298,8 @@ pub fn scale_of(typed: &str) -> Option<f64> {
     if typed.is_empty() {
         return Some(0.0);
     }
-    let number = typed.strip_prefix('1').map(str::trim_start).and_then(|rest| rest.strip_prefix(':')).unwrap_or(typed).trim().replace(',', ".");
-    number.parse::<f64>().ok().filter(|scale| scale.is_finite() && *scale >= 0.0)
+    let number = typed.strip_prefix('1').map(str::trim_start).and_then(|rest| rest.strip_prefix(':')).unwrap_or(typed);
+    crate::document::typed_number(number).filter(|scale| *scale >= 0.0)
 }
 
 /// A field of the right pane: its label, and beside it what sets it.

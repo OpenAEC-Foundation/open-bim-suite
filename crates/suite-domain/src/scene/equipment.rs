@@ -322,7 +322,7 @@ pub fn equipment(hosts: &[Host], places: &HashMap<String, Place>, blocks: &[Bloc
         stands.push(Stand { name, at, turned: place.turned });
     }
     for block in blocks {
-        let props = serde_json::json!({ "Name": block.name, "IfcType": "IfcGeographicElement", "Stage": "Equipment", "Height": format!("{:.2} m", block.height) });
+        let props = serde_json::json!({ "Name": block.name, "IfcType": "IfcGeographicElement", "Stage": "Equipment", "Height": crate::document::metres_text(block.height, 2) });
         made.coloured(prism(&block.outline, site.high, site.high + block.height), props, block.colour);
     }
     Some((made.layer, stands, site.high))

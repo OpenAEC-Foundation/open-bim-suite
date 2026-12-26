@@ -703,7 +703,7 @@ fn format_value(value: &ParamValue, spec: &str) -> String {
     let kind = spec.split(':').nth(1).and_then(|k| k.split('-').next()).unwrap_or_default();
     match value {
         ParamValue::Number(v) => match kind {
-            "length" => format!("{:.0} mm", v * 304.8),
+            "length" => format!("{} mm", crate::document::fixed_number(v * 304.8, 0)),
             "area" => format!("{:.2} m²", v * 0.092_903_04),
             "volume" => format!("{:.3} m³", v * 0.028_316_846_592),
             "angle" => format!("{:.2}°", v.to_degrees()),

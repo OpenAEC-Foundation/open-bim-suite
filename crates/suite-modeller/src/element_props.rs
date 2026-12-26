@@ -919,7 +919,7 @@ pub impl App {
         vec![
             (l.text("Begin", "Start").to_string(), point(m.start)),
             (l.text("Eind", "End").to_string(), point(m.end)),
-            (l.text("Lengte", "Length").to_string(), format!("{:.3} m", (m.end - m.start).length())),
+            (l.text("Lengte", "Length").to_string(), crate::document::metres_text((m.end - m.start).length(), 3)),
         ]
     }
 

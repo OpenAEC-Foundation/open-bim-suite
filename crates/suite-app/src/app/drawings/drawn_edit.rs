@@ -233,8 +233,7 @@ impl App {
 
     /// The distance typed for Offset, in metres: millimetres as typed, a comma or a point.
     pub fn offset_distance(&self) -> Option<f64> {
-        let typed = self.modeller.offset.as_ref()?.trim().replace(',', ".");
-        typed.parse::<f64>().ok().filter(|mm| mm.is_finite() && *mm > 0.0).map(|mm| mm / 1000.0)
+        crate::document::typed_number(self.modeller.offset.as_ref()?).filter(|mm| *mm > 0.0).map(|mm| mm / 1000.0)
     }
 
     /// A click while Offset is on: a copy of the picked line or shape on that side of it, at the

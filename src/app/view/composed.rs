@@ -499,7 +499,7 @@ pub impl App {
             let length = (s.to[0] - s.from[0]).hypot(s.to[1] - s.from[1]);
             rows = rows
                 .push(row(l.text("Soort", "Kind"), if s.kind == crate::document::SectionKind::Elevation { l.text("Aanzicht", "Elevation view") } else { l.text("Doorsnede", "Section") }.into()))
-                .push(row(l.text("Lengte", "Length"), format!("{:.0} mm", length * 1000.0)));
+                .push(row(l.text("Lengte", "Length"), crate::document::millimetres_text(length, 0)));
             if s.level().is_some() {
                 rows = rows.push(field(l.text("Snijhoogte (m)", "Cut height (m)"), ViewField::Cut));
             }

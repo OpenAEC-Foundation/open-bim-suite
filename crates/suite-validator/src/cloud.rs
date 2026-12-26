@@ -29,6 +29,17 @@ const SPOTS: usize = 25;
 pub use crate::app::kinds::validator::cloud::Event;
 
 
+/// The tolerance typed (millimetres) in metres; 20 mm while that is no size above nothing. The
+/// check, its report and its bars take this one, so they speak of the same.
+fn tolerance_of(typed: &str) -> f32 {
+    crate::document::typed_number(typed).map(|mm| mm as f32).filter(|mm| mm.is_finite() && *mm > 0.0).unwrap_or(20.0) / 1000.0
+}
+
+#[test]
+fn a_tolerance_that_is_no_size_is_twenty_millimetres() {
+    assert_eq!(["12,5", " 5 ", "", "0", "-3", "inf", "wide"].map(tolerance_of), [0.0125, 0.005, 0.02, 0.02, 0.02, 0.02, 0.02]);
+}
+
 fn go(event: Event) -> Message {
     Message::Collab(CollabEvent::Cloud(event))
 }
@@ -107,7 +118,7 @@ pub impl App {
                     self.collab_note(Tone::Warning, l.text("Open een model en een puntenwolk samen (Toevoegen).", "Open a model and a point cloud together (Add)."));
                     return Task::none();
                 };
-                let tolerance = self.collab.cloud.tolerance.trim().replace(',', ".").parse::<f32>().ok().filter(|t| t.is_finite() && *t > 0.0).unwrap_or(20.0) / 1000.0;
+                let tolerance = tolerance_of(&self.collab.cloud.tolerance);
                 let visible = self.visible.clone();
                 self.collab.cloud.run += 1;
                 self.collab.cloud.running = true;
@@ -274,7 +285,7 @@ pub impl App {
         out = out.push(w::secondary(look, format!("{} {} · {} {:.0} mm · {} {:.0} mm", s.points, l.text("punten", "points"), l.text("gemiddeld", "mean"), s.mean * 1000.0, l.text("grootste", "largest"), s.worst * 1000.0)));
         // how the distances spread: a bar for each fifth of the tolerance, up to twice it
         let most = s.histogram.iter().copied().max().unwrap_or(1).max(1) as f32;
-        let tolerance = state.tolerance.trim().replace(',', ".").parse::<f32>().unwrap_or(20.0) / 1000.0;
+        let tolerance = tolerance_of(&state.tolerance);
         let mut bars = row![].spacing(2).align_y(Alignment::End).height(40);
         for (k, n) in s.histogram.iter().enumerate() {
             let [r, g, b, _] = colour(Some((k as f32 + 0.5) / 5.0 * tolerance), tolerance);
@@ -295,7 +306,7 @@ pub impl App {
         for (k, spot) in s.hot_spots.iter().enumerate() {
             let line = row![
                 w::body(look, format!("{} {}", spot.points, l.text("punten", "points"))).width(Length::Fill),
-                site::chip(look, &format!("{:.0} mm", spot.worst * 1000.0), Some(Tone::Error)),
+                site::chip(look, &crate::document::millimetres_text(spot.worst, 0), Some(Tone::Error)),
             ]
             .spacing(6)
             .align_y(Alignment::Center);
@@ -322,7 +333,7 @@ pub impl App {
         if let Some(mm) = a.get("tolerance_mm").and_then(|v| v.as_f64()) {
             self.collab.cloud.tolerance = mm.to_string();
         }
-        let tolerance = self.collab.cloud.tolerance.trim().replace(',', ".").parse::<f32>().ok().filter(|t| *t > 0.0).unwrap_or(20.0) / 1000.0;
+        let tolerance = tolerance_of(&self.collab.cloud.tolerance);
         let started = std::time::Instant::now();
         let (triangles, clouds) = split(&model, &self.visible);
         let surface = Surface::new(triangles);

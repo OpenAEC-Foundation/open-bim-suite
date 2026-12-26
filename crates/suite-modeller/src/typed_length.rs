@@ -51,7 +51,7 @@ pub fn evaluate(text: &str) -> Option<f64> {
                 while t.get(*at).is_some_and(|c| c.is_ascii_digit() || matches!(c, b'.' | b',')) {
                     *at += 1;
                 }
-                std::str::from_utf8(&t[from..*at]).ok()?.replace(',', ".").parse::<f64>().ok()
+                crate::document::typed_number(std::str::from_utf8(&t[from..*at]).ok()?)
             }
         }
     }

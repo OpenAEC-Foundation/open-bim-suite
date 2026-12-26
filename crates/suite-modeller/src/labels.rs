@@ -475,7 +475,7 @@ pub fn described(element: &Element, grid: &bim_core::TileGrid, levels: &[(String
         Shape::Linear(l) => {
             type_name = l.profile.name();
             props.push(("Profile".into(), type_name.clone()));
-            props.push(("Length".into(), format!("{:.3} m", (l.end - l.start).length())));
+            props.push(("Length".into(), crate::document::metres_text((l.end - l.start).length(), 3)));
             if let Some(top) = crate::structure::top_of_steel(element) {
                 props.push(("TopOfSteel".into(), crate::document::level_text(top)));
             }
@@ -485,15 +485,15 @@ pub fn described(element: &Element, grid: &bim_core::TileGrid, levels: &[(String
                 type_name = library.name(&b.id, lang).unwrap_or_default();
                 code = b.code.clone().unwrap_or_default();
             }
-            props.push(("Thickness".into(), format!("{:.3} m", p.total_thickness())));
+            props.push(("Thickness".into(), crate::document::metres_text(p.total_thickness(), 3)));
         }
         Shape::System(s) => {
             if let Some(t) = s.system_type.as_ref().and_then(|t| library.system_type(&t.id)) {
                 type_name = library.system_name(&t.id, lang).unwrap_or_default();
                 code = t.nlsfb();
             }
-            props.push(("Thickness".into(), format!("{:.3} m", s.thickness())));
-            props.push(("Length".into(), format!("{:.3} m", s.start.distance(s.end))));
+            props.push(("Thickness".into(), crate::document::metres_text(s.thickness(), 3)));
+            props.push(("Length".into(), crate::document::metres_text(s.start.distance(s.end), 3)));
             props.push(("LoadBearing".into(), s.group().carries().to_string()));
             props.push(("Building system".into(), s.group().name(bim_library::Lang::En).into()));
         }

@@ -107,9 +107,21 @@ fn a_short_number_has_no_zeros_it_does_not_need() {
 }
 
 #[test]
+fn a_length_reads_the_same_wherever_it_is_written() {
+    // a hair below zero is no minus, and a half goes up as well with an even number before it
+    assert_eq!([-0.0001, 0.0125, 0.0135, -0.0125, 2.5].map(|v| millimetres_text(v, 0)), ["0 mm", "13 mm", "14 mm", "-13 mm", "2500 mm"]);
+    assert_eq!([-0.001, 0.125, 3.0].map(|v| metres_text(v, 2)), ["0.00 m", "0.13 m", "3.00 m"]);
+    assert_eq!((millimetres_text(0.2f32, 1), metres_text(-0.0f32, 3)), ("200.0 mm".to_string(), "0.000 m".to_string()));
+    assert_eq!([0.36, 0.0125, -0.0005, 0.00001, 100.0].map(short_mm), ["360", "12.5", "-0.5", "0", "100000"]);
+    // without an end, too large to have decimals, and no number at all: as they are
+    assert_eq!([f64::INFINITY, 1e308, f64::NAN].map(|v| fixed_number(v, 2).len()), [3, 312, 3]);
+    assert_eq!(["100", "100.0", "0.50", "12"].map(without_zeros), ["100", "100", "0.5", "12"]);
+}
+
+#[test]
 fn a_typed_number_has_a_comma_or_a_point_and_an_end() {
     assert_eq!((typed_number(" 2,5 "), typed_number("-0.75"), typed_number("1e3")), (Some(2.5), Some(-0.75), Some(1000.0)));
-    for none in ["", " ", "1,2,3", "1 000", "2 mm", "inf", "NaN"] {
+    for none in ["", " ", "1,2,3", "1 000", "2 mm", "inf", "NaN", "1e999", "-", "."] {
         assert_eq!(typed_number(none), None, "{none:?}");
     }
 }

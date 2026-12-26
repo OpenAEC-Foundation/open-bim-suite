@@ -825,7 +825,7 @@ impl App {
                 let by = edit.moving.as_ref().and_then(|m| m.delta()).unwrap_or_default();
                 rows = rows.push(row(l.text("Naam","Name"),line.name.clone()));
                 for (axis,d) in ["X","Y","Z"].into_iter().zip((pt.as_dvec3()+by).to_array()) {
-                    rows = rows.push(row(axis,format!("{:.0} mm", d * 1000.)));
+                    rows = rows.push(row(axis,crate::document::millimetres_text(d, 0)));
                 }
             }
             return Some(rows.into());
@@ -869,7 +869,7 @@ impl App {
                 .align_y(Center),
             );
         } else {
-            rows = rows.push(row(l.text("Lengte", "Length"), format!("{:.0} mm", if grid.is_curved() { grid.course().length() } else { f64::from(along.length()) } * 1000.)));
+            rows = rows.push(row(l.text("Lengte", "Length"), crate::document::millimetres_text(if grid.is_curved() { grid.course().length() } else { f64::from(along.length()) }, 0)));
         }
         if modelled {
             // straight, or curved: how far the middle of it lies out of the straight line
@@ -889,7 +889,7 @@ impl App {
             );
         }
         if let Some((_, radius)) = grid.course().circle() {
-            rows = rows.push(row(l.text("Straal", "Radius"), format!("{:.0} mm", radius * 1000.)));
+            rows = rows.push(row(l.text("Straal", "Radius"), crate::document::millimetres_text(radius, 0)));
         }
         if modelled {
             let label = l.text("Bollen", "Bubbles");

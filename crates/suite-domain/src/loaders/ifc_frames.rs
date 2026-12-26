@@ -107,8 +107,7 @@ pub(super) fn frame_facts(content: &[u8], scale: f64) -> HashMap<u32, Vec<(Strin
 
 /// A length or count without a trail of zeros.
 fn number(v: f64) -> String {
-    let s = format!("{v:.4}");
-    s.trim_end_matches('0').trim_end_matches('.').to_string()
+    crate::document::short_number(v, 4)
 }
 
 /// A nominal value as a person reads it; `None` for an empty one or a list.

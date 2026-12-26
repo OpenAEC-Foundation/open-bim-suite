@@ -361,7 +361,7 @@ pub impl App {
         let (pb, ib) = self.point(a.get("b").ok_or("b is required")?)?;
         let d = pb - pa;
         let distance = d.length();
-        self.add_measurement(a, vec![pa, pb], format!("{distance:.3} m"));
+        self.add_measurement(a, vec![pa, pb], crate::document::metres_text(distance, 3));
         Ok(json!({
             "distance": round(distance),
             "delta": jv(d),
@@ -392,7 +392,7 @@ pub impl App {
             return Err(not_drawn(&model, if ta.is_empty() { ida } else { idb }, "measuring between"));
         }
         let (d, p, q) = closest_between(&ta, &tb);
-        self.add_measurement(a, vec![p, q], format!("{d:.3} m"));
+        self.add_measurement(a, vec![p, q], crate::document::metres_text(d, 3));
         Ok(json!({
             "distance": round(d),
             "closest_on_a": jv(p),

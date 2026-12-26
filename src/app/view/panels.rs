@@ -616,7 +616,7 @@ pub impl App {
                             "number" => {
                                 let spec = data["definitions"][&id]["spec"].as_str().unwrap_or_default();
                                 let n = value.as_f64().unwrap_or_default();
-                                if spec.contains(":length-") && data["units"]["length"] == "ft" {format!("{:.2} mm", n * 304.8)}
+                                if spec.contains(":length-") && data["units"]["length"] == "ft" {format!("{} mm", crate::document::fixed_number(n * 304.8, 2))}
                                 else if spec.contains(":angle-") && data["units"]["angle"] == "rad" {format!("{:.2}°",n.to_degrees())}
                                 else { value.to_string() }
                             },
@@ -678,7 +678,7 @@ pub impl App {
                     content = content.push(slider_row(
                         format!("{name} {}", if is_min { "min" } else { "max" }),
                         slider(0.0..=100.0, percent, move |v| Message::SectionSlider(axis, is_min, v)).step(0.1_f32).width(Fill).into(),
-                        format!("{v:.2} m"),
+                        crate::document::metres_text(v, 2),
                     ));
                 }
             }
@@ -704,7 +704,7 @@ pub impl App {
                     column![
                         row![
                             text(l.text("Positie", "Position")).size(12).color(p.text_secondary).width(Fill),
-                            text(format!("{:.2} m", plane.offset)).size(11).color(p.text_muted),
+                            text(crate::document::metres_text(plane.offset, 2)).size(11).color(p.text_muted),
                         ]
                         .spacing(6),
                         slider(0.0..=100.0, percent, Message::PlaneSlider).step(0.1_f32).width(Fill),

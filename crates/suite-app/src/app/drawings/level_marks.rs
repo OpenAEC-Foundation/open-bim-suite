@@ -115,9 +115,9 @@ impl App {
     /// decimals).
     pub fn apply_level_copy(&mut self) {
         let Some(typed) = self.level_copy.clone() else { return };
-        match typed.trim().replace(',', ".").parse::<f64>() {
-            Ok(distance) => self.copy_level_by(distance),
-            Err(_) => self.status = Status::Error(crate::app::generated_language().text("De afstand is geen getal.", "The distance is not a number.").to_string()),
+        match crate::document::typed_number(&typed) {
+            Some(distance) => self.copy_level_by(distance),
+            None => self.status = Status::Error(crate::app::generated_language().text("De afstand is geen getal.", "The distance is not a number.").to_string()),
         }
     }
 

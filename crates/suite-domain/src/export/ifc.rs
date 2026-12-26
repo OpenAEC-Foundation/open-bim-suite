@@ -938,7 +938,7 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
             // an assembly: on its element's level, with what it is of that element
             (Key::Assembly(id, _), Some(a)) => {
                 let mut props: Vec<(String, String)> = model.element_props(*id).into_iter().filter(|(k, _)| k == "level").collect();
-                props.extend([("Name".to_string(), a.mark.clone()), ("Unit".to_string(), format!("{} / {}", a.number, a.of)), ("Length".to_string(), format!("{:.3} m", a.length)), ("Parts".to_string(), a.parts.to_string())]);
+                props.extend([("Name".to_string(), a.mark.clone()), ("Unit".to_string(), format!("{} / {}", a.number, a.of)), ("Length".to_string(), crate::document::metres_text(a.length, 3)), ("Parts".to_string(), a.parts.to_string())]);
                 props
             }
             _ => Vec::new(),

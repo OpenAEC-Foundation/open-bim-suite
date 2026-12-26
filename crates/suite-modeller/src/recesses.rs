@@ -13,12 +13,6 @@ pub fn kinds(tool: ModelTool) -> &'static [CastInKind] {
     if tool == ModelTool::Recess { &CastInKind::RECESSES } else { &CastInKind::ALL }
 }
 
-/// Metres as millimetres, with a decimal where there is one.
-pub fn mm(v: f64) -> String {
-    let v = (v * 10_000.0).round() / 10.0;
-    if v.fract() == 0.0 { format!("{v:.0}") } else { format!("{v:.1}") }
-}
-
 /// The rows of a recess of `kind`.
 pub fn rows(kind: CastInKind, l: Language) -> Vec<(ElementField, &'static str)> {
     use ElementField as F;
@@ -50,7 +44,7 @@ fn of(e: &Element) -> Option<(&PointDef, &CastIn)> {
 pub fn field_text(e: &Element, field: ElementField) -> Option<String> {
     let (p, c) = of(e)?;
     let neck = c.neck.unwrap_or_default();
-    Some(mm(match field {
+    Some(crate::document::short_mm(match field {
         ElementField::RecessWidth => p.size.x,
         ElementField::RecessReach => p.size.y,
         ElementField::RecessDepth => p.size.z,

@@ -316,7 +316,7 @@ impl App {
             crate::app::view_props::said_field(text_input("", now).on_input(Message::DimensionTypeName).on_submit(Message::DimensionTypeNameApply).size(12).padding([3, 6]), l.text("Naam", "Name"), now).into()
         };
         let step = |word: &'static str, edit: LookEdit| button(text(word).size(12)).padding([3, 8]).style(move |_, s| p.ribbon_button(false, s)).on_press(Message::DimensionLook(edit));
-        let height = style.font_size_pt.map_or_else(|| format!("{:.1} mm", style.size * 1000.0), |pt| format!("{pt:.1} pt"));
+        let height = style.font_size_pt.map_or_else(|| crate::document::millimetres_text(style.size, 1), |pt| format!("{pt:.1} pt"));
         column![
             hint(l.text("Maattype (geldt voor alle maten van dit type)", "Dimension type (counts for every dimension of this type)").to_string()),
             line(l.text("Naam", "Name"), name),

@@ -274,12 +274,11 @@ fn put(recipe: &mut Recipe, field: Field, typed: &str) -> bool {
 /// What is typed as a joint's rotational stiffness (kNm/rad) put in `stiffness`; nothing typed
 /// is not known. False when it is no number.
 fn put_stiffness(stiffness: &mut Option<f64>, typed: &str) -> bool {
-    let typed = typed.trim().replace(',', ".");
-    if typed.is_empty() {
+    if typed.trim().is_empty() {
         *stiffness = None;
         return true;
     }
-    typed.parse::<f64>().ok().filter(|v| v.is_finite()).map(|v| *stiffness = Some(v)).is_some()
+    crate::document::typed_number(typed).map(|v| *stiffness = Some(v)).is_some()
 }
 
 /// The sizes of `recipe` to type into, each with its label and what it shows.

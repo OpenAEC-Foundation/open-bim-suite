@@ -29,10 +29,7 @@ pub use crate::app::kinds::library::standards::StandardMessage;
 
 pub use crate::app::kinds::library::standards::StandardView;
 
-/// A number as typed, with a decimal point or comma.
-pub fn number(text: &str) -> Option<f64> {
-    text.trim().replace(',', ".").parse().ok().filter(|x: &f64| x.is_finite())
-}
+pub use crate::document::typed_number as number;
 
 /// Dashes and gaps as typed: numbers with spaces or semicolons between them; none for a
 /// continuous line.

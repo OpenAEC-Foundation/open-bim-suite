@@ -37,7 +37,7 @@ pub const SPACING: &str = "20";
 
 /// A number typed the Dutch or the English way.
 pub fn number(text: &str) -> Option<f32> {
-    text.trim().replace(',', ".").parse::<f32>().ok().filter(|v| v.is_finite())
+    crate::document::typed_number(text).map(|v| v as f32).filter(|v| v.is_finite())
 }
 
 #[easy_ext::ext(PointsExt)]

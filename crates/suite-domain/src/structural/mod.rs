@@ -465,7 +465,7 @@ impl<'a> StructuralItem<'a> {
                     put("Intermediate nodes", m.nodes[1..m.nodes.len() - 1].iter().map(node_no).collect::<Vec<_>>().join(", "));
                 }
                 if let Some((a, b)) = d.member_ends(m) {
-                    put("Length", format!("{:.3} m", frame::curve_length(a, b, &m.geometry)));
+                    put("Length", crate::document::metres_text(frame::curve_length(a, b, &m.geometry), 3));
                 }
                 put("Geometry", match &m.geometry {
                     Curve::Line => "line".into(),
@@ -522,7 +522,7 @@ impl<'a> StructuralItem<'a> {
                     put("Openings", s.openings.len().to_string());
                 }
                 put("Thickness", match &s.thickness {
-                    Thickness::Uniform(t) => format!("{:.4} m", t),
+                    Thickness::Uniform(t) => crate::document::metres_text(*t, 4),
                     Thickness::Linear(_) => "linear".into(),
                     Thickness::Unknown => "unknown".into(),
                 });

@@ -135,7 +135,7 @@ pub fn read_csv(text: &str) -> Result<(BTreeMap<String, (Option<SensorKind>, Vec
     for line in lines {
         let cells: Vec<&str> = line.split(split).map(|c| c.trim().trim_matches('"')).collect();
         // a decimal comma where the cells are apart by semicolons
-        let number = cells.get(value).and_then(|v| v.replace(',', ".").parse::<f64>().ok()).filter(|v| v.is_finite());
+        let number = cells.get(value).and_then(|v| crate::document::typed_number(v));
         match (cells.get(sensor).filter(|s| !s.is_empty()), cells.get(time), number) {
             (Some(name), Some(at), Some(v)) => {
                 let entry = out.entry(name.to_string()).or_default();

@@ -17,17 +17,12 @@ use crate::theme::Palette;
 use bim_core::element::PlanarForm;
 use bim_core::reinforcement::detailing::{lap_length, Bond};
 use bim_core::reinforcement::{BarArea, Frame, Net};
+use crate::document::short_mm as mm;
 use bim_core::{Element, ElementId, PlanarDef, Shape};
 use glam::{DVec2, Vec3};
 use iced::widget::{button, column, text};
 use openaec_ui::design::a11y;
 use openaec_ui::Language;
-
-/// Millimetres as they are typed: whole ones without decimals.
-fn mm(v: f64) -> String {
-    let v = (v * 10_000.0).round() / 10.0;
-    if v.fract() == 0.0 { format!("{v:.0}") } else { format!("{v:.1}") }
-}
 
 /// What an area has in a line: "onder Ø10-150, boven Ø10-150".
 pub(crate) fn area_text(area: &BarArea, below: &str, above: &str) -> String {

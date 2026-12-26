@@ -603,7 +603,7 @@ pub(super) fn said_anew(model: &bim_core::Model, e: &Element, was: &str) -> Stri
 /// An element's properties as a flat JSON object.
 pub(super) fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core::Part], bolts: &[bim_library::bolt::Bolt], level: Option<&str>, linear: Option<&bim_library::LinearType>, library: &bim_library::Library) -> String {
     let grid = model.grid;
-    let m = |v: f64| format!("{v:.3} m");
+    let m = |v: f64| crate::document::metres_text(v, 3);
     let mut props = serde_json::Map::new();
     let mut put = |k: &str, v: String| {
         props.insert(k.into(), serde_json::Value::String(v));

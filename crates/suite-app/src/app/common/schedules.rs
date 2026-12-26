@@ -364,7 +364,7 @@ impl App {
             }
             let mut stock = iced::widget::Row::new().spacing(4);
             for length in [6.0, 12.0, 14.0, 16.0] {
-                stock = stock.push(choice(format!("{length:.0} m"), rules.stock == length, bim_core::reinforcement::detailing::Detailing { stock: length, ..rules }));
+                stock = stock.push(choice(crate::document::metres_text(length, 0), rules.stock == length, bim_core::reinforcement::detailing::Detailing { stock: length, ..rules }));
             }
             let mut lapped = iced::widget::Row::new().spacing(4);
             for (share, label) in [(0.25, "25%"), (1.0 / 3.0, "33%"), (0.5, "50%"), (1.0, "100%")] {

@@ -81,8 +81,7 @@ fn yes_no(yes: bool) -> Word {
 
 /// A size on paper (feet) in millimetres.
 fn paper(feet: f64) -> String {
-    let number = format!("{:.2}", feet * MM);
-    format!("{} mm", number.trim_end_matches('0').trim_end_matches('.'))
+    format!("{} mm", crate::document::short_number(feet * MM, 2))
 }
 
 /// A colour as the file stores it (blue, green, red from the high byte down).
@@ -329,7 +328,7 @@ impl Reader<'_> {
             _ if unit == Unit::Text => return None,
             Stored::Number(v) => match (unit, spec.as_str()) {
                 (Unit::Paper, _) => paper(*v).into(),
-                (Unit::Length, _) => format!("{:.0} mm", v * MM).into(),
+                (Unit::Length, _) => format!("{} mm", crate::document::fixed_number(v * MM, 0)).into(),
                 (Unit::Angle, _) => format!("{:.2}°", v.to_degrees()).into(),
                 (_, "area") => format!("{:.2} m²", v * 0.092_903_04).into(),
                 (_, "volume") => format!("{:.3} m³", v * 0.028_316_846_592).into(),
@@ -511,11 +510,11 @@ impl Reader<'_> {
                     };
                     rows.push((word("Vorm", "Shape"), shape));
                     match (curve.class.as_str(), run, radius) {
-                        ("GLine", Some(run), _) => rows.push((word("Lengte", "Length"), format!("{:.1} mm", run * MM).into())),
+                        ("GLine", Some(run), _) => rows.push((word("Lengte", "Length"), format!("{} mm", crate::document::fixed_number(run * MM, 1)).into())),
                         ("GArc", Some(run), Some(r)) => {
                             let sweep = if run < 1e-9 { std::f64::consts::TAU } else { run };
-                            rows.push((word("Straal", "Radius"), format!("{:.1} mm", r * MM).into()));
-                            rows.push((word("Lengte", "Length"), format!("{:.1} mm", r * sweep * MM).into()));
+                            rows.push((word("Straal", "Radius"), format!("{} mm", crate::document::fixed_number(r * MM, 1)).into()));
+                            rows.push((word("Lengte", "Length"), format!("{} mm", crate::document::fixed_number(r * sweep * MM, 1)).into()));
                         }
                         _ => {}
                     }
@@ -551,7 +550,7 @@ impl Reader<'_> {
                 let values: Vec<String> = segments
                     .filter_map(|s| s.get("m_values")?.as_list()?.first()?.as_object()?.get("m_value")?.as_f64())
                     .filter(|v| v.is_finite() && *v > 0.0)
-                    .map(|v| format!("{:.0} mm", v * MM))
+                    .map(|v| format!("{} mm", crate::document::fixed_number(v * MM, 0)))
                     .collect();
                 if !values.is_empty() {
                     rows.push((word("Gemeten", "Measured"), values.join(" + ").into()));
