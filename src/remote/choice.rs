@@ -37,7 +37,7 @@ fn files(plain: &str, args: &Map<String, Value>) -> Vec<(&'static str, bool)> {
         };
     let mut all: Vec<(&'static str, bool)> = match plain {
         "validate_ifc" => vec![("ids", false), ("reports", true), ("issues", true)],
-        "collab_house" => vec![("logo", false)],
+        "collab_house" => vec![("logo", false), ("brand", false)],
         "show" => vec![("film", true)],
         _ => Vec::new(),
     };
@@ -252,6 +252,7 @@ mod tests {
             ("validate_ifc", json!({ "path": "a.ifc", "reports": ["r.html", text(&read.join("r.html"))] })),
             ("validate_ifc", json!({ "path": "a.ifc", "issues": text(&root.join("i.bcfzip")) })),
             ("collab_house", json!({ "logo": text(&root.join("c.ifc")) })),
+            ("collab_house", json!({ "brand": text(&root) })),
             ("show", json!({ "film": text(&root.join("film.mp4")) })),
             ("collab_bcf", json!({ "action": "save", "path": text(&read.join("i.bcfzip")) })),
         ] {

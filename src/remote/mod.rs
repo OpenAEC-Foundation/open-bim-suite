@@ -263,15 +263,16 @@ fn serve_client(read: TcpStream, stream: TcpStream, tx: &iced::futures::channel:
     // an answer goes at once, whole: not in as many pieces as it has values, each waited for
     let _ = stream.set_nodelay(true);
     let mut write = stream;
-    for line in BufReader::new(read).lines() {
-        let Ok(line) = line else { break };
-        if line.trim().is_empty() {
+    let mut read = BufReader::new(read);
+    while let Some(line) = next_line(&mut read, LONGEST) {
+        if line.as_ref().is_ok_and(|line| line.trim().is_empty()) {
             continue;
         }
-        let (answer, close) = match serde_json::from_str::<Value>(&line) {
-            Err(e) => (Err(format!("bad request: {e}")), false),
-            Ok(req) if req["token"].as_str() != Some(token) => (Err("wrong token".to_string()), true),
-            Ok(mut req) => {
+        let (answer, close) = match line.map(|line| serde_json::from_str::<Value>(&line)) {
+            Err(why) => (Err(why), true),
+            Ok(Err(e)) => (Err(format!("bad request: {e}")), false),
+            Ok(Ok(req)) if req["token"].as_str() != Some(token) => (Err("wrong token".to_string()), true),
+            Ok(Ok(mut req)) => {
                 let cmd = req["cmd"].as_str().unwrap_or("").to_string();
                 let mut args = req["args"].take();
                 let admitted = admitted(&cmd, &mut args);
@@ -341,6 +342,35 @@ pub(crate) fn paged(key: &str, items: Vec<Value>, (offset, limit): (usize, usize
     let mut out = json!({ "total": total, "offset": offset, "returned": shown.len(), "truncated": offset.saturating_add(shown.len()) < total });
     out[key] = Value::Array(shown);
     out
+}
+
+/// The list `key` of answer `whole` a page at a time (`offset`, `limit`), for an assistant that
+/// keeps all it gets. The page around the viewer in a browser takes it whole.
+fn paged_in(mut whole: Value, key: &str, a: &Value) -> Value {
+    if cfg!(target_arch = "wasm32") {
+        return whole;
+    }
+    if let Some(Value::Array(all)) = whole.get_mut(key).map(Value::take) {
+        for (name, value) in paged(key, all, page(a, MAX_LIST, 1000)).as_object_mut().into_iter().flatten() {
+            whole[name.as_str()] = value.take();
+        }
+    }
+    whole
+}
+
+/// The longest line a client may send: longer than any command, and no more than the program holds
+/// for one client.
+const LONGEST: u64 = 16 << 20;
+
+/// The next line of `reader`, without its end; none when there are no more. An error when it goes
+/// on for longer than `most` bytes: what comes after it cannot be told from it.
+fn next_line(reader: &mut impl BufRead, most: u64) -> Option<Result<String, String>> {
+    let mut line = Vec::new();
+    match std::io::Read::take(&mut *reader, most + 1).read_until(b'\n', &mut line) {
+        Err(_) | Ok(0) => None,
+        Ok(_) if line.len() as u64 > most => Some(Err(format!("a request is at most {} MB", most >> 20))),
+        Ok(_) => Some(String::from_utf8(line).map_err(|_| "a request is a line of JSON in UTF-8".to_string())),
+    }
 }
 
 /// A path from a remote client: in the work folder of the SuperCloud (`managed::confine`).
@@ -559,6 +589,13 @@ pub impl App {
             }
             _ => {}
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(why) = mcp::mistyped(&call.cmd, &call.args) {
+            call.answer(Err(format!("{}: {why}", commands::said(&call.cmd))));
+            return Task::none();
+        }
+        // (what was changed before it is no part of its step)
+        self.keep_model_history();
         let mark = self.step_mark();
         self.remote.shows_later = call.cmd == "model_run" && call.args[LATER] == true;
         let answer = self.command(&call.cmd, &call.args);
@@ -628,8 +665,8 @@ pub impl App {
             }
             "apply_view" => self.remote_apply_view(a),
             "get_project_info" => self.project_info(a),
-            "list_schedules" => self.schedules_json(),
-            "list_sheets" => self.sheets_json(),
+            "list_schedules" => Ok(paged_in(self.schedules_json()?, "schedules", a)),
+            "list_sheets" => Ok(paged_in(self.sheets_json()?, "sheets", a)),
             "find_elements" => self.find_elements(a),
             "clash_pairs" => self.clash_pairs(a),
             "list_structural" => crate::remote::structural::list(&*self.require_model()?),
@@ -647,13 +684,13 @@ pub impl App {
                 let _ = self.update(Message::ShowAllElements);
                 Ok(self.visibility_json())
             }
-            "undo" => {
-                let _ = self.update(Message::Undo);
-                Ok(self.visibility_json())
-            }
-            "redo" => {
-                let _ = self.update(Message::Redo);
-                Ok(self.visibility_json())
+            "undo" | "redo" => {
+                let undo = cmd == "undo";
+                let done = if undo { self.can_undo() } else { self.can_redo() };
+                let _ = self.update(if undo { Message::Undo } else { Message::Redo });
+                let mut out = self.visibility_json();
+                out[if undo { "undone" } else { "redone" }] = json!(done);
+                Ok(out)
             }
             "modeller_options" => self.options_command(a),
             "place_service_points" => self.place_service_points(a),
@@ -685,10 +722,8 @@ pub impl App {
                 Ok(json!({ "cursor": self.modeller.cursor3d.at.to_array() }))
             }
             "click_drawing" => {
-                let points: Vec<(f32, f32)> = a.get("points").and_then(Value::as_array).map(|l| l.iter().filter_map(Self::screen_xy).map(|(x, y)| self.to_viewport(x, y)).collect()).unwrap_or_default();
-                if points.is_empty() {
-                    return Err("points: [[x, y], ...] is required".into());
-                }
+                let given = a.get("points").and_then(Value::as_array).filter(|l| !l.is_empty()).ok_or("points: [[x, y], ...] is required")?;
+                let points: Vec<(f32, f32)> = given.iter().map(|p| Self::screen_xy(p).map(|(x, y)| self.to_viewport(x, y))).collect::<Option<_>>().ok_or("points: [[x, y], ...], each two numbers; nothing was clicked")?;
                 let sent = self.click_marks(&points).ok_or("no drawing is shown: open a floor plan, a section or an elevation first (open_drawing)")?;
                 Ok(json!({ "clicks": points.len(), "messages": sent }))
             }
@@ -913,6 +948,15 @@ pub impl App {
                 let n = self.measurements.len() + self.measure.results.len();
                 let _ = self.update(Message::MeasureClear);
                 Ok(json!({ "cleared": n }))
+            }
+            // the house style of an office from outside, for the project and what is made of it
+            #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+            "collab_house" if a.get("brand").is_some_and(|b| !b.is_null()) => {
+                let taken = self.take_brand_file(a["brand"].as_str().unwrap_or_default())?;
+                let mut out = self.collab_command(cmd, a)?;
+                out["taken"] = json!(taken);
+                out["project_style"] = json!({ "company": self.house.company.name, "colours": self.house.colours.len(), "logo": self.house.logo.is_some(), "fonts": [self.house.fonts.heading, self.house.fonts.text] });
+                Ok(out)
             }
             #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
             cmd if cmd.starts_with("collab_") => self.collab_command(cmd, a),

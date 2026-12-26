@@ -15,9 +15,10 @@
 //! names: `viewer3d_open` (open a file in the work folder), `viewer3d_opslaan` (save) and
 //! `viewer3d_stand` (what is open). A call is accepted under every one of these names.
 //!
-//! This file has no dependencies beyond `serde_json`, so the MCP server binary includes it with
-//! `#[path]`, as it does `link.rs`.
+//! What a command takes is checked before it runs, and a search finds the best first, with the
+//! code of every OpenAEC tool (`openaec_command`).
 
+use openaec_command::Command;
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, TcpListener, TcpStream};
@@ -210,7 +211,7 @@ pub fn catalog(search: Option<&str>) -> Vec<Value> {
         json!({ "id": id, "description": c["description"], "params": c["inputSchema"], "needsApp": false, "changes": c["annotations"]["readOnlyHint"] != true, "keywords": keywords(id).split(' ').filter(|w| !w.is_empty()).collect::<Vec<_>>() })
     };
     match search {
-        Some(search) => ranked(&all, &words(search)).into_iter().map(|k| told(&all[k])).collect(),
+        Some(search) => ranked(&all, search).into_iter().map(|k| told(&all[k])).collect(),
         None => all.iter().map(told).collect(),
     }
 }
@@ -228,18 +229,84 @@ pub fn required(id: &str) -> Vec<String> {
 /// does not know is refused with those it takes. Left unsaid it would answer something else than
 /// was asked: a search with a misspelt condition gives everything.
 fn refused(plain: &str, id: &str, args: &Value) -> Option<String> {
-    static TAKES: std::sync::OnceLock<std::collections::HashMap<String, Vec<String>>> = std::sync::OnceLock::new();
-    let takes = TAKES.get_or_init(|| {
-        let names = |t: &Value| t["inputSchema"]["properties"].as_object().map(|p| p.keys().cloned().collect()).unwrap_or_default();
-        tools().iter().chain(&command_tools()).filter_map(|t| Some((t["name"].as_str()?.to_string(), names(t)))).collect()
-    }).get(plain)?;
-    let unknown = args.as_object()?.keys().find(|k| !takes.contains(k))?;
-    Some(if takes.is_empty() { format!("unknown parameter {unknown}; {id} takes none") } else { format!("unknown parameter {unknown}; {id} takes {}", takes.join(", ")) })
+    let command = &takes().get(plain)?.0;
+    let takes: Vec<&str> = command.params["properties"].as_object().map(|p| p.keys().map(String::as_str).collect()).unwrap_or_default();
+    if let Some(unknown) = args.as_object().and_then(|a| a.keys().find(|k| !takes.contains(&k.as_str()))) {
+        return Some(if takes.is_empty() { format!("unknown parameter {unknown}; {id} takes none") } else { format!("unknown parameter {unknown}; {id} takes {}", takes.join(", ")) });
+    }
+    wrong(command, args)
+}
+
+/// What is wrong with the kinds of the values in `args` of command `plain`: a word where a number
+/// goes, an id that is none in a list of ids. Left unsaid such a value is as if it were not given,
+/// and the command does something else than was asked. (What it does not know and what is missing
+/// a command says itself, or [`refused`] before it.)
+pub fn mistyped(plain: &str, args: &Value) -> Option<String> {
+    let command = &takes().get(plain)?.1;
+    let known: serde_json::Map<String, Value> = args.as_object()?.iter().filter(|(k, _)| command.params["properties"].get(k.as_str()).is_some()).map(|(k, v)| (k.clone(), v.clone())).collect();
+    wrong(command, &Value::Object(known))
+}
+
+fn wrong(command: &Command, args: &Value) -> Option<String> {
+    let why = openaec_command::check(command, args).err()?;
+    Some(why.strip_prefix(&format!("{}: ", command.id)).unwrap_or(&why).trim_end_matches('.').to_string())
+}
+
+/// What every command takes, as [`openaec_command::check`] reads it: all that is asked of it, and
+/// only of what kind its values are.
+fn takes() -> &'static std::collections::HashMap<String, (Command, Command)> {
+    static TAKES: std::sync::OnceLock<std::collections::HashMap<String, (Command, Command)>> = std::sync::OnceLock::new();
+    // one of several kinds is said as the check knows it
+    fn plain_kinds(schema: &mut Value) {
+        if let Some(schema) = schema.as_object_mut() {
+            if let Some(kinds) = schema.get("type").and_then(Value::as_array).cloned() {
+                schema.remove("type");
+                schema.insert("anyOf".into(), kinds.iter().map(|k| json!({ "type": k })).collect());
+            }
+            if let Some(ways) = schema.remove("oneOf") {
+                schema.insert("anyOf".into(), ways);
+            }
+            schema.values_mut().for_each(plain_kinds);
+        } else if let Some(all) = schema.as_array_mut() {
+            all.iter_mut().for_each(plain_kinds);
+        }
+    }
+    fn only_kinds(schema: &mut Value) {
+        if let Some(schema) = schema.as_object_mut() {
+            for more in ["required", "enum", "minimum", "maximum"] {
+                schema.remove(more);
+            }
+            schema.values_mut().for_each(only_kinds);
+        } else if let Some(all) = schema.as_array_mut() {
+            all.iter_mut().for_each(only_kinds);
+        }
+    }
+    TAKES.get_or_init(|| {
+        tools()
+            .into_iter()
+            .chain(command_tools())
+            .filter_map(|mut t| {
+                let name = t["name"].as_str()?.to_string();
+                let mut all = Command::new(&name, "");
+                all.params = t["inputSchema"].take();
+                plain_kinds(&mut all.params);
+                let mut kinds = all.clone();
+                only_kinds(&mut kinds.params);
+                Some((name, (all, kinds)))
+            })
+            .collect()
+    })
+}
+
+/// Whether `id` is one of the modelling commands, which go into the model by the list
+/// (`model_run`). Not every command of the group is: `model.reinforce` is one of its own.
+fn models(id: &str) -> bool {
+    id.starts_with("model.") && super::commands::plain(id).is_none()
 }
 
 /// Whether there is a command of this name.
 pub fn is_command(id: &str) -> bool {
-    if id.starts_with("model.") { model_commands().iter().any(|c| c["name"] == id) } else { plain_command(id).is_some() }
+    if models(id) { model_commands().iter().any(|c| c["name"] == id) } else { plain_command(id).is_some() }
 }
 
 /// Other words people use for a command, which are in neither its name nor its explanation. Only a
@@ -248,10 +315,6 @@ fn keywords(id: &str) -> &'static str {
     super::commands::words_of(id)
 }
 
-/// The words of a search.
-fn words(search: &str) -> Vec<String> {
-    search.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_string).collect()
-}
 
 /// How many commands a search gives when the agent does not say.
 const MAX_FOUND: usize = 20;
@@ -261,18 +324,18 @@ const MAX_FOUND: usize = 20;
 /// most `max` of them (and in `total` how many there are when that is more). When none fits, the
 /// `groups` there are.
 fn list_commands(args: &Value) -> Value {
-    let words = words(args["search"].as_str().unwrap_or_default());
+    let search = args["search"].as_str().unwrap_or_default().trim();
     let ids: Vec<&str> = args["ids"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
     let all = commands();
     let name = |c: &Value| c["name"].as_str().unwrap_or_default().to_string();
     let whole = |c: &Value| json!({ "id": c["name"], "about": c["description"], "params": c["inputSchema"]["properties"], "required": c["inputSchema"]["required"] });
-    if words.is_empty() && ids.is_empty() {
+    if search.is_empty() && ids.is_empty() {
         return json!({ "names": all.iter().map(name).collect::<Vec<_>>() });
     }
     let asked = |c: &Value| ids.iter().any(|i| *i == name(c) || plain_command(i).is_some_and(|p| plain_command(&name(c)) == Some(p)));
     let mut found: Vec<Value> = all.iter().filter(|c| asked(c)).map(whole).collect();
     let max = args["max"].as_u64().map_or(MAX_FOUND, |m| m.clamp(1, 200) as usize);
-    let ranked: Vec<usize> = ranked(&all, &words).into_iter().filter(|&k| !asked(&all[k])).collect();
+    let ranked: Vec<usize> = ranked(&all, search).into_iter().filter(|&k| !asked(&all[k])).collect();
     let total = ranked.len();
     found.extend(ranked.into_iter().take(max).map(|k| whole(&all[k])));
     let mut out = json!({ "commands": found });
@@ -288,32 +351,12 @@ fn list_commands(args: &Value) -> Value {
     out
 }
 
-/// The commands that fit the words of a search, the best first. Not every word has to be there,
-/// and one that is found in few commands counts for more than one that is everywhere.
-fn ranked(all: &[Value], words: &[String]) -> Vec<usize> {
-    let texts: Vec<(String, String, &str)> = all.iter().map(|c| (c["name"].as_str().unwrap_or_default().to_lowercase(), c["description"].as_str().unwrap_or_default().to_lowercase(), keywords(c["name"].as_str().unwrap_or_default()))).collect();
-    let mut points = vec![0.0; all.len()];
-    for word in words {
-        // "walls" finds what is said of a wall
-        let word = word.strip_suffix('s').filter(|w| w.len() > 2).unwrap_or(word);
-        let weight = |(name, about, others): &(String, String, &str)| {
-            if name.split(['.', '_']).any(|part| part.strip_suffix('s').unwrap_or(part) == word) {
-                4.0
-            } else if name.contains(word) || others.split(' ').any(|w| w.strip_suffix('s').unwrap_or(w) == word) {
-                3.0
-            } else if about.split(|c: char| !c.is_alphanumeric()).any(|w| w.starts_with(word)) {
-                1.0
-            } else {
-                0.0
-            }
-        };
-        let hits: Vec<f64> = texts.iter().map(weight).collect();
-        let many = hits.iter().filter(|h| **h > 0.0).count().max(1) as f64;
-        points.iter_mut().zip(&hits).for_each(|(p, h)| *p += h / many);
-    }
-    let mut order: Vec<usize> = (0..all.len()).filter(|&k| points[k] > 0.0).collect();
-    order.sort_by(|&a, &b| points[b].total_cmp(&points[a]));
-    order
+/// The commands that fit the words of a search, the best first, as every OpenAEC tool finds its
+/// own ([`openaec_command::rank`]).
+fn ranked(all: &[Value], search: &str) -> Vec<usize> {
+    let others: Vec<Vec<String>> = all.iter().map(|c| keywords(c["name"].as_str().unwrap_or_default()).split_whitespace().map(str::to_string).collect()).collect();
+    let entries: Vec<_> = all.iter().zip(&others).map(|(c, others)| openaec_command::rank::Entry { id: c["name"].as_str().unwrap_or_default(), description: c["description"].as_str().unwrap_or_default(), keywords: others }).collect();
+    openaec_command::rank::rank(&entries, search).into_iter().map(|(k, _)| k).collect()
 }
 
 /// Runs the commands of `command_run`: the modelling ones that follow one another together, the
@@ -343,7 +386,7 @@ pub fn run_list(call: &mut Call, args: &Value) -> Value {
         return json!({ "error": "commands: [{\"id\": \"model.add\", \"params\": {...}}, ...]" });
     };
     let id = |c: &Value| c["id"].as_str().unwrap_or_default().to_string();
-    let models = |c: &Value| c["id"].as_str().is_some_and(|i| i.starts_with("model."));
+    let models = |c: &Value| c["id"].as_str().is_some_and(models);
     // a name that is none is found before anything runs
     if let Some((k, c)) = list.iter().enumerate().find(|(_, c)| !models(c) && plain_command(&id(c)).is_none()) {
         return json!({ "error": format!("command {}: there is no command {}; search for it first. Nothing was run", k + 1, id(c)) });
@@ -376,6 +419,9 @@ pub fn run_list(call: &mut Call, args: &Value) -> Value {
             }
             if dry {
                 run["dry"] = json!(true);
+            } else if k - first == 1 && !run["agent"].is_string() {
+                // (a client that gives them one by one: shown together with the next)
+                run[super::LATER] = json!(true);
             }
             call("model_run", &run, timeout_of("model_run"))
         } else {
@@ -388,9 +434,10 @@ pub fn run_list(call: &mut Call, args: &Value) -> Value {
             call(&command, &params, timeout_of(&command))
         };
         match answer {
+            Ok(result) if !models(&list[first]) => results.push(result),
             Ok(mut result) => {
                 match result.as_object_mut().and_then(|o| o.remove("results")) {
-                    Some(Value::Array(each)) if models(&list[first]) => {
+                    Some(Value::Array(each)) => {
                         results.extend(each);
                         // the connections made where the elements meet
                         if let Some(joins) = result.get("joins") {
@@ -461,13 +508,13 @@ pub fn tools() -> Vec<Value> {
         tool("apply_view", "Show a saved view: its camera and what it shows (section box, plan range).",
             json!({ "view": { "type": ["integer", "string"], "description": "Index or name of the view" } }), &["view"], false),
         tool("get_project_info", "Project data from the file: project information, levels with elevations, phases, grid lines (up to 200 each) and rooms with their parameters, a page of rooms at a time (offset and limit page the rooms; room_count is the total).", paging(json!({}), 20, 50), &[], true),
-        tool("list_schedules", "Schedules in the file (Revit): index, name, column headings and row count. They are computed a few seconds after the model is in ('computing': true until then).", json!({}), &[], true),
+        tool("list_schedules", "Schedules in the file (Revit): index, name, column headings and row count. They are computed a few seconds after the model is in ('computing': true until then).", paging(json!({}), 200, 1000), &[], true),
         tool("get_schedule", "The rows of a schedule (Revit) as Revit shows them, computed from the elements, with the element ids of each row (usable with select). With show, the table opens under the 3D view.",
             paging(json!({
                 "schedule": { "type": ["integer", "string"], "description": "Index or name of the schedule" },
                 "show": { "type": "boolean", "description": "Open the schedule's table in the window" }
             }), 100, 200), &["schedule"], false),
-        tool("list_sheets", "Sheets in the file (Revit, beta): index, number, name and the names of the views placed on each.", json!({}), &[], true),
+        tool("list_sheets", "Sheets in the file (Revit, beta): index, number, name and the names of the views placed on each.", paging(json!({}), 200, 1000), &[], true),
         tool("get_sheet", "A sheet (Revit, beta): its paper and the views placed on it, as boxes in sheet millimetres (x right, y up) with title, detail number, scale and the view index for apply_view. With show, the sheet opens in its tab in the window.",
             json!({
                 "sheet": { "type": ["integer", "string"], "description": "Index, sheet number or name" },
@@ -529,7 +576,7 @@ pub fn tools() -> Vec<Value> {
             json!({ "ids": { "type": "array", "items": { "type": ["integer", "string"] } } }), &[], false),
         tool("show_all_elements", "Show every element hidden with hide_elements or isolate_elements; layer and model switches stay as they are.",
             json!({}), &[], false),
-        tool("undo", "Undo the last change of what is shown: hidden elements, layer and model switches.",
+        tool("undo", "Undo the last step: of the modelled project (each command that changes it is one step), or of what is shown (hidden elements, layer and model switches). undone says whether there was one.",
             json!({}), &[], false),
         tool("redo", "Redo what undo took back.",
             json!({}), &[], false),
@@ -633,9 +680,9 @@ pub fn tools() -> Vec<Value> {
             }), &[], false),
         tool("drawings", "The 2D views and the sheets of the window, and the tools that mark a 2D view. action list (default) gives the levels, the floor plans, the sections, the sheets with the views on them, what is shown (3d, plan, section or sheet) and the tool that is on. new_plan (level: its name or path) makes a floor plan of a level and shows it; new_section (from, to: [x, y] in metres of the model) a section between two points; new_sheet (name) a sheet; format changes the open plan or section (scale denominator including placed copies, cut_mm, beyond_mm, text_mm for new notes, hatched, grids). place (sheet, view; optional screen [x,y,width,height] in logical pixels of the open sheet canvas; arrange: false keeps the places) puts a view on a sheet; arrange (sheet) lays its views out; dimensions (view) gives a floor plan or a section its usual dimensions: over all, and between its grid lines or levels; dimension (view, points: [[x, y], ...] in metres of the view, or a list of those) puts dimension lines through those points; text (view, at, text) puts a text; open (name) shows a view or a sheet; show_3d goes back to the 3D view; remove (name) takes a view or a sheet away. tool (tool: none, dimension, text, tag, tag_all, coordinate or level; text: the wording of a text; tag_type) switches a tool on for the clicks in the view: dimensions and texts on a 2D view or a sheet, tags and coordinates on a floor plan, level marks on a section. No tool goes on while the 3D view shows. tag (at: [x, y] in metres of the model; all: every element of that class on the storey; tag_type) puts a tag by the element at that point of the floor plan that shows, an element of a model that was read too, and says how many it made (tagged) and what they say (says). export gives the views, the sheets and what marks them as the nodes an IFCX file keeps them in (nodes); import (nodes) takes them over again, except the views the window has already: a floor plan finds its level by name, so the models come first. write (format: pdf, svg, dxf, dwg, png or ifccad; name: a view or a sheet to show first) gives the sheet or the view that shows as a file: its name and its bytes in base64 (file).", json!({ "action": { "type": "string" }, "nodes": { "type": "array", "items": { "type": "object" } }, "format": { "type": "string" }, "level": { "type": "string" }, "name": { "type": "string" }, "from": { "type": "array", "items": { "type": "number" } }, "to": { "type": "array", "items": { "type": "number" } }, "sheet": { "type": "string" }, "view": { "type": "string" }, "points": { "type": "array", "items": { "type": "array" } }, "agent": { "type": "string" }, "arrange": { "type": "boolean" }, "screen": { "type": "array", "items": { "type": "number" } }, "scale": { "type": "number" }, "cut_mm": { "type": "number" }, "beyond_mm": { "type": "number" }, "text_mm": { "type": "number" }, "hatched": { "type": "boolean" }, "grids": { "type": "boolean" }, "tool": { "type": "string" }, "text": { "type": "string" }, "tag_type": { "type": "string" }, "at": { "type": "array", "items": { "type": "number" } }, "all": { "type": "boolean" } }), &[], false),
         tool("surface_patterns", "The patterns materials show on their surfaces in the 3D view, as lines on the model: the joints of brickwork, the boards of a cladding. set is an object from the name of a material to its pattern, { line: [r, g, b], grids: [{ angle (radians), origin: [x, y], shift, offset, dashes }] } in metres on the surface, as a Revit file has the surface patterns of its materials; it replaces the patterns. A layer of the model takes the pattern of the material it is named after. clear takes the patterns away, on: false hides them. The answer says which materials drew on which layers, how many lines, whether they were cut off at the most the view draws, and the names of the layers of the model.", json!({ "set": { "type": "object" }, "clear": { "type": "boolean" }, "on": { "type": "boolean" } }), &[], false),
-        tool("groups", "The Modeller: the groups and assemblies of the modelled project. A group is a set of elements picked, moved and copied as one; a group that is an assembly has a mark no other has (A1, A2, ...). action: list (without one); make (elements: ids of modelled elements, name); add and remove (group, elements); ungroup, select and drawing (group: the drawing is a plan and two sections of the group alone with their dimensions on a sheet); rename (group, name); assembly (group, on); mark (group, mark); origin (group, at: [x, y, z] in metres, or null for its middle: the point its gizmo stands at and it turns about); turn (group, axis: x, y or z, degrees, about its origin). Each is one undo step. Returns the groups with their ids, names, elements, marks and origins.", json!({ "action": { "type": "string" }, "group": { "type": "integer" }, "elements": { "type": "array", "items": { "type": "integer" } }, "name": { "type": "string" }, "on": { "type": "boolean" }, "mark": { "type": "string" }, "at": { "type": ["array", "null"], "items": { "type": "number" } }, "axis": { "type": "string", "enum": ["x", "y", "z"] }, "degrees": { "type": "number" } }), &[], false),
+        tool("groups", "The Modeller: the groups and assemblies of the modelled project. A group is a set of elements picked, moved and copied as one; a group that is an assembly has a mark no other has (A1, A2, ...). action: list (without one); make (elements: ids of modelled elements, name); add and remove (group, elements); ungroup, select and drawing (group: the drawing is a plan and two sections of the group alone with their dimensions on a sheet); rename (group, name); assembly (group, on); mark (group, mark); origin (group, at: [x, y, z] in metres, or null for its middle: the point its gizmo stands at and it turns about); turn (group, axis: x, y or z, degrees, about its origin). Each is one undo step. Returns the groups with their ids, names, elements, marks and origins.", paging(json!({ "action": { "type": "string" }, "group": { "type": "integer" }, "elements": { "type": "array", "items": { "type": "integer" } }, "name": { "type": "string" }, "on": { "type": "boolean" }, "mark": { "type": "string" }, "at": { "type": ["array", "null"], "items": { "type": "number" } }, "axis": { "type": "string", "enum": ["x", "y", "z"] }, "degrees": { "type": "number" } }), 200, 1000), &[], false),
         tool("numbering", "Number elements by a rule, in the order they stand in the building. action: list (without one: the numberings the modelled project keeps); preview (what each element has and would get, and the marks that would occur twice; works for any file); apply (write the marks into the elements of the modelled project, one undo step); keep (with a name) and remove (name). The rule is given as rule, else the one kept under name, else the usual one (Door-1). rule: { classes: [\"IfcDoor\"] (none: every class), order: [{ axis: 0, 1 or 2, down, tolerance in metres: what differs less is on one row }], place: middle, low or high, parts: [{ kind: text, text } | { kind: value, field: class, type, level, name, material or group, keep: first characters } | { kind: counter, start, step, width, digits: number, capitals or letters, per: [fields it starts again for] }], target: mark or name, clear_others, equal: equal elements of the modelled project share one mark }. elements: ids to number (none: all); shown: only what is in sight.", json!({ "action": { "type": "string" }, "name": { "type": "string" }, "rule": { "type": "object" }, "elements": { "type": "array", "items": { "type": "integer" } }, "shown": { "type": "boolean" } }), &[], false),
-        tool("openings", "The Modeller: openings (sparingen) in walls and level floors as elements of their own, each with a width, a height (in a floor: its length in plan), a sill, a length (the thickness of its wall or floor) and a draft: how much further out each side lies at its wide face than at its narrow one, so that its mould comes out. action: list (without one); place (wall: the id of a wall, along: from its start to the middle of the opening, width, height, sill: above the wall's base; or floor: the id of a level slab, x and y: the middle of the opening in metres, width, height; round: true makes a round one, its width is its diameter); around (elements: ids of doors and windows: an opening for each, which follows it when it is moved or changed; clearance: the space round it); set (elements: ids of openings; width, height, round, draft, wide, clearance, around: the id of a door or window to follow, or null to let go of it; around a frame its width, height and place come from that frame). wide: outside (the wall's right side) or inside, in a floor top or underside: the face it is widest at. All sizes in mm. Each action is one undo step. Returns the openings, with the walls or floors each is cut in.", json!({ "action": { "type": "string" }, "wall": { "type": "integer" }, "floor": { "type": "integer" }, "x": { "type": "number" }, "y": { "type": "number" }, "round": { "type": "boolean" }, "along": { "type": "number" }, "sill": { "type": "number" }, "width": { "type": "number" }, "height": { "type": "number" }, "draft": { "type": "number" }, "wide": { "type": "string", "enum": ["outside", "inside", "top", "underside"] }, "clearance": { "type": "number" }, "around": { "type": ["integer", "null"] }, "elements": { "type": "array", "items": { "type": "integer" } } }), &[], false),
+        tool("openings", "The Modeller: openings (sparingen) in walls and level floors as elements of their own, each with a width, a height (in a floor: its length in plan), a sill, a length (the thickness of its wall or floor) and a draft: how much further out each side lies at its wide face than at its narrow one, so that its mould comes out. action: list (without one); place (wall: the id of a wall, along: from its start to the middle of the opening, width, height, sill: above the wall's base; or floor: the id of a level slab, x and y: the middle of the opening in metres, width, height; round: true makes a round one, its width is its diameter); around (elements: ids of doors and windows: an opening for each, which follows it when it is moved or changed; clearance: the space round it); set (elements: ids of openings; width, height, round, draft, wide, clearance, around: the id of a door or window to follow, or null to let go of it; around a frame its width, height and place come from that frame). wide: outside (the wall's right side) or inside, in a floor top or underside: the face it is widest at. All sizes in mm. Each action is one undo step. Returns the openings, with the walls or floors each is cut in.", paging(json!({ "action": { "type": "string" }, "wall": { "type": "integer" }, "floor": { "type": "integer" }, "x": { "type": "number" }, "y": { "type": "number" }, "round": { "type": "boolean" }, "along": { "type": "number" }, "sill": { "type": "number" }, "width": { "type": "number" }, "height": { "type": "number" }, "draft": { "type": "number" }, "wide": { "type": "string", "enum": ["outside", "inside", "top", "underside"] }, "clearance": { "type": "number" }, "around": { "type": ["integer", "null"] }, "elements": { "type": "array", "items": { "type": "integer" } } }), 200, 1000), &[], false),
         tool("reinforce", "The Modeller: give slabs and walls of the modelled project their nets, or with on: false take them away, in one undo step. elements: the ids of the modelled elements. cover in mm, and bottom and top as [diameter, spacing] in mm; top: null for one net only (a wall's bottom net is the one in its left face). What is not given stays as the element has it; an element without nets gets the usual ones. starters: { diameter, spacing, up, in, side: left or right } in mm gives the walls among the elements L-shaped starter bars along their foot (a leg of up in the wall, a leg of in in the slab they stand on, pointing to the given side of the wall seen from its start to its end; without side: towards the slab, else left; sort: starter-net when they come as a welded net); hairpins: { diameter, spacing, leg } in mm gives them hairpins over their head with a leg down each face. Returns how many were changed and which ids were no slab or wall.", json!({ "elements": { "type": "array", "items": { "type": "integer" } }, "on": { "type": "boolean" }, "starters": { "type": "object" }, "hairpins": { "type": "object" }, "cover": { "type": "number" }, "bottom": { "type": "array", "items": { "type": "number" } }, "top": { "type": ["array", "null"], "items": { "type": "number" } } }), &["elements"], false),
         tool("construction_aids", "What building the foundation needs beside the foundation itself, made from the piles and the footings in sight as a model of its own: the length each pile is driven over its head, its starter bars, the reinforcement cage of each footing beam and the formwork around each footing. cages is the standard of the project: a list of { name, width, top: [how many, diameter], bottom: [how many, diameter], flank: [how many, diameter], stirrups: [diameter, spacing] } in mm; a beam takes the cage of its width, else the first. cover, overlength, starters and formwork (mm) and name (the file's name) are optional. Beside the foundation stand the machines of the site (pile rig, excavator, trucks, truck mixer, concrete pump, mobile crane), each an element per colour under the machine's name; equipment: false leaves them out, aids: false leaves out what is made of the piles and footings (the machines then come as a model of their own). machines says where a machine stands, by its name: { at: [x, y], turned } in metres and degrees; the answer's stands says where each stands, ground on what level. objects is what else stands on the site: { name, outline: [[x, y], ...], height, colour: [r, g, b] }. piles and footings are the words an element is known by as one or the other, in its class, its name or its layer (a minus before a word: not those); without them the classes IfcPile and IfcFooting and the usual words. The answer holds text, the IFCX file of what was made (to keep and open as a model), and how many piles, footings, cages, bars and formworks there are.", json!({ "cages": { "type": "array", "items": { "type": "object" } }, "cover": { "type": "number" }, "overlength": { "type": "number" }, "starters": { "type": "number" }, "formwork": { "type": "number" }, "name": { "type": "string" }, "equipment": { "type": "boolean" }, "aids": { "type": "boolean" }, "machines": { "type": "object" }, "objects": { "type": "array", "items": { "type": "object" } }, "piles": { "type": "array", "items": { "type": "string" } }, "footings": { "type": "array", "items": { "type": "string" } } }), &[], false),
         tool("remarks", "Pins remarks in the 3D view, each at its place in the model with its number and the start of its text: set is the list that replaces the pins ({ at: [x, y, z], number, text, done, open }; done draws it faint, open larger with more of its text), clear: true takes them away; without either the pins are listed.", json!({ "set": { "type": "array", "items": { "type": "object", "properties": { "at": { "type": "array", "items": { "type": "number" } }, "number": { "type": "string" }, "text": { "type": "string" }, "done": { "type": "boolean" }, "open": { "type": "boolean" } }, "required": ["at"] } }, "clear": { "type": "boolean" } }), &[], false),
@@ -851,8 +898,8 @@ pub fn tools() -> Vec<Value> {
         tool("collab_check", "Check the open IFC models on the rule set in use (IDS, model checks, BIM basis ILS, rooms/doors/escape routes/fire when on) and wait for the outcome: per model and per rule passed, failed or not checkable, with counts. class (codes or names of the rule set's classifications: 21, 5*) holds the findings to its elements: in_class says how many of a rule are; an empty text takes the filter off.", json!({ "class": { "type": "string" } }), &[], false),
         tool("collab_server", "The project's issues on a BCF server (the open BCF API of buildingSMART, 2.1 or 3.0). set names the server (base: its address up to /bcf, token: the person's bearer token, project: its id or name, the first when left out) and brings the issues here and there to the same; sync does that again; off lets the server go. Topics, comments and viewpoints with their pictures go both ways; of an issue both changed the last change stands.",
             json!({ "action": { "type": "string", "enum": ["set", "sync", "off"] }, "base": { "type": "string" }, "token": { "type": "string" }, "project": { "type": "string" } }), &[], false),
-        tool("collab_house", "The house the PDF reports are in the style of: the firm's name beside the logo, the colour of the bars and lines (#RRGGBB), and a logo file (SVG, PNG or JPEG; null for none). What is left empty follows the project's house style. Kept between sessions. Returns what is set.",
-            json!({ "company": { "type": "string" }, "accent": { "type": "string" }, "logo": { "type": ["string", "null"] } }), &[], false),
+        tool("collab_house", "The house the PDF reports are in the style of: the firm's name beside the logo, the colour of the bars and lines (#RRGGBB), and a logo file (SVG, PNG or JPEG; null for none). What is left empty follows the project's house style. Kept between sessions. brand gives the project the house style of an office: a brand.yaml, or the folder it is in with its logo; its name, colours, typefaces and logo go into the reports, the sheets and the saved project. Returns what is set.",
+            json!({ "brand": { "type": "string", "description": "A brand.yaml or the folder it is in" }, "company": { "type": "string" }, "accent": { "type": "string" }, "logo": { "type": ["string", "null"] } }), &[], false),
         tool("collab_share", "Share the project through a folder (a network drive or a synced folder): the issues, each as a BCF file of its own, and the decisions on clashes. set names the folder and syncs, sync brings both sides to the same (the last change of an issue stands, with the comments of both), off stops sharing.",
             json!({ "action": { "type": "string", "enum": ["set", "sync", "off"] }, "folder": { "type": "string" } }), &[], false),
         tool("collab_cloud", "A point cloud against the model (both open together): the distance of each point to the model's surfaces. Colours the points (green within the tolerance, red at twice it, grey with no surface within half a metre) and answers with the counts, the mean and worst distance and the places where the most points are off. action off gives the cloud its own colours back.",
@@ -983,24 +1030,6 @@ fn call_tool(call: &mut Call, name: &str, args: &Value) -> Value {
             json!({ "content": content, "isError": false })
         }
         Err(e) => json!({ "content": [{ "type": "text", "text": e }], "isError": true }),
-    }
-}
-
-/// Serves MCP over the standard input and output, a message a line, until the input ends.
-#[allow(dead_code)] // (the viewer serves it over HTTP)
-pub fn over_stdio(names: Names, call: &mut Call) {
-    use std::io::{BufRead, Write};
-    let mut out = std::io::stdout();
-    for line in std::io::stdin().lock().lines() {
-        let Ok(line) = line else { break };
-        if line.trim().is_empty() {
-            continue;
-        }
-        if let Some(answer) = handle_text(&line, names, call) {
-            if out.write_all(format!("{answer}\n").as_bytes()).and_then(|_| out.flush()).is_err() {
-                break;
-            }
-        }
     }
 }
 
@@ -1547,15 +1576,42 @@ mod tests {
     }
 
     #[test]
+    fn a_value_of_the_wrong_kind_and_a_missing_one_are_refused_before_anything_runs() {
+        let mut ran = 0;
+        let mut call = |_: &str, _: &Value, _: Duration| { ran += 1; Ok(json!({})) };
+        for (id, params, said) in [
+            ("element.get", json!({}), "id is required"),
+            ("file.open", json!({ "path": 5 }), "path is a string"),
+            ("opening.manage", json!({ "action": "set", "elements": ["window"] }), "elements"),
+            ("opening.manage", json!({ "action": "set", "round": "yes" }), "round is a boolean"),
+            ("element.find", json!({ "limit": "ten" }), "limit"),
+        ] {
+            let done = run_list(&mut call, &json!({ "commands": [{ "id": "document.inspect" }, { "id": id, "params": params }] }));
+            let why = done["error"].as_str().unwrap_or_default();
+            assert!(why.starts_with("command 2") && why.contains(said) && why.contains("Nothing was run"), "{id} {params}: {done}");
+        }
+        // one of several kinds, and nothing given, are right
+        for (id, params) in [("get_element", json!({ "id": "12" })), ("get_element", json!({ "id": 12 })), ("find_elements", json!({ "text": null }))] {
+            assert_eq!(refused(&command_of(id).unwrap(), id, &params), None, "{id} {params}");
+        }
+        assert_eq!(ran, 0);
+        // the app itself is told by the kinds alone: a command says itself what it misses
+        assert_eq!((mistyped("get_element", &json!({})), mistyped("openings", &json!({ "action": "nope", "_later": 1 }))), (None, None));
+        assert!(mistyped("openings", &json!({ "elements": [1, "a"] })).is_some());
+    }
+
+    #[test]
     fn a_search_gives_the_best_first_and_no_more_than_asked() {
         let ids = |v: &Value| v["commands"].as_array().unwrap().iter().map(|c| c["id"].as_str().unwrap().to_string()).collect::<Vec<_>>();
         // a word of the name goes before one of the explanation, and not every word has to fit
         assert_eq!(ids(&list_commands(&json!({ "search": "edit.undo" })))[0], "edit.undo");
         assert_eq!(ids(&list_commands(&json!({ "search": "zzz screenshot" })))[0], "app.screenshot");
-        let many = list_commands(&json!({ "search": "the" }));
+        // (words as "the" say nothing of a command, one as "model" is said of many)
+        assert!(ids(&list_commands(&json!({ "search": "the" }))).is_empty());
+        let many = list_commands(&json!({ "search": "model" }));
         assert_eq!(ids(&many).len(), 20);
         assert!(many["total"].as_u64().unwrap() > 20);
-        assert_eq!(ids(&list_commands(&json!({ "search": "the", "max": 3 }))).len(), 3);
+        assert_eq!(ids(&list_commands(&json!({ "search": "model", "max": 3 }))).len(), 3);
         // the words people use beside those of the command
         for (search, best) in [("video", "app.show"), ("rebar", "model.reinforce"), ("collision", "clash.manage"), ("storey height", "model.level"), ("unhide", "element.showAll")] {
             assert_eq!(ids(&list_commands(&json!({ "search": search })))[0], best, "{search}");
@@ -1580,6 +1636,9 @@ mod tests {
         let answer = handle(&ask(json!([{ "id": "file.open", "params": { "path": "a.ifcx" } }, { "id": "model.level" }, { "id": "model.add" }, { "id": "app.screenshot" }, { "id": "model.list" }])), Names::Commands, &mut call).unwrap();
         let content = answer["result"]["content"].as_array().unwrap();
         assert_eq!((content[0]["type"].as_str(), content[1]["type"].as_str(), answer["result"]["isError"].as_bool()), (Some("image"), Some("text"), Some(false)));
+        // a command of the group that is none of the list goes by itself
+        let own = handle(&ask(json!([{ "id": "model.reinforce", "params": { "elements": [1] } }])), Names::Commands, &mut |cmd: &str, _: &Value, _: Duration| Ok(json!({ "ran": cmd }))).unwrap();
+        assert!(own["result"]["content"][0]["text"].as_str().unwrap().contains("\"ran\":\"reinforce\""), "{own}");
         // a wrong name stops the list before anything runs
         let wrong = handle(&ask(json!([{ "id": "model.add" }, { "id": "nope" }])), Names::Commands, &mut call).unwrap();
         assert_eq!(wrong["result"]["isError"], true);

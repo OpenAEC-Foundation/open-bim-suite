@@ -87,9 +87,14 @@ when the call was wrong, and then nothing was run. An existing `--out` is replac
 
 A command has one fixed name, `group.name`: `file.open`, `model.add`, `element.find`,
 `drawing.manage`, `clash.manage`. A parameter a command does not know is refused, with those it
-takes. A modelling command may have `"as": "walls"`; later ones name what it made as `"$walls"`
-(all) or `"$walls.0"` (the first). `model.run` takes a list of modelling commands, which go into the
-model together and are one step to take back.
+takes, and so is a value of the wrong kind. A modelling command may have `"as": "walls"`; later ones
+name what it made as `"$walls"` (all) or `"$walls.0"` (the first).
+
+Every command is one step to take back (`edit.undo`), and one that is refused leaves the project as
+it was. `model.run` takes a list of modelling commands, which go into the model together: they are
+one step, and when one is refused none of them stays. Modelling commands given one by one are a step
+each; what they made is shown once, when something else is asked or nothing follows for a moment, so
+a row of them is not shown anew for each.
 
 ## For an AI assistant
 

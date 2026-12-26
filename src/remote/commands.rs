@@ -233,6 +233,11 @@ pub fn plain(id: &str) -> Option<&'static str> {
     NAMES.iter().find(|(name, _)| *name == id).map(|(_, plain)| *plain)
 }
 
+/// How command `plain` is called by who asks for it: by its fixed name.
+pub fn said(plain: &str) -> &str {
+    NAMES.iter().find(|(_, name)| *name == plain).map_or(plain, |(id, _)| id)
+}
+
 /// The fixed name of a button as a command: `file.save-as` is `file.saveAs`. A name begins with a
 /// letter: `view.3d` is `view.view3d`.
 pub fn of_button(id: &str) -> String {
@@ -460,6 +465,20 @@ mod tests {
         let of = |id: &str| all.iter().find(|c| c.id == id).unwrap();
         assert!(!of("document.inspect").changes && of("file.save").changes && of("model.add").changes && !of("model.list").changes);
         assert_eq!((plain("file.save"), plain("model.add"), plain("clash.manage")), (Some("save_file"), None, Some("collab_clashes")));
+    }
+
+    #[test]
+    fn no_command_needs_the_window() {
+        // the suite draws its window without a screen too, so every command works in a session of
+        // its own; one that does need the open app may only be about the screen itself, and says so
+        let all = list();
+        let needs: Vec<&str> = all.iter().filter(|c| c.needs_app && !["ui.", "pointer.", "app."].iter().any(|g| c.id.starts_with(g))).map(|c| c.id.as_str()).collect();
+        assert!(needs.is_empty(), "{needs:?}");
+        // an assistant that reaches the app itself is told the same
+        for told in mcp::catalog(None) {
+            let command = all.iter().find(|c| told["id"] == c.id.as_str());
+            assert_eq!(command.map(|c| c.needs_app), told["needsApp"].as_bool(), "{}", told["id"]);
+        }
     }
 
     #[test]

@@ -49,6 +49,52 @@ fn every_file_a_command_names_is_held_to_the_work_folder() {
 }
 
 #[test]
+fn a_line_of_a_client_ends_and_is_no_longer_than_the_program_holds() {
+    let mut read = std::io::Cursor::new(b"{\"a\":1}\n\n{\"b\":2}".to_vec());
+    let next = |read: &mut std::io::Cursor<Vec<u8>>| next_line(read, 10).map(|l| l.map(|l| l.trim().to_string()));
+    assert_eq!([next(&mut read), next(&mut read), next(&mut read), next(&mut read)], [Some(Ok("{\"a\":1}".into())), Some(Ok(String::new())), Some(Ok("{\"b\":2}".into())), None]);
+    assert!(next(&mut std::io::Cursor::new(vec![b'x'; 5000])).unwrap().unwrap_err().contains("at most"));
+    assert!(next(&mut std::io::Cursor::new(vec![0xff, 0xfe, b'\n'])).unwrap().is_err());
+}
+
+#[test]
+fn a_long_list_comes_a_page_at_a_time() {
+    let whole = json!({ "count": 450, "sheets": (0..450).collect::<Vec<_>>() });
+    let first = paged_in(whole.clone(), "sheets", &json!({}));
+    assert_eq!((first["sheets"].as_array().unwrap().len(), &first["total"], &first["truncated"], &first["count"]), (200, &json!(450), &json!(true), &json!(450)));
+    let last = paged_in(whole, "sheets", &json!({ "offset": 400, "limit": 100 }));
+    assert_eq!((last["sheets"].as_array().unwrap().len(), &last["sheets"][0], &last["truncated"]), (50, &json!(400), &json!(false)));
+}
+
+#[cfg(feature = "validator")]
+#[test]
+fn a_command_gives_the_project_the_house_style_of_an_office_from_its_folder() {
+    let dir = std::env::temp_dir().join(format!("o3v-brand-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("office")).unwrap();
+    std::fs::write(dir.join("outside.png"), [1, 2, 3]).unwrap();
+    std::fs::write(dir.join("office/logo.png"), [1, 2, 3]).unwrap();
+    let brand = |logo: &str| format!("brand:\n  name: \"An Office\"\ncolors:\n  primary: \"#40124A\"\nfonts:\n  heading: \"Inter\"\nlogos:\n  main: \"{logo}\"\n");
+    let folder = dir.join("office").to_string_lossy().into_owned();
+    let mut app = app();
+    assert!(run(&mut app, "collab_house", json!({ "brand": folder })).unwrap_err().contains("no brand.yaml"));
+    // a logo elsewhere on the disk is not taken along
+    std::fs::write(dir.join("office/brand.yaml"), brand("../outside.png")).unwrap();
+    let told = run(&mut app, "collab_house", json!({ "brand": folder })).unwrap();
+    assert_eq!((told["project_style"]["company"].as_str(), told["project_style"]["logo"].as_bool()), (Some("An Office"), Some(false)), "{told}");
+    // the one beside it is, by the folder or by the file
+    std::fs::write(dir.join("office/brand.yaml"), brand("logo.png")).unwrap();
+    let told = run(&mut app, "collab_house", json!({ "brand": dir.join("office/brand.yaml").to_string_lossy() })).unwrap();
+    assert_eq!(told["project_style"]["logo"], true, "{told}");
+    assert_eq!(app.house.colour("primary"), Some([0x40, 0x12, 0x4a]));
+    // what is refused with it leaves the style as it was
+    let was = app.house.clone();
+    std::fs::write(dir.join("office/brand.yaml"), brand("logo.png").replace("An Office", "Another")).unwrap();
+    assert!(run(&mut app, "collab_house", json!({ "brand": folder, "accent": "blue" })).unwrap_err().contains("#RRGGBB"));
+    assert!(app.house == was);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn gis_requests_require_a_location_and_schedule_a_single_fetch() {
     let mut app = app();
     assert!(run(&mut app, "load_map", json!({})).is_err());
