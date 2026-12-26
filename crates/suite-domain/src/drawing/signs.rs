@@ -606,6 +606,41 @@ impl Document {
     }
 }
 
+impl Document {
+    /// Shows the grid lines or levels `names` on view `path` too, where it names those it shows.
+    pub fn show_lines(&mut self, path: &str, names: &[String]) -> bool {
+        self.change_look(path, |look| {
+            let Some(shown) = look.get_mut("show").and_then(Value::as_array_mut) else { return };
+            for name in names {
+                if !shown.iter().any(|n| n.as_str() == Some(name)) {
+                    shown.push(name.as_str().into());
+                }
+            }
+        })
+    }
+
+    /// Grid line or level `old` is called `new` now: every view that names it, for whether it
+    /// shows, how far it runs or where its bubble is, goes with it.
+    pub fn rename_line(&mut self, old: &str, new: &str) {
+        let views: Vec<String> = self.plans().iter().map(|p| p.path.clone()).chain(self.sections().iter().map(|s| s.path.clone())).collect();
+        for view in views {
+            self.change_look(&view, |look| {
+                for name in look.get_mut("show").and_then(Value::as_array_mut).into_iter().flatten() {
+                    if name.as_str() == Some(old) {
+                        *name = new.into();
+                    }
+                }
+                for kept in ["/runs", "/heads", "/level/colors"] {
+                    let Some(of) = look.pointer_mut(kept).and_then(Value::as_object_mut) else { continue };
+                    if let Some(v) = of.remove(old) {
+                        of.insert(new.to_string(), v);
+                    }
+                }
+            });
+        }
+    }
+}
+
 /// The object `key` of `look`, made when it is none.
 fn entry<'a>(look: &'a mut Value, key: &str) -> &'a mut Value {
     let v = &mut look[key];

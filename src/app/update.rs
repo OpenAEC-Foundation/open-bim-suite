@@ -52,6 +52,9 @@ pub impl App {
             self.keep_ties();
             self.keep_dimensions();
         }
+        if self.modeller.touched && !shown && !self.moving() {
+            self.keep_named_lines();
+        }
         self.share_dependent_views();
         // a step that changed the modelled elements can be taken back
         self.keep_model_history();

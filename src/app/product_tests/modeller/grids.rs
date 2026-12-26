@@ -827,3 +827,53 @@ fn selected_grid_bubble_renames_only_its_line_and_respects_locks() {
     assert!(app.modeller.grid_name_edit.is_none());
     assert!(matches!(app.modeller.refusal, Some(bim_core::Refusal::Locked)));
 }
+
+/// The grid lines and levels drawn on view `path`.
+fn drawn_on(app: &crate::app::App, path: &str) -> Vec<String> {
+    crate::signs::runs(&app.document, path, &app.view_datums(path)).into_iter().map(|r| r.name).collect()
+}
+
+#[test]
+fn a_grid_line_drawn_on_a_plan_that_names_its_grid_lines_shows_there_and_undo_takes_both_back() {
+    let mut app = grid_plan();
+    // a second plan, which names its grid lines too
+    app.document.add_level("Level 1", 3.0).unwrap();
+    let view = app.shown_view().unwrap().to_string();
+    let other = app.document.levels()[1].path.clone();
+    let other = app.document.plans().iter().find(|p| p.level == other).unwrap().path.clone();
+    let look = serde_json::json!({ "look": { "show": ["1", "2"], "heads": { "2": "low" } } });
+    assert!(app.document.set_view_presentation(&view, look.clone()) && app.document.set_view_presentation(&other, look));
+    app.settle_modelled();
+    assert_eq!(drawn_on(&app, &view), ["1", "2"]);
+    let _ = app.update(Message::GridTool);
+    let (w, h) = app.viewport_size;
+    for y in [-1.0, 4.0] {
+        let at = app.on_screen(glam::DVec3::new(6.5, y, 0.0), w, h).unwrap();
+        plan_click(&mut app, at);
+    }
+    let _ = app.update(Message::Escape);
+    assert_eq!(names(&app), ["1", "2", "3", "4"]);
+    assert_eq!(drawn_on(&app, &view), ["1", "2", "4"], "the new line shows where it was drawn");
+    assert_eq!(drawn_on(&app, &other), ["1", "2"], "the other plan keeps its choice");
+    let _ = app.update(Message::Undo);
+    assert_eq!(names(&app), ["1", "2", "3"]);
+    assert!(!app.modeller.history.can_undo(), "it was one step");
+    assert_eq!(app.document.view_presentation(&view)["look"]["show"], serde_json::json!(["1", "2"]), "one step takes the line and its place back");
+    let _ = app.update(Message::Redo);
+    assert_eq!(drawn_on(&app, &view), ["1", "2", "4"]);
+}
+
+#[test]
+fn a_grid_line_given_another_name_keeps_its_place_on_the_views_that_name_it() {
+    let mut app = grid_plan();
+    let view = app.shown_view().unwrap().to_string();
+    assert!(app.document.set_view_presentation(&view, serde_json::json!({ "look": { "show": ["1", "2"], "heads": { "2": "low" } } })));
+    app.settle_modelled();
+    app.pick_grid(Some(1));
+    type_name(&mut app, "2a");
+    assert_eq!(names(&app), ["1", "2a", "3"]);
+    assert_eq!(drawn_on(&app, &view), ["1", "2a"]);
+    assert_eq!(app.document.view_presentation(&view)["look"]["heads"], serde_json::json!({ "2a": "low" }));
+    let _ = app.update(Message::Undo);
+    assert_eq!(drawn_on(&app, &view), ["1", "2"], "the name and its place are one step");
+}
