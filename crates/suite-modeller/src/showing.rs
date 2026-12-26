@@ -185,6 +185,9 @@ pub impl App {
             let (a, b) = (layers(&whole), layers(&made));
             assert!(a.len() == b.len() && a.iter().zip(&b).all(|(a, b)| same(a, b)) && whole.props == made.props && whole.parts == made.parts && whole.assemblies == made.assemblies && whole.bars == made.bars && whole.symbolised == made.symbolised, "the model shown after a change is not the model made anew");
         }
+        // the rooms its walls close in, which the project below asks for
+        drop(self.closed_in());
+        steps.done("rooms");
         let built = self.built_project(made, &levels);
         steps.done("project");
         let built = Arc::new(built);
@@ -284,7 +287,18 @@ pub impl App {
     fn built_project(&mut self, made: ViewerLayers, levels: &[(String, String)]) -> Model {
         let ViewerLayers { mut layers, mut props, parts, assemblies, bars, symbolised } = made;
         // the spaces its walls close in stand beside its elements, on a layer of their own
-        layers.extend(spaces::space_layer(&self.spaces(), levels).map(|l| Model::ready(l, &mut props)));
+        // (kept while they stay as they are, so what is made of the layer stays too)
+        let same = self.modeller.kept.spaces.as_ref().is_some_and(|kept| kept.of == *self.closed_in() && kept.rooms == self.modeller.rooms && kept.word == self.modeller.space_word && kept.levels == levels);
+        if !same {
+            let mut said = Default::default();
+            let ready = spaces::space_layer(&self.spaces(), levels).map(|l| Model::ready(l, &mut said)).unwrap_or_default();
+            let of = self.closed_in().to_vec();
+            self.modeller.kept.spaces = Some(crate::app::kinds::modeller::base::KeptSpaces { of, rooms: self.modeller.rooms.clone(), word: self.modeller.space_word, levels: levels.to_vec(), ready, props: said });
+        }
+        if let Some(kept) = self.modeller.kept.spaces.as_ref().filter(|kept| !kept.props.is_empty()) {
+            layers.push(kept.ready.clone());
+            props.extend(kept.props.iter().map(|(id, said)| (*id, said.clone())));
+        }
         let mut built = Model::of_ready(PathBuf::from("model.ifcx"), "IFCX", layers, props);
         // the phases, for a film of the building
         if !self.document.phases().is_empty() {

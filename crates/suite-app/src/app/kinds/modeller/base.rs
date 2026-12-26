@@ -81,12 +81,8 @@ pub struct Modeller {
     /// The point a click stands for when it was given in metres and not by the cursor
     /// (see `place_model_point`).
     pub exact: Option<DVec3>,
-    /// The regions the walls of each level close in, as last found: the walls they were found
-    /// for and the regions (see `spaces`).
-    pub regions: std::cell::RefCell<Vec<(Vec<crate::app::kinds::modeller::spaces::Bound>, Vec<Vec<DVec2>>)>>,
-    /// Those of every level with the model they are of: while what closes a room in stays as it
-    /// is, they do too.
-    pub closed_in: std::cell::RefCell<Option<(bim_core::Model, Vec<crate::app::kinds::modeller::spaces::Regions>)>>,
+    /// The regions the walls of each level close in, as last found (see `spaces`).
+    pub closed_in: std::cell::RefCell<crate::app::kinds::modeller::spaces::ClosedIn>,
     /// What was shown of the model the last time: a change makes only what it touches again.
     pub kept: Kept,
     /// The systems of the building services as they are now (see `Model::service_systems`):
@@ -670,10 +666,24 @@ pub struct Kept {
     /// The layers these were put together in: one whose elements all stayed as they are is taken
     /// over as it is.
     pub layers: Vec<KeptLayer>,
+    /// The layer of the spaces, with their properties, and what it was made of.
+    pub spaces: Option<KeptSpaces>,
     /// What follows from the library alone: its nodes in the file, its materials' cut patterns
     /// and the materials of the parts.
     #[allow(clippy::type_complexity)]
     pub of_library: Option<(Vec<serde_json::Value>, std::collections::HashMap<String, crate::hatching::Pattern>, Vec<crate::hatching::PartMaterial>)>,
+}
+
+/// The layer of the spaces as it was made.
+#[derive(Debug, Clone)]
+pub struct KeptSpaces {
+    pub of: Vec<super::spaces::Regions>,
+    /// The names given to spaces, and what one without is called.
+    pub rooms: Vec<super::spaces::Room>,
+    pub word: &'static str,
+    pub levels: Vec<(String, String)>,
+    pub ready: crate::model::Ready,
+    pub props: std::collections::HashMap<u64, String>,
 }
 
 /// A layer of the model shown, and what of it other things point at (their places in the layer).
