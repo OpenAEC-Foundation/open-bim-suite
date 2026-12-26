@@ -10,8 +10,9 @@
 //! axes gives. Elements whose faces lie in one plane (a wall drawn twice, two walls in line that
 //! overlap) have no surface that crosses another; they are found by a point that lies in both.
 //!
-//! The work is in two steps: the boxes of the elements, looked up in a grid of cells, give the pairs that can
-//! clash; for each pair the triangles in the part their boxes share are tested one against one.
+//! The work is in two steps: the boxes of the elements, looked up in a grid of cells, give the
+//! pairs that can clash; for each pair the triangles in the part their boxes share are tested,
+//! each against those near it.
 
 use glam::Vec3;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -285,8 +286,10 @@ pub fn segment_hits(solid: &Solid, p: Vec3, q: Vec3) -> bool {
 const ROUNDING: f32 = 1e-4;
 /// The most ways to measure along how far two elements cross: a round thing has a face every way.
 const WAYS: usize = 40;
-/// How many triangles of each of two elements are tried for a point that lies in both.
+/// How many triangles of each of two elements are tried for a point that lies in both: this many,
+/// or fewer when each is looked for among so many triangles that all take more than `LOOKS`.
 const TRIED: usize = 24;
+const LOOKS: usize = 200_000;
 
 /// The way a triangle faces, along with those known, unless one of them says the same or there
 /// are enough. The axes are left out: the boxes tell those.
@@ -338,31 +341,15 @@ fn middle_in(t: &Triangle, lo: Vec3, hi: Vec3) -> Option<Vec3> {
 /// that far behind a face of one of them lies in both. That holds of faces in one plane (the
 /// surfaces lie on each other there) as well as of an element wholly inside another, also one
 /// that lies flush with a face of it; and not of one that fills an opening. Where, and how far.
-pub fn overlap(a: &Solid, b: &Solid, tolerance: f32) -> Option<(Kind, Vec3, f32)> {
-    let tolerance = tolerance.max(ROUNDING);
+/// `ta` and `tb` are the triangles of each that reach into the box the two share.
+fn overlap(a: &Solid, b: &Solid, ta: &[Triangle], tb: &[Triangle], tolerance: f32) -> Option<(Kind, Vec3, f32)> {
     let (lo, hi) = (a.min.max(b.min), a.max.min(b.max));
-    let shared = (hi - lo).min_element();
-    if shared <= tolerance {
-        return None;
-    }
-    let room = Vec3::splat(ROUNDING);
-    overlap_near(a, b, &within(a, lo - room, hi + room), &within(b, lo - room, hi + room), tolerance)
-}
-
-/// As [`overlap`], with the triangles of each that reach into the box the two share.
-fn overlap_near(a: &Solid, b: &Solid, ta: &[Triangle], tb: &[Triangle], tolerance: f32) -> Option<(Kind, Vec3, f32)> {
-    let (lo, hi) = (a.min.max(b.min), a.max.min(b.max));
-    let mut ways = Vec::new();
-    ta.iter().chain(tb).for_each(|t| add_way(&mut ways, t));
-    let depth = (hi - lo).min_element().min(narrowest(a, b, &ways, false));
-    if depth <= tolerance {
-        return None;
-    }
     // a ray along an edge may miscount: two that say the same do not
     let lies_in = |p: Vec3, solid: &Solid| SKEW.iter().all(|&ray| inside_by(p, solid, ray));
     let (mut sum, mut count) = (Vec3::ZERO, 0);
     for (side, own, other) in [(ta, a, b), (tb, b, a)] {
-        for t in side.iter().step_by(side.len().div_ceil(TRIED).max(1)) {
+        let tried = (LOOKS / other.triangles.len().max(1)).clamp(4, TRIED);
+        for t in side.iter().step_by(side.len().div_ceil(tried).max(1)) {
             let (Some(at), Some(way)) = (middle_in(t, lo, hi), normal(t).try_normalize()) else { continue };
             // the other is on both sides of the face, or on the side its own element is (which
             // side that is, is not certain of every file)
@@ -378,6 +365,12 @@ fn overlap_near(a: &Solid, b: &Solid, ta: &[Triangle], tb: &[Triangle], toleranc
         }
     }
     if count == 0 {
+        return None;
+    }
+    let mut ways = Vec::new();
+    ta.iter().chain(tb).for_each(|t| add_way(&mut ways, t));
+    let depth = (hi - lo).min_element().min(narrowest(a, b, &ways, false));
+    if depth <= tolerance {
         return None;
     }
     for (inner, outer) in [(a, b), (b, a)] {
@@ -446,7 +439,7 @@ const SKEW: [Vec3; 2] = [Vec3::new(0.577_215_7, 0.301_029_99, 0.757_872_1), Vec3
 
 /// Whether a point lies inside a closed mesh: a ray from it crosses the mesh an odd number of
 /// times.
-pub fn inside(p: Vec3, solid: &Solid) -> bool {
+pub(crate) fn inside(p: Vec3, solid: &Solid) -> bool {
     inside_by(p, solid, SKEW[0])
 }
 
@@ -493,8 +486,9 @@ fn hard(a: &Solid, b: &Solid, tolerance: f32) -> Option<(Kind, Vec3, f32, Option
     let (mut sum, mut weight, mut deepest) = (Vec3::ZERO, 0.0f32, 0.0f32);
     let mut ways = Vec::new();
     each_pair(&ta, &tb, 0.0, &mut |s, t, _| {
-        if let Some((at, length, [through, _])) = crossing(s, t) {
-            if through > tolerance && length > 1e-6 {
+        // (faces that end on each other cross by what rounding leaves, and may reach far beside it)
+        if let Some((at, length, [through, least])) = crossing(s, t) {
+            if through > tolerance && least > ROUNDING && length > 1e-6 {
                 sum += at * length;
                 weight += length;
                 deepest = deepest.max(through);
@@ -510,7 +504,7 @@ fn hard(a: &Solid, b: &Solid, tolerance: f32) -> Option<(Kind, Vec3, f32, Option
         return (depth > tolerance).then_some((Kind::Crossing, sum / weight, depth, None));
     }
     // no surface crosses: one may lie inside the other, or on it
-    overlap_near(a, b, &ta, &tb, tolerance).map(|(kind, at, depth)| (kind, at, depth, None))
+    overlap(a, b, &ta, &tb, tolerance).map(|(kind, at, depth)| (kind, at, depth, None))
 }
 
 /// The most pairs of triangles looked at one by one; of more, those near each other are looked
