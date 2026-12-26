@@ -373,9 +373,12 @@ impl Site {
             Route::Version(project, name, n) => {
                 let target = file_of(project, name)?;
                 let file = store.version_file(&target, number(n)?).ok_or(Refused::new(404, "no such version"))?;
-                let reply = Reply::file(&file);
+                let mut reply = Reply::file(&file);
                 // (kept under its number: what it is, is in the name it had)
-                Reply { kind: http::kind_of(Path::new(name.unwrap_or(PROJECT_FILE))), ..reply }.of_others()
+                if reply.status == 200 {
+                    reply.kind = http::kind_of(Path::new(name.unwrap_or(PROJECT_FILE)));
+                }
+                reply.of_others()
             }
             Route::Restore(project, name, n) => Reply::done(Some(store.restore(&file_of(project, name)?, number(n)?, &on, by, may)?)),
             Route::Changes(project) => {

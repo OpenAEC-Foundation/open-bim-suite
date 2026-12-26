@@ -25,17 +25,38 @@ browser, or in the window, they were made in. The models themselves are not chan
 is in the project the next time the page loads. A model you add on the page with **Link model** is
 there until you close it: put it in the folder to keep it. Without projects the page shows a sample.
 
+The platform keeps the versions of what is saved through it, with who and when, a list of what
+changed, and the checks it did. They are in the folder `.platform` beside your projects, so take that
+along in a backup. What somebody else saved while you worked is not written over: a save on an older
+state is refused.
+
 | Setting | Meaning |
 | --- | --- |
 | `--projects DIR`, or `OPEN_BIM_PLATFORM_PROJECTS` | Another folder of projects |
 | `--port N` | Another port than 8771 (without it a free one when 8771 is taken) |
 | `--no-browser` | Do not open the browser |
+| `--address https://bim.example.org` | The address others reach it by, see below |
+| `--add-user NAME --role admin` | Adds a user (`view`, `link` or `admin`), prints the key and ends |
+| `OPEN_BIM_PLATFORM_CHECKER` | The program of the suite that does the checks, when it is not beside this one |
 
-The environment variable works for the window on Windows as well.
+The folder of projects from the environment works for the window on Windows as well.
+
+## For more than one person
+
+1. `open-bim-platform --add-user "Your name" --role admin` prints your key. Keep it: the platform does
+   not. From now on everybody needs a key, also at this computer and in the window.
+2. Add the others in the same way, with the role `view` (looks), `link` (also saves and checks) or
+   `admin` (also manages). The server holds every request to it.
+3. Let a web server on this computer that speaks HTTPS pass requests on to `http://127.0.0.1:8771`,
+   and start with `--address https://bim.example.org --port 8771`. Without users it refuses to.
+
+To go back to a platform without users, close it and take away `.platform/users.json` in the folder
+of projects. Other programs can ask the same as the page: [api.md](api.md#the-server-of-the-bim-platform).
 
 ## What it does not do
 
-- It answers this computer alone: nobody else on the network reaches it. There are no accounts; the
-  three levels of rights on the page are a trial and protect nothing.
+- It answers this computer alone: others reach it only through a web server on this computer, and
+  only when it has users. Until then the levels of rights on the page protect nothing.
+- A user has the same role in every project.
 - Revit files open in the desktop app, not on the page: save them there as IFCX first.
 - The planning and PDF tools of other programs are not included.
