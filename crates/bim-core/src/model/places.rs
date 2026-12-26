@@ -61,7 +61,7 @@ impl<K: Key> PartialEq for Lists<K> {
 impl<K: Key> Lists<K> {
     /// The ids under `key`, in id order.
     pub(super) fn get(&self, key: &K) -> &[ElementId] {
-        self.0.get(key.piece()).and_then(|piece| piece.as_ref()?.get(key)).map_or(&[], |ids| ids)
+        self.0.get(key.piece()).and_then(|piece| piece.as_ref()?.get(key)).map_or(&[][..], |ids| &ids[..])
     }
 
     pub(super) fn keys(&self) -> impl Iterator<Item = &K> {
