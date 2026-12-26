@@ -1,0 +1,276 @@
+#![allow(dead_code)]
+use suite_library::connections::*;
+use crate::app::ext::*;
+use suite_library::{Shelf};
+use crate::app::{App, Message};
+use bim_core::join::{EndPlate, FinPlate};
+use bim_core::ConnectionKind;
+use bim_library::connection::{Between, ConnectionType, Family, Recipe};
+use bim_library::{Lang, Library};
+use openaec_ui::Language;
+
+
+use bim_core::{ConnectionDef, LinearDef, ProfileDef, Shape};
+
+use glam::DVec3;
+
+fn kind_recipe(plate: FinPlate) -> Recipe {
+    recipe(&ConnectionKind::FinPlate(plate)).expect("a recipe")
+}
+
+#[test]
+fn the_library_shows_its_connections_by_family_and_the_pane_the_picked_one() {
+    let mut app = App::default();
+    let p = app.theme.palette();
+    let l = Language::English;
+    let per: Vec<usize> = Family::ALL.iter().map(|family| app.connection_tiles(p, l, &app.library, *family).len()).collect();
+    assert_eq!(per, [26, 2, 0, 1, 0, 4, 0, 13]);
+    app.connection_update(ConnectionMessage::Pick("steel.fin-plate.m20-3".into()));
+    // of another library: its sizes, and the way to take it
+    let other = Library::starter();
+    let mut pane = crate::app::test_ui_of(iced::Size::new(340.0, 900.0), app.connection_pane(p, l, &other, Shelf::General));
+    for shown in ["Fin plate 10 mm, 3 × M20", "steel · two members", "steel.fin-plate.m20-3", "Edge distance", "3 × M20", "350 · with its interfaces to other elements", "28 · main structure", "Take into the project"] {
+        assert!(pane.find(shown).is_ok(), "{shown}");
+    }
+    // of the project: its sizes to type
+    let mut pane = crate::app::test_ui_of(iced::Size::new(340.0, 900.0), app.connection_pane(p, l, &app.library, Shelf::Project));
+    for shown in ["Plate thickness (mm)", "Gap to the face (mm)", "Number of bolts", "Copy", "Remove", "The sizes are a start to change, not a checked structural design."] {
+        assert!(pane.find(shown).is_ok(), "{shown}");
+    }
+}
+
+#[test]
+fn a_type_is_made_from_an_existing_one_and_its_sizes_typed() {
+    let mut app = App::default();
+    let before = app.library.connection_types.len();
+    app.connection_update(ConnectionMessage::Pick("steel.fin-plate.m20-3".into()));
+    app.connection_update(ConnectionMessage::Copy);
+    let key = app.connection_view.picked.clone().expect("the copy is picked");
+    let at = |app: &App, id: &str| app.library.connection_types.iter().position(|c| c.id == id).expect("there");
+    assert_eq!((key.as_str(), app.library.connection_types.len(), at(&app, &key)), ("project.connection.1", before + 1, at(&app, "steel.fin-plate.m20-3") + 1));
+    let of = |app: &App, id: &str| app.library.connection_type(id).cloned().expect("the type");
+    // its sizes typed in millimetres; its name follows by rule
+    app.connection_update(ConnectionMessage::Typed(Field::Thickness, "12".into()));
+    app.connection_update(ConnectionMessage::Typed(Field::Rows, "4".into()));
+    app.connection_update(ConnectionMessage::Typed(Field::Margin, "45,5".into()));
+    assert_eq!(of(&app, &key).recipe, Recipe::FinPlate { thickness: 0.012, gap: 0.01, edge: 0.0455, bolt: 0.02, hole: 0.022, rows: 4 });
+    assert_eq!((of(&app, &key).name(Lang::En), app.connection_view.draft.clone()), ("Fin plate 12 mm, 4 × M20".to_string(), None));
+    // what is no plate stays in the field; the type keeps what it had
+    app.connection_update(ConnectionMessage::Typed(Field::Hole, "18".into()));
+    assert!(of(&app, &key).recipe == Recipe::FinPlate { thickness: 0.012, gap: 0.01, edge: 0.0455, bolt: 0.02, hole: 0.022, rows: 4 } && app.connection_view.refused.is_some());
+    assert_eq!(app.connection_view.draft, Some((Field::Hole, "18".into())));
+    app.connection_update(ConnectionMessage::Typed(Field::Rows, "vier".into()));
+    assert_eq!((app.connection_view.draft.clone(), app.connection_view.refused.clone()), (Some((Field::Rows, "vier".into())), None), "no number");
+    app.connection_update(ConnectionMessage::Typed(Field::Hole, "24".into()));
+    assert_eq!((app.connection_view.draft.clone(), app.connection_view.refused.clone()), (None, None));
+    // the catalogue's own type is as it was; the copy is kept by its key through a save
+    assert_eq!(of(&app, "steel.fin-plate.m20-3").recipe, kind_recipe(FinPlate::default()));
+    let read = bim_library::ifcx::read(&bim_library::ifcx::file(&app.library, "test", "test", "2026-11-20T00:00:00Z")).expect("the library reads");
+    assert_eq!(read.connection_type(&key), app.library.connection_type(&key));
+    // typing in one field is one step to take back
+    let typing = |field: Field| app.typing_of(&Message::Connection(ConnectionMessage::Typed(field, "1".into())));
+    assert_eq!(typing(Field::Bolt), Some(crate::app::undo::Typing::Connection(key.clone(), Field::Bolt)));
+    assert!(typing(Field::Bolt) != typing(Field::Hole));
+    // a type of another library is taken once; removed, the project has what it had
+    let mut other = Library::starter();
+    other.add_connection_type(ConnectionType::new("office.timber.butt", Family::Timber, Between::Members, Recipe::Butt)).unwrap();
+    assert_eq!(take(&mut app.library, &other, "office.timber.butt").as_deref(), Ok("office.timber.butt"));
+    assert!(take(&mut app.library, &other, "office.timber.butt").is_err() && take(&mut app.library, &other, "none").is_err());
+    for id in ["office.timber.butt", key.as_str()] {
+        app.connection_update(ConnectionMessage::Pick(id.into()));
+        app.connection_update(ConnectionMessage::Remove);
+    }
+    assert_eq!((app.library.connection_types.len(), app.connection_view.picked.clone()), (before, None));
+}
+
+#[test]
+fn a_join_takes_its_type_from_the_library() {
+    let mut app = App::default();
+    let member = |a: DVec3, b: DVec3| Shape::Linear(LinearDef { role: Default::default(), start: a, end: b, profile: ProfileDef::Rectangle { width: 0.3, height: 0.3 }, roll: 0.0 });
+    let column = app.add_element("Column", None, member(DVec3::ZERO, DVec3::new(0.0, 0.0, 3.0))).unwrap();
+    let beam = app.add_element("Beam", None, member(DVec3::new(0.0, 0.0, 2.5), DVec3::new(4.0, 0.0, 2.5))).unwrap();
+    let existing = app.modeller.model.iter().find(|e| matches!(&e.shape, Shape::Connection(c) if [c.primary, c.secondary].contains(&beam))).map(|e| e.id);
+    let joint = existing.unwrap_or_else(|| app.add_element("Joint", None, Shape::Connection(ConnectionDef::new(ConnectionKind::Butt, column, beam))).unwrap());
+    let kind_now = |app: &App| match &app.modeller.model.get(joint).expect("the join").shape {
+        Shape::Connection(c) => c.kind,
+        _ => panic!("no join"),
+    };
+    app.select_modelled(joint);
+    // a fin plate of the catalogue by its key, then another of the same kind with other sizes
+    let _ = app.update(Message::JoinType("steel.fin-plate.m20-3".into()));
+    assert_eq!(kind_now(&app), ConnectionKind::FinPlate(FinPlate::default()));
+    let _ = app.update(Message::JoinType("steel.fin-plate.m16-2".into()));
+    assert_eq!(kind_now(&app), ConnectionKind::FinPlate(FinPlate { thickness: 0.008, gap: 0.01, edge: 0.032, bolt: 0.016, hole: 0.018, rows: 2, weld: FinPlate::default().weld }));
+    assert_eq!(type_of(&app.library, &kind_now(&app)).map(|t| t.id.as_str()), Some("steel.fin-plate.m16-2"));
+    // a plate the kernel cannot make on these members (five M24 bolts on a 300 mm beam) is refused: the join stays
+    let _ = app.update(Message::JoinType("steel.fin-plate.m24-5".into()));
+    assert_eq!(type_of(&app.library, &kind_now(&app)).map(|t| t.id.as_str()), Some("steel.fin-plate.m16-2"));
+    let _ = app.update(Message::JoinType("steel.end-plate.m20-2x2".into()));
+    assert_eq!(kind_now(&app), ConnectionKind::EndPlate(EndPlate::default()));
+    // a type whose stiffness is known makes the join semi-rigid, one of another kind takes
+    // that back; typed on the join itself it is its own, and nothing typed is not known
+    let stiffness = |app: &App| match &app.modeller.model.get(joint).expect("the join").shape {
+        Shape::Connection(c) => (c.stiffness, c.fixity()),
+        _ => panic!("no join"),
+    };
+    app.connection_update(ConnectionMessage::Pick("steel.end-plate.m20-2x2".into()));
+    app.connection_update(ConnectionMessage::Typed(Field::Stiffness, "0".into()));
+    assert!(app.connection_view.refused.is_some());
+    app.connection_update(ConnectionMessage::Typed(Field::Stiffness, "25000".into()));
+    assert_eq!(app.library.connection_type("steel.end-plate.m20-2x2").and_then(|t| t.stiffness), Some(25_000.0));
+    app.keep_model_history();
+    let _ = app.update(Message::JoinType("steel.end-plate.m20-2x2".into()));
+    assert_eq!(stiffness(&app), (Some(25_000.0), Some(bim_core::Fixity::SemiRigid)));
+    let _ = app.update(Message::Undo);
+    assert_eq!(stiffness(&app), (None, Some(bim_core::Fixity::Rigid)));
+    app.select_modelled(joint);
+    let field = suite_modeller::element_props::ElementField::Stiffness;
+    let _ = app.update(Message::ElementField(field, "18000".into()));
+    assert_eq!(stiffness(&app), (Some(18_000.0), Some(bim_core::Fixity::SemiRigid)));
+    let _ = app.update(Message::ElementField(field, "".into()));
+    assert_eq!(stiffness(&app), (None, Some(bim_core::Fixity::Rigid)));
+    // a key the library lacks, and a cut's type on a join of members, change nothing
+    let _ = app.update(Message::JoinType("steel.no-such".into()));
+    let _ = app.update(Message::JoinType("services.penetration".into()));
+    assert_eq!(kind_now(&app), ConnectionKind::EndPlate(EndPlate::default()));
+    // the join's properties have the picker (what a pick list shows is not text a test finds)
+    let mut pane = crate::app::test_ui_of(iced::Size::new(340.0, 200.0), app.join_type_picker(app.theme.palette(), Language::English, &ConnectionDef::new(kind_now(&app), column, beam)));
+    assert!(pane.find("Type of the library").is_ok());
+}
+
+#[test]
+fn the_picker_shows_the_types_that_fit_in_pictures_and_jt_gives_the_last_used() {
+    use suite_modeller::keys::ModelKey;
+    let mut app = App::default();
+    app.library.connection_types.iter_mut().find(|t| t.id == "timber.mitre").expect("a type of timber").names = Some(bim_library::Names::same("Glued mitre"));
+    let steel = |a: DVec3, b: DVec3| Shape::Linear(LinearDef { role: Default::default(), start: a, end: b, profile: ProfileDef::steel("HEA 300").expect("a profile of the library"), roll: 0.0 });
+    let column = app.add_element("Column", None, steel(DVec3::ZERO, DVec3::new(0.0, 0.0, 6.0))).unwrap();
+    let beams = [2.0, 5.0].map(|z| app.add_element("Beam", None, steel(DVec3::new(0.0, 0.0, z), DVec3::new(0.0, 4.0, z))).unwrap());
+    let _ = app.update(Message::Escape);
+    // every type of the catalogue has a picture
+    for t in &app.library.connection_types {
+        assert!(suite_library::connections::picture(t).is_some(), "{}", t.id);
+    }
+    // two elements selected: joined, and then of the type given to the one before
+    let of = |app: &App, beam| app.modeller.model.connections_of(beam).find_map(|e| if let Shape::Connection(c) = &e.shape { type_of(&app.library, &c.kind).map(|t| t.id.clone()) } else { None });
+    app.select_modelled_all(&[column, beams[0]]);
+    let _ = app.update(Message::ModelKey(ModelKey::JoinLast, Language::English));
+    assert_eq!(app.modeller.refusal, None);
+    app.connection_view.recent.clear();
+    let _ = app.update(Message::JoinType("steel.end-plate.m20-2x2".into()));
+    assert_eq!(of(&app, beams[0]).as_deref(), Some("steel.end-plate.m20-2x2"));
+    app.keep_model_history();
+    app.select_modelled_all(&[column, beams[1]]);
+    let _ = app.update(Message::ModelKey(ModelKey::JoinLast, Language::English));
+    assert_eq!((of(&app, beams[1]).as_deref(), app.modeller.refusal), (Some("steel.end-plate.m20-2x2"), None));
+    // the picker of a join of steel lists steel; typed words look among all
+    let Shape::Connection(c) = app.defined().expect("the join is selected").shape.clone() else { panic!("a join") };
+    let shows = |app: &App, name: &str| crate::app::test_ui_of(iced::Size::new(340.0, 900.0), app.join_type_picker(app.theme.palette(), Language::English, &c)).find(name).is_ok();
+    assert!(shows(&app, "↺ End plate 15 mm, 2 × 2 M20"));
+    // (a mitre is one of both, so the one of timber is called otherwise here)
+    let timber = "Glued mitre".to_string();
+    assert!(!shows(&app, &timber));
+    app.connection_view.find = timber.clone();
+    assert!(shows(&app, &timber));
+    app.connection_view.find.clear();
+    // and it is one step
+    let _ = app.update(Message::Undo);
+    assert_ne!(of(&app, beams[1]).as_deref(), Some("steel.end-plate.m20-2x2"));
+}
+
+#[test]
+fn a_join_of_two_walls_takes_its_finish_from_a_type_of_the_library() {
+    use bim_core::element::PlanarForm;
+    use bim_core::{EdgeFinish, LineJoin, PlanarDef};
+    use glam::DVec2;
+    let mut app = App::default();
+    app.new_model("Level 0");
+    let wall = |start: DVec2, end: DVec2| Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, end, base: 0.0, height: 3.0 }, thickness: 0.2, openings: Vec::new(), build_up: None });
+    let a = app.add_element("Wall", None, wall(DVec2::ZERO, DVec2::new(5.0, 0.0))).unwrap();
+    let b = app.add_element("Wall", None, wall(DVec2::new(5.0, 0.0), DVec2::new(5.0, 4.0))).unwrap();
+    let line = LineJoin { gap: Some(0.01), ..LineJoin::default() };
+    let join = app.add_element("Joint", None, Shape::Connection(ConnectionDef { line, ..ConnectionDef::new(ConnectionKind::Mitre, a, b) })).unwrap();
+    let now = |app: &App| match &app.modeller.model.get(join).expect("the join").shape {
+        Shape::Connection(c) => c.clone(),
+        _ => panic!("no join"),
+    };
+    app.select_modelled(join);
+    app.keep_model_history();
+    assert_eq!(line_type_of(&app.library, &now(&app)).map(|t| t.id.as_str()), Some("planar.mitre"));
+    // the type gives the kind and the finish; the gap stays the join's own
+    let _ = app.update(Message::JoinType("planar.square".into()));
+    assert_eq!((now(&app).kind, now(&app).finish(), now(&app).line.gap), (ConnectionKind::Butt, EdgeFinish::Square, Some(0.01)));
+    assert_eq!(line_type_of(&app.library, &now(&app)).map(|t| t.id.as_str()), Some("planar.square"));
+    let _ = app.update(Message::Undo);
+    assert_eq!((now(&app).kind, now(&app).line), (ConnectionKind::Mitre, line));
+    app.select_modelled(join);
+    // a type for members is not given to walls
+    let _ = app.update(Message::JoinType("steel.butt".into()));
+    assert_eq!(now(&app).kind, ConnectionKind::Mitre);
+    // one that says how far the walls are kept apart gives the join that, and is its type then
+    use bim_library::connection::{Between, ConnectionType, EdgeFinish as Finish, Family, Recipe};
+    app.library.add_connection_type(ConnectionType::new("project.prefab", Family::Planar, Between::Planars, Recipe::LineJoin { finish: Finish::Square, bevel: None, gap: Some(0.02) })).unwrap();
+    let _ = app.update(Message::JoinType("project.prefab".into()));
+    assert_eq!((now(&app).finish(), now(&app).line.gap), (EdgeFinish::Square, Some(0.02)));
+    assert_eq!(line_type_of(&app.library, &now(&app)).map(|t| t.id.as_str()), Some("project.prefab"));
+    // its properties have the picker, and what was used last is a button in it
+    let _ = app.update(Message::JoinType("planar.lap".into()));
+    assert_eq!(now(&app).finish(), EdgeFinish::Lap);
+    let mut pane = crate::app::test_ui_of(iced::Size::new(340.0, 400.0), app.join_type_picker(app.theme.palette(), Language::English, &now(&app)));
+    assert!(pane.find("↺ Line join, half-lapped").is_ok() && pane.find("↺ Butt joint").is_err());
+}
+
+#[test]
+fn a_joins_picker_lists_favourites_and_the_last_used_and_finds_by_words() {
+    let mut app = App::default();
+    let p = app.theme.palette();
+    let l = Language::English;
+    let _ = app.libraries_update(suite_library::LibrariesMessage::Source(suite_library::Source::Project));
+    // a favourite of the project, set in its pane and kept with the type
+    app.connection_update(ConnectionMessage::Pick("steel.end-plate.m20-2x2".into()));
+    app.connection_update(ConnectionMessage::Favourite);
+    assert!(app.library.connection_type("steel.end-plate.m20-2x2").unwrap().favourite);
+    {
+        let mut pane = crate::app::test_ui_of(iced::Size::new(340.0, 900.0), app.connection_pane(p, l, &app.library, Shelf::Project));
+        assert!(pane.find("★ Favourite").is_ok());
+    }
+    // a type given to a join is one of the last used; the latest first, five at most
+    app.set_join_type("steel.fin-plate.m20-3");
+    app.set_join_type("steel.butt");
+    app.set_join_type("steel.fin-plate.m20-3");
+    app.set_join_type("no-such-type");
+    assert_eq!(app.connection_view.recent, ["steel.fin-plate.m20-3", "steel.butt"]);
+    let names = app.library.clone();
+    let name = |id: &str| names.connection_type(id).unwrap().name(Lang::En);
+    let butt = ConnectionDef::new(ConnectionKind::Butt, bim_core::ElementId(1), bim_core::ElementId(2));
+    {
+        let mut picker = crate::app::test_ui_of(iced::Size::new(340.0, 400.0), app.join_type_picker(p, l, &butt));
+        assert!(picker.find("Type of the library").is_ok());
+        // a button each: the favourite, then the last used
+        assert!(picker.find(format!("★ {}", name("steel.end-plate.m20-2x2"))).is_ok() && picker.find(format!("↺ {}", name("steel.fin-plate.m20-3"))).is_ok() && picker.find(format!("↺ {}", name("steel.butt"))).is_ok());
+    }
+    // typed words leave only what they find
+    app.connection_update(ConnectionMessage::Find("fin".into()));
+    {
+        let mut picker = crate::app::test_ui_of(iced::Size::new(340.0, 400.0), app.join_type_picker(p, l, &butt));
+        assert!(picker.find(format!("↺ {}", name("steel.fin-plate.m20-3"))).is_ok() && picker.find(format!("★ {}", name("steel.end-plate.m20-2x2"))).is_err());
+    }
+    // looking at a type, copying one and taking one leave the last used and the words typed
+    let key = "steel.end-plate.m20-2x2";
+    app.connection_update(ConnectionMessage::Copy);
+    app.connection_update(ConnectionMessage::Remove);
+    app.connection_update(ConnectionMessage::Pick(key.into()));
+    assert_eq!((app.connection_view.recent.len(), app.connection_view.find.as_str()), (2, "fin"));
+    // the tiles of the family stand in the same order, with the same marks
+    {
+        let mut tiles = crate::app::test_ui_of(iced::Size::new(900.0, 4000.0), iced::widget::Column::with_children(app.connection_tiles(p, l, &app.library, Family::Steel)).into());
+        assert!(tiles.find(format!("★ {}", name(key))).is_ok() && tiles.find(format!("↺ {}", name("steel.butt"))).is_ok());
+    }
+    // what the machine keeps of them: a key a line, each once, five at most
+    assert_eq!(crate::app::kinds::library::connections::recent_in("a\n\n b \na\nc\nd\ne\nf\n"), ["a", "b", "c", "d", "e"]);
+    // no longer a favourite; a type removed leaves the last used as they were
+    app.connection_update(ConnectionMessage::Favourite);
+    assert!(!app.library.connection_type("steel.end-plate.m20-2x2").unwrap().favourite);
+    app.connection_update(ConnectionMessage::Remove);
+    assert_eq!(app.connection_view.recent.len(), 2);
+}
