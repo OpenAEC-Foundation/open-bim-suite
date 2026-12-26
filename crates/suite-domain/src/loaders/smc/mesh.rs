@@ -448,7 +448,7 @@ impl<'a> Shapes<'a> {
         // within the outline, clear of its edges, and clear of the other holes
         let (lo, hi) = bounds2(&outline);
         let outer = &loops[0];
-        if !outline.iter().all(|p| inside2(outer, *p)) || crosses(outer, &outline) {
+        if !outline.iter().all(|p| bim_core::predicates::even_odd(outer, *p)) || crosses(outer, &outline) {
             return None;
         }
         for other in &loops[1..] {
@@ -547,18 +547,6 @@ fn prism(loops: &[Vec<DVec2>], own: DMat4, from: DVec3, to: DVec3, at: DMat4, co
 /// The corners of the box around flat points.
 fn bounds2(points: &[DVec2]) -> (DVec2, DVec2) {
     points.iter().fold((DVec2::splat(f64::MAX), DVec2::splat(f64::MIN)), |(lo, hi), p| (lo.min(*p), hi.max(*p)))
-}
-
-/// Whether a point lies within a flat outline.
-fn inside2(outline: &[DVec2], p: DVec2) -> bool {
-    let mut inside = false;
-    for i in 0..outline.len() {
-        let (a, b) = (outline[i], outline[(i + 1) % outline.len()]);
-        if (a.y > p.y) != (b.y > p.y) && p.x < a.x + (b.x - a.x) * (p.y - a.y) / (b.y - a.y) {
-            inside = !inside;
-        }
-    }
-    inside
 }
 
 /// Whether a side of one flat outline crosses or touches a side of another.
@@ -1052,16 +1040,8 @@ fn face_loops(loops: &[Vec<DVec3>], color: [u8; 4], out: &mut Mesh) {
     let Some(normal) = loops.iter().map(|l| newell(l)).max_by(|a, b| a.length_squared().total_cmp(&b.length_squared())).and_then(|n| n.try_normalize()) else { return };
     let drop = if normal.x.abs() >= normal.y.abs() && normal.x.abs() >= normal.z.abs() { 0 } else if normal.y.abs() >= normal.z.abs() { 1 } else { 2 };
     let (u, v) = [(1, 2), (2, 0), (0, 1)][drop];
-    let holds = |outer: &[DVec3], p: DVec3| {
-        let mut inside = false;
-        for k in 0..outer.len() {
-            let (a, b) = (outer[k], outer[(k + 1) % outer.len()]);
-            if (a[v] > p[v]) != (b[v] > p[v]) && p[u] < a[u] + (p[v] - a[v]) / (b[v] - a[v]) * (b[u] - a[u]) {
-                inside = !inside;
-            }
-        }
-        inside
-    };
+    let flat = |p: DVec3| DVec2::new(p[u], p[v]);
+    let holds = |outer: &[DVec3], p: DVec3| bim_core::predicates::even_odd_by(outer.len(), |k| flat(outer[k]), flat(p));
     // a point of each loop that lies on none of the others' edges: the middle of its first edge,
     // a hair inside, is not needed as long as loops of one face do not touch along an edge
     let probe: Vec<DVec3> = loops.iter().map(|l| if l.len() >= 2 { (l[0] + l[1]) / 2.0 } else { DVec3::ZERO }).collect();

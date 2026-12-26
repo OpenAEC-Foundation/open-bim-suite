@@ -950,7 +950,6 @@ fn rank_of(order: &HashMap<u64, usize>, element: u64) -> (u8, u64) {
 
 /// The pieces of a line that the regions lying over it (a higher rank than `own`) leave to see.
 fn uncovered(line: [[f64; 2]; 2], own: (u8, u64), covers: &[Cover]) -> Vec<[[f64; 2]; 2]> {
-    let inside = |loops: &Vec<Vec<[f64; 2]>>, p: [f64; 2]| loops.iter().filter(|outline| crate::caps::inside(outline, p)).count() % 2 == 1;
     let mut pieces = vec![line];
     // the regions the line can touch: those whose box meets its own
     let lo = [line[0][0].min(line[1][0]), line[0][1].min(line[1][1])];
@@ -979,7 +978,7 @@ fn uncovered(line: [[f64; 2]; 2], own: (u8, u64), covers: &[Cover]) -> Vec<[[f64
             cuts.sort_by(f64::total_cmp);
             for w in cuts.windows(2).filter(|w| w[1] - w[0] > 1e-9) {
                 let at = |t: f64| [p[0] + t * d[0], p[1] + t * d[1]];
-                if !inside(&cover.loops, at((w[0] + w[1]) / 2.0)) {
+                if !bim_core::predicates::in_loops(&cover.loops, at((w[0] + w[1]) / 2.0)) {
                     kept.push([at(w[0]), at(w[1])]);
                 }
             }

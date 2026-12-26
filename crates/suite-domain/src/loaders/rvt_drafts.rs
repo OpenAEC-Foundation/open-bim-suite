@@ -148,17 +148,6 @@ fn cover(draft: &mut Draft, covers: &[(u64, Vec<Vec<[f32; 2]>>)], above: &std::c
             (*element, loops, b)
         })
         .collect();
-    let inside = |loops: &Vec<Vec<[f32; 2]>>, p: [f32; 2]| {
-        let mut odd = false;
-        for outline in loops {
-            for (a, b) in outline.iter().zip(outline.iter().cycle().skip(1)) {
-                if (a[1] > p[1]) != (b[1] > p[1]) && p[0] < a[0] + (p[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0]) {
-                    odd = !odd;
-                }
-            }
-        }
-        odd
-    };
     let (lines, colors) = (std::mem::take(&mut draft.lines), std::mem::take(&mut draft.line_colors));
     for (k, line) in lines.into_iter().enumerate() {
         let color = colors.get(k).copied().flatten();
@@ -191,7 +180,7 @@ fn cover(draft: &mut Draft, covers: &[(u64, Vec<Vec<[f32; 2]>>)], above: &std::c
                     cuts.sort_by(f32::total_cmp);
                     for w in cuts.windows(2).filter(|w| w[1] - w[0] > 1e-6) {
                         let at = |t: f32| [p[0] + t * d[0], p[1] + t * d[1]];
-                        if !inside(loops, at((w[0] + w[1]) / 2.0)) {
+                        if !bim_core::predicates::in_loops(loops, at((w[0] + w[1]) / 2.0)) {
                             kept.push((at(w[0]), at(w[1])));
                         }
                     }

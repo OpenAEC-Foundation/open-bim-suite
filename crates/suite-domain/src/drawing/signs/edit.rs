@@ -137,7 +137,7 @@ pub fn distance(ops: &[Op], q: [f64; 2], reach: f64) -> Option<f64> {
             Op::Area(points, _) => {
                 let round: Vec<DVec2> = points.iter().map(|p| DVec2::from(*p)).collect();
                 let (lo, hi) = round.iter().fold((DVec2::MAX, DVec2::MIN), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
-                if within(std::slice::from_ref(points), q.to_array()) {
+                if bim_core::predicates::even_odd(points, q) {
                     return Some(if (hi - lo).max_element() <= 6.0 * reach { 0.0 } else { reach });
                 }
                 round.iter().zip(round.iter().cycle().skip(1)).map(|(a, b)| to_line(*a, *b)).min_by(f64::total_cmp)
@@ -157,19 +157,6 @@ pub fn distance(ops: &[Op], q: [f64; 2], reach: f64) -> Option<f64> {
         })
         .filter(|d| *d <= reach)
         .min_by(f64::total_cmp)
-}
-
-/// Whether `q` lies within the outlines `loops`, one in another being a hole.
-pub fn within(loops: &[Vec<[f64; 2]>], q: [f64; 2]) -> bool {
-    let mut inside = false;
-    for points in loops {
-        for (a, b) in points.iter().zip(points.iter().cycle().skip(1)) {
-            if (a[1] > q[1]) != (b[1] > q[1]) && q[0] < (b[0] - a[0]) * (q[1] - a[1]) / (b[1] - a[1]) + a[0] {
-                inside = !inside;
-            }
-        }
-    }
-    inside
 }
 
 /// `ops` as something picked shows: in `ink`, its lines heavier.

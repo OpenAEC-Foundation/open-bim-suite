@@ -113,24 +113,12 @@ pub fn cut_faces_kept(model: &Model, shown: Shown, section: Option<&SectionBox>,
     out
 }
 
-/// Whether `p` lies inside the outline.
-pub(crate) fn inside(outline: &[[f64; 2]], p: [f64; 2]) -> bool {
-    let mut odd = false;
-    for k in 0..outline.len() {
-        let (a, b) = (outline[k], outline[(k + 1) % outline.len()]);
-        if (a[1] > p[1]) != (b[1] > p[1]) && p[0] < a[0] + (p[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0]) {
-            odd = !odd;
-        }
-    }
-    odd
-}
-
 /// The triangles of what the outlines fill by the even-odd rule: an outline inside an odd number
 /// of the others is a hole of the one just round it.
 pub fn triangulate(loops: &[Vec<[f64; 2]>]) -> Vec<[[f64; 2]; 3]> {
     let area = |l: &[[f64; 2]]| (0..l.len()).map(|k| l[k][0] * l[(k + 1) % l.len()][1] - l[(k + 1) % l.len()][0] * l[k][1]).sum::<f64>().abs() / 2.0;
     // the outlines round each one
-    let round: Vec<Vec<usize>> = (0..loops.len()).map(|i| (0..loops.len()).filter(|&j| j != i && inside(&loops[j], loops[i][0])).collect()).collect();
+    let round: Vec<Vec<usize>> = (0..loops.len()).map(|i| (0..loops.len()).filter(|&j| j != i && bim_core::predicates::even_odd(&loops[j], loops[i][0])).collect()).collect();
     let mut out = Vec::new();
     for (i, outer) in loops.iter().enumerate().filter(|(i, _)| round[*i].len() % 2 == 0) {
         // its holes: one level deeper, with this outline the smallest round them

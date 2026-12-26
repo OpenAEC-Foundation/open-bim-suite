@@ -396,16 +396,8 @@ fn polygon(points: &[Point]) -> Path {
 }
 
 fn contains(points: &[Point], position: Point) -> bool {
-    let mut inside = false;
-    for (index, a) in points.iter().enumerate() {
-        let b = points[(index + 1) % points.len()];
-        if (a.y > position.y) != (b.y > position.y)
-            && position.x < (b.x - a.x) * (position.y - a.y) / (b.y - a.y) + a.x
-        {
-            inside = !inside;
-        }
-    }
-    inside
+    let flat = |p: Point| glam::DVec2::new(f64::from(p.x), f64::from(p.y));
+    bim_core::predicates::even_odd_by(points.len(), |k| flat(points[k]), flat(position))
 }
 
 pub fn hit(position: Point, bounds: Rectangle, yaw: f32, pitch: f32) -> Option<CubeTarget> {
