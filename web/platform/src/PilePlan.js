@@ -64,10 +64,3 @@ export async function subsurface(files) {
     advice: { count: lowest.size, text: csv(["CPT ID", "Pile tip level", "Pile size", "Rc;net;d"], [...lowest.values()].sort(order)) },
   };
 }
-
-/** Hands a text to the user as a file. */
-export function download(name, text) {
-  const url = URL.createObjectURL(new Blob([text], { type: "text/csv" }));
-  Object.assign(document.createElement("a"), { href: url, download: name }).click();
-  setTimeout(() => URL.revokeObjectURL(url), 5000);
-}

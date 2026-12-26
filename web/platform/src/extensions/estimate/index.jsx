@@ -1,5 +1,6 @@
 import { Group, Large, PageTools } from "../../Ribbon.jsx";
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
+import { DraftTools, useDraft } from "../../useDraft.jsx";
 import { pdfText } from "../contractor/piles.js";
 import { linesOf, linesOfElement, modelQuantity, readEstimate, ruleElements, sum, withEstimate } from "./estimate.js";
 
@@ -29,21 +30,14 @@ async function elementsShown(run) {
 }
 
 function Estimate({ project, editable, keep, run }) {
-  const [state, setState] = useState(() => readEstimate(project.source));
-  const [changed, setChanged] = useState(false);
+  const draft = useDraft(project, "Estimate", readEstimate);
+  const { value: state, changed } = draft;
   const [note, setNote] = useState(null);
   const [busy, setBusy] = useState(false);
   const [found, setFound] = useState(null);
   const [only, setOnly] = useState("");
   const elements = useRef(null);
-  useEffect(() => {
-    setState(readEstimate(project.source));
-    setChanged(false);
-  }, [project.id, project.source]);
-  const set = (patch) => {
-    setState((s) => ({ ...s, ...patch }));
-    setChanged(true);
-  };
+  const set = (patch) => draft.set((s) => ({ ...s, ...patch }));
   const files = project.links.filter((l) => /[.]pdf$/i.test(l.url) && /begroting|estimate|raming|calculatie/i.test(l.label));
   const kept = (map, lines) => Object.fromEntries(Object.entries(map ?? {}).filter(([key]) => lines.some((l) => l.key === key)));
   const read = async (url, label) => {
@@ -115,16 +109,16 @@ function Estimate({ project, editable, keep, run }) {
   const linkedLines = state.lines.filter(has);
   const listed = state.lines.filter((l) => only === "" || (only === "linked" ? has(l) : only === "other" ? !has(l) : String(l.chapter) === only));
   const source = useRef(null);
-  const save = () => { keep(withEstimate(project.source, state)); setChanged(false); };
+  const save = () => draft.save((value) => keep(withEstimate(project.source, value), { label: "the estimate" }));
   return (
     <section className="sheet estimate">
       <PageTools>
         <Group name="Estimate">
           <Large icon="file.open" label="Choose PDF" disabled={!editable || busy || !files.length} onClick={() => source.current.showPicker ? source.current.showPicker() : source.current.focus()} />
           <Large icon="report.calculation-block" label="Count elements" disabled={busy || !state.lines.length} onClick={count} />
-          <Large icon="file.save" label="Save" disabled={!editable || !changed} title="Save in the project file" onClick={save} />
         </Group>
       </PageTools>
+      <DraftTools draft={draft} editable={editable} onSave={save} />
       <h1>Estimate</h1>
       <p className="lead">The cost estimate over the model. Each line is linked to the elements it pays for; beside the quantity of the estimate stands what the model has of them. A line that pays for nothing in the model says what it does pay for.</p>
       {note && <p className="note">{note}</p>}

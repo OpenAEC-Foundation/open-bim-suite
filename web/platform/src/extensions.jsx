@@ -11,19 +11,26 @@ import { Group, Large, PageTools } from "./Ribbon.jsx";
 // (`{ "extensions": ["my-extension/index.js"] }`): each a module whose default export is a function
 // that takes `{ React }` and gives the extension.
 import React from "react";
-import options from "./extensions/options/index.jsx";
-import contractor from "./extensions/contractor/index.jsx";
-import planning4d from "./extensions/planning4d/index.jsx";
-import gis from "./extensions/gis/index.jsx";
-import fm from "./extensions/fm/index.jsx";
-import takeoff from "./extensions/takeoff/index.jsx";
-import estimate from "./extensions/estimate/index.jsx";
-import numbering from "./extensions/numbering/index.jsx";
+// the ones that come with the platform, in the order of their tabs; each is read when it is used
+export const BUILT_IN = {
+  options: () => import("./extensions/options/index.jsx"),
+  contractor: () => import("./extensions/contractor/index.jsx"),
+  planning4d: () => import("./extensions/planning4d/index.jsx"),
+  gis: () => import("./extensions/gis/index.jsx"),
+  fm: () => import("./extensions/fm/index.jsx"),
+  takeoff: () => import("./extensions/takeoff/index.jsx"),
+  estimate: () => import("./extensions/estimate/index.jsx"),
+  numbering: () => import("./extensions/numbering/index.jsx"),
+};
 
-export const BUILT_IN = [options, contractor, planning4d, gis, fm, takeoff, estimate, numbering];
+/** An extension that could not be read: it says why, and can only be removed. */
+const unread = (id, source, e) => ({ id, name: id, publisher: "", description: `Could not be loaded: ${e.message ?? e}`, tabs: [], failed: true, source });
 
-/** The extensions this platform offers: its own and those of /extensions/index.json. */
-export async function readExtensions() {
+/** The extensions of the platform with these ids, or all of them. */
+export const readBuiltIn = (ids = Object.keys(BUILT_IN)) => Promise.all(Object.entries(BUILT_IN).filter(([id]) => ids.includes(id)).map(([id, load]) => load().then((module) => module.default, (e) => unread(id, null, e))));
+
+/** The extensions of /extensions/index.json. */
+export async function readOwn() {
   const own = [];
   try {
     const answer = await fetch(new URL("extensions/index.json", document.baseURI));
@@ -32,15 +39,15 @@ export async function readExtensions() {
       try {
         const module = await import(/* @vite-ignore */ new URL(`extensions/${path}`, document.baseURI).href);
         const extension = module.default({ React });
-        if (extension?.id && !BUILT_IN.some((e) => e.id === extension.id)) own.push({ ...extension, source: path });
+        if (extension?.id && !BUILT_IN[extension.id]) own.push({ ...extension, source: path });
       } catch (e) {
-        own.push({ id: path, name: path, publisher: "", description: `Could not be loaded: ${e.message ?? e}`, tabs: [], failed: true, source: path });
+        own.push(unread(path, path, e));
       }
     }
   } catch {
     // no list of own extensions on this server
   }
-  return [...BUILT_IN, ...own];
+  return own;
 }
 
 /** The page of the extensions: what there is, and which this project uses. */
@@ -77,7 +84,7 @@ export function Extensions({ project, extensions, editable, onInstall }) {
               <td>{e.publisher}</td>
               <td>{e.description}</td>
               <td>
-                <button disabled={!editable || !project || e.failed} onClick={() => onInstall(e.id, !installed.has(e.id))}>
+                <button disabled={!editable || !project || (e.failed && !installed.has(e.id))} onClick={() => onInstall(e.id, !installed.has(e.id))}>
                   {installed.has(e.id) ? "Remove" : "Install"}
                 </button>
               </td>

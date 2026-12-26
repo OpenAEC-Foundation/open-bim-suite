@@ -13,6 +13,21 @@ drawings, and the 3D view of the suite between them.
 
 There is no download for macOS yet.
 
+## Working in a project
+
+- **Versions.** Open a model in the list: each version has a status, and **Compare** beside an older
+  one shows in colour what is new, gone and changed since. Elements are compared by their properties
+  and outer size.
+- **Documents.** A document has a status and can be linked to the element that is selected; it shows
+  among the properties of that element, and leads back to it.
+- **Checks.** Procedures and checks finds clashes between the models shown and, where the suite stands
+  beside the platform, checks an IFC model by rules. What is found can go into the remarks.
+- **Remarks.** Written on a drawing or at a place in the model, with replies and a status. They go out
+  as BCF, and a BCF file of somebody else is read into them.
+
+What two people change in one project at the same time is brought together; the page says so when
+both changed the same thing.
+
 ## Your projects
 
 Every folder in `Documents/Open BIM Platform` is a project. Make a folder there, such as
@@ -22,8 +37,8 @@ the page again. A number at the start of the name becomes the number of the proj
 Beside the folder comes a file `2044 School.project.ifcx`, in which the page keeps the project: its
 models, documents, sheets and remarks. Saved 3D views, groups of models and checks stay in the
 browser, or in the window, they were made in. The models themselves are not changed. A file you put in the folder later
-is in the project the next time the page loads. A model you add on the page with **Link model** is
-there until you close it: put it in the folder to keep it. Without projects the page shows a sample.
+is in the project the next time the page loads. A model or a new version you add on the page with
+**Link model** goes into the folder too. Without projects the page shows a sample.
 
 | Setting | Meaning |
 | --- | --- |

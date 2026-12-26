@@ -31,7 +31,7 @@ export default function Communication({ project, sync, editable, keep, user, ini
       const { importMail } = await import("./mail.js");
       const { next, errors, added, duplicates } = await importMail(local, files, { plot, option });
       if (added) {
-        await keep(withCommunication(project.source, next));
+        if (!(await keep(withCommunication(project.source, next), { label: "imported messages" }))) return;
         search("");
         filter("");
         showKind("");
@@ -66,7 +66,7 @@ export default function Communication({ project, sync, editable, keep, user, ini
     }] : replied(local, thread, user, description, date);
     busy(true);
     try {
-      await keep(withCommunication(project.source, next));
+      await keep(withCommunication(project.source, next), { label: "a message" });
       form.reset();
       select(thread);
       search("");

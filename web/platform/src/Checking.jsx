@@ -1,5 +1,10 @@
 import { Group, Large, PageTools } from "./Ribbon.jsx";
 import React, { useState } from "react";
+import ServerChecks from "./ServerChecks.jsx";
+import { writeBcf } from "./bcf.js";
+import { download, putFile } from "./files.js";
+import { ofClashes } from "./findings.js";
+import { broughtIn, readIssues, withIssues } from "./remarks.js";
 import { atLeast } from "./store.js";
 import { withReports } from "./project.js";
 
@@ -47,6 +52,8 @@ export function boxClashes(a, b, tolerance, most = 20000) {
 /** What a clash is of: a member let into a wall, a floor or a roof, or two things in each other's way. */
 const LET_IN = /wall|slab|roof|covering|curtain/i;
 export const kindOf = (pair) => (LET_IN.test(pair.a.type) || LET_IN.test(pair.b.type) ? "In a wall, floor or roof" : "Hard clash");
+// more than these is a report, not a list of things to do
+const MOST_REMARKS = 200;
 const KINDS = ["Hard clash", "In a wall, floor or roof"];
 
 /**
@@ -71,7 +78,7 @@ async function proven(run, pairs, tolerance) {
 const mm = (v) => `${Math.round(v * 1000)} mm`;
 const escape = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 
-export default function Checking({ project, role, checks, setChecks, partyOf, run, ready, keep, onShow }) {
+export default function Checking({ project, role, checks, setChecks, partyOf, run, ready, keep, onShow, user = "", showElements }) {
   const edit = atLeast(role, "beheerder");
   const may = atLeast(role, "bijdrager");
   const toggle = (checkId) => setChecks((c) => ({ ...c, list: c.list.map((x) => (x.id === checkId ? { ...x, on: !x.on } : x)) }));
@@ -84,7 +91,7 @@ export default function Checking({ project, role, checks, setChecks, partyOf, ru
 
   const readModels = async () => {
     const answer = await run("list_models").catch(() => null);
-    const names = (answer?.models ?? []).filter((m) => m.visible !== false).map((m) => m.name ?? m.file).filter(Boolean);
+    const names = (answer?.models ?? []).filter((m) => m.visible !== false).map((m) => m.file ?? m.name).filter(Boolean);
     setModels(names);
     setPick((p) => ({ ...p, a: names.includes(p.a) ? p.a : names[0] ?? "", b: names.includes(p.b) ? p.b : names[1] ?? names[0] ?? "" }));
   };
@@ -117,6 +124,15 @@ export default function Checking({ project, role, checks, setChecks, partyOf, ru
     // once the view is back on the page: it has no size while a sheet lies over it
     setTimeout(() => run("zoom_to", { target: "selection" }), 400);
   };
+  // the clashes that are listed, as remarks of the project or as a BCF file for another program
+  const listed = (outcome?.pairs ?? []).filter((p) => p.kind === kind);
+  const asRemarks = () => ofClashes(outcome, listed.slice(0, MOST_REMARKS), user, new Date().toISOString().slice(0, 10));
+  const remarks = async () => {
+    const { issues, added, updated } = broughtIn(readIssues(project.source), asRemarks());
+    if (added + updated === 0) return setNote("These clashes are in the remarks as they are.");
+    if (await keep(withIssues(project.source, issues), { label: "the remarks of a check" })) setNote(`In the remarks beside the model: ${added} new, ${updated} brought up to date${listed.length > MOST_REMARKS ? `; the ${MOST_REMARKS} deepest of ${listed.length}` : ""}.`);
+  };
+  const bcf = () => download(`${project.number || project.id} clashes ${outcome.date}.bcfzip`, writeBcf(asRemarks().map((i) => ({ ...i, at: i.world })), `${project.number} ${project.name}`.trim()), "application/octet-stream");
   // the outcome as a page of its own in the folder of the project, and as a report of the project
   const save = async () => {
     setBusy(true);
@@ -128,16 +144,12 @@ export default function Checking({ project, role, checks, setChecks, partyOf, ru
       };
       const how = outcome.exact ? `Of ${outcome.boxes} pairs whose boxes meet, ${outcome.total} run through each other by more than the tolerance, read from the triangles of the elements.` : "Found by the boxes around the elements only: a pair is a possible clash, to be looked at in the model.";
       const html = `<!doctype html><html lang="en"><meta charset="utf-8"><title>Clash check ${escape(project.number)} ${escape(project.name)}</title><style>body{font:13px/1.4 system-ui,sans-serif;margin:24px;color:#222}h1{font-size:20px}h2{font-size:15px;margin-top:24px}table{border-collapse:collapse;width:100%}th,td{border-bottom:1px solid #ddd;padding:4px 8px;text-align:left;vertical-align:top}th{background:#f4f4f4}small{color:#777}</style><h1>Clash check · ${escape(project.number)} ${escape(project.name)}</h1><p>${escape(outcome.a)} (${outcome.counted[0]} elements) against ${escape(outcome.b)} (${outcome.counted[1]} elements), ${outcome.date}. Tolerance ${mm(outcome.tolerance)}.</p><p>${how}</p>${KINDS.map(table).join("")}</html>`;
-      const folder = project.file.replace(/[.]project[.]ifcx$/, "");
-      const name = `Clash check ${outcome.date} ${id().slice(0, 6)}.html`;
-      const answer = await fetch(`${folder}/${encodeURIComponent(name)}`, { method: "PUT", headers: { "Content-Type": "text/html" }, body: html });
-      if (!answer.ok) throw new Error(`this server does not keep files (HTTP ${answer.status})`);
+      const { path } = await putFile(project, `Clash check ${outcome.date}.html`, html, { type: "text/html" });
       const seen = new Set();
       const hard = outcome.pairs.filter((p) => p.kind === KINDS[0]);
       const elements = (hard.length ? hard : outcome.pairs).slice(0, 150).flatMap((p) => [p.a, p.b]).filter((e) => e.globalId && !seen.has(e.globalId) && seen.add(e.globalId)).map((e) => ({ globalId: e.globalId, name: e.name }));
-      const report = { id: id(), title: `Clash check ${outcome.a} × ${outcome.b}`, kind: "Model check", program: "Open BIM Suite", status: "Draft", date: outcome.date, path: `${folder.split("/").pop()}/${name}`, elements };
-      await keep(withReports(project.source, [...project.reports, report]));
-      setNote(`Saved as a report of the project: ${report.title} (${hard.length} hard clashes, ${outcome.total - hard.length} in a wall, floor or roof).`);
+      const report = { id: id(), title: `Clash check ${outcome.a} × ${outcome.b}`, kind: "Model check", program: "Open BIM Suite", status: "Draft", date: outcome.date, path, elements };
+      if (await keep(withReports(project.source, [...project.reports, report]), { label: "the report of a check" })) setNote(`Saved as a report of the project: ${report.title} (${hard.length} hard clashes, ${outcome.total - hard.length} in a wall, floor or roof).`);
     } catch (e) {
       setNote(`The report could not be saved: ${e.message ?? e}`);
     }
@@ -189,7 +201,7 @@ export default function Checking({ project, role, checks, setChecks, partyOf, ru
           </>
         )}
       </div>
-      {note && <p className="lead">{note}</p>}
+      {note && <p className="lead" role="status">{note}</p>}
       {outcome && (
         <>
           <p className="lead">
@@ -198,7 +210,7 @@ export default function Checking({ project, role, checks, setChecks, partyOf, ru
           </p>
           <div className="platform-right-tabs tabs clash-kinds">
             {KINDS.map((name) => (
-              <button key={name} className={kind === name ? "on" : ""} onClick={() => setKind(name)}>
+              <button key={name} aria-pressed={kind === name} className={kind === name ? "on" : ""} onClick={() => setKind(name)}>
                 {name} ({outcome.pairs.filter((p) => p.kind === name).length})
               </button>
             ))}
@@ -207,6 +219,12 @@ export default function Checking({ project, role, checks, setChecks, partyOf, ru
             <div className="pi-actions">
               <button className="pi-save" disabled={busy} onClick={save}>
                 Save as a report of the project
+              </button>
+              <button className="add" disabled={busy || listed.length === 0} onClick={remarks} title="A remark for each clash that is listed, at its place in the model with its two elements">
+                Take into the remarks
+              </button>
+              <button className="add" disabled={listed.length === 0} onClick={bcf} title="The clashes that are listed as a BCF file (bcfzip), for the programs that read BCF">
+                Download as BCF
               </button>
             </div>
           )}
@@ -223,7 +241,7 @@ export default function Checking({ project, role, checks, setChecks, partyOf, ru
                 </tr>
               </thead>
               <tbody>
-                {outcome.pairs.filter((p) => p.kind === kind).slice(0, 500).map((p, k) => (
+                {listed.slice(0, 500).map((p, k) => (
                   <tr key={`${p.a.id}/${p.b.id}`}>
                     <td>{k + 1}</td>
                     <td>
@@ -242,13 +260,16 @@ export default function Checking({ project, role, checks, setChecks, partyOf, ru
               </tbody>
             </table>
           </div>
+          {listed.length > 500 && <p className="lead small">The 500 deepest of {listed.length}; the report has them all.</p>}
         </>
       )}
+
+      {project && <ServerChecks key={project.id} project={project} may={may} user={user} keep={keep} showElements={showElements} />}
 
       <h2>Procedure</h2>
       <label className="check">
         <input type="checkbox" checked={checks.auto} disabled={!edit} onChange={() => setChecks((c) => ({ ...c, auto: !c.auto }))} />
-        Run by itself as soon as a new version of a model is linked
+        Check a model by the rules as soon as it, or a new version of it, is linked
       </label>
       <ul className="checks">
         {checks.list.map((c) => (
@@ -261,7 +282,7 @@ export default function Checking({ project, role, checks, setChecks, partyOf, ru
         ))}
       </ul>
       {!edit && <p className="lead small">Only an admin sets the procedure.</p>}
-      <p className="lead small">The procedure is kept; running it by itself on a new version needs the server, which is not connected yet. The rule checks of the desktop suite are not in the browser.</p>
+      <p className="lead small">The check by rules begins by itself where the server does checks. The list says what the project agreed to check; it is kept in this browser.</p>
       <h2>Models in the check</h2>
       <table className="users">
         <thead>

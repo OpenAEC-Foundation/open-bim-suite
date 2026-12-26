@@ -1,5 +1,7 @@
 import { Group, Large, PageTools } from "../../Ribbon.jsx";
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { DraftTools, useDraft } from "../../useDraft.jsx";
+import { folderOf, pickedFile, putFile } from "../../files.js";
 import { withModel, withPlatform } from "../../project.js";
 import { KINDS, MACHINES, onLevel, addDays, daysBetween, elementsOf, sequence as sequenceOf, sequenceFrom, span, stateOn, tasksOf } from "./planning.js";
 
@@ -25,15 +27,14 @@ const AIDS = "Construction aids.ifcx";
 const EQUIPMENT = "Site equipment.ifcx";
 // where the machines of the site stand, when the project put them elsewhere than in their rows
 const equipmentOf = (project) => ({ ground: 0, places: {}, objects: [], ...(platformOf(project).equipment ?? {}) });
-const folderOf = (project) => project.file.replace(/[.]project[.]ifcx$/, "");
+// all of it that the tab changes
+const readPlanning = (source) => ({ state: saved({ source }), cages: cagesOf({ source }), known: wordsOf({ source }) });
 
 /** Makes the machines of the site anew, as the model Site equipment of the project, each where `places` says. */
 async function makeEquipment(project, run, known, places) {
   const made = await run("construction_aids", { aids: false, name: EQUIPMENT, piles: known.piles, footings: known.footings, machines: places, objects: equipmentOf(project).objects });
-  const folder = folderOf(project);
-  const answer = await fetch(`${folder}/${encodeURIComponent(EQUIPMENT)}`, { method: "PUT", body: made.text });
-  if (!answer.ok) throw new Error(`the project's folder does not take the file (HTTP ${answer.status})`);
-  return { made, path: `${folder.split("/").pop()}/${EQUIPMENT}`, megabytes: (made.text.length / 1048576).toFixed(1).replace(".", ",") };
+  const { path } = await putFile(project, EQUIPMENT, made.text, { replace: true });
+  return { made, path, megabytes: (made.text.length / 1048576).toFixed(1).replace(".", ",") };
 }
 // the words a model's piles and footings are known by (class, name or layer; a minus: not those)
 const WORDS = { piles: "ifcpile, funderingspaal, -bestaand", footings: "ifcfooting, funderingsbalk, balk_beton, -bestaand" };
@@ -56,24 +57,15 @@ async function elementsShown(run) {
 }
 
 function Planning({ project, editable, keep, run, openPlanner, reloadModel }) {
-  const [state, setState] = useState(() => saved(project));
-  const [changed, setChanged] = useState(false);
+  const draft = useDraft(project, "4D planning", readPlanning);
+  const { value: { state, cages, known }, changed } = draft;
   const [note, setNote] = useState(null);
   const [counts, setCounts] = useState(null);
-  const [cages, setCages] = useState(() => cagesOf(project));
-  const [known, setKnown] = useState(() => wordsOf(project));
   const [from, setFrom] = useState("");
   const [making, setMaking] = useState(false);
-  useEffect(() => {
-    setState(saved(project));
-    setCages(cagesOf(project));
-    setKnown(wordsOf(project));
-    setChanged(false);
-  }, [project.id, project.source]);
-  const set = (patch) => {
-    setState((s) => ({ ...s, ...patch }));
-    setChanged(true);
-  };
+  const set = (patch) => draft.set((d) => ({ ...d, state: { ...d.state, ...patch } }));
+  const setCages = (change) => draft.set((d) => ({ ...d, cages: change(d.cages) }));
+  const setKnown = (change) => draft.set((d) => ({ ...d, known: change(d.known) }));
   const files = project.links.filter((l) => /[.](ifc|csv)$/i.test(l.url));
   const read = async (name, content) => {
     const tasks = tasksOf(name, content);
@@ -116,14 +108,9 @@ function Planning({ project, editable, keep, run, openPlanner, reloadModel }) {
       setNote(String(e.message ?? e));
     }
   };
-  const save = () => {
-    keep(withPlatform(project.source, { planning4d: state, cages, aids: known }));
-    setChanged(false);
-  };
-  const cage = (k, patch) => {
-    setCages((all) => all.map((c, n) => (n === k ? { ...c, ...patch } : c)));
-    setChanged(true);
-  };
+  const written = (value) => ({ planning4d: value.state, cages: value.cages, aids: value.known });
+  const save = () => draft.save((value) => keep(withPlatform(project.source, written(value)), { label: "the 4D planning" }));
+  const cage = (k, patch) => setCages((all) => all.map((c, n) => (n === k ? { ...c, ...patch } : c)));
   const figure = (text) => Math.max(0, Math.round(Number(String(text).replace(",", ".")) || 0));
   // the aids of the foundation in sight, made by the viewer as a model and kept among the models
   const makeAids = async () => {
@@ -133,14 +120,11 @@ function Planning({ project, editable, keep, run, openPlanner, reloadModel }) {
       const made = await run("construction_aids", { cages, name: AIDS, piles: known.piles, footings: known.footings, equipment: false });
       const site = equipmentOf(project);
       const machines = await makeEquipment(project, run, known, site.places);
-      const folder = folderOf(project);
-      const answer = await fetch(`${folder}/${encodeURIComponent(AIDS)}`, { method: "PUT", body: made.text });
-      if (!answer.ok) throw new Error(`the project's folder does not take the file (HTTP ${answer.status})`);
+      const { path } = await putFile(project, AIDS, made.text, { replace: true });
       const megabytes = (made.text.length / 1048576).toFixed(1).replace(".", ",");
-      const withAids = withModel(project.source, `${folder.split("/").pop()}/${AIDS}`, "Construction aids", `IFCX · ${megabytes} MB · made from the foundation`, "Contractor", "made from the piles and footings in the view");
-      await keep(withPlatform(withModel(withAids, machines.path, "Site equipment", `IFCX · ${machines.megabytes} MB · made beside the foundation`, "Contractor", "the machines of the site, beside the foundation in the view"), { planning4d: state, cages, aids: known, equipment: { ...site, ground: machines.made.ground ?? 0 } }));
-      setChanged(false);
-      await reloadModel?.(`${folder.split("/").pop()}/${AIDS}`);
+      const withAids = withModel(project.source, path, "Construction aids", `IFCX · ${megabytes} MB · made from the foundation`, "Contractor", "made from the piles and footings in the view");
+      await draft.save((value) => keep(withPlatform(withModel(withAids, machines.path, "Site equipment", `IFCX · ${machines.megabytes} MB · made beside the foundation`, "Contractor", "the machines of the site, beside the foundation in the view"), { ...written(value), equipment: { ...site, ground: machines.made.ground ?? 0 } }), { label: "the construction aids" }));
+      await reloadModel?.(path);
       await reloadModel?.(machines.path);
       setNote(`Made from ${made.piles} piles and ${made.footings} footings: ${made.overlengths} pile overlengths, ${made.starters} sets of starter bars, ${made.cages} cages (${made.bars} bars), ${made.formworks} formworks; and ${machines.made.machines} machines of the site beside the foundation. The models Construction aids and Site equipment are among the models and switched on; the pane 4D beside the model puts a machine elsewhere.`);
     } catch (e) {
@@ -163,9 +147,9 @@ function Planning({ project, editable, keep, run, openPlanner, reloadModel }) {
         <Group name="Planning">
           <Large icon="file.import" label="Import file" disabled={!editable} title="Open a schedule (IFC or CSV)" onClick={() => upload.current?.click()} />
           <Large icon="report.calculation-block" label="Count elements" disabled={!state.tasks.length} onClick={count} />
-          <Large icon="file.save" label="Save" disabled={!editable || !changed} title="Save in the project file" onClick={save} />
         </Group>
       </PageTools>
+      <DraftTools draft={draft} editable={editable} onSave={save} />
       <h1>4D planning</h1>
       <p className="lead">The planning of the project over its model. Each task is linked to the elements it builds: by their ids (GlobalId, tag, number) or by a part of their name. On the tab Model the pane 4D then shows the model as it stands on a day of the planning.</p>
       {note && <p className="note">{note}</p>}
@@ -193,7 +177,7 @@ function Planning({ project, editable, keep, run, openPlanner, reloadModel }) {
         )}
         <label className="upload">
           From this computer (IFC of Open Planner Studio, or CSV)…
-          <input ref={upload} type="file" accept=".ifc,.csv" disabled={!editable} onChange={(e) => e.target.files[0] && e.target.files[0].text().then((text) => read(e.target.files[0].name, text))} />
+          <input ref={upload} type="file" accept=".ifc,.csv" disabled={!editable} onChange={(e) => pickedFile(e, (file) => file.text().then((text) => read(file.name, text)))} />
         </label>
       </div>
       <h2>Construction sequence</h2>
@@ -204,7 +188,7 @@ function Planning({ project, editable, keep, run, openPlanner, reloadModel }) {
         {[["piles", "Piles are known by"], ["footings", "Footings are known by"]].map(([key, label]) => (
           <label key={key} className="field" title="Words of the class, the name or the layer of an element, with commas between; a minus before a word: not those (the existing ones)">
             <span>{label}</span>
-            <input value={known[key]} disabled={!editable} onChange={(e) => { setKnown((k) => ({ ...k, [key]: e.target.value })); setChanged(true); }} aria-label={label} />
+            <input value={known[key]} disabled={!editable} onChange={(e) => setKnown((k) => ({ ...k, [key]: e.target.value }))} aria-label={label} />
           </label>
         ))}
       </div>
@@ -244,7 +228,7 @@ function Planning({ project, editable, keep, run, openPlanner, reloadModel }) {
               </td>
               <td>
                 {editable && (
-                  <button disabled={cages.length === 1} onClick={() => { setCages((all) => all.filter((_, n) => n !== k)); setChanged(true); }}>
+                  <button disabled={cages.length === 1} onClick={() => setCages((all) => all.filter((_, n) => n !== k))}>
                     Remove
                   </button>
                 )}
@@ -255,7 +239,7 @@ function Planning({ project, editable, keep, run, openPlanner, reloadModel }) {
       </table>
       {editable && (
         <div className="pi-actions">
-          <button className="add" onClick={() => { setCages((all) => [...all, { ...CAGES[0], name: String.fromCharCode(65 + all.length) }]); setChanged(true); }}>
+          <button className="add" onClick={() => setCages((all) => [...all, { ...CAGES[0], name: String.fromCharCode(65 + all.length) }])}>
             Add cage
           </button>
           <button className="add" disabled={making} onClick={makeAids} title="Makes the pile overlengths, the starter bars, the cages and the formwork of the piles and footings that show in the view, and the equipment of the site beside them (pile rig, excavator, trucks, truck mixer, concrete pump, mobile crane), as the model Construction aids of the project">
@@ -351,7 +335,7 @@ function Day({ project, run, ready, editable, keep, reloadModel }) {
     setSaid("Putting the machine there…");
     try {
       const made = await makeEquipment(project, run, wordsOf(project), places);
-      await keep(withPlatform(project.source, { equipment: { ...site, ground: made.made.ground ?? site.ground, places } }));
+      await keep(withPlatform(project.source, { equipment: { ...site, ground: made.made.ground ?? site.ground, places } }), { label: "the place of a machine", undo: false });
       elements.current = null;
       await reloadModel?.(made.path);
       setSaid(null);

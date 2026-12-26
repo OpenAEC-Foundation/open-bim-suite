@@ -4,7 +4,9 @@ import { overlay } from "../../supercloud.js";
 import Catalogue from "./Catalogue.jsx";
 import { appliesTo, catalogue } from "./catalogue.js";
 import { readCommunication } from "../../remarks.js";
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useMemo, useState } from "react";
+import { DraftTools, useDraft } from "../../useDraft.jsx";
+import { download } from "../../files.js";
 import { readOptions, withOptions } from "../../project.js";
 
 // The extension Options, for serial housing: a project has house types (a terraced house, a corner
@@ -20,29 +22,22 @@ const id = () => (crypto.randomUUID ? crypto.randomUUID() : `o-${Date.now()}-${M
 
 function Options({ project, sync, editable, keep, discuss, openPdf }) {
   const [manage, setManage] = useState(false);
-  const [state, setState] = useState(() => readOptions(project.source));
-  const [changed, setChanged] = useState(false);
+  const draft = useDraft(project, "Buyer options", readOptions);
+  const { value: state, changed } = draft;
   const [range, setRange] = useState({ from: "1", to: "10", type: "" });
   const [filter, setFilter] = useState("");
   const [editId, setEditId] = useState("");
-  useEffect(() => {
-    setState(readOptions(project.source));
-    setChanged(false);
-  }, [project.id, project.source]);
   const { types, plots } = state;
-  const set = (patch) => {
-    setState((s) => ({ ...s, ...patch }));
-    setChanged(true);
-  };
+  const set = (patch) => draft.set((s) => ({ ...s, ...patch }));
   const setType = (type) => set({ types: types.map((t) => (t.id === type.id ? type : t)) });
   const setPlot = (plot) => set({ plots: plots.map((p) => (p.id === plot.id ? plot : p)) });
   const typeOf = (plot) => types.find((t) => t.id === plot.type);
   const gitFor = (type) => type.model ? project.models.find((m) => m.path === type.model)?.git : project.git;
 
+  const [from, to] = [Number(range.from), Number(range.to)];
+  const wrongRange = !Number.isInteger(from) || !Number.isInteger(to) || to < from ? "Give two whole numbers, the lowest first." : to - from > 2000 ? "No more than 2000 build numbers at a time." : null;
   const addPlots = () => {
-    const from = Number(range.from), to = Number(range.to);
     const type = range.type || types[0]?.id || "";
-    if (!Number.isInteger(from) || !Number.isInteger(to) || to < from || to - from > 2000) return;
     const have = new Set(plots.map((p) => String(p.number)));
     const added = [];
     for (let n = from; n <= to; n++) if (!have.has(String(n))) added.push({ id: id(), number: String(n), type, options: [], x: 0, y: 0, rotation: 0 });
@@ -65,15 +60,10 @@ function Options({ project, sync, editable, keep, discuss, openPdf }) {
     const head = ["Build number", "House type", ...columns.map((c) => `${c.type.name}: ${c.option.name}`)];
     const rows = plots.map((p) => [p.number, typeOf(p)?.name ?? "", ...columns.map((c) => (p.options.includes(c.option.id) ? "x" : ""))]);
     const text = [head, ...rows].map((r) => r.map(cell).join(";")).join("\r\n");
-    const url = URL.createObjectURL(new Blob(["﻿", text], { type: "text/csv" }));
-    Object.assign(document.createElement("a"), { href: url, download: `${project.number || project.id} options.csv` }).click();
-    setTimeout(() => URL.revokeObjectURL(url), 500);
+    download(`${project.number || project.id} options.csv`, `\ufeff${text}`);
   };
 
-  const save = async () => {
-    await keep(withOptions(project.source, state));
-    setChanged(false);
-  };
+  const save = () => draft.save((value) => keep(withOptions(project.source, value), { label: "the buyer options" }));
   const addType = () => {
     const key = id();
     setEditId(key);
@@ -87,9 +77,9 @@ function Options({ project, sync, editable, keep, discuss, openPdf }) {
           <Large icon="ui.settings" label="Manage options" on={manage} onClick={() => setManage(true)} />
           {manage && <Large icon="project.option-set" label="Add type" disabled={!editable} onClick={addType} />}
           <Large icon="file.download" label="Export CSV" disabled={!plots.length} onClick={csv} />
-          <Large icon="file.save" label="Save" disabled={!editable || !changed} title="Save in the project file" onClick={save} />
         </Group>
       </PageTools>
+      <DraftTools draft={draft} editable={editable} onSave={save} />
       <h1>Buyer options{changed && <small> · Unsaved changes</small>}</h1>
       <SyncStatus sync={sync} live={live} />
       {!manage ? <Catalogue issues={live.issues} choices={live.choices} sync={sync} openPdf={openPdf} project={project} rows={rows} plots={plots} types={live.types} discuss={discuss}
@@ -213,7 +203,7 @@ function Options({ project, sync, editable, keep, discuss, openPdf }) {
               </option>
             ))}
           </select>
-          <button className="add" disabled={types.length === 0} onClick={addPlots}>
+          <button className="add" disabled={types.length === 0 || Boolean(wrongRange)} title={wrongRange ?? undefined} onClick={addPlots}>
             Add
           </button>
         </div>

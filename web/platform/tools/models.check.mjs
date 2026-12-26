@@ -1,6 +1,6 @@
 // Run with node tools/models.check.mjs
 import assert from "node:assert/strict";
-import { initiallyShown, readProject, withModelGit, withPlacement, withModel, PROJECT, PLATFORM } from "../src/project.js";
+import { initiallyShown, readProject, readProjects, withDocument, withKnownFile, withModelGit, withModelVersion, withPlacement, withModel, withSession, withVersionStatus, PROJECT, PLATFORM } from "../src/project.js";
 import { openLink, showLink, shownLinks, listLayers, groupLayers } from "../src/viewer.js";
 
 globalThis.window = { location: { href: "http://localhost/" } };
@@ -27,6 +27,42 @@ for (const described of [attributes[PLATFORM].models, undefined]) {
   const relinked = parse(withModel(changed, "b.ifcx", "B", "Structure", "Supplier", ""));
   assert.deepEqual(relinked.models.find((m) => m.path === "b.ifcx").git, own);
 }
+
+// a new version of a model: the model stays the one it was, and the suite opens the new file
+for (const list of [[{ path: "p/a.ifc", name: "A", placement: { moved: [1, 0, 0] }, versions: [{ version: "A", path: "p/a.ifc", status: "Final" }] }, { path: "p/b.ifc" }], undefined]) {
+  const file = { data: [{ path: "/p", attributes: { [PROJECT]: { models: [{ path: "p/a.ifc", party: "Architect", visible: true }, { path: "p/b.ifc" }] }, [PLATFORM]: { models: list } } }] };
+  const once = withModelVersion(file, "p/a.ifc", { path: "p/a (2).ifc", date: "2026-12-26", note: "a.ifc" });
+  const twice = parse(withModelVersion(once, "p/a.ifc", { path: "p/a (3).ifc", date: "2026-12-27" }));
+  const [old, now] = [parse(file).models[0], twice.models[0]];
+  assert.deepEqual([now.id, now.path, now.party, now.visible, now.placement], [old.id, old.path, "Architect", true, old.placement]);
+  assert.deepEqual(now.versions.map((v) => [v.version, v.file, v.status]), [["C", "/p/a%20(3).ifc", "Draft"], ["B", "/p/a%20(2).ifc", "Draft"], ["A", "/p/a.ifc", list ? "Final" : "Draft"]]);
+  assert.deepEqual(twice.source.data[0].attributes[PROJECT].models.map((m) => m.path), ["p/a (3).ifc", "p/b.ifc"]);
+  assert.equal(twice.models.length, 2);
+  const reviewed = parse(withVersionStatus(once, "p/a.ifc", "A", "Superseded")).models;
+  assert.deepEqual([reviewed[0].versions.map((v) => v.status), reviewed[1].versions.map((v) => v.status)], [["Draft", "Superseded"], ["Draft"]]);
+  // a place kept for a model the platform had not described yet
+  assert.deepEqual(parse(withPlacement(file, "p/b.ifc", { moved: [0, 0, 2] })).models[1].placement, { moved: [0, 0, 2] });
+}
+// what the page puts in the folder is known there, where the server keeps such a list
+const listed = { data: [{ attributes: { [PROJECT]: {}, [PLATFORM]: { folder: ["a.ifc"] } } }] };
+assert.deepEqual(withKnownFile(withKnownFile(listed, "b.ifc"), "b.ifc").data[0].attributes[PLATFORM].folder, ["a.ifc", "b.ifc"]);
+assert.equal(withKnownFile({ data: [{ attributes }] }, "b.ifc").data[0].attributes, attributes);
+// a document with its status and the elements it is about
+const papers = { data: [{ attributes: { [PROJECT]: {}, [PLATFORM]: { documents: [{ label: "D", path: "d.pdf", party: "Architect" }, { label: "E", path: "e.pdf" }] } } }] };
+assert.deepEqual(parse(withDocument(papers, "d.pdf", { status: "Final", elements: [{ globalId: "g1", name: "Wall" }] })).links.map((l) => [l.label, l.party, l.status, l.elements.length]), [["D", "Architect", "Final", 1], ["E", "", "", 0]]);
+
+// a project read again keeps what was linked in the page itself, and takes the rest from the file
+const before = { ...p, models: [...p.models.map((m) => (m.path === "a.ifcx" ? { ...m, versions: [{ version: "B", file: "blob:1" }, ...m.versions] } : m)), { id: "new-1", name: "mine.ifc", versions: [{ version: "A", file: "blob:2" }] }] };
+const again = withSession({ ...p, models: p.models.filter((m) => m.path !== "b.ifcx") }, before);
+assert.deepEqual(again.models.map((m) => [m.name, m.versions.map((v) => v.file)]), [["c.ifcx", ["/c.ifcx"]], ["a.ifcx", ["blob:1", "/a.ifcx"]], ["mine.ifc", ["blob:2"]]]);
+
+// one project file that cannot be read does not keep the others back
+const answers = { "/projects/index.json": { projects: ["a.project.ifcx", "b.project.ifcx", "c.project.ifcx"] }, "/projects/a.project.ifcx": { data: [{ attributes }] }, "/projects/b.project.ifcx": { data: [] } };
+globalThis.fetch = async (url) => (answers[url] ? Response.json(answers[url]) : new Response("", { status: 404 }));
+const list = await readProjects("/projects");
+assert.deepEqual([list.projects.map((x) => x.id), list.broken.map((b) => b.name).sort()], [["a"], ["b.project.ifcx", "c.project.ifcx"]]);
+answers["/projects/index.json"] = { projects: [] };
+await assert.rejects(readProjects("/projects"), /no projects/);
 
 const opened = [];
 let loading = false;

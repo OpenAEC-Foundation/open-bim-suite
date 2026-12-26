@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { exists, opensInPdfStudio } from "./files.js";
 import { revisionLetter } from "./project.js";
 
 // A PDF of the project opened in Open PDF Studio, in a frame over the view. The page is the host
@@ -17,8 +18,6 @@ import { revisionLetter } from "./project.js";
 export const PDF_STUDIO = "/tools/pdf-studio/index.html";
 const ORIGIN = window.location.origin;
 
-/** Whether an address is a PDF of a project of this platform. */
-export const opensInPdfStudio = (url) => typeof url === "string" && /^[/]projects[/].+[.]pdf$/i.test(decodeURI(url));
 
 // Read-only installations can also show reports without the optional editor.
 function PdfReader({ url, startPage }) {
@@ -88,7 +87,7 @@ function PdfReader({ url, startPage }) {
   );
 }
 
-export default function PdfStudio({ file, files, editable, onClose, onNote, onSaved, onRevision, by }) {
+export default function PdfStudio({ file, files, editable, onClose, onNote, onSaid, onRevision, by }) {
   const frame = useRef(null);
   const [reader, setReader] = useState(Number.isInteger(file.page));
   React.useLayoutEffect(() => {
@@ -129,20 +128,24 @@ export default function PdfStudio({ file, files, editable, onClose, onNote, onSa
           const doc = files.find((f) => f.url === url || (f.revisions ?? []).some((r) => r.url === url));
           let target = revision ?? url, made = null;
           if (doc && onRevision && !revision) {
-            const letter = revisionLetter((doc.revisions ?? []).length);
+            // (the first letter that is free: a colleague may have saved one meanwhile)
+            const base = doc.url.replace(/[.]pdf$/i, "");
+            const urlOf = (rev) => base + encodeURIComponent(` - rev ${rev}`) + ".pdf";
+            let count = (doc.revisions ?? []).length;
+            while (count < 700 && await exists(urlOf(revisionLetter(count)))) count += 1;
+            const letter = revisionLetter(count);
             const path = doc.path.replace(/[.]pdf$/i, "") + ` - rev ${letter}.pdf`;
-            target = doc.url.replace(/[.]pdf$/i, "") + encodeURIComponent(` - rev ${letter}`) + ".pdf";
+            target = urlOf(letter);
             made = { rev: letter, date: new Date().toISOString().slice(0, 10), by: by ?? "", path, note: "Remarks" };
           }
           const response = await fetch(target, { method: "PUT", headers: { "Content-Type": "application/pdf" }, body: data.bytes });
           if (!response.ok) throw new Error(`This server does not keep files (HTTP ${response.status})`);
           if (made) {
             revision = target;
-            onRevision(doc.path, made);
-            onNote?.(null);
+            // (the page says it when the project file does not take the revision)
+            if (await onRevision(doc.path, made)) onSaid?.(`${name(target)} saved in the project.`);
           }
           version += 1;
-          onSaved?.(target);
           return { bestand: target, naam: name(target), versie: version, conflict: false, melding: made ? `Saved as revision ${made.rev}` : "", vergrendeld: false };
         }
         case "lijst":

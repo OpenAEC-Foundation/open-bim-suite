@@ -1,6 +1,8 @@
 import { Group, Large, PageTools } from "../../Ribbon.jsx";
-import React, { useEffect, useState } from "react";
-import { withPlatform } from "../../project.js";
+import React, { useState } from "react";
+import { download as handOver } from "../../files.js";
+import { DraftTools, useDraft } from "../../useDraft.jsx";
+import { readPlatform, withPlatform } from "../../project.js";
 import { measured, takeOff, toCsv } from "./takeoff.js";
 
 // The extension Open Takeoff Studio: quantities taken off the 3D model. The elements of the
@@ -9,7 +11,7 @@ import { measured, takeOff, toCsv } from "./takeoff.js";
 // in the view (taken over from its measurements, which stay drawn in 3D) or typed in. The own
 // lines are kept in the project file (`openaec::platform.takeoff`).
 
-const saved = (project) => project.source.data.find((n) => n.attributes?.["o3v::project"])?.attributes?.["openaec::platform"]?.takeoff ?? { own: [] };
+const readTakeoff = (file) => readPlatform(file).takeoff ?? { own: [] };
 const n = (v, digits = 2) => (v ? v.toLocaleString("en", { minimumFractionDigits: digits, maximumFractionDigits: digits }) : "");
 
 async function elementsShown(run) {
@@ -23,20 +25,13 @@ async function elementsShown(run) {
 }
 
 function Takeoff({ project, editable, keep, run }) {
-  const [state, setState] = useState(() => saved(project));
-  const [changed, setChanged] = useState(false);
+  const draft = useDraft(project, "Takeoff", readTakeoff);
+  const { value: state, changed } = draft;
   const [lines, setLines] = useState(null);
   const [find, setFind] = useState("");
   const [note, setNote] = useState(null);
   const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    setState(saved(project));
-    setChanged(false);
-  }, [project.id, project.source]);
-  const setOwn = (own) => {
-    setState({ ...state, own });
-    setChanged(true);
-  };
+  const setOwn = (own) => draft.set((s) => ({ ...s, own }));
   const read = async () => {
     setBusy(true);
     setNote(null);
@@ -62,12 +57,10 @@ function Takeoff({ project, editable, keep, run }) {
     setNote(`${found.length} measurements taken over.`);
   };
   const download = () => {
-    const url = URL.createObjectURL(new Blob([toCsv(lines ?? [], state.own)], { type: "text/csv" }));
-    Object.assign(document.createElement("a"), { href: url, download: `${project.number || project.id} take-off.csv` }).click();
-    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    handOver(`${project.number || project.id} take-off.csv`, toCsv(lines ?? [], state.own));
   };
   const listed = (lines ?? []).filter((l) => !find || `${l.class} ${l.type}`.toLowerCase().includes(find.toLowerCase()));
-  const save = () => { keep(withPlatform(project.source, { takeoff: state })); setChanged(false); };
+  const save = () => draft.save((value) => keep(withPlatform(project.source, { takeoff: value }), { label: "the take-off" }));
   const addLine = () => setOwn([...state.own, { id: `o${Date.now()}`, name: "", quantity: 0, unit: "m", note: "" }]);
   return (
     <section className="sheet takeoff">
@@ -79,9 +72,9 @@ function Takeoff({ project, editable, keep, run }) {
         </Group>
         <Group name="Project">
           <Large icon="file.download" label="Export CSV" disabled={!lines && !state.own.length} onClick={download} />
-          <Large icon="file.save" label="Save" disabled={!editable || !changed} title="Save in the project file" onClick={save} />
         </Group>
       </PageTools>
+      <DraftTools draft={draft} editable={editable} onSave={save} />
       <h1>Open Takeoff Studio</h1>
       <p className="lead">Quantities taken off the model: the elements of the models in the view by class and type, with their lengths, areas and volumes as the models say them. Add lines of your own for what the model does not hold: measured in the view, or typed in.</p>
       {note && <p className="note">{note}</p>}
