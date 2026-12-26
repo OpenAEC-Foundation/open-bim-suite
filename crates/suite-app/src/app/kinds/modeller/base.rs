@@ -238,7 +238,7 @@ pub struct Modeller {
     pub edit: Option<crate::app::kinds::modeller::edit::Edit>,
     /// The value being typed in a temporary dimension's field: which one, and the text (see
     /// `temp_dims`).
-    pub temp_dim: Option<(usize, String)>,
+    pub temp_dim: Option<(ElementId, usize, String)>,
     /// The selected elements grabbed with G, following the cursor (see `grab`).
     pub grab: Option<crate::app::kinds::modeller::grab::ObjectGrab>,
     /// The arrow of the selection's gizmo a move is held to (see `gizmo`).

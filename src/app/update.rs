@@ -1857,9 +1857,7 @@ pub impl App {
             }
             Message::Escape if self.modeller.grid_name_edit.is_some() => self.modeller.grid_name_edit = None,
             Message::Escape if self.note_edit.is_some() => self.note_edit = None,
-            Message::Escape if self.modeller.temp_dim.is_some() => {
-                self.temp_dim_escape();
-            }
+            Message::Escape if self.temp_dim_escape() => {}
             Message::Escape if self.modeller.grid_edit.is_some() => self.cancel_grid_ends(),
             Message::Escape if self.modeller.sketch.is_some() => {
                 self.sketch_escape();
