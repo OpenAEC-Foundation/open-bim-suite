@@ -113,14 +113,6 @@ pub fn viewpoint_json(view: &Viewpoint) -> Value {
     v
 }
 
-/// When a topic last changed (see the shared folder: ISO dates compare as text).
-fn stamp(t: &Topic) -> &str {
-    let mut latest = t.creation_date.as_str().max(t.modified_date.as_str());
-    for c in &t.comments {
-        latest = latest.max(c.date.as_str()).max(c.modified_date.as_str());
-    }
-    latest
-}
 
 #[cfg(not(target_arch = "wasm32"))]
 mod wire {
@@ -230,11 +222,11 @@ pub fn sync(server: &Server, issues: &mut Issues, removed: &[String], seen: &mut
     let said_now = |guid: &str| -> Result<String, String> {
         let mut topic = topic_of(&wire::get(&format!("{topics}/{guid}"), token)?);
         topic.comments = comments_of(guid)?;
-        Ok(stamp(&topic).to_string())
+        Ok(topic.stamp().to_string())
     };
     for mut theirs in there.iter().cloned() {
         theirs.comments = comments_of(&theirs.guid)?;
-        let said = stamp(&theirs).to_string();
+        let said = theirs.stamp().to_string();
         match issues.topics.iter_mut().find(|t| t.guid == theirs.guid) {
             None => {
                 theirs.viewpoints = views_of(&theirs.guid)?;
@@ -243,15 +235,16 @@ pub fn sync(server: &Server, issues: &mut Issues, removed: &[String], seen: &mut
                 done.pulled += 1;
             }
             Some(mine) => {
-                let from_them: Vec<Comment> = theirs.comments.iter().filter(|c| !mine.comments.iter().any(|d| d.guid == c.guid)).cloned().collect();
+                let from_them = theirs.comments.iter().any(|c| !mine.comments.iter().any(|d| d.guid == c.guid));
                 let lacking: Vec<String> = theirs.comments.iter().map(|c| c.guid.clone()).collect();
                 let (mut newer_there, mut newer_here) = match seen.get(&mine.guid) {
-                    Some((there, here)) => (said != *there, stamp(mine) != here),
-                    None => (stamp(&theirs) > stamp(mine), stamp(&theirs) < stamp(mine)),
+                    Some((there, here)) => (said != *there, mine.stamp() != here),
+                    None => (theirs.newer_than(mine), mine.newer_than(&theirs)),
                 };
                 // both changed: the one changed last stands
                 if newer_there && newer_here {
-                    (newer_there, newer_here) = (stamp(&theirs) >= stamp(mine), stamp(&theirs) < stamp(mine));
+                    newer_here = mine.newer_than(&theirs);
+                    newer_there = !newer_here;
                 }
                 let mut wrote = false;
                 let has_new_comments = mine.comments.iter().any(|c| !lacking.contains(&c.guid));
@@ -267,17 +260,20 @@ pub fn sync(server: &Server, issues: &mut Issues, removed: &[String], seen: &mut
                     wrote = true;
                 }
                 if newer_there {
-                    let (comments, views) = (std::mem::take(&mut mine.comments), std::mem::take(&mut mine.viewpoints));
-                    *mine = theirs;
-                    mine.comments.extend(comments.into_iter().filter(|c| !lacking.contains(&c.guid)));
-                    let known: Vec<String> = views.iter().map(|v| v.guid.clone()).collect();
-                    mine.viewpoints = views;
-                    mine.viewpoints.extend(views_of(&mine.guid)?.into_iter().filter(|v| !known.contains(&v.guid)));
+                    // (asked first: when the server fails, the issue here stays as it was)
+                    let views = views_of(&mine.guid)?;
+                    let before = std::mem::replace(mine, theirs);
+                    // what the server's topic does not tell stays as it is here
+                    mine.references = before.references.clone();
+                    mine.set_attachments(before.attachments().clone());
+                    mine.take_comments(before.comments);
+                    let known: Vec<String> = before.viewpoints.iter().map(|v| v.guid.clone()).collect();
+                    mine.viewpoints = before.viewpoints;
+                    mine.viewpoints.extend(views.into_iter().filter(|v| !known.contains(&v.guid)));
                 } else {
-                    mine.comments.extend(from_them.iter().cloned());
+                    mine.take_comments(theirs.comments);
                 }
-                mine.comments.sort_by(|a, b| a.date.cmp(&b.date));
-                if newer_there || !from_them.is_empty() {
+                if newer_there || from_them {
                     done.pulled += 1;
                 }
                 let there_now = if wrote { said_now(&mine.guid)? } else { said };
@@ -287,7 +283,7 @@ pub fn sync(server: &Server, issues: &mut Issues, removed: &[String], seen: &mut
                         *there = there_now;
                     }
                 } else {
-                    seen.insert(mine.guid.clone(), (there_now, stamp(mine).to_string()));
+                    seen.insert(mine.guid.clone(), (there_now, mine.stamp().to_string()));
                 }
             }
         }
@@ -296,7 +292,7 @@ pub fn sync(server: &Server, issues: &mut Issues, removed: &[String], seen: &mut
         wire::send("POST", &topics, token, &topic_json(topic))?;
         push_views(topic, &[])?;
         push_comments(topic, &[])?;
-        seen.insert(topic.guid.clone(), (said_now(&topic.guid)?, stamp(topic).to_string()));
+        seen.insert(topic.guid.clone(), (said_now(&topic.guid)?, topic.stamp().to_string()));
         done.pushed += 1;
     }
     seen.retain(|guid, _| issues.topics.iter().any(|t| &t.guid == guid));

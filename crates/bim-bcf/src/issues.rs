@@ -1,15 +1,59 @@
 //! The issues of a BCF archive as values: topics with their comments and viewpoints, read from
 //! BCF 2.0, 2.1 and 3.0 and written as BCF 2.1 or, when asked, as BCF 3.0.
 //!
-//! A topic that is not changed is written back as it was read, byte for byte; a changed or new
-//! one is written from its values. Files of the archive that belong to no topic (the project
+//! A topic that is not changed is written back as it was read, byte for byte (in the version it
+//! was read from); a changed or new one is written from its values. Files of the archive that belong to no topic (the project
 //! file, extensions, documents) are kept as they are.
 
-use crate::{escape, safe_path, xml, MAX_COMPRESSED, MAX_ENTRIES, MAX_EXPANDED};
+use crate::references::References;
+use crate::{escape, safe_path, xml};
+use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
 use roxmltree::Node;
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::io::{Cursor, Read, Write};
+use std::sync::Arc;
 use zip::{write::SimpleFileOptions, ZipArchive, ZipWriter};
+
+/// The largest archive read, packed and unpacked, and the most files in it: room for thousands
+/// of issues with a picture each, and an end to one that unpacks without end.
+const MAX_COMPRESSED: usize = 512 << 20;
+const MAX_EXPANDED: usize = 1 << 30;
+const MAX_ENTRIES: usize = 100_000;
+
+/// The files something was read from, with the version of BCF they are of; none once it is
+/// changed. Two things that say the same are the same, whatever they were read from.
+#[derive(Debug, Clone, Default)]
+pub struct Source<T>(Option<Arc<(String, T)>>);
+
+impl<T> PartialEq for Source<T> {
+    fn eq(&self, _: &Source<T>) -> bool {
+        true
+    }
+}
+
+impl<T> Source<T> {
+    fn of(version: &str, files: T) -> Source<T> {
+        Source(Some(Arc::new((version.to_string(), files))))
+    }
+
+    /// The files, when they are of this version.
+    fn as_version(&self, version: &str) -> Option<&T> {
+        self.0.as_deref().filter(|(of, _)| of == version).map(|(_, files)| files)
+    }
+}
+
+/// The moment a date of BCF names, to tell which comes first: files say it in the time of one
+/// place or another, with parts of a second or without. One without a time zone counts as UTC;
+/// what is no date comes before all others.
+pub fn moment(date: &str) -> Option<DateTime<Utc>> {
+    let date = date.trim();
+    let plain = |format: &str| NaiveDateTime::parse_from_str(date, format).ok();
+    DateTime::parse_from_rfc3339(date)
+        .map(|d| d.with_timezone(&Utc))
+        .ok()
+        .or_else(|| plain("%Y-%m-%dT%H:%M:%S%.f").or_else(|| plain("%Y-%m-%dT%H:%M")).or_else(|| NaiveDate::parse_from_str(date, "%Y-%m-%d").ok()?.and_hms_opt(0, 0, 0)).map(|d| d.and_utc()))
+}
 
 /// The issues of a project.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -43,8 +87,10 @@ pub struct Topic {
     pub index: Option<i64>,
     pub comments: Vec<Comment>,
     pub viewpoints: Vec<Viewpoint>,
-    /// The files of its folder as they were read; none once it is changed.
-    pub(crate) original: Option<BTreeMap<String, Vec<u8>>>,
+    /// The models, documents and topics it refers to.
+    pub references: References,
+    /// The files of its folder as they were read.
+    pub(crate) original: Source<BTreeMap<String, Vec<u8>>>,
     /// The files of its folder that are no markup, viewpoint or snapshot (attachments).
     pub(crate) attachments: BTreeMap<String, Vec<u8>>,
 }
@@ -117,6 +163,9 @@ pub struct Viewpoint {
     pub marks: Vec<(String, Vec<[f64; 3]>)>,
     /// The picture: its file name in the topic's folder and its bytes (PNG or JPEG).
     pub snapshot: Option<(String, Vec<u8>)>,
+    /// Its file as it was read: written again as long as the view is what the file says, for
+    /// what else it says (pictures standing in the model, what tool each element comes from).
+    pub source: Source<Vec<u8>>,
 }
 
 /// A new identifier, as BCF writes them.
@@ -156,12 +205,12 @@ impl Topic {
     /// Has the topic written from its values as they are now, not as it was read: for a copy
     /// that goes elsewhere.
     pub fn written_anew(&mut self) {
-        self.original = None;
+        self.original = Source::default();
     }
 
     /// Marks it changed by `author`: it is written from its values from now on.
     pub fn touch(&mut self, author: &str) {
-        self.original = None;
+        self.written_anew();
         self.modified_date = now();
         self.modified_author = author.to_string();
     }
@@ -289,7 +338,7 @@ fn read_viewpoint(bytes: &[u8], guid: &str) -> Result<Viewpoint, String> {
 }
 
 /// A topic's folder as a topic.
-fn read_topic(folder: &str, files: &BTreeMap<String, Vec<u8>>) -> Result<Topic, String> {
+fn read_topic(folder: &str, files: BTreeMap<String, Vec<u8>>, version: &str) -> Result<Topic, String> {
     let markup = files.get("markup.bcf").ok_or_else(|| format!("{folder}: no markup"))?;
     let doc = xml(markup)?;
     let node = doc.descendants().find(|n| n.has_tag_name("Topic")).ok_or_else(|| format!("{folder}: no topic"))?;
@@ -309,6 +358,7 @@ fn read_topic(folder: &str, files: &BTreeMap<String, Vec<u8>>) -> Result<Topic, 
         assigned_to: text(node, "AssignedTo"),
         stage: text(node, "Stage"),
         index: text(node, "Index").parse().ok(),
+        references: References::read(doc.root_element(), node),
         ..Topic::default()
     };
     // comments and viewpoints: beside the topic (2.x) or inside it (3.0)
@@ -329,7 +379,7 @@ fn read_topic(folder: &str, files: &BTreeMap<String, Vec<u8>>) -> Result<Topic, 
         let (file, picture) = (text(*v, "Viewpoint"), text(*v, "Snapshot"));
         let guid = attribute(*v, "Guid");
         let mut view = match files.get(&file) {
-            Some(bytes) => read_viewpoint(bytes, &guid)?,
+            Some(bytes) => Viewpoint { source: Source::of(version, bytes.clone()), ..read_viewpoint(bytes, &guid)? },
             None => Viewpoint { guid: guid.clone(), default_visibility: true, ..Viewpoint::default() },
         };
         view.guid = guid;
@@ -354,7 +404,9 @@ fn read_topic(folder: &str, files: &BTreeMap<String, Vec<u8>>) -> Result<Topic, 
         }
     }
     topic.attachments = files.iter().filter(|(name, _)| !used.contains(name)).map(|(n, b)| (n.clone(), b.clone())).collect();
-    topic.original = Some(files.clone());
+    drop(listed);
+    drop(doc);
+    topic.original = Source::of(version, files);
     Ok(topic)
 }
 
@@ -401,6 +453,16 @@ fn read_notes(bytes: &[u8]) -> (Vec<([f64; 3], String)>, Vec<(String, Vec<[f64; 
 /// A viewpoint as its BCF 2.1 file, or (`three`) its BCF 3.0 file: there the hints are under
 /// the visibility and a camera says how wide its picture is.
 fn write_viewpoint(view: &Viewpoint, three: bool) -> String {
+    // the file it was read from, as long as that says the same
+    if let Some(bytes) = view.source.as_version(if three { "3.0" } else { "2.1" }) {
+        let beside = Viewpoint { notes: view.notes.clone(), marks: view.marks.clone(), snapshot: view.snapshot.clone(), ..Viewpoint::default() };
+        let same = |read: Viewpoint| Viewpoint { notes: beside.notes, marks: beside.marks, snapshot: beside.snapshot, ..read } == *view;
+        if read_viewpoint(bytes, &view.guid).is_ok_and(same) {
+            if let Ok(text) = std::str::from_utf8(bytes) {
+                return text.to_string();
+            }
+        }
+    }
     let mut out = format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<VisualizationInfo Guid=\"{}\">", escape(&view.guid));
     let hints = format!("<ViewSetupHints SpacesVisible=\"{}\" SpaceBoundariesVisible=\"{}\" OpeningsVisible=\"{}\"/>", view.spaces_visible, view.space_boundaries_visible, view.openings_visible);
     out += "<Components>";
@@ -465,9 +527,12 @@ fn write_viewpoint(view: &Viewpoint, three: bool) -> String {
 fn write_topic(topic: &Topic, three: bool) -> BTreeMap<String, Vec<u8>> {
     let mut files = topic.attachments.clone();
     let tag = |name: &str, value: &str| if value.is_empty() { String::new() } else { format!("<{name}>{}</{name}>", escape(value)) };
+    let refers = &topic.references;
     let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Markup>");
-    out += &format!("<Topic Guid=\"{}\" TopicType=\"{}\" TopicStatus=\"{}\">", escape(&topic.guid), escape(&topic.kind), escape(&topic.status));
+    out += &refers.header(three);
+    out += &format!("<Topic Guid=\"{}\"{} TopicType=\"{}\" TopicStatus=\"{}\">", escape(&topic.guid), refers.number(three), escape(&topic.kind), escape(&topic.status));
     // in the order of the schema
+    out += &refers.before_title(three);
     out += &format!("<Title>{}</Title>", escape(&topic.title));
     out += &tag("Priority", &topic.priority);
     out += &topic.index.map(|i| format!("<Index>{i}</Index>")).unwrap_or_default();
@@ -485,6 +550,7 @@ fn write_topic(topic: &Topic, three: bool) -> BTreeMap<String, Vec<u8>> {
     out += &tag("AssignedTo", &topic.assigned_to);
     out += &tag("Stage", &topic.stage);
     out += &tag("Description", &topic.description);
+    out += &refers.after_description(three);
     if !three {
         out += "</Topic>";
     }
@@ -534,6 +600,23 @@ fn write_topic(topic: &Topic, three: bool) -> BTreeMap<String, Vec<u8>> {
     files
 }
 
+/// Whether a file of an archive says something of the archive itself: its version, its project,
+/// the lists of what its topics may use. Each version of BCF has its own.
+fn of_the_archive(name: &str) -> bool {
+    name == "bcf.version" || name.ends_with(".bcfp") || matches!(name, "extensions.xml" | "extensions.xsd")
+}
+
+impl Topic {
+    /// The files of its folder: as they were read when it was not changed and they are of the
+    /// version asked for, else from its values.
+    fn files(&self, three: bool) -> Cow<'_, BTreeMap<String, Vec<u8>>> {
+        match self.original.as_version(if three { "3.0" } else { "2.1" }) {
+            Some(files) => Cow::Borrowed(files),
+            None => Cow::Owned(write_topic(self, three)),
+        }
+    }
+}
+
 /// What taking in the issues of another did to the issues here.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Merged {
@@ -572,25 +655,34 @@ impl Topic {
         s.eq_ignore_ascii_case("closed") || s.eq_ignore_ascii_case("gesloten")
     }
 
-    /// Whether anything a reader sees differs from `other` (the stored original files do not
-    /// count).
-    fn differs_from(&self, other: &Topic) -> bool {
-        let seen = |t: &Topic| {
-            let mut t = t.clone();
-            t.original = None;
-            t
-        };
-        seen(self) != seen(other)
+    /// When the issue last changed: the latest of its own dates and those of its comments, as
+    /// the file says it. Which of two comes first tells [`moment`].
+    pub fn stamp(&self) -> &str {
+        let dates = self.comments.iter().flat_map(|c| [&c.date, &c.modified_date]);
+        [&self.creation_date, &self.modified_date].into_iter().chain(dates).map(String::as_str).max_by_key(|d| moment(d)).unwrap_or_default()
     }
 
-    /// When the issue last changed: the latest of its own dates and those of its comments (ISO
-    /// dates compare as text).
-    pub fn stamp(&self) -> &str {
-        let mut latest = self.creation_date.as_str().max(self.modified_date.as_str());
-        for c in &self.comments {
-            latest = latest.max(c.date.as_str()).max(c.modified_date.as_str());
+    /// Whether it was changed later than `other`.
+    pub fn newer_than(&self, other: &Topic) -> bool {
+        moment(self.stamp()) > moment(other.stamp())
+    }
+
+    /// Takes in the comments of another state of the same issue that are not here, all in the
+    /// order they were made. Answers how many.
+    pub fn take_comments(&mut self, others: impl IntoIterator<Item = Comment>) -> usize {
+        let before = self.comments.len();
+        for comment in others {
+            if !self.comments.iter().any(|c| c.guid == comment.guid) {
+                self.comments.push(comment);
+            }
         }
-        latest
+        let new = self.comments.len() - before;
+        if new > 0 {
+            // (as it was read it does not have them)
+            self.written_anew();
+            self.comments.sort_by_key(|c| moment(&c.date));
+        }
+        new
     }
 }
 
@@ -601,9 +693,15 @@ impl Issues {
     }
 
     /// Takes in the issues another sent, without losing what was done here: an issue that is new
-    /// is added; of one both have, the one changed last stands, with the comments of both.
+    /// is added; of one both have, the one changed last stands, with the comments of both. The
+    /// documents that are not here come along.
     pub fn merge(&mut self, theirs: Issues) -> Merged {
         let mut done = Merged::default();
+        for (name, bytes) in theirs.other {
+            if !of_the_archive(&name) {
+                self.other.entry(name).or_insert(bytes);
+            }
+        }
         for topic in theirs.topics {
             match self.topics.iter_mut().find(|t| t.guid == topic.guid) {
                 None => {
@@ -611,17 +709,10 @@ impl Issues {
                     done.added += 1;
                 }
                 Some(mine) => {
-                    let new_remarks: Vec<Comment> = topic.comments.iter().filter(|c| !mine.comments.iter().any(|d| d.guid == c.guid)).cloned().collect();
-                    let newer = topic.stamp() > mine.stamp();
-                    if newer {
-                        let own: Vec<Comment> = mine.comments.iter().filter(|c| !topic.comments.iter().any(|d| d.guid == c.guid)).cloned().collect();
-                        *mine = topic;
-                        mine.comments.extend(own);
-                    } else {
-                        mine.comments.extend(new_remarks.iter().cloned());
-                    }
-                    mine.comments.sort_by(|a, b| a.date.cmp(&b.date));
-                    if newer || !new_remarks.is_empty() {
+                    let newer = topic.newer_than(mine);
+                    let other = if newer { std::mem::replace(mine, topic) } else { topic };
+                    let remarks = mine.take_comments(other.comments);
+                    if newer || remarks > 0 {
                         done.updated += 1;
                     } else {
                         done.unchanged += 1;
@@ -639,7 +730,7 @@ impl Issues {
         for topic in &self.topics {
             match earlier.topics.iter().find(|t| t.guid == topic.guid) {
                 None => out.new.push(topic.guid.clone()),
-                Some(before) if topic.differs_from(before) => {
+                Some(before) if topic != before => {
                     if topic.is_closed() && !before.is_closed() {
                         out.closed.push(topic.guid.clone());
                     } else {
@@ -704,16 +795,16 @@ impl Issues {
             Some((attribute(node, "ProjectId"), text(node, "Name")))
         });
         let mut topics = Vec::new();
-        for (folder, files) in &folders {
+        for (folder, files) in folders {
             if files.contains_key("markup.bcf") {
-                topics.push(read_topic(folder, files)?);
+                topics.push(read_topic(&folder, files, &version)?);
             } else {
                 // a folder of documents: kept as it is
-                other.extend(files.iter().map(|(name, b)| (format!("{folder}/{name}"), b.clone())));
+                other.extend(files.into_iter().map(|(name, b)| (format!("{folder}/{name}"), b)));
             }
         }
         // as their numbers say, else by when they were made
-        topics.sort_by(|a, b| (a.index.is_none(), a.index, &a.creation_date).cmp(&(b.index.is_none(), b.index, &b.creation_date)));
+        topics.sort_by_key(|t| (t.index.is_none(), t.index, moment(&t.creation_date)));
         Ok(Issues { version, project, topics, other })
     }
 
@@ -724,7 +815,9 @@ impl Issues {
     }
 
     /// Writes the archive as BCF 3.0: its version, the project, the lists of what the topics
-    /// use (their types, statuses, priorities, labels, people and stages), and each topic.
+    /// use (their types, statuses, priorities, labels, people and stages) along with what the
+    /// archive it was read from had in them, each topic, and the documents. A topic read from
+    /// 3.0 and not changed since goes back as it was.
     fn write_three(&self) -> Result<Vec<u8>, String> {
         let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
         let options = SimpleFileOptions::default();
@@ -735,25 +828,34 @@ impl Issues {
         put("bcf.version", b"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Version VersionId=\"3.0\"/>\n")?;
         let (id, name) = self.project.clone().unwrap_or_else(|| (new_guid(), String::new()));
         put("project.bcfp", format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<ProjectInfo><Project ProjectId=\"{}\"><Name>{}</Name></Project></ProjectInfo>\n", escape(&id), escape(&name)).as_bytes())?;
+        let known = self.other.get("extensions.xml").and_then(|b| xml(b).ok());
         let list = |outer: &str, inner: &str, values: Vec<&str>| {
-            let mut values: Vec<&str> = values.into_iter().filter(|v| !v.is_empty()).collect();
+            let mut values: Vec<&str> = values;
+            for doc in &known {
+                values.extend(doc.descendants().filter(|n| n.has_tag_name(inner)).filter_map(|n| n.text()).map(str::trim));
+            }
+            values.retain(|v| !v.is_empty());
             values.sort_unstable();
             values.dedup();
             format!("<{outer}>{}</{outer}>", values.iter().map(|v| format!("<{inner}>{}</{inner}>", escape(v))).collect::<String>())
         };
         let t = &self.topics;
         let extensions = format!(
-            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Extensions>{}{}{}{}{}{}</Extensions>\n",
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Extensions>{}{}{}{}{}{}{}</Extensions>\n",
             list("TopicTypes", "TopicType", t.iter().map(|x| x.kind.as_str()).collect()),
             list("TopicStatuses", "TopicStatus", t.iter().map(|x| x.status.as_str()).collect()),
             list("Priorities", "Priority", t.iter().map(|x| x.priority.as_str()).collect()),
             list("TopicLabels", "TopicLabel", t.iter().flat_map(|x| x.labels.iter().map(String::as_str)).collect()),
             list("Users", "User", t.iter().flat_map(|x| [x.creation_author.as_str(), x.assigned_to.as_str(), x.modified_author.as_str()]).chain(t.iter().flat_map(|x| x.comments.iter().map(|c| c.author.as_str()))).collect()),
+            list("SnippetTypes", "SnippetType", t.iter().flat_map(|x| x.references.snippet.iter().map(|s| s.kind.as_str())).collect()),
             list("Stages", "Stage", t.iter().map(|x| x.stage.as_str()).collect()),
         );
         put("extensions.xml", extensions.as_bytes())?;
+        for (name, bytes) in self.other.iter().filter(|(name, _)| !of_the_archive(name)) {
+            put(name, bytes)?;
+        }
         for topic in &self.topics {
-            for (name, bytes) in &write_topic(topic, true) {
+            for (name, bytes) in topic.files(true).iter() {
                 put(&format!("{}/{name}", topic.guid), bytes)?;
             }
         }
@@ -784,11 +886,7 @@ impl Issues {
             put("project.bcfp", project.as_bytes())?;
         }
         for topic in &self.topics {
-            let files = match topic.original.as_ref().filter(|_| as_read) {
-                Some(files) => files.clone(),
-                None => write_topic(topic, false),
-            };
-            for (name, bytes) in &files {
+            for (name, bytes) in topic.files(false).iter() {
                 put(&format!("{}/{name}", topic.guid), bytes)?;
             }
         }
@@ -903,6 +1001,172 @@ mod tests {
         assert!(extensions.contains("<TopicType>Clash</TopicType>") && extensions.contains("<User>bo</User>"), "{extensions}");
     }
 
+    fn pack(files: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+        for (name, body) in files {
+            zip.start_file(*name, SimpleFileOptions::default()).unwrap();
+            zip.write_all(body).unwrap();
+        }
+        zip.finish().unwrap().into_inner()
+    }
+
+    fn files(bytes: &[u8]) -> BTreeMap<String, Vec<u8>> {
+        let mut zip = ZipArchive::new(Cursor::new(bytes.to_vec())).unwrap();
+        (0..zip.len())
+            .map(|k| {
+                let mut entry = zip.by_index(k).unwrap();
+                let mut data = Vec::new();
+                entry.read_to_end(&mut data).unwrap();
+                (entry.name().to_string(), data)
+            })
+            .collect()
+    }
+
+    fn markup(bytes: &[u8], guid: &str) -> String {
+        String::from_utf8(files(bytes).remove(&format!("{guid}/markup.bcf")).unwrap()).unwrap()
+    }
+
+    const DOCUMENT: &str = "7b1a3c50-0f0e-4a5e-9d0c-1f2e3d4c5b6a";
+
+    /// An archive of BCF 2.1 as another tool may write it, with all a topic can refer to.
+    fn from_elsewhere() -> Vec<u8> {
+        pack(&[
+            ("bcf.version", b"<Version VersionId=\"2.1\"/>"),
+            ("notes.pdf", b"a document"),
+            (
+                "a1/markup.bcf",
+                b"<Markup><Header><File IfcProject=\"0YvctVUKr0kugbFTf53O9L\" isExternal=\"true\"><Filename>house.ifc</Filename><Date>2026-01-01T10:00:00Z</Date><Reference>https://example.org/house.ifc</Reference></File></Header><Topic Guid=\"a1\" TopicStatus=\"Open\"><ReferenceLink>https://example.org/1?a=1&amp;b=2</ReferenceLink><ReferenceLink>https://example.org/2</ReferenceLink><Title>Duct</Title><CreationDate>2026-01-02T10:00:00Z</CreationDate><CreationAuthor>an</CreationAuthor><BimSnippet SnippetType=\"clash\" isExternal=\"false\"><Reference>clash.xml</Reference><ReferenceSchema>https://example.org/clash.xsd</ReferenceSchema></BimSnippet><DocumentReference Guid=\"d1\" isExternal=\"false\"><ReferencedDocument>../notes.pdf</ReferencedDocument><Description>What was agreed</Description></DocumentReference><RelatedTopic Guid=\"b2\"/></Topic><Viewpoints Guid=\"v1\"><Viewpoint>viewpoint.bcfv</Viewpoint></Viewpoints></Markup>",
+            ),
+            ("a1/clash.xml", b"<clash/>"),
+            (
+                "a1/viewpoint.bcfv",
+                b"<VisualizationInfo Guid=\"v1\"><Components><Selection><Component IfcGuid=\"G1\" OriginatingSystem=\"a tool\" AuthoringToolId=\"42\"/></Selection><Visibility DefaultVisibility=\"true\"/></Components><Bitmap><Bitmap>PNG</Bitmap><Reference>logo.png</Reference></Bitmap></VisualizationInfo>",
+            ),
+            ("a1/logo.png", b"png"),
+        ])
+    }
+
+    #[test]
+    fn a_changed_topic_keeps_what_it_refers_to_and_its_views_as_they_were() {
+        let bytes = from_elsewhere();
+        let mut issues = Issues::read(&bytes).unwrap();
+        let refers = issues.topics[0].references.clone();
+        assert_eq!((refers.models.len(), refers.links.len(), refers.documents.len(), refers.related.len()), (1, 2, 1, 1));
+        issues.topics[0].status = "Closed".into();
+        issues.topics[0].touch("bo");
+        let again = issues.write().unwrap();
+        let said = markup(&again, "a1");
+        assert!(said.contains("TopicStatus=\"Closed\""), "{said}");
+        // in the order the schema has them
+        let places: Vec<usize> = ["<Header><File IfcProject=\"0YvctVUKr0kugbFTf53O9L\" isExternal=\"true\"><Filename>house.ifc", "<ReferenceLink>https://example.org/1?a=1&amp;b=2</ReferenceLink>", "<Title>", "<BimSnippet SnippetType=\"clash\" isExternal=\"false\"><Reference>clash.xml", "<ReferencedDocument>../notes.pdf", "<RelatedTopic Guid=\"b2\"/>"]
+            .iter()
+            .map(|part| said.find(part).unwrap_or_else(|| panic!("no {part} in {said}")))
+            .collect();
+        assert!(places.is_sorted(), "{places:?}");
+        let (before, after) = (files(&bytes), files(&again));
+        for name in ["a1/viewpoint.bcfv", "a1/logo.png", "a1/clash.xml", "notes.pdf"] {
+            assert_eq!(before[name], after[name], "{name}");
+        }
+        // a view that did change is written from its values
+        issues.topics[0].viewpoints[0].selection.push("G2".into());
+        let view = files(&issues.write().unwrap()).remove("a1/viewpoint.bcfv").unwrap();
+        assert!(String::from_utf8(view).unwrap().contains("G2"));
+    }
+
+    #[test]
+    fn what_a_topic_refers_to_goes_over_to_bcf_3_and_back_and_the_documents_with_it() {
+        let issues = Issues::read(&from_elsewhere()).unwrap();
+        let three = issues.write_as(true).unwrap();
+        let said = markup(&three, "a1");
+        for part in ["<Header><Files><File ", "IsExternal=\"true\"", "<ReferenceLinks><ReferenceLink>", "<DocumentReferences><DocumentReference Guid=\"d1\"><Url>../notes.pdf</Url>", "<RelatedTopics><RelatedTopic Guid=\"b2\"/></RelatedTopics>"] {
+            assert!(said.contains(part), "no {part} in {said}");
+        }
+        assert_eq!(files(&three)["notes.pdf"], b"a document");
+        let back = Issues::read(&three).unwrap();
+        let (a, b) = (&issues.topics[0].references, &back.topics[0].references);
+        assert_eq!((&a.models, &a.links, &a.snippet, &a.related), (&b.models, &b.links, &b.snippet, &b.related));
+    }
+
+    #[test]
+    fn an_archive_of_bcf_3_keeps_its_documents_its_lists_and_the_topics_that_did_not_change() {
+        let document = format!("documents/{DOCUMENT}");
+        let topic = |guid: &str| format!("<Markup><Topic Guid=\"{guid}\" ServerAssignedId=\"ISSUE-7\" TopicType=\"Clash\" TopicStatus=\"Open\"><Title>Duct</Title><CreationDate>2026-01-02T10:00:00Z</CreationDate><CreationAuthor>an</CreationAuthor><DocumentReferences><DocumentReference Guid=\"d1\"><DocumentGuid>{DOCUMENT}</DocumentGuid></DocumentReference></DocumentReferences></Topic></Markup>");
+        let (one, two) = (topic("a1"), topic("a2"));
+        let bytes = pack(&[
+            ("bcf.version", b"<Version VersionId=\"3.0\"/>"),
+            ("extensions.xml", b"<Extensions><TopicTypes><TopicType>Request</TopicType></TopicTypes><Users><User>cor</User></Users></Extensions>"),
+            ("documents.xml", b"<DocumentInfo/>"),
+            (&document, b"a document"),
+            ("a1/markup.bcf", one.as_bytes()),
+            ("a2/markup.bcf", two.as_bytes()),
+        ]);
+        let mut issues = Issues::read(&bytes).unwrap();
+        issues.topics[1].touch("bo");
+        let again = issues.write_as(true).unwrap();
+        let written = files(&again);
+        assert_eq!((&written["documents.xml"], &written[&document]), (&b"<DocumentInfo/>".to_vec(), &b"a document".to_vec()));
+        assert_eq!(markup(&again, "a1"), one, "it did not change");
+        let said = markup(&again, "a2");
+        assert!(said.contains(&format!("<DocumentGuid>{DOCUMENT}</DocumentGuid>")) && said.contains("ServerAssignedId=\"ISSUE-7\""), "{said}");
+        let lists = String::from_utf8(written["extensions.xml"].clone()).unwrap();
+        for part in ["<TopicType>Clash</TopicType><TopicType>Request</TopicType>", "<User>an</User><User>bo</User><User>cor</User>"] {
+            assert!(lists.contains(part), "no {part} in {lists}");
+        }
+        // among issues of another version its markup is written anew, not as it was
+        let mut mine = Issues::new();
+        mine.merge(issues);
+        let bytes = mine.write().unwrap();
+        assert!(!markup(&bytes, "a1").contains("DocumentReferences"));
+        assert_eq!(files(&bytes)[&document], b"a document");
+    }
+
+    #[test]
+    fn a_comment_taken_in_is_written_too() {
+        // both have the issue as it was read; the other added a comment without changing the rest
+        let first = sample().write().unwrap();
+        let (mut mine, mut theirs) = (Issues::read(&first).unwrap(), Issues::read(&first).unwrap());
+        let mut said = theirs.topics[0].comments[0].clone();
+        (said.guid, said.text) = (new_guid(), "Agreed".into());
+        theirs.topics[0].comments.push(said);
+        assert_eq!(mine.merge(theirs).updated, 1);
+        let again = Issues::read(&mine.write().unwrap()).unwrap();
+        assert_eq!(again.topics[0].comments.iter().map(|c| c.text.as_str()).collect::<Vec<_>>(), ["Move the wall 100 mm", "Agreed"]);
+    }
+
+    #[test]
+    fn of_two_dates_the_later_moment_counts_not_the_later_text() {
+        // half past nine in Amsterdam is before nine in Greenwich
+        assert!(moment("2026-07-01T09:30:00+02:00") < moment("2026-07-01T09:00:00Z"));
+        assert!(moment("2026-07-01T09:00:00Z") < moment("2026-07-01T09:00:00.5Z"));
+        assert_eq!(moment("2026-07-01T09:00:00"), moment("2026-07-01T09:00:00Z"));
+        assert!(moment("") < moment("2026-07-01"));
+        let mut mine = Issues::new();
+        let mut topic = Topic::new("Duct", "an");
+        topic.creation_date = "2026-07-01T08:00:00Z".into();
+        topic.modified_date = "2026-07-01T09:00:00Z".into();
+        let mut earlier = topic.clone();
+        topic.status = "Closed".into();
+        earlier.modified_date = "2026-07-01T09:30:00+02:00".into();
+        let mut theirs = Issues::new();
+        mine.topics.push(topic);
+        theirs.topics.push(earlier);
+        assert_eq!(mine.merge(theirs).updated, 0);
+        assert_eq!(mine.topics[0].status, "Closed", "the later change stands");
+    }
+
+    #[test]
+    fn a_thousand_issues_with_a_picture_each_read_back() {
+        let mut issues = Issues::new();
+        for k in 0..1000 {
+            let mut topic = Topic::new(&format!("Clash {k}"), "an");
+            let mut view = Viewpoint::new();
+            view.snapshot = Some(("snapshot.png".into(), vec![k as u8; 64]));
+            topic.viewpoints.push(view);
+            issues.topics.push(topic);
+        }
+        assert_eq!(Issues::read(&issues.write().unwrap()).unwrap().topics.len(), 1000);
+    }
+
     fn sample() -> Issues {
         let mut issues = Issues::new();
         let mut topic = Topic::new("Wall through beam", "an@example.org");
@@ -945,17 +1209,6 @@ mod tests {
     fn an_unchanged_topic_goes_back_byte_for_byte_and_a_changed_one_from_its_values() {
         let first = sample().write().unwrap();
         let mut read = Issues::read(&first).unwrap();
-        let files = |bytes: &[u8]| {
-            let mut zip = ZipArchive::new(Cursor::new(bytes.to_vec())).unwrap();
-            (0..zip.len())
-                .map(|k| {
-                    let mut entry = zip.by_index(k).unwrap();
-                    let mut data = Vec::new();
-                    entry.read_to_end(&mut data).unwrap();
-                    (entry.name().to_string(), data)
-                })
-                .collect::<BTreeMap<_, _>>()
-        };
         assert_eq!(files(&first), files(&read.write().unwrap()));
         read.topics[0].status = "Closed".into();
         read.topics[0].touch("an@example.org");

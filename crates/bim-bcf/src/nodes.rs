@@ -5,6 +5,7 @@
 //! An element is named by its IFC GlobalId, as BCF does, and by its node where the file has it.
 
 use crate::issues::{ClippingPlane, Comment, Issues, Lens, Topic, ViewCamera, Viewpoint};
+use crate::references::References;
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use serde::Deserialize;
@@ -146,6 +147,7 @@ fn viewpoint_of(value: &Value) -> Viewpoint {
         notes: list(value, "notes").iter().filter_map(|n| Some((point(n.get("at")?)?, text(n, "text")))).collect(),
         marks: list(value, "marks").iter().map(|m| (text(m, "kind"), list(m, "points").iter().filter_map(point).collect())).collect(),
         snapshot: value.get("snapshot").and_then(file_of),
+        ..Viewpoint::default()
     }
 }
 
@@ -168,6 +170,7 @@ fn topic_value(topic: &Topic) -> Value {
             "guid": c.guid, "date": c.date, "author": c.author, "text": c.text, "viewpoint": c.viewpoint,
             "modifiedDate": c.modified_date, "modifiedAuthor": c.modified_author,
         }))).collect::<Vec<_>>(),
+        "references": (!topic.references.is_empty()).then_some(&topic.references),
         "attachments": topic.attachments().iter().map(|(name, bytes)| json!({ "name": name, "data": STANDARD.encode(bytes) })).collect::<Vec<_>>(),
     }))
 }
@@ -203,6 +206,7 @@ fn topic_of(attributes: &Map<String, Value>) -> Option<Topic> {
                 modified_author: text(c, "modifiedAuthor"),
             })
             .collect(),
+        references: value.get("references").and_then(|r| References::deserialize(r).ok()).unwrap_or_default(),
         ..Topic::default()
     };
     topic.set_attachments(list(value, "attachments").iter().filter_map(file_of).collect::<BTreeMap<_, _>>());
@@ -339,6 +343,8 @@ mod tests {
         topic.viewpoints.push(above);
         topic.comment("Move the wall 100 mm", "bo", Some(at));
         topic.set_attachments([("note.txt".to_string(), b"see the drawing".to_vec())].into());
+        topic.references.links = vec!["https://example.org/1".into()];
+        topic.references.documents = vec![crate::references::Document { guid: "d-1".into(), reference: "../notes.pdf".into(), ..Default::default() }];
         issues.topics = vec![topic, Topic::new("Door too narrow", "bo")];
         issues
     }
