@@ -12,10 +12,8 @@ use crate::theme::Palette;
 use iced::alignment;
 use iced::mouse;
 use iced::widget::canvas::{self, Frame, Path, Stroke};
-use iced::widget::text::Wrapping;
-use openaec_ui::design::a11y::action::button;
 use iced::widget::{canvas as canvas_widget, container, text, Column};
-use iced::{Color, Element, Fill, Padding, Point, Rectangle, Size, Task, Vector};
+use iced::{Color, Element, Fill, Point, Rectangle, Size, Task, Vector};
 use openaec_ui::Language;
 use serde_json::{json, Value};
 
@@ -131,15 +129,8 @@ impl App {
             return body;
         }
         for i in shown {
-            let active = self.active_sheet == Some(i);
-            // sheets without placed views are muted
-            let color = if active { p.accent } else if sheets[i].viewports.is_empty() { p.text_muted } else { p.text };
-            let item = button(text(sheets[i].title.clone()).size(12).color(color).wrapping(Wrapping::WordOrGlyph).width(Fill))
-                .padding([3, 6])
-                .width(Fill)
-                .style(move |_, s| if active { p.ribbon_button(true, s) } else { p.row_button(s) })
-                .on_press(Message::OpenSheet(i));
-            body = body.push(container(item).padding(Padding { left: 14.0, ..Padding::ZERO }).width(Fill));
+            // sheets without placed views are faint
+            body = body.push(crate::app::explorer_entry(p, &sheets[i].title, self.active_sheet == Some(i), sheets[i].viewports.is_empty(), Message::OpenSheet(i)));
         }
         body
     }
@@ -148,7 +139,7 @@ impl App {
     pub fn sheet_view_element(&self, p: Palette, l: Language, sheet: &Sheet) -> Element<'_, Message> {
         let empty = l.text("Geen geplaatste views", "No placed views").to_string();
         let (Some(model), Some(index)) = (self.model.clone(), self.active_sheet) else {
-            return container(text(empty).size(13).color(p.text_muted)).center(Fill).style(move |_| p.panel()).into();
+            return container(text(empty).size(p.look.text.panel_heading).color(p.text_muted)).center(Fill).style(move |_| p.panel()).into();
         };
         // what each viewport shows: a legend or drafting view, or a view of the document
         let placed = sheet
@@ -810,7 +801,7 @@ impl canvas::Program<Message> for SheetDrawing {
         for (i, v) in sheet.viewports.iter().enumerate() {
             let (at, size) = fit.rect(&v.rect);
             let hot = state.hover == Some(i);
-            let color = if hot { p.accent } else if v.view.is_some() { ink } else { p.text_muted };
+            let color = if hot { p.accent } else if v.view.is_some() { ink } else { p.look.color.text_disabled };
             if hot {
                 frame.fill_rectangle(at, size, Color { a: 0.08, ..p.accent });
             }

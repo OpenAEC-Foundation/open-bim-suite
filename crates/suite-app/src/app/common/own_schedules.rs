@@ -1,16 +1,14 @@
 //! Schedules put together in the project ([`crate::document::own_schedule`]): made on a view, shown
 //! as a table like any other, changed in the right pane while that table shows.
 
-use crate::app::view_props::said_field;
 use crate::app::{App, Message};
 use crate::document::own_schedule::{Only, OwnColumn, OwnSchedule, Test, COUNT, OWN};
 use crate::document::PlanKind;
 use crate::model::Schedule;
 use crate::theme::Palette;
-use iced::widget::{column, row, text, text_input, Column, Row};
-use openaec_ui::design::a11y::menu::pick_list;
+use iced::widget::{column, container, row, text, Column, Row};
 use iced::{Center, Element, Fill, Task};
-use openaec_ui::design::a11y::{self, action::button, Role};
+use openaec_ui::design::widgets as w;
 use openaec_ui::Language;
 use serde_json::json;
 
@@ -279,17 +277,20 @@ impl App {
         let (_, own) = self.shown_own_schedule()?;
         let send = Message::OwnSchedule;
         let name = &self.schedules.get(self.active_schedule?)?.name;
-        let small = move |label: String, on: bool, message: M| button(text(label).size(11)).padding([3, 8]).style(move |_, s| p.ribbon_button(on, s)).on_press(send(message));
-        let head = |words: &'static str| text(words).size(11).color(p.text_secondary);
+        let look = p.look;
+        let chip = |label: &str, on: bool, message: M| w::toggle_chip(look, label, on, Some(send(message)));
+        // the rows' own fields all say what they are of: a list has as many as it has rows
+        let head = |words: &str| w::note(look, words);
+        let pick = |label: &'static str, list: Vec<String>, now: Option<String>, to: fn(String) -> M| w::select_of(look, label, Some(label), list, now, move |key| send(to(key)), w::Density::Compact);
         let field = |field: OwnField, now: &str, label: &str| {
             let shown = self.own_tables.typed.as_ref().filter(|(f, _)| *f == field).map_or(now, |(_, typed)| typed).to_string();
-            said_field(text_input(label, &shown).on_input(move |typed| send(M::Typed(field, typed))).on_submit(send(M::Apply)).size(12).padding([2, 6]).width(Fill), label, &shown)
+            w::text_field_submit(look, label, &shown, Some(move |typed| send(M::Typed(field, typed))), send(M::Apply), w::Density::Compact)
         };
         let mut rows = Column::new().spacing(6).push(field(OwnField::Name, name, l.text("Naam", "Name")));
         let mut kinds = Row::new().spacing(4);
         for (kind, n) in self.kinds_listed() {
             let on = own.kinds.contains(&kind);
-            kinds = kinds.push(small(format!("{kind} ({n})"), on, M::Kind(kind)));
+            kinds = kinds.push(chip(&format!("{kind} ({n})"), on, M::Kind(kind)));
         }
         rows = rows.push(head(l.text("Elementen (geen gekozen: alles)", "Elements (none chosen: all)"))).push(kinds.wrap());
         let says = self.properties_of(&own);
@@ -297,28 +298,34 @@ impl App {
         for (i, only) in own.only.iter().enumerate() {
             let tests: Vec<String> = Test::ALL.map(|t| test_words(t, l).to_string()).to_vec();
             let label = l.text("Vergelijking", "Comparison");
-            let test = a11y::named(pick_list(tests, Some(test_words(only.test, l).to_string()), move |word| send(M::Test(i, Test::ALL.into_iter().find(|t| test_words(*t, l) == word).unwrap_or_default()))).text_size(12).padding([2, 6]).width(Fill), Role::ComboBox, label);
-            rows = rows.push(row![text(only.says.clone()).size(12).width(Fill), test, field(OwnField::Than(i), &only.than, l.text("Waarde", "Value")), small("×".into(), false, M::Unless(i))].spacing(4).align_y(Center));
+            let now = Some(test_words(only.test, l).to_string());
+            let tested = move |word: String| send(M::Test(i, Test::ALL.into_iter().find(|t| test_words(*t, l) == word).unwrap_or_default()));
+            let test = container(w::select_of(look, label, None, tests, now, tested, w::Density::Compact)).width(Fill);
+            let than = container(field(OwnField::Than(i), &only.than, l.text("Waarde", "Value"))).width(Fill);
+            let says = text(only.says.clone()).size(look.text.body).color(p.text).width(Fill).wrapping(text::Wrapping::WordOrGlyph);
+            rows = rows.push(row![says, test, than, crate::app::remove_button(p, l, &only.says, Some(send(M::Unless(i))))].spacing(4).align_y(Center));
         }
         let label = l.text("Voorwaarde erbij", "Add a condition");
-        rows = rows.push(a11y::named(pick_list(says.clone(), None::<String>, move |key| send(M::Only(key))).placeholder(label).text_size(12).padding([2, 6]).width(Fill), Role::ComboBox, label));
+        rows = rows.push(pick(label, says.clone(), None, M::Only));
         rows = rows.push(head(l.text("Kolommen: kop en eigenschap, of een formule", "Columns: heading and property, or a formula")));
         let wrong = own.wrong();
         for (i, c) in own.columns.iter().enumerate() {
-            let small = |sign: &str, message: M| small(sign.to_string(), false, message);
-            rows = rows.push(row![field(OwnField::Heading(i), &c.heading, l.text("Kop", "Heading")), field(OwnField::Says(i), &c.says, l.text("Eigenschap of formule", "Property or formula")), small("↑", M::Forward(i)), small("×", M::Remove(i))].spacing(4).align_y(Center));
+            let heading = field(OwnField::Heading(i), &c.heading, l.text("Kop", "Heading"));
+            let says = field(OwnField::Says(i), &c.says, l.text("Eigenschap of formule", "Property or formula"));
+            let forward = w::button_named(look, "↑", &format!("{}: {}", l.text("Naar voren", "Move forward"), c.heading), w::ButtonKind::Quiet, w::Density::Compact, None, Some(send(M::Forward(i))));
+            rows = rows.push(row![container(heading).width(Fill), container(says).width(Fill), forward, crate::app::remove_button(p, l, &c.heading, Some(send(M::Remove(i))))].spacing(4).align_y(Center));
             if let Some((_, rest)) = wrong.as_ref().filter(|w| w.0 == i) {
-                rows = rows.push(text(l.text("De formule klopt niet bij: {rest}", "The formula goes wrong at: {rest}").replace("{rest}", rest)).size(11).color(crate::theme::hex(0xDC2626)));
+                rows = rows.push(w::note(look, &l.text("De formule klopt niet bij: {rest}", "The formula goes wrong at: {rest}").replace("{rest}", rest)).color(look.color.error));
             }
         }
         let label = l.text("Kolom erbij", "Add a column");
         let mut more: Vec<String> = vec![COUNT.to_string()];
         more.extend(says);
-        rows = rows.push(a11y::named(pick_list(more, None::<String>, move |key| send(M::Add(key))).placeholder(label).text_size(12).padding([2, 6]).width(Fill), Role::ComboBox, label));
+        rows = rows.push(pick(label, more, None, M::Add));
         rows = rows.push(
-            row![small(l.text("Formule erbij", "Add a formula").to_string(), false, M::Add("=[Length]*[Height]".into())), small(l.text("Gelijke rijen samen", "Group equal rows").to_string(), own.group, M::Group(!own.group)), small(l.text("Totaal", "Total").to_string(), own.total, M::Total(!own.total))].spacing(4).wrap(),
+            row![w::button(look, l.text("Formule erbij", "Add a formula"), w::ButtonKind::Secondary, w::Density::Compact, None, Some(send(M::Add("=[Length]*[Height]".into())))), chip(l.text("Gelijke rijen samen", "Group equal rows"), own.group, M::Group(!own.group)), chip(l.text("Totaal", "Total"), own.total, M::Total(!own.total))].spacing(4).wrap(),
         );
-        rows = rows.push(text(l.text("Een formule rekent met [Eigenschap], + - * / ( ) en round, ceil, floor, abs, sqrt, min en max; lengten zijn in meters.", "A formula works with [Property], + - * / ( ) and round, ceil, floor, abs, sqrt, min and max; lengths are in metres.")).size(11).color(p.text_muted).wrapping(text::Wrapping::Word));
+        rows = rows.push(w::note(look, l.text("Een formule rekent met [Eigenschap], + - * / ( ) en round, ceil, floor, abs, sqrt, min en max; lengten zijn in meters.", "A formula works with [Property], + - * / ( ) and round, ceil, floor, abs, sqrt, min and max; lengths are in metres.")));
         Some(column![rows].padding([2, 8]).into())
     }
 

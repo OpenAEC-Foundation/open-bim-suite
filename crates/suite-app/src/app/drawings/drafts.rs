@@ -9,10 +9,8 @@ use crate::theme::Palette;
 use iced::alignment;
 use iced::mouse;
 use iced::widget::canvas::{self, Frame, Path, Stroke};
-use iced::widget::text::Wrapping;
-use openaec_ui::design::a11y::action::button;
-use iced::widget::{canvas as canvas_widget, container, text, Column};
-use iced::{Color, Element, Fill, Padding, Point, Rectangle, Size, Task, Vector};
+use iced::widget::{canvas as canvas_widget, container, Column};
+use iced::{Color, Element, Fill, Point, Rectangle, Size, Task, Vector};
 use openaec_ui::Language;
 
 /// Margin around the drawing in the workspace (logical pixels).
@@ -84,17 +82,10 @@ impl App {
                 continue;
             }
             for i in shown {
-                let active = self.active_draft == Some(i);
                 let d = &drafts[i];
-                // drawings nothing could be read of are muted
+                // drawings nothing could be read of are faint
                 let empty = d.lines.is_empty() && d.texts.is_empty() && d.dimensions.is_empty();
-                let color = if active { p.accent } else if empty { p.text_muted } else { p.text };
-                let item = button(text(d.name.clone()).size(12).color(color).wrapping(Wrapping::WordOrGlyph).width(Fill))
-                    .padding([3, 6])
-                    .width(Fill)
-                    .style(move |_, s| if active { p.ribbon_button(true, s) } else { p.row_button(s) })
-                    .on_press(Message::OpenDraft(i));
-                body = body.push(container(item).padding(Padding { left: 14.0, ..Padding::ZERO }).width(Fill));
+                body = body.push(crate::app::explorer_entry(p, &d.name, self.active_draft == Some(i), empty, Message::OpenDraft(i)));
             }
         }
         body

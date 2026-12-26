@@ -12,10 +12,9 @@
 use crate::app::{App, Message, Palette};
 use crate::structural::diagrams::{Change, DeformedAs, Envelope, Force, Part, ReactionsAs, Style, Values};
 use bim_structural::{AnalysisModel, ResultFor};
-use iced::widget::text::Wrapping;
-use openaec_ui::design::a11y::menu::pick_list;
-use iced::widget::{checkbox, column, container, row, slider, text, text_input};
-use iced::{Center, Element, Length};
+use iced::widget::{column, container, row, text};
+use iced::{Center, Element};
+use openaec_ui::design::widgets as w;
 use openaec_ui::Language;
 
 /// A choice of a list: what picking it changes, and its wording.
@@ -71,11 +70,11 @@ impl App {
         let model = self.model.as_ref()?;
         let doc = &model.structural.first()?.doc;
         let shown = &self.analysis;
-        let label = |k: &str| text(k.to_string()).size(12).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph).width(Length::FillPortion(2));
+        let look = p.look;
         let pick = |k: &str, choices: Vec<Choice>, picked: Option<Choice>| -> Element<'_, Message> {
-            row![label(k), pick_list(choices, picked, |c: Choice| Message::Analysis(c.0)).text_size(12).padding([2, 6]).width(Length::FillPortion(3))].spacing(8).align_y(Center).into()
+            w::select_row(look, k, choices, picked, |c: Choice| Message::Analysis(c.0))
         };
-        let tick = |k: &str, on: bool, to: fn(bool) -> Message| -> Element<'_, Message> { checkbox(on).label(k.to_string()).on_toggle(to).size(14).text_size(12).into() };
+        let tick = |k: &str, on: bool, to: fn(bool) -> Message| -> Element<'_, Message> { w::checkbox(look, k, on, Some(to)) };
 
         // what of the model shows
         let mut visibility = column![
@@ -99,7 +98,7 @@ impl App {
 
         // how large each kind of thing is drawn: a slider from a tenth to ten times, in powers
         let slide = |k: &str, at: f32, range: std::ops::RangeInclusive<f32>, step: f32, written: String, to: Box<dyn Fn(f32) -> Message>| -> Element<'_, Message> {
-            row![label(k), slider(range, at, to).step(step).width(Length::FillPortion(2)), text(written).size(12).color(p.text_secondary).width(Length::FillPortion(1))].spacing(8).align_y(Center).into()
+            w::slider_row(look, k, range, step, at, to, &written)
         };
         for (part, name) in [
             (Part::Forces, l.text("Grootte krachtlijnen", "Size of force lines")),
@@ -146,14 +145,7 @@ impl App {
         let picked = ways.iter().find(|c| c.0 == Change::ReactionsAs(shown.reactions_as)).cloned();
         results = results
             .push(pick(l.text("Reacties als", "Reactions as"), ways, picked))
-            .push(
-                row![
-                    label(l.text("Schaal", "Scale")),
-                    text_input("1", &self.analysis_scale_text()).on_input(Message::AnalysisScale).on_submit(Message::AnalysisScaleDone).size(12).padding([2, 6]).width(Length::FillPortion(3)),
-                ]
-                .spacing(8)
-                .align_y(Center),
-            );
+            .push(w::text_row(look, l.text("Schaal", "Scale"), "1", &self.analysis_scale_text(), Message::AnalysisScale, Some(Message::AnalysisScaleDone)));
         let styles = vec![Choice(Change::Style(Style::Strokes), l.text("Lijn met strepen", "Line with strokes").to_string()), Choice(Change::Style(Style::Outline), l.text("Alleen de lijn", "Line only").to_string())];
         let picked = styles.iter().find(|c| c.0 == Change::Style(shown.style)).cloned();
         results = results.push(pick(l.text("Krachtlijnen", "Force lines"), styles, picked));
@@ -184,7 +176,7 @@ impl App {
                     let t = k as f64 / (STEPS - 1) as f64;
                     let c = crate::structural::diagrams::scale_colour(shown.on_scale(t));
                     let swatch = container(text("")).width(22).height(16).style(move |_| container::Style { background: Some(iced::Color::from_rgb8(c[0], c[1], c[2]).into()), ..container::Style::default() });
-                    legend = legend.push(row![swatch, text(value.written(low + (high - low) * t)).size(12).color(p.text_secondary)].spacing(8).align_y(Center));
+                    legend = legend.push(row![swatch, text(value.written(low + (high - low) * t)).size(look.text.body).color(p.text_secondary)].spacing(8).align_y(Center));
                 }
                 results = results.push(legend);
             }

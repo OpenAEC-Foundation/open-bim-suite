@@ -1,6 +1,7 @@
 //! The right pane of a sheet: its paper, its title block and house style, and its fields.
 
 use super::*;
+use openaec_ui::design::a11y::action::button;
 
 impl App {
     /// The papers a sheet may have, by name: the usual ones, and the sheet formats of the house

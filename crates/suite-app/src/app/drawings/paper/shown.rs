@@ -112,7 +112,7 @@ impl App {
             drawing.sheet.views.retain(|_| b.next().copied().unwrap_or(true));
         }
         let agents = self.crew_overlay().map(|o| canvas_widget(o).width(Fill).height(Fill));
-        Some(iced::widget::stack![paper_canvas(drawing, p, Some(l).filter(|_| !self.crew.films_view()))].push(agents).into())
+        Some(iced::widget::stack![paper_canvas(drawing, p)].push(agents).into())
     }
 
     /// The booklet's tab: every sheet of the document under the one before, each with its title
@@ -129,7 +129,7 @@ impl App {
                 let paper = drawing.sheet.paper;
                 let width = f64::from(size.width - 24.0).max(200.0);
                 let height = ((width - 2.0 * f64::from(MARGIN)) * paper[1] / paper[0] + 2.0 * f64::from(MARGIN)) as f32;
-                Some(container(paper_canvas(drawing, p, None)).height(height).width(Fill).into())
+                Some(container(paper_canvas(drawing, p)).height(height).width(Fill).into())
             });
             scrollable(column(pages).spacing(12).padding([12, 0])).height(Fill).width(Fill).into()
         })

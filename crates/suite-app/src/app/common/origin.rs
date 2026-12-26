@@ -12,10 +12,9 @@ use crate::model::Model;
 use crate::theme::Palette;
 use glam::{DVec3, Mat4, Vec3};
 use iced::widget::canvas::{self, Frame, Path, Stroke};
-use iced::widget::text::Wrapping;
-use iced::widget::{column, row, text, text_input};
-use iced::{alignment, mouse, Center, Color, Element, Length, Point, Rectangle, Task, Vector};
-use openaec_ui::{design::a11y, Language};
+use iced::widget::{column, row};
+use iced::{alignment, mouse, Color, Element, Length, Point, Rectangle, Task, Vector};
+use openaec_ui::{design::widgets as w, Language};
 use std::sync::Arc;
 
 /// What a typed place moves.
@@ -676,39 +675,23 @@ impl App {
     /// The rows of the right pane for the picked model: where it is moved to and where its zero
     /// point lies in it, each typed in and used on Enter.
     pub fn origin_section(&self, p: Palette, l: Language, entry: &ModelEntry) -> Element<'static, AppMessage> {
-        let fields = |label: &str, moves: Moves, at: DVec3| {
-            let mut fields = row![].spacing(4).width(Length::FillPortion(3));
+        let look = p.look;
+        // a point: its name over its three coordinates, so each has the room of its digits
+        let line = |label: &str, moves: Moves, at: DVec3| {
+            let mut fields = row![].spacing(4);
             for (axis, name) in ["X", "Y", "Z"].into_iter().enumerate() {
                 let value = entry.placed.typed[moves as usize][axis].clone().unwrap_or_else(|| shown(at[axis]));
-                fields = fields.push(a11y::node(
-                    text_input(name, &value)
-                        .on_input(move |typed| AppMessage::Origin(Message::Typed(moves, axis, typed)))
-                        .on_submit(AppMessage::Origin(Message::Done(moves)))
-                        .size(12)
-                        .padding([2, 4]),
-                    a11y::Node::new(a11y::Role::TextField, format!("{label} {name}")).value(value),
-                ));
+                let typed = move |typed| AppMessage::Origin(Message::Typed(moves, axis, typed));
+                fields = fields.push(w::text_field_named(look, &format!("{label} {name}"), name, &value, Some(typed), Some(AppMessage::Origin(Message::Done(moves))), w::Density::Compact, None));
             }
-            fields
-        };
-        let line = |label: &str, moves: Moves, at: DVec3| {
-            row![text(label.to_string()).size(12).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph).width(Length::FillPortion(2)), fields(label, moves, at)]
-                .spacing(8)
-                .align_y(Center)
+            column![w::secondary(look, label.to_string()), fields].spacing(2)
         };
         // who made it: the discipline and the party, told to every element of it
         let label = |name: &str, which: usize, value: &str| {
             let typed = entry.placed.typed_label[which].clone().unwrap_or_else(|| value.to_string());
-            row![
-                text(name.to_string()).size(12).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph).width(Length::FillPortion(2)),
-                row![a11y::node(
-                    text_input(name, &typed).on_input(move |typed| AppMessage::Origin(Message::Label(which, typed))).on_submit(AppMessage::Origin(Message::Labelled(which))).size(12).padding([2, 4]),
-                    a11y::Node::new(a11y::Role::TextField, format!("{} · {name}", l.text("Nulpunt", "Zero point"))).value(typed),
-                )]
-                .width(Length::FillPortion(3)),
-            ]
-            .spacing(8)
-            .align_y(Center)
+            let said = format!("{} · {name}", l.text("Nulpunt", "Zero point"));
+            let type_it = move |typed| AppMessage::Origin(Message::Label(which, typed));
+            w::control_row(look, name, w::text_field_named(look, &said, name, &typed, Some(type_it), Some(AppMessage::Origin(Message::Labelled(which))), w::Density::Compact, None))
         };
         let turn = entry.placed.typed_turn.clone().unwrap_or_else(|| shown(entry.placed.turned));
         let mut rows = column![
@@ -716,44 +699,33 @@ impl App {
             label(l.text("Partij", "Party"), 1, &entry.party),
             label(l.text("Bestandsnaampatroon", "File name pattern"), 2, &entry.placed.pattern),
             line(l.text("Model verplaatst (m)", "Model moved (m)"), Moves::Model, entry.placed.moved),
-            row![
-                text(l.text("Model gedraaid (°)", "Model turned (°)").to_string()).size(12).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph).width(Length::FillPortion(2)),
-                row![a11y::node(
-                    text_input("°", &turn).on_input(|typed| AppMessage::Origin(Message::Turn(typed))).on_submit(AppMessage::Origin(Message::Turned)).size(12).padding([2, 4]),
-                    a11y::Node::new(a11y::Role::TextField, l.text("Model gedraaid (°)", "Model turned (°)")).value(turn),
-                )]
-                .width(Length::FillPortion(3)),
-            ]
-            .spacing(8)
-            .align_y(Center),
+            w::text_row(look, l.text("Model gedraaid (°)", "Model turned (°)"), "°", &turn, |typed| AppMessage::Origin(Message::Turn(typed)), Some(AppMessage::Origin(Message::Turned))),
             line(l.text("Nulpunt in model (m)", "Zero point in model (m)"), Moves::Zero, entry.placed.zero),
-            text(l.text("X, Y, Z in meters, de draaiing in graden linksom om het nulpunt; Enter past toe.", "X, Y, Z in metres, the turn in degrees anticlockwise about the zero point; Enter applies.").to_string()).size(11).color(p.text_muted),
+            w::note(look, l.text("X, Y, Z in meters, de draaiing in graden linksom om het nulpunt; Enter past toe.", "X, Y, Z in metres, the turn in degrees anticlockwise about the zero point; Enter applies.")),
         ]
         .spacing(4);
         // moving by two points picked in the view: a point of the model, then where it goes; or
         // aligning by two pairs of them, which turns it as well
         let moving = self.moving_model.is_some() && !self.align_pairs;
         let aligning = self.moving_model.is_some() && self.align_pairs;
-        let button = |label: &str, on: bool, message: AppMessage| {
-            let control = iced::widget::button(text(label.to_string()).size(12)).padding([3, 10]).style(move |_, status| p.ribbon_button(on, status)).on_press(message);
-            a11y::named(control, a11y::Role::Button, label)
-        };
+        let button = |label: &str, message: AppMessage| w::button(look, label, w::ButtonKind::Secondary, w::Density::Compact, None, Some(message));
+        let chip = |label: &str, on: bool, message: AppMessage| w::toggle_chip(look, label, on, Some(message));
         rows = rows.push(
             row![
-                button(if moving { l.text("Verplaatsen…", "Moving…") } else { l.text("Verplaats met twee punten", "Move by two points") }, moving, AppMessage::MoveModelByPoints),
-                button(if aligning { l.text("Uitlijnen…", "Aligning…") } else { l.text("Uitlijnen met twee paren", "Align by two pairs") }, aligning, AppMessage::AlignModelByPairs),
+                chip(if moving { l.text("Verplaatsen…", "Moving…") } else { l.text("Verplaats met twee punten", "Move by two points") }, moving, AppMessage::MoveModelByPoints),
+                chip(if aligning { l.text("Uitlijnen…", "Aligning…") } else { l.text("Uitlijnen met twee paren", "Align by two pairs") }, aligning, AppMessage::AlignModelByPairs),
             ]
             .spacing(4)
             .wrap(),
         );
         if moving {
-            rows = rows.push(text(l.text("Klik een punt van het model en daarna waar het heen moet (bijv. de kruising van twee stramienen). Esc breekt af.", "Click a point of the model, then where it should go (such as where two grids cross). Esc stops.").to_string()).size(11).color(p.text_muted).wrapping(Wrapping::WordOrGlyph));
+            rows = rows.push(w::note(look, l.text("Klik een punt van het model en daarna waar het heen moet (bijv. de kruising van twee stramienen). Esc breekt af.", "Click a point of the model, then where it should go (such as where two grids cross). Esc stops.")));
         }
         if aligning {
-            rows = rows.push(text(l.text(
+            rows = rows.push(w::note(look, l.text(
                 "Klik een punt van het model en waar het heen moet, en dan een tweede punt en waar dat heen moet (bijv. twee stramienkruisingen). Het model draait en schuift zo dat beide paren op elkaar vallen. Esc breekt af.",
                 "Click a point of the model and where it should go, then a second point and where that should go (such as two grid crossings). The model turns and moves so both pairs meet. Esc stops.",
-            ).to_string()).size(11).color(p.text_muted).wrapping(Wrapping::WordOrGlyph));
+            )));
         }
         // which point of the file lies at the common zero, and what the file holds to choose by
         let chosen = Base::parse(&entry.placed.base).unwrap_or(Base::Loaded);
@@ -764,8 +736,8 @@ impl App {
             Base::Site => l.text("Site-plaatsing", "Site placement"),
             Base::Map => l.text("Kaartconversie", "Map conversion"),
         };
-        rows = rows.push(text(l.text("Coördinatenbasis", "Coordinate base").to_string()).size(12).color(p.text_secondary));
-        rows = rows.push(row(Base::ALL.map(|b| button(base_label(b), b == chosen, AppMessage::Origin(Message::Base(b))))).spacing(4).wrap());
+        rows = rows.push(w::secondary(look, l.text("Coördinatenbasis", "Coordinate base")));
+        rows = rows.push(row(Base::ALL.map(|b| chip(base_label(b), b == chosen, AppMessage::Origin(Message::Base(b))))).spacing(4).wrap());
         let info = &entry.model.project.info;
         let mut holds = Vec::new();
         if let Some(s) = site_point(info) {
@@ -779,20 +751,20 @@ impl App {
             holds.push(format!("{} {}°", l.text("Ware noorden", "True north"), shown(n)));
         }
         if !holds.is_empty() {
-            rows = rows.push(text(format!("{} {}", l.text("Het bestand bevat:", "The file holds:"), holds.join(" · "))).size(11).color(p.text_muted).wrapping(Wrapping::WordOrGlyph));
+            rows = rows.push(w::note(look, &format!("{} {}", l.text("Het bestand bevat:", "The file holds:"), holds.join(" · "))));
         }
         // a new revision of the file in its place, moved and turned as this one
         rows = rows.push(
-            row![button(l.text("Nieuwe revisie…", "New revision…"), false, AppMessage::ReplaceModelDialog)]
+            row![button(l.text("Nieuwe revisie…", "New revision…"), AppMessage::ReplaceModelDialog)]
                 .spacing(4),
         )
-        .push(text(l.text("Vervangt het bestand door een nieuwe versie; plaats en draaiing blijven.", "Replaces the file by a new version; its place and turn stay.").to_string()).size(11).color(p.text_muted).wrapping(Wrapping::WordOrGlyph));
+        .push(w::note(look, l.text("Vervangt het bestand door een nieuwe versie; plaats en draaiing blijven.", "Replaces the file by a new version; its place and turn stay.")));
         if let Some(i) = self.picked_model.filter(|_| self.models.len() > 1 && self.modeller.shown != Some(entry.model.id)) {
             let remove = format!("{} · {}", l.text("Verwijderen", "Remove"), entry.model.file_name());
-            rows = rows.push(button(&remove, false, AppMessage::Origin(Message::Remove(i))));
+            rows = rows.push(button(&remove, AppMessage::Origin(Message::Remove(i))));
         }
         // the map of where its file says it lies
-        let note = |words: String| text(words).size(11).color(p.text_muted).wrapping(Wrapping::WordOrGlyph);
+        let note = |words: String| w::note(look, &words);
         match &entry.placed.map {
             Map::None => {}
             Map::Loading => rows = rows.push(note(l.text("Kaart wordt opgehaald…", "Fetching the map…").to_string())),

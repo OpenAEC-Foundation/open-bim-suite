@@ -7,7 +7,7 @@ use crate::app::{App, Message, ModelEntry, Palette};
 use crate::fields::{number, Fields};
 use crate::model::Model;
 use iced::widget::text::Wrapping;
-use openaec_ui::design::a11y::menu::pick_list;
+use openaec_ui::design::widgets as w;
 use iced::widget::{column, container, row, text, Space};
 use iced::{Center, Element, Length};
 use openaec_ui::Language;
@@ -118,9 +118,8 @@ impl App {
     /// The Field section: the field, the time step and the legend.
     pub fn field_properties(&self, p: Palette, l: Language) -> Option<Element<'static, Message>> {
         let fields = self.shown_fields()?;
-        let label = |k: &str| text(k.to_string()).size(12).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph).width(Length::FillPortion(2));
         let pick = |k: &str, choices: Vec<Choice>, picked: Option<Choice>| -> Element<'_, Message> {
-            row![label(k), pick_list(choices, picked, |c: Choice| Message::Field(c.0)).text_size(12).padding([2, 6]).width(Length::FillPortion(3))].spacing(8).align_y(Center).into()
+            w::select_row(p.look, k, choices, picked, |c: Choice| Message::Field(c.0))
         };
         let none = Choice(FieldChange::Channel(None), l.text("Eigen kleur", "Own colour").to_string());
         let mut channels = vec![none.clone()];
@@ -141,13 +140,13 @@ impl App {
             }
             let (low, high) = channel.range;
             let middle = (low as f64 + high as f64) / 2.0;
-            let value = |x: f64| text(number(x)).size(11).color(p.text_secondary);
+            let value = |x: f64| text(number(x)).size(p.look.text.label).color(p.text_secondary);
             let where_ = match channel.at {
                 crate::fields::At::Point => l.text("in de punten", "at the points"),
                 crate::fields::At::Cell => l.text("per cel", "per cell"),
             };
             section = section
-                .push(text(format!("{} ({where_})", channel.label)).size(12).color(p.text).wrapping(Wrapping::WordOrGlyph))
+                .push(text(format!("{} ({where_})", channel.label)).size(p.look.text.body).color(p.text).wrapping(Wrapping::WordOrGlyph))
                 .push(bar)
                 .push(row![value(low as f64), Space::new().width(Length::Fill), value(middle), Space::new().width(Length::Fill), value(high as f64)].align_y(Center));
         }

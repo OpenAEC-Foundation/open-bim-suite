@@ -123,7 +123,7 @@ impl IfcGraph<'_> {
     /// without a class.
     fn colour(&self, node: u32) -> Color {
         let p = self.palette;
-        let Some(class) = self.structure.nodes[node as usize].class.as_deref() else { return p.text_muted };
+        let Some(class) = self.structure.nodes[node as usize].class.as_deref() else { return p.look.color.text_disabled };
         if matches!(class, "IfcProject" | "IfcSite" | "IfcBuilding" | "IfcBuildingStorey") {
             return p.accent;
         }
@@ -235,7 +235,7 @@ impl canvas::Program<Message> for IfcGraph<'_> {
                     content: name,
                     position: Point::new(q.x + radius + 4.0, q.y - 7.0),
                     size: 11.0.into(),
-                    color: if faint { p.text_muted } else { p.text },
+                    color: if faint { p.look.color.text_disabled } else { p.text },
                     ..canvas::Text::default()
                 });
             }
