@@ -113,6 +113,8 @@ fn layers(models: Vec<tobj::Model>, materials: Vec<tobj::Material>, y_up: bool) 
                     .and_then(|i| materials.get(i))
                     .and_then(|mat| mat.diffuse)
                     .unwrap_or(DEFAULT_COLOR);
+                // `d`: 1 is opaque
+                let alpha = mesh.material_id.and_then(|i| materials.get(i)).and_then(|mat| mat.dissolve).map_or(255, |d| (d.clamp(0.0, 1.0) * 255.0).round() as u8);
                 let has_normals = mesh.normals.len() == mesh.positions.len();
                 let has_colors = mesh.vertex_color.len() == mesh.positions.len();
                 let (positions, normals, indices, colors) = if has_normals {
@@ -128,6 +130,17 @@ fn layers(models: Vec<tobj::Model>, materials: Vec<tobj::Material>, y_up: bool) 
                     (p, n, i, colors)
                 };
                 let (mut positions, mut normals) = (positions, normals);
+                let colors = match colors {
+                    None if alpha < 255 => {
+                        let [r, g, b] = color.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
+                        Some(vec![[r, g, b, alpha]; positions.len() / 3])
+                    }
+                    Some(mut colors) => {
+                        colors.iter_mut().for_each(|c: &mut [u8; 4]| c[3] = alpha);
+                        Some(colors)
+                    }
+                    none => none,
+                };
                 // OBJ is Y up by convention (Blender, 3ds Max and most exporters)
                 if y_up {
                     y_up_to_z_up(&mut positions);
@@ -197,6 +210,16 @@ mod tests {
             assert_eq!(&layer.positions[6..9], if y_up { &[0., -1., 3.] } else { &[0., 3., 1.] });
             assert!(if y_up { layer.normals[1] < -0.9 } else { layer.normals[2] > 0.9 });
         }
+    }
+
+    #[test]
+    fn the_materials_of_a_library_give_their_colour_and_glass_is_see_through() {
+        let obj = b"mtllib a.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\no pane\nusemtl glass\nf 1 2 3\nusemtl frame\nf 3 2 1\n";
+        let mtl = b"newmtl glass\nKd 0 0 1\nd 0.2\nnewmtl frame\nKd 1 0 0\n";
+        let layers = from_bytes(obj, Some(mtl)).unwrap();
+        assert_eq!(layers.len(), 2);
+        assert_eq!(layers[0].colors.as_ref().unwrap(), &vec![[0, 0, 255, 51]; 3]);
+        assert_eq!((layers[1].color, layers[1].colors.is_none()), ([1.0, 0.0, 0.0], true));
     }
 
     #[test]
