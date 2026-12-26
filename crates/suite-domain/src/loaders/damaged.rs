@@ -408,6 +408,8 @@ fn traps() -> Vec<Seed> {
     all.push(trap("many.obj", "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\nf 1 2 4000000000\nf -9 -8 -7\nf 0 0 0\n"));
     all.push(trap("many.vtk", "# vtk DataFile Version 3.0\nx\nASCII\nDATASET STRUCTURED_POINTS\nDIMENSIONS 100000 100000 100000\nORIGIN 0 0 0\nSPACING 1 1 1\n"));
     all.push(trap("many.vti", "<VTKFile type=\"ImageData\" version=\"1.0\"><ImageData WholeExtent=\"0 99999 0 99999 0 99999\" Origin=\"0 0 0\" Spacing=\"1 1 1\"><Piece Extent=\"0 99999 0 99999 0 99999\"/></ImageData></VTKFile>"));
+    let frame = super::e2k::tests::FRAME.replace("  LINE  \"C1\"  COLUMN  \"1\"  \"1\"  1", "  LINE  \"C1\"  COLUMN  \"1\"  \"1\"  -1e30");
+    all.push(trap("many.e2k", frame.replace("$ END OF", "$ AREA CONNECTIVITIES\n  AREA \"F1\" FLOOR 1e15 \"1\" \"2\" \"1\" 0 0 0\n  AREA \"F2\" FLOOR 1e30 \"1\" \"2\" \"1\" 0 0 0\n$ END OF")));
     all.push(trap("many.pcd", "VERSION 0.7\nFIELDS x y z\nSIZE 4 4 4\nTYPE F F F\nCOUNT 1 1 1\nWIDTH 4000000000\nHEIGHT 4000000000\nPOINTS 4000000000\nDATA binary_compressed\n\u{1}\u{1}\u{1}\u{1}\u{1}\u{1}\u{1}\u{1}abc"));
     all.push(trap("many.ptx", "4000000000\n4000000000\n0 0 0\n1 0 0\n0 1 0\n0 0 1\n1 0 0 0\n0 1 0 0\n0 0 1 0\n0 0 0 1\n0 0 0 0.5\n"));
     all.push(trap("many.asc", "ncols 4000000000\nnrows 4000000000\nxllcorner 0\nyllcorner 0\ncellsize 1\nNODATA_value -9999\n1 2 3\n"));

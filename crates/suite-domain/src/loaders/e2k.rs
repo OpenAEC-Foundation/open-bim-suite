@@ -307,7 +307,7 @@ pub fn read(text: &str, file: &str) -> Result<AnalysisModel, String> {
     for l in lines("LINE ASSIGNS") {
         let (Some(name), Some(storey)) = (l.at(1), l.at(2).and_then(|s| storey_at.get(s).copied())) else { continue };
         let Some(bar) = bars.get(name) else { continue };
-        let (Some(a), Some(b)) = (node(&mut model, &bar.points[0], storey as i64 - bar.below), node(&mut model, &bar.points[1], storey as i64)) else {
+        let (Some(a), Some(b)) = (node(&mut model, &bar.points[0], (storey as i64).saturating_sub(bar.below)), node(&mut model, &bar.points[1], storey as i64)) else {
             model.diagnostics.push(Diagnostic { object: None, code: "member_without_ends".into(), message: format!("line {name} on {} has an end that is not there", levels[storey].0) });
             continue;
         };
@@ -367,7 +367,7 @@ pub fn read(text: &str, file: &str) -> Result<AnalysisModel, String> {
     }
     let panels: HashMap<String, Panel> = lines("AREA CONNECTIVITIES")
         .filter_map(|l| {
-            let n = l.0.get(3)?.number()? as usize;
+            let n = Some(l.0.get(3)?.number()? as usize).filter(|n| *n <= l.0.len())?;
             let corners: Vec<(String, i64)> = (0..n).filter_map(|k| Some((l.at(4 + k)?.to_string(), l.0.get(4 + n + k).and_then(Word::number).unwrap_or(0.0) as i64))).collect();
             (corners.len() == n && n >= 3).then(|| (l.at(1).unwrap_or_default().to_string(), Panel { kind: l.at(2).unwrap_or_default().to_ascii_uppercase(), corners }))
         })
@@ -376,7 +376,7 @@ pub fn read(text: &str, file: &str) -> Result<AnalysisModel, String> {
     for l in lines("AREA ASSIGNS") {
         let (Some(name), Some(storey)) = (l.at(1), l.at(2).and_then(|s| storey_at.get(s).copied())) else { continue };
         let Some(panel) = panels.get(name) else { continue };
-        let boundary: Vec<Id> = panel.corners.iter().filter_map(|(point, below)| node(&mut model, point, storey as i64 - below)).collect();
+        let boundary: Vec<Id> = panel.corners.iter().filter_map(|(point, below)| node(&mut model, point, (storey as i64).saturating_sub(*below))).collect();
         if boundary.len() != panel.corners.len() {
             continue;
         }
