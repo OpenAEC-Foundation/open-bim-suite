@@ -28,6 +28,8 @@ pub struct Pile {
     pub at: DVec2,
     pub head: f64,
     pub tip: f64,
+    /// Its length along its axis (metres): more than from head to tip where it is driven at a rake.
+    pub length: f64,
     pub profile: String,
     pub grade: Option<String>,
 }
@@ -98,7 +100,7 @@ fn stands_as_pile(l: &LinearDef, elevation: f64, ground: f64) -> bool {
 pub fn piles(model: &Model, level: &str, elevation: f64, ground: f64) -> Vec<Pile> {
     let mut piles: Vec<Pile> = members(model, level)
         .filter(|(e, l)| e.linear_kind().is_some_and(|k| k == bim_core::LinearKind::Pile || (k.is_pile_candidate() && stands_as_pile(l, elevation, ground))))
-        .map(|(e, l)| Pile { id: e.id, number: e.pile_number().unwrap_or(0), at: head_of(&l).truncate(), head: l.start.z.max(l.end.z), tip: l.start.z.min(l.end.z), profile: l.profile.name(), grade: e.grade.clone() })
+        .map(|(e, l)| Pile { id: e.id, number: e.pile_number().unwrap_or(0), at: head_of(&l).truncate(), head: l.start.z.max(l.end.z), tip: l.start.z.min(l.end.z), length: l.start.distance(l.end), profile: l.profile.name(), grade: e.grade.clone() })
         .collect();
     // rows by y, within a row by x
     piles.sort_by(|a, b| b.at.y.total_cmp(&a.at.y));
@@ -625,10 +627,13 @@ pub impl crate::app::App {
         let mut rows = Vec::new();
         let mut listed = std::collections::HashSet::new();
         let ground = lowest(self.document.levels().iter().map(|l| l.elevation));
+        // the driving zone of each pile, in a last column where any has one
+        let zone_of = |id: ElementId| self.modeller.model.get(self.modeller.model.pile_values(id)?.zone?.zone).map(|z| z.name.clone());
+        let zoned = self.modeller.model.iter().any(|e| e.pile_data().is_some_and(|d| d.zone.is_some()));
         for level in self.document.levels() {
             for pile in piles(&self.modeller.model, &level.path, level.elevation, ground) {
                 if !listed.insert(pile.id) { continue; }
-                let cells = [
+                let mut cells = vec![
                     level.name.clone(),
                     pile.number.to_string(),
                     mm(pile.at.x),
@@ -637,13 +642,20 @@ pub impl crate::app::App {
                     pile.grade.clone().unwrap_or_default(),
                     to_level(pile.head - level.elevation),
                     to_level(pile.tip - level.elevation),
-                    mm(pile.head - pile.tip),
+                    mm(pile.length),
                 ];
+                if zoned {
+                    cells.push(zone_of(pile.id).unwrap_or_default());
+                }
                 rows.push(crate::model::ScheduleRow { cells: cells.into_iter().map(Some).collect(), elements: if alone { vec![pile.id.0] } else { Vec::new() }, ..Default::default() });
             }
         }
+        let mut columns: Vec<String> = words[1..].iter().map(|w| w.to_string()).collect();
+        if zoned {
+            columns.push(crate::app::widgets::standalone_language().text("Heizone", "Driving zone").to_string());
+        }
         let named = std::mem::replace(&mut self.modeller.pile_schedule, words[0].to_string());
-        let schedule = crate::model::Schedule { name: words[0].to_string(), title: words[0].to_string(), columns: words[1..].iter().map(|w| w.to_string()).collect(), rows, computed: true };
+        let schedule = crate::model::Schedule { name: words[0].to_string(), title: words[0].to_string(), columns, rows, computed: true };
         match self.schedules.iter_mut().find(|s| !named.is_empty() && s.name == named) {
             Some(listed) => *listed = schedule,
             None if !schedule.rows.is_empty() => self.schedules.push(schedule),
@@ -893,6 +905,9 @@ mod tests {
             model.add(Element::in_project(&grid, "Pile", Some("ground".into()), Shape::Linear(LinearDef { start, end, profile: ProfileDef::Circle { diameter: 0.3 }, roll: 0.0, role: Default::default() }))).unwrap();
             let found = piles(&model, "ground", 0.0, 0.0);
             assert_eq!((found[0].at, found[0].head, found[0].tip), (head.truncate(), -1.0, -16.0));
+            // three aside over fifteen down
+            assert!((found[0].length - 234f64.sqrt()).abs() < 1e-9);
+
         }
     }
 

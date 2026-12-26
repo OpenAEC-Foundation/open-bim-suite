@@ -144,7 +144,21 @@ fn the_pile_schedule_follows_the_model() {
     let plan = app.document.plans()[0].path.clone();
     let tags: Vec<&str> = app.document.view_tags(&plan).iter().map(|n| n.text.as_str()).collect();
     assert_eq!(tags, ["1", "2"]);
+    // in a driving zone, which the schedule then says of each pile
+    let zone = bim_core::pile::DrivingZone { tip_level: Some(-20.0), ..Default::default() };
+    let outline = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(x, y)| glam::DVec2::new(x, y)).to_vec();
+    let zone = app.modeller.model.add(zone.element(&app.modeller.model.grid.clone(), "Zone A", None, outline, 0.1)).unwrap();
+    app.modeller.model.assign_to_zone(ElementId(2), zone, true).unwrap();
+    app.show_modelled();
+    let schedule = app.schedules.iter().find(|s| s.name == "Pile schedule").unwrap();
+    assert_eq!(schedule.columns.last().map(String::as_str), Some("Driving zone"));
+    let cells = |row: usize| schedule.rows[row].cells.iter().map(|c| c.clone().unwrap_or_default()).collect::<Vec<_>>();
+    assert_eq!(cells(0)[7..], ["-18930", "18000", ""]);
+    assert_eq!(cells(1)[7..], ["-20000", "19070", "Zone A"]);
+    app.modeller.model.remove(zone);
+    app.show_modelled();
     // the piles gone: the schedule stays, empty
+
     for id in [1, 2] {
         app.select_modelled(ElementId(id));
         let _ = app.update(Message::DeletePicked);
