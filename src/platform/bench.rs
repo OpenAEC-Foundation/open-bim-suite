@@ -1039,6 +1039,34 @@ mod tests {
 
     #[test]
     #[ignore = "needs a GPU"]
+    fn the_shaders_of_a_whole_model_draw_what_those_of_a_cut_one_do() {
+        // a box round everything cuts nothing, and has the model drawn by the shaders that look
+        // whether a pixel is cut away
+        let model = building();
+        let mut easel = Easel::new(model.clone(), (800, 600), Default::default());
+        let mut camera = Camera::default();
+        camera.set_preset(ViewPreset::Iso);
+        camera.fit(&model.bounds, 800.0 / 600.0);
+        let units = Arc::new(unit_state(&[], &[0, UNIT_SELECTED]));
+        let all = SectionBox::around(&model.bounds);
+        let round = Cutting { section: Some(SectionBox { min: all.min - glam::Vec3::splat(5.0), max: all.max + glam::Vec3::splat(5.0), ..all }), ..Default::default() };
+        for mode in [RenderMode::Solid, RenderMode::SolidEdges, RenderMode::HiddenLine, RenderMode::Wireframe] {
+            for shadows in [false, true] {
+                let [whole, cut] = [None, Some(round)].map(|cutting| {
+                    let mut scene = easel.scene(camera, &units, false, cutting);
+                    scene.settings.mode = mode;
+                    scene.settings.ambient = shadows;
+                    scene.settings.sun = shadows.then(|| glam::Vec3::new(-0.5, -0.6, 0.6).normalize());
+                    easel.settle(&scene);
+                    easel.picture()
+                });
+                assert_eq!(differences(&whole, &cut).len(), 0, "{mode:?}, shadows {shadows}");
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "needs a GPU"]
     fn a_turning_view_asks_little_and_comes_to_rest_as_drawn_afresh() {
         let model = building();
         let mut easel = Easel::new(model.clone(), (800, 600), Default::default());
