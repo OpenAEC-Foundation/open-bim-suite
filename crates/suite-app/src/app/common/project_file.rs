@@ -225,7 +225,7 @@ impl Project {
     /// tell, so a large model is not read twice.
     pub fn peek(path: &Path) -> Option<Self> {
         use std::io::Read;
-        if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("ifcx")) {
+        if !crate::loaders::has_extension(&path, &["ifcx"]) {
             return None;
         }
         let mut head = vec![0u8; HEAD];
@@ -419,7 +419,7 @@ impl App {
 
     /// Writes the project file at `path`.
     pub fn save_project(&mut self, mut path: PathBuf) {
-        if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("ifcx")) {
+        if !crate::loaders::has_extension(&path, &["ifcx"]) {
             path.set_extension("ifcx");
         }
         self.status = match self.write_project(&path, true) {

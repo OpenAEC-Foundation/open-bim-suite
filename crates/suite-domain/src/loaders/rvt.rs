@@ -151,7 +151,7 @@ impl Loader for RvtLoader {
         }
         let elements: Vec<u64> = layers.iter().flat_map(|l| l.elements.iter().map(|e| e.0)).collect();
         // the type and family name of every element, for the filters of the views
-        let format = path.extension().and_then(|s| s.to_str()).unwrap_or_default().to_ascii_lowercase();
+        let format = super::extension(path);
         let mut records = std::collections::BTreeMap::new();
         let mut types = std::collections::BTreeMap::new();
         let mut definitions = HashMap::new();

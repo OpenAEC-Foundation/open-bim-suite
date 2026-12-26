@@ -380,12 +380,10 @@ pub fn hold_to_work_folder(args: &mut Value) -> Result<(), String> {
     Ok(())
 }
 
-/// Where a screenshot's `save_to` writes: a `.png` in the work folder, and an existing file only
-/// with `overwrite`, as `save_file` (so a screenshot never replaces a model).
 /// Where a film is written: an .mp4 in the folder this window may write in.
 pub fn film_target(path: &str, overwrite: bool) -> Result<PathBuf, String> {
     let path = confine(path)?;
-    if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("mp4")) {
+    if !crate::loaders::has_extension(&path, &["mp4"]) {
         return Err(format!("film {}: a film is saved as .mp4", path.display()));
     }
     if path.exists() && !overwrite {
@@ -394,9 +392,11 @@ pub fn film_target(path: &str, overwrite: bool) -> Result<PathBuf, String> {
     Ok(path)
 }
 
+/// Where a screenshot's `save_to` writes: a `.png` in the work folder, and an existing file only
+/// with `overwrite`, as `save_file` (so a screenshot never replaces a model).
 fn shot_target(path: &Value, a: &Value) -> Result<PathBuf, String> {
     let path = confine(path.as_str().ok_or("save_to must be a path")?)?;
-    if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("png")) {
+    if !crate::loaders::has_extension(&path, &["png"]) {
         return Err(format!("save_to {}: a screenshot is saved as .png", path.display()));
     }
     if path.symlink_metadata().is_ok() && !flag(a, "overwrite").unwrap_or(false) {

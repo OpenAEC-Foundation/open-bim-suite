@@ -54,7 +54,7 @@ impl App {
     /// (pdf, svg, dxf, dwg, png, ifccad). How many bytes were written. For the remote control.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn export_shown_to(&mut self, path: &std::path::Path) -> Result<usize, String> {
-        let extension = path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
+        let extension = crate::loaders::extension(path);
         let format = match extension.as_str() {
             "pdf" => DrawingFormat::Pdf,
             "svg" => DrawingFormat::Svg,
@@ -161,7 +161,7 @@ impl App {
 /// the dialog), else the one `chosen` with the button. The browser has no dialog.
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn format_for(path: &std::path::Path, chosen: DrawingFormat) -> DrawingFormat {
-    let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let ext = crate::loaders::extension(path);
     // a drawing typed as `.ifcx`, as older exports were named, is an IFCCAD drawing too
     if ext == "ifcx" {
         return DrawingFormat::Ifccad;

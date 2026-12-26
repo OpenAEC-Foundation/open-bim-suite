@@ -266,7 +266,7 @@ pub type OpenedFile = Arc<std::sync::Mutex<Option<export::ifcx_keep::Opened>>>;
 /// from (`opened`), which keeps what others wrote in it.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn write_model(opened: &OpenedFile, model: Arc<Model>, document: Document, path: &std::path::Path, replace: bool, ifc: export::IfcSchema) -> Result<(), String> {
-    if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("ifcx")) {
+    if !crate::loaders::has_extension(&path, &["ifcx"]) {
         return export::save_schema(&model, &document, path, replace, ifc);
     }
     let mut opened = opened.lock().unwrap_or_else(|e| e.into_inner());
@@ -334,7 +334,7 @@ pub fn save_task(opened: OpenedFile, model: Arc<Model>, document: Document, path
             crate::ui::host_io::next_frame().await;
             let start = Instant::now();
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            let ifcx = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("ifcx"));
+            let ifcx = crate::loaders::has_extension(&path, &["ifcx"]);
             let (bytes, saved) = if ifcx {
                 let from = opened.lock().unwrap_or_else(|e| e.into_inner()).clone();
                 export::ifcx_keep::bytes(from.as_ref(), model, document, &name).map_err(refused_text)?

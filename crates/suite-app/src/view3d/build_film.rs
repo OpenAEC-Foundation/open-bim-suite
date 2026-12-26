@@ -306,7 +306,7 @@ pub fn render(model: &Model, out: &std::path::Path, seconds: f32) -> Result<Stri
     let elements: std::collections::HashSet<u64> = steps.iter().flat_map(|s| s.shown.iter().copied()).collect();
     let said = format!("{} elements in {} steps, {:.1} s", elements.len(), steps.len(), timing.end(steps.len()) as f32 / FPS as f32);
     let stage = usd(model, &steps, timing);
-    if out.extension().is_some_and(|e| e.eq_ignore_ascii_case("usda")) {
+    if crate::loaders::has_extension(out, &["usda"]) {
         std::fs::write(out, stage).map_err(|e| format!("{}: {e}", out.display()))?;
         return Ok(said);
     }

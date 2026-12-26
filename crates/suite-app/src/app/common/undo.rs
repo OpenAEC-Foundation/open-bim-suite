@@ -438,8 +438,7 @@ impl App {
         for entry in self.models.iter_mut().filter(|entry| entry.model.path == path) {
             entry.file_is_read();
         }
-        let ext = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();
-        if ext == "ifcx" || crate::app::project_file::Project::peek(path).is_some() {
+        if crate::loaders::has_extension(path, &["ifcx"]) || crate::app::project_file::Project::peek(path).is_some() {
             self.modeller.saved = Some(self.modelled_step());
         }
     }

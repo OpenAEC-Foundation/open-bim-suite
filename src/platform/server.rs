@@ -484,7 +484,7 @@ fn files(method: &str, name: &str, file: &Path, body: &[u8], overwrite: bool) ->
 }
 
 fn content_type(file: &Path) -> &'static str {
-    match file.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase().as_str() {
+    match crate::loaders::extension(file).as_str() {
         "pdf" => "application/pdf",
         "png" => "image/png",
         "svg" => "image/svg+xml",

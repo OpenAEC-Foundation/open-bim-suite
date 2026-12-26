@@ -193,7 +193,7 @@ pub impl App {
     /// another. `None` when `path` is neither (a folder that is a model of its own, such as a Tekla
     /// model folder, opens as that model).
     fn open_scan_project_impl(&mut self, path: &std::path::Path, add: bool) -> Option<Task<Message>> {
-        if (path.is_dir() && !loaders::opens_folder(path)) || path.extension().is_some_and(|e| e.eq_ignore_ascii_case(scan_project::PROJECT_EXTENSION)) {
+        if (path.is_dir() && !loaders::opens_folder(path)) || loaders::has_extension(path, &[scan_project::PROJECT_EXTENSION]) {
             let open: Vec<PathBuf> = if add { self.models.iter().map(|entry| entry.model.path.clone()).collect() } else { Vec::new() };
             let found = scan_project::expand(std::slice::from_ref(&path.to_path_buf()), &open);
             let mut scans = found.files.iter().cloned().map(loaders::Source::File);

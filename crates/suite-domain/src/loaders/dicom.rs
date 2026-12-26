@@ -56,7 +56,7 @@ impl Loader for DicomLoader {
 #[cfg(not(target_arch = "wasm32"))]
 fn material_library(source: &Source, references: &[String]) -> Option<Vec<u8>> {
     let folder = source.path()?.parent()?;
-    std::fs::read_dir(folder).ok()?.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("dcm"))).find_map(|path| {
+    std::fs::read_dir(folder).ok()?.flatten().map(|e| e.path()).filter(|p| super::has_extension(p, &["dcm"])).find_map(|path| {
         super::check_reference(source.path()?, &path).ok()?;
         // material libraries are small; leave image files and the like unread
         if std::fs::metadata(&path).ok()?.len() > 16 << 20 {
