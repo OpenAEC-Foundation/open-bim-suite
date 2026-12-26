@@ -220,7 +220,7 @@ pub fn change(library: &mut Library, key: &str, change: impl FnOnce(&mut Materia
 
 /// A key no material of the library has: "own-material-1".
 fn fresh_key(library: &Library) -> String {
-    (1..).map(|n| format!("own-material-{n}")).find(|key| library.material(key).is_none()).unwrap_or_default()
+    bim_library::first_free(1, |n| format!("own-material-{n}"), |key| library.material(key).is_some())
 }
 
 /// A material more, grey and with the general hatch, to be named; its key.

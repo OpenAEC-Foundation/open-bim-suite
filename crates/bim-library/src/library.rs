@@ -102,13 +102,7 @@ pub(crate) fn slug(name: &str) -> String {
 
 /// `id`, or the first of `id-2`, `id-3`, ... that `taken` says is free.
 fn free_id(id: &str, taken: impl Fn(&str) -> bool) -> String {
-    let mut fresh = id.to_string();
-    let mut n = 1;
-    while taken(&fresh) {
-        n += 1;
-        fresh = format!("{id}-{n}");
-    }
-    fresh
+    crate::free_or_numbered(id, |n| format!("{id}-{n}"), taken)
 }
 
 impl Library {
@@ -384,7 +378,7 @@ impl Library {
         let slug: String = names.en.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
         let slug = slug.split('-').filter(|part| !part.is_empty()).collect::<Vec<_>>().join("-");
         let slug = if slug.is_empty() { "standard".to_string() } else { slug };
-        let key = std::iter::once(slug.clone()).chain((2..).map(|n| format!("{slug}-{n}"))).find(|key| !self.hatch_standards.iter().any(|s| &s.key == key)).expect("a free key");
+        let key = free_id(&slug, |key| self.hatch_standards.iter().any(|s| s.key == key));
         self.add_hatch_standard(HatchStandard::new(&key, names, set))?;
         for m in &mut self.materials {
             if let Some(own) = m.hatches.get(from).cloned() {
@@ -464,7 +458,7 @@ impl Library {
     /// Takes a drawing set as a copy under a key of its own ("-2", "-3" after one it has); its
     /// key.
     pub fn copy_drawing_set(&mut self, from: &DrawingSet) -> String {
-        let key = std::iter::once(from.key.clone()).chain((2..).map(|n| format!("{}-{n}", from.key))).find(|key| self.drawing_set(key).is_none()).unwrap_or_default();
+        let key = free_id(&from.key, |key| self.drawing_set(key).is_some());
         self.drawing_sets.push(DrawingSet { key: key.clone(), ..from.clone() });
         key
     }
@@ -538,7 +532,7 @@ impl Library {
     /// Takes a view template as a copy under a key of its own ("-2", "-3" after one it has);
     /// its key.
     pub fn copy_view_template(&mut self, from: &ViewTemplate) -> String {
-        let key = std::iter::once(from.key.clone()).chain((2..).map(|n| format!("{}-{n}", from.key))).find(|key| self.view_template(key).is_none()).unwrap_or_default();
+        let key = free_id(&from.key, |key| self.view_template(key).is_some());
         self.view_templates.push(ViewTemplate { key: key.clone(), ..from.clone() });
         key
     }

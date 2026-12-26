@@ -155,7 +155,7 @@ pub fn regroup(library: &mut Library, general: &Library, id: &str, group: System
 /// An id no system type of the library has: "own.timber-frame.1".
 fn fresh_id(library: &Library, group: SystemGroup) -> String {
     let group = group.name(bim_library::Lang::En).to_lowercase().replace(' ', "-");
-    (1..).map(|n| format!("own.{group}.{n}")).find(|id| library.system_type(id).is_none()).unwrap_or_default()
+    bim_library::first_free(1, |n| format!("own.{group}.{n}"), |id| library.system_type(id).is_some())
 }
 
 /// A type more of `group`: the first type of that group in `general`, with the materials it

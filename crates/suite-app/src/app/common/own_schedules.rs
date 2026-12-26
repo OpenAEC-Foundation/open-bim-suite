@@ -222,7 +222,7 @@ impl App {
     /// Makes an own schedule asking `own`, called `word` and a number, and shows its table.
     pub fn add_own_schedule(&mut self, level: &str, own: &OwnSchedule, word: &str) -> Task<Message> {
         let Some(view) = self.document.add_plan_of(level, PlanKind::Floor, word) else { return Task::none() };
-        let name = (1..).map(|n| format!("{word} {n}")).find(|name| !self.document.view_name_taken(name, &view) && self.schedules.iter().all(|s| s.name != *name)).unwrap_or_default();
+        let name = bim_library::first_free(1, |n| format!("{word} {n}"), |name| self.document.view_name_taken(name, &view) || self.schedules.iter().any(|s| s.name == name));
         self.document.set_view_name(&view, &name);
         self.document.set_view_presentation(&view, json!({ "schedule": own.value(), "grids": false, "section_marks": false, "sheet_caption": false }));
         self.tag_plans();

@@ -52,7 +52,7 @@ fn metres(typed: &str) -> Option<f64> {
 
 /// The first id of the project's own objects that is free: "project.object.1", and on.
 fn fresh(library: &Library) -> String {
-    (1..).map(|n| format!("project.object.{n}")).find(|id| library.object_type(id).is_none()).expect("a free id")
+    bim_library::first_free(1, |n| format!("project.object.{n}"), |id| library.object_type(id).is_some())
 }
 
 /// A generic object more in `group`: the group's object of the starter library, at LOD 200,

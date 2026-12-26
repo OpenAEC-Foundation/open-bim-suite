@@ -383,7 +383,7 @@ impl ViewTemplate {
     /// Adds a rule that is tried last, takes every element and leaves their look as it is, so it
     /// changes nothing until it is given classes and a look and moved up; its key.
     pub fn add_rule(&mut self, names: Names) -> String {
-        let key = (1..).map(|n| format!("rule-{n}")).find(|key| self.rules.iter().all(|r| r.key != *key)).unwrap_or_default();
+        let key = crate::first_free(1, |n| format!("rule-{n}"), |key| self.rules.iter().any(|r| r.key == key));
         self.rules.push(Rule { key: key.clone(), names, filter: Filter::default(), look: Look::default() });
         key
     }

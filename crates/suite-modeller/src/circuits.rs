@@ -217,7 +217,7 @@ pub impl App {
         });
         let taken = |name: &str| self.modeller.model.boards().any(|b| b.id != board && b.name == name);
         if taken(&e.name) {
-            changed.name = (2..).map(|n| format!("{} {n}", e.name)).find(|n| !taken(n)).unwrap_or(changed.name);
+            changed.name = bim_library::first_free(2, |n| format!("{} {n}", e.name), taken);
         }
         match self.modeller.model.edit_connected(vec![changed], &[]) {
             Ok(_) => self.show_modelled(),

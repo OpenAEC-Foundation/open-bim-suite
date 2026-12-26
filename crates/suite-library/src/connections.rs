@@ -227,7 +227,7 @@ pub fn take(library: &mut Library, from: &Library, id: &str) -> Result<String, L
 pub fn copy(library: &mut Library, id: &str) -> Result<String, LibraryError> {
     let at = library.connection_types.iter().position(|c| c.id == id).ok_or(LibraryError::NoKey)?;
     let mut connection = library.connection_types[at].clone();
-    connection.id = (1..).map(|n| format!("project.connection.{n}")).find(|key| library.connection_type(key).is_none()).expect("a free key");
+    connection.id = bim_library::first_free(1, |n| format!("project.connection.{n}"), |key| library.connection_type(key).is_some());
     let key = connection.id.clone();
     library.connection_types.insert(at + 1, connection);
     Ok(key)

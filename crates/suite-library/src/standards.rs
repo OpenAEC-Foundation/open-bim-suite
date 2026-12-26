@@ -195,7 +195,7 @@ pub fn add_scale(standard: &mut Standard, typed: &str) -> Result<u32, LibraryErr
 
 /// A line style, a pen or a text style more, with a first value to change; what it is now.
 pub fn add(standard: &mut Standard, part: Part) -> Setting {
-    let fresh = |prefix: &str, taken: &[&str]| (1..).map(|n| format!("{prefix}-{n}")).find(|key| !taken.contains(&key.as_str())).unwrap_or_default();
+    let fresh = |prefix: &str, taken: &[&str]| bim_library::first_free(1, |n| format!("{prefix}-{n}"), |key| taken.contains(&key));
     match part {
         Part::LinePattern => {
             let key = fresh("pattern", &standard.line_patterns.iter().map(|s| s.key.as_str()).collect::<Vec<_>>());
@@ -243,7 +243,7 @@ pub fn remove(standard: &mut Standard, setting: &Setting) -> Result<(), LibraryE
 /// they are set; its key, or none when the standard has no kind to take the rules of.
 pub fn add_kind(standard: &mut Standard) -> Option<String> {
     let like = standard.kinds.first()?.clone();
-    let key = (1..).map(|n| format!("own-{n}")).find(|key| standard.kind(key).is_none())?;
+    let key = bim_library::first_free(1, |n| format!("own-{n}"), |key| standard.kind(key).is_some());
     let names = Names::new("nieuwe tekeningsoort", "new kind of drawing", "neue Zeichnungsart", "nouveau type de dessin");
     standard.kinds.push(DrawingKind { key: key.clone(), names, code: String::new(), number: String::new(), origin: Origin::Own, ..like });
     Some(key)

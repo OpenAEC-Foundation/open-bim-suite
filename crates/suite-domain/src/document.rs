@@ -248,11 +248,4 @@ fn micrometres(z: f64) -> f64 {
     (z * 1e6).round() / 1e6
 }
 
-/// A UUID (version 8, RFC 9562) derived from `seed`: the same seed gives the same path.
-pub fn uuid(seed: &str) -> String {
-    let fnv = |offset: u64| seed.bytes().fold(offset, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3));
-    let (hi, lo) = (fnv(0xcbf2_9ce4_8422_2325), fnv(0x84222325_cbf29ce4));
-    let hi = (hi & !0xf000) | 0x8000; // version 8
-    let lo = (lo & !(0b11 << 62)) | (0b10 << 62); // variant RFC 9562
-    format!("{:08x}-{:04x}-{:04x}-{:04x}-{:012x}", hi >> 32, (hi >> 16) & 0xffff, hi & 0xffff, lo >> 48, lo & 0xffff_ffff_ffff)
-}
+pub use bim_library::uuid;

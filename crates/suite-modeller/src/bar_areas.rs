@@ -231,7 +231,7 @@ pub impl App {
                 Some(area) => area.outline = outline,
                 None => {
                     let word = crate::app::widgets::standalone_language().text("Gebied", "Area");
-                    let name = (1..).map(|n| format!("{word} {n}")).find(|n| changed.bar_areas.iter().all(|a| a.name != *n)).unwrap_or_default();
+                    let name = bim_library::first_free(1, |n| format!("{word} {n}"), |name| changed.bar_areas.iter().any(|a| a.name == name));
                     changed.bar_areas.push(BarArea::new(name, outline));
                     picked = picked.or(Some(changed.bar_areas.len() - 1));
                 }

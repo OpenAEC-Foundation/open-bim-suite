@@ -120,14 +120,14 @@ pub fn set(style: &HouseStyle, field: Typed, typed: &str, colour: Option<&str>, 
 
 /// A colour more of the office's own, grey to start with; its key.
 pub fn add_colour(style: &mut HouseStyle) -> String {
-    let key = (1..).map(|n| format!("own-{n}")).find(|key| style.colour(key).is_none()).unwrap_or_default();
+    let key = bim_library::first_free(1, |n| format!("own-{n}"), |key| style.colour(key).is_some());
     style.colours.push(Colour { key: key.clone(), names: Names::new("eigen kleur", "own colour", "eigene Farbe", "couleur propre"), rgb: [128, 128, 128] });
     key
 }
 
 /// A sheet format more: a copy of `of`, with a name of its own; that name.
 pub fn add_sheet(style: &mut HouseStyle, of: &SheetFormat) -> String {
-    let key = (2..).map(|n| format!("{}-{n}", of.key)).find(|key| style.sheet(key).is_none()).unwrap_or_default();
+    let key = bim_library::first_free(2, |n| format!("{}-{n}", of.key), |key| style.sheet(key).is_some());
     style.sheets.push(SheetFormat { key: key.clone(), ..of.clone() });
     key
 }
