@@ -985,19 +985,24 @@ impl ScenePipeline {
         // the heights of the model's clouds, for colouring them by height
         let heights = model.layers.iter().filter(|l| l.points && l.splats.is_none()).flat_map(|l| l.positions.chunks_exact(3).map(|p| p[2]));
         let (floor, top) = heights.fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), z| (lo.min(z), hi.max(z)));
-        for (l, layer) in model.layers.iter().enumerate() {
+        let kept: Vec<Option<GpuLayer>> = model.layers.iter().enumerate().map(|(l, layer)| {
             // A new scene id after an edit need not invalidate all reference buffers.
             // Chunk bounds are in model coordinates, independent of the grouping grid.
-            if let Some(buffer) = buffers.next() {
-                let unchanged = previous.as_ref().is_some_and(|old| {
-                    (!layer.points && layer.splats.is_none() && old.layers.shared_with(l, &model.layers))
-                        || old.layers.get(l).is_some_and(|prior| same_mesh_buffers(prior, layer))
-                });
-                if unchanged && previous_units.as_ref().and_then(|e| e.vertex_units.get(l))
-                    == explode.and_then(|e| e.vertex_units.get(l)) {
-                    self.layers.push(buffer);
-                    continue;
-                }
+            let buffer = buffers.next()?;
+            let unchanged = previous.as_ref().is_some_and(|old| {
+                (!layer.points && layer.splats.is_none() && old.layers.shared_with(l, &model.layers))
+                    || old.layers.get(l).is_some_and(|prior| same_mesh_buffers(prior, layer))
+            });
+            (unchanged && previous_units.as_ref().and_then(|e| e.vertex_units.get(l)) == explode.and_then(|e| e.vertex_units.get(l))).then_some(buffer)
+        }).collect();
+        // the triangles of the others in chunks: the first frame waits for it, so all at the same time
+        let fresh = model.layers.iter().enumerate().filter(|(l, layer)| kept[*l].is_none() && !layer.points && layer.splats.is_none());
+        let fresh = fresh.map(|(l, layer)| (layer, explode.and_then(|e| e.vertex_units.get(l)).map_or(&[][..], |u| u.as_slice()))).collect();
+        let mut fresh = chunks::chunked_layers(fresh, low, cell).into_iter();
+        for (layer, kept) in model.layers.iter().zip(kept) {
+            if let Some(buffer) = kept {
+                self.layers.push(buffer);
+                continue;
             }
             let base = layer.color.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
             let base = [base[0], base[1], base[2], 255];
@@ -1011,8 +1016,7 @@ impl ScenePipeline {
                 self.layers.push(upload_points(device, layer, base, self.cloud_color, (floor, top)));
                 continue;
             }
-            let units = explode.and_then(|e| e.vertex_units.get(l));
-            let chunked = chunks::chunked_with_units(layer, low, cell, units.map_or(&[], |u| u.as_slice()));
+            let chunked = fresh.next().unwrap_or_default();
             self.layers.push(GpuLayer {
                 mesh: Some(residency::MeshBuffers { state: residency::Resident::Empty, source: Some(chunked.indices), origin: low, cell }),
                 vertices: residency::empty(device),

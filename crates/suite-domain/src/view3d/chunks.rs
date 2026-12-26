@@ -79,6 +79,11 @@ pub fn chunked(layer: &Layer, origin: Vec3, cell: f32) -> Chunked {
     chunked_with_units(layer, origin, cell, &[])
 }
 
+/// [`chunked_with_units`] of many layers, each with the unit of its vertices, at the same time.
+pub fn chunked_layers(layers: Vec<(&Layer, &[u32])>, origin: Vec3, cell: f32) -> Vec<Chunked> {
+    bim_projection::parallel::each(layers, |(layer, _)| layer.indices.len(), 200_000, |(layer, units)| chunked_with_units(layer, origin, cell, units))
+}
+
 pub fn chunked_with_units(layer: &Layer, origin: Vec3, cell: f32, units: &[u32]) -> Chunked {
     let point = |i: u32| {
         let k = i as usize * 3;
@@ -376,6 +381,20 @@ mod tests {
         let clip = Mat4::perspective_rh(1.0, 1.0, 0.1, 10_000.0) * Mat4::look_at_rh(eye, target, Vec3::Y);
         // 1000 pixels high, 1 radian: a length of 1 at distance 1 is some 915 pixels
         Sight { clip, eye, scale: 500.0 / (0.5f32).tan(), parallel: false, all: false, still: false, closed: false }
+    }
+
+    #[test]
+    fn layers_put_in_chunks_at_the_same_time_are_what_each_is_alone() {
+        // (enough for several threads)
+        let of = |n: usize| layer(&(0..n).map(|k| (Vec3::new((k % 200) as f32, (k / 200) as f32, 0.0), 0.5 + (k % 7) as f32, if k % 9 == 0 { 100 } else { 255 })).collect::<Vec<_>>());
+        let layers = [of(60_000), of(10), of(90_000), Layer::default(), of(50_000)];
+        let units: Vec<Vec<u32>> = layers.iter().map(|l| (0..l.vertex_count() as u32).map(|v| v / 3 + 1).collect()).collect();
+        let together = chunked_layers(layers.iter().zip(&units).map(|(l, u)| (l, &u[..])).collect(), Vec3::ZERO, 10.0);
+        assert_eq!(together.len(), layers.len());
+        for ((layer, units), made) in layers.iter().zip(&units).zip(&together) {
+            let alone = chunked_with_units(layer, Vec3::ZERO, 10.0, units);
+            assert!(made.indices == alone.indices && made.chunks == alone.chunks, "{} elements", layer.elements.len());
+        }
     }
 
     #[test]
