@@ -1203,6 +1203,28 @@ pub mod tests {
     }
 
     #[test]
+    fn a_view_without_hatch_draws_its_faint_and_covered_lines_too() {
+        let (app, _, _) = sheet_with_two();
+        let under = |hatched: bool, faint: usize, hidden: usize| {
+            let mut drawing = app.paper_drawing(app.theme.palette(), Language::English).unwrap();
+            let line = |k: usize| [[1.0, 1.0 + 0.1 * k as f32], [6.0, 1.0 + 0.1 * k as f32]];
+            let mut cut = crate::drawing::Cut::clone(drawing.placed[0].cut.as_ref().unwrap());
+            cut.stamp = crate::drawing::Stamp::new();
+            cut.faint_below = (0..faint).map(line).collect();
+            cut.hidden = (0..hidden).map(line).collect();
+            drawing.placed[0].cut = Some(Arc::new(cut));
+            drawing.placed[0].rules.hatched = hatched;
+            drawing.under_for_tests().1
+        };
+        // an elevation hatches nothing; its existing work is there all the same, as on paper
+        for hatched in [true, false] {
+            let plain = under(hatched, 0, 0);
+            assert_eq!(under(hatched, 3, 0), plain + 3 * 2, "faint, hatched {hatched}");
+            assert!(under(hatched, 0, 1) > plain + 4 * 2, "in dashes, hatched {hatched}");
+        }
+    }
+
+    #[test]
     fn a_picked_view_is_drawn_again_in_the_layer_under_the_sheet() {
         let (mut app, _, _) = sheet_with_two();
         let key = |app: &App| app.paper_drawing(app.theme.palette(), Language::English).unwrap().under_key_for_tests();

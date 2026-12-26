@@ -811,6 +811,8 @@ impl crate::kept_canvas::Drawing for CutUnder {
         let px_per_mm = per_metre * self.scale as f32 / 1000.0;
         if self.hatch {
             crate::app::hatch::draw_fills(pen, cut, self.crop, &|q| self.px(&screen, q), per_metre, if self.on_paper { px_per_mm } else { 0.0 }, if self.on_paper { None } else { Some(ink) });
+        } else {
+            crate::app::hatch::draw_set_apart(pen, cut, self.crop, &|q| self.px(&screen, q), if self.on_paper { px_per_mm } else { 0.0 }, if self.on_paper { None } else { Some(ink) });
         }
         // off paper the 3D view draws the lines, but not over fills laid on it, and no circles
         if !self.on_paper && self.fills.is_empty() {

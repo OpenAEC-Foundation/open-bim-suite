@@ -264,6 +264,8 @@ impl PaperDrawing {
             let blue = |color: Color| if picked { Color { a: color.a, ..PICKED } } else { color };
             if placed.rules.hatched {
                 crate::app::hatch::draw_fills(pen, cut, crop, &|q| Some(fit.point(self.to_paper(i, q))), per_metre, (fit.scale / 1000.0) as f32, None);
+            } else {
+                crate::app::hatch::draw_set_apart(pen, cut, crop, &|q| Some(fit.point(self.to_paper(i, q))), (fit.scale / 1000.0) as f32, None);
             }
             let mut lines = |segments: &[[[f32; 2]; 2]], line: Line| {
                 let line = Line { color: blue(line.color), ..line };
