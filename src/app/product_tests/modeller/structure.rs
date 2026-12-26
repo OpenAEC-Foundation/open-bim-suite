@@ -192,6 +192,11 @@ fn a_reinforced_beam_lists_its_bars_and_loses_them_again() {
     // top bars Ø12, held poorly: a lap of 1.5 × 613 mm, in whole centimetres 920
     assert_eq!(of_long[..2], [["4a", "top", "12", "2", "12000"], ["4b", "top", "12", "2", "8860"]], "{of_long:?}");
     assert!(of_long[2][0] == "5a" && of_long[4][..2] == ["6", "stirrup"], "{of_long:?}");
+    // its properties say the weight the schedule adds up to: with the laps and the hooks
+    let listed: f64 = listed.rows.iter().filter(|r| r.elements == vec![long.0]).filter_map(|r| r.cells[9].as_ref()?.parse::<f64>().ok()).sum();
+    let said = format!("{} · {listed:.0} kg", crate::app::common::bars::bars_text(app.modeller.model.get(long).unwrap().reinforcement.as_ref().unwrap()));
+    assert!(crate::app::test_ui(&app, iced::Size::new(1400.0, 1600.0)).find(said.as_str()).is_ok(), "{said}");
+
     // the rules of the project: bars delivered 16 m long, a quarter of them lapped at one place
     let rules = app.document.bar_rules();
     let _ = app.update(Message::BarRules(bim_core::reinforcement::detailing::Detailing { stock: 16.0, lapped: 0.25, ..rules }));

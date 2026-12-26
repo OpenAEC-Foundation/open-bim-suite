@@ -236,7 +236,15 @@ impl App {
             if !covers.is_empty() {
                 text.push(format!("{}: {covers} mm", l.text("Dekking", "Cover")));
             }
-            let weight: f64 = elements.iter().filter_map(|e| crate::app::common::bars::bars_of(&self.modeller.model, e)?.ok()).flatten().map(|b| b.weight()).sum();
+            let weight: f64 = elements
+                .iter()
+                .filter_map(|e| {
+                    let rules = self.document.bar_rules().in_concrete(e.grade.as_deref());
+                    let bars = crate::app::common::bars::bars_of(&self.modeller.model, e)?.ok()?;
+                    Some(bars.iter().map(|b| b.made_weight(&rules)).sum::<f64>())
+                })
+                .sum();
+
             if weight > 0.0 && piece.volume > 0.0 {
                 text.push(format!("{}: {weight:.0} kg ({:.0} kg/m³)", l.text("Wapeningsstaal", "Reinforcing steel"), weight / piece.volume));
             }
