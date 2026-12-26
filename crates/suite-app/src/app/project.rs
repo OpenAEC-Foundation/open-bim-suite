@@ -264,11 +264,7 @@ impl App {
         );
         self.document.recognise(&model);
         self.settle_pile_phases(&model);
-        self.layer_bounds = Arc::new(model.layers.iter().map(|layer| {
-            let mut b = crate::model::Bounds::empty();
-            layer.positions.chunks_exact(3).for_each(|p| b.extend([p[0], p[1], p[2]]));
-            b
-        }).collect());
+        self.layer_bounds = Arc::new(model.layers.bounds().collect());
         #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
         self.collab_before_scene_change();
         let previous = self.model.replace(model);
