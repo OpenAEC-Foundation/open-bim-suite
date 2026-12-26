@@ -14,6 +14,7 @@
 use crate::model::{Bounds, Model};
 use crate::units::FastHashMap;
 use crate::model::transform_bounds;
+use bim_projection::parallel;
 use glam::{Mat4, Vec3};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -176,16 +177,9 @@ impl ExplodeIndex {
             owners[unit as usize] = Some(owner);
             unit
         };
+        // per layer: the stretches of its indices with the unit and the element each is of
+        let mut runs_of = Vec::with_capacity(model.layers.len());
         for (l, layer) in model.layers.iter().enumerate() {
-            let cached = previous.filter(|(old,_)| old.layers.get(l).is_some_and(|other| {
-                old.layers.shared_with(l, &model.layers) || other.elements == layer.elements && other.indices == layer.indices
-                    && bytemuck::cast_slice::<f32,u8>(&other.positions) == bytemuck::cast_slice::<f32,u8>(&layer.positions)
-            }));
-            let mut units = match cached {
-                Some((_,index)) => index.vertex_units[l].clone(),
-                None => Arc::new(vec![0u32; layer.vertex_count()]),
-            };
-            let mut boxes = Vec::with_capacity(layer.elements.len());
             // index ranges with their element, the gaps between them included (sorted by first index)
             let mut runs = Vec::with_capacity(2 * layer.elements.len() + 1);
             let mut at = 0usize;
@@ -199,6 +193,7 @@ impl ExplodeIndex {
             }
             runs.push((at, layer.indices.len(), None));
             let mut rest: Option<u32> = None;
+            let mut numbered_runs: Vec<(&[u32], u32, Option<u64>)> = Vec::with_capacity(layer.elements.len() + 1);
             for (start, end, element) in runs {
                 let Some(tris) = layer.indices.get(start..end.min(layer.indices.len())).filter(|t| !t.is_empty()) else {
                     continue;
@@ -216,6 +211,24 @@ impl ExplodeIndex {
                 bounds.resize(elements.len(), Bounds::empty());
                 triangles.resize(elements.len(), 0);
                 triangles[unit as usize] += tris.len() as u64 / 3;
+                numbered_runs.push((tris, unit, element));
+            }
+            runs_of.push((l, layer, numbered_runs));
+            rest_units.push(rest);
+        }
+        // the unit of every vertex and the box of every stretch: the layers at the same time
+        let kept = |l: usize| previous.is_some_and(|(old, _)| old.layers.shared_with(l, &model.layers));
+        let filled = parallel::each(runs_of, |(l, layer, _)| if kept(*l) { 0 } else { layer.vertex_count() + layer.indices.len() }, 200_000, |(l, layer, runs)| {
+            let cached = previous.filter(|(old,_)| old.layers.get(l).is_some_and(|other| {
+                kept(l) || other.elements == layer.elements && other.indices == layer.indices
+                    && bytemuck::cast_slice::<f32,u8>(&other.positions) == bytemuck::cast_slice::<f32,u8>(&layer.positions)
+            }));
+            let mut units = match cached {
+                Some((_,index)) => index.vertex_units[l].clone(),
+                None => Arc::new(vec![0u32; layer.vertex_count()]),
+            };
+            let mut boxes = Vec::with_capacity(runs.len());
+            for &(tris, unit, element) in &runs {
                 let mut b = Bounds::empty();
                 if let Some((_,index)) = cached {
                     b = index.run_bounds[l][boxes.len()];
@@ -240,14 +253,18 @@ impl ExplodeIndex {
                     }
                 }
                 boxes.push(b);
+            }
+            (runs, units, boxes)
+        });
+        for (runs, units, boxes) in filled {
+            for ((_, unit, _), b) in runs.iter().zip(&boxes) {
                 if b.is_valid() {
-                    bounds[unit as usize].extend(b.min);
-                    bounds[unit as usize].extend(b.max);
+                    bounds[*unit as usize].extend(b.min);
+                    bounds[*unit as usize].extend(b.max);
                 }
             }
             run_bounds.push(boxes);
             vertex_units.push(units);
-            rest_units.push(rest);
         }
         bounds.resize(elements.len(), Bounds::empty());
         // structural units, after the layers: a member drawn as a solid keeps its triangles' unit
@@ -268,8 +285,8 @@ impl ExplodeIndex {
         // the levels' elevations when all of them are known, else by the average base of their
         // elements
         let mut levels: HashMap<String, Vec<u32>> = HashMap::new();
-        for (u, id) in elements.iter().enumerate() {
-            let Some(json) = id.and_then(|id| model.props.get(&id)).filter(|j| j.contains("\"level\"")) else { continue };
+        let said: Vec<(u32, &String)> = elements.iter().enumerate().filter_map(|(u, id)| Some((u as u32, model.props.get(&(*id)?)?))).collect();
+        let on_level = |&(u, json): &(u32, &String)| {
             // its level alone is read: the other properties (a modelled element's whole
             // definition among them) are passed over, not built
             #[derive(serde::Deserialize)]
@@ -277,10 +294,11 @@ impl ExplodeIndex {
                 #[serde(borrow, default)]
                 level: Option<std::borrow::Cow<'a, str>>,
             }
-            let Ok(of) = serde_json::from_str::<OfLevel>(json) else { continue };
-            if let Some(level) = of.level.filter(|l| !l.is_empty()) {
-                levels.entry(level.into_owned()).or_default().push(u as u32);
-            }
+            let of = json.contains("\"level\"").then(|| serde_json::from_str::<OfLevel>(json).ok()).flatten()?;
+            of.level.filter(|l| !l.is_empty()).map(|level| (level.into_owned(), u))
+        };
+        for (level, u) in parallel::stretches(&said, 5000, |part| part.iter().filter_map(on_level).collect::<Vec<_>>()).into_iter().flatten() {
+            levels.entry(level).or_default().push(u);
         }
         let elevation: HashMap<&str, f32> = model.project.levels.iter().map(|(n, z)| (n.as_str(), *z)).collect();
         let by_elevation = levels.keys().all(|n| elevation.contains_key(n.as_str()));
@@ -453,6 +471,39 @@ mod tests {
             0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 0, 1, 4, 1, 5, 4, 2, 6, 3, 3, 6, 7, 0, 4, 2, 2, 4, 6, 1, 3, 5, 3, 7, 5,
         ];
         indices.extend(FACES.map(|i| base + i));
+    }
+
+    #[test]
+    fn layers_indexed_at_the_same_time_give_every_element_its_own_vertices_box_and_storey() {
+        // enough for several threads; element 1 stands on every layer, and each layer has a cube
+        // outside its elements
+        let layers = (0..5usize).map(|l| {
+            let (mut positions, mut indices) = (Vec::new(), Vec::new());
+            let (mut elements, mut props) = (Vec::new(), Vec::new());
+            for k in 0..3000usize {
+                let id = if k == 0 { 1 } else { (10_000 * l + k + 1) as u64 };
+                elements.push((id, indices.len() as u32, 36));
+                props.push((id, format!(r#"{{"level":"0{}"}}"#, k % 2)));
+                cube(&mut positions, &mut indices, [2.0 * k as f32, 2.0 * l as f32, 3.0 * (k % 2) as f32]);
+            }
+            cube(&mut positions, &mut indices, [-9.0, 2.0 * l as f32, 0.0]);
+            Layer { name: format!("Layer {l}"), positions, indices, elements, props, ..Layer::default() }
+        }).collect();
+        let model = Model::new(PathBuf::from("x.rvt"), "Revit", layers);
+        let index = ExplodeIndex::new(&model);
+        assert_eq!(index.storeys, 2);
+        for (l, layer) in model.layers.iter().enumerate() {
+            for &(id, first, count) in &layer.elements {
+                let unit = index.element_units[&id];
+                assert!(layer.indices[first as usize..(first + count) as usize].iter().all(|v| index.vertex_units[l][*v as usize] == unit), "{id}");
+                let (b, own) = (index.bounds[unit as usize], model.element_bounds(id).unwrap());
+                assert_eq!((b.min, b.max), (own.min, own.max), "{id}");
+                assert_eq!(index.storey[unit as usize], Some((own.min[2] / 3.0) as u32), "{id}");
+            }
+            let rest = index.rest_units[l].unwrap();
+            assert_eq!(index.vertex_units[l].last(), Some(&rest));
+            assert_eq!(index.bounds[rest as usize].min, [-9.0, 2.0 * l as f32, 0.0]);
+        }
     }
 
     /// Three storeys of one cube each (levels named low to high "00", "01", "02" at z 0, 3, 6),
