@@ -1051,6 +1051,10 @@ mod tests {
     /// are there, with a hatch, of a size, under an id of its own.
     #[test]
     fn every_type_of_the_libraries_that_come_with_the_suite_is_whole() {
+        let mut faults: Vec<String> = Vec::new();
+        // the grades that name no class of a standard's table, as Project Ocondat has them:
+        // C25/35 is none of EN 1992, the FeB steels are of before the Eurocodes
+        let unknown = ["concrete-c25-35", "reinforcing-steel-feb220", "reinforcing-steel-feb400", "reinforcing-steel-feb500", "timber-board-ce2p", "sand-lime-cs12", "insulation-eps100"];
         for (of, library) in [("starter", Library::starter()), ("Netherlands", crate::dutch::library())] {
             let mut ids = std::collections::HashSet::new();
             for m in &library.materials {
@@ -1060,7 +1064,9 @@ mod tests {
                 }
                 // a hatch: the catalogue's where it names one, else that of its kind
                 assert!(m.sign.is_none() || m.catalogue_hatch().is_some(), "{of}: material {} names a hatch there is not", m.key);
-                assert!(m.grade.is_none() || m.class().is_some(), "{of}: material {} has a grade no table knows", m.key);
+                if m.grade.is_some() && m.class().is_none() != unknown.contains(&m.key.as_str()) {
+                    faults.push(format!("{of}: {} has grade {:?}", m.key, m.grade));
+                }
             }
             for kind in LinkKind::ALL {
                 for id in library.ids(kind) {
@@ -1076,7 +1082,7 @@ mod tests {
                 let mut contents: std::collections::HashMap<String, String> = std::collections::HashMap::new();
                 for id in library.ids(kind) {
                     if let Some(twin) = library.fingerprint(kind, &id).and_then(|content| contents.insert(content, id.clone())) {
-                        panic!("{of}: {id} and {twin} are the same type");
+                        faults.push(format!("{of}: {id} and {twin} are the same type"));
                     }
                 }
             }
@@ -1108,13 +1114,18 @@ mod tests {
         for lang in Lang::ALL {
             for group in ObjectGroup::ALL {
                 let names: Vec<&str> = library.object_types_of(group).map(|o| o.name(lang)).collect();
-                assert_eq!(names.iter().collect::<std::collections::HashSet<_>>().len(), names.len(), "{lang:?} {names:?}");
+                if names.iter().collect::<std::collections::HashSet<_>>().len() != names.len() {
+                    faults.push(format!("{lang:?} {names:?}"));
+                }
             }
             for family in Family::ALL {
                 let names: Vec<String> = library.connection_types_of(family).map(|c| c.name(lang)).collect();
-                assert_eq!(names.iter().collect::<std::collections::HashSet<_>>().len(), names.len(), "{lang:?} {names:?}");
+                if names.iter().collect::<std::collections::HashSet<_>>().len() != names.len() {
+                    faults.push(format!("{lang:?} {names:?}"));
+                }
             }
         }
+        assert!(faults.is_empty(), "{faults:#?}");
     }
 
     #[test]
