@@ -273,14 +273,8 @@ pub impl App {
             return;
         }
         // through its own service only: past a boiler the return pipe is another system
-        let reached = self.modeller.model.network(e.id);
-        let mut changed: Vec<Element> = Vec::new();
-        for id in reached.iter().copied().chain((!reached.contains(&e.id)).then_some(e.id)) {
-            let Some(other) = self.modeller.model.get(id).filter(|o| o.service == e.service && !matches!(o.shape, Shape::Point(_))) else { continue };
-            let mut other = other.clone();
-            other.service = service;
-            changed.push(other);
-        }
+        let model = &self.modeller.model;
+        let changed: Vec<Element> = model.connected_in_service(e.id).into_iter().filter_map(|id| model.get(id)).map(|other| Element { service, ..other.clone() }).collect();
         match self.modeller.model.edit_connected(changed, &[]) {
             Ok(_) => {
                 self.show_modelled();

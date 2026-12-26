@@ -60,17 +60,6 @@ impl Run {
         self.kind == kind && (self.service.is_none() || service.is_none() || self.service == service)
     }
 
-    /// Whether an end of either lies on the other.
-    fn meets(&self, other: &Run) -> bool {
-        let (a, b) = (&self.line, &other.line);
-        let (lo, hi) = (b.start.min(b.end) - TOUCH, b.start.max(b.end) + TOUCH);
-        // (most lie far apart)
-        if a.start.max(a.end).cmplt(lo).any() || a.start.min(a.end).cmpgt(hi).any() {
-            return false;
-        }
-        let ends = |l: &LinearDef, o: &LinearDef| [l.start, l.end].into_iter().any(|q| join::to_segment(q, o.start, o.end) < TOUCH);
-        ends(a, b) || ends(b, a)
-    }
 
     fn section(&self) -> f64 {
         clear_area(&self.line.profile)
@@ -87,7 +76,8 @@ pub fn clear_area(profile: &crate::ProfileDef) -> f64 {
 
 impl Model {
     /// What every run of duct and pipe carries that has terminals beyond it which say how much.
-    /// It is counted from the unit that feeds the network; without one, from its largest run. A
+    /// It is counted from the unit that feeds the network; without one, from the one valve,
+    /// damper or meter it comes in through, else from its largest run. A
     /// network fed by two units has none, for then it cannot be said which way a part of it flows,
     /// and in a ring everything goes the way with the fewest runs.
     pub fn flows(&self) -> BTreeMap<ElementId, Flow> {
@@ -116,18 +106,16 @@ impl Model {
                 next[b].push(a);
             }
         };
-        // (from west to east, so that only runs that overlap that way are held against each other)
-        let mut sweep: Vec<(f64, f64, usize)> = runs.iter().enumerate().map(|(k, r)| (r.line.start.x.min(r.line.end.x), r.line.start.x.max(r.line.end.x), k)).collect();
-        sweep.sort_by(|a, b| a.0.total_cmp(&b.0));
-        for (at, &(_, east, a)) in sweep.iter().enumerate() {
-            for &(_, _, b) in sweep[at + 1..].iter().take_while(|(west, ..)| *west <= east + TOUCH) {
-                if runs[a].takes(runs[b].kind, runs[b].service) && runs[a].meets(&runs[b]) {
-                    link(a, b);
-                }
+        for (a, b) in crate::model::meeting(&runs.iter().map(|r| &r.line).collect::<Vec<_>>()) {
+            if runs[a].takes(runs[b].kind, runs[b].service) {
+                link(a, b);
             }
         }
         let mut asked = vec![0.0; runs.len()];
         let mut fed: Vec<Option<ElementId>> = vec![None; runs.len()];
+        // where a run ends on a part that only lets through what comes to it, at its other side
+        // nothing (a main valve, a meter): it feeds nothing, but what flows comes in there
+        let mut comes_in = vec![false; runs.len()];
         let mut twice = vec![false; runs.len()];
         for e in self.iter() {
             if let Shape::Connection(ConnectionDef { kind: ConnectionKind::Transition(_), primary, secondary, .. }) = &e.shape {
@@ -149,6 +137,8 @@ impl Model {
                 }
             } else if let (Some(_), [a, b]) = (role.in_line(), &met[..]) {
                 link(*a, *b);
+            } else if role.in_line().is_some() && !matches!(role, PointRole::Pump | PointRole::Fan) {
+                met.into_iter().for_each(|k| comes_in[k] = true);
             } else {
                 for k in met {
                     twice[k] |= fed[k].is_some_and(|by| by != e.id);
@@ -178,6 +168,10 @@ impl Model {
                 continue;
             }
             let mut roots: Vec<usize> = all.iter().copied().filter(|k| fed[*k].is_some()).collect();
+            if roots.is_empty() {
+                let open: Vec<usize> = all.iter().copied().filter(|k| comes_in[*k]).collect();
+                roots.extend(open.first().filter(|_| open.len() == 1));
+            }
             if roots.is_empty() {
                 let largest = all.iter().copied().reduce(|a, b| if runs[b].section() > runs[a].section() + 1e-9 { b } else { a });
                 roots.extend(largest);
@@ -394,6 +388,42 @@ mod tests {
         assert!(m.open_service_ends(main).is_empty() && m.open_service_ends(beyond).is_empty());
         let flows = m.flows();
         assert_eq!([main, beyond, near, far].map(|id| flows[&id].hourly), [450.0, 450.0, 150.0, 300.0]);
+    }
+
+    #[test]
+    fn what_a_ring_carries_is_counted_once() {
+        let mut m = Model::default();
+        // from the unit to a ring of four ducts, a terminal at its far corner and one halfway
+        point(&mut m, PointRole::AirHandlingUnit, [-1.0, -0.25, 2.5], [2.0, 1.0, 1.0], None);
+        let main = duct(&mut m, [0.0, 0.0, 3.0], [2.0, 0.0, 3.0], 0.5, 0.25);
+        let ring = [([2.0, 0.0], [6.0, 0.0]), ([6.0, 0.0], [6.0, 4.0]), ([6.0, 4.0], [2.0, 4.0]), ([2.0, 4.0], [2.0, 0.0])].map(|(a, b): ([f64; 2], [f64; 2])| duct(&mut m, [a[0], a[1], 3.0], [b[0], b[1], 3.0], 0.3, 0.2));
+        let far = duct(&mut m, [6.0, 4.0, 3.0], [6.0, 4.0, 2.6], 0.2, 0.2);
+        let near = duct(&mut m, [2.0, 2.0, 3.0], [2.0, 2.0, 2.6], 0.2, 0.2);
+        point(&mut m, PointRole::AirTerminal, [6.0, 4.0, 2.5], [0.3, 0.3, 0.1], Some(300.0));
+        point(&mut m, PointRole::AirTerminal, [2.0, 2.0, 2.5], [0.3, 0.3, 0.1], Some(150.0));
+        let flows = m.flows();
+        assert_eq!([main, far, near].map(|id| flows[&id].hourly), [450.0, 300.0, 150.0]);
+        let into: f64 = [ring[0], ring[3]].map(|id| flows.get(&id).map_or(0.0, |f| f.hourly)).iter().sum();
+        assert_eq!(into, 450.0, "what goes into the ring is what comes out: {flows:?}");
+    }
+
+    #[test]
+    fn a_damper_with_nothing_at_its_other_side_feeds_nothing() {
+        let (mut m, [main, near, far, ..]) = network();
+        let before = m.flows();
+        // a branch that ends on a damper, not connected any further
+        duct(&mut m, [2.0, 0.0, 3.0], [2.0, 2.0, 3.0], 0.2, 0.2);
+        let damper = Shape::Point(PointDef { at: DVec3::new(2.0, 2.1, 2.9), rotation: std::f64::consts::FRAC_PI_2, size: DVec3::splat(0.2), opening: None, mirrored: false, role: PointRole::Damper });
+        let damper = Element::in_project(&m.grid, "Damper", None, damper);
+        let damper = m.add(damper).unwrap();
+        assert_eq!(m.connectors(damper).iter().filter(|(_, run)| run.is_some()).count(), 1);
+        assert_eq!(m.flows(), before);
+        // without the unit it is the place the air comes in: the main is counted from there
+        let unit = m.iter().find(|e| role_of(e) == Some(PointRole::AirHandlingUnit)).unwrap().id;
+        m.remove(unit);
+        let flows = m.flows();
+        assert_eq!([main, near, far].map(|id| flows[&id].hourly), [450.0, 150.0, 300.0]);
+        assert_eq!(flows.len(), before.len() + 1, "the branch the air comes in through carries it all");
     }
 
     #[test]
