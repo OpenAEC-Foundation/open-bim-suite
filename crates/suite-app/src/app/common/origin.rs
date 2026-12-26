@@ -708,7 +708,7 @@ impl App {
         // aligning by two pairs of them, which turns it as well
         let moving = self.moving_model.is_some() && !self.align_pairs;
         let aligning = self.moving_model.is_some() && self.align_pairs;
-        let button = |label: &str, message: AppMessage| w::button(look, label, w::ButtonKind::Secondary, w::Density::Compact, None, Some(message));
+        let press = |label: &str, message: AppMessage| w::button(look, label, w::ButtonKind::Secondary, w::Density::Compact, None, Some(message));
         let chip = |label: &str, on: bool, message: AppMessage| w::toggle_chip(look, label, on, Some(message));
         rows = rows.push(
             row![
@@ -755,13 +755,13 @@ impl App {
         }
         // a new revision of the file in its place, moved and turned as this one
         rows = rows.push(
-            row![button(l.text("Nieuwe revisie…", "New revision…"), AppMessage::ReplaceModelDialog)]
+            row![press(l.text("Nieuwe revisie…", "New revision…"), AppMessage::ReplaceModelDialog)]
                 .spacing(4),
         )
         .push(w::note(look, l.text("Vervangt het bestand door een nieuwe versie; plaats en draaiing blijven.", "Replaces the file by a new version; its place and turn stay.")));
         if let Some(i) = self.picked_model.filter(|_| self.models.len() > 1 && self.modeller.shown != Some(entry.model.id)) {
             let remove = format!("{} · {}", l.text("Verwijderen", "Remove"), entry.model.file_name());
-            rows = rows.push(button(&remove, AppMessage::Origin(Message::Remove(i))));
+            rows = rows.push(press(&remove, AppMessage::Origin(Message::Remove(i))));
         }
         // the map of where its file says it lies
         let note = |words: String| w::note(look, &words);

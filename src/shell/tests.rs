@@ -17,4 +17,6 @@ use products::*;
 mod keys;
 mod controls;
 mod ribbon;
+mod design;
+mod panes;
 use ribbon::*;
