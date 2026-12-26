@@ -48,7 +48,14 @@ impl Model {
         Ok((ids, result))
     }
 
+    /// The connector `j` of `c` with the nearest sizes that fit its members; none where none do.
+    pub(super) fn fitted_connector(&self, c: &ConnectionDef, j: &Joint) -> Option<Joint> {
+        let ids: Vec<ElementId> = if j.members == 1 { vec![c.primary] } else { c.members().collect() };
+        self.connector_members(&ids, j).ok()?.fitted(j).ok()
+    }
+
     /// What the connectors between precast slabs and walls take out of element `id`, a planar
+
     /// one or a system, in its tile's frame.
     pub(super) fn recesses(&self, element: &Element) -> Vec<Solid> {
         let offset = self.grid.offset(TileKey::default(), element.tile);

@@ -759,7 +759,7 @@ pub impl App {
         let made = self.modeller.model.add_all(copies).map_err(|(k, r)| format!("copy of {}: {r}", sources[k % sources.len()].id.0))?;
         // what belongs to another element belongs to that one's copy, and a group copied whole is one
         for of in made.chunks(sources.len()) {
-            let pairs: Vec<(ElementId, ElementId)> = sources.iter().map(|e| e.id).zip(of.iter().copied()).collect();
+            let mut pairs: Vec<(ElementId, ElementId)> = sources.iter().map(|e| e.id).zip(of.iter().copied()).collect();
             let now = |id: ElementId| pairs.iter().find(|(was, _)| *was == id).map(|(_, new)| *new);
             for (e, id) in sources.iter().zip(of) {
                 if e.cast_in.is_none() && e.under.is_none() && e.on.is_none() && e.ties.is_empty() && e.electric.as_ref().is_none_or(|x| x.on.is_none()) && e.void.is_none_or(|v| v.around.is_none()) {
@@ -775,6 +775,9 @@ pub impl App {
                 if let Some((board, _)) = copy.electric.as_mut().and_then(|x| x.on.as_mut()) { *board = now(*board).unwrap_or(*board); }
                 self.modeller.model.replace(copy).map_err(|r| r.to_string())?;
             }
+            let joints = self.modeller.model.connections_copied(&pairs, false);
+            pairs.extend(joints);
+            self.modeller.model.zones_copied(&pairs);
             if !self.modeller.model.groups().is_empty() {
                 self.modeller.model.groups_copied(&pairs);
             }

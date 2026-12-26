@@ -18,7 +18,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 mod connectors;
+mod following;
 mod held;
+
 mod nodes;
 mod ports;
 pub use ports::{ServicePort, ServicePorts};

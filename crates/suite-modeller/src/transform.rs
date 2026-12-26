@@ -1293,6 +1293,10 @@ pub impl App {
                 form.around = form.around.and_then(|f| pairs.iter().find(|(was, _)| *was == f)).map(|(_, new)| *new);
                 let _ = self.modeller.model.replace(e);
             }
+            // so are the connections between members copied together, and the piles of a zone
+            let joints = self.modeller.model.connections_copied(&pairs, map.flips());
+            pairs.extend(joints);
+            self.modeller.model.zones_copied(&pairs);
             for id in self.modeller.model.groups_copied(&pairs) {
                 let origin = self.modeller.model.group(id).and_then(|g| g.origin).map(|o| map.point(o));
                 let _ = self.modeller.model.set_group_origin(id, origin);
