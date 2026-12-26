@@ -1304,6 +1304,10 @@ pub impl App {
         } else {
             self.modeller.model.group_origins_follow(&done, |p| map.point(p));
         }
+        if map.flips() {
+            let turned: Vec<ElementId> = done.iter().copied().filter(|id| self.modeller.model.get(*id).is_some_and(ends_swap)).collect();
+            self.modeller.model.connectors_turned(&turned);
+        }
         self.modeller.refusal = None;
         self.joins_follow(&done);
         self.show_modelled();
@@ -1338,6 +1342,7 @@ pub impl App {
             }
         }
         if ids.is_empty() { return }
+        self.modeller.model.connectors_turned(&ids);
         self.modeller.refusal = None;
         self.joins_follow(&ids);
         self.show_modelled();

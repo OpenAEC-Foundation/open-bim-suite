@@ -42,6 +42,27 @@ impl Model {
         made
     }
 
+    /// Members `turned` were just turned end for end where they lie, as a mirror does with a
+    /// channel to keep its sides: a connector on one end of one (stiffeners, a cap, an eye) stays
+    /// at the end it was on.
+    pub fn connectors_turned(&mut self, turned: &[ElementId]) {
+        use bim_library::joint::{Form, Param};
+        for id in turned {
+            let Some(Shape::Linear(l)) = self.get(*id).map(|e| &e.shape) else { continue };
+            let steep = (l.end - l.start).normalize_or_zero().z.abs() > 0.5;
+            let on_it: Vec<Element> = self.connections_of(*id).cloned().collect();
+            for mut e in on_it {
+                let Shape::Connection(ConnectionDef { kind: ConnectionKind::Joint(j), .. }) = &mut e.shape else { continue };
+                // (the foot of a standing member is its lower end, whichever way it runs)
+                if j.members != 1 || !j.params().contains(&Param::AtStart) || (steep && j.form == Form::Foot) {
+                    continue;
+                }
+                *j = j.with(Param::AtStart, f64::from(u8::from(!j.on(Param::AtStart))));
+                let _ = self.replace(e);
+            }
+        }
+    }
+
     /// The copies of piles whose driving zone was copied with them belong to the copy of the
     /// zone, locked to it or not as they were (`copies`: see [`Model::connections_copied`]).
     pub fn zones_copied(&mut self, copies: &[(ElementId, ElementId)]) {

@@ -498,6 +498,40 @@ fn mirror_makes_a_copy_across_the_axis_that_keeps_its_sides_and_its_openings() {
 }
 
 #[test]
+fn a_connector_on_the_end_of_a_channel_stays_at_that_end_when_it_is_mirrored_or_flipped() {
+    use bim_core::ProfileDef;
+    let (mut app, _) = a_wall();
+    let channel = Shape::Linear(LinearDef { start: DVec3::new(0.0, 0.0, 3.0), end: DVec3::new(6.0, 0.0, 3.0), profile: ProfileDef::steel("UNP 200").unwrap(), roll: 0.0, role: Default::default() });
+    let id = app.add_element("Channel", None, channel).unwrap();
+    let stiffeners = bim_library::joint::entry("steel.stiffener.one").unwrap().joint;
+    app.modeller.model.connect_with(&[id], &stiffeners, "Stiffeners").unwrap();
+    app.show_modelled();
+    // where the stiffeners of a channel stand along x
+    let stand = |app: &App, id: ElementId| {
+        let model = &app.modeller.model;
+        let joint = model.connections_of(id).next().expect("its stiffeners");
+        let (lo, hi) = model.evaluate(joint.id).unwrap()[0].solid.bounds();
+        model.grid.origin(joint.tile).x + (lo.x + hi.x) / 2.0
+    };
+    let was = stand(&app, id);
+    assert!(was > 3.0, "at its end: {was}");
+    app.select_modelled(id);
+    let _ = app.update(Message::Transform(TransformKind::Mirror));
+    // across x = 10
+    click(&mut app, 10.0, -3.0);
+    click(&mut app, 10.0, 3.0);
+    let image = app.selected_modelled()[0];
+    assert_ne!(image, id);
+    assert!((stand(&app, image) - (20.0 - was)).abs() < 0.02, "{} mirrors {was}", stand(&app, image));
+    assert!((stand(&app, id) - was).abs() < 1e-9);
+    // flipped about its own axis: still at the same end
+    app.modeller.transform = None;
+    app.select_modelled(id);
+    let _ = app.update(Message::FlipMembers);
+    assert!((stand(&app, id) - was).abs() < 0.02, "{} was {was}", stand(&app, id));
+}
+
+#[test]
 fn a_frame_copied_or_mirrored_keeps_its_plates_and_bolts() {
     use bim_core::{ConnectionKind, ProfileDef};
     let (mut app, wall) = a_wall();
