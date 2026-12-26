@@ -503,7 +503,8 @@ fn the_cover_is_kept_square_to_a_sloping_and_a_round_edge() {
         let slab = PlanarDef { form: round, thickness: 0.25, openings: Vec::new(), build_up: None };
         let bars = Nets::default().laid(&slab, &[], &[], &Cover::default()).unwrap();
         let edge = Nets::plate(&slab, &[]).unwrap().outline;
-        assert!(edge.len() > 8 && !bars.is_empty());
+        // (three straight sides, and the bowed one in chords)
+        assert!(edge.len() > 6 && !bars.is_empty(), "{} corners", edge.len());
         keep_clear(&bars, &edge, &[], 0.03).unwrap();
     }
 }
@@ -525,11 +526,12 @@ fn a_bar_that_passes_beside_an_opening_is_laid_aside_and_not_broken() {
     assert!((moved.length() - 5.94).abs() < 1e-9, "{moved:?}");
     // and no other bar was moved
     assert!(bars.iter().filter(|b| !b.cross && b.a.y < beside - 0.05).all(|b| whole.iter().any(|w| w.a == b.a && w.b == b.b)));
-    // along the inner edge of an L the same
+    // along the inner edge of an L the same: every bar under it is whole
     let l = vec![p(0.0, 0.0), p(6.0, 0.0), p(6.0, beside + 0.01), p(3.0, beside + 0.01), p(3.0, 4.0), p(0.0, 4.0)];
     let bars = nets.bars(&l, &[], 0.25, &Cover::default()).unwrap();
     keep_clear(&bars, &l, &[], 0.03).unwrap();
-    assert_eq!(bars.iter().filter(|b| !b.cross && (b.length() - 5.94).abs() < 1e-9).count(), 13);
+    let under = whole.iter().filter(|b| !b.cross && b.a.y < beside + 1e-9).count();
+    assert_eq!(bars.iter().filter(|b| !b.cross && (b.length() - 5.94).abs() < 1e-9).count(), under);
 }
 
 #[test]

@@ -404,7 +404,9 @@ fn two_clicks_on_a_slab_draw_a_line_with_hairpins_shown_in_its_drawing() {
     // 2.94 of line takes 20 hairpins: a row of the schedule, and in the model three rods each
     let listed = app.schedules.iter().find(|s| s.name == "Bar schedule").unwrap();
     let last: Vec<String> = listed.rows.last().unwrap().cells[1..9].iter().map(|c| c.clone().unwrap_or_default()).collect();
-    assert_eq!(last, ["5", "hairpins", "8", "20", "hairpin", "600", "146", "1321"]);
+    // (cut to its centre line: legs of 600 from the middle of the bar that joins them, 146 apart;
+    // each of the two bends, of radius 20, takes 2 × 20 off and puts a quarter circle of 31.4 back)
+    assert_eq!(last, ["5", "hairpins", "8", "20", "hairpin", "600", "146", "1329"]);
     // the drawing names them at the line
     app.select_modelled(slab);
     let _ = app.update(Message::ElementDrawing(Language::English));
