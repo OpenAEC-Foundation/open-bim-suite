@@ -158,8 +158,8 @@ pub fn space_layer(spaces: &[Space], levels: &[(String, String)]) -> Option<crat
             put("level", name.clone());
         }
         put("Area", format!("{:.2} m²", s.area));
-        put("Perimeter", format!("{perimeter:.3} m"));
-        put("Height", format!("{SPACE_HEIGHT:.3} m"));
+        put("Perimeter", crate::document::metres_text(perimeter, 3));
+        put("Height", crate::document::metres_text(SPACE_HEIGHT, 3));
         put("Volume", format!("{:.2} m³", s.area * SPACE_HEIGHT));
         // made from the walls: a file says it, and the modelled project makes it again
         put(crate::export::ifcx::DERIVED, "space".into());

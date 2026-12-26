@@ -2,7 +2,7 @@
 //! as a table like any other, changed in the right pane while that table shows.
 
 use crate::app::{App, Message};
-use crate::document::own_schedule::{Only, OwnColumn, OwnSchedule, Test, COUNT, OWN};
+use crate::document::own_schedule::{Only, OwnColumn, OwnSchedule, Test, COUNT};
 use crate::document::PlanKind;
 use crate::model::Schedule;
 use crate::theme::Palette;
@@ -220,7 +220,7 @@ impl App {
     /// Makes an own schedule asking `own`, called `word` and a number, and shows its table.
     pub fn add_own_schedule(&mut self, level: &str, own: &OwnSchedule, word: &str) -> Task<Message> {
         let Some(view) = self.document.add_plan_of(level, PlanKind::Floor, word) else { return Task::none() };
-        let name = (1..).map(|n| format!("{word} {n}")).find(|name| !self.document.view_name_taken(name, &view) && self.schedules.iter().all(|s| s.name != *name)).unwrap_or_default();
+        let name = bim_library::first_free(1, |n| format!("{word} {n}"), |name| self.document.view_name_taken(name, &view) || self.schedules.iter().any(|s| s.name == name));
         self.document.set_view_name(&view, &name);
         self.document.set_view_presentation(&view, json!({ "schedule": own.value(), "grids": false, "section_marks": false, "sheet_caption": false }));
         self.tag_plans();
@@ -327,10 +327,5 @@ impl App {
         );
         rows = rows.push(w::note(look, l.text("Een formule rekent met [Eigenschap], + - * / ( ) en round, ceil, floor, abs, sqrt, min en max; lengten zijn in meters.", "A formula works with [Property], + - * / ( ) and round, ceil, floor, abs, sqrt, min and max; lengths are in metres.")));
         Some(column![rows].padding([2, 8]).into())
-    }
-
-    /// Whether the view at `path` holds an own schedule.
-    pub fn is_own_schedule(&self, path: &str) -> bool {
-        self.document.view_presentation(path)["schedule"]["of"] == OWN
     }
 }

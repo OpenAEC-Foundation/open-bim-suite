@@ -228,7 +228,7 @@ pub fn take(library: &mut Library, from: &Library, id: &str) -> Result<String, L
 pub fn copy(library: &mut Library, id: &str) -> Result<String, LibraryError> {
     let at = library.connection_types.iter().position(|c| c.id == id).ok_or(LibraryError::NoKey)?;
     let mut connection = library.connection_types[at].clone();
-    connection.id = (1..).map(|n| format!("project.connection.{n}")).find(|key| library.connection_type(key).is_none()).expect("a free key");
+    connection.id = bim_library::first_free(1, |n| format!("project.connection.{n}"), |key| library.connection_type(key).is_some());
     // (one named by the rule is told apart by its sizes, once they are changed)
     connection.names = connection.names.map(|names| apart(&names, library.connection_types.iter().filter_map(|c| c.names.as_ref())));
     let key = connection.id.clone();
@@ -278,12 +278,11 @@ fn put(recipe: &mut Recipe, field: Field, typed: &str) -> bool {
 /// What is typed as a joint's rotational stiffness (kNm/rad) put in `stiffness`; nothing typed
 /// is not known. False when it is no number.
 fn put_stiffness(stiffness: &mut Option<f64>, typed: &str) -> bool {
-    let typed = typed.trim().replace(',', ".");
-    if typed.is_empty() {
+    if typed.trim().is_empty() {
         *stiffness = None;
         return true;
     }
-    typed.parse::<f64>().ok().filter(|v| v.is_finite()).map(|v| *stiffness = Some(v)).is_some()
+    crate::document::typed_number(typed).map(|v| *stiffness = Some(v)).is_some()
 }
 
 /// The sizes of `recipe` to type into, each with its label and what it shows.

@@ -592,8 +592,7 @@ pub(super) fn delivery_of(e: &Element, linear: Option<&bim_library::LinearType>,
         Shape::Point(_) => e.object_type.as_deref().and_then(|id| library.object_type(id)).map(|o| o.delivery_properties()),
         _ => None,
     };
-    let said = |value: serde_json::Value| value.as_str().map_or_else(|| value.to_string(), str::to_string);
-    asked.unwrap_or_default().into_iter().filter(|(key, _)| *key != "LoadBearing").map(|(key, value)| (key, said(value))).collect()
+    asked.unwrap_or_default().into_iter().filter(|(key, _)| *key != "LoadBearing").map(|(key, value)| (key, crate::model::value_text(&value))).collect()
 }
 
 /// The properties of an element as its pane shows them, from the model as it is now.
@@ -627,7 +626,7 @@ pub(super) fn said_anew(model: &bim_core::Model, e: &Element, was: &str) -> Stri
 /// An element's properties as a flat JSON object.
 pub(super) fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core::Part], bolts: &[bim_library::bolt::Bolt], level: Option<&str>, linear: Option<&bim_library::LinearType>, library: &bim_library::Library) -> String {
     let grid = model.grid;
-    let m = |v: f64| format!("{v:.3} m");
+    let m = |v: f64| crate::document::metres_text(v, 3);
     let mut props = serde_json::Map::new();
     let mut put = |k: &str, v: String| {
         props.insert(k.into(), serde_json::Value::String(v));

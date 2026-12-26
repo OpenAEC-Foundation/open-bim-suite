@@ -55,10 +55,7 @@ pub fn registry() -> Vec<Box<dyn Writer>> {
 
 /// The writer for the extension of `file_name`.
 pub fn writer_for(file_name: &str) -> Result<Box<dyn Writer>, String> {
-    let ext = Path::new(file_name)
-        .extension()
-        .map(|e| e.to_string_lossy().to_lowercase())
-        .unwrap_or_default();
+    let ext = crate::loaders::extension(file_name);
     registry()
         .into_iter()
         .find(|w| w.extensions().contains(&ext.as_str()))

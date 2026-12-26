@@ -51,7 +51,7 @@ pub const PDF_SCALES: [f64; 7] = [100.0, 200.0, 500.0, 1000.0, 20.0, 50.0, 1.0];
 
 /// Whether the drawing `name` is a PDF (laid at a scale).
 pub fn is_pdf(name: &str) -> bool {
-    std::path::Path::new(name).extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
+    crate::loaders::has_extension(name, &["pdf"])
 }
 
 /// The lines of the drawing `name` (its extension says DWG, DXF or IFCCAD `.ifccad`, or `.ifcx` as older exports are named) in metres, and
@@ -62,7 +62,7 @@ pub fn read(name: &str, bytes: &[u8]) -> Result<(Vec<Segment2>, usize), String> 
 
 /// As [`read`], of the page `page` (from 1) where the drawing is a PDF of more pages.
 pub fn read_page(name: &str, bytes: &[u8], page: usize) -> Result<(Vec<Segment2>, usize), String> {
-    let ext = std::path::Path::new(name).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let ext = crate::loaders::extension(name);
     let format: &dyn Format = match ext.as_str() {
         "dwg" => &Dwg,
         "dxf" => &Dxf,

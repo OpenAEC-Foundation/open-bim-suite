@@ -29,10 +29,7 @@ pub use crate::app::kinds::library::standards::StandardMessage;
 
 pub use crate::app::kinds::library::standards::StandardView;
 
-/// A number as typed, with a decimal point or comma.
-pub fn number(text: &str) -> Option<f64> {
-    text.trim().replace(',', ".").parse().ok().filter(|x: &f64| x.is_finite())
-}
+pub use crate::document::typed_number as number;
 
 /// Dashes and gaps as typed: numbers with spaces or semicolons between them; none for a
 /// continuous line.
@@ -198,7 +195,7 @@ pub fn add_scale(standard: &mut Standard, typed: &str) -> Result<u32, LibraryErr
 
 /// A line style, a pen or a text style more, with a first value to change; what it is now.
 pub fn add(standard: &mut Standard, part: Part) -> Setting {
-    let fresh = |prefix: &str, taken: &[&str]| (1..).map(|n| format!("{prefix}-{n}")).find(|key| !taken.contains(&key.as_str())).unwrap_or_default();
+    let fresh = |prefix: &str, taken: &[&str]| bim_library::first_free(1, |n| format!("{prefix}-{n}"), |key| taken.contains(&key));
     match part {
         Part::LinePattern => {
             let key = fresh("pattern", &standard.line_patterns.iter().map(|s| s.key.as_str()).collect::<Vec<_>>());
@@ -246,7 +243,7 @@ pub fn remove(standard: &mut Standard, setting: &Setting) -> Result<(), LibraryE
 /// they are set; its key, or none when the standard has no kind to take the rules of.
 pub fn add_kind(standard: &mut Standard) -> Option<String> {
     let like = standard.kinds.first()?.clone();
-    let key = (1..).map(|n| format!("own-{n}")).find(|key| standard.kind(key).is_none())?;
+    let key = bim_library::first_free(1, |n| format!("own-{n}"), |key| standard.kind(key).is_some());
     let names = Names::new("nieuwe tekeningsoort", "new kind of drawing", "neue Zeichnungsart", "nouveau type de dessin");
     standard.kinds.push(DrawingKind { key: key.clone(), names, code: String::new(), number: String::new(), origin: Origin::Own, ..like });
     Some(key)
@@ -354,10 +351,11 @@ pub impl App {
                 return Task::none();
             }
             StandardMessage::OpenLin => {
-                let dialog = rfd::AsyncFileDialog::new().set_title("AutoCAD linetypes").add_filter("LIN", &["lin"]);
-                return Task::perform(
+                let dialog = crate::app::dialog_titled("AutoCAD linetypes").add_filter("LIN", &["lin"]);
+                return crate::app::ask(
+                    dialog,
                     // (read through the handle, so it works in the browser too)
-                    async move {
+                    |dialog| async move {
                         let file = dialog.pick_file().await?;
                         Some(String::from_utf8(file.read().await).map_err(|why| why.to_string()))
                     },
@@ -377,9 +375,10 @@ pub impl App {
             }
             StandardMessage::SaveLin => {
                 let text = drawing::lin(&self.standard.line_patterns, drawing::LIN_WIDTH);
-                let dialog = rfd::AsyncFileDialog::new().set_title("AutoCAD linetypes").set_file_name("open-bim-suite.lin").add_filter("LIN", &["lin"]);
-                return Task::perform(
-                    async move {
+                let dialog = crate::app::dialog_titled("AutoCAD linetypes").set_file_name("open-bim-suite.lin").add_filter("LIN", &["lin"]);
+                return crate::app::ask(
+                    dialog,
+                    move |dialog| async move {
                         let file = dialog.save_file().await?;
                         Some(file.write(text.as_bytes()).await.map(|()| file.file_name()).map_err(|why| why.to_string()))
                     },

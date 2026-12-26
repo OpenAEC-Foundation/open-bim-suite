@@ -11,6 +11,7 @@ use std::iter::Peekable;
 use std::path::{Path, PathBuf};
 use std::str::Chars;
 
+use crate::loaders::has_extension;
 use flate2::read::DeflateDecoder;
 
 /// Extensions of the point-cloud files a scan project or a scan folder is opened for.
@@ -158,16 +159,6 @@ pub fn expand(paths: &[PathBuf], already_open: &[PathBuf]) -> Expansion {
     }
     expansion.skip_open(already_open);
     expansion
-}
-
-fn has_extension(path: &Path, extensions: &[&str]) -> bool {
-    path.extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| {
-            extensions
-                .iter()
-                .any(|candidate| extension.eq_ignore_ascii_case(candidate))
-        })
 }
 
 fn is_scan_file(path: &Path) -> bool {

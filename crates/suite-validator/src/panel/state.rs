@@ -76,7 +76,7 @@ pub fn compare_models(model: &Model, old: u32, new: u32) -> Comparison {
             .props
             .iter()
             .filter(|(id, _)| model.element_key(**id).model == which)
-            .filter_map(|(&id, p)| Some((field(p, "GlobalId")?.to_string(), id)))
+            .filter_map(|(&id, p)| Some((field(p, "GlobalId")?.into_owned(), id)))
             .collect()
     };
     let (a, b) = (of(old), of(new));

@@ -4,7 +4,7 @@
 //! filter first, exact expansion arithmetic only when the filter cannot decide, so the sign is
 //! always right for the f64 inputs given.
 
-use glam::{DVec2, DVec3};
+use glam::{DVec2, DVec3, Vec2};
 use std::cmp::Ordering;
 
 /// Which side of the directed line `a → b` point `c` lies on: `Greater` left (counter-clockwise),
@@ -80,15 +80,85 @@ pub fn point_in_ring(p: DVec2, ring: &[DVec2]) -> Inside {
     if winding == 0 { Inside::Outside } else { Inside::Inside }
 }
 
-/// Whether `p` lies inside the polygon `ring` by the even-odd rule: an odd number of its sides lie to
-/// the right of `p`. In plain floating point, for what is measured or shown; a point on a side may
-/// fall either way. A topological decision takes [`point_in_ring`].
-pub fn even_odd(ring: &[DVec2], p: DVec2) -> bool {
-    let n = ring.len();
+/// A point as its holder keeps it: flat or in space, a vector or an array, single or double. What is
+/// flat lies at height 0.
+pub trait Place: Copy {
+    fn place(self) -> DVec3;
+}
+
+impl Place for DVec3 {
+    fn place(self) -> DVec3 {
+        self
+    }
+}
+
+impl Place for DVec2 {
+    fn place(self) -> DVec3 {
+        self.extend(0.0)
+    }
+}
+
+impl Place for Vec2 {
+    fn place(self) -> DVec3 {
+        self.as_dvec2().extend(0.0)
+    }
+}
+
+impl Place for [f64; 3] {
+    fn place(self) -> DVec3 {
+        DVec3::from_array(self)
+    }
+}
+
+impl Place for [f64; 2] {
+    fn place(self) -> DVec3 {
+        DVec3::new(self[0], self[1], 0.0)
+    }
+}
+
+impl Place for (f32, f32) {
+    fn place(self) -> DVec3 {
+        DVec3::new(f64::from(self.0), f64::from(self.1), 0.0)
+    }
+}
+
+impl Place for [f32; 2] {
+    fn place(self) -> DVec3 {
+        DVec3::new(f64::from(self[0]), f64::from(self[1]), 0.0)
+    }
+}
+
+/// Whether `p` lies inside the polygon `ring`, both seen from above, by the even-odd rule: an odd
+/// number of its sides lie to the right of `p`. In plain floating point, for what is measured or
+/// shown; a point on a side may fall either way. A topological decision takes [`point_in_ring`].
+pub fn even_odd<P: Place>(ring: &[P], p: impl Place) -> bool {
+    even_odd_by(ring.len(), |i| ring[i].place().truncate(), p.place().truncate())
+}
+
+/// [`even_odd`] of the polygon of `n` corners that `corner` tells, for one that is kept otherwise.
+pub fn even_odd_by(n: usize, corner: impl Fn(usize) -> DVec2, p: DVec2) -> bool {
     (0..n).filter(|&i| {
-        let (a, b) = (ring[i], ring[(i + 1) % n]);
+        let (a, b) = (corner(i), corner((i + 1) % n));
         (a.y > p.y) != (b.y > p.y) && p.x < a.x + (p.y - a.y) / (b.y - a.y) * (b.x - a.x)
     }).count() % 2 == 1
+}
+
+/// Whether `p` lies in the face with the outlines `loops`, one within another being a hole.
+pub fn in_loops<P: Place>(loops: &[Vec<P>], p: impl Place) -> bool {
+    loops.iter().filter(|ring| even_odd(ring.as_slice(), p)).count() % 2 == 1
+}
+
+/// The part of the segment `a`–`b` (0 to 1) of its point nearest to `p`; 0 for one without length.
+pub fn along_segment(p: impl Place, a: impl Place, b: impl Place) -> f64 {
+    let (a, b) = (a.place(), b.place());
+    let long = a.distance_squared(b);
+    if long > 0.0 { ((p.place() - a).dot(b - a) / long).clamp(0.0, 1.0) } else { 0.0 }
+}
+
+/// The distance from `p` to the segment `a`–`b`; to `a` for one without length.
+pub fn to_segment(p: impl Place, a: impl Place, b: impl Place) -> f64 {
+    let (from, to) = (a.place(), b.place());
+    p.place().distance(from + (to - from) * along_segment(p, a, b))
 }
 
 /// The orientation of a simple polygon whose consecutive points are distinct and never three on
@@ -117,7 +187,42 @@ mod tests {
             let p = DVec2::from(at);
             assert_eq!((even_odd(&u, p), even_odd(&back, p), point_in_ring(p, &u) == Inside::Inside), (inside, inside, inside), "{at:?}");
         }
-        assert!(!even_odd(&[], DVec2::ZERO) && !even_odd(&u[..2], DVec2::new(1.0, 0.5)));
+        assert!(!even_odd::<DVec2>(&[], DVec2::ZERO) && !even_odd(&u[..2], DVec2::new(1.0, 0.5)));
+    }
+
+    #[test]
+    fn a_polygon_says_the_same_however_its_points_are_kept() {
+        let u = [[0.0, 0.0], [6.0, 0.0], [6.0, 4.0], [4.0, 4.0], [4.0, 1.0], [2.0, 1.0], [2.0, 4.0], [0.0, 4.0f64]];
+        let (vectors, single) = (u.map(DVec2::from), u.map(|p| p.map(|v| v as f32)));
+        let high = u.map(|[x, y]| [x, y, 7.5]);
+        // on a raster that also meets corners and sides: none of the forms decides those otherwise
+        for i in -2..=14 {
+            for j in -2..=10 {
+                let p = [f64::from(i) * 0.5, f64::from(j) * 0.5];
+                let said = even_odd(&u, p);
+                assert_eq!(
+                    [even_odd(&vectors, DVec2::from(p)), even_odd(&single, p.map(|v| v as f32)), even_odd(&high, p), even_odd_by(8, |k| vectors[k], p.into())],
+                    [said; 4],
+                    "{p:?}"
+                );
+            }
+        }
+        // a face with a hole, and an island in the hole
+        let square = |half: f64| vec![[-half, -half], [half, -half], [half, half], [-half, half]];
+        let face = [square(1.0), square(3.0), square(2.0)];
+        assert_eq!([0.5, 1.5, 2.5, 3.5].map(|x| in_loops(&face, [x, 0.25])), [true, false, true, false]);
+        assert!(!in_loops::<DVec2>(&[], DVec2::ZERO));
+    }
+
+    #[test]
+    fn a_segment_is_measured_to_its_nearest_point_and_one_without_length_to_its_start() {
+        let (a, b) = ([1.0f64, 1.0], [5.0f64, 1.0]);
+        assert_eq!([[3.0f64, 4.0], [-2.0, 5.0], [9.0, 1.0]].map(|p| (along_segment(p, a, b), to_segment(p, a, b))), [(0.5, 3.0), (0.0, 5.0), (1.0, 4.0)]);
+        assert_eq!(to_segment(DVec3::new(1.0, 0.0, 2.0), DVec3::ZERO, DVec3::X * 4.0), 2.0);
+        assert_eq!(to_segment(Vec2::new(0.0, 2.0), Vec2::ZERO, Vec2::X), 2.0);
+        // two ends on one place, and two a hair apart: a distance, not `NaN`
+        assert_eq!((along_segment([4.0f64, 5.0], a, a), to_segment([4.0f64, 5.0], a, a)), (0.0, 5.0));
+        assert!((to_segment([3.0f64, 4.0], [0.0f64, 0.0], [1e-170f64, 0.0]) - 5.0).abs() < 1e-12);
     }
 
     fn v(x: f64, y: f64) -> DVec2 {

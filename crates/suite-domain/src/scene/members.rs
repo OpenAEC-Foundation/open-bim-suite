@@ -328,12 +328,7 @@ fn detect(triangles: &[[DVec3; 3]], upright: bool, named: Option<ProfileDef>) ->
                             outer
                                 .iter()
                                 .zip(outer.iter().cycle().skip(1))
-                                .any(|(&a, &b)| {
-                                    let ab = b - a;
-                                    let q = a + ab
-                                        * ((v - a).dot(ab) / ab.length_squared()).clamp(0., 1.);
-                                    q.distance(v) < 0.0015
-                                })
+                                .any(|(&a, &b)| bim_core::predicates::to_segment(v, a, b) < 0.0015)
                         });
                         if close {
                             make(profile.clone(), roll);

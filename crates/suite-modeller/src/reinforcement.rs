@@ -490,8 +490,8 @@ pub impl App {
             {
                 let mut values = [0.; 4];
                 for (i, s) in editor.params.iter().enumerate() {
-                    values[i] = s.replace(',', ".").parse::<f64>().unwrap_or(0.) / 1000.;
-                    if !values[i].is_finite() || values[i] <= 0. {
+                    values[i] = crate::document::typed_number(s).unwrap_or(0.) / 1000.;
+                    if values[i] <= 0. {
                         return Err("Gebruik positieve maten in millimeters.");
                     }
                 }

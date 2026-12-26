@@ -18,7 +18,7 @@ impl App {
                 return Task::none();
             }
         }
-        if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("ifcx")) {
+        if crate::loaders::has_extension(&path, &["ifcx"]) {
             self.sync_library_for_save();
         }
         // a modelled project kept in Git: its files and a commit

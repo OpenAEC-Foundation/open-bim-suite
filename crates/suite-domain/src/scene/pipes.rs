@@ -37,7 +37,7 @@ pub fn pipe_layers(pipes: &[Pipe], floor: f32) -> Vec<Layer> {
             "IfcType": "IfcPipeSegment",
             "Tag": pipe.id.to_string(),
             "Diameter": format!("{size:.0} mm"),
-            "Length": format!("{:.3} m", pipe.from.distance(pipe.to)),
+            "Length": crate::document::metres_text(pipe.from.distance(pipe.to), 3),
             "Where": if under { "Under the ground floor" } else { "In the building" },
         });
         if under { &mut sewer } else { &mut drains }.element(mesh, props);

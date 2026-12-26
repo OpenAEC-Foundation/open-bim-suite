@@ -471,12 +471,6 @@ impl App {
         self.saved_to(path);
     }
 
-    /// The modelled project as an IFCX file, for a copy kept against a crash: none when it has
-    /// no work that is not saved.
-    pub fn recovery_bytes(&self) -> Option<Vec<u8>> {
-        self.recovery_snapshot()?().ok()
-    }
-
     /// Keep a consistent view of this revision without copying the scene's geometry.
     pub fn recovery_snapshot(&self) -> Option<impl FnOnce() -> Result<Vec<u8>, String> + Send + 'static> {
         if !self.unsaved() {
@@ -510,10 +504,10 @@ impl App {
         for entry in self.models.iter_mut().filter(|entry| entry.model.path == path) {
             entry.file_is_read();
         }
-        let ext = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();
-        if ext == "ifcx" || crate::app::project_file::Project::peek(path).is_some() {
+        let ifcx = crate::loaders::has_extension(path, &["ifcx"]);
+        if ifcx || crate::app::project_file::Project::peek(path).is_some() {
             let mut now = self.modelled_step();
-            if ext == "ifcx" {
+            if ifcx {
                 // the sensors go into a project file only: those not saved there are still to save
                 now.fm = self.modeller.saved.as_ref().map(|saved| saved.fm.clone()).unwrap_or_default();
             }

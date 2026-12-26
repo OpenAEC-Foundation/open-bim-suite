@@ -499,7 +499,7 @@ pub impl State {
         }
         let amounts: Vec<f32> = self.rules().map(|r| r.clashes.iter().map(|c| match c.kind { ClashKind::Hard => c.tolerance_mm, ClashKind::Clearance | ClashKind::Above | ClashKind::Free => c.clearance_mm, ClashKind::Sight => c.sight_m, ClashKind::Frame => c.frame_reach_mm, ClashKind::Measure | ClashKind::Must => 0.0 }).collect()).unwrap_or_default();
         // what is typed stays as typed while it says the same amount
-        let same = |typed: &String, amount: f32| typed.trim().replace(',', ".").parse::<f32>().ok() == Some(amount);
+        let same = |typed: &String, amount: f32| crate::document::typed_number(typed).map(|v| v as f32) == Some(amount);
         if amounts.len() != self.amounts.len() || !self.amounts.iter().zip(&amounts).all(|(t, a)| same(t, *a) || t.trim().is_empty() || t.ends_with(['.', ','])) {
             self.amounts = amounts.iter().map(|a| a.to_string()).collect();
         }
@@ -580,11 +580,6 @@ pub impl State {
     /// Whether the clash tests are to run again; asked once.
     fn rerun_due(&mut self) -> bool {
         std::mem::take(&mut self.rerun)
-    }
-
-    /// The model was only drawn again (its points recoloured): no new run.
-    fn same_model(&mut self) {
-        self.rerun = false;
     }
 
     /// How many issues are not closed.
@@ -900,7 +895,8 @@ mod tests {
     #[test]
     fn a_field_reads_from_flat_properties() {
         let props = r#"{"IfcType":"IfcWall","Name":"W \"1\"","GlobalId":"0LV8Pid0X3IA3jJLVDPidY"}"#;
-        assert_eq!((field(props, "GlobalId"), field(props, "IfcType"), field(props, "Name"), field(props, "Tag")), (Some("0LV8Pid0X3IA3jJLVDPidY"), Some("IfcWall"), Some(r#"W \"1\""#), None));
+        let field = |key: &str| field(props, key).map(String::from);
+        assert_eq!((field("GlobalId").as_deref(), field("IfcType").as_deref(), field("Name").as_deref(), field("Tag")), (Some("0LV8Pid0X3IA3jJLVDPidY"), Some("IfcWall"), Some("W \"1\""), None));
     }
 
     #[test]

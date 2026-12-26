@@ -231,7 +231,7 @@ pub fn read_csv(text: &str) -> Result<(BTreeMap<String, (Option<SensorKind>, Vec
     for line in lines {
         let cells = cells_of(line, split);
         // a decimal comma where the cells are apart by semicolons, or between quotes
-        let number = cells.get(value).and_then(|v| v.replace(',', ".").parse::<f64>().ok()).filter(|v| v.is_finite());
+        let number = cells.get(value).and_then(|v| crate::document::typed_number(v));
         let at = match day {
             Some((date, clock)) => cells.get(date).zip(cells.get(clock)).map(|(date, clock)| format!("{date} {clock}").trim().to_string()),
             None => cells.get(time).cloned(),
@@ -417,10 +417,7 @@ pub impl App {
             }
             Event::Import => {
                 #[cfg(not(target_arch = "wasm32"))]
-                return Task::perform(
-                    async { rfd::AsyncFileDialog::new().add_filter("CSV", &["csv", "txt"]).pick_file().await.map(|f| f.path().to_path_buf()) },
-                    |path| Message::Fm(Event::Imported(path)),
-                );
+                return crate::app::ask_path(rfd::AsyncFileDialog::new().add_filter("CSV", &["csv", "txt"]), crate::app::Asked::Open, |path| Message::Fm(Event::Imported(path)));
             }
             Event::Imported(None) => {}
             Event::Imported(Some(path)) => {

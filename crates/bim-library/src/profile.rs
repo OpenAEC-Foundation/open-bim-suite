@@ -535,12 +535,7 @@ fn row_shape(series: Series, h: f64, b: f64, tw: f64, tf: f64, r: f64, r2: Optio
 
 /// Millimetres in a steel designation: whole, or to one decimal ("114.3").
 fn size(metres: f64) -> String {
-    let tenths = (metres * 10_000.0).round() as i64;
-    if tenths % 10 == 0 {
-        (tenths / 10).to_string()
-    } else {
-        format!("{}.{}", tenths / 10, tenths % 10)
-    }
+    crate::millimetres(metres, Lang::En)
 }
 
 /// Every profile of the steel table, series by series in the order of [`Series::ALL`], read

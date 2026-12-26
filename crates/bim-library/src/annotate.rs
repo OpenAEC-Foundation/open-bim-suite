@@ -397,7 +397,7 @@ impl DrawingSet {
     /// Adds a rule at the end that is off: turned on it takes every element and gives the set's
     /// first label (or, without labels, a dimension of the length); its key.
     pub fn add_rule(&mut self, names: Names) -> String {
-        let key = (1..).map(|n| format!("rule-{n}")).find(|key| self.rules.iter().all(|r| r.key != *key)).unwrap_or_default();
+        let key = crate::first_free(1, |n| format!("rule-{n}"), |key| self.rules.iter().any(|r| r.key == key));
         let gives = self.labels.first().map_or(Gives::Dimension { measure: Measure::Length, chain: false }, |label| Gives::Label { label: label.key.clone() });
         self.rules.push(Rule { key: key.clone(), names, filter: Filter::default(), gives, off: true });
         key
@@ -405,7 +405,7 @@ impl DrawingSet {
 
     /// Adds a label type at the end that reads the name of its element; its key.
     pub fn add_label(&mut self, names: Names) -> String {
-        let key = (1..).map(|n| format!("label-{n}")).find(|key| self.labels.iter().all(|l| l.key != *key)).unwrap_or_default();
+        let key = crate::first_free(1, |n| format!("label-{n}"), |key| self.labels.iter().any(|l| l.key == key));
         let text_style = self.labels.first().map_or("2.5".to_string(), |label| label.text_style.clone());
         self.labels.push(LabelType { key: key.clone(), names, fields: vec![LabelField::Name], separator: space(), text_style, frame: Frame::None, leader: false, place: Place::Centre });
         key

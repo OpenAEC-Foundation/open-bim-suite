@@ -63,11 +63,6 @@ pub fn to_wire(doc: &SamDocument) -> wire::Document {
     convert::document_out(doc)
 }
 
-/// The document form of a validated wire document.
-pub fn from_wire(doc: &wire::Document) -> Result<SamDocument, ReadError> {
-    convert::document_in(doc).map_err(ReadError::Block)
-}
-
 pub(crate) fn convert_shape(s: &wire::Shape) -> Shape {
     convert::shape_in(s)
 }

@@ -166,16 +166,28 @@ pub const MIN_THICKNESS: f64 = 1e-4;
 /// decimal comma in German and French.
 pub fn millimetres(metres: f64, lang: Lang) -> String {
     let tenths = (metres * 10_000.0).round() as i64;
-    let (whole, rest) = (tenths / 10, (tenths % 10).abs());
+    // (the sign by itself: a whole part of 0 has none)
+    let (sign, whole, rest) = (if tenths < 0 { "-" } else { "" }, tenths.abs() / 10, tenths.abs() % 10);
     if rest == 0 {
-        whole.to_string()
+        format!("{sign}{whole}")
     } else {
-        format!("{whole}{}{rest}", if lang.decimal_comma() { ',' } else { '.' })
+        format!("{sign}{whole}{}{rest}", if lang.decimal_comma() { ',' } else { '.' })
     }
 }
 
-/// A UUID (version 8, RFC 9562) derived from `seed`: the same seed gives the same path. The same
-/// derivation as the app's IFCX writer.
+/// The first of `name(from)`, `name(from + 1)`, ... that is not `taken`: every id, key and name
+/// the app makes up itself.
+pub fn first_free(from: u32, name: impl Fn(u32) -> String, taken: impl Fn(&str) -> bool) -> String {
+    (from..).map(name).find(|n| !taken(n)).unwrap_or_default()
+}
+
+/// `name` itself when it is free, else the first free one of `numbered(2)`, `numbered(3)`, ...
+pub fn free_or_numbered(name: &str, numbered: impl Fn(u32) -> String, taken: impl Fn(&str) -> bool) -> String {
+    if taken(name) { first_free(2, numbered, taken) } else { name.to_string() }
+}
+
+/// A UUID (version 8, RFC 9562) derived from `seed`: the same seed gives the same path. The
+/// app's IFCX writer uses this one too.
 pub fn uuid(seed: &str) -> String {
     let fnv = |offset: u64| seed.bytes().fold(offset, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3));
     let (hi, lo) = (fnv(0xcbf2_9ce4_8422_2325), fnv(0x8422_2325_cbf2_9ce4));
@@ -189,6 +201,12 @@ mod tests {
     use super::*;
 
     #[test]
+    fn half_a_millimetre_below_zero_keeps_its_minus() {
+        assert_eq!([-0.0005, -0.0125, -0.36, -0.00001].map(|v| millimetres(v, Lang::En)), ["-0.5", "-12.5", "-360", "0"]);
+        assert_eq!(millimetres(-0.0005, Lang::De), "-0,5");
+    }
+
+    #[test]
     fn millimetres_are_whole_or_have_one_decimal() {
         assert_eq!(millimetres(0.36, Lang::Nl), "360");
         assert_eq!(millimetres(0.0125, Lang::En), "12.5");
@@ -197,7 +215,23 @@ mod tests {
     }
 
     #[test]
+    fn a_made_up_name_is_the_first_that_is_free() {
+        let there = ["Wall", "Wall-2", "Wall-4", "own.1", "own.3"];
+        let taken = |name: &str| there.contains(&name);
+        assert_eq!(first_free(1, |n| format!("own.{n}"), taken), "own.2", "a gap is filled");
+        assert_eq!(first_free(1, |n| format!("new.{n}"), taken), "new.1");
+        assert_eq!(first_free(2, |n| format!("Wall-{n}"), taken), "Wall-3", "a copy counts from two");
+        assert_eq!(free_or_numbered("Wall", |n| format!("Wall-{n}"), taken), "Wall-3");
+        assert_eq!(free_or_numbered("wall", |n| format!("wall-{n}"), taken), "wall", "a free name stays as it is");
+        // what counts as the same name is for who asks: views tell no capitals apart
+        let same = |name: &str| there.iter().any(|t| t.eq_ignore_ascii_case(name));
+        assert_eq!(free_or_numbered("wall", |n| format!("wall-{n}"), same), "wall-3");
+    }
+
+    #[test]
     fn paths_are_uuids_that_follow_their_seed() {
+        // a saved file has this path: another derivation would make it a second material
+        assert_eq!(uuid(""), "cbf29ce4-8422-8325-8422-2325cbf29ce4");
         let a = uuid("openaec-library/material/concrete");
         assert_eq!(a, uuid("openaec-library/material/concrete"));
         assert_ne!(a, uuid("openaec-library/material/brick"));

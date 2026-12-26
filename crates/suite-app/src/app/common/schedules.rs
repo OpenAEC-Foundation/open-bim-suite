@@ -99,12 +99,10 @@ impl App {
         let workbook = crate::export::xlsx::workbook(&schedules).map_err(|e| format!("Cannot export {name}: {e}"));
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let mut dialog = rfd::AsyncFileDialog::new().set_title("Export").set_file_name(name).add_filter("Excel", &["xlsx"]);
-            if let Some(folder) = model.path.parent().filter(|f| f.is_dir()) {
-                dialog = dialog.set_directory(folder);
-            }
-            Task::perform(
-                async move {
+            let dialog = crate::app::dialog_beside("Export", Some(&model.path)).set_file_name(name).add_filter("Excel", &["xlsx"]);
+            crate::app::ask(
+                dialog,
+                move |dialog| async move {
                     let path = dialog.save_file().await?.path().to_path_buf();
                     let start = web_time::Instant::now();
                     // the dialog asked before replacing a file
@@ -130,12 +128,10 @@ impl App {
         let name = format!("{stem}.abs");
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let mut dialog = rfd::AsyncFileDialog::new().set_title("Export").set_file_name(name).add_filter("BVBS", &["abs"]);
-            if let Some(folder) = self.model.as_ref().and_then(|m| m.path.parent()).filter(|f| f.is_dir()) {
-                dialog = dialog.set_directory(folder);
-            }
-            Task::perform(
-                async move {
+            let dialog = crate::app::dialog_beside("Export", self.model.as_ref().map(|m| m.path.as_path())).set_file_name(name).add_filter("BVBS", &["abs"]);
+            crate::app::ask(
+                dialog,
+                move |dialog| async move {
                     let path = dialog.save_file().await?.path().to_path_buf();
                     let start = web_time::Instant::now();
                     // the dialog asked before replacing a file
@@ -355,7 +351,7 @@ impl App {
             }
             let mut stock = iced::widget::Row::new().spacing(4);
             for length in [6.0, 12.0, 14.0, 16.0] {
-                stock = stock.push(choice(format!("{length:.0} m"), rules.stock == length, bim_core::reinforcement::detailing::Detailing { stock: length, ..rules }));
+                stock = stock.push(choice(crate::document::metres_text(length, 0), rules.stock == length, bim_core::reinforcement::detailing::Detailing { stock: length, ..rules }));
             }
             let mut lapped = iced::widget::Row::new().spacing(4);
             for (share, label) in [(0.25, "25%"), (1.0 / 3.0, "33%"), (0.5, "50%"), (1.0, "100%")] {

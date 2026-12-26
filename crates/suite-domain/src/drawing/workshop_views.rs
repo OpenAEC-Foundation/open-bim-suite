@@ -500,11 +500,7 @@ fn grid_in(round: &[[f64; 2]], within: &Box2) -> Vec<[f64; 2]> {
     for i in 0..n {
         for j in 0..n {
             let p: [f64; 2] = [within.0[0] + (within.1[0] - within.0[0]) * (i as f64 + 0.5) / n as f64, within.0[1] + (within.1[1] - within.0[1]) * (j as f64 + 0.5) / n as f64];
-            let odd = (0..round.len()).filter(|k| {
-                let (a, b) = (round[*k], round[(k + 1) % round.len()]);
-                (a[1] > p[1]) != (b[1] > p[1]) && p[0] < a[0] + (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1])
-            }).count() % 2 == 1;
-            if odd {
+            if bim_core::predicates::even_odd(round, p) {
                 out.push(p);
             }
         }

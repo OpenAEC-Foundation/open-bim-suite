@@ -102,7 +102,7 @@ impl DimensionSize {
 
     /// `style` with `text` here; none while that is no size it can have.
     pub fn retyped(self, style: &DimensionStyle, text: &str) -> Option<DimensionStyle> {
-        let size = |least: f64| text.trim().replace(',', ".").parse::<f64>().ok().filter(|v| (least..=50.0).contains(v)).map(|v| v / 1000.0);
+        let size = |least: f64| crate::document::typed_number(text).filter(|v| (least..=50.0).contains(v)).map(|v| v / 1000.0);
         let mut out = style.clone();
         match self {
             Self::Height => {

@@ -66,7 +66,7 @@ pub fn take_cover(library: &mut Library, from: &Library, id: &str) -> Result<Str
 pub fn copy(library: &mut Library, id: &str) -> Result<String, LibraryError> {
     let at = library.service_types.iter().position(|s| s.id == id).ok_or(LibraryError::NoKey)?;
     let mut service = library.service_types[at].clone();
-    service.id = (1..).map(|n| format!("project.service.{n}")).find(|key| library.service_type(key).is_none()).expect("a free key");
+    service.id = bim_library::first_free(1, |n| format!("project.service.{n}"), |key| library.service_type(key).is_some());
     service.names = apart(&service.names, library.service_types.iter().map(|s| &s.names));
     let key = service.id.clone();
     library.service_types.insert(at + 1, service);
@@ -78,7 +78,7 @@ pub fn copy(library: &mut Library, id: &str) -> Result<String, LibraryError> {
 pub fn copy_cover(library: &mut Library, id: &str) -> Result<String, LibraryError> {
     let at = library.cover_types.iter().position(|c| c.id == id).ok_or(LibraryError::NoKey)?;
     let mut cover = library.cover_types[at].clone();
-    cover.id = (1..).map(|n| format!("project.cover.{n}")).find(|key| library.cover_type(key).is_none()).expect("a free key");
+    cover.id = bim_library::first_free(1, |n| format!("project.cover.{n}"), |key| library.cover_type(key).is_some());
     cover.names = cover.names.map(|names| apart(&names, library.cover_types.iter().filter_map(|c| c.names.as_ref())));
     let key = cover.id.clone();
     library.cover_types.insert(at + 1, cover);
@@ -269,7 +269,7 @@ pub impl App {
             ServiceMessage::AddSize => self.service_change(|service| {
                 // one more like the last, named apart so the type still holds together
                 if let Some(mut size) = service.sizes.last().cloned() {
-                    size.nominal = (2..).map(|n| format!("{} ({n})", size.nominal)).find(|name| service.size(name).is_none()).expect("a free name");
+                    size.nominal = bim_library::first_free(2, |n| format!("{} ({n})", size.nominal), |name| service.size(name).is_some());
                     service.sizes.push(size);
                 }
             }),

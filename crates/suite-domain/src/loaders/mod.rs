@@ -144,7 +144,7 @@ impl Source {
 
     /// The lower-case extension without the dot.
     pub fn extension(&self) -> String {
-        Path::new(&self.name()).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default()
+        extension(self.name())
     }
 
     /// The file on disk, when there is one (needed for side files, such as the buffers of a
@@ -485,10 +485,21 @@ fn loader_for(source: &Source) -> Result<&'static dyn Loader, String> {
         })
 }
 
+/// The extension of a file name or path, in lower case and without its dot; empty without one.
+pub fn extension(path: impl AsRef<Path>) -> String {
+    path.as_ref().extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default()
+}
+
+/// Whether the extension of a file name or path is one of `kinds` (`["ifc", "ifczip"]`), in
+/// capitals or not.
+pub fn has_extension(path: impl AsRef<Path>, kinds: &[&str]) -> bool {
+    path.as_ref().extension().is_some_and(|e| kinds.iter().any(|kind| e.eq_ignore_ascii_case(kind)))
+}
+
 /// True when a loader opens `folder` as one model (an Allplan `.prj` folder, a Tekla model
 /// folder), rather than it being a folder of files to open one by one.
 pub fn opens_folder(folder: &Path) -> bool {
-    let ext = folder.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let ext = extension(folder);
     registry().iter().any(|l| l.folder_extensions().contains(&ext.as_str()) || l.opens_folder(folder))
 }
 
@@ -585,6 +596,17 @@ pub mod damage;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_extension_is_what_stands_behind_the_last_dot() {
+        let said = [("house.IFC", "ifc"), ("a.b/house.Source.ifcX", "ifcx"), ("house", ""), ("house.", ""), (".ifc", ""), ("a.ifc/house", ""), ("", ""), ("ifc", "")];
+        for (name, kind) in said {
+            assert_eq!(extension(name), kind, "{name}");
+            assert_eq!(has_extension(name, &["ifc", "ifcx"]), !kind.is_empty(), "{name}");
+            assert_eq!(Source::File(name.into()).extension(), kind, "{name}");
+        }
+        assert!(!has_extension("house.ifc2", &["ifc"]) && !has_extension("house.ifc", &[]));
+    }
     use std::path::PathBuf;
     use std::sync::Arc;
 

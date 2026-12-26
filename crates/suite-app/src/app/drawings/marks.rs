@@ -937,9 +937,8 @@ pub(crate) fn draw_osnap(frame: &mut Frame, c: Point, kind: Osnap, color: Color)
 
 /// How far `pointer` is from the segment `a`–`b`.
 pub fn near(a: Point, b: Point, pointer: Point) -> f32 {
-    let (ab, ap) = (b - a, pointer - a);
-    let t = ((ap.x * ab.x + ap.y * ab.y) / (ab.x * ab.x + ab.y * ab.y).max(1e-6)).clamp(0.0, 1.0);
-    (a + ab * t).distance(pointer)
+    let [a, b, pointer] = [a, b, pointer].map(|p| [p.x, p.y]);
+    bim_core::predicates::to_segment(pointer, a, b) as f32
 }
 
 #[cfg(test)]

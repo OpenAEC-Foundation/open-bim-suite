@@ -218,8 +218,8 @@ impl<'a> Types<'a> {
             _ => (value * FT * 1000.0, ""),
         };
         let mut figure = format!("{number:.decimals$}");
-        if on("m_bSuppressTrailingZeros") && figure.contains('.') {
-            figure = figure.trim_end_matches('0').trim_end_matches('.').to_string();
+        if on("m_bSuppressTrailingZeros") {
+            figure = crate::document::without_zeros(&figure).to_string();
         }
         if on("m_bSuppressLeadingZeros") {
             figure = match figure.strip_prefix("-0.") {
@@ -261,8 +261,8 @@ impl<'a> Types<'a> {
         let name = kind.and_then(|kind| self.dimension_style(kind));
         let said = name.and_then(|name| self.styles.iter().find(|s| s["name"] == name.as_str()));
         let on = |key: &str| said.is_some_and(|s| s[key] == true);
-        if on("trim") && figure.contains('.') {
-            figure = figure.trim_end_matches('0').trim_end_matches('.').to_string();
+        if on("trim") {
+            figure = crate::document::without_zeros(&figure).to_string();
         }
         if on("trim_lead") {
             figure = match figure.strip_prefix("-0.") {
@@ -950,7 +950,6 @@ fn rank_of(order: &HashMap<u64, usize>, element: u64) -> (u8, u64) {
 
 /// The pieces of a line that the regions lying over it (a higher rank than `own`) leave to see.
 fn uncovered(line: [[f64; 2]; 2], own: (u8, u64), covers: &[Cover]) -> Vec<[[f64; 2]; 2]> {
-    let inside = |loops: &Vec<Vec<[f64; 2]>>, p: [f64; 2]| loops.iter().filter(|outline| crate::caps::inside(outline, p)).count() % 2 == 1;
     let mut pieces = vec![line];
     // the regions the line can touch: those whose box meets its own
     let lo = [line[0][0].min(line[1][0]), line[0][1].min(line[1][1])];
@@ -979,7 +978,7 @@ fn uncovered(line: [[f64; 2]; 2], own: (u8, u64), covers: &[Cover]) -> Vec<[[f64
             cuts.sort_by(f64::total_cmp);
             for w in cuts.windows(2).filter(|w| w[1] - w[0] > 1e-9) {
                 let at = |t: f64| [p[0] + t * d[0], p[1] + t * d[1]];
-                if !inside(&cover.loops, at((w[0] + w[1]) / 2.0)) {
+                if !bim_core::predicates::in_loops(&cover.loops, at((w[0] + w[1]) / 2.0)) {
                     kept.push([at(w[0]), at(w[1])]);
                 }
             }
@@ -1527,10 +1526,7 @@ pub(super) fn angular_marks(o: &ObjectView, project: &dyn Fn([f64; 3]) -> [f64; 
     let kind = o.get("m_styleSymbolId").and_then(FieldValue::element).and_then(|k| u64::try_from(k).ok()).and_then(|k| types.doc.object(k));
     let degrees = match &kind {
         Some(kind) => types.formatted(kind, "m_oAngFormatOptions", "autodesk.spec.aec:angle-", sweep),
-        None => {
-            let d = format!("{:.2}", sweep.to_degrees());
-            format!("{}\u{b0}", d.trim_end_matches('0').trim_end_matches('.'))
-        }
+        None => format!("{}\u{b0}", crate::document::short_number(sweep.to_degrees(), 2)),
     };
     let (said, moved, wording) = one_figure(o, project, &degrees);
     let foot = said.unwrap_or(middle);

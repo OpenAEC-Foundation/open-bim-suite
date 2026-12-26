@@ -26,11 +26,7 @@ pub(super) fn choose(
             Err(format!("file not found: {}", path.display()))
         }
     };
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or_default()
-        .to_ascii_lowercase();
+    let ext = crate::loaders::extension(&path);
     let check = |allowed: &[&str]| {
         if allowed.contains(&ext.as_str()) {
             Ok(())

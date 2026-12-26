@@ -793,9 +793,10 @@ impl Studio {
         let name = self.l().text("sneltoetsen.json", "shortcuts.json");
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let dialog = rfd::AsyncFileDialog::new().set_title(self.l().text("Sneltoetsen exporteren", "Export shortcuts")).set_file_name(name).add_filter("JSON", &["json"]);
-            Task::perform(
-                async move {
+            let dialog = crate::app::dialog_titled(self.l().text("Sneltoetsen exporteren", "Export shortcuts")).set_file_name(name).add_filter("JSON", &["json"]);
+            crate::app::ask(
+                dialog,
+                move |dialog| async move {
                     let path = dialog.save_file().await?.path().to_path_buf();
                     Some(std::fs::write(&path, json).map(|()| path.display().to_string()).map_err(|e| e.to_string()))
                 },
@@ -973,9 +974,10 @@ fn group_of(id: &str) -> &'static str {
 
 /// Asks for a file of keys and reads it.
 fn import_task() -> Task<Msg> {
-    Task::perform(
-        async {
-            let file = rfd::AsyncFileDialog::new().add_filter("JSON", &["json"]).pick_file().await?;
+    crate::app::ask(
+        rfd::AsyncFileDialog::new().add_filter("JSON", &["json"]),
+        |dialog| async move {
+            let file = dialog.pick_file().await?;
             Some(String::from_utf8(file.read().await).map_err(|e| e.to_string()))
         },
         |read| Msg::Shortcuts(ShortcutsMsg::Imported(read)),

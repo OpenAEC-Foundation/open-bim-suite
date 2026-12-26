@@ -3,10 +3,11 @@
 //! tool's arguments; `App::command` (`src/remote.rs`) calls them.
 
 use crate::structural::{has_unit, id_json, kind_from_name, kind_name, object_label, preset_family, StructuralItem};
-use crate::model::{Bounds, Model};
+use super::{flag, jbounds, jv, props_json};
+use crate::model::{value_text, Bounds, Model};
 use crate::model::transform_bounds;
 use bim_structural::{support, Curve, ItemKind, ModelKind, Target};
-use glam::{DVec3, Mat4, Vec3};
+use glam::{DVec3, Mat4};
 use serde_json::{json, Map, Value};
 
 type Answer = Result<Value, String>;
@@ -18,19 +19,6 @@ fn m(v: f64) -> Value {
 
 fn v3(v: DVec3) -> Value {
     json!([m(v.x), m(v.y), m(v.z)])
-}
-
-fn f32v(v: [f32; 3]) -> Value {
-    json!(v.map(|x| (x as f64 * 1e4).round() / 1e4))
-}
-
-fn jbounds(b: &Bounds) -> Value {
-    let (min, max) = (Vec3::from_array(b.min), Vec3::from_array(b.max));
-    json!({ "min": f32v(b.min), "max": f32v(b.max), "size": f32v((max - min).to_array()), "center": f32v(b.center()) })
-}
-
-fn props_value(props: Vec<(String, String)>) -> Value {
-    Value::Object(props.into_iter().map(|(k, v)| (k, Value::String(v))).collect())
 }
 
 /// The parts a `model` argument names: a part index, or (part of) an analysis model's name; all
@@ -83,13 +71,13 @@ pub fn analysis(app: &mut crate::app::App, a: &Value) -> Answer {
         if let Some(case) = a.get("case") {
             changes.push(Change::CaseAt(case.as_u64().map(|k| k as usize)));
         }
-        if let Some(on) = a.get("deformed").and_then(Value::as_bool) {
+        if let Some(on) = flag(a, "deformed") {
             changes.push(Change::DeformedOn(on));
         }
-        if let Some(on) = a.get("reactions").and_then(Value::as_bool) {
+        if let Some(on) = flag(a, "reactions") {
             changes.push(Change::ReactionsOn(on));
         }
-        if let Some(on) = a.get("supports").and_then(Value::as_bool) {
+        if let Some(on) = flag(a, "supports") {
             changes.push(Change::SupportsOn(on));
         }
         if let Some(name) = a.get("envelope").and_then(Value::as_str) {
@@ -228,17 +216,17 @@ fn element_json(model: &Model, item: &StructuralItem, mm: &Mat4) -> Value {
         "analysis_model": d.name,
         "source_id": source_json(item.source),
         "unit": item.unit_key().map(id_json),
-        "properties": props_value(item.props()),
+        "properties": props_json(item.props()),
         "bounds": item.bounds(&model.origins).map(|b| jbounds(&transform_bounds(&b, mm))),
     });
     let node_json = |id: u64| {
-        d.node(id).map(|n| json!({ "id": item.part.element_of(id).map(id_json), "number": n.number, "world": v3(n.p), "display": f32v(origin.display(n.p).as_vec3().to_array()) }))
+        d.node(id).map(|n| json!({ "id": item.part.element_of(id).map(id_json), "number": n.number, "world": v3(n.p), "display": jv(origin.display(n.p).as_vec3()) }))
     };
     match item.kind() {
         ItemKind::Node => {
             let n = &d.nodes[i];
             out["world"] = v3(n.p);
-            out["display"] = f32v(origin.display(n.p).as_vec3().to_array());
+            out["display"] = jv(origin.display(n.p).as_vec3());
             if let Some(f) = n.frame {
                 out["frame"] = json!([v3(f.x_axis), v3(f.y_axis), v3(f.z_axis)]);
             }
@@ -319,7 +307,7 @@ pub fn find(model: &Model, a: &Value, mm: &Mat4) -> Answer {
     let support_filter = lower("support");
     let section_filter = lower("section");
     let member_kind = lower("member_kind");
-    let number = a.get("number").map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_string));
+    let number = a.get("number").map(value_text);
     let from = a.get("number_from").and_then(Value::as_f64);
     let to = a.get("number_to").and_then(Value::as_f64);
     let within = match a.get("within") {
@@ -417,7 +405,7 @@ pub fn as_element(model: &Model, id: u64, mm: &Mat4) -> Option<Value> {
         "id": id_json(id),
         "layers": [],
         "structural": { "kind": kind_name(item.kind()), "number": item.number(), "part": item.part_index, "model": item.part.model, "source_id": source_json(item.source) },
-        "properties": props_value(item.props()),
+        "properties": props_json(item.props()),
         "triangles": 0,
         "bounds": item.bounds(&model.origins).map(|b| jbounds(&transform_bounds(&b, mm))),
     }))

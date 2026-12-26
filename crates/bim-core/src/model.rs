@@ -613,7 +613,7 @@ impl Model {
             return crate::system::connection_node(self, c);
         }
         let (p, s) = (self.member(c.primary).ok()?, self.member(c.secondary).ok()?);
-        let near = |q| join::to_segment(q, p.start, p.end);
+        let near = |q: DVec3| join::to_segment(q, p.start, p.end);
         Some(if near(s.start) <= near(s.end) { s.start } else { s.end })
     }
 

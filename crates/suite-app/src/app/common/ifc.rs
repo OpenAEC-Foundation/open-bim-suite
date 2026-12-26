@@ -208,7 +208,7 @@ impl App {
     pub(crate) fn ifcx_source(&self) -> Result<(String, Vec<u8>, Vec<(String, Pickable)>), String> {
         let model = self.model.as_ref().ok_or("no model is open")?;
         #[cfg(not(target_arch = "wasm32"))]
-        if self.models.len() <= 1 && model.path.extension().is_some_and(|e| e.eq_ignore_ascii_case("ifcx")) {
+        if self.models.len() <= 1 && crate::loaders::has_extension(&model.path, &["ifcx"]) {
             if let Ok(bytes) = std::fs::read(&model.path) {
                 // the reader keeps the path of an element's node as its `Id`
                 let links = model
@@ -225,7 +225,7 @@ impl App {
         // an IFC file (IFC2x3, IFC4, IFC4x3) shows as itself: its elements are numbered as its
         // records are
         #[cfg(not(target_arch = "wasm32"))]
-        if self.models.len() <= 1 && model.path.extension().is_some_and(|e| e.eq_ignore_ascii_case("ifc")) {
+        if self.models.len() <= 1 && crate::loaders::has_extension(&model.path, &["ifc"]) {
             if let Ok(bytes) = std::fs::read(&model.path) {
                 let links = model.props.keys().map(|&id| (format!("#{id}"), Pickable::Element(id))).collect();
                 return Ok((model.file_name(), bytes, links));

@@ -931,9 +931,10 @@ impl canvas::Program<Message> for Elevation {
 /// Asks for a library file and reads it: the native dialog on the desktop, the browser's file
 /// picker on the web.
 fn import_task() -> Task<Message> {
-    Task::perform(
-        async {
-            let file = rfd::AsyncFileDialog::new().set_title("Import library").add_filter("IFCX", &["ifcx"]).pick_file().await?;
+    crate::app::ask(
+        crate::app::dialog_titled("Import library").add_filter("IFCX", &["ifcx"]),
+        |dialog| async move {
+            let file = dialog.pick_file().await?;
             Some((file.file_name(), file.read().await))
         },
         |picked| Message::Library(LibraryMessage::Imported(picked)),
@@ -964,10 +965,11 @@ fn part_key(part: &Part) -> &str {
 /// Asks where to save the library and writes it there.
 #[cfg(not(target_arch = "wasm32"))]
 fn export_task(library: &Library, file_name: &str) -> Task<Message> {
-    let (library, file_name) = (library.clone(), file_name.to_string());
-    Task::perform(
-        async move {
-            let path = rfd::AsyncFileDialog::new().set_title("Export library").set_file_name(&file_name).add_filter("IFCX", &["ifcx"]).save_file().await?.path().to_path_buf();
+    let library = library.clone();
+    crate::app::ask(
+        crate::app::dialog_titled("Export library").set_file_name(file_name).add_filter("IFCX", &["ifcx"]),
+        move |dialog| async move {
+            let path = dialog.save_file().await?.path().to_path_buf();
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let bytes = library_bytes(&library, &name);
             Some(std::fs::write(&path, bytes).map(|()| name.clone()).map_err(|e| format!("Cannot save {name}: {e}")))

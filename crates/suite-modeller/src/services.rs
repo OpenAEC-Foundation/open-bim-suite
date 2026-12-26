@@ -876,7 +876,7 @@ pub impl App {
         let length: f64 = network.iter().filter_map(|id| model.get(*id)).filter_map(|e| if let Shape::Linear(l) = &e.shape { Some((l.end - l.start).length()) } else { None }).sum();
         rows = rows
             .push(prop_row(p, l.text("Netwerk", "Network").to_string(), format!("{runs} {} · {fittings} {} · {appliances} {}", l.text("leidingen", "runs"), l.text("hulpstukken", "fittings"), l.text("toestellen", "appliances"))))
-            .push(prop_row(p, l.text("Lengte netwerk", "Network length").to_string(), format!("{length:.2} m")));
+            .push(prop_row(p, l.text("Lengte netwerk", "Network length").to_string(), crate::document::metres_text(length, 2)));
         let label = l.text("Netwerk selecteren", "Select network");
         rows.push(a11y::named(button(text(label).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::SelectNetwork), a11y::Role::Button, label))
     }

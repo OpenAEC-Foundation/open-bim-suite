@@ -225,7 +225,7 @@ impl Project {
     /// tell, so a large model is not read twice.
     pub fn peek(path: &Path) -> Option<Self> {
         use std::io::Read;
-        if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("ifcx")) {
+        if !crate::loaders::has_extension(&path, &["ifcx"]) {
             return None;
         }
         let mut head = vec![0u8; HEAD];
@@ -419,7 +419,7 @@ impl App {
 
     /// Writes the project file at `path`.
     pub fn save_project(&mut self, mut path: PathBuf) {
-        if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("ifcx")) {
+        if !crate::loaders::has_extension(&path, &["ifcx"]) {
             path.set_extension("ifcx");
         }
         self.status = match self.write_project(&path, true) {
@@ -699,11 +699,8 @@ impl crate::app::kinds::validator::collab::State {
 pub fn save_dialog_task(app: &App) -> Task<Message> {
     let first = app.models.iter().map(|entry| entry.model.path.clone()).find(|p| p.is_absolute());
     let name = first.as_ref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "project".into());
-    let mut dialog = rfd::AsyncFileDialog::new().set_title("Save as federated project (every model stays a file of its own)").set_file_name(format!("{name}{SUFFIX}")).add_filter("Project (IFCX)", &["ifcx"]);
-    if let Some(dir) = crate::ui::host_io::dialog_folder(first.as_ref().and_then(|p| p.parent()).map(PathBuf::from), crate::ui::host_io::work_folder()) {
-        dialog = dialog.set_directory(dir);
-    }
-    Task::perform(async move { dialog.save_file().await.map(|f| f.path().to_path_buf()) }, Message::SaveProjectPicked)
+    let dialog = crate::app::dialog_beside("Save as federated project (every model stays a file of its own)", first.as_deref()).set_file_name(format!("{name}{SUFFIX}")).add_filter("Project (IFCX)", &["ifcx"]);
+    crate::app::ask_path(dialog, crate::app::Asked::Save, Message::SaveProjectPicked)
 }
 
 /// The browser keeps no paths of the files it was given: there is no project to name them in.

@@ -465,7 +465,7 @@ impl<'a> StructuralItem<'a> {
                     put("Intermediate nodes", m.nodes[1..m.nodes.len() - 1].iter().map(node_no).collect::<Vec<_>>().join(", "));
                 }
                 if let Some((a, b)) = d.member_ends(m) {
-                    put("Length", format!("{:.3} m", frame::curve_length(a, b, &m.geometry)));
+                    put("Length", crate::document::metres_text(frame::curve_length(a, b, &m.geometry), 3));
                 }
                 put("Geometry", match &m.geometry {
                     Curve::Line => "line".into(),
@@ -522,7 +522,7 @@ impl<'a> StructuralItem<'a> {
                     put("Openings", s.openings.len().to_string());
                 }
                 put("Thickness", match &s.thickness {
-                    Thickness::Uniform(t) => format!("{:.4} m", t),
+                    Thickness::Uniform(t) => crate::document::metres_text(*t, 4),
                     Thickness::Linear(_) => "linear".into(),
                     Thickness::Unknown => "unknown".into(),
                 });
@@ -647,7 +647,7 @@ pub fn arc_samples(a: DVec3, mid: DVec3, b: DVec3) -> Vec<DVec3> {
     let (sweep, through) = (angle(w), angle(mid - c));
     // the arc runs from a to b the way that passes mid
     let sweep = if through <= sweep { sweep } else { sweep - std::f64::consts::TAU };
-    (1..16).map(|k| c + glam::DQuat::from_axis_angle(n, sweep * k as f64 / 16.0) * u).collect()
+    (1..display::ARC_SEGMENTS).map(|k| c + glam::DQuat::from_axis_angle(n, sweep * k as f64 / display::ARC_SEGMENTS as f64) * u).collect()
 }
 
 /// Metres with up to six decimals.

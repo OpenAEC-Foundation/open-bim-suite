@@ -209,7 +209,7 @@ impl<S> Cut<S> {
         let near = Near::within(boxes.iter());
         let in_solid = |s: &Segment| {
             let m = [(s[0][0] + s[1][0]) / 2.0, (s[0][1] + s[1][1]) / 2.0];
-            near.to(&[m, m]).into_iter().map(|k| &solids[k]).any(|(b, ring)| within(&(m, m), b) && ring.iter().zip(ring.iter().cycle().skip(1)).filter(|(p, q)| (p[1] > m[1]) != (q[1] > m[1]) && m[0] < p[0] + (q[0] - p[0]) * (m[1] - p[1]) / (q[1] - p[1])).count() % 2 == 1)
+            near.to(&[m, m]).into_iter().map(|k| &solids[k]).any(|(b, ring)| within(&(m, m), b) \&\& in_face(std::slice::from_ref(ring), m))
         };
         for fill in &mut self.fills {
             fill.loops.retain(|r| !in_void(&bounds(r)));

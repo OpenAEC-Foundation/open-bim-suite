@@ -193,7 +193,7 @@ pub impl App {
     /// another. `None` when `path` is neither (a folder that is a model of its own, such as a Tekla
     /// model folder, opens as that model).
     fn open_scan_project_impl(&mut self, path: &std::path::Path, add: bool) -> Option<Task<Message>> {
-        if (path.is_dir() && !loaders::opens_folder(path)) || path.extension().is_some_and(|e| e.eq_ignore_ascii_case(scan_project::PROJECT_EXTENSION)) {
+        if (path.is_dir() && !loaders::opens_folder(path)) || loaders::has_extension(path, &[scan_project::PROJECT_EXTENSION]) {
             let open: Vec<PathBuf> = if add { self.models.iter().map(|entry| entry.model.path.clone()).collect() } else { Vec::new() };
             let found = scan_project::expand(std::slice::from_ref(&path.to_path_buf()), &open);
             let mut scans = found.files.iter().cloned().map(loaders::Source::File);
@@ -322,14 +322,11 @@ pub impl App {
                     Export::Drawing if self.active_section().is_some() => ("Export section drawing", format!("{stem}-section.dxf"), &[("DXF", &["dxf"]), ("DWG", &["dwg"])]),
                     Export::Drawing => return Task::none(),
                 };
-                let mut dialog = rfd::AsyncFileDialog::new().set_title(title).set_file_name(name);
-                if let Some(folder) = crate::ui::host_io::dialog_folder(cloud.file.parent().map(PathBuf::from), crate::ui::host_io::work_folder()) {
-                    dialog = dialog.set_directory(folder);
-                }
+                let mut dialog = crate::app::dialog_beside(title, Some(&cloud.file)).set_file_name(name);
                 for (name, extensions) in filters {
                     dialog = dialog.add_filter(*name, extensions);
                 }
-                return Task::perform(async move { dialog.save_file().await.map(|f| f.path().to_path_buf()) }, move |to| Message::Pointcloud(Event::ExportTo(what, to)));
+                return crate::app::ask_path(dialog, crate::app::Asked::Save, move |to| Message::Pointcloud(Event::ExportTo(what, to)));
             }
             Event::ExportTo(_, None) => {}
             Event::ExportTo(what, Some(to)) => {

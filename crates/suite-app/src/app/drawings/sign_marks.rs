@@ -326,10 +326,8 @@ impl ViewMarks {
     /// cut, its cut face lies over them.
     fn fills_at(&self, screen: &Screen, pointer: Point) -> Vec<MarkPick> {
         let Some(q) = self.at(screen, pointer).filter(|_| self.own_fills > 0) else { return Vec::new() };
-        let cut = self.cut.iter().flat_map(|c| &c.fills).any(|f| {
-            f.element.is_some() && edit::within(&f.loops.iter().map(|l| l.iter().map(|p| p.map(f64::from)).collect()).collect::<Vec<_>>(), q)
-        });
-        (0..self.own_fills.min(self.fills.len())).rev().filter(|k| !cut && edit::within(&self.fills[*k].loops, q)).map(MarkPick::Fill).collect()
+        let cut = self.cut.iter().flat_map(|c| &c.fills).any(|f| f.element.is_some() && bim_core::predicates::in_loops(&f.loops, q));
+        (0..self.own_fills.min(self.fills.len())).rev().filter(|k| !cut && bim_core::predicates::in_loops(&self.fills[*k].loops, q)).map(MarkPick::Fill).collect()
     }
 
     /// The side of the view's crop under the pointer.

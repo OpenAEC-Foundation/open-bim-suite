@@ -113,18 +113,6 @@ pub fn cut_faces_kept(model: &Model, shown: Shown, section: Option<&SectionBox>,
     out
 }
 
-/// Whether `p` lies inside the outline.
-pub(crate) fn inside(outline: &[[f64; 2]], p: [f64; 2]) -> bool {
-    let mut odd = false;
-    for k in 0..outline.len() {
-        let (a, b) = (outline[k], outline[(k + 1) % outline.len()]);
-        if (a[1] > p[1]) != (b[1] > p[1]) && p[0] < a[0] + (p[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0]) {
-            odd = !odd;
-        }
-    }
-    odd
-}
-
 /// How far the outline of a hole may lie on that of the face round it (metres): nothing of it is
 /// judged there.
 const TOUCH: f64 = 1e-4;
@@ -145,7 +133,7 @@ fn lies_in(l: &[[f64; 2]], outline: &[[f64; 2]]) -> bool {
         if apart > best.0 { best = (apart, Some(p)); }
         if apart > TOUCH { break; }
     }
-    best.1.is_some_and(|p| inside(outline, p))
+    best.1.is_some_and(|p| bim_core::predicates::even_odd(outline, p))
 }
 
 /// The outlines round each of `loops`, by their place.

@@ -332,15 +332,13 @@ pub impl App {
             if mesh.mode == Mode::Face {
                 continue;
             }
-            let mut distance = f32::INFINITY;
+            let mut distance = f64::INFINITY;
             for k in 0..3 {
                 let j = (k + 1) % 3;
-                let start = pts[k].truncate();
-                let d = pts[j].truncate() - start;
-                let nearest = start + d * ((mouse - start).dot(d) / d.length_squared()).clamp(0.0, 1.0);
-                if mouse.distance(nearest) < distance {
+                let off = bim_core::predicates::to_segment(mouse, pts[k].truncate(), pts[j].truncate());
+                if off < distance {
                     hit = vec![t[k], t[j]];
-                    distance = mouse.distance(nearest);
+                    distance = off;
                 }
             }
         }

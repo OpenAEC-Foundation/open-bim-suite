@@ -150,8 +150,8 @@ impl Unit {
     /// A length (feet) as this writes it, with the project's decimal mark.
     fn write(&self, feet: f64, comma: bool) -> String {
         let mut figure = format!("{:.*}", self.decimals, feet * self.per_foot);
-        if self.trim && figure.contains('.') {
-            figure = figure.trim_end_matches('0').trim_end_matches('.').to_string();
+        if self.trim {
+            figure = crate::document::without_zeros(&figure).to_string();
         }
         if figure == "-0" {
             figure = "0".into();

@@ -95,20 +95,6 @@ fn coordinate_system(wkt: &str) -> (Option<String>, Option<bool>) {
     (name, geographic)
 }
 
-/// Point in polygon (x/y), for the holes of a polygon with several outer rings.
-fn inside(p: [f64; 3], ring: &[[f64; 3]]) -> bool {
-    let mut inside = false;
-    let mut j = ring.len().wrapping_sub(1);
-    for i in 0..ring.len() {
-        let (a, b) = (ring[i], ring[j]);
-        if (a[1] > p[1]) != (b[1] > p[1]) && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0] {
-            inside = !inside;
-        }
-        j = i;
-    }
-    inside
-}
-
 /// Rings into polygons: each outer ring with the holes that lie in it.
 fn polygons(rings: Vec<(bool, Vec<[f64; 3]>)>) -> Vec<Vec<Vec<[f64; 3]>>> {
     let mut polygons: Vec<Vec<Vec<[f64; 3]>>> = Vec::new();
@@ -122,7 +108,7 @@ fn polygons(rings: Vec<(bool, Vec<[f64; 3]>)>) -> Vec<Vec<Vec<[f64; 3]>>> {
     }
     for hole in holes {
         let Some(&first) = hole.first() else { continue };
-        let at = polygons.iter().position(|p| inside(first, &p[0])).unwrap_or(polygons.len() - 1);
+        let at = polygons.iter().position(|p| bim_core::predicates::even_odd(&p[0], first)).unwrap_or(polygons.len() - 1);
         polygons[at].push(hole);
     }
     polygons

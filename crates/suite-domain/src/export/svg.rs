@@ -17,9 +17,7 @@ const CAPITALS: f64 = 0.72;
 
 /// A number with at most three decimals and no trailing zeros.
 fn num(v: f64) -> String {
-    let s = format!("{:.3}", (v * 1000.0).round() / 1000.0);
-    let s = s.trim_end_matches('0').trim_end_matches('.');
-    if s == "-0" { "0".to_string() } else { s.to_string() }
+    crate::document::short_number(v, 3)
 }
 
 /// Text for XML.

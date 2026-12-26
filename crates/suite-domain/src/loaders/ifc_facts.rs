@@ -255,7 +255,7 @@ fn value(argument: &str, length: &str) -> Option<String> {
             // six decimals are finer than any measure, without the noise of the last bits
             Ok(n) => {
                 let short = format!("{n:.6}");
-                let short = short.trim_end_matches('0').trim_end_matches('.');
+                let short = crate::document::without_zeros(&short);
                 if n != 0.0 && matches!(short, "0" | "-0") { format!("{n:e}") } else { short.to_string() }
             }
             Err(_) => other.trim_matches('.').to_string(),

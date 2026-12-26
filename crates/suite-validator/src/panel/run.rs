@@ -1,6 +1,7 @@
 use crate::ext::validator::*;
 use super::*;
 use crate::app::kinds::validator::state::KeptRun;
+use crate::model::prop_value;
 
 /// Work on a thread of its own, its result as an event.
 pub(crate) fn job(work: impl FnOnce() -> Event + Send + 'static) -> Task<Message> {
@@ -16,26 +17,17 @@ pub(crate) fn job(work: impl FnOnce() -> Event + Send + 'static) -> Task<Message
     )
 }
 
-/// The value of a text field of an element's flat JSON properties.
-pub fn field<'a>(props: &'a str, key: &str) -> Option<&'a str> {
-    let start = props.find(&format!("\"{key}\":\""))? + key.len() + 4;
-    let rest = &props[start..];
-    let mut end = 0;
-    let bytes = rest.as_bytes();
-    while end < bytes.len() && bytes[end] != b'"' {
-        end += if bytes[end] == b'\\' { 2 } else { 1 };
-    }
-    rest.get(..end)
-}
+pub use crate::model::prop_text as field;
 
 /// An element's name for a list: its name, else its class.
 pub(crate) fn element_name(model: &Model, id: u64) -> String {
     let props = model.props.get(&id).map(String::as_str).unwrap_or("");
-    let (name, class) = (field(props, "Name").unwrap_or("").trim(), field(props, "IfcType").unwrap_or(""));
+    let (name, class) = (field(props, "Name").unwrap_or_default(), field(props, "IfcType").unwrap_or_default());
+    let name = name.trim();
     match (name.is_empty(), class.is_empty()) {
         (false, false) => format!("{name} ({class})"),
         (false, true) => name.to_string(),
-        (true, false) => class.to_string(),
+        (true, false) => class.into_owned(),
         (true, true) => format!("#{id}"),
     }
 }
@@ -303,8 +295,8 @@ fn solid_items(model: &Model, models: &[(String, std::ops::Range<usize>)], left:
                 }
                 None => {
                     let props = model.props.get(&id).map(|p| &**p).unwrap_or("");
-                    let class = field(props, "IfcType").unwrap_or("").to_string();
-                    let part = field(props, "Model").unwrap_or("").trim().to_string();
+                    let class = field(props, "IfcType").unwrap_or_default().into_owned();
+                    let part = field(props, "Model").unwrap_or_default().trim().to_string();
                     place.insert(id, items.len());
                     items.push(Item { id, model: which, part, layer: l, also: Vec::new(), class, solid });
                 }
@@ -352,7 +344,7 @@ fn run_tests(model: &Model, models: &[(String, std::ops::Range<usize>)], left: &
                 // by the name of its file, or of its model within the file
                 let file = &models[item.model.min(models.len().saturating_sub(1))].0;
                 item.layers().map(|l| &model.layers[l].name).any(|layer| s.takes_element(item.id, file, layer, &item.class) || !item.part.is_empty() && s.takes_element(item.id, &item.part, layer, &item.class))
-                    && (s.names.is_empty() || s.takes_name(model.props.get(&item.id).and_then(|p| field(p, "Name")).unwrap_or("")))
+                    && (s.names.is_empty() || s.takes_name(&model.props.get(&item.id).and_then(|p| field(p, "Name")).unwrap_or_default()))
             };
             // a side that takes what an earlier test found: the elements of its clashes
             let found: Option<std::collections::HashSet<u64>> = (!s.found_by.trim().is_empty()).then(|| rows.iter().filter(|r| r.rule.trim().eq_ignore_ascii_case(s.found_by.trim())).flat_map(|r| [r.a, r.b]).collect());
@@ -371,11 +363,12 @@ fn run_tests(model: &Model, models: &[(String, std::ops::Range<usize>)], left: &
                 return false;
             }
             let props = model.props.get(&item.id);
-            let property = |name: &str| props.and_then(|p| field(p, name)).map(str::to_string);
+            let property = |name: &str| props.and_then(|p| prop_value(p, name)).map(String::from);
+            let name = props.and_then(|p| field(p, "Name")).unwrap_or_default();
             item.layers().any(|layer| {
                 except.leaves_out(&crate::collab::except::Facts {
                     class: &item.class,
-                    name: props.and_then(|p| field(p, "Name")).unwrap_or(""),
+                    name: &name,
                     layer: &model.layers[layer].name,
                     model: models.get(item.model.min(models.len().saturating_sub(1))).map_or("", |m| m.0.as_str()),
                     property: &property,
@@ -385,7 +378,7 @@ fn run_tests(model: &Model, models: &[(String, std::ops::Range<usize>)], left: &
         let in_scope = |k: &usize| {
             let item = &items[*k];
             !excepted(item) && (rule.storeys.trim().is_empty() || rule.takes_storey(storey(item)))
-                && (rule.property.is_empty() || model.props.get(&item.id).and_then(|p| field(p, &rule.property)).is_some_and(|v| crate::collab::rules::matches(&rule.value, v)))
+                && (rule.property.is_empty() || model.props.get(&item.id).and_then(|p| prop_value(p, &rule.property)).is_some_and(|v| crate::collab::rules::matches(&rule.value, &v)))
         };
         let (a, b): (Vec<usize>, Vec<usize>) = (side(&rule.a).into_iter().filter(in_scope).collect(), side(&rule.b).into_iter().filter(in_scope).collect());
         let solids = |side: &[usize]| side.iter().map(|&k| items[k].solid.clone()).collect::<Vec<_>>();
@@ -487,8 +480,8 @@ fn run_tests(model: &Model, models: &[(String, std::ops::Range<usize>)], left: &
                 let mid = (lo + hi) / 2.0;
                 let host = walls.iter().copied().filter(|&w| { let (wl, wh) = bounds(w); mid.cmpge(wl - Vec3::splat(0.15)).all() && mid.cmple(wh + Vec3::splat(0.15)).all() })
                     .min_by(|&x, &y| { let v = |k: usize| { let (l, h) = bounds(k); (h - l).x * (h - l).y * (h - l).z }; v(x).total_cmp(&v(y)) });
-                let wall_name = host.and_then(|w| model.props.get(&items[w].id).and_then(|p| field(p, "type").or_else(|| field(p, "Name")))).unwrap_or("");
-                if !rule.frame_walls.trim().is_empty() && (host.is_none() || !rule.takes_frame_wall(wall_name)) {
+                let wall_name = host.and_then(|w| model.props.get(&items[w].id).and_then(|p| field(p, "type").or_else(|| field(p, "Name")))).unwrap_or_default();
+                if !rule.frame_walls.trim().is_empty() && (host.is_none() || !rule.takes_frame_wall(&wall_name)) {
                     continue;
                 }
                 tested.entry(rule.name.clone()).or_default().push(items[o].id);
@@ -533,7 +526,7 @@ fn run_tests(model: &Model, models: &[(String, std::ops::Range<usize>)], left: &
                 if cancel.load(Ordering::Relaxed) {
                     break;
                 }
-                if !rule.takes_sight_name(model.props.get(&items[t].id).and_then(|p| field(p, "Name")).unwrap_or("")) {
+                if !rule.takes_sight_name(&model.props.get(&items[t].id).and_then(|p| field(p, "Name")).unwrap_or_default()) {
                     continue;
                 }
                 tested.entry(rule.name.clone()).or_default().push(items[t].id);
@@ -739,13 +732,13 @@ pub(crate) fn check_files(files: Vec<(usize, String, PathBuf)>, rules: &RuleSet,
     done.into_iter().map(|(_, checked)| checked).collect()
 }
 
-/// Checks one IFC file on a rule set: each IDS in turn, the built-in checks with the first.
 /// Whether the file of a model is one the checks of the file itself read: an IFC file, zipped or
 /// not, as the viewer opens both.
 pub fn checkable_ifc(path: &std::path::Path) -> bool {
-    path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("ifc") || ext.eq_ignore_ascii_case("ifczip"))
+    crate::loaders::has_extension(path, &["ifc", "ifczip"])
 }
 
+/// Checks one IFC file on a rule set: each IDS in turn, the built-in checks with the first.
 pub(crate) fn check_file(path: &std::path::Path, rules: &RuleSet, cancel: &AtomicBool) -> Result<ValidationReport, String> {
     // the text of the file and every record of it stand in the memory during the check
     if let Some(short) = std::fs::metadata(path).ok().and_then(|m| crate::memory::shortage(m.len().saturating_mul(3))) {
@@ -753,7 +746,7 @@ pub(crate) fn check_file(path: &std::path::Path, rules: &RuleSet, cancel: &Atomi
     }
     let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     // a zipped IFC file is checked as the IFC file in it, the one the viewer opens
-    let bytes = if bytes.starts_with(b"PK\x03\x04") || path.extension().is_some_and(|e| e.eq_ignore_ascii_case("ifczip")) { crate::loaders::unzip_ifc(&bytes)? } else { bytes };
+    let bytes = if bytes.starts_with(b"PK\x03\x04") || crate::loaders::has_extension(path, &["ifczip"]) { crate::loaders::unzip_ifc(&bytes)? } else { bytes };
     let ils = rules.ils.then(|| IlsOptions {
         storey_name_pattern: if rules.storey_pattern.trim().is_empty() { bim_validator_core::DEFAULT_STOREY_PATTERN.into() } else { rules.storey_pattern.clone() },
         file_name: path.file_name().map(|n| n.to_string_lossy().into_owned()),
@@ -834,12 +827,12 @@ impl ElementChecks {
                     bim_validator_core::Finding {
                         comparison: None,
                         express_id: model.element_key(row.a).source as u32,
-                        global_id: field(props, "GlobalId").map(str::to_string),
-                        entity_type: field(props, "IfcType").unwrap_or("").to_ascii_uppercase(),
+                        global_id: field(props, "GlobalId").map(String::from),
+                        entity_type: field(props, "IfcType").unwrap_or_default().to_ascii_uppercase(),
                         facet: "element".into(),
                         status: ValidationStatus::Failed,
                         reason,
-                        name: field(props, "Name").map(str::to_string),
+                        name: field(props, "Name").map(String::from),
                         storey: None,
                     }
                 };
@@ -911,7 +904,7 @@ pub impl App {
     /// made by: nothing when it has none.
     fn clash_group_value(&self, id: u64) -> String {
         let name = self.collab.group_property.trim();
-        self.model.as_ref().and_then(|m| m.props.get(&id)).and_then(|p| field(p, name)).unwrap_or("").to_string()
+        self.model.as_ref().and_then(|m| m.props.get(&id)).and_then(|p| prop_value(p, name)).unwrap_or_default().into_owned()
     }
 
     /// Puts the clashes in groups the way the panel asks: also by the property chosen.

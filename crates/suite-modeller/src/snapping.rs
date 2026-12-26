@@ -169,10 +169,7 @@ pub impl App {
             }
             for (a, b) in lines {
                 let (Some(a), Some(b)) = (self.on_screen(a, width, height), self.on_screen(b, width, height)) else { continue };
-                let (a, b, c) = (glam::Vec2::new(a.0, a.1), glam::Vec2::new(b.0, b.1), glam::Vec2::new(x, y));
-                let along = b - a;
-                let t = if along.length_squared() > 0.0 { ((c - a).dot(along) / along.length_squared()).clamp(0.0, 1.0) } else { 0.0 };
-                let d = (a + along * t).distance(c);
+                let d = bim_core::predicates::to_segment((x, y), a, b) as f32;
                 if d <= NEAR_PIXELS && best.is_none_or(|(least, _)| d < least) {
                     best = Some((d, e.id));
                 }
@@ -401,8 +398,7 @@ pub impl App {
             }
             let on_line = lines()
                 .filter_map(|(a, b, yields)| {
-                    let d = b - a;
-                    let c = a + d * ((p.truncate() - a).dot(d) / d.length_squared()).clamp(0.0, 1.0);
+                    let c = a + (b - a) * bim_core::predicates::along_segment(p.truncate(), a, b);
                     let c = snaps::on_whole_cm(a, b, c, snaps.round);
                     let s = self.on_screen(c.extend(p.z), width, height)?;
                     Some((c, (s.0 - x).hypot(s.1 - y), yields))
@@ -412,15 +408,9 @@ pub impl App {
                 .chain(faces.iter().flat_map(|(a, b, low, high)| {
                     [p.z, *low, *high].into_iter().filter_map(move |z| {
                         let (sa, sb) = (self.on_screen(a.extend(z), width, height)?, self.on_screen(b.extend(z), width, height)?);
-                        let (dx, dy) = (sb.0 - sa.0, sb.1 - sa.1);
-                        let long = dx * dx + dy * dy;
-                        if long < 1e-6 {
-                            return None;
-                        }
-                        let t = (((x - sa.0) * dx + (y - sa.1) * dy) / long).clamp(0.0, 1.0);
-                        let off = (sa.0 + dx * t - x).hypot(sa.1 + dy * t - y);
+                        let (t, off) = snaps::along_on_screen((x, y), sa, sb)?;
                         // (on whole centimetres along the face, as a free click is)
-                        let c = snaps::on_whole_cm(*a, *b, *a + (*b - *a) * t as f64, snaps.round);
+                        let c = snaps::on_whole_cm(*a, *b, *a + (*b - *a) * t, snaps.round);
                         Some((c, off, FACE_YIELDS))
                     })
                 }))

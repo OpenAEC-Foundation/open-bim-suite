@@ -277,7 +277,7 @@ impl Modelled {
         let Shape::Point(p) = &e.shape else { return None };
         let origin = self.grid.origin(wall.tile);
         let tapered = (form.draft > 0.0 || form.round || form.lying).then(|| self.model.void_solid(e.id, wall, 0.05)).flatten().map(|s| s.translated(origin));
-        let mm = |v: f64| format!("{:.1} mm", v * 1000.0);
+        let mm = |v: f64| crate::document::millimetres_text(v, 1);
         // (across a floor its other size lies in plan)
         let mut properties = if form.round { vec![("Diameter".to_string(), mm(p.size.x))] } else { vec![("Width".to_string(), mm(p.size.x)), ("Height".to_string(), mm(if form.lying { p.size.y } else { p.size.z }))] };
         properties.extend([("Length".to_string(), mm(thickness)), ("Draft".to_string(), mm(form.draft))]);

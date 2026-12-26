@@ -65,7 +65,7 @@ pub fn reach_for(extent: f64) -> f64 {
 
 /// Millimetres, as a figure to read.
 fn millimetres(metres: f64) -> String {
-    format!("{:.1} mm", metres * 1000.0)
+    crate::document::millimetres_text(metres, 1)
 }
 
 #[easy_ext::ext(RegisterExt)]
@@ -282,7 +282,7 @@ pub impl App {
         }
         for (i, (a, b)) in state.pairs.iter().enumerate() {
             let apart = Vec3::from(*a).distance(Vec3::from(*b)) as f64;
-            let label = l.text("Paar {i}: {d} uit elkaar", "Pair {i}: {d} apart").replace("{i}", &(i + 1).to_string()).replace("{d}", &format!("{apart:.3} m"));
+            let label = l.text("Paar {i}: {d} uit elkaar", "Pair {i}: {d} apart").replace("{i}", &(i + 1).to_string()).replace("{d}", &crate::document::metres_text(apart, 3));
             card = card.push(row![text(label).size(look.text.body).width(Length::Fill), w::button(look, l.text("Verwijderen", "Delete"), K::Danger, D::Compact, None, Some(go(Event::RegisterDelete(i))))].spacing(4));
         }
         let enough = state.pairs.len() >= 3;

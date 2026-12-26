@@ -307,7 +307,7 @@ pub fn aids(hosts: &[Host], cages: &[Cage], settings: Settings) -> (Vec<Layer>, 
         props["Flank"] = BAR_NOTE(standard.flank).into();
         props["Stirrups"] = format!("\u{f8}{:.0}-{:.0}", standard.stirrups.0 * 1000.0, standard.stirrups.1 * 1000.0).into();
         props["StirrupCount"] = stirrups.into();
-        props["Length"] = format!("{:.3} m", b.length - 2.0 * settings.cover).into();
+        props["Length"] = crate::document::metres_text(b.length - 2.0 * settings.cover, 3).into();
         cage.element(mesh, props);
         counts.cages += 1;
         counts.bars += bars.len();

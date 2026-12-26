@@ -204,7 +204,7 @@ impl Document {
             return None;
         }
         let taken = |n: &str| self.plans.iter().map(|p| &p.name).chain(self.sections.iter().map(|s| &s.name)).any(|other| same_name(other, n));
-        let name = std::iter::once(name.to_string()).chain((2..).map(|n| format!("{name} ({n})"))).find(|n| !taken(n))?;
+        let name = bim_library::free_or_numbered(name, |n| format!("{name} ({n})"), taken);
         let new = self.new_path("detail", &name);
         // (its look stays; what was drawn for the other scale, and where that stood, does not)
         let bare = |shown: &Value| {
@@ -235,7 +235,7 @@ impl Document {
         plan.presentation = serde_json::json!({"legend": {}, "grids": false, "section_marks": false});
         (plan.scale, plan.crop) = (1.0, Some(([0.0; 2], [0.2, 0.15])));
         let taken = |n: &str| self.plans.iter().any(|p| p.path != path && same_name(&p.name, n));
-        let name = std::iter::once(name.to_string()).chain((2..).map(|n| format!("{name} ({n})"))).find(|n| !taken(n))?;
+        let name = bim_library::free_or_numbered(name, |n| format!("{name} ({n})"), taken);
         self.set_view_name(&path, &name);
         Some(path)
     }
@@ -361,7 +361,7 @@ impl Document {
 
     /// The next free name of a 3D view: `<word> 1`, `<word> 2`, ..
     pub fn next_view_3d_name(&self, word: &str) -> String {
-        (1..).map(|n| format!("{word} {n}")).find(|name| !self.view_name_taken(name, "")).unwrap_or_default()
+        bim_library::first_free(1, |n| format!("{word} {n}"), |name| self.view_name_taken(name, ""))
     }
 
     /// Lets a 3D view look as `camera`, within `section`; false when there is no such view or

@@ -139,7 +139,7 @@ fn with_opening(shape: &ProfileShape) -> Option<ProfileShape> {
 /// An id no linear type of the library has: "own.column.1".
 fn fresh_id(library: &Library, role: LinearRole) -> String {
     let role = role.name().to_lowercase().replace(' ', "-");
-    (1..).map(|n| format!("own.{role}.{n}")).find(|id| library.linear_type(id).is_none()).unwrap_or_default()
+    bim_library::first_free(1, |n| format!("own.{role}.{n}"), |id| library.linear_type(id).is_some())
 }
 
 /// A type more of `role`: a rectangle of 200 by 200 mm of the library's first material; its id.

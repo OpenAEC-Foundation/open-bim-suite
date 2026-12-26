@@ -63,7 +63,7 @@ pub fn props_read(typed: &[String; 7]) -> Result<(bim_library::physics::Physics,
         if text.is_empty() {
             return Ok(None);
         }
-        crate::standards::number(text).map(Some).ok_or("a number")
+        crate::document::typed_number(text).map(Some).ok_or("a number")
     };
     let fire = Some(typed[Prop::Fire.at()].trim().to_string()).filter(|class| !class.is_empty());
     let physics = bim_library::physics::Physics { density: number(Prop::Density)?, conductivity: number(Prop::Conductivity)?, specific_heat: number(Prop::SpecificHeat)?, vapour_resistance: number(Prop::Vapour)?, fire_class: fire };
@@ -102,7 +102,7 @@ pub fn price_read(typed: &[String; 11], unit: bim_library::cost::Unit, verified:
         if text.is_empty() {
             return Ok(0.0);
         }
-        crate::standards::number(&text).ok_or("a number")
+        crate::document::typed_number(&text).ok_or("a number")
     };
     let index = match (text(Price::IndexName), number(Price::IndexValue)?) {
         (name, value) if name.is_empty() && value == 0.0 => None,
@@ -222,7 +222,7 @@ pub fn change(library: &mut Library, key: &str, change: impl FnOnce(&mut Materia
 
 /// A key no material of the library has: "own-material-1".
 fn fresh_key(library: &Library) -> String {
-    (1..).map(|n| format!("own-material-{n}")).find(|key| library.material(key).is_none()).unwrap_or_default()
+    bim_library::first_free(1, |n| format!("own-material-{n}"), |key| library.material(key).is_some())
 }
 
 /// A material more, grey and with the general hatch, to be named; its key.
@@ -287,8 +287,8 @@ pub fn scale_of(typed: &str) -> Option<f64> {
     if typed.is_empty() {
         return Some(0.0);
     }
-    let number = typed.strip_prefix('1').map(str::trim_start).and_then(|rest| rest.strip_prefix(':')).unwrap_or(typed).trim().replace(',', ".");
-    number.parse::<f64>().ok().filter(|scale| scale.is_finite() && *scale >= 0.0)
+    let number = typed.strip_prefix('1').map(str::trim_start).and_then(|rest| rest.strip_prefix(':')).unwrap_or(typed);
+    crate::document::typed_number(number).filter(|scale| *scale >= 0.0)
 }
 
 /// A field of the right pane: its label, and beside it what sets it.

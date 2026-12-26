@@ -86,18 +86,18 @@ pub impl App {
     fn find_elements(&self, a: &Value) -> Answer {
         let model = self.require_model()?;
         // shown: only what is in sight, without the layers and the models that are switched off
-        let sight = a.get("shown").and_then(Value::as_bool).unwrap_or(false).then(|| (self.visible.clone(), self.structural_models_on(&model)));
+        let sight = flag(a, "shown").unwrap_or(false).then(|| (self.visible.clone(), self.structural_models_on(&model)));
         let text = a.get("text").and_then(Value::as_str).unwrap_or("").to_lowercase();
         let layer = a.get("layer").and_then(Value::as_str).unwrap_or("").to_lowercase();
         let conditions: Vec<(String, String)> = a
             .get("where")
             .and_then(Value::as_object)
-            .map(|o| o.iter().map(|(k, v)| (k.to_lowercase(), v.as_str().map_or_else(|| v.to_string(), str::to_string).to_lowercase())).collect())
+            .map(|o| o.iter().map(|(k, v)| (k.to_lowercase(), value_text(v).to_lowercase())).collect())
             .unwrap_or_default();
         let group_by = a.get("group_by").and_then(Value::as_str);
         // with details every element comes with all its properties and its bounds, a thousand at
         // a time: a whole model is read in a few calls instead of one call per element
-        let details = a.get("details").and_then(Value::as_bool).unwrap_or(false);
+        let details = flag(a, "details").unwrap_or(false);
         let (offset, limit) = page(a, 50, if details { 1000 } else { 100 });
         let asked = Asked { text, layer, conditions, sight };
         if let Some(key) = group_by {

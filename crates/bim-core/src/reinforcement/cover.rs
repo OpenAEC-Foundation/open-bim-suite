@@ -172,7 +172,7 @@ pub fn face_on_ray(def: &PlanarDef, origin: DVec3, way: DVec3) -> Option<CoverFa
     if to.z.abs() > 1e-12 {
         for (depth, face) in [(0.0, CoverFace::Top), (thickness, CoverFace::Bottom)] {
             let t = (depth - from.z) / to.z;
-            if holds(&ring, (from + to * t).truncate()) {
+            if crate::predicates::even_odd(&ring, (from + to * t).truncate()) {
                 meets(t, face);
             }
         }
@@ -192,14 +192,6 @@ pub fn face_on_ray(def: &PlanarDef, origin: DVec3, way: DVec3) -> Option<CoverFa
         }
     }
     met.map(|m| m.1)
-}
-
-/// Whether `p` lies inside `ring`.
-fn holds(ring: &[DVec2], p: DVec2) -> bool {
-    (0..ring.len()).filter(|&k| {
-        let (a, b) = (ring[k], ring[(k + 1) % ring.len()]);
-        (a.y <= p.y) != (b.y <= p.y) && p.x < a.x + (b.x - a.x) * (p.y - a.y) / (b.y - a.y)
-    }).count() % 2 == 1
 }
 
 pub(super) fn rectangle(lo: DVec2, hi: DVec2) -> Vec<DVec2> {

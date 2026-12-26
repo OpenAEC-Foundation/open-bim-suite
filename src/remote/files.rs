@@ -53,7 +53,7 @@ pub impl App {
                 call.answer(Err("paths is empty, or another file is still loading".into()));
                 return Task::none();
             }
-            let add = call.args.get("add").and_then(Value::as_bool).unwrap_or(false) && self.model.is_some();
+            let add = flag(&call.args, "add").unwrap_or(false) && self.model.is_some();
             let task = if add {
                 self.update(Message::AddSeveral(sources))
             } else {
@@ -86,7 +86,7 @@ pub impl App {
             return Task::none();
         }
         // beside the models open, as Add does, or in their place
-        let add = call.args.get("add").and_then(Value::as_bool).unwrap_or(false) && self.model.is_some();
+        let add = flag(&call.args, "add").unwrap_or(false) && self.model.is_some();
         let task = self.update(if add { Message::AddPicked(Some(crate::loaders::Source::File(path))) } else { Message::Open(path) });
         if let Status::Error(message) = &self.status {
             // A linked project with no accessible sources fails before a load task exists.
@@ -122,7 +122,7 @@ pub impl App {
             None if model.path.as_os_str().is_empty() => return Err("the model has no file; give a path".into()),
             None => {
                 let mut path = model.path.with_extension(default_ext);
-                if model.path.extension().is_some_and(|e| e.eq_ignore_ascii_case(default_ext)) {
+                if crate::loaders::has_extension(&model.path, &[default_ext]) {
                     let stem = model.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
                     path.set_file_name(format!("{stem}-viewer.{default_ext}"));
                 }
@@ -152,7 +152,7 @@ pub impl App {
             return Ok(crate::export::IfcSchema::Ifc4);
         };
         let schema = crate::export::IfcSchema::parse(name).ok_or_else(|| format!("unknown schema {name}: IFC4 or IFC4X3"))?;
-        if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("ifc")) {
+        if !crate::loaders::has_extension(path, &["ifc"]) {
             return Err("a schema is for a .ifc path".into());
         }
         Ok(schema)

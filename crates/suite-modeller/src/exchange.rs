@@ -29,12 +29,13 @@ fn step_text(model: &bim_core::Model, title: &str) -> Result<String, String> {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn step_task(model: bim_core::Model, title: String, folder: Option<PathBuf>) -> Task<Message> {
-    let mut dialog = rfd::AsyncFileDialog::new().set_title("Export").set_file_name(format!("{title}.step")).add_filter("STEP", &["step", "stp"]);
+    let mut dialog = crate::app::dialog_titled("Export").set_file_name(format!("{title}.step")).add_filter("STEP", &["step", "stp"]);
     if let Some(folder) = folder {
         dialog = dialog.set_directory(folder);
     }
-    Task::perform(
-        async move {
+    crate::app::ask(
+        dialog,
+        move |dialog| async move {
             let path = dialog.save_file().await?.path().to_path_buf();
             let (tx, rx) = iced::futures::channel::oneshot::channel();
             std::thread::spawn(move || {

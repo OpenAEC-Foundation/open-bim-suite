@@ -156,7 +156,7 @@ pub fn regroup(library: &mut Library, general: &Library, id: &str, group: System
 /// An id no system type of the library has: "own.timber-frame.1".
 fn fresh_id(library: &Library, group: SystemGroup) -> String {
     let group = group.name(bim_library::Lang::En).to_lowercase().replace(' ', "-");
-    (1..).map(|n| format!("own.{group}.{n}")).find(|id| library.system_type(id).is_none()).unwrap_or_default()
+    bim_library::first_free(1, |n| format!("own.{group}.{n}"), |id| library.system_type(id).is_some())
 }
 
 /// A type more of `group`: the first type of that group in `general`, with the materials it
@@ -212,13 +212,11 @@ fn pattern_label(pattern: Pattern, group: SystemGroup, l: Language) -> String {
 /// A layer's distance from the face in millimetres, to the hundredth (a membrane of 0.5 mm has
 /// its centre a quarter of a millimetre from its faces), the interior negative.
 pub fn distance(metres: f64, lang: bim_library::Lang) -> String {
-    let hundredths = (metres * 100_000.0).round() as i64;
-    let text = format!("{}{}.{:02}", if hundredths < 0 { "-" } else { "" }, hundredths.abs() / 100, hundredths.abs() % 100);
-    let text = text.trim_end_matches('0').trim_end_matches('.');
+    let text = crate::document::short_number(metres * 1000.0, 2);
     if lang.decimal_comma() {
         text.replace('.', ",")
     } else {
-        text.to_string()
+        text
     }
 }
 

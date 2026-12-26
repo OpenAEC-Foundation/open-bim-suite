@@ -282,7 +282,7 @@ fn register_task(_folder: PathBuf) -> Task<Message> {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn choose_folder() -> Task<Message> {
-    Task::perform(async { rfd::AsyncFileDialog::new().pick_folder().await.map(|f| f.path().to_path_buf()) }, |folder| Message::Docs(DocsMessage::Chosen(folder)))
+    crate::app::ask_path(rfd::AsyncFileDialog::new(), crate::app::Asked::Folder, |folder| Message::Docs(DocsMessage::Chosen(folder)))
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -1009,7 +1009,7 @@ pub impl App {
     fn docs_selected_links(&self) -> Vec<ElementLink> {
         let Some(model) = &self.model else { return Vec::new() };
         let file = model.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let ifcx = model.path.extension().is_some_and(|e| e.eq_ignore_ascii_case("ifcx"));
+        let ifcx = crate::loaders::has_extension(&model.path, &["ifcx"]);
         let elements = self.sel.items().iter().filter_map(|item| match item {
             Pickable::Element(id) => Some(*id),
             Pickable::Layer(_) => None,

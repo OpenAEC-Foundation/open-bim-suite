@@ -184,11 +184,39 @@ pub fn typed_number(text: &str) -> Option<f64> {
     text.trim().replace(',', ".").parse::<f64>().ok().filter(|v| v.is_finite())
 }
 
+/// A number with exactly `decimals` decimals, a half away from zero (12.5 is 13, as a person
+/// rounds it); never `-0`.
+pub fn fixed_number(v: impl Into<f64>, decimals: usize) -> String {
+    let v = v.into();
+    let scale = 10f64.powi(decimals as i32);
+    let rounded = (v * scale).round() / scale;
+    // (what is too large to scale has no decimals to round; `+ 0.0` makes a zero of a `-0`)
+    format!("{:.decimals$}", if rounded.is_finite() { rounded } else { v } + 0.0)
+}
+
+/// A written number without the zeros it does not need behind its point.
+pub fn without_zeros(figure: &str) -> &str {
+    if figure.contains('.') { figure.trim_end_matches('0').trim_end_matches('.') } else { figure }
+}
+
 /// A number with at most `decimals` decimals and no trailing zeros; never `-0`.
 pub fn short_number(v: f64, decimals: usize) -> String {
-    let s = format!("{v:.decimals$}");
-    let s = if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.') } else { &s };
-    if s == "-0" { "0".to_string() } else { s.to_string() }
+    without_zeros(&fixed_number(v, decimals)).to_string()
+}
+
+/// A length in metres with its unit: `2.50 m`.
+pub fn metres_text(metres: impl Into<f64>, decimals: usize) -> String {
+    format!("{} m", fixed_number(metres, decimals))
+}
+
+/// A length in metres as millimetres with their unit: `2500 mm`.
+pub fn millimetres_text(metres: impl Into<f64>, decimals: usize) -> String {
+    format!("{} mm", fixed_number(metres.into() * 1000.0, decimals))
+}
+
+/// A length in metres as a figure in millimetres, with a decimal where there is one: `12.5`.
+pub fn short_mm(metres: f64) -> String {
+    short_number(metres * 1000.0, 1)
 }
 
 /// An elevation as the user types it: metres, a comma or a point, an optional `m`; or
@@ -208,7 +236,7 @@ pub fn shown_mm(value: &str) -> String {
         return typed.to_string();
     }
     match value.trim().parse::<f64>() {
-        Ok(v) => format!("{}", (v * 10_000.0).round() / 10.0 + 0.0),
+        Ok(v) => short_mm(v),
         Err(_) => value.to_string(),
     }
 }
@@ -235,11 +263,4 @@ fn micrometres(z: f64) -> f64 {
     (z * 1e6).round() / 1e6
 }
 
-/// A UUID (version 8, RFC 9562) derived from `seed`: the same seed gives the same path.
-pub fn uuid(seed: &str) -> String {
-    let fnv = |offset: u64| seed.bytes().fold(offset, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3));
-    let (hi, lo) = (fnv(0xcbf2_9ce4_8422_2325), fnv(0x84222325_cbf29ce4));
-    let hi = (hi & !0xf000) | 0x8000; // version 8
-    let lo = (lo & !(0b11 << 62)) | (0b10 << 62); // variant RFC 9562
-    format!("{:08x}-{:04x}-{:04x}-{:04x}-{:012x}", hi >> 32, (hi >> 16) & 0xffff, hi & 0xffff, lo >> 48, lo & 0xffff_ffff_ffff)
-}
+pub use bim_library::uuid;

@@ -53,23 +53,13 @@ pub(crate) fn execute(cmd: &str, args: Value) -> Result<Value, String> {
         .collect::<Result<Vec<_>, _>>()?;
     let issues = request.issues.as_ref().map(confine).transpose()?;
     for (i, p) in reports.iter().enumerate() {
-        if !matches!(
-            p.extension()
-                .and_then(|s| s.to_str())
-                .unwrap_or_default()
-                .to_ascii_lowercase()
-                .as_str(),
-            "html" | "htm" | "json" | "csv" | "pdf" | "xlsx"
-        ) || reports[..i].contains(p)
+        if !crate::loaders::has_extension(p, &["html", "htm", "json", "csv", "pdf", "xlsx"]) || reports[..i].contains(p)
         {
             return Err(format!("invalid or repeated report path: {}", p.display()));
         }
     }
     if let Some(p) = &issues {
-        if !p
-            .extension()
-            .is_some_and(|s| s.eq_ignore_ascii_case("bcf") || s.eq_ignore_ascii_case("bcfzip"))
-        {
+        if !crate::loaders::has_extension(p, &["bcf", "bcfzip"]) {
             return Err("Expected .bcf or .bcfzip".into());
         }
     }

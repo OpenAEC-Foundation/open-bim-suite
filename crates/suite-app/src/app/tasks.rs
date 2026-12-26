@@ -70,25 +70,101 @@ pub fn load_task(sources: Vec<loaders::Source>, progress: Arc<loaders::Progress>
     .and_then(|read| Task::done(Message::Loaded(read)))
 }
 
+/// A dialog with a title, that starts in the work folder where there is one.
+pub fn dialog_titled(title: impl Into<String>) -> rfd::AsyncFileDialog {
+    let dialog = rfd::AsyncFileDialog::new().set_title(title);
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(work) = crate::ui::host_io::work_folder() {
+        return dialog.set_directory(work);
+    }
+    dialog
+}
+
+/// As [`dialog_titled`], started in the folder of `file` (see `dialog_folder`).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn dialog_beside(title: impl Into<String>, file: Option<&std::path::Path>) -> rfd::AsyncFileDialog {
+    let dialog = rfd::AsyncFileDialog::new().set_title(title);
+    match crate::ui::host_io::dialog_folder(file.and_then(std::path::Path::parent).map(PathBuf::from), crate::ui::host_io::work_folder()) {
+        Some(folder) => dialog.set_directory(folder),
+        None => dialog,
+    }
+}
+
+/// Every file dialog of the app: it belongs to the window, so it opens in front of it and not
+/// behind it. `work` asks with it and does what follows; `then` makes the message of the answer.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn ask<F, M>(dialog: rfd::AsyncFileDialog, work: impl FnOnce(rfd::AsyncFileDialog) -> F + Send + 'static, then: impl FnOnce(F::Output) -> M + Send + 'static) -> Task<M>
+where
+    F: std::future::Future + Send + 'static,
+    F::Output: Send + 'static,
+    M: Send + 'static,
+{
+    // (each step comes once; a `then` of a task could come more often)
+    let (mut dialog, mut rest) = (Some(dialog), Some((work, then)));
+    iced::window::latest()
+        .then(move |id| match (dialog.take(), id) {
+            (Some(dialog), Some(id)) => iced::window::run(id, move |window| dialog.set_parent(window)),
+            (Some(dialog), None) => Task::done(dialog),
+            (None, _) => Task::none(),
+        })
+        .then(move |dialog| match rest.take() {
+            Some((work, then)) => Task::perform(work(dialog), then),
+            None => Task::none(),
+        })
+}
+
+/// In the browser: its own file picker.
+#[cfg(target_arch = "wasm32")]
+pub fn ask<F, M>(dialog: rfd::AsyncFileDialog, work: impl FnOnce(rfd::AsyncFileDialog) -> F + 'static, then: impl FnOnce(F::Output) -> M + 'static) -> Task<M>
+where
+    F: std::future::Future + 'static,
+    F::Output: 'static,
+    M: 'static,
+{
+    Task::perform(work(dialog), then)
+}
+
+/// What [`ask_path`] asks for.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Asked {
+    /// A file to open.
+    Open,
+    /// Where to save a file.
+    Save,
+    /// A folder.
+    Folder,
+}
+
+/// Asks for a path alone (see [`ask`]); none when the dialog is closed.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn ask_path<M: Send + 'static>(dialog: rfd::AsyncFileDialog, asked: Asked, then: impl FnOnce(Option<PathBuf>) -> M + Send + 'static) -> Task<M> {
+    ask(
+        dialog,
+        move |dialog| async move {
+            let file = match asked {
+                Asked::Open => dialog.pick_file().await,
+                Asked::Save => dialog.save_file().await,
+                Asked::Folder => dialog.pick_folder().await,
+            };
+            file.map(|f| f.path().to_path_buf())
+        },
+        then,
+    )
+}
+
 /// Asks for a model file: the native dialog on the desktop, the browser's file picker on the web
 /// (which hands over the bytes, not a path).
 pub fn pick_model_task(add: bool) -> Task<Message> {
     let mut exts = loaders::supported_extensions();
     exts.sort_unstable();
-    Task::perform(
-        async move {
-            // a scan project file opens as the scans it lists
-            #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
-            exts.push(crate::app::kinds::pointcloud::base::PROJECT_EXTENSION);
-            let dialog = rfd::AsyncFileDialog::new()
-                .set_title(if add { "Add 3D model" } else { "Open 3D model" })
-                .add_filter("3D models", &exts)
-                .add_filter("All files", &["*"]);
-            #[cfg(not(target_arch = "wasm32"))]
-            let dialog = match crate::ui::host_io::work_folder() {
-                Some(work) => dialog.set_directory(work),
-                None => dialog,
-            };
+    // a scan project file opens as the scans it lists
+    #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+    exts.push(crate::app::kinds::pointcloud::base::PROJECT_EXTENSION);
+    let dialog = dialog_titled(if add { "Add 3D model" } else { "Open 3D model" }).add_filter("3D models", &exts).add_filter("All files", &["*"]);
+    ask(
+        dialog,
+        move |dialog| async move {
             // adding: several files at once
             let files = if add { dialog.pick_files().await.unwrap_or_default() } else { dialog.pick_file().await.into_iter().collect() };
             let mut sources = Vec::new();
@@ -112,17 +188,7 @@ pub fn pick_model_task(add: bool) -> Task<Message> {
 pub fn pick_folder_task() -> Task<Message> {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        Task::perform(
-            async move {
-                let dialog = rfd::AsyncFileDialog::new().set_title("Open model folder");
-                let dialog = match crate::ui::host_io::work_folder() {
-                    Some(work) => dialog.set_directory(work),
-                    None => dialog,
-                };
-                dialog.pick_folder().await.map(|f| loaders::Source::File(f.path().to_path_buf()))
-            },
-            Message::Picked,
-        )
+        ask_path(dialog_titled("Open model folder"), Asked::Folder, |folder| Message::Picked(folder.map(loaders::Source::File)))
     }
     #[cfg(target_arch = "wasm32")]
     Task::none()
@@ -141,11 +207,8 @@ fn save_name(model: &Model) -> String {
 #[cfg(not(target_arch = "wasm32"))]
 pub fn build_film_dialog_task(model: &Model) -> Task<Message> {
     let name = model.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "model".into());
-    let mut dialog = rfd::AsyncFileDialog::new().set_title("Build film").set_file_name(format!("{name}.mp4")).add_filter("Video (MP4)", &["mp4"]).add_filter("USD", &["usda"]);
-    if let Some(dir) = crate::ui::host_io::dialog_folder(model.path.parent().map(PathBuf::from), crate::ui::host_io::work_folder()) {
-        dialog = dialog.set_directory(dir);
-    }
-    Task::perform(async move { dialog.save_file().await.map(|f| f.path().to_path_buf()) }, Message::BuildFilmPicked)
+    let dialog = dialog_beside("Build film", Some(&model.path)).set_file_name(format!("{name}.mp4")).add_filter("Video (MP4)", &["mp4"]).add_filter("USD", &["usda"]);
+    ask_path(dialog, Asked::Save, Message::BuildFilmPicked)
 }
 
 /// Asks where to write the film of the agents at work.
@@ -153,11 +216,8 @@ pub fn build_film_dialog_task(model: &Model) -> Task<Message> {
 pub fn crew_film_dialog_task(model: Option<&Model>) -> Task<Message> {
     let picked = |path| Message::Crew(crate::app::common::crew::CrewMessage::FilmPicked(path));
     let name = model.and_then(|m| m.path.file_stem()).map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "agents".into());
-    let mut dialog = rfd::AsyncFileDialog::new().set_title("Film").set_file_name(format!("{name}.mp4")).add_filter("Video (MP4)", &["mp4"]);
-    if let Some(dir) = crate::ui::host_io::dialog_folder(model.and_then(|m| m.path.parent()).map(PathBuf::from), crate::ui::host_io::work_folder()) {
-        dialog = dialog.set_directory(dir);
-    }
-    Task::perform(async move { dialog.save_file().await.map(|f| f.path().to_path_buf()) }, picked)
+    let dialog = dialog_beside("Film", model.map(|m| m.path.as_path())).set_file_name(format!("{name}.mp4")).add_filter("Video (MP4)", &["mp4"]);
+    ask_path(dialog, Asked::Save, picked)
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -169,11 +229,8 @@ pub fn crew_film_dialog_task(_model: Option<&Model>) -> Task<Message> {
 #[cfg(not(target_arch = "wasm32"))]
 pub fn render_dialog_task(model: &Model) -> Task<Message> {
     let name = model.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "model".into());
-    let mut dialog = rfd::AsyncFileDialog::new().set_title("Render").set_file_name(format!("{name}.png")).add_filter("PNG", &["png"]);
-    if let Some(dir) = crate::ui::host_io::dialog_folder(model.path.parent().map(PathBuf::from), crate::ui::host_io::work_folder()) {
-        dialog = dialog.set_directory(dir);
-    }
-    Task::perform(async move { dialog.save_file().await.map(|f| f.path().to_path_buf()) }, Message::RenderPicked)
+    let dialog = dialog_beside("Render", Some(&model.path)).set_file_name(format!("{name}.png")).add_filter("PNG", &["png"]);
+    ask_path(dialog, Asked::Save, Message::RenderPicked)
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -232,14 +289,11 @@ pub fn build_film_task(_model: Arc<Model>, _path: PathBuf) -> Task<Message> {
 pub fn save_dialog_task(model: &Model) -> Task<Message> {
     // several models open: this writes them as one model; the project file keeps them apart
     let title = if model.format == "Multiple models" { "Save all models as one merged model (Save project keeps them apart)" } else { "Save as" };
-    let mut dialog = rfd::AsyncFileDialog::new().set_title(title).set_file_name(save_name(model));
-    if let Some(dir) = crate::ui::host_io::dialog_folder(model.path.parent().map(PathBuf::from), crate::ui::host_io::work_folder()) {
-        dialog = dialog.set_directory(dir);
-    }
+    let mut dialog = dialog_beside(title, Some(&model.path)).set_file_name(save_name(model));
     for w in &export::registry() {
         dialog = dialog.add_filter(w.name(), w.extensions());
     }
-    Task::perform(async move { dialog.save_file().await.map(|f| f.path().to_path_buf()) }, Message::SavePicked)
+    ask_path(dialog, Asked::Save, Message::SavePicked)
 }
 
 /// The browser has no save dialog: the file goes to the downloads.
@@ -257,12 +311,8 @@ fn ifc_name(model: &Model) -> String {
 /// Asks where to save the model as a `.ifc` in `schema` (the dialog shows that schema's name).
 #[cfg(not(target_arch = "wasm32"))]
 pub fn ifc_dialog_task(model: &Model, schema: export::IfcSchema) -> Task<Message> {
-    let mut dialog = rfd::AsyncFileDialog::new().set_title(format!("Export {}", schema.label())).set_file_name(ifc_name(model));
-    if let Some(dir) = crate::ui::host_io::dialog_folder(model.path.parent().map(PathBuf::from), crate::ui::host_io::work_folder()) {
-        dialog = dialog.set_directory(dir);
-    }
-    dialog = dialog.add_filter(schema.label(), &["ifc"]);
-    Task::perform(async move { dialog.save_file().await.map(|f| f.path().to_path_buf()) }, Message::SavePicked)
+    let dialog = dialog_beside(format!("Export {}", schema.label()), Some(&model.path)).set_file_name(ifc_name(model)).add_filter(schema.label(), &["ifc"]);
+    ask_path(dialog, Asked::Save, Message::SavePicked)
 }
 
 /// The browser: the `.ifc` goes to the downloads.
@@ -278,7 +328,7 @@ pub type OpenedFile = Arc<std::sync::Mutex<Option<export::ifcx_keep::Opened>>>;
 /// from (`opened`), which keeps what others wrote in it.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn write_model(opened: &OpenedFile, model: Arc<Model>, document: Document, path: &std::path::Path, replace: bool, ifc: export::IfcSchema) -> Result<(), String> {
-    if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("ifcx")) {
+    if !crate::loaders::has_extension(&path, &["ifcx"]) {
         return export::save_schema(&model, &document, path, replace, ifc);
     }
     let mut opened = opened.lock().unwrap_or_else(|e| e.into_inner());
@@ -346,7 +396,7 @@ pub fn save_task(opened: OpenedFile, model: Arc<Model>, document: Document, path
             crate::ui::host_io::next_frame().await;
             let start = Instant::now();
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            let ifcx = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("ifcx"));
+            let ifcx = crate::loaders::has_extension(&path, &["ifcx"]);
             let (bytes, saved) = if ifcx {
                 let from = opened.lock().unwrap_or_else(|e| e.into_inner()).clone();
                 export::ifcx_keep::bytes(from.as_ref(), model, document, &name).map_err(refused_text)?
@@ -371,24 +421,29 @@ pub fn save_task(opened: OpenedFile, model: Arc<Model>, document: Document, path
 #[cfg(not(target_arch = "wasm32"))]
 pub fn source_archive_task(extract: bool) -> Task<Message> {
     let l = crate::app::generated_language();
-    Task::perform(async move {
-        let dialog = rfd::AsyncFileDialog::new();
-        let dialog = if extract {
-            dialog.set_title(l.text("Bron-IFCX openen", "Open source IFCX")).add_filter("IFCX", &["ifcx"])
-        } else {
-            dialog.set_title(l.text("Bronbestand kiezen voor volledig archief", "Select the file to archive")).add_filter("RVT / RFA", &["rvt", "rfa"])
-        };
-        let input = dialog.pick_file().await?.path().to_path_buf();
-        let stem = input.file_stem()?.to_string_lossy();
-        let mut dest = rfd::AsyncFileDialog::new();
-        if let Some(dir) = input.parent() { dest = dest.set_directory(dir); }
-        let dest = if extract {
-            dest.set_title(l.text("Origineel uitpakken als nieuw bestand", "Extract original to a new file")).set_file_name(format!("{}.rvt",stem.trim_end_matches(".source")))
-                .add_filter("RVT",&["rvt"]).add_filter("RFA",&["rfa"])
-        } else {
-            dest.set_title(l.text("Bron-IFCX inclusief volledig origineel", "Save source IFCX with original")).set_file_name(format!("{stem}.source.ifcx")).add_filter("IFCX",&["ifcx"])
-        };
-        let output = dest.save_file().await?.path().to_path_buf();
+    let dialog = if extract {
+        dialog_titled(l.text("Bron-IFCX openen", "Open source IFCX")).add_filter("IFCX", &["ifcx"])
+    } else {
+        dialog_titled(l.text("Bronbestand kiezen voor volledig archief", "Select the file to archive")).add_filter("RVT / RFA", &["rvt", "rfa"])
+    };
+    ask_path(dialog, Asked::Open, move |input| input).then(move |input| match input {
+        Some(input) => source_archive_to(input, extract, l),
+        None => Task::done(Message::SourceFinished(None)),
+    })
+}
+
+/// Asks where what is made of `input` goes, beside it, and makes it there.
+#[cfg(not(target_arch = "wasm32"))]
+fn source_archive_to(input: PathBuf, extract: bool, l: Language) -> Task<Message> {
+    let stem = input.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let dialog = if extract {
+        dialog_beside(l.text("Origineel uitpakken als nieuw bestand", "Extract original to a new file"), Some(&input)).set_file_name(format!("{}.rvt",stem.trim_end_matches(".source")))
+            .add_filter("RVT",&["rvt"]).add_filter("RFA",&["rfa"])
+    } else {
+        dialog_beside(l.text("Bron-IFCX inclusief volledig origineel", "Save source IFCX with original"), Some(&input)).set_file_name(format!("{stem}.source.ifcx")).add_filter("IFCX",&["ifcx"])
+    };
+    ask(dialog, move |dialog| async move {
+        let output = dialog.save_file().await?.path().to_path_buf();
         let (tx, rx) = iced::futures::channel::oneshot::channel();
         std::thread::spawn(move || {
             let result = if extract { export::source::unpack(&input,&output) } else { export::source::pack(&input,&output) };

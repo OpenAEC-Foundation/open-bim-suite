@@ -731,11 +731,7 @@ impl canvas::Program<Message> for SheetDrawing {
         let dark = |p: [f32; 2]| {
             sheet.fills.iter().any(|f| {
                 let c = if f.color == [0, 0, 0] { [ink.r, ink.g, ink.b] } else { f.color.map(|v| f32::from(v) / 255.0) };
-                let crossings: usize = f.loops.iter().map(|l| (0..l.len()).filter(|&k| {
-                    let (a, b) = (l[k], l[(k + 1) % l.len()]);
-                    (a[1] > p[1]) != (b[1] > p[1]) && p[0] < a[0] + (p[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0])
-                }).count()).sum();
-                crossings % 2 == 1 && 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2] < 0.4
+                0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2] < 0.4 && bim_core::predicates::in_loops(&f.loops, p)
             })
         };
         for t in &sheet.texts {

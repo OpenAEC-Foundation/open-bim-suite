@@ -74,7 +74,7 @@ pub fn loading_card<'a>(
     let mono = openaec_ui::fonts::MONO;
     let (phase, in_phase) = progress.get();
     let elapsed = since.elapsed().as_secs_f32();
-    let ext = std::path::Path::new(file).extension().map(|e| e.to_string_lossy().to_uppercase()).unwrap_or_default();
+    let ext = loaders::extension(file).to_uppercase();
     let slow = matches!(ext.as_str(), "RVT" | "RFA");
     let fraction = match progress.part() {
         Some(done) => step_fraction(phase, done),

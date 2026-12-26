@@ -252,8 +252,8 @@ fn convert(records: Records) -> Result<(Loaded, Stats), String> {
         if let Some(level) = record.story.and_then(|s| names.get(&s)) {
             props.insert("level".into(), level.clone().into());
         }
-        props.insert("Bottom elevation".into(), format!("{:.0} mm", z.0 * 1000.0).into());
-        props.insert("Top elevation".into(), format!("{:.0} mm", z.1 * 1000.0).into());
+        props.insert("Bottom elevation".into(), crate::document::millimetres_text(z.0, 0).into());
+        props.insert("Top elevation".into(), crate::document::millimetres_text(z.1, 0).into());
         layer.props.push((next_id, serde_json::Value::Object(props).to_string()));
         true
     };
@@ -337,7 +337,7 @@ fn convert(records: Records) -> Result<(Loaded, Stats), String> {
                 props.insert("category".into(), "Opening".into());
                 props.insert("Type".into(), (if door { "Door" } else { "Window" }).into());
                 props.insert("Size".into(), format!("{:.0} × {:.0} mm", o.width * 1000.0, o.height * 1000.0).into());
-                props.insert("Sill".into(), format!("{:.0} mm", o.sill * 1000.0).into());
+                props.insert("Sill".into(), crate::document::millimetres_text(o.sill, 0).into());
                 props.insert("Wall".into(), wall_name.clone().into());
                 let element = Record { guid, story: record.story, top_link: None, segment: None, openings: Vec::new(), cache: None, data: Vec::new() };
                 if add(&mut openings, &element, (low, high), &|layer| push_prism(layer, &prism), props) {
@@ -561,7 +561,7 @@ fn convert(records: Records) -> Result<(Loaded, Stats), String> {
         props.insert("Name".into(), (if f.id.is_empty() { "Roof" } else { &f.id }).into());
         props.insert("category".into(), "Roof".into());
         props.insert("Pitch".into(), format!("{:.2}°", f.pitch).into());
-        props.insert("Thickness".into(), format!("{:.0} mm", f.thickness * 1000.0).into());
+        props.insert("Thickness".into(), crate::document::millimetres_text(f.thickness, 0).into());
         if add(&mut roofs, record, z, &|layer| push_solid(layer, &polygon.contours, &|p| planes.bottom(p), &|p| planes.top(p)), props) {
             let (x, y) = (range(&mut points().map(|p| p[0])), range(&mut points().map(|p| p[1])));
             stats.roofs.push(RoofOut { name: f.id, pitch: f.pitch, thickness: f.thickness, x, y, z });
@@ -787,7 +787,7 @@ fn convert(records: Records) -> Result<(Loaded, Stats), String> {
                 level: record.story.and_then(|story| names.get(&story).cloned()),
                 extra: vec![
                     ("Area".into(), format!("{area:.2} m² (computed)")),
-                    ("Height".into(), format!("{:.0} mm", (top - bottom) * 1000.0)),
+                    ("Height".into(), crate::document::millimetres_text(top - bottom, 0)),
                 ],
             });
             stats.zones.push(ZoneOut { number, name, linked, holes: polygon.contours.len() - 1, z: (bottom, top), x: range(0), y: range(1), area });
@@ -876,7 +876,7 @@ fn convert(records: Records) -> Result<(Loaded, Stats), String> {
         props.insert("Name".into(), (if f.id.is_empty() { "Stair" } else { &f.id }).into());
         props.insert("category".into(), "Stair".into());
         props.insert("Risers".into(), format!("{} × {:.1} mm", f.risers, f.riser * 1000.0).into());
-        props.insert("Going".into(), format!("{:.1} mm", f.going * 1000.0).into());
+        props.insert("Going".into(), crate::document::millimetres_text(f.going, 1).into());
         let top = bottom + f.height;
         if add(&mut stairs, record, (bottom, top), &|layer| blocks.iter().fold(false, |any, b| push_prism(layer, b) | any), props) {
             let [x, y, _] = ranges(scheme.treads.iter().flat_map(|t| t[0].iter()).map(|p| {
@@ -918,7 +918,7 @@ fn convert(records: Records) -> Result<(Loaded, Stats), String> {
         props.insert("Name".into(), name.clone().into());
         props.insert("category".into(), "Railing".into());
         if let Some(h) = height {
-            props.insert("Height".into(), format!("{:.0} mm", h * 1000.0).into());
+            props.insert("Height".into(), crate::document::millimetres_text(h, 0).into());
         } else {
             props.insert("Body".into(), "its bounding box (no segment that reads)".into());
         }

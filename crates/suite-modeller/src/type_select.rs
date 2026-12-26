@@ -165,12 +165,12 @@ pub struct TypeField {
 
 /// "<name> 2", or with the next number when a name of `taken` is that.
 pub(crate) fn copy_name(name: &str, taken: &[String]) -> String {
-    (2..).map(|n| format!("{name} {n}")).find(|c| !taken.contains(c)).unwrap_or_default()
+    bim_library::first_free(2, |n| format!("{name} {n}"), |copy| taken.iter().any(|t| t == copy))
 }
 
 /// An id of the form "own.<kind>.<n>" that `exists` does not know.
 fn own_id(kind: &str, exists: impl Fn(&str) -> bool) -> String {
-    (1..).map(|n| format!("own.{kind}.{n}")).find(|id| !exists(id)).unwrap_or_default()
+    bim_library::first_free(1, |n| format!("own.{kind}.{n}"), exists)
 }
 
 /// What a message of the Library says to open `item` of the project's library.

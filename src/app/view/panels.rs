@@ -573,7 +573,7 @@ pub impl App {
                             "number" => {
                                 let spec = data["definitions"][&id]["spec"].as_str().unwrap_or_default();
                                 let n = value.as_f64().unwrap_or_default();
-                                if spec.contains(":length-") && data["units"]["length"] == "ft" {format!("{:.2} mm", n * 304.8)}
+                                if spec.contains(":length-") && data["units"]["length"] == "ft" {format!("{} mm", crate::document::fixed_number(n * 304.8, 2))}
                                 else if spec.contains(":angle-") && data["units"]["angle"] == "rad" {format!("{:.2}°",n.to_degrees())}
                                 else { value.to_string() }
                             },
@@ -621,7 +621,7 @@ pub impl App {
                     let v = if is_min { s.min[axis] } else { s.max[axis] };
                     let percent = ((v - r.min[axis]) / span * 100.0).clamp(0.0, 100.0);
                     let label = format!("{name} {}", if is_min { "min" } else { "max" });
-                    content = content.push(w::slider_row(look, &label, 0.0..=100.0, 0.1, percent, move |v| Message::SectionSlider(axis, is_min, v), &format!("{v:.2} m")));
+                    content = content.push(w::slider_row(look, &label, 0.0..=100.0, 0.1, percent, move |v| Message::SectionSlider(axis, is_min, v), &crate::document::metres_text(v, 2)));
                 }
             }
             let degrees = s.turn.to_degrees();
@@ -638,7 +638,7 @@ pub impl App {
             content = content
                 .push(section(l.text("Doorsnedevlak", "Section plane")))
                 .push(prop(l.text("Normaal", "Normal"), format!("{:.2}, {:.2}, {:.2}", n.x, n.y, n.z)))
-                .push(w::slider_row(look, l.text("Positie", "Position"), 0.0..=100.0, 0.1, percent, Message::PlaneSlider, &format!("{:.2} m", plane.offset)))
+                .push(w::slider_row(look, l.text("Positie", "Position"), 0.0..=100.0, 0.1, percent, Message::PlaneSlider, &crate::document::metres_text(plane.offset, 2)))
                 .push(rule::horizontal(1));
         }
 

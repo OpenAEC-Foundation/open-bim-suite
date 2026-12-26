@@ -40,7 +40,7 @@ pub fn change(library: &mut Library, id: &str, change: impl FnOnce(&mut BuildUp)
 
 /// An id no build-up of the library has: "own.wall.1".
 fn fresh_id(library: &Library, role: Role) -> String {
-    (1..).map(|n| format!("own.{}.{n}", role.name().to_lowercase())).find(|id| library.buildup(id).is_none()).unwrap_or_default()
+    bim_library::first_free(1, |n| format!("own.{}.{n}", role.name().to_lowercase()), |id| library.buildup(id).is_some())
 }
 
 pub use suite_app::app::common::own_buildups::one_layer;
