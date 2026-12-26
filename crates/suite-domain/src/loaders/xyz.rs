@@ -1,7 +1,7 @@
 //! ASCII point clouds: XYZ text files (`.xyz`, `.txt`, `.csv`, `.asc`) and Leica PTS (`.pts`).
 //! One point per line: X Y Z, then optional colour (R G B in 0..255, 0..1 or 16 bits), intensity
-//! and classification columns, separated by spaces, tabs, commas or semicolons (then with decimal
-//! commas). A header line naming the columns (`X,Y,Z,R,G,B`, also CloudCompare's `//X,Y,Z`) is
+//! and classification columns, separated by spaces, tabs, commas or semicolons; numbers may have
+//! a decimal comma where commas do not separate the columns. A header line naming the columns (`X,Y,Z,R,G,B`, also CloudCompare's `//X,Y,Z`) is
 //! followed; without one the colour columns are found from their values. `#` and `//` lines are
 //! comments. PTS files start with their point count, and each count line starts a scan, a layer
 //! of its own; their columns are X Y Z, intensity, R G B.
@@ -76,10 +76,22 @@ const SAMPLE: usize = 2000;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Delimiter {
+    /// Spaces or tabs, with decimal commas allowed.
     Whitespace,
     Comma,
     /// Semicolons, with decimal commas allowed.
     Semicolon,
+}
+
+/// The delimiter of a line of text.
+fn delimiter_of(text: &str) -> Delimiter {
+    // `155000,25 463000,75 1,5`: numbers parted by spaces, each with a decimal comma
+    let spaced = || text.split_ascii_whitespace().count() >= 3 && text.split_ascii_whitespace().all(|f| number(f, Delimiter::Whitespace).is_some());
+    match (text.contains(';'), text.contains(',')) {
+        (true, _) => Delimiter::Semicolon,
+        (false, true) if !spaced() => Delimiter::Comma,
+        _ => Delimiter::Whitespace,
+    }
 }
 
 /// Splits `line` into `out`, returning the number of fields (also those beyond `out`).
@@ -102,7 +114,7 @@ fn split<'a>(line: &'a str, delimiter: Delimiter, out: &mut [&'a str; FIELDS]) -
 fn number(field: &str, delimiter: Delimiter) -> Option<f64> {
     match field.parse::<f64>() {
         Ok(v) => Some(v),
-        Err(_) if delimiter == Delimiter::Semicolon && field.contains(',') => field.replace(',', ".").parse().ok(),
+        Err(_) if delimiter != Delimiter::Comma && field.contains(',') && !field.ends_with(',') => field.replace(',', ".").parse().ok(),
         Err(_) => None,
     }
 }
@@ -247,11 +259,7 @@ fn layout(data: &[u8], pts: bool) -> Result<Layout, String> {
             Line::Text(t) => t,
         };
         content += 1;
-        let d = *delimiter.get_or_insert_with(|| match (text.contains(';'), text.contains(',')) {
-            (true, _) => Delimiter::Semicolon,
-            (false, true) => Delimiter::Comma,
-            _ => Delimiter::Whitespace,
-        });
+        let d = *delimiter.get_or_insert_with(|| delimiter_of(text));
         let n = split(text, d, &mut fields);
         // a count line (PTS, and some XYZ writers)
         if n == 1 && fields[0].parse::<u64>().is_ok() {
@@ -442,7 +450,8 @@ fn read(data: &[u8], stem: &str, pts: bool, max: usize) -> Result<(Vec<Layer>, V
         let lit = layout.intensity.map_or(255, |(k, range)| grey(get(k).unwrap_or(range.0), range)[0]);
         cloud.push_lit(layer, [x, y, z], color, lit);
     }
-    if total == 0 {
+    // (lines of `nan nan nan` are points without a place)
+    if total == 0 || cloud.kept() == 0 {
         return Err("no points".into());
     }
     let format = if pts { "PTS" } else { "XYZ" };
@@ -516,6 +525,37 @@ mod tests {
         let model = load("cc.txt", "//X;Y;Z;R;G;B\n1,5;2;3;10;20;30\n2;2;3;10;20;30\n").unwrap();
         assert_eq!(&model.layers[0].positions[..3], &[1.5, 2.0, 3.0]);
         assert_eq!(model.layers[0].colors.as_ref().unwrap()[0], [10, 20, 30, 255]);
+    }
+
+    #[test]
+    fn numbers_with_a_decimal_comma_between_spaces() {
+        for text in ["155000,25 463000,75 1,5\n155001,25 463000,75 1,6\n", "155000,25\t463000,75\t1,5\n155001,25\t463000,75\t1,6\n", "X Y Z\n155000,25 463000,75 1,5\n155001,25 463000,75 1,6\n"] {
+            let model = load("survey.txt", text).unwrap();
+            assert_eq!(model.point_count(), 2, "{text}");
+            assert_eq!(&model.layers[0].positions[..3], &[0.25, 0.75, 0.5], "{text}");
+        }
+        // commas with a space behind them part the columns
+        assert_eq!(load("a.csv", "1, 2, 3\n4, 5, 6\n").unwrap().layers[0].positions, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+    }
+
+    #[test]
+    fn clouds_of_no_point_and_of_one() {
+        for text in ["", "\n\n", "# a comment\n", "0\n", "nan nan nan\n", "X Y Z\n"] {
+            assert!(load("none.xyz", text).is_err(), "{text:?}");
+        }
+        let one = load("one.xyz", "155000.5 463000.5 2").unwrap();
+        assert_eq!((one.point_count(), &one.layers[0].positions[..]), (1, &[0.5, 0.5, 0.0][..]));
+    }
+
+    #[test]
+    fn a_damaged_file_never_panics() {
+        for seed in ["X;Y;Z;R;G;B\n1,5;2;3;10;20;30\n2;2;3;10;20;30\n", "2\n0 0 0 -2048 255 0 0\n1 0 0 2047 255 0 0\n1\n5 5 5 0 0 0 255\n"] {
+            for pts in [false, true] {
+                crate::loaders::damage::assert_robust("XYZ", seed.as_bytes(), |bytes| {
+                    let _ = read(bytes, "s", pts, 100);
+                });
+            }
+        }
     }
 
     #[test]

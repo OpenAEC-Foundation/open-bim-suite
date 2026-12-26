@@ -19,6 +19,8 @@ pub struct Cloud {
     stride: u64,
     seen: u64,
     origin: Option<[f64; 3]>,
+    /// Whether a point has been placed from the origin: from then on it cannot change.
+    placed: bool,
     layers: Vec<Layer>,
     keys: HashMap<u32, usize>,
 }
@@ -27,11 +29,12 @@ impl Cloud {
     /// For a file of `total` points, of which at most `max` are kept.
     pub fn new(total: u64, max: usize) -> Self {
         let stride = total.div_ceil(max.max(1) as u64).max(1);
-        Self { stride, seen: 0, origin: None, layers: Vec::new(), keys: HashMap::new() }
+        Self { stride, seen: 0, origin: None, placed: false, layers: Vec::new(), keys: HashMap::new() }
     }
 
     /// Takes the local origin from `min`, the low corner of the cloud as the file tells it,
-    /// rather than from the first point.
+    /// rather than from the first point. A corner far from the first point (a header without its
+    /// bounds, or with wrong ones) is not used: the points would lose their millimetres.
     pub fn anchor(&mut self, min: [f64; 3]) {
         if min.iter().all(|v| v.is_finite()) {
             self.origin = Some(origin_for(min));
@@ -65,7 +68,10 @@ impl Cloud {
         if !p.iter().all(|v| v.is_finite()) {
             return;
         }
-        let origin = *self.origin.get_or_insert_with(|| origin_for(p));
+        if !std::mem::replace(&mut self.placed, true) {
+            self.origin = self.origin.filter(|o| (0..3).all(|k| (p[k] - o[k]).abs() <= FAR)).or(Some(origin_for(p)));
+        }
+        let origin = self.origin.unwrap_or_default();
         let layer = &mut self.layers[layer];
         layer.positions.extend((0..3).map(|k| (p[k] - origin[k]) as f32));
         if let Some(colors) = layer.colors.as_mut() {
@@ -208,6 +214,26 @@ pub fn origin_of(info: &[(String, String)]) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_corner_that_is_not_the_clouds_does_not_cost_the_millimetres() {
+        let at = |corner: [f64; 3]| {
+            let mut cloud = Cloud::new(1, 4);
+            cloud.anchor(corner);
+            let layer = cloud.layer(0, Layer::default);
+            cloud.push(layer, [155_000.001, 463_000.002, 1.5], [0; 3]);
+            let origin = origin_of(&cloud.info("LAS", 1)).unwrap().to_string();
+            (origin, cloud.into_layers(false).remove(0).positions)
+        };
+        // the corner the file tells, near its points
+        assert_eq!(at([154_990.5, 462_990.5, 0.0]).0, "154990, 462990, 0");
+        // a header without bounds, and one with those of another place
+        for corner in [[0.0; 3], [f64::MAX, f64::MAX, f64::MAX], [5.0, 52.0, 0.0]] {
+            let (origin, p) = at(corner);
+            assert_eq!(origin, "155000, 463000, 1", "{corner:?}");
+            assert!((p[0] - 0.001).abs() < 1e-6 && (p[1] - 0.002).abs() < 1e-6 && p[2] == 0.5, "{p:?}");
+        }
+    }
 
     #[test]
     fn thins_out_evenly_and_moves_far_points() {

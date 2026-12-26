@@ -1,6 +1,7 @@
 //! ESRI ASCII grids (`.asc` that start with `ncols`), as elevation models are handed out
 //! (AHN, Copernicus, national mapping agencies): a terrain mesh of two triangles per cell between
-//! cell centres, cells with the `NODATA_value` left out, smooth normals. A grid of more than
+//! cell centres, cells with the `NODATA_value` (-9999 when the header has none, as the format
+//! says) left out, smooth normals. Numbers may have a decimal comma. A grid of more than
 //! [`MAX_CELLS`] cells is sampled every n-th row and column. Coordinates are moved to a local
 //! origin at the low corner of the grid; the origin is in the project information. Read by the
 //! XYZ loader, which owns the `.asc` extension.
@@ -17,6 +18,11 @@ pub fn is_grid(data: &[u8]) -> bool {
     String::from_utf8_lossy(start).trim_start_matches('\u{feff}').trim_start().get(..5).is_some_and(|w| w.eq_ignore_ascii_case("ncols"))
 }
 
+/// A number, with a decimal point or comma.
+fn number_of(word: &str) -> Option<f64> {
+    word.parse().ok().or_else(|| word.contains(',').then(|| word.replace(',', ".").parse().ok()).flatten())
+}
+
 /// Reads the grid: the terrain layer and the project information.
 pub fn read(data: &[u8], stem: &str, max_cells: usize) -> Result<(Vec<Layer>, Vec<(String, String)>), String> {
     let text = String::from_utf8_lossy(data);
@@ -27,12 +33,12 @@ pub fn read(data: &[u8], stem: &str, max_cells: usize) -> Result<(Vec<Layer>, Ve
     let mut first_value = None;
     // the header: keyword value pairs, until the first number
     while let Some(w) = words.next() {
-        if w.parse::<f64>().is_ok() {
+        if number_of(w).is_some() {
             first_value = Some(w);
             break;
         }
         let value = words.next().ok_or("ESRI grid: incomplete header")?;
-        let number = || value.parse::<f64>().map_err(|_| format!("ESRI grid: bad {w} {value}"));
+        let number = || number_of(value).ok_or_else(|| format!("ESRI grid: bad {w} {value}"));
         match w.to_ascii_lowercase().as_str() {
             "ncols" => ncols = number()? as usize,
             "nrows" => nrows = number()? as usize,
@@ -51,14 +57,15 @@ pub fn read(data: &[u8], stem: &str, max_cells: usize) -> Result<(Vec<Layer>, Ve
     if ncols < 2 || nrows < 2 || !(x0.is_finite() && y0.is_finite() && dx > 0.0 && dy > 0.0) {
         return Err("ESRI grid: header without ncols, nrows, corner and cell size".into());
     }
-    let values: Vec<f32> = first_value.into_iter().chain(words).take(ncols * nrows).map(|v| v.parse::<f64>().unwrap_or(f64::NAN) as f32).collect();
-    if values.len() < ncols * nrows {
-        return Err(format!("ESRI grid: {} of {} values", values.len(), ncols * nrows));
+    let cells = ncols.saturating_mul(nrows);
+    let values: Vec<f32> = first_value.into_iter().chain(words).take(cells).map(|v| number_of(v).unwrap_or(f64::NAN) as f32).collect();
+    if values.len() < cells {
+        return Err(format!("ESRI grid: {} of {cells} values", values.len()));
     }
-    let nodata = nodata.map(|v| v as f32);
-    let valid = |v: f32| v.is_finite() && Some(v) != nodata;
+    let nodata = nodata.unwrap_or(-9999.0) as f32;
+    let valid = |v: f32| v.is_finite() && v != nodata;
     // every n-th row and column for large grids
-    let step = (((ncols * nrows) as f64 / max_cells.max(1) as f64).sqrt().ceil() as usize).max(1);
+    let step = ((cells as f64 / max_cells.max(1) as f64).sqrt().ceil() as usize).max(1);
     let (cols, rows) = ((ncols - 1) / step + 1, (nrows - 1) / step + 1);
     // the first cell centre (rows run from the top down)
     let (cx, cy) = if center { (x0, y0) } else { (x0 + dx / 2.0, y0 + dy / 2.0) };
@@ -118,6 +125,37 @@ mod tests {
     use super::*;
 
     const GRID: &str = "ncols 3\nnrows 2\nxllcorner 155000\nyllcorner 463000\ncellsize 1\nNODATA_value -9999\n1 2 3\n4 5 -9999\n";
+
+    #[test]
+    fn a_grid_without_a_nodata_line_has_the_gap_the_format_says() {
+        let text = GRID.replace("NODATA_value -9999\n", "");
+        let layer = &read(text.as_bytes(), "dtm", MAX_CELLS).unwrap().0[0];
+        assert_eq!((layer.vertex_count(), layer.triangle_count()), (5, 2));
+        assert_eq!(layer.positions.chunks_exact(3).map(|p| p[2]).fold(f32::MAX, f32::min), 1.0);
+    }
+
+    #[test]
+    fn a_grid_with_decimal_commas() {
+        let text = "NCOLS 2\r\nNROWS 2\r\nXLLCENTER 155000,5\r\nYLLCENTER 463000,5\r\nCELLSIZE 0,5\r\nNODATA_VALUE -9999,0\r\n1,25 2\r\n3,5 4\r\n";
+        let layer = &read(text.as_bytes(), "dtm", MAX_CELLS).unwrap().0[0];
+        assert_eq!(layer.positions, [0.5, 1.0, 1.25, 1.0, 1.0, 2.0, 0.5, 0.5, 3.5, 1.0, 0.5, 4.0]);
+    }
+
+    #[test]
+    fn an_empty_or_broken_grid_is_refused() {
+        let grid = |cols: &str, rows: &str, values: &str| read(format!("ncols {cols}\nnrows {rows}\nxllcorner 0\nyllcorner 0\ncellsize 1\n{values}").as_bytes(), "s", MAX_CELLS).map(|_| ()).unwrap_err();
+        assert!(grid("2", "2", "").contains("0 of 4 values"));
+        assert!(grid("2", "2", "1 2 3").contains("3 of 4 values"));
+        assert!(grid("2", "2", "-9999 -9999 -9999 -9999").contains("no cells"));
+        assert!(grid("1", "1", "5").contains("without ncols"));
+        assert!(grid("18446744073709551615", "4", "1 2 3 4").contains("4 of "));
+        assert!(grid("two", "2", "1 2 3 4").contains("bad ncols"));
+        assert!(read(b"ncols", "s", MAX_CELLS).unwrap_err().contains("incomplete"));
+        assert!(read(b"", "s", MAX_CELLS).is_err());
+        crate::loaders::damage::assert_robust("ESRI grid", GRID.as_bytes(), |bytes| {
+            let _ = read(bytes, "s", 4);
+        });
+    }
 
     #[test]
     fn reads_a_grid_as_a_terrain() {

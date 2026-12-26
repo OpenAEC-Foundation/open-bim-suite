@@ -377,6 +377,14 @@ mod tests {
     }
 
     #[test]
+    fn a_damaged_file_never_panics() {
+        assert!(read(b"").is_err());
+        crate::loaders::damage::assert_robust("CityJSON", document().to_string().as_bytes(), |bytes| {
+            let _ = read(bytes);
+        });
+    }
+
+    #[test]
     fn rejects_wrong_json_and_bad_indices() {
         assert!(read(br#"{"hello":1}"#).err().unwrap().contains("expected type"));
         let mut doc = document();

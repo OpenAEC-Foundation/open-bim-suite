@@ -265,6 +265,13 @@ mod tests {
     }
 
     #[test]
+    fn a_damaged_file_never_panics() {
+        crate::loaders::damage::assert_robust("LandXML", metric(POINTS, "<F>10 30 20</F>").as_bytes(), |bytes| {
+            let _ = read(&String::from_utf8_lossy(bytes));
+        });
+    }
+
+    #[test]
     fn rejects_wrong_xml_missing_units_and_unsupported_geometry() {
         assert!(read("<CityModel/>").err().unwrap().contains("not a LandXML"));
         let points_only = r#"<LandXML version="1.2"><Units><Metric linearUnit="meter"/></Units><CgPoints/></LandXML>"#;

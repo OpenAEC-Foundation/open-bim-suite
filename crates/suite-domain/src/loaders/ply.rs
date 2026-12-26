@@ -141,7 +141,7 @@ impl Values<'_> {
             let word = std::str::from_utf8(&data[start..self.at]).map_err(|_| "bad text")?;
             return if word.is_empty() { Err(end.into()) } else { word.parse().map_err(|_| format!("bad number {word:?}")) };
         }
-        let b = self.data.get(self.at..self.at + scalar.size()).ok_or(end)?;
+        let b = self.data.get(self.at..).and_then(|rest| rest.get(..scalar.size())).ok_or(end)?;
         self.at += scalar.size();
         Ok(scalar.get(b, self.encoding == Encoding::Big))
     }
@@ -158,7 +158,7 @@ impl Values<'_> {
                             self.next(p.scalar)?;
                         }
                     } else {
-                        self.at += n * p.scalar.size();
+                        self.at = self.at.saturating_add(n.saturating_mul(p.scalar.size()));
                     }
                     out[k] = f64::NAN;
                 }
@@ -176,7 +176,11 @@ fn points(data: &[u8], h: &Header, stem: &str, max: usize) -> Result<(Vec<Layer>
         if element.name == "vertex" {
             break;
         }
-        // elements before the vertices (rare): read over them
+        // elements before the vertices (rare): read over them (one without properties has no data,
+        // whatever number of them the header tells)
+        if element.properties.is_empty() {
+            continue;
+        }
         skip.resize(element.properties.len(), 0.0);
         for _ in 0..element.count {
             values.record(element, &mut skip)?;
@@ -282,6 +286,47 @@ mod tests {
         assert!((ground.positions[0] - 0.001).abs() < 1e-6);
         assert_eq!(ground.colors.as_ref().unwrap()[1], [0, 255, 0, 255]);
         assert_eq!(model.layers[1].colors.as_ref().unwrap()[0], [0, 0, 255, 255]);
+    }
+
+    fn cloud(bytes: &[u8]) -> Result<Vec<Layer>, String> {
+        let header = header(bytes)?;
+        points(bytes, &header, "s", 100).map(|(layers, _)| layers)
+    }
+
+    #[test]
+    fn clouds_of_no_point_and_of_one_and_a_file_cut_short() {
+        let text = |before: &str, count: u64, body: &str| format!("ply\nformat ascii 1.0\n{before}element vertex {count}\nproperty float x\nproperty float y\nproperty float z\nend_header\n{body}");
+        assert!(cloud(text("", 0, "").as_bytes()).unwrap_err().contains("no points"));
+        assert!(cloud(text("", 1, "nan nan nan\n").as_bytes()).unwrap_err().contains("no points"));
+        assert_eq!(cloud(text("", 1, "1 2 3\n").as_bytes()).unwrap()[0].positions, [1.0, 2.0, 3.0]);
+        assert!(cloud(text("", 2, "1 2 3\n").as_bytes()).unwrap_err().contains("end of file"));
+        assert!(cloud(b"").is_err() && cloud(b"ply\n").is_err());
+        // an element of nothing before the vertices, as many times as a number can hold
+        assert_eq!(cloud(text("element empty 18446744073709551615\n", 1, "1 2 3\n").as_bytes()).unwrap()[0].positions, [1.0, 2.0, 3.0]);
+        // a list that says it is longer than anything
+        let mut list = b"ply\nformat binary_little_endian 1.0\nelement vertex 1\nproperty list double double l\nproperty float x\nproperty float y\nproperty float z\nend_header\n".to_vec();
+        list.extend(1e300f64.to_le_bytes());
+        assert!(cloud(&list).unwrap_err().contains("end of file"));
+    }
+
+    #[test]
+    fn a_damaged_file_never_panics() {
+        let mut binary = b"ply\nformat binary_little_endian 1.0\nelement vertex 2\nproperty float x\nproperty float y\nproperty float z\nproperty list uchar int l\nend_header\n".to_vec();
+        for v in [1.0f32, 2.0, 3.0] {
+            binary.extend(v.to_le_bytes());
+        }
+        binary.extend([1, 7, 0, 0, 0]);
+        for v in [4.0f32, 5.0, 6.0] {
+            binary.extend(v.to_le_bytes());
+        }
+        binary.push(0);
+        assert_eq!(cloud(&binary).unwrap()[0].vertex_count(), 2);
+        let ascii = b"ply\nformat ascii 1.0\nelement vertex 2\nproperty float x\nproperty float y\nproperty float z\nproperty float intensity\nend_header\n1 2 3 4\n5 6 7 8\n".to_vec();
+        for seed in [binary, ascii] {
+            crate::loaders::damage::assert_robust("PLY", &seed, |bytes| {
+                let _ = cloud(bytes);
+            });
+        }
     }
 
     #[test]

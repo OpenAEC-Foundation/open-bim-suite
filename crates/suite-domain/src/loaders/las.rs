@@ -55,6 +55,9 @@ impl Loader for LasLoader {
             read(reader, stem, MAX_POINTS)
         }
         .map_err(err)?;
+        if layers.iter().all(|l| l.positions.is_empty()) {
+            return Err(format!("{}: no points", source.name()));
+        }
         progress.set(Phase::Convert);
         Ok(Loaded { structural: Vec::new(), origin: None, layers, views: Vec::new(), project: ProjectData { info, ..ProjectData::default() } })
     }
@@ -95,7 +98,7 @@ fn read(mut reader: ::las::Reader, stem: &str, max: usize) -> Result<(Vec<Layer>
 
 /// How the colours of a file are read: RGB in 16 bits as the standard says, or 8 bits as some
 /// writers store it, decided by the first colours that are not black; intensity scaled by the
-/// brightest of the first points.
+/// brightest of the first points that have one.
 #[derive(Default)]
 struct Colours {
     rgb_shift: Option<u32>,
@@ -110,7 +113,10 @@ impl Colours {
             self.rgb_shift = Some(if rgb_max > 255 { 8 } else { 0 });
         }
         let rgb_shift = self.rgb_shift;
-        let intensity_scale = *self.intensity_scale.get_or_insert_with(|| 1.0 / data.intensity().max().unwrap_or(0).max(1) as f32);
+        if self.intensity_scale.is_none() {
+            self.intensity_scale = data.intensity().max().filter(|brightest| *brightest > 0).map(|brightest| 1.0 / f32::from(brightest));
+        }
+        let intensity_scale = self.intensity_scale.unwrap_or(1.0);
         let mut rgb = data.rgb();
         let mut intensity = data.intensity();
         for ((x, y), (z, class)) in data.x().zip(data.y()).zip(data.z().zip(data.classification())) {
@@ -350,6 +356,54 @@ mod tests {
         assert_eq!(model.bounds.min, [0.0, 0.0, 0.5]);
         assert_eq!(model.bounds.max, [19.0, 19.0, 8.0]);
         assert!(model.project.info.iter().any(|(k, v)| k == "Points in file" && v == "500"));
+    }
+
+    /// A LAS file of points at the places given, without colour, each with its intensity.
+    fn points_at(places: &[([f64; 3], u16)]) -> Vec<u8> {
+        let mut builder = ::las::Builder::from((1, 2));
+        builder.point_format = ::las::point::Format::new(0).unwrap();
+        let transform = |offset| ::las::Transform { scale: 0.001, offset };
+        builder.transforms = ::las::Vector { x: transform(155_000.0), y: transform(463_000.0), z: transform(0.0) };
+        let mut writer = ::las::Writer::new(std::io::Cursor::new(Vec::new()), builder.into_header().unwrap()).unwrap();
+        for ([x, y, z], intensity) in places {
+            writer.write_point(::las::Point { x: *x, y: *y, z: *z, intensity: *intensity, ..Default::default() }).unwrap();
+        }
+        // (the header, with the count and the bounds, is written on closing)
+        writer.into_inner().unwrap().into_inner()
+    }
+
+    #[test]
+    fn clouds_of_no_point_and_of_one() {
+        let source = Source::Bytes { name: "none.las".into(), data: Arc::new(points_at(&[])) };
+        assert!(load_with(&source, &Progress::default()).unwrap_err().contains("no points"));
+        let one = load_bytes("one.las", points_at(&[([155_000.125, 463_000.25, 2.5], 10)]));
+        assert_eq!((one.point_count(), &one.layers[0].positions[..]), (1, &[0.125, 0.25, 0.5][..]));
+    }
+
+    #[test]
+    fn a_header_without_bounds_keeps_the_millimetres() {
+        let mut data = points_at(&[([155_000.001, 463_000.002, 1.0], 10), ([155_001.001, 463_000.002, 1.0], 20)]);
+        // the bounds of the points: max and min of x, y and z, six numbers from byte 179
+        data[179..179 + 48].fill(0);
+        let model = load_bytes("bounds.las", data);
+        let p = &model.layers[0].positions;
+        assert!((p[0] - 0.001).abs() < 1e-5 && (p[1] - 0.002).abs() < 1e-5 && (p[3] - 1.001).abs() < 1e-5, "{p:?}");
+    }
+
+    #[test]
+    fn points_without_a_reflection_at_the_start_do_not_blind_the_rest() {
+        // two chunks as the reader gives them: the first all zero, the second up to 1000
+        let read_chunk = |places: &[([f64; 3], u16)]| {
+            let mut reader = ::las::Reader::new(std::io::Cursor::new(points_at(places))).unwrap();
+            let mut data = ::las::PointDataBuilder::new().for_header(reader.header()).build();
+            reader.fill_points(10, &mut data).unwrap();
+            data
+        };
+        let (mut cloud, mut colours) = (Cloud::new(4, 10), Colours::default());
+        colours.add(&mut cloud, &read_chunk(&[([155_000.0, 463_000.0, 0.0], 0)]), Cloud::keep);
+        colours.add(&mut cloud, &read_chunk(&[([155_001.0, 463_000.0, 0.0], 500), ([155_002.0, 463_000.0, 0.0], 1000)]), Cloud::keep);
+        let lit: Vec<u8> = cloud.into_layers(true)[0].colors.as_ref().unwrap().iter().map(|c| c[3]).collect();
+        assert_eq!(lit, [0, 128, 255]);
     }
 
     #[test]
