@@ -325,6 +325,11 @@ fn flag(a: &Value, key: &str) -> Option<bool> {
     a.get(key)?.as_bool()
 }
 
+/// The elements of the modelled project that `key` lists by id; what is no id is left out.
+fn modelled_ids(a: &Value, key: &str) -> Vec<bim_core::ElementId> {
+    a.get(key).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_u64).map(bim_core::ElementId).collect()
+}
+
 /// The most entries a listing gives in one answer.
 const MAX_LIST: usize = 200;
 
@@ -547,7 +552,7 @@ pub impl App {
                 return task;
             }
             #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-            "collab_clashes" if matches!(call.args.get("action").and_then(|v| v.as_str()), None | Some("run" | "")) && call.args.get("selection").and_then(|v| v.as_bool()) == Some(true) => {
+            "collab_clashes" if matches!(call.args.get("action").and_then(|v| v.as_str()), None | Some("run" | "")) && flag(&call.args, "selection") == Some(true) => {
                 let (answer, task) = self.collab_selection_run();
                 call.answer(answer);
                 return task;
@@ -668,7 +673,7 @@ pub impl App {
                 Ok(json!({ "levels": self.document.levels().iter().map(|l| json!([l.name, l.elevation])).collect::<Vec<_>>() }))
             }
             "model_run" => self.run_model_commands(&a["commands"], flag(a, "dry").unwrap_or(false)),
-            "place_model_point" => self.place_model_point(a.get("x").and_then(Value::as_f64).ok_or("x in metres required")?, a.get("y").and_then(Value::as_f64).ok_or("y in metres required")?, a.get("rotation").and_then(Value::as_f64), a.get("mirrored").and_then(Value::as_bool)),
+            "place_model_point" => self.place_model_point(a.get("x").and_then(Value::as_f64).ok_or("x in metres required")?, a.get("y").and_then(Value::as_f64).ok_or("y in metres required")?, a.get("rotation").and_then(Value::as_f64), flag(a, "mirrored")),
             "sketch_line" => {
                 let index = a.get("index").and_then(Value::as_u64).ok_or("index: the line's place in the sketch, from 0")? as usize;
                 let lines = self.sketch_pick_line(index, a.get("slope").and_then(Value::as_f64))?;
@@ -703,7 +708,7 @@ pub impl App {
                 if !self.drag_selects() && (!self.editing_mesh() || self.edit_follows_cursor()) {
                     return Err("a drag selects only in the Modeller with the Select tool on, or over a point cloud with Drag a box on: switch the tool that is on off first".into());
                 }
-                let add = a.get("add").and_then(|v| v.as_bool()).unwrap_or(false);
+                let add = flag(a, "add").unwrap_or(false);
                 let (width, height) = self.viewport_size;
                 let grids_before = self.modeller.model.grids().to_vec();
                 for done in [false, true] {
@@ -827,14 +832,14 @@ pub impl App {
                 Ok(json!({ "lists": lists }))
             }
             #[cfg(not(target_arch = "wasm32"))]
-            "element_drawings" if a.get("sheets").and_then(|v| v.as_bool()).unwrap_or(false) => {
+            "element_drawings" if flag(a, "sheets").unwrap_or(false) => {
                 let language = a.get("language").and_then(|v| v.as_str()).and_then(openaec_ui::Language::from_code).unwrap_or(openaec_ui::Language::English);
-                let selection = a.get("selection").and_then(|v| v.as_bool()).unwrap_or(false);
+                let selection = flag(a, "selection").unwrap_or(false);
                 let only = if selection { self.selected_modelled() } else { Vec::new() };
                 if selection && only.is_empty() {
                     return Err("nothing modelled is selected".into());
                 }
-                let whole = a.get("set").and_then(|v| v.as_bool()).unwrap_or(false);
+                let whole = flag(a, "set").unwrap_or(false);
                 let sheets = if whole { self.framed_set(language) } else { self.element_sheets(&only, language) };
                 if sheets.is_empty() {
                     return Err("nothing to draw: element drawings are of framed systems, systems on a grid, floors, ceilings and roofs".into());
@@ -846,8 +851,8 @@ pub impl App {
                 let wanted = a.get("format").and_then(|v| v.as_str()).unwrap_or("pdf").to_ascii_lowercase();
                 let format = crate::export::drawing::DrawingFormat::ALL.into_iter().find(|f| f.extension() == wanted).ok_or_else(|| format!("format is pdf, svg, dxf, dwg, png or ifccad, not '{wanted}'"))?;
                 let language = a.get("language").and_then(|v| v.as_str()).and_then(openaec_ui::Language::from_code).unwrap_or(openaec_ui::Language::English);
-                let only = if a.get("selection").and_then(|v| v.as_bool()).unwrap_or(false) { self.selected_modelled() } else { Vec::new() };
-                if a.get("selection").and_then(|v| v.as_bool()).unwrap_or(false) && only.is_empty() {
+                let only = if flag(a, "selection").unwrap_or(false) { self.selected_modelled() } else { Vec::new() };
+                if flag(a, "selection").unwrap_or(false) && only.is_empty() {
                     return Err("nothing modelled is selected".into());
                 }
                 let w = self.write_element_drawings(std::path::Path::new(folder), format, &only, language)?;

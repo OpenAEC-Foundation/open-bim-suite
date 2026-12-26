@@ -5,6 +5,7 @@
 //! beside it (`suite_domain::scene::equipment`). The model comes back as the
 //! text of an IFCX file, for whoever asked to keep among the models of the project.
 
+use super::flag;
 use crate::app::App;
 use serde_json::{json, Value};
 use suite_domain::scene::equipment::{equipment, Block, Place};
@@ -82,7 +83,7 @@ pub fn command(app: &App, a: &Value) -> Answer {
     let shown = app.model_matrix();
     // the machines alone stand beside the foundation whether it shows or not: moving one does
     // not ask for the building to be switched on
-    let all = a.get("aids").and_then(Value::as_bool) == Some(false);
+    let all = flag(a, "aids") == Some(false);
     let mut hosts = Vec::new();
     for (id, layers) in super::element_layers(&model) {
         if !all && !layers.iter().any(|&l| app.visible.get(l).copied().unwrap_or(true)) {

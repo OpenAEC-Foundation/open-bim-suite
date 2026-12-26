@@ -1,6 +1,15 @@
 use super::*;
 use crate::model::Layer;
 
+#[test]
+fn a_command_reads_its_flags_and_ids_with_one_function_each() {
+    let a = json!({ "on": true, "off": false, "word": "true", "none": null, "elements": [3, "4", -1, 5.5, null, 9], "one": 3 });
+    assert_eq!(["on", "off", "word", "none", "missing"].map(|k| flag(&a, k)), [Some(true), Some(false), None, None, None]);
+    let ids = |key: &str| modelled_ids(&a, key).iter().map(|id| id.0).collect::<Vec<_>>();
+    assert_eq!(ids("elements"), [3, 9], "what is no id is left out");
+    assert!(ids("one").is_empty() && ids("missing").is_empty());
+}
+
 /// A 2 Ã— 1 Ã— 3 m box (element 7, closed) and a flat 1 Ã— 1 m sheet 4 m to the right (element 8).
 fn app() -> App {
     let (x0, x1, y0, y1, z0, z1) = (0.0, 2.0, 0.0, 1.0, 0.0, 3.0);

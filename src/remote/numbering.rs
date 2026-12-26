@@ -1,6 +1,7 @@
 //! The command `numbering`: marks by a rule for the elements shown (see `bim_core::numbering`),
 //! worked out for any file, and written into the elements of the modelled project.
 
+use super::flag;
 use crate::app::App;
 use bim_core::numbering::{doubles, Item, Rule};
 use serde_json::{json, Value};
@@ -54,7 +55,7 @@ pub fn numbering(app: &mut App, a: &Value) -> Answer {
         "preview" | "apply" => {
             let rule = rule_of(app, a)?;
             let ids: Option<HashSet<u64>> = a.get("elements").and_then(Value::as_array).map(|l| l.iter().filter_map(super::id_of).collect());
-            let in_sight = a.get("shown").and_then(Value::as_bool).unwrap_or(false);
+            let in_sight = flag(a, "shown").unwrap_or(false);
             let mut all = app.numbering_items(None, in_sight);
             if rule.equal {
                 let own: HashMap<u64, bim_core::ElementId> = app.modeller.model.iter().filter_map(|e| Some((app.shown_id(e.id)?, e.id))).collect();

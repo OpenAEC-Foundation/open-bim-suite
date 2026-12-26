@@ -19,10 +19,10 @@ pub impl App {
         let group_by = a.get("group_by").and_then(Value::as_str);
         // with details every element comes with all its properties and its bounds, a thousand at
         // a time: a whole model is read in a few calls instead of one call per element
-        let details = a.get("details").and_then(Value::as_bool).unwrap_or(false);
+        let details = flag(a, "details").unwrap_or(false);
         let (offset, limit) = page(a, 50, if details { 1000 } else { 100 });
         // shown: only what is in sight, without the layers and the models that are switched off
-        let shown = a.get("shown").and_then(Value::as_bool).unwrap_or(false);
+        let shown = flag(a, "shown").unwrap_or(false);
         let in_sight = |l: usize| self.visible.get(l).copied().unwrap_or(true);
 
         // elements with triangles (listed under their first layer), then structural objects

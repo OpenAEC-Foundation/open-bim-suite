@@ -3,7 +3,7 @@
 //! tool's arguments; `App::command` (`src/remote.rs`) calls them.
 
 use crate::structural::{has_unit, id_json, kind_from_name, kind_name, object_label, preset_family, StructuralItem};
-use super::{jbounds, jv, props_json};
+use super::{flag, jbounds, jv, props_json};
 use crate::model::{value_text, Bounds, Model};
 use crate::model::transform_bounds;
 use bim_structural::{support, Curve, ItemKind, ModelKind, Target};
@@ -71,13 +71,13 @@ pub fn analysis(app: &mut crate::app::App, a: &Value) -> Answer {
         if let Some(case) = a.get("case") {
             changes.push(Change::CaseAt(case.as_u64().map(|k| k as usize)));
         }
-        if let Some(on) = a.get("deformed").and_then(Value::as_bool) {
+        if let Some(on) = flag(a, "deformed") {
             changes.push(Change::DeformedOn(on));
         }
-        if let Some(on) = a.get("reactions").and_then(Value::as_bool) {
+        if let Some(on) = flag(a, "reactions") {
             changes.push(Change::ReactionsOn(on));
         }
-        if let Some(on) = a.get("supports").and_then(Value::as_bool) {
+        if let Some(on) = flag(a, "supports") {
             changes.push(Change::SupportsOn(on));
         }
         if let Some(name) = a.get("envelope").and_then(Value::as_str) {

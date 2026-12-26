@@ -370,7 +370,7 @@ pub fn command(app: &mut App, a: &Value) -> Answer {
             if let Some(kind) = word(a, "tag_type") {
                 let _ = app.update(Message::LabelType(kind.to_string()));
             }
-            let all = a.get("all").and_then(|v| v.as_bool()).unwrap_or(false);
+            let all = flag(a, "all").unwrap_or(false);
             let _ = app.update(Message::LabelTool(Some(all)));
             let _ = app.update(Message::LabelAt(view.as_str().into(), at));
             tools_off(app);
