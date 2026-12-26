@@ -106,12 +106,18 @@ impl ScenePipeline {
         stats: bool,
     ) {
         let Some(model) = &self.model else { return };
+        // Edge and cap passes refer to the source vertex numbering.
+        let whole = caps || primitive.settings.mode != RenderMode::Solid;
+        let fixed: Vec<bool> = model.layers.iter().enumerate()
+            .map(|(l, layer)| primitive.visible.get(l).copied().unwrap_or(true) && (whole || !layer.lines.is_empty()))
+            .collect();
+        // what of the others is drawn: those are there as a whole
         let mut wanted = vec![Vec::new(); self.layers.len()];
-        for &(l, a, b) in self.lit_draws.iter().chain(&self.glass_draws).chain(&self.sun_draws) {
+        for &(l, a, b) in self.lit_draws.iter().chain(&self.glass_draws).chain(&self.sun_draws).filter(|d| !fixed[d.0 as usize]) {
             wanted[l as usize].push((a, b));
         }
         // what is hidden now shows a turn further on: it stays, so that turning uploads nothing
-        for part in &self.behind {
+        for part in self.behind.iter().filter(|p| !fixed[p.layer as usize]) {
             let chunk = &self.layers[part.layer as usize].chunks[part.chunk as usize];
             wanted[part.layer as usize].push((chunk.start, chunk.start + chunk.end_of(part.steps)));
         }
@@ -127,16 +133,9 @@ impl ScenePipeline {
             let layer = &model.layers[l];
             let visible = primitive.visible.get(l).copied().unwrap_or(true);
             let ranges = &mut wanted[l];
-            // Edge and cap passes refer to the source vertex numbering.
-            let fixed = visible
-                && (caps
-                    || !layer.lines.is_empty()
-                    || primitive.settings.mode != RenderMode::Solid);
+            let fixed = fixed[l];
             // what no camera sees for now is not sent at all, however the rest is asked for
             let outer = fixed && layer.lines.is_empty() && self.closed.get(l) == Some(&true);
-            if outer {
-                *ranges = gpu.chunks.iter().filter(|c| !c.inside).map(|c| (c.start, c.start + c.end_of(c.steps.len() as u32))).collect();
-            }
             let n = merge(ranges);
             let full = layer.vertex_count() as u64 * std::mem::size_of::<Vertex>() as u64
                 + gpu.index_count as u64 * 4;
@@ -199,6 +198,8 @@ impl ScenePipeline {
                     unit: units.get(i).copied().unwrap_or(0),
                 };
                 let (vertices, indices): (Vec<Vertex>, Vec<u32>) = if outer {
+                    *ranges = gpu.chunks.iter().filter(|c| !c.inside).map(|c| (c.start, c.start + c.end_of(c.steps.len() as u32))).collect();
+                    merge(ranges);
                     let (ids, indices, map) = packed(&source, ranges);
                     let vertices = ids.iter().map(|&i| vertex(i as usize)).collect();
                     mesh.state = match map {
