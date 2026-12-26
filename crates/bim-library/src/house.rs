@@ -23,7 +23,7 @@
 use crate::material::Names;
 use crate::{uuid, LibraryError};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 
 /// The attribute of a house style's node.
 pub const HOUSE_STYLE: &str = "openaec::housestyle";
@@ -561,24 +561,21 @@ pub fn file(style: &HouseStyle, id: &str, author: &str, timestamp: &str) -> Valu
 pub fn read(file: &Value) -> Result<Vec<HouseStyle>, LibraryError> {
     let data = file.get("data").and_then(Value::as_array).ok_or_else(|| LibraryError::Unreadable("no data".into()))?;
     let mut order: Vec<&str> = Vec::new();
-    let mut composed: std::collections::HashMap<&str, Map<String, Value>> = std::collections::HashMap::new();
+    // (the style alone: the rest of a file may be a whole building)
+    let mut composed: std::collections::HashMap<&str, Option<&Value>> = std::collections::HashMap::new();
     for node in data {
         let (Some(path), Some(attributes)) = (node.get("path").and_then(Value::as_str), node.get("attributes").and_then(Value::as_object)) else { continue };
-        let entry = composed.entry(path).or_insert_with(|| {
+        let style = composed.entry(path).or_insert_with(|| {
             order.push(path);
-            Map::new()
+            None
         });
-        for (key, value) in attributes {
-            if value.is_null() {
-                entry.remove(key);
-            } else {
-                entry.insert(key.clone(), value.clone());
-            }
+        if let Some(own) = attributes.get(HOUSE_STYLE) {
+            *style = Some(own).filter(|own| !own.is_null());
         }
     }
     let mut styles = Vec::new();
     for path in order {
-        if let Some(own) = composed[path].get(HOUSE_STYLE) {
+        if let Some(own) = composed[path] {
             let style: HouseStyle = serde_json::from_value(own.clone()).map_err(|e| LibraryError::Unreadable(format!("house style {path}: {e}")))?;
             style.check()?;
             styles.push(style);

@@ -271,6 +271,27 @@ pub fn file(library: &Library, id: &str, author: &str, timestamp: &str) -> Value
     })
 }
 
+/// The attributes of the nodes with one path, the later laid over the earlier: as they stand in the
+/// file, not a copy of them, for most of a file is no library.
+#[derive(Default)]
+struct Attributes<'a>(std::collections::BTreeMap<&'a str, &'a Value>);
+
+impl<'a> Attributes<'a> {
+    fn lay(&mut self, own: &'a Map<String, Value>) {
+        for (key, value) in own {
+            if value.is_null() {
+                self.0.remove(key.as_str());
+            } else {
+                self.0.insert(key, value);
+            }
+        }
+    }
+
+    fn get(&self, name: &str) -> Option<&'a Value> {
+        self.0.get(name).copied()
+    }
+}
+
 /// The library in an IFCX file: its material nodes (also those without the library's own data,
 /// named by their code), its build-ups, linear types and system types. The attributes of nodes with the same path are
 /// composed, a later one winning, as IFCX layers them. Refused when the file has no data, or a
@@ -279,21 +300,15 @@ pub fn read(file: &Value) -> Result<Library, LibraryError> {
     let data = file.get("data").and_then(Value::as_array).ok_or_else(|| LibraryError::Unreadable("no data".into()))?;
     // the attributes per path, in the order the paths first appear
     let mut order: Vec<&str> = Vec::new();
-    let mut composed: std::collections::HashMap<&str, Map<String, Value>> = std::collections::HashMap::new();
+    let mut composed: std::collections::HashMap<&str, Attributes> = std::collections::HashMap::new();
     for node in data {
         let Some(path) = node.get("path").and_then(Value::as_str) else { continue };
         let attributes = composed.entry(path).or_insert_with(|| {
             order.push(path);
-            Map::new()
+            Attributes::default()
         });
         if let Some(own) = node.get("attributes").and_then(Value::as_object) {
-            for (key, value) in own {
-                if value.is_null() {
-                    attributes.remove(key);
-                } else {
-                    attributes.insert(key.clone(), value.clone());
-                }
-            }
+            attributes.lay(own);
         }
     }
     let mut library = Library::default();
@@ -310,7 +325,7 @@ pub fn read(file: &Value) -> Result<Library, LibraryError> {
         if let Some(detail) = attributes.get(DETAIL) {
             library.detail = serde_json::from_value(detail.clone()).ok();
         }
-        for (name, value) in attributes {
+        for (name, value) in &attributes.0 {
             if let Some(kind) = crate::aspect::Kind::of_attribute(name) {
                 aspects.push(crate::aspect::Aspect::read(path, kind, value)?);
             }
@@ -345,7 +360,7 @@ pub fn read(file: &Value) -> Result<Library, LibraryError> {
             continue;
         }
         // the code the node has as an element would, when it is one
-        let class = nlsfb::class_of(attributes).map(str::to_string);
+        let class = attributes.get(nlsfb::CLASS).and_then(nlsfb::code_in).map(str::to_string);
         if let Some(own) = attributes.get(BUILDUP) {
             let buildup: BuildUp = serde_json::from_value(own.clone()).map_err(|e| LibraryError::Unreadable(format!("type {path}: {e}")))?;
             buildups.push((buildup, class.clone()));
