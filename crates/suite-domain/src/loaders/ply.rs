@@ -116,6 +116,10 @@ fn header(data: &[u8]) -> Result<Header, String> {
             _ => {}
         }
     }
+    // (records of nothing: the count would be the only bound on reading them)
+    if let Some(empty) = elements.iter().find(|e| e.count > 0 && e.properties.is_empty()) {
+        return Err(format!("PLY: {} {} without properties", empty.count, empty.name));
+    }
     Ok(Header { encoding: encoding.ok_or("PLY: missing format line")?, elements, body })
 }
 
@@ -141,7 +145,7 @@ impl Values<'_> {
             let word = std::str::from_utf8(&data[start..self.at]).map_err(|_| "bad text")?;
             return if word.is_empty() { Err(end.into()) } else { word.parse().map_err(|_| format!("bad number {word:?}")) };
         }
-        let b = self.data.get(self.at..self.at + scalar.size()).ok_or(end)?;
+        let b = self.data.get(self.at..).and_then(|rest| rest.get(..scalar.size())).ok_or(end)?;
         self.at += scalar.size();
         Ok(scalar.get(b, self.encoding == Encoding::Big))
     }
@@ -158,7 +162,7 @@ impl Values<'_> {
                             self.next(p.scalar)?;
                         }
                     } else {
-                        self.at += n * p.scalar.size();
+                        self.at = self.at.saturating_add(n.saturating_mul(p.scalar.size()));
                     }
                     out[k] = f64::NAN;
                 }

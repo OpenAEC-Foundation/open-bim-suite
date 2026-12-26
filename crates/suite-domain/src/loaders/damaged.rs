@@ -405,6 +405,11 @@ fn traps() -> Vec<Seed> {
     // counts of billions, and corners that are not there
     all.push(trap("many.off", "OFF\n4294967295 4294967295 0\n0 0 0\n"));
     all.push(trap("many.ply", "ply\nformat binary_little_endian 1.0\nelement vertex 4000000000\nproperty float x\nproperty float y\nproperty float z\nelement face 4000000000\nproperty list uint int vertex_indices\nend_header\n0123456789ab"));
+    // records without properties, and a list as long as a number can say
+    for (name, rest) in [("empty.ply", ""), ("faces.ply", "element face 1\nproperty list uchar int vertex_indices\n")] {
+        all.push(trap(name, format!("ply\nformat ascii 1.0\nelement thing 18446744073709551615\nelement vertex 18446744073709551615\n{rest}end_header\n0 0 0\n")));
+    }
+    all.push(trap("list.ply", [&b"ply\nformat binary_little_endian 1.0\nelement note 2\nproperty list double double words\nelement vertex 1\nproperty float x\nproperty float y\nproperty float z\nend_header\n"[..], &1e300f64.to_le_bytes(), &[0; 40]].concat()));
     all.push(trap("many.obj", "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\nf 1 2 4000000000\nf -9 -8 -7\nf 0 0 0\n"));
     all.push(trap("many.vtk", "# vtk DataFile Version 3.0\nx\nASCII\nDATASET STRUCTURED_POINTS\nDIMENSIONS 100000 100000 100000\nORIGIN 0 0 0\nSPACING 1 1 1\n"));
     all.push(trap("many.vti", "<VTKFile type=\"ImageData\" version=\"1.0\"><ImageData WholeExtent=\"0 99999 0 99999 0 99999\" Origin=\"0 0 0\" Spacing=\"1 1 1\"><Piece Extent=\"0 99999 0 99999 0 99999\"/></ImageData></VTKFile>"));
