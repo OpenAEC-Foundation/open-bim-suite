@@ -543,8 +543,8 @@ pub fn cover_node(cover: &CoverType, materials: &[Material]) -> Value {
 }
 
 /// The service types a library starts with: round and rectangular ducts of galvanised sheet,
-/// pipes of copper, steel, PVC, PE and multilayer pipe, a cable tray, a cable ladder and a
-/// conduit, each with the series it is commonly made in.
+/// pipes of copper, steel, PVC, PE and multilayer pipe, cable trays and cable ladders in two
+/// heights and a conduit, each with the series it is commonly made in.
 pub fn starter() -> Vec<ServiceType> {
     use Carrier::*;
     let rounds = |sizes: &[(f64, f64)]| sizes.iter().map(|&(d, t)| Size::round(&format!("{d}"), d, t)).collect::<Vec<_>>();
@@ -666,7 +666,44 @@ pub fn starter() -> Vec<ServiceType> {
             rounds(&[(16.0, 2.0), (20.0, 2.25), (26.0, 3.0), (32.0, 3.0), (40.0, 3.5), (50.0, 4.0), (63.0, 4.5)]),
             f(BendStyle::Bent, 5.0, TeeStyle::Tee, TransitionStyle::Concentric, Joint::Press),
         ),
-        // cable tray and cable ladder of sheet steel, EN 61537
+        // thin-walled steel tube for press fittings, for heating: outside diameter by wall,
+        // EN 10305-3
+        of(
+            "pipe.steel-press",
+            Pipe,
+            Section::Round,
+            "steel",
+            ["Dunwandige stalen buis voor persfittingen", "Thin-walled steel tube for press fittings", "Dünnwandiges Stahlrohr für Pressfittings", "Tube en acier à paroi mince à sertir"],
+            "EN 10305-3",
+            Some("56"),
+            rounds(&[(12.0, 1.2), (15.0, 1.2), (18.0, 1.2), (22.0, 1.5), (28.0, 1.5), (35.0, 1.5), (42.0, 1.5), (54.0, 1.5), (76.1, 2.0), (88.9, 2.0), (108.0, 2.0)]),
+            f(BendStyle::Elbow, 1.2, TeeStyle::Tee, TransitionStyle::Concentric, Joint::Press),
+        ),
+        // PE soil and waste pipe inside a building, EN 1519
+        of(
+            "pipe.pe-drain",
+            Pipe,
+            Section::Round,
+            "polyethylene",
+            ["PE afvoerbuis", "PE drain pipe", "PE-Abwasserrohr", "Tuyau d'évacuation en PE"],
+            "EN 1519",
+            None,
+            rounds(&[(32.0, 3.0), (40.0, 3.0), (50.0, 3.0), (56.0, 3.0), (63.0, 3.0), (75.0, 3.0), (90.0, 3.5), (110.0, 4.2), (125.0, 4.8), (160.0, 6.2), (200.0, 7.7), (250.0, 9.6), (315.0, 12.1)]),
+            f(BendStyle::Elbow, 1.0, TeeStyle::Wye, TransitionStyle::Eccentric, Joint::Weld),
+        ),
+        // PVC sewer pipe in the ground, SDR 34, EN 1401
+        of(
+            "pipe.pvc-sewer",
+            Pipe,
+            Section::Round,
+            "pvc",
+            ["PVC rioolbuis SDR 34", "PVC sewer pipe SDR 34", "PVC-Kanalrohr SDR 34", "Tuyau d'assainissement en PVC SDR 34"],
+            "EN 1401",
+            None,
+            rounds(&[(110.0, 3.2), (125.0, 3.7), (160.0, 4.7), (200.0, 5.9), (250.0, 7.3), (315.0, 9.2), (400.0, 11.7)]),
+            f(BendStyle::Elbow, 1.0, TeeStyle::Wye, TransitionStyle::Eccentric, Joint::Push),
+        ),
+        // cable trays and cable ladders of sheet steel, EN 61537
         of(
             "tray.cable-tray-60",
             CableTray,
@@ -676,6 +713,28 @@ pub fn starter() -> Vec<ServiceType> {
             "EN 61537",
             None,
             boxes(&[(60.0, 60.0), (100.0, 60.0), (150.0, 60.0), (200.0, 60.0), (300.0, 60.0), (400.0, 60.0), (500.0, 60.0), (600.0, 60.0)], 1.0),
+            f(BendStyle::Elbow, 1.0, TeeStyle::Tee, TransitionStyle::Concentric, Joint::Coupler),
+        ),
+        of(
+            "tray.cable-tray-110",
+            CableTray,
+            Section::Rectangular,
+            "galvanised-steel",
+            ["Kabelgoot 110 hoog, verzinkt staal", "Cable tray 110 high, galvanised steel", "Kabelrinne 110 hoch, verzinkter Stahl", "Chemin de câbles hauteur 110, acier galvanisé"],
+            "EN 61537",
+            None,
+            boxes(&[(100.0, 110.0), (150.0, 110.0), (200.0, 110.0), (300.0, 110.0), (400.0, 110.0), (500.0, 110.0), (600.0, 110.0)], 1.0),
+            f(BendStyle::Elbow, 1.0, TeeStyle::Tee, TransitionStyle::Concentric, Joint::Coupler),
+        ),
+        of(
+            "tray.cable-ladder-60",
+            CableLadder,
+            Section::Rectangular,
+            "galvanised-steel",
+            ["Kabelladder 60 hoog, verzinkt staal", "Cable ladder 60 high, galvanised steel", "Kabelleiter 60 hoch, verzinkter Stahl", "Échelle à câbles hauteur 60, acier galvanisé"],
+            "EN 61537",
+            None,
+            boxes(&[(200.0, 60.0), (300.0, 60.0), (400.0, 60.0), (500.0, 60.0), (600.0, 60.0)], 1.5),
             f(BendStyle::Elbow, 1.0, TeeStyle::Tee, TransitionStyle::Concentric, Joint::Coupler),
         ),
         of(
@@ -745,6 +804,11 @@ mod tests {
         assert_eq!((dn25.outside(steel.section, Lang::En), dn25.outside(steel.section, Lang::De), millimetres(dn25.wall, Lang::En)), ("Ø 33.7".to_string(), "Ø 33,7".to_string(), "3.2".to_string()));
         assert!((dn25.inside().0 - 0.0273).abs() < 1e-9);
         assert_eq!((steel.nlsfb().as_str(), of("pipe.copper").nlsfb().as_str(), of("pipe.pvc-drain").nlsfb().as_str()), ("56", "53", "52"));
+        // what is open inside a sewer of 160 mm with a wall of a thirty-fourth, and inside the
+        // thin steel tube of 22 mm
+        assert!((of("pipe.pvc-sewer").size("160").unwrap().inside().0 - 0.1506).abs() < 1e-9);
+        assert!((of("pipe.steel-press").size("22").unwrap().inside().0 - 0.019).abs() < 1e-9);
+        assert_eq!(of("tray.cable-ladder-60").sizes.len(), of("tray.cable-ladder-100").sizes.len());
         // its fittings: a drain branches under 45 degrees and is glued; a ladder is coupled
         let drain = of("pipe.pvc-drain").fittings;
         assert_eq!((drain.tee, drain.joint, drain.transition), (TeeStyle::Wye, Joint::Glue, TransitionStyle::Eccentric));
@@ -845,7 +909,7 @@ mod tests {
         assert_eq!(read.service_type("office.pipe.steel"), Some(&own));
         assert_eq!(read.cover_type("office.cover.19").map(|c| c.name(&read.materials, Lang::Fr)), Some("Armaflex 19".to_string()));
         // by carrier, by code, and counted at their level
-        assert_eq!(Carrier::ALL.map(|c| Library::starter().service_types_of(c).count()), [3, 5, 1, 1, 1]);
+        assert_eq!(Carrier::ALL.map(|c| Library::starter().service_types_of(c).count()), [3, 8, 2, 2, 1]);
         assert!(read.coded("55", false).contains(&"office.pipe.steel") && read.coded("5", true).is_empty());
         assert!(read.coded("57", false).contains(&"duct.spiral-galvanised"));
         // a library merged into another brings the types that one lacks, once
