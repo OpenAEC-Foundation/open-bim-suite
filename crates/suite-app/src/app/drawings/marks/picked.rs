@@ -505,9 +505,10 @@ impl App {
     pub fn insert_image(&mut self) -> iced::Task<Message> {
         let Some(view) = self.shown_view().filter(|v| self.document.plan(v).is_some()).map(Arc::<str>::from) else { return iced::Task::none() };
         let level: Arc<str> = self.document.plan(&view).map(|p| Arc::from(p.level.as_str())).unwrap_or_else(|| Arc::from(""));
-        let dialog = rfd::AsyncFileDialog::new().set_title("Insert").add_filter("PNG, JPEG, PDF, DWG, DXF", &["png", "jpg", "jpeg", "pdf", "dwg", "dxf"]);
-        iced::Task::perform(
-            async move {
+        let dialog = crate::app::dialog_titled("Insert").add_filter("PNG, JPEG, PDF, DWG, DXF", &["png", "jpg", "jpeg", "pdf", "dwg", "dxf"]);
+        crate::app::ask(
+            dialog,
+            move |dialog| async move {
                 let file = dialog.pick_file().await?;
                 let name = file.file_name();
                 let bytes = file.read().await;

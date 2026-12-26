@@ -209,15 +209,9 @@ impl Sketch {
 #[easy_ext::ext(TraceExt)]
 pub impl App {
     fn trace_dialog(&self) -> Task<Message> {
-        Task::perform(
-            async {
-                let f = rfd::AsyncFileDialog::new()
-                    .set_title("Open BIM Suite - Trace")
-                    .add_filter("JSON", &["json"])
-                    .pick_file()
-                    .await?;
-                Some(f.read().await)
-            },
+        crate::app::ask(
+            crate::app::dialog_titled("Open BIM Suite - Trace").add_filter("JSON", &["json"]),
+            |dialog| async move { Some(dialog.pick_file().await?.read().await) },
             |bytes| bytes.map_or(Message::Picked(None), Message::TraceRead),
         )
     }

@@ -603,9 +603,9 @@ fn fetch_task(center: Rd, radius: f64, l: Language) -> Task<AppMessage> {
 /// Asks for GEF files (the native dialog) and reads them; nothing when the dialog is closed.
 #[cfg(not(target_arch = "wasm32"))]
 fn pick_task(l: Language) -> Task<AppMessage> {
-    let dialog = rfd::AsyncFileDialog::new().set_title("GEF").add_filter("GEF", &["gef", "GEF"]);
-    Task::perform(
-        async move {
+    crate::app::ask(
+        crate::app::dialog_titled("GEF").add_filter("GEF", &["gef", "GEF"]),
+        move |dialog| async move {
             let files = dialog.pick_files().await?;
             let (mut soundings, mut failed) = (Vec::new(), Vec::new());
             for file in files {
@@ -667,9 +667,9 @@ fn borings_task(center: Rd, radius: f64, l: Language) -> Task<AppMessage> {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn pick_borings_task(l: Language) -> Task<AppMessage> {
-    let dialog = rfd::AsyncFileDialog::new().set_title("GEF").add_filter("GEF", &["gef", "GEF"]);
-    Task::perform(
-        async move {
+    crate::app::ask(
+        crate::app::dialog_titled("GEF").add_filter("GEF", &["gef", "GEF"]),
+        move |dialog| async move {
             let files = dialog.pick_files().await?;
             let (mut borings, mut failed) = (Vec::new(), Vec::new());
             for file in files {

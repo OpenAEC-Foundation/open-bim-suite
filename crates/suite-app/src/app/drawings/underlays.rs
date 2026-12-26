@@ -17,7 +17,7 @@ pub type UnderlayRead = Result<(Vec<Segment2>, usize), String>;
 impl App {
     /// Asks for a drawing to lay on `level`, and reads it on a worker thread.
     pub fn add_underlay(&mut self, level: Arc<str>) -> Task<Message> {
-        pick_and_read(level, self.model.as_ref().and_then(|m| m.path.parent().map(std::path::PathBuf::from)))
+        pick_and_read(level, self.document_folder())
     }
 
     /// Lays the drawing read (`name`) on `level`, or says why it could not be read.
@@ -214,12 +214,13 @@ impl App {
 /// dialog is cancelled.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn pick_and_read(level: Arc<str>, folder: Option<std::path::PathBuf>) -> Task<Message> {
-    let mut dialog = rfd::AsyncFileDialog::new().set_title("Underlay").add_filter("DWG, DXF, IFCCAD, PDF", &["dwg", "dxf", "ifccad", "ifcx", "pdf"]);
+    let mut dialog = crate::app::dialog_titled("Underlay").add_filter("DWG, DXF, IFCCAD, PDF", &["dwg", "dxf", "ifccad", "ifcx", "pdf"]);
     if let Some(folder) = folder {
         dialog = dialog.set_directory(folder);
     }
-    Task::perform(
-        async move {
+    crate::app::ask(
+        dialog,
+        move |dialog| async move {
             let file = dialog.pick_file().await?;
             let (name, path) = (file.file_name(), file.path().to_path_buf());
             let (tx, rx) = iced::futures::channel::oneshot::channel();
@@ -239,9 +240,10 @@ pub(crate) fn pick_and_read(level: Arc<str>, folder: Option<std::path::PathBuf>)
 /// In the browser: the browser's file picker, which hands over the bytes, read on the page.
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn pick_and_read(level: Arc<str>, _folder: Option<std::path::PathBuf>) -> Task<Message> {
-    let dialog = rfd::AsyncFileDialog::new().set_title("Underlay").add_filter("DWG, DXF, IFCCAD, PDF", &["dwg", "dxf", "ifccad", "ifcx", "pdf"]);
-    Task::perform(
-        async move {
+    let dialog = crate::app::dialog_titled("Underlay").add_filter("DWG, DXF, IFCCAD, PDF", &["dwg", "dxf", "ifccad", "ifcx", "pdf"]);
+    crate::app::ask(
+        dialog,
+        move |dialog| async move {
             let file = dialog.pick_file().await?;
             let name = file.file_name();
             let bytes = file.read().await;

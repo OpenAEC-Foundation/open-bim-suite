@@ -184,10 +184,11 @@ pub impl App {
     fn house_update(&mut self, message: HouseMessage) -> Task<Message> {
         match message {
             HouseMessage::OpenBrand => {
-                let dialog = rfd::AsyncFileDialog::new().set_title("brand.yaml").add_filter("YAML", &["yaml", "yml"]);
-                return Task::perform(
+                let dialog = crate::app::dialog_titled("brand.yaml").add_filter("YAML", &["yaml", "yml"]);
+                return crate::app::ask(
+                    dialog,
                     // (read through the handle, so it works in the browser too)
-                    async move {
+                    |dialog| async move {
                         let file = dialog.pick_file().await?;
                         let text = String::from_utf8(file.read().await).map_err(|why| why.to_string());
                         // the logo beside it comes along
@@ -199,14 +200,15 @@ pub impl App {
                 );
             }
             HouseMessage::OpenLogo => {
-                let dialog = rfd::AsyncFileDialog::new().set_title("Logo").add_filter("PNG, JPEG", &["png", "jpg", "jpeg"]);
-                return Task::perform(async move { Some(dialog.pick_file().await?.read().await) }, |read| Message::House(HouseMessage::LogoRead(read)));
+                let dialog = crate::app::dialog_titled("Logo").add_filter("PNG, JPEG", &["png", "jpg", "jpeg"]);
+                return crate::app::ask(dialog, |dialog| async move { Some(dialog.pick_file().await?.read().await) }, |read| Message::House(HouseMessage::LogoRead(read)));
             }
             HouseMessage::SaveBrand => {
                 let text = self.house.brand();
-                let dialog = rfd::AsyncFileDialog::new().set_title("brand.yaml").set_file_name("brand.yaml").add_filter("YAML", &["yaml", "yml"]);
-                return Task::perform(
-                    async move {
+                let dialog = crate::app::dialog_titled("brand.yaml").set_file_name("brand.yaml").add_filter("YAML", &["yaml", "yml"]);
+                return crate::app::ask(
+                    dialog,
+                    move |dialog| async move {
                         let file = dialog.save_file().await?;
                         Some(file.write(text.as_bytes()).await.map(|()| file.file_name()).map_err(|why| why.to_string()))
                     },
@@ -214,9 +216,10 @@ pub impl App {
                 );
             }
             HouseMessage::OpenFile => {
-                let dialog = rfd::AsyncFileDialog::new().set_title("IFCX").add_filter("IFCX", &["ifcx", "json"]);
-                return Task::perform(
-                    async move {
+                let dialog = crate::app::dialog_titled("IFCX").add_filter("IFCX", &["ifcx", "json"]);
+                return crate::app::ask(
+                    dialog,
+                    move |dialog| async move {
                         let file = dialog.pick_file().await?;
                         Some((file.file_name(), file.read().await))
                     },
@@ -225,9 +228,10 @@ pub impl App {
             }
             HouseMessage::SaveFile => {
                 let (style, name) = (self.house.clone(), file_name(&self.house));
-                let dialog = rfd::AsyncFileDialog::new().set_title("IFCX").set_file_name(&name).add_filter("IFCX", &["ifcx"]);
-                return Task::perform(
-                    async move {
+                let dialog = crate::app::dialog_titled("IFCX").set_file_name(&name).add_filter("IFCX", &["ifcx"]);
+                return crate::app::ask(
+                    dialog,
+                    move |dialog| async move {
                         let file = dialog.save_file().await?;
                         let bytes = house_bytes(&style, &file.file_name());
                         Some(file.write(&bytes).await.map(|()| file.file_name()).map_err(|why| why.to_string()))

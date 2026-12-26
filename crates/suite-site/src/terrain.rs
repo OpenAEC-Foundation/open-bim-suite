@@ -474,9 +474,9 @@ fn fetch_task(bounds: bim_gis::pdok::Bounds, frame: Frame, level: Option<f64>, i
 /// thread; nothing when the dialog is closed.
 #[cfg(not(target_arch = "wasm32"))]
 fn pick_task(frame: Option<Frame>, level: Option<f64>, interval: f64, mut words: Words) -> Task<AppMessage> {
-    let dialog = rfd::AsyncFileDialog::new().set_title("Survey points").add_filter("CSV, TXT, XYZ, PNT", &["csv", "txt", "xyz", "pnt", "asc"]);
-    Task::perform(
-        async move {
+    crate::app::ask(
+        crate::app::dialog_titled("Survey points").add_filter("CSV, TXT, XYZ, PNT", &["csv", "txt", "xyz", "pnt", "asc"]),
+        move |dialog| async move {
             let file = dialog.pick_file().await?;
             let (name, path) = (file.file_name(), file.path().to_path_buf());
             let (tx, rx) = iced::futures::channel::oneshot::channel();

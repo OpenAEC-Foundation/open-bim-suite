@@ -351,10 +351,11 @@ pub impl App {
                 return Task::none();
             }
             StandardMessage::OpenLin => {
-                let dialog = rfd::AsyncFileDialog::new().set_title("AutoCAD linetypes").add_filter("LIN", &["lin"]);
-                return Task::perform(
+                let dialog = crate::app::dialog_titled("AutoCAD linetypes").add_filter("LIN", &["lin"]);
+                return crate::app::ask(
+                    dialog,
                     // (read through the handle, so it works in the browser too)
-                    async move {
+                    |dialog| async move {
                         let file = dialog.pick_file().await?;
                         Some(String::from_utf8(file.read().await).map_err(|why| why.to_string()))
                     },
@@ -374,9 +375,10 @@ pub impl App {
             }
             StandardMessage::SaveLin => {
                 let text = drawing::lin(&self.standard.line_patterns, drawing::LIN_WIDTH);
-                let dialog = rfd::AsyncFileDialog::new().set_title("AutoCAD linetypes").set_file_name("open-bim-suite.lin").add_filter("LIN", &["lin"]);
-                return Task::perform(
-                    async move {
+                let dialog = crate::app::dialog_titled("AutoCAD linetypes").set_file_name("open-bim-suite.lin").add_filter("LIN", &["lin"]);
+                return crate::app::ask(
+                    dialog,
+                    move |dialog| async move {
                         let file = dialog.save_file().await?;
                         Some(file.write(text.as_bytes()).await.map(|()| file.file_name()).map_err(|why| why.to_string()))
                     },

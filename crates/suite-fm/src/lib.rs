@@ -289,10 +289,7 @@ pub impl App {
             }
             Event::Import => {
                 #[cfg(not(target_arch = "wasm32"))]
-                return Task::perform(
-                    async { rfd::AsyncFileDialog::new().add_filter("CSV", &["csv", "txt"]).pick_file().await.map(|f| f.path().to_path_buf()) },
-                    |path| Message::Fm(Event::Imported(path)),
-                );
+                return crate::app::ask_path(rfd::AsyncFileDialog::new().add_filter("CSV", &["csv", "txt"]), crate::app::Asked::Open, |path| Message::Fm(Event::Imported(path)));
             }
             Event::Imported(None) => {}
             Event::Imported(Some(path)) => {

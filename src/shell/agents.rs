@@ -59,7 +59,7 @@ impl Studio {
         match message {
             AgentsMsg::Pick(writes) => {
                 let title = if writes { self.l().text("Map om in te schrijven", "Folder to write in") } else { self.l().text("Map om uit te openen", "Folder to open from") };
-                return Task::perform(async move { rfd::AsyncFileDialog::new().set_title(title).pick_folder().await.map(|f| f.path().to_path_buf()) }, move |folder| match folder {
+                return crate::app::ask_path(crate::app::dialog_titled(title), crate::app::Asked::Folder, move |folder| match folder {
                     Some(folder) => Msg::Agents(AgentsMsg::Folder(writes, Some(folder))),
                     None => Msg::SettingsPage(super::SettingsPage::Agents),
                 });

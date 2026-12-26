@@ -156,7 +156,7 @@ impl App {
     /// The properties panel's button: asks for a folder for the drawings of the selected system.
     pub fn element_drawings_dialog(&mut self, l: Language) -> Task<Message> {
         #[cfg(not(target_arch = "wasm32"))]
-        return Task::perform(async { rfd::AsyncFileDialog::new().set_title("Element drawings").pick_folder().await.map(|f| f.path().to_path_buf()) }, move |folder| Message::ElementDrawingsTo(folder, l));
+        return crate::app::ask_path(crate::app::dialog_titled("Element drawings"), crate::app::Asked::Folder, move |folder| Message::ElementDrawingsTo(folder, l));
         #[cfg(target_arch = "wasm32")]
         {
             let _ = l;

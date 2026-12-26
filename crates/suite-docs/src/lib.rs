@@ -281,7 +281,7 @@ fn register_task(_folder: PathBuf) -> Task<Message> {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn choose_folder() -> Task<Message> {
-    Task::perform(async { rfd::AsyncFileDialog::new().pick_folder().await.map(|f| f.path().to_path_buf()) }, |folder| Message::Docs(DocsMessage::Chosen(folder)))
+    crate::app::ask_path(rfd::AsyncFileDialog::new(), crate::app::Asked::Folder, |folder| Message::Docs(DocsMessage::Chosen(folder)))
 }
 
 #[cfg(target_arch = "wasm32")]
