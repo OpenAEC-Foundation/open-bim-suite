@@ -6,7 +6,9 @@
 //!   their outer corner (where their outer faces cross). For walls of one thickness that is the
 //!   mitre; for walls of two thicknesses it still meets face to face.
 //! - **A T.** A wall whose axis end lies on another wall's axis (within that wall's half thickness),
-//!   away from its ends: the end stops at the other wall's face; the other runs through.
+//!   away from its ends: the end stops at the other wall's face; the other runs through. Two or
+//!   more ends at one place there each stop at the face on their own side; those on one side meet
+//!   each other in a mitre before it.
 //! - **A crossing.** Two walls whose axes cross away from the ends of both: one runs through, the
 //!   other is cut at both its faces (it is left in two pieces, with no volume in common). Which
 //!   runs through is a property of the join: a butt connection between the two walls names it
@@ -43,6 +45,9 @@
 //!   else, by default, a line of walls runs on (of the walls with another in line, the thickest,
 //!   then the lowest id, runs through) and with no two in line all are mitred to the centre. Each
 //!   wall is told with a joint per other wall there.
+//! - **A wall shorter than its joints.** Where what is cut off one end reaches into what is cut
+//!   off the other, the wall is what both leave of it, down to a triangle; where they leave
+//!   nothing its ends stay as they are and are told as [`WallFinish::Unjoined`].
 //!
 //! A joint holds only over the height the two walls share. A wall is split in height bands where
 //! another wall it meets begins or ends; in each band its ends are cut as the walls standing in
@@ -66,6 +71,9 @@ use serde::{Deserialize, Serialize};
 /// How far past its ends a joined wall's footprint and solid reach, so a cut never touches an end
 /// face (metres).
 const MARGIN: f64 = 0.01;
+/// How far one wall may end past the other at a corner drawn by hand, and still be a corner with it
+/// (metres).
+const PAST: f64 = 0.01;
 /// A corner whose cut would reach farther from the joint than this many wall thicknesses is left as
 /// it is (a very sharp angle).
 const REACH: f64 = 8.0;
@@ -92,6 +100,11 @@ impl Wall {
 
     fn length(&self) -> f64 {
         (self.end - self.start).length()
+    }
+
+    /// Its end when `end`, else its start.
+    fn at(&self, end: bool) -> DVec2 {
+        if end { self.end } else { self.start }
     }
 
     /// A face of the wall as a line (a point and a direction): its left face for `side` 1, its
@@ -426,7 +439,7 @@ pub(crate) fn wall_join(model: &Model, element: &Element) -> Option<WallJoin> {
     heights.sort_by(f64::total_cmp);
     heights.dedup_by(|a, b| *a - *b <= LINEAR_TOLERANCE);
     // per band, how each end is cut where a joint holds there
-    let cut: Vec<(f64, f64, [Option<EndCut>; 2])> = heights
+    let mut cut: Vec<(f64, f64, [Option<EndCut>; 2])> = heights
         .windows(2)
         .map(|z| {
             let here: Vec<Wall> = others.iter().copied().filter(|o| shares(o, z[0], z[1])).collect();
@@ -434,6 +447,15 @@ pub(crate) fn wall_join(model: &Model, element: &Element) -> Option<WallJoin> {
             (z[0], z[1], corners)
         })
         .collect();
+    // a wall so short that its joints leave nothing of it is left as it is, and that is told
+    for (_, _, corners) in &mut cut {
+        let l = me.left() * me.half;
+        let chain = |k: usize, at: DVec2| corners[k].as_ref().and_then(|c| c.chain.clone()).unwrap_or_else(|| vec![at + l, at - l]);
+        let whole = footprint(&me, chain(0, me.start), chain(1, me.end)).is_some_and(|f| Profile::new(f, Vec::new()).is_ok());
+        for c in corners.iter_mut().flatten().filter(|_| !whole) {
+            *c = EndCut { chain: None, others: std::mem::take(&mut c.others), finish: WallFinish::Unjoined, gaps: Vec::new() };
+        }
+    }
     // what is done to it, as a view may show it: its ends, band by band, and its crossings
     let mut joints: Vec<WallJoint> = Vec::new();
     for (base, top, corners) in &cut {
@@ -485,15 +507,52 @@ pub(crate) fn wall_join(model: &Model, element: &Element) -> Option<WallJoin> {
         if let Some(points) = &end {
             extend[1] = extend[1].max(points.iter().map(|&p| along(p) - length).fold(0.0, f64::max) + MARGIN);
         }
-        // the start's corners from its right face to its left, then the end's from left to right
-        let mut footprint: Vec<DVec2> = start.unwrap_or_else(|| square(0)).into_iter().rev().collect();
-        footprint.extend(end.unwrap_or_else(|| square(1)));
+        let Some(footprint) = footprint(&me, start.unwrap_or_else(|| square(0)), end.unwrap_or_else(|| square(1))) else { continue };
         match bands.last_mut() {
             Some(below) if below.footprint == footprint => below.top = top,
             _ => bands.push(Band { base, top, footprint }),
         }
     }
     Some(WallJoin { extend, bands, slots, joints, gaps })
+}
+
+/// The footprint of `me` between the corners of its `start` and those of its `end`, each from its
+/// left face to its right: the start's from right to left, then the end's from left to right.
+/// Where on one of its faces the start lies past the end, the wall is too short to have that face:
+/// it reaches from its other face to where the two cuts cross. `None` where both do.
+fn footprint(me: &Wall, start: Vec<DVec2>, end: Vec<DVec2>) -> Option<Vec<DVec2>> {
+    let along = |p: &DVec2| (*p - me.start).dot(me.dir());
+    let left = along(start.first()?) < along(end.first()?) - LINEAR_TOLERANCE;
+    let right = along(start.last()?) < along(end.last()?) - LINEAR_TOLERANCE;
+    let ring = |start: Vec<DVec2>, end: Vec<DVec2>| start.into_iter().rev().chain(end).collect();
+    if left && right {
+        return Some(ring(start, end));
+    }
+    if !left && !right {
+        return None;
+    }
+    // from the face it keeps to where the cuts cross
+    let from = |mut chain: Vec<DVec2>| {
+        if right {
+            chain.reverse();
+        }
+        chain
+    };
+    let (s, e) = (from(start), from(end));
+    let on = -1e-9..=1.0 + 1e-9;
+    let (i, k, at) = (0..s.len() - 1).flat_map(|i| (0..e.len() - 1).map(move |k| (i, k))).find_map(|(i, k)| {
+        let (a, b) = (s[i + 1] - s[i], e[k + 1] - e[k]);
+        let across = a.perp_dot(b);
+        let (t, u) = ((e[k] - s[i]).perp_dot(b) / across, (e[k] - s[i]).perp_dot(a) / across);
+        (on.contains(&t) && on.contains(&u)).then(|| (i, k, s[i] + a * t))
+    })?;
+    let mut start: Vec<DVec2> = s[..=i].to_vec();
+    start.push(at);
+    let mut made: Vec<DVec2> = ring(start, e[..=k].to_vec());
+    if right {
+        made.reverse();
+    }
+    Some(made)
 }
 
 /// How a wall's end is cut where another wall meets it: the corners of its footprint there, from
@@ -595,9 +654,33 @@ fn end_cut(model: &Model, me: &Wall, at_end: bool, others: &[Wall]) -> Option<En
             }
         })
         .collect();
+    // a wall that runs on past `j`, whose side the ends there stop at
+    let at_side = |o: &&Wall, clear: f64| {
+        let t = (j - o.start).dot(o.dir());
+        t > clear && t < o.length() - clear && (j - o.start).dot(o.left()).abs() <= o.half + JOIN_TOLERANCE
+    };
+    let off_axis = |o: &Wall| (j - o.start).dot(o.left()).abs();
+    // several ends at one place of its side: well away from its own ends, and unless a connection
+    // of those ends that leaves it out says something else
+    let side = others
+        .iter()
+        .filter(|o| !ends.is_empty() && at_side(o, me.half + o.half) && me.dir().perp_dot(o.dir()).abs() > 1e-6)
+        .filter(|o| ends.iter().all(|e| e.0.id != o.id && link(e.0.id).is_none_or(|c| c.joins(o.id))))
+        .min_by(|a, b| off_axis(a).total_cmp(&off_axis(b)));
+    // which stretches of a stopping end lie on the face it stops at
+    let mut on_face: Option<Vec<bool>> = None;
     // two walls in line, end to end, are left as they are unless their connection parts or laps them
     let in_line = |o: &Wall| me.dir().perp_dot(o.dir()).abs() < 1e-6;
     let (chain, others, finish) = match ends[..] {
+        [_, ..] if side.is_some() => {
+            let o = side?;
+            let there: Vec<(Wall, bool)> = ends.iter().map(|&(w, e)| (*w, e)).collect();
+            let first = there.iter().min_by_key(|w| w.0.id).filter(|w| w.0.id < me.id);
+            let made = stop(me, at_end, o, o.dir(), None, first.map_or(j, |w| w.0.at(w.1)), &there);
+            let (chain, flags, met) = made.map_or((None, None, Vec::new()), |s| (Some(s.chain), Some(s.on_face), s.met));
+            on_face = flags;
+            (chain, std::iter::once(o.id).chain(met).collect(), WallFinish::Stops)
+        }
         [(o, o_at_end)] if link(o.id).is_some_and(|c| c.finish() == EdgeFinish::Lap) && (!in_line(o) || inwards(me, at_end).dot(inwards(o, o_at_end)) < 0.0) => {
             let c = link(o.id)?;
             let first = c.primary == me.id || (c.primary != o.id && me.id < o.id);
@@ -659,23 +742,29 @@ fn end_cut(model: &Model, me: &Wall, at_end: bool, others: &[Wall]) -> Option<En
         [] => {
             let o = others
                 .iter()
-                .filter(|o| {
-                    let t = (j - o.start).dot(o.dir());
-                    t > JOIN_TOLERANCE && t < o.length() - JOIN_TOLERANCE && (j - o.start).dot(o.left()).abs() <= o.half + JOIN_TOLERANCE
-                })
-                .min_by(|a, b| (j - a.start).dot(a.left()).abs().total_cmp(&(j - b.start).dot(b.left()).abs()))?;
+                .filter(|o| at_side(o, JOIN_TOLERANCE))
+                .min_by(|a, b| off_axis(a).total_cmp(&off_axis(b)))?;
             (stop_at(o), vec![o.id], WallFinish::Stops)
         }
         // three or more walls at one point
-        _ => node(model, me, at_end, &ends),
+        _ => {
+            let (chain, flags, others, finish) = node(model, me, at_end, &ends);
+            on_face = flags;
+            (chain, others, finish)
+        }
     };
-    // a cut that would reach past the wall's other end cannot be made: the end is left as it is
-    let fits = |points: &Vec<DVec2>| points.iter().all(|&p| (p - body).dot(out) > MARGIN);
+    // a cut that would reach past the wall's other end cannot be made: the end is left as it is.
+    // (Of several walls at one point each gives way to its neighbours only: what is left of a short
+    // one between its two ends is seen to in [`footprint`].)
+    let several = ends.len() > 1 || side.is_some();
+    let fits = |points: &Vec<DVec2>| several || points.iter().all(|&p| (p - body).dot(out) > MARGIN);
     let unjoined = |others| Some(EndCut { chain: None, others, finish: WallFinish::Unjoined, gaps: Vec::new() });
     let Some(chain) = chain.filter(fits) else { return unjoined(others) };
     // the connection's gap: at a point of three or more, that of the one joining them all
     let across = others[0];
-    let line = link(across).filter(|c| others.iter().all(|o| c.joins(*o))).map(|c| c.line).filter(|l| l.gap.is_some());
+    // (at a wall's side, that of the connection with that wall)
+    let asked = if side.is_some() { &others[..1] } else { &others[..] };
+    let line = link(across).filter(|c| asked.iter().all(|o| c.joins(*o))).map(|c| c.line).filter(|l| l.gap.is_some());
     let Some((line, wide)) = line.and_then(|l| Some((l, l.gap?))) else { return Some(EndCut { chain: Some(chain), others, finish, gaps: Vec::new() }) };
     let back = back.unwrap_or_else(|| {
         let each = match finish {
@@ -683,7 +772,8 @@ fn end_cut(model: &Model, me: &Wall, at_end: bool, others: &[Wall]) -> Option<En
             WallFinish::RunsThrough => 0.0,
             _ => wide / 2.0,
         };
-        vec![each; chain.len().saturating_sub(1)]
+        // between two ends that stop side by side nothing gives way
+        (0..chain.len().saturating_sub(1)).map(|k| if on_face.as_ref().is_none_or(|on| on[k]) { each } else { 0.0 }).collect()
     });
     let Some(mut short) = set_back(me, at_end, &chain, &back) else { return unjoined(others) };
     if line.square_end && finish == WallFinish::Stops {
@@ -730,7 +820,7 @@ fn ends_overlap(me: &Wall, j: DVec2, out: DVec2, o: &Wall, o_at_end: bool) -> bo
     let (q, o_out) = if o_at_end { (o.end, o.dir()) } else { (o.start, -o.dir()) };
     let inside = |w: &Wall, end: DVec2, past: DVec2, p: DVec2, half: f64| {
         let along = (p - end).dot(past);
-        (p - w.start).dot(w.left()).abs() <= w.half + JOIN_TOLERANCE && along <= JOIN_TOLERANCE && along >= -(half + JOIN_TOLERANCE)
+        (p - w.start).dot(w.left()).abs() <= w.half + JOIN_TOLERANCE && along <= PAST && along >= -(half + JOIN_TOLERANCE)
     };
     inside(o, q, o_out, j, me.half) && inside(me, j, out, q, o.half)
 }
@@ -750,7 +840,7 @@ fn inwards(w: &Wall, at_end: bool) -> DVec2 {
 enum Node {
     /// This wall runs through: with a wall in line with it on the far side both end square at the
     /// point; without one it runs on square as far as the others' faces reach. The others stop at
-    /// its face (of the two in line, the thicker one's).
+    /// its face, and at that of the one in line with it.
     Through(ElementId),
     /// All are cut to the centre: each meets its neighbours on either side in a mitre.
     Mitre,
@@ -813,12 +903,14 @@ fn node_join(model: &Model, walls: &[(Wall, bool)]) -> Node {
 ///
 /// - **Running through** ([`Node::Through`]): the wall running through, and the one in line with
 ///   it, end square at the point; without one in line it runs on square to the farthest point
-///   where its faces cross the others' faces. Each other wall stops at the face, on its own side,
-///   of the thicker of the two in line (of the one running through when it is alone).
+///   where its faces cross the others' faces. Each other wall stops at their faces on its own
+///   side ([`stop`]).
 /// - **Mitred to the centre** ([`Node::Mitre`]): its end is cut to a point at the joint; on either
 ///   side its face meets the face of its neighbour there (the next wall round the point) in a
 ///   mitre. Where the next wall lies half a turn or more round, it is square on that side.
-fn node(model: &Model, me: &Wall, at_end: bool, ends: &[(&Wall, bool)]) -> (Option<Vec<DVec2>>, Vec<ElementId>, WallFinish) {
+///
+/// With the corners comes which stretches between them lie on a face it stops at, where it does.
+fn node(model: &Model, me: &Wall, at_end: bool, ends: &[(&Wall, bool)]) -> (Option<Vec<DVec2>>, Option<Vec<bool>>, Vec<ElementId>, WallFinish) {
     let mut walls: Vec<(Wall, bool)> = vec![(*me, at_end)];
     walls.extend(ends.iter().map(|&(o, e)| (*o, e)));
     let others: Vec<ElementId> = ends.iter().map(|(o, _)| o.id).collect();
@@ -827,7 +919,7 @@ fn node(model: &Model, me: &Wall, at_end: bool, ends: &[(&Wall, bool)]) -> (Opti
     let l = me.left() * me.half;
     match node_join(model, &walls) {
         Node::Through(p) => {
-            let Some(&through) = walls.iter().find(|w| w.0.id == p) else { return (None, others, WallFinish::Unjoined) };
+            let Some(&through) = walls.iter().find(|w| w.0.id == p) else { return (None, None, others, WallFinish::Unjoined) };
             let line = in_line(&walls, &through);
             if p == me.id || line.is_some_and(|q| q.0.id == me.id) {
                 // in line with another: square at the point; alone: on to the others' far faces
@@ -848,42 +940,139 @@ fn node(model: &Model, me: &Wall, at_end: bool, ends: &[(&Wall, bool)]) -> (Opti
                         .fold(0.0, f64::max)
                 };
                 let at = j - u * reach;
-                (Some(vec![at + l, at - l]), others, WallFinish::RunsThrough)
+                (Some(vec![at + l, at - l]), None, others, WallFinish::RunsThrough)
             } else {
-                let t = line.filter(|q| q.0.half > through.0.half).unwrap_or(through).0;
-                let body = if at_end { me.start } else { me.end };
-                let face = t.face(if (body - t.start).dot(t.left()) >= 0.0 { 1.0 } else { -1.0 });
-                let chain = crossing(me.face(1.0), face).zip(crossing(me.face(-1.0), face)).map(|(a, b)| vec![a, b]);
-                (chain, others, WallFinish::Stops)
+                let beside: Vec<(Wall, bool)> = walls[1..].iter().filter(|w| w.0.id != p && line.is_none_or(|q| q.0.id != w.0.id)).copied().collect();
+                match stop(me, at_end, &through.0, inwards(&through.0, through.1), line.map(|q| q.0).as_ref(), through.0.at(through.1), &beside) {
+                    Some(s) => (Some(s.chain), Some(s.on_face), others, WallFinish::Stops),
+                    None => (None, None, others, WallFinish::Stops),
+                }
             }
         }
         Node::Mitre => {
-            let turn = |w: &(Wall, bool)| {
-                let v = inwards(&w.0, w.1);
-                (v.y.atan2(v.x) - u.y.atan2(u.x)).rem_euclid(std::f64::consts::TAU)
-            };
-            let round: Vec<(f64, Wall, bool)> = walls[1..].iter().map(|w| (turn(w), w.0, w.1)).filter(|w| w.0 > 1e-9).collect();
-            let ccw = round.iter().min_by(|a, b| a.0.total_cmp(&b.0));
-            let cw = round.iter().max_by(|a, b| a.0.total_cmp(&b.0));
-            let (Some(ccw), Some(cw)) = (ccw, cw) else { return (None, others, WallFinish::Unjoined) };
-            // the corner with neighbour `n`, `gap` round from it, on the side `side` of `u` (1 the
-            // side `u.perp()` points to, towards the next wall anticlockwise)
-            let corner = |gap: f64, n: &Wall, n_at_end: bool, side: f64| -> Option<DVec2> {
-                let foot = j + u.perp() * (me.half * side);
-                if gap >= std::f64::consts::PI - 1e-9 {
-                    return Some(foot);
-                }
-                let v = inwards(n, n_at_end);
-                let at = crossing((foot, u), (j - v.perp() * (n.half * side), v)).unwrap_or(foot);
-                (at.distance(j) <= REACH * 2.0 * (me.half + n.half)).then_some(at)
-            };
-            let left_of_u = corner(ccw.0, &ccw.1, ccw.2, 1.0);
-            let right_of_u = corner(std::f64::consts::TAU - cw.0, &cw.1, cw.2, -1.0);
+            // one point for all of them: they may be drawn a hair apart
+            let j = walls.iter().min_by_key(|w| w.0.id).map_or(j, |w| w.0.at(w.1));
+            let Some([next, last]) = beside(u, &walls[1..]) else { return (None, None, others, WallFinish::Unjoined) };
+            let (a, b) = (node_corner(me, at_end, &next, j, 1.0), node_corner(me, at_end, &last, j, -1.0));
             // `u.perp()` is the wall's left at its start and its right at its end
-            let chain = left_of_u.zip(right_of_u).map(|(a, b)| if at_end { vec![b, j, a] } else { vec![a, j, b] });
-            (chain, others, WallFinish::Mitre)
+            (Some(if at_end { vec![b, j, a] } else { vec![a, j, b] }), None, others, WallFinish::Mitre)
         }
     }
+}
+
+/// A wall beside another at a point, seen from that other: how far round it lies, on the side it
+/// is looked for, and whether its end, else its start, is there.
+#[derive(Debug, Clone, Copy)]
+struct Beside {
+    round: f64,
+    wall: Wall,
+    at_end: bool,
+}
+
+/// Of `ends`, the first round from direction `u` anticlockwise, and the first clockwise.
+fn beside(u: DVec2, ends: &[(Wall, bool)]) -> Option<[Beside; 2]> {
+    let turned = ends.iter().map(|w| {
+        let v = inwards(&w.0, w.1);
+        ((v.y.atan2(v.x) - u.y.atan2(u.x)).rem_euclid(std::f64::consts::TAU), w)
+    });
+    let round: Vec<(f64, &(Wall, bool))> = turned.filter(|t| t.0 > 1e-9).collect();
+    let next = round.iter().min_by(|a, b| a.0.total_cmp(&b.0))?;
+    let last = round.iter().max_by(|a, b| a.0.total_cmp(&b.0))?;
+    let of = |round: f64, w: &(Wall, bool)| Beside { round, wall: w.0, at_end: w.1 };
+    Some([of(next.0, next.1), of(std::f64::consts::TAU - last.0, last.1)])
+}
+
+/// The corner of `me`'s end at point `j` with the wall `n` beside it, on side `side` of the way
+/// into its body (1 anticlockwise): where the faces they turn to each other cross, `me` square to
+/// `j` where `n` lies half a turn round or more. Where walls of two thicknesses run on nearly
+/// straight those faces cross far off or nowhere, and they meet halfway between them instead.
+fn node_corner(me: &Wall, at_end: bool, n: &Beside, j: DVec2, side: f64) -> DVec2 {
+    let face_of = |w: &Wall, end: bool, side: f64| {
+        let into = inwards(w, end);
+        (w.at(end) + into.perp() * (w.half * side), into)
+    };
+    let mine = face_of(me, at_end, side);
+    let foot = mine.0 + mine.1 * (j - mine.0).dot(mine.1);
+    if n.round >= std::f64::consts::PI - 1e-9 {
+        return foot;
+    }
+    let near = 2.0 * (me.half + n.wall.half);
+    let sharp = n.round < 2.0 / 3.0 * std::f64::consts::PI;
+    if let Some(at) = crossing(mine, face_of(&n.wall, n.at_end, -side)).filter(|at| sharp || at.distance(j) <= near) {
+        return at;
+    }
+    let halfway = (mine.1 + inwards(&n.wall, n.at_end)).try_normalize();
+    halfway.and_then(|h| crossing(mine, (j, h))).unwrap_or(foot)
+}
+
+/// A wall's end where it stops at another: its corners from its left face to its right, which of
+/// the stretches between them lie on the other's face, and the walls stopping there too that it
+/// meets before it.
+struct Stop {
+    chain: Vec<DVec2>,
+    on_face: Vec<bool>,
+    met: Vec<ElementId>,
+}
+
+/// `me`'s end where it stops at wall `through`, that lies `along` from point `j` on; `line` is the
+/// wall in line with it on the other side of `j`, whose face is stepped to where the two are not
+/// as thick. `ends` are the other walls stopping there: with one beside it on its own side `me`
+/// meets in a mitre, up to the face.
+fn stop(me: &Wall, at_end: bool, through: &Wall, along: DVec2, line: Option<&Wall>, j: DVec2, ends: &[(Wall, bool)]) -> Option<Stop> {
+    let u = inwards(me, at_end);
+    let side_of = |w: &Wall, end: bool| if (w.at(!end) - through.start).dot(through.left()) >= 0.0 { 1.0 } else { -1.0 };
+    let mine = side_of(me, at_end);
+    let axis = j - through.left() * (j - through.start).dot(through.left());
+    // the two ends of the step: the face runs on from the first along the wall, from the second back
+    let near = axis + through.left() * (mine * through.half);
+    let far = axis + through.left() * (mine * line.map_or(through.half, |l| l.half));
+    let stepped = near.distance(far) > LINEAR_TOLERANCE;
+    // where the line through `p` along `d` meets that face, the first coming from the body: the
+    // point, and how far along the face it lies (the step from 0 to 1)
+    let hit = |p: DVec2, d: DVec2| -> Option<(DVec2, f64)> {
+        let meet = |from: DVec2, e: DVec2, most: f64| {
+            let across = d.perp_dot(e);
+            let k = (p - from).perp_dot(d) / -across;
+            (across.abs() > 1e-12 && k >= -1e-9 && k <= most + 1e-9).then(|| (from + e * k, k.max(0.0)))
+        };
+        [meet(near, along, f64::INFINITY).map(|(x, k)| (x, -k)), meet(near, far - near, 1.0).filter(|_| stepped), meet(far, -along, f64::INFINITY).map(|(x, k)| (x, 1.0 + k))]
+            .into_iter()
+            .flatten()
+            .max_by(|a, b| (a.0 - j).dot(d).total_cmp(&(b.0 - j).dot(d)))
+    };
+    let same_side: Vec<(Wall, bool)> = ends.iter().filter(|w| side_of(&w.0, w.1) == mine).copied().collect();
+    let beside = beside(u, &same_side);
+    let mut met = Vec::new();
+    // its corners on one side, from its own face on, and where on the face the last one lies
+    let mut corners = |side: f64, n: Option<&Beside>| -> Option<(Vec<DVec2>, f64)> {
+        let plain = hit(me.at(at_end) + u.perp() * (me.half * side), u)?;
+        if let Some(n) = n.filter(|n| n.round < std::f64::consts::PI) {
+            let corner = node_corner(me, at_end, n, j, side);
+            let on = (corner - j).try_normalize().and_then(|d| hit(j, d));
+            if let Some(on) = on.filter(|_| (corner - plain.0).dot(u) > LINEAR_TOLERANCE) {
+                met.push(n.wall.id);
+                return Some((vec![corner, on.0], on.1));
+            }
+        }
+        Some((vec![plain.0], plain.1))
+    };
+    let (one, from) = corners(1.0, beside.as_ref().map(|b| &b[0]))?;
+    let (other, to) = corners(-1.0, beside.as_ref().map(|b| &b[1]))?;
+    // the corners of the step between them
+    let mut between: Vec<DVec2> = [(near, 0.0), (far, 1.0)].into_iter().filter(|(_, x)| stepped && (x - from) * (x - to) < -1e-12).map(|c| c.0).collect();
+    if from > to {
+        between.reverse();
+    }
+    let face = one.len() - 1..one.len() + between.len();
+    let mut chain: Vec<DVec2> = one.into_iter().chain(between).chain(other.into_iter().rev()).collect();
+    let mut on_face: Vec<bool> = (0..chain.len() - 1).map(|k| face.contains(&k)).collect();
+    if at_end {
+        chain.reverse();
+        on_face.reverse();
+    }
+    met.sort_unstable();
+    met.dedup();
+    Some(Stop { chain, on_face, met })
 }
 
 /// The inner and the outer corner of a mitre through `left` and `right` at joint `j` (the outer
@@ -922,6 +1111,9 @@ fn bevel(me: &Wall, j: DVec2, out: DVec2, left: DVec2, right: DVec2, distance: f
 fn bevel_distance(a: &Wall, b: &Wall) -> f64 {
     2.0 * a.half.max(b.half)
 }
+
+#[cfg(test)]
+mod hard_cases;
 
 #[cfg(test)]
 mod tests {
