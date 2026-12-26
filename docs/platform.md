@@ -31,10 +31,10 @@ both changed the same thing.
 ## Your projects
 
 Every folder in `Documents/Open BIM Platform` is a project. Make a folder there, such as
-`2044 School`, put the models (`.ifc`, `.ifcx`, `.skp`, point clouds, ...) and PDFs in it, and load
+`1234 School`, put the models (`.ifc`, `.ifcx`, `.skp`, point clouds, ...) and PDFs in it, and load
 the page again. A number at the start of the name becomes the number of the project.
 
-Beside the folder comes a file `2044 School.project.ifcx`, in which the page keeps the project: its
+Beside the folder comes a file `1234 School.project.ifcx`, in which the page keeps the project: its
 models, documents, sheets and remarks. Saved 3D views, groups of models and checks stay in the
 browser, or in the window, they were made in. The models themselves are not changed. A file you put in the folder later
 is in the project the next time the page loads. A model or a new version you add on the page with

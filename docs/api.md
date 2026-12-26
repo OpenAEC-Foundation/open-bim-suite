@@ -135,11 +135,11 @@ the cookie a browser gets when somebody signs in. The server holds every address
 
 ### Projects and files
 
-`<project>` is the name of the folder and `<file>` a file in it, both encoded (`2044%20School`).
+`<project>` is the name of the folder and `<file>` a file in it, both encoded (`1234%20School`).
 
 | Request | Role | What |
 | --- | --- | --- |
-| `GET /projects/index.json` | view | `{"projects": ["2044 School.project.ifcx"]}`; 404 without projects. |
+| `GET /projects/index.json` | view | `{"projects": ["1234 School.project.ifcx"]}`; 404 without projects. |
 | `GET /projects/<project>.project.ifcx`, `GET /projects/<project>/<file>` | view | The project file, or a file, with its state in `ETag`. |
 | `PUT` to the same addresses | link | Saves it whole or not at all: 204, with the new `ETag`. |
 | `DELETE /projects/<project>/<file>` | admin | Takes a file away; it stays among its versions. |
@@ -175,7 +175,7 @@ The Validator checks a model of the project on the server, with the rules it has
 
 | Request | Role | What |
 | --- | --- | --- |
-| `POST /api/projects/<project>/checks` | link | `{"model": "2044 School/house.ifc", "rules": "Model quality"}`; `rules` may be left out. 202, with the check and its `id`. |
+| `POST /api/projects/<project>/checks` | link | `{"model": "1234 School/house.ifc", "rules": "Model quality"}`; `rules` may be left out. 202, with the check and its `id`. |
 | `GET /api/projects/<project>/checks` | view | The checks, the newest first, without their results. |
 | `GET .../checks/<id>` | view | `state` is `running`, `done` or `failed` (then `error` says why), with `total`, `passed`, `failed`, `errors`, `warnings`, `not_checkable` and `results`: each rule with its elements (200 at most; `more` says how many are left out). |
 | `GET .../checks/<id>/report.json`, `GET .../checks/<id>/issues.bcfzip` | view | The whole report, and an issue for each rule that failed, as BCF. |
@@ -185,8 +185,8 @@ checks: `open-3d-viewer` beside the program, or the one `OPEN_BIM_PLATFORM_CHECK
 it the answer is 501.
 
 ```sh
-api() { curl -s -H "Authorization: Bearer $key" "http://127.0.0.1:8771/api/projects/2044%20School/$1" "${@:2}"; }
-id=$(api checks -d '{"model": "2044 School/house.ifc"}' | jq -r .id)
+api() { curl -s -H "Authorization: Bearer $key" "http://127.0.0.1:8771/api/projects/1234%20School/$1" "${@:2}"; }
+id=$(api checks -d '{"model": "1234 School/house.ifc"}' | jq -r .id)
 api "checks/$id" | jq '{state, failed, total}'
 api "checks/$id/issues.bcfzip" -o issues.bcfzip
 ```

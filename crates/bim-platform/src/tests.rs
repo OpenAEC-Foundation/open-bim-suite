@@ -77,7 +77,7 @@ impl Place {
     }
 
     fn project(&self) {
-        let folder = self.root.join("projects/2044 School");
+        let folder = self.root.join("projects/1234 School");
         fs::create_dir_all(&folder).unwrap();
         fs::write(folder.join("model.ifc"), "ISO-10303-21;").unwrap();
         fs::write(folder.join("plan a.pdf"), "%PDF").unwrap();
@@ -89,9 +89,9 @@ fn header(head: &str, name: &str) -> Option<String> {
     head.lines().filter_map(|l| l.split_once(": ")).find(|(n, _)| *n == name).map(|(_, v)| v.to_string())
 }
 
-const OF: &str = "/projects/2044%20School.project.ifcx";
-const MODEL: &str = "/projects/2044%20School/model.ifc";
-const API: &str = "/api/projects/2044%20School";
+const OF: &str = "/projects/1234%20School.project.ifcx";
+const MODEL: &str = "/projects/1234%20School/model.ifc";
+const API: &str = "/api/projects/1234%20School";
 
 impl Drop for Place {
     fn drop(&mut self) {
@@ -114,13 +114,13 @@ fn a_folder_with_a_model_becomes_a_project() {
     assert_eq!(place.ask("GET", "/projects/index.json", "").0, 404, "without projects the page shows its sample");
     place.project();
     let (status, index) = place.ask("GET", "/projects/index.json", "");
-    assert_eq!((status, serde_json::from_str::<Value>(&index).unwrap()), (200, json!({ "projects": ["2044 School.project.ifcx"] })));
-    let project: Value = serde_json::from_str(&place.ask("GET", "/projects/2044%20School.project.ifcx", "").1).unwrap();
+    assert_eq!((status, serde_json::from_str::<Value>(&index).unwrap()), (200, json!({ "projects": ["1234 School.project.ifcx"] })));
+    let project: Value = serde_json::from_str(&place.ask("GET", "/projects/1234%20School.project.ifcx", "").1).unwrap();
     let platform = &project["data"][0]["attributes"]["openaec::platform"];
-    assert_eq!((&platform["number"], &platform["name"]), (&json!("2044"), &json!("School")));
-    assert_eq!(platform["models"][0]["path"], "2044 School/model.ifc");
-    assert_eq!(platform["documents"], json!([{ "label": "plan a (pdf)", "path": "2044 School/plan a.pdf" }]));
-    assert_eq!(place.ask("GET", "/projects/2044%20School/model.ifc", ""), (200, "ISO-10303-21;".into()));
+    assert_eq!((&platform["number"], &platform["name"]), (&json!("1234"), &json!("School")));
+    assert_eq!(platform["models"][0]["path"], "1234 School/model.ifc");
+    assert_eq!(platform["documents"], json!([{ "label": "plan a (pdf)", "path": "1234 School/plan a.pdf" }]));
+    assert_eq!(place.ask("GET", "/projects/1234%20School/model.ifc", ""), (200, "ISO-10303-21;".into()));
 }
 
 #[test]
@@ -128,7 +128,7 @@ fn a_project_file_is_kept_and_read_again() {
     let place = Place::new();
     place.project();
     place.ask("GET", "/projects/index.json", "");
-    let at = "/projects/2044%20School.project.ifcx";
+    let at = "/projects/1234%20School.project.ifcx";
     let changed = json!({ "data": [{ "attributes": { "openaec::project": {}, "mine": 1 } }] }).to_string();
     assert_eq!(place.ask("PUT", at, &changed).0, 204);
     place.ask("GET", "/projects/index.json", "");
@@ -136,11 +136,11 @@ fn a_project_file_is_kept_and_read_again() {
     assert_eq!(place.ask("PUT", at, "{}").0, 400);
     assert_eq!(place.ask("GET", at, "").1, changed);
     assert_eq!(place.ask("PUT", "/projects/other.project.ifcx", &changed).0, 404);
-    assert_eq!(place.ask("PUT", "/projects/2044%20School/report.pdf", "%PDF new").0, 204);
-    assert_eq!(place.ask("GET", "/projects/2044%20School/report.pdf", "").1, "%PDF new");
-    assert_eq!(place.ask("PUT", "/projects/2044%20School/run.exe", "MZ").0, 400);
+    assert_eq!(place.ask("PUT", "/projects/1234%20School/report.pdf", "%PDF new").0, 204);
+    assert_eq!(place.ask("GET", "/projects/1234%20School/report.pdf", "").1, "%PDF new");
+    assert_eq!(place.ask("PUT", "/projects/1234%20School/run.exe", "MZ").0, 400);
     assert_eq!(place.ask("PUT", "/index.html", "x").0, 405);
-    let left = fs::read_dir(place.root.join("projects/2044 School")).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().ends_with(".part")).count();
+    let left = fs::read_dir(place.root.join("projects/1234 School")).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().ends_with(".part")).count();
     assert_eq!(left, 0);
 }
 
@@ -151,7 +151,7 @@ fn whoever_sends_a_large_file_that_is_refused_hears_why() {
     place.ask("GET", "/projects/index.json", "");
     let large = "x".repeat(8 * 1024 * 1024);
     for _ in 0..5 {
-        assert_eq!(place.ask("PUT", "/projects/2044%20School/run.exe", &large).0, 400);
+        assert_eq!(place.ask("PUT", "/projects/1234%20School/run.exe", &large).0, 400);
         assert_eq!(place.ask("PUT", "/index.html", &large).0, 405);
     }
 }
@@ -162,17 +162,17 @@ fn files_put_in_the_folder_later_are_added_once() {
     place.project();
     let read = || -> Value {
         place.ask("GET", "/projects/index.json", "");
-        serde_json::from_str(&place.ask("GET", "/projects/2044%20School.project.ifcx", "").1).unwrap()
+        serde_json::from_str(&place.ask("GET", "/projects/1234%20School.project.ifcx", "").1).unwrap()
     };
-    let names = |file: &Value, of: &str, list: &str| -> Vec<String> { file["data"][0]["attributes"][of][list].as_array().unwrap().iter().map(|m| m["path"].as_str().unwrap().trim_start_matches("2044 School/").to_string()).collect() };
+    let names = |file: &Value, of: &str, list: &str| -> Vec<String> { file["data"][0]["attributes"][of][list].as_array().unwrap().iter().map(|m| m["path"].as_str().unwrap().trim_start_matches("1234 School/").to_string()).collect() };
     let mut project = read();
     // one model is taken out on the page, and the page puts a report in the folder itself
     project["data"][0]["attributes"]["openaec::platform"]["models"] = json!([]);
     project["data"][0]["attributes"]["o3v::project"]["models"] = json!([]);
-    project["data"][0]["attributes"]["openaec::platform"]["documents"][0] = json!({ "label": "Report", "path": "2044 School/report.pdf" });
-    assert_eq!(place.ask("PUT", "/projects/2044%20School/report.pdf", "%PDF").0, 204);
-    assert_eq!(place.ask("PUT", "/projects/2044%20School.project.ifcx", &project.to_string()).0, 204);
-    fs::write(place.root.join("projects/2044 School/steel.ifc"), "ISO-10303-21;").unwrap();
+    project["data"][0]["attributes"]["openaec::platform"]["documents"][0] = json!({ "label": "Report", "path": "1234 School/report.pdf" });
+    assert_eq!(place.ask("PUT", "/projects/1234%20School/report.pdf", "%PDF").0, 204);
+    assert_eq!(place.ask("PUT", "/projects/1234%20School.project.ifcx", &project.to_string()).0, 204);
+    fs::write(place.root.join("projects/1234 School/steel.ifc"), "ISO-10303-21;").unwrap();
     for _ in 0..2 {
         let project = read();
         assert_eq!(names(&project, "openaec::platform", "models"), ["steel.ifc"]);
@@ -189,7 +189,7 @@ fn nothing_outside_the_folders_and_no_other_page_is_answered() {
         assert_eq!(place.ask("GET", path, "").0, 400, "{path}");
     }
     assert_eq!(place.ask_as("evil.example", "", "GET", "/", "").0, 403);
-    assert_eq!(place.ask_as(place.host(), "Origin: http://evil.example\r\n", "PUT", "/projects/2044%20School/a.pdf", "x").0, 403);
+    assert_eq!(place.ask_as(place.host(), "Origin: http://evil.example\r\n", "PUT", "/projects/1234%20School/a.pdf", "x").0, 403);
     assert_eq!(place.ask_as(place.host(), &format!("Origin: http://{}\r\n", place.host()), "GET", "/", "").0, 200);
 }
 
@@ -221,7 +221,7 @@ fn a_project_file_as_the_page_writes_it_is_kept_and_gets_the_files_that_come_lat
         let project = attributes.remove("o3v::project").unwrap();
         attributes.insert(mark.into(), project);
         assert_eq!(place.ask("PUT", OF, &file.to_string()).0, 204, "{mark}");
-        fs::write(place.root.join("projects/2044 School/steel.ifc"), "ISO-10303-21;").unwrap();
+        fs::write(place.root.join("projects/1234 School/steel.ifc"), "ISO-10303-21;").unwrap();
         place.ask("GET", "/projects/index.json", "");
         let file: Value = serde_json::from_str(&place.ask("GET", OF, "").1).unwrap();
         let attributes = &file["data"][0]["attributes"];
@@ -251,8 +251,8 @@ fn a_save_over_somebody_elses_is_refused_and_writes_nothing() {
     }
     // a new file under a name that is taken
     assert_eq!(place.with("If-None-Match: *\r\n", "PUT", MODEL, "x").0, 412);
-    assert_eq!(place.with("If-None-Match: *\r\n", "PUT", "/projects/2044%20School/new.ifc", "x").0, 204);
-    assert_eq!(place.with("If-Match: *\r\n", "PUT", "/projects/2044%20School/never.ifc", "x").0, 412, "there is no such file");
+    assert_eq!(place.with("If-None-Match: *\r\n", "PUT", "/projects/1234%20School/new.ifc", "x").0, 204);
+    assert_eq!(place.with("If-Match: *\r\n", "PUT", "/projects/1234%20School/never.ifc", "x").0, 412, "there is no such file");
 }
 
 #[test]
@@ -274,7 +274,7 @@ fn many_who_save_at_once_lose_nothing() {
         }
         // files that come into the folder meanwhile are written into the same project file
         for k in 0..6 {
-            fs::write(place.root.join(format!("projects/2044 School/new {k}.ifc")), "ISO").unwrap();
+            fs::write(place.root.join(format!("projects/1234 School/new {k}.ifc")), "ISO").unwrap();
             place.ask("GET", "/projects/index.json", "");
         }
     });
@@ -307,7 +307,7 @@ fn a_file_that_breaks_off_leaves_what_was_there() {
     // a file without its length would have been an empty one
     assert_eq!(place.raw(&format!("PUT {MODEL} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n", place.host())).0, 411);
     assert_eq!(place.ask("GET", MODEL, "").1, "ISO-10303-21;");
-    let folder = place.root.join("projects/2044 School");
+    let folder = place.root.join("projects/1234 School");
     assert!(!fs::read_dir(&folder).unwrap().flatten().any(|e| e.file_name().to_string_lossy().ends_with(".part")));
     // what a computer that stopped left goes at the next start, unless another may be at it still
     let (old, new) = (folder.join(format!(".{}.part", uuid::Uuid::new_v4())), folder.join(format!(".{}.part", uuid::Uuid::new_v4())));
@@ -351,8 +351,8 @@ fn a_link_leads_nowhere_outside_the_projects_and_not_to_what_the_platform_keeps(
     fs::write(place.root.join("outside/secret.ifc"), "secret").unwrap();
     // a project of which the folder is a link to elsewhere
     linked(&projects.join("2045 Away"), &place.root.join("outside"));
-    fs::copy(projects.join("2044 School.project.ifcx"), projects.join("2045 Away.project.ifcx")).unwrap();
-    linked(&projects.join("2044 School/more"), &projects.join(".platform"));
+    fs::copy(projects.join("1234 School.project.ifcx"), projects.join("2045 Away.project.ifcx")).unwrap();
+    linked(&projects.join("1234 School/more"), &projects.join(".platform"));
     fs::write(projects.join(".platform/kept.json"), "{}").unwrap();
     place.ask("GET", "/projects/index.json", "");
     assert_eq!(place.ask("GET", "/projects/2045%20Away/secret.ifc", "").0, 404);
@@ -360,7 +360,7 @@ fn a_link_leads_nowhere_outside_the_projects_and_not_to_what_the_platform_keeps(
     assert_eq!(place.ask("PUT", "/projects/2045%20Away/new.ifc", "mine").0, 403);
     assert_eq!(fs::read_to_string(place.root.join("outside/secret.ifc")).unwrap(), "secret");
     assert!(!place.root.join("outside/new.ifc").exists());
-    assert_eq!(place.ask("GET", "/projects/2044%20School/more/kept.json", "").0, 404);
+    assert_eq!(place.ask("GET", "/projects/1234%20School/more/kept.json", "").0, 404);
     assert_eq!(place.ask("GET", "/projects/.platform/kept.json", "").0, 400);
     // the short name Windows may have for that folder
     assert_eq!(place.ask("GET", "/projects/PLATFO~1/kept.json", "").0, 404);
@@ -371,13 +371,13 @@ fn a_name_that_is_a_device_or_a_hidden_stream_is_no_file() {
     let place = Place::new();
     place.known();
     for name in ["nul.pdf", "CON.ifc", "com1.ifc", "LPT9.json", "aux", "model.ifc:more", "model.ifc::$DATA", "a%00.pdf", "a.pdf.", "a.pdf%20", "%2e%2e%2fx.pdf"] {
-        assert_eq!(place.ask("PUT", &format!("/projects/2044%20School/{name}"), "x").0, 400, "{name}");
-        assert_eq!(place.ask("GET", &format!("/projects/2044%20School/{name}"), "").0, 400, "{name}");
+        assert_eq!(place.ask("PUT", &format!("/projects/1234%20School/{name}"), "x").0, 400, "{name}");
+        assert_eq!(place.ask("GET", &format!("/projects/1234%20School/{name}"), "").0, 400, "{name}");
     }
-    assert_eq!(place.ask("PUT", &format!("/projects/2044%20School/{}.pdf", "x".repeat(300)), "x").0, 400);
+    assert_eq!(place.ask("PUT", &format!("/projects/1234%20School/{}.pdf", "x".repeat(300)), "x").0, 400);
     // names that only look like one
     for name in ["console.pdf", "com10.ifc", "nulpunt.ifc"] {
-        assert_eq!(place.ask("PUT", &format!("/projects/2044%20School/{name}"), "x").0, 204, "{name}");
+        assert_eq!(place.ask("PUT", &format!("/projects/1234%20School/{name}"), "x").0, 204, "{name}");
     }
 }
 
@@ -395,22 +395,22 @@ fn a_project_that_cannot_be_read_does_not_hide_the_others() {
         assert!((400..=500).contains(&status), "{name}: {status}");
     }
     let (status, index) = place.ask("GET", "/projects/index.json", "");
-    assert_eq!((status, index.contains("2044 School")), (200, true));
+    assert_eq!((status, index.contains("1234 School")), (200, true));
 }
 
 #[test]
 fn a_refusal_says_what_and_not_where() {
     let place = Place::new();
     place.known();
-    fs::create_dir_all(place.root.join("projects/2044 School/folder.pdf")).unwrap();
+    fs::create_dir_all(place.root.join("projects/1234 School/folder.pdf")).unwrap();
     let folder = place.root.file_name().unwrap().to_str().unwrap();
     for (method, path, body) in [
         ("GET", "/none", ""),
         ("GET", "/projects/none/a.ifc", ""),
-        ("PUT", "/projects/2044%20School/run.exe", "x"),
-        ("PUT", "/projects/2044%20School/folder.pdf", "x"),
-        ("DELETE", "/projects/2044%20School/folder.pdf", ""),
-        ("DELETE", "/projects/2044%20School/none.pdf", ""),
+        ("PUT", "/projects/1234%20School/run.exe", "x"),
+        ("PUT", "/projects/1234%20School/folder.pdf", "x"),
+        ("DELETE", "/projects/1234%20School/folder.pdf", ""),
+        ("DELETE", "/projects/1234%20School/none.pdf", ""),
         ("POST", "/api/users", "{"),
         ("GET", "/api/none", ""),
         ("PATCH", "/", ""),
@@ -460,10 +460,10 @@ fn who_sends_a_byte_now_and_then_is_cut_off() {
 fn a_file_refused_by_its_name_is_not_asked_for() {
     let place = Place::new();
     place.known();
-    let ask = |name: &str| place.raw(&format!("PUT /projects/2044%20School/{name} HTTP/1.1\r\nHost: {}\r\nExpect: 100-continue\r\nConnection: close\r\nContent-Length: 4\r\n\r\ndata", place.host()));
+    let ask = |name: &str| place.raw(&format!("PUT /projects/1234%20School/{name} HTTP/1.1\r\nHost: {}\r\nExpect: 100-continue\r\nConnection: close\r\nContent-Length: 4\r\n\r\ndata", place.host()));
     assert_eq!(ask("a.pdf").0, 100);
     assert_eq!(ask("a.exe").0, 400);
-    assert_eq!(place.ask("GET", "/projects/2044%20School/a.pdf", "").1, "data");
+    assert_eq!(place.ask("GET", "/projects/1234%20School/a.pdf", "").1, "data");
 }
 
 #[test]
@@ -478,8 +478,8 @@ fn another_page_cannot_use_the_platform_nor_a_file_of_a_project() {
     assert_eq!(place.with("Sec-Fetch-Site: same-origin\r\nSec-Fetch-Dest: empty\r\n", "GET", "/", "").0, 200);
     let policy = |path: &str| header(&place.with("", "GET", path, "").1, "Content-Security-Policy").unwrap();
     assert!(policy("/").contains("frame-ancestors 'self'") && !policy("/").contains("sandbox"));
-    place.ask("PUT", "/projects/2044%20School/report.html", "<script>1</script>");
-    let sandbox = policy("/projects/2044%20School/report.html");
+    place.ask("PUT", "/projects/1234%20School/report.html", "<script>1</script>");
+    let sandbox = policy("/projects/1234%20School/report.html");
     assert!(sandbox.contains("sandbox") && !sandbox.contains("allow-same-origin"));
 }
 
@@ -505,7 +505,7 @@ fn the_versions_of_a_file_say_who_and_when_and_can_come_back() {
     assert_eq!(place.ask("GET", MODEL, "").1, "ISO-10303-21;");
     assert_eq!(versions().len(), 4, "what was there is kept");
     // one changed beside the platform is a version of nobody
-    fs::write(place.root.join("projects/2044 School/model.ifc"), "from another program").unwrap();
+    fs::write(place.root.join("projects/1234 School/model.ifc"), "from another program").unwrap();
     assert!(versions()[0]["by"].is_null() && versions()[0]["version"] == 5);
     // and one taken away can be had back
     assert_eq!(place.ask("DELETE", MODEL, "").0, 204);
@@ -555,23 +555,23 @@ fn the_files_have_a_status_and_the_list_says_what_changed() {
     let files = || place.json("GET", &format!("{API}/files"), Value::Null).1["files"].as_array().unwrap().clone();
     let all = files();
     assert_eq!((all.len(), &all[0]["kind"], &all[0]["status"], &all[0]["size"]), (2, &json!("model"), &json!("Draft"), &json!(13)));
-    for path in ["2044 School/model.ifc", "2044 School/plan a.pdf"] {
+    for path in ["1234 School/model.ifc", "1234 School/plan a.pdf"] {
         assert_eq!(place.json("POST", &format!("{API}/status"), json!({ "path": path, "status": "Final" })).0, 200);
     }
     assert!(files().iter().all(|f| f["status"] == "Final"));
     let file: Value = serde_json::from_str(&place.ask("GET", OF, "").1).unwrap();
     assert_eq!(file["data"][0]["attributes"]["openaec::platform"]["models"][0]["versions"][0]["status"], "Final", "where the page reads it");
-    assert_eq!(place.json("POST", &format!("{API}/status"), json!({ "path": "2044 School/none.pdf", "status": "Final" })).0, 409);
-    assert_eq!(place.json("POST", &format!("{API}/status"), json!({ "path": "2044 School/model.ifc", "status": "Good" })).0, 422);
+    assert_eq!(place.json("POST", &format!("{API}/status"), json!({ "path": "1234 School/none.pdf", "status": "Final" })).0, 409);
+    assert_eq!(place.json("POST", &format!("{API}/status"), json!({ "path": "1234 School/model.ifc", "status": "Good" })).0, 422);
     let tag = place.tag(OF);
-    place.json("POST", &format!("{API}/status"), json!({ "path": "2044 School/model.ifc", "status": "Superseded" }));
-    let late = json!({ "path": "2044 School/model.ifc", "status": "Draft" }).to_string();
+    place.json("POST", &format!("{API}/status"), json!({ "path": "1234 School/model.ifc", "status": "Superseded" }));
+    let late = json!({ "path": "1234 School/model.ifc", "status": "Draft" }).to_string();
     assert_eq!(place.with(&format!("If-Match: {tag}\r\n"), "POST", &format!("{API}/status"), &late).0, 412);
 
     let (_, said) = place.json("GET", &format!("{API}/changes"), Value::Null);
     let changes = said["changes"].as_array().unwrap();
     assert_eq!(changes.iter().map(|c| c["what"].as_str().unwrap()).collect::<Vec<_>>(), ["status", "status", "status", "found"]);
-    assert_eq!((&said["last"], &changes[0]["details"][0], &changes[0]["by"]), (&json!(4), &json!("2044 School/model.ifc: Final -> Superseded"), &place.json("GET", "/api/me", Value::Null).1["name"]));
+    assert_eq!((&said["last"], &changes[0]["details"][0], &changes[0]["by"]), (&json!(4), &json!("1234 School/model.ifc: Final -> Superseded"), &place.json("GET", "/api/me", Value::Null).1["name"]));
     assert_eq!(place.json("GET", &format!("{API}/changes?after=3"), Value::Null).1["changes"].as_array().unwrap().len(), 1);
     assert_eq!(place.json("GET", &format!("{API}/changes?limit=2"), Value::Null).1["changes"].as_array().unwrap().len(), 2);
     assert_eq!(place.json("GET", &format!("{API}/changes?after=x"), Value::Null).0, 422);
@@ -581,7 +581,7 @@ fn the_files_have_a_status_and_the_list_says_what_changed() {
 fn a_line_broken_off_in_the_list_does_not_take_the_others_with_it() {
     let place = Place::new();
     place.known();
-    let list = place.root.join("projects/.platform/2044 School/changes.jsonl");
+    let list = place.root.join("projects/.platform/1234 School/changes.jsonl");
     let mut text = fs::read_to_string(&list).unwrap();
     text += "{\"n\": 2, \"at\": ";
     fs::write(&list, text).unwrap();
@@ -618,9 +618,9 @@ fn as_user(key: &str) -> String {
 
 #[test]
 fn every_address_is_held_to_its_role() {
-    let p = "/api/projects/2044%20School";
+    let p = "/api/projects/1234%20School";
     let id = "00000000-0000-4000-8000-000000000000";
-    let project = |place: &Place| fs::read_to_string(place.root.join("projects/2044 School.project.ifcx")).unwrap();
+    let project = |place: &Place| fs::read_to_string(place.root.join("projects/1234 School.project.ifcx")).unwrap();
     let fixed = |text: &'static str| Box::new(move |_: &Place| text.to_string()) as Box<dyn Fn(&Place) -> String>;
     let (everybody, view, link, admin) = (None, Some(Role::View), Some(Role::Link), Some(Role::Admin));
     let all: Vec<(&str, String, Option<Role>, Box<dyn Fn(&Place) -> String>)> = vec![
@@ -647,7 +647,7 @@ fn every_address_is_held_to_its_role() {
         ("GET", "/api/none".into(), view, fixed("")),
         ("PUT", MODEL.into(), link, fixed("new")),
         ("PUT", OF.into(), link, Box::new(project)),
-        ("POST", format!("{p}/status"), link, fixed(r#"{"path":"2044 School/model.ifc","status":"Final"}"#)),
+        ("POST", format!("{p}/status"), link, fixed(r#"{"path":"1234 School/model.ifc","status":"Final"}"#)),
         ("POST", format!("{p}/files/model.ifc/versions/1/restore"), link, fixed("")),
         ("POST", format!("{p}/versions/1/restore"), link, fixed("")),
         ("POST", format!("{p}/checks"), link, fixed("{}")),
@@ -838,7 +838,7 @@ fn a_model_is_checked_and_the_results_are_kept() {
     });
     let place = std::mem::ManuallyDrop::new(first.served(|s| s.checks = Some(run)).unwrap());
     let checks = format!("{API}/checks");
-    let (status, begun) = place.json("POST", &checks, json!({ "model": "2044 School/model.ifc" }));
+    let (status, begun) = place.json("POST", &checks, json!({ "model": "1234 School/model.ifc" }));
     assert_eq!((status, &begun["version"]), (202, &json!(1)));
     let id = begun["id"].as_str().unwrap();
     let check = until_done(&place, id);
@@ -847,10 +847,10 @@ fn a_model_is_checked_and_the_results_are_kept() {
     assert!(!check.to_string().contains(place.root.file_name().unwrap().to_str().unwrap()));
     assert_eq!(place.ask("GET", &format!("{checks}/{id}/issues.bcfzip"), ""), (200, "PK".into()));
     assert_eq!(place.json("GET", &format!("{checks}/{id}/report.json"), Value::Null).1, a_report());
-    assert!(!place.root.join("projects/.platform/2044 School/checks").join(id).join("model").exists());
+    assert!(!place.root.join("projects/.platform/1234 School/checks").join(id).join("model").exists());
 
     // one that goes wrong says why, and not where
-    let (_, begun) = place.json("POST", &checks, json!({ "model": "2044 School/model.ifc", "rules": "Broken" }));
+    let (_, begun) = place.json("POST", &checks, json!({ "model": "1234 School/model.ifc", "rules": "Broken" }));
     let failed = until_done(&place, begun["id"].as_str().unwrap());
     assert_eq!((&failed["state"], &failed["error"]), (&json!("failed"), &json!("model.ifc: no such rules")));
     let (_, list) = place.json("GET", &checks, Value::Null);
@@ -858,16 +858,16 @@ fn a_model_is_checked_and_the_results_are_kept() {
 
     for (asked, status) in [
         (json!({}), 422),
-        (json!({ "model": "2044 School/plan a.pdf" }), 422),
-        (json!({ "model": "2044 School/none.ifc" }), 404),
+        (json!({ "model": "1234 School/plan a.pdf" }), 422),
+        (json!({ "model": "1234 School/none.ifc" }), 404),
         (json!({ "model": "../secret.txt" }), 422),
-        (json!({ "model": "2044 School/.platform" }), 422),
-        (json!({ "model": "2044 School/model.ifc", "reports": ["C:/x.html"] }), 422),
+        (json!({ "model": "1234 School/.platform" }), 422),
+        (json!({ "model": "1234 School/model.ifc", "reports": ["C:/x.html"] }), 422),
     ] {
         assert_eq!(place.json("POST", &checks, asked.clone()).0, status, "{asked}");
     }
     assert_eq!(place.ask("GET", &format!("{checks}/{id}/check.json"), "").0, 404);
-    assert_eq!(first.json("POST", &checks, json!({ "model": "2044 School/model.ifc" })).0, 501, "without the suite");
+    assert_eq!(first.json("POST", &checks, json!({ "model": "1234 School/model.ifc" })).0, 501, "without the suite");
 }
 
 #[test]
@@ -881,7 +881,7 @@ fn two_checks_run_at_a_time() {
         Err("stopped".into())
     });
     let place = std::mem::ManuallyDrop::new(first.served(|s| s.checks = Some(run)).unwrap());
-    let start = || place.json("POST", &format!("{API}/checks"), json!({ "model": "2044 School/model.ifc" }));
+    let start = || place.json("POST", &format!("{API}/checks"), json!({ "model": "1234 School/model.ifc" }));
     let (one, two) = (start(), start());
     assert_eq!((one.0, two.0, start().0), (202, 202, 503));
     go.send(()).unwrap();
