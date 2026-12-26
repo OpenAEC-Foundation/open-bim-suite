@@ -8,7 +8,7 @@ use crate::selection::Pickable;
 use crate::theme::Palette;
 use bim_core::{Connector, Element, ElementId, Shape};
 use iced::widget::{button, text, Column};
-use openaec_ui::design::a11y;
+use openaec_ui::design::{a11y, widgets as w};
 use openaec_ui::Language;
 
 use super::{vertical_run, ModelTool};
@@ -827,10 +827,11 @@ pub impl App {
             if e.linear_kind().is_some_and(bim_core::LinearKind::takes_insulation) {
                 let label = l.text("Isolatie", "Insulation");
                 let (options, now) = self.insulation_choices(e, l);
+                let picker = w::select_telling(p.look, options, Some(now), |c: Choice| Message::InsulateRuns(c.id), w::Density::Compact, None);
                 rows = rows.push(
                     iced::widget::row![
-                        text(label).size(12).color(p.text_secondary).width(iced::Length::FillPortion(2)),
-                        openaec_ui::design::a11y::menu::pick_list(options, Some(now), |c: Choice| Message::InsulateRuns(c.id)).text_size(12).padding([2, 6]).width(iced::Length::FillPortion(3)),
+                        w::secondary(p.look, label).width(iced::Length::FillPortion(2)),
+                        iced::widget::container(a11y::named(picker, a11y::Role::ComboBox, label)).width(iced::Length::FillPortion(3)),
                     ]
                     .spacing(8)
                     .align_y(iced::Center),
