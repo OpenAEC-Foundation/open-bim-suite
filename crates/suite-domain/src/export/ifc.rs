@@ -881,7 +881,8 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
     // storeys: the document's levels (low to high: the model's and those added), else one at
     // zero; Tekla's: those of its locations, else one
     let mut levels: Vec<(String, f64)> = document.levels().iter().map(|l| (l.name.clone(), l.elevation)).collect();
-    if tekla {
+    let by_location = tekla && (tekla_places.named || levels.is_empty());
+    if by_location {
         levels = tekla_places.storeys.clone();
     }
     if levels.is_empty() {
@@ -972,7 +973,7 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
 
         // its storey: the level it names, else the highest level at or below its lowest point;
         // Tekla's: the storey of its location, else the one for those without
-        let storey = if tekla {
+        let storey = if by_location {
             tekla_places.storey(prop("Storey"))
         } else {
             prop("level")
@@ -1446,6 +1447,9 @@ struct TeklaPlaces {
     storeys: Vec<(String, f64)>,
     /// The storey of objects without a location.
     unplaced: usize,
+    /// Whether any object names its storey: without one the levels of the project are the
+    /// storeys, each object on the highest at or below it.
+    named: bool,
     building: Option<String>,
 }
 
@@ -1480,7 +1484,7 @@ impl TeklaPlaces {
         }
         let unplaced = storeys.len() - 1;
         let building = (buildings.len() == 1).then(|| buildings.remove(0));
-        TeklaPlaces { storeys, unplaced, building }
+        TeklaPlaces { storeys, unplaced, named: !names.is_empty(), building }
     }
 
     /// The storey of an object in the storey `name` of the locations.
