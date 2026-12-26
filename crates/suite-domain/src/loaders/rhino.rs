@@ -365,7 +365,7 @@ impl<'f> Scene<'f> {
         };
         let add_meshes = |content: &mut PageContent, meshes: &[Mesh]| {
             for m in meshes {
-                let loops = m.faces.iter().flat_map(|f| if f[2] == f[3] { vec![[f[0], f[1], f[2]]] } else { vec![[f[0], f[1], f[2]], [f[0], f[2], f[3]]] }).map(|t| t.iter().map(|&i| m.positions[i as usize]).map(|q| [q[0] as f32 * unit, q[1] as f32 * unit]).collect()).collect();
+                let loops = m.faces.iter().flat_map(|f| if f[2] == f[3] { vec![[f[0], f[1], f[2]]] } else { vec![[f[0], f[1], f[2]], [f[0], f[2], f[3]]] }).filter_map(|t| t.iter().map(|&i| m.positions.get(i as usize)).map(|q| q.map(|q| [q[0] as f32 * unit, q[1] as f32 * unit])).collect()).collect();
                 content.fills.push(DraftFill { element: 0, loops, color: [color[0], color[1], color[2]] });
             }
         };
