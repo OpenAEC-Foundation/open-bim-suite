@@ -152,6 +152,57 @@ pub mod tests {
     }
 
     #[test]
+    fn a_file_placed_twice_in_a_project_comes_back_at_both_places() {
+        let folder = std::env::temp_dir().join(format!("o3v-twice-{}", std::process::id()));
+        let (a, block) = (folder.join("architect.ifc"), folder.join("block.ifc"));
+        // the session: the same block twice, each moved and turned its own way, the second hidden
+        let mut app = App::default();
+        app.set_model(square(&a));
+        app.add_model(square(&block));
+        app.add_model(square(&block));
+        app.models[1].placed.moved = DVec3::new(10.0, 0.0, 0.0);
+        app.models[2].placed.moved = DVec3::new(0.0, 25.0, 0.0);
+        app.models[2].placed.turned = 90.0;
+        app.models[2].visible = false;
+        let project = Project::read(&app.project_now(&folder).write()).expect("reads back");
+        assert_eq!(project.models.iter().map(|s| s.path.as_str()).collect::<Vec<_>>(), ["architect.ifc", "block.ifc", "block.ifc"]);
+        let mut again = App::default();
+        again.project_opening = Some(Opening { project, folder: folder.clone(), missing: Vec::new() });
+        again.set_model(square(&a));
+        again.add_model(square(&block));
+        again.add_model(square(&block));
+        again.settle_project();
+        assert_eq!(again.models[1].placed.moved, DVec3::new(10.0, 0.0, 0.0), "the first keeps its own place");
+        assert_eq!((again.models[2].placed.moved, again.models[2].placed.turned), (DVec3::new(0.0, 25.0, 0.0), 90.0), "and the second its own");
+        assert_eq!((again.models[1].visible, again.models[2].visible), (true, false));
+    }
+
+    #[test]
+    fn a_file_named_as_it_is_goes_before_the_pattern_of_another_source() {
+        let folder = std::env::temp_dir().join(format!("o3v-exact-{}", std::process::id()));
+        let (a, one, two) = (folder.join("architect.ifc"), folder.join("structure_rev1.ifc"), folder.join("structure_rev2.ifc"));
+        // two revisions kept side by side: the first follows its pattern, the second is named
+        let mut app = App::default();
+        app.set_model(square(&a));
+        app.add_model(square(&one));
+        app.add_model(square(&two));
+        app.models[1].placed.pattern = "structure_rev*.ifc".into();
+        app.models[1].placed.moved = DVec3::new(1.0, 0.0, 0.0);
+        app.models[2].placed.moved = DVec3::new(2.0, 0.0, 0.0);
+        let mut project = Project::read(&app.project_now(&folder).write()).expect("reads back");
+        // the first source's own file is gone: its pattern fits both files that are there
+        project.models[1].path = "structure_rev0.ifc".into();
+        let mut again = App::default();
+        again.project_opening = Some(Opening { project, folder: folder.clone(), missing: Vec::new() });
+        again.set_model(square(&a));
+        again.add_model(square(&two));
+        again.add_model(square(&one));
+        again.settle_project();
+        assert_eq!(again.models[1].placed.moved, DVec3::new(2.0, 0.0, 0.0), "the file named keeps its place");
+        assert_eq!(again.models[2].placed.moved, DVec3::new(1.0, 0.0, 0.0), "the pattern takes the one that is left");
+    }
+
+    #[test]
     fn saving_a_project_says_so_in_the_language_of_the_window() {
         let folder = std::env::temp_dir().join(format!("o3v-saved-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();

@@ -503,8 +503,12 @@ impl Studio {
             }
             Msg::Resized(width) => self.width = width,
             Msg::Sized(size) => {
-                self.width = size.width;
-                self.height = size.height;
+                // a window folded to the taskbar can say it is nothing wide or high: the size it
+                // had stays, for the ribbon and for what reads the window from outside
+                if size.width > 0.0 && size.height > 0.0 {
+                    self.width = size.width;
+                    self.height = size.height;
+                }
                 self.sized = true;
             }
             #[cfg(not(target_arch = "wasm32"))]

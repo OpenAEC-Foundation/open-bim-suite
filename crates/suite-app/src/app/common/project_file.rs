@@ -529,17 +529,34 @@ impl App {
         self.fm.register = project.fm;
         #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
         { self.refresh_package_index(); self.update_units(); }
+        // the file itself, else a newer revision of it: one of its folder that fits its pattern.
+        // A file can be in the project several times, each placed elsewhere: every one of them
+        // takes a model of its own, and the files named as they are go before a pattern, so a
+        // revision does not take the model another source names
+        let mut taken = vec![false; self.models.len()];
+        let mut places: Vec<Option<usize>> = vec![None; project.models.len()];
+        for exact in [true, false] {
+            for (source, place) in project.models.iter().zip(&mut places) {
+                if place.is_some() || (!exact && source.pattern.is_empty()) {
+                    continue;
+                }
+                let path = resolved(&folder, &source.path);
+                let fits = |entry: &crate::app::ModelEntry| {
+                    if exact {
+                        entry.model.path == path
+                    } else {
+                        entry.model.path.parent() == path.parent() && wildcard(&source.pattern, &entry.model.file_name())
+                    }
+                };
+                if let Some(at) = self.models.iter().enumerate().position(|(k, entry)| !taken[k] && fits(entry)) {
+                    taken[at] = true;
+                    *place = Some(at);
+                }
+            }
+        }
         let mut moved = false;
-        for source in &project.models {
-            let path = resolved(&folder, &source.path);
-            // the file itself, else a newer revision of it: one of its folder that fits its pattern
-            let same = |entry: &crate::app::ModelEntry| entry.model.path == path;
-            let revision = |entry: &crate::app::ModelEntry| {
-                !source.pattern.is_empty()
-                    && entry.model.path.parent() == path.parent()
-                    && wildcard(&source.pattern, &entry.model.file_name())
-            };
-            let Some(at) = self.models.iter().position(same).or_else(|| self.models.iter().position(revision)) else { continue };
+        for (source, at) in project.models.iter().zip(places) {
+            let Some(at) = at else { continue };
             let entry = &mut self.models[at];
             entry.placed.pattern = source.pattern.clone();
             entry.placed.base = source.base.clone();

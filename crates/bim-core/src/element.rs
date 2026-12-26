@@ -3129,6 +3129,9 @@ mod tests {
         let mut w = cavity_wall();
         w.build_up.as_mut().unwrap().layers.clear();
         assert_eq!(planar_parts(&w), Err(Refusal::NoLayers), "no layers at all");
+        // (said as such, not as a thickness of nothing, whichever way its solids are asked for)
+        assert_eq!(planar_solids(&w), Err(Refusal::NoLayers));
+        assert_eq!(planar_parts_extended(&w, [0.1, 0.1]), Err(Refusal::NoLayers));
     }
 
     #[test]

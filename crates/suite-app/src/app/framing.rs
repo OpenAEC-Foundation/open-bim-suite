@@ -50,17 +50,22 @@ impl App {
         if self.active_doc_sheet.is_some() {
             return;
         }
-        if let Some(b) = self.visible_model_bounds().or_else(|| self.framing_bounds()) {
+        if let Some(b) = self.fit_bounds() {
             self.camera.fit_close(&b, self.aspect(), 0.85, turning);
         }
     }
 
     /// `camera` framing the whole model.
     pub fn fitted(&self, mut camera: Camera) -> Camera {
-        if let Some(b) = self.visible_model_bounds().or_else(|| self.framing_bounds()) {
+        if let Some(b) = self.fit_bounds() {
             camera.fit(&b, self.aspect());
         }
         camera
+    }
+
+    /// The box Fit frames: the models shown, else all there is to frame.
+    pub fn fit_bounds(&self) -> Option<Bounds> {
+        self.visible_model_bounds().or_else(|| self.framing_bounds())
     }
 
     /// Fit visible source models in their scene positions. Use the source boxes so fitting

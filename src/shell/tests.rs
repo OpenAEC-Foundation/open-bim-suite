@@ -1910,6 +1910,16 @@ fn a_splitter_drag_follows_the_cursor_within_bounds() {
 }
 
 #[test]
+fn a_window_folded_to_the_taskbar_keeps_the_size_it_had() {
+    let mut studio = Studio::new(App::default());
+    let size = iced::Size::new(1536.0, 900.0);
+    let _ = studio.update(Msg::Sized(size));
+    let _ = studio.update(Msg::Sized(iced::Size::new(0.0, 0.0)));
+    assert_eq!(studio.layout_size(), size);
+    assert!(!studio.compact());
+}
+
+#[test]
 fn the_compact_layout_follows_the_width_in_layout_units() {
     let mut studio = Studio::new(App::default());
     // a 1500 px window at interface size 1.5: iced reports 1000 layout units
