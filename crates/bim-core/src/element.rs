@@ -1510,3 +1510,6 @@ impl Shape {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod hard_cases;
