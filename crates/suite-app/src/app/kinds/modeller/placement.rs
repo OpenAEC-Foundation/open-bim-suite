@@ -248,7 +248,7 @@ pub struct Settings {
     pub location: LocationLine,
     /// What of a run lies at `height`.
     pub level_on: LevelOn,
-    /// A column's or beam's strength class (see [`GRADES`]); `None`: not given.
+    /// A column's or beam's strength class (see `placement::grades`); `None`: not given.
     pub grade: Option<String>,
     /// What the Slab tool makes: a floor, a roof or a ceiling.
     pub role: bim_core::SlabRole,

@@ -161,7 +161,12 @@ pub fn class_value(code: &str) -> Value {
 
 /// The code a node has, when it has one of table 1.
 pub fn class_of(attributes: &serde_json::Map<String, Value>) -> Option<&str> {
-    attributes.get(CLASS).and_then(|class| class.get("code").or(Some(class))).and_then(Value::as_str).filter(|code| valid(code))
+    attributes.get(CLASS).and_then(code_in)
+}
+
+/// The code the value of [`CLASS`] gives, if it is one.
+pub fn code_in(class: &Value) -> Option<&str> {
+    class.get("code").unwrap_or(class).as_str().filter(|code| valid(code))
 }
 
 impl BuildUp {

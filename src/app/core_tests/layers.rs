@@ -95,6 +95,39 @@ pub mod tests {
         LayerSwitches::from([(name.to_string(), false)])
     }
 
+    /// Look per kind of element: the tick turns the class off in this view alone, as the Layers tab
+    /// does, and one undo step brings it back.
+    #[test]
+    fn a_class_is_switched_off_from_the_look_of_a_view() {
+        let (mut app, plan) = app_with_plan();
+        let class = crate::app::layer_group("Furniture").1.to_string();
+        assert_eq!(app.class_layers(&class), [FURNITURE]);
+        let _ = app.update(Message::ViewLookClass(class.clone()));
+        // a press on the tick of the pane
+        let press = |app: &mut App| {
+            let rows = app.look_rows(&plan, app.theme.palette(), openaec_ui::Language::English);
+            let mut ui = crate::app::test_ui_of(iced::Size::new(400.0, 1600.0), rows);
+            ui.click("Visible").expect("the tick");
+            let pressed: Vec<Message> = ui.into_messages().collect();
+            assert!(matches!(&pressed[..], [Message::ClassShown(..)]), "{pressed:?}");
+            for message in pressed {
+                let _ = app.update(message);
+            }
+        };
+        press(&mut app);
+        assert_eq!((app.visible[WALLS], app.visible[FURNITURE]), (true, false));
+        assert_eq!(app.document.view_layers(&plan), Some(&off("Furniture")), "kept in the document, with the view");
+        let _ = app.update(Message::Undo);
+        assert!(app.visible[FURNITURE], "one step back");
+        let _ = app.update(Message::Redo);
+        press(&mut app);
+        assert!(app.visible[FURNITURE], "a second press shows it again");
+        // the 3D view never followed
+        press(&mut app);
+        let _ = app.update(Message::SelectTab(0));
+        assert!(app.visible[FURNITURE]);
+    }
+
     #[test]
     fn a_layer_switched_off_in_a_floor_plan_stays_on_in_the_3d_view() {
         let (mut app, plan) = app_with_plan();

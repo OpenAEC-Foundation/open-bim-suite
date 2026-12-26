@@ -40,7 +40,8 @@ pub impl App {
         let (z, ..) = self.work_plane();
         let segment = |a: glam::DVec2, b: glam::DVec2| vec![vec![a.extend(z).as_vec3(), b.extend(z).as_vec3()]];
         if let Some((view, run)) = drawn {
-            return self.document.view_lines(view)[run.clone()].iter().map(|[a, b]| segment((*a).into(), (*b).into())).collect();
+            let lines = self.document.view_lines(view);
+            return self.drawn_runs(view, run.clone()).into_iter().flat_map(|run| &lines[run]).map(|[a, b]| segment((*a).into(), (*b).into())).collect();
         }
         if let Some(line) = grid.and_then(|i| model.grids().get(i)) {
             return line.course().points().windows(2).map(|w| segment(w[0], w[1])).collect();
@@ -96,8 +97,8 @@ pub impl App {
             (self.modeller.cursor, self.modeller.snap_mark) = (Some(p), Some(crate::snaps::Snap::End));
             return true;
         }
-        if let Some(p) = self.upright_point(x, y, width, height) {
-            (self.modeller.cursor, self.modeller.snap_mark) = (Some(p), None);
+        if let Some((p, landed)) = self.upright_point(x, y, width, height) {
+            (self.modeller.cursor, self.modeller.snap_mark) = (Some(p), landed);
             return true;
         }
         if let Some((tool, _)) = self.modeller.tool.filter(|_| self.upright_shown().is_some()) {

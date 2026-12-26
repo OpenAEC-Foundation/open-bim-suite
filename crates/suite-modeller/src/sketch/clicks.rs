@@ -290,8 +290,8 @@ pub impl App {
         }
         if sketch.pending.take().is_some() {
             // a letter waiting for its pair goes, and nothing else
-        } else if sketch.tool == SketchTool::Pick && sketch.first.is_none() && (sketch.picked.is_some() || !sketch.corners.is_empty()) {
-            // the lines selected are let go; the sketch stays
+        } else if sketch.tool == SketchTool::Pick && sketch.first.is_none() && (sketch.picked.is_some() || sketch.vertex.is_some() || !sketch.corners.is_empty()) {
+            // the lines and corners selected are let go; the sketch stays
             sketch.vertex = None;
             sketch.corners.clear();
             sketch.picked = None;

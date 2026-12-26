@@ -659,8 +659,10 @@ impl Drawing2d {
             }
             more.extend(pieces.map(|(a, b)| Line2d { a, b, ..line.clone() }));
         }
-        for k in gone.into_iter().rev() {
-            self.lines.remove(k);
+        // (in one go: a view has hundreds of thousands of lines, and a mask for every figure)
+        if !gone.is_empty() {
+            let (mut gone, mut k) = (gone.into_iter().peekable(), 0..);
+            self.lines.retain(|_| gone.next_if_eq(&k.next().unwrap_or_default()).is_none());
         }
         self.lines.extend(more);
         self.polygons.push(Polygon2d { points, color: [255; 3] });

@@ -48,9 +48,8 @@ impl SeenBar {
 
     /// How far away its centre line is where it passes `p`.
     fn away(&self, p: DVec2) -> f64 {
-        let (a, b) = (self.a.truncate(), self.b.truncate());
-        let long = a.distance_squared(b);
-        let t = if long < 1e-12 { 0.0 } else { ((p - a).dot(b - a) / long).clamp(0.0, 1.0) };
+        // one seen on its end lies as far as that end: there is no way along it to tell
+        let t = if self.on_end() { 0.0 } else { bim_core::predicates::along_segment(p, self.a.truncate(), self.b.truncate()) };
         self.a.z + (self.b.z - self.a.z) * t
     }
 

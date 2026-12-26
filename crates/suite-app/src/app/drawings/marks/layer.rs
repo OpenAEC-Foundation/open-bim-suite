@@ -116,12 +116,10 @@ impl ViewMarks {
         grids
             .chain(faces)
             .filter_map(|(a, b, yields)| {
-                let d = b - a;
-                let long = d.length_squared();
-                if long < 1e-12 {
+                if a.distance_squared(b) < 1e-12 {
                     return None;
                 }
-                let c = a + d * ((at - a).dot(d) / long).clamp(0.0, 1.0);
+                let c = a + (b - a) * bim_core::predicates::along_segment(at, a, b);
                 Some((c, self.px(screen, c.to_array())?.distance(pointer), yields))
             })
             .filter(|(_, off, _)| *off <= SNAP)

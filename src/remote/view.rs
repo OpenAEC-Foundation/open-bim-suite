@@ -335,7 +335,7 @@ pub impl App {
                 if at.iter().any(|v| !v.is_finite()) {
                     return Err(format!("remark {}: at is three numbers", k + 1));
                 }
-                let word = |name: &str| r.get(name).map(|v| v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string())).unwrap_or_default();
+                let word = |name: &str| r.get(name).map(value_text).unwrap_or_default();
                 remarks.push(crate::annotations::Remark {
                     at: Vec3::new(at[0], at[1], at[2]),
                     number: if r.get("number").is_some() { word("number") } else { (k + 1).to_string() },
@@ -361,7 +361,7 @@ pub impl App {
         let (pb, ib) = self.point(a.get("b").ok_or("b is required")?)?;
         let d = pb - pa;
         let distance = d.length();
-        self.add_measurement(a, vec![pa, pb], format!("{distance:.3} m"));
+        self.add_measurement(a, vec![pa, pb], crate::document::metres_text(distance, 3));
         Ok(json!({
             "distance": round(distance),
             "delta": jv(d),
@@ -392,7 +392,7 @@ pub impl App {
             return Err(not_drawn(&model, if ta.is_empty() { ida } else { idb }, "measuring between"));
         }
         let (d, p, q) = closest_between(&ta, &tb);
-        self.add_measurement(a, vec![p, q], format!("{d:.3} m"));
+        self.add_measurement(a, vec![p, q], crate::document::metres_text(d, 3));
         Ok(json!({
             "distance": round(d),
             "closest_on_a": jv(p),

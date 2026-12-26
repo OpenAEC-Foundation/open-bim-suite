@@ -12,7 +12,7 @@ use openaec_ui::Language;
 
 /// "Own 1", or with the next number a name of `taken` is that.
 fn own_name(taken: &[String]) -> String {
-    (1..).map(|n| format!("Own {n}")).find(|c| !taken.contains(c)).unwrap_or_default()
+    bim_library::first_free(1, |n| format!("Own {n}"), |name| taken.iter().any(|t| t == name))
 }
 
 /// Millimetres on paper as typed (a comma or a point), in metres; none for what is no length.

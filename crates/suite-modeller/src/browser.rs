@@ -14,14 +14,13 @@
 use crate::ext::*;
 #[cfg(not(test))]
 use crate::ext::modeller::*;
-use crate::app::{App, Message, FONT_BOLD};
+use crate::app::{App, Message};
 use crate::document::{PlanKind, SectionKind};
 use crate::selection::Pickable;
 use crate::theme::Palette;
-use iced::widget::text::Wrapping;
-use openaec_ui::design::a11y::action::button;
-use iced::widget::{column, container, row, scrollable, text, Column};
-use iced::{Center, Element, Fill, Padding};
+use openaec_ui::design::widgets as w;
+use iced::widget::{column, container, scrollable, Column};
+use iced::{Element, Fill, Padding};
 use openaec_ui::Language;
 use std::sync::Arc;
 
@@ -144,26 +143,13 @@ pub impl App {
     /// The Project tab: the views, the levels, the grid lines and the building components.
     fn project_browser(&self, p: Palette, l: Language) -> Element<'static, Message> {
         if self.model.is_none() {
-            return text(l.text("Geen model geopend", "No model loaded")).size(12).color(p.text_muted).into();
+            return w::empty_note(p.look, l.text("Geen model geopend", "No model loaded"));
         }
-        let header = |label: &str, count: usize| -> Element<'static, Message> {
-            container(row![text(label.to_string()).size(12).font(FONT_BOLD).width(Fill), text(count.to_string()).size(11).color(p.text_secondary)].spacing(6).align_y(Center))
-                .padding([4, 6])
-                .style(move |_| p.panel_header())
-                .into()
-        };
+        let header = |label: &str, count: usize| crate::app::list_header(p, label, count, None, None);
         // a row: its name, what stands beside it, whether it is the one shown or picked
-        let item = |name: String, beside: String, active: bool, message: Message| -> Element<'static, Message> {
-            let name = text(name).size(12).color(if active { p.accent } else { p.text }).wrapping(Wrapping::WordOrGlyph).width(Fill);
-            let beside = text(beside).size(11).color(p.text_secondary);
-            button(row![name, beside].spacing(6).align_y(Center))
-                .padding(Padding { top: 3.0, right: 6.0, bottom: 3.0, left: 14.0 })
-                .width(Fill)
-                .style(move |_, s| if active { p.ribbon_button(true, s) } else { p.row_button(s) })
-                .on_press(message)
-                .into()
-        };
-        let none = |what: &str| -> Element<'static, Message> { container(text(what.to_string()).size(11).color(p.text_muted)).padding(Padding { top: 2.0, right: 6.0, bottom: 2.0, left: 14.0 }).into() };
+        let inset = |content: Element<'static, Message>| -> Element<'static, Message> { container(content).padding(Padding { left: 14.0, ..Padding::ZERO }).into() };
+        let item = |name: String, beside: String, active: bool, message: Message| inset(w::entry_row(p.look, &name, Some(beside).filter(|b| !b.is_empty()), active, Some(message)));
+        let none = |what: &str| inset(w::empty_note(p.look, what));
         let document = &self.document;
         let shown = self.active_plan.as_deref();
         let open = |path: &str| Message::OpenPlan(Arc::from(path));

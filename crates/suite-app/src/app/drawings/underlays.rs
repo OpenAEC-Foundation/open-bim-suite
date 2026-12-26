@@ -5,9 +5,9 @@
 use crate::app::{App, Message, Status};
 use crate::theme::Palette;
 use crate::underlay::{Segment2, Underlay};
-use openaec_ui::design::a11y::action::button;
-use iced::widget::{container, row, svg, text, Column};
+use iced::widget::{container, row, Column};
 use iced::{Center, Element, Fill, Task};
+use openaec_ui::design::widgets as w;
 use openaec_ui::Language;
 use std::sync::Arc;
 
@@ -17,7 +17,7 @@ pub type UnderlayRead = Result<(Vec<Segment2>, usize), String>;
 impl App {
     /// Asks for a drawing to lay on `level`, and reads it on a worker thread.
     pub fn add_underlay(&mut self, level: Arc<str>) -> Task<Message> {
-        pick_and_read(level, self.model.as_ref().and_then(|m| m.path.parent().map(std::path::PathBuf::from)))
+        pick_and_read(level, self.document_folder())
     }
 
     /// Lays the drawing read (`name`) on `level`, or says why it could not be read.
@@ -184,27 +184,19 @@ impl App {
 
     /// The underlays on `level` under it in the Levels tab: a switch with the file's name, and a
     /// cross; `None` when it has none.
-    pub fn underlay_rows(&self, level: &str, p: Palette, _l: Language) -> Option<Element<'static, Message>> {
+    pub fn underlay_rows(&self, level: &str, p: Palette, l: Language) -> Option<Element<'static, Message>> {
         let mut rows = Column::new().spacing(1);
         let mut any = false;
         for (i, u) in self.underlays.iter().enumerate().filter(|(_, u)| u.level == level) {
             any = true;
-            let shown = u.shown;
-            let name = button(text(u.name.clone()).size(11).color(if shown { p.text } else { p.text_muted }))
-                .padding([2, 6])
-                .width(Fill)
-                .style(move |_, s| p.ribbon_button(shown, s))
-                .on_press(Message::ToggleUnderlay(i));
-            let close = svg(svg::Handle::from_memory(openaec_ui::icons::Icon::Close.bytes()))
-                .width(11)
-                .height(11)
-                .style(move |_, _| svg::Style { color: Some(p.text_secondary) });
-            let remove = button(close).padding(3).style(move |_, s| p.row_button(s)).on_press(Message::RemoveUnderlay(i));
+            let name = w::toggle_chip(p.look, &u.name, u.shown, Some(Message::ToggleUnderlay(i)));
+            let remove = crate::app::remove_button(p, l, &u.name, Some(Message::RemoveUnderlay(i)));
             // a PDF is laid at a scale: a click takes the next
             let scale = crate::underlay::is_pdf(&u.name).then(|| {
-                button(text(format!("1:{}", u.scale)).size(10).color(p.text_secondary)).padding([2, 4]).style(move |_, s| p.row_button(s)).on_press(Message::UnderlayScale(i))
+                let shown = format!("1:{}", u.scale);
+                w::button_named(p.look, &shown, &format!("{} {shown} · {}", l.text("Schaal", "Scale"), u.name), w::ButtonKind::Quiet, w::Density::Compact, None, Some(Message::UnderlayScale(i)))
             });
-            rows = rows.push(row![name].push(scale).push(remove).spacing(4).align_y(Center));
+            rows = rows.push(row![container(name).width(Fill)].push(scale).push(remove).spacing(4).align_y(Center));
         }
         any.then(|| container(rows).padding(iced::Padding { top: 0.0, right: 8.0, bottom: 2.0, left: 20.0 }).width(Fill).into())
     }
@@ -214,12 +206,13 @@ impl App {
 /// dialog is cancelled.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn pick_and_read(level: Arc<str>, folder: Option<std::path::PathBuf>) -> Task<Message> {
-    let mut dialog = rfd::AsyncFileDialog::new().set_title("Underlay").add_filter("DWG, DXF, IFCCAD, PDF", &["dwg", "dxf", "ifccad", "ifcx", "pdf"]);
+    let mut dialog = crate::app::dialog_titled("Underlay").add_filter("DWG, DXF, IFCCAD, PDF", &["dwg", "dxf", "ifccad", "ifcx", "pdf"]);
     if let Some(folder) = folder {
         dialog = dialog.set_directory(folder);
     }
-    Task::perform(
-        async move {
+    crate::app::ask(
+        dialog,
+        move |dialog| async move {
             let file = dialog.pick_file().await?;
             let (name, path) = (file.file_name(), file.path().to_path_buf());
             let (tx, rx) = iced::futures::channel::oneshot::channel();
@@ -239,9 +232,10 @@ pub(crate) fn pick_and_read(level: Arc<str>, folder: Option<std::path::PathBuf>)
 /// In the browser: the browser's file picker, which hands over the bytes, read on the page.
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn pick_and_read(level: Arc<str>, _folder: Option<std::path::PathBuf>) -> Task<Message> {
-    let dialog = rfd::AsyncFileDialog::new().set_title("Underlay").add_filter("DWG, DXF, IFCCAD, PDF", &["dwg", "dxf", "ifccad", "ifcx", "pdf"]);
-    Task::perform(
-        async move {
+    let dialog = crate::app::dialog_titled("Underlay").add_filter("DWG, DXF, IFCCAD, PDF", &["dwg", "dxf", "ifccad", "ifcx", "pdf"]);
+    crate::app::ask(
+        dialog,
+        move |dialog| async move {
             let file = dialog.pick_file().await?;
             let name = file.file_name();
             let bytes = file.read().await;

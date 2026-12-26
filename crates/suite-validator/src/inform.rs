@@ -10,7 +10,7 @@ use crate::panel::{field, Side};
 use crate::app::{App, Message};
 use crate::collab::rules::{value_matches, Amount, SelectionSet, Takeoff, BETWEEN_CLASSES};
 use crate::explode::UnitOwner;
-use crate::model::{Model, Schedule, ScheduleRow};
+use crate::model::{prop_value, Model, Schedule, ScheduleRow};
 use crate::selection::Pickable;
 use glam::Vec3;
 use iced::widget::{button, column, container, row, Space};
@@ -78,7 +78,7 @@ pub const GROUPS: &str = "@groups-in-file";
 /// The material of an element by its properties, as [`MATERIAL`] reads it.
 pub(crate) fn material_of(props: &str) -> Option<String> {
     if let Some(v) = prop_value(props, "Material").filter(|v| !v.trim().is_empty()) {
-        return Some(v);
+        return Some(v.into_owned());
     }
     if !props.to_ascii_lowercase().contains("materi") {
         return None;
@@ -109,22 +109,10 @@ pub use crate::app::kinds::validator::inform::LegendRow;
 pub use crate::app::kinds::validator::inform::Event;
 
 
-/// The value of an element's own property: a text as it is, another value as JSON writes it.
-fn prop_value(props: &str, key: &str) -> Option<String> {
-    if let Some(v) = field(props, key) {
-        return Some(v.replace("\\\"", "\"").replace("\\\\", "\\"));
-    }
-    if !props.contains(&format!("\"{key}\"")) {
-        return None;
-    }
-    let map: serde_json::Map<String, serde_json::Value> = serde_json::from_str(props).ok()?;
-    map.get(key).filter(|v| !v.is_null()).map(|v| v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string()))
-}
-
 /// The keys an element keeps from one version of its model to the next.
 fn lasting_key(model: &Model, id: u64) -> String {
     let props = model.props.get(&id).map(String::as_str).unwrap_or("");
-    ["GlobalId", "UniqueId", "id"].iter().find_map(|k| field(props, k).filter(|v| !v.is_empty()).map(str::to_string)).unwrap_or_else(|| format!("#{id}"))
+    ["GlobalId", "UniqueId", "id"].iter().find_map(|k| field(props, k).filter(|v| !v.is_empty()).map(String::from)).unwrap_or_else(|| format!("#{id}"))
 }
 
 /// A colour for the `k`th value: hues a golden angle apart, so neighbours differ.
@@ -201,15 +189,16 @@ pub impl App {
                 // a file of several models (a coordination file, a project package) names the
                 // model of each element
                 if let Some(named) = field(props, "Model").filter(|m| !m.trim().is_empty()) {
-                    return Some(named.to_string());
+                    return Some(named.into_owned());
                 }
                 let k = model.element_key(id).model as usize;
                 self.models.get(k).or(self.models.first()).and_then(|e| e.model.path.file_name()).map(|n| n.to_string_lossy().into_owned())
             }
             LAYER => model.layers.get(layer).map(|l| l.name.clone()),
-            CLASS => field(props, "IfcType").or_else(|| field(props, "category")).map(str::to_string).or_else(|| model.layers.get(layer).map(|l| l.name.clone())),
-            TYPE => ["ObjectType", "type", "Type", "family"].iter().find_map(|k| field(props, k).filter(|v| !v.trim().is_empty())).map(str::to_string).or_else(|| {
-                let name = field(props, "Name")?.trim();
+            CLASS => field(props, "IfcType").or_else(|| field(props, "category")).map(String::from).or_else(|| model.layers.get(layer).map(|l| l.name.clone())),
+            TYPE => ["ObjectType", "type", "Type", "family"].iter().find_map(|k| field(props, k).filter(|v| !v.trim().is_empty())).map(String::from).or_else(|| {
+                let name = field(props, "Name")?;
+                let name = name.trim();
                 let bare = match name.rsplit_once(':') {
                     Some((head, tail)) if !tail.is_empty() && tail.bytes().all(|b| b.is_ascii_digit()) => head,
                     _ => name,
@@ -226,7 +215,7 @@ pub impl App {
                 (!groups.is_empty()).then(|| groups.join(BETWEEN_CLASSES))
             }
             k if k.starts_with(crate::classify::CLASSIFICATION) => self.class_value(id, k),
-            _ => prop_value(props, key).filter(|v| !v.trim().is_empty()),
+            _ => prop_value(props, key).filter(|v| !v.trim().is_empty()).map(String::from),
         }
     }
 
@@ -445,7 +434,7 @@ pub impl App {
         let mut groups: BTreeMap<Vec<String>, Vec<u64>> = BTreeMap::new();
         for &(id, layer) in &taken {
             let key: Vec<String> = if takeoff.group_by.is_empty() {
-                vec![model.props.get(&id).and_then(|p| field(p, "Name")).filter(|n| !n.is_empty()).map(str::to_string).unwrap_or_else(|| format!("#{id}")), format!("{id:020}")]
+                vec![model.props.get(&id).and_then(|p| field(p, "Name")).filter(|n| !n.is_empty()).map(String::from).unwrap_or_else(|| format!("#{id}")), format!("{id:020}")]
             } else {
                 takeoff.group_by.iter().map(|k| self.inform_value(&model, id, layer, k).unwrap_or_default()).collect()
             };

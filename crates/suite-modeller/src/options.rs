@@ -323,7 +323,7 @@ pub impl App {
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let ifcx = path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("ifcx"));
+            let ifcx = crate::loaders::has_extension(&path, &["ifcx"]);
             if !self.modeller.options.git || !ifcx || self.modeller.shown.is_none() || self.modeller.options_ui.composed {
                 return None;
             }

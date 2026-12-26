@@ -93,11 +93,9 @@ pub impl App {
 
     fn stair_dialog(&self, action: Action, l: Language) -> Task<Message> {
         let export = self.stair_project();
-        Task::perform(
-            async move {
-                let dialog = rfd::AsyncFileDialog::new()
-                    .set_title("Open Stair Studio")
-                    .add_filter("Stair Studio (*.oss.json)", &["json"]);
+        crate::app::ask(
+            crate::app::dialog_titled("Open Stair Studio").add_filter("Stair Studio (*.oss.json)", &["json"]),
+            move |dialog| async move {
                 if matches!(action, Action::Export) {
                     let Some(project) = export else { return Ok(None) };
                     let Some(file) = dialog.set_file_name("stair.oss.json").save_file().await else {

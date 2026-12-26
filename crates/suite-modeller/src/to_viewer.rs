@@ -23,6 +23,9 @@ pub(super) fn service_colour(service: bim_core::Service) -> [f32; 3] {
     }
 }
 
+/// How much of the way to white the colour of insulation is from that of what it is round.
+const PALER: f32 = 0.55;
+
 /// The colour of a layer of modelled elements, by IFC class (sRGB).
 pub(super) fn class_colour(class: &str) -> [f32; 3] {
     match class {
@@ -166,9 +169,33 @@ pub(super) fn viewer_layers_kept(model: &bim_core::Model, levels: &[(String, Str
         touched
     });
     said.retain(|id| !units(id));
-    match &touched {
-        Some(touched) => kept.shown.retain(|id, _| !touched.contains(id) && model.get(*id).is_some()),
-        None => kept.shown.clear(),
+    match (&touched, &kept.model) {
+        (Some(touched), Some(before)) => {
+            for id in touched {
+                kept.shown.remove(id);
+            }
+            // a zone's properties count its piles and a pile's name its zone: a zone goes with the
+            // piles that came into it, left it or changed, and its piles go with a zone that changed
+            let mut zones = std::collections::BTreeSet::new();
+            for (now, was) in model.differing(before) {
+                for e in now.into_iter().chain(was) {
+                    if e.is_zone() {
+                        zones.insert(e.id);
+                        for (pile, _) in model.piles_of_zone(e.id) {
+                            kept.shown.remove(&pile);
+                        }
+                    }
+                    zones.extend(e.pile_data().and_then(|pile| pile.zone).map(|link| link.zone));
+                    if now.is_none() {
+                        kept.shown.remove(&e.id);
+                    }
+                }
+            }
+            for zone in zones {
+                kept.shown.remove(&zone);
+            }
+        }
+        _ => kept.shown.clear(),
     }
     for id in recoded.iter().flatten() {
         kept.shown.remove(id);
@@ -178,13 +205,6 @@ pub(super) fn viewer_layers_kept(model: &bim_core::Model, levels: &[(String, Str
         let colour = |model: &bim_core::Model, id: ElementId| model.named_system_of(id).and_then(|s| s.colour);
         kept.shown.retain(|id, _| colour(before, *id) == colour(model, *id));
     }
-    // a zone's properties count its piles and a pile's name its zone: what depends on a zone that
-    // changed or went, or on a pile that came or went, is made again with it
-    let zones: Vec<ElementId> = model.iter().filter(|e| e.is_zone()).map(|e| e.id).collect();
-    kept.shown.retain(|id, _| !zones.contains(id));
-    let gone: Vec<ElementId> = kept.model.as_ref().map(|before| before.iter().filter(|e| e.is_zone() && model.get(e.id).is_none()).map(|e| e.id).collect()).unwrap_or_default();
-    let redo: Vec<ElementId> = zones.iter().chain(&gone).filter(|z| gone.contains(z) || touched.as_ref().is_some_and(|t| t.contains(z))).flat_map(|z| model.piles_of_zone(*z)).map(|(pile, _)| pile).collect();
-    kept.shown.retain(|id, _| !redo.contains(id));
     // of what only something else is said, the solids stay as they are
     let Kept { shown, said: words, .. } = &mut *kept;
     words.retain(|id, _| shown.contains_key(id));
@@ -215,7 +235,7 @@ pub(super) fn viewer_layers_kept(model: &bim_core::Model, levels: &[(String, Str
     let mut plan: Vec<(&'static str, Option<&'static str>, Pieces)> = Vec::new();
     let mut of_bars: Vec<(&'static str, Pieces)> = Vec::new();
     let mut loose: Pieces = Vec::new();
-    let mut props: std::collections::HashMap<u64, String> = Default::default();
+    let mut props: std::collections::HashMap<u64, String> = std::collections::HashMap::with_capacity(model.len());
     for element in model.iter() {
         let shown = kept.shown.entry(element.id).or_insert_with(|| shown_element(model, element, levels, library).map(Arc::new));
         let Some(pieces) = shown else { continue };
@@ -447,7 +467,10 @@ pub(super) fn shown_element(model: &bim_core::Model, element: &Element, levels: 
         };
         // of a service: in its colour, so the systems are told apart
         let plain = of_system.unwrap_or_else(|| element.service.map_or_else(|| class_colour(part.class), service_colour));
-        let colour = material.map_or_else(|| plain.map(|c| (c * 255.0).round() as u8), |m| m.colour);
+        // (insulation too, only paler: what it is of says less than what it is round)
+        let round = element.is_insulation(part);
+        let plain = if round { plain.map(|c| c + (1.0 - c) * PALER) } else { plain };
+        let colour = material.filter(|_| !round).map_or_else(|| plain.map(|c| (c * 255.0).round() as u8), |m| m.colour);
         let bare = [colour[0], colour[1], colour[2], 255];
         match &finishes {
             None => shown.colours.extend(std::iter::repeat_n(bare, mesh.positions.len())),
@@ -569,8 +592,7 @@ pub(super) fn delivery_of(e: &Element, linear: Option<&bim_library::LinearType>,
         Shape::Point(_) => e.object_type.as_deref().and_then(|id| library.object_type(id)).map(|o| o.delivery_properties()),
         _ => None,
     };
-    let said = |value: serde_json::Value| value.as_str().map_or_else(|| value.to_string(), str::to_string);
-    asked.unwrap_or_default().into_iter().filter(|(key, _)| *key != "LoadBearing").map(|(key, value)| (key, said(value))).collect()
+    asked.unwrap_or_default().into_iter().filter(|(key, _)| *key != "LoadBearing").map(|(key, value)| (key, crate::model::value_text(&value))).collect()
 }
 
 /// The properties of an element as its pane shows them, from the model as it is now.
@@ -604,7 +626,7 @@ pub(super) fn said_anew(model: &bim_core::Model, e: &Element, was: &str) -> Stri
 /// An element's properties as a flat JSON object.
 pub(super) fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core::Part], bolts: &[bim_library::bolt::Bolt], level: Option<&str>, linear: Option<&bim_library::LinearType>, library: &bim_library::Library) -> String {
     let grid = model.grid;
-    let m = |v: f64| format!("{v:.3} m");
+    let m = |v: f64| crate::document::metres_text(v, 3);
     let mut props = serde_json::Map::new();
     let mut put = |k: &str, v: String| {
         props.insert(k.into(), serde_json::Value::String(v));
@@ -631,6 +653,8 @@ pub(super) fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core
     }
     // the service it is of, and the kind of system that is in IFC
     if let Some(key) = &e.service_type { put("Service type", key.clone()); }
+    // (one class in IFC is a tray, a ladder and a conduit: the type says which)
+    if let Some(series) = e.service_type.as_deref().and_then(|id| library.service_type(id)).filter(|_| e.class() == "IfcCableCarrierSegment") { put("PredefinedType", series.carrier.ifc().1.into()); }
     if let Some(key) = &e.object_type { put("Object type", key.clone()); }
     if let Some(service) = e.service {
         put("Service", service.name().into());
@@ -768,7 +792,7 @@ pub(super) fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core
     }
     // what it is made of, when it is of one material: the cut of it takes that material's hatch
     // (the bars in it apart: concrete with bars is concrete)
-    let body = || parts.iter().filter(|p| p.class != bim_core::reinforcement::BAR_CLASS);
+    let body = || parts.iter().filter(|p| p.class != bim_core::reinforcement::BAR_CLASS && !e.is_insulation(p));
     if let Some(key) = body().next().and_then(|p| p.material.as_deref()).filter(|key| body().all(|p| p.material.as_deref() == Some(key))) {
         put("Material", library.material(key).map_or(key, |m| m.name(bim_library::Lang::En)).to_string());
     } else if e.reinforcement.is_some() || e.nets.is_some() {
@@ -782,6 +806,15 @@ pub(super) fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core
     let volume = bim_core::exact::volume_of(e, parts);
     if volume > 0.0 {
         put("Volume", format!("{volume:.3} m³"));
+    }
+    // what lies round a run or a fitting is counted apart, by its own volume
+    let round = || parts.iter().filter(|p| e.is_insulation(p));
+    if let Some(key) = round().next().and_then(|p| p.material.as_deref()) {
+        put("Insulation", match e.insulated() {
+            Some(own) => services::insulation_text(own, library, bim_library::Lang::En),
+            None => library.material(key).map_or(key, |m| m.name(bim_library::Lang::En)).to_string(),
+        });
+        put("InsulationVolume", format!("{:.4} m³", round().map(|p| p.solid.volume()).sum::<f64>()));
     }
     serde_json::Value::Object(props).to_string()
 }

@@ -38,27 +38,9 @@ pub use crate::app::kinds::validator::events::Event;
 /// Asks for a file to open (or, with `save`, where to save one) in a dialog that belongs to the
 /// window, so it opens in front of it, and then the message `then` makes of the answer.
 pub(crate) fn ask_file(
-    make: impl Fn() -> rfd::AsyncFileDialog + Send + Sync + Clone + 'static,
+    make: impl FnOnce() -> rfd::AsyncFileDialog,
     save: bool,
-    then: impl Fn(Option<PathBuf>) -> Message + Send + Sync + Clone + 'static,
+    then: impl FnOnce(Option<PathBuf>) -> Message + Send + 'static,
 ) -> Task<Message> {
-    let alone = make.clone();
-    iced::window::latest()
-        .then(move |id| match id {
-            Some(id) => {
-                let make = make.clone();
-                iced::window::run(id, move |window| make().set_parent(window))
-            }
-            None => Task::done(alone()),
-        })
-        .then(move |dialog| {
-            let then = then.clone();
-            Task::perform(
-                async move {
-                    let file = if save { dialog.save_file().await } else { dialog.pick_file().await };
-                    file.map(|f| f.path().to_path_buf())
-                },
-                then,
-            )
-        })
+    crate::app::ask_path(make(), if save { crate::app::Asked::Save } else { crate::app::Asked::Open }, then)
 }

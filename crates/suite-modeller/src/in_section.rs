@@ -44,13 +44,29 @@ pub impl App {
 
     /// The point of the section shown under the cursor (scene coordinates), and what it landed on.
     fn section_point(&self, tool: ModelTool, x: f32, y: f32, width: f32, height: f32) -> Option<(DVec3, Option<Snap>)> {
-        let s = self.section_drawn(tool)?;
+        self.on_section(self.section_drawn(tool)?, self.modeller.points.last().copied(), x, y, width, height)
+    }
+
+    /// The point of upright view `s` under the cursor (scene coordinates), and what it landed on:
+    /// for a tool that draws in it, and for a move, a copy or a turn there. `last` is the point it
+    /// may go straight on from.
+    fn on_section(&self, s: &SectionView, last: Option<DVec3>, x: f32, y: f32, width: f32, height: f32) -> Option<(DVec3, Option<Snap>)> {
         let q = self.drawing_frame(&s.path)?.drawing(self.screen(width, height).ray(Vec2::new(x, y)))?;
         let (along, ahead) = s.axes();
         let (from, along, ahead) = (DVec2::from(s.from), DVec2::from(along), DVec2::from(ahead));
         let at = |u: f64, z: f64| (from + along * u).extend(z);
         let away = |p: DVec3| self.on_screen(p, width, height).map(|q| (q.0 - x).hypot(q.1 - y));
         let snaps = self.modeller.snaps;
+        // X and Y hold what is drawn or moved along the drawing or up it, and Shift to the nearest
+        // of the two, whatever the cursor lands on: that is taken across onto it
+        let start = last.map(|last| ((last.truncate() - from).dot(along), last.z));
+        let flat = |u: f64, z: f64| start.is_some_and(|(u0, z0)| self.modeller.axis_hold.map_or((z - z0).abs() <= (u - u0).abs(), |axis| axis == crate::snaps::AxisHold::X));
+        let held = self.modeller.axis_hold.is_some() || self.modifiers.shift();
+        let hold = |u: f64, z: f64| match start.filter(|_| held) {
+            Some((_, z0)) if flat(u, z) => at(u, z0),
+            Some((u0, _)) => at(u0, z),
+            None => at(u, z),
+        };
         if !self.modeller.snaps_off_once {
             // the ends and centres of what the section shows, put on its plane
             let shown = -0.05..=s.depth;
@@ -59,7 +75,7 @@ pub impl App {
                 shown.contains(&off.dot(ahead)).then(|| at(off.dot(along), p.z)).and_then(|p| Some((p, kind, away(p)?))).filter(|(_, _, d)| *d <= SNAP_PIXELS)
             }));
             if let Some((p, kind, _)) = near {
-                return Some((p, Some(kind)));
+                return Some((hold((p.truncate() - from).dot(along), p.z), Some(kind)));
             }
         }
         let whole = |v: f64| if snaps.round { (v * 100.0).round() / 100.0 } else { v };
@@ -73,9 +89,11 @@ pub impl App {
             (z, kind) = (level, Some(Snap::Grid));
         }
         // straight on from the last point, level or upright
-        if let Some(last) = self.modeller.points.last() {
-            let (u0, z0) = ((last.truncate() - from).dot(along), last.z);
-            let flat = (q[1] - z0).abs() <= (q[0] - u0).abs();
+        if let Some((u0, z0)) = start {
+            let flat = flat(q[0], q[1]);
+            if held {
+                return Some((hold(u, z), kind.or(Some(Snap::Ortho))));
+            }
             if snaps.square || snaps.ortho && away(if flat { at(q[0], z0) } else { at(u0, q[1]) }).is_some_and(|d| d <= SNAP_PIXELS) {
                 if flat { z = z0 } else { u = u0 }
                 kind = Some(if snaps.square { Snap::Square } else { Snap::Ortho });
@@ -93,6 +111,9 @@ pub impl App {
             self.modeller.refusal = Some(bim_core::Refusal::InPlan);
             return true;
         };
+        // a length typed gives the end, not the click
+        self.modeller.cursor = Some(p);
+        let p = self.typed_end().unwrap_or(p);
         self.modeller.snaps_off_once = false;
         let foot = self.modeller.points.first().map_or(p.z, |first| first.z);
         let (_, _, level) = self.plane_under(foot);

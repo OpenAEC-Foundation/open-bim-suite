@@ -55,6 +55,146 @@ fn a_building_goes_in_with_one_call_and_is_one_step_to_take_back() {
     assert!(app.modeller.model.is_empty() && app.modeller.model.grids().is_empty() && app.document.levels().len() == 1);
 }
 
+/// Runs one modelling command as a client gives them one by one (see `remote::commands::carry`).
+fn one(app: &mut App, id: &str, params: Value) -> Result<Value, String> {
+    let (call, rx) = crate::remote::RemoteCall::new("model_run", json!({ "commands": [{ "id": id, "params": params }], (crate::remote::LATER): true }));
+    let _ = app.update(Message::Remote(call));
+    rx.try_recv().expect("answered at once")
+}
+
+#[test]
+fn commands_given_one_by_one_are_shown_once_and_each_is_a_step() {
+    let mut app = ready();
+    let shown = app.remote.shown_anew;
+    for k in 0..30 {
+        let made = one(&mut app, "model.add", json!({ "kind": "wall", "level": "Level 0", "width": 0.2, "at": [0, k, 8, k] })).unwrap();
+        assert_eq!(made["results"][0]["count"], 1);
+        // (what the link and the frames of the window ask meanwhile does not wait for it)
+        let _ = app.update(Message::Tick);
+    }
+    assert_eq!((app.remote.shown_anew, count(&app, "IfcWall")), (shown, 30), "it is in the model, and shown later");
+    // a later one names what an earlier one made, and one that is refused leaves the others
+    let listed = one(&mut app, "model.list", json!({ "kind": "wall" })).unwrap();
+    assert_eq!(listed["results"][0]["total"], 30);
+    assert!(one(&mut app, "model.add", json!({ "kind": "wall", "level": "Nowhere", "at": [0, 0, 1, 0] })).is_err());
+    assert_eq!((app.remote.shown_anew, count(&app, "IfcWall")), (shown, 30));
+    // whatever is asked next finds all of it shown, made anew once
+    let state = ask(&mut app, "get_state", json!({})).unwrap();
+    assert_eq!(app.remote.shown_anew, shown + 1);
+    assert!(app.model.as_ref().unwrap().layers.iter().map(|l| l.elements.len()).sum::<usize>() >= 30, "{state}");
+    // each is a step of its own to take back, and showing them is none
+    let _ = app.update(Message::Undo);
+    assert_eq!(count(&app, "IfcWall"), 29);
+    let _ = app.update(Message::Redo);
+    assert_eq!(count(&app, "IfcWall"), 30);
+    for _ in 0..30 {
+        let _ = app.update(Message::Undo);
+    }
+    assert!(app.modeller.model.is_empty() && !app.can_undo());
+}
+
+#[test]
+fn work_that_waits_is_shown_after_a_moment_by_itself_and_taken_up_by_the_crew() {
+    let mut app = ready();
+    app.remote.enabled = true;
+    for x in [0, 4] {
+        one(&mut app, "model.add", json!({ "kind": "column", "level": "Level 0", "type": "HEA200", "at": [x, 0] })).unwrap();
+    }
+    assert!(app.remote.unshown.is_some() && !app.crew.busy());
+    let shown = app.remote.shown_anew;
+    let _ = app.update(Message::ShowWaiting);
+    std::thread::sleep(std::time::Duration::from_millis(80));
+    let _ = app.update(Message::ShowWaiting);
+    assert_eq!((app.remote.shown_anew, app.remote.unshown.is_none()), (shown + 1, true));
+    assert!(app.crew.busy() && hidden(&app) >= 2, "the crew puts both in their place");
+    // nothing waits any more: nothing is made again
+    let _ = app.update(Message::ShowWaiting);
+    assert_eq!(app.remote.shown_anew, shown + 1);
+}
+
+#[test]
+fn a_list_is_shown_once_however_long_it_is() {
+    let mut app = ready();
+    let shown = app.remote.shown_anew;
+    let list: Vec<Value> = (0..40).map(|k| json!({ "id": "model.add", "params": { "kind": "wall", "level": "Level 0", "width": 0.2, "at": [0, k, 8, k] } })).collect();
+    send(&mut app, json!(list)).unwrap();
+    assert_eq!((app.remote.shown_anew, count(&app, "IfcWall")), (shown + 1, 40));
+}
+
+#[test]
+fn a_command_of_several_steps_is_one_and_a_refused_one_leaves_nothing() {
+    let mut app = ready();
+    let plan = app.document.plans()[0].name.clone();
+    ask(&mut app, "drawings", json!({ "action": "new_sheet", "name": "Plans" })).unwrap();
+    ask(&mut app, "place_view", json!({ "sheet": "Plans", "view": plan })).unwrap();
+    let placed = |app: &App| app.document.sheets().iter().find(|s| s.name == "Plans").map(|s| s.views.iter().map(|v| (v.at, v.scale)).collect::<Vec<_>>());
+    let before = placed(&app);
+    let steps = app.step_mark().0;
+    ask(&mut app, "place_view", json!({ "sheet": "Plans", "view": plan, "at": [120, 80], "scale": 200 })).unwrap();
+    assert_ne!(placed(&app), before);
+    assert_eq!(app.step_mark().0, steps + 1, "moved and scaled in one step");
+    let _ = app.update(Message::Undo);
+    assert_eq!(placed(&app), before);
+    let _ = app.update(Message::Redo);
+    assert_ne!(placed(&app), before);
+    // undone and made again by command, which says whether there was something
+    let undone = ask(&mut app, "undo", json!({})).unwrap();
+    assert_eq!((undone["undone"].as_bool(), placed(&app) == before), (Some(true), true));
+    let redone = ask(&mut app, "redo", json!({})).unwrap();
+    assert_eq!((redone["redone"].as_bool(), placed(&app) != before, app.step_mark().0), (Some(true), true, steps + 1));
+    assert_eq!(ask(&mut app, "redo", json!({})).unwrap()["redone"], false);
+    // a list that is refused halfway leaves its levels, its plans and its elements away
+    let was = (app.modeller.model.clone(), app.document.levels().len(), app.document.plans().len(), app.step_mark());
+    let why = send(&mut app, json!([
+        { "id": "model.level", "params": { "levels": [{ "name": "First", "elevation": 3.0 }] } },
+        { "id": "model.add", "params": { "kind": "wall", "level": "First", "at": [0, 0, 5, 0] } },
+        { "id": "model.add", "params": { "kind": "wall", "level": "Second", "at": [0, 0, 5, 0] } },
+    ])).unwrap_err();
+    assert!(why.contains("command 3") && why.contains("Nothing was changed"), "{why}");
+    assert!(app.modeller.model == was.0 && (app.document.levels().len(), app.document.plans().len(), app.step_mark()) == (was.1, was.2, was.3));
+}
+
+#[test]
+fn a_parameter_that_would_be_left_out_in_silence_is_refused() {
+    let mut app = ready();
+    send(&mut app, json!([
+        { "id": "model.level", "params": { "levels": [{ "name": "First", "elevation": 3.0 }] } },
+        { "id": "model.add", "params": { "kind": "wall", "level": "Level 0", "at": [0, 0, 8, 0] } },
+    ])).unwrap();
+    let was = (app.modeller.model.clone(), app.document.levels().len());
+    let id = app.modeller.model.iter().next().unwrap().id.0;
+    for (command, params, said) in [
+        ("model.level", json!({ "levels": [{ "name": "Roof", "elevation": 6.0, "hight": 3 }] }), "hight"),
+        ("model.grid", json!({ "x": [0, 5], "y": [0, 8], "lines": "A" }), "lines"),
+        ("model.grid", json!({ "lines": [{ "label": "A", "at": [0, 0, 5, 0] }] }), "label"),
+        ("model.add", json!({ "kind": "stair", "level": "Level 0", "at": [0, 0, 4, 0], "railing": "no" }), "railing"),
+        ("model.add", json!({ "kind": "wall", "level": "Level 0", "at": [0, 2, 8, 2], "slope": 30 }), "slope is only of"),
+        ("model.add", json!({ "kind": "floor", "level": "Level 0", "at": [0, 0, 8, 8], "sill": 0.9 }), "sill is only of"),
+        ("model.add", json!({ "kind": "roof", "level": "Level 0", "at": [0, 0, 8, 8], "slope": 30, "edge": 4 }), "there is no edge 4"),
+        ("model.add", json!({ "kind": "roof", "level": "Level 0", "at": [0, 0, 8, 8], "edge": 1 }), "goes with slope"),
+        ("model.copy", json!({ "elements": id, "levels": ["First"], "by": [1, 0] }), "not both"),
+        ("model.copy", json!({ "elements": id, "by": [0, 1], "times": 2.5 }), "times"),
+        ("model.change", json!({ "elements": id }), "nothing to change"),
+        ("model.change", json!({ "elements": id, "finish": { "outside": 5 } }), "finish"),
+    ] {
+        let why = send(&mut app, json!([{ "id": command, "params": params }])).expect_err(&format!("{command} {params}"));
+        assert!(why.contains(said) && why.contains("Nothing was changed"), "{command} {params}: {why}");
+        assert!(app.modeller.model == was.0 && app.document.levels().len() == was.1);
+    }
+    assert!(send(&mut app, json!([{ "id": "model.add", "as": 5, "params": { "kind": "wall", "at": [0, 0, 5, 0] } }])).unwrap_err().contains("as: a name"));
+    // and so is a value of another kind in the commands that are not of the list
+    for (command, args) in [
+        ("openings", json!({ "action": "around", "elements": ["door"] })),
+        ("groups", json!({ "action": "make", "elements": [id, "x"] })),
+        ("reinforce", json!({ "elements": [id], "cover": "30" })),
+        ("reinforce", json!({ "elements": [id], "bottom": [8] })),
+        ("select", json!({ "id": id, "add": "yes" })),
+    ] {
+        assert!(ask(&mut app, command, args.clone()).is_err(), "{command} {args}");
+        assert!(app.modeller.model == was.0);
+    }
+}
+
 #[test]
 fn a_list_can_be_tried_without_changing_anything() {
     let mut app = ready();

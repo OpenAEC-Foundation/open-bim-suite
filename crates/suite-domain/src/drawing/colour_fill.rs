@@ -134,7 +134,7 @@ fn value_of(props: &Props, by: &str) -> String {
         let k = k.to_lowercase();
         k == by || k.ends_with(&format!("::{by}")) || k.ends_with(&format!(".{by}"))
     });
-    hit.map(|(_, v)| v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string())).unwrap_or_default().trim().to_string()
+    hit.map(|(_, v)| crate::model::value_text(v)).unwrap_or_default().trim().to_string()
 }
 
 /// The elements `of` names in the model, each with its layer and properties: those whose class
@@ -176,21 +176,11 @@ fn area(loops: &[Vec<[f32; 2]>]) -> f64 {
             .abs()
             / 2.0
     };
-    let inside = |p: [f32; 2], l: &Vec<[f32; 2]>| {
-        let mut within = false;
-        for k in 0..l.len() {
-            let (a, b) = (l[k], l[(k + 1) % l.len()]);
-            if (a[1] > p[1]) != (b[1] > p[1]) && p[0] < a[0] + (p[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0]) {
-                within = !within;
-            }
-        }
-        within
-    };
     loops
         .iter()
         .enumerate()
         .map(|(i, l)| {
-            let depth = loops.iter().enumerate().filter(|(j, o)| *j != i && size(o) > size(l) && inside(l[0], o)).count();
+            let depth = loops.iter().enumerate().filter(|(j, o)| *j != i && size(o) > size(l) && bim_core::predicates::even_odd(o.as_slice(), l[0])).count();
             if depth % 2 == 0 { size(l) } else { -size(l) }
         })
         .sum()

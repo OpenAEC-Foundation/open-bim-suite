@@ -294,6 +294,9 @@ pub enum Item {
     Hatch(String),
     /// A 2D component of Project Ocondat, by its id.
     Component(String),
+    /// A thing whose category has a page and a pane of its own for every library (an object, a
+    /// connection, a service, a cover, a drawing set, a view template, a code): by its key.
+    Kept(Shelf, Category, String),
 }
 
 /// What the page shows of a category.
@@ -946,13 +949,19 @@ pub enum ConnectionMessage {
     Typed(Field, String),
     /// Make the picked type of the project a favourite, or no longer one.
     Favourite,
+    /// An NL-SfB code of its own, one of the library's; none for its family's.
+    Coded(Option<String>),
+    /// What the plates and bolts of the picked type are of, by its key; none: not said.
+    Made(Option<String>),
     /// Typed to find a type for the selected join.
     Find(String),
 }
 
-/// A size of a plate that is typed into.
+/// A size of a plate that is typed into, or the name of its type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Field {
+    /// A name of its own, in place of the rule's (empty: the rule's again).
+    Name,
     Thickness,
     /// An end plate's margin past the profile; a fin plate's edge distance.
     Margin,

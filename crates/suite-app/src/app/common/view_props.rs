@@ -8,9 +8,8 @@ use crate::app::layers::LayersOf;
 use crate::app::{App, Message};
 use crate::document::{parse_elevation, shown_mm, typed_mm};
 use crate::theme::Palette;
-use iced::widget::text::Wrapping;
-use iced::widget::{row, text, text_input};
-use iced::{Center, Element, Length};
+use iced::Element;
+use openaec_ui::design::widgets as w;
 
 /// A property of a view typed in the right pane.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -215,7 +214,7 @@ impl std::fmt::Display for Choice {
 
 /// A property to pick: its label, and the list it is picked from.
 pub fn pick_row<'a>(p: Palette, label: &str, pick: Element<'a, Message>) -> Element<'a, Message> {
-    row![text(label.to_string()).size(12).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph).width(Length::FillPortion(2)), pick].spacing(8).align_y(Center).into()
+    w::control_row(p.look, label, pick)
 }
 
 /// A field to type in, known by `label` to what reads the screen or drives the app.
@@ -230,16 +229,6 @@ pub fn field_row(p: Palette, label: &str, value: String, field: ViewField) -> El
     let metres = label.contains("(m)");
     let label = &*label.replace("(m)", "(mm)");
     let value = if metres { shown_mm(&value) } else { value };
-    row![
-        text(label.to_string()).size(12).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph).width(Length::FillPortion(2)),
-        iced::widget::container(said_field(
-            text_input("", &value).on_input(move |typed| Message::ViewField(field, if metres { typed_mm(&typed) } else { typed })).on_submit(Message::ViewFieldDone).size(12).padding([2, 6]),
-            label,
-            &value,
-        ))
-        .width(Length::FillPortion(3)),
-    ]
-    .spacing(8)
-    .align_y(Center)
-    .into()
+    let typed = move |typed: String| Message::ViewField(field, if metres { typed_mm(&typed) } else { typed });
+    w::text_row(p.look, label, "", &value, typed, Some(Message::ViewFieldDone))
 }

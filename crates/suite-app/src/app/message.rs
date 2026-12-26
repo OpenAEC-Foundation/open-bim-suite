@@ -35,6 +35,8 @@ pub enum Message {
     AddPicked(Option<loaders::Source>),
     /// Several files to add at once: read one after the other, shown together.
     AddSeveral(Vec<loaders::Source>),
+    /// Stop the load that runs, and leave the files that wait for it: those that are in stay.
+    CancelLoad,
     ModelVisible(usize, bool),
     /// Pick a model in the explorer (its project data show); picked already: fold or unfold it.
     PickModel(usize),
@@ -105,6 +107,8 @@ pub enum Message {
     ToggleLayerGroup(String),
     /// Show or hide every layer of a group.
     LayerGroup(String, bool),
+    /// The elements of a class shown or not in the view whose look the right pane has.
+    ClassShown(String, bool),
     LayerFilter(String),
     /// Show a tab of the right pane.
     SideTab(SideTab),
@@ -722,10 +726,18 @@ pub enum Message {
     Reinforcement(crate::app::kinds::modeller::reinforcement::Action),
     /// Shift+C in the Modeller: the 3D cursor goes home.
     Cursor3dHome,
-    /// Typed in a field of the selected modelled element's Definition section.
+    /// A value given in the selected modelled element's Definition section: used at once.
     ElementField(crate::app::kinds::modeller::element_props::ElementField, String),
-    /// Enter in such a field: it shows the value in use again.
+    /// Typed in a field there: a size waits until the field is done or left.
+    ElementTyping(crate::app::kinds::modeller::element_props::ElementField, String),
+    /// Enter in such a field, or it is left: what waits is used, and the field shows the value in
+    /// use again.
     ElementFieldDone,
+    /// Escape in such a field: what waits is dropped.
+    ElementFieldDrop,
+    /// Tab in such a field (`true`: with Shift): what waits is used, and the focus goes on to the
+    /// next field, or back.
+    ElementFieldTab(bool),
     /// A character of the length typed for what a tool draws.
     ToolDigit(char),
     /// Tab while a tool draws: from the distance on to the angle typed beside it.
@@ -801,6 +813,8 @@ pub enum Message {
     /// The service picked for the selected run in its properties: the runs and fittings connected
     /// to it in the same service take it too.
     NetworkService(Option<bim_core::Service>),
+    /// The runs selected get the insulation of this type of the library round them, or none.
+    InsulateRuns(Option<String>),
     /// The selected pile is locked to its zone (it takes the zone's values and follows them), or not.
     PileLock(bool),
     /// The piles selected are assigned to the driving zone selected with them.
@@ -964,6 +978,8 @@ pub enum Message {
     Remote(crate::app::kinds::remote::base::RemoteCall),
     /// The window captured for a remote `screenshot`.
     RemoteShot(window::Screenshot),
+    /// A moment after a modelling command: its work is shown, unless the next one came already.
+    ShowWaiting,
     /// The agents seen at work.
     Crew(crate::app::common::crew::CrewMessage),
     ClearMeasurements,

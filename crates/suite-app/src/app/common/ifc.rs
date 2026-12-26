@@ -19,8 +19,9 @@ use iced::widget::operation::AbsoluteOffset;
 use iced::widget::scrollable::{Direction, Scrollbar, Viewport};
 use iced::widget::text::Wrapping;
 use openaec_ui::design::a11y::action::button;
-use iced::widget::{column, container, operation, row, rule, scrollable, text, text_input, Column, Space};
+use iced::widget::{column, container, operation, row, rule, scrollable, text, Column, Space};
 use iced::{Center, Color, Element, Fill, Font, Task};
+use openaec_ui::design::widgets as w;
 use openaec_ui::Language;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -207,7 +208,7 @@ impl App {
     pub(crate) fn ifcx_source(&self) -> Result<(String, Vec<u8>, Vec<(String, Pickable)>), String> {
         let model = self.model.as_ref().ok_or("no model is open")?;
         #[cfg(not(target_arch = "wasm32"))]
-        if self.models.len() <= 1 && model.path.extension().is_some_and(|e| e.eq_ignore_ascii_case("ifcx")) {
+        if self.models.len() <= 1 && crate::loaders::has_extension(&model.path, &["ifcx"]) {
             if let Ok(bytes) = std::fs::read(&model.path) {
                 // the reader keeps the path of an element's node as its `Id`
                 let links = model
@@ -224,7 +225,7 @@ impl App {
         // an IFC file (IFC2x3, IFC4, IFC4x3) shows as itself: its elements are numbered as its
         // records are
         #[cfg(not(target_arch = "wasm32"))]
-        if self.models.len() <= 1 && model.path.extension().is_some_and(|e| e.eq_ignore_ascii_case("ifc")) {
+        if self.models.len() <= 1 && crate::loaders::has_extension(&model.path, &["ifc"]) {
             if let Ok(bytes) = std::fs::read(&model.path) {
                 let links = model.props.keys().map(|&id| (format!("#{id}"), Pickable::Element(id))).collect();
                 return Ok((model.file_name(), bytes, links));
@@ -482,25 +483,16 @@ impl App {
             s.lines.len(),
             l.text("regels", "lines")
         );
-        let mut rows = column![text(s.source.clone()).size(12).font(FONT_BOLD).color(p.text), text(info).size(11).color(p.text_muted)].spacing(6);
+        let look = p.look;
+        let mut rows = column![text(s.source.clone()).size(look.text.body).font(FONT_BOLD).color(p.text), w::note(look, &info)].spacing(6);
         let mut bar = row![].spacing(4);
         for view in IfcView::ALL {
-            let active = self.ifc.view == view;
-            bar = bar.push(
-                button(text(view.label(l)).size(12).color(if active { p.accent } else { p.text_secondary }))
-                    .padding([2, 8])
-                    .style(move |_, st| p.ribbon_button(active, st))
-                    .on_press(Message::IfcView(view)),
-            );
+            bar = bar.push(w::toggle_chip(look, view.label(l), self.ifc.view == view, Some(Message::IfcView(view))));
         }
         rows = rows.push(bar.wrap());
         let mut bar = row![].spacing(6).align_y(Center);
         // the search: what it finds in the view shown; the text jumps from line to line
-        let search = text_input(l.text("Zoeken in IFC…", "Search IFC…"), &self.ifc.query)
-            .on_input(Message::IfcQuery)
-            .on_submit(Message::IfcNext(true))
-            .size(12)
-            .padding([3, 8]);
+        let search = w::text_field_submit(look, l.text("Zoeken in IFC…", "Search IFC…"), &self.ifc.query, Some(Message::IfcQuery), Message::IfcNext(true), w::Density::Regular);
         rows = rows.push(search);
         if !self.ifc.query.is_empty() {
             let found = match self.ifc.view {
@@ -510,18 +502,18 @@ impl App {
                 IfcView::Table => self.ifc.table.len().to_string(),
                 IfcView::Relations => self.ifc.links.len().to_string(),
             };
-            bar = bar.push(text(found).size(11).color(p.text_muted));
+            bar = bar.push(w::note(look, &found));
             if self.ifc.view == IfcView::Text && !self.ifc.hits.is_empty() {
-                let step = |label: &'static str, forward: bool| button(text(label).size(12).color(p.text_secondary)).padding([0, 5]).style(move |_, st| p.row_button(st)).on_press(Message::IfcNext(forward));
-                bar = bar.push(step("▲", false)).push(step("▼", true));
+                let step = |label: &str, name: &str, forward: bool| w::button_named(look, label, name, w::ButtonKind::Quiet, w::Density::Compact, None, Some(Message::IfcNext(forward)));
+                bar = bar.push(step("▲", l.text("Vorige treffer", "Previous match"), false)).push(step("▼", l.text("Volgende treffer", "Next match"), true));
             }
         }
         rows = rows.push(bar);
         // what changed since it was opened, the properties given to an element among it
-        rows = rows.push(button(text(l.text("Opnieuw lezen", "Read again")).size(12)).padding([3, 8]).style(move |_, st| p.ribbon_button(false, st)).on_press(Message::OpenIfc));
+        rows = rows.push(w::button(look, l.text("Opnieuw lezen", "Read again"), w::ButtonKind::Secondary, w::Density::Compact, None, Some(Message::OpenIfc)));
         // under the 3D view it can be closed; the IFCX page is left by its tab
         if !self.ifc.full {
-            rows = rows.push(button(text(l.text("Sluiten", "Close")).size(12)).padding([3, 8]).style(move |_, st| p.ribbon_button(false, st)).on_press(Message::CloseIfc));
+            rows = rows.push(w::button(look, l.text("Sluiten", "Close"), w::ButtonKind::Secondary, w::Density::Compact, None, Some(Message::CloseIfc)));
         }
         Some(container(rows).padding([2, 8]).into())
     }
@@ -571,8 +563,8 @@ impl App {
                 t.push_str(&format!(" … +{}", line.chars - shown));
             }
             let mine = line.entry.is_some_and(|e| picked.contains(&e));
-            let number = text(format!("{:>digits$}", first + k + 1)).size(12).font(mono).color(p.text_muted);
-            let content = row![container(number).width(number_width).padding([0, 8]), text(t).size(12).font(mono).color(if mine { p.accent } else { p.text }).wrapping(Wrapping::None)].align_y(Center);
+            let number = text(format!("{:>digits$}", first + k + 1)).size(p.look.text.body).font(mono).color(p.text_muted);
+            let content = row![container(number).width(number_width).padding([0, 8]), text(t).size(p.look.text.body).font(mono).color(if mine { p.accent } else { p.text }).wrapping(Wrapping::None)].align_y(Center);
             // a line found is marked, the one jumped to more
             let at = (first + k) as u32;
             let found = self.ifc.hits.binary_search(&at).ok().map(|h| if h == self.ifc.hit { 0.32 } else { 0.14 });
@@ -593,37 +585,37 @@ impl App {
         for r in &rows[first..last] {
             let n = r.node.map(|k| &s.nodes[k as usize]);
             let arrow: Element<'a, Message> = if r.kids && !r.cycle {
-                button(text(if r.open { "▾" } else { "▸" }).size(12).color(p.text_secondary)).padding([0, 4]).style(move |_, st| p.row_button(st)).on_press(Message::IfcToggle(r.key.clone())).into()
+                button(text(if r.open { "▾" } else { "▸" }).size(p.look.text.body).color(p.text_secondary)).padding([0, 4]).style(move |_, st| p.row_button(st)).on_press(Message::IfcToggle(r.key.clone())).into()
             } else {
                 Space::new().width(18).into()
             };
             let mut line = row![Space::new().width(r.depth as f32 * STEP), arrow].spacing(4).align_y(Center);
             if r.via == Via::Inherits {
-                line = line.push(text(l.text("erft", "inherits")).size(11).color(p.text_muted));
+                line = line.push(text(l.text("erft", "inherits")).size(p.look.text.label).color(p.text_muted));
             }
-            line = line.push(text(r.label.as_str()).size(12).font(if r.via == Via::Root { FONT_BOLD } else { crate::app::FONT }).color(p.text).wrapping(Wrapping::None));
+            line = line.push(text(r.label.as_str()).size(p.look.text.body).font(if r.via == Via::Root { FONT_BOLD } else { crate::app::FONT }).color(p.text).wrapping(Wrapping::None));
             match n {
                 Some(n) => {
                     if let Some(class) = &n.class {
-                        line = line.push(text(class.as_str()).size(11).color(p.accent).wrapping(Wrapping::None));
+                        line = line.push(text(class.as_str()).size(p.look.text.label).color(p.accent).wrapping(Wrapping::None));
                     }
                     if let Some(name) = n.name.as_deref().filter(|name| *name != r.label) {
-                        line = line.push(text(name).size(11).color(p.text_secondary).wrapping(Wrapping::None));
+                        line = line.push(text(name).size(p.look.text.label).color(p.text_secondary).wrapping(Wrapping::None));
                     }
                     if r.via != Via::Root {
-                        line = line.push(text(format!("→ {}", r.target)).size(11).font(Font::MONOSPACE).color(p.text_muted).wrapping(Wrapping::None));
+                        line = line.push(text(format!("→ {}", r.target)).size(p.look.text.label).font(Font::MONOSPACE).color(p.text_muted).wrapping(Wrapping::None));
                     }
                     let attrs: Vec<&str> = n.attributes.iter().map(|a| a.as_str()).filter(|a| *a != "bsi::ifc::class" && *a != "bsi::ifc::prop::Name").take(4).collect();
                     if !attrs.is_empty() {
                         let more = n.attributes.len().saturating_sub(2 + attrs.len());
                         let t = if more > 0 { format!("{} +{more}", attrs.join(", ")) } else { attrs.join(", ") };
-                        line = line.push(text(t).size(11).color(p.text_muted).wrapping(Wrapping::None));
+                        line = line.push(text(t).size(p.look.text.label).color(p.text_muted).wrapping(Wrapping::None));
                     }
                 }
-                None => line = line.push(text(format!("→ {} ({})", r.target, l.text("niet in het bestand", "not in the file"))).size(11).color(p.text_muted).wrapping(Wrapping::None)),
+                None => line = line.push(text(format!("→ {} ({})", r.target, l.text("niet in het bestand", "not in the file"))).size(p.look.text.label).color(p.text_muted).wrapping(Wrapping::None)),
             }
             if r.cycle {
-                line = line.push(text(l.text("(houdt zichzelf)", "(holds itself)")).size(11).color(p.text_muted));
+                line = line.push(text(l.text("(houdt zichzelf)", "(holds itself)")).size(p.look.text.label).color(p.text_muted));
             }
             list = list.push(self.ifc_row(p, line.padding([0, 6]), r.node));
         }
@@ -645,7 +637,7 @@ impl App {
             l.text("Attributen", "Attributes"),
         ];
         let width: f32 = W.iter().sum();
-        let header = row(headings.iter().zip(W).map(|(h, w)| cell(text(*h).size(11).font(FONT_BOLD).color(p.text_secondary), w).into())).height(LINE + 4.0).align_y(Center);
+        let header = row(headings.iter().zip(W).map(|(h, w)| cell(text(*h).size(p.look.text.label).font(FONT_BOLD).color(p.text_secondary), w).into())).height(LINE + 4.0).align_y(Center);
         let shown = &self.ifc.table;
         let (first, last) = self.ifc_sight(IfcView::Table, shown.len());
         let mut rows = column![Space::new().height(first as f32 * LINE)];
@@ -654,13 +646,13 @@ impl App {
             let e = &s.entries[k as usize];
             let attrs: Vec<&str> = e.attributes.iter().map(|(a, _)| a.as_str()).collect();
             let cells = row![
-                cell(text((k + 1).to_string()).size(12).color(p.text_muted), W[0]),
-                cell(text(e.path.as_str()).size(12).font(Font::MONOSPACE).color(p.text), W[1]),
-                cell(text(e.class.as_deref().unwrap_or("")).size(12).color(p.accent), W[2]),
-                cell(text(e.name.as_deref().unwrap_or("")).size(12).color(p.text), W[3]),
-                cell(text(pairs(&e.children)).size(12).color(p.text), W[4]),
-                cell(text(pairs(&e.inherits)).size(12).color(p.text), W[5]),
-                cell(text(attrs.join(", ")).size(12).color(p.text_secondary), W[6]),
+                cell(text((k + 1).to_string()).size(p.look.text.body).color(p.text_muted), W[0]),
+                cell(text(e.path.as_str()).size(p.look.text.body).font(Font::MONOSPACE).color(p.text), W[1]),
+                cell(text(e.class.as_deref().unwrap_or("")).size(p.look.text.body).color(p.accent), W[2]),
+                cell(text(e.name.as_deref().unwrap_or("")).size(p.look.text.body).color(p.text), W[3]),
+                cell(text(pairs(&e.children)).size(p.look.text.body).color(p.text), W[4]),
+                cell(text(pairs(&e.inherits)).size(p.look.text.body).color(p.text), W[5]),
+                cell(text(attrs.join(", ")).size(p.look.text.body).color(p.text_secondary), W[6]),
             ]
             .align_y(Center);
             rows = rows.push(self.ifc_row(p, cells, s.index.get(&e.path).copied()));
@@ -683,7 +675,7 @@ impl App {
             *count.entry(link.kind).or_default() += 1;
         }
         let chip = |label: String, active: bool, on: Option<Relation>| {
-            button(text(label).size(11).color(if active { p.accent } else { p.text_secondary })).padding([1, 6]).style(move |_, st| p.ribbon_button(active, st)).on_press(Message::IfcRelation(on))
+            w::toggle_chip(p.look, &label, active, Some(Message::IfcRelation(on)))
         };
         let mut chips = row![chip(format!("{} {}", l.text("Alle", "All"), s.links.len()), self.ifc.relation.is_none(), None)].spacing(4).padding([4, 8]);
         for r in Relation::ALL.into_iter().filter(|r| count.contains_key(r)) {
@@ -693,7 +685,7 @@ impl App {
             let label = k.map_or(fallback, |k| s.nodes[k as usize].label());
             let class = k.and_then(|k| s.nodes[k as usize].class.as_deref()).filter(|c| *c != label).unwrap_or("");
             let picked = k.is_some() && k == self.ifc.pick;
-            let content = row![text(label).size(12).color(if k.is_some() { p.text } else { p.text_muted }).wrapping(Wrapping::None), text(class).size(11).color(p.accent).wrapping(Wrapping::None)].spacing(6);
+            let content = row![text(label).size(p.look.text.body).color(if k.is_some() { p.text } else { p.look.color.text_disabled }).wrapping(Wrapping::None), text(class).size(p.look.text.label).color(p.accent).wrapping(Wrapping::None)].spacing(6);
             let b = button(container(content).clip(true)).padding([0, 6]).width(280).style(move |_, st| if picked { p.ribbon_button(true, st) } else { p.row_button(st) });
             match k {
                 Some(k) => b.on_press(Message::IfcPick(k)).into(),
@@ -707,8 +699,8 @@ impl App {
             let link = &s.links[k as usize];
             let line = row![
                 end(Some(link.from), ""),
-                container(text(link.kind.ifc()).size(11).color(p.text_secondary).wrapping(Wrapping::None)).width(250).clip(true),
-                container(text(link.name.as_str()).size(12).color(p.text).wrapping(Wrapping::None)).width(180).clip(true),
+                container(text(link.kind.ifc()).size(p.look.text.label).color(p.text_secondary).wrapping(Wrapping::None)).width(250).clip(true),
+                container(text(link.name.as_str()).size(p.look.text.body).color(p.text).wrapping(Wrapping::None)).width(180).clip(true),
                 end(link.to, link.target.as_str()),
             ]
             .spacing(6)

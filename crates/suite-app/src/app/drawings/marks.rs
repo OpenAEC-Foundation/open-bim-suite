@@ -811,6 +811,8 @@ impl crate::kept_canvas::Drawing for CutUnder {
         let px_per_mm = per_metre * self.scale as f32 / 1000.0;
         if self.hatch {
             crate::app::hatch::draw_fills(pen, cut, self.crop, &|q| self.px(&screen, q), per_metre, if self.on_paper { px_per_mm } else { 0.0 }, if self.on_paper { None } else { Some(ink) });
+        } else {
+            crate::app::hatch::draw_set_apart(pen, cut, self.crop, &|q| self.px(&screen, q), if self.on_paper { px_per_mm } else { 0.0 }, if self.on_paper { None } else { Some(ink) });
         }
         // off paper the 3D view draws the lines, but not over fills laid on it, and no circles
         if !self.on_paper && self.fills.is_empty() {
@@ -935,9 +937,8 @@ pub(crate) fn draw_osnap(frame: &mut Frame, c: Point, kind: Osnap, color: Color)
 
 /// How far `pointer` is from the segment `a`–`b`.
 pub fn near(a: Point, b: Point, pointer: Point) -> f32 {
-    let (ab, ap) = (b - a, pointer - a);
-    let t = ((ap.x * ab.x + ap.y * ab.y) / (ab.x * ab.x + ab.y * ab.y).max(1e-6)).clamp(0.0, 1.0);
-    (a + ab * t).distance(pointer)
+    let [a, b, pointer] = [a, b, pointer].map(|p| [p.x, p.y]);
+    bim_core::predicates::to_segment(pointer, a, b) as f32
 }
 
 #[cfg(test)]

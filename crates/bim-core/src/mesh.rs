@@ -3,7 +3,7 @@
 //! the GPU's f32 belongs to the renderer, after the tile origin is taken off in f64.
 
 use crate::solid::Solid;
-use crate::Refusal;
+use crate::{Refusal, LINEAR_TOLERANCE};
 use glam::DVec3;
 
 /// Triangles with one normal per corner (faces are flat, so a face's corners share its normal).
@@ -15,12 +15,22 @@ pub struct Mesh {
 }
 
 impl Mesh {
-    /// The triangles of `solid`, wound counter-clockwise seen from outside.
+    /// The triangles of `solid`, wound counter-clockwise seen from outside. A face thinner than the
+    /// linear tolerance, as a cut that grazes another may leave, shows nothing and is passed over:
+    /// it takes nothing from the rest of the body.
     pub fn of(solid: &Solid) -> Result<Self, Refusal> {
         let mut mesh = Mesh::default();
         for face in &solid.faces {
             let points: Vec<Vec<DVec3>> = face.rings.iter().map(|r| r.iter().map(|&i| solid.positions[i as usize]).collect()).collect();
-            let normal = newell(&points[0]).try_normalize().ok_or(Refusal::NotTriangulated)?;
+            let twice = newell(&points[0]);
+            let round: f64 = points[0].iter().zip(points[0].iter().cycle().skip(1)).map(|(a, b)| a.distance(*b)).sum();
+            let thin = twice.length() <= LINEAR_TOLERANCE * round;
+            let Some(normal) = twice.try_normalize() else {
+                if thin {
+                    continue;
+                }
+                return Err(Refusal::NotTriangulated);
+            };
             // Extruded profiles have mostly convex quadrilateral sides. Triangulate these
             // directly, keeping the general polygon triangulator for concave faces and holes.
             if points.len() == 1 {
@@ -50,6 +60,9 @@ impl Mesh {
             let corners: Vec<DVec3> = points.iter().flatten().copied().collect();
             let triangles = earcutr::earcut(&flat, &holes, 2).map_err(|_| Refusal::NotTriangulated)?;
             if triangles.is_empty() {
+                if thin {
+                    continue;
+                }
                 return Err(Refusal::NotTriangulated);
             }
             let first = mesh.positions.len() as u32;
@@ -120,7 +133,7 @@ pub fn flat(rings: &[Vec<DVec3>]) -> Vec<[DVec3; 3]> {
 }
 
 /// The normal of a planar polygon by Newell's method (its length is twice the area).
-fn newell(ring: &[DVec3]) -> DVec3 {
+pub(crate) fn newell(ring: &[DVec3]) -> DVec3 {
     let n = ring.len();
     (0..n).fold(DVec3::ZERO, |acc, i| {
         let (a, b) = (ring[i], ring[(i + 1) % n]);
@@ -148,6 +161,23 @@ mod tests {
             assert!(n.dot(a - centre) > 0.0, "every triangle faces out");
             assert!(n.normalize().dot(m.normals[t[0] as usize]) > 0.999);
         }
+    }
+
+    #[test]
+    fn a_face_without_a_width_takes_nothing_from_the_rest() {
+        // a box of which one edge is opened by a face folded flat along it
+        let mut s = Solid::extrude(&Profile::rectangle(1.0, 2.0).unwrap(), &Axes::new(DVec3::ZERO, DVec3::X, DVec3::Z).unwrap(), 3.0).unwrap();
+        let ring = s.faces[2].rings[0].clone();
+        let between = s.positions.len() as u32;
+        s.positions.push((s.positions[ring[0] as usize] + s.positions[ring[1] as usize]) / 2.0);
+        s.faces[2].rings[0].insert(1, between);
+        s.faces.push(crate::solid::Face { rings: vec![vec![ring[0], ring[1], between]] });
+        s.check().unwrap();
+        let m = Mesh::of(&s).unwrap();
+        assert!((m.area() - 22.0).abs() < 1e-12, "{}", m.area());
+        // a face with no place is still refused
+        s.positions[0].x = f64::NAN;
+        assert!(Mesh::of(&s).is_err());
     }
 
     #[test]

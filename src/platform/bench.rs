@@ -863,35 +863,45 @@ mod tests {
         caps: bool,
     }
 
-    /// Draws frames of `model`, one after another: the picture, and how many triangles were
-    /// drawn and left out as hidden.
-    #[allow(clippy::type_complexity)]
-    fn frames(model: Arc<Model>) -> impl FnMut(Camera, &Arc<Vec<[f32; 4]>>, bool, Option<Cutting>) -> (Vec<u8>, (u64, u64)) {
-        let index = Arc::new(ExplodeIndex::new(&model));
-        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::from_env_or_default());
-        let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())).expect("adapter");
-        let (device, queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).expect("device");
-        let (w, h) = (800u32, 600u32);
-        let format = wgpu::TextureFormat::Rgba8UnormSrgb;
-        let target = device.create_texture(&wgpu::TextureDescriptor {
-            label: None,
-            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-        });
-        let view = target.create_view(&wgpu::TextureViewDescriptor::default());
-        let mut pipeline = ScenePipeline::new(&device, format);
-        let p = ThemeKind::Light.palette();
-        let looks: Arc<Vec<[f32; 4]>> = Arc::default();
-        move |camera: Camera, units: &Arc<Vec<[f32; 4]>>, moving: bool, cutting: Option<Cutting>| {
+    /// The graphics card with a picture to draw a model in.
+    struct Easel {
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        target: wgpu::Texture,
+        size: (u32, u32),
+        pipeline: ScenePipeline,
+        model: Arc<Model>,
+        index: Arc<ExplodeIndex>,
+        looks: Arc<Vec<[f32; 4]>>,
+    }
+
+    impl Easel {
+        fn new(model: Arc<Model>, size: (u32, u32), power_preference: wgpu::PowerPreference) -> Self {
+            let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::from_env_or_default());
+            let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions { power_preference, ..Default::default() })).expect("adapter");
+            let (device, queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).expect("device");
+            let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+            let target = device.create_texture(&wgpu::TextureDescriptor {
+                label: None,
+                size: wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            });
+            let pipeline = ScenePipeline::new(&device, format);
+            Self { index: Arc::new(ExplodeIndex::new(&model)), device, queue, target, size, pipeline, model, looks: Arc::default() }
+        }
+
+        /// The model with its edges, as `camera` sees it.
+        fn scene(&self, camera: Camera, units: &Arc<Vec<[f32; 4]>>, moving: bool, cutting: Option<Cutting>) -> ScenePrimitive {
             let cutting = cutting.unwrap_or_default();
-            let primitive = ScenePrimitive {
-                model: Some(model.clone()),
-                visible: vec![true; model.layers.len()],
+            let p = ThemeKind::Light.palette();
+            ScenePrimitive {
+                model: Some(self.model.clone()),
+                visible: vec![true; self.model.layers.len()],
                 camera,
                 settings: RenderSettings {
                     covered: false,
@@ -902,7 +912,7 @@ mod tests {
                     grid_major: srgb4(p.grid_major),
                     model_matrix: glam::Mat4::IDENTITY,
                     section: cutting.section,
-                    plane: cutting.plane.map(|p| p.uniform(&model.bounds)),
+                    plane: cutting.plane.map(|p| p.uniform(&self.model.bounds)),
                     caps: cutting.caps,
                     grids: false,
                     ambient: false,
@@ -912,9 +922,9 @@ mod tests {
                     cloud_color: Default::default(),
                     bounds: None,
                 },
-                explode: Some(index.clone()),
+                explode: Some(self.index.clone()),
                 offsets: units.clone(),
-                looks: looks.clone(),
+                looks: self.looks.clone(),
                 structural_selected: Arc::default(),
                 structural_hovered: Arc::default(),
                 structural_shown: None,
@@ -925,14 +935,236 @@ mod tests {
                 faces: Default::default(),
                 caps: Default::default(),
                 moving,
-            };
+            }
+        }
+
+        /// Draws `scene`: the time the processor took for it, and until the graphics card was done
+        /// with it (ms).
+        fn draw(&mut self, scene: &ScenePrimitive) -> [f64; 2] {
+            let (w, h) = self.size;
+            let start = Instant::now();
             let bounds = iced::Rectangle::new(iced::Point::ORIGIN, iced::Size::new(w as f32, h as f32));
-            primitive.prepare(&mut pipeline, &device, &queue, &bounds, &Viewport::with_physical_size(iced::Size::new(w, h), 1.0));
-            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-            primitive.render(&pipeline, &mut encoder, &view, &iced::Rectangle { x: 0, y: 0, width: w, height: h });
-            queue.submit([encoder.finish()]);
+            scene.prepare(&mut self.pipeline, &self.device, &self.queue, &bounds, &Viewport::with_physical_size(iced::Size::new(w, h), 1.0));
+            let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            scene.render(&self.pipeline, &mut encoder, &self.target.create_view(&Default::default()), &iced::Rectangle { x: 0, y: 0, width: w, height: h });
+            self.queue.submit([encoder.finish()]);
+            let sent = start.elapsed();
+            self.device.poll(wgpu::PollType::wait_indefinitely()).expect("drawn");
+            [sent, start.elapsed()].map(|t| t.as_secs_f64() * 1000.0)
+        }
+
+        /// Draws `scene` until it need not be drawn any more: how often it was.
+        fn settle(&mut self, scene: &ScenePrimitive) -> usize {
+            (0..10).find(|_| {
+                self.draw(scene);
+                self.pipeline.kept()
+            }).expect("a view at rest is kept")
+        }
+
+        fn picture(&self) -> Vec<u8> {
+            read_target(&self.device, &self.queue, &self.target, self.size).expect("read back")
+        }
+    }
+
+    /// Draws frames of `model`, one after another: the picture, and how many triangles were
+    /// drawn and left out as hidden.
+    #[allow(clippy::type_complexity)]
+    fn frames(model: Arc<Model>) -> impl FnMut(Camera, &Arc<Vec<[f32; 4]>>, bool, Option<Cutting>) -> (Vec<u8>, (u64, u64)) {
+        let mut easel = Easel::new(model, (800, 600), Default::default());
+        move |camera: Camera, units: &Arc<Vec<[f32; 4]>>, moving: bool, cutting: Option<Cutting>| {
             // (waits for the frame, so its answers are there for the next)
-            (read_target(&device, &queue, &target, (w, h)).expect("read back"), pipeline.drawn_and_hidden())
+            easel.draw(&easel.scene(camera, units, moving, cutting));
+            (easel.picture(), easel.pipeline.drawn_and_hidden())
+        }
+    }
+
+    /// `scene` drawn by a pipeline that drew nothing before.
+    fn drawn_afresh(scene: &ScenePrimitive) -> Vec<u8> {
+        let mut easel = Easel::new(scene.model.clone().unwrap(), (800, 600), Default::default());
+        easel.draw(scene);
+        easel.picture()
+    }
+
+    #[test]
+    #[ignore = "needs a GPU"]
+    fn a_view_at_rest_is_drawn_once_and_shown_again_until_something_in_it_changes() {
+        let model = building();
+        let mut easel = Easel::new(model.clone(), (800, 600), Default::default());
+        let mut camera = Camera::default();
+        camera.set_preset(ViewPreset::Front);
+        camera.yaw += 0.4;
+        camera.fit(&model.bounds, 800.0 / 600.0);
+        let plain = Arc::new(unit_state(&[], &[]));
+        let scene = easel.scene(camera, &plain, false, None);
+        // once whole, asking what is hidden, and once without that
+        assert!(easel.settle(&scene) <= 2);
+        let first = easel.picture();
+        assert!(first == drawn_afresh(&scene));
+        // the same again, from values of its own: what the app hands over anew every frame
+        easel.draw(&easel.scene(camera, &plain, false, None));
+        assert!(easel.pipeline.kept() && easel.picture() == first);
+
+        let units = |flag: u8| Arc::new(unit_state(&[], &[0, flag, flag, 0, 0]));
+        let line = Arc::new(vec![([[0.0, -1.0, 0.0], [30.0, -1.0, 20.0]], [200, 0, 0, 255])]);
+        let cut = Cutting { section: Some(SectionBox { max: glam::Vec3::new(20.0, 9.0, 12.0), ..SectionBox::around(&model.bounds) }), plane: None, caps: true };
+        let same = || scene.clone();
+        for (what, changed) in [
+            ("the camera", ScenePrimitive { camera: Camera { yaw: camera.yaw + 0.1, ..camera }, ..same() }),
+            ("a selection", ScenePrimitive { offsets: units(UNIT_SELECTED), ..same() }),
+            ("a hidden element", ScenePrimitive { offsets: units(UNIT_HIDDEN), ..same() }),
+            ("the display style", ScenePrimitive { settings: RenderSettings { mode: RenderMode::HiddenLine, ..scene.settings }, ..same() }),
+            ("ambient shadows", ScenePrimitive { settings: RenderSettings { ambient: true, ..scene.settings }, ..same() }),
+            ("the sun", ScenePrimitive { settings: RenderSettings { sun: Some(glam::Vec3::new(-0.5, -0.6, 0.6).normalize()), ..scene.settings }, ..same() }),
+            ("a section", easel.scene(camera, &plain, false, Some(cut))),
+            ("a line over it", ScenePrimitive { overlay: line, ..same() }),
+            ("a layer switched off", ScenePrimitive { visible: vec![false], ..same() }),
+        ] {
+            easel.draw(&changed);
+            assert!(!easel.pipeline.kept(), "{what} is drawn at once");
+            let now = easel.picture();
+            assert!(now != first, "{what} shows");
+            assert!(now == drawn_afresh(&changed), "{what}: as when drawn afresh");
+            easel.settle(&changed);
+            assert!(easel.picture() == now, "{what}: kept as it was drawn");
+            easel.settle(&scene);
+            assert!(easel.picture() == first, "{what}: and back");
+        }
+        // a view that moves is drawn every frame
+        let moving = ScenePrimitive { moving: true, ..same() };
+        for _ in 0..3 {
+            easel.draw(&moving);
+            assert!(!easel.pipeline.kept());
+        }
+    }
+
+    #[test]
+    #[ignore = "needs a GPU"]
+    fn the_shaders_of_a_whole_model_draw_what_those_of_a_cut_one_do() {
+        // a box round everything cuts nothing, and has the model drawn by the shaders that look
+        // whether a pixel is cut away
+        let model = building();
+        let mut easel = Easel::new(model.clone(), (800, 600), Default::default());
+        let mut camera = Camera::default();
+        camera.set_preset(ViewPreset::Iso);
+        camera.fit(&model.bounds, 800.0 / 600.0);
+        let units = Arc::new(unit_state(&[], &[0, UNIT_SELECTED]));
+        let all = SectionBox::around(&model.bounds);
+        let round = Cutting { section: Some(SectionBox { min: all.min - glam::Vec3::splat(5.0), max: all.max + glam::Vec3::splat(5.0), ..all }), ..Default::default() };
+        for mode in [RenderMode::Solid, RenderMode::SolidEdges, RenderMode::HiddenLine, RenderMode::Wireframe] {
+            for shadows in [false, true] {
+                let [whole, cut] = [None, Some(round)].map(|cutting| {
+                    let mut scene = easel.scene(camera, &units, false, cutting);
+                    scene.settings.mode = mode;
+                    scene.settings.ambient = shadows;
+                    scene.settings.sun = shadows.then(|| glam::Vec3::new(-0.5, -0.6, 0.6).normalize());
+                    easel.settle(&scene);
+                    easel.picture()
+                });
+                assert_eq!(differences(&whole, &cut).len(), 0, "{mode:?}, shadows {shadows}");
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "needs a GPU"]
+    fn a_turning_view_asks_little_and_comes_to_rest_as_drawn_afresh() {
+        let model = building();
+        let mut easel = Easel::new(model.clone(), (800, 600), Default::default());
+        let mut camera = Camera::default();
+        camera.set_preset(ViewPreset::Front);
+        camera.fit(&model.bounds, 800.0 / 600.0);
+        let units = Arc::new(unit_state(&[], &[]));
+        easel.settle(&easel.scene(camera, &units, false, None));
+        easel.draw(&easel.scene(camera, &units, true, None));
+        let (_, hidden) = easel.pipeline.drawn_and_hidden();
+        assert!(hidden > 0, "what is known at rest is used when it starts to move");
+        let mut asked = Vec::new();
+        for _ in 0..12 {
+            camera.yaw += 0.01;
+            easel.draw(&easel.scene(camera, &units, true, None));
+            asked.push(easel.pipeline.draws_and_questions().1);
+        }
+        let (drawn, still_hidden) = easel.pipeline.drawn_and_hidden();
+        assert!(still_hidden * 2 > hidden, "a good part stays out while it turns: {drawn} drawn, {still_hidden} hidden");
+        // the hand pauses: everything is asked about, and the frame at rest needs no more
+        easel.draw(&easel.scene(camera, &units, true, None));
+        let all = easel.pipeline.draws_and_questions().1;
+        assert!(asked[4..].iter().all(|n| *n > 0 && n * 2 < all), "{asked:?} of {all}");
+        let rest = easel.scene(camera, &units, false, None);
+        easel.draw(&rest);
+        assert!(easel.pipeline.drawn_and_hidden().1 > 0);
+        assert!(easel.picture() == drawn_afresh(&rest));
+        // a click selects, and hides nothing: what is known stays known
+        let selected = easel.scene(camera, &Arc::new(unit_state(&[], &[UNIT_SELECTED; 40])), false, None);
+        easel.draw(&selected);
+        assert!(!easel.pipeline.kept() && easel.pipeline.drawn_and_hidden().1 > 0);
+        assert!(easel.picture() == drawn_afresh(&selected));
+    }
+
+    /// A building of ten trades, each of ten thousand boxes all over it, behind facades with
+    /// windows: many parts in many layers, most of them out of sight.
+    fn trades() -> Arc<Model> {
+        let mut layers = Vec::new();
+        for l in 0..10u64 {
+            let mut layer = Layer { name: format!("Trade {l}"), ..Layer::default() };
+            for k in 0..10_000u64 {
+                let n = k * 10 + l;
+                let (x, y, z) = ((n % 100) as f32 * 0.6, (n / 100 % 25) as f32 * 1.2 + 1.0, (n / 2500) as f32 * 0.75);
+                block(&mut layer, [x, y, z], [x + 0.4, y + 0.5, z + 0.4], n + 1000);
+            }
+            layers.push(layer);
+        }
+        let mut facades = Layer { name: "Facades".into(), ..Layer::default() };
+        for k in 0..20u64 {
+            let x = k as f32 * 3.0;
+            for (y, id) in [(0.0, 1), (32.0, 101)] {
+                block(&mut facades, [x, y, 0.0], [x + 2.2, y + 0.3, 30.0], id + k);
+            }
+        }
+        layers.push(facades);
+        Arc::new(Model::new("trades".into(), "Test", layers))
+    }
+
+    /// What a frame costs, printed: the time of the processor and of the whole frame (medians),
+    /// the draw calls and the parts asked about.
+    #[test]
+    #[ignore = "needs a GPU; prints what a frame costs"]
+    fn the_cost_of_a_frame() {
+        let model = trades();
+        let mut easel = Easel::new(model.clone(), (1920, 1080), power_preference(std::env::var("O3V_BENCH_GPU").ok().as_deref()));
+        let units = Arc::new(unit_state(&[], &[]));
+        let mut camera = Camera::default();
+        camera.set_preset(ViewPreset::Front);
+        camera.yaw += 0.3;
+        camera.pitch = 0.3;
+        camera.fit(&model.bounds, 1920.0 / 1080.0);
+        let whole = SectionBox::around(&model.bounds);
+        let cut = Cutting { section: Some(SectionBox { min: whole.min + glam::Vec3::splat(4.0), max: whole.max - glam::Vec3::splat(4.0), turn: 0.1, ..whole }), plane: None, caps: true };
+        for (name, mode, cutting, moving) in [
+            ("turning", RenderMode::Solid, None, true),
+            ("turning, edges", RenderMode::SolidEdges, None, true),
+            ("turning, edges, cut and filled", RenderMode::SolidEdges, Some(cut), true),
+            ("at rest, edges", RenderMode::SolidEdges, None, false),
+        ] {
+            let mut times = [Vec::new(), Vec::new()];
+            let (mut draws, mut asked) = (0, 0);
+            for frame in 0..70 {
+                let turned = Camera { yaw: camera.yaw + if moving { frame as f32 * 0.01 } else { 0.0 }, ..camera };
+                let mut scene = easel.scene(turned, &units, moving, cutting);
+                scene.settings.mode = mode;
+                let took = easel.draw(&scene);
+                // the first frames send the model, and wait for the first answers
+                if frame >= 10 {
+                    times.iter_mut().zip(took).for_each(|(all, t)| all.push(t));
+                    let (d, a) = easel.pipeline.draws_and_questions();
+                    (draws, asked) = (draws + d, asked + a);
+                }
+            }
+            let [processor, frame] = times.map(|mut t| {
+                t.sort_by(f64::total_cmp);
+                t[t.len() / 2]
+            });
+            println!("{name}: processor {processor:.2} ms, frame {frame:.2} ms, {} draws, {} questions, {:?} triangles drawn and hidden", draws / 60, asked / 60, easel.pipeline.drawn_and_hidden());
         }
     }
 

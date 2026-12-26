@@ -58,7 +58,7 @@ const fmt = (v) => (Math.abs(v) >= 100 ? v.toFixed(0) : Math.abs(v) >= 10 ? v.to
 /** No filter: everything shows. */
 export const NO_FILTERS = { works: [], parties: [], colour: null };
 
-export default function WorkViews({ run, ready, shown, hit, off = NO_FILTERS, setOff, parties = {} }) {
+export default function WorkViews({ onNote = () => {}, run, ready, shown, hit, off = NO_FILTERS, setOff, parties = {} }) {
   const [works, setWorks] = useState(null);
   const [busy, setBusy] = useState(false);
   const read = useRef(null);
@@ -143,7 +143,10 @@ export default function WorkViews({ run, ready, shown, hit, off = NO_FILTERS, se
     } catch (e) {
       // a formula that cannot be read says so; anything else: read the models again next time
       if (next.colour?.text && /formula|bracket|value is expected|ends too soon/.test(String(e.message ?? e))) setLegend({ error: String(e.message ?? e), text: next.colour.text, groups: [], count: 0 });
-      else read.current = null;
+      else {
+        read.current = null;
+        onNote(`The filters could not be set: ${e.message ?? e}`);
+      }
     }
     setBusy(false);
   };
@@ -161,7 +164,7 @@ export default function WorkViews({ run, ready, shown, hit, off = NO_FILTERS, se
           <span>By kind of work</span>
         </label>
         {!works && (
-          <button className="bar-action" disabled={!ready || busy} onClick={() => { setBusy(true); load().catch(() => (read.current = null)).finally(() => setBusy(false)); }} title="Counts the elements of each work in the models that are shown">
+          <button className="bar-action" disabled={!ready || busy} onClick={() => { setBusy(true); load().catch((e) => { read.current = null; onNote(`The elements could not be counted: ${e.message ?? e}`); }).finally(() => setBusy(false)); }} title="Counts the elements of each work in the models that are shown">
             {busy ? "Reading…" : "Count"}
           </button>
         )}

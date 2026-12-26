@@ -79,6 +79,11 @@ pub fn chunked(layer: &Layer, origin: Vec3, cell: f32) -> Chunked {
     chunked_with_units(layer, origin, cell, &[])
 }
 
+/// [`chunked_with_units`] of many layers, each with the unit of its vertices, at the same time.
+pub fn chunked_layers(layers: Vec<(&Layer, &[u32])>, origin: Vec3, cell: f32) -> Vec<Chunked> {
+    bim_projection::parallel::each(layers, |(layer, _)| layer.indices.len(), 200_000, |(layer, units)| chunked_with_units(layer, origin, cell, units))
+}
+
 pub fn chunked_with_units(layer: &Layer, origin: Vec3, cell: f32, units: &[u32]) -> Chunked {
     let point = |i: u32| {
         let k = i as usize * 3;
@@ -202,19 +207,33 @@ pub fn chunked_with_units(layer: &Layer, origin: Vec3, cell: f32, units: &[u32])
     out
 }
 
-/// Whether a box shows in the frame at all: not when every corner lies beyond one side of what
-/// the camera sees.
-pub fn in_view(clip: &Mat4, min: Vec3, max: Vec3) -> bool {
-    let mut beyond = [true; 6];
-    for k in 0..8 {
-        let corner = Vec3::new(if k & 1 == 0 { min.x } else { max.x }, if k & 2 == 0 { min.y } else { max.y }, if k & 4 == 0 { min.z } else { max.z });
-        let c: Vec4 = *clip * corner.extend(1.0);
-        let inside = [c.x >= -c.w, c.x <= c.w, c.y >= -c.w, c.y <= c.w, c.z >= 0.0, c.z <= c.w];
-        for (side, ok) in beyond.iter_mut().zip(inside) {
-            *side &= !ok;
-        }
+/// The six sides of what a camera sees, as planes of the model: worked out once a frame, after
+/// which a box takes one corner a side.
+#[derive(Debug, Clone, Copy)]
+pub struct Sides([Vec4; 6]);
+
+impl Sides {
+    pub fn new(clip: &Mat4) -> Self {
+        let [x, y, z, w] = [0, 1, 2, 3].map(|k| clip.row(k));
+        Self([w + x, w - x, w + y, w - y, z, w - z])
     }
-    !beyond.contains(&true)
+
+    /// Whether a box shows in the frame at all: not when every corner lies beyond one side of what
+    /// the camera sees (one on the side itself, within what the numbers hold, counts as seen).
+    pub fn meet(&self, min: Vec3, max: Vec3) -> bool {
+        self.0.iter().all(|side| {
+            let n = side.truncate();
+            // the corner that lies furthest on the inner side
+            let corner = Vec3::select(n.cmpge(Vec3::ZERO), max, min);
+            let room = 1e-6 * (n.abs().dot(corner.abs()) + side.w.abs());
+            n.dot(corner) + side.w >= -room
+        })
+    }
+}
+
+/// Whether a box shows in the frame at all ([`Sides::meet`]).
+pub fn in_view(clip: &Mat4, min: Vec3, max: Vec3) -> bool {
+    Sides::new(clip).meet(min, max)
 }
 
 /// A chunk in a frame, and how many of its elements are drawn, the largest first.
@@ -228,8 +247,9 @@ pub struct Part {
 /// The chunks of a layer in view: those to draw in `shown`, and those wholly behind something
 /// else (`hidden` says so per chunk, or `mask`) in `behind`.
 pub fn parts(chunks: &[Chunk], sight: &Sight, layer: u32, hidden: &[bool], mask: &Occlusion, shown: &mut Vec<Part>, behind: &mut Vec<Part>) {
+    let sides = Sides::new(&sight.clip);
     for (k, chunk) in chunks.iter().enumerate() {
-        let steps = chunk.shown_steps(sight);
+        let steps = chunk.steps_within(sight, &sides);
         if steps == 0 {
             continue;
         }
@@ -322,6 +342,11 @@ impl Chunk {
 
     /// How many of its elements a frame draws.
     pub fn shown_steps(&self, sight: &Sight) -> u32 {
+        self.steps_within(sight, &Sides::new(&sight.clip))
+    }
+
+    /// [`Chunk::shown_steps`], with the sides of `sight` worked out before.
+    fn steps_within(&self, sight: &Sight, sides: &Sides) -> u32 {
         let all = self.steps.len() as u32;
         if self.inside && sight.closed {
             return 0;
@@ -329,14 +354,14 @@ impl Chunk {
         if sight.all {
             return all;
         }
-        if !in_view(&sight.clip, self.min, self.max) {
+        if !sides.meet(self.min, self.max) {
             return 0;
         }
-        // the smallest radius that still shows at the chunk's nearest point
-        let nearest = (sight.eye.clamp(self.min, self.max) - sight.eye).length();
         if sight.still {
             return all;
         }
+        // the smallest radius that still shows at the chunk's nearest point
+        let nearest = (sight.eye.clamp(self.min, self.max) - sight.eye).length();
         let least = SMALLEST / 2.0 / sight.scale.max(1e-6) * if sight.parallel { 1.0 } else { nearest };
         let count = self.steps.partition_point(|s| s.0 >= least);
         // the largest element of a chunk in view always shows, however small
@@ -347,8 +372,9 @@ impl Chunk {
 /// The index ranges of a layer a frame draws, of its opaque or its transparent chunks; ranges
 /// that follow each other are drawn as one.
 pub fn draws(chunks: &[Chunk], sight: &Sight, glass: bool, layer: u32, out: &mut Vec<(u32, u32, u32)>) {
+    let sides = Sides::new(&sight.clip);
     for chunk in chunks.iter().filter(|c| c.glass == glass) {
-        add_range(out, layer, chunk.start, chunk.start + chunk.shown(sight));
+        add_range(out, layer, chunk.start, chunk.start + chunk.end_of(chunk.steps_within(sight, &sides)));
     }
 }
 
@@ -376,6 +402,20 @@ mod tests {
         let clip = Mat4::perspective_rh(1.0, 1.0, 0.1, 10_000.0) * Mat4::look_at_rh(eye, target, Vec3::Y);
         // 1000 pixels high, 1 radian: a length of 1 at distance 1 is some 915 pixels
         Sight { clip, eye, scale: 500.0 / (0.5f32).tan(), parallel: false, all: false, still: false, closed: false }
+    }
+
+    #[test]
+    fn layers_put_in_chunks_at_the_same_time_are_what_each_is_alone() {
+        // (enough for several threads)
+        let of = |n: usize| layer(&(0..n).map(|k| (Vec3::new((k % 200) as f32, (k / 200) as f32, 0.0), 0.5 + (k % 7) as f32, if k % 9 == 0 { 100 } else { 255 })).collect::<Vec<_>>());
+        let layers = [of(60_000), of(10), of(90_000), Layer::default(), of(50_000)];
+        let units: Vec<Vec<u32>> = layers.iter().map(|l| (0..l.vertex_count() as u32).map(|v| v / 3 + 1).collect()).collect();
+        let together = chunked_layers(layers.iter().zip(&units).map(|(l, u)| (l, &u[..])).collect(), Vec3::ZERO, 10.0);
+        assert_eq!(together.len(), layers.len());
+        for ((layer, units), made) in layers.iter().zip(&units).zip(&together) {
+            let alone = chunked_with_units(layer, Vec3::ZERO, 10.0, units);
+            assert!(made.indices == alone.indices && made.chunks == alone.chunks, "{} elements", layer.elements.len());
+        }
     }
 
     #[test]
@@ -456,6 +496,39 @@ mod tests {
         assert_eq!(drawn(&[], true, 400.0), ((0..9).collect(), 0));
         assert_eq!(drawn(&[], false, 400.0), (vec![0, 1, 2, 6, 7, 8], 0), "moving, the edges of the bolt go with it");
         assert_eq!(drawn(&[true, false], true, 400.0), (vec![6, 7, 8], 1));
+    }
+
+    #[test]
+    fn a_box_with_a_corner_within_every_side_is_in_view_as_when_all_its_corners_are_looked_at() {
+        // the plain way: every corner, against every side
+        let corners = |clip: &Mat4, min: Vec3, max: Vec3| {
+            let mut beyond = [true; 6];
+            for k in 0..8 {
+                let c = *clip * Vec3::select(glam::BVec3::new(k & 1 == 0, k & 2 == 0, k & 4 == 0), min, max).extend(1.0);
+                let inside = [c.x >= -c.w, c.x <= c.w, c.y >= -c.w, c.y <= c.w, c.z >= 0.0, c.z <= c.w];
+                beyond.iter_mut().zip(inside).for_each(|(side, ok)| *side &= !ok);
+            }
+            !beyond.contains(&true)
+        };
+        let clips = [
+            sight(Vec3::new(30.0, 20.0, 15.0), Vec3::new(3.0, 1.0, 0.0)).clip,
+            sight(Vec3::new(3.0, 2.0, 1.0), Vec3::new(-9.0, 4.0, 2.0)).clip,
+            Mat4::orthographic_rh(-12.0, 12.0, -8.0, 8.0, -50.0, 50.0) * Mat4::look_at_rh(Vec3::new(5.0, 9.0, 4.0), Vec3::ZERO, Vec3::Z),
+        ];
+        let (mut seen, mut unseen, mut more) = (0, 0, 0);
+        for clip in &clips {
+            for k in 0..8000 {
+                let min = (Vec3::new((k % 20) as f32, (k / 20 % 20) as f32, (k / 400) as f32) - 10.0) * 4.0;
+                let max = min + Vec3::new(3.0, 1.0 + (k % 3) as f32, 2.0);
+                let shows = corners(clip, min, max);
+                let counts = in_view(clip, min, max);
+                assert!(counts || !shows, "{min} {max} is left out");
+                more += usize::from(counts && !shows);
+                *if shows { &mut seen } else { &mut unseen } += 1;
+            }
+        }
+        assert!(seen > 500 && unseen > 5000, "{seen} {unseen}");
+        assert!(more < 10, "{more} on the very border");
     }
 
     #[test]

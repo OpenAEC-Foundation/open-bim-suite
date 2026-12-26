@@ -159,3 +159,16 @@ fn esc_drops_a_pending_letter_only() {
     assert_eq!(studio.keys.pending(), None);
     assert!(studio.app.modeller.tool.is_some(), "the Wall tool stays on");
 }
+
+#[test]
+fn a_command_of_the_modeller_does_not_go_on_in_another_product() {
+    use crate::app::Message;
+    let mut studio = modelling_studio();
+    for message in [Message::GridTool, Message::Transform(suite_modeller::transform::TransformKind::Move), Message::DimensionTool(true)] {
+        let _ = studio.app.update(message);
+        assert!(studio.app.commands_on().contains(&true));
+        studio.set_product(Product::Collaborator);
+        assert!(!studio.app.commands_on().contains(&true));
+        studio.set_product(Product::Modeller);
+    }
+}

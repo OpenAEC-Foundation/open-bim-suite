@@ -90,6 +90,10 @@ impl Layers {
         *self = data.into();
         result
     }
+    /// The box around each layer, worked out once and kept with it.
+    pub fn bounds(&self) -> impl Iterator<Item = Bounds> + '_ {
+        self.0.iter().map(SharedLayer::bounds)
+    }
     /// The layers as they are held: what is derived from one holds as long as it is the same.
     pub fn shared(&self) -> impl Iterator<Item = &Arc<Layer>> {
         self.0.iter().map(|l| &l.data)
@@ -167,13 +171,8 @@ impl Placed {
         }
         self.layers.truncate(count);
     }
-    pub(super) fn layer(
-        &mut self,
-        i: usize,
-        raw: &SharedLayer,
-        remap: &std::collections::HashMap<u64, u64>,
-        build: impl FnOnce() -> Layer,
-    ) -> SharedLayer {
+    /// Layer `i` as it was placed last, when `raw` and the ids of its elements are still the same.
+    pub(super) fn kept(&self, i: usize, raw: &SharedLayer, remap: &crate::scene::units::FastHashMap<u64, u64>) -> Option<SharedLayer> {
         if let Some((weak, shown)) = self.layers.get(i) {
             // Even a shared source can move to a new element-id range.
             if weak.ptr_eq(&Arc::downgrade(&raw.data))
@@ -184,16 +183,13 @@ impl Placed {
                     .zip(&shown.data.elements)
                     .all(|(a, b)| remap[&a.0] == b.0)
             {
-                return shown.clone();
+                return Some(shown.clone());
             }
         }
-        let output = SharedLayer::from(build());
-        let next = (Arc::downgrade(&raw.data), output.clone());
-        if i == self.layers.len() {
-            self.layers.push(next);
-        } else {
-            self.layers[i] = next;
-        }
-        output
+        None
+    }
+    /// The layers as they are placed now, each with the one it was made from.
+    pub(super) fn keep(&mut self, raw: &[SharedLayer], placed: &[SharedLayer]) {
+        self.layers = raw.iter().zip(placed).map(|(raw, placed)| (Arc::downgrade(&raw.data), placed.clone())).collect();
     }
 }

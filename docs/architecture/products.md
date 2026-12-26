@@ -40,7 +40,7 @@ other products should not offer). Until then the product decides only what its i
 | --- | :-: | :-: | :-: | --- |
 | `vendor/openaec-ui`: window, tokens, widgets, icons, languages | ✓ | ✓ | ✓ | shared |
 | `src/shell/`: title bar, product switch, project tabs, Bestand, settings | ✓ | ✓ | ✓ | shared; the ribbon and panels per product |
-| `crates/suite-domain/src/loaders/`, `crates/suite-domain/src/scene/model.rs`: every format to one mesh model | ✓ | ✓ | ✓ | shared |
+| `crates/suite-read/src/loaders/`, `crates/suite-domain/src/scene/model.rs`: every format to one mesh model | ✓ | ✓ | ✓ | shared |
 | `src/view3d/viewport/`, `view_cube`, `selection`, `section`, `measure/`, `history` | ✓ | ✓ | ✓ | shared |
 | `src/app/common/layers.rs`, properties, explorer (Model, Levels, Views) | ✓ | ✓ | ✓ | shared |
 | `crates/suite-domain/src/document.rs`: levels, plans, sections, sheets, dimensions, texts (IfcX shape) | read | edit | read, annotate | shared document; editing belongs to the Modeller (question 3) |

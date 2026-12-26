@@ -28,6 +28,7 @@ use openaec_ui::design::Look;
 use openaec_ui::Language;
 use crate::theme::Palette;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 pub use crate::app::kinds::fm::SensorKind;
 
@@ -42,6 +43,8 @@ pub use crate::app::kinds::fm::Fm;
 pub use crate::app::kinds::fm::Event;
 
 pub use crate::app::kinds::fm::KindChoice;
+
+pub use crate::app::kinds::fm::Seen;
 
 fn go(e: Event) -> Message {
     Message::Fm(e)
@@ -116,33 +119,130 @@ fn heat(t: f64) -> [u8; 3] {
     [(r * 255.0).round() as u8, (g * 255.0).round() as u8, (b * 255.0).round() as u8]
 }
 
+/// The text of a file of readings: UTF-8 or, with its mark, UTF-16 (a spreadsheet's Unicode
+/// text); bytes that are neither are read as Latin-1.
+pub fn text_of_bytes(bytes: &[u8]) -> String {
+    let wide = |rest: &[u8], unit: fn([u8; 2]) -> u16| String::from_utf16_lossy(&rest.chunks_exact(2).map(|pair| unit([pair[0], pair[1]])).collect::<Vec<_>>());
+    match bytes {
+        [0xFF, 0xFE, rest @ ..] => wide(rest, u16::from_le_bytes),
+        [0xFE, 0xFF, rest @ ..] => wide(rest, u16::from_be_bytes),
+        _ => std::str::from_utf8(bytes).map_or_else(|_| bytes.iter().map(|b| char::from(*b)).collect(), str::to_string),
+    }
+}
+
+/// The cells of a row, `split` apart; a cell between quotes may hold that character, and a quote
+/// in it stands twice.
+fn cells_of(line: &str, split: char) -> Vec<String> {
+    let mut cells = vec![String::new()];
+    let mut quoted = false;
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        let cell = cells.last_mut().expect("a cell");
+        match c {
+            '"' if quoted && chars.peek() == Some(&'"') => {
+                chars.next();
+                cell.push('"');
+            }
+            '"' if quoted || cell.trim().is_empty() => quoted = !quoted,
+            c if c == split && !quoted => cells.push(String::new()),
+            c => cell.push(c),
+        }
+    }
+    cells.iter().map(|cell| cell.trim().to_string()).collect()
+}
+
+/// The moment a time as written stands for, in seconds since 1970 (UTC where it does not say its
+/// zone): `2026-11-28T08:00:00Z`, `2026-11-28 08:00+01:00`, `28-11-2026 08:00` or `28/11/2026`.
+/// `None` for words that are no date.
+fn moment(at: &str) -> Option<i64> {
+    let at = at.trim();
+    let (date, time) = at.split_once(['T', ' ']).unwrap_or((at, ""));
+    let parts: Vec<&str> = date.split(['-', '/', '.']).collect();
+    let [a, b, c] = parts[..] else { return None };
+    let number = |s: &str| s.parse::<u32>().ok().map(i64::from);
+    let (year, mut month, mut day) = if a.len() == 4 { (number(a)?, number(b)?, number(c)?) } else { (number(c).filter(|_| c.len() == 4)?, number(b)?, number(a)?) };
+    // the month first, where it cannot be read otherwise
+    if month > 12 && day <= 12 {
+        std::mem::swap(&mut month, &mut day);
+    }
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    // a civil date to the days since 1970 (H. Hinnant's algorithm)
+    let y = year - i64::from(month <= 2);
+    let (era, mp) = (y.div_euclid(400), (month + 9) % 12);
+    let yoe = y - era * 400;
+    let days = era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + (153 * mp + 2) / 5 + day - 1 - 719_468;
+    // the clock, with the zone it is in
+    let time = time.trim();
+    let (clock, zone) = time.find(['Z', 'z', '+', '-']).map_or((time, ""), |i| time.split_at(i));
+    let of_clock = |clock: &str| -> Option<i64> {
+        let mut seconds = 0;
+        for (part, unit) in clock.trim().split(':').zip([3600, 60, 1]) {
+            seconds += (part.parse::<f64>().ok().filter(|v| (0.0..100.0).contains(v))? as i64) * unit;
+        }
+        Some(seconds)
+    };
+    let clock = if clock.trim().is_empty() { 0 } else { of_clock(clock)? };
+    let zone = match zone.chars().next() {
+        Some(sign @ ('+' | '-')) => {
+            let digits = &zone[1..];
+            let offset = if digits.contains(':') || digits.len() < 4 { of_clock(digits)? } else { of_clock(&format!("{}:{}", digits.get(..2)?, digits.get(2..)?))? };
+            if sign == '-' { -offset } else { offset }
+        }
+        _ => 0,
+    };
+    Some(days * 86_400 + clock - zone)
+}
+
+/// Puts readings in the order of their moments, the oldest first; one whose time cannot be read
+/// stays after the one it stands after.
+fn in_order(readings: &mut Vec<Reading>) {
+    let mut last = i64::MIN;
+    let mut keyed: Vec<(i64, Reading)> = std::mem::take(readings)
+        .into_iter()
+        .map(|reading| {
+            last = moment(&reading.at).unwrap_or(last);
+            (last, reading)
+        })
+        .collect();
+    keyed.sort_by_key(|(at, _)| *at);
+    readings.extend(keyed.into_iter().map(|(_, reading)| reading));
+}
+
 /// The readings of a CSV text: per sensor name, its kind where a column says it, and its
 /// readings. The first row names the columns (sensor or name, time or timestamp, value, and
-/// kind if there is one; in English or Dutch); comma or semicolon apart. Rows that cannot be
-/// read are counted, not taken.
+/// kind if there is one; in English or Dutch; a date and a time of day may each have their own);
+/// comma, semicolon or tab apart. Rows that cannot be read are counted, not taken.
 pub fn read_csv(text: &str) -> Result<(BTreeMap<String, (Option<SensorKind>, Vec<Reading>)>, usize), String> {
-    let mut lines = text.lines().filter(|l| !l.trim().is_empty());
+    let mut lines = text.trim_start_matches('\u{feff}').lines().filter(|l| !l.trim().is_empty());
     let head = lines.next().ok_or("the file is empty")?;
-    let split = if head.contains(';') { ';' } else { ',' };
-    let columns: Vec<String> = head.split(split).map(|c| c.trim().trim_matches('"').to_ascii_lowercase()).collect();
+    let split = [';', '\t'].into_iter().find(|c| head.contains(*c)).unwrap_or(',');
+    let columns: Vec<String> = cells_of(head, split).iter().map(|c| c.to_ascii_lowercase()).collect();
     let find = |names: &[&str]| columns.iter().position(|c| names.contains(&c.as_str()));
     let sensor = find(&["sensor", "name", "naam", "id"]).ok_or("no column of the sensor (sensor or name)")?;
     let time = find(&["time", "timestamp", "tijd", "datetime", "date", "datum"]).ok_or("no column of the time (time or timestamp)")?;
+    // the day in a column of its own, beside the time of day
+    let day = find(&["date", "datum"]).zip(find(&["time", "tijd"]));
     let value = find(&["value", "waarde", "reading", "meting"]).ok_or("no column of the value (value)")?;
     let kind = find(&["kind", "type", "soort", "unit", "eenheid"]);
     let mut out: BTreeMap<String, (Option<SensorKind>, Vec<Reading>)> = BTreeMap::new();
     let mut unread = 0;
     for line in lines {
-        let cells: Vec<&str> = line.split(split).map(|c| c.trim().trim_matches('"')).collect();
-        // a decimal comma where the cells are apart by semicolons
-        let number = cells.get(value).and_then(|v| v.replace(',', ".").parse::<f64>().ok()).filter(|v| v.is_finite());
-        match (cells.get(sensor).filter(|s| !s.is_empty()), cells.get(time), number) {
+        let cells = cells_of(line, split);
+        // a decimal comma where the cells are apart by semicolons, or between quotes
+        let number = cells.get(value).and_then(|v| crate::document::typed_number(v));
+        let at = match day {
+            Some((date, clock)) => cells.get(date).zip(cells.get(clock)).map(|(date, clock)| format!("{date} {clock}").trim().to_string()),
+            None => cells.get(time).cloned(),
+        };
+        match (cells.get(sensor).filter(|s| !s.is_empty()), at.filter(|at| !at.is_empty()), number) {
             (Some(name), Some(at), Some(v)) => {
                 let entry = out.entry(name.to_string()).or_default();
                 if entry.0.is_none() {
                     entry.0 = kind.and_then(|k| cells.get(k)).and_then(|k| SensorKind::parse(k));
                 }
-                entry.1.push(Reading { at: at.to_string(), value: v });
+                entry.1.push(Reading { at, value: v });
             }
             _ => unread += 1,
         }
@@ -150,26 +250,47 @@ pub fn read_csv(text: &str) -> Result<(BTreeMap<String, (Option<SensorKind>, Vec
     Ok((out, unread))
 }
 
+/// The assets of a model: per kind, its elements (each once, in the order they are drawn).
+fn assets_of(model: &Model) -> Vec<(String, Vec<u64>)> {
+    let mut groups: BTreeMap<String, Vec<u64>> = BTreeMap::new();
+    let mut seen = std::collections::HashSet::new();
+    for (l, layer) in model.layers.iter().enumerate().filter(|(_, layer)| !layer.points) {
+        for &(id, ..) in &layer.elements {
+            if !seen.insert(id) {
+                continue;
+            }
+            let class = class_of(model, id, l);
+            if is_asset(&class) {
+                groups.entry(class).or_default().push(id);
+            }
+        }
+    }
+    groups.into_iter().collect()
+}
+
 #[easy_ext::ext(FmExt)]
 pub impl App {
+    /// What FM reads from the models open, read once for the model shown: the properties of every
+    /// element are gone through for it, and the pane and the colours ask it at every message.
+    fn fm_seen(&self) -> Arc<Seen> {
+        let Some(model) = self.model.as_ref() else { return Arc::default() };
+        let mut kept = self.fm.seen.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, seen)) = kept.as_ref().filter(|(of, _)| std::ptr::eq(of.as_ptr(), Arc::as_ptr(model))) {
+            return seen.clone();
+        }
+        let mut keys = std::collections::HashMap::new();
+        for &id in model.props.keys() {
+            keys.entry(lasting_key(model, id)).and_modify(|kept: &mut u64| *kept = id.min(*kept)).or_insert(id);
+        }
+        let seen = Arc::new(Seen { assets: assets_of(model), keys });
+        *kept = Some((Arc::downgrade(model), seen.clone()));
+        seen
+    }
+
     /// The assets of the models open: per kind, its elements (each once, in the order they are
     /// drawn).
     fn fm_assets(&self) -> Vec<(String, Vec<u64>)> {
-        let Some(model) = self.model.as_ref() else { return Vec::new() };
-        let mut groups: BTreeMap<String, Vec<u64>> = BTreeMap::new();
-        let mut seen = std::collections::HashSet::new();
-        for (l, layer) in model.layers.iter().enumerate().filter(|(_, layer)| !layer.points) {
-            for &(id, ..) in &layer.elements {
-                if !seen.insert(id) {
-                    continue;
-                }
-                let class = class_of(model, id, l);
-                if is_asset(&class) {
-                    groups.entry(class).or_default().push(id);
-                }
-            }
-        }
-        groups.into_iter().collect()
+        self.fm_seen().assets.clone()
     }
 
     /// The element of the model shown that a sensor hangs on.
@@ -181,7 +302,7 @@ pub impl App {
         if let Some(id) = sensor.element.strip_prefix('#').and_then(|n| n.parse::<u64>().ok()) {
             return model.props.contains_key(&id).then_some(id);
         }
-        model.props.keys().copied().find(|&id| lasting_key(model, id) == sensor.element)
+        self.fm_seen().keys.get(&sensor.element).copied()
     }
 
     /// The looks of the units while a kind of sensor is shown: each element with such a sensor
@@ -247,6 +368,7 @@ pub impl App {
                 let element = self.fm_selected_key().unwrap_or_default();
                 let fm = &mut self.fm;
                 fm.register.sensors.push(Sensor { name, kind: fm.kind, element, readings: Vec::new() });
+                fm.touched = true;
                 fm.picked = Some(fm.register.sensors.len() - 1);
                 fm.name.clear();
                 fm.note = None;
@@ -264,12 +386,16 @@ pub impl App {
                 if k < fm.register.sensors.len() {
                     fm.register.sensors.remove(k);
                     fm.picked = None;
+                    fm.touched = true;
                 }
             }
             Event::Hang(k) => {
                 let key = self.fm_selected_key();
                 match (key, self.fm.register.sensors.get_mut(k)) {
-                    (Some(key), Some(sensor)) => sensor.element = key,
+                    (Some(key), Some(sensor)) => {
+                        sensor.element = key;
+                        self.fm.touched = true;
+                    }
                     _ => self.fm.note = Some((Tone::Warning, l.text("Selecteer eerst het element waar de sensor aan hangt.", "Select the element the sensor hangs on first.").to_string())),
                 }
             }
@@ -281,26 +407,29 @@ pub impl App {
                 match (value, fm.register.sensors.get_mut(k)) {
                     (Some(value), Some(sensor)) => {
                         sensor.readings.push(Reading { at, value });
+                        in_order(&mut sensor.readings);
                         fm.value.clear();
                         fm.at.clear();
+                        fm.touched = true;
                     }
                     _ => fm.note = Some((Tone::Warning, l.text("Typ een getal als waarde.", "Type a number as the value.").to_string())),
                 }
             }
             Event::Import => {
                 #[cfg(not(target_arch = "wasm32"))]
-                return Task::perform(
-                    async { rfd::AsyncFileDialog::new().add_filter("CSV", &["csv", "txt"]).pick_file().await.map(|f| f.path().to_path_buf()) },
-                    |path| Message::Fm(Event::Imported(path)),
-                );
+                return crate::app::ask_path(rfd::AsyncFileDialog::new().add_filter("CSV", &["csv", "txt"]), crate::app::Asked::Open, |path| Message::Fm(Event::Imported(path)));
             }
             Event::Imported(None) => {}
             Event::Imported(Some(path)) => {
-                let text = std::fs::read_to_string(&path).map_err(|e| e.to_string());
+                let text = std::fs::read(&path).map(|bytes| text_of_bytes(&bytes)).map_err(|e| e.to_string());
                 let note = match text.and_then(|t| read_csv(&t)) {
                     Ok((found, unread)) => {
+                        let read: usize = found.values().map(|(_, readings)| readings.len()).sum();
                         let (count, sensors) = self.fm_take_readings(found);
                         let mut said = format!("{count} {} {sensors} {}", l.text("meetwaarden van", "readings of"), l.text("sensoren ingelezen", "sensors read"));
+                        if read > count {
+                            said.push_str(&format!("; {} {}", read - count, l.text("waren er al", "were there already")));
+                        }
                         if unread > 0 {
                             said.push_str(&format!("; {unread} {}", l.text("regels niet leesbaar", "rows could not be read")));
                         }
@@ -323,17 +452,26 @@ pub impl App {
         Task::none()
     }
 
-    /// Readings read from a file go to the sensors of their names; a name the register lacks is
-    /// a new sensor, on no element yet. How many readings, of how many sensors.
+    /// Readings read from a file go to the sensors of their names, in the order of their times;
+    /// one a sensor has already (the same time and value: a file read again) is left out. A name
+    /// the register lacks is a new sensor, on no element yet. How many readings came in, of how
+    /// many sensors.
     fn fm_take_readings(&mut self, found: BTreeMap<String, (Option<SensorKind>, Vec<Reading>)>) -> (usize, usize) {
         let (mut count, sensors) = (0, found.len());
         for (name, (kind, readings)) in found {
-            count += readings.len();
-            match self.fm.register.sensors.iter_mut().find(|s| s.name == name) {
-                Some(sensor) => sensor.readings.extend(readings),
-                None => self.fm.register.sensors.push(Sensor { name, kind: kind.unwrap_or(SensorKind::Other), element: String::new(), readings }),
-            }
+            let register = &mut self.fm.register;
+            let k = register.sensors.iter().position(|s| s.name == name).unwrap_or_else(|| {
+                register.sensors.push(Sensor { name, kind: kind.unwrap_or(SensorKind::Other), element: String::new(), readings: Vec::new() });
+                register.sensors.len() - 1
+            });
+            let kept = &mut register.sensors[k].readings;
+            let mut there: std::collections::HashSet<(String, u64)> = kept.iter().map(|r| (r.at.clone(), r.value.to_bits())).collect();
+            let before = kept.len();
+            kept.extend(readings.into_iter().filter(|r| there.insert((r.at.clone(), r.value.to_bits()))));
+            count += kept.len() - before;
+            in_order(kept);
         }
+        self.fm.touched = true;
         (count, sensors)
     }
 
@@ -357,22 +495,22 @@ pub impl App {
         let mut out = column![].spacing(6);
         if let Some((tone, said)) = &fm.note {
             out = out.push(
-                row![w::body(look, said.clone()).width(Length::Fill), w::button(look, "×", K::Quiet, D::Compact, None, Some(go(Event::Dismiss)))]
+                row![w::body(look, said.clone()).color(tone.color(look)).width(Length::Fill), w::button(look, "×", K::Quiet, D::Compact, None, Some(go(Event::Dismiss)))]
                     .spacing(4)
                     .align_y(Alignment::Center),
             );
-            let _ = tone;
         }
         // the assets
         out = out.push(w::heading(look, l.text("Installaties", "Installations"), 13.0));
-        let assets = self.fm_assets();
+        let seen = self.fm_seen();
+        let assets = &seen.assets;
         if assets.is_empty() {
             out = out.push(w::secondary(look, l.text(
                 "Geen installaties in de geopende modellen: open een model met installaties (luchtbehandeling, leidingen, radiatoren, pompen) of ruimtes.",
                 "No installations in the models open: open a model with installations (air handling, pipes, heaters, pumps) or rooms.",
             )));
         }
-        for (group, ids) in &assets {
+        for (group, ids) in assets {
             let open = fm.open_group.as_deref() == Some(group.as_str());
             let g = group.clone();
             let line = row![text_of(look, group.clone()).width(Length::Fill), w::secondary(look, ids.len().to_string())].spacing(6).align_y(Alignment::Center);
@@ -497,6 +635,58 @@ mod tests {
         assert_eq!((*kind, readings.len(), readings[1].value), (Some(SensorKind::Temperature), 2, 20.1));
         assert_eq!(found["CO2-3"].0, Some(SensorKind::Co2));
         assert!(read_csv("a,b\n1,2").is_err(), "no sensor column");
+    }
+
+    #[test]
+    fn a_csv_with_quotes_tabs_or_a_date_beside_the_time_is_read_too() {
+        // what a spreadsheet writes: a mark in front, a name with the separator in it, a decimal
+        // comma between quotes
+        let (found, unread) = read_csv("\u{feff}\"Sensor\",\"Time\",\"Value\"\r\n\"Room 1, north\",2026-11-28T08:00,\"19,5\"\r\n\"The \"\"old\"\" one\",2026-11-28T08:00,20\r\n").unwrap();
+        assert_eq!((found["Room 1, north"].1[0].value, found["The \"old\" one"].1[0].value, unread), (19.5, 20.0, 0));
+        let (found, _) = read_csv("naam\tdatum\ttijd\twaarde\nT-01\t28-11-2026\t08:15\t19,5\n").unwrap();
+        assert_eq!(found["T-01"].1, [Reading { at: "28-11-2026 08:15".into(), value: 19.5 }]);
+        // a file with nothing in it, with a head only, and with an empty time
+        assert!(read_csv("").is_err() && read_csv("\n\n").is_err());
+        assert_eq!(read_csv("sensor;tijd;waarde\n").unwrap().0.len(), 0);
+        assert_eq!(read_csv("sensor;tijd;waarde\nT-01;;19,5\n").unwrap().1, 1);
+    }
+
+    #[test]
+    fn the_bytes_of_a_file_are_utf8_utf16_or_latin1() {
+        assert_eq!(text_of_bytes("CO₂".as_bytes()), "CO₂");
+        assert_eq!(text_of_bytes(&[b'c', b'a', b'f', 0xE9]), "café");
+        assert_eq!(text_of_bytes(&[0xFF, 0xFE, b'T', 0, 0xE9, 0]), "Té");
+        assert_eq!(text_of_bytes(&[0xFE, 0xFF, 0, b'T']), "T");
+        assert_eq!(text_of_bytes(&[]), "");
+    }
+
+    #[test]
+    fn a_time_is_a_moment_however_it_is_written() {
+        assert_eq!(moment("1970-01-01"), Some(0));
+        // the leap day of 2024: 19 782 days after 1970
+        assert_eq!(moment("2024-02-29T12:00:00Z"), Some(19_782 * 86_400 + 43_200));
+        let eight = moment("2026-11-28T08:00:00Z").unwrap();
+        for same in ["2026-11-28 08:00", "2026-11-28T08:00", "28-11-2026 08:00", "28/11/2026 08:00:00", "28.11.2026 08:00", "11/28/2026 08:00", "2026-11-28T09:00+01:00", "2026-11-28T09:00:00+0100", "2026-11-28T06:30:00.500-01:30"] {
+            assert_eq!(moment(same), Some(eight), "{same}");
+        }
+        // what the app writes itself is read back
+        assert_eq!(moment(&crate::export::ifcx::timestamp_of(1_800_000_123)), Some(1_800_000_123));
+        for no in ["", "this morning", "2026-13-40", "08:00", "1-2", "2026-11-28 25x"] {
+            assert_eq!(moment(no), None, "{no}");
+        }
+    }
+
+    #[test]
+    fn readings_stand_in_the_order_of_their_times() {
+        let of = |times: &[&str]| -> Vec<String> {
+            let mut readings = times.iter().map(|at| Reading { at: at.to_string(), value: 1.0 }).collect();
+            in_order(&mut readings);
+            readings.into_iter().map(|r| r.at).collect()
+        };
+        // day first and year first in one list; a list as text would put 2-12 before 28-11
+        assert_eq!(of(&["2-12-2026", "28-11-2026", "2026-11-30"]), ["28-11-2026", "2026-11-30", "2-12-2026"]);
+        // one that is no time stays after the one before it
+        assert_eq!(of(&["2026-12-02", "later", "2026-12-01"]), ["2026-12-01", "2026-12-02", "later"]);
     }
 
     #[test]

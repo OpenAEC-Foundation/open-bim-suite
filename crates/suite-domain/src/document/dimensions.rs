@@ -1044,11 +1044,6 @@ impl Document {
         self.marks_mut(view)?.0.get_mut(index)
     }
 
-    /// Every dimension of the floor plans, to change: their points are the model's x and y.
-    pub fn plan_dimensions_mut(&mut self) -> impl Iterator<Item = &mut Dimension> {
-        self.plans.iter_mut().flat_map(|p| p.dimensions.iter_mut())
-    }
-
     /// Removes a dimension of a view.
     pub fn remove_dimension(&mut self, view: &str, index: usize) -> bool {
         let Some((dimensions, _)) = self.marks_mut(view) else { return false };

@@ -8,16 +8,75 @@ pub use crate::app::kinds::validator::state::Decision;
 
 pub use crate::app::kinds::validator::state::Comparison;
 
+/// The elements of two versions that are the same though their GlobalId is not, as when a tool
+/// wrote the version anew: of one name and class, with the same number in the tool they were
+/// made in, else those standing nearest each other within half a metre. `old` and `new` are what
+/// only one version has; answers the pairs, old and new.
+fn renamed_elements(model: &Model, old: &[u64], new: &[u64]) -> Vec<(u64, u64)> {
+    /// How far the middle of an element may have moved to be taken for the same (metres).
+    const MOVED: f32 = 0.5;
+    let mut pairs = Vec::new();
+    let mut taken: std::collections::HashSet<u64> = Default::default();
+    // the number in the tool, where one element of each version has it
+    let tagged = |ids: &[u64]| {
+        let mut of: HashMap<(String, String), Vec<u64>> = HashMap::new();
+        for &id in ids {
+            let props = model.props.get(&id);
+            if let Some(tag) = props.and_then(|p| field(p, "Tag")).filter(|t| !t.trim().is_empty()) {
+                of.entry((props.and_then(|p| field(p, "IfcType")).unwrap_or_default().to_string(), tag.to_string())).or_default().push(id);
+            }
+        }
+        of
+    };
+    let after = tagged(new);
+    for (key, before) in tagged(old) {
+        if let ([a], Some([b])) = (before.as_slice(), after.get(&key).map(Vec::as_slice)) {
+            pairs.push((*a, *b));
+            taken.extend([*a, *b]);
+        }
+    }
+    // the nearest of the same name; looked up by where they stand, as there may be thousands
+    let middle = |id: u64| model.element_bounds(id).map(|b| [0, 1, 2].map(|k| (b.min[k] + b.max[k]) / 2.0));
+    let cell = |at: [f32; 3]| at.map(|v| (v / MOVED).floor() as i64);
+    let mut there: HashMap<(String, [i64; 3]), Vec<(u64, [f32; 3])>> = HashMap::new();
+    for &id in old.iter().filter(|id| !taken.contains(id)) {
+        if let Some(at) = middle(id) {
+            there.entry((element_name(model, id), cell(at))).or_default().push((id, at));
+        }
+    }
+    let mut near: Vec<(f32, u64, u64)> = Vec::new();
+    for &id in new.iter().filter(|id| !taken.contains(id)) {
+        let Some(at) = middle(id) else { continue };
+        let (name, [x, y, z]) = (element_name(model, id), cell(at));
+        for (dx, dy, dz) in (-1..=1).flat_map(|dx| (-1..=1).flat_map(move |dy| (-1..=1).map(move |dz| (dx, dy, dz)))) {
+            for &(was, from) in there.get(&(name.clone(), [x + dx, y + dy, z + dz])).into_iter().flatten() {
+                let apart = (0..3).map(|k| (at[k] - from[k]).powi(2)).sum::<f32>().sqrt();
+                if apart <= MOVED {
+                    near.push((apart, was, id));
+                }
+            }
+        }
+    }
+    near.sort_by(|a, b| a.0.total_cmp(&b.0).then((a.1, a.2).cmp(&(b.1, b.2))));
+    for (_, was, id) in near {
+        if !taken.contains(&was) && !taken.contains(&id) {
+            pairs.push((was, id));
+            taken.extend([was, id]);
+        }
+    }
+    pairs
+}
+
 /// Compares the elements of open model `old` with those of model `new` (their places among the
-/// open models) by their GlobalId: their properties (but the express id, which a new export
-/// numbers again) and their place and size, to a millimetre.
+/// open models) by their GlobalId, or else by [`renamed_elements`]: their properties (but the
+/// express id, which a new export numbers again) and their place and size, to a millimetre.
 pub fn compare_models(model: &Model, old: u32, new: u32) -> Comparison {
     let of = |which: u32| -> HashMap<String, u64> {
         model
             .props
             .iter()
             .filter(|(id, _)| model.element_key(**id).model == which)
-            .filter_map(|(&id, p)| Some((field(p, "GlobalId")?.to_string(), id)))
+            .filter_map(|(&id, p)| Some((field(p, "GlobalId")?.into_owned(), id)))
             .collect()
     };
     let (a, b) = (of(old), of(new));
@@ -29,11 +88,13 @@ pub fn compare_models(model: &Model, old: u32, new: u32) -> Comparison {
     };
     let mut out = Comparison::default();
     out.counts = (a.len(), b.len());
-    for (guid, &id) in &b {
-        let Some(&before) = a.get(guid) else {
-            out.added.push((id, element_name(model, id)));
-            continue;
-        };
+    let only = |one: &HashMap<String, u64>, other: &HashMap<String, u64>| -> Vec<u64> { one.iter().filter(|(guid, _)| !other.contains_key(*guid)).map(|(_, &id)| id).collect() };
+    let (gone, come) = (only(&a, &b), only(&b, &a));
+    let renamed = renamed_elements(model, &gone, &come);
+    let (was, is): (std::collections::HashSet<u64>, std::collections::HashSet<u64>) = renamed.iter().copied().unzip();
+    let named = |ids: Vec<u64>, found: std::collections::HashSet<u64>| -> Vec<(u64, String)> { ids.into_iter().filter(|id| !found.contains(id)).map(|id| (id, element_name(model, id))).collect() };
+    (out.added, out.removed) = (named(come, is), named(gone, was));
+    for (before, id) in b.iter().filter_map(|(guid, &id)| Some((*a.get(guid)?, id))).chain(renamed) {
         let (p, q) = (props(before), props(id));
         let mut what: Vec<String> = q.iter().filter(|(k, v)| p.get(*k) != Some(*v)).map(|(k, _)| k.clone()).chain(p.keys().filter(|k| !q.contains_key(*k)).cloned()).collect();
         what.sort();
@@ -51,11 +112,10 @@ pub fn compare_models(model: &Model, old: u32, new: u32) -> Comparison {
             out.changed.push((id, element_name(model, id), if more > 0 { format!("{} +{more}", shown.join(", ")) } else { shown.join(", ") }));
         }
     }
-    out.removed = a.iter().filter(|(guid, _)| !b.contains_key(*guid)).map(|(_, &id)| (id, element_name(model, id))).collect();
     for list in [&mut out.added, &mut out.removed] {
-        list.sort_by(|x, y| x.1.cmp(&y.1));
+        list.sort_by(|x, y| (&x.1, x.0).cmp(&(&y.1, y.0)));
     }
-    out.changed.sort_by(|x, y| x.1.cmp(&y.1));
+    out.changed.sort_by(|x, y| (&x.1, x.0).cmp(&(&y.1, y.0)));
     out
 }
 

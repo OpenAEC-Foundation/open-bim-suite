@@ -113,24 +113,51 @@ pub fn cut_faces_kept(model: &Model, shown: Shown, section: Option<&SectionBox>,
     out
 }
 
-/// Whether `p` lies inside the outline.
-pub(crate) fn inside(outline: &[[f64; 2]], p: [f64; 2]) -> bool {
-    let mut odd = false;
-    for k in 0..outline.len() {
+/// How far the outline of a hole may lie on that of the face round it (metres): nothing of it is
+/// judged there.
+const TOUCH: f64 = 1e-4;
+
+/// Whether outline `l` lies inside `outline`, that it may touch but does not cross: judged where
+/// the two lie apart, for a corner on the other outline is neither inside it nor outside.
+fn lies_in(l: &[[f64; 2]], outline: &[[f64; 2]]) -> bool {
+    let from = |p: [f64; 2]| (0..outline.len()).map(|k| {
         let (a, b) = (outline[k], outline[(k + 1) % outline.len()]);
-        if (a[1] > p[1]) != (b[1] > p[1]) && p[0] < a[0] + (p[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0]) {
-            odd = !odd;
-        }
+        let d = [b[0] - a[0], b[1] - a[1]];
+        let t = (((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / (d[0] * d[0] + d[1] * d[1]).max(1e-300)).clamp(0.0, 1.0);
+        (a[0] + t * d[0] - p[0]).hypot(a[1] + t * d[1] - p[1])
+    }).fold(f64::INFINITY, f64::min);
+    let middles = (0..l.len()).map(|k| (l[k], l[(k + 1) % l.len()])).map(|(a, b)| [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0]);
+    let mut best = (-1.0, None);
+    for p in l.iter().copied().chain(middles) {
+        let apart = from(p);
+        if apart > best.0 { best = (apart, Some(p)); }
+        if apart > TOUCH { break; }
     }
-    odd
+    best.1.is_some_and(|p| bim_core::predicates::even_odd(outline, p))
+}
+
+/// The outlines round each of `loops`, by their place.
+fn round_each(loops: &[Vec<[f64; 2]>]) -> Vec<Vec<usize>> {
+    let boxes: Vec<_> = loops.iter().map(|l| l.iter().fold(([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]), |(lo, hi), p| ([lo[0].min(p[0]), lo[1].min(p[1])], [hi[0].max(p[0]), hi[1].max(p[1])]))).collect();
+    let may = |i: usize, j: usize| (0..2).all(|x| boxes[i].0[x] >= boxes[j].0[x] - TOUCH && boxes[i].1[x] <= boxes[j].1[x] + TOUCH);
+    (0..loops.len()).map(|i| (0..loops.len()).filter(|&j| j != i && may(i, j) && lies_in(&loops[i], &loops[j])).collect()).collect()
+}
+
+/// The area within one outline.
+fn area(l: &[[f64; 2]]) -> f64 {
+    (0..l.len()).map(|k| l[k][0] * l[(k + 1) % l.len()][1] - l[(k + 1) % l.len()][0] * l[k][1]).sum::<f64>().abs() / 2.0
+}
+
+/// The area the outlines fill by the even-odd rule: that of their holes is not in it.
+pub(crate) fn filled_area(loops: &[Vec<[f64; 2]>]) -> f64 {
+    loops.iter().zip(round_each(loops)).map(|(l, round)| if round.len() % 2 == 0 { area(l) } else { -area(l) }).sum()
 }
 
 /// The triangles of what the outlines fill by the even-odd rule: an outline inside an odd number
 /// of the others is a hole of the one just round it.
 pub fn triangulate(loops: &[Vec<[f64; 2]>]) -> Vec<[[f64; 2]; 3]> {
-    let area = |l: &[[f64; 2]]| (0..l.len()).map(|k| l[k][0] * l[(k + 1) % l.len()][1] - l[(k + 1) % l.len()][0] * l[k][1]).sum::<f64>().abs() / 2.0;
     // the outlines round each one
-    let round: Vec<Vec<usize>> = (0..loops.len()).map(|i| (0..loops.len()).filter(|&j| j != i && inside(&loops[j], loops[i][0])).collect()).collect();
+    let round = round_each(loops);
     let mut out = Vec::new();
     for (i, outer) in loops.iter().enumerate().filter(|(i, _)| round[*i].len() % 2 == 0) {
         // its holes: one level deeper, with this outline the smallest round them
@@ -232,5 +259,27 @@ mod tests {
         let triangles = triangulate(&[outer, hole]);
         let area: f64 = triangles.iter().map(|[a, b, c]| ((b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])).abs() / 2.0).sum();
         assert!((area - 12.0).abs() < 1e-9, "{area}");
+    }
+
+    #[test]
+    fn a_hole_that_touches_the_outline_stays_open_too() {
+        let filled = |loops: &[Vec<[f64; 2]>]| -> f64 { triangulate(loops).iter().map(|[a, b, c]| ((b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])).abs() / 2.0).sum() };
+        let outer = vec![[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0]];
+        // a hole of 2 m² with a corner on a side of the face, or on its corner, whichever comes first
+        for hole in [[[2.0, 4.0], [3.0, 2.0], [1.0, 2.0]], [[2.0, 0.0], [1.0, 2.0], [3.0, 2.0]], [[4.0, 4.0], [2.0, 3.0], [2.0, 1.0]]] {
+            for first in 0..3 {
+                let mut hole = hole.to_vec();
+                hole.rotate_left(first);
+                for loops in [[outer.clone(), hole.clone()], [hole, outer.clone()]] {
+                    assert!((filled(&loops) - 14.0).abs() < 1e-9, "{loops:?}: {}", filled(&loops));
+                    assert!((filled_area(&loops) - 14.0).abs() < 1e-9);
+                }
+            }
+        }
+        // two faces that touch are no holes of each other, and an island in a hole is filled
+        let beside = vec![[4.0, 1.0], [6.0, 1.0], [6.0, 2.0], [4.0, 2.0]];
+        assert!((filled(&[outer.clone(), beside]) - 18.0).abs() < 1e-9);
+        let square = |from: f64, to: f64| vec![[from, from], [to, from], [to, to], [from, to]];
+        assert!((filled(&[square(1.5, 2.5), outer, square(1.0, 3.0)]) - 13.0).abs() < 1e-9);
     }
 }

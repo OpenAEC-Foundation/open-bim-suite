@@ -101,9 +101,9 @@ pub impl App {
     /// Asks where to save the prices of the project's library, and writes them there.
     fn export_prices(&self) -> Task<Message> {
         let Some((bytes, taken, left)) = catalogue_bytes(&self.library, &crate::export::ifcx::timestamp()[..10]) else { return Task::none() };
-        let dialog = rfd::AsyncFileDialog::new().set_title("JSON").set_file_name("prices.json").add_filter("JSON", &["json"]);
-        Task::perform(
-            async move {
+        crate::app::ask(
+            crate::app::dialog_titled("JSON").set_file_name("prices.json").add_filter("JSON", &["json"]),
+            move |dialog| async move {
                 let file = dialog.save_file().await?;
                 let left = if left > 0 { format!(", {left} in another currency left out") } else { String::new() };
                 Some(file.write(&bytes).await.map(|()| format!("{}: {taken} prices saved{left}", file.file_name())).map_err(|why| why.to_string()))

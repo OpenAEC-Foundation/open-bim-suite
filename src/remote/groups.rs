@@ -1,18 +1,15 @@
 //! The commands `groups` and `reinforce` of the Modeller: the groups and assemblies of the
 //! modelled project (see `bim_core::group`), and the nets of its slabs and walls.
 
+use super::{flag, modelled_ids};
 use crate::app::App;
 use bim_core::reinforcement::{Net, Nets};
 use bim_core::element::{PlanarDef, PlanarForm};
-use bim_core::{ElementId, Shape};
+use bim_core::Shape;
 use serde_json::{json, Value};
 use suite_modeller::GroupsExt;
 
 type Answer = Result<Value, String>;
-
-fn ids(v: Option<&Value>) -> Vec<ElementId> {
-    v.and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_u64).map(ElementId).collect()
-}
 
 fn listed(app: &App) -> Value {
     app.modeller.model.groups().iter().map(|g| json!({ "id": g.id, "name": g.name, "elements": g.members.iter().map(|m| m.0).collect::<Vec<_>>(), "assembly": g.assembly, "mark": g.mark, "origin": g.origin.map(|o| o.to_array()) })).collect()
@@ -32,14 +29,18 @@ pub fn groups(app: &mut App, a: &Value) -> Answer {
     match action {
         "list" => {}
         "make" => {
-            let elements = ids(a.get("elements"));
+            let elements = modelled_ids(a, "elements")?;
             let id = app.modeller.model.add_group(a.get("name").and_then(Value::as_str).unwrap_or(""), &elements).map_err(|_| "elements: the ids of modelled elements (see find_elements)".to_string())?;
             let members = app.modeller.model.group(id).map(|g| g.members.clone()).unwrap_or_default();
             app.show_modelled();
             app.select_modelled_group(&members);
         }
         "add" | "remove" => {
-            let (id, elements) = (group()?, ids(a.get("elements")));
+            let (id, elements) = (group()?, modelled_ids(a, "elements")?);
+            // one that is not there, or in no group, would be left out in silence
+            if elements.is_empty() || elements.iter().any(|id| app.modeller.model.get(*id).is_none()) {
+                return Err("elements: the ids of modelled elements (see find_elements)".into());
+            }
             let done = if action == "add" { app.modeller.model.add_to_group(id, &elements) } else { app.modeller.model.remove_from_group(id, &elements) };
             done.map_err(|_| "no such group".to_string())?;
             let members = app.modeller.model.group(id).map(|g| g.members.clone()).unwrap_or_default();
@@ -62,7 +63,7 @@ pub fn groups(app: &mut App, a: &Value) -> Answer {
         }
         "assembly" => {
             let id = group()?;
-            app.set_group_assembly(id, a.get("on").and_then(Value::as_bool).unwrap_or(true));
+            app.set_group_assembly(id, flag(a, "on").unwrap_or(true));
         }
         "mark" => {
             let id = group()?;
@@ -104,7 +105,7 @@ pub fn groups(app: &mut App, a: &Value) -> Answer {
         }
         other => return Err(format!("groups: unknown action {other} (list, make, add, remove, ungroup, select, rename, assembly, mark, origin, turn, drawing)")),
     }
-    Ok(json!({ "groups": listed(app) }))
+    Ok(super::paged_in(json!({ "groups": listed(app) }), "groups", a))
 }
 
 /// Gives the slabs and walls `elements` (ids of modelled elements) their nets, or with
@@ -113,7 +114,7 @@ pub fn groups(app: &mut App, a: &Value) -> Answer {
 /// one in its left face). Without sizes: the usual nets. Answers with how many were changed and
 /// which were no slab or wall.
 pub fn reinforce(app: &mut App, a: &Value) -> Answer {
-    let elements = ids(a.get("elements"));
+    let elements = modelled_ids(a, "elements")?;
     if elements.is_empty() {
         return Err("elements: the ids of the slabs and walls to reinforce".into());
     }
@@ -123,8 +124,11 @@ pub fn reinforce(app: &mut App, a: &Value) -> Answer {
         bim_core::reinforcement::BarSort::from_key(key).map(Some).ok_or_else(|| format!("sort: one of {}", bim_core::reinforcement::BarSort::ALL.map(|s| s.key()).join(", ")))
     };
     let (starter_sort, hairpin_sort) = (sort(a.get("starters"))?, sort(a.get("hairpins"))?);
-    let on = a.get("on").and_then(Value::as_bool).unwrap_or(true);
+    let on = flag(a, "on").unwrap_or(true);
     let mm = |v: &Value| v.as_f64().filter(|n| n.is_finite() && *n > 0.0).map(|n| n / 1000.0);
+    if let Some(cover) = a.get("cover").filter(|v| !v.is_null()) {
+        mm(cover).ok_or("cover: in mm, above 0")?;
+    }
     let net = |v: Option<&Value>| -> Option<Net> {
         let pair = v?.as_array().filter(|p| p.len() == 2)?;
         Some(Net { diameter: mm(&pair[0])?, spacing: mm(&pair[1])? })
@@ -135,6 +139,9 @@ pub fn reinforce(app: &mut App, a: &Value) -> Answer {
         Some(given) => Some(Some(net(Some(given)).ok_or("top: [diameter, spacing] in mm, or null for one net only")?)),
         None => None,
     };
+    if let Some(bottom) = a.get("bottom").filter(|v| !v.is_null()) {
+        net(Some(bottom)).ok_or("bottom: [diameter, spacing] in mm")?;
+    }
     let nets = |had: Option<Nets>| {
         let had = had.unwrap_or_default();
         Nets { cover: a.get("cover").and_then(mm).or(had.cover), bottom: net(a.get("bottom")).unwrap_or(had.bottom), top: top.unwrap_or(had.top), cages: had.cages }

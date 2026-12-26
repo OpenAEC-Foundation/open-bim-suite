@@ -174,9 +174,8 @@ pub fn offset_lines(lines: &[[[f64; 2]; 2]], distance: f64, towards: [f64; 2]) -
         .collect();
     // the side clicked: that of the line nearest to the click
     let reach = |l: &[[f64; 2]; 2]| {
-        let (dx, dy) = (l[1][0] - l[0][0], l[1][1] - l[0][1]);
-        let t = (((towards[0] - l[0][0]) * dx + (towards[1] - l[0][1]) * dy) / (dx * dx + dy * dy).max(1e-18)).clamp(0.0, 1.0);
-        let at = [l[0][0] + dx * t, l[0][1] + dy * t];
+        let t = bim_core::predicates::along_segment(towards, l[0], l[1]);
+        let at = [0, 1].map(|k| l[0][k] + (l[1][k] - l[0][k]) * t);
         ((towards[0] - at[0]).hypot(towards[1] - at[1]), at)
     };
     let (nearest, (_, at)) = lines.iter().map(reach).enumerate().min_by(|a, b| a.1 .0.total_cmp(&b.1 .0))?;
@@ -219,9 +218,25 @@ impl App {
         self.drawn_picked().is_some_and(|(view, run)| self.document.shape_of(&view, run.start).1.is_some())
     }
 
-    /// Offset on or off: on only with a line or shape picked on a floor plan.
+    /// The wall, system or lying member selected alone while a floor plan shows, which Offset
+    /// takes when no drawn line is picked: the element and its line seen from above.
+    pub fn run_picked(&self) -> Option<(bim_core::ElementId, [[f64; 2]; 2])> {
+        use bim_core::{element::PlanarForm, PlanarDef, Shape};
+        self.shown_view().filter(|v| self.document.plan(v).is_some())?;
+        let [id] = self.selected_modelled()[..] else { return None };
+        let line = match self.modeller.model.get(id)?.shape_in_project(&self.modeller.model.grid) {
+            Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, end, .. }, .. }) => [start, end],
+            Shape::System(s) if !s.lies() => [s.start, s.end],
+            Shape::Linear(l) => [l.start.truncate(), l.end.truncate()],
+            _ => return None,
+        };
+        (line[0].distance(line[1]) > 1e-3).then(|| (id, line.map(|p| p.to_array())))
+    }
+
+    /// Offset on or off: on only with a line or shape, or a wall or a member, picked on a floor
+    /// plan.
     pub fn toggle_offset(&mut self) {
-        if self.modeller.offset.take().is_some() || self.drawn_picked().is_none() {
+        if self.modeller.offset.take().is_some() || self.drawn_picked().is_none() && self.run_picked().is_none() {
             return;
         }
         if self.modeller.tool.is_some() {
@@ -234,8 +249,7 @@ impl App {
 
     /// The distance typed for Offset, in metres: millimetres as typed, a comma or a point.
     pub fn offset_distance(&self) -> Option<f64> {
-        let typed = self.modeller.offset.as_ref()?.trim().replace(',', ".");
-        typed.parse::<f64>().ok().filter(|mm| mm.is_finite() && *mm > 0.0).map(|mm| mm / 1000.0)
+        crate::document::typed_number(self.modeller.offset.as_ref()?).filter(|mm| *mm > 0.0).map(|mm| mm / 1000.0)
     }
 
     /// A click while Offset is on: a copy of the picked line or shape on that side of it, at the
@@ -296,11 +310,7 @@ impl App {
     /// The drawn line of the plan shown nearest to `p`, within `reach` of it.
     pub fn drawn_line_at(&self, p: [f64; 2], reach: f64) -> Option<usize> {
         let view = self.shown_view().filter(|v| self.document.plan(v).is_some())?;
-        let away = |l: &[[f64; 2]; 2]| {
-            let (dx, dy) = (l[1][0] - l[0][0], l[1][1] - l[0][1]);
-            let t = (((p[0] - l[0][0]) * dx + (p[1] - l[0][1]) * dy) / (dx * dx + dy * dy).max(1e-18)).clamp(0.0, 1.0);
-            (p[0] - l[0][0] - dx * t).hypot(p[1] - l[0][1] - dy * t)
-        };
+        let away = |l: &[[f64; 2]; 2]| bim_core::predicates::to_segment(p, l[0], l[1]);
         self.document.view_lines(view).iter().map(away).enumerate().filter(|(_, d)| *d <= reach).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(k, _)| k)
     }
 

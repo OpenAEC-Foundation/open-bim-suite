@@ -45,8 +45,7 @@ fn with(e: &Element, change: impl FnOnce(&mut Electric)) -> Element {
 
 /// A figure with one decimal, without it when it is nothing.
 fn figure(v: f64) -> String {
-    let v = (v * 10.0).round() / 10.0;
-    if v.fract() == 0.0 { format!("{v:.0}") } else { format!("{v:.1}") }
+    crate::document::short_number(v, 1)
 }
 
 /// What an element says of the installation, as properties.
@@ -218,7 +217,7 @@ pub impl App {
         });
         let taken = |name: &str| self.modeller.model.boards().any(|b| b.id != board && b.name == name);
         if taken(&e.name) {
-            changed.name = (2..).map(|n| format!("{} {n}", e.name)).find(|n| !taken(n)).unwrap_or(changed.name);
+            changed.name = bim_library::first_free(2, |n| format!("{} {n}", e.name), taken);
         }
         match self.modeller.model.edit_connected(vec![changed], &[]) {
             Ok(_) => self.show_modelled(),

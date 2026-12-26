@@ -89,7 +89,7 @@ pub impl App {
         let form = e.void_form().filter(|_| is_void_field(field))?;
         let Shape::Point(p) = e.shape_in_project(&self.modeller.model.grid) else { return None };
         // whole millimetres, or with a decimal where there is one
-        let mm = |v: f64| { let v = (v * 10_000.0).round() / 10.0; if v.fract() == 0.0 { format!("{v:.0}") } else { format!("{v:.1}") } };
+        let mm = crate::document::short_mm;
         Some(match field {
             ElementField::VoidSill => format!("{:.3}", p.at.z - self.floor_of(e)),
             ElementField::VoidX => format!("{:.3}", p.at.x),

@@ -2,15 +2,17 @@
 //! overall size, the storey, the wall they stand in and their property sets. A frame taken over
 //! from the file needs these, and the geometry pass does not carry them.
 
-use ifc_lite_core::{decode_ifc_string, AttributeValue, EntityDecoder, EntityScanner};
+use super::ifc::Step;
+use ifc_lite_core::{decode_ifc_string, AttributeValue};
 use std::collections::HashMap;
 
 /// The properties to add to each window, door and curtain wall, by express id:
 /// `Overall width (m)`, `Overall height (m)`, `level`, `Host`, `Host GlobalId` and one
 /// `Pset.Property` per single value of its property sets. `scale` is metres per file unit.
-pub(super) fn frame_facts(content: &[u8], scale: f64) -> HashMap<u32, Vec<(String, String)>> {
-    let mut scanner = EntityScanner::new(content);
-    let mut decoder = EntityDecoder::new(content);
+pub(super) fn frame_facts<'a>(step: impl Into<Step<'a>>, scale: f64) -> HashMap<u32, Vec<(String, String)>> {
+    let step = step.into();
+    let mut scanner = step.scanner();
+    let mut decoder = step.decoder();
     let mut facts: HashMap<u32, Vec<(String, String)>> = HashMap::new();
     let mut storey_names: HashMap<u32, String> = HashMap::new();
     let mut storey_of: HashMap<u32, u32> = HashMap::new();
@@ -22,7 +24,7 @@ pub(super) fn frame_facts(content: &[u8], scale: f64) -> HashMap<u32, Vec<(Strin
         let kind = keyword.to_ascii_uppercase();
         match kind.as_str() {
             "IFCWINDOW" | "IFCWINDOWSTANDARDCASE" | "IFCDOOR" | "IFCDOORSTANDARDCASE" => {
-                let Ok(e) = decoder.decode_at(start, end) else { continue };
+                let Ok(e) = decoder.decode_at_uncached(start, end) else { continue };
                 let said = facts.entry(id).or_default();
                 let metres = |i: usize| e.get_float(i).map(|v| v * scale).filter(|v| v.is_finite() && *v > 0.0);
                 if let Some(height) = metres(8) {
@@ -36,31 +38,31 @@ pub(super) fn frame_facts(content: &[u8], scale: f64) -> HashMap<u32, Vec<(Strin
                 facts.entry(id).or_default();
             }
             "IFCBUILDINGSTOREY" => {
-                let Ok(e) = decoder.decode_at(start, end) else { continue };
+                let Ok(e) = decoder.decode_at_uncached(start, end) else { continue };
                 let name = [2, 7].into_iter().find_map(|i| e.get_string(i).map(&text).filter(|s| !s.is_empty()));
                 storey_names.insert(id, name.unwrap_or_else(|| format!("Storey #{id}")));
             }
             "IFCRELCONTAINEDINSPATIALSTRUCTURE" => {
-                let Ok(e) = decoder.decode_at(start, end) else { continue };
+                let Ok(e) = decoder.decode_at_uncached(start, end) else { continue };
                 let (Some(elements), Some(structure)) = (e.get_refs(4), e.get_ref(5)) else { continue };
                 for element in elements {
                     storey_of.insert(element, structure);
                 }
             }
             "IFCRELFILLSELEMENT" => {
-                let Ok(e) = decoder.decode_at(start, end) else { continue };
+                let Ok(e) = decoder.decode_at_uncached(start, end) else { continue };
                 if let (Some(opening), Some(element)) = (e.get_ref(4), e.get_ref(5)) {
                     opening_of.insert(element, opening);
                 }
             }
             "IFCRELVOIDSELEMENT" => {
-                let Ok(e) = decoder.decode_at(start, end) else { continue };
+                let Ok(e) = decoder.decode_at_uncached(start, end) else { continue };
                 if let (Some(host), Some(opening)) = (e.get_ref(4), e.get_ref(5)) {
                     host_of_opening.insert(opening, host);
                 }
             }
             "IFCRELDEFINESBYPROPERTIES" => {
-                let Ok(e) = decoder.decode_at(start, end) else { continue };
+                let Ok(e) = decoder.decode_at_uncached(start, end) else { continue };
                 if let (Some(objects), Some(set)) = (e.get_refs(4), e.get_ref(5)) {
                     sets.push((objects, set));
                 }
@@ -107,8 +109,7 @@ pub(super) fn frame_facts(content: &[u8], scale: f64) -> HashMap<u32, Vec<(Strin
 
 /// A length or count without a trail of zeros.
 fn number(v: f64) -> String {
-    let s = format!("{v:.4}");
-    s.trim_end_matches('0').trim_end_matches('.').to_string()
+    crate::document::short_number(v, 4)
 }
 
 /// A nominal value as a person reads it; `None` for an empty one or a list.

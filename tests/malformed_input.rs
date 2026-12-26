@@ -35,6 +35,7 @@ fn samples(dir: &Path, out: &mut Vec<PathBuf>) {
 
 #[test]
 fn damaged_files_do_not_panic() {
+    open_3d_viewer::app::wiring::install();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("test-models");
     let mut files = Vec::new();
     samples(&root, &mut files);

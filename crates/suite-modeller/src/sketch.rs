@@ -193,8 +193,7 @@ pub impl Segment {
     /// How far along it (0 to 1) its point nearest `p` lies.
     fn along(&self, p: DVec2) -> f64 {
         let Some((centre, _, start, turn)) = arc_of(self.a, self.b, self.bulge) else {
-            let r = self.b - self.a;
-            return ((p - self.a).dot(r) / r.length_squared().max(1e-300)).clamp(0.0, 1.0);
+            return bim_core::predicates::along_segment(p, self.a, self.b);
         };
         let q = p - centre;
         let angle = q.y.atan2(q.x);
@@ -1217,7 +1216,7 @@ pub impl App {
     }
 
     /// The options of the sketch's tool, for the right pane: the slope of the picked line of a
-    /// roof's outline. The tools themselves, Finish and Cancel are a group of the ribbon.
+    /// roof's outline. The tools themselves, Finish and Cancel are on the ribbon, or [`Self::sketch_tools`].
     fn sketch_options(&self, p: crate::theme::Palette, l: Language) -> Option<iced::Element<'static, crate::app::Message>> {
         if let Some(edit) = &self.modeller.sketch.as_ref()?.surface {
             return Some(surfaces::options(edit, p, l));
@@ -1225,45 +1224,39 @@ pub impl App {
         let row = self.sketch_slope_row(p, l)?;
         Some(iced::widget::container(row).padding([2, 8]).into())
     }
-    /// The sketch's tools as buttons, over the view's top left: the tool that is on shows so, and
-    /// Finish and Cancel end the sketch as Tab and Esc do.
-    fn sketch_bar(&self, p: crate::theme::Palette, l: Language) -> Option<iced::Element<'static, crate::app::Message>> {
+
+    /// The sketch's tools as buttons, for the right pane where the ribbon does not show them: the
+    /// tool that is on shows so, and Finish and Cancel end the sketch as Tab and Esc do.
+    fn sketch_tools(&self, p: crate::theme::Palette, l: Language) -> Option<iced::Element<'static, crate::app::Message>> {
         use crate::app::Message;
-        use crate::{b2::large, icons};
-        use iced::widget::{button, container, svg, text, tooltip, Row};
-        use openaec_ui::design::a11y::{node as named, Node, Role};
+        use crate::{b2::small, icons};
+        use iced::widget::{column, row, Row};
+        use openaec_ui::design::a11y::{Node, Role};
+        use openaec_ui::design::widgets::{self as w, ButtonKind, Density};
         let sketch = self.modeller.sketch.as_ref()?;
-        let icon = |source, tint, label: &'static str, action, on, node| {
-            let glyph = svg(icons::handle(source)).width(22).height(22)
-                .style(move |_, _| svg::Style { color: Some(tint) });
-            let control = button(glyph).padding(6).style(move |_, s| p.ribbon_button(on, s)).on_press(action);
-            let tip = container(text(label).size(12)).padding([4, 8]).style(container::rounded_box);
-            tooltip(container(named(control, node)).id(label), tip, tooltip::Position::Bottom).gap(6)
-        };
+        let look = p.look;
         let tool = |source, label: &'static str, kind| {
             let on = sketch.tool == kind;
-            icon(source, if on { p.accent } else { p.text }, label, Message::SketchTool(kind), on,
-                 Node::new(Role::ToggleButton, label).checked(on))
+            let node = Node::new(Role::ToggleButton, label).checked(on);
+            w::with_tooltip(look, w::icon_button_with(look, source, 28.0, on, node, Some(Message::SketchTool(kind))), label, None)
         };
-        let finish = icon(icons::FINISH, if p.dark { Color::from_rgb8(84, 210, 142) } else { Color::from_rgb8(8, 131, 77) },
-            l.text("Klaar (Tab)", "Finish (Tab)"), Message::EditMode, false, Node::new(Role::Button, l.text("Schets klaar", "Finish sketch")));
-        let cancel = icon(icons::CANCEL, if p.dark { Color::from_rgb8(255, 116, 116) } else { Color::from_rgb8(197, 45, 54) },
-            l.text("Annuleren", "Cancel"), Message::SketchCancel, false, Node::new(Role::Button, l.text("Schets annuleren", "Cancel sketch")));
-        let bar = Row::new()
-            .spacing(3)
+        let tools = Row::new()
+            .spacing(4)
             .push(tool(icons::PICK, l.text("Kiezen (Esc)", "Pick (Esc)"), SketchTool::Pick))
-            .push(tool(large("draw.line"), l.text("Lijn (LI)", "Line (LI)"), SketchTool::Line))
-            .push(tool(large("draw.rectangle"), l.text("Rechthoek (RC)", "Rectangle (RC)"), SketchTool::Rectangle))
-            .push(tool(large("draw.circle"), l.text("Cirkel (CI)", "Circle (CI)"), SketchTool::Circle))
-            .push(tool(large("draw.arc"), l.text("Boog (AR)", "Arc (AR)"), SketchTool::Arc))
+            .push(tool(small("draw.line"), l.text("Lijn (LI)", "Line (LI)"), SketchTool::Line))
+            .push(tool(small("draw.rectangle"), l.text("Rechthoek (RC)", "Rectangle (RC)"), SketchTool::Rectangle))
+            .push(tool(small("draw.circle"), l.text("Cirkel (CI)", "Circle (CI)"), SketchTool::Circle))
+            .push(tool(small("draw.arc"), l.text("Boog (AR)", "Arc (AR)"), SketchTool::Arc))
             .push(tool(icons::PICK_LINES, l.text("Overnemen (PK)", "Pick lines (PK)"), SketchTool::Trace))
-            .push(tool(large("transform.trim"), l.text("Trimmen (TR)", "Trim (TR)"), SketchTool::Trim))
-            .push(sketch.stair.then(|| tool(large("draw.polyline"), l.text("Looplijn (LP)", "Climb line (LP)"), SketchTool::Path)))
-            .push(self.sketch_slope_row(p, l))
-            .push(container(iced::widget::row![finish, cancel].spacing(3)).padding(iced::Padding::default().left(8)));
-        Some(container(bar.wrap()).padding([0, 2]).into())
+            .push(tool(small("transform.trim"), l.text("Trimmen (TR)", "Trim (TR)"), SketchTool::Trim))
+            .push(sketch.stair.then(|| tool(small("draw.polyline"), l.text("Looplijn (LP)", "Climb line (LP)"), SketchTool::Path)));
+        let end = |label: &str, name: &str, kind, message| w::button_named(look, label, name, kind, Density::Compact, None, Some(message));
+        let ends = row![
+            end(l.text("Klaar (Tab)", "Finish (Tab)"), l.text("Schets klaar", "Finish sketch"), ButtonKind::Primary, Message::EditMode),
+            end(l.text("Annuleren", "Cancel"), l.text("Schets annuleren", "Cancel sketch"), ButtonKind::Secondary, Message::SketchCancel),
+        ];
+        Some(column![tools.wrap(), ends.spacing(4)].spacing(6).into())
     }
-
 }
 
 #[cfg(test)]

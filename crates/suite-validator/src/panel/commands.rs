@@ -90,13 +90,13 @@ pub impl App {
             }
         };
         for out in outputs {
-            let bytes = match out.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref() {
-                Some("html" | "htm") => self.collab_text_report(Report::Html, l).into_bytes(),
-                Some("json") => self.collab_text_report(Report::Json, l).into_bytes(),
-                Some("txt") => self.collab_text_report(Report::Summary, l).into_bytes(),
-                Some("csv") => self.collab_text_report(Report::Csv, l).into_bytes(),
-                Some("xlsx") => crate::export::xlsx::workbook(&self.report_sheets(l).iter().collect::<Vec<_>>()).map_err(|e| e.to_string())?,
-                Some("pdf") => {
+            let bytes = match crate::loaders::extension(&out).as_str() {
+                "html" | "htm" => self.collab_text_report(Report::Html, l).into_bytes(),
+                "json" => self.collab_text_report(Report::Json, l).into_bytes(),
+                "txt" => self.collab_text_report(Report::Summary, l).into_bytes(),
+                "csv" => self.collab_text_report(Report::Csv, l).into_bytes(),
+                "xlsx" => crate::export::xlsx::workbook(&self.report_sheets(l).iter().collect::<Vec<_>>()).map_err(|e| e.to_string())?,
+                "pdf" => {
                     let scope = crate::reports::Scope::All;
                     let blocks = self.report_blocks(scope, l, &HashMap::new(), &HashMap::new());
                     crate::export::report::report_pdf(&self.report_house(), &self.report_cover(scope, l, None), &self.report_title(scope, l), &self.report_date(), &blocks)
@@ -230,6 +230,13 @@ pub impl App {
             return Ok(serde_json::json!({ "project": self.collab.server.project_name, "version": self.collab.server.version, "issues": self.collab.issues.topics.len(), "pulled": synced.map(|s| s.pulled), "pushed": synced.map(|s| s.pushed) }));
         }
         if cmd == "collab_house" {
+            // (what is wrong is said before anything is kept)
+            if a.get("logo").and_then(|v| v.as_str()).is_some_and(|p| !std::path::Path::new(p).is_file()) {
+                return Err("give an existing logo file".into());
+            }
+            if a.get("accent").and_then(|v| v.as_str()).is_some_and(|c| !crate::export::report::House { accent: c.into(), ..Default::default() }.accent_reads()) {
+                return Err("accent: a colour as #RRGGBB, or empty for that of the project".into());
+            }
             if let Some(v) = a.get("company").and_then(|v| v.as_str()) {
                 let _ = self.collab_handle(Event::House(0, v.to_string()));
             }

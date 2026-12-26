@@ -557,11 +557,11 @@ pub fn pick_order<'a>(types: impl Iterator<Item = &'a ConnectionType>, recent: &
     all
 }
 
-/// What is typed to find a type: every word of it is in the type's name, its key or its
-/// family's name, whatever its case. Nothing typed finds every type.
+/// What is typed to find a type: every word of it, or another word for the same, is in the
+/// type's name, its key or its family's name, whatever its case and accents. Nothing typed finds
+/// every type.
 pub fn found(connection: &ConnectionType, typed: &str, lang: Lang) -> bool {
-    let text = format!("{} {} {}", connection.name(lang), connection.id, connection.family.name(lang)).to_lowercase();
-    typed.split_whitespace().all(|word| text.contains(&word.to_lowercase()))
+    crate::search::Query::new(typed).hit(&[&connection.name(lang), &connection.id, connection.family.name(lang)], &[]).is_some()
 }
 
 /// timber members and for what goes through a wall or a floor, with the usual plate sizes.

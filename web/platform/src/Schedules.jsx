@@ -4,10 +4,12 @@
 // table, worked out from the models as they show now. A row or a group shows its elements in the
 // model. The schedules are kept in the project file; the table goes out as a CSV.
 import React, { useEffect, useMemo, useState } from "react";
-import { withPlatform } from "./project.js";
+import { DraftTools, useDraft } from "./useDraft.jsx";
+import { download } from "./files.js";
+import { readPlatform, withPlatform } from "./project.js";
 import { FIELDS, OPS, TEMPLATES, build, fieldOf, found, fromTemplate, propertyField, recordOf, shown, toCsv, withDefaults } from "./schedules.js";
 
-const kept = (project) => (project.source.data.find((n) => n.attributes?.["o3v::project"])?.attributes?.["openaec::platform"]?.schedules ?? []).map(withDefaults);
+const readKept = (file) => (readPlatform(file).schedules ?? []).map(withDefaults);
 const STEPS = [["elements", "Elements"], ["filters", "Filters"], ["sorting", "Sorting and grouping"], ["columns", "Columns"]];
 
 async function elementsShown(run) {
@@ -21,21 +23,17 @@ async function elementsShown(run) {
 }
 
 export default function Schedules({ project, editable, keep, run, ready, shownModels, active = true, onShow }) {
-  const [schedules, setSchedules] = useState(() => kept(project));
-  const [picked, setPicked] = useState(() => kept(project)[0]?.id ?? null);
-  const [changed, setChanged] = useState(false);
+  const draft = useDraft(project, "Schedules", readKept);
+  const { value: schedules, changed, set: setSchedules } = draft;
+  const [chosen, setPicked] = useState(null);
+  // the one that is chosen, else (removed, or another project) the first
+  const picked = schedules.some((s) => s.id === chosen) ? chosen : schedules[0]?.id ?? null;
   const [records, setRecords] = useState(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState(null);
   const [step, setStep] = useState("elements");
   const [open, setOpen] = useState(true);
-  useEffect(() => {
-    const list = kept(project);
-    setSchedules(list);
-    setPicked(list[0]?.id ?? null);
-    setChanged(false);
-    setRecords(null);
-  }, [project.id]);
+  useEffect(() => setRecords(null), [project.id]);
   // the elements of the models that show: read when the page opens and when other models show
   const read = async () => {
     if (!ready) return;
@@ -61,30 +59,17 @@ export default function Schedules({ project, editable, keep, run, ready, shownMo
   const schedule = schedules.find((s) => s.id === picked) ?? null;
   const has = useMemo(() => found(records ?? []), [records]);
   const table = useMemo(() => (schedule && records ? build(records, schedule) : null), [schedule, records]);
-  const change = (patch) => {
-    setSchedules((all) => all.map((s) => (s.id === picked ? { ...s, ...patch } : s)));
-    setChanged(true);
-  };
+  const change = (patch) => setSchedules((all) => all.map((s) => (s.id === picked ? { ...s, ...patch } : s)));
   const add = (template) => {
     const made = fromTemplate(template, schedules);
     setSchedules((all) => [...all, made]);
     setPicked(made.id);
-    setChanged(true);
     setOpen(true);
   };
-  const remove = (id) => {
-    setSchedules((all) => all.filter((s) => s.id !== id));
-    if (picked === id) setPicked(schedules.find((s) => s.id !== id)?.id ?? null);
-    setChanged(true);
-  };
-  const save = () => {
-    keep(withPlatform(project.source, { schedules }));
-    setChanged(false);
-  };
+  const remove = (id) => setSchedules((all) => all.filter((s) => s.id !== id));
+  const save = () => draft.save((value) => keep(withPlatform(project.source, { schedules: value }), { label: "the schedules" }));
   const csv = () => {
-    const url = URL.createObjectURL(new Blob(["\ufeff" + toCsv(table)], { type: "text/csv;charset=utf-8" }));
-    Object.assign(document.createElement("a"), { href: url, download: `${project.number || project.id} ${schedule.name}.csv` }).click();
-    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    download(`${project.number || project.id} ${schedule.name}.csv`, `\ufeff${toCsv(table)}`);
   };
   const show = async (ids) => {
     if (ids.length === 0) return;
@@ -129,6 +114,7 @@ export default function Schedules({ project, editable, keep, run, ready, shownMo
 
   return (
     <section className="sheet schedules" hidden={!active}>
+      {active && <DraftTools draft={draft} editable={editable} onSave={save} />}
       <aside className="schedules-list">
         <h1>Schedules</h1>
         <p className="lead">Tables of the elements of the models in the view. Kept in the project file.</p>
@@ -137,7 +123,7 @@ export default function Schedules({ project, editable, keep, run, ready, shownMo
             <li key={s.id} className={s.id === picked ? "on" : ""}>
               <button onClick={() => setPicked(s.id)}>{s.name}</button>
               {editable && (
-                <button className="x" title={`Remove the schedule ${s.name}`} onClick={() => remove(s.id)}>
+                <button className="x" title={`Remove the schedule ${s.name}`} aria-label={`Remove the schedule ${s.name}`} onClick={() => remove(s.id)}>
                   ×
                 </button>
               )}
@@ -226,7 +212,7 @@ export default function Schedules({ project, editable, keep, run, ready, shownMo
                         </select>
                         {!["has", "none"].includes(f.op) && <input value={f.value ?? ""} disabled={!editable} placeholder="value" onChange={(e) => change({ filters: schedule.filters.map((x, n) => (n === k ? { ...x, value: e.target.value } : x)) })} aria-label="Value of the filter" />}
                         {editable && (
-                          <button className="x" title="Remove this filter" onClick={() => change({ filters: schedule.filters.filter((_, n) => n !== k) })}>
+                          <button className="x" title="Remove this filter" aria-label={`Remove filter ${k + 1}`} onClick={() => change({ filters: schedule.filters.filter((_, n) => n !== k) })}>
                             ×
                           </button>
                         )}
@@ -254,7 +240,7 @@ export default function Schedules({ project, editable, keep, run, ready, shownMo
                           Group, with subtotals
                         </label>
                         {editable && (
-                          <button className="x" title="Remove this level" onClick={() => change({ sort: schedule.sort.filter((_, n) => n !== k) })}>
+                          <button className="x" title="Remove this level" aria-label={`Remove level ${k + 1}`} onClick={() => change({ sort: schedule.sort.filter((_, n) => n !== k) })}>
                             ×
                           </button>
                         )}
@@ -287,7 +273,7 @@ export default function Schedules({ project, editable, keep, run, ready, shownMo
                               <button disabled={k === schedule.fields.length - 1} title="Later in the table" onClick={() => change({ fields: moved(schedule.fields, k, 1) })}>
                                 ↓
                               </button>
-                              <button className="x" disabled={schedule.fields.length === 1} title="Take this column out of the table" onClick={() => change({ fields: schedule.fields.filter((f) => f !== key) })}>
+                              <button className="x" disabled={schedule.fields.length === 1} title="Take this column out of the table" aria-label={`Take the column ${key} out of the table`} onClick={() => change({ fields: schedule.fields.filter((f) => f !== key) })}>
                                 ×
                               </button>
                             </>

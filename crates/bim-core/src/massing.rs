@@ -259,11 +259,7 @@ fn under(roofs: &[Roof], p: DVec2, thickness: f64) -> Option<f64> {
         .iter()
         .filter(|r| {
             let n = r.outline.len();
-            crate::predicates::even_odd(&r.outline, p) || (0..n).any(|i| {
-                let (a, b) = (r.outline[i], r.outline[(i + 1) % n]);
-                let t = ((p - a).dot(b - a) / (b - a).length_squared()).clamp(0.0, 1.0);
-                p.distance(a.lerp(b, t)) < 1e-3
-            })
+            crate::predicates::even_odd(&r.outline, p) || (0..n).any(|i| crate::predicates::to_segment(p, r.outline[i], r.outline[(i + 1) % n]) < 1e-3)
         })
         .map(|r| match r.slope {
             None => r.top - thickness,

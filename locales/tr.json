@@ -4115,6 +4115,24 @@
     "Ring Y: turn about y": "Halka Y: y etrafında döndür",
     "Ring Z: turn about z": "Halka Z: z etrafında döndür",
     "Show the gizmo": "Gizmoyu göster",
-    "Square: move over the plane": "Kare: düzlem üzerinde taşı"
+    "Square: move over the plane": "Kare: düzlem üzerinde taşı",
+    "1 more file to follow": "1 dosya daha var",
+    "For drawings at 1:50. A material of the project picks it in its own fields, per hatch standard.": "1:50 ölçekli çizimler için. Projenin bir malzemesi bunu kendi alanlarında, tarama standardı başına seçer.",
+    "Friction": "Sürtünme",
+    "Insulation and lining": "Yalıtım ve kaplama",
+    "Joins of these sizes in the model": "Modelde bu ölçülerdeki birleşimler",
+    "Move forward": "Öne taşı",
+    "Next match": "Sonraki eşleşme",
+    "No points in view: the cloud stays as it is": "Görünümde nokta yok: bulut olduğu gibi kalır",
+    "None of the {all} files opened: {files}": "{all} dosyanın hiçbiri açılmadı: {files}",
+    "Opening cancelled": "Açma iptal edildi",
+    "Opening cancelled: {count} of the {all} files are open": "Açma iptal edildi: {all} dosyadan {count} tanesi açık",
+    "Previous match": "Önceki eşleşme",
+    "Sources and privacy": "Kaynaklar ve gizlilik",
+    "Up one folder": "Bir klasör yukarı",
+    "fewer decimals": "daha az ondalık",
+    "more decimals": "daha çok ondalık",
+    "{count} more files to follow": "{count} dosya daha var",
+    "{count} of the {all} files did not open, the others did: {files}": "{all} dosyadan {count} tanesi açılmadı, diğerleri açıldı: {files}"
   }
 }

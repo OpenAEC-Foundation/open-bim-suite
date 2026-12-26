@@ -125,8 +125,7 @@ impl Course {
     /// The part of its length (0 to 1) of its point nearest to `p`.
     pub fn nearest(&self, p: DVec2) -> f64 {
         let Some((c, sweep)) = self.arc() else {
-            let along = self.end - self.start;
-            return ((p - self.start).dot(along) / along.length_squared().max(1e-18)).clamp(0.0, 1.0);
+            return crate::predicates::along_segment(p, self.start, self.end);
         };
         let (from, to) = (self.start - c, p - c);
         let turned = (from.perp_dot(to).atan2(from.dot(to)) * sweep.signum()).rem_euclid(TAU);

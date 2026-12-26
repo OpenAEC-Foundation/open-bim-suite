@@ -79,7 +79,7 @@ pub fn spacings(typed: &str) -> Option<Vec<f64>> {
             Some((n, d)) => (n.parse::<usize>().ok().filter(|n| (1..=200).contains(n))?, d.to_string()),
             None => (1, word.to_string()),
         };
-        let each = each.replace(',', ".").parse::<f64>().ok().filter(|d| d.is_finite() && *d > 0.0)? / 1000.0;
+        let each = crate::document::typed_number(&each).filter(|d| *d > 0.0)? / 1000.0;
         out.extend(std::iter::repeat_n(each, times));
     }
     (!out.is_empty() && out.len() <= 500).then_some(out)
@@ -193,6 +193,37 @@ pub impl App {
         let shown = self.shown_grid(index);
         self.pick_grid(shown);
         true
+    }
+
+    /// After a step: a view can name the grid lines and the levels it shows, and how far each
+    /// runs there. One made while such a view is shown shows on it, and one given another name
+    /// keeps its place on every view; in the same step.
+    fn keep_named_lines(&mut self) {
+        let base = &self.modeller.base;
+        let (before, now) = (base.model.grids(), self.modeller.model.grids());
+        let (levels_before, levels) = (&base.levels, self.document.levels());
+        let mut added: Vec<String> = Vec::new();
+        let mut renamed: Vec<(String, String)> = Vec::new();
+        if before.len() == now.len() {
+            renamed.extend(before.iter().zip(now).filter(|(a, b)| a.name != b.name).map(|(a, b)| (a.name.clone(), b.name.clone())));
+            // (one name less and another more: lines that changed places keep their names)
+            renamed.retain(|(old, new)| now.iter().all(|g| g.name != *old) && before.iter().all(|g| g.name != *new));
+        } else if before.len() < now.len() {
+            added.extend(now.iter().filter(|g| before.iter().all(|b| b.name != g.name)).map(|g| g.name.clone()));
+        }
+        for level in levels {
+            match levels_before.iter().find(|b| b.path == level.path) {
+                Some(b) if b.name != level.name => renamed.push((b.name.clone(), level.name.clone())),
+                Some(_) => {}
+                None => added.push(level.name.clone()),
+            }
+        }
+        for (old, new) in renamed {
+            self.document.rename_line(&old, &new);
+        }
+        if let Some(view) = self.shown_view().filter(|_| !added.is_empty()).map(str::to_string) {
+            self.document.show_lines(&view, &added);
+        }
     }
 
     /// The modelled grid lines `indices` go through `map`: moved, turned or mirrored, or (`copy`)
@@ -355,7 +386,7 @@ pub impl App {
     /// Enter in the length field: sets what was typed (millimetres).
     fn apply_grid_length(&mut self) {
         let Some(typed) = self.modeller.grid_length.take() else { return };
-        let Ok(length) = typed.trim().replace(',', ".").parse::<f64>() else { return };
+        let Some(length) = crate::document::typed_number(&typed) else { return };
         self.set_picked_grid_length(length / 1000.);
     }
 
@@ -364,10 +395,8 @@ pub impl App {
     /// for 0. Their ends stay.
     fn apply_grid_rise(&mut self) {
         let Some(typed) = self.modeller.grid_rise.take() else { return };
-        let Ok(rise) = typed.trim().replace(',', ".").parse::<f64>() else { return };
-        if rise.is_finite() {
-            self.change_picked_grids(|line| bim_core::GridDef { rise: rise / 1000., ..line });
-        }
+        let Some(rise) = crate::document::typed_number(&typed) else { return };
+        self.change_picked_grids(|line| bim_core::GridDef { rise: rise / 1000., ..line });
     }
 
     /// The picked grid lines show no bubble at the ends (start, end) that `bare` says. A locked one
@@ -719,7 +748,7 @@ pub impl App {
     fn turn_by_typed(&mut self) {
         use crate::transform::TransformKind;
         let Some(t) = self.modeller.transform.clone().filter(|t| t.kind == TransformKind::Rotate) else { return };
-        let Ok(degrees) = self.modeller.turn_typed.trim().trim_end_matches('°').replace(',', ".").parse::<f64>() else { return };
+        let Some(degrees) = crate::document::typed_number(self.modeller.turn_typed.trim().trim_end_matches('°')) else { return };
         // (a turn on a section is about the middle of what shows of it there)
         let middle = || {
             let all: Vec<glam::Vec3> = t.copy_faces.iter().flatten().flatten().copied().collect();
@@ -755,7 +784,7 @@ pub impl App {
         use iced::widget::{column, container, row, text, text_input};
         let t = self.modeller.transform.as_ref().filter(|t| t.kind == crate::transform::TransformKind::Rotate)?;
         let typed = &self.modeller.turn_typed;
-        let valid = typed.trim().trim_end_matches('°').replace(',', ".").parse::<f64>().is_ok_and(f64::is_finite);
+        let valid = crate::document::typed_number(typed.trim().trim_end_matches('°')).is_some();
         let field = text_input("90", typed).on_input(Message::TurnTyped).on_submit(Message::TurnApply).size(12).padding([3, 6]).width(90);
         let turn = button(text(l.text("Draaien", "Turn")).size(12)).padding([3, 10]).style(move |_, s| p.ribbon_button(valid, s)).on_press_maybe(valid.then_some(Message::TurnApply));
         let about = if t.points.is_empty() { l.text("om het midden van de selectie", "about the middle of the selection") } else { l.text("om het geklikte draaipunt", "about the centre clicked") };

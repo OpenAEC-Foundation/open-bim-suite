@@ -1,6 +1,7 @@
 //! The command `surface_patterns`: the patterns materials show on their surfaces in the 3D view
 //! (the joints of brickwork, the boards of a cladding), given by the name of the material.
 
+use super::flag;
 use crate::app::App;
 use serde_json::{json, Value};
 use suite_domain::surface_pattern::{PatternGrid, SurfacePattern};
@@ -31,7 +32,7 @@ fn pattern(name: &str, v: &Value) -> Result<SurfacePattern, String> {
 /// `clear` takes them away, `on` shows or hides them; the lines are made again and what took a
 /// pattern is told.
 pub fn command(app: &mut App, a: &Value) -> Answer {
-    if a.get("clear").and_then(Value::as_bool).unwrap_or(false) {
+    if flag(a, "clear").unwrap_or(false) {
         app.surface_patterns.clear();
     }
     if let Some(set) = a.get("set") {
@@ -45,7 +46,7 @@ pub fn command(app: &mut App, a: &Value) -> Answer {
         }
         app.surface_patterns = patterns;
     }
-    if let Some(on) = a.get("on").and_then(Value::as_bool) {
+    if let Some(on) = flag(a, "on") {
         app.surface_patterns_on = on;
     }
     let (took, cut) = app.refresh_surface_patterns();

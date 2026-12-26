@@ -120,6 +120,28 @@ pub mod tests {
     }
 
     #[test]
+    fn the_sensors_of_a_project_opened_are_no_change_and_no_step() {
+        use crate::app::kinds::fm::{Register, Sensor};
+        let folder = std::env::temp_dir().join(format!("suite-project-sensors-{}", std::process::id()));
+        let a = folder.join("plant.ifc");
+        let mut app = App::default();
+        app.set_model(square(&a));
+        app.fm.register = Register { sensors: vec![Sensor { name: "T1".into(), ..Sensor::default() }] };
+        let project = Project::read(&app.project_now(&folder).write()).expect("the project reads back");
+        let mut again = App::default();
+        again.project_opening = Some(Opening { project, folder, missing: Vec::new() });
+        again.set_model(square(&a));
+        again.settle_project();
+        assert_eq!(again.fm.register, app.fm.register);
+        again.keep_model_history();
+        assert!(!again.modeller.history.can_undo() && !again.unsaved());
+        // the next project starts without them
+        again.set_model(square(&a));
+        again.keep_model_history();
+        assert!(again.fm.register.is_empty() && !again.unsaved() && !again.modeller.history.can_undo());
+    }
+
+    #[test]
     fn a_newer_revision_of_a_file_opens_in_the_place_of_the_one_the_project_names() {
         let folder = std::env::temp_dir().join(format!("o3v-revision-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);

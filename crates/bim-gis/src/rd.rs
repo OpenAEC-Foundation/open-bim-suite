@@ -77,9 +77,17 @@ impl LatLon {
 
 /// Coordinates as typed: a point of the grid as `155000 463000` (x y), or a latitude and
 /// longitude as `52.155, 5.387` (either order). Numbers are parted by spaces, a comma or a
-/// semicolon and have a decimal point. `None` for anything else, and for a place outside the grid.
+/// semicolon and have a decimal point, or a decimal comma where a space or a semicolon parts them:
+/// `155000,25 463000,75`. `None` for anything else, and for a place outside the grid.
 pub fn typed(text: &str) -> Option<Rd> {
-    let numbers: Vec<f64> = text.split(|c: char| c.is_whitespace() || c == ',' || c == ';').filter(|part| !part.is_empty()).map(str::parse).collect::<Result<_, _>>().ok()?;
+    // two parts that each hold a comma within them: those are decimal commas
+    let parts: Vec<&str> = text.split(|c: char| c.is_whitespace() || c == ';').map(|part| part.trim_end_matches(',')).filter(|part| !part.is_empty()).collect();
+    let within = |part: &&str| part.split_once(',').is_some_and(|(whole, rest)| !whole.is_empty() && !rest.contains([',', '.']));
+    let numbers: Vec<f64> = if parts.len() == 2 && parts.iter().any(within) && parts.iter().all(|part| within(part) || !part.contains(',')) {
+        parts.iter().map(|part| part.replace(',', ".").parse()).collect::<Result<_, _>>().ok()?
+    } else {
+        text.split(|c: char| c.is_whitespace() || c == ',' || c == ';').filter(|part| !part.is_empty()).map(str::parse).collect::<Result<_, _>>().ok()?
+    };
     let [a, b] = numbers[..] else { return None };
     let degrees = |lat: f64, lon: f64| ((50.0..=54.0).contains(&lat) && (3.0..=7.5).contains(&lon)).then(|| LatLon::new(lat, lon).to_rd());
     [Some(Rd::new(a, b)), degrees(a, b), degrees(b, a)].into_iter().flatten().find(|rd| rd.valid())
@@ -126,8 +134,15 @@ mod tests {
         for text in ["52.15517440, 5.38720621", "5.38720621 52.15517440"] {
             assert!(typed(text).is_some_and(|rd| rd.distance(ORIGIN) < 0.01), "{text}");
         }
+        // with decimal commas, as they are typed in the Netherlands
+        for text in ["154792,05 463172,16", "154792,05; 463172,16", " 154792,05;463172,16 ", "154792,05, 463172,16"] {
+            assert_eq!(typed(text), Some(Rd::new(154_792.05, 463_172.16)), "{text}");
+        }
+        assert_eq!(typed("155000 463000,5"), Some(Rd::new(155_000.0, 463_000.5)));
+        assert_eq!(typed("155000,463000"), Some(Rd::new(155_000.0, 463_000.0)));
+        assert!(typed("52,15517440 5,38720621").is_some_and(|rd| rd.distance(ORIGIN) < 0.01));
         // an address, one number, three numbers, a place outside the grid
-        for text in ["Stadhuisplein 1", "155000", "1 2 3", "48.8566, 2.3522", "0 0", ""] {
+        for text in ["Stadhuisplein 1", "155000", "1 2 3", "48.8566, 2.3522", "0 0", "", "155000,1,2 463000,5", "155.000,25 463.000,75"] {
             assert_eq!(typed(text), None, "{text}");
         }
     }

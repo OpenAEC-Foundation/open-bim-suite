@@ -4,10 +4,18 @@ use super::*;
 #[easy_ext::ext(UpdateExt)]
 pub impl App {
     fn run_update(&mut self, message: Message) -> Task<Message> {
+        // (a step of the frame log's own turning is a move of the sheet too)
+        if !matches!(message, Message::NavigateSheet { .. }) && !(matches!(message, Message::Tick) && crate::frame_log::spin()) { self.sheet_kept.forget(); }
         if !self.annotates && !message.allowed_in_viewer() && !(self.marks_drawings && message.marks_a_drawing()) { return Task::none(); }
         if let Message::ModelVisible(i, on) = &message {
             if self.models.get(*i).is_none_or(|entry| entry.visible == *on) { return Task::none(); }
         }
+        // a size typed is used before anything else is done, as a step of its own
+        if self.modeller.typing_waits && self.leaves_element_field(&message) {
+            let used = self.run_update(Message::ElementFieldDone);
+            return Task::batch([used, self.run_update(message)]);
+        }
+        self.show_waiting_before(&message);
         let mut steps = crate::frame_log::steps("a message");
         let before = changes_visibility(&message).then(|| self.view_state());
         let shown = before.is_some() || matches!(message, Message::Undo | Message::Redo);
@@ -17,9 +25,16 @@ pub impl App {
         self.step_typing = self.typing_of(&message);
         self.look_at_setup();
         self.remember_command(&message);
+        let (commands, view) = (self.commands_on(), self.active_plan.clone());
+        let sketch_field = self.sketch_field(&message);
         steps.done("before");
         let task = self.handle(message);
         steps.done("the message");
+        self.keep_one_command(commands, view.as_deref());
+        // (a sketch put aside while the project is only looked at keeps its steps)
+        if self.modeller.parked_sketch.is_none() {
+            self.modeller.sketch_steps.keep(self.modeller.sketch.as_ref(), sketch_field);
+        }
         if self.modeller.grid_name_edit.is_some() && (!self.selecting() || !self.grid_surface() || self.picked_grid.is_none() || self.modeller.grid_edit.is_some()) {
             self.modeller.grid_name_edit = None;
         }
@@ -46,6 +61,9 @@ pub impl App {
         if self.modeller.touched && !shown && !self.moving() {
             self.keep_ties();
             self.keep_dimensions();
+        }
+        if self.modeller.touched && !shown && !self.moving() {
+            self.keep_named_lines();
         }
         self.share_dependent_views();
         // a step that changed the modelled elements can be taken back
@@ -98,6 +116,34 @@ pub impl App {
         Some(edges_task(model, layers))
     }
 
+    /// The last of the files opened together did not open: those read before it are in the scene
+    /// yet to be built.
+    fn last_answered(&mut self) -> Task<Message> {
+        self.adding_model = false;
+        if std::mem::take(&mut self.scene_stale) {
+            self.rebuild_scene();
+        }
+        self.opening_done()
+    }
+
+    /// The files opened together have all answered: what follows once they are in.
+    fn opening_done(&mut self) -> Task<Message> {
+        let opened = self.settle_together();
+        self.remote_loaded();
+        if !opened {
+            return self.shot_after_delay();
+        }
+        self.open_window_drawing();
+        // the register of the project folder, so the elements say which documents are about them
+        let register = self.docs_register();
+        // what the Pointcloud product reads of a cloud when it is in
+        #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+        let cloud = self.cloud_loaded();
+        #[cfg(not(all(feature = "pointcloud", not(target_arch = "wasm32"))))]
+        let cloud = Task::none();
+        Task::batch([self.compute_schedules(), self.shot_after_delay(), register, cloud])
+    }
+
     fn handle(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::OpenDialog => return pick_model_task(false),
@@ -140,19 +186,26 @@ pub impl App {
                 return self.open(loaders::Source::File(path), add);
             }
             Message::Loaded(Ok(model)) => {
+                // no room for the scene with this file in it: it is left out, as one that does not
+                // read, where the copy would end the program
+                if self.adding_model && self.replacing.is_none() {
+                    if let Some(short) = suite_domain::memory::shortage(self.scene_bytes_with(&model)) {
+                        let why = loaders::no_room(&model.file_name(), short);
+                        return self.handle(Message::Loaded(Err(why)));
+                    }
+                }
                 let drawings = self.read_drawings(&model);
                 let (mut stack, restack) = std::mem::take(&mut self.loading_stack);
                 if self.independent_links || !stack.last().is_some_and(loaders::composes) {
                     stack.clear();
                 }
                 let id = model.id;
+                self.opened_together.0 += 1;
                 // more files wait to be added: this one joins the models, and the scene is built
                 // once, after the last
-                if self.adding_model && !restack && !self.add_queue.is_empty() && self.model.is_some() {
+                if self.adding_model && !restack && self.replacing.is_none() && !self.add_queue.is_empty() && self.model.is_some() {
                     self.add_model_later(model);
-                    let next = self.add_queue.remove(0);
-                    self.status = Status::Loaded(String::new());
-                    return Task::batch([drawings, self.open(next, true)]);
+                    return Task::batch([drawings, self.open_next(true)]);
                 }
                 self.scene_stale = false;
                 if restack {
@@ -168,44 +221,45 @@ pub impl App {
                 self.adding_model = false;
                 // the first of several is in: the others are added after it
                 if !self.add_queue.is_empty() {
-                    let next = self.add_queue.remove(0);
-                    return Task::batch([drawings, self.open(next, true)]);
+                    return Task::batch([drawings, self.open_next(true)]);
                 }
-                self.settle_project();
-                self.remote_loaded();
-                self.open_window_drawing();
-                // the register of the project folder, so the elements say which documents are about them
-                let register = self.docs_register();
-                // what the Pointcloud product reads of a cloud when it is in
-                #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
-                let cloud = self.cloud_loaded();
-                #[cfg(not(all(feature = "pointcloud", not(target_arch = "wasm32"))))]
-                let cloud = Task::none();
-                return Task::batch([drawings, self.compute_schedules(), self.shot_after_delay(), register, cloud]);
+                return Task::batch([drawings, self.opening_done()]);
             }
             Message::Loaded(Err(e)) => {
-                // a new revision that does not read leaves the model it was for as it is
-                self.replacing = None;
                 // one of several files does not read: the others still come
-                if self.adding_model && !self.add_queue.is_empty() {
-                    eprintln!("not added: {e}");
-                    let next = self.add_queue.remove(0);
-                    self.status = Status::Loaded(String::new());
-                    return self.open(next, true);
+                if let Some(next) = self.not_opened(e) {
+                    return next;
                 }
-                if std::mem::take(&mut self.scene_stale) {
-                    self.rebuild_scene();
+                return self.last_answered();
+            }
+            Message::CancelLoad => {
+                // an answer that is on its way is not held back: the file is read
+                if !matches!(&self.status, Status::Loading { progress, .. } if progress.cancel()) {
+                    return Task::none();
                 }
-                // the last file of a project did not read: the others are set up as it had them
-                self.settle_project();
-                self.adding_model = false;
-                self.loading_stack = (Vec::new(), false);
-                self.status = Status::Error(e);
-                self.remote_loaded();
-                return self.shot_after_delay();
+                let project = self.project_opening.is_some();
+                let waiting = std::mem::take(&mut self.add_queue);
+                let _ = self.not_opened(loaders::CANCELLED.into());
+                self.opened_together.1.extend(waiting.iter().map(|file| (file.name(), loaders::CANCELLED.to_string())));
+                self.placing_added.clear();
+                self.hiding_added.clear();
+                let (opened, left) = (self.opened_together.0, self.opened_together.1.len());
+                let task = self.last_answered();
+                // (a project says which of its files are not there, as Save may not lose them)
+                if opened == 0 || !project {
+                    let l = crate::app::generated_language();
+                    self.status = Status::Loaded(if opened == 0 {
+                        l.text("Openen geannuleerd", "Opening cancelled").into()
+                    } else {
+                        l.text("Openen geannuleerd: {count} van de {all} bestanden zijn geopend", "Opening cancelled: {count} of the {all} files are open")
+                            .replace("{count}", &opened.to_string()).replace("{all}", &(opened + left).to_string())
+                    });
+                }
+                return task;
             }
             Message::Remote(call) => return self.remote_with_crew(call),
             Message::Crew(message) => return self.crew_update(message),
+            Message::ShowWaiting => return self.show_waiting_soon(),
             Message::RemoteShot(shot) => self.remote_shot(shot),
             Message::ClearMeasurements => self.measurements.clear(),
             Message::NewModel(level) => {
@@ -282,7 +336,14 @@ pub impl App {
             Message::SketchEdit => self.edit_sketch_of_selected(),
             Message::TempDim(message) => return self.temp_dim_message(message),
             Message::ElementField(field, typed) => self.type_element_field(field, typed),
+            Message::ElementTyping(field, typed) => self.hold_element_field(field, typed),
             Message::ElementFieldDone => self.finish_element_field(),
+            Message::ElementFieldDrop => self.drop_element_field(),
+            Message::ElementFieldTab(back) => {
+                use openaec_ui::keyboard::{navigate, Navigation};
+                self.finish_element_field();
+                return navigate(if back { Navigation::Previous } else { Navigation::Next });
+            }
             Message::ToolDigit(c) => {
                 self.tool_digit(c);
             }
@@ -338,6 +399,7 @@ pub impl App {
             Message::PushPull => self.push_pull(),
             Message::PileZone(zone) => self.set_pile_zone(zone),
             Message::NetworkService(service) => self.set_network_service(service),
+            Message::InsulateRuns(cover) => self.insulate_runs(cover.as_deref()),
             Message::PileLock(on) => self.lock_pile_to_zone(on),
             Message::AssignToZone => self.assign_selected_to_zone(),
             Message::SurfaceEdit(action) => self.surface_edit(action),
@@ -598,7 +660,7 @@ pub impl App {
             },
             Message::Ortho(o) => self.camera.ortho = o,
             Message::Fit => self.fit(),
-            Message::NavigateSheet { zoom, pan } => { self.sheet_zoom = zoom; self.sheet_pan = pan; }
+            Message::NavigateSheet { zoom, pan } => { self.sheet_zoom = zoom; self.sheet_pan = pan; self.sheet_kept.moved(); }
             Message::WalkKey { key, down, fast } => self.walk_key(key, down, fast),
             Message::WalkStop => self.walk_stop(),
             Message::Modifiers(m) => {
@@ -686,6 +748,7 @@ pub impl App {
                     self.switch_layers(&layers, v);
                 }
             }
+            Message::ClassShown(class, v) => self.switch_layers(&self.class_layers(&class), v),
             Message::LayerFilter(f) => self.layer_filter = f,
             Message::SideTab(tab) => {
                 self.side_tab = tab;
@@ -1814,6 +1877,7 @@ pub impl App {
             Message::ShowAllElements => self.show_all_elements(),
             Message::ToggleRevealHidden => self.toggle_reveal_hidden(),
             Message::UnhideSelection => self.unhide_selection(),
+            Message::Escape if self.modeller.typing_waits => self.drop_element_field(),
             Message::Escape if self.reference_target.is_some() => self.reference_target = None,
             Message::Escape if self.plane_picking => self.plane_picking = false,
             Message::Escape if self.moving_model.is_some() => {
@@ -1834,9 +1898,7 @@ pub impl App {
             }
             Message::Escape if self.modeller.grid_name_edit.is_some() => self.modeller.grid_name_edit = None,
             Message::Escape if self.note_edit.is_some() => self.note_edit = None,
-            Message::Escape if self.modeller.temp_dim.is_some() => {
-                self.temp_dim_escape();
-            }
+            Message::Escape if self.temp_dim_escape() => {}
             Message::Escape if self.modeller.grid_edit.is_some() => self.cancel_grid_ends(),
             Message::Escape if self.modeller.sketch.is_some() => {
                 self.sketch_escape();
@@ -1985,6 +2047,7 @@ fn changes_visibility(message: &Message) -> bool {
         Message::Layer(..)
             | Message::AllLayers(_)
             | Message::LayerGroup(..)
+            | Message::ClassShown(..)
             | Message::ModelVisible(..)
             | Message::HideSelection
             | Message::IsolateSelection

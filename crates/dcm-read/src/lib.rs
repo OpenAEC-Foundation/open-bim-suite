@@ -46,8 +46,67 @@ pub struct Document {
 
 /// Reads a DICOM file that carries a model.
 pub fn read(data: &[u8]) -> Result<Document, String> {
+    lengths(data)?;
     let object = OpenFileOptions::new().read_preamble(ReadPreamble::Auto).from_reader(data).map_err(|e| format!("DICOM: {e}"))?;
     document(&object)
+}
+
+/// Refuses a file with an element that says it is longer than the file: the reader makes room for
+/// it before it looks, up to four gigabytes. Follows the elements as the reader does, into the
+/// items of sequences.
+fn lengths(data: &[u8]) -> Result<(), String> {
+    const UNDEFINED: u32 = u32::MAX;
+    let mut at = if data.get(128..132) == Some(b"DICM") { 132 } else if data.starts_with(b"DICM") { 4 } else { 0 };
+    // the first group is explicit and little endian; it names how the others are written
+    let (mut explicit, mut big, mut first) = (true, false, true);
+    let mut syntax = String::new();
+    // within pixel data in pieces the items hold bytes and no elements
+    let mut pieces = false;
+    while let Some(head) = data.get(at..).and_then(|rest| rest.first_chunk::<8>()) {
+        if first && head[..2] != [2, 0] {
+            first = false;
+            match syntax.as_str() {
+                uids::IMPLICIT_VR_LITTLE_ENDIAN => explicit = false,
+                // (retired: explicit and big endian)
+                "1.2.840.10008.1.2.2" => big = true,
+                // (packed: the elements are not to be seen here)
+                uids::DEFLATED_EXPLICIT_VR_LITTLE_ENDIAN => return Ok(()),
+                _ => {}
+            }
+        }
+        let short = |k: usize| { let b = [head[k], head[k + 1]]; if big { u16::from_be_bytes(b) } else { u16::from_le_bytes(b) } };
+        let long = |b: [u8; 4]| if big { u32::from_be_bytes(b) } else { u32::from_le_bytes(b) };
+        let (group, vr) = (short(0), &head[4..6]);
+        let item = group == 0xFFFE;
+        let (size, length) = if item || !explicit {
+            (8, long([head[4], head[5], head[6], head[7]]))
+        } else if matches!(vr, b"OB" | b"OD" | b"OF" | b"OL" | b"OV" | b"OW" | b"SQ" | b"SV" | b"UC" | b"UN" | b"UR" | b"UT" | b"UV") {
+            let Some(length) = data.get(at + 8..at + 12) else { return Ok(()) };
+            (12, long([length[0], length[1], length[2], length[3]]))
+        } else {
+            (8, u32::from(short(6)))
+        };
+        at += size;
+        if length != UNDEFINED && length as usize > data.len() - at {
+            return Err(format!("DICOM: an element says it is {length} bytes long and the file ends before that; it is damaged or not whole"));
+        }
+        if first && short(2) == 0x0010 {
+            syntax = String::from_utf8_lossy(data.get(at..at.saturating_add(length as usize)).unwrap_or_default()).trim_end_matches(['\0', ' ']).to_string();
+        }
+        if item {
+            // a piece is passed over; the elements of an item are looked at
+            match short(2) {
+                0xE000 if pieces && length != UNDEFINED => at += length as usize,
+                0xE0DD => pieces = false,
+                _ => {}
+            }
+        } else if length == UNDEFINED {
+            pieces = explicit && matches!(vr, b"OB" | b"OW") || !explicit && group == 0x7FE0;
+        } else if !(explicit && vr == b"SQ") {
+            at += length as usize;
+        }
+    }
+    Ok(())
 }
 
 /// The model document of a parsed file, or what the file holds instead.
@@ -172,6 +231,23 @@ mod tests {
         assert_eq!(doc.bytes, STL, "the padding is cut off");
         assert_eq!(doc.scale, 0.001);
         assert!(doc.info.contains(&("Document title".into(), "Femur".into())));
+    }
+
+    #[test]
+    fn an_element_longer_than_the_file_is_refused_before_room_is_made_for_it() {
+        let whole = file(uids::ENCAPSULATED_OBJ_STORAGE, "1.2.3.4", Some(STL), &["9.8.7"]);
+        assert!(lengths(&whole).is_ok());
+        // the encapsulated document, whose length stands after its kind and two empty bytes
+        let at = whole.windows(6).position(|w| w == [0x42, 0, 0x11, 0, b'O', b'B']).unwrap() + 8;
+        let mut long = whole.clone();
+        long[at..at + 4].copy_from_slice(&0xFFFF_FFF0u32.to_le_bytes());
+        assert!(read(&long).unwrap_err().contains("4294967280 bytes"));
+        assert!(read(&whole[..whole.len() - 1]).unwrap_err().contains("not whole"));
+        // pixel data in pieces, and implicit elements
+        let mut pieces = whole.clone();
+        pieces.extend([0xE0, 0x7F, 0x10, 0, b'O', b'B', 0, 0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFE, 0xFF, 0, 0xE0, 4, 0, 0, 0, 9, 9, 9, 9, 0xFE, 0xFF, 0xDD, 0xE0, 0, 0, 0, 0]);
+        assert!(lengths(&pieces).is_ok());
+        assert!(lengths(b"").is_ok() && lengths(&whole[..140]).is_ok());
     }
 
     #[test]

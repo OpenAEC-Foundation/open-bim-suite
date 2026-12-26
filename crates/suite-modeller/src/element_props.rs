@@ -3,9 +3,9 @@
 //! member's profile and roll; an object's size and turn; a curtain wall's spacing, members and
 //! panels), and the openings of a wall or a timber frame, added, typed in and removed.
 //!
-//! A value is used as soon as it is valid and the kernel can make the element with it, as the
-//! View section does; until then the field keeps what was typed and the view's banner says why.
-//! Enter shows the value in use again.
+//! A size typed is used when its field is done (Enter) or left (Tab, a click elsewhere), when it is
+//! valid and the kernel can make the element with it; else the element stays as it was and the
+//! view's banner says why. Escape drops what was typed. A name follows its letters.
 
 use crate::ext::modeller::*;
 use crate::app::{prop_row, App, Message};
@@ -683,8 +683,54 @@ pub impl App {
         value(&e.shape_in_project(&self.modeller.model.grid), field).map_or(String::new(), |v| format!("{v:.digits$}"))
     }
 
-    /// Commit the new axis once. Intermediate keystrokes must not break existing joints.
+    /// Takes what is typed in a field of the right pane: a size waits until the field is done or
+    /// left, so that 150 is never 1 mm first; what does not wait is used as it is typed.
+    fn hold_element_field(&mut self, field: ElementField, typed: String) {
+        if !field.waits() {
+            self.modeller.typing_waits = false;
+            return self.type_element_field(field, typed);
+        }
+        let Some(first) = self.selected_modelled().first().copied() else { return };
+        self.modeller.refusal = None;
+        self.modeller.typing = Some((first, field, typed));
+        self.modeller.typing_waits = true;
+    }
+
+    /// Escape in a field: what is typed there is dropped, and it shows the value in use.
+    fn drop_element_field(&mut self) {
+        self.modeller.typing_waits = false;
+        self.modeller.typing = None;
+        self.modeller.refusal = None;
+    }
+
+    /// Whether `message` comes from doing something else than typing on in the field whose value
+    /// waits. The view turned or the cursor moved over it, the time and what a task gives back are
+    /// not: they come while one types.
+    fn leaves_element_field(&self, message: &Message) -> bool {
+        use suite_app::viewport::Navigate as N;
+        use Message as M;
+        match message {
+            M::ElementTyping(field, _) => !self.modeller.typing.as_ref().is_some_and(|(_, f, _)| f == field),
+            M::Navigate(n) => matches!(n, N::Pick { .. } | N::Box { .. } | N::Context { .. } | N::Cursor3d { .. } | N::Pivot { .. }),
+            M::ElementFieldDone | M::ElementFieldDrop | M::ElementFieldTab(_) | M::Escape | M::TitleTyped(_) | M::Pressed(_) | M::Modifiers(_) | M::Tick | M::WalkStop | M::NavigateSheet { .. } => false,
+            M::Loaded(_) | M::Saved(_) | M::SheetsExported(_) | M::Exported(_) | M::BuildFilmDone(_) | M::BlenderRendered(_) | M::Shot(_) | M::RemoteShot(_) | M::TakeShot | M::LookAtFiles => false,
+            M::Schedules(..) | M::Drawings(..) | M::CutAhead(..) | M::CutFaces(..) | M::MeasureEdges(_) | M::StructuralGrid(_) | M::ScheduleScroll(_) | M::IfcScroll(..) => false,
+            M::Gis(_) | M::Docs(_) | M::Fm(_) | M::Online(_) => false,
+            _ => true,
+        }
+    }
+
+    /// Enter in a field, or it is left: what waits in it is used, as one step, and the field shows
+    /// the value in use. A new axis is made here once: in between it must not break joints.
     fn finish_element_field(&mut self) {
+        if std::mem::take(&mut self.modeller.typing_waits) {
+            if let Some((id, field, typed)) = self.modeller.typing.take() {
+                // (never on another element than the one it was typed for)
+                if self.selected_modelled().first() == Some(&id) {
+                    self.type_element_field(field, typed);
+                }
+            }
+        }
         if let Some((id, field, typed)) = self.modeller.typing.take() {
             let several = if field == ElementField::Grade { self.selected_graded() } else { Vec::new() };
             if field == ElementField::Flow {
@@ -919,7 +965,7 @@ pub impl App {
         vec![
             (l.text("Begin", "Start").to_string(), point(m.start)),
             (l.text("Eind", "End").to_string(), point(m.end)),
-            (l.text("Lengte", "Length").to_string(), format!("{:.3} m", (m.end - m.start).length())),
+            (l.text("Lengte", "Length").to_string(), crate::document::metres_text((m.end - m.start).length(), 3)),
         ]
     }
 
@@ -1063,7 +1109,12 @@ pub(crate) fn field_row(p: Palette, label: &str, value: String, field: ElementFi
     row![
         text(label.to_string()).size(12).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph).width(Length::FillPortion(2)),
         container(a11y::node(
-            text_input("", &value).on_input(move |typed| Message::ElementField(field, if metres { typed_mm(&typed) } else { typed })).on_submit(Message::ElementFieldDone).size(12).padding([2, 6]),
+            crate::leaving::leaving(
+                text_input("", &value).on_input(move |typed| Message::ElementTyping(field, if metres { typed_mm(&typed) } else { typed })).on_submit(Message::ElementFieldDone).size(12).padding([2, 6]),
+                Message::ElementFieldDone,
+                Message::ElementFieldDrop,
+                Message::ElementFieldTab,
+            ),
             a11y::Node::new(a11y::Role::TextField, label).value(value.clone()),
         ))
         .width(Length::FillPortion(3)),

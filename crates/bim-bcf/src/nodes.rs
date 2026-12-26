@@ -5,12 +5,14 @@
 //! An element is named by its IFC GlobalId, as BCF does, and by its node where the file has it.
 
 use crate::issues::{ClippingPlane, Comment, Issues, Lens, Topic, ViewCamera, Viewpoint};
+use crate::references::References;
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use serde::Deserialize;
 use serde_json::value::RawValue;
 use serde_json::{json, Map, Value};
-use std::collections::{BTreeMap, HashMap};
+use std::borrow::Cow;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// The attribute of the node that holds the issues; the name of each of the three starts with
 /// [`ISSUE`].
@@ -29,13 +31,37 @@ struct File<'a> {
     data: &'a RawValue,
 }
 
-/// A node read for its attributes only.
+/// A node read for its attributes and what it holds.
 #[derive(Deserialize)]
 struct Node {
     #[serde(default)]
     path: String,
     #[serde(default)]
+    children: Option<Map<String, Value>>,
+    #[serde(default, deserialize_with = "or_none")]
     attributes: Map<String, Value>,
+}
+
+/// A node read for its path only.
+#[derive(Deserialize)]
+struct Path<'a> {
+    #[serde(borrow, default)]
+    path: Cow<'a, str>,
+}
+
+/// A node read for its path and the names of its attributes, whose values stay as they stand: the
+/// mesh of an element is most of a file.
+#[derive(Deserialize)]
+struct Element<'a> {
+    #[serde(default)]
+    path: String,
+    #[serde(borrow, default)]
+    attributes: Option<BTreeMap<Cow<'a, str>, &'a RawValue>>,
+}
+
+/// An object; `null` is an empty one.
+fn or_none<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Map<String, Value>, D::Error> {
+    Ok(Option::deserialize(from)?.unwrap_or_default())
 }
 
 impl Node {
@@ -59,8 +85,52 @@ fn nodes_of(text: &str) -> Result<(Vec<&RawValue>, std::ops::Range<usize>), Stri
 }
 
 /// The nodes of a text that `mark` stands in, read.
-fn marked<'a>(nodes: &'a [&'a RawValue], mark: &'a str) -> impl Iterator<Item = (usize, Node)> + 'a {
+fn marked<'a, T: Deserialize<'a> + 'a>(nodes: &'a [&'a RawValue], mark: &'a str) -> impl Iterator<Item = (usize, T)> + 'a {
     nodes.iter().enumerate().filter(move |(_, n)| n.get().contains(mark)).filter_map(|(k, n)| Some((k, serde_json::from_str(n.get()).ok()?)))
+}
+
+/// The nodes of the issues, each path once, in the order they first appear. They lie over each
+/// other as the nodes of any IFCX file: a later one with the same path adds to the earlier or
+/// changes it, and `null` takes a child, with the node it named, or an attribute away.
+fn of_issues(nodes: &[&RawValue]) -> Vec<Node> {
+    let paths: HashSet<String> = marked::<Node>(nodes, ISSUE).filter(|(_, node)| node.of_issues()).map(|(_, node)| node.path).collect();
+    if paths.is_empty() {
+        return Vec::new();
+    }
+    let mut all: Vec<Node> = Vec::new();
+    let mut at: HashMap<String, usize> = HashMap::new();
+    let mut gone: HashSet<String> = HashSet::new();
+    for node in nodes {
+        if !serde_json::from_str::<Path>(node.get()).is_ok_and(|node| paths.contains(&*node.path)) {
+            continue;
+        }
+        let Ok(Node { path, children, attributes }) = serde_json::from_str(node.get()) else { continue };
+        let k = *at.entry(path.clone()).or_insert_with(|| {
+            all.push(Node { path, children: None, attributes: Map::new() });
+            all.len() - 1
+        });
+        let node = &mut all[k];
+        for (name, target) in children.into_iter().flatten() {
+            let held = node.children.get_or_insert_default();
+            let before = if target.is_null() { held.remove(&name) } else { held.insert(name, target.clone()) };
+            gone.extend(before.as_ref().and_then(Value::as_str).map(str::to_string));
+            if let Some(target) = target.as_str() {
+                gone.remove(target);
+            }
+        }
+        for (name, value) in attributes {
+            if value.is_null() {
+                node.attributes.remove(&name);
+            } else {
+                node.attributes.insert(name, value);
+            }
+        }
+    }
+    // (what an issue that is gone holds goes with it)
+    let held: Vec<String> = all.iter().filter(|node| gone.contains(&node.path)).flat_map(|node| node.children.iter().flat_map(|c| c.values())).filter_map(|target| target.as_str().map(str::to_string)).collect();
+    gone.extend(held);
+    all.retain(|node| !gone.contains(&node.path));
+    all
 }
 
 /// Leaves out what says nothing: an empty text or list.
@@ -146,6 +216,7 @@ fn viewpoint_of(value: &Value) -> Viewpoint {
         notes: list(value, "notes").iter().filter_map(|n| Some((point(n.get("at")?)?, text(n, "text")))).collect(),
         marks: list(value, "marks").iter().map(|m| (text(m, "kind"), list(m, "points").iter().filter_map(point).collect())).collect(),
         snapshot: value.get("snapshot").and_then(file_of),
+        ..Viewpoint::default()
     }
 }
 
@@ -168,6 +239,7 @@ fn topic_value(topic: &Topic) -> Value {
             "guid": c.guid, "date": c.date, "author": c.author, "text": c.text, "viewpoint": c.viewpoint,
             "modifiedDate": c.modified_date, "modifiedAuthor": c.modified_author,
         }))).collect::<Vec<_>>(),
+        "references": (!topic.references.is_empty()).then_some(&topic.references),
         "attachments": topic.attachments().iter().map(|(name, bytes)| json!({ "name": name, "data": STANDARD.encode(bytes) })).collect::<Vec<_>>(),
     }))
 }
@@ -203,6 +275,7 @@ fn topic_of(attributes: &Map<String, Value>) -> Option<Topic> {
                 modified_author: text(c, "modifiedAuthor"),
             })
             .collect(),
+        references: value.get("references").and_then(|r| References::deserialize(r).ok()).unwrap_or_default(),
         ..Topic::default()
     };
     topic.set_attachments(list(value, "attachments").iter().filter_map(file_of).collect::<BTreeMap<_, _>>());
@@ -259,13 +332,14 @@ impl Issues {
         };
         let there = there.trim_start_matches('\u{feff}');
         let (nodes, at) = nodes_of(there)?;
-        let node_of: HashMap<String, String> = marked(&nodes, "GlobalId")
+        let node_of: HashMap<String, String> = marked::<Element>(&nodes, "GlobalId")
             .filter_map(|(_, node)| {
-                let guid = node.attributes.iter().find(|(key, _)| key.ends_with("GlobalId"))?.1.as_str()?.to_string();
-                Some((guid, node.path))
+                let attributes = node.attributes?;
+                let guid = attributes.iter().find(|(key, _)| key.ends_with("GlobalId"))?.1.get();
+                Some((serde_json::from_str(guid).ok()?, node.path))
             })
             .collect();
-        let old: std::collections::HashSet<usize> = marked(&nodes, ISSUE).filter(|(_, node)| node.of_issues()).map(|(k, _)| k).collect();
+        let old: HashSet<usize> = marked::<Node>(&nodes, ISSUE).filter(|(_, node)| node.of_issues()).map(|(k, _)| k).collect();
         let mut kept: Vec<String> = nodes.iter().enumerate().filter(|(k, _)| !old.contains(k)).map(|(_, n)| n.get().to_string()).collect();
         for node in self.nodes(&node_of) {
             kept.push(serde_json::to_string(&node).map_err(|e| e.to_string())?);
@@ -278,19 +352,26 @@ impl Issues {
         let source = source.trim_start_matches('\u{feff}');
         let (nodes, _) = nodes_of(source)?;
         let mut issues = Issues::new();
-        let mut last = None;
-        for (_, node) in marked(&nodes, ISSUE) {
+        let nodes = of_issues(&nodes);
+        let (mut last, mut of, mut views) = (None, HashMap::new(), Vec::new());
+        for node in &nodes {
             if let Some(top) = node.attributes.get(ISSUES) {
                 issues.version = Some(text(top, "bcfVersion")).filter(|v| !v.is_empty()).unwrap_or_else(|| "2.1".into());
                 issues.project = top.get("project").map(|p| (text(p, "id"), text(p, "name")));
             }
             if let Some(topic) = topic_of(&node.attributes) {
                 last = Some(issues.topics.len());
+                of.extend(node.children.iter().flat_map(|held| held.values()).filter_map(|target| Some((target.as_str()?, issues.topics.len()))));
                 issues.topics.push(topic);
             }
-            // a viewpoint stands after the issue it is of
-            if let (Some(view), Some(topic)) = (node.attributes.get(VIEWPOINT), last.and_then(|k| issues.topics.get_mut(k))) {
-                topic.viewpoints.push(viewpoint_of(view));
+            if let Some(view) = node.attributes.get(VIEWPOINT) {
+                views.push((node.path.as_str(), last, viewpoint_of(view)));
+            }
+        }
+        // a viewpoint is of the issue that holds it, wherever it stands; else of the one before it
+        for (path, before, view) in views {
+            if let Some(topic) = of.get(path).copied().or(before).and_then(|k| issues.topics.get_mut(k)) {
+                topic.viewpoints.push(view);
             }
         }
         Ok(issues)
@@ -339,6 +420,8 @@ mod tests {
         topic.viewpoints.push(above);
         topic.comment("Move the wall 100 mm", "bo", Some(at));
         topic.set_attachments([("note.txt".to_string(), b"see the drawing".to_vec())].into());
+        topic.references.links = vec!["https://example.org/1".into()];
+        topic.references.documents = vec![crate::references::Document { guid: "d-1".into(), reference: "../notes.pdf".into(), ..Default::default() }];
         issues.topics = vec![topic, Topic::new("Door too narrow", "bo")];
         issues
     }
@@ -352,6 +435,42 @@ mod tests {
         assert_eq!(whole["imports"][0]["uri"], "https://example.org/schema.ifcx");
         assert_eq!(Issues::read_any(text.as_bytes()).unwrap(), issues);
         assert_eq!(Issues::read_any(&issues.write().unwrap()).unwrap().topics.len(), 2, "an archive too");
+    }
+
+    #[test]
+    fn a_later_node_changes_an_issue_and_null_takes_it_away() {
+        let issues = sample();
+        let mut file: Value = serde_json::from_str(&issues.write_ifcx(None, &[]).unwrap()).unwrap();
+        let nodes = file["data"].as_array_mut().unwrap();
+        let of = |nodes: &[Value], title: &str| nodes.iter().find(|n| n["attributes"][NAME] == title).unwrap()["path"].clone();
+        let (wall, door) = (of(nodes, "Wall through beam"), of(nodes, "Door too narrow"));
+        // another layer: the wall gets a title and a status, the door is taken out
+        let mut changed = nodes.iter().find(|n| n["path"] == wall).unwrap()["attributes"][ISSUE].clone();
+        changed["status"] = "Closed".into();
+        nodes.push(json!({ "path": wall, "attributes": { NAME: "Wall past beam" } }));
+        nodes.push(json!({ "path": wall, "attributes": { ISSUE: changed } }));
+        nodes.push(json!({ "path": path(""), "children": { issues.topics[1].guid.clone(): null } }));
+        assert_ne!(wall, door);
+        let read = Issues::read_ifcx(&file.to_string()).unwrap();
+        let said: Vec<_> = read.topics.iter().map(|t| (t.title.as_str(), t.status.as_str(), t.viewpoints.len())).collect();
+        assert_eq!(said, [("Wall past beam", "Closed", 2)]);
+    }
+
+    #[test]
+    fn a_viewpoint_is_of_the_issue_that_holds_it_wherever_it_stands() {
+        let issues = sample();
+        let mut file: Value = serde_json::from_str(&issues.write_ifcx(None, &[]).unwrap()).unwrap();
+        // the nodes in the order of another program: the viewpoints last, or first
+        for last in [true, false] {
+            let nodes = file["data"].as_array_mut().unwrap();
+            nodes.sort_by_key(|n| n["attributes"].get(VIEWPOINT).is_some() == last);
+            let read = Issues::read_ifcx(&file.to_string()).unwrap();
+            let views: Vec<_> = read.topics.iter().map(|t| (t.title.as_str(), t.viewpoints.len())).collect();
+            assert_eq!(views, [("Wall through beam", 2), ("Door too narrow", 0)], "viewpoints last: {last}");
+        }
+        // a node with nothing in it is none of them, and does no harm
+        file["data"].as_array_mut().unwrap().push(json!({ "path": path(""), "children": null, "attributes": null }));
+        assert_eq!(Issues::read_ifcx(&file.to_string()).unwrap().topics.len(), 2);
     }
 
     #[test]

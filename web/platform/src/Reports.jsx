@@ -1,7 +1,9 @@
 import { Group, Large, PageTools } from "./Ribbon.jsx";
-import React, { useEffect, useState } from "react";
-import { REPORT_KINDS, REPORT_PROGRAMS, REPORT_TOOLS, withReports } from "./project.js";
-import { STATUS } from "./store.js";
+import React, { useState } from "react";
+import { REPORT_KINDS, REPORT_PROGRAMS, REPORT_TOOLS, readReports, withReports } from "./project.js";
+import { STATUS_NAMES, statusName } from "./store.js";
+import { DraftTools, useDraft } from "./useDraft.jsx";
+import { pickedFile, putFile } from "./files.js";
 
 // The reports of the project: the structural calculation, an analysis (FEM) calculation, the
 // geotechnical advice, the report of a check, each with what it is, the program it was made
@@ -10,40 +12,28 @@ import { STATUS } from "./store.js";
 
 const id = () => (crypto.randomUUID ? crypto.randomUUID() : `r-${Date.now()}-${Math.round(Math.random() * 1e6)}`);
 const today = () => new Date().toISOString().slice(0, 10);
-const STATES = Object.keys(STATUS);
 
 export default function Reports({ project, editable, keep, onPdf, onShow }) {
   const uploadInput = React.useRef(null);
-  const [reports, setReports] = useState(project.reports);
-  const [changed, setChanged] = useState(false);
+  const draft = useDraft(project, "Reports", readReports);
+  const { value: reports, changed, set } = draft;
   const [open, setOpen] = useState(null);
   const [note, setNote] = useState(null);
-  useEffect(() => {
-    setReports(project.reports);
-    setChanged(false);
-  }, [project.id, project.source]);
-  const set = (list) => {
-    setReports(list);
-    setChanged(true);
-  };
   const setReport = (report) => set(reports.map((r) => (r.id === report.id ? report : r)));
   const folder = project.file.replace(/[.]project[.]ifcx$/, "");
   const urlOf = (report) => (report.path ? `${folder.slice(0, folder.lastIndexOf("/") + 1)}${report.path.split("/").map(encodeURIComponent).join("/")}` : null);
   // a document the project already has, not yet among the reports
   const loose = project.links.filter((l) => /[.]pdf$/i.test(l.url) && !reports.some((r) => urlOf(r) === l.url || decodeURI(urlOf(r) ?? "") === decodeURI(l.url)));
-  const add = (title, path) => set([...reports, { id: id(), title, kind: "Other", program: "", status: "Draft", date: today(), path }]);
+  const add = (title, path) => set((list) => [...list, { id: id(), title, kind: "Other", program: "", status: "Draft", date: today(), path }]);
 
   // a file from this computer: put in the project's folder (where the server keeps files)
   const upload = async (file) => {
     setNote(null);
-    const name = file.name.replace(/[\\/:*?"<>|]+/g, "_");
-    const projectId = folder.split("/").pop();
     try {
-      const answer = await fetch(`${folder}/${encodeURIComponent(name)}`, { method: "PUT", headers: { "Content-Type": "application/pdf" }, body: file });
-      if (!answer.ok) throw new Error(`HTTP ${answer.status}`);
-      add(name.replace(/[.]pdf$/i, ""), `${projectId}/${name}`);
+      const { path, name } = await putFile(project, file.name, file, { type: "application/pdf" });
+      add(name.replace(/[.]pdf$/i, ""), path);
     } catch (e) {
-      setNote(`This server does not keep files, so the report could not be added (${e.message}).`);
+      setNote(`The report could not be added: ${e.message}`);
     }
   };
 
@@ -57,19 +47,16 @@ export default function Reports({ project, editable, keep, onPdf, onShow }) {
     else if (tool.url) window.open(tool.url, "_blank", "noopener");
   };
   const shown = reports.find((r) => r.id === open);
-  const save = async () => {
-    await keep(withReports(project.source, reports));
-    setChanged(false);
-  };
+  const save = () => draft.save((value) => keep(withReports(project.source, value), { label: "the reports" }));
   return (
     <section className="sheet reports">
       <div className="reports-list">
         <PageTools>
           <Group name="Reports">
             <Large icon="report.appendix-add" label="Add PDF" disabled={!editable} onClick={() => uploadInput.current?.click()} />
-            <Large icon="file.save" label="Save" disabled={!editable || !changed} title="Save in the project file" onClick={save} />
           </Group>
         </PageTools>
+        <DraftTools draft={draft} editable={editable} onSave={save} />
         <h1>Reports</h1>
         <p className="lead">The reports of the project: calculations, advice and checks, each with the program it was made with. Kept in the project file (IFCX); the files lie in the project's folder.</p>
         <table className="users">
@@ -110,8 +97,8 @@ export default function Reports({ project, editable, keep, onPdf, onShow }) {
                   </select>
                 </td>
                 <td>
-                  <select value={r.status} disabled={!editable} onChange={(e) => setReport({ ...r, status: e.target.value })} aria-label="Status">
-                    {[...new Set([r.status, ...STATES])].map((k) => (
+                  <select value={statusName(r.status)} disabled={!editable} onChange={(e) => setReport({ ...r, status: e.target.value })} aria-label="Status">
+                    {[...new Set([statusName(r.status), ...STATUS_NAMES])].map((k) => (
                       <option key={k}>{k}</option>
                     ))}
                   </select>
@@ -148,7 +135,7 @@ export default function Reports({ project, editable, keep, onPdf, onShow }) {
           <div className="pi-actions">
             <label className="add">
               Add a report (PDF)…
-              <input ref={uploadInput} type="file" accept=".pdf" hidden onChange={(e) => e.target.files[0] && upload(e.target.files[0])} />
+              <input ref={uploadInput} type="file" accept=".pdf" hidden onChange={(e) => pickedFile(e, upload)} />
             </label>
             {loose.length > 0 && (
               <select

@@ -207,11 +207,7 @@ pub impl App {
             })
             .collect();
         if walls.len() == c.members().count() {
-            let away = |p: glam::DVec2, (a, b, ..): &(glam::DVec2, glam::DVec2, f64, f64)| {
-                let run = (*b - *a).length_squared().max(1e-12);
-                (p - (*a + (*b - *a) * ((p - *a).dot(*b - *a) / run).clamp(0.0, 1.0))).length()
-            };
-            let total = |p: glam::DVec2| walls.iter().map(|w| away(p, w)).sum::<f64>();
+            let total = |p: glam::DVec2| walls.iter().map(|(a, b, ..)| bim_core::predicates::to_segment(p, *a, *b)).sum::<f64>();
             let at = walls.iter().flat_map(|w| [w.0, w.1]).min_by(|a, b| total(*a).total_cmp(&total(*b)))?;
             let (low, high) = walls.iter().fold((f64::NEG_INFINITY, f64::INFINITY), |(lo, hi), w| (lo.max(w.2), hi.min(w.2 + w.3)));
             let z = if low <= high { (low + high) / 2.0 } else { walls[0].2 + walls[0].3 / 2.0 };

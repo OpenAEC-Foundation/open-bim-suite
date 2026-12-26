@@ -104,15 +104,10 @@ impl PaperDrawing {
 
     /// The dimension whose line passes within [`PICK`] pixels of `pointer`.
     pub(crate) fn dimension_at(&self, fit: &Fit, pointer: Point) -> Option<(usize, usize)> {
-        let near = |a: Point, b: Point| {
-            let (ab, ap) = (b - a, pointer - a);
-            let t = ((ap.x * ab.x + ap.y * ab.y) / (ab.x * ab.x + ab.y * ab.y).max(1e-6)).clamp(0.0, 1.0);
-            (a + ab * t).distance(pointer)
-        };
         (0..self.placed.len()).rev().find_map(|i| {
             (0..self.placed[i].dimensions.len()).find_map(|k| {
                 let (a, b) = self.dimension_line(i, k)?;
-                (near(fit.point(a), fit.point(b)) <= PICK).then_some((i, k))
+                (crate::app::marks::near(fit.point(a), fit.point(b), pointer) <= PICK).then_some((i, k))
             })
         })
     }
@@ -130,12 +125,7 @@ impl PaperDrawing {
         }
         let [lo, hi] = self.block.bounds;
         let within = (lo[0]..=hi[0]).contains(&at[0]) && (lo[1]..=hi[1]).contains(&at[1]);
-        within || self.frame_lines().any(|(a, b)| {
-            let d = [b[0] - a[0], b[1] - a[1]];
-            let long = d[0] * d[0] + d[1] * d[1];
-            let t = if long > 0.0 { (((at[0] - a[0]) * d[0] + (at[1] - a[1]) * d[1]) / long).clamp(0.0, 1.0) } else { 0.0 };
-            (at[0] - a[0] - t * d[0]).hypot(at[1] - a[1] - t * d[1]) <= near
-        })
+        within || self.frame_lines().any(|(a, b)| bim_core::predicates::to_segment(at, a, b) <= near)
     }
 
     /// The lines of the frame around the drawing and of the title block.
@@ -264,6 +254,8 @@ impl PaperDrawing {
             let blue = |color: Color| if picked { Color { a: color.a, ..PICKED } } else { color };
             if placed.rules.hatched {
                 crate::app::hatch::draw_fills(pen, cut, crop, &|q| Some(fit.point(self.to_paper(i, q))), per_metre, (fit.scale / 1000.0) as f32, None);
+            } else {
+                crate::app::hatch::draw_set_apart(pen, cut, crop, &|q| Some(fit.point(self.to_paper(i, q))), (fit.scale / 1000.0) as f32, None);
             }
             let mut lines = |segments: &[[[f32; 2]; 2]], line: Line| {
                 let line = Line { color: blue(line.color), ..line };
@@ -287,6 +279,14 @@ impl PaperDrawing {
             for d in &placed.datums {
                 crate::app::marks::draw_datum_lines(pen, &self.datum_line(&fit, i, d), &d.name, d.level.is_some(), d.bare, (fit.scale / 1000.0) as f32, &placed.rules.grid, ink, Color::WHITE, crate::app::marks::GridMark::default());
             }
+        }
+        // what is drawn on the views: a mask covers what the model shows there
+        let (paper, _) = self.colours();
+        for (i, placed) in self.placed.iter().enumerate().take(self.sheet.views.len()) {
+            let ink = if self.is_picked(SheetPick::View(i)) { PICKED } else { ink };
+            let to = |q: [f64; 2]| Some(fit.point(self.to_paper(i, q)));
+            crate::app::marks::draw_shape_fills(pen, &placed.lines, &placed.shapes, ink, paper, &to);
+            crate::app::marks::draw_detail_lines(pen, &placed.lines, &placed.shapes, &placed.pens, placed.marks_crop, ink, &to, (fit.scale / 1000.0) as f32);
         }
     }
 }

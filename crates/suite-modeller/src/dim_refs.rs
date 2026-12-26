@@ -32,6 +32,7 @@ use crate::app::{App, Message};
 use crate::app::kinds::modeller::base::DimensionReference;
 use crate::document::{Anchor, Keep};
 use bim_core::element::PlanarForm;
+use bim_core::predicates::to_segment;
 use bim_core::{ElementId, PlanarDef, Shape};
 use glam::{DVec2, DVec3};
 use iced::widget::text_input;
@@ -109,29 +110,22 @@ fn frame(shape: &Shape, plane: Plane) -> (Vec<DVec2>, Option<DVec2>) {
     (plan, along)
 }
 
-/// How far point `q` lies from segment `a`-`b`.
-fn off_segment(q: DVec2, a: DVec2, b: DVec2) -> f64 {
-    let r = b - a;
-    let t = ((q - a).dot(r) / r.length_squared().max(1e-300)).clamp(0.0, 1.0);
-    (a + r * t).distance(q)
-}
-
 /// How far `q` lies outside the plan of `shape` (0 inside its width); `None` for a shape a
 /// dimension cannot hold on to.
 pub(crate) fn off_shape(shape: &Shape, q: DVec2) -> Option<f64> {
     let (points, _) = frame(shape, Plane::Plan);
     match shape {
-        Shape::Planar(p @ PlanarDef { form: PlanarForm::Wall { .. }, .. }) => Some((off_segment(q, points[0], points[1]) - p.total_thickness() / 2.0).max(0.0)),
+        Shape::Planar(p @ PlanarDef { form: PlanarForm::Wall { .. }, .. }) => Some((to_segment(q, points[0], points[1]) - p.total_thickness() / 2.0).max(0.0)),
         Shape::Planar(PlanarDef { form: PlanarForm::Slab { .. }, .. }) => {
             let n = points.len();
-            (0..n).map(|i| off_segment(q, points[i], points[(i + 1) % n])).min_by(f64::total_cmp)
+            (0..n).map(|i| to_segment(q, points[i], points[(i + 1) % n])).min_by(f64::total_cmp)
         }
         // a stair: its line or its outline
-        Shape::Planar(PlanarDef { form: PlanarForm::Stair { .. }, .. }) => points.windows(2).map(|w| off_segment(q, w[0], w[1])).min_by(f64::total_cmp),
-        Shape::System(s) => Some((off_segment(q, points[0], points[1]) - s.member.max_element() / 2.0).max(0.0)),
+        Shape::Planar(PlanarDef { form: PlanarForm::Stair { .. }, .. }) => points.windows(2).map(|w| to_segment(q, w[0], w[1])).min_by(f64::total_cmp),
+        Shape::System(s) => Some((to_segment(q, points[0], points[1]) - s.member.max_element() / 2.0).max(0.0)),
         Shape::Linear(l) => {
             let half = l.profile.profile().map_or(0.1, |p| p.outer().iter().map(|c| c.x.abs().max(c.y.abs())).fold(0.0, f64::max));
-            Some((off_segment(q, points[0], points[1]) - half).max(0.0))
+            Some((to_segment(q, points[0], points[1]) - half).max(0.0))
         }
         Shape::Point(p) => Some((points[0].distance(q) - p.size.x.max(p.size.y) / 2.0).max(0.0)),
         Shape::Connection(_) => None,

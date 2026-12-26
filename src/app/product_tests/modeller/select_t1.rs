@@ -40,6 +40,21 @@ fn select_is_on_when_no_tool_is_and_the_command_switches_tools_off() {
 }
 
 #[test]
+fn select_ends_split_ramp_and_match_type_too_and_enter_starts_them_again() {
+    let mut app = modelling();
+    app.modeller.in_modeller = true;
+    for tool in [Message::SplitTool, Message::RampTool, Message::MatchType] {
+        let _ = app.update(tool);
+        assert!(!app.selecting(), "a tool that waits for a click is on");
+        let _ = app.update(Message::SelectTool);
+        assert!(app.selecting() && !app.commands_on().contains(&true));
+        let _ = app.update(Message::MeasureFinish);
+        assert!(!app.selecting(), "Enter runs it again");
+        let _ = app.update(Message::SelectTool);
+    }
+}
+
+#[test]
 fn esc_drops_the_step_then_the_tool_then_the_selection() {
     let mut app = modelling();
     app.modeller.in_modeller = true;

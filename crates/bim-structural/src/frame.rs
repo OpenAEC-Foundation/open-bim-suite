@@ -56,11 +56,6 @@ impl MemberFrame {
         self.x * local.x + self.y * local.y + self.z * local.z
     }
 
-    /// A local point (relative to `origin`) in global coordinates.
-    pub fn point_to_global(&self, local: DVec3) -> DVec3 {
-        self.origin + self.vector_to_global(local)
-    }
-
     /// A global vector in local axes.
     pub fn vector_to_local(&self, global: DVec3) -> DVec3 {
         DVec3::new(global.dot(self.x), global.dot(self.y), global.dot(self.z))

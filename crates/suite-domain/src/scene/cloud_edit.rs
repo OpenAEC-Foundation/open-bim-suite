@@ -5,8 +5,10 @@
 //! full source of the file. A step keeps what it needs to be reversed exactly: the points a
 //! delete removed, and the positions a move or scale changed before and after.
 
-use super::model::Layer;
+use super::model::{Layer, Layers};
 use std::collections::BTreeMap;
+use std::ops::Range;
+use std::sync::Arc;
 
 /// How many steps can be taken back.
 pub const STEPS: usize = 8;
@@ -175,22 +177,37 @@ pub struct Painted {
 impl Painted {
     /// Puts the colours back. Call it before a step is taken, so the step keeps true colours.
     pub fn restore(self, layers: &mut [Layer]) {
-        for (l, indices, before, was_plain) in self.layers {
-            let Some(layer) = layers.get_mut(l) else { continue };
-            if was_plain {
-                layer.colors = None;
-            } else if let Some(colors) = layer.colors.as_mut() {
-                for (&i, c) in indices.iter().zip(before) {
-                    if let Some(slot) = colors.get_mut(i as usize) {
-                        *slot = c;
-                    }
-                }
+        for (l, indices, before, was_plain) in &self.layers {
+            if let Some(layer) = layers.get_mut(*l) {
+                unpaint(layer, indices, before, *was_plain);
+            }
+        }
+    }
+
+    /// Puts the colours back in `layers`, a copy that shares its layers with the painted ones: only
+    /// the layers that hold painted points become its own.
+    pub fn take_off(&self, layers: &mut Layers) {
+        for (l, indices, before, was_plain) in &self.layers {
+            if let Some(layer) = layers.get_mut(*l) {
+                unpaint(layer, indices, before, *was_plain);
             }
         }
     }
 
     pub fn is_empty(&self) -> bool {
         self.layers.is_empty()
+    }
+}
+
+fn unpaint(layer: &mut Layer, indices: &[u32], before: &[[u8; 4]], was_plain: bool) {
+    if was_plain {
+        layer.colors = None;
+    } else if let Some(colors) = layer.colors.as_mut() {
+        for (&i, c) in indices.iter().zip(before) {
+            if let Some(slot) = colors.get_mut(i as usize) {
+                *slot = *c;
+            }
+        }
     }
 }
 
@@ -249,22 +266,80 @@ impl Step {
     /// Makes the step.
     fn forward(&self, layers: &mut [Layer]) {
         match self {
-            Step::Delete(removed) => removed.iter().for_each(|r| take_out(layers, r)),
-            Step::Change(changed) => changed.iter().for_each(|c| write(layers, c.layer, &c.indices, &c.after)),
+            Step::Delete(removed) => removed.iter().for_each(|r| with(layers, r.layer, |layer| take_out(layer, r))),
+            Step::Change(changed) => changed.iter().for_each(|c| with(layers, c.layer, |layer| write(layer, &c.indices, &c.after))),
         }
     }
 
     /// Takes the step back.
     fn backward(&self, layers: &mut [Layer]) {
         match self {
-            Step::Delete(removed) => removed.iter().for_each(|r| put_back(layers, r)),
-            Step::Change(changed) => changed.iter().for_each(|c| write(layers, c.layer, &c.indices, &c.before)),
+            Step::Delete(removed) => removed.iter().for_each(|r| with(layers, r.layer, |layer| put_back(layer, r, &r.positions))),
+            Step::Change(changed) => changed.iter().for_each(|c| with(layers, c.layer, |layer| write(layer, &c.indices, &c.before))),
         }
     }
 }
 
-fn take_out(layers: &mut [Layer], removed: &Removed) {
-    let Some(layer) = layers.get_mut(removed.layer) else { return };
+/// A step as it was just made or taken back, to do the same to the points of the file they came
+/// from and to what marks one of them.
+#[derive(Debug, Clone)]
+pub struct Made {
+    step: Arc<Step>,
+    forward: bool,
+}
+
+impl Made {
+    /// Does the same to `layers`, which are the layers of `range` where they came from. `place`
+    /// takes a point as the step has it to where it lies there.
+    pub fn repeat(&self, layers: &mut Layers, range: &Range<usize>, place: impl Fn([f32; 3]) -> [f32; 3]) {
+        let placed = |positions: &[f32]| -> Vec<f32> { positions.chunks_exact(3).flat_map(|p| place([p[0], p[1], p[2]])).collect() };
+        match &*self.step {
+            Step::Delete(removed) => {
+                for r in removed.iter().filter(|r| range.contains(&r.layer)) {
+                    let Some(layer) = layers.get_mut(r.layer - range.start) else { continue };
+                    if self.forward {
+                        take_out(layer, r);
+                    } else {
+                        put_back(layer, r, &placed(&r.positions));
+                    }
+                }
+            }
+            Step::Change(changed) => {
+                for c in changed.iter().filter(|c| range.contains(&c.layer)) {
+                    let Some(layer) = layers.get_mut(c.layer - range.start) else { continue };
+                    write(layer, &c.indices, &placed(if self.forward { &c.after } else { &c.before }));
+                }
+            }
+        }
+    }
+
+    /// Whether it did something to a layer of `range`.
+    pub fn touches(&self, range: &Range<usize>) -> bool {
+        match &*self.step {
+            Step::Delete(removed) => removed.iter().any(|r| range.contains(&r.layer)),
+            Step::Change(changed) => changed.iter().any(|c| range.contains(&c.layer)),
+        }
+    }
+
+    /// Where the point of a layer of `range` that lay at `at` lies now; `None` when the step did
+    /// not move it.
+    pub fn moved(&self, range: &Range<usize>, at: [f32; 3]) -> Option<[f32; 3]> {
+        let Step::Change(changed) = &*self.step else { return None };
+        changed.iter().filter(|c| range.contains(&c.layer)).find_map(|c| {
+            let (from, to) = if self.forward { (&c.before, &c.after) } else { (&c.after, &c.before) };
+            let k = from.chunks_exact(3).position(|p| *p == at)?;
+            Some([to[3 * k], to[3 * k + 1], to[3 * k + 2]])
+        })
+    }
+}
+
+fn with(layers: &mut [Layer], layer: usize, act: impl FnOnce(&mut Layer)) {
+    if let Some(layer) = layers.get_mut(layer) {
+        act(layer);
+    }
+}
+
+fn take_out(layer: &mut Layer, removed: &Removed) {
     let gone = |i: usize| removed.indices.binary_search(&(i as u32)).is_ok();
     let mut at = 0;
     layer.positions.retain(|_| {
@@ -282,15 +357,15 @@ fn take_out(layers: &mut [Layer], removed: &Removed) {
     }
 }
 
-fn put_back(layers: &mut [Layer], removed: &Removed) {
-    let Some(layer) = layers.get_mut(removed.layer) else { return };
+/// Puts the points of `removed` back in their places in the layer, at `at`.
+fn put_back(layer: &mut Layer, removed: &Removed, at: &[f32]) {
     let total = layer.vertex_count() + removed.indices.len();
     let mut positions = Vec::with_capacity(3 * total);
     let mut colors = layer.colors.as_ref().map(|_| Vec::with_capacity(total));
     let (mut kept, mut back) = (0usize, 0usize);
     for i in 0..total {
         if removed.indices.get(back) == Some(&(i as u32)) {
-            positions.extend_from_slice(&removed.positions[3 * back..3 * back + 3]);
+            positions.extend_from_slice(&at[3 * back..3 * back + 3]);
             if let (Some(out), Some(old)) = (colors.as_mut(), removed.colors.as_ref()) {
                 out.push(old[back]);
             }
@@ -307,8 +382,7 @@ fn put_back(layers: &mut [Layer], removed: &Removed) {
     layer.colors = colors;
 }
 
-fn write(layers: &mut [Layer], layer: usize, indices: &[u32], positions: &[f32]) {
-    let Some(layer) = layers.get_mut(layer) else { return };
+fn write(layer: &mut Layer, indices: &[u32], positions: &[f32]) {
     for (&i, p) in indices.iter().zip(positions.chunks_exact(3)) {
         if let Some(slot) = layer.positions.get_mut(3 * i as usize..3 * i as usize + 3) {
             slot.copy_from_slice(p);
@@ -319,10 +393,12 @@ fn write(layers: &mut [Layer], layer: usize, indices: &[u32], positions: &[f32])
 /// The steps taken on the points of a cloud, and those taken back.
 #[derive(Debug, Clone, Default)]
 pub struct Edits {
-    done: Vec<(Kind, Step)>,
-    undone: Vec<(Kind, Step)>,
+    done: Vec<(Kind, Arc<Step>)>,
+    undone: Vec<(Kind, Arc<Step>)>,
     /// Steps that fell off the far end of the list.
     dropped: usize,
+    /// What was made and taken back since [`Edits::take_made`] was asked last.
+    made: Vec<Made>,
 }
 
 impl Edits {
@@ -342,8 +418,25 @@ impl Edits {
         *self = Self::default();
     }
 
+    /// Lets the steps go because the points they were taken on are no longer there: none can be
+    /// taken back or made again. They still count, so that what the view's own undo keeps goes on
+    /// meaning the same.
+    pub fn let_go(&mut self) {
+        self.dropped = self.applied();
+        self.done.clear();
+        self.undone.clear();
+        self.made.clear();
+    }
+
+    /// The steps made and taken back since this was asked last, in their order.
+    pub fn take_made(&mut self) -> Vec<Made> {
+        std::mem::take(&mut self.made)
+    }
+
     fn take(&mut self, kind: Kind, step: Step, layers: &mut [Layer]) {
         step.forward(layers);
+        let step = Arc::new(step);
+        self.made.push(Made { step: step.clone(), forward: true });
         self.undone.clear();
         self.done.push((kind, step));
         if self.done.len() > STEPS {
@@ -432,6 +525,7 @@ impl Edits {
     pub fn undo(&mut self, layers: &mut [Layer]) -> bool {
         let Some((kind, step)) = self.done.pop() else { return false };
         step.backward(layers);
+        self.made.push(Made { step: step.clone(), forward: false });
         self.undone.push((kind, step));
         true
     }
@@ -440,6 +534,7 @@ impl Edits {
     pub fn redo(&mut self, layers: &mut [Layer]) -> bool {
         let Some((kind, step)) = self.undone.pop() else { return false };
         step.forward(layers);
+        self.made.push(Made { step: step.clone(), forward: true });
         self.done.push((kind, step));
         true
     }
@@ -666,5 +761,66 @@ mod align_tests {
         assert_eq!(layers.iter().map(|l| l.positions.clone()).collect::<Vec<_>>(), before);
         assert!(edits.redo(&mut layers));
         assert_eq!(layers[0].positions, vec![10.0, 1.0, 0.0, 10.0, 2.0, 0.0]);
+    }
+
+    #[test]
+    fn a_step_and_taking_it_back_are_done_again_where_the_points_came_from() {
+        let mut layers = vec![layer(&[[9.0, 9.0, 9.0]]), layer(&[[1.0, 0.0, 0.0], [2.0, 0.0, 0.0], [3.0, 0.0, 0.0]])];
+        // the second layer came from a file that lies ten metres lower along x
+        let mut file: Layers = vec![layer(&[[-9.0, 0.0, 0.0], [-8.0, 0.0, 0.0], [-7.0, 0.0, 0.0]])].into();
+        let back = |p: [f32; 3]| [p[0] - 10.0, p[1], p[2]];
+        let xs = |file: &Layers| file[0].positions.chunks_exact(3).map(|p| p[0]).collect::<Vec<f32>>();
+        let one = |i: u32| Selection { layers: [(1, vec![i])].into() };
+        let mut edits = Edits::default();
+        let follow = |edits: &mut Edits, file: &mut Layers| {
+            for made in edits.take_made() {
+                assert!(made.touches(&(1..2)) && !made.touches(&(0..1)));
+                made.repeat(file, &(1..2), back);
+            }
+        };
+        assert_eq!(edits.delete(&mut layers, &one(1)), 1);
+        follow(&mut edits, &mut file);
+        assert_eq!(xs(&file), vec![-9.0, -7.0]);
+        assert_eq!(edits.shift(&mut layers, &one(1), [0.5, 0.0, 0.0]), 1);
+        follow(&mut edits, &mut file);
+        assert_eq!(xs(&file), vec![-9.0, -6.5]);
+        assert!(edits.undo(&mut layers) && edits.undo(&mut layers));
+        follow(&mut edits, &mut file);
+        assert_eq!(xs(&file), vec![-9.0, -8.0, -7.0]);
+        assert!(edits.take_made().is_empty(), "each step is told once");
+    }
+
+    #[test]
+    fn a_marked_point_is_found_where_a_step_took_it() {
+        let mut layers = vec![layer(&[[1.0, 0.0, 0.0], [2.0, 0.0, 0.0]])];
+        let mut edits = Edits::default();
+        let all = Selection::of_range(&layers, 0..1);
+        edits.shift(&mut layers, &all, [0.0, 3.0, 0.0]);
+        edits.undo(&mut layers);
+        let made = edits.take_made();
+        assert_eq!(made[0].moved(&(0..1), [2.0, 0.0, 0.0]), Some([2.0, 3.0, 0.0]));
+        assert_eq!(made[1].moved(&(0..1), [2.0, 3.0, 0.0]), Some([2.0, 0.0, 0.0]));
+        // a point of no layer of the range, or one that was not there
+        assert_eq!(made[0].moved(&(1..2), [2.0, 0.0, 0.0]), None);
+        assert_eq!(made[0].moved(&(0..1), [5.0, 0.0, 0.0]), None);
+    }
+
+    #[test]
+    fn steps_let_go_still_count_and_change_nothing_any_more() {
+        let mut layers = vec![layer(&[[1.0, 0.0, 0.0], [2.0, 0.0, 0.0]])];
+        let mut edits = Edits::default();
+        let all = Selection::of_range(&layers, 0..1);
+        edits.shift(&mut layers, &all, [1.0, 0.0, 0.0]);
+        edits.shift(&mut layers, &all, [1.0, 0.0, 0.0]);
+        edits.let_go();
+        assert_eq!((edits.applied(), edits.can_undo(), edits.can_redo()), (2, false, false));
+        let before = layers[0].positions.clone();
+        assert!(!edits.goto(&mut layers, 1));
+        assert_eq!(layers[0].positions, before);
+        // a new step comes after them, and is taken back alone
+        edits.shift(&mut layers, &all, [1.0, 0.0, 0.0]);
+        assert_eq!(edits.applied(), 3);
+        assert!(edits.goto(&mut layers, 2));
+        assert_eq!(layers[0].positions, before);
     }
 }

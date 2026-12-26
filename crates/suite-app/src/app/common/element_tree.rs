@@ -10,9 +10,9 @@ use crate::model::Model;
 use crate::selection::Pickable;
 use crate::theme::Palette;
 use iced::widget::text::Wrapping;
-use iced::widget::{button, column, container, row, scrollable, text, text_input, Column};
+use iced::widget::{column, container, row, scrollable, text, Column};
 use iced::{Center, Element, Fill, Padding};
-use openaec_ui::design::a11y::{node as named, Node, Role};
+use openaec_ui::design::widgets as w;
 use openaec_ui::Language;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -223,16 +223,14 @@ impl App {
     /// The Element tree tab.
     pub fn elements_body(&self, p: Palette, l: Language) -> Element<'static, Message> {
         if self.model.is_none() {
-            return text(l.text("Geen model geopend", "No model loaded")).size(12).color(p.text_muted).into();
+            return w::empty_note(p.look, l.text("Geen model geopend", "No model loaded"));
         }
+        let look = p.look;
         let state = &self.element_tree;
         let press = |message| Message::ElementTree(message);
-        let by = TreeBy::ALL.into_iter().fold(row![].spacing(2), |line, by| {
-            let on = state.by == by;
-            line.push(named(button(text(by.label(l)).size(11)).padding([2, 6]).style(move |_, s| p.ribbon_button(on, s)).on_press(press(TreeMessage::By(by))), Node::new(Role::ToggleButton, by.label(l)).selected(on)))
-        });
+        let by = row(TreeBy::ALL.map(|by| w::toggle_chip(look, by.label(l), state.by == by, Some(press(TreeMessage::By(by)))))).spacing(4);
         let find_label = l.text("Zoek op naam, klasse of id", "Find by name, class or id");
-        let find = named(text_input(find_label, &state.find).on_input(move |typed| press(TreeMessage::Find(typed))).on_submit(press(TreeMessage::SelectFound)).size(12).padding([4, 6]), Node::new(Role::TextField, find_label));
+        let find = w::text_field_submit(look, find_label, &state.find, Some(move |typed| press(TreeMessage::Find(typed))), press(TreeMessage::SelectFound), w::Density::Regular);
         let body: Column<'static, Message> = column![find, by.wrap()].spacing(4);
         let none = |kind: TreeBy| match kind {
             TreeBy::Level => l.text("Zonder niveau", "No level"),
@@ -241,20 +239,17 @@ impl App {
         };
         let tree = self.element_tree();
         if tree.is_empty() {
-            return body.push(text(l.text("Niets gevonden", "Nothing found")).size(12).color(p.text_muted)).into();
+            return body.push(w::empty_note(look, l.text("Niets gevonden", "Nothing found"))).into();
         }
         // what is found shows at once, as long as it is not much
         let found = !state.find.trim().is_empty() && tree.iter().map(Branch::count).sum::<usize>() <= LISTED;
         let line = |label: String, count: usize, open: bool, depth: f32, at: (usize, Option<usize>)| -> Element<'static, Message> {
-            let arrow = named(
-                button(text(if open { "▾" } else { "▸" }).size(12).color(p.text_secondary)).padding([2, 5]).style(move |_, s| p.row_button(s)).on_press(press(TreeMessage::Toggle(at.0, at.1))),
-                Node::new(Role::Button, if open { l.text("Inklappen", "Collapse") } else { l.text("Uitklappen", "Expand") }),
-            );
-            let name = button(row![text(label).size(12).font(if at.1.is_none() { FONT_BOLD } else { crate::app::FONT }).color(p.text).width(Fill).wrapping(Wrapping::WordOrGlyph), text(count.to_string()).size(11).color(p.text_muted)].spacing(6).align_y(Center))
-                .padding([2, 4])
-                .width(Fill)
-                .style(move |_, s| p.row_button(s))
-                .on_press(press(TreeMessage::Select(at.0, at.1)));
+            // the arrow unfolds the branch, its row selects what is in it
+            let does = if open { l.text("Inklappen", "Collapse") } else { l.text("Uitklappen", "Expand") };
+            let arrow = w::fold_button(look, &format!("{does}: {label}"), open, press(TreeMessage::Toggle(at.0, at.1)));
+            let face = if at.1.is_none() { FONT_BOLD } else { crate::app::FONT };
+            let words = row![text(label.clone()).size(look.text.body).font(face).color(p.text).width(Fill).wrapping(Wrapping::WordOrGlyph), text(count.to_string()).size(look.text.label).color(p.text_secondary)].spacing(6).align_y(Center);
+            let name = w::content_row(look, &label, words, false, Some(press(TreeMessage::Select(at.0, at.1))));
             container(row![arrow, name].align_y(Center)).padding(Padding { left: depth, ..Padding::ZERO }).width(Fill).into()
         };
         let under_kind = match state.by {
@@ -276,16 +271,12 @@ impl App {
                 }
                 for leaf in leaves.iter().take(LISTED) {
                     let on = self.sel.contains(Pickable::Element(leaf.id));
-                    let one = button(text(leaf.name.clone()).size(12).color(if on { p.accent } else { p.text }).width(Fill).wrapping(Wrapping::WordOrGlyph))
-                        .padding([2, 6])
-                        .width(Fill)
-                        .style(move |_, s| if on { p.ribbon_button(true, s) } else { p.row_button(s) })
-                        .on_press(press(TreeMessage::Element(leaf.id)));
+                    let one = w::list_row(look, &leaf.name, on, Some(press(TreeMessage::Element(leaf.id))));
                     rows = rows.push(container(one).padding(Padding { left: 44.0, ..Padding::ZERO }).width(Fill));
                 }
                 if leaves.len() > LISTED {
                     let more = l.text("… en nog {n}: zoek op naam", "… and {n} more: find them by name").replace("{n}", &(leaves.len() - LISTED).to_string());
-                    rows = rows.push(container(text(more).size(11).color(p.text_muted)).padding(Padding { left: 50.0, ..Padding::ZERO }));
+                    rows = rows.push(container(w::note(look, &more)).padding(Padding { left: 50.0, ..Padding::ZERO }));
                 }
             }
         }

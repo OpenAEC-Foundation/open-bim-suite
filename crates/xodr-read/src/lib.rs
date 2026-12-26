@@ -147,6 +147,11 @@ pub fn network(drive: &OpenDrive) -> Network {
             net.skipped.push(format!("road {}: no length", road.id));
             continue;
         }
+        // a length no road has (a damaged file) would be sampled until the memory is full
+        if line.length > LONGEST {
+            net.skipped.push(format!("road {}: {:.0} km long", road.id, line.length / 1000.0));
+            continue;
+        }
         net.reference_lines.push((road.id.clone(), line.samples(0.0, line.length).iter().map(|&s| local(line.point(s, 0.0, 0.0))).collect()));
         let sections = road.lanes.lane_section.as_slice();
         for (k, section) in sections.iter().enumerate() {
@@ -290,6 +295,8 @@ fn strip(surface: &mut Surface, samples: &[f64], inner: &[f64], outer: &[f64], a
 /// The longest step along a road between two samples (metres), and the most its heading may turn
 /// in one step (radians).
 const STEP: f64 = 2.0;
+/// The longest road that is read (metres).
+const LONGEST: f64 = 500_000.0;
 const TURN: f64 = 0.05;
 
 /// A road's reference line with its profiles.
@@ -306,8 +313,11 @@ impl<'a> ReferenceLine<'a> {
     }
 
     /// The stations to sample between `from` and `to`: every geometry's start, and steps short
-    /// enough for the curvature, the lane widths and the elevation.
+    /// enough for the curvature, the lane widths and the elevation. No further than the geometry
+    /// goes: a road may say it is longer, and its last spiral would wind up without end.
     fn samples(&self, from: f64, to: f64) -> Vec<f64> {
+        let end = self.road.plan_view.geometry.iter().map(|g| g.s.get::<meter>() + g.length.get::<meter>()).fold(0.0, f64::max);
+        let to = if end > from { to.min(end) } else { from };
         let mut out = vec![from];
         let mut breaks: Vec<f64> = self.road.plan_view.geometry.iter().map(|g| g.s.get::<meter>()).filter(|&s| s > from + 1e-6 && s < to - 1e-6).collect();
         breaks.push(to);
@@ -330,7 +340,7 @@ impl<'a> ReferenceLine<'a> {
 
     fn curvature(&self, s: f64) -> f64 {
         let g = self.geometry(s);
-        let ds = s - g.s.get::<meter>();
+        let ds = (s - g.s.get::<meter>()).clamp(0.0, g.length.get::<meter>().max(0.0));
         match &g.r#type {
             GeometryType::Line(_) => 0.0,
             GeometryType::Arc(a) => a.curvature.get::<radian_per_meter>(),
@@ -401,8 +411,9 @@ fn plan_point(g: &Geometry, ds: f64) -> (f64, f64, f64) {
             let k0 = sp.curvature_start.get::<radian_per_meter>();
             let c = (sp.curvature_end.get::<radian_per_meter>() - k0) / length.max(1e-9);
             let heading = |s: f64| k0 * s + c * s * s / 2.0;
-            // Simpson's rule over steps of at most 0.5 m
-            let n = ((ds / 0.5).ceil() as usize).max(1) * 2;
+            // Simpson's rule over steps of at most 0.5 m, and no more than 500 of them (this is
+            // done anew for every point)
+            let n = ((ds / 0.5).ceil() as usize).clamp(1, 500) * 2;
             let step = ds / n as f64;
             let (mut u, mut v) = (0.0, 0.0);
             for i in 0..=n {
@@ -522,6 +533,24 @@ mod tests {
             }
         }
         (lo, hi)
+    }
+
+    #[test]
+    fn a_road_of_an_impossible_length_is_left_out() {
+        let net = read(&NETWORK.replacen(r#"name="Main" length="115.70796326794897""#, r#"name="Main" length="115e70""#, 1)).unwrap();
+        assert!(net.skipped.iter().any(|why| why.starts_with("road 1:") && why.ends_with("km long")), "{:?}", net.skipped);
+        assert_eq!(net.reference_lines.len(), 1, "the other road is there");
+    }
+
+    #[test]
+    fn a_road_that_says_it_is_longer_than_its_geometry_ends_with_it() {
+        // the last geometry a spiral that gets tighter
+        let text = NETWORK.replace(r#"<arc curvature="0.1"/>"#, r#"<spiral curvStart="0" curvEnd="0.1"/>"#);
+        let length = r#"length="115.70796326794897""#;
+        assert_eq!(text.matches(length).count(), 1);
+        let (whole, longer) = (read(&text).unwrap(), read(&text.replace(length, r#"length="65535""#)).unwrap());
+        assert_eq!(whole.reference_lines, longer.reference_lines);
+        assert_eq!(surface(&whole, "driving").positions, surface(&longer, "driving").positions);
     }
 
     #[test]

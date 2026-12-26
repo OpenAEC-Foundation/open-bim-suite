@@ -1,7 +1,8 @@
 import React, { useState } from "react";
 import { readOptions } from "./project.js";
+import { STATUS_NAMES, statusName } from "./store.js";
 
-export default function ModelProperties({ model, version, party, project, admin, contributes, onSave }) {
+export default function ModelProperties({ model, version, party, project, admin, contributes, onSave, onStatus }) {
   const [name, setName] = useState("");
   const [saving, setSaving] = useState(false);
   const git = model.git ?? {};
@@ -31,7 +32,13 @@ export default function ModelProperties({ model, version, party, project, admin,
         <dt>Party</dt><dd>{party}</dd>
         <dt>Discipline</dt><dd>{model.discipline || "–"}</dd>
         <dt>Version</dt><dd>{version.version}</dd>
-        <dt>Status</dt><dd>{version.status}</dd>
+        <dt>Status</dt><dd>
+          {contributes && onStatus && !version.file.startsWith("blob:") ? (
+            <select value={statusName(version.status)} onChange={(e) => onStatus(version.version, e.target.value)} aria-label={`Status of version ${version.version}`}>
+              {STATUS_NAMES.map((s) => <option key={s}>{s}</option>)}
+            </select>
+          ) : statusName(version.status)}
+        </dd>
       </dl>
       <div className="git">
         <label className="git-on">

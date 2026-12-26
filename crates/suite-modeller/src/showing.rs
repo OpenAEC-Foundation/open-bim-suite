@@ -110,7 +110,7 @@ pub impl App {
         };
         // two members joined already: their join takes the new kind (and this order)
         let pair = |c: &ConnectionDef| c.kind != ConnectionKind::Cut && ((c.primary, c.secondary) == (primary, secondary) || (c.primary, c.secondary) == (secondary, primary));
-        let existing = self.modeller.model.iter().find(|e| matches!(&e.shape, Shape::Connection(c) if pair(c))).cloned();
+        let existing = self.modeller.model.connections_of(primary).find(|e| matches!(&e.shape, Shape::Connection(c) if pair(c))).cloned();
         if let Some(mut joined) = existing.filter(|_| kind != ConnectionKind::Cut) {
             joined.shape = Shape::Connection(ConnectionDef::new(kind, primary, secondary));
             match self.modeller.model.replace(joined) {
@@ -134,16 +134,13 @@ pub impl App {
             return;
         }
         let block = |id: ElementId| self.modeller.model.get(id).is_some_and(|e| matches!(&e.shape, Shape::Linear(l) if bim_core::is_block(l)));
-        let sawed: Vec<ElementId> = self
-            .modeller
-            .model
+        let sawed: Vec<ElementId> = ids
             .iter()
-            .filter(|e| matches!(&e.shape, Shape::Connection(c) if c.kind == ConnectionKind::Butt && c.members().any(|m| ids.contains(&m)) && block(c.secondary) && !block(c.primary)))
+            .flat_map(|id| self.modeller.model.connections_of(*id))
+            .filter(|e| matches!(&e.shape, Shape::Connection(c) if c.kind == ConnectionKind::Butt && block(c.secondary) && !block(c.primary)))
             .map(|e| e.id)
             .collect();
-        for id in sawed {
-            self.modeller.model.remove(id);
-        }
+        self.modeller.model.remove_all(&sawed);
         self.modeller.refusal = None;
         self.joins_follow(&ids);
         self.show_modelled();
@@ -156,9 +153,7 @@ pub impl App {
         if picked.is_empty() {
             return false;
         }
-        for id in picked {
-            self.modeller.model.remove(id);
-        }
+        self.modeller.model.remove_all(&picked);
         if self.modeller.edit.as_ref().is_some_and(|e| self.modeller.model.get(e.element).is_none()) {
             self.modeller.edit = None;
         }
@@ -170,26 +165,24 @@ pub impl App {
     /// the one shown before, and the scene is put together again without moving the camera.
     fn show_modelled_impl(&mut self) {
         let mut steps = crate::frame_log::steps("a change of the model");
-        // an element added while an option is edited goes into it
-        self.options_take_new();
-        self.modeller.touched = true;
-        self.issue_pile_numbers();
-        // the openings made for a door or a window go with it
-        self.modeller.model.fit_voids();
-        // and the names of the systems with those as they are now
-        self.find_systems();
+        self.follow_change();
+        self.remote.unshown = None;
+        self.remote.shown_anew += 1;
         steps.done("before");
         let levels: Vec<(String, String)> = self.document.levels().iter().map(|l| (l.path.clone(), l.name.clone())).collect();
         let made = viewer_layers_kept(&self.modeller.model, &levels, &self.library, &mut self.modeller.kept);
         steps.done("layers");
         // what is kept of the unchanged elements is what making them all again gives
-        if suite_app::testing::active() {
+        if suite_app::testing::compares() {
             let whole = viewer_layers(&self.modeller.model, &levels, &self.library);
             let same = |a: &Layer, b: &Layer| a.name == b.name && a.hidden == b.hidden && a.color == b.color && a.positions == b.positions && a.normals == b.normals && a.colors == b.colors && a.indices == b.indices && a.elements == b.elements;
             let layers = |of: &ViewerLayers| of.layers.iter().flat_map(|l| l.layers().cloned()).collect::<Vec<_>>();
             let (a, b) = (layers(&whole), layers(&made));
             assert!(a.len() == b.len() && a.iter().zip(&b).all(|(a, b)| same(a, b)) && whole.props == made.props && whole.parts == made.parts && whole.assemblies == made.assemblies && whole.bars == made.bars && whole.symbolised == made.symbolised, "the model shown after a change is not the model made anew");
         }
+        // the rooms its walls close in, which the project below asks for
+        drop(self.closed_in());
+        steps.done("rooms");
         let built = self.built_project(made, &levels);
         steps.done("project");
         let built = Arc::new(built);
@@ -233,6 +226,36 @@ pub impl App {
         // (after the schedules: a table on a sheet says what they list)
         self.tag_plans();
         steps.done("tags");
+    }
+
+    /// What follows in the model itself after a change of it, before any of it is shown.
+    fn follow_change(&mut self) {
+        // an element added while an option is edited goes into it
+        self.options_take_new();
+        self.modeller.touched = true;
+        self.issue_pile_numbers();
+        // the openings made for a door or a window go with it
+        self.modeller.model.fit_voids();
+        // and the names of the systems with those as they are now
+        self.find_systems();
+    }
+
+    /// The model is changed as [`App::show_modelled`] leaves it, and shown with what the next
+    /// commands change: showing it costs as much for one element as for a hundred.
+    fn show_modelled_later(&mut self) {
+        self.follow_change();
+        self.sel.clear();
+        self.selected = None;
+        self.selection.clear();
+        let now = web_time::Instant::now();
+        self.remote.unshown = Some((self.remote.unshown.map_or(now, |(first, _)| first), now));
+    }
+
+    /// Whether elements move along when others do (tied faces, dimensions that are kept): their
+    /// change is part of the same step, so it does not wait.
+    fn others_follow(&self) -> bool {
+        let views = self.document.plans().iter().map(|p| &p.path).chain(self.document.sections().iter().map(|s| &s.path));
+        self.modeller.model.iter().any(|e| !e.ties.is_empty()) || views.filter_map(|v| self.document.view_marks(v)).any(|(d, _)| d.iter().any(|d| d.keep().is_some()))
     }
 
     /// Reuse authored meshes when only the geometry in an imported layer changed.
@@ -289,7 +312,18 @@ pub impl App {
     fn built_project(&mut self, made: ViewerLayers, levels: &[(String, String)]) -> Model {
         let ViewerLayers { mut layers, mut props, parts, assemblies, bars, symbolised } = made;
         // the spaces its walls close in stand beside its elements, on a layer of their own
-        layers.extend(spaces::space_layer(&self.spaces(), levels).map(|l| Model::ready(l, &mut props)));
+        // (kept while they stay as they are, so what is made of the layer stays too)
+        let same = self.modeller.kept.spaces.as_ref().is_some_and(|kept| kept.of == *self.closed_in() && kept.rooms == self.modeller.rooms && kept.word == self.modeller.space_word && kept.levels == levels);
+        if !same {
+            let mut said = Default::default();
+            let ready = spaces::space_layer(&self.spaces(), levels).map(|l| Model::ready(l, &mut said)).unwrap_or_default();
+            let of = self.closed_in().to_vec();
+            self.modeller.kept.spaces = Some(crate::app::kinds::modeller::base::KeptSpaces { of, rooms: self.modeller.rooms.clone(), word: self.modeller.space_word, levels: levels.to_vec(), ready, props: said });
+        }
+        if let Some(kept) = self.modeller.kept.spaces.as_ref().filter(|kept| !kept.props.is_empty()) {
+            layers.push(kept.ready.clone());
+            props.extend(kept.props.iter().map(|(id, said)| (*id, said.clone())));
+        }
         let mut built = Model::of_ready(PathBuf::from("model.ifcx"), "IFCX", layers, props);
         // the phases, for a film of the building
         if !self.document.phases().is_empty() {

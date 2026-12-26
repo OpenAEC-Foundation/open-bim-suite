@@ -223,7 +223,7 @@ pub impl App {
             blocks.push(Block::Counts(vec![
                 (format!("{:.0}%", 100.0 * s.within as f32 / near as f32), l.text("binnen tolerantie", "within tolerance").to_string(), if s.off * 20 <= near { Mark::Pass } else { Mark::Warning }),
                 (s.off.to_string(), l.text("punten erbuiten", "points off").to_string(), if s.off == 0 { Mark::Pass } else { Mark::Fail }),
-                (format!("{:.0} mm", s.worst * 1000.0), l.text("grootste", "largest").to_string(), Mark::Neutral),
+                (crate::document::millimetres_text(s.worst, 0), l.text("grootste", "largest").to_string(), Mark::Neutral),
                 (s.far.to_string(), l.text("zonder model", "without model").to_string(), Mark::Neutral),
             ]));
             blocks.push(Block::Note(format!("{} {} · {} {} mm · {} {:.0} mm", s.points, l.text("punten", "points"), l.text("Tolerantie", "Tolerance"), self.collab.cloud.tolerance.trim(), l.text("gemiddeld", "mean"), s.mean * 1000.0)));
@@ -237,7 +237,7 @@ pub impl App {
                         .enumerate()
                         .map(|(k, h)| {
                             let at = self.collab_to_world(h.at);
-                            Row { cells: vec![(k + 1).to_string(), h.points.to_string(), format!("{:.0} mm", h.worst * 1000.0), format!("{:.2}, {:.2}, {:.2}", at[0], at[1], at[2])], mark: Some(Mark::Fail) }
+                            Row { cells: vec![(k + 1).to_string(), h.points.to_string(), crate::document::millimetres_text(h.worst, 0), format!("{:.2}, {:.2}, {:.2}", at[0], at[1], at[2])], mark: Some(Mark::Fail) }
                         })
                         .collect(),
                 });
@@ -363,7 +363,7 @@ pub impl App {
             let deepest = g.iter().map(|c| c.distance).fold(0.0f32, f32::max);
             let title = if g.len() == 1 { format!("{} × {}", g[0].a_name, g[0].b_name) } else { self.clash_words(g, l).0.map_or_else(|| group_title(g), |w| format!("{w} · {}", group_title(g))) };
             Row {
-                cells: vec![(g[0].group + 1).to_string(), g[0].rule.clone(), title, g.len().to_string(), format!("{:.0} mm", deepest * 1000.0), if accepted { decision(Decision::Accepted, l).to_string() } else { format!("{open} {}", decision(Decision::Open, l)) }],
+                cells: vec![(g[0].group + 1).to_string(), g[0].rule.clone(), title, g.len().to_string(), crate::document::millimetres_text(deepest, 0), if accepted { decision(Decision::Accepted, l).to_string() } else { format!("{open} {}", decision(Decision::Open, l)) }],
                 mark: Some(if accepted { Mark::Pass } else if open == 0 { Mark::Warning } else { Mark::Fail }),
             }
         };

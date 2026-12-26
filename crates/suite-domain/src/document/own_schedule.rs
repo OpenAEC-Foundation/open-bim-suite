@@ -99,7 +99,7 @@ impl OwnColumn {
 pub fn number(text: &str) -> Option<f64> {
     let text = text.trim();
     let end = text.char_indices().find(|(i, c)| !(c.is_ascii_digit() || *c == '.' || *c == ',' || *i == 0 && matches!(c, '-' | '+'))).map_or(text.len(), |(i, _)| i);
-    let value: f64 = text[..end].replace(',', ".").parse().ok()?;
+    let value = super::typed_number(&text[..end])?;
     let unit = text[end..].trim();
     // (a size of several figures is no number)
     if unit.chars().any(|c| c.is_ascii_digit()) {
@@ -212,7 +212,7 @@ impl Reader<'_> {
         let end = self.rest.find(|c: char| !(c.is_ascii_digit() || c == '.' || c == ',')).unwrap_or(self.rest.len());
         if end > 0 {
             let (figure, rest) = self.rest.split_at(end);
-            let Ok(v) = figure.replace(',', ".").parse::<f64>() else { return self.wrong() };
+            let Some(v) = super::typed_number(figure) else { return self.wrong() };
             self.rest = rest;
             return Ok(Some(v));
         }
@@ -254,8 +254,7 @@ impl Reader<'_> {
 
 /// A figure with at most two decimals.
 fn figure(v: f64) -> String {
-    let v = (v * 100.0).round() / 100.0;
-    format!("{}", if v == 0.0 { 0.0 } else { v })
+    super::short_number(v, 2)
 }
 
 /// Which of two cells comes first: numbers by how large they are, before words by their letters.

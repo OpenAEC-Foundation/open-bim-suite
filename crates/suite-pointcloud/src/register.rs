@@ -65,7 +65,7 @@ pub fn reach_for(extent: f64) -> f64 {
 
 /// Millimetres, as a figure to read.
 fn millimetres(metres: f64) -> String {
-    format!("{:.1} mm", metres * 1000.0)
+    crate::document::millimetres_text(metres, 1)
 }
 
 #[easy_ext::ext(RegisterExt)]
@@ -128,22 +128,7 @@ pub impl App {
         self.refresh_register_marks();
     }
 
-    /// Makes the marks of the pairs the 3D view draws.
-    fn refresh_register_marks(&mut self) {
-        let extent = self.model.as_ref().map_or(1.0, |m| m.bounds.radius() * 2.0);
-        let size = cloud_register::mark_size(extent);
-        let matrix = self.model_matrix();
-        let world = |p: [f32; 3]| matrix.transform_point3(Vec3::from(p)).to_array();
-        let state = &self.cloud.register;
-        let (lines, names) = cloud_register::marks(&state.pairs, state.pending, size);
-        let lines = lines.into_iter().map(|([a, b], color)| ([world(a), world(b)], color)).collect();
-        let names = names.into_iter().map(|(name, at)| (name, world(at))).collect();
-        self.cloud.register.drawn = lines;
-        self.cloud.register.names = names;
-        self.refresh_overlay();
-    }
-
-    /// Lays the moving cloud by `rigid` as one step of editing, and moves the pairs along.
+    /// Lays the moving cloud by `rigid` as one step of editing; the pairs go along with it.
     fn lay_over(&mut self, rigid: Rigid, fit: Fit) -> bool {
         let l = generated_language();
         let Some(range) = self.cloud.register.moving.clone().and_then(|f| self.cloud_layers(&f)) else { return false };
@@ -162,9 +147,6 @@ pub impl App {
             return false;
         }
         let state = &mut self.cloud.register;
-        for (moving, _) in &mut state.pairs {
-            *moving = rigid.apply_f32(*moving);
-        }
         state.pending = None;
         state.last = Some(fit);
         let said = if fit.refined {
@@ -300,7 +282,7 @@ pub impl App {
         }
         for (i, (a, b)) in state.pairs.iter().enumerate() {
             let apart = Vec3::from(*a).distance(Vec3::from(*b)) as f64;
-            let label = l.text("Paar {i}: {d} uit elkaar", "Pair {i}: {d} apart").replace("{i}", &(i + 1).to_string()).replace("{d}", &format!("{apart:.3} m"));
+            let label = l.text("Paar {i}: {d} uit elkaar", "Pair {i}: {d} apart").replace("{i}", &(i + 1).to_string()).replace("{d}", &crate::document::metres_text(apart, 3));
             card = card.push(row![text(label).size(look.text.body).width(Length::Fill), w::button(look, l.text("Verwijderen", "Delete"), K::Danger, D::Compact, None, Some(go(Event::RegisterDelete(i))))].spacing(4));
         }
         let enough = state.pairs.len() >= 3;

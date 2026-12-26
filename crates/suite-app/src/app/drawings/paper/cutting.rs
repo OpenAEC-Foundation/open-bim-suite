@@ -401,9 +401,6 @@ impl App {
     /// What was changed on a view goes to the views it shares its marks and look with.
     pub fn share_dependent_views(&mut self) {
         let changed = self.document.share_dependents();
-        if !changed.is_empty() {
-            self.cut_epoch += 1;
-        }
         for (view, _) in changed.iter().filter(|(_, cut)| *cut) {
             self.cut_again(view);
         }

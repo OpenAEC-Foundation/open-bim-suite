@@ -22,6 +22,7 @@ use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
 pub use super::choice::{choice_bar, Weight as ChoiceWeight};
+pub use super::rows::*;
 
 /// Height and inner spacing of controls (besluit 1: 28 px, 24 px compact).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -108,6 +109,7 @@ pub(crate) fn fill(color: Color) -> Option<Background> {
 
 /// A B2 icon source drawn at `size` with its main and accent colour.
 ///
+/// A source drawn in black has one colour: it takes the main one.
 /// Recoloured handles are cached per source and colour pair, so a view rebuild
 /// neither recolours nor rehashes the SVG and the renderer keeps its raster cache.
 /// Sources are `'static`, so their address identifies them.
@@ -126,7 +128,9 @@ fn glyph_handle(source: &'static str, color: Color, accent: Color) -> svg::Handl
             let svg_text = source
                 .replace("var(--icon-accent,currentColor)", &hex(accent))
                 .replace("var(--icon-accent, currentColor)", &hex(accent))
-                .replace("currentColor", &hex(color));
+                .replace("currentColor", &hex(color))
+                .replace("\"black\"", &format!("\"{}\"", hex(color)))
+                .replace("\"#000\"", &format!("\"{}\"", hex(color)));
             svg::Handle::from_memory(svg_text.into_bytes())
         })
         .clone()
@@ -268,6 +272,21 @@ pub fn button<'a, M: Clone + 'a>(
     icon: Option<&'static str>,
     on_press: Option<M>,
 ) -> Element<'a, M> {
+    button_named(look, label, label, kind, density, icon, on_press)
+}
+
+/// A [`button`] whose words are too few to know it by, such as a plus: `name` is what a screen
+/// reader and a command read.
+#[allow(clippy::too_many_arguments)]
+pub fn button_named<'a, M: Clone + 'a>(
+    look: Look,
+    label: &str,
+    name: &str,
+    kind: ButtonKind,
+    density: Density,
+    icon: Option<&'static str>,
+    on_press: Option<M>,
+) -> Element<'a, M> {
     let c = look.color;
     let fg = if on_press.is_none() {
         c.text_disabled
@@ -290,7 +309,7 @@ pub fn button<'a, M: Clone + 'a>(
         .padding(Padding::from([0.0, density.pad_x()]))
         .on_press_maybe(on_press)
         .style(move |_, status| button_style(look, kind, status));
-    a11y::node(focusable(look, control, enabled, radius::MEDIUM), Node::new(Role::Button, label).disabled(!enabled))
+    a11y::node(focusable(look, control, enabled, radius::MEDIUM), Node::new(Role::Button, name).disabled(!enabled))
 }
 
 /// A square icon button: 28 px, or 20 px in a panel header. The icon is 16 px.
@@ -357,9 +376,9 @@ fn plain_icon_button<'a, M: Clone + 'a>(
 }
 
 /// Wraps `content` in a tooltip with the theme colours: name and shortcut in mono.
-pub fn with_tooltip<'a, M: 'a>(look: Look, content: Element<'a, M>, name: &'a str, shortcut: Option<&'a str>) -> Element<'a, M> {
+pub fn with_tooltip<'a, M: 'a>(look: Look, content: Element<'a, M>, name: &str, shortcut: Option<&'a str>) -> Element<'a, M> {
     let tip = || {
-        let mut tip = row![text(name).size(look.text.label).font(fonts::BODY).color(look.color.text)].spacing(8);
+        let mut tip = row![text(name.to_string()).size(look.text.label).font(fonts::BODY).color(look.color.text)].spacing(8);
         if let Some(keys) = shortcut {
             tip = tip.push(text(keys).size(look.text.label).font(fonts::MONO).color(look.color.text_secondary));
         }
@@ -430,7 +449,15 @@ pub fn text_field<'a, M: Clone + 'a>(
 
 /// A [`text_field`] that also sends `on_submit` at Enter, as a search field does.
 pub fn text_field_submit<'a, M: Clone + 'a>(look: Look, placeholder: &str, value: &str, on_input: Option<impl Fn(String) -> M + 'a>, on_submit: M, density: Density) -> Element<'a, M> {
-    field(look, placeholder, value, on_input, Some(on_submit), density, None, fonts::BODY)
+    field(look, placeholder, placeholder, value, on_input, Some(on_submit), density, None, fonts::BODY)
+}
+
+/// A [`text_field`] whose name stands beside it rather than in it: `name` is what a screen reader
+/// and a command read, `placeholder` what the empty field shows. With `on_submit` it also sends
+/// that at Enter.
+#[allow(clippy::too_many_arguments)]
+pub fn text_field_named<'a, M: Clone + 'a>(look: Look, name: &str, placeholder: &str, value: &str, on_input: Option<impl Fn(String) -> M + 'a>, on_submit: Option<M>, density: Density, error: Option<&'a str>) -> Element<'a, M> {
+    field(look, name, placeholder, value, on_input, on_submit, density, error, fonts::BODY)
 }
 
 /// A text field in another font, such as `fonts::NUMBERS` for number fields.
@@ -445,12 +472,13 @@ pub fn text_field_in<'a, M: Clone + 'a>(
     error: Option<&'a str>,
     face: iced::Font,
 ) -> Element<'a, M> {
-    field(look, placeholder, value, on_input, None, density, error, face)
+    field(look, placeholder, placeholder, value, on_input, None, density, error, face)
 }
 
 #[allow(clippy::too_many_arguments)]
 fn field<'a, M: Clone + 'a>(
     look: Look,
+    name: &str,
     placeholder: &str,
     value: &str,
     on_input: Option<impl Fn(String) -> M + 'a>,
@@ -461,7 +489,7 @@ fn field<'a, M: Clone + 'a>(
 ) -> Element<'a, M> {
     let pad_y = (density.height() - 16.0) / 2.0;
     let invalid = error.is_some();
-    let mut node = Node::new(Role::TextField, placeholder).value(value).invalid(invalid).disabled(on_input.is_none());
+    let mut node = Node::new(Role::TextField, name).value(value).invalid(invalid).disabled(on_input.is_none());
     if let Some(message) = error {
         node = node.description(message);
     }
@@ -508,7 +536,7 @@ where
     T: ToString + PartialEq + Clone + 'a,
     M: Clone + 'a,
 {
-    select_inner(look, "", options, selected, on_select, density, menu)
+    select_inner(look, "", None, options, selected, on_select, density, menu)
 }
 
 pub fn select_named<'a, T: ToString + PartialEq + Clone + 'a, M: Clone + 'a>(
@@ -519,12 +547,28 @@ pub fn select_named<'a, T: ToString + PartialEq + Clone + 'a, M: Clone + 'a>(
     on_select: impl Fn(T) -> M + 'a,
     density: Density,
 ) -> Element<'a, M> {
-    select_inner(look, name, options, selected, on_select, density, None)
+    select_inner(look, name, None, options, selected, on_select, density, None)
 }
 
+/// A [`select`] that holds its own list, for one made up while the pane is drawn. `name` is what a
+/// screen reader and a command read; `hint` is what it shows while nothing is chosen.
+pub fn select_of<'a, T: ToString + PartialEq + Clone + 'a, M: Clone + 'a>(
+    look: Look,
+    name: impl Into<String>,
+    hint: Option<&str>,
+    options: Vec<T>,
+    selected: Option<T>,
+    on_select: impl Fn(T) -> M + 'a,
+    density: Density,
+) -> Element<'a, M> {
+    select_inner(look, name, hint.map(str::to_string), options, selected, on_select, density, None)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn select_inner<'a, T: ToString + PartialEq + Clone + 'a, M: Clone + 'a>(
     look: Look,
     name: impl Into<String>,
+    hint: Option<String>,
     options: impl std::borrow::Borrow<[T]> + 'a,
     selected: Option<T>,
     on_select: impl Fn(T) -> M + 'a,
@@ -565,21 +609,25 @@ fn select_inner<'a, T: ToString + PartialEq + Clone + 'a, M: Clone + 'a>(
                 selected_background: Background::Color(if look.high_contrast() { c.hover } else { c.selected }),
             }
         });
+    let control = match &hint {
+        Some(hint) => control.placeholder(hint.clone()),
+        None => control,
+    };
     let control = match menu {
         Some((opened, closed)) => control.on_open(opened).on_close(closed),
         None => control,
     };
-    a11y::menu::attach(focusable(look, control, true, radius::MEDIUM), name.into(), None, choices, selected, on_select)
+    a11y::menu::attach(focusable(look, control, true, radius::MEDIUM), name.into(), hint, choices, selected, on_select)
 }
 
 // ---------- Choices ----------
 
 /// A 16 px checkbox; use it in forms that are confirmed later.
-pub fn checkbox<'a, M: 'a>(look: Look, label: &'a str, checked: bool, on_toggle: Option<impl Fn(bool) -> M + 'a>) -> Element<'a, M> {
+pub fn checkbox<'a, M: 'a>(look: Look, label: &str, checked: bool, on_toggle: Option<impl Fn(bool) -> M + 'a>) -> Element<'a, M> {
     let c = look.color;
     let enabled = on_toggle.is_some();
     let control = iced_checkbox(checked)
-        .label(label)
+        .label(label.to_string())
         .on_toggle_maybe(on_toggle)
         .size(16)
         .spacing(8)
@@ -641,11 +689,11 @@ where
 }
 
 /// A switch that acts at once, such as showing a grid. Height 18 px.
-pub fn switch<'a, M: 'a>(look: Look, label: &'a str, on: bool, on_toggle: Option<impl Fn(bool) -> M + 'a>) -> Element<'a, M> {
+pub fn switch<'a, M: 'a>(look: Look, label: &str, on: bool, on_toggle: Option<impl Fn(bool) -> M + 'a>) -> Element<'a, M> {
     let c = look.color;
     let enabled = on_toggle.is_some();
     let control = iced_toggler(on)
-        .label(label)
+        .label(label.to_string())
         .on_toggle_maybe(on_toggle)
         .size(18)
         .spacing(8)
@@ -682,7 +730,14 @@ pub fn slider<'a, M: Clone + 'a>(look: Look, range: std::ops::RangeInclusive<f32
 /// A [`slider`] that says what it sets: `name` is what a screen reader and a command read.
 pub fn slider_named<'a, M: Clone + 'a>(look: Look, name: &str, range: std::ops::RangeInclusive<f32>, value: f32, on_change: impl Fn(f32) -> M + 'a, value_label: String) -> Element<'a, M> {
     let c = look.color;
-    let control = iced_slider(range, value, on_change).style(move |_, _| iced_slider::Style {
+    let node = Node::new(Role::Slider, name).value(value_label.clone());
+    a11y::node(row![slider_track(look, range, 1.0, value, on_change), text(value_label).size(look.text.body).font(fonts::MONO).color(c.text)].spacing(8).align_y(Alignment::Center), node)
+}
+
+/// The track of a slider with its knob, which goes in steps of `step`.
+pub(crate) fn slider_track<'a, M: Clone + 'a>(look: Look, range: std::ops::RangeInclusive<f32>, step: f32, value: f32, on_change: impl Fn(f32) -> M + 'a) -> Element<'a, M> {
+    let c = look.color;
+    iced_slider(range, value, on_change).step(step).style(move |_, _| iced_slider::Style {
         rail: iced_slider::Rail {
             backgrounds: (Background::Color(c.accent), Background::Color(c.border_strong)),
             width: 4.0,
@@ -694,9 +749,8 @@ pub fn slider_named<'a, M: Clone + 'a>(look: Look, name: &str, range: std::ops::
             border_width: 2.0,
             border_color: c.accent,
         },
-    });
-    let node = Node::new(Role::Slider, name).value(value_label.clone());
-    a11y::node(row![control, text(value_label).size(look.text.body).font(fonts::MONO).color(c.text)].spacing(8).align_y(Alignment::Center), node)
+    })
+    .into()
 }
 
 /// A 6 px progress bar in `accent`.
@@ -874,13 +928,13 @@ pub fn section_header<'a, M: 'a>(look: Look, arrow: &'static str, title: &str) -
 
 /// A property row of 28 px: label in 40% of the width, value in the rest. The
 /// row grows when the value shows an error message below its field.
-pub fn property_row<'a, M: 'a>(look: Look, label: &'a str, value: Element<'a, M>) -> Element<'a, M> {
+pub fn property_row<'a, M: 'a>(look: Look, label: &str, value: Element<'a, M>) -> Element<'a, M> {
     // The label sits in the first 28 px; the value is centred in at least 28 px,
     // so a field with an error message below it keeps its label beside the field.
     let value = a11y::named(value, Role::Label, label);
     container(
         row![
-            container(secondary(look, label)).width(Length::FillPortion(2)).height(look.text.row).align_y(Vertical::Center),
+            container(secondary(look, label.to_string())).width(Length::FillPortion(2)).height(look.text.row).align_y(Vertical::Center),
             container(row![Space::new().width(1).height(look.text.row), container(value).width(Length::Fill)].align_y(Alignment::Center)).width(Length::FillPortion(3)),
         ]
         .spacing(8)

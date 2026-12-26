@@ -85,6 +85,7 @@ pub(crate) fn hooks() -> Hooks {
 pub fn install() {
     suite_app::version::set(env!("CARGO_PKG_VERSION"));
     hooks::register(hooks());
+    suite_read::install();
 }
 
 /// The tests of the core and the products run without `main`: the hooks are filled in before

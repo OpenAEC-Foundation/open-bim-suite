@@ -2,6 +2,8 @@
 //! railing.
 
 use super::*;
+use i_overlay::core::{fill_rule::FillRule, overlay_rule::OverlayRule};
+use i_overlay::float::single::SingleFloatOverlay;
 
 /// Where the treads of a stair lie in plan.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -21,7 +23,8 @@ pub enum StairShape {
     /// long, measured from the outer edge.
     Spiral { centre: DVec2, foot: DVec2, width: f64, turn: f64 },
     /// Within an outline: the outline is cut into treads across the way it climbs, from `foot`
-    /// to `head`. What of the outline lies before the foot or past the head is left out.
+    /// to `head`. What of the outline lies before the foot or past the head is left out. Where the
+    /// outline turns inwards a tread may be in parts, all as high.
     Outline { outline: Vec<DVec2>, foot: DVec2, head: DVec2 },
 }
 
@@ -269,14 +272,18 @@ pub(super) fn stair_steps(risers: usize, shape: &StairShape) -> Result<Vec<(Vec<
                 return Err(Refusal::NotPositive);
             }
             let ring = ccw(outline.clone());
+            let n = ring.len();
+            let inwards = (0..n).any(|i| (ring[(i + 1) % n] - ring[i]).perp_dot(ring[(i + 2) % n] - ring[(i + 1) % n]) < -LINEAR_TOLERANCE);
             let mut out = Vec::with_capacity(treads);
             for j in 0..treads {
                 // what of the outline lies between this tread's two riser lines
                 let (lo, hi) = (j as f64 * going, (j + 1) as f64 * going);
-                let strip = clip(&clip(&ring, *foot, dir, lo, true), *foot, dir, hi, false);
-                let area: f64 = (0..strip.len()).map(|i| strip[i].perp_dot(strip[(i + 1) % strip.len()])).sum::<f64>() / 2.0;
-                if strip.len() >= 3 && area > LINEAR_TOLERANCE * going {
-                    out.push((strip, j + 1, false));
+                let strips = if inwards { strips(&ring, *foot, dir, [lo, hi]) } else { vec![clip(&clip(&ring, *foot, dir, lo, true), *foot, dir, hi, false)] };
+                for strip in strips.into_iter().map(ccw) {
+                    let area: f64 = (0..strip.len()).map(|i| strip[i].perp_dot(strip[(i + 1) % strip.len()])).sum::<f64>() / 2.0;
+                    if strip.len() >= 3 && area > LINEAR_TOLERANCE * going {
+                        out.push((strip, j + 1, false));
+                    }
                 }
             }
             if out.is_empty() {
@@ -285,6 +292,24 @@ pub(super) fn stair_steps(risers: usize, shape: &StairShape) -> Result<Vec<(Vec<
             Ok(out)
         }
     }
+}
+
+/// The parts of `ring`, one that turns inwards, between the lines across `dir` at `between` along
+/// it from `origin`. They are cut a tolerance within the lines and then taken onto them, so an
+/// edge that lies on a line does not leave two parts hanging together by a thread.
+fn strips(ring: &[DVec2], origin: DVec2, dir: DVec2, between: [f64; 2]) -> Vec<Vec<DVec2>> {
+    let far = ring.iter().map(|p| p.distance(origin)).fold(1.0, f64::max) * 2.0;
+    let corner = |at: f64, side: f64| (origin + dir * at + dir.perp() * (side * far)).to_array();
+    let [lo, hi] = [between[0] + LINEAR_TOLERANCE, between[1] - LINEAR_TOLERANCE];
+    let strip = vec![vec![vec![corner(lo, -1.0), corner(hi, -1.0), corner(hi, 1.0), corner(lo, 1.0)]]];
+    let onto = |p: [f64; 2]| {
+        let p = DVec2::from_array(p);
+        let at = (p - origin).dot(dir);
+        let near = [(lo, between[0]), (hi, between[1])].into_iter().find(|(cut, _)| (at - cut).abs() < LINEAR_TOLERANCE / 2.0);
+        near.map_or(p, |(_, line)| p + dir * (line - at))
+    };
+    let whole = vec![vec![ring.iter().map(|p| p.to_array()).collect::<Vec<_>>()]];
+    whole.overlay(&strip, OverlayRule::Intersect, FillRule::EvenOdd).into_iter().filter_map(|shape| shape.into_iter().next()).map(|r| r.into_iter().map(onto).collect()).collect()
 }
 
 /// `ring` cut by the line across `dir` at `at` along it from `origin`: what lies past it

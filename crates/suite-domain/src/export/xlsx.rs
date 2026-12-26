@@ -141,7 +141,7 @@ fn number_of(value: &str) -> Option<f64> {
     if !digits.starts_with(|c: char| c.is_ascii_digit()) || !digits.ends_with(|c: char| c.is_ascii_digit()) {
         return None;
     }
-    plain.replace(',', ".").parse::<f64>().ok().filter(|n| n.is_finite())
+    crate::document::typed_number(plain)
 }
 
 fn escape(text: &str) -> String {

@@ -162,25 +162,11 @@ fn along(points: &[DVec3], corners: &[usize], normal: DVec3) -> Option<Sweep> {
     let y = normal.cross(x);
     let xy = |i: usize| {
         let v = points[pairs[i][0]];
-        (v.dot(x), v.dot(y))
+        glam::DVec2::new(v.dot(x), v.dot(y))
     };
-    for ring in loops.iter().skip(1) {
-        let (u, v) = xy(ring[0]);
-        let outer = &loops[0];
-        if outer
-            .iter()
-            .zip(outer.iter().cycle().skip(1))
-            .filter(|&(&a, &b)| {
-                let (ax, ay) = xy(a);
-                let (bx, by) = xy(b);
-                (ay > v) != (by > v) && u < ax + (bx - ax) * (v - ay) / (by - ay)
-            })
-            .count()
-            % 2
-            == 0
-        {
-            return None;
-        }
+    let [outer, inner @ ..] = &loops[..] else { return None };
+    if !inner.iter().all(|ring| bim_core::predicates::even_odd_by(outer.len(), |k| xy(outer[k]), xy(ring[0]))) {
+        return None;
     }
     Some(Sweep {
         normal,

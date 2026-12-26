@@ -207,11 +207,6 @@ fn comparison(f: &Facet, occurrence: &Occurrence, c: Check) -> Option<crate::Com
 }
 
 fn support(f: &Facet) -> Result<(), String> {
-    if let Facet::PartOf(p) = f {
-        if p.relation == Some(openbim_ids::Relation::VoidsElementFillsElement) {
-            return Err("Combined void/fill partOf traversal is not yet supported".into());
-        }
-    }
     let values: Vec<&Value> = match f {
         Facet::Entity(e) => std::iter::once(&e.name)
             .chain(e.predefined_type.iter())
@@ -291,21 +286,21 @@ fn check(g: &Graph, n: &Node, f: &Facet) -> Result<Check, String> {
             for (i, name) in names.iter().enumerate() {
                 if matches(&a.name, name)? {
                     if let Some(v) = n.attrs.get(i) {
-                        if !matches!(v, A::Null) {
+                        if !says_nothing(v) {
                             present = true;
                             actual.extend(text(v));
                             if let A::EntityRef(id) = v {
                                 if !g.nodes.contains_key(id) {
                                     return Err("Dangling attribute reference".into());
                                 }
-                                if a.value.is_none() {
-                                    ok = true;
-                                } else {
-                                    return Err(
-                                        "Reference attribute value matching is unsupported".into(),
-                                    );
-                                }
-                            } else {
+                                // an object is there, and has no value to match
+                                ok |= a.value.is_none();
+                            } else if matches!(v, A::List(_) | A::Typed { .. }) {
+                                // so are a list and a value of one type or another; the standard
+                                // lets no value match them
+                                ok |= a.value.is_none();
+                            } else if !matches!(v, A::Derived) {
+                                // (what is derived is not in the file: it never passes)
                                 ok |= value_matches(&a.value, v)?;
                             }
                         }
@@ -318,10 +313,22 @@ fn check(g: &Graph, n: &Node, f: &Facet) -> Result<Check, String> {
         Facet::Material(m) => material(g, n, &m.value),
         Facet::Classification(c) => classification(g, n, c),
         Facet::PartOf(p) => {
-            if p.relation == Some(openbim_ids::Relation::VoidsElementFillsElement) {
-                return Err("Combined void/fill partOf traversal is not yet supported".into());
-            }
+            use openbim_ids::Relation;
             ensure_acyclic_parents(g, n.id)?;
+            // a door fills an opening, which voids a wall: the door is part of the wall, and an
+            // opening is not by this relation
+            if p.relation == Some(Relation::VoidsElementFillsElement) {
+                let up = |id: u32, by: &'static str| g.parents.get(&id).into_iter().flatten().filter(move |(relation, _)| relation == by).map(|(_, parent)| *parent);
+                let mut present = false;
+                for host in up(n.id, "IFCRELFILLSELEMENT").flat_map(|opening| up(opening, "IFCRELVOIDSELEMENT")) {
+                    present = true;
+                    if entity(g, g.nodes.get(&host).ok_or("Dangling partOf reference")?, &p.entity)? {
+                        return Ok(Check::new(true, true));
+                    }
+                }
+                return Ok(Check::new(present, false));
+            }
+            let contained = Relation::ContainedInSpatialStructure.as_str();
             let mut queue = vec![n.id];
             let mut seen = HashSet::new();
             let mut present = false;
@@ -332,8 +339,14 @@ fn check(g: &Graph, n: &Node, f: &Facet) -> Result<Check, String> {
                 if seen.len() > 100_000 {
                     return Err("partOf traversal exceeds limit".into());
                 }
-                for (relation, parent) in g.parents.get(&id).into_iter().flatten() {
+                let parents = g.parents.get(&id).map(Vec::as_slice).unwrap_or_default();
+                // a part that is in no space or storey by itself is where its whole is
+                let where_its_whole_is = !present && p.relation == Some(Relation::ContainedInSpatialStructure) && !parents.iter().any(|(relation, _)| relation == contained);
+                for (relation, parent) in parents {
                     if p.relation.is_some_and(|r| r.as_str() != relation) {
+                        if where_its_whole_is && relation != "IFCRELASSIGNSTOGROUP" {
+                            queue.push(*parent);
+                        }
                         continue;
                     }
                     present = true;
@@ -423,6 +436,7 @@ fn property(g: &Graph, n: &Node, p: &openbim_ids::Property) -> Result<Check, Str
             "IFCQUANTITYWEIGHT" => ("WeightValue", Some("IFCMASSMEASURE")),
             "IFCQUANTITYTIME" => ("TimeValue", Some("IFCTIMEMEASURE")),
             "IFCQUANTITYCOUNT" => ("CountValue", Some("IFCCOUNTMEASURE")),
+            "IFCQUANTITYNUMBER" => ("NumberValue", Some("IFCNUMERICMEASURE")),
             _ => {
                 return Err(format!(
                     "Property representation {} is not yet supported",
@@ -462,7 +476,7 @@ fn property(g: &Graph, n: &Node, p: &openbim_ids::Property) -> Result<Check, Str
                 candidates.extend(v);
             }
         }
-        candidates.retain(|a| !matches!(a, A::Null));
+        candidates.retain(|a| !says_nothing(a));
         present |= !candidates.is_empty();
         if candidates.is_empty() {
             ok = false;
@@ -499,6 +513,16 @@ fn property(g: &Graph, n: &Node, p: &openbim_ids::Property) -> Result<Check, Str
         ok &= any;
     }
     Ok(Check { present, matches: present && ok, actual })
+}
+/// Whether a value counts as not given: none, an empty text or an empty list.
+fn says_nothing(a: &A) -> bool {
+    match a {
+        A::Null => true,
+        A::String(s) => s.is_empty(),
+        A::List(v) => v.is_empty(),
+        A::Typed { value, .. } => says_nothing(value),
+        _ => false,
+    }
 }
 fn material(g: &Graph, n: &Node, expected: &Option<Value>) -> Result<Check, String> {
     let mut ids = vec![];
@@ -606,14 +630,24 @@ fn normalize(g: &Graph, prop: &Node, a: &A, dtype: &str) -> Result<A, String> {
     use ifc_lite_core::{measure_unit, MeasureUnit};
     match measure_unit(dtype) {
         Some(MeasureUnit::Typed { unit_type, .. }) => {
-            if unit_type == "THERMODYNAMICTEMPERATUREUNIT" {
-                return Err("Temperature offset normalization is not yet supported".into());
-            }
             let explicit = g.refs(prop, "Unit");
             let id = explicit
                 .first()
                 .or_else(|| g.project_units.get(unit_type))
                 .ok_or_else(|| format!("No unambiguous declared {unit_type} for normalization"))?;
+            if unit_type == "THERMODYNAMICTEMPERATUREUNIT" {
+                // kelvin, or degrees with a zero of their own
+                let unit = g.nodes.get(id).ok_or("Unresolved IFC unit")?;
+                let zero = match g.attr(unit, "Name").and_then(text).as_deref() {
+                    Some("DEGREE_CELSIUS") if unit.kind == "IFCSIUNIT" => 273.15,
+                    Some("KELVIN") if unit.kind == "IFCSIUNIT" => 0.0,
+                    _ => return Err("Temperatures in another unit than kelvin or degrees Celsius are not yet supported".into()),
+                };
+                if g.attr(unit, "Prefix").is_some_and(|p| !matches!(p, A::Null)) {
+                    return Err("Temperature units with a prefix are not yet supported".into());
+                }
+                return Ok(A::Float(a.as_float().filter(|v| v.is_finite()).ok_or("Measure value is not numeric")? + zero));
+            }
             let (kind, scale) = g.units.get(id).ok_or("Unresolved IFC unit")?;
             if kind != unit_type {
                 return Err("Property unit type does not match its value type".into());

@@ -92,10 +92,8 @@ pub fn unproject_param(s: f32, wa: f32, wb: f32) -> f32 {
 
 /// The parameter of the point of segment `a`-`b` nearest `p`, and its distance.
 pub fn nearest_on_segment(p: Vec2, a: Vec2, b: Vec2) -> (f32, f32) {
-    let d = b - a;
-    let len2 = d.length_squared();
-    let s = if len2 > 0.0 { ((p - a).dot(d) / len2).clamp(0.0, 1.0) } else { 0.0 };
-    (s, p.distance(a + d * s))
+    let s = bim_core::predicates::along_segment(p, a, b) as f32;
+    (s, p.distance(a + (b - a) * s))
 }
 
 /// The camera and viewport a pick is made in.

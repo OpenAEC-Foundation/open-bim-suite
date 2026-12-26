@@ -313,7 +313,8 @@ pub impl App {
             let label = if e.reinforcement.is_some() { l.text("Wapening verwijderen", "Remove reinforcement") } else { l.text("Wapening", "Reinforcement") };
             rows = rows.push(a11y::named(button(text(label).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::Reinforce(e.reinforcement.is_none())), a11y::Role::Button, label));
             if let (Some(r), Some(Ok(bars))) = (&e.reinforcement, bars_of(&self.modeller.model, e)) {
-                let weight: f64 = bars.iter().map(|b| b.weight()).sum();
+                let rules = self.document.bar_rules().in_concrete(e.grade.as_deref());
+                let weight: f64 = bars.iter().map(|b| b.made_weight(&rules)).sum();
                 rows = rows
                     .push(prop_row(p, l.text("Wapening", "Reinforcement").to_string(), format!("{} · {weight:.0} kg", bars_text(r))))
                     .push(field(l.text("Dekking (m)", "Cover (m)"), F::Cover));
@@ -380,7 +381,8 @@ pub impl App {
             rows = rows.push(a11y::named(button(text(label).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::Reinforce(e.nets.is_none())), a11y::Role::Button, label));
             rows = rows.push(self.area_list(e, p, l));
             if let (Some(n), Some(Ok(bars))) = (&e.nets, bars_of(&self.modeller.model, e)) {
-                let weight: f64 = bars.iter().map(|b| b.weight()).sum();
+                let rules = self.document.bar_rules().in_concrete(e.grade.as_deref());
+                let weight: f64 = bars.iter().map(|b| b.made_weight(&rules)).sum();
                 let holed = wall_of(e).is_some() && !self.modeller.model.openings_of(e.id).is_empty();
                 let press = |label: String, message: Message| a11y::named(button(text(label.clone()).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(message), a11y::Role::Button, label);
                 let equal = self.equal_walls(e).len();
@@ -601,8 +603,9 @@ pub impl App {
             if let Some(row) = self.join_alike_row(c, p, l) {
                 rows = rows.push(row);
             }
-            // walls may be kept apart by a joint, as prefab elements are
-            if matches!(c.kind, ConnectionKind::Butt | ConnectionKind::Mitre) && c.members().all(|id| self.modeller.model.get(id).is_some_and(|e| e.shape.is_wall())) {
+            // walls and slabs may be kept apart by a joint, as prefab elements are
+            let all = |of: fn(&bim_core::Element) -> bool| c.members().all(|id| self.modeller.model.get(id).is_some_and(of));
+            if matches!(c.kind, ConnectionKind::Butt | ConnectionKind::Mitre) && all(|e| e.base() == bim_core::BaseKind::Planar) {
                 let set = |label: &'static str, on: bool, message: Message| {
                     a11y::named(button(text(label).size(12)).padding([3, 10]).style(move |_, s| if on { p.primary_button(s) } else { p.row_button(s) }).on_press(message), a11y::Role::Button, label)
                 };
@@ -617,7 +620,7 @@ pub impl App {
                 if gap.is_some() {
                     rows = rows.push(field(l.text("Voegbreedte (m)", "Gap width (m)"), F::JoinGap));
                     rows = rows.push(row![set(l.text("Gevuld", "Filled"), !c.line.open, Message::JoinFilled(true)), set(l.text("Open", "Left open"), c.line.open, Message::JoinFilled(false))].spacing(6));
-                    if c.finish() == bim_core::EdgeFinish::Square {
+                    if c.finish() == bim_core::EdgeFinish::Square && all(|e| e.shape.is_wall()) {
                         rows = rows.push(text(l.text("Eind van de wand die stopt", "End of the wall that stops")).size(12).color(p.text_secondary)).push(
                             row![
                                 set(l.text("Evenwijdig aan de andere", "Parallel to the other"), !c.line.square_end, Message::JoinSquareEnd(false)),

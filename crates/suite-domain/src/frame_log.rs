@@ -31,10 +31,19 @@ struct Log {
     since: Mutex<(Instant, String)>,
 }
 
+fn flag() -> &'static AtomicBool {
+    static ON: OnceLock<AtomicBool> = OnceLock::new();
+    ON.get_or_init(|| AtomicBool::new(std::env::var_os("O3V_FRAME_LOG").is_some()))
+}
+
 /// Whether the log is on.
 pub fn on() -> bool {
-    static ON: OnceLock<AtomicBool> = OnceLock::new();
-    ON.get_or_init(|| AtomicBool::new(std::env::var_os("O3V_FRAME_LOG").is_some())).load(Ordering::Relaxed)
+    flag().load(Ordering::Relaxed)
+}
+
+/// Switches the log on, as the variable does.
+pub fn switch_on() {
+    flag().store(true, Ordering::Relaxed);
 }
 
 /// `O3V_FRAME_LOG=spin`: the view moves by itself on every frame, to and fro, so that the log

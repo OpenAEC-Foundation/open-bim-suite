@@ -73,6 +73,89 @@ pub fn mutations_n(data: &[u8], rounds: u64) -> Vec<(String, Vec<u8>)> {
     out
 }
 
+/// How many places a file is cut off at by [`harm`].
+pub const CUTS: usize = 24;
+
+/// The `k`-th damaged variant of a file: first it is cut off at [`CUTS`] places, then bytes change,
+/// numbers become the largest there are (a count or an offset that claims too much), and pieces go
+/// missing or come twice. The numbers of a text are written out, those of other files are bytes.
+/// Without end, and the same for the same `k`, so a failure repeats.
+pub fn harm(data: &[u8], k: usize) -> (String, Vec<u8>) {
+    let len = data.len();
+    if k < CUTS || len == 0 {
+        let cut = (len * k / CUTS + k % 7).min(len.saturating_sub(1));
+        return (format!("cut off at {cut}"), data[..cut.min(len)].to_vec());
+    }
+    let mut rng = Rng(0x9E37_79B9_7F4A_7C15 ^ (k as u64).wrapping_mul(0x2545_F491_4F6C_DD1D));
+    for _ in 0..4 {
+        rng.next();
+    }
+    let mut out = data.to_vec();
+    let text = !data[..len.min(1024)].contains(&0);
+    // sizes and counts are usually near the beginning
+    let near = |rng: &mut Rng| if rng.below(3) == 0 { rng.below(len.min(256)) } else { rng.below(len) };
+    let what = match (k % 8, text) {
+        (0, _) => {
+            for _ in 0..1 + rng.below(8) {
+                let at = near(&mut rng);
+                out[at] = rng.next() as u8;
+            }
+            "other bytes".to_string()
+        }
+        (1, _) => {
+            let at = near(&mut rng);
+            let end = (at + 1 + rng.below(64)).min(len);
+            let with = [0, 0xFF, b' ', b'9'][rng.below(4)];
+            out[at..end].fill(with);
+            format!("{with:#x} from {at} to {end}")
+        }
+        (2, _) => {
+            let at = near(&mut rng);
+            let end = (at + 1 + rng.below(len / 4 + 1)).min(len);
+            out.drain(at..end);
+            format!("without {at} to {end}")
+        }
+        (3, _) => {
+            let at = near(&mut rng);
+            let end = (at + 1 + rng.below(len / 4 + 1)).min(len);
+            let to = near(&mut rng);
+            out.splice(to..to, data[at..end].iter().copied());
+            format!("{at} to {end} again at {to}")
+        }
+        (_, true) => {
+            // the next number
+            let at = near(&mut rng);
+            let digit = |b: &u8| b.is_ascii_digit() || matches!(b, b'.' | b'-' | b'+');
+            let from = data[at..].iter().position(digit).map_or(at, |n| at + n);
+            let to = from + data[from..].iter().take_while(|b| digit(b)).count();
+            let with = ["4294967295", "2147483647", "-1", "0", "99999999999999999999", "1e308", "nan", "268435456", "-2147483648", "1e-300", "9223372036854775807", "65535"][rng.below(12)];
+            out.splice(from..to, with.bytes());
+            format!("{with} at {from}")
+        }
+        (kind, false) => {
+            // whole numbers stand at an even place
+            let at = near(&mut rng) & if rng.below(4) == 0 { !0 } else { !1 };
+            let with: Vec<u8> = match kind {
+                4 | 5 => [u32::MAX, i32::MAX as u32, 1 << 31, 1 << 28, 0, 0x00FF_FFFF, u32::MAX / 12 + 1, 1 << 24][rng.below(8)].to_le_bytes().to_vec(),
+                6 => [u16::MAX, i16::MAX as u16, 0][rng.below(3)].to_le_bytes().to_vec(),
+                _ => match rng.below(6) {
+                    0 => u64::MAX.to_le_bytes().to_vec(),
+                    1 => i64::MAX.to_le_bytes().to_vec(),
+                    2 => (1u64 << 40).to_le_bytes().to_vec(),
+                    3 => f64::NAN.to_le_bytes().to_vec(),
+                    4 => 1e300f64.to_le_bytes().to_vec(),
+                    _ => f32::INFINITY.to_le_bytes().to_vec(),
+                },
+            };
+            for (n, b) in with.iter().enumerate().filter(|(n, _)| at + n < len) {
+                out[at + n] = *b;
+            }
+            format!("{with:02x?} at {at}")
+        }
+    };
+    (what, out)
+}
+
 thread_local! {
     /// Where the last panic of this thread was, while `catch` runs.
     static PLACE: RefCell<Option<String>> = const { RefCell::new(None) };

@@ -39,16 +39,23 @@ pub struct Gis {
     pub fetching: bool,
     /// What the last search or fetch came to.
     pub note: Option<Note>,
+    /// The sections of the GIS and Geotechnics tabs that are folded, by their names.
+    pub folded: std::collections::BTreeSet<&'static str>,
 }
+
+/// The section with where the maps and heights come from: folded until it is asked for.
+pub const SOURCES: &str = "sources";
 
 impl Default for Gis {
     fn default() -> Self {
-        Gis { query: String::new(), searching: false, found: None, place: None, zero: None, zero_level: None, fetched: Vec::new(), terrain: Default::default(), map: Default::default(), geo: Default::default(), radius: RADII[1], layers: [true; bim_gis::pdok::Layer::COUNT], fetching: false, note: None }
+        Gis { query: String::new(), searching: false, found: None, place: None, zero: None, zero_level: None, fetched: Vec::new(), terrain: Default::default(), map: Default::default(), geo: Default::default(), radius: RADII[1], layers: [true; bim_gis::pdok::Layer::COUNT], fetching: false, note: None, folded: [SOURCES].into() }
     }
 }
 
 #[derive(Debug, Clone)]
 pub enum Message {
+    /// Fold a section of the tab, or open it.
+    Fold(&'static str),
     Query(String),
     Search,
     Found(Result<Vec<Place>, String>),

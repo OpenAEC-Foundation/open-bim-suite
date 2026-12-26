@@ -54,7 +54,7 @@ impl App {
     /// (pdf, svg, dxf, dwg, png, ifccad). How many bytes were written. For the remote control.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn export_shown_to(&mut self, path: &std::path::Path) -> Result<usize, String> {
-        let extension = path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
+        let extension = crate::loaders::extension(path);
         let format = match extension.as_str() {
             "pdf" => DrawingFormat::Pdf,
             "svg" => DrawingFormat::Svg,
@@ -161,7 +161,7 @@ impl App {
 /// the dialog), else the one `chosen` with the button. The browser has no dialog.
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn format_for(path: &std::path::Path, chosen: DrawingFormat) -> DrawingFormat {
-    let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let ext = crate::loaders::extension(path);
     // a drawing typed as `.ifcx`, as older exports were named, is an IFCCAD drawing too
     if ext == "ifcx" {
         return DrawingFormat::Ifccad;
@@ -172,12 +172,13 @@ pub(crate) fn format_for(path: &std::path::Path, chosen: DrawingFormat) -> Drawi
 /// Asks where the drawing goes, then writes it there on a worker thread.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn export_task(drawing: Drawing2d, format: DrawingFormat, folder: Option<PathBuf>) -> Task<Message> {
-    let mut dialog = rfd::AsyncFileDialog::new().set_title("Export").set_file_name(file_name(&drawing, format)).add_filter(format.name(), &[format.extension()]);
+    let mut dialog = crate::app::dialog_titled("Export").set_file_name(file_name(&drawing, format)).add_filter(format.name(), &[format.extension()]);
     if let Some(folder) = folder {
         dialog = dialog.set_directory(folder);
     }
-    Task::perform(
-        async move {
+    crate::app::ask(
+        dialog,
+        move |dialog| async move {
             let path = dialog.save_file().await?.path().to_path_buf();
             let format = format_for(&path, format);
             let (tx, rx) = iced::futures::channel::oneshot::channel();
@@ -204,28 +205,25 @@ pub fn booklet_task(drawings: Vec<Drawing2d>, title: String, folder: Option<Path
 
 #[cfg(not(target_arch = "wasm32"))]
 fn desktop_booklet(drawings: Vec<Drawing2d>, title: String, folder: Option<PathBuf>, destination: Option<(PathBuf, bool)>) -> Task<Message> {
-    let mut dialog = rfd::AsyncFileDialog::new().set_title("Export").set_file_name(format!("{title}.pdf")).add_filter("PDF", &["pdf"]);
+    let mut dialog = crate::app::dialog_titled("Export").set_file_name(format!("{title}.pdf")).add_filter("PDF", &["pdf"]);
     if let Some(folder) = folder {
         dialog = dialog.set_directory(folder);
     }
-    Task::perform(
-        async move {
-            let (path, overwrite) = match destination {
-                Some(to) => to,
-                None => (dialog.save_file().await?.path().to_path_buf(), true),
-            };
-            let (tx, rx) = iced::futures::channel::oneshot::channel();
-            std::thread::spawn(move || {
-                let start = Instant::now();
-                let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                let bytes = crate::export::pdf::book(&drawings, &title);
-                let written = crate::export::write_file(&path, overwrite, |out| out.write_all(&bytes)).map_err(|e| format!("Cannot export {name}: {e}"));
-                let _ = tx.send(written.map(|()| (path, start.elapsed().as_secs_f32())));
-            });
-            Some(rx.await.unwrap_or_else(|_| Err("export thread stopped".to_string())))
-        },
-        Message::Exported,
-    )
+    let write = move |path: PathBuf, overwrite: bool| async move {
+        let (tx, rx) = iced::futures::channel::oneshot::channel();
+        std::thread::spawn(move || {
+            let start = Instant::now();
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let bytes = crate::export::pdf::book(&drawings, &title);
+            let written = crate::export::write_file(&path, overwrite, |out| out.write_all(&bytes)).map_err(|e| format!("Cannot export {name}: {e}"));
+            let _ = tx.send(written.map(|()| (path, start.elapsed().as_secs_f32())));
+        });
+        Some(rx.await.unwrap_or_else(|_| Err("export thread stopped".to_string())))
+    };
+    match destination {
+        Some((path, overwrite)) => Task::perform(write(path, overwrite), Message::Exported),
+        None => crate::app::ask(dialog, move |dialog| async move { write(dialog.save_file().await?.path().to_path_buf(), true).await }, Message::Exported),
+    }
 }
 
 /// The browser has no save dialog: the booklet goes to the downloads.

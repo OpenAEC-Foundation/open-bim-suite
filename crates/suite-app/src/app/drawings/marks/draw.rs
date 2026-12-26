@@ -100,6 +100,11 @@ pub(crate) fn draw_interval_px(frame: &mut Frame, a: Point, b: Point, witnesses:
     let (a2, b2) = (off(a, look.offset), off(b, look.offset));
     // on past its ends as its style says, and under a figure that was moved off it
     let content = style.figure(length);
+    // nothing of one far beside the frame: on a sheet zoomed in that is most of them
+    let round = look.size * (content.chars().count() as f32 * 1.2 + 3.0) + look.shift.abs() + look.paper * (style.extension + style.tick_size + style.overshoot.abs() + style.gap.abs() + style.label_gap.abs()) as f32;
+    if !crate::typeface::near_frame(frame, &[a, b, witnesses[0], witnesses[1], a2, b2], round) {
+        return;
+    }
     let half = figure_half(&content, &look);
     let over = style.overshoot as f32 * look.paper;
     let middle = run / 2.0 + look.shift;
@@ -167,7 +172,7 @@ pub(crate) fn draw_interval_px(frame: &mut Frame, a: Point, b: Point, witnesses:
     }
     let (w, h) = (content.chars().count() as f32 * look.size * 0.6, look.size);
     let clear = nx.abs() * w / 2.0 + ny.abs() * h / 2.0 + look.paper * 0.0015;
-    crate::typeface::fill_text(frame, canvas::Text {
+    crate::typeface::fill_text_near(frame, canvas::Text {
         content,
         position: off(Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0), look.offset + clear),
         align_x: alignment::Horizontal::Center.into(),
@@ -181,22 +186,14 @@ pub(crate) fn draw_interval_px(frame: &mut Frame, a: Point, b: Point, witnesses:
 
 /// The regions and the masks drawn on a view: a region in a shade of the ink, a mask in the
 /// colour `behind`.
-pub(crate) fn draw_shape_fills(frame: &mut Frame, lines: &[[[f64; 2]; 2]], shapes: &[crate::document::Shape], ink: Color, behind: Color, to: &dyn Fn([f64; 2]) -> Option<Point>) {
+pub(crate) fn draw_shape_fills(pen: &mut dyn crate::pen::Pen, lines: &[[[f64; 2]; 2]], shapes: &[crate::document::Shape], ink: Color, behind: Color, to: &dyn Fn([f64; 2]) -> Option<Point>) {
     for shape in shapes.iter().filter(|s| s.kind.fills()) {
         let Some(lines) = lines.get(shape.run()) else { continue };
         let on: Vec<Point> = lines.iter().filter_map(|line| to(line[0])).collect();
         if on.len() < 3 || on.len() != lines.len() {
             continue;
         }
-        let outline = Path::new(|path| {
-            path.move_to(on[0]);
-            for q in &on[1..] {
-                path.line_to(*q);
-            }
-            path.close();
-        });
-        let color = if shape.kind == crate::document::ShapeKind::Mask { behind } else { Color { a: 0.32, ..ink } };
-        frame.fill(&outline, canvas::Fill { style: canvas::Style::Solid(color), rule: canvas::fill::Rule::EvenOdd });
+        pen.area(&[on], if shape.kind == crate::document::ShapeKind::Mask { behind } else { Color { a: 0.32, ..ink } });
     }
 }
 
@@ -224,6 +221,7 @@ pub(crate) fn draw_art(frame: &mut Frame, ops: &[crate::signs::Op], ink: Color, 
                 for op in &rest[..run] {
                     let Op::Line(a, b, ..) = op else { continue };
                     if let (Some(a), Some(b)) = (to(*a), to(*b)) {
+                        if !crate::typeface::near_frame(frame, &[a, b], width as f32 * px_per_mm) { continue; }
                         path.move_to(a);
                         path.line_to(b);
                     }
@@ -260,8 +258,17 @@ pub(crate) fn draw_art(frame: &mut Frame, ops: &[crate::signs::Op], ink: Color, 
     }
 }
 
-pub(super) fn curve_path(s: &crate::document::Shape, lines: &[[[f64;2];2]], crop: Option<([f64;2],[f64;2])>,
-    to: &dyn Fn([f64;2])->Option<Point>) -> Option<Path> {
+/// A circle or an arc of what is drawn as it lies on screen; none when its crop cuts it.
+struct Curve {
+    center: Point,
+    radius: f32,
+    /// Where an arc starts and how far it goes round (radians, the screen's y down); none for a
+    /// whole circle.
+    arc: Option<(f32, f32)>,
+}
+
+fn curve_of(s: &crate::document::Shape, lines: &[[[f64;2];2]], crop: Option<([f64;2],[f64;2])>,
+    to: &dyn Fn([f64;2])->Option<Point>) -> Option<Curve> {
     use crate::document::{Circular, ShapeKind};
     if !matches!(s.kind, ShapeKind::Circle|ShapeKind::Arc) { return None; }
     let edges = lines.get(s.run())?;
@@ -271,40 +278,54 @@ pub(super) fn curve_path(s: &crate::document::Shape, lines: &[[[f64;2];2]], crop
     let curve = Circular::from_edges(edges)?;
     let center = to(curve.center)?;
     let first = to(curve.point(0.))?;
-    let radius = first.distance(center);
-    if s.kind == ShapeKind::Circle { return Some(Path::circle(center,radius)); }
-    let start = (first.y-center.y).atan2(first.x-center.x);
-    let sweep = curve.sweep as f32;
+    let arc = (s.kind == ShapeKind::Arc).then(|| ((first.y-center.y).atan2(first.x-center.x), -curve.sweep as f32));
+    Some(Curve { center, radius: first.distance(center), arc })
+}
+
+pub(super) fn curve_path(s: &crate::document::Shape, lines: &[[[f64;2];2]], crop: Option<([f64;2],[f64;2])>,
+    to: &dyn Fn([f64;2])->Option<Point>) -> Option<Path> {
+    let Curve { center, radius, arc } = curve_of(s, lines, crop, to)?;
+    let Some((start, sweep)) = arc else { return Some(Path::circle(center,radius)) };
     Some(Path::new(|b| b.arc(canvas::path::Arc {
-        center, radius, start_angle: iced::Radians(start), end_angle: iced::Radians(start-sweep)
+        center, radius, start_angle: iced::Radians(start), end_angle: iced::Radians(start+sweep)
     })))
 }
 
-pub(crate) fn draw_detail_lines(frame: &mut Frame, lines: &[[[f64; 2]; 2]], shapes: &[crate::document::Shape], pens: &[(std::ops::Range<usize>, [u8; 3], f64)], crop: Option<([f64; 2], [f64; 2])>, ink: Color, to: &dyn Fn([f64; 2]) -> Option<Point>, px_per_mm: f32) {
+/// The lines drawn on a view, each in its pen; a circle and an arc as round as the screen shows.
+pub(crate) fn draw_detail_lines(pen: &mut dyn crate::pen::Pen, lines: &[[[f64; 2]; 2]], shapes: &[crate::document::Shape], pens: &[(std::ops::Range<usize>, [u8; 3], f64)], crop: Option<([f64; 2], [f64; 2])>, ink: Color, to: &dyn Fn([f64; 2]) -> Option<Point>, px_per_mm: f32) {
     let mut draw = |range: std::ops::Range<usize>, color, width| {
         if range.is_empty() { return; }
-        let stroke = Stroke::default().with_color(color).with_width(width);
+        use crate::pen::Line;
         let mut curves = shapes.iter().skip_while(|s| s.first < range.start).peekable();
-        let path = Path::new(|p| {
-            let mut k=range.start;
-            while k < range.end.min(lines.len()) {
-                if let Some(s) = curves.next_if(|s| s.first == k) {
-                    if let Some(path) = curve_path(s,lines,crop,to).filter(|_| s.run().end<=range.end) {
-                        frame.stroke(&path,stroke.clone());
-                        k=s.run().end;
-                        continue;
+        let mut straight = Vec::new();
+        let mut k = range.start;
+        while k < range.end.min(lines.len()) {
+            if let Some(s) = curves.next_if(|s| s.first == k) {
+                if let Some(Curve { center, radius, arc }) = curve_of(s, lines, crop, to).filter(|_| s.run().end <= range.end) {
+                    match arc {
+                        None => pen.rings(&mut std::iter::once(center), radius, color, width),
+                        // in pieces that stand off it less than an eighth of a pixel
+                        Some((start, sweep)) => {
+                            let steps = (sweep.abs() * radius.max(1.0).sqrt()).ceil().clamp(4.0, 720.0) as usize;
+                            let at = |k: usize| {
+                                let (sin, cos) = (start + sweep * k as f32 / steps as f32).sin_cos();
+                                Point::new(center.x + radius * cos, center.y + radius * sin)
+                            };
+                            pen.lines(&mut (0..steps).map(|k| (at(k), at(k + 1))), Line::round(color, width));
+                        }
                     }
-                }
-                let [a,b]=lines[k];
-                k+=1;
-                let Some((a, b)) = crate::drawing2d::crop_segment(a, b, crop) else { continue };
-                if let (Some(a), Some(b)) = (to(a), to(b)) {
-                    p.move_to(a);
-                    p.line_to(b);
+                    k = s.run().end;
+                    continue;
                 }
             }
-        });
-        frame.stroke(&path, Stroke::default().with_color(color).with_width(width));
+            let [a, b] = lines[k];
+            k += 1;
+            let Some((a, b)) = crate::drawing2d::crop_segment(a, b, crop) else { continue };
+            if let (Some(a), Some(b)) = (to(a), to(b)) {
+                straight.push((a, b));
+            }
+        }
+        pen.lines(&mut straight.into_iter(), Line::plain(color, width));
     };
     let base = crate::pen::thin(crate::drawing2d::Pen::Detail.weight_mm() as f32 * px_per_mm);
     let mut start = 0;
@@ -560,6 +581,9 @@ pub(crate) fn clear_behind(pen: &mut dyn crate::pen::Pen, at: Point, note: &Note
 /// A text as [`draw_note`] draws it, set in the typeface its file names.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_paper_note(frame: &mut Frame, at: Point, note: &crate::document::Note, size: f32, color: Color, angle: f32) {
+    if !crate::typeface::may_show(frame, at, &note.text, size) {
+        return;
+    }
     let face = note.paper_face();
     let descent = face.baseline_to_bottom(&note.text, size);
     let (sin, cos) = angle.sin_cos();

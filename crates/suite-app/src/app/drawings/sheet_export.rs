@@ -285,12 +285,13 @@ impl App {
 /// Asks for the folder, then writes a file per sheet in it on a worker thread.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn each_task(drawings: Vec<Drawing2d>, format: DrawingFormat, folder: Option<PathBuf>) -> Task<Message> {
-    let mut dialog = rfd::AsyncFileDialog::new().set_title("Export sheets");
+    let mut dialog = crate::app::dialog_titled("Export sheets");
     if let Some(folder) = folder {
         dialog = dialog.set_directory(folder);
     }
-    Task::perform(
-        async move {
+    crate::app::ask(
+        dialog,
+        move |dialog| async move {
             let folder = dialog.pick_folder().await?.path().to_path_buf();
             let (tx, rx) = iced::futures::channel::oneshot::channel();
             std::thread::spawn(move || {

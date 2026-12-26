@@ -129,6 +129,13 @@ fn a_join_takes_its_type_from_the_library() {
     assert_eq!(stiffness(&app), (Some(18_000.0), Some(bim_core::Fixity::SemiRigid)));
     let _ = app.update(Message::ElementField(field, "".into()));
     assert_eq!(stiffness(&app), (None, Some(bim_core::Fixity::Rigid)));
+    // its pane says that a join of the model is as it is, and another's that none is
+    for (id, count) in [("steel.end-plate.m20-2x2", 0), ("steel.fin-plate.m20-3", 0)] {
+        assert_eq!(app.joins_like(app.library.connection_type(id).unwrap()), count, "{id} is of a stiffness or a plate of its own");
+    }
+    app.connection_update(ConnectionMessage::Pick("steel.end-plate.m20-2x2".into()));
+    app.connection_update(ConnectionMessage::Typed(Field::Stiffness, "".into()));
+    assert_eq!(app.joins_like(app.library.connection_type("steel.end-plate.m20-2x2").unwrap()), 1);
     // a key the library lacks, and a cut's type on a join of members, change nothing
     let _ = app.update(Message::JoinType("steel.no-such".into()));
     let _ = app.update(Message::JoinType("services.penetration".into()));

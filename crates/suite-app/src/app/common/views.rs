@@ -11,8 +11,8 @@ use crate::section::SectionBox;
 use crate::theme::Palette;
 use crate::viewport::camera::Camera;
 use iced::widget::text::Wrapping;
-use openaec_ui::design::a11y::action::button;
-use iced::widget::{column, container, row, scrollable, svg, text, Column};
+use openaec_ui::design::widgets as w;
+use iced::widget::{container, row, scrollable, text, Column};
 use iced::{Center, Element, Fill, Padding, Task};
 use openaec_ui::Language;
 use std::sync::Arc;
@@ -493,19 +493,24 @@ impl App {
         }
     }
 
-    /// The Views tab.
+    /// The head of a kind of view in the explorer: it opens and folds the list under it.
     pub fn view_group_header(&self, p: Palette, key: &'static str, label: &str) -> Element<'static, Message> {
-        let arrow = if self.collapsed_view_groups.contains(key) { "▸" } else { "▾" };
-        button(row![text(arrow).size(12), text(if key == "view-root" { label.to_owned() } else { label.to_uppercase() }).size(11).font(FONT_BOLD)].spacing(5).align_y(Center))
-            .padding([3, 7]).width(Fill).style(move |_, state| p.row_button(state))
-            .on_press(Message::ToggleViewGroup(key)).into()
+        let title = if key == "view-root" { label.to_owned() } else { label.to_uppercase() };
+        w::expander(p.look, &title, None, None, !self.collapsed_view_groups.contains(key), Message::ToggleViewGroup(key))
     }
 
+    /// The Views tab.
     pub fn views_body(&self, p: Palette, l: Language) -> Element<'static, Message> {
         if self.model.is_none() {
-            return text(l.text("Geen model geopend", "No model loaded")).size(12).color(p.text_muted).into();
+            return w::empty_note(p.look, l.text("Geen model geopend", "No model loaded"));
         }
         let document = &self.document;
+        // the head of a kind with the button that makes one of it, known by that kind
+        let head = |header: Element<'static, Message>, label: &str, on: bool, msg: Message| {
+            let new = l.text("Nieuw", "New");
+            let kind = if on { w::ButtonKind::Secondary } else { w::ButtonKind::Quiet };
+            row![container(header).width(Fill), w::button_named(p.look, new, &format!("{new}: {label}"), kind, w::Density::Compact, Some(crate::icons::ADD), Some(msg))].align_y(Center)
+        };
         let mut body = Column::new().spacing(1);
         body = body.push(self.view_group_header(p, "view-root", l.text("Weergaven", "Views")));
         if self.collapsed_view_groups.contains("view-root") { return body.into(); }
@@ -519,12 +524,7 @@ impl App {
                 PlanKind::StructuralUp => (l.text("Constructieve plattegronden, omhoog gezien", "Structural plans, looking up"), l.text("constructie omhoog", "structure up")),
             };
             let picking = self.views_picker == Some(kind);
-            let plus = svg(crate::icons::handle(crate::icons::ADD)).width(12).height(12).style(move |_, _| svg::Style { color: Some(p.accent) });
-            let new = button(row![plus, text(l.text("Nieuw", "New")).size(11).color(p.text)].spacing(4).align_y(Center))
-                .padding([2, 6])
-                .style(move |_, s| if picking { p.ribbon_button(true, s) } else { p.row_button(s) })
-                .on_press(Message::PickLevelFor((!picking).then_some(kind)));
-            body = body.push(row![container(self.view_group_header(p, kind.key(), label)).width(Fill), container(new).padding(Padding { top: 6.0, right: 4.0, bottom: 0.0, left: 0.0 })].align_y(iced::alignment::Vertical::Bottom));
+            body = body.push(head(self.view_group_header(p, kind.key(), label), label, picking, Message::PickLevelFor((!picking).then_some(kind))));
             if self.collapsed_view_groups.contains(kind.key()) { continue; }
             if picking {
                 body = self.level_picker(p, l, body, kind, word);
@@ -533,63 +533,28 @@ impl App {
             for level in document.levels().iter().rev() {
                 for plan in document.plans().iter().filter(|plan| plan.level == level.path && plan.kind == kind && !self.is_workshop_view(&plan.path) && self.assembly_of_view(&plan.path).is_none()) {
                     any = true;
-                    let active = self.active_plan.as_deref() == Some(plan.path.as_str());
-                    let name = text(plan.name.clone())
-                        .size(12)
-                        .color(if active { p.accent } else { p.text })
-                        .wrapping(Wrapping::WordOrGlyph)
-                        .width(Fill);
-                    let open = button(draggable(name, &plan.path))
-                        .padding([3, 6])
-                        .width(Fill)
-                        .style(move |_, s| if active { p.ribbon_button(true, s) } else { p.row_button(s) })
-                        .on_press(Message::OpenPlan(Arc::from(plan.path.as_str())));
-                    let close = svg(svg::Handle::from_memory(openaec_ui::icons::Icon::Close.bytes()))
-                        .width(12)
-                        .height(12)
-                        .style(move |_, _| svg::Style { color: Some(p.text_secondary) });
-                    let remove = button(close).padding(3).style(move |_, s| p.row_button(s)).on_press(Message::RemovePlan(Arc::from(plan.path.as_str())));
-                    // a plus lays it in the 3D view in full, where it is taken; a minus takes it out again
-                    let laid = self.projected.contains(plan.path.as_str());
-                    let project = button(text(if laid { "−" } else { "+" }).size(13).font(FONT_BOLD).color(if laid { p.accent } else { p.text_secondary }))
-                        .padding([2, 4])
-                        .style(move |_, s| if laid { p.ribbon_button(true, s) } else { p.row_button(s) })
-                        .on_press(Message::ProjectView(Arc::from(plan.path.as_str())));
-                    body = body.push(container(row![open, project, remove].spacing(4).align_y(Center)).padding(Padding { top: 0.0, right: 4.0, bottom: 0.0, left: 8.0 }));
+                    let path: Arc<str> = Arc::from(plan.path.as_str());
+                    let tools = vec![self.project_button(p, l, &path, &plan.name), crate::app::remove_button(p, l, &plan.name, Some(Message::RemovePlan(path.clone())))];
+                    body = body.push(self.view_row(p, &path, &plan.name, true, tools));
                 }
             }
             if !any && !picking {
                 let none = l.text("Nog geen. Nieuw maakt er een van een niveau.", "None yet. New makes one of a level.");
-                body = body.push(container(text(none).size(12).color(p.text_muted).wrapping(Wrapping::WordOrGlyph)).padding([2, 8]));
+                body = body.push(w::empty_note(p.look, none));
             }
         }
 
         // 3D views; New keeps what the 3D tab shows
-        let plus = svg(crate::icons::handle(crate::icons::ADD)).width(12).height(12).style(move |_, _| svg::Style { color: Some(p.accent) });
-        let new = button(row![plus, text(l.text("Nieuw", "New")).size(11).color(p.text)].spacing(4).align_y(Center))
-            .padding([2, 6])
-            .style(move |_, s| p.row_button(s))
-            .on_press(Message::NewView3d(l.text("3D-weergave", "3D view")));
-        let header = self.view_group_header(p, "3d", l.text("3D-weergaven", "3D views"));
-        body = body.push(row![container(header).width(Fill), container(new).padding(Padding { top: 6.0, right: 4.0, bottom: 0.0, left: 0.0 })].align_y(iced::alignment::Vertical::Bottom));
+        let label = l.text("3D-weergaven", "3D views");
+        body = body.push(head(self.view_group_header(p, "3d", label), label, false, Message::NewView3d(l.text("3D-weergave", "3D view"))));
         for view in document.views_3d().iter().filter(|_| !self.collapsed_view_groups.contains("3d")) {
-            let active = self.active_plan.as_deref() == Some(view.path.as_str());
-            let name = text(view.name.clone()).size(12).color(if active { p.accent } else { p.text }).wrapping(Wrapping::WordOrGlyph).width(Fill);
-            let open = button(name)
-                .padding([3, 6])
-                .width(Fill)
-                .style(move |_, s| if active { p.ribbon_button(true, s) } else { p.row_button(s) })
-                .on_press(Message::OpenPlan(Arc::from(view.path.as_str())));
-            let close = svg(svg::Handle::from_memory(openaec_ui::icons::Icon::Close.bytes()))
-                .width(12)
-                .height(12)
-                .style(move |_, _| svg::Style { color: Some(p.text_secondary) });
-            let remove = button(close).padding(3).style(move |_, s| p.row_button(s)).on_press(Message::RemoveView3d(Arc::from(view.path.as_str())));
-            body = body.push(container(row![open, remove].spacing(4).align_y(Center)).padding(Padding { top: 0.0, right: 4.0, bottom: 0.0, left: 8.0 }));
+            let path: Arc<str> = Arc::from(view.path.as_str());
+            let tools = vec![crate::app::remove_button(p, l, &view.name, Some(Message::RemoveView3d(path.clone())))];
+            body = body.push(self.view_row(p, &path, &view.name, false, tools));
         }
         if !self.collapsed_view_groups.contains("3d") && document.views_3d().is_empty() {
             let none = l.text("Nog geen. Nieuw legt vast wat het tabblad 3D toont.", "None yet. New keeps what the 3D tab shows.");
-            body = body.push(container(text(none).size(12).color(p.text_muted).wrapping(Wrapping::WordOrGlyph)).padding([2, 8]));
+            body = body.push(w::empty_note(p.look, none));
         }
 
         // sections, drawn on a sheet; elevations, the four at once
@@ -600,32 +565,20 @@ impl App {
                 SectionKind::Isometric => self.view_group_header(p, kind.key(), l.text("Isometrieën", "Isometric views")),
             });
             if self.collapsed_view_groups.contains(kind.key()) { continue; }
-            body = self.section_rows(p, body, kind);
+            body = self.section_rows(p, l, body, kind);
             body = body.push(match kind {
                 SectionKind::Section => {
                     let hint = l.text("Een doorsnede teken je op een blad: Doorsnede, dan twee punten op een plattegrond.", "Draw a section on a sheet: Section, then two points on a floor plan.");
-                    container(text(hint).size(11).color(p.text_muted).wrapping(Wrapping::WordOrGlyph)).padding([2, 8]).into()
+                    container(w::note(p.look, hint)).padding([2, 8]).into()
                 }
                 SectionKind::Isometric => {
-                    let plus = svg(crate::icons::handle(crate::icons::ADD)).width(12).height(12).style(move |_, _| svg::Style { color: Some(p.accent) });
-                    Element::from(
-                        button(row![plus, text(l.text("Isometrie maken", "Make an isometric view")).size(12).color(p.text)].spacing(6).align_y(Center))
-                            .padding([4, 8])
-                            .width(Fill)
-                            .style(move |_, s| p.row_button(s))
-                            .on_press(Message::NewIsometric(l.text("Isometrie", "Isometric"))),
-                    )
+                    let label = l.text("Isometrie maken", "Make an isometric view");
+                    crate::app::adding_row(p, label, label, None, Message::NewIsometric(l.text("Isometrie", "Isometric")))
                 }
                 SectionKind::Elevation => {
-                    let plus = svg(crate::icons::handle(crate::icons::ADD)).width(12).height(12).style(move |_, _| svg::Style { color: Some(p.accent) });
                     let names = [l.text("Aanzicht noord", "North elevation"), l.text("Aanzicht oost", "East elevation"), l.text("Aanzicht zuid", "South elevation"), l.text("Aanzicht west", "West elevation")];
-                    Element::from(
-                        button(row![plus, text(l.text("Vier aanzichten maken", "Make four elevations")).size(12).color(p.text)].spacing(6).align_y(Center))
-                            .padding([4, 8])
-                            .width(Fill)
-                            .style(move |_, s| p.row_button(s))
-                            .on_press(Message::MakeElevations(names)),
-                    )
+                    let label = l.text("Vier aanzichten maken", "Make four elevations");
+                    crate::app::adding_row(p, label, label, None, Message::MakeElevations(names))
                 }
             });
         }
@@ -635,19 +588,13 @@ impl App {
         if !assemblies.is_empty() {
             body = body.push(self.view_group_header(p, "assemblies", l.text("Assemblies", "Assemblies")));
             for of in assemblies.into_iter().filter(|_| !self.collapsed_view_groups.contains("assemblies")) {
-                body = body.push(container(text(of.title).size(12).font(FONT_BOLD).color(p.text)).padding(Padding { top: 4.0, right: 6.0, bottom: 2.0, left: 14.0 }));
+                body = body.push(container(text(of.title).size(p.look.text.body).font(FONT_BOLD).color(p.text)).padding(Padding { top: 4.0, right: 6.0, bottom: 2.0, left: 14.0 }));
                 let sheets = of.sheets.into_iter().map(|(path, name)| (path, name, true));
                 for (path, name, sheet) in sheets.chain(of.views.into_iter().map(|(path, name)| (path, name, false))) {
                     let active = if sheet { self.active_doc_sheet.as_deref() } else { self.active_plan.as_deref() } == Some(path.as_str());
-                    let label = text(name).size(12).color(if active { p.accent } else { p.text }).wrapping(Wrapping::WordOrGlyph).width(Fill);
-                    let label: Element<'_, Message> = if sheet { label.into() } else { draggable(label, &path) };
                     let at: Arc<str> = Arc::from(path.as_str());
-                    let open = button(label)
-                        .padding([3, 6])
-                        .width(Fill)
-                        .style(move |_, s| if active { p.ribbon_button(true, s) } else { p.row_button(s) })
-                        .on_press(if sheet { Message::OpenDocSheet(at) } else { Message::OpenPlan(at) });
-                    body = body.push(container(open).padding(Padding { top: 0.0, right: 4.0, bottom: 0.0, left: 16.0 }));
+                    let open = if sheet { w::list_row(p.look, &name, active, Some(Message::OpenDocSheet(at))) } else { self.view_row(p, &at, &name, true, Vec::new()) };
+                    body = body.push(container(open).padding(Padding { right: if sheet { 4.0 } else { 0.0 }, left: if sheet { 16.0 } else { 8.0 }, ..Padding::ZERO }));
                 }
             }
         }
@@ -658,29 +605,30 @@ impl App {
         scrollable(body.padding(Padding { top: 0.0, right: 4.0, bottom: 8.0, left: 0.0 })).height(Fill).spacing(4).into()
     }
 
+    /// The row of a view in a list: its name, which a click opens and, with `drags`, a press takes
+    /// to lay it on a sheet, and its buttons.
+    fn view_row<'a>(&self, p: Palette, path: &Arc<str>, name: &str, drags: bool, tools: Vec<Element<'a, Message>>) -> Element<'a, Message> {
+        let active = self.active_plan.as_deref() == Some(&**path);
+        let words = text(name.to_string()).size(p.look.text.body).font(if active { FONT_BOLD } else { crate::app::FONT }).color(p.text).wrapping(Wrapping::WordOrGlyph).width(Fill);
+        let words = if drags { draggable(words, path) } else { words.into() };
+        let open = w::content_row(p.look, name, words, active, Some(Message::OpenPlan(path.clone())));
+        container(row![open].extend(tools).spacing(4).align_y(Center)).padding(Padding { right: 4.0, left: 8.0, ..Padding::ZERO }).into()
+    }
+
+    /// The button that lays a view in the 3D view in full, where it is taken (a plus), and takes
+    /// it out again (a minus).
+    fn project_button<'a>(&self, p: Palette, l: Language, path: &Arc<str>, name: &str) -> Element<'a, Message> {
+        let laid = self.projected.contains(&**path);
+        w::toggle_chip_named(p.look, if laid { "−" } else { "+" }, &format!("{} · {name}", l.text("In 3D", "In 3D")), laid, Some(Message::ProjectView(path.clone())))
+    }
+
     /// The sections or the elevations of the document, to open (a click), drag onto a sheet or
     /// remove.
-    pub(crate) fn section_rows<'a>(&self, p: Palette, mut body: Column<'a, Message>, kind: SectionKind) -> Column<'a, Message> {
+    pub(crate) fn section_rows<'a>(&self, p: Palette, l: Language, mut body: Column<'a, Message>, kind: SectionKind) -> Column<'a, Message> {
         for section in self.document.sections().iter().filter(|s| s.kind == kind && self.assembly_of_view(&s.path).is_none()) {
-            let active = self.active_plan.as_deref() == Some(section.path.as_str());
-            let name = text(section.name.clone()).size(12).color(if active { p.accent } else { p.text }).wrapping(Wrapping::WordOrGlyph).width(Fill);
-            let open = button(draggable(name, &section.path))
-                .padding([3, 6])
-                .width(Fill)
-                .style(move |_, s| if active { p.ribbon_button(true, s) } else { p.row_button(s) })
-                .on_press(Message::OpenPlan(Arc::from(section.path.as_str())));
-            let close = svg(svg::Handle::from_memory(openaec_ui::icons::Icon::Close.bytes()))
-                .width(12)
-                .height(12)
-                .style(move |_, _| svg::Style { color: Some(p.text_secondary) });
-            let remove = button(close).padding(3).style(move |_, s| p.row_button(s)).on_press(Message::RemoveSection(Arc::from(section.path.as_str())));
-            // a plus lays it in the 3D view in full, where it is taken; a minus takes it out again
-            let laid = self.projected.contains(section.path.as_str());
-            let project = button(text(if laid { "−" } else { "+" }).size(13).font(FONT_BOLD).color(if laid { p.accent } else { p.text_secondary }))
-                .padding([2, 4])
-                .style(move |_, s| if laid { p.ribbon_button(true, s) } else { p.row_button(s) })
-                .on_press(Message::ProjectView(Arc::from(section.path.as_str())));
-            body = body.push(container(row![open, project, remove].spacing(4).align_y(Center)).padding(Padding { top: 0.0, right: 4.0, bottom: 0.0, left: 8.0 }));
+            let path: Arc<str> = Arc::from(section.path.as_str());
+            let tools = vec![self.project_button(p, l, &path, &section.name), crate::app::remove_button(p, l, &section.name, Some(Message::RemoveSection(path.clone())))];
+            body = body.push(self.view_row(p, &path, &section.name, true, tools));
         }
         body
     }
@@ -689,33 +637,19 @@ impl App {
     pub(crate) fn level_picker<'a>(&self, p: Palette, l: Language, mut body: Column<'a, Message>, kind: PlanKind, word: &'static str) -> Column<'a, Message> {
         let levels = self.document.levels();
         let hint = if levels.is_empty() { l.text("Dit model heeft geen niveaus. Voeg er een toe in het tabblad Niveaus.", "This model has no levels. Add one in the Levels tab.") } else { l.text("Van niveau", "Of level") };
-        body = body.push(container(text(hint).size(11).color(p.text_muted).wrapping(Wrapping::WordOrGlyph)).padding([2, 8]));
+        body = body.push(container(w::note(p.look, hint)).padding([2, 8]));
+        let set_in = |row: Element<'a, Message>| container(row).padding(Padding { left: 10.0, ..Padding::ZERO });
         if let Some(first) = levels.first().filter(|_| kind == PlanKind::StructuralUp) {
             let name = l.text("Paallegenda", "Pile legend");
-            let plus = svg(crate::icons::handle(crate::icons::ADD)).width(12).height(12).style(move |_, _| svg::Style { color: Some(p.accent) });
-            body = body.push(
-                button(row![plus, text(name).size(12).color(p.text).width(Fill), text(l.text("hele project", "whole project")).size(11).color(p.text_secondary)].spacing(6).align_y(Center))
-                    .padding(Padding { top: 4.0, right: 8.0, bottom: 4.0, left: 16.0 })
-                    .width(Fill)
-                    .style(move |_, s| p.row_button(s))
-                    .on_press(Message::NewPileSchedule(Arc::from(first.path.as_str()), name)),
-            );
+            let end = l.text("hele project", "whole project").to_string();
+            body = body.push(set_in(crate::app::adding_row(p, name, name, Some(end), Message::NewPileSchedule(Arc::from(first.path.as_str()), name))));
         }
         for level in levels.iter().rev() {
-            let plus = svg(crate::icons::handle(crate::icons::ADD)).width(12).height(12).style(move |_, _| svg::Style { color: Some(p.accent) });
-            let label = column![text(level.name.clone()).size(12).color(p.text).wrapping(Wrapping::WordOrGlyph)].width(Fill);
-            let elevation = text(format!("{:+.3} m", level.elevation)).size(11).color(p.text_secondary);
             let make = match kind {
                 PlanKind::Floor => Message::NewPlan(Arc::from(level.path.as_str())),
                 _ => Message::NewPlanOf(Arc::from(level.path.as_str()), kind, word),
             };
-            body = body.push(
-                button(row![plus, label, elevation].spacing(6).align_y(Center))
-                    .padding(Padding { top: 4.0, right: 8.0, bottom: 4.0, left: 16.0 })
-                    .width(Fill)
-                    .style(move |_, s| p.row_button(s))
-                    .on_press(make),
-            );
+            body = body.push(set_in(crate::app::adding_row(p, &level.name, &level.name, Some(format!("{:+.3} m", level.elevation)), make)));
         }
         body
     }
