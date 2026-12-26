@@ -36,31 +36,24 @@ const SCHEME_COLOURS: usize = 60;
 pub impl App {
     /// The explorer pane: its tabs, then the tab shown.
     fn explorer_body(&self, p: Palette, l: Language) -> Element<'static, Message> {
-        let tab = |label: &'static str, t: ExplorerTab| {
-            let active = self.explorer_tab == t;
-            // named, so a remote client (ui_controls, ui_press) finds the tabs
-            named(
-                button(text(label).size(12).font(if active { FONT_BOLD } else { FONT }))
-                    .padding([4, 12])
-                    .style(move |_, s| p.ribbon_button(active, s))
-                    .on_press(Message::ExplorerTab(t)),
-                Node::new(Role::ToggleButton, label).selected(active),
-            )
-        };
         // the Modeller's project browser comes first; outside the Modeller it is not there
         let browser = self.has_project_browser();
-        let tabs = row![tab(l.text("Project", "Project"), ExplorerTab::Project)].spacing(2);
-        let tabs = row![
-            browser.then_some(tabs),
-            tab(l.text("Model", "Model"), ExplorerTab::Model),
-            tab(l.text("Onderdelen", "Element tree"), ExplorerTab::Elements),
-            tab(l.text("Niveaus", "Levels"), ExplorerTab::Levels),
-            tab(l.text("Weergaven", "Views"), ExplorerTab::Views),
-            tab(l.text("Bibliotheek", "Library"), ExplorerTab::Library),
-        ]
-        .spacing(2)
-        .wrap()
-        .vertical_spacing(2);
+        let mut choices = vec![
+            (ExplorerTab::Model, l.text("Model", "Model").to_string()),
+            (ExplorerTab::Elements, l.text("Onderdelen", "Element tree").to_string()),
+            (ExplorerTab::Levels, l.text("Niveaus", "Levels").to_string()),
+            (ExplorerTab::Views, l.text("Weergaven", "Views").to_string()),
+            (ExplorerTab::Library, l.text("Bibliotheek", "Library").to_string()),
+        ];
+        if browser {
+            choices.insert(0, (ExplorerTab::Project, l.text("Project", "Project").to_string()));
+        }
+        let shown = match self.explorer_tab {
+            ExplorerTab::Project if !browser => ExplorerTab::Model,
+            t => t,
+        };
+        // each tab is named, so a remote client (ui_controls, ui_press) finds it
+        let tabs = openaec_ui::design::widgets::choice_bar(p.look, openaec_ui::design::widgets::ChoiceWeight::Main, &choices, &[], 3, shown, Message::ExplorerTab);
         let body = match self.explorer_tab {
             ExplorerTab::Project if browser => self.project_browser(p, l),
             ExplorerTab::Model | ExplorerTab::Project => self.model_body(p, l),
@@ -238,21 +231,13 @@ pub impl App {
             SideTab::Gis | SideTab::Geo if !geo => SideTab::Properties,
             t => t,
         };
-        let tab = |label: &'static str, t: SideTab| {
-            let active = shown == t;
-            named(
-                button(text(label).size(12).font(if active { FONT_BOLD } else { FONT }))
-                    .padding([4, 12])
-                    .style(move |_, s| p.ribbon_button(active, s))
-                    .on_press(Message::SideTab(t)),
-                Node::new(Role::ToggleButton, label).selected(active),
-            )
-        };
-        let mut tabs = row![tab(l.text("Eigenschappen", "Properties"), SideTab::Properties), tab(l.text("Lagen", "Layers"), SideTab::Layers)].spacing(2);
+        let mut choices = vec![(SideTab::Properties, l.text("Eigenschappen", "Properties").to_string()), (SideTab::Layers, l.text("Lagen", "Layers").to_string())];
         if geo {
-            tabs = tabs.push(tab("GIS", SideTab::Gis)).push(tab("Geo", SideTab::Geo));
+            choices.push((SideTab::Gis, "GIS".to_string()));
+            choices.push((SideTab::Geo, "Geo".to_string()));
         }
-        tabs = tabs.push(tab(l.text("Kozijnen", "Frames"), SideTab::Frames));
+        choices.push((SideTab::Frames, l.text("Kozijnen", "Frames").to_string()));
+        let tabs = openaec_ui::design::widgets::choice_bar(p.look, openaec_ui::design::widgets::ChoiceWeight::Main, &choices, &[], 5, shown, Message::SideTab);
         let body = match shown {
             SideTab::Properties => self.properties_tab(p, l),
             SideTab::Layers => self.layers_tab(p, l),

@@ -21,6 +21,8 @@ use iced::{Alignment, Background, Border, Color, Element, Length, Padding, Shado
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
+pub use super::choice::{choice_bar, Weight as ChoiceWeight};
+
 /// Height and inner spacing of controls (besluit 1: 28 px, 24 px compact).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Density {
@@ -654,6 +656,11 @@ pub fn switch<'a, M: 'a>(look: Look, label: &'a str, on: bool, on_toggle: Option
 /// A slider: 4 px track, accent fill and a 14 px knob with an accent edge,
 /// with the value in mono next to it.
 pub fn slider<'a, M: Clone + 'a>(look: Look, range: std::ops::RangeInclusive<f32>, value: f32, on_change: impl Fn(f32) -> M + 'a, value_label: String) -> Element<'a, M> {
+    slider_named(look, "", range, value, on_change, value_label)
+}
+
+/// A [`slider`] that says what it sets: `name` is what a screen reader and a command read.
+pub fn slider_named<'a, M: Clone + 'a>(look: Look, name: &str, range: std::ops::RangeInclusive<f32>, value: f32, on_change: impl Fn(f32) -> M + 'a, value_label: String) -> Element<'a, M> {
     let c = look.color;
     let control = iced_slider(range, value, on_change).style(move |_, _| iced_slider::Style {
         rail: iced_slider::Rail {
@@ -668,7 +675,7 @@ pub fn slider<'a, M: Clone + 'a>(look: Look, range: std::ops::RangeInclusive<f32
             border_color: c.accent,
         },
     });
-    let node = Node::new(Role::Slider, "").value(value_label.clone());
+    let node = Node::new(Role::Slider, name).value(value_label.clone());
     a11y::node(row![control, text(value_label).size(look.text.body).font(fonts::MONO).color(c.text)].spacing(8).align_y(Alignment::Center), node)
 }
 
@@ -772,6 +779,12 @@ pub fn tree_row<'a, M: Clone + 'a>(
         None => content,
     };
     selectable(look, content, selected, 24.0)
+}
+
+/// The title over a group of rows in a side panel: the mono label, with room above it so a group
+/// stands apart from the one before.
+pub fn section_title<'a, M: 'a>(look: Look, title: &str) -> Element<'a, M> {
+    container(mono_label(look, title)).padding(Padding { top: 6.0, bottom: 2.0, ..Padding::ZERO }).into()
 }
 
 /// A section header of 24 px in the property grid, with an arrow.

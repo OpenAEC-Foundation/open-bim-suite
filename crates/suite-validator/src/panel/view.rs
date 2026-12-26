@@ -199,7 +199,7 @@ pub impl App {
         // under its heading
         let tabs = column![
             w::mono_label(look, l.text("Onderdeel", "Module")),
-            super::slide::slide_choice(look, super::slide::Weight::Main, &tabs, &[], 5, state.tab, |t| go(Event::Tab(t))),
+            w::choice_bar(look, w::ChoiceWeight::Main, &tabs, &[], 5, state.tab, |t| go(Event::Tab(t))),
         ]
         .spacing(4);
         // what a click on a finding does, for every function: one of four, each told on hover
@@ -217,7 +217,7 @@ pub impl App {
         ];
         let on_click = column![
             w::mono_label(look, l.text("Elementgedrag", "Element behaviour")),
-            super::slide::slide_choice(look, super::slide::Weight::Setting, &choices, &tips, 4, state.on_click, |c| go(Event::OnClick(c))),
+            w::choice_bar(look, w::ChoiceWeight::Setting, &choices, &tips, 4, state.on_click, |c| go(Event::OnClick(c))),
         ]
         .spacing(4);
         // the results enlarged: they take the panel, under what a click on them does
@@ -1466,7 +1466,7 @@ pub impl App {
             (Tab::Issues, format!("{}{}", l.text("Issues", "Issues"), count(state.open_issues()))),
             (Tab::Packages, l.text("Werkpakketten", "Work packages").to_string()),
         ];
-        let tabs = super::slide::slide_choice(look, super::slide::Weight::Main, &tabs, &[], 2, tab, |t| go(Event::Tab(t)));
+        let tabs = w::choice_bar(look, w::ChoiceWeight::Main, &tabs, &[], 2, tab, |t| go(Event::Tab(t)));
         // an issue, a comment or a package is someone's: who works here
         let you = row![w::secondary(look, l.text("Jij", "You")), container(w::text_field(look, l.text("Naam of e-mail", "Name or e-mail"), &state.author, Some(|t| go(Event::User(t))), D::Compact, None)).width(Length::Fill)].spacing(6).align_y(Alignment::Center);
         let body = self.collab_status(look, l, column![].push(self.collab_model_list(look, l)).push(tabs).push(w::divider(look)).push(you).spacing(GAP));

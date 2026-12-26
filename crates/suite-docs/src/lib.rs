@@ -1326,7 +1326,7 @@ pub impl App {
         if !docs.shown {
             return None;
         }
-        let section = |title: &str| -> Element<'static, Message> { container(text(title.to_uppercase()).size(11).font(FONT_BOLD).color(p.group_label)).padding(Padding { top: 8.0, right: 0.0, bottom: 2.0, left: 0.0 }).into() };
+        let section = |title: &str| -> Element<'static, Message> { openaec_ui::design::widgets::section_title(p.look, title) };
         let note = |value: String| text(value).size(11).color(p.text_muted).wrapping(Wrapping::WordOrGlyph);
         let action = |label: &str, message: DocsMessage| button(text(label.to_string()).size(12)).padding([3, 8]).style(move |_, s| p.ribbon_button(false, s)).on_press(Message::Docs(message));
         let field = |hint: &'static str, value: &str, typed: fn(String) -> DocsMessage, entered: DocsMessage| {

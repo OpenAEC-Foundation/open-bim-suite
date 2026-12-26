@@ -294,9 +294,7 @@ pub impl App {
         let visible_points: usize = model.layers.iter().zip(&self.visible).filter(|(_, v)| **v).map(|(l, _)| l.point_count()).sum();
         let mut content = column![].spacing(5).padding(Padding { top: 0.0, right: 6.0, bottom: 8.0, left: 0.0 });
         let section = |title: &str| -> Element<'static, Message> {
-            container(text(title.to_uppercase()).size(11).font(FONT_BOLD).color(p.group_label))
-                .padding(Padding { top: 6.0, right: 0.0, bottom: 2.0, left: 0.0 })
-                .into()
+            openaec_ui::design::widgets::section_title(p.look, title)
         };
         let prop = |k: &str, v: String| prop_row(p, k.to_string(), v);
         // the Grid tool: a straight line or a curved one
@@ -787,9 +785,7 @@ pub impl App {
         let m = &self.measure;
         let units = &m.units;
         let heading = |title: &str| -> Element<'static, Message> {
-            container(text(title.to_uppercase()).size(11).font(FONT_BOLD).color(p.group_label))
-                .padding(Padding { top: 6.0, right: 0.0, bottom: 2.0, left: 0.0 })
-                .into()
+            openaec_ui::design::widgets::section_title(p.look, title)
         };
         let chip = |label: String, active: bool, msg: Option<Message>| {
             button(text(label).size(11)).padding([2, 6]).style(move |_, s| p.ribbon_button(active, s)).on_press_maybe(msg)

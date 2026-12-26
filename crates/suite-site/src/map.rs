@@ -208,7 +208,7 @@ pub impl App {
 
     /// The map section of the GIS tab.
     fn map_section(&self, p: Palette, l: Language) -> Element<'static, AppMessage> {
-        let section = |title: &str| text(title.to_uppercase()).size(11).font(crate::app::FONT_BOLD).color(p.group_label);
+        let section = |title: &str| openaec_ui::design::widgets::mono_label(p.look, title);
         let note = |words: String| text(words).size(11).color(p.text_muted).wrapping(Wrapping::WordOrGlyph);
         let send = |message: Message| AppMessage::Gis(crate::gis::Message::Map(message));
         let state = &self.gis.map;

@@ -20,7 +20,10 @@ button and menu adapters in `src/design/a11y/`, the corresponding operations
 in `a11y.rs`, the localized title bar in `chrome.rs`, and the named select and the document tabs
 whose title stays on one line in `widgets.rs`, and the text field there that copies its placeholder
 and value (it does not borrow them, so a pane kept between draws can use it). The desktop GUI commands
-and the suite smoke test depend on these adapters.
+and the suite smoke test depend on these adapters. Added here and meant for Blueprint too: the bar of
+choices with a sliding thumb (`src/design/choice.rs`, `choice_bar` in `widgets.rs`: the tabs of a
+side panel and a choice among a few settings), the title over a group of rows (`section_title`) and
+a slider that says what it sets (`slider_named`).
 Licenses: see `openaec-ui/LICENSE.md` and `openaec-ui/NOTICE.md`.
 
 `vertex/` holds the Vertex BD / BTL reader as compiled shared libraries (`vertex.dll`,

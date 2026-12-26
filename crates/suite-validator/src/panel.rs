@@ -23,7 +23,6 @@ pub use report_jobs::ReportJobsExt;
 mod run;
 pub use run::RunExt;
 mod dropdown;
-mod slide;
 mod state;
 mod update;
 pub use update::ValidatorUpdateExt;

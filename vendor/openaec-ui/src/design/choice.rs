@@ -1,14 +1,17 @@
 //! A choice of a few words on one bar: the word chosen sits on a raised thumb that slides to the
-//! next one chosen, so it is plain that one of them is on (as the switch between chat, work and
-//! code of the Claude app). More words than fit on one bar go on to a bar under it.
+//! next one chosen, so it is plain that one of them is on. More words than fit on one bar go on to a
+//! bar under it. The tabs of a side panel and a choice among a few settings are both this bar.
 
-use super::*;
+use super::a11y::{self, Node, Role};
+use super::widgets::with_tooltip;
+use super::Look;
+use crate::fonts;
 use iced::advanced::layout;
 use iced::advanced::renderer::{self, Renderer as _};
 use iced::advanced::widget::tree::{self, Tree};
 use iced::advanced::{Clipboard, Layout, Shell, Widget};
-use iced::widget::column;
-use iced::{mouse, window, Background, Border, Color, Event, Rectangle, Renderer, Shadow, Size, Theme, Vector};
+use iced::widget::{button, column, container, row, text};
+use iced::{mouse, window, Alignment, Background, Border, Color, Element, Event, Length, Rectangle, Renderer, Shadow, Size, Theme, Vector};
 
 /// The room between the bar's edge and the thumb.
 const INSET: f32 = 2.0;
@@ -16,7 +19,7 @@ const INSET: f32 = 2.0;
 const SLIDE: f32 = 0.18;
 /// How much a bar says it matters: the functions of the panel stand out above its settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Weight {
+pub enum Weight {
     /// A setting: a light thumb, 28 px high.
     Setting,
     /// The choice of what the panel does: the thumb in the accent colour, 1.2 times as high.
@@ -35,7 +38,7 @@ impl Weight {
 /// Bars of `choices`, at most `per_bar` on each, `chosen` on the thumb; a click on another word
 /// chooses it. Each word takes the room its length asks, so short ones stay short. A choice with
 /// a tip (`tips`, by place; empty for none) shows an ⓘ that tells what it does on hovering.
-pub(crate) fn slide_choice<'a, T: Copy + PartialEq + 'a, M: Clone + 'a>(look: Look, weight: Weight, choices: &[(T, String)], tips: &[&'a str], per_bar: usize, chosen: T, on_choose: impl Fn(T) -> M + 'a) -> Element<'a, M> {
+pub fn choice_bar<'a, T: Copy + PartialEq + 'a, M: Clone + 'a>(look: Look, weight: Weight, choices: &[(T, String)], tips: &[&'a str], per_bar: usize, chosen: T, on_choose: impl Fn(T) -> M + 'a) -> Element<'a, M> {
     let c = look.color;
     let per_bar = per_bar.max(1);
     let height = weight.height();
@@ -51,7 +54,7 @@ pub(crate) fn slide_choice<'a, T: Copy + PartialEq + 'a, M: Clone + 'a>(look: Lo
             let on = at == Some(k);
             let word = text(label.clone())
                 .size(look.text.body)
-                .font(if on { crate::app::FONT_BOLD } else { crate::app::FONT })
+                .font(if on { fonts::STRONG } else { fonts::BODY })
                 .color(if on { on_text } else { c.text_secondary });
             let mut inside = row![word].spacing(4).align_y(Alignment::Center);
             if tip(k).is_some() {
@@ -63,9 +66,9 @@ pub(crate) fn slide_choice<'a, T: Copy + PartialEq + 'a, M: Clone + 'a>(look: Lo
                 .height(height)
                 .style(|_, _| iced::widget::button::Style { background: None, ..Default::default() })
                 .on_press(on_choose(*choice));
-            let press = named(press, Node::new(Role::RadioButton, label.clone()).selected(on));
+            let press = a11y::node(press, Node::new(Role::RadioButton, label.clone()).selected(on));
             words = words.push(match tip(k) {
-                Some(tip) => w::with_tooltip(look, press, tip, None),
+                Some(tip) => with_tooltip(look, press, tip, None),
                 None => press,
             });
         }
@@ -77,7 +80,7 @@ pub(crate) fn slide_choice<'a, T: Copy + PartialEq + 'a, M: Clone + 'a>(look: Lo
 
 /// A small ⓘ in a ring, the sign that hovering tells more.
 fn info<'a, M: 'a>(color: Color) -> Element<'a, M> {
-    container(text("i").size(9).font(crate::app::FONT_BOLD).color(color))
+    container(text("i").size(9).font(fonts::STRONG).color(color))
         .center(13)
         .style(move |_| container::Style { border: Border { color, width: 1.0, radius: 6.5.into() }, ..Default::default() })
         .into()
