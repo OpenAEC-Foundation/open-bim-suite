@@ -321,10 +321,7 @@ pub(crate) fn connection(model: &Model, c: &ConnectionDef) -> Result<(), Refusal
 
 /// The least distance between the axes of two walls.
 fn axis_distance(a: &Wall, b: &Wall) -> f64 {
-    let to = |q: DVec2, w: &Wall| {
-        let t = ((q - w.start).dot(w.end - w.start) / (w.end - w.start).length_squared()).clamp(0.0, 1.0);
-        q.distance(w.start + (w.end - w.start) * t)
-    };
+    let to = |q: DVec2, w: &Wall| crate::predicates::to_segment(q, w.start, w.end);
     if crossing_at(a, b).is_some() {
         return 0.0;
     }

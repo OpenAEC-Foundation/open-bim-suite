@@ -12,8 +12,7 @@ fn ends(l: &LinearDef) -> [DVec3; 2] {
 }
 
 fn station(l: &LinearDef, p: DVec3) -> f64 {
-    let v = l.end - l.start;
-    ((p - l.start).dot(v) / v.length_squared()).clamp(0., 1.)
+    crate::predicates::along_segment(p, l.start, l.end)
 }
 
 fn branch_end(main: &LinearDef, l: &LinearDef) -> usize {

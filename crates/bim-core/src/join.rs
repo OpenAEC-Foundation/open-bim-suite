@@ -1554,12 +1554,7 @@ pub(crate) fn firmly(boolean: impl Fn(&Solid, &Solid, BooleanOp) -> Result<Solid
     }
 }
 
-/// The distance from `q` to the segment `a`–`b`.
-pub fn to_segment(q: DVec3, a: DVec3, b: DVec3) -> f64 {
-    let ab = b - a;
-    let t = if ab.length_squared() > 0.0 { ((q - a).dot(ab) / ab.length_squared()).clamp(0.0, 1.0) } else { 0.0 };
-    (a + ab * t - q).length()
-}
+pub use crate::predicates::to_segment;
 
 /// A butt joint: the end of `secondary` nearest `primary` stops at the primary's face, the plane
 /// along the primary at the reach of its profile towards the secondary.

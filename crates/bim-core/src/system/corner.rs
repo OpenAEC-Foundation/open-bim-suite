@@ -251,8 +251,7 @@ fn meeting(a: &Framed, b: &Framed) -> Option<DVec2> {
     for (x, y) in [(a, b), (b, a)] {
         let (p, q) = (y.ends[0], y.ends[1]);
         for end in x.ends {
-            let t = ((end - p).dot(q - p) / (q - p).length_squared()).clamp(0.0, 1.0);
-            if (end - (p + (q - p) * t)).length() <= JOIN_TOLERANCE {
+            if crate::predicates::to_segment(end, p, q) <= JOIN_TOLERANCE {
                 return Some(end);
             }
         }

@@ -653,19 +653,14 @@ fn outlines<'a>(positions: &[DVec3], normal: DVec3, rings: impl Iterator<Item = 
     // flat along the axis the plane faces most, to tell in which of them a hole lies
     let axis = normal.abs();
     let flat = |i: u32| {
+        use glam::Vec3Swizzles;
         let p = positions[i as usize];
-        if axis.x >= axis.y && axis.x >= axis.z { (p.y, p.z) } else if axis.y >= axis.z { (p.x, p.z) } else { (p.x, p.y) }
+        if axis.x >= axis.y && axis.x >= axis.z { p.yz() } else if axis.y >= axis.z { p.xz() } else { p.xy() }
     };
-    let holds = |ring: &[u32], (x, y): (f64, f64)| {
-        ring.iter().zip(ring.iter().cycle().skip(1)).filter(|(a, b)| {
-            let ((ax, ay), (bx, by)) = (flat(**a), flat(**b));
-            (ay > y) != (by > y) && x < ax + (y - ay) / (by - ay) * (bx - ax)
-        }).count() % 2 == 1
-    };
+    let holds = |ring: &[u32], at: glam::DVec2| crate::predicates::even_odd_by(ring.len(), |k| flat(ring[k]), at);
     let mut made: Vec<Face> = outer.into_iter().map(|r| Face { rings: vec![r] }).collect();
     for hole in holes {
-        let ((ax, ay), (bx, by)) = (flat(hole[0]), flat(hole[1]));
-        let at = ((ax + bx) / 2.0, (ay + by) / 2.0);
+        let at = (flat(hole[0]) + flat(hole[1])) / 2.0;
         let face = if let [only] = &mut made[..] { only } else { made.iter_mut().find(|f| holds(&f.rings[0], at) && !f.rings[1..].iter().any(|h| holds(h, at)))? };
         face.rings.push(hole);
     }

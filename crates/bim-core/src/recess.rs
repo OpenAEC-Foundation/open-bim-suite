@@ -134,8 +134,7 @@ fn nearest_edge(solid: &Solid, offset: DVec3, at: DVec3, normal: DVec3) -> Optio
             let r = ring(r);
             for k in 0..r.len() {
                 let (a, b) = (r[k], r[(k + 1) % r.len()]);
-                let t = ((at - a).dot(b - a) / (b - a).length_squared().max(1e-18)).clamp(0.0, 1.0);
-                let far = (a + (b - a) * t).distance(at);
+                let far = crate::predicates::to_segment(at, a, b);
                 if best.is_none_or(|(_, _, d)| far < d) {
                     best = Some((a, b, far));
                 }
