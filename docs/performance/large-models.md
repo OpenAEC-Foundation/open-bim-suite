@@ -37,15 +37,27 @@ With the first two steps below done:
 | 8 000 | 64 ms | 60 ms | 61 ms |
 | 17 500 | 144 ms | 141 ms | 156 ms |
 
-What is left still grows with the model, about 8 ms for every thousand walls.
+With what elements are found by, what differs and the rooms kept in pieces (2026-12-26), as the test `how_long_an_edit_of_many_walls_takes` measures it in the app itself (a debug build with the crates of the model optimised, no HTTP; the middle one of five times, so not to be laid beside the tables above one to one):
+
+| | Move one | Take it back | Add one | Move a hundred |
+|---|---:|---:|---:|---:|
+| 500 walls | 5 ms | 5 ms | 5 ms | 8 ms |
+| 2 000 walls | 9 ms | 9 ms | 9 ms | 12 ms |
+| 8 000 walls | 25 ms | 26 ms | 25 ms | 28 ms |
+| 17 500 walls | 44 ms | 42 ms | 42 ms | 46 ms |
+| 2 200 walls round 1 000 rooms, 10 storeys | 16 ms | 16 ms | 8 ms | 31 ms |
+| 17 600 walls round 8 000 rooms, 80 storeys | 102 ms | 99 ms | 50 ms | 161 ms |
+
+The same test gave 99 ms for one of 17 500 loose walls while all rooms of a storey were still searched again. What is left still grows with the model, about 2.5 ms for every thousand walls: a layer in which one element changed is put together whole, its boxes and units are made again, and the properties of all elements are copied into the scene. Where a room changes, the layer of all spaces is made again: that is the other half of the last row.
 
 ## Steps
 
 - [x] What elements are found by is kept up to date for the element that changed (`bim_core::model::Index`).
 - [x] Rooms are searched by place (`suite_modeller::spaces::regions`): the time grows with the number of walls, not its square.
-- [ ] Rooms are searched again only around the walls that changed.
-- [ ] A change set goes with every command, and the history, the layers and the lists take it (`keep_model_history` still compares all elements).
-- [ ] The elements in a tree whose copies share all but the path to a change.
+- [x] Rooms are searched again only in the group of walls a change reaches (`suite_modeller::spaces::kept`). Walls that all hang together, as those of one storey do, are still one group.
+- [ ] The spaces shown in pieces: one room changed makes the layer of all of them again.
+- [x] The elements in pieces that copies share (`bim_core::model::store`): a copy, a step of the history and what differs between two models cost what changed (`Model::differing`).
+- [ ] What differs goes on to all that follows an edit: the lists of piles, bars, bolts and planks, and the properties in the scene, still go through all elements.
 - [ ] The meshes of the view in pieces by place: a change uploads its own piece, not the layer (`viewer_layers_kept` puts whole layers together).
 - [ ] A plan from kept pieces per element.
 - [ ] A generated reference building, up to a million elements, measured with every release.
