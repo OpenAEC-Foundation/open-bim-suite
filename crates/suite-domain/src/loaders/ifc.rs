@@ -283,7 +283,7 @@ impl Loader for IfcLoader {
 impl IfcLoader {
     /// Reads an IFC file; `bare` lets a file without shapes through for its grids and storeys
     /// (a grid model of a project package), otherwise such a file is an error.
-    pub(super) fn read(&self, source: &Source, progress: &Progress, bare: bool) -> Result<Loaded, String> {
+    pub fn read(&self, source: &Source, progress: &Progress, bare: bool) -> Result<Loaded, String> {
         progress.set(Phase::Read);
         let data = source.read()?;
         let data = if data.starts_with(b"PK\x03\x04") { std::borrow::Cow::Owned(unzip_ifc(&data)?) } else { data };

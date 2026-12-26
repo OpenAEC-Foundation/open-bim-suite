@@ -20,7 +20,7 @@ pub struct ObjLoader {
 const SURVEY_HEADER: &[u8] = b"# Mesh exported by Open Pointcloud Studio";
 
 /// Whether `source` is such a mesh.
-pub(super) fn survey_mesh(source: &Source) -> bool {
+fn survey_mesh(source: &Source) -> bool {
     use std::io::Read;
     let mut prefix = [0; SURVEY_HEADER.len() + 1];
     let bytes = match source {
@@ -36,6 +36,9 @@ pub(super) fn survey_mesh(source: &Source) -> bool {
 }
 
 impl Loader for ObjLoader {
+    fn reader_of(&self, source: &Source) -> Option<&'static dyn Loader> {
+        survey_mesh(source).then_some(&ObjLoader { y_up: false } as &'static dyn Loader)
+    }
     fn name(&self) -> &'static str {
         "OBJ"
     }

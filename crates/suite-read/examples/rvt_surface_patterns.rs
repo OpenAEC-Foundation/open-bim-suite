@@ -2,11 +2,12 @@
 //! name, the colour of its lines and its grids in metres (angle in radians, origin, shift along
 //! the line and offset to the next line, dashes), and whether the pattern is sized on paper.
 //!
-//!   cargo run --release -p suite-domain --example rvt_surface_patterns -- model.rvt > patterns.json
+//!   cargo run --release -p suite-read --example rvt_surface_patterns -- model.rvt > patterns.json
 
 use serde_json::{json, Map, Value};
 
 fn main() {
+    suite_read::install();
     let path = std::env::args().nth(1).expect("the path of a Revit file");
     let doc = rvt_read::Document::open(std::path::Path::new(&path)).expect("a Revit file that can be read");
     let mut out = Map::new();

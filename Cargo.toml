@@ -15,7 +15,7 @@ default-run = "open-3d-viewer"
 # The desktop app includes Revit, Vertex BD and BTL support; the web target uses byte-oriented readers.
 # Headless crates live under crates/; `cargo test` in the root still tests only the app.
 [workspace]
-members = ["crates/suite-domain", "crates/suite-app", "crates/suite-pointcloud", "crates/suite-fm", "crates/suite-site", "crates/suite-docs", "crates/suite-library", "crates/suite-validator", "crates/suite-modeller", "crates/bim-structural", "crates/bim-core", "crates/bim-projection", "crates/bim-library", "crates/bim-validator-core", "crates/bim-bcf", "crates/bim-docs", "crates/bim-gis", "crates/bim-civil", "crates/bim-nl", "crates/bim-platform", "crates/dcm-read", "crates/xodr-read", "crates/urdf-read", "crates/vox-read"]
+members = ["crates/suite-domain", "crates/suite-read", "crates/suite-app", "crates/suite-pointcloud", "crates/suite-fm", "crates/suite-site", "crates/suite-docs", "crates/suite-library", "crates/suite-validator", "crates/suite-modeller", "crates/bim-structural", "crates/bim-core", "crates/bim-projection", "crates/bim-library", "crates/bim-validator-core", "crates/bim-bcf", "crates/bim-docs", "crates/bim-gis", "crates/bim-civil", "crates/bim-nl", "crates/bim-platform", "crates/dcm-read", "crates/xodr-read", "crates/urdf-read", "crates/vox-read"]
 # The shared part of every OpenAEC tool is a copy with crates of its own, built as a dependency only
 exclude = ["openaec"]
 
@@ -65,17 +65,19 @@ required-features = ["pointcloud"]
 # Code that serves one product moves behind its feature module by module.
 [features]
 default = ["viewer", "modeller", "validator", "pointcloud", "planner"]
-viewer = ["suite-domain/viewer", "suite-app/viewer", "suite-fm/viewer", "suite-site/viewer", "suite-docs/viewer", "suite-library/viewer", "suite-modeller/viewer", "suite-validator?/viewer"]
-modeller = ["suite-domain/modeller", "suite-app/modeller", "suite-fm/modeller", "suite-site/modeller", "suite-docs/modeller", "suite-library/modeller", "suite-modeller/modeller", "suite-validator?/modeller"]
-validator = ["suite-domain/validator", "suite-app/validator", "suite-fm/validator", "suite-site/validator", "suite-docs/validator", "suite-library/validator", "suite-modeller/validator", "dep:suite-validator", "suite-validator?/validator"]
+viewer = ["suite-domain/viewer", "suite-read/viewer", "suite-app/viewer", "suite-fm/viewer", "suite-site/viewer", "suite-docs/viewer", "suite-library/viewer", "suite-modeller/viewer", "suite-validator?/viewer"]
+modeller = ["suite-domain/modeller", "suite-read/modeller", "suite-app/modeller", "suite-fm/modeller", "suite-site/modeller", "suite-docs/modeller", "suite-library/modeller", "suite-modeller/modeller", "suite-validator?/modeller"]
+validator = ["suite-domain/validator", "suite-read/validator", "suite-app/validator", "suite-fm/validator", "suite-site/validator", "suite-docs/validator", "suite-library/validator", "suite-modeller/validator", "dep:suite-validator", "suite-validator?/validator"]
 # Its meshing comes from the library of Open Pointcloud Studio, on the desktop.
-pointcloud = ["dep:suite-pointcloud", "suite-domain/pointcloud", "suite-app/pointcloud", "suite-fm/pointcloud", "suite-site/pointcloud", "suite-docs/pointcloud", "suite-library/pointcloud", "suite-modeller/pointcloud", "suite-validator?/pointcloud"]
+pointcloud = ["dep:suite-pointcloud", "suite-domain/pointcloud", "suite-read/pointcloud", "suite-app/pointcloud", "suite-fm/pointcloud", "suite-site/pointcloud", "suite-docs/pointcloud", "suite-library/pointcloud", "suite-modeller/pointcloud", "suite-validator?/pointcloud"]
 # A trial: the web version of Open Planner Studio in a web frame inside the window, on Windows.
-planner = ["dep:wry", "suite-domain/planner", "suite-app/planner", "suite-fm/planner", "suite-site/planner", "suite-docs/planner", "suite-library/planner", "suite-modeller/planner", "suite-validator?/planner"]
+planner = ["dep:wry", "suite-domain/planner", "suite-read/planner", "suite-app/planner", "suite-fm/planner", "suite-site/planner", "suite-docs/planner", "suite-library/planner", "suite-modeller/planner", "suite-validator?/planner"]
 
 [dependencies]
-# Everything below the interface: scene, document, drawings, readers and writers
+# Everything below the interface: scene, document, drawings, writers, and the readers of IFCX and IFC
 suite-domain = { path = "crates/suite-domain", default-features = false }
+# The readers of all other formats; only the program itself builds on them
+suite-read = { path = "crates/suite-read", default-features = false }
 # The core of the application: state, messages, shared views and tools, the interface library and the 3D view
 suite-app = { path = "crates/suite-app", default-features = false }
 # Facility management: assets, sensors, readings and their colours over the model
@@ -314,6 +316,10 @@ opt-level = 2
 
 # Spatial queries and rebuilding the combined scene run on the edit path.
 [profile.dev.package.suite-domain]
+opt-level = 2
+
+# Large files are read while the user waits.
+[profile.dev.package.suite-read]
 opt-level = 2
 
 # Every frame builds the whole window anew: without optimisation that alone took 40 ms for a

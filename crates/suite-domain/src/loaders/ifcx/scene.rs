@@ -260,7 +260,7 @@ fn triangles(polygon: &[DVec3], out: &mut Vec<[usize; 3]>) {
     out.clear();
     if polygon.len() > 3 && !convex(polygon) {
         let ring = polygon.iter().map(DVec3::to_array).collect();
-        if let Some((triangles, _)) = super::super::citygml::triangulate(&[ring]) {
+        if let Some((triangles, _)) = super::super::rings::triangulate(&[ring]) {
             *out = triangles;
             return;
         }

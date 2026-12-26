@@ -2,7 +2,7 @@
 //! sewer under the ground floor and the drains in the building (`scene::pipes`). The default 3D
 //! view of a file often hides its pipes, so the model made of that view has none.
 //!
-//!   cargo run --release -p suite-domain --example rvt_pipes -- model.rvt Sewer.ifcx [floor in m]
+//!   cargo run --release -p suite-read --example rvt_pipes -- model.rvt Sewer.ifcx [floor in m]
 //!
 //! `floor` is the level under which a pipe counts as sewer (0 without).
 
@@ -12,6 +12,7 @@ use suite_domain::scene::pipes::{pipe_layers, Pipe};
 const FT: f64 = 0.3048;
 
 fn main() {
+    suite_read::install();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [from, to, rest @ ..] = args.as_slice() else { return eprintln!("give a Revit file and the IFCX file to write") };
     let floor: f32 = rest.first().and_then(|f| f.parse().ok()).unwrap_or(0.0);

@@ -2,7 +2,7 @@
 //! build of the viewer opens: IFCX, the viewer's own project file, with one node per element
 //! holding its class, name, properties, colour and mesh, and the levels of the model.
 //!
-//!   cargo run --release -p suite-domain --example convert_model -- model.rvt model.ifcx [--views]
+//!   cargo run --release -p suite-read --example convert_model -- model.rvt model.ifcx [--views]
 //!
 //! The IFCX is made light for the browser: corners that coincide (to a tenth of a millimetre)
 //! are written once, and an element of a Revit category gets the IFC class that goes with it,
@@ -101,6 +101,7 @@ fn lighten(path: &Path, views: bool) -> Result<(), String> {
 }
 
 fn main() {
+    suite_read::install();
     let views = std::env::args().any(|a| a == "--views");
     let mut args = std::env::args().skip(1).filter(|a| a != "--views");
     let (Some(from), Some(to)) = (args.next(), args.next()) else {

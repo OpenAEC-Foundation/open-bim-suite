@@ -13,7 +13,7 @@
 //!
 //! The slides of the file's presentations are its issues: what the checker's user wrote up to
 //! send round, each with its title, state, camera, cut planes and picture. They are kept for
-//! the Validator to take in ([`take_issues`]). The checking results (tens of thousands of
+//! the Validator to take in ([`super::take_file_issues`]). The checking results (tens of thousands of
 //! found clashes) are not taken as issues. Shapes cut off by a plane are; shapes cut by another
 //! shape are drawn uncut.
 
@@ -25,17 +25,8 @@ use crate::model::Layer;
 use bim_bcf::issues::{ClippingPlane, Comment, Issues, Lens, Topic, ViewCamera, Viewpoint};
 use std::collections::HashMap;
 use std::io::{Read, Seek};
-use std::path::PathBuf;
 use std::sync::Mutex;
 use stream::{Data, Elem, Rec, V};
-
-/// The issues of the file read last, with its path, until they are taken.
-static ISSUES: Mutex<Option<(PathBuf, Issues)>> = Mutex::new(None);
-
-/// The issues a coordination file brought along, once: the file's path and its issues.
-pub fn take_issues() -> Option<(PathBuf, Issues)> {
-    ISSUES.lock().ok()?.take()
-}
 
 /// The most triangles taken from a file, unless `O3V_SMC_TRIANGLES` says otherwise.
 const MOST_TRIANGLES: usize = 24_000_000;
@@ -84,9 +75,7 @@ impl Loader for SmcLoader {
                 drop(data);
                 eprintln!("TIMING smc release {:?}, total {:?}", release.elapsed(), started.elapsed());
                 if !found.topics.is_empty() {
-                    if let Ok(mut kept) = ISSUES.lock() {
-                        *kept = Some((source.model_path(), found));
-                    }
+                    super::keep_file_issues(source.model_path(), found);
                 }
                 Ok(loaded)
             })
@@ -493,7 +482,7 @@ mod tests {
         let elements: usize = layers.iter().map(|l| l.elements.len()).sum();
         println!("{} layers, {elements} elements, {triangles} triangles in {:.1} s", layers.len(), started.elapsed().as_secs_f32());
         assert!(triangles > 0 && elements > 0);
-        let (_, issues) = take_issues().expect("the file's issues");
+        let (_, issues) = crate::loaders::take_file_issues().expect("the file's issues");
         println!("{} issues, {} with a picture, {} with a camera", issues.topics.len(), issues.topics.iter().filter(|t| t.viewpoints.iter().any(|v| v.snapshot.is_some())).count(), issues.topics.iter().filter(|t| t.viewpoints.iter().any(|v| v.camera.is_some())).count());
         assert!(!issues.topics.is_empty());
     }

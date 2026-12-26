@@ -1,9 +1,10 @@
 //! The drawings of a Revit file whose name holds one of the words given, with their texts:
-//! `cargo run --release -p suite-domain --example rvt_drafts -- model.rvt wapening balk`
+//! `cargo run --release -p suite-read --example rvt_drafts -- model.rvt wapening balk`
 
 use suite_domain::loaders::{self, Progress, Source};
 
 fn main() {
+    suite_read::install();
     let mut args = std::env::args().skip(1);
     let Some(path) = args.next() else { return eprintln!("give a file and words of the names of its drawings") };
     let words: Vec<String> = args.map(|w| w.to_lowercase()).collect();

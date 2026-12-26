@@ -12,6 +12,7 @@
 mod solids;
 
 use super::{Loaded, Loader, Phase, Progress, Source, DEFAULT_COLOR};
+use crate::underlay::metres_per_unit;
 use crate::model::{Layer, ProjectData};
 use opencaddocument::acadrust;
 use acadrust::entities::{AcisData, EntityCommon, ExtendedEntity, ExtendedEntityData, Wire};
@@ -608,18 +609,6 @@ fn triangulate(mut points: Vec<DVec3>) -> Vec<[DVec3; 3]> {
     points.dedup();
     if points.len() > 1 && points.first() == points.last() { points.pop(); }
     super::polygon::triangles(&points).into_iter().map(|t| t.map(|k| points[k])).collect()
-}
-
-pub fn metres_per_unit(unit: i16) -> f64 {
-    match unit {
-        1 => 0.0254, 2 => 0.3048, 3 => 1609.344, 4 => 0.001, 5 => 0.01, 6 => 1.0,
-        7 => 1000.0, 8 => 0.0000000254, 9 => 0.0000254, 10 => 0.9144, 11 => 1e-10,
-        12 => 1e-9, 13 => 1e-6, 14 => 0.1, 15 => 10.0, 16 => 100.0,
-        17 => 1e9, 18 => 149_597_870_700.0, 19 => 9.4607304725808e15,
-        20 => 3.085677581491367e16, 21 => 1200.0 / 3937.0,
-        22 => 100.0 / 3937.0, 23 => 3600.0 / 3937.0, 24 => 6336000.0 / 3937.0,
-        _ => 1.0, // Unitless drawings keep their coordinates; the unit code is reported.
-    }
 }
 
 #[cfg(test)]

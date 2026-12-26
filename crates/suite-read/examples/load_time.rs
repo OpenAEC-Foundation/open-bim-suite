@@ -1,9 +1,10 @@
-//! How long each file takes to read: `cargo run --release -p suite-domain --example load_time -- a.ifc b.ifcx`
+//! How long each file takes to read: `cargo run --release -p suite-read --example load_time -- a.ifc b.ifcx`
 //! Each is read three times; the times, the triangles and the elements are printed.
 
 use suite_domain::loaders::{self, Progress, Source};
 
 fn main() {
+    suite_read::install();
     for path in std::env::args().skip(1) {
         let source = Source::File(path.clone().into());
         for turn in 0..3 {
