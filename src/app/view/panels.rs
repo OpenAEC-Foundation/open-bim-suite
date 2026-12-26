@@ -240,10 +240,16 @@ pub impl App {
         if let Some(docs) = self.docs_properties(p, l) {
             return docs;
         }
-        let Some(model) = &self.model else {
-            return w::empty_note(p.look, l.text("Open een model om de eigenschappen te zien", "Open a model to see its properties"));
-        };
         let look = p.look;
+        // the sketch open: its tools where the ribbon does not show them, and the options of the
+        // tool that is on; on top, as what is drawn with
+        let tools = self.sketch_tools(p, l).filter(|_| !sketch_on_ribbon);
+        let options = self.sketch_options(p, l);
+        let sketch = (tools.is_some() || options.is_some()).then(|| column![w::section_title(look, l.text("Schets", "Sketch"))].push(tools).push(options).push(rule::horizontal(1)).spacing(5));
+        let Some(model) = &self.model else {
+            let none = w::empty_note(look, l.text("Open een model om de eigenschappen te zien", "Open a model to see its properties"));
+            return sketch.map_or(none, Into::into);
+        };
         let b = transform_bounds(&model.bounds, &self.model_matrix());
         let size = b.size();
         let visible_tris: usize = model
@@ -270,13 +276,7 @@ pub impl App {
             content = content.push(section(l.text("Reeks stramienen", "Series of grid lines"))).push(rows).push(rule::horizontal(1));
         }
 
-        // the sketch open: its tools where the ribbon does not show them, and the options of the
-        // tool that is on; on top, as what is drawn with
-        let tools = self.sketch_tools(p, l).filter(|_| !sketch_on_ribbon);
-        let options = self.sketch_options(p, l);
-        if tools.is_some() || options.is_some() {
-            content = content.push(section(l.text("Schets", "Sketch"))).push(tools).push(options).push(rule::horizontal(1));
-        }
+        content = content.push(sketch);
         // the mesh being edited: what of it is picked, and its sizes
         if let Some((edit, mesh)) = self.modeller.edit.as_ref().and_then(|e| Some((e, e.mesh.as_ref()?))) {
             content = content.push(section(l.text("Geometrie", "Geometry"))).push(self.mesh_tools(p, l))
