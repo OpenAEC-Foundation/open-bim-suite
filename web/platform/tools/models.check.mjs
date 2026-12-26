@@ -1,6 +1,6 @@
 // Run with node tools/models.check.mjs
 import assert from "node:assert/strict";
-import { initiallyShown, readProject, withModelGit, withPlacement, withModel, PROJECT, PLATFORM } from "../src/project.js";
+import { initiallyShown, readProject, readProjects, withModelGit, withPlacement, withModel, withSession, PROJECT, PLATFORM } from "../src/project.js";
 import { openLink, showLink, shownLinks, listLayers, groupLayers } from "../src/viewer.js";
 
 globalThis.window = { location: { href: "http://localhost/" } };
@@ -27,6 +27,19 @@ for (const described of [attributes[PLATFORM].models, undefined]) {
   const relinked = parse(withModel(changed, "b.ifcx", "B", "Structure", "Supplier", ""));
   assert.deepEqual(relinked.models.find((m) => m.path === "b.ifcx").git, own);
 }
+
+// a project read again keeps what was linked in the page itself, and takes the rest from the file
+const before = { ...p, models: [...p.models.map((m) => (m.path === "a.ifcx" ? { ...m, versions: [{ version: "B", file: "blob:1" }, ...m.versions] } : m)), { id: "new-1", name: "mine.ifc", versions: [{ version: "A", file: "blob:2" }] }] };
+const again = withSession({ ...p, models: p.models.filter((m) => m.path !== "b.ifcx") }, before);
+assert.deepEqual(again.models.map((m) => [m.name, m.versions.map((v) => v.file)]), [["c.ifcx", ["/c.ifcx"]], ["a.ifcx", ["blob:1", "/a.ifcx"]], ["mine.ifc", ["blob:2"]]]);
+
+// one project file that cannot be read does not keep the others back
+const answers = { "/projects/index.json": { projects: ["a.project.ifcx", "b.project.ifcx", "c.project.ifcx"] }, "/projects/a.project.ifcx": { data: [{ attributes }] }, "/projects/b.project.ifcx": { data: [] } };
+globalThis.fetch = async (url) => (answers[url] ? Response.json(answers[url]) : new Response("", { status: 404 }));
+const list = await readProjects("/projects");
+assert.deepEqual([list.projects.map((x) => x.id), list.broken.map((b) => b.name).sort()], [["a"], ["b.project.ifcx", "c.project.ifcx"]]);
+answers["/projects/index.json"] = { projects: [] };
+await assert.rejects(readProjects("/projects"), /no projects/);
 
 const opened = [];
 let loading = false;

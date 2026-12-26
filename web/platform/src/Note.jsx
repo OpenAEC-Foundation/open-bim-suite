@@ -11,7 +11,7 @@ export default function Note({ note, onClose }) {
       {text && (
         <div className={info ? "note info" : "note"} onKeyDown={(e) => e.key === "Escape" && onClose()}>
           <span>{text}</span>
-          {note.action && <button onClick={note.run}>{note.action}</button>}
+          {note.action && <button onClick={() => { onClose(); note.run(); }}>{note.action}</button>}
           <button className="x" onClick={onClose} aria-label="Close this message" title="Close"><TreeIcon name="close" /></button>
         </div>
       )}

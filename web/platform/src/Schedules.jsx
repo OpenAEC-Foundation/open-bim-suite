@@ -123,7 +123,7 @@ export default function Schedules({ project, editable, keep, run, ready, shownMo
             <li key={s.id} className={s.id === picked ? "on" : ""}>
               <button onClick={() => setPicked(s.id)}>{s.name}</button>
               {editable && (
-                <button className="x" title={`Remove the schedule ${s.name}`} onClick={() => remove(s.id)}>
+                <button className="x" title={`Remove the schedule ${s.name}`} aria-label={`Remove the schedule ${s.name}`} onClick={() => remove(s.id)}>
                   ×
                 </button>
               )}
@@ -212,7 +212,7 @@ export default function Schedules({ project, editable, keep, run, ready, shownMo
                         </select>
                         {!["has", "none"].includes(f.op) && <input value={f.value ?? ""} disabled={!editable} placeholder="value" onChange={(e) => change({ filters: schedule.filters.map((x, n) => (n === k ? { ...x, value: e.target.value } : x)) })} aria-label="Value of the filter" />}
                         {editable && (
-                          <button className="x" title="Remove this filter" onClick={() => change({ filters: schedule.filters.filter((_, n) => n !== k) })}>
+                          <button className="x" title="Remove this filter" aria-label={`Remove filter ${k + 1}`} onClick={() => change({ filters: schedule.filters.filter((_, n) => n !== k) })}>
                             ×
                           </button>
                         )}
@@ -240,7 +240,7 @@ export default function Schedules({ project, editable, keep, run, ready, shownMo
                           Group, with subtotals
                         </label>
                         {editable && (
-                          <button className="x" title="Remove this level" onClick={() => change({ sort: schedule.sort.filter((_, n) => n !== k) })}>
+                          <button className="x" title="Remove this level" aria-label={`Remove level ${k + 1}`} onClick={() => change({ sort: schedule.sort.filter((_, n) => n !== k) })}>
                             ×
                           </button>
                         )}
@@ -273,7 +273,7 @@ export default function Schedules({ project, editable, keep, run, ready, shownMo
                               <button disabled={k === schedule.fields.length - 1} title="Later in the table" onClick={() => change({ fields: moved(schedule.fields, k, 1) })}>
                                 ↓
                               </button>
-                              <button className="x" disabled={schedule.fields.length === 1} title="Take this column out of the table" onClick={() => change({ fields: schedule.fields.filter((f) => f !== key) })}>
+                              <button className="x" disabled={schedule.fields.length === 1} title="Take this column out of the table" aria-label={`Take the column ${key} out of the table`} onClick={() => change({ fields: schedule.fields.filter((f) => f !== key) })}>
                                 ×
                               </button>
                             </>

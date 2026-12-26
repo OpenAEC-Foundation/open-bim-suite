@@ -3,7 +3,7 @@ import { ROLES } from "./store.js";
 
 // Who may do what: three levels. Kept on this computer for the proof; on the platform the users
 // and their rights are those of the environment it runs in.
-export default function Admin({ users, setUsers, current }) {
+export default function Admin({ users, setUsers, current, onNote }) {
   const set = (id, patch) => setUsers((all) => all.map((u) => (u.id === id ? { ...u, ...patch } : u)));
   const managers = users.filter((u) => u.role === "beheerder").length;
   return (
@@ -45,7 +45,7 @@ export default function Admin({ users, setUsers, current }) {
                   </select>
                 </td>
                 <td>
-                  <button disabled={last || u.id === current?.id} onClick={() => setUsers((all) => all.filter((x) => x.id !== u.id))}>
+                  <button disabled={last || u.id === current?.id} aria-label={`Remove ${u.name}`} onClick={() => onNote({ text: `${u.name} is taken off the platform. This cannot be undone.`, action: "Remove this user", run: () => setUsers((all) => all.filter((x) => x.id !== u.id)) })}>
                     Remove
                   </button>
                 </td>

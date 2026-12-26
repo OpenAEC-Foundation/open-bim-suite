@@ -98,6 +98,8 @@ export default function Views2d({ returnToModel, frame, formatTarget, filter, pr
     if (answer) await save(false);
     return answer;
   };
+  // the viewer cannot take a view back, so its removal is asked first
+  const remove = (kind, item) => onNote({ text: `The ${kind} ${item.name} goes out of the project with what is drawn on it. This cannot be undone.`, action: `Remove this ${kind}`, run: () => act({ action: "remove", name: item.path }) });
   const showModel = async () => {
     if (!ready || busy || writing) return false;
     onShow?.();
@@ -154,7 +156,7 @@ export default function Views2d({ returnToModel, frame, formatTarget, filter, pr
         enabled={!disabled && drawing.sheets.length > 0} onOpen={() => open(item.path)} onPlace={place} />
       <span className="by">{kind}</span>
       {editable && (
-        <button className="x" title={`Remove this ${kind}`} onClick={() => act({ action: "remove", name: item.path })}>
+        <button className="x" title={`Remove this ${kind}`} aria-label={`Remove the ${kind} ${item.name}`} onClick={() => remove(kind, item)}>
           ×
         </button>
       )}
@@ -213,7 +215,7 @@ export default function Views2d({ returnToModel, frame, formatTarget, filter, pr
                   {s.views.length} view{s.views.length === 1 ? "" : "s"}
                 </span>
                 {editable && (
-                  <button className="x" title="Remove this sheet" onClick={() => act({ action: "remove", name: s.path })}>
+                  <button className="x" title="Remove this sheet" aria-label={`Remove the sheet ${s.name}`} onClick={() => remove("sheet", s)}>
                     ×
                   </button>
                 )}
