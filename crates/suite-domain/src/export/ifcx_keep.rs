@@ -803,8 +803,9 @@ mod tests {
         let opened = open(&text);
         assert_eq!(opened.model.point_count(), 2);
         assert_eq!(opened.merged(&opened.model, &opened.document, Some(&text)).unwrap().file, text);
-        let mut model = (*opened.model).clone();
-        model.layers.retain(|l| !l.points);
+        let was = &opened.model;
+        let mut model = Model::new(was.path.clone(), was.format.clone(), was.layers.iter().filter(|l| !l.points).cloned().collect());
+        (model.props, model.project) = (was.props.clone(), was.project.clone());
         let again = open(&opened.merged(&model, &opened.document, Some(&text)).unwrap().file);
         assert_eq!((again.model.point_count(), again.model.triangle_count()), (0, opened.model.triangle_count()));
     }
