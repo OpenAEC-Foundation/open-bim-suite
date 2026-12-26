@@ -6,6 +6,8 @@
 //! Metres in the model's frame, Z up; a drawing is in its own plane (x, y), metres.
 
 pub mod parallel;
+#[cfg(test)]
+mod properties;
 
 use std::collections::HashMap;
 
