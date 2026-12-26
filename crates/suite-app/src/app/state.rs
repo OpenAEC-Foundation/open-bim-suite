@@ -552,6 +552,7 @@ pub struct App {
     pub modifiers: keyboard::Modifiers,
     /// The row of a schedule (or takeoff) clicked last, while the Validator isolates what is
     /// clicked: clicking it again shows everything.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) picked_row: Option<(usize, usize)>,
     /// The selection and hover of structural nodes and members.
     pub structural: structural::StructuralView,

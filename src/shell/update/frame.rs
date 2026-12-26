@@ -73,7 +73,10 @@ impl Studio {
             return Task::none();
         }
         #[cfg(all(feature = "planner", windows))]
-        iced::window::latest().and_then(|id| iced::window::run(id, |_| crate::planner_frame::reload())).map(Msg::PlannerDone)
+        let task = iced::window::latest().and_then(|id| iced::window::run(id, |_| crate::planner_frame::reload())).map(Msg::PlannerDone);
+        #[cfg(not(all(feature = "planner", windows)))]
+        let task = Task::none();
+        task
     }
 
     pub(super) fn on_page_asked(&mut self, asked: String) -> Task<Msg> {

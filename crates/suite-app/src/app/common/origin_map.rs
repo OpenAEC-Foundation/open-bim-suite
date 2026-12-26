@@ -7,13 +7,16 @@
 //! the pane says so. The browser build shows no map.
 
 /// The zoom of the tiles: a street and its surroundings.
+#[cfg(any(test, not(target_arch = "wasm32")))]
 const ZOOM: u32 = 16;
 /// The side of a tile (pixels).
+#[cfg(any(test, not(target_arch = "wasm32")))]
 const TILE: u32 = 256;
 /// The picture cut from the 3 by 3 tiles around the place (pixels).
 pub const SIZE: (u32, u32) = (512, 320);
 
 /// Where a latitude and longitude lie in the tile grid of a zoom (tile units, fractions within a tile).
+#[cfg(any(test, not(target_arch = "wasm32")))]
 fn tile_point(lat: f64, lon: f64, zoom: u32) -> (f64, f64) {
     let n = f64::from(1u32 << zoom);
     let lat = lat.clamp(-85.0511, 85.0511).to_radians();

@@ -3,17 +3,22 @@
 //! takes back the last of them in the order they were made with hiding and showing.
 
 use crate::app::App;
-use crate::explode::ExplodeIndex;
-use crate::model::{Bounds, Layer};
-use std::sync::Arc;
 
 /// The colour the picked points show in (the selection amber).
 pub const PICKED: [u8; 3] = [217, 119, 6];
 
 #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
-use crate::{app::kinds::pointcloud::base::Points, cloud_edit::Made, cloud_register, model::Model};
+use crate::{
+    app::kinds::pointcloud::base::Points,
+    cloud_edit::Made,
+    cloud_register,
+    explode::ExplodeIndex,
+    model::{Bounds, Layer, Model},
+};
 #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
 use glam::{DVec3, Vec3};
+#[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+use std::sync::Arc;
 #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
 use std::path::PathBuf;
 

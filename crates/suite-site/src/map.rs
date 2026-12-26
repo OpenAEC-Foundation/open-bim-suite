@@ -238,6 +238,8 @@ pub impl App {
 
 /// What is asked: a web map service, or the tiles of the background map when none.
 #[derive(Debug, Clone)]
+// (the browser build asks for no map)
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub struct Asked {
     wms: Option<Wms>,
     words: Words,

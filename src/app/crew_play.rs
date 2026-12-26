@@ -3,7 +3,7 @@
 //! [`suite_app::app::common::crew`].
 use crate::app::ext::*;
 use crate::app::{App, Message, Status};
-use iced::{window, Task};
+use iced::Task;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -265,6 +265,7 @@ pub impl App {
     }
 
     fn crew_said(&self) -> Value {
+        #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
         let mut out = json!({
             "on": self.crew.on, "agents": self.crew.agents.iter().map(|a| &a.name).collect::<Vec<_>>(), "seconds": self.crew.seconds, "orbit": self.crew.orbit,
             "playing": self.crew.busy(), "seconds_left": (self.crew.left() * 10.0).round() / 10.0,
@@ -356,7 +357,7 @@ pub impl App {
                 None => Task::none(),
                 Some(0) => {
                     film.wait = None;
-                    window::latest().and_then(window::screenshot).map(|s| Message::Crew(CrewMessage::Shot(s)))
+                    iced::window::latest().and_then(iced::window::screenshot).map(|s| Message::Crew(CrewMessage::Shot(s)))
                 }
                 Some(n) => {
                     film.wait = Some(n - 1);
