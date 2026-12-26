@@ -123,6 +123,14 @@ pub fn confine(path: &Path) -> Result<PathBuf, String> {
     confinement().confine(path)
 }
 
+/// [`confine`] held to the folder `work`, whatever this session is held to: for a caller that
+/// knows the folder, and for tests. Without a folder no path is reachable.
+pub fn confine_to(path: &Path, work: Option<&Path>) -> Result<PathBuf, String> {
+    let work = work.map(normalize);
+    let real = work.as_ref().and_then(|w| w.canonicalize().ok());
+    Confinement { work: work.filter(|_| real.is_some()), real, strict: true }.confine(path)
+}
+
 impl Confinement {
     fn confine(&self, path: &Path) -> Result<PathBuf, String> {
         let resolved = confine_in(path, self.work.as_deref(), self.strict)?;

@@ -498,7 +498,7 @@ pub impl App {
             #[cfg(not(target_arch = "wasm32"))]
             "folders" => {
                 let chosen = choice::now();
-                let folders = chosen.settings.folders();
+                let folders = choice::folders_now(&chosen);
                 call.answer(Ok(json!({ "read": folders.read, "write": folders.write, "work_folder": crate::managed::work_folder(), "chosen_by_launcher": chosen.launcher })));
                 return Task::none();
             }

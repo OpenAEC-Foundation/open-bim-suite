@@ -39,6 +39,9 @@ pub fn now() -> Choice {
 /// are kept out, or when it names a file outside the folders chosen.
 pub fn admit(choice: &Choice, command: &str, args: &mut Value) -> Result<(), String> {
     choice.check()?;
+    if crate::managed::confined() {
+        return held(crate::managed::work_folder().as_deref(), command, args);
+    }
     let folders = choice.settings.folders();
     placed(&folders, command, args)?;
     if let Some(args) = args.as_object_mut() {
@@ -48,6 +51,40 @@ pub fn admit(choice: &Choice, command: &str, args: &mut Value) -> Result<(), Str
         }
     }
     Ok(())
+}
+
+/// [`admit`] where the AI connection is held to the work folder (the OpenAEC SuperCloud, and MCP
+/// over HTTP): that folder is the one an assistant opens from and saves to. The folders the person
+/// chose are those of their own computer, and Documents may not be there at all. Without a work
+/// folder no file is reachable.
+fn held(work: Option<&Path>, command: &str, args: &mut Value) -> Result<(), String> {
+    let Some(args) = args.as_object_mut() else { return Ok(()) };
+    for (_, value) in args.iter_mut().filter(|(key, _)| PATHS.contains(&key.as_str())) {
+        let named: Vec<&mut Value> = match value {
+            Value::Array(all) => all.iter_mut().collect(),
+            one => vec![one],
+        };
+        for value in named {
+            if let Some(path) = value.as_str().filter(|p| !p.trim().is_empty()) {
+                *value = Value::String(crate::managed::confine_to(Path::new(path.trim()), work)?.to_string_lossy().into_owned());
+            }
+        }
+    }
+    args.remove(ONLY_IN);
+    if command == "save_file" || command.starts_with("ui_") {
+        args.insert(ONLY_IN.to_string(), serde_json::json!(work.into_iter().collect::<Vec<_>>()));
+    }
+    Ok(())
+}
+
+/// The folders an assistant has now: the work folder where the AI connection is held to it, else
+/// the ones the person chose.
+pub fn folders_now(choice: &Choice) -> Folders {
+    if crate::managed::confined() {
+        let work: Vec<PathBuf> = crate::managed::work_folder().into_iter().collect();
+        return Folders::new(work.clone(), work);
+    }
+    choice.settings.folders()
 }
 
 /// The files and folders command `plain` names in `args`, each put where it may be.
@@ -210,6 +247,44 @@ mod tests {
         let mut free = json!({ "path": "b.ifcx" });
         placed(&Folders::everywhere(), "save_file", &mut free).unwrap();
         assert_eq!(free["path"], "b.ifcx");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn in_the_supercloud_the_work_folder_is_the_folder_of_an_assistant() {
+        // (the folders the person chose are of another computer: the model lies in none of them)
+        let root = folder("work");
+        let (work, outside) = (root.join("openaec"), root.join("outside"));
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        let text = |p: &Path| p.to_string_lossy().into_owned();
+        std::fs::write(work.join("a.obj"), "").unwrap();
+        std::fs::write(outside.join("a.obj"), "").unwrap();
+        let ask = |command: &str, mut args: Value| held(Some(work.as_path()), command, &mut args).map(|_| args);
+        assert_eq!(ask("open_file", json!({ "path": "a.obj" })).unwrap()["path"], text(&work.join("a.obj")));
+        assert_eq!(ask("open_file", json!({ "paths": ["a.obj", text(&work.join("b.ifc"))] })).unwrap()["paths"][0], text(&work.join("a.obj")));
+        assert_eq!(ask("save_file", json!({ "path": "new.ifcx" })).unwrap()["path"], text(&work.join("new.ifcx")));
+        for (command, args) in [
+            ("open_file", json!({ "path": text(&outside.join("a.obj")) })),
+            ("open_file", json!({ "path": "../outside/a.obj" })),
+            ("open_file", json!({ "paths": ["a.obj", "../outside/a.obj"] })),
+            ("save_file", json!({ "path": text(&outside.join("new.ifcx")) })),
+            ("screenshot", json!({ "save_to": "../x.png" })),
+            ("optimize_ifc", json!({ "path": "a.obj", "output": text(&outside.join("small.ifc")) })),
+        ] {
+            let why = ask(command, args.clone()).unwrap_err();
+            assert!(why.contains("outside the work folder"), "{command} {args}: {why}");
+        }
+        // a save that names no file stays in the work folder, whatever the call says itself
+        let told = ask("save_file", json!({ "_only_in": [text(&outside)] })).unwrap();
+        assert!(may_save(&told, &work.join("a-viewer.ifcx")).is_ok());
+        assert!(may_save(&told, &outside.join("a-viewer.ifcx")).unwrap_err().contains("outside"));
+        // no work folder: no file at all, and a command that names none goes on
+        assert!(held(None, "open_file", &mut json!({ "path": "a.obj" })).unwrap_err().contains("no work folder"));
+        assert!(held(None, "get_state", &mut json!({})).is_ok());
+        let mut nowhere = json!({});
+        held(None, "save_file", &mut nowhere).unwrap();
+        assert!(may_save(&nowhere, &work.join("a.ifcx")).is_err());
         std::fs::remove_dir_all(&root).unwrap();
     }
 }
