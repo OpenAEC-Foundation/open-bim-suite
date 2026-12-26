@@ -168,6 +168,14 @@ pub impl App {
                 return self.open(loaders::Source::File(path), add);
             }
             Message::Loaded(Ok(model)) => {
+                // no room for the scene with this file in it: it is left out, as one that does not
+                // read, where the copy would end the program
+                if self.adding_model && self.replacing.is_none() {
+                    if let Some(short) = crate::memory::shortage(self.scene_bytes_with(&model)) {
+                        let why = loaders::no_room(&model.file_name(), short);
+                        return self.handle(Message::Loaded(Err(why)));
+                    }
+                }
                 let drawings = self.read_drawings(&model);
                 let (mut stack, restack) = std::mem::take(&mut self.loading_stack);
                 if self.independent_links || !stack.last().is_some_and(loaders::composes) {

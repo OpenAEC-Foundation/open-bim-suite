@@ -196,6 +196,14 @@ impl App {
         self.add_queue = sources;
     }
 
+    /// What the scene of the open models takes with `model` added to them, in bytes: the geometry
+    /// of every file is copied into it. Nothing for the first, which is the scene itself.
+    pub fn scene_bytes_with(&self, model: &Model) -> u64 {
+        let Some(shown) = &self.model else { return 0 };
+        let open = if self.models.is_empty() { shown.bytes() } else { self.models.iter().map(|entry| entry.model.bytes()).sum() };
+        open + model.bytes()
+    }
+
     /// Takes a model in among the open ones without building the scene: more follow, and the
     /// scene is built once (`add_model` of the last, or `rebuild_scene`).
     pub fn add_model_later(&mut self, model: Arc<Model>) {

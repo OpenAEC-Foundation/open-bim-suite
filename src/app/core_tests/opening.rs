@@ -75,6 +75,19 @@ pub mod tests {
     }
 
     #[test]
+    fn a_scene_needs_room_for_every_file_in_it() {
+        let read = |name: &str| loaders::load_stack(&[file(name, 0.0)], &loaders::Progress::default()).map(Arc::new).unwrap();
+        let mut app = App::default();
+        assert_eq!(app.scene_bytes_with(&read("a.obj")), 0, "the first is the scene itself");
+        app.add_model(read("a.obj"));
+        let one = read("b.obj").bytes();
+        assert!(one > 0);
+        assert_eq!(app.scene_bytes_with(&read("b.obj")), 2 * one);
+        app.add_model(read("b.obj"));
+        assert_eq!(app.scene_bytes_with(&read("c.obj")), 3 * one);
+    }
+
+    #[test]
     fn files_that_none_of_them_open_leave_what_was_open() {
         let mut app = App::default();
         let _ = app.update(Message::Picked(Some(file("first.obj", 0.0))));

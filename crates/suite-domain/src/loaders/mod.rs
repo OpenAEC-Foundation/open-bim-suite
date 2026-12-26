@@ -560,7 +560,7 @@ pub fn load_first(sources: &[Source], progress: &Progress) -> Result<Model, Stri
 }
 
 /// What is said of a file that does not fit in the memory there is.
-fn no_room(name: &str, short: crate::memory::Shortage) -> String {
+pub fn no_room(name: &str, short: crate::memory::Shortage) -> String {
     let (needs, free) = short.gigabytes();
     format!("{name}: not enough free memory. It needs at least {needs:.1} GB and {free:.1} GB is free. Close other programs or projects and try again.")
 }

@@ -1570,6 +1570,15 @@ impl Model {
         self.layers.iter().map(Layer::triangle_count).sum()
     }
 
+    /// What a copy of its geometry and of what its elements say takes, in bytes.
+    pub fn bytes(&self) -> u64 {
+        let layers = self.layers.iter().map(|l| {
+            let floats = l.positions.len() + l.normals.len() + l.indices.len() + l.lines.len() + l.colors.as_ref().map_or(0, Vec::len);
+            4 * floats + std::mem::size_of_val(&l.elements[..]) + std::mem::size_of_val(&l.line_elements[..])
+        }).sum::<usize>();
+        (layers + self.props.values().map(String::len).sum::<usize>()) as u64
+    }
+
     /// The points of the point cloud layers.
     pub fn point_count(&self) -> usize {
         self.layers.iter().map(Layer::point_count).sum()
@@ -2159,6 +2168,16 @@ mod tests {
                 assert!(m.props[&shown.0].starts_with(&said[..said.len() - 1]), "{} of {said}", m.props[&shown.0]);
             }
         }
+    }
+
+    #[test]
+    fn a_scene_of_several_files_takes_the_bytes_of_each() {
+        let (a, b) = (squares("a", 2, 10), squares("b", 1, 10));
+        // a square: 4 vertices of 24 bytes, 6 indices of 4, an element of 16
+        assert_eq!(b.bytes(), 10 * (4 * 24 + 6 * 4 + 16) + b.props.values().map(|p| p.len() as u64).sum::<u64>());
+        let scene = Model::combine(&[a.clone(), b.clone()]);
+        // (its elements also say which file they are of)
+        assert_eq!(scene.bytes(), a.bytes() + b.bytes() + 30 * r#","SourceModel":"a.ifc""#.len() as u64);
     }
 
     #[test]
