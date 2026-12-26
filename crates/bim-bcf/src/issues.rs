@@ -831,7 +831,7 @@ impl Issues {
         let known = self.other.get("extensions.xml").and_then(|b| xml(b).ok());
         let list = |outer: &str, inner: &str, values: Vec<&str>| {
             let mut values: Vec<&str> = values;
-            for doc in &known {
+            if let Some(doc) = &known {
                 values.extend(doc.descendants().filter(|n| n.has_tag_name(inner)).filter_map(|n| n.text()).map(str::trim));
             }
             values.retain(|v| !v.is_empty());

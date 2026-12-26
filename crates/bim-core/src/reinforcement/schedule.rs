@@ -1369,7 +1369,7 @@ impl Nets {
         let mut bars = self.within(&plate, cover, cuts)?;
         let PlanarForm::Slab { outline: corners, .. } = &def.form else { return Ok(bars) };
         let positive = |v: f64| v.is_finite() && v > crate::LINEAR_TOLERANCE;
-        let rings = plate.rings();
+        let rings: Vec<&[glam::DVec2]> = std::iter::once(&plate.outline).chain(&plate.holes).map(Vec::as_slice).collect();
         // the slab's own frame: from its first corner, along its first edge
         let x = (corners[1] - corners[0]).try_normalize().ok_or(Refusal::Degenerate)?;
         let plan = |p: glam::DVec2| corners[0] + x * p.x + x.perp() * p.y;
