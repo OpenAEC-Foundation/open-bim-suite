@@ -245,6 +245,11 @@ impl Hidden {
         self.asking.is_some()
     }
 
+    /// How many questions this frame asks.
+    pub fn questions(&self) -> usize {
+        self.asking.map_or(0, |k| self.slots[k].boxes.len())
+    }
+
     /// Draws the boxes asked about against the depth of the opaque surfaces, leaving no trace.
     pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, group: &wgpu::BindGroup) {
         let (Some(k), Some(boxes)) = (self.asking, &self.boxes) else { return };

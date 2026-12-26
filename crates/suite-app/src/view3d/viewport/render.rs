@@ -893,6 +893,13 @@ impl ScenePipeline {
         (of(&self.parts), of(&self.behind))
     }
 
+    /// How many draw calls the last frame gave for the model (its surfaces, edges, patterns and cut
+    /// faces), and how many it gave to ask what of it is hidden.
+    pub fn draws_and_questions(&self) -> (usize, usize) {
+        let model = self.lit_draws.len() + self.glass_draws.len() + self.edge_draws.len() + self.pattern_draws.len() + self.cap_draws.iter().map(Vec::len).sum::<usize>();
+        (model, self.hidden.as_ref().map_or(0, hidden::Hidden::questions))
+    }
+
     /// The textures a frame of `size` is drawn in; `sun`: with one for the shadows of the sun (it
     /// is kept once it is there).
     fn ensure_targets(&mut self, device: &wgpu::Device, size: (u32, u32), sun: bool) {
