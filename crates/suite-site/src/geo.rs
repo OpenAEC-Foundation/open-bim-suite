@@ -322,9 +322,9 @@ pub fn ground_model(borings: &[Boring], frame: &Frame, level: f64, ground: Optio
     (element > 0).then(|| (Model::new(PathBuf::from(name), "Ground model", vec![blocks]), element as usize))
 }
 
-/// Whether a model was made of what `source` gave: the first of its elements says so.
+/// Whether a model was made of what `source` gave: any of its elements says so.
 fn made_of(model: &Model, source: &str) -> bool {
-    let props = model.layers.iter().find_map(|layer| layer.props.first()).and_then(|(_, props)| serde_json::from_str::<serde_json::Value>(props).ok());
+    let props = model.props.values().next().and_then(|props| serde_json::from_str::<serde_json::Value>(props).ok());
     props.is_some_and(|props| props["Source"].as_str() == Some(source))
 }
 
@@ -857,7 +857,7 @@ mod tests {
         let layer = &model.layers[0];
         // 60 by 20 m, halved between the two: 30 * 20 m times 2 and 3 m of sand and clay in the
         // west, 3 and 2 m in the east
-        let volumes: Vec<f64> = layer.props.iter().map(|(_, props)| serde_json::from_str::<serde_json::Value>(props).unwrap()["Volume (m³)"].as_f64().unwrap()).collect();
+        let volumes: Vec<f64> = layer.elements.iter().map(|e| serde_json::from_str::<serde_json::Value>(&model.props[&e.0]).unwrap()["Volume (m³)"].as_f64().unwrap()).collect();
         assert_eq!(volumes, [1200.0, 1800.0, 1800.0, 1200.0]);
         let (low, high) = extent(layer);
         // 10 m around the borings (a quarter of 40 m), from the ground to 5 m under it

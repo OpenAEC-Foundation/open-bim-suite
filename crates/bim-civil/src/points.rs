@@ -112,7 +112,8 @@ impl Shape {
                     fours += 1;
                     let Some(a) = number(0) else { return true };
                     let pair = |p: f64, q: f64| in_grid(p, q) || in_grid(q, p);
-                    grid &= pair(a, b) && !pair(b, c);
+                    // (a height is a pair with any northing: a third column that small is one)
+                    grid &= pair(a, b) && !(c.abs() >= 1000.0 && pair(b, c));
                     let whole = |i: usize| !parts[i].contains(['.', ',']);
                     decimals &= !whole(0) && whole(3);
                 }
@@ -228,6 +229,9 @@ mod tests {
         // in the national grid the first two columns are the place
         let grid = parse("155000 463000 1.25 128\n155001 463000 1.31 130\n", Order::Auto);
         assert_eq!((grid.points[0].x, grid.points[0].y, grid.points[0].z, grid.points[0].code.as_str()), (155_000.0, 463_000.0, 1.25, "128"));
+        // and a number in front of such a place is its name, also a large one
+        let numbered = parse("300001 155000 463000 1.25\n300002 155001 463000 1.31\n", Order::Auto);
+        assert_eq!((numbered.points[0].name.as_str(), numbered.points[0].x, numbered.points[0].z), ("300001", 155_000.0, 1.25));
         // elsewhere the decimals of the first column say so, and none in the fourth
         let local = parse("1000.25 2000.50 12.30 128 130 125\n1000.75 2000.50 12.31 120 131 126\n", Order::Auto);
         assert_eq!((local.points[1].x, local.points[1].y, local.points[1].z), (1000.75, 2000.5, 12.31));

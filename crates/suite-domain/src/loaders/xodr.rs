@@ -64,10 +64,19 @@ mod tests {
         let loaded = XodrLoader.load_with(&source(STREET), &Progress::default()).unwrap();
         assert!(loaded.layers.iter().any(|l| l.name == "sidewalk" && l.triangle_count() > 0 && !l.props.is_empty()));
         let line = loaded.layers.iter().find(|l| l.name == "reference lines").unwrap();
-        // the reference line is as long as the road says: 215.708 m seen from above
+        // the reference line of the street is as long as the road says, 215.708 m seen from above,
+        // and that of the side street as long as its parabola: 80 m times the mean of
+        // sqrt(1 + t²/4) for t from 0 to 1
         let at = |i: u32| glam::Vec2::new(line.positions[3 * i as usize], line.positions[3 * i as usize + 1]);
-        let length: f32 = line.lines.chunks_exact(2).map(|e| at(e[0]).distance(at(e[1]))).sum();
-        assert!((length - 215.708).abs() < 0.1, "{length}");
+        let (mut lengths, mut end) = (Vec::new(), None);
+        for e in line.lines.chunks_exact(2) {
+            if end != Some(e[0]) {
+                lengths.push(0.0);
+            }
+            *lengths.last_mut().unwrap() += at(e[0]).distance(at(e[1]));
+            end = Some(e[1]);
+        }
+        assert!(matches!(lengths[..], [street, side] if (street - 215.708_f32).abs() < 0.1 && (side - 83.218_f32).abs() < 0.1), "{lengths:?}");
         // near its own origin, so the millimetres stay
         assert!(loaded.layers.iter().flat_map(|l| &l.positions).all(|v| v.is_finite() && v.abs() < 1000.0));
         assert!(loaded.origin.is_some_and(|o| (o.x - 155_000.0).abs() < 1000.0 && (o.y - 463_000.0).abs() < 1000.0));

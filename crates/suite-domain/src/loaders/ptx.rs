@@ -178,7 +178,7 @@ mod tests {
         let one = read((head(1) + "1 2 3 0.5\n").as_bytes(), "s", 10).unwrap();
         assert_eq!(one.0[0].positions, [1.0, 2.0, 3.0]);
         assert!(!one.1.iter().any(|(k, _)| k == "File"));
-        let cut = read((head(5) + "1 2 3 0.5\n4 5 6 0.5").as_bytes(), "s", 10).unwrap();
+        let cut = read((head(5) + "1 2 3 0.5\n4 5 6 0.5").as_bytes(), "s", 100).unwrap();
         assert_eq!(cut.0[0].vertex_count(), 2);
         assert!(cut.1.iter().any(|(k, v)| k == "File" && v.contains("ends before")));
         assert!(read(b"1\n5\n0 0 0\n", "s", 10).unwrap_err().contains("incomplete header"));
