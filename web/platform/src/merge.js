@@ -15,7 +15,7 @@ export function same(a, b) {
 }
 
 // by what the things of a list are known
-const KNOWN_BY = ["path", "id", "no", "globalId", "file", "url", "number", "name"];
+const KNOWN_BY = ["path", "id", "no", "globalId", "file", "url", "number", "version", "name"];
 
 // the things of a list by what they are known by, or null when nothing tells them apart
 function named(lists) {

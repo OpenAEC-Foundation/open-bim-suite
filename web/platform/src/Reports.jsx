@@ -1,7 +1,7 @@
 import { Group, Large, PageTools } from "./Ribbon.jsx";
 import React, { useState } from "react";
 import { REPORT_KINDS, REPORT_PROGRAMS, REPORT_TOOLS, readReports, withReports } from "./project.js";
-import { STATUS } from "./store.js";
+import { STATUS_NAMES, statusName } from "./store.js";
 import { DraftTools, useDraft } from "./useDraft.jsx";
 import { pickedFile, putFile } from "./files.js";
 
@@ -12,7 +12,6 @@ import { pickedFile, putFile } from "./files.js";
 
 const id = () => (crypto.randomUUID ? crypto.randomUUID() : `r-${Date.now()}-${Math.round(Math.random() * 1e6)}`);
 const today = () => new Date().toISOString().slice(0, 10);
-const STATES = Object.keys(STATUS);
 
 export default function Reports({ project, editable, keep, onPdf, onShow }) {
   const uploadInput = React.useRef(null);
@@ -98,8 +97,8 @@ export default function Reports({ project, editable, keep, onPdf, onShow }) {
                   </select>
                 </td>
                 <td>
-                  <select value={r.status} disabled={!editable} onChange={(e) => setReport({ ...r, status: e.target.value })} aria-label="Status">
-                    {[...new Set([r.status, ...STATES])].map((k) => (
+                  <select value={statusName(r.status)} disabled={!editable} onChange={(e) => setReport({ ...r, status: e.target.value })} aria-label="Status">
+                    {[...new Set([statusName(r.status), ...STATUS_NAMES])].map((k) => (
                       <option key={k}>{k}</option>
                     ))}
                   </select>

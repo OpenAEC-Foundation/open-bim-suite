@@ -810,3 +810,11 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--theme-accent);
 .links button.link { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 0; padding: 0; background: none; color: var(--theme-accent-tint); font: inherit; text-align: left; cursor: pointer; }
 .links button.link:hover { text-decoration: underline; }
 .links button.link:disabled { color: var(--theme-text); cursor: default; text-decoration: none; }
+.findings { margin: 4px 0; padding: 0; list-style: none; }
+.findings li { padding: 2px 0; }
+.findings button.link { border: 0; padding: 0; background: none; color: var(--theme-accent-tint); font: inherit; cursor: pointer; }
+.findings button.link:disabled { color: var(--theme-text); cursor: default; }
+.checking a { color: var(--theme-accent-tint); }
+.users tr.on > td { background: var(--theme-accent-soft); }
+.tree-file-options button { justify-self: start; min-height: 26px; padding: 0 9px; border: 1px solid var(--theme-border); border-radius: 4px; background: var(--theme-bg); color: var(--theme-text); font-size: 12px; }
+.model-properties dd select { height: 24px; border: 1px solid var(--theme-border); border-radius: 4px; background: var(--theme-bg); color: var(--theme-text); font: inherit; }

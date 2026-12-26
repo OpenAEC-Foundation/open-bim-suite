@@ -1,7 +1,7 @@
 import React, { useRef, useState } from "react";
-import { useStored } from "./store.js";
 import { DOCUMENT_PARTIES } from "./project.js";
 import { opensInPdfStudio } from "./files.js";
+import { STATUS, STATUS_NAMES, statusName, useStored } from "./store.js";
 
 const paths = {
   arrow: "M9 5l7 7-7 7",
@@ -116,7 +116,7 @@ export function Branch({ tree, id, label, count, root = false }) {
   );
 }
 
-function DocumentRow({ item, party, onParty, onPdf, active, projectNumber }) {
+function DocumentRow({ item, party, onParty, onStatus, onShow, onPdf, active, projectNumber }) {
   const [more, setMore] = useState(false);
   const action = useRef(null);
   const { url, label, revisions, versions } = item;
@@ -136,10 +136,11 @@ function DocumentRow({ item, party, onParty, onPdf, active, projectNumber }) {
       if (e.key === "Escape" && more) { setMore(false); action.current?.focus(); }
     }}>
       <div className="tree-file-row">
-        <a href={url} target="_blank" rel="noreferrer" onClick={open} aria-label={label} title={label}
+        <a href={url} target="_blank" rel="noreferrer" onClick={open} aria-label={item.status ? `${label}, ${statusName(item.status)}` : label} title={label}
           aria-current={active ? "true" : undefined} data-format={ext}>
           <TreeIcon name={ext === "dwg" || ext === "dxf" ? "dwg" : "file"} />
           <span className="tree-caption">{display}</span>
+          {item.status && <span className={`dot ${STATUS[item.status] ?? "concept"}`} title={statusName(item.status)} />}
           <span className="tree-format">{/^[a-z0-9]{1,5}$/.test(ext) && ext}</span>
         </a>
         <button className="tree-more" ref={action} aria-expanded={more} aria-label={"Options for " + label}
@@ -186,13 +187,26 @@ function DocumentRow({ item, party, onParty, onPdf, active, projectNumber }) {
               </select>
             </label>
           )}
+          {onStatus && (
+            <label>Status
+              <select value={statusName(item.status)} onChange={(e) => onStatus(item.path, e.target.value)}>
+                <option value="">No status</option>
+                {STATUS_NAMES.map((s) => <option key={s}>{s}</option>)}
+              </select>
+            </label>
+          )}
+          {item.elements.length > 0 && (
+            <button onClick={() => onShow(item)} title={item.elements.map((e) => e.name || e.globalId).slice(0, 20).join(", ")}>
+              Show its {item.elements.length === 1 ? "element" : `${item.elements.length} elements`} in 3D
+            </button>
+          )}
         </div>
       )}
     </li>
   );
 }
 
-export function Documents({ tree, items, onPdf, onParty, selected, projectNumber }) {
+export function Documents({ tree, items, onPdf, onParty, onStatus, onShow, selected, projectNumber }) {
   return (
     <section className="tree-documents">
       <div className="left-panel-toolbar">
@@ -208,7 +222,7 @@ export function Documents({ tree, items, onPdf, onParty, selected, projectNumber
             {!tree.closed(id) && (
               <ul>
                 {list.map((item) => (
-                  <DocumentRow projectNumber={projectNumber} key={item.url} item={item} party={party} onParty={onParty} onPdf={onPdf}
+                  <DocumentRow projectNumber={projectNumber} key={item.url} item={item} party={party} onParty={onParty} onStatus={onStatus} onShow={onShow} onPdf={onPdf}
                     active={selected === item.url || item.revisions.some((r) => r.url === selected)} />
                 ))}
               </ul>

@@ -2,11 +2,12 @@ import { Branch, Documents, TreeHeader, TreeIcon, useProjectTree } from "./Proje
 import React, { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { VIEWER, connect, openLink, linkIndices, showLink, shownLinks, listLayers, groupLayers } from "./viewer.js";
 import LayerVisibility from "./LayerVisibility.jsx";
-import { initiallyShown, projectOf, readProjects, withDocumentParty, withDocumentRevision, withPlacement, withPlatform, withReports, withSession } from "./project.js";
+import { initiallyShown, projectOf, readProjects, revisionLetter, withDocument, withDocumentRevision, withKnownFile, withModel, withModelVersion, withPlacement, withPlatform, withReports, withSession, withVersionStatus } from "./project.js";
 import { projectKeeper } from "./keeper.js";
 import { conflictText } from "./merge.js";
 import { newHistory } from "./history.js";
 import { activeDraft, unsavedDrafts, useDrafts } from "./useDraft.jsx";
+import { serverOf } from "./server.js";
 import Note from "./Note.jsx";
 import PaneEdge from "./PaneEdge.jsx";
 import { BUILT_IN, readBuiltIn, readOwn } from "./extensions.jsx";
@@ -20,10 +21,10 @@ import Views2d, { NO_DRAWING } from "./Views2d.jsx";
 import { readIssues } from "./remarks.js";
 import ModelProperties from "./ModelProperties.jsx";
 import { withModelGit, readSurfacePatterns } from "./project.js";
-import { useStored, ROLES, PARTIES, DEFAULT_USERS, DEFAULT_CHECKS, STATUS, atLeast } from "./store.js";
+import { useStored, ROLES, PARTIES, DEFAULT_USERS, DEFAULT_CHECKS, STATUS, statusName, atLeast } from "./store.js";
 import WorkViews, { NO_FILTERS } from "./WorkViews.jsx";
 import { PILE_PLAN_STUDIO, loadPoints, subsurface } from "./PilePlan.js";
-import { download, freeName, pickedFile } from "./files.js";
+import { download, freeName, opensInPdfStudio, pickedFile, putFile } from "./files.js";
 import Cpt, { cptOf, layerOf, cptFromModel, CptList, CptViewer } from "./Cpt.jsx";
 import Ribbon, { RibbonTarget, Group, Large, Small, Tick, Column, Icon } from "./Ribbon.jsx";
 
@@ -58,9 +59,8 @@ const CALC_KINDS = [
   ["Voetplaat", "Base plates", "calc-unique"],
 ];
 const calcKind = (name) => CALC_KINDS.find(([word]) => (name.split(" | ")[2] ?? "").includes(word))?.[0];
-const nextLetter = (versions) => String.fromCharCode(65 + versions.length);
-const Dot = ({ status }) => <span className={`dot ${STATUS[status] ?? "concept"}`} title={status} />;
-const Status = ({ value }) => <span className={`status ${STATUS[value] ?? "concept"}`}>{value}</span>;
+const Dot = ({ status }) => <span className={`dot ${STATUS[status] ?? "concept"}`} title={statusName(status)} />;
+const Status = ({ value }) => <span className={`status ${STATUS[value] ?? "concept"}`}>{statusName(value)}</span>;
 
 export default function App() {
   const [projects, setProjects] = useState(null);
@@ -329,17 +329,17 @@ export default function App() {
     if (file) download(address.split("/").pop(), JSON.stringify(file, null, 2), "application/json");
   };
   // how a project is kept: gives whether the server took it; one step to undo, named by `label`
-  const keepOf = (p) => async (file, { label = "the last change", undo = true } = {}) => {
+  const keepOf = (p) => async (file, { label = "the last change", undo = true, undoTo = p?.source } = {}) => {
     if (!p) return false;
     const base = p.source;
-    if (undo) did(p.id, label, () => write(p.file, file, base), () => write(p.file, base, file));
+    if (undo) did(p.id, label, () => write(p.file, file, undoTo), () => write(p.file, undoTo, file));
     return write(p.file, base, file);
   };
   const keep = keepOf(project);
   // the projects and how they are kept, as they are now: for what outlives a turn of the page (the
   // storage a tool beside the model saves through)
   const now = useRef({ projects: [], project: null, keepOf: null });
-  now.current = { projects: projects ?? [], project, keepOf };
+  now.current = { projects: projects ?? [], project, keepOf, ready };
   // what others changed shows when one comes back to the page
   useEffect(() => {
     let last = Date.now();
@@ -461,7 +461,7 @@ export default function App() {
   };
   // a report and the elements of the models it is about (a calculation of a pile cap and that
   // pile cap): linked by the GlobalId of the element, shown from either side
-  const linkReport = async (reportId) => {
+  const linkToSelection = async (what) => {
     const ids = selection?.elements ?? [];
     const found = [];
     for (const id of ids.slice(0, 200)) {
@@ -469,21 +469,30 @@ export default function App() {
       const globalId = e?.properties?.GlobalId ?? e?.properties?.Id;
       if (globalId) found.push({ globalId: String(globalId), name: String(e.properties.Name ?? "") });
     }
-    if (found.length === 0) return setNote("The selected element has no GlobalId to link a report to.");
-    const reports = project.reports.map((r) => (r.id === reportId ? { ...r, elements: [...(r.elements ?? []).filter((x) => !found.some((f) => f.globalId === x.globalId)), ...found] } : r));
-    await keep(withReports(project.source, reports), { label: "link a report" });
+    if (found.length === 0) return setNote("The selected element has no GlobalId to link anything to.");
+    const added = (elements = []) => [...elements.filter((x) => !found.some((f) => f.globalId === x.globalId)), ...found];
+    await keep(withElements(what, added), { label: `link ${what.title ?? what.label}` });
   };
-  const unlinkReport = (reportId, globalId) => keep(withReports(project.source, project.reports.map((r) => (r.id === reportId ? { ...r, elements: (r.elements ?? []).filter((x) => x.globalId !== globalId) } : r))), { label: "take an element off a report" });
-  const showElements = async (report) => {
+  // the project file with the elements of a report or of a document (what has a path as its name) changed
+  const withElements = (what, change) => (what.id
+    ? withReports(project.source, project.reports.map((r) => (r.id === what.id ? { ...r, elements: change(r.elements) } : r)))
+    : withDocument(project.source, what.path, { elements: change(what.elements) }));
+  const unlink = (what, globalId) => keep(withElements(what, (elements = []) => elements.filter((x) => x.globalId !== globalId)), { label: `take an element off ${what.title ?? what.label}` });
+  const showElements = async (what) => {
     const ids = [];
-    for (const e of report.elements ?? []) {
+    for (const e of what.elements ?? []) {
       const answer = await run("find_elements", { text: e.globalId, limit: 3 }).catch(() => null);
       ids.push(...(answer?.elements ?? []).map((x) => x.id));
     }
-    if (ids.length === 0) return setNote("The elements of this report are not in the models shown: switch on the model they are in.");
+    if (ids.length === 0) return setNote("The elements it is about are not in the models shown: switch on the model they are in.");
     setPage("model");
     await run("select", { ids });
     run("zoom_to", { target: "selection" });
+  };
+  const openDocument = (d) => {
+    const latest = d.revisions.at(-1);
+    if (opensInPdfStudio(d.url)) openPdf(latest ? { url: latest.url, label: `${d.label} · rev ${latest.rev}` } : { url: d.url, label: d.label });
+    else window.open(d.url, "_blank", "noopener");
   };
   const openReport = (r) => {
     const folder = project.file.slice(0, project.file.lastIndexOf("/") + 1);
@@ -492,7 +501,10 @@ export default function App() {
     else if (url) window.open(url, "_blank", "noopener");
   };
   const selectedGlobalId = selection?.properties?.GlobalId ?? selection?.properties?.Id;
-  const reportsOfSelection = selectedGlobalId ? (project?.reports ?? []).filter((r) => (r.elements ?? []).some((e) => e.globalId === String(selectedGlobalId))) : [];
+  // the reports and the documents about what is selected, and those that are not
+  const linkable = [...(project?.reports ?? []).map((r) => ({ what: r, key: r.id, title: r.title, about: [r.kind, r.program, r.status], open: () => openReport(r) })), ...(project?.links ?? []).map((d) => ({ what: d, key: d.path, title: d.label, about: ["Document", d.party, statusName(d.status)], open: () => openDocument(d) }))];
+  const isLinked = (l) => Boolean(selectedGlobalId) && (l.what.elements ?? []).some((e) => e.globalId === String(selectedGlobalId));
+  const linkedHere = linkable.filter(isLinked);
   // a model stands where the project file says: moved and turned about its zero point
   const place = (m, placement) => {
     if (!placement) return Promise.resolve();
@@ -541,7 +553,7 @@ export default function App() {
   // a model whose file was made anew (the construction aids, the equipment of the site): the
   // copy the viewer holds is switched off and the new file added in its place, switched on
   const made = useRef(0);
-  const reloadModel = async (path) => {
+  const reloadModel = async (path, newest = false) => {
     await new Promise((r) => setTimeout(r, 60));
     const link = viewer.current;
     const m = (now.current.project?.models ?? []).find((x) => x.path === path);
@@ -552,7 +564,7 @@ export default function App() {
         await showLink(link, loaded.current, m.id, false);
         loaded.current = loaded.current.map((id) => (id === m.id ? `stale-${(made.current += 1)}` : id));
       }
-      const file = versionShown(m).file;
+      const { file } = newest ? m.versions[0] : versionShown(m);
       const indices = await openLink(link, `${file}${file.includes("?") ? "&" : "?"}made=${Date.now()}`, loaded.current.length);
       for (const index of indices) loaded.current[index] = m.id;
       await place(m, m.placement);
@@ -638,15 +650,44 @@ export default function App() {
     if (loaded.current.includes(m.id) && version !== versionShown(m).version) setRestart((n) => n + 1);
   };
 
-  // a model or a new version linked (a contributor's): the file stays in this session
-  const link = (modelId, file) => {
+  // a model or a new version linked (a contributor's): the file goes into the folder of the
+  // project and the project file names it, so everyone has it
+  const linkFile = async (m, file) => {
+    const p = project;
+    if (m && !m.path) return linkHere(m.id, file);
+    said(`${file.name} goes into the project (${(file.size / 1e6).toFixed(1)} MB)…`);
+    let put;
+    try {
+      put = await putFile(p, file.name, file);
+    } catch (e) {
+      linkHere(m?.id, file);
+      return setNote(`${file.name} is linked in this page only, until it is closed: ${e.message ?? e}.`);
+    }
+    // (the project as it is by now: a large file takes a while)
+    const after = now.current.projects.find((x) => x.id === p.id);
+    const base = withKnownFile(after.source, put.name);
+    const what = `${file.name.split(".").pop().toUpperCase()} · ${(file.size / 1e6).toFixed(1)} MB`;
+    const next = m ? withModelVersion(base, m.path, { path: put.path, date: new Date().toISOString().slice(0, 10), note: file.name }) : withModel(base, put.path, put.name.replace(/[.][^.]+$/, ""), what, "Unknown", file.name);
+    const kept = await now.current.keepOf(after)(next, { label: m ? `a new version of ${m.name}` : `link ${file.name}`, undoTo: base });
+    if (!kept) return;
+    said(m ? `${file.name} is the newest version of ${m.name}.` : `${file.name} is a model of the project.`);
+    if (now.current.project?.id !== p.id) return;
+    if (m) setVersionOf((v) => ({ ...v, [m.id]: undefined }));
+    if (checks.auto && /[.]ifc(zip)?$/i.test(put.name)) {
+      const begun = await serverOf(p)?.start(put.path).catch(() => null);
+      if (begun) said(`${file.name} is in the project; its check by rules has begun, see Procedures and checks.`);
+    }
+    if (now.current.ready && (!m || loaded.current.includes(m.id))) await reloadModel(m?.path ?? put.path, true);
+  };
+  // where the server keeps no files: linked in this session
+  const linkHere = (modelId, file) => {
     const url = URL.createObjectURL(file);
     const today = new Date().toISOString().slice(0, 10);
     setProjects((all) =>
       all.map((p) => {
         if (p.id !== projectId) return p;
         if (modelId) {
-          return { ...p, models: p.models.map((m) => (m.id === modelId ? { ...m, versions: [{ version: nextLetter(m.versions), date: today, status: "Draft", file: url, note: file.name }, ...m.versions] } : m)) };
+          return { ...p, models: p.models.map((m) => (m.id === modelId ? { ...m, versions: [{ version: revisionLetter(m.versions.length), date: today, status: "Draft", file: url, note: file.name }, ...m.versions] } : m)) };
         }
         return { ...p, models: [...p.models, { id: `new-${Date.now()}`, name: file.name, discipline: "Linked in this session", versions: [{ version: "A", date: today, status: "Draft", file: url, note: file.name }], links: [] }] };
       }),
@@ -952,7 +993,7 @@ export default function App() {
             {contributes && (
               <label className="upload">
                 Link new version…
-                <input type="file" accept={FILES} onChange={(e) => pickedFile(e, (file) => link(m.id, file))} />
+                <input type="file" accept={FILES} onChange={(e) => pickedFile(e, (file) => linkFile(m, file))} />
               </label>
             )}
           </div>
@@ -1238,7 +1279,7 @@ export default function App() {
                       <div className="tree-model-actions">
                         <label className="tree-link">
                           + Link model
-                          <input type="file" aria-label="Link model" accept={FILES} onChange={(e) => pickedFile(e, (file) => link(null, file))} />
+                          <input type="file" aria-label="Link model" accept={FILES} onChange={(e) => pickedFile(e, (file) => linkFile(null, file))} />
                         </label>
                         <button className="bar-action" onClick={addGroup} title="Make a group to put models under">+ Group</button>
                       </div>
@@ -1315,12 +1356,13 @@ export default function App() {
                     </ul>
                   </>
                 )}
-                <BcfReports project={project} run={run} ready={ready && !busy} title={title("bcf", "BCF reports")} folded={closed("bcf")} filter={hit} onNote={setNote} onSaid={said} onShow={() => setPage("model")} />
+                <BcfReports editable={contributes} keep={keep} project={project} run={run} ready={ready && !busy} title={title("bcf", "BCF reports")} folded={closed("bcf")} filter={hit} onNote={setNote} onSaid={said} onShow={() => setPage("model")} />
                 <Drawings tree={tree} items={documents} onBox={setBoxed} project={project} run={run} ready={ready && !busy} session={`${projectId}/${restart}`} editable={contributes} keep={keep} onNote={setNote} onSaid={said} title={(count) => title("drawings", "Drawings in 3D", count)} folded={Boolean(closed("drawings"))} onPdf={openPdf} />
                 {searching && modelHits + viewHits + sheetHits + reportHits + documents.length === 0 && <p className="hint" role="status">No results in this project.</p>}
                 {documents.length > 0 && (
                   <Documents tree={tree} projectNumber={project.number} items={documents} selected={pdf?.url} onPdf={openPdf}
-                    onParty={contributes ? (path, party) => keep(withDocumentParty(project.source, path, party), { label: "the party of a document" }) : null} />
+                    onParty={contributes ? (path, party) => keep(withDocument(project.source, path, { party }), { label: "the party of a document" }) : null}
+                    onStatus={contributes ? (path, status) => keep(withDocument(project.source, path, { status }), { label: "the status of a document" }) : null} onShow={showElements} />
                 )}
               </>
             )}
@@ -1463,7 +1505,8 @@ export default function App() {
               (activeModel ? (
                 <ModelProperties key={activeModel.id} model={activeModel} version={versionShown(activeModel)}
                   party={partyOf(activeModel)} project={project} admin={atLeast(role, "beheerder")}
-                  contributes={contributes} onSave={saveModelGit} />
+                  contributes={contributes} onSave={saveModelGit}
+                  onStatus={activeModel.path ? (version, status) => keep(withVersionStatus(project.source, activeModel.path, version, status), { label: `the status of ${activeModel.name}` }) : null} />
               ) : count === 0 ? (
                 <>
                   <p className="hint">Click an element in the model to see what it is.</p>
@@ -1476,27 +1519,32 @@ export default function App() {
                     {selection.layer ? ` · ${selection.layer}` : ""}
                   </p>
                   {cpt && <Cpt cpt={cpt} onReport={(r) => openTool({ label: r.label, url: beside(r.path) })} onView={() => openTool({ label: `CPT ${cpt.name}`, cpt })} />}
-                  {(reportsOfSelection.length > 0 || (contributes && project?.reports.length > 0 && selectedGlobalId)) && (
+                  {(linkedHere.length > 0 || (contributes && linkable.length > 0 && selectedGlobalId)) && (
                     <div className="el-reports">
-                      {reportsOfSelection.map((r) => (
-                        <div key={r.id} className="el-report">
-                          <button onClick={() => openReport(r)} title={[r.kind, r.program].filter(Boolean).join(" · ")}>
-                            {r.title}
+                      {linkedHere.map((l) => (
+                        <div key={l.key} className="el-report">
+                          <button onClick={l.open} title={l.about.filter(Boolean).join(" · ")}>
+                            {l.title}
                           </button>
+                          {l.about[2] && <Dot status={l.about[2]} />}
                           {contributes && (
-                            <button className="x" onClick={() => unlinkReport(r.id, String(selectedGlobalId))} title="Take this element off the report" aria-label={`Take this element off ${r.title}`}>
+                            <button className="x" onClick={() => unlink(l.what, String(selectedGlobalId))} title="Take this element off it" aria-label={`Take this element off ${l.title}`}>
                               ×
                             </button>
                           )}
                         </div>
                       ))}
-                      {contributes && project.reports.some((r) => !reportsOfSelection.includes(r)) && (
-                        <select value="" onChange={(e) => e.target.value && linkReport(e.target.value)} aria-label="Link a report or calculation to what is selected">
-                          <option value="">Link a report or calculation…</option>
-                          {project.reports.filter((r) => !reportsOfSelection.includes(r)).map((r) => (
-                            <option key={r.id} value={r.id}>
-                              {r.title}
-                            </option>
+                      {contributes && linkable.length > linkedHere.length && (
+                        <select value="" onChange={(e) => linkToSelection(linkable.find((l) => l.key === e.target.value).what)} aria-label="Link a report or document to what is selected">
+                          <option value="">Link a report or document…</option>
+                          {[["Reports", linkable.filter((l) => l.what.id)], ["Documents", linkable.filter((l) => !l.what.id)]].map(([name, list]) => (
+                            <optgroup key={name} label={name}>
+                              {list.filter((l) => !isLinked(l)).map((l) => (
+                                <option key={l.key} value={l.key}>
+                                  {l.title}
+                                </option>
+                              ))}
+                            </optgroup>
                           ))}
                         </select>
                       )}
@@ -1537,7 +1585,7 @@ export default function App() {
         {page === "procedures" && project && <Procedures project={project} editable={contributes} keep={keep} />}
         {project && schedulesOpened && <Schedules active={page === "schedules"} project={project} editable={contributes} keep={keep} run={run} ready={ready && !busy} shownModels={inViewer.filter((m) => m.visible !== false).map((m) => m.file).join("|")} onShow={() => setPage("model")} />}
         {page === "ifcx" && <Ifcx key={project?.id} project={project} versionShown={versionShown} shortName={shortName} />}
-        {page === "checking" && <Checking project={project} role={role} checks={checks} setChecks={setChecks} partyOf={partyOf} run={run} ready={ready && !busy} keep={keep} onShow={() => setPage("model")} />}
+        {page === "checking" && <Checking project={project} role={role} checks={checks} setChecks={setChecks} partyOf={partyOf} run={run} ready={ready && !busy} keep={keep} user={user?.name ?? ""} showElements={showElements} onShow={() => setPage("model")} />}
         {page === "admin" && atLeast(role, "beheerder") && <Admin users={users} setUsers={setUsers} current={user} onNote={setNote} />}
       </div>
       </RibbonTarget.Provider>

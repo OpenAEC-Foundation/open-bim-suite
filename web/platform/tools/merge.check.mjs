@@ -1,7 +1,7 @@
 // Two changes to one project file: both are kept, and what both changed is named.
 import assert from "node:assert/strict";
 import { conflictText, mergeProject, mergeValue, same } from "../src/merge.js";
-import { readReports, withDetails, withDocumentParty, withPlatform, withReports } from "../src/project.js";
+import { readReports, withDetails, withDocument, withPlatform, withReports } from "../src/project.js";
 
 const base = {
   header: { id: "" },
@@ -24,8 +24,8 @@ assert.ok(!same({}, []));
 
 // what one pane saved is not lost to another that started from the same file
 {
-  const mine = withDocumentParty(base, "x/a.pdf", "Architect");
-  const theirs = withPlatform(withDocumentParty(base, "x/b.pdf", "Contractor"), { estimate: { lines: [1] } });
+  const mine = withDocument(base, "x/a.pdf", { party: "Architect" });
+  const theirs = withPlatform(withDocument(base, "x/b.pdf", { party: "Contractor" }), { estimate: { lines: [1] } });
   const { file, conflicts } = mergeProject(base, mine, theirs);
   assert.deepEqual(platform(file).documents.map((d) => d.party), ["Architect", "Contractor"]);
   assert.deepEqual(platform(file).estimate, { lines: [1] });

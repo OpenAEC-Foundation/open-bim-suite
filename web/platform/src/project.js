@@ -85,6 +85,43 @@ export function withModel(file, path, name, discipline, party, note) {
   return { ...file, data };
 }
 
+const described = (attributes) => attributes[PLATFORM]?.models ?? (attributes[PROJECT].models ?? []).map((m) => ({ path: m.path }));
+/** The versions of a model as the project file has them; a model that only is linked is its first. */
+const versionsOf = (m) => m.versions ?? [{ version: "A", date: "", status: "Draft", path: m.path, note: "" }];
+const rootOf = (file) => file.data.find((n) => n.attributes?.[PROJECT]).attributes;
+
+/**
+ * The project file with a new version of a model: `{ path, date, note }`. The model stays the one
+ * it is, known by the path it first had, with its party, its place and what refers to it; the
+ * suite opens the new file (`o3v::project`), the platform shows it first.
+ */
+export function withModelVersion(file, path, { path: next, date, note = "" }) {
+  const root = rootOf(file);
+  const model = described(root).find((m) => m.path === path);
+  if (!model) return file;
+  const versions = versionsOf(model);
+  const paths = new Set([path, ...versions.map((v) => v.path)]);
+  const models = described(root).map((m) => (m === model || m.path === path ? { ...m, versions: [{ version: revisionLetter(versions.length), date, status: "Draft", path: next, note }, ...versions] } : m));
+  const data = file.data.map((n) => (n.attributes?.[PROJECT] ? { ...n, attributes: { ...n.attributes, [PROJECT]: { ...n.attributes[PROJECT], models: (n.attributes[PROJECT].models ?? []).map((m) => (paths.has(m.path) ? { ...m, path: next } : m)) }, [PLATFORM]: { ...(n.attributes[PLATFORM] ?? {}), models } } } : n));
+  return { ...file, data };
+}
+
+/** The project file with a version of a model given a status (Draft, For review, Final, Superseded). */
+export function withVersionStatus(file, path, version, status) {
+  const models = described(rootOf(file)).map((m) => (m.path === path ? { ...m, versions: versionsOf(m).map((v) => (v.version === version ? { ...v, status } : v)) } : m));
+  return withPlatform(file, { models });
+}
+
+/**
+ * The project file that knows of a file the page put in the project's folder. The server lists
+ * what it has seen there (`folder`): a file that is not in the list is one somebody put there, and
+ * becomes a model of its own.
+ */
+export function withKnownFile(file, name) {
+  const { folder } = readPlatform(file);
+  return Array.isArray(folder) && !folder.includes(name) ? withPlatform(file, { folder: [...folder, name] }) : file;
+}
+
 /**
  * A revision of a document: the document with remarks on it, saved beside the one it was made
  * from. The document keeps its revisions in order (`revisions: [{ rev, date, by, path, note }]`);
@@ -101,23 +138,17 @@ export const revisionLetter = (count) => (count >= 26 ? revisionLetter(Math.floo
 /** Whose a document or a model is: the parts the project's documents are listed under. */
 export const DOCUMENT_PARTIES = ["Architect", "Structural engineer", "MEP engineer", "Geotechnical engineer", "Contractor", "Supplier", "Authority", "Other"];
 
-/** The project file with a document moved to a party. */
-export function withDocumentParty(file, path, party) {
-  const platform = (file.data ?? []).find((n) => n.attributes?.[PROJECT])?.attributes?.[PLATFORM] ?? {};
-  return withPlatform(file, { documents: (platform.documents ?? []).map((d) => (d.path === path ? { ...d, party } : d)) });
-}
+/** The project file with these fields of a document set: its `party`, its `status`, the `elements` it is about. */
+export const withDocument = (file, path, patch) => withPlatform(file, { documents: (readPlatform(file).documents ?? []).map((d) => (d.path === path ? { ...d, ...patch } : d)) });
 
 /** Legacy project settings remain the default until a model has its own settings. */
 export function withModelGit(file, path, git) {
-  const attributes = file.data.find((node) => node.attributes?.[PROJECT]).attributes;
-  const models = attributes[PLATFORM]?.models ?? (attributes[PROJECT].models ?? []).map((m) => ({ path: m.path }));
-  return withPlatform(file, { models: models.map((model) => model.path === path ? { ...model, git } : model) });
+  return withPlatform(file, { models: described(rootOf(file)).map((model) => model.path === path ? { ...model, git } : model) });
 }
 
 /** The project file with the place of one of its models: moved [x, y, z] in metres, turned in degrees. */
 export function withPlacement(file, path, placement) {
-  const platform = (file.data ?? []).find((n) => n.attributes?.[PROJECT])?.attributes?.[PLATFORM] ?? {};
-  return withPlatform(file, { models: (platform.models ?? []).map((m) => (m.path === path ? { ...m, placement } : m)) });
+  return withPlatform(file, { models: described(rootOf(file)).map((m) => (m.path === path ? { ...m, placement } : m)) });
 }
 
 const SITE = "openaec::options::site";
@@ -264,15 +295,17 @@ export function projectOf(file, base) {
   const platform = node.attributes[PLATFORM] ?? {};
   const url = (path) => new URL(path, new URL(base, window.location.href)).pathname;
   const linked = new Map((project.models ?? []).map((m) => [m.path, m]));
-  const described = platform.models ?? (project.models ?? []).map((m) => ({ path: m.path }));
-  const models = described.map((m) => {
-    const source = linked.get(m.path) ?? {};
+  const models = described(node.attributes).map((m) => {
+    // (the suite links the newest version, the model is known by its first)
+    const source = linked.get(m.path) ?? versionsOf(m).map((v) => linked.get(v.path)).find(Boolean) ?? {};
     const name = m.name ?? m.path.split("/").pop();
-    const versions = (m.versions ?? [{ version: "A", date: "", status: "Concept", path: m.path, note: "" }]).map((v) => ({ ...v, file: url(v.path) }));
+    // (two people may have added a version at once: the older of the two says so)
+    const letters = versionsOf(m).map((v) => v.version);
+    const versions = versionsOf(m).map((v, k) => ({ ...v, version: letters.indexOf(v.version) === k ? v.version : `${v.version}·${k + 1}`, file: url(v.path) }));
     return { id: slug(m.path), path: m.path, name, visible: source.visible, discipline: source.discipline ?? "", party: source.party || "Unknown", versions, links: [], placement: m.placement ?? null, git: m.git ?? platform.git ?? null };
   });
   const id = slug(base.split("/").pop().replace(/\.project\.ifcx$/, ""));
-  return { id, file: base, source: file, number: platform.number ?? "", name: platform.name || id, client: platform.client ?? "", location: platform.location ?? "", description: platform.description ?? "", parties: readParties(file), reports: readReports(file), drawings: platform.drawings ?? [], extensions: platform.extensions ?? [], git: platform.git ?? { enabled: false, current: "main", branches: [] }, models, links: (platform.documents ?? []).map((d) => ({ label: d.label, url: url(d.path), path: d.path, party: d.party ?? "", revisions: (d.revisions ?? []).map((r) => ({ ...r, url: url(r.path) })), versions: (d.versions ?? []).map((v) => ({ ...v, url: url(v.path) })), number: d.number ?? "", kind: d.kind ?? "" })) };
+  return { id, file: base, source: file, number: platform.number ?? "", name: platform.name || id, client: platform.client ?? "", location: platform.location ?? "", description: platform.description ?? "", parties: readParties(file), reports: readReports(file), drawings: platform.drawings ?? [], extensions: platform.extensions ?? [], git: platform.git ?? { enabled: false, current: "main", branches: [] }, models, links: (platform.documents ?? []).map((d) => ({ label: d.label, url: url(d.path), path: d.path, party: d.party ?? "", revisions: (d.revisions ?? []).map((r) => ({ ...r, url: url(r.path) })), versions: (d.versions ?? []).map((v) => ({ ...v, url: url(v.path) })), number: d.number ?? "", kind: d.kind ?? "", status: d.status ?? "", elements: d.elements ?? [] })) };
 }
 
 // A project with no visibility settings predates saved model ticks.
