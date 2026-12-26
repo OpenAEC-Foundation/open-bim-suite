@@ -4,6 +4,7 @@ pub mod layers;
 pub mod crew;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod crew_film;
+pub mod frames;
 pub mod levels;
 pub mod views;
 pub mod view_props;

@@ -27,6 +27,8 @@ pub enum SideTab {
     Gis,
     /// The ground under the project as it was investigated.
     Geo,
+    /// The frames of the opened files: filtering them and taking them over.
+    Frames,
 }
 
 /// Whose layers the Layers tab shows and switches.

@@ -618,6 +618,7 @@ pub impl App {
             }
             Message::Origin(m) => return self.update_origin(m),
             Message::Gis(m) => return self.update_gis(m),
+            Message::Frames(m) => self.update_frames(m),
             Message::ViewOrder(order) => self.view_order = order,
             Message::ToggleFolder(path) => {
                 if !self.folded.remove(&path) {
@@ -686,7 +687,12 @@ pub impl App {
                 }
             }
             Message::LayerFilter(f) => self.layer_filter = f,
-            Message::SideTab(tab) => self.side_tab = tab,
+            Message::SideTab(tab) => {
+                self.side_tab = tab;
+                if tab == SideTab::Frames {
+                    self.count_frames();
+                }
+            }
             Message::LayersQuery(q) => self.layers_query = q,
             Message::ViewField(field, typed) => self.type_view_field(field, typed),
             Message::SchemeColour(path, value, typed) => self.type_scheme_colour(&path, &value, typed),
@@ -1801,6 +1807,8 @@ pub impl App {
                 }
             }
             Message::SelectLayerOfSelection => self.select_layer_of_selection(),
+            Message::SelectFrames => self.select_frames(),
+            Message::TakeFramesOver => self.take_frames_over(),
             Message::HideSelection => self.hide_selection(),
             Message::IsolateSelection => self.isolate_selection(),
             Message::ShowAllElements => self.show_all_elements(),

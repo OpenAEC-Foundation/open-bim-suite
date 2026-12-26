@@ -18,6 +18,7 @@ pub mod ifc;
 pub mod structural;
 pub mod caps_hooks;
 pub mod later_hooks;
+pub mod frames_hooks;
 pub mod navigation_hooks;
 pub mod project_file_hooks;
 pub mod schedules_hooks;

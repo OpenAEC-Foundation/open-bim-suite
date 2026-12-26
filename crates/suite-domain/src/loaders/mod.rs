@@ -29,6 +29,7 @@ mod rvt_filters;
 mod ifc;
 pub use ifc::unzip_ifc;
 pub mod ifc_facts;
+mod ifc_frames;
 
 mod skp;
 mod sldprt;

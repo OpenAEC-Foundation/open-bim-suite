@@ -19,6 +19,8 @@ pub mod align;
 pub mod drawn;
 pub mod pick;
 pub mod pattern;
+pub mod frame_candidate;
+pub mod frame_filter;
 pub mod surface_pattern;
 pub mod equipment;
 pub mod pipes;

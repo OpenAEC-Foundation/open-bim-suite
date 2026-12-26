@@ -170,6 +170,12 @@ impl Studio {
                 .icon(small("view.fit-selection"), large("view.fit-selection"))
                 .detail(l.text("Selecteert alle elementen van hetzelfde type die het aanzicht nu toont.", "Selects every element of the same type that the view shows now."))
                 .enabled(app.instance_key().is_some()),
+            Command::new("frames.select", l.text("Kozijnen selecteren", "Select frames"), go(Message::SelectFrames))
+                .icon(small("view.fit-selection"), large("view.fit-selection"))
+                .enabled(app.model.is_some()),
+            Command::new("frames.take-over", l.text("Kozijnen overnemen", "Take frames over"), go(Message::TakeFramesOver))
+                .icon(small("object.show"), large("object.show"))
+                .enabled(app.model.is_some()),
             Command::new("object.hide", l.text("Verbergen", "Hide"), go(Message::HideSelection))
                 .icon(small("object.hide"), large("object.hide"))
                 .shortcut(key('h'))
