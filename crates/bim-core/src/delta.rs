@@ -167,7 +167,8 @@ impl Model {
                 if c.kind == ConnectionKind::Cut && touched.contains(&c.primary) {
                     again.extend([e.id, c.secondary]);
                 } else if crate::line_join::applies(self, c) {
-                    again.extend([e.id, c.primary, c.secondary]);
+                    again.insert(e.id);
+                    again.extend(c.members());
                 }
             }
         }

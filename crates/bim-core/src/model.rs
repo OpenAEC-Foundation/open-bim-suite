@@ -1666,6 +1666,28 @@ impl Model {
         Ok(c)
     }
 
+    /// The line join of the walls and slabs `ids`: of two as [`Model::line_join_default`] says; of
+    /// more with a slab among them one square join, the slabs before the walls and of each the
+    /// thicker first (of equally thick, the lower id); of walls alone a mitre to their centre.
+    pub fn line_join_of(&self, ids: &[ElementId]) -> Result<ConnectionDef, Refusal> {
+        if let [a, b] = ids {
+            return self.line_join_default(*a, *b);
+        }
+        let mut order = Vec::with_capacity(ids.len());
+        for id in ids {
+            match &self.get(*id).ok_or(Refusal::Missing)?.shape {
+                Shape::Planar(p) if !matches!(p.form, PlanarForm::Stair { .. }) => order.push((matches!(p.form, PlanarForm::Wall { .. }), p.total_thickness(), *id)),
+                _ => return Err(Refusal::WallJoin),
+            }
+        }
+        let walls = order.iter().all(|o| o.0);
+        order.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.total_cmp(&a.1)).then(a.2.cmp(&b.2)));
+        let members: Vec<ElementId> = order.iter().map(|o| o.2).collect();
+        let c = ConnectionDef::of(if walls { ConnectionKind::Mitre } else { ConnectionKind::Butt }, &members).ok_or(Refusal::TwoMembers)?;
+        self.check_connection(&c)?;
+        Ok(c)
+    }
+
     /// Whether a connection can be made.
     fn check_connection(&self, c: &ConnectionDef) -> Result<(), Refusal> {
         c.check_stiffness()?;
@@ -1679,7 +1701,7 @@ impl Model {
             return Err(Refusal::SameMember);
         }
         // Multiple members share a wall corner or a linear junction.
-        if !c.others.is_empty() && (c.kind == ConnectionKind::Cut || (!crate::joins::both_walls(self, c) && self.kind_of(c.primary).is_none())) {
+        if !c.others.is_empty() && (c.kind == ConnectionKind::Cut || (!crate::joins::both_walls(self, c) && !crate::line_join::applies(self, c) && self.kind_of(c.primary).is_none())) {
             return Err(Refusal::TwoMembers);
         }
         c.line.check()?;
@@ -1791,7 +1813,7 @@ impl Model {
         if c.primary == c.secondary {
             return Err(Refusal::SameMember);
         }
-        if !c.others.is_empty() && (c.kind == ConnectionKind::Cut || (!crate::joins::both_walls(self, c) && self.kind_of(c.primary).is_none())) {
+        if !c.others.is_empty() && (c.kind == ConnectionKind::Cut || (!crate::joins::both_walls(self, c) && !crate::line_join::applies(self, c) && self.kind_of(c.primary).is_none())) {
             return Err(Refusal::TwoMembers);
         }
         if c.kind == ConnectionKind::Cut {
@@ -1805,7 +1827,7 @@ impl Model {
         // a wall and a slab, or two slabs: their evaluation takes the join (see `crate::line_join`)
         if crate::line_join::applies(self, c) {
             crate::line_join::connection(self, c)?;
-            return Ok((Vec::new(), JoinResult::default()));
+            return Ok((Vec::new(), JoinResult { parts: crate::line_join::filling(self, c), ..JoinResult::default() }));
         }
         // two building systems: they end at each other as their corner or T junction says
         if self.joins_systems(c) {
@@ -1936,8 +1958,6 @@ fn take_out(parts: &[Part], tools: &[Solid]) -> Result<Vec<Part>, Refusal> {
     Ok(out)
 }
 
-/// A wall's layers reaching past its ends, cut back to its footprint at its corners, with the
-/// walls that run through it taken out.
 /// Extrude a sketched elevation through the original layers, before cutting the joins.
 fn profiled_parts(p: &PlanarDef, rings: &[Vec<DVec2>], extend: [f64; 2]) -> Result<Vec<(Option<String>, Solid)>, Refusal> {
     let (Some((outer, holes)), PlanarForm::Wall { start, end, base, height }) = (rings.split_first(), &p.form) else {
@@ -1981,23 +2001,30 @@ fn cut_wall_openings(solid: &mut Solid, p: &PlanarDef) -> Result<(), Refusal> {
 }
 
 /// A wall's layers reaching past its ends, cut back to its footprint at its corners, with the
-/// walls that run through it taken out.
+/// walls that run through it taken out. A layer of which nothing is left (that of a short wall
+/// between two corners) goes; refused where nothing at all is.
 fn joined_parts(p: &crate::element::PlanarDef, rings: &[Vec<DVec2>], join: &crate::joins::WallJoin) -> Result<Vec<(Option<String>, Solid)>, Refusal> {
     let prism = if join.bands.is_empty() { None } else { Some(join.prism()?) };
     let slots: Vec<Solid> = join.slots.iter().map(|s| s.solid()).collect::<Result<_, _>>()?;
-    profiled_parts(p, rings, join.extend)?
-        .into_iter()
-        .map(|(material, solid)| {
-            let mut solid = match &prism {
-                Some(prism) => boolean(&solid, prism, BooleanOp::Intersection)?,
-                None => solid,
-            };
-            for slot in &slots {
-                solid = boolean(&solid, slot, BooleanOp::Difference)?;
-            }
-            Ok((material, solid))
-        })
-        .collect()
+    let cut = |solid: Solid| {
+        let mut solid = match &prism {
+            Some(prism) => boolean(&solid, prism, BooleanOp::Intersection)?,
+            None => solid,
+        };
+        for slot in &slots {
+            solid = boolean(&solid, slot, BooleanOp::Difference)?;
+        }
+        Ok(solid)
+    };
+    let mut parts = Vec::new();
+    for (material, solid) in profiled_parts(p, rings, join.extend)? {
+        match cut(solid) {
+            Ok(solid) => parts.push((material, solid)),
+            Err(Refusal::Empty) => {}
+            Err(refused) => return Err(refused),
+        }
+    }
+    if parts.is_empty() { Err(Refusal::Empty) } else { Ok(parts) }
 }
 
 #[cfg(test)]

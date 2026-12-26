@@ -152,16 +152,17 @@ pub impl App {
         self.selected_modelled().into_iter().filter(|id| self.modeller.model.get(*id).is_some_and(|e| e.base() != bim_core::BaseKind::Connection)).collect()
     }
 
-    /// Whether exactly two walls or slabs are selected, which a line join can join.
+    /// Whether two walls or slabs are selected, or more with a slab among them, which a line join
+    /// can join.
     fn selected_planars(&self) -> bool {
         let planar = |id: bim_core::ElementId| self.modeller.model.get(id).is_some_and(|e| matches!(&e.shape, Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. } | PlanarForm::Slab { .. }, .. })));
         let picked = self.selected_bodies_in_order();
-        picked.len() == 2 && picked.into_iter().all(planar)
+        picked.len() >= 2 && picked.into_iter().all(planar) && !self.selected_wall_node()
     }
 
-    /// Joins the wall and the slab, or the two slabs (or walls), selected, as the model joins
-    /// them unless told otherwise (a slab runs through over a wall, the thicker one of two slabs
-    /// does). Two joined already take the join again. What cannot be joined (not touching) is
+    /// Joins the wall and the slab, the two slabs (or walls), or the three or more of them,
+    /// selected, as the model joins them unless told otherwise (a slab runs through over a wall,
+    /// the thicker one of two slabs does). Those joined already take the join again. What cannot be joined (not touching) is
     /// refused.
     fn join_planes(&mut self, name: &str) {
         self.modeller.refusal = None;
@@ -170,7 +171,7 @@ pub impl App {
             return;
         }
         let picked = self.selected_bodies_in_order();
-        let made = match self.modeller.model.line_join_default(picked[0], picked[1]) {
+        let made = match self.modeller.model.line_join_of(&picked) {
             Ok(made) => made,
             Err(refusal) => {
                 self.modeller.refusal = Some(refusal);

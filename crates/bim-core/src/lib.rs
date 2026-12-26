@@ -18,6 +18,8 @@
 pub mod bolt;
 pub mod boolean;
 pub mod cast_in;
+#[cfg(test)]
+mod chance;
 pub mod crossing;
 pub mod recess;
 pub mod void;

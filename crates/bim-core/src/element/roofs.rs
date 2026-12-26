@@ -30,7 +30,11 @@ pub fn roof_planes(outline: &[DVec2], angles: &[f64]) -> Result<Vec<(Vec<DVec2>,
     let area: f64 = (0..n).map(|k| outline[k].perp_dot(outline[(k + 1) % n])).sum();
     let ring: Vec<DVec2> = if area >= 0.0 { outline.to_vec() } else { outline.iter().rev().copied().collect() };
     let angle_of = |i: usize| angles.get(if area >= 0.0 { i } else { (2 * n - 2 - i) % n }).copied().unwrap_or(0.0);
-    let angles: Vec<f64> = (0..n).map(angle_of).collect();
+    // an edge of no length rises nowhere: gone, with its angle
+    let (ring, angles): (Vec<DVec2>, Vec<f64>) = (0..n).filter(|i| ring[*i].distance(ring[(*i + 1) % n]) > LINEAR_TOLERANCE).map(|i| (ring[i], angle_of(i))).unzip();
+    if ring.len() < 3 {
+        return Err(Refusal::Degenerate);
+    }
     if angles.iter().all(|a| *a <= 1e-9) {
         return roof_of_wing(&ring, &angles);
     }
@@ -159,6 +163,9 @@ pub(super) fn roof_of_wing(outline: &[DVec2], angles: &[f64]) -> Result<Vec<(Vec
         let (a, b) = (ring[i], ring[(i + 1) % n]);
         (p - a).dot((b - a).normalize_or_zero().perp()) * angle_of(i).tan()
     };
+    // two eaves in line at one angle rise in one plane: it is there once, from the first of them
+    let as_one = |i: usize, j: usize| [ring[i], ring[(i + 1) % n], ring[(i + 2) % n], ring[(i + n - 1) % n]].into_iter().all(|p| (rise(i, p) - rise(j, p)).abs() <= tol) && [ring[i], ring[(i + 1) % n]].into_iter().all(|p| rise(j, p).abs() <= tol);
+    let eaves: Vec<usize> = eaves.iter().copied().filter(|i| !eaves.iter().any(|j| j < i && as_one(*i, *j))).collect();
     let mut planes = Vec::new();
     for &i in &eaves {
         // the outline, cut to where this plane lies under every other

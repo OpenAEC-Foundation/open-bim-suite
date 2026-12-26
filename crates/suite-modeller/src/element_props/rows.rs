@@ -601,8 +601,9 @@ pub impl App {
             if let Some(row) = self.join_alike_row(c, p, l) {
                 rows = rows.push(row);
             }
-            // walls may be kept apart by a joint, as prefab elements are
-            if matches!(c.kind, ConnectionKind::Butt | ConnectionKind::Mitre) && c.members().all(|id| self.modeller.model.get(id).is_some_and(|e| e.shape.is_wall())) {
+            // walls and slabs may be kept apart by a joint, as prefab elements are
+            let all = |of: fn(&bim_core::Element) -> bool| c.members().all(|id| self.modeller.model.get(id).is_some_and(of));
+            if matches!(c.kind, ConnectionKind::Butt | ConnectionKind::Mitre) && all(|e| e.base() == bim_core::BaseKind::Planar) {
                 let set = |label: &'static str, on: bool, message: Message| {
                     a11y::named(button(text(label).size(12)).padding([3, 10]).style(move |_, s| if on { p.primary_button(s) } else { p.row_button(s) }).on_press(message), a11y::Role::Button, label)
                 };
@@ -617,7 +618,7 @@ pub impl App {
                 if gap.is_some() {
                     rows = rows.push(field(l.text("Voegbreedte (m)", "Gap width (m)"), F::JoinGap));
                     rows = rows.push(row![set(l.text("Gevuld", "Filled"), !c.line.open, Message::JoinFilled(true)), set(l.text("Open", "Left open"), c.line.open, Message::JoinFilled(false))].spacing(6));
-                    if c.finish() == bim_core::EdgeFinish::Square {
+                    if c.finish() == bim_core::EdgeFinish::Square && all(|e| e.shape.is_wall()) {
                         rows = rows.push(text(l.text("Eind van de wand die stopt", "End of the wall that stops")).size(12).color(p.text_secondary)).push(
                             row![
                                 set(l.text("Evenwijdig aan de andere", "Parallel to the other"), !c.line.square_end, Message::JoinSquareEnd(false)),
