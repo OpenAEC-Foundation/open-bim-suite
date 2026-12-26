@@ -47,6 +47,13 @@ pub impl App {
             }),
             PhaseMessage::Names(typed) => self.modeller.phases_typed = Some(typed),
             PhaseMessage::Apply => self.name_phases(),
+            PhaseMessage::Work(work, name) => {
+                if self.document.set_phase_of_work(work, &name) {
+                    self.cuts.clear();
+                    self.cut_epoch += 1;
+                    self.tag_plans();
+                }
+            }
             view => self.set_shown_view_phase(view),
         }
         Task::none()
@@ -100,6 +107,9 @@ pub impl App {
             [k] if !before.contains(&now[k]) => Some((before[k].clone(), now[k].clone())),
             _ => None,
         };
+        if let Some((from, to)) = &renamed {
+            self.document.rename_phase_of_work(from, to);
+        }
         let follow = |name: Option<String>| match (name, &renamed) {
             (Some(name), Some((from, to))) if name == *from => Some(to.clone()),
             (name, _) => name.filter(|n| now.contains(n)),
@@ -175,6 +185,14 @@ pub impl App {
             use crate::document::phases::PhaseShow;
             let shows: Vec<String> = PhaseShow::ALL.map(|s| show_words(s, l).to_string()).to_vec();
             rows = rows.push(pick(p, l.text("Toont", "Shows"), shows, Some(show_words(view.show, l).to_string()), "", |k| PhaseMessage::Show(PhaseShow::ALL[k])));
+            // the piles of the library: when they are driven and when their heads are cut off
+            if self.document.cuts_off() {
+                use crate::document::phases::{CUT_OFF, DRIVING};
+                for (label, work) in [(l.text("Palen geheid in", "Piles driven in"), DRIVING), (l.text("Koppen gesneld in", "Pile heads cut off in"), CUT_OFF)] {
+                    let of = names.clone();
+                    rows = rows.push(pick(p, label, names.clone(), self.document.phase_of_work(work).map(str::to_string), "", move |k| PhaseMessage::Work(work, of[k].clone())));
+                }
+            }
             let label = l.text("Fasen van het project", "Phases of the project");
             let typed = self.modeller.phases_typed.clone().unwrap_or_else(|| names.join(", "));
             rows = rows.push(

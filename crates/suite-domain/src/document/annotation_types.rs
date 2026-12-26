@@ -385,6 +385,7 @@ pub struct Annotations {
     /// its address.
     pub project: (super::TitleFields, String),
     pub phases: Vec<String>,
+    pub phase_work: std::collections::BTreeMap<String, String>,
     pub parameters: Vec<super::parameters::Parameter>,
 }
 
@@ -444,12 +445,12 @@ impl Document {
     pub fn annotations(&self) -> Annotations {
         let plans = self.plans.iter().map(|p| ViewMarks { path: p.path.clone(), dimensions: p.dimensions.clone(), notes: p.notes.clone(), labels: p.labels.clone(), line_types: p.line_types.clone(), tags: tag_places(p), section: None, own: OWN_MARKS.map(|key| p.presentation[key].clone()), fills: p.fills.clone(), crop: p.crop });
         let sections = self.sections.iter().map(|s| ViewMarks { path: s.path.clone(), dimensions: s.dimensions.clone(), notes: s.notes.clone(), labels: s.labels.clone(), line_types: s.line_types.clone(), tags: Default::default(), section: Some((s.ty.clone(), s.kind, s.depth, s.scale)), own: OWN_MARKS.map(|key| s.presentation[key].clone()), fills: s.fills.clone(), crop: s.crop });
-        Annotations { phases: self.phases.clone(), parameters: self.parameters.clone(), project: (self.project_fields.clone(), self.project_address.clone()), dimension_styles: self.dimension_styles.0.clone(), label_types: self.label_types.clone(), types: self.annotation_types.clone(), views: plans.chain(sections).collect(), views_3d: self.views_3d.iter().map(|v| (v.path.clone(), v.name.clone())).collect() }
+        Annotations { phases: self.phases.clone(), phase_work: self.phase_work.clone(), parameters: self.parameters.clone(), project: (self.project_fields.clone(), self.project_address.clone()), dimension_styles: self.dimension_styles.0.clone(), label_types: self.label_types.clone(), types: self.annotation_types.clone(), views: plans.chain(sections).collect(), views_3d: self.views_3d.iter().map(|v| (v.path.clone(), v.name.clone())).collect() }
     }
 
     /// Whether the marks and types are `then` (see [`Document::annotations`]), without copying.
     pub fn annotations_are(&self, then: &Annotations) -> bool {
-        if self.project_fields != then.project.0 || self.project_address != then.project.1 || self.phases != then.phases || self.parameters != then.parameters || self.dimension_styles.0 != then.dimension_styles || self.label_types != then.label_types || self.annotation_types != then.types || self.plans.len() + self.sections.len() != then.views.len() || !self.views_3d.iter().map(|v| (&v.path, &v.name)).eq(then.views_3d.iter().map(|(path, name)| (path, name))) {
+        if self.project_fields != then.project.0 || self.project_address != then.project.1 || self.phases != then.phases || self.phase_work != then.phase_work || self.parameters != then.parameters || self.dimension_styles.0 != then.dimension_styles || self.label_types != then.label_types || self.annotation_types != then.types || self.plans.len() + self.sections.len() != then.views.len() || !self.views_3d.iter().map(|v| (&v.path, &v.name)).eq(then.views_3d.iter().map(|(path, name)| (path, name))) {
             return false;
         }
         if !self.plans.iter().zip(&then.views).all(|(p, v)| tag_places_are(p, &v.tags)) {
@@ -471,7 +472,7 @@ impl Document {
     /// they were then; one made since keeps what it has (see [`Document::set_views_there`]).
     pub fn set_annotations(&mut self, then: &Annotations) {
         (self.project_fields, self.project_address) = then.project.clone();
-        (self.phases, self.parameters) = (then.phases.clone(), then.parameters.clone());
+        (self.phases, self.phase_work, self.parameters) = (then.phases.clone(), then.phase_work.clone(), then.parameters.clone());
         self.dimension_styles.0 = then.dimension_styles.clone();
         self.label_types = then.label_types.clone();
         self.annotation_types = then.types.clone();

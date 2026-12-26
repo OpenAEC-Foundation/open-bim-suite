@@ -10,6 +10,11 @@ use serde_json::{json, Value};
 /// The key of a view's presentation that says what it shows of the phases.
 pub(super) const PHASE: &str = "phase";
 
+/// The work of driving the piles, and of cutting off their heads: what a part of the library names
+/// instead of a phase of the project. The project says in which of its phases each is done.
+pub const DRIVING: &str = "driving";
+pub const CUT_OFF: &str = "cut-off";
+
 /// What a view shows of the elements by their phase.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PhaseShow {
@@ -120,8 +125,70 @@ impl Document {
 
     /// The places in the order of phases in which an element is made and goes.
     pub fn phase_of(&self, said: &bim_core::Phased) -> (u16, Option<u16>) {
-        let at = |name: &Option<String>| self.phases.iter().position(|p| Some(p) == name.as_ref()).map(|k| k as u16);
-        (at(&said.made).unwrap_or((self.phases.len().max(1) - 1) as u16), at(&said.gone))
+        let at = |name: &Option<String>| {
+            let name = name.as_deref()?;
+            let name = self.phase_of_work(name).unwrap_or(name);
+            self.phases.iter().position(|p| p == name).map(|k| k as u16)
+        };
+        let gone = at(&said.gone);
+        // what goes, and does not say when it was made, was there
+        let unsaid = if gone.is_some() { 0 } else { (self.phases.len().max(1) - 1) as u16 };
+        (at(&said.made).unwrap_or(unsaid), gone)
+    }
+
+    /// The phase that work ([`DRIVING`], [`CUT_OFF`]) is done in: the one said, and where that is
+    /// no longer there the last for cutting off, the one before it for driving.
+    pub fn phase_of_work(&self, work: &str) -> Option<&str> {
+        let back = match work {
+            CUT_OFF => 1,
+            DRIVING => 2,
+            _ => return None,
+        };
+        let said = self.phase_work.get(work).filter(|name| self.phases.contains(name));
+        said.or_else(|| self.phases.get(self.phases.len().saturating_sub(back))).map(String::as_str)
+    }
+
+    /// Whether the project has piles whose heads are cut off in a phase of it.
+    pub fn cuts_off(&self) -> bool {
+        self.phase_work.contains_key(CUT_OFF)
+    }
+
+    /// Says that `work` is done in phase `name`. No head is cut off before its pile is driven: the
+    /// other goes along where it would come out so.
+    pub fn set_phase_of_work(&mut self, work: &str, name: &str) -> bool {
+        let at = |doc: &Self, name: &str| doc.phases.iter().position(|p| p == name);
+        let Some(place) = at(self, name) else { return false };
+        let other = match work {
+            CUT_OFF => DRIVING,
+            DRIVING => CUT_OFF,
+            _ => return false,
+        };
+        let now = self.phase_of_work(other).and_then(|name| at(self, name)).unwrap_or(place);
+        let follows = if work == CUT_OFF { now.min(place) } else { now.max(place) };
+        self.phase_work.insert(work.into(), name.into());
+        self.phase_work.insert(other.into(), self.phases[follows].clone());
+        true
+    }
+
+    /// Gives the piles a phase to be driven in, called `driving`, right before the last one, in
+    /// which their heads are cut off; nothing where the project has said that already. What is
+    /// drawn of the other elements stays as it is.
+    pub fn add_pile_phase(&mut self, driving: &str) {
+        if self.cuts_off() || self.phases.is_empty() {
+            return;
+        }
+        let last = self.phases.len() - 1;
+        if !self.phases.iter().any(|p| p == driving) {
+            self.phases.insert(last, driving.to_string());
+        }
+        let last = self.phases[self.phases.len() - 1].clone();
+        self.set_phase_of_work(DRIVING, driving);
+        self.set_phase_of_work(CUT_OFF, &last);
+    }
+
+    /// Phase `from` is called `to` now: the work done in it is done in that.
+    pub fn rename_phase_of_work(&mut self, from: &str, to: &str) {
+        self.phase_work.values_mut().filter(|name| *name == from).for_each(|name| *name = to.to_string());
     }
 
     /// How view `path` draws an element that says this of its phases.
@@ -134,6 +201,7 @@ impl Document {
     pub(super) fn phases_from(&mut self, root: &Value) {
         if let Some(names) = root["phases"].as_array().filter(|_| self.phases.is_empty()) {
             self.set_phases(names.iter().filter_map(|n| Some(n.as_str()?.to_string())).collect());
+            self.phase_work = root["phase_work"].as_object().into_iter().flatten().filter_map(|(work, name)| Some((work.clone(), name.as_str()?.to_string()))).collect();
         }
     }
 }
@@ -143,6 +211,34 @@ mod tests {
     use super::*;
     use crate::document::PlanKind;
     use bim_core::Phased;
+
+    #[test]
+    fn the_project_says_in_which_phase_the_pile_heads_are_cut_off() {
+        let mut doc = Document::default();
+        doc.set_phases(["Existing", "New", "Finish"].map(String::from).to_vec());
+        doc.add_pile_phase("Pile driving");
+        assert_eq!(doc.phases(), ["Existing", "New", "Pile driving", "Finish"]);
+        let head = Phased { made: Some(DRIVING.into()), gone: Some(CUT_OFF.into()) };
+        assert_eq!(doc.phase_of(&head), (2, Some(3)));
+        // asked again: what was said stays
+        doc.add_pile_phase("Another");
+        assert_eq!(doc.phases().len(), 4);
+        // no head is cut off before the pile is driven
+        assert!(doc.set_phase_of_work(CUT_OFF, "New"));
+        assert_eq!(doc.phase_of(&head), (1, Some(1)));
+        assert!(doc.set_phase_of_work(DRIVING, "Finish"));
+        assert_eq!(doc.phase_of(&head), (3, Some(3)));
+        assert!(!doc.set_phase_of_work(CUT_OFF, "Never") && !doc.set_phase_of_work("paint", "New"));
+        // a phase called otherwise, and one taken out
+        doc.set_phase_of_work(DRIVING, "Pile driving");
+        doc.set_phases(["Existing", "New", "Piling", "Finish"].map(String::from).to_vec());
+        doc.rename_phase_of_work("Pile driving", "Piling");
+        assert_eq!(doc.phase_of(&head), (2, Some(3)));
+        doc.set_phases(["Existing", "Finish"].map(String::from).to_vec());
+        assert_eq!(doc.phase_of(&head), (0, Some(1)));
+        // what goes and does not say when it was made was there
+        assert_eq!(doc.phase_of(&Phased { made: None, gone: Some("Finish".into()) }), (0, Some(1)));
+    }
 
     #[test]
     fn a_view_shows_a_state_of_the_building() {

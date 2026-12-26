@@ -1217,6 +1217,50 @@ fn appliances_are_put_on_a_circuit_of_a_board_with_its_schedule() {
     assert_eq!(rows, ["1|Lights|16 A|2|240", "2||16 A|1|3700", "Total|||3|3940"]);
 }
 
+/// A block 0.4 m square from `low` to `high` as an IFCX mesh.
+fn block(low: f64, high: f64) -> serde_json::Value {
+    let points: Vec<[f64; 3]> = [low, high].into_iter().flat_map(|z| [[0.0, 0.0, z], [0.4, 0.0, z], [0.4, 0.4, z], [0.0, 0.4, z]]).collect();
+    serde_json::json!({ "points": points, "faceVertexIndices": [0,2,1, 0,3,2, 4,5,6, 4,6,7, 0,1,5, 0,5,4, 1,2,6, 1,6,5, 2,3,7, 2,7,6, 3,0,4, 3,4,7] })
+}
+
+#[test]
+fn a_section_shows_the_head_of_a_library_pile_until_it_is_cut_off() {
+    use crate::app::common::phases::PhaseMessage as M;
+    use crate::document::phases::{PhaseShow, CUT_OFF};
+    let file = serde_json::json!({ "header": {"id": "pile", "ifcxVersion": "ifcx_alpha", "dataVersion": "1.0.0", "author": "test", "timestamp": "2026-12-25"}, "imports": [], "schemas": {}, "data": [
+        {"path": "/p", "children": {"paal": "/p/paal", "paalkop": "/p/paalkop"}, "attributes": {"bsi::ifc::class": {"code": "IfcPile"}, "bsi::ifc::prop::Name": "P1"}},
+        {"path": "/p/paal", "attributes": {"usd::usdgeom::mesh": block(-5.0, 0.0)}},
+        {"path": "/p/paalkop", "attributes": {"openaec::library::phase": {"demolished": "cut-off"}, "usd::usdgeom::mesh": block(0.0, 0.5)}}
+    ]});
+    let source = crate::loaders::Source::Bytes { name: "pile.ifcx".into(), data: std::sync::Arc::new(file.to_string().into_bytes()) };
+    let mut app = model();
+    app.add_model(std::sync::Arc::new(crate::loaders::load_with(&source, &Default::default()).unwrap()));
+    assert_eq!(app.document.phases(), ["Existing", "Pile driving", "New"]);
+    // a plan that cuts at 0.2 m, through the head
+    let level = app.document.levels()[0].path.clone();
+    let _ = app.update(Message::NewPlanOf(level.as_str().into(), crate::document::PlanKind::Floor, "Plan"));
+    let view = app.shown_view().unwrap().to_string();
+    assert!(app.document.set_cut(&view, 0.2));
+    let cut = |app: &mut App| {
+        app.cuts.clear();
+        app.cut_view(&view);
+        app.cuts[&view].fills.len()
+    };
+    assert!(cut(&mut app) > 0, "without a phase it is there");
+    let _ = app.update(Message::Phase(M::View(Some("Pile driving".into()))));
+    let _ = app.update(Message::Phase(M::Show(PhaseShow::After)));
+    assert!(cut(&mut app) > 0, "driven, with its head");
+    let _ = app.update(Message::Phase(M::View(Some("New".into()))));
+    assert_eq!(cut(&mut app), 0, "the head is cut off");
+    // cut off in another phase: the user says which
+    let _ = app.update(Message::Phase(M::Names("Existing, Pile driving, New, Finish".into())));
+    let _ = app.update(Message::Phase(M::Apply));
+    let _ = app.update(Message::Phase(M::Work(CUT_OFF, "Finish".into())));
+    assert!(cut(&mut app) > 0, "not cut off yet");
+    let _ = app.update(Message::Phase(M::View(Some("Finish".into()))));
+    assert_eq!(cut(&mut app), 0);
+}
+
 #[test]
 fn a_view_shows_the_phase_it_stands_in() {
     use crate::app::common::phases::PhaseMessage as M;

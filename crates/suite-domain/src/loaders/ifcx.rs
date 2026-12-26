@@ -264,6 +264,17 @@ fn transform(node: &Composed) -> Option<DMat4> {
     (m.len() == 16).then(|| DMat4::from_cols_slice(&m)).filter(|m| m.is_finite())
 }
 
+/// The phases a node says it is made in and goes in (`openaec::library::phase`).
+fn phase(node: &Composed) -> Option<bim_core::Phased> {
+    use crate::document::phases::{CUT_OFF, DRIVING};
+    let said = node.attribute(crate::export::ifcx::LIBRARY_PHASE)?;
+    let name = |key: &str| said.get(key).and_then(Value::as_str).map(str::trim).filter(|n| !n.is_empty()).map(str::to_string);
+    let (made, gone) = (name("made"), name("demolished"));
+    // the head cut off a pile was driven with it
+    let made = made.or_else(|| (gone.as_deref() == Some(CUT_OFF)).then(|| DRIVING.to_string()));
+    (made.is_some() || gone.is_some()).then_some(bim_core::Phased { made, gone })
+}
+
 fn invisible(node: &Composed) -> bool {
     let v = node.attribute("usd::usdgeom::visibility");
     v.and_then(|v| v.get("visibility")).or(v).and_then(Value::as_str) == Some("invisible")
@@ -330,7 +341,7 @@ fn properties(node: &Composed, name: &str, class: &str, tree: &str) -> String {
     }
     for (key, value) in &node.attributes {
         let skip = ["usd::", "points::", "pcd::", "gltf::", "customdata", "__", "bsi::ifc::presentation::"];
-        if value.is_null() || key == crate::export::ifcx::LAYER_SET || key == "bsi::ifc::class" || key == "bsi::ifc::prop::Name" || skip.iter().any(|s| key.starts_with(s)) {
+        if value.is_null() || key == crate::export::ifcx::LAYER_SET || key == crate::export::ifcx::LIBRARY_PHASE || key == "bsi::ifc::class" || key == "bsi::ifc::prop::Name" || skip.iter().any(|s| key.starts_with(s)) {
             continue;
         }
         if key == crate::export::ifcx::SOURCE_WALL {
@@ -419,6 +430,8 @@ fn to_rgba(c: [f32; 4]) -> [u8; 4] {
 
 struct Element {
     id: u64,
+    /// Its phases, its own or those of the element it is of.
+    phase: Option<bim_core::Phased>,
     layer: Option<(bool, String)>,
     class: String,
     props: String,
@@ -438,6 +451,7 @@ struct Scene {
     branches: BTreeMap<String, crate::model::LevelBranch>,
     containment: HashMap<String, String>,
     authored_paths: HashMap<u64, String>,
+    phased: HashMap<u64, bim_core::Phased>,
     /// The definitions of elements this viewer modelled (`openaec::obs::modelElement`, or the
     /// legacy `openaec::element`).
     definitions: Vec<Value>,
@@ -511,10 +525,30 @@ impl Scene {
                     let name = value.get("name")?.as_str()?.trim();
                     (!name.is_empty()).then(|| (value["hidden"].as_bool().unwrap_or(false), name.to_string()))
                 });
-                own = Element { layer, id: self.next_id, props: properties(node, name, &class, tree), class };
+                let phase = phase(node).or_else(|| element.and_then(|e| e.phase.clone()));
+                if let Some(said) = &phase {
+                    self.phased.insert(self.next_id, said.clone());
+                }
+                own = Element { layer, id: self.next_id, phase, props: properties(node, name, &class, tree), class };
                 Some(&own)
             }
-            None => element,
+            // a part of an element that has phases of its own (the head of a pile, cut off later)
+            // is an element by itself, so a view can leave it out
+            None => match (phase(node), element) {
+                (Some(said), Some(whole)) if whole.phase.as_ref() != Some(&said) => {
+                    if let Some(made) = &said.made {
+                        self.phased.entry(whole.id).or_insert_with(|| bim_core::Phased { made: Some(made.clone()), gone: None });
+                    }
+                    self.next_id += 1;
+                    self.elements += 1;
+                    self.phased.insert(self.next_id, said.clone());
+                    let class = "IfcBuildingElementPart".to_string();
+                    let label = node.attribute("openaec::label").and_then(Value::as_str).unwrap_or(name);
+                    own = Element { layer: None, id: self.next_id, phase: Some(said), props: properties(node, label, &class, tree), class };
+                    Some(&own)
+                }
+                _ => element,
+            },
         };
         if let Some(mesh) = node.attribute("usd::usdgeom::mesh") {
             self.mesh(mesh, node, name, tree, world, color, element);
@@ -562,7 +596,10 @@ impl Scene {
             Some(e) => e,
             None => {
                 self.next_id += 1;
-                fallback = Element { layer: None, id: self.next_id, class: "Unclassified".into(), props: properties(node, name, "", tree) };
+                if let Some(said) = phase(node) {
+                    self.phased.insert(self.next_id, said);
+                }
+                fallback = Element { layer: None, id: self.next_id, phase: None, class: "Unclassified".into(), props: properties(node, name, "", tree) };
                 &fallback
             }
         };
@@ -691,7 +728,7 @@ fn convert(mut files: Vec<Read>) -> Result<Loaded, String> {
         return Err("IFCX: every node is held by another (a cycle); nothing to draw".into());
     }
     let mut composer = Composer { flat: &flat, deep, memo: HashMap::new(), busy: HashSet::new() };
-    let mut scene = Scene { layers: BTreeMap::new(), clouds: BTreeMap::new(), written: HashSet::new(), next_id: 0, elements: 0, levels: Vec::new(), level_paths: Vec::new(), branches: BTreeMap::new(), containment: HashMap::new(), authored_paths: HashMap::new(), definitions: Vec::new(), site_elevation: None };
+    let mut scene = Scene { layers: BTreeMap::new(), clouds: BTreeMap::new(), written: HashSet::new(), next_id: 0, elements: 0, levels: Vec::new(), level_paths: Vec::new(), branches: BTreeMap::new(), containment: HashMap::new(), authored_paths: HashMap::new(), phased: HashMap::new(), definitions: Vec::new(), site_elevation: None };
     for root in roots {
         let node = composer.compose(root);
         scene.walk(&node, root, root, DMat4::IDENTITY, None, None, 0, Default::default(), None);
@@ -806,7 +843,7 @@ fn convert(mut files: Vec<Read>) -> Result<Loaded, String> {
             definitions.push(serde_json::json!({ key: (**value).clone() }));
         }
     }
-    let mut project = ProjectData { info, levels, level_paths, level_branches: scene.branches, spatial_containment: scene.containment, drawings, authored_paths: scene.authored_paths, elements: definitions, ..ProjectData::default() };
+    let mut project = ProjectData { info, levels, level_paths, level_branches: scene.branches, spatial_containment: scene.containment, drawings, authored_paths: scene.authored_paths, phased: scene.phased, elements: definitions, ..ProjectData::default() };
     for path in &paths {
         if let Some(record) = flat[*path].attributes.get(crate::export::ifcx::COMPONENTS) {
             project.components.push(std::sync::Arc::new((**record).clone()));
@@ -828,6 +865,69 @@ fn convert(mut files: Vec<Read>) -> Result<Loaded, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A pile of the library, 0.5 m of it above the level it is cut off at, placed by its type.
+    pub(crate) const PILE: &str = r#"{
+  "header": {"id": "pile", "ifcxVersion": "ifcx_alpha", "dataVersion": "1.0.0", "author": "test", "timestamp": "2026-12-25"},
+  "imports": [], "schemas": {},
+  "data": [
+    {"path": "/types/p", "children": {"body": "/types/p/3d"}, "attributes": {"bsi::ifc::class": {"code": "IfcPile"}}},
+    {"path": "/types/p/3d", "children": {"paal": "/types/p/3d/paal", "paalkop": "/types/p/3d/paalkop", "streng": "/types/p/3d/streng"}},
+    {"path": "/types/p/3d/paal", "attributes": {"usd::usdgeom::mesh": {"points": [[0,0,-5],[0.2,0,-5],[0,0,0]], "faceVertexIndices": [0,1,2]}}},
+    {"path": "/types/p/3d/paalkop", "attributes": {"openaec::label": "Heipaal paalkop", "openaec::library::phase": {"demolished": "cut-off"},
+      "usd::usdgeom::mesh": {"points": [[0,0,0],[0.2,0,0],[0,0,0.5]], "faceVertexIndices": [0,1,2]}}},
+    {"path": "/types/p/3d/streng", "attributes": {"usd::usdgeom::mesh": {"points": [[0.1,0,-5],[0.11,0,-5],[0.1,0,0]], "faceVertexIndices": [0,1,2]}}},
+    {"path": "/project", "children": {"P1": "/p1"}, "attributes": {"bsi::ifc::class": {"code": "IfcProject"}}},
+    {"path": "/p1", "inherits": {"type": "/types/p"}, "attributes": {"bsi::ifc::prop::Name": "Paal 1"}}
+  ]}"#;
+
+    #[test]
+    fn the_head_of_a_pile_is_there_when_it_is_driven_and_gone_once_it_is_cut_off() {
+        use crate::document::phases::{PhaseLook, PhaseShow, ViewPhase, CUT_OFF, DRIVING};
+        let read = |text: &str| crate::loaders::load_with(&Source::Bytes { name: "pile.ifcx".into(), data: std::sync::Arc::new(text.as_bytes().to_vec()) }, &Progress::default()).unwrap();
+        let names = |model: &crate::model::Model| {
+            let mut all: Vec<_> = model.project.phased.iter().map(|(id, said)| {
+                let name = model.element_props(*id).into_iter().find(|(k, _)| k == "Name").unwrap().1;
+                (name, said.made.clone().unwrap_or_default(), said.gone.clone())
+            }).collect();
+            all.sort();
+            all
+        };
+        let model = read(PILE);
+        let expected = [("Heipaal paalkop".to_string(), DRIVING.to_string(), Some(CUT_OFF.to_string())), ("Paal 1".to_string(), DRIVING.to_string(), None)];
+        assert_eq!(names(&model), expected);
+        // the shaft and its strand are the pile; the head is a part by itself
+        let of = |class: &str| model.layers.iter().find(|l| l.name == class).unwrap().elements.len();
+        assert_eq!((of("IfcPile"), of("IfcBuildingElementPart")), (1, 1));
+
+        let mut doc = crate::document::Document::default();
+        doc.set_phases(["Existing", "New"].map(String::from).to_vec());
+        doc.add_pile_phase("Pile driving");
+        assert_eq!(doc.phases(), ["Existing", "Pile driving", "New"]);
+        let look = |doc: &crate::document::Document, model: &crate::model::Model, phase: &str| {
+            let view = ViewPhase { phase: phase.into(), show: PhaseShow::After };
+            let mut all: Vec<_> = model.project.phased.values().map(|said| (said.gone.is_some(), doc.phase_look(&view, said))).collect();
+            all.sort_by_key(|(gone, _)| *gone);
+            all.into_iter().map(|(_, look)| look).collect::<Vec<_>>()
+        };
+        assert_eq!(look(&doc, &model, "Existing"), [PhaseLook::Hidden, PhaseLook::Hidden]);
+        assert_eq!(look(&doc, &model, "Pile driving"), [PhaseLook::Plain, PhaseLook::Plain]);
+        assert_eq!(look(&doc, &model, "New"), [PhaseLook::Plain, PhaseLook::Hidden]);
+
+        // written and read again, with the phases of the project
+        let text = crate::export::ifcx::write_value(&model, &doc, "again.ifcx", false).to_string();
+        let again = read(&text);
+        assert_eq!(names(&again), expected);
+        let mut back = crate::document::Document::default();
+        back.recognise(&again);
+        assert_eq!((back.phases(), back.phase_of_work(CUT_OFF)), (doc.phases(), Some("New")));
+        assert_eq!(look(&back, &again, "New"), [PhaseLook::Plain, PhaseLook::Hidden]);
+
+        // among other models the ids are others, the phases go along
+        let both = crate::model::Model::combine(&[std::sync::Arc::new(read(PILE)), std::sync::Arc::new(read(PILE))]);
+        assert_eq!(both.project.phased.len(), 4);
+        assert!(both.project.phased.keys().all(|id| both.props.contains_key(id)));
+    }
     use crate::export::ifcx::modelled;
     use std::sync::Arc;
 

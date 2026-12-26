@@ -76,6 +76,8 @@ pub struct Document {
     pub project_address: String,
     /// The phases it is built in, the first first; none: it has not said any.
     phases: Vec<String>,
+    /// The phase that work is done in which parts name instead of a phase: work, phase.
+    phase_work: std::collections::BTreeMap<String, String>,
     /// The properties it asks of every element of a kind.
     parameters: Vec<parameters::Parameter>,
     /// How dimensions look; a dimension names one by its place here.
