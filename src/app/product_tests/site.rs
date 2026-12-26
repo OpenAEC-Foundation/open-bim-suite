@@ -54,7 +54,7 @@ pub mod gis {
     use suite_site::gis::*;
     use crate::app::{App, Message as AppMessage};
     use crate::model::Model;
-    use bim_gis::pdok::{Layer, Place};
+    use bim_gis::pdok::{self, Layer, Place};
     use bim_gis::{Frame, Rd};
     use glam::DVec3;
     use std::sync::Arc;
@@ -246,6 +246,57 @@ pub mod gis {
         assert!(shows(&app, sources) && !shows(&app, "Load surroundings") && shows(&app, "Load terrain"));
         press(&mut app, "SURROUNDINGS");
         assert!(shows(&app, "Load surroundings"));
+    }
+
+    #[test]
+    #[ignore = "asks the live services of PDOK"]
+    fn the_live_services_give_a_place_and_its_surroundings() {
+        let places = get(&pdok::search_url("Stadhuisplein 1 Amersfoort", 5)).and_then(|answer| pdok::parse_search(&answer)).unwrap();
+        let place = places.iter().find(|p| p.kind == "adres").expect("an address");
+        assert!(place.rd.distance(Rd::new(154_792.0, 463_172.0)) < 50.0, "{place:?}");
+        let names = vec![(Layer::Parcels, "Percelen.geojson".to_string()), (Layer::Buildings, "Panden.geojson".to_string())];
+        let fetched = fetch(names, pdok::Bounds::around(place.rd, 100.0), Frame::at(place.rd), None).unwrap();
+        assert_eq!(fetched.len(), 2);
+        for part in &fetched {
+            assert!(part.count > 3 && part.model.is_some() && !part.more, "{:?}: {}", part.layer, part.count);
+        }
+        // a town centre within 500 m holds more buildings than one page: the pages are followed
+        let many = fetch(vec![(Layer::Buildings, "Panden.geojson".to_string())], pdok::Bounds::around(place.rd, 500.0), Frame::at(place.rd), None).unwrap();
+        assert!(many[0].count > pdok::PAGE, "{}", many[0].count);
+    }
+
+    #[test]
+    #[ignore = "asks the live services of PDOK and of the 3D register of buildings"]
+    fn the_live_services_give_the_topography_and_buildings_that_stand_up() {
+        let center = Rd::new(154_792.0, 463_172.0);
+        let names: Vec<(Layer, String)> = Layer::ALL.into_iter().filter(|l| l.topography()).map(|l| (l, format!("{}.geojson", l.key()))).collect();
+        let fetched = fetch(names, pdok::Bounds::around(center, 100.0), Frame::at(center), None).unwrap();
+        assert_eq!(fetched.len(), 5);
+        // a town centre has roads, and each layer that has something is a model
+        let roads = fetched.iter().find(|part| part.layer == Layer::Roads).unwrap();
+        assert!(roads.count > 3 && roads.model.is_some(), "{}", roads.count);
+        for part in &fetched {
+            assert_eq!(part.model.is_some(), part.count > 0, "{:?}", part.layer);
+        }
+        // the buildings stand up: the model reaches well above the ground
+        let buildings = fetch(vec![(Layer::Buildings, "Panden.geojson".to_string())], pdok::Bounds::around(center, 100.0), Frame::at(center), None).unwrap();
+        let top = buildings[0].model.as_ref().unwrap().layers.iter().flat_map(|layer| layer.positions.chunks_exact(3).map(|p| p[2])).fold(f32::NEG_INFINITY, f32::max);
+        assert!(top > 5.0, "the highest point of the buildings: {top}");
+    }
+
+    #[test]
+    fn the_surroundings_lie_on_the_terrain_when_there_is_one() {
+        let frame = Frame::at(Rd::new(154_800.0, 463_200.0));
+        // ground 3 m over the zero level, everywhere within 50 m of the zero
+        let tin = bim_civil::Tin::from_parts(vec![[-50.0, -50.0, 3.0], [50.0, -50.0, 3.0], [50.0, 50.0, 3.0], [-50.0, 50.0, 3.0]], vec![[0, 1, 2], [0, 2, 3]]);
+        let lowest = |fetched: Fetched| fetched.model.unwrap().layers[0].positions.chunks_exact(3).map(|p| p[2]).fold(f32::INFINITY, f32::min);
+        let on = model_on("Panden.geojson".into(), Layer::Buildings, &[building([154_810.0, 463_200.0])], &frame, false, Some(&tin)).unwrap();
+        assert!((lowest(on) - 3.05).abs() < 1e-3);
+        let lines = model_on("Percelen.geojson".into(), Layer::Parcels, &[parcel([154_810.0, 463_200.0])], &frame, false, Some(&tin)).unwrap();
+        assert!((lowest(lines) - 3.06).abs() < 1e-2);
+        // without terrain they lie at the zero level
+        let flat = model_on("Panden.geojson".into(), Layer::Buildings, &[building([154_810.0, 463_200.0])], &frame, false, None).unwrap();
+        assert_eq!(lowest(flat), 0.0);
     }
 }
 
