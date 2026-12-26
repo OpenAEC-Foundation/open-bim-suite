@@ -709,6 +709,56 @@ impl std::hash::Hasher for Mix {
     }
 }
 
+/// What the faces round an edge are to each other, whichever way round the file gives each of
+/// them: a normal is taken as if its triangle ran along the edge one way, so of two triangles
+/// that go on in one plane the two are opposite, and of two that lie on each other alike.
+#[derive(Clone, Copy, Default)]
+struct Meeting {
+    /// The normal of the first face.
+    first: [f32; 3],
+    faces: u32,
+    seen: u8,
+}
+
+impl Meeting {
+    /// Two faces meet in a crease.
+    const SHARP: u8 = 1;
+    /// A face goes on in the plane of the first, on the other side of the edge.
+    const GOES_ON: u8 = 2;
+    /// Two faces lie on one side of the edge as it is drawn: a body turns away there.
+    const ONE_SIDE: u8 = 4;
+    /// And two on either side of it.
+    const BOTH_SIDES: u8 = 8;
+
+    fn add(&mut self, n: [f32; 3], crease: f32) {
+        self.faces += 1;
+        if self.faces == 1 {
+            self.first = n;
+            return;
+        }
+        let alike = self.first[0] * n[0] + self.first[1] * n[1] + self.first[2] * n[2];
+        if alike.abs() < crease {
+            self.seen |= Self::SHARP;
+        } else if alike < 0.0 {
+            self.seen |= Self::GOES_ON;
+        }
+        // a face seen edge on (a vertical wall) is on neither side
+        let across = self.first[2] * n[2];
+        if across > SIDE * SIDE {
+            self.seen |= Self::ONE_SIDE;
+        } else if across < -SIDE * SIDE {
+            self.seen |= Self::BOTH_SIDES;
+        }
+    }
+
+    /// Whether it is drawn: the border of a face (given once or more), a crease, or the outline
+    /// of a rounded body that has no crease.
+    fn is_edge(self) -> bool {
+        let is = |what: u8| self.seen & what != 0;
+        self.faces > 0 && (is(Self::SHARP) || !is(Self::GOES_ON) || is(Self::ONE_SIDE) && !is(Self::BOTH_SIDES))
+    }
+}
+
 /// [`feature_edges`] of all triangles shown and, with `apart` and where the view draws elements
 /// faint, of the faint ones alone and of the others alone (else those two are empty): found in
 /// one walk over the triangles, each edge keeping what it is among each of the three.
@@ -717,10 +767,8 @@ fn feature_edges_apart(scene: &Scene, shown: Shown, map: impl Fn([f32; 3]) -> [f
     let key = |p: [f32; 3]| p.map(|v| (v * 1e4).round() as i64);
     let crease = CREASE_DEGREES.to_radians().cos();
     let faint = shown.faint.filter(|_| apart);
-    // per edge its ends and, among all faces, the faint ones and the others: the normal of its
-    // first face, how many faces, a crease seen, a silhouette seen (its two faces turned one
-    // towards the viewer and one away: the outline of a rounded body that has no crease)
-    type Among = ([f32; 3], u32, bool, bool);
+    // per edge its ends and, among all faces, the faint ones and the others: what the faces on it are
+    type Edge = ([f32; 3], [f32; 3], [Meeting; 3]);
     // a large model is walked by several threads, each keeping the edges of its own share
     let shares: Vec<u64> = (0..if scene.triangle_count() > 20_000 { 8 } else { 1 }).collect();
     let share_of = |(a, b): &([i64; 3], [i64; 3])| {
@@ -729,7 +777,7 @@ fn feature_edges_apart(scene: &Scene, shown: Shown, map: impl Fn([f32; 3]) -> [f
         (mix.0 >> 32) % shares.len() as u64
     };
     let walk = |share: u64| {
-    let mut edges: HashMap<([i64; 3], [i64; 3]), ([f32; 3], [f32; 3], [Among; 3]), std::hash::BuildHasherDefault<Mix>> = HashMap::default();
+    let mut edges: HashMap<([i64; 3], [i64; 3]), Edge, std::hash::BuildHasherDefault<Mix>> = HashMap::default();
     for (i, layer) in scene.layers.iter().enumerate().filter(|(i, l)| !l.points && shown.on(*i)) {
         let p = layer.positions;
         let corner = |k: u32| p.get(k as usize * 3..k as usize * 3 + 3).map(|v| [v[0], v[1], v[2]]);
@@ -758,24 +806,13 @@ fn feature_edges_apart(scene: &Scene, shown: Shown, map: impl Fn([f32; 3]) -> [f
             let n = n.map(|x| x / len);
             // which of the two it is a face of besides all
             let own = faint.map(|faint| if faint(i, t[0]) { 1 } else { 2 });
-            for k in (0..3).filter(|k| mine[*k]) {
+            // (a side whose ends fall together is no edge: its key would gather unlike ones)
+            for k in (0..3).filter(|k| mine[*k] && ids[*k].0 != ids[*k].1) {
                 let (a, b) = (c[k], c[(k + 1) % 3]);
-                let entry = edges.entry(ids[k]).or_insert((a, b, [([0.0; 3], 0, false, false); 3]));
+                let along = keys[k] == ids[k].0;
+                let entry = edges.entry(ids[k]).or_insert((a, b, [Meeting::default(); 3]));
                 for among in std::iter::once(0).chain(own) {
-                    let state = &mut entry.2[among];
-                    state.1 += 1;
-                    if state.1 == 1 {
-                        state.0 = n;
-                    } else {
-                        if state.0[0] * n[0] + state.0[1] * n[1] + state.0[2] * n[2] < crease {
-                            state.2 = true;
-                        }
-                        // one face toward the viewer (its normal against the depth), the other
-                        // away; a face seen edge on (a vertical wall) is neither
-                        if state.0[2] * n[2] < -SIDE * SIDE {
-                            state.3 = true;
-                        }
-                    }
+                    entry.2[among].add(if along { n } else { n.map(|x| -x) }, crease);
                 }
             }
         }
@@ -796,12 +833,8 @@ fn feature_edges_apart(scene: &Scene, shown: Shown, map: impl Fn([f32; 3]) -> [f
             continue;
         }
         let at = |t: f32| [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]), a[2] + t * (b[2] - a[2])];
-        for (k, (_, faces, sharp, silhouette)) in among.into_iter().enumerate() {
-            // an edge of one face, of faces that meet in a crease, or where two faces turn from
-            // facing the viewer to facing away
-            if faces == 1 || faces > 1 && sharp || faces == 2 && silhouette {
-                out[k].push([at(t0), at(t1)]);
-            }
+        for (k, _) in among.iter().enumerate().filter(|(_, round)| round.is_edge()) {
+            out[k].push([at(t0), at(t1)]);
         }
     }
     out
