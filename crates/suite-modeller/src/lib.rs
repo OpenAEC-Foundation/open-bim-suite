@@ -337,6 +337,12 @@ pub impl App {
     /// An empty model to model in, with a first level at 0 named `level`; the model shown before
     /// (if any) goes.
     fn new_model(&mut self, level: &str) {
+        // the types and the drawing standard of the project that was open are that project's; what
+        // was made in the library before there was a project is what this one starts with
+        if self.modeller.shown.is_some() {
+            self.library = bim_library::Library::starter();
+            self.standard = bim_library::drawing::Standard::netherlands();
+        }
         let empty = Arc::new(Model::new(PathBuf::from("model.ifcx"), "IFCX", Vec::new()));
         self.set_model(empty.clone());
         self.modeller = Modeller { shown: Some(empty.id), ..self.modeller.anew() };
