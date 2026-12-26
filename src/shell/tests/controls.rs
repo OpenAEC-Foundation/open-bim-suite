@@ -18,7 +18,7 @@ fn every_defined_command_is_reachable() {
         }
     }
     // the shell's own views name commands too: a literal id in them is a control
-    let views = [include_str!("view.rs"), include_str!("mod.rs"), include_str!("products.rs"), include_str!("projects.rs"), include_str!("ui_control.rs"), include_str!("update.rs"), include_str!("feedback.rs")].concat();
+    let views = [include_str!("../view.rs"), include_str!("../mod.rs"), include_str!("../products.rs"), include_str!("../projects.rs"), include_str!("../ui_control.rs"), include_str!("../update.rs"), include_str!("../feedback.rs")].concat();
     let mut unreachable = Vec::new();
     for command in studio.commands() {
         let named = views.contains(&format!("\"{}\"", command.id));
