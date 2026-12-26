@@ -172,7 +172,7 @@ export default function ServerChecks({ project, may, user, keep, showElements })
                 <td>{String(c.model).split("/").pop()}</td>
                 <td>{when(c.at)}</td>
                 <td>{c.by}</td>
-                <td>{c.state === "running" ? "Checking…" : c.state === "failed" ? `Could not be done: ${c.error ?? "no reason given"}` : `${c.failed} of ${c.total} rules failed (${c.errors} errors, ${c.warnings} warnings)`}</td>
+                <td>{c.state === "running" ? "Checking…" : c.state === "failed" ? `Could not be done: ${c.error ?? "no reason given"}` : `${c.failed} of ${c.total} rules failed (errors: ${c.errors}, warnings: ${c.warnings})`}</td>
                 <td>
                   {c.state !== "failed" && (
                     <button aria-expanded={c.id === open?.id} onClick={() => setOpen(c.id === open?.id ? null : c)}>

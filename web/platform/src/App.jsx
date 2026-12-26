@@ -8,6 +8,8 @@ import { conflictText } from "./merge.js";
 import { newHistory } from "./history.js";
 import { activeDraft, unsavedDrafts, useDrafts } from "./useDraft.jsx";
 import { serverOf } from "./server.js";
+import Compare from "./Compare.jsx";
+import { apart, sideBySide } from "./compare.js";
 import Note from "./Note.jsx";
 import PaneEdge from "./PaneEdge.jsx";
 import { BUILT_IN, readBuiltIn, readOwn } from "./extensions.jsx";
@@ -59,6 +61,8 @@ const CALC_KINDS = [
   ["Voetplaat", "Base plates", "calc-unique"],
 ];
 const calcKind = (name) => CALC_KINDS.find(([word]) => (name.split(" | ")[2] ?? "").includes(word))?.[0];
+// what an older version is known by in the view while it is compared
+const COMPARED = "compared:";
 const Dot = ({ status }) => <span className={`dot ${STATUS[status] ?? "concept"}`} title={statusName(status)} />;
 const Status = ({ value }) => <span className={`status ${STATUS[value] ?? "concept"}`}>{statusName(value)}</span>;
 
@@ -109,6 +113,8 @@ export default function App() {
   // of the project shown: which models show, the version of each, the one whose versions are open
   const [shown, setShown] = useState([]);
   const [versionOf, setVersionOf] = useState({});
+  // two versions of a model side by side, and what differs
+  const [comparison, setComparison] = useState(null);
   const [open, setOpen] = useState(null);
   const [restart, setRestart] = useState(0);
 
@@ -529,7 +535,7 @@ export default function App() {
     const read = ++layerRead.current;
     const [list, { models }] = await Promise.all([listLayers(link), link.run("list_models")]);
     if (viewer.current !== link || read !== layerRead.current) return;
-    if (models.length === loaded.current.length) setShown(shownLinks(loaded.current, models));
+    if (models.length === loaded.current.length) setShown(shownLinks(loaded.current, models).filter((id) => !id.startsWith(COMPARED)));
     setLayers(list);
     setInViewer(models);
   };
@@ -619,6 +625,7 @@ export default function App() {
     setFileViews([]);
     setBoxed(false);
     loaded.current = [];
+    setComparison(null);
     if (!frame.current || !project) return;
     const link = connect(frame.current, {
       onReady: async () => {
@@ -644,6 +651,57 @@ export default function App() {
       viewer.current = null;
     };
   }, [projectId, restart, viewerStarted]);
+
+  // the older version comes into the view beside the one that shows, and what differs in colour
+  const compareWith = async (m, older) => {
+    const link = viewer.current;
+    if (!link) return;
+    if (comparison) await closeComparison();
+    if (!shown.includes(m.id)) await setModels([m], true);
+    const newer = loaded.current.indexOf(m.id);
+    if (viewer.current !== link || newer < 0) return;
+    setBusy(true);
+    const key = `${COMPARED}${m.id}/${older.version}`;
+    try {
+      // (a version that was compared before is still there, switched off)
+      if (loaded.current.includes(key)) await showLink(link, loaded.current, key, true);
+      else {
+        const indices = await openLink(link, older.file, loaded.current.length);
+        if (viewer.current !== link) return;
+        for (const index of indices) loaded.current[index] = key;
+      }
+      await place({ id: key }, m.placement);
+      const outcome = await sideBySide(link.run, loaded.current.indexOf(key), newer);
+      if (viewer.current !== link) return;
+      setComparison({ ...outcome, key, name: m.name, before: older.version, after: versionShown(m).version });
+      setOpen(null);
+      setPane("properties");
+    } catch (e) {
+      if (viewer.current !== link) return;
+      setNote(`The versions could not be compared: ${e.message ?? e}.`);
+      if (loaded.current.includes(key)) await showLink(link, loaded.current, key, false).catch(() => null);
+      await apart(link.run).catch(() => null);
+    }
+    await refreshLayers(link).catch(() => null);
+    if (viewer.current === link) setBusy(false);
+  };
+  const closeComparison = async () => {
+    const link = viewer.current;
+    const { key } = comparison;
+    setComparison(null);
+    if (!link) return;
+    try {
+      await showLink(link, loaded.current, key, false);
+      await apart(link.run);
+      await refreshLayers(link);
+    } catch (e) {
+      setNote(`The view could not be put back: ${e.message ?? e}.`);
+    }
+  };
+  const showDifference = async (e) => {
+    await run("select", { ids: [e.id] })?.catch(() => null);
+    run("zoom_to", { target: "selection" })?.catch(() => null);
+  };
 
   const pickVersion = (m, version) => {
     setVersionOf((v) => ({ ...v, [m.id]: version }));
@@ -951,7 +1009,7 @@ export default function App() {
             <h3>Versions ({m.versions.length})</h3>
             <ul className="versions">
               {m.versions.map((x) => (
-                <li key={x.version}>
+                <li key={x.version} className="with-compare">
                   <button className={x.version === v.version ? "version on" : "version"} disabled={!ready || busy} onClick={() => pickVersion(m, x.version)}>
                     <span className="letter">{x.version}</span>
                     <span className="what">
@@ -959,6 +1017,11 @@ export default function App() {
                     </span>
                     <Status value={x.status} />
                   </button>
+                  {x.version !== v.version && (
+                    <button className="version-compare" disabled={!ready || busy} onClick={() => compareWith(m, x)} title={`Shows version ${v.version} with what differs from version ${x.version} in colour`} aria-label={`Compare with version ${x.version}`}>
+                      Compare
+                    </button>
+                  )}
                 </li>
               ))}
             </ul>
@@ -1456,7 +1519,7 @@ export default function App() {
             </nav>
             {/* the filters stay in the page under the other tabs, so they keep what they show */}
             <ul className="viewlist filters" hidden={pane !== "filters"}>
-              <WorkViews run={run} ready={ready && !busy} shown={inViewer.map((m) => m.file).join("|")} hit={hit} onNote={setNote} off={filters} setOff={setFilters} parties={Object.fromEntries((project?.models ?? []).filter((m) => shown.includes(m.id)).map((m) => [decodeURIComponent(versionShown(m).file.split("/").pop()), partyOf(m)]))} />
+              <WorkViews run={run} ready={ready && !busy && !comparison} shown={inViewer.map((m) => m.file).join("|")} hit={hit} onNote={setNote} off={filters} setOff={setFilters} parties={Object.fromEntries((project?.models ?? []).filter((m) => shown.includes(m.id)).map((m) => [decodeURIComponent(versionShown(m).file.split("/").pop()), partyOf(m)]))} />
             </ul>
             {/* the remarks stay in the page under the other tabs, so their pins stay in the 3D view */}
             {project && (
@@ -1501,6 +1564,7 @@ export default function App() {
                 })}
               </div>
             )}
+            {pane === "properties" && comparison && <Compare key={comparison.key} outcome={comparison} busy={busy} onShow={showDifference} onClose={closeComparison} />}
             {pane === "properties" &&
               (activeModel ? (
                 <ModelProperties key={activeModel.id} model={activeModel} version={versionShown(activeModel)}
