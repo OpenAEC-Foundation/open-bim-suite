@@ -19,7 +19,7 @@ use crate::model::Model;
 use crate::nap::{self, LevelBasis};
 use crate::tile::TileGrid;
 use crate::Refusal;
-use glam::DVec2;
+use glam::{DVec2, DVec3};
 use serde::{Deserialize, Serialize};
 
 /// What a pile has besides its number.
@@ -134,7 +134,8 @@ impl Model {
     }
 
     /// Gives pile `id` the head level `head` and the tip level `tip` (metres relative to the
-    /// project zero), its ends moved straight up or down. The head must lie above the tip.
+    /// project zero), its ends moved along its axis: a pile driven at a rake keeps its rake. The
+    /// head must lie above the tip.
     pub fn set_pile_levels(&mut self, id: ElementId, head: f64, tip: f64) -> Result<(), Refusal> {
         let pile = self.get(id).ok_or(Refusal::Missing)?;
         if !pile.is_pile() {
@@ -148,8 +149,11 @@ impl Model {
         }
         let Shape::Linear(mut l) = pile.shape_in_project(&self.grid) else { return Err(Refusal::NotPile) };
         let (up, down) = if l.start.z >= l.end.z { (&mut l.start, &mut l.end) } else { (&mut l.end, &mut l.start) };
-        up.z = head;
-        down.z = tip;
+        // (one that hardly falls has no height to go along it by: its ends go straight up or down)
+        let (at, way) = (*up, *up - *down);
+        let along = if way.z > 0.1 * way.length() { way / way.z } else { DVec3::Z };
+        *up = (at + along * (head - at.z)).with_z(head);
+        *down = (if along == DVec3::Z { *down } else { at + along * (tip - at.z) }).with_z(tip);
         let moved = pile.reshaped(&self.grid, Shape::Linear(l));
         self.replace(moved)
     }
@@ -169,11 +173,21 @@ impl Model {
         if !self.get(zone).ok_or(Refusal::Missing)?.is_zone() {
             return Err(Refusal::NotZone);
         }
-        let mut changed = pile.clone();
+        let before = pile.clone();
+        let mut changed = before.clone();
         changed.kind_data.pile_data_mut().zone = Some(ZoneLink { zone, locked });
         self.replace(changed)?;
+        self.take_or_undo(locked, zone, before)
+    }
+
+    /// Has a pile that was just locked to `zone` take its values; where it cannot (its head
+    /// would come under its tip) it is again as it was `before`.
+    fn take_or_undo(&mut self, locked: bool, zone: ElementId, before: Element) -> Result<(), Refusal> {
         if locked {
-            self.take_zone_values(id, zone)?;
+            if let Err(why) = self.take_zone_values(before.id, zone) {
+                self.replace(before)?;
+                return Err(why);
+            }
         }
         Ok(())
     }
@@ -183,15 +197,13 @@ impl Model {
     pub fn lock_to_zone(&mut self, id: ElementId, locked: bool) -> Result<(), Refusal> {
         let pile = self.get(id).ok_or(Refusal::Missing)?;
         let link = pile.pile_data().and_then(|p| p.zone).ok_or(Refusal::NotZone)?;
-        let mut changed = pile.clone();
+        let before = pile.clone();
+        let mut changed = before.clone();
         if let Some(link) = changed.kind_data.existing_pile_data_mut().and_then(|p| p.zone.as_mut()) {
             link.locked = locked;
         }
         self.replace(changed)?;
-        if locked {
-            self.take_zone_values(id, link.zone)?;
-        }
-        Ok(())
+        self.take_or_undo(locked, link.zone, before)
     }
 
     /// Takes pile `id` out of its zone; it keeps its values.
@@ -307,7 +319,6 @@ mod tests {
     use super::*;
     use crate::element::LinearDef;
     use crate::profile::ProfileDef;
-    use glam::DVec3;
 
     fn pile(m: &mut Model, x: f64, head: f64, tip: f64) -> ElementId {
         let l = LinearDef { role: Default::default(), start: DVec3::new(x, 0.0, tip), end: DVec3::new(x, 0.0, head), profile: ProfileDef::Circle { diameter: 0.3 }, roll: 0.0 };
@@ -360,7 +371,37 @@ mod tests {
     }
 
     #[test]
+    fn a_raked_pile_given_other_levels_keeps_its_rake() {
+        let mut m = Model::new(TileGrid::default());
+        // one in five, drawn from its tip up
+        let l = LinearDef { role: Default::default(), start: DVec3::new(3.0, 0.0, -15.0), end: DVec3::new(0.0, 0.0, 0.0), profile: ProfileDef::Circle { diameter: 0.3 }, roll: 0.0 };
+        let mut e = Element::in_project(&m.grid, "Pile", None, Shape::Linear(l));
+        *e.kind_data.pile_data_mut() = PileData::default();
+        let id = m.add(e).unwrap();
+        m.set_pile_levels(id, -1.0, -20.0).unwrap();
+        let Shape::Linear(l) = m.get(id).unwrap().shape_in_project(&m.grid) else { panic!() };
+        assert!((l.start - DVec3::new(4.0, 0.0, -20.0)).length() < 1e-9 && (l.end - DVec3::new(0.2, 0.0, -1.0)).length() < 1e-9, "{l:?}");
+        assert_eq!(m.pile_values(id).unwrap().levels, PileLevels { head: -1.0, tip: -20.0 });
+    }
+
+    #[test]
+    fn a_pile_that_cannot_take_the_values_of_a_zone_is_not_locked_to_it() {
+        let mut m = Model::new(TileGrid::default());
+        // the zone says only a tip level, which lies over the head of the pile
+        let zone = zone(&mut m, DrivingZone { tip_level: Some(-4.0), ..Default::default() });
+        let id = pile(&mut m, 0.0, -5.0, -15.0);
+        let before = m.get(id).unwrap().clone();
+        assert_eq!(m.assign_to_zone(id, zone, true), Err(Refusal::ZeroLength));
+        assert_eq!(m.get(id), Some(&before));
+        // in the zone without its values it stays so when the lock is refused
+        m.assign_to_zone(id, zone, false).unwrap();
+        assert_eq!(m.lock_to_zone(id, true), Err(Refusal::ZeroLength));
+        assert_eq!(m.piles_of_zone(zone), [(id, false)]);
+    }
+
+    #[test]
     fn a_zone_is_a_slab_with_the_class_of_a_spatial_zone() {
+
         let mut m = Model::new(TileGrid::default());
         let z = zone(&mut m, DrivingZone { driving_level: Some(-0.5), tip_level: Some(-16.0), cone_resistance: Some("CPT-01".into()) });
         let e = m.get(z).unwrap();
