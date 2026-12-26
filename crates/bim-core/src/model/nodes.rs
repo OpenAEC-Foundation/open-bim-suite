@@ -269,6 +269,24 @@ impl Model {
             next.insert(joint);
         }
         next.insert(e.reshaped(&self.grid, Shape::Linear(LinearDef { end: before, ..line })));
+        // a cut is of the part that is there, or of both when it is made where they meet
+        let cuts: Vec<Element> = next.connections_of(id).filter(|j| matches!(&j.shape, Shape::Connection(c) if c.kind == ConnectionKind::Cut)).cloned().collect();
+        for mut joint in cuts {
+            let Shape::Connection(c) = &mut joint.shape else { continue };
+            let kept = next.check_connection(c).is_ok();
+            for member in [&mut c.primary, &mut c.secondary].into_iter().filter(|m| **m == id) {
+                *member = beyond;
+            }
+            if next.check_connection(c).is_err() {
+                continue;
+            }
+            if kept {
+                joint.name = next.free_name(&joint.name, 2);
+                next.add(joint)?;
+            } else {
+                next.insert(joint);
+            }
+        }
         for part in [id, beyond] {
             if next.evaluate(part)?.is_empty() {
                 return Err(Refusal::TooShortForFitting);
@@ -297,6 +315,9 @@ impl Model {
             }
         }
         let main = self.member(c.primary).ok()?;
+        if let ConnectionKind::Cap(cap) = &c.kind {
+            return Some(ends(&main)[usize::from(cap.at_end)]);
+        }
         let branch = self.member(c.secondary).ok()?;
         let q = ends(&branch)[branch_end(&main, &branch)];
         Some(main.start.lerp(main.end, station(&main, q)))
@@ -467,7 +488,8 @@ impl Model {
             };
             let mut motion = requested.get(&joint).copied();
             let mut branches = Vec::new();
-            for id in c.members().skip(1) {
+            // (a cap is of its run alone, which has no branch then)
+            for id in c.members().skip(1).filter(|id| *id != c.primary) {
                 let l = self.member(id)?;
                 let k = branch_end(&main, &l);
                 branches.push((id, k));
