@@ -16,6 +16,7 @@ use crate::model::{Layer, ProjectData};
 use opencaddocument::acadrust;
 use acadrust::entities::{AcisData, EntityCommon, ExtendedEntity, ExtendedEntityData, Wire};
 use acadrust::objects::ObjectType;
+use acadrust::types::Transparency;
 use acadrust::{CadDocument, Color, DwgReader, DxfReader, EntityType, Handle, Vector3};
 use glam::{DMat4, DVec3};
 use std::collections::{BTreeMap, BTreeSet};
@@ -237,8 +238,12 @@ impl Builder<'_> {
         let layer_name = if common.layer == "0" { parent.layer.as_deref().unwrap_or("0") } else { &common.layer };
         let layer_record = self.document.layers.get(layer_name);
         let hidden = parent.hidden || layer_record.is_some_and(|layer| layer.flags.off || layer.flags.frozen);
-        let color = if common.color == Color::ByBlock { parent.color }
+        let mut color = if common.color == Color::ByBlock { parent.color }
             else { resolve_color(common.color, layer_record.map(|layer| layer.color)) };
+        color[3] = match common.transparency {
+            Transparency::ByBlock => parent.color[3],
+            own => 255 - own.explicit_alpha().or_else(|| layer_record?.transparency.explicit_alpha()).unwrap_or(0),
+        };
         if let EntityType::Insert(insert) = entity {
             let key = insert.block_name.to_uppercase();
             if depth >= MAX_DEPTH || !stack.insert(key.clone()) {
@@ -350,8 +355,8 @@ impl Builder<'_> {
                     }
                     let face_color = match face.color {
                         None => color,
-                        Some(Color::ByBlock) => parent.color,
-                        Some(value) => resolve_color(value, layer_record.map(|layer| layer.color)),
+                        Some(Color::ByBlock) => with_alpha(parent.color, color[3]),
+                        Some(value) => with_alpha(resolve_color(value, layer_record.map(|layer| layer.color)), color[3]),
                     };
                     faces.push((points, face_color));
                 }
@@ -512,13 +517,13 @@ impl Builder<'_> {
             self.omit(&format!("AEC {label}"));
             return Ok(());
         }
-        let rgba = |paint: Paint| match paint {
+        let rgba = |paint: Paint| with_alpha(match paint {
             Paint::Object => color,
             Paint::ByLayer => resolve_color(Color::ByLayer, layer_color),
             Paint::ByBlock => parent.color,
             Paint::Index(index) => resolve_color(Color::from_index(i16::from(index)), layer_color),
             Paint::Rgb([r, g, b]) => [r, g, b, 255],
-        };
+        }, color[3]);
         let (transform, scale) = (parent.transform, self.scale);
         let world = |p: &[f64; 3]| transform.transform_point3(DVec3::from_array(*p)) * scale;
         let first_point = object.geometry.corners.first().or_else(|| object.geometry.lines.first().and_then(|line| line.points.first())).map(world);
@@ -583,6 +588,10 @@ impl Builder<'_> {
         layer.props.push((id, props.to_string()));
         Ok(())
     }
+}
+
+fn with_alpha([r, g, b, _]: [u8; 4], alpha: u8) -> [u8; 4] {
+    [r, g, b, alpha]
 }
 
 fn resolve_color(color: Color, layer: Option<Color>) -> [u8; 4] {
@@ -669,6 +678,24 @@ mod tests {
             assert_eq!(layer.elements.len(), 1);
             assert!(loaded.project.info.iter().any(|(k, v)| k.contains("origin") && v.contains("120000")));
         }
+    }
+
+    #[test]
+    fn glass_is_see_through_by_itself_and_through_its_layer() {
+        let mut doc = CadDocument::new();
+        let mut glazing = acadrust::tables::Layer::new("Glazing");
+        glazing.transparency = Transparency::new(191);
+        doc.layers.add(glazing).unwrap();
+        for (x, layer, transparency) in [(0.0, "0", Transparency::new(128)), (2000.0, "Glazing", Transparency::ByLayer), (4000.0, "0", Transparency::ByLayer)] {
+            let mut pane = face(x);
+            (pane.common.layer, pane.common.transparency) = (layer.into(), transparency);
+            doc.add_entity(EntityType::Face3D(pane)).unwrap();
+        }
+        let loaded = CadLoader.load_with(&Source::Bytes { name: "glass.dwg".into(), data: Arc::new(DwgWriter::write_to_vec(&doc).unwrap()) }, &Progress::default()).unwrap();
+        let mut alphas: Vec<u8> = loaded.layers.iter().flat_map(|l| l.colors.as_ref().unwrap()).map(|c| c[3]).collect();
+        alphas.sort_unstable();
+        alphas.dedup();
+        assert_eq!(alphas, [64, 127, 255]);
     }
 
     #[test]
