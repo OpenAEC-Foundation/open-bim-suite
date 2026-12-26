@@ -29,7 +29,7 @@ pub enum Side {
     LinearEnd,
 }
 
-/// A face of an element: its corners (a convex polygon, project coordinates), its outward normal
+/// A face of an element: its corners (a polygon, project coordinates), its outward normal
 /// and what it is to Align.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Face {
@@ -57,22 +57,26 @@ impl Face {
             return None;
         }
         let q = o + d * t;
-        // inside the convex polygon: on the same side of every edge
+        // inside the polygon, which an L-shaped floor makes a hollow one: a line from the point
+        // along the first edge crosses its outline an odd number of times
         let k = self.corners.len();
-        let mut sign = 0.0f64;
+        let u = (0..k).find_map(|i| (self.corners[(i + 1) % k] - self.corners[i]).try_normalize())?;
+        let v = n.cross(u);
+        let flat = |p: DVec3| DVec2::new((p - q).dot(u), (p - q).dot(v));
+        let mut within = false;
         for i in 0..k {
-            let (a, b) = (self.corners[i], self.corners[(i + 1) % k]);
-            let s = (b - a).cross(q - a).dot(n);
-            if s.abs() < 1e-12 {
-                continue;
+            let (a, b) = (flat(self.corners[i]), flat(self.corners[(i + 1) % k]));
+            let edge = b - a;
+            // (on the outline is inside)
+            let near = a + edge * (-a.dot(edge) / edge.length_squared().max(1e-24)).clamp(0.0, 1.0);
+            if near.length() < 1e-9 {
+                return Some(t);
             }
-            if sign == 0.0 {
-                sign = s.signum();
-            } else if s.signum() != sign {
-                return None;
+            if (a.y > 0.0) != (b.y > 0.0) && a.x - a.y * edge.x / edge.y > 0.0 {
+                within = !within;
             }
         }
-        Some(t)
+        within.then_some(t)
     }
 }
 
@@ -172,15 +176,24 @@ pub fn aligned(shape: &Shape, face: &Face, at: DVec3, on: DVec3, normal: DVec3) 
             *height += by.z;
             (*height > 1e-6).then_some(())?;
         }
-        (Shape::Planar(PlanarDef { form: PlanarForm::Wall { base, height, .. }, .. }), Side::WallFoot) if handle => {
+        (Shape::Planar(PlanarDef { form: PlanarForm::Wall { base, height, .. }, openings, .. }), Side::WallFoot) if handle => {
+            // a window stays where it is; a door stands on the foot
+            openings.iter_mut().filter(|o| o.sill > 0.0).for_each(|o| o.sill -= by.z);
             *base += by.z;
             *height -= by.z;
             (*height > 1e-6).then_some(())?;
         }
-        (Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, end, .. }, .. }), Side::WallStart | Side::WallEnd) if handle => {
+        (Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, end, .. }, openings, .. }), Side::WallStart | Side::WallEnd) if handle => {
             let along = (*end - *start).try_normalize()?;
             let step = along * by.truncate().dot(along);
-            if face.side == Side::WallStart { *start += step } else { *end += step }
+            if face.side == Side::WallStart {
+                *start += step;
+                // its doors and windows stay where they stand, counted from the start
+                let came = step.dot(along);
+                openings.iter_mut().for_each(|o| o.along -= came);
+            } else {
+                *end += step;
+            }
             (start.distance(*end) > 1e-6 && (*end - *start).dot(along) > 0.0).then_some(())?;
         }
         (Shape::Linear(l), Side::LinearStart | Side::LinearEnd) if handle => {
@@ -267,5 +280,30 @@ mod tests {
         let up = aligned(&slab, &top, at, DVec3::new(0.0, 0.0, 0.3), DVec3::Z).unwrap();
         let Shape::Planar(PlanarDef { form: PlanarForm::Slab { top, .. }, thickness, .. }) = up else { panic!() };
         assert_eq!((top, thickness), (0.3, 0.2));
+    }
+
+    #[test]
+    fn what_is_in_a_wall_stays_where_it_is_when_its_start_or_its_foot_is_aligned() {
+        let mut with = wall();
+        let Shape::Planar(PlanarDef { openings, .. }) = &mut with else { panic!() };
+        let window = bim_core::Opening { along: 2.0, sill: 0.9, width: 1.0, height: 1.2, framing: None };
+        openings.extend([window, bim_core::Opening { along: 0.5, sill: 0.0, ..window }]);
+        let opened = |s: &Shape| match s { Shape::Planar(p) => p.openings.clone(), _ => panic!() };
+        let longer = aligned(&with, &face(Side::WallStart), DVec3::new(0.0, 0.0, 1.0), DVec3::new(-1.5, 0.0, 0.0), DVec3::X).unwrap();
+        assert_eq!(opened(&longer).iter().map(|o| (o.along, o.sill)).collect::<Vec<_>>(), [(3.5, 0.9), (2.0, 0.0)]);
+        let deeper = aligned(&with, &face(Side::WallFoot), DVec3::new(2.0, 0.0, 0.0), DVec3::new(0.0, 0.0, -0.5), DVec3::Z).unwrap();
+        assert_eq!(opened(&deeper).iter().map(|o| (o.along, o.sill)).collect::<Vec<_>>(), [(2.0, 1.4), (0.5, 0.0)], "a door stays on the foot");
+    }
+
+    #[test]
+    fn the_top_of_an_l_shaped_floor_is_met_in_both_its_arms_and_not_beside_them() {
+        let outline = [(0.0, 0.0), (6.0, 0.0), (6.0, 2.0), (2.0, 2.0), (2.0, 5.0), (0.0, 5.0)].map(|(x, y)| DVec2::new(x, y)).to_vec();
+        let slab = Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, holes: Vec::new(), top: 0.0, bulges: Vec::new(), role: Default::default(), slope: None }, thickness: 0.2, openings: Vec::new(), build_up: None });
+        let all = faces(ElementId(2), &slab);
+        let down = |x: f64, y: f64| nearest(all.clone(), DVec3::new(x, y, 5.0), -DVec3::Z).map(|(f, _)| f.normal);
+        for (x, y) in [(5.0, 1.0), (1.0, 4.0), (1.0, 1.0)] {
+            assert_eq!(down(x, y), Some(DVec3::Z), "{x}, {y}");
+        }
+        assert_eq!(down(4.0, 4.0), None);
     }
 }
