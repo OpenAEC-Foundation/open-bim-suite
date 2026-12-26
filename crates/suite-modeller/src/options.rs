@@ -23,9 +23,9 @@ use bim_core::options::{DesignOptions, OptionsRefusal};
 use bim_core::{ElementId, PlanarDef, Shape};
 use glam::DVec2;
 use iced::widget::text::Wrapping;
-use iced::widget::{button, checkbox, column, container, row, text, text_input, Column};
+use iced::widget::{column, container, row, Column};
 use iced::{Center, Element as Widget, Fill, Padding, Task};
-use openaec_ui::design::a11y;
+use openaec_ui::design::widgets as w;
 use openaec_ui::Language;
 use serde_json::{json, Value};
 use std::path::Path;
@@ -626,15 +626,17 @@ pub impl App {
         let o = &self.modeller.options;
         let ui = &self.modeller.options_ui;
         let send = |m: OptionsMessage| Message::Explorer(ExplorerMessage::Options(m));
-        let press = |label: String, m: OptionsMessage| -> Widget<'_, Message> { a11y::named(button(text(label.clone()).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(send(m)), a11y::Role::Button, label) };
-        let small = |s: String| text(s).size(11).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph);
-        let heading = |s: &str| text(s.to_string()).size(12).font(FONT_BOLD).color(p.text);
+        let look = p.look;
+        let press = |label: String, m: OptionsMessage| w::button(look, &label, w::ButtonKind::Secondary, w::Density::Compact, None, Some(send(m)));
+        let small = |s: String| w::note(look, &s);
+        let heading = |s: &str| w::body(look, s.to_string()).font(FONT_BOLD);
+        let tick = |on: bool, label: &str, send: Box<dyn Fn(bool) -> Message>| -> Widget<'static, Message> { w::checkbox(look, label, on, Some(send)) };
         let mut rows = Column::new().spacing(5);
         if ui.composed {
             rows = rows.push(small(l.text("Dit bestand is een samengestelde variant: alleen bekijken.", "This file is a composed variant: for viewing only.").into()));
         }
         // Git
-        rows = rows.push(checkbox(o.git).label(l.text("In Git bijhouden", "Keep in Git")).on_toggle(move |on| send(OptionsMessage::Git(on))).size(14).text_size(12));
+        rows = rows.push(tick(o.git, l.text("In Git bijhouden", "Keep in Git"), Box::new(move |on| send(OptionsMessage::Git(on)))));
         if let Some(note) = &ui.git_note {
             rows = rows.push(small(git_note_text(note, l)));
         }
@@ -645,7 +647,7 @@ pub impl App {
             rows = rows.push(heading(l.text("Geschiedenis", "History")));
             for c in ui.history.iter().take(12) {
                 let date = c.date.get(..16).unwrap_or(&c.date).replace('T', " ");
-                rows = rows.push(column![text(c.subject.clone()).size(12).color(p.text).wrapping(Wrapping::WordOrGlyph), small(format!("{} · {} · {date}", c.short(), c.by))].spacing(1));
+                rows = rows.push(column![w::body(look, c.subject.clone()).wrapping(Wrapping::WordOrGlyph), small(format!("{} · {} · {date}", c.short(), c.by))].spacing(1));
             }
         }
         // the options
@@ -655,8 +657,15 @@ pub impl App {
             let id = option.id.clone();
             let editing = o.editing.as_deref() == Some(id.as_str());
             let (i1, i2) = (id.clone(), id.clone());
-            let name = text_input("", &typed(&id, OptionField::Name, &option.name)).on_input(move |t| send(OptionsMessage::Typed(i1.clone(), OptionField::Name, t))).on_submit(send(OptionsMessage::TypedDone)).size(12).padding([2, 6]);
-            let group = text_input(l.text("Groep", "Group"), &typed(&id, OptionField::Group, option.group.as_deref().unwrap_or(""))).on_input(move |t| send(OptionsMessage::Typed(i2.clone(), OptionField::Group, t))).on_submit(send(OptionsMessage::TypedDone)).size(12).padding([2, 6]).width(90);
+            let name = {
+                let said = format!("{} · {}", option.name, l.text("Naam", "Name"));
+                w::text_field_named(look, &said, "", &typed(&id, OptionField::Name, &option.name), Some(move |t| send(OptionsMessage::Typed(i1.clone(), OptionField::Name, t))), Some(send(OptionsMessage::TypedDone)), w::Density::Compact, None)
+            };
+            let group = {
+                let word = l.text("Groep", "Group");
+                let said = format!("{} · {word}", option.name);
+                container(w::text_field_named(look, &said, word, &typed(&id, OptionField::Group, option.group.as_deref().unwrap_or("")), Some(move |t| send(OptionsMessage::Typed(i2.clone(), OptionField::Group, t))), Some(send(OptionsMessage::TypedDone)), w::Density::Compact, None)).width(90)
+            };
             let count = format!("{} {} · {} {}", option.elements.len(), l.text("elementen", "elements"), option.removes.len(), l.text("weggehaald", "taken away"));
             rows = rows.push(row![name, group].spacing(4).align_y(Center)).push(small(count));
             let edit = if editing { press(l.text("Stop bewerken", "Stop editing").into(), OptionsMessage::Edit(None)) } else { press(l.text("Bewerken", "Edit").into(), OptionsMessage::Edit(Some(id.clone()))) };
@@ -668,7 +677,7 @@ pub impl App {
             // the option to be removed has elements: what becomes of them
             if ui.deleting.as_deref() == Some(id.as_str()) {
                 let question = l.text("Wat gebeurt er met de elementen van '{name}' ({n})?", "What becomes of the elements of '{name}' ({n})?").replace("{name}", &option.name).replace("{n}", &option.elements.len().to_string());
-                rows = rows.push(text(question).size(12).color(p.accent).wrapping(Wrapping::WordOrGlyph));
+                rows = rows.push(w::body(look, question).color(p.accent).wrapping(Wrapping::WordOrGlyph));
                 rows = rows.push(row![
                     press(l.text("Naar de basis verplaatsen", "Move to the base").into(), OptionsMessage::ConfirmDelete(id.clone(), true)),
                     press(l.text("Mee verwijderen", "Delete them").into(), OptionsMessage::ConfirmDelete(id.clone(), false)),
@@ -676,8 +685,8 @@ pub impl App {
                 ].spacing(4).wrap());
             }
         }
-        let new_name = text_input(l.text("Nieuwe optie", "New option"), &ui.new_option).on_input(move |t| send(OptionsMessage::NewOptionName(t))).on_submit(send(OptionsMessage::AddOption)).size(12).padding([2, 6]);
-        let new_group = text_input(l.text("Groep", "Group"), &ui.new_group).on_input(move |t| send(OptionsMessage::NewOptionGroup(t))).on_submit(send(OptionsMessage::AddOption)).size(12).padding([2, 6]).width(90);
+        let new_name = w::text_field_submit(look, l.text("Nieuwe optie", "New option"), &ui.new_option, Some(move |t| send(OptionsMessage::NewOptionName(t))), send(OptionsMessage::AddOption), w::Density::Compact);
+        let new_group = container(w::text_field_submit(look, l.text("Groep", "Group"), &ui.new_group, Some(move |t| send(OptionsMessage::NewOptionGroup(t))), send(OptionsMessage::AddOption), w::Density::Compact)).width(90);
         rows = rows.push(row![new_name, new_group].spacing(4).align_y(Center)).push(press(l.text("Optie toevoegen", "Add option").into(), OptionsMessage::AddOption));
         if !o.options.is_empty() {
             rows = rows.push(small(l.text("Opties in één groep sluiten elkaar uit.", "Options in one group exclude each other.").into()));
@@ -685,22 +694,22 @@ pub impl App {
         // the variants
         rows = rows.push(heading(l.text("Varianten", "Variants")));
         let shown = |name: Option<&str>| o.active.as_deref() == name;
-        rows = rows.push(checkbox(shown(None)).label(l.text("Alleen de basis", "Base only")).on_toggle(move |_| send(OptionsMessage::Activate(None))).size(14).text_size(12));
+        rows = rows.push(tick(shown(None), l.text("Alleen de basis", "Base only"), Box::new(move |_| send(OptionsMessage::Activate(None)))));
         for v in &o.variants {
             let name = v.name.clone();
             let n1 = name.clone();
             rows = rows.push(row![
-                container(checkbox(shown(Some(&name))).label(name.clone()).on_toggle(move |_| send(OptionsMessage::Activate(Some(n1.clone())))).size(14).text_size(12)).width(Fill),
+                container(tick(shown(Some(&name)), &name, Box::new(move |_| send(OptionsMessage::Activate(Some(n1.clone())))))).width(Fill),
                 press(l.text("Verwijderen", "Delete").into(), OptionsMessage::DeleteVariant(name.clone())),
             ].spacing(4).align_y(Center));
             let mut built = Column::new().spacing(2).padding(Padding { top: 0.0, right: 0.0, bottom: 2.0, left: 22.0 });
             for option in &o.options {
                 let (vn, oid) = (name.clone(), option.id.clone());
-                built = built.push(checkbox(v.options.contains(&option.id)).label(option.name.clone()).on_toggle(move |on| send(OptionsMessage::InVariant(vn.clone(), oid.clone(), on))).size(13).text_size(11));
+                built = built.push(tick(v.options.contains(&option.id), &option.name, Box::new(move |on| send(OptionsMessage::InVariant(vn.clone(), oid.clone(), on)))));
             }
             rows = rows.push(built);
         }
-        let new_variant = text_input(l.text("Nieuwe variant", "New variant"), &ui.new_variant).on_input(move |t| send(OptionsMessage::NewVariantName(t))).on_submit(send(OptionsMessage::AddVariant)).size(12).padding([2, 6]);
+        let new_variant = w::text_field_submit(look, l.text("Nieuwe variant", "New variant"), &ui.new_variant, Some(move |t| send(OptionsMessage::NewVariantName(t))), send(OptionsMessage::AddVariant), w::Density::Compact);
         rows = rows.push(new_variant).push(press(l.text("Variant van het getoonde toevoegen", "Add variant of what is shown").into(), OptionsMessage::AddVariant));
         // what the variant shown holds
         let q = quantities_shown(&self.modeller.model, &self.modeller.kept);
@@ -708,7 +717,7 @@ pub impl App {
             .push(prop_row(p, l.text("Wanden (m³)", "Walls (m³)").into(), format!("{:.2}", q.walls)))
             .push(prop_row(p, l.text("Vloeren (m³)", "Slabs (m³)").into(), format!("{:.2}", q.slabs)));
         if let Some(r) = ui.refusal {
-            rows = rows.push(text(refusal_text(r, l)).size(12).color(p.accent));
+            rows = rows.push(w::body(look, refusal_text(r, l)).color(p.accent));
         }
         Some(container(rows).padding([2, 8]).into())
     }
@@ -725,12 +734,13 @@ pub impl App {
         let ids: Vec<ElementId> = self.selected_modelled().into_iter().filter(|id| self.modeller.model.get(*id).is_some_and(|e| !matches!(e.shape, Shape::Connection(_)))).collect();
         let first = *ids.first()?;
         let send = |m: OptionsMessage| Message::Explorer(ExplorerMessage::Options(m));
-        let press = |label: String, m: OptionsMessage| -> Widget<'_, Message> { a11y::named(button(text(label.clone()).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(send(m)), a11y::Role::Button, label) };
+        let look = p.look;
+        let press = |label: String, m: OptionsMessage| w::button(look, &label, w::ButtonKind::Secondary, w::Density::Compact, None, Some(send(m)));
         let belongs = |id: ElementId| o.option_of(id).and_then(|i| o.option(i)).map_or(l.text("Basis", "Base").to_string(), |o| o.name.clone());
         let all_same = ids.iter().all(|id| o.option_of(*id) == o.option_of(first));
         let mut rows = Column::new().spacing(5);
         rows = rows.push(prop_row(p, l.text("Hoort bij", "Belongs to").into(), if all_same { belongs(first) } else { "…".into() }));
-        rows = rows.push(text(l.text("Verplaatsen naar", "Move to")).size(12).color(p.text_secondary));
+        rows = rows.push(w::secondary(look, l.text("Verplaatsen naar", "Move to")));
         let mut to = row![press(l.text("Basis", "Base").into(), OptionsMessage::AssignSelected(None))].spacing(4);
         for option in &o.options {
             to = to.push(press(option.name.clone(), OptionsMessage::AssignSelected(Some(option.id.clone()))));
@@ -738,11 +748,11 @@ pub impl App {
         rows = rows.push(to.wrap());
         // base elements an option takes away
         if ids.iter().all(|id| o.option_of(*id).is_none()) {
-            rows = rows.push(text(l.text("Weggehaald door", "Taken away by")).size(12).color(p.text_secondary));
+            rows = rows.push(w::secondary(look, l.text("Weggehaald door", "Taken away by")));
             for option in &o.options {
                 let on = ids.iter().all(|id| option.removes.contains(id));
                 let oid = option.id.clone();
-                rows = rows.push(checkbox(on).label(option.name.clone()).on_toggle(move |v| send(OptionsMessage::RemoveSelected(oid.clone(), v))).size(14).text_size(12));
+                rows = rows.push(w::checkbox(look, &option.name, on, Some(move |v| send(OptionsMessage::RemoveSelected(oid.clone(), v)))));
             }
         }
         Some(container(rows).padding([2, 8]).into())

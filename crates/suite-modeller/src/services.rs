@@ -825,14 +825,7 @@ pub impl App {
             if e.linear_kind().is_some_and(bim_core::LinearKind::takes_insulation) {
                 let label = l.text("Isolatie", "Insulation");
                 let (options, now) = self.insulation_choices(e, l);
-                rows = rows.push(
-                    iced::widget::row![
-                        text(label).size(12).color(p.text_secondary).width(iced::Length::FillPortion(2)),
-                        openaec_ui::design::a11y::menu::pick_list(options, Some(now), |c: Choice| Message::InsulateRuns(c.id)).text_size(12).padding([2, 6]).width(iced::Length::FillPortion(3)),
-                    ]
-                    .spacing(8)
-                    .align_y(iced::Center),
-                );
+                rows = rows.push(openaec_ui::design::widgets::select_row(p.look, label, options, Some(now), |c: Choice| Message::InsulateRuns(c.id)));
             }
             if let Some((_, end)) = crate::element_props::inverts(&run) {
                 rows = rows.push(prop_row(p, l.text("Binnenonderkant eind (m)", "Invert at end (m)").to_string(), format!("{end:.3}")));
