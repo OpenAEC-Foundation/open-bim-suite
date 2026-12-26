@@ -803,7 +803,14 @@ fn convert(mut files: Vec<Read>) -> Result<Loaded, String> {
     // own key, before the elements made of them
     if !definitions.is_empty() {
         let mut nodes: Vec<Value> = flat.iter().map(|(path, node)| serde_json::json!({"path": path, "attributes": node.attributes.iter().filter(|(k, _)| *k != "usd::usdgeom::mesh").map(|(k, v)| (k.clone(), (**v).clone())).collect::<serde_json::Map<String, Value>>()})).collect();
-        nodes.sort_by(|a, b| a["path"].as_str().cmp(&b["path"].as_str()));
+        // in the order the files give them: a library lists its things in it, and tells types of
+        // one name apart by it ("wall (2)"), which its elements are found by
+        let mut place: HashMap<&str, usize> = HashMap::new();
+        for node in files.iter().flat_map(|r| &r.file.data) {
+            let next = place.len();
+            place.entry(node.path.as_str()).or_insert(next);
+        }
+        nodes.sort_by_cached_key(|node| node["path"].as_str().map(|path| (place.get(path).copied().unwrap_or(usize::MAX), path.to_string())));
         if let Ok(library) = bim_library::ifcx::read(&serde_json::json!({ "data": nodes })) {
             if library != bim_library::Library::default() {
                 definitions.insert(0, serde_json::json!({ crate::export::ifcx::LIBRARY: library }));

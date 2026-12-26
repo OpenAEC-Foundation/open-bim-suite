@@ -239,9 +239,10 @@ pub impl App {
         for definition in &model.project.elements {
             // a grid line comes under its own key, an element as it is
             if let Some(library) = definition.get(crate::export::ifcx::LIBRARY) {
-                // the file's library: what this one lacks of it is added
+                // the file's library is the project's, as it was saved: also what was changed of
+                // the types every project starts with
                 if let Ok(library) = serde_json::from_value::<bim_library::Library>(library.clone()) {
-                    self.library.merge(&library);
+                    self.library = library.completed(&bim_library::Library::starter());
                 }
             } else if let Some(standards) = definition.get(crate::export::ifcx::STANDARDS) {
                 self.adopt_standard(standards);
