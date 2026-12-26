@@ -110,25 +110,18 @@ pub impl App {
     /// Switches every tool off: what is clicked is then selected. The selection stays.
     fn select_tool(&mut self) {
         self.set_model_tool(None);
-        self.modeller.grid_tool = false;
+        (0..COMMANDS).filter(|k| self.commands_on()[*k]).collect::<Vec<_>>().into_iter().for_each(|k| self.let_command_go(k));
         self.modeller.curtain = None;
-        self.modeller.rebar_tool = None;
         self.modeller.rebar_on = None;
         self.modeller.area_on = None;
         self.modeller.rebar_at = None;
         self.modeller.points.clear();
         self.modeller.cursor = None;
-        self.modeller.transform = None;
         // edit mode too: a move under way in it is dropped, as Esc drops it
         self.modeller.edit = None;
         self.measure.tool = None;
         self.measure.picks.clear();
         self.measure.hover = None;
-        self.dimension_tool = false;
-        self.note_tool = false;
-        self.section_tool = false;
-        self.draw_tool = None;
-        self.label_tool = None;
     }
 
     /// The right button: a command running (a tool, a chain of walls, the grid tool, a move or
@@ -151,20 +144,13 @@ pub impl App {
 
     /// Whether the Select tool is on: no other tool is.
     fn selecting(&self) -> bool {
-        self.modeller.tool.is_none()
-            && !self.modeller.grid_tool
+        !self.commands_on().contains(&true)
             && self.modeller.curtain.is_none()
-            && self.modeller.rebar_tool.is_none()
-            && self.modeller.transform.is_none()
             && self.modeller.edit.is_none()
             && self.modeller.sketch.is_none()
             && self.modeller.rebar_edit.is_none()
             && self.modeller.grab.is_none()
             && self.measure.tool.is_none()
-            && !self.dimension_tool
-            && !self.note_tool
-            && !self.section_tool
-            && self.draw_tool.is_none()
             && !self.plane_picking
     }
 
@@ -207,7 +193,7 @@ pub impl App {
     /// a tool still on is switched off, back to Select. False when the Select tool was on already.
     fn modeller_escape(&mut self) -> bool {
         // (what draws or labels on a view is a tool too, also while the model itself is selected in)
-        if self.selecting() && self.draw_tool.is_none() && self.label_tool.is_none() {
+        if self.selecting() {
             return false;
         }
         self.select_tool();
