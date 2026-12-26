@@ -23,6 +23,8 @@ use glam::{DVec2, Mat4, Vec3};
 use iced::widget::canvas::{self, Frame};
 use iced::{alignment, mouse, Color, Point, Rectangle};
 
+mod kept;
+
 /// Points this close are one (metres).
 const SAME: f64 = 1e-3;
 /// A wall's end this far past another's face still ends on it (metres).
@@ -444,6 +446,11 @@ pub fn regions(bounds: &[Bound]) -> Vec<Vec<DVec2>> {
         .collect()
 }
 
+/// The middle of the corners of `ring`.
+fn middle(ring: &[DVec2]) -> DVec2 {
+    ring.iter().sum::<DVec2>() / ring.len() as f64
+}
+
 /// `e` as it closes a room in, in project coordinates, with the height of its foot: a wall, a
 /// standing system, a door or a window.
 fn bound(grid: &bim_core::TileGrid, e: &bim_core::Element) -> Option<(Bound, f64)> {
@@ -471,52 +478,8 @@ fn bound(grid: &bim_core::TileGrid, e: &bim_core::Element) -> Option<(Bound, f64
 pub impl App {
     /// The regions the modelled walls close in, level by level, each level's from the south-west.
     fn closed_in(&self) -> std::cell::Ref<'_, [Regions]> {
-        let model = &self.modeller.model;
-        let grid = model.grid;
-        let same = self.modeller.closed_in.borrow().as_ref().is_some_and(|(before, _)| {
-            before.grid == grid && !model.differing(before).into_iter().any(|(now, was)| now.into_iter().chain(was).any(|e| bound(&grid, e).is_some()))
-        });
-        let mut closed = self.modeller.closed_in.borrow_mut();
-        match closed.as_mut().filter(|_| same) {
-            Some((of, _)) => *of = model.clone(),
-            None => *closed = Some((model.clone(), self.regions_by_level())),
-        }
-        drop(closed);
-        std::cell::Ref::map(self.modeller.closed_in.borrow(), |closed| closed.as_ref().map_or(&[][..], |(_, regions)| &regions[..]))
-    }
-
-    fn regions_by_level(&self) -> Vec<Regions> {
-        let grid = self.modeller.model.grid;
-        // the walls of each level (those on none together), with the height they stand at
-        let mut by_level: Vec<(Option<String>, f64, Vec<Bound>)> = Vec::new();
-        for e in self.modeller.model.iter() {
-            let Some((bound, base)) = bound(&grid, e) else { continue };
-            match by_level.iter_mut().find(|(level, ..)| *level == e.level) {
-                Some((_, _, walls)) => walls.push(bound),
-                None => by_level.push((e.level.clone(), base, vec![bound])),
-            }
-        }
-        // the regions of a level are kept while its walls stay as they are
-        let mut kept = self.modeller.regions.borrow_mut();
-        kept.retain(|(walls, _)| by_level.iter().any(|(_, _, w)| w == walls));
-        let mut out = Vec::new();
-        for (level, z, walls) in by_level {
-            let mut found = match kept.iter().find(|(w, _)| *w == walls) {
-                Some((_, found)) => found.clone(),
-                None => {
-                    let found = regions(&walls);
-                    kept.push((walls, found.clone()));
-                    found
-                }
-            };
-            let middle = |ring: &Vec<DVec2>| ring.iter().sum::<DVec2>() / ring.len() as f64;
-            found.sort_by(|a, b| {
-                let (p, q) = (middle(a), middle(b));
-                p.y.total_cmp(&q.y).then(p.x.total_cmp(&q.x))
-            });
-            out.push((level, z, found));
-        }
-        out
+        kept::follow(&mut self.modeller.closed_in.borrow_mut(), &self.modeller.model);
+        std::cell::Ref::map(self.modeller.closed_in.borrow(), |closed| &closed.regions[..])
     }
 
     /// The spaces the modelled walls close in, level by level, each level's numbered from the

@@ -235,7 +235,7 @@ pub(super) fn viewer_layers_kept(model: &bim_core::Model, levels: &[(String, Str
     let mut plan: Vec<(&'static str, Option<&'static str>, Pieces)> = Vec::new();
     let mut of_bars: Vec<(&'static str, Pieces)> = Vec::new();
     let mut loose: Pieces = Vec::new();
-    let mut props: std::collections::HashMap<u64, String> = Default::default();
+    let mut props: std::collections::HashMap<u64, String> = std::collections::HashMap::with_capacity(model.len());
     for element in model.iter() {
         let shown = kept.shown.entry(element.id).or_insert_with(|| shown_element(model, element, levels, library).map(Arc::new));
         let Some(pieces) = shown else { continue };
