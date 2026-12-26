@@ -20,7 +20,7 @@ impl App {
     }
 
     /// Picks lines `lines` drawn on the view shown (none: lets a picked line go).
-    pub(crate) fn set_lines_picked(&mut self, lines: Vec<usize>) {
+    pub fn set_lines_picked(&mut self, lines: Vec<usize>) {
         if lines.is_empty() {
             if matches!(self.mark_pick, Some(MarkPick::Line(_))) {
                 self.mark_pick = None;

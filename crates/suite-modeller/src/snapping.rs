@@ -219,7 +219,12 @@ pub impl App {
     fn snapped_as(&self, p: DVec3, x: f32, y: f32, width: f32, height: f32) -> (DVec3, Option<snaps::Snap>) {
         // (the point an arc goes through is held to no direction from the ends of it)
         let bows = self.modeller.grid_tool && self.modeller.grid_curved && self.modeller.points.len() == 2;
-        let start = self.modeller.points.last().copied().filter(|_| !bows);
+        // (what is moved, copied, turned or mirrored runs from its first point)
+        let start = match self.modeller.transform.as_ref() {
+            Some(t) if t.kind == crate::transform::TransformKind::Align => None,
+            Some(t) => t.points.first().copied(),
+            None => self.modeller.points.last().copied().filter(|_| !bows),
+        };
         let constrain = !self.draws_a_rectangle();
         self.snap_endpoint(p, (x, y), (width, height), start, ElementId(0), constrain)
     }
@@ -229,12 +234,23 @@ pub impl App {
     fn snap_endpoint(&self, p: DVec3, (x, y): (f32, f32), (width, height): (f32, f32), start: Option<DVec3>, except: ElementId, constrain: bool) -> (DVec3, Option<snaps::Snap>) {
         let placing = except == ElementId(0);
         let axis = self.modeller.axis_hold.filter(|_| placing);
-        let heading = self.modeller.last_heading.filter(|_| placing);
+        let heading = self.drawn_heading().filter(|_| placing);
+        // a move, a copy or a turn goes where it is put: Ortho pulls it straight when it is nearly
+        // so, and holds it only with Shift
+        let moving = placing && self.modeller.transform.is_some();
+        let ortho = self.modeller.snaps.ortho && !self.modeller.snaps.polar && !moving;
         // every snap off for this one click (F3): the point as it is
         if self.modeller.snaps_off_once {
             return (p, None);
         }
-        let (q, kind) = self.snapped_free(p, (x, y), (width, height), start, except);
+        let (q, kind) = match self.snapped_free(p, (x, y), (width, height), start.filter(|_| !moving), except) {
+            // (nothing to land on: straight on from its first point when it is nearly so)
+            (_, None) if moving => {
+                let (at, kind) = self.modeller.snaps.track(start.map(|v| v.truncate()), p.truncate());
+                (at.extend(p.z), kind)
+            }
+            landed => landed,
+        };
         // What holds the point to a direction from the last one, whatever it landed on (an end or
         // a line it snapped to is taken across onto it): X or Y typed (that axis), Shift held or
         // Ortho on (the angle steps, strictly, however far off the cursor is; Polar on lets its
@@ -244,7 +260,7 @@ pub impl App {
         let Some(from) = start.filter(|_| constrain).map(|f| f.truncate()) else { return (q, kind) };
         let held = if let Some(axis) = axis {
             Some((axis.hold(from, q.truncate()), snaps::Snap::Ortho))
-        } else if self.modifiers.shift() || (snaps.ortho && !snaps.polar) {
+        } else if self.modifiers.shift() || ortho {
             Some((self.modeller.angles.lock(from, q.truncate(), heading), snaps::Snap::Ortho))
         } else if snaps.square {
             Some((snaps::squared(from, q.truncate()), snaps::Snap::Square))

@@ -794,3 +794,118 @@ fn esc_drops_the_points_then_the_transform_and_nothing_selected_waits_for_a_clic
     let _ = app.update(Message::Transform(TransformKind::Move));
     assert!(app.modeller.transform.as_ref().is_some_and(|t| t.elements.is_empty() && t.points.is_empty()), "it waits for a click on an element");
 }
+
+#[test]
+fn x_and_shift_hold_a_move_from_its_first_point_whatever_the_second_click_lands_on() {
+    use crate::app::kinds::modeller::snaps::AxisHold;
+    let (mut app, id) = a_wall();
+    let _ = app.update(Message::Transform(TransformKind::Move));
+    click(&mut app, 10.0, 5.0);
+    let _ = app.update(Message::ToolAxis('x'));
+    assert_eq!(app.modeller.axis_hold, Some(AxisHold::X));
+    click(&mut app, 12.0, 8.0);
+    assert!(near(ends(&app, id).0, [2.0, 0.0]), "{}", ends(&app, id).0);
+    assert!(app.modeller.axis_hold.is_none(), "the click lets the axis go");
+    // Shift holds it to the nearest angle step: straight up here
+    let _ = app.update(Message::Transform(TransformKind::Move));
+    click(&mut app, 10.0, 5.0);
+    let _ = app.update(Message::Modifiers(iced::keyboard::Modifiers::SHIFT));
+    click(&mut app, 12.0, 9.0);
+    assert!(near(ends(&app, id).0, [2.0, 4.0]), "{}", ends(&app, id).0);
+    // without either it goes where it is clicked
+    let _ = app.update(Message::Modifiers(iced::keyboard::Modifiers::empty()));
+    let _ = app.update(Message::Transform(TransformKind::Move));
+    click(&mut app, 10.0, 5.0);
+    click(&mut app, 12.0, 9.0);
+    assert!(near(ends(&app, id).0, [4.0, 8.0]), "{}", ends(&app, id).0);
+}
+
+#[test]
+fn a_click_with_a_distance_typed_goes_that_far_and_a_minus_goes_the_other_way() {
+    let (mut app, id) = a_wall();
+    let type_in = |app: &mut App, typed: &str| typed.chars().for_each(|c| assert!(app.tool_digit(c), "{typed}"));
+    let _ = app.update(Message::Transform(TransformKind::Move));
+    click(&mut app, 10.0, 5.0);
+    type_in(&mut app, "1500");
+    click(&mut app, 15.0, 5.0);
+    assert!(near(ends(&app, id).0, [1.5, 0.0]), "{}", ends(&app, id).0);
+    assert!(app.modeller.length_typed.is_empty() && app.modeller.transform.is_none());
+    let _ = app.update(Message::Transform(TransformKind::Move));
+    click(&mut app, 10.0, 5.0);
+    app.modeller.cursor = Some(DVec3::new(15.0, 5.0, 0.0));
+    type_in(&mut app, "-1500,5");
+    let _ = app.update(Message::MeasureFinish);
+    assert!(near(ends(&app, id).0, [-0.0005, 0.0]), "{}", ends(&app, id).0);
+}
+
+#[test]
+fn every_line_a_box_took_is_copied_and_arrayed_and_one_step_takes_it_back() {
+    use crate::app::drawings::marks::DrawKind;
+    let (mut app, _) = a_wall();
+    app.click(None, false);
+    let level = std::sync::Arc::<str>::from(app.document.levels()[0].path.as_str());
+    let _ = app.update(Message::NewPlan(level));
+    app.anim = None;
+    app.camera.set_preset(crate::viewport::camera::ViewPreset::Top);
+    app.camera.ortho = true;
+    app.camera.target = Vec3::ZERO;
+    app.camera.distance = 40.0 / (app.camera.fov_y * 0.5).tan();
+    let plan = std::sync::Arc::<str>::from(app.shown_view().expect("the plan shows"));
+    for y in [20.0, 22.0] {
+        let _ = app.update(Message::AddShape(plan.clone(), DrawKind::Line, vec![[[20.0, y], [21.0, y]]]));
+    }
+    app.set_lines_picked(vec![0, 1]);
+    let starts = |app: &App| app.document.view_lines(&plan).iter().map(|l| l[0].map(|v| (v * 1e6).round() / 1e6)).collect::<Vec<_>>();
+    let _ = app.update(Message::Transform(TransformKind::Copy));
+    click(&mut app, -10.0, -10.0);
+    click(&mut app, -15.0, -10.0);
+    assert_eq!(starts(&app), [[20.0, 20.0], [20.0, 22.0], [15.0, 20.0], [15.0, 22.0]]);
+    assert_eq!(app.lines_picked(), [2, 3], "the copies are picked");
+    let _ = app.update(Message::Undo);
+    assert_eq!(starts(&app).len(), 2, "one step");
+    app.set_lines_picked(vec![0, 1]);
+    let _ = app.update(Message::Transform(TransformKind::Array));
+    click(&mut app, -10.0, -10.0);
+    click(&mut app, -15.0, -10.0);
+    let _ = app.update(Message::MeasureFinish);
+    assert_eq!(starts(&app).len(), 6, "three of both");
+    let _ = app.update(Message::Undo);
+    assert_eq!(starts(&app).len(), 2, "one step");
+}
+
+#[test]
+fn a_command_begun_ends_the_one_before_it_and_another_view_starts_it_anew() {
+    use crate::app::drawings::marks::DrawKind;
+    let (mut app, _) = a_wall();
+    app.modeller.in_modeller = true;
+    let on = |app: &App| app.commands_on().iter().filter(|on| **on).count();
+    // one after the other: never two that wait for the same click
+    let begin: [Message; 9] = [
+        Message::Transform(TransformKind::Move),
+        Message::ModelTool(Some((ModelTool::Wall, "Wall"))),
+        Message::DrawTool(Some(DrawKind::Line)),
+        Message::ModelTool(Some((ModelTool::Wall, "Wall"))),
+        Message::LabelTool(Some(false)),
+        Message::GridTool,
+        Message::NoteTool(true),
+        Message::Transform(TransformKind::Copy),
+        Message::DimensionTool(true),
+    ];
+    for (k, message) in begin.into_iter().enumerate() {
+        let _ = app.update(message);
+        assert_eq!(on(&app), 1, "message {k}: {:?}", app.commands_on());
+    }
+    let _ = app.update(Message::DimensionTool(false));
+    // a wall begun on one storey does not end on the next: the tool stays, its point goes
+    let added = app.document.add_level("Level 1", 3.0).unwrap();
+    let added = app.document.levels()[added].path.clone();
+    app.level_added(&added);
+    app.show_modelled();
+    let plans: Vec<String> = app.document.plans().iter().map(|p| p.path.clone()).collect();
+    app.open_plan(&plans[0]);
+    let _ = app.update(Message::ModelTool(Some((ModelTool::Wall, "Wall"))));
+    app.modeller.points.push(DVec3::new(1.0, 1.0, 0.0));
+    let _ = app.update(Message::OpenPlan(plans[1].as_str().into()));
+    assert_eq!(app.shown_view(), Some(plans[1].as_str()));
+    assert!(app.modeller.tool.is_some() && app.modeller.points.is_empty());
+}

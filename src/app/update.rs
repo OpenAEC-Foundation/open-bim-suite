@@ -22,9 +22,11 @@ pub impl App {
         self.step_typing = self.typing_of(&message);
         self.look_at_setup();
         self.remember_command(&message);
+        let (commands, view) = (self.commands_on(), self.active_plan.clone());
         steps.done("before");
         let task = self.handle(message);
         steps.done("the message");
+        self.keep_one_command(commands, view.as_deref());
         if self.modeller.grid_name_edit.is_some() && (!self.selecting() || !self.grid_surface() || self.picked_grid.is_none() || self.modeller.grid_edit.is_some()) {
             self.modeller.grid_name_edit = None;
         }

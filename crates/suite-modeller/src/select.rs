@@ -5,8 +5,108 @@ use crate::{GroupsExt, MeshEditExt};
 use crate::app::App;
 use openaec_ui::Language;
 
+/// The commands that wait for clicks, one at a time: see [`SelectExt::commands_on`].
+pub const COMMANDS: usize = 14;
+
 #[easy_ext::ext(SelectExt)]
 pub impl App {
+    /// Which commands that wait for a click are on, each at its own place.
+    fn commands_on(&self) -> [bool; COMMANDS] {
+        let m = &self.modeller;
+        [
+            m.tool.is_some(),
+            m.grid_tool,
+            m.transform.is_some(),
+            m.offset.is_some(),
+            m.pair_edit.is_some(),
+            m.matching.is_some(),
+            m.split,
+            m.ramp.is_some(),
+            m.rebar_tool.is_some(),
+            self.dimension_tool,
+            self.note_tool,
+            self.section_tool,
+            self.draw_tool.is_some(),
+            self.label_tool.is_some(),
+        ]
+    }
+
+    /// Lets command `k` of [`Self::commands_on`] go, with the points clicked for it. What it made
+    /// stays.
+    fn let_command_go(&mut self, k: usize) {
+        let m = &mut self.modeller;
+        match k {
+            0 => {
+                m.tool = None;
+                (m.rehosting, m.draining, m.dormer_on) = (None, None, None);
+                m.placement.studio = None;
+                m.placement.last_wall = None;
+                m.aim = None;
+                if m.sketch.as_ref().is_some_and(|s| s.new.is_some()) {
+                    m.sketch = None;
+                }
+            }
+            1 => m.grid_tool = false,
+            2 => {
+                m.transform = None;
+                m.gizmo = None;
+            }
+            3 => m.offset = None,
+            4 => m.pair_edit = None,
+            5 => m.matching = None,
+            6 => m.split = false,
+            7 => m.ramp = None,
+            8 => (m.rebar_tool, m.rebar_on, m.rebar_at) = (None, None, None),
+            9 => self.dimension_tool = false,
+            10 => self.note_tool = false,
+            11 => self.section_tool = false,
+            12 => self.draw_tool = None,
+            _ => self.label_tool = None,
+        }
+    }
+
+    /// After a step: a command begun ends the one that was on before it (`before`), so a click is
+    /// never taken by a command thought to be over. In another view (`view` was the one shown) a
+    /// tool stays on and starts anew: a wall begun on one storey does not end on the next.
+    fn keep_one_command(&mut self, before: [bool; COMMANDS], view: Option<&str>) {
+        let now = self.commands_on();
+        if now.iter().zip(before).any(|(now, before)| *now && !before) {
+            let old: Vec<usize> = (0..COMMANDS).filter(|&k| before[k] && now[k]).collect();
+            if !old.is_empty() {
+                self.modeller.points.clear();
+                self.modeller.length_typed.clear();
+                self.modeller.axis_hold = None;
+                old.into_iter().for_each(|k| self.let_command_go(k));
+            }
+        }
+        if self.active_plan.as_deref() != view {
+            self.leave_points();
+        }
+    }
+
+    /// Drops what was clicked and typed for the command that is on; the command itself stays on
+    /// where it can go on in another view.
+    fn leave_points(&mut self) {
+        let m = &mut self.modeller;
+        m.points.clear();
+        m.length_typed.clear();
+        (m.cursor, m.snap_mark, m.aim, m.axis_hold, m.last_heading) = (None, None, None, None, None);
+        m.placement.last_wall = None;
+        (m.rebar_on, m.rebar_at) = (None, None);
+        m.ramp = m.ramp.map(|_| None);
+        // the lines and marks of a view are its own, and so is the plane something turns in
+        m.offset = None;
+        m.pair_edit = None;
+        m.gizmo = None;
+        if m.transform.as_ref().is_some_and(|t| t.drawn.is_some() || t.mark.is_some() || t.upright.is_some() || t.origin.is_some() || t.imported || t.kind == crate::transform::TransformKind::Rotate) {
+            m.transform = None;
+        }
+        if let Some(t) = m.transform.as_mut() {
+            t.points.clear();
+            (t.line, t.plane) = (None, None);
+        }
+    }
+
     /// Switches every tool off: what is clicked is then selected. The selection stays.
     fn select_tool(&mut self) {
         self.set_model_tool(None);
@@ -35,20 +135,7 @@ pub impl App {
     /// copy, the offset, a trim, a tool that marks a plan) ends and Select is back, and no menu opens. False when no such
     /// command runs, which leaves the right button to the menu.
     fn right_click_ends_command(&mut self) -> bool {
-        let runs = |app: &App| {
-            app.modeller.tool.is_some()
-                || app.modeller.grid_tool
-                || app.modeller.transform.is_some()
-                || app.modeller.offset.is_some()
-                || app.modeller.pair_edit.is_some()
-                || app.modeller.matching.is_some()
-                // the tools that mark a plan or a section: a level mark, a dimension, a text, a section
-                || app.note_tool
-                || app.dimension_tool
-                || app.section_tool
-                || app.draw_tool.is_some()
-                || app.label_tool.is_some()
-        };
+        let runs = |app: &App| app.commands_on().contains(&true);
         if !self.modeller.in_modeller || !runs(self) {
             return false;
         }

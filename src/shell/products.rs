@@ -27,10 +27,18 @@ impl Studio {
             self.app.side_tab = crate::app::SideTab::Gis;
         }
         if product != Product::Modeller {
+            let left = self.product() == Product::Modeller;
             for app in std::iter::once(&mut self.app).chain(self.parked.iter_mut().map(|(_, a)| a)) {
                 app.modeller.rebar_edit = None;
                 if app.modeller.tool.is_some() {
                     let _ = app.update(Message::ModelTool(None));
+                }
+                // and whatever else waits for a click there: a move, a grid line, a trim
+                if left {
+                    for (k, _) in app.commands_on().into_iter().enumerate().filter(|(_, on)| *on) {
+                        app.let_command_go(k);
+                    }
+                    app.leave_points();
                 }
             }
         }

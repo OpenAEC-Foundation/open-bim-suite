@@ -426,6 +426,7 @@ pub impl App {
         self.modeller.refusal = None;
         self.modeller.turn_typed.clear();
         self.modeller.length_typed.clear();
+        self.modeller.axis_hold = None;
         let copy_component = if kind == TransformKind::Copy && elements.is_empty() && grids.is_empty() && drawn.is_none() {
             self.copy_file_component()
         } else { None };
@@ -580,6 +581,7 @@ pub impl App {
     /// Esc: the points clicked go, else the transform itself. False when none was under way.
     fn escape_transform(&mut self) -> bool {
         self.modeller.length_typed.clear();
+        self.modeller.axis_hold = None;
         // a move by the gizmo is dropped whole
         if self.modeller.gizmo.take().is_some() {
             self.modeller.transform = None;
@@ -593,21 +595,26 @@ pub impl App {
         true
     }
 
-    /// The point under (x, y) of a move in an upright drawing, which has no unique intersection
-    /// with the horizontal work plane: it moves in the drawing's own horizontal and vertical axes.
-    fn upright_point(&self, x: f32, y: f32, width: f32, height: f32) -> Option<DVec3> {
-        let t = self.modeller.transform.as_ref().filter(|t| matches!(t.kind, TransformKind::Move | TransformKind::Rotate))?;
+    /// The point under (x, y) of a move, a copy, a row or a turn in an upright drawing, which has
+    /// no unique intersection with the horizontal work plane: it goes in the drawing's own
+    /// horizontal and vertical axes, and lands as a tool that draws there does (the snap says on
+    /// what).
+    fn upright_point(&self, x: f32, y: f32, width: f32, height: f32) -> Option<(DVec3, Option<crate::snaps::Snap>)> {
+        let t = self.modeller.transform.as_ref().filter(|t| matches!(t.kind, TransformKind::Move | TransformKind::Copy | TransformKind::Array | TransformKind::Rotate))?;
         // a turn in 3D about x or y: in the plane square to that axis, through the centre
-        if let (None, Some(axis), Some(about)) = (self.shown_view(), t.upright, t.points.first()) {
+        if let (None, Some(axis), Some(about), TransformKind::Rotate) = (self.shown_view(), t.upright, t.points.first(), t.kind) {
             let (from, way) = self.screen(width, height).ray(glam::Vec2::new(x, y));
             let (from, way) = (from.as_dvec3(), way.as_dvec3());
             let square = way.dot(axis);
-            return (square.abs() > 0.05).then(|| from + way * ((*about - from).dot(axis) / square));
+            return (square.abs() > 0.05).then(|| (from + way * ((*about - from).dot(axis) / square), None));
         }
-        let view = self.shown_view().filter(|v| self.document.section(v).is_some())?;
-        let frame = self.drawing_frame(view)?;
+        let view = self.document.section(self.shown_view()?)?;
+        if view.is_upright() {
+            return self.on_section(view, t.points.first().copied(), x, y, width, height);
+        }
+        let frame = self.drawing_frame(&view.path)?;
         let q = frame.drawing(self.screen(width, height).ray(glam::Vec2::new(x, y)))?;
-        Some(frame.world(q).as_dvec3())
+        Some((frame.world(q).as_dvec3(), None))
     }
 
     /// A click while a transform is under way: its next point, snapped as a tool's; with the
@@ -618,14 +625,15 @@ pub impl App {
         let p = if self.gizmo_drag(x, y, width.max(1.0), height.max(1.0)) {
             let Some(p) = self.modeller.cursor else { return };
             p
-        } else if let Some(p) = self.origin_corner(x, y, width.max(1.0), height.max(1.0)).or_else(|| self.upright_point(x, y, width, height)) {
+        } else if let Some(p) = self.origin_corner(x, y, width.max(1.0), height.max(1.0)).or_else(|| self.upright_point(x, y, width, height).map(|(p, _)| p)) {
             p
         } else {
             let Some(p) = self.plane_point(x, y, width, height, z) else { return };
             self.snapped(p, x, y, width, height)
         };
-        // F3 switched every snap off for this click only
+        // F3 switched every snap off for this click only, and X or Y held it to an axis until it
         self.modeller.snaps_off_once = false;
+        self.modeller.axis_hold = None;
         if self.modeller.transform.as_ref().is_some_and(|t| t.kind == TransformKind::Align) {
             return self.align_click(p, x, y, width, height);
         }
@@ -644,6 +652,14 @@ pub impl App {
                 t.elements = source;
                 t.copy_faces = copy_faces;
             }
+        }
+        // a distance or an angle typed is what the preview shows, and what a click makes
+        if !self.modeller.length_typed.is_empty() && self.transform_typing().is_some() {
+            self.modeller.cursor = Some(p);
+            if self.transform_typed() && self.modeller.length_typed.is_empty() {
+                return;
+            }
+            self.modeller.length_typed.clear();
         }
         let Some(t) = self.modeller.transform.as_mut() else { return };
         if t.kind != TransformKind::Align { self.modeller.cursor = Some(p); }
@@ -676,16 +692,10 @@ pub impl App {
             // a floor plan's drawing has the model's x and y: its lines go through the same map
             Some(map) if done.drawn.is_some() => {
                 let Some((view, run)) = done.drawn else { return };
-                // what else a selection box took goes along; a copy is of the first alone
                 if !done.kind.copies() {
-                    for k in self.lines_picked().into_iter().filter(|k| *k != run.start) {
-                        let other = self.document.shape_of(&view, k).0;
-                        self.document.map_view_lines(&view, other, false, &|q| map.plan(DVec2::new(q[0], q[1])).to_array());
-                    }
                     self.transform_boxed_marks(None, &map);
                 }
-                let moved = self.document.map_view_lines(&view, run, done.kind.copies(), &|q| map.plan(DVec2::new(q[0], q[1])).to_array());
-                self.mark_pick = moved.map(|run| crate::app::drawings::marks::MarkPick::Line(run.start));
+                self.map_drawn(&view, run, done.kind.copies(), &map);
             }
             Some(map) => {
                 // the dimensions and texts selected with the elements go along
@@ -706,6 +716,21 @@ pub impl App {
         }
     }
 
+    /// The runs of the lines drawn on `view` that are picked: `run`, and what else a selection box
+    /// took.
+    fn drawn_runs(&self, view: &str, run: std::ops::Range<usize>) -> Vec<std::ops::Range<usize>> {
+        let others = self.lines_picked().into_iter().filter(|k| *k != run.start).map(|k| self.document.shape_of(view, k).0);
+        std::iter::once(run.clone()).chain(others).collect()
+    }
+
+    /// Every line and shape picked on `view` goes through `map`: where it is, or (`copy`) as a new
+    /// one. What was moved or made is picked.
+    fn map_drawn(&mut self, view: &str, run: std::ops::Range<usize>, copy: bool, map: &Map) {
+        let runs = self.drawn_runs(view, run);
+        let now: Vec<usize> = runs.into_iter().filter_map(|run| self.document.map_view_lines(view, run, copy, &|q| map.plan(DVec2::new(q[0], q[1])).to_array())).map(|run| run.start).collect();
+        self.set_lines_picked(now);
+    }
+
     /// Enter with a distance typed in a move or copy (the way the cursor points, or the angle
     /// typed), or an angle typed in a rotation: it is done as the clicks would have done it.
     fn transform_typed(&mut self) -> bool {
@@ -721,6 +746,7 @@ pub impl App {
             vec![t.points[0], end]
         };
         self.modeller.length_typed.clear();
+        self.modeller.axis_hold = None;
         self.modeller.transform = None;
         self.finish_transform(Transform { points, ..t });
         true
@@ -760,8 +786,7 @@ pub impl App {
         self.modeller.snap_mark = None;
         let map = Map::Scale { about, factor };
         if let Some((view, run)) = done.drawn.clone() {
-            let moved = self.document.map_view_lines(&view, run, false, &|q| map.plan(DVec2::new(q[0], q[1])).to_array());
-            self.mark_pick = moved.map(|run| crate::app::drawings::marks::MarkPick::Line(run.start));
+            self.map_drawn(&view, run, false, &map);
         } else {
             self.transform_picked(&done, &map);
         }
@@ -888,10 +913,13 @@ pub impl App {
         let (count, last) = (self.array_count(), self.modeller.array_last);
         let before = self.modeller.model.clone();
         let mut made = Vec::new();
+        let runs = done.drawn.as_ref().map(|(view, run)| self.drawn_runs(view, run.clone())).unwrap_or_default();
         for k in 1..count {
             let step = map.step(k, count, last);
-            if let Some((view, run)) = &done.drawn {
-                self.document.map_view_lines(view, run.clone(), true, &|q| step.plan(DVec2::new(q[0], q[1])).to_array());
+            if let Some((view, _)) = &done.drawn {
+                for run in &runs {
+                    self.document.map_view_lines(view, run.clone(), true, &|q| step.plan(DVec2::new(q[0], q[1])).to_array());
+                }
                 continue;
             }
             if !done.elements.is_empty() {
