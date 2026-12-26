@@ -973,9 +973,11 @@ fn a_command_begun_ends_the_one_before_it_and_another_view_starts_it_anew() {
     assert_eq!((on(&app), app.measure.tool), (0, Some(crate::measure::Tool::Dimension)));
     let _ = app.update(Message::DimensionTool(false));
     // a wall begun on one storey does not end on the next: the tool stays, its point goes
-    let added = app.document.add_level("Level 1", 3.0).unwrap();
-    let added = app.document.levels()[added].path.clone();
-    app.level_added(&added);
+    // (a new model has a level and no plan of it yet)
+    app.document.add_level("Level 1", 3.0).unwrap();
+    for level in app.document.levels().iter().map(|l| l.path.clone()).collect::<Vec<_>>() {
+        app.level_added(&level);
+    }
     app.show_modelled();
     let plans: Vec<String> = app.document.plans().iter().map(|p| p.path.clone()).collect();
     app.open_plan(&plans[0]);
