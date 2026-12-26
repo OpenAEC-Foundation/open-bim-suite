@@ -909,3 +909,52 @@ fn a_command_begun_ends_the_one_before_it_and_another_view_starts_it_anew() {
     assert_eq!(app.shown_view(), Some(plans[1].as_str()));
     assert!(app.modeller.tool.is_some() && app.modeller.points.is_empty());
 }
+
+#[test]
+fn a_beam_cut_in_two_leaves_each_connection_with_the_part_it_is_on() {
+    use bim_core::LinearKind;
+    let (mut app, _) = a_wall();
+    let beam = |app: &mut App, a: DVec3, b: DVec3| {
+        let shape = app.shape_for(ModelTool::Linear(LinearKind::Beam), a, b);
+        app.add_element("Beam", None, shape).unwrap()
+    };
+    let main = beam(&mut app, DVec3::new(0.0, 10.0, 0.0), DVec3::new(6.0, 10.0, 0.0));
+    let left = beam(&mut app, DVec3::new(0.0, 10.0, 0.0), DVec3::new(0.0, 14.0, 0.0));
+    let right = beam(&mut app, DVec3::new(6.0, 10.0, 0.0), DVec3::new(6.0, 14.0, 0.0));
+    app.joins_follow(&[main, left, right]);
+    app.keep_model_history();
+    let with = |app: &App, id: ElementId| app.modeller.model.connections_of(id).filter_map(|e| if let Shape::Connection(c) = &e.shape { c.members().find(|m| *m != id) } else { None }).collect::<Vec<_>>();
+    assert_eq!((with(&app, left), with(&app, right)), (vec![main], vec![main]));
+    let new = app.split_element(main, DVec2::new(2.0, 10.0)).expect("a cut");
+    assert_eq!((with(&app, left), with(&app, right)), (vec![main], vec![new]), "the far connection goes with the far part");
+    assert_eq!(app.modeller.model.iter().filter(|e| matches!(e.shape, Shape::Connection(_))).count(), 2, "and none between the parts, which run on");
+    let _ = app.update(Message::Undo);
+    assert_eq!((with(&app, left), with(&app, right)), (vec![main], vec![main]), "one step");
+}
+
+#[test]
+fn offset_copies_the_wall_selected_to_the_side_clicked_and_on_from_there() {
+    let (mut app, id) = a_wall();
+    let level = std::sync::Arc::<str>::from(app.document.levels()[0].path.as_str());
+    let _ = app.update(Message::NewPlan(level));
+    app.anim = None;
+    app.camera.set_preset(crate::viewport::camera::ViewPreset::Top);
+    app.camera.ortho = true;
+    app.camera.target = Vec3::ZERO;
+    app.camera.distance = 40.0 / (app.camera.fov_y * 0.5).tan();
+    app.click(None, false);
+    let _ = app.update(Message::OffsetTool);
+    assert!(app.modeller.offset.is_none(), "nothing is selected");
+    app.select_modelled(id);
+    let _ = app.update(Message::OffsetTool);
+    let _ = app.update(Message::OffsetText("1250,5".into()));
+    click(&mut app, 1.0, -3.0);
+    click(&mut app, 1.0, -6.0);
+    let mut lines: Vec<f64> = app.modeller.model.iter().map(|e| ends(&app, e.id)).inspect(|(a, b)| assert!((b.x - a.x - 4.0).abs() < 1e-9 && a.y == b.y)).map(|(a, _)| a.y).collect();
+    lines.sort_by(f64::total_cmp);
+    assert_eq!(lines.len(), 3);
+    assert!((lines[0] + 2.501).abs() < 1e-9 && (lines[1] + 1.2505).abs() < 1e-9 && lines[2].abs() < 1e-9, "{lines:?}");
+    // one step each
+    let _ = app.update(Message::Undo);
+    assert_eq!(app.modeller.model.len(), 2);
+}

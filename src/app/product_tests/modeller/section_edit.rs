@@ -232,3 +232,24 @@ fn a_beam_drawn_in_the_section_takes_a_length_and_an_angle_typed_in_the_drawing(
     let Shape::Linear(l) = shape_of(&app, beam) else { panic!("a beam") };
     assert!((l.start - DVec3::new(2.0, 1.0, 0.5)).length() < 1e-9 && (l.end - DVec3::new(2.0, 1.0 + 3f64.sqrt(), 1.5)).length() < 1e-9, "{} {}", l.start, l.end);
 }
+
+#[test]
+fn split_in_a_section_cuts_a_column_at_the_height_clicked() {
+    use suite_modeller::ModelTool;
+    let (mut app, _, _) = in_section();
+    let tool = ModelTool::Linear(bim_core::LinearKind::Column);
+    let foot = DVec3::new(2.0, 4.2, 0.0);
+    let shape = app.shape_for(tool, foot, foot + DVec3::Z * 3.0);
+    let id = app.add_element("Column", None, shape).unwrap();
+    let Shape::Linear(whole) = shape_of(&app, id.0) else { panic!("a column") };
+    app.keep_model_history();
+    let _ = app.update(Message::SplitTool);
+    let half = (whole.start + whole.end) / 2.0;
+    pick(&mut app, half, false);
+    let new = app.modeller.model.iter().last().unwrap().id;
+    assert_ne!(new, id, "cut in two");
+    let (Shape::Linear(a), Shape::Linear(b)) = (shape_of(&app, id.0), shape_of(&app, new.0)) else { panic!("two columns") };
+    assert!((a.start - whole.start).length() < 1e-9 && (a.end - half).length() < 1e-6 && (b.start - half).length() < 1e-6 && (b.end - whole.end).length() < 1e-9, "{a:?} {b:?}");
+    let _ = app.update(Message::Undo);
+    assert!(app.modeller.model.get(new).is_none());
+}

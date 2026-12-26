@@ -326,6 +326,11 @@ impl App {
             rows = rows.push(hint(name));
             rows = rows.push(crate::app::view_props::said_field(text_input("100", &e.size).on_input(Message::PairSize).size(12).padding([3, 6]), name, &e.size));
         }
+        // Offset on: its distance, typed here
+        if let Some(typed) = self.modeller.offset.as_ref().filter(|_| self.annotates) {
+            rows = rows.push(hint(l.text("Afstand van de offset (mm)", "Offset distance (mm)")));
+            rows = rows.push(crate::app::view_props::said_field(text_input("100", typed).on_input(Message::OffsetText).size(12).padding([3, 6]), l.text("Afstand van de offset (mm)", "Offset distance (mm)"), typed));
+        }
         match self.mark_pick.filter(|_| self.annotates) {
             Some(MarkPick::Note(k)) if k >= self.document.view_notes(view).map_or(0, |n| n.len()) => {
                 if let Some(index) = self.document.label_of_text(view, k) {
@@ -401,11 +406,7 @@ impl App {
                     }
                     None => rows = rows.push(tool(l.text("Lijn verwijderen", "Remove line"), false, Message::RemoveMark)),
                 }
-                // Offset on: its distance, typed here
-                if let Some(typed) = &self.modeller.offset {
-                    rows = rows.push(hint(l.text("Afstand van de offset (mm)", "Offset distance (mm)")));
-                    rows = rows.push(crate::app::view_props::said_field(text_input("100", typed).on_input(Message::OffsetText).size(12).padding([3, 6]), l.text("Afstand van de offset (mm)", "Offset distance (mm)"), typed));
-                }
+
             }
             // a level picked: its properties come first
             None if self.picked_level_now().is_some() && self.annotates => {

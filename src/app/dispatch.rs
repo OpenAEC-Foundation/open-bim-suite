@@ -81,6 +81,9 @@ pub impl App {
             return self.transform_click(x, y, width, height);
         }
         if self.modeller.offset.is_some() {
+            if self.offset_run_click(x, y, width, height) {
+                return;
+            }
             return self.offset_click(x, y, width, height);
         }
         if self.modeller.pair_edit.is_some() {

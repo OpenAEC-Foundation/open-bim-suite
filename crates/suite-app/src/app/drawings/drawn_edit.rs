@@ -219,9 +219,25 @@ impl App {
         self.drawn_picked().is_some_and(|(view, run)| self.document.shape_of(&view, run.start).1.is_some())
     }
 
-    /// Offset on or off: on only with a line or shape picked on a floor plan.
+    /// The wall, system or lying member selected alone while a floor plan shows, which Offset
+    /// takes when no drawn line is picked: the element and its line seen from above.
+    pub fn run_picked(&self) -> Option<(bim_core::ElementId, [[f64; 2]; 2])> {
+        use bim_core::{element::PlanarForm, PlanarDef, Shape};
+        self.shown_view().filter(|v| self.document.plan(v).is_some())?;
+        let [id] = self.selected_modelled()[..] else { return None };
+        let line = match self.modeller.model.get(id)?.shape_in_project(&self.modeller.model.grid) {
+            Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, end, .. }, .. }) => [start, end],
+            Shape::System(s) if !s.lies() => [s.start, s.end],
+            Shape::Linear(l) => [l.start.truncate(), l.end.truncate()],
+            _ => return None,
+        };
+        (line[0].distance(line[1]) > 1e-3).then(|| (id, line.map(|p| p.to_array())))
+    }
+
+    /// Offset on or off: on only with a line or shape, or a wall or a member, picked on a floor
+    /// plan.
     pub fn toggle_offset(&mut self) {
-        if self.modeller.offset.take().is_some() || self.drawn_picked().is_none() {
+        if self.modeller.offset.take().is_some() || self.drawn_picked().is_none() && self.run_picked().is_none() {
             return;
         }
         if self.modeller.tool.is_some() {
@@ -234,8 +250,7 @@ impl App {
 
     /// The distance typed for Offset, in metres: millimetres as typed, a comma or a point.
     pub fn offset_distance(&self) -> Option<f64> {
-        let typed = self.modeller.offset.as_ref()?.trim().replace(',', ".");
-        typed.parse::<f64>().ok().filter(|mm| mm.is_finite() && *mm > 0.0).map(|mm| mm / 1000.0)
+        crate::document::typed_number(self.modeller.offset.as_ref()?).filter(|mm| *mm > 0.0).map(|mm| mm / 1000.0)
     }
 
     /// A click while Offset is on: a copy of the picked line or shape on that side of it, at the

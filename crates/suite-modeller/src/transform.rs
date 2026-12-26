@@ -6,7 +6,9 @@
 
 use crate::ext::modeller::*;
 use crate::groups::GroupsExt;
+use crate::app::kinds::modeller::base::DimensionReference;
 use crate::app::App;
+use crate::dim_refs::Plane;
 use crate::selection::Pickable;
 use bim_core::element::{Opening, PlanarForm};
 use bim_core::{ElementId, Shape};
@@ -814,29 +816,46 @@ pub impl App {
             return false;
         }
         self.modeller.refusal = None;
-        let (z, ..) = self.work_plane();
-        let Some(p) = self.plane_point(x, y, width, height, z) else { return true };
-        let p = self.snapped(p, x, y, width, height);
-        let Some(anchor) = self.anchor_at(p.truncate().to_array()) else { return true };
-        self.split_element(ElementId(anchor.element), p.truncate());
+        let (plane, p) = if self.upright_shown().is_some() {
+            // in a section or an elevation: a column too, at a height
+            let at = self.upright_shown().and_then(|s| self.on_section(s, None, x, y, width, height));
+            let (Some((p, _)), Some(plane)) = (at, self.shown_view().and_then(|view| self.dimension_plane(view))) else { return true };
+            (plane, p)
+        } else {
+            let (z, ..) = self.work_plane();
+            let Some(p) = self.plane_point(x, y, width, height, z) else { return true };
+            (Plane::Plan, self.snapped(p, x, y, width, height))
+        };
+        let q = plane.project(p);
+        let held = self.hold_in(plane, DimensionReference::AsClicked, q.to_array());
+        let Some((_, anchor)) = held.filter(|(_, anchor)| !anchor.grid) else { return true };
+        self.split_in(ElementId(anchor.element), plane, q);
         self.modeller.split = true;
         true
     }
 
-    /// Cuts element `id` in two at the point of its line nearest `at`: it keeps the part from
-    /// its start, and a new element like it is the part to its end. Gives the new one; none when
-    /// it has no line to cut, the point is at an end, or an opening stands on the cut.
+    /// Cuts element `id` in two at the point of its line nearest `at`, seen from above.
     fn split_element(&mut self, id: ElementId, at: DVec2) -> Option<ElementId> {
+        self.split_in(id, Plane::Plan, at)
+    }
+
+    /// Cuts element `id` in two at the point of its line nearest `at` in the drawing `plane`: it
+    /// keeps the part from its start, and a new element like it is the part to its end. Each keeps
+    /// the connections on its own part. Gives the new one; none when it has no line to cut, the
+    /// point is at an end, or an opening stands on the cut.
+    fn split_in(&mut self, id: ElementId, plane: Plane, at: DVec2) -> Option<ElementId> {
         /// How near an end a cut makes no two elements (metres).
         const END: f64 = 0.02;
         let grid = self.modeller.model.grid;
         let e = self.modeller.model.get(id).cloned()?;
         let shape = e.shape_in_project(&grid);
-        // where along its line the cut comes, when that is between its ends
-        let along = |a: DVec2, b: DVec2| {
-            let length = a.distance(b);
-            let d = (at - a).dot((b - a) / length.max(1e-12));
-            (length > 2.0 * END && d > END && d < length - END).then_some((d, length))
+        // where along its line the cut comes (metres, and as a part of the whole), when that is
+        // between its ends
+        let along = |a: DVec3, b: DVec3| {
+            let (p, q, length) = (plane.project(a), plane.project(b), a.distance(b));
+            let part = (at - p).dot(q - p) / p.distance_squared(q).max(1e-12);
+            let d = part * length;
+            (p.distance(q) > 2.0 * END && d > END && d < length - END).then_some((d, part))
         };
         // the openings of the two parts; none when one stands on the cut
         let parted = |openings: &[Opening], d: f64| {
@@ -849,37 +868,49 @@ pub impl App {
         let (mut first, mut second) = (shape.clone(), shape.clone());
         match (&mut first, &mut second) {
             (Shape::Linear(a), Shape::Linear(b)) => {
-                let (d, length) = along(a.start.truncate(), a.end.truncate())?;
-                let cut = a.start + (a.end - a.start) * (d / length);
+                let (_, part) = along(a.start, a.end)?;
+                let cut = a.start + (a.end - a.start) * part;
                 (a.end, b.start) = (cut, cut);
             }
             (Shape::Planar(a), Shape::Planar(b)) => {
-                let (PlanarForm::Wall { start, end, .. }, PlanarForm::Wall { start: from, .. }) = (&mut a.form, &mut b.form) else { return None };
-                let (d, length) = along(*start, *end)?;
-                let cut = *start + (*end - *start) * (d / length);
+                let (PlanarForm::Wall { start, end, base, .. }, PlanarForm::Wall { start: from, .. }) = (&mut a.form, &mut b.form) else { return None };
+                let (d, part) = along(start.extend(*base), end.extend(*base))?;
+                let cut = *start + (*end - *start) * part;
                 (a.openings, b.openings) = parted(&a.openings, d)?;
                 (*end, *from) = (cut, cut);
             }
             (Shape::System(a), Shape::System(b)) if !a.lies() => {
-                let (d, length) = along(a.start, a.end)?;
-                let cut = a.start + (a.end - a.start) * (d / length);
+                let (d, part) = along(a.start.extend(a.base), a.end.extend(a.base))?;
+                let cut = a.start + (a.end - a.start) * part;
                 (a.openings, b.openings) = parted(&a.openings, d)?;
                 (a.end, b.start) = (cut, cut);
             }
             _ => return None,
         }
+        // a column cut at a height: its upper part stands on the level there
+        let level = match &second {
+            Shape::Linear(l) if (l.end - l.start).truncate().length() < END => self.plane_under(l.start.z.min(l.end.z)).2,
+            _ => None,
+        };
         let before = self.modeller.model.clone();
         let mut kept = e.reshaped(&grid, first);
         kept.id = e.id;
         let mut made = e.reshaped(&grid, second);
+        made.level = level.or(made.level);
         let base = e.name.rsplit_once(' ').filter(|(_, n)| n.parse::<u32>().is_ok()).map_or(e.name.as_str(), |(base, _)| base);
         let number = self.modeller.model.iter().filter(|o| o.class() == made.class()).count() + 1;
         made.name = self.modeller.model.free_name(base, number);
         made.source = None;
         made.reinforcement_areas.clear();
-        let result = self.modeller.model.replace(kept).and_then(|()| self.modeller.model.add(made));
+        // the new part first: the connections that hold on to it go with it, and only then does
+        // the one that stays let go of that end
+        let result = self.modeller.model.add(made).and_then(|new| {
+            self.joints_go_to(id, new);
+            self.modeller.model.replace(kept).map(|()| new)
+        });
         match result {
             Ok(new) => {
+                self.joins_follow(&[id, new]);
                 self.show_modelled();
                 self.keep_model_history();
                 self.select_modelled(new);
@@ -890,6 +921,24 @@ pub impl App {
                 self.modeller.refusal = Some(refusal);
                 None
             }
+        }
+    }
+
+    /// The connections of `id` that `new`, a part of it to its end, takes part in now: those
+    /// that hold when it stands in the place of `id` in them.
+    fn joints_go_to(&mut self, id: ElementId, new: ElementId) {
+        let joints: Vec<_> = self.modeller.model.connections_of(id).cloned().collect();
+        for mut joint in joints {
+            let Shape::Connection(c) = &mut joint.shape else { continue };
+            // (a cap closes an end, whatever stands there)
+            if matches!(&c.kind, bim_core::ConnectionKind::Cap(cap) if !cap.at_end) {
+                continue;
+            }
+            for member in [&mut c.primary, &mut c.secondary].into_iter().chain(&mut c.others).filter(|m| **m == id) {
+                *member = new;
+            }
+            // refused: it is of the part that stays
+            let _ = self.modeller.model.replace(joint);
         }
     }
 
