@@ -60,7 +60,6 @@ pub fn crossing(a: &Triangle, b: &Triangle) -> Option<(Vec3, Vec3)> {
     (to.0 - from.0 > NEAR).then_some((from.1, to.1))
 }
 
-
 /// The ways to look at faces that cross, at most: a round thing has a face every way.
 const WAYS: usize = 40;
 

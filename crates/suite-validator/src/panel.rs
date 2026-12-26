@@ -655,6 +655,38 @@ mod tests {
         assert!(c.changed[0].2.contains("geometry") && c.changed[0].2.contains("Name"), "{c:?}");
     }
 
+    #[test]
+    fn an_element_with_a_new_global_id_is_the_same_element_when_it_stands_where_it_stood() {
+        let old = two_blocks();
+        // the tool wrote the version anew: other GlobalIds, the pipe 10 cm further
+        let mut new = two_blocks();
+        new.path = PathBuf::from("house-2.ifc");
+        for id in [1, 2] {
+            let other = new.props[&id].replace("guid-", "other-");
+            new.props.insert(id, other);
+        }
+        for p in new.layers[0].positions.chunks_exact_mut(3).skip(8) {
+            p[0] += 0.1;
+        }
+        let c = compare_models(&Model::combine(&[Arc::new(old.clone()), Arc::new(new.clone())]), 0, 1);
+        assert_eq!((c.added.len(), c.removed.len()), (0, 0), "{c:?}");
+        assert_eq!(c.changed.iter().map(|x| (x.1.as_str(), x.2.as_str())).collect::<Vec<_>>(), [("E1 (IfcWall)", "GlobalId"), ("E2 (IfcPipeSegment)", "geometry, GlobalId")]);
+        // two metres further it is another, unless it has the number of the tool it was made in
+        for p in new.layers[0].positions.chunks_exact_mut(3).skip(8) {
+            p[0] += 2.0;
+        }
+        let both = Model::combine(&[Arc::new(old.clone()), Arc::new(new.clone())]);
+        let c = compare_models(&both, 0, 1);
+        assert_eq!((c.added.len(), c.removed.len(), c.changed.len()), (1, 1, 1), "{c:?}");
+        let mut old = old;
+        for of in [&mut old, &mut new] {
+            let tagged = of.props[&2].replace("\"Name\"", "\"Tag\":\"4711\",\"Name\"");
+            of.props.insert(2, tagged);
+        }
+        let c = compare_models(&Model::combine(&[Arc::new(old), Arc::new(new)]), 0, 1);
+        assert_eq!((c.added.len(), c.removed.len(), c.changed.len()), (0, 0, 2), "{c:?}");
+    }
+
     fn row(rule: &str, a: u64, b: u64, at: [f32; 3]) -> ClashRow {
         ClashRow { rule: rule.into(), a, b, a_name: format!("E{a}"), b_name: format!("E{b}"), kind: Kind::Crossing, at, distance: 0.01, decision: Decision::Open, group: 0, copy: false, key: String::new(), assigned: String::new(), note: String::new(), fresh: false, reach: Reach::Partly, nearest: None, severity: Default::default() }
     }
