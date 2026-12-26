@@ -65,7 +65,7 @@ pub fn top_of_steel(e: &bim_core::Element) -> Option<f64> {
 
 /// The linear elements of `level` (those on no level with them), in project coordinates.
 fn members<'a>(model: &'a Model, level: &'a str) -> impl Iterator<Item = (&'a bim_core::Element, LinearDef)> + 'a {
-    model.iter().filter(move |e| e.level.as_deref().is_none_or(|l| l == level)).filter_map(|e| match e.shape_in_project(&model.grid) {
+    model.iter().filter(move |e| matches!(e.shape, Shape::Linear(_)) && e.level.as_deref().is_none_or(|l| l == level)).filter_map(|e| match e.shape_in_project(&model.grid) {
         Shape::Linear(l) => Some((e, l)),
         _ => None,
     })
@@ -654,7 +654,7 @@ pub impl crate::app::App {
         for level in self.document.levels() {
             let planks = marked_planks(&self.modeller.model, &level.path, |e| kept_planks(&self.modeller.kept.shown, &self.modeller.model, &self.library, e));
             // what was kept is what making them now gives
-            if suite_app::testing::active() {
+            if suite_app::testing::compares() {
                 assert!(planks == self::planks(&self.modeller.model, &self.library, &level.path), "the planks listed are not those of the model");
             }
             let mut by_mark: std::collections::BTreeMap<_, Vec<&Plank>> = Default::default();

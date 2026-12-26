@@ -42,6 +42,34 @@ pub mod testing {
     pub fn active() -> bool {
         cfg!(test) || ACTIVE.load(Ordering::Relaxed)
     }
+
+    static MEASURING: AtomicBool = AtomicBool::new(false);
+
+    /// Called by a test that measures time, on its own in its process: what is kept is no longer
+    /// compared with the same made anew.
+    pub fn measure() {
+        MEASURING.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether what is kept is compared with the same made anew: in every test but one that
+    /// measures time.
+    pub fn compares() -> bool {
+        active() && !MEASURING.load(Ordering::Relaxed)
+    }
+
+    thread_local! {
+        static SELECTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    /// The app followed a change of the selection: that goes through the whole model shown.
+    pub(crate) fn note_selection() {
+        SELECTED.with(|n| n.set(n.get() + 1));
+    }
+
+    /// How often the app has followed a change of the selection, on this thread.
+    pub fn selections() -> usize {
+        SELECTED.with(std::cell::Cell::get)
+    }
 }
 
 /// The version of the application, as the top crate names it: the product crates would otherwise

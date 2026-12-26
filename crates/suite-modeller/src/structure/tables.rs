@@ -46,7 +46,7 @@ pub fn counted_bars<'a>(model: &'a Model, kept: &'a crate::app::kinds::modeller:
 /// As `bar_rows`, from the bars counted already.
 pub fn kept_bar_rows(model: &Model, kept: &crate::app::kinds::modeller::base::Kept, rules: &Detailing, words: &[&'static str; 22]) -> Vec<BarLine> {
     let rows = bar_rows_of(counted_bars(model, kept), rules, words);
-    if suite_app::testing::active() {
+    if suite_app::testing::compares() {
         assert!(rows == bar_rows(model, rules, words), "the bars kept are those of the model");
     }
     rows
