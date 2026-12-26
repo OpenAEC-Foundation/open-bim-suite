@@ -376,10 +376,10 @@ impl IfcFacts {
                     let mut choices = args.iter().skip(8).filter(|a| a.len() > 2 && a.starts_with('.') && a.ends_with('.') && !matches!(**a, ".T." | ".F." | ".U."));
                     let first = ["IFCDOOR", "IFCWINDOW", "IFCPILE", "IFCREINFORCINGBAR"].iter().any(|c| kind.starts_with(c)) && !kind.ends_with("STYLE");
                     let kind_at = if first { choices.next() } else { choices.last() };
+                    give("PredefinedType", kind_at.map(|a| a.trim_matches('.').to_string()).filter(|_| !matches!(kind.as_str(), "IFCSITE" | "IFCBUILDING" | "IFCBUILDINGSTOREY")));
                     if matches!(kind.as_str(), "IFCPROJECT" | "IFCSITE" | "IFCBUILDING" | "IFCBUILDINGSTOREY") {
                         out.spatial.push((id, texts.of(&text(0).unwrap_or_default())));
                     }
-                    give("PredefinedType", kind_at.map(|a| a.trim_matches('.').to_string()).filter(|_| !matches!(kind.as_str(), "IFCSITE" | "IFCBUILDING" | "IFCBUILDINGSTOREY")));
                     out.attributes.insert(id, rows);
                 }
             }
