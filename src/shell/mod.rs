@@ -332,6 +332,7 @@ pub struct Studio {
     /// Where the preferences and own shortcuts are kept; `None` on the web and in tests.
     prefs_path: Option<PathBuf>,
     /// Where the copies against a crash go, when not beside the preferences (tests).
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     recovery_dir_set: Option<PathBuf>,
     #[cfg(not(target_arch = "wasm32"))]
     recovery_worker: Option<recovery::Worker>,

@@ -42,6 +42,7 @@ pub(super) const FEEDBACK_MOODS: [(&str, &str, &str); 3] = [("Frustrated", "Gefr
 /// Where feedback on the OpenAEC apps goes, and what this app is called there.
 #[cfg(not(target_arch = "wasm32"))]
 const FEEDBACK_URL: &str = "https://open-feedback-studio.pages.dev/api/feedback";
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 const FEEDBACK_APP: &str = "open-3d-viewer";
 /// The shortest and the longest message the service takes.
 const FEEDBACK_SHORTEST: usize = 10;
@@ -64,6 +65,7 @@ impl Feedback {
     }
 
     /// What is sent: only what the writer filled in, and the version of the app.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(super) fn payload(&self) -> serde_json::Value {
         let mut out = serde_json::json!({
             "app": FEEDBACK_APP,

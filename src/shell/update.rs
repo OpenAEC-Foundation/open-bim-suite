@@ -624,6 +624,7 @@ fn open_url(url: &str) -> Result<(), String> {
 }
 
 /// How often a copy of the work not saved is written.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 const AUTOSAVE_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// A tick every [`AUTOSAVE_EVERY`]: a thread sleeps it out and says so, so nothing waits on it.

@@ -354,6 +354,7 @@ fn paste_over() -> Vec<iced::Event> {
 }
 
 /// A key typed by its name (`ui_key`): the keys that are no character, F1 to F12 among them.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(super) fn named_key(name: &str) -> Option<iced::keyboard::key::Named> {
     use iced::keyboard::key::Named;
     Some(match name.to_ascii_lowercase().as_str() {

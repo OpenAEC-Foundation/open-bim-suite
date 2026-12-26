@@ -475,6 +475,7 @@ impl Studio {
     }
 
     /// The size the window is laid out at.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(super) fn layout_size(&self) -> iced::Size {
         // a window folded to the taskbar is laid out at the size it opens at
         if self.width < 640.0 || self.height < 400.0 {
@@ -521,7 +522,7 @@ pub(crate) const DEV_PLATFORM_URL: &str = "http://localhost:5180/";
 /// repository: Open Geotechniek Studio, Open FEM Studio, Open CalcSheet Studio.
 pub(crate) struct WebTool {
     // (said only where a tool is started, which a test does not do)
-    #[cfg_attr(test, allow(dead_code))]
+    #[cfg_attr(any(test, target_arch = "wasm32"), allow(dead_code))]
     pub name: &'static str,
     /// The environment variable that names its page, and the one that names its repository.
     env_url: &'static str,
