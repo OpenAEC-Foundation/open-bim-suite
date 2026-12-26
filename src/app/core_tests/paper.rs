@@ -415,6 +415,11 @@ pub mod tests {
         assert_eq!(app.cut_edit, Some((plan.to_string(), "1.200".to_string())));
         let _ = app.update(Message::SetScale(sheet.clone(), 0, 50.0));
         assert_eq!(app.document.sheet(&sheet).unwrap().views[0].scale, 50.0);
+        // a scale of the view's own, which its kind does not offer, can be chosen on the sheet too
+        let offers = |app: &App| crate::app::test_ui_of(iced::Size::new(340.0, 2600.0), app.sheet_properties(app.theme.palette(), Language::English).unwrap()).find("1:33").is_ok();
+        assert!(!offers(&app));
+        assert!(app.document.set_view_scale(&plan, 33.0));
+        assert!(offers(&app));
         // the cut height: the plan is cut again, and the floor plan's section box follows
         let _ = app.update(Message::CutText("2,5".into()));
         let _ = app.update(Message::ApplyCut);

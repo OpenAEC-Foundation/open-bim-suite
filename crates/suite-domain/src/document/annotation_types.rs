@@ -421,6 +421,7 @@ fn put_tag_places(p: &mut PlanView, then: &TagPlaces) {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ViewMarks {
     pub path: String,
+    pub name: String,
     pub dimensions: Vec<Dimension>,
     pub notes: Vec<Note>,
     pub labels: Vec<Label>,
@@ -443,8 +444,8 @@ const OWN_MARKS: [&str; 19] = ["signs", "schedule", super::dependent::DEPENDENT,
 impl Document {
     /// The marks and types of the document, for the history.
     pub fn annotations(&self) -> Annotations {
-        let plans = self.plans.iter().map(|p| ViewMarks { path: p.path.clone(), dimensions: p.dimensions.clone(), notes: p.notes.clone(), labels: p.labels.clone(), line_types: p.line_types.clone(), tags: tag_places(p), section: None, own: OWN_MARKS.map(|key| p.presentation[key].clone()), fills: p.fills.clone(), crop: p.crop });
-        let sections = self.sections.iter().map(|s| ViewMarks { path: s.path.clone(), dimensions: s.dimensions.clone(), notes: s.notes.clone(), labels: s.labels.clone(), line_types: s.line_types.clone(), tags: Default::default(), section: Some((s.ty.clone(), s.kind, s.depth, s.scale)), own: OWN_MARKS.map(|key| s.presentation[key].clone()), fills: s.fills.clone(), crop: s.crop });
+        let plans = self.plans.iter().map(|p| ViewMarks { path: p.path.clone(), name: p.name.clone(), dimensions: p.dimensions.clone(), notes: p.notes.clone(), labels: p.labels.clone(), line_types: p.line_types.clone(), tags: tag_places(p), section: None, own: OWN_MARKS.map(|key| p.presentation[key].clone()), fills: p.fills.clone(), crop: p.crop });
+        let sections = self.sections.iter().map(|s| ViewMarks { path: s.path.clone(), name: s.name.clone(), dimensions: s.dimensions.clone(), notes: s.notes.clone(), labels: s.labels.clone(), line_types: s.line_types.clone(), tags: Default::default(), section: Some((s.ty.clone(), s.kind, s.depth, s.scale)), own: OWN_MARKS.map(|key| s.presentation[key].clone()), fills: s.fills.clone(), crop: s.crop });
         Annotations { phases: self.phases.clone(), phase_work: self.phase_work.clone(), parameters: self.parameters.clone(), project: (self.project_fields.clone(), self.project_address.clone()), dimension_styles: self.dimension_styles.0.clone(), label_types: self.label_types.clone(), types: self.annotation_types.clone(), views: plans.chain(sections).collect(), views_3d: self.views_3d.iter().map(|v| (v.path.clone(), v.name.clone())).collect() }
     }
 
@@ -454,6 +455,10 @@ impl Document {
             return false;
         }
         if !self.plans.iter().zip(&then.views).all(|(p, v)| tag_places_are(p, &v.tags)) {
+            return false;
+        }
+        let names = self.plans.iter().map(|p| &p.name).chain(self.sections.iter().map(|s| &s.name));
+        if !names.zip(&then.views).all(|(name, v)| *name == v.name) {
             return false;
         }
         let plans = self.plans.iter().map(|p| (&p.path, &p.dimensions, &p.notes, &p.labels, &p.line_types, None, &p.presentation, (&p.fills, p.crop)));
@@ -495,10 +500,12 @@ impl Document {
                 self.set_view_presentation(&v.path, all);
             }
             if let Some(p) = self.plans.iter_mut().find(|p| p.path == v.path) {
+                p.name.clone_from(&v.name);
                 (p.dimensions, p.notes, p.labels, p.line_types) = (v.dimensions.clone(), v.notes.clone(), v.labels.clone(), v.line_types.clone());
                 (p.fills, p.crop) = (v.fills.clone(), v.crop);
                 put_tag_places(p, &v.tags);
             } else if let Some(s) = self.sections.iter_mut().find(|s| s.path == v.path) {
+                s.name.clone_from(&v.name);
                 (s.dimensions, s.notes, s.labels, s.line_types) = (v.dimensions.clone(), v.notes.clone(), v.labels.clone(), v.line_types.clone());
                 (s.fills, s.crop) = (v.fills.clone(), v.crop);
                 if let Some((ty, kind, depth, scale)) = &v.section {

@@ -1222,13 +1222,16 @@ impl App {
                 rows = rows.push(small(l.text("Van blad halen", "Take off sheet").to_string(), false, Message::RemovePicked));
             } else {
             rows = rows.push(label(l.text("Schaal", "Scale")));
-            // the scales of its kind of drawing, and the one it has
+            // the scales of its kind of drawing, the one it has here and the one it has of its own
             let mut scales: Vec<f64> = self.view_scales(&view.plan).into_iter().map(f64::from).collect();
             if scales.is_empty() {
                 scales = SCALES.to_vec();
             }
             if !scales.contains(&view.scale) {
                 scales.push(view.scale);
+            }
+            if let Some(own) = self.document.view_scale(&view.plan).filter(|own| !scales.contains(own)) {
+                scales.push(own);
             }
             rows = rows.push(choices(scales.iter().map(|&scale| small(format!("1:{scale}"), view.scale == scale, Message::SetScale(key.clone(), i, scale))).collect()));
             if let Some((_, typed)) = &self.cut_edit {

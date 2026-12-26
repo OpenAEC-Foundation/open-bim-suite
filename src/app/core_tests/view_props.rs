@@ -44,6 +44,19 @@ pub mod tests {
     }
 
     #[test]
+    fn a_view_renamed_has_its_name_back_after_undo() {
+        let (mut app, plan) = app_with_plan();
+        let was = app.document.view_name(&plan).unwrap().to_string();
+        type_in(&mut app, ViewField::Name, "Other");
+        let _ = app.update(Message::ViewFieldDone);
+        assert_eq!(app.document.view_name(&plan), Some("Other"));
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.document.view_name(&plan), Some(was.as_str()));
+        let _ = app.update(Message::Redo);
+        assert_eq!(app.document.view_name(&plan), Some("Other"));
+    }
+
+    #[test]
     fn a_cut_height_or_view_depth_typed_cuts_the_plan_again_and_its_box_follows() {
         let (mut app, plan) = plan_on_sheet();
         let both = app.cuts[&*plan].segments.len();
