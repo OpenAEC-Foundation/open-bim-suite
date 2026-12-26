@@ -169,11 +169,12 @@ impl Kind {
     }
 }
 
-/// The shapes found so far, by their triangles and colours.
+/// The shapes found so far, by their triangles and colours and by how far they reach from their
+/// first point: walls that differ in length alone have the same triangles, all of a building.
 #[derive(Default)]
 struct Kinds {
     all: Vec<Kind>,
-    by: HashMap<u64, Vec<usize>>,
+    by: HashMap<(u64, i64), Vec<usize>>,
 }
 
 impl Kinds {
@@ -181,8 +182,14 @@ impl Kinds {
     fn find(&mut self, body: &Body) -> Option<(usize, Place)> {
         let mut hash = std::collections::hash_map::DefaultHasher::new();
         (body.points.len(), &body.faces, &body.colours).hash(&mut hash);
-        let like = self.by.entry(hash.finish()).or_default();
-        for &k in like.iter() {
+        let hash = hash.finish();
+        // (a copy reaches as far to within [`SAME`]: it is in the same step or the one beside it)
+        let first = *body.points.first()?;
+        let reach = body.points.iter().map(|p| p.distance_squared(first)).fold(0.0, f64::max).sqrt();
+        let step = (reach / (SAME * 4.0)).floor() as i64;
+        let mut like: Vec<usize> = (step - 1..=step + 1).filter_map(|s| self.by.get(&(hash, s))).flatten().copied().collect();
+        like.sort_unstable();
+        for k in like {
             let kind = &mut self.all[k];
             if kind.body.faces != body.faces || kind.body.colours != body.colours {
                 continue;
@@ -193,7 +200,7 @@ impl Kinds {
             }
         }
         let kind = Kind::new(body.clone())?;
-        like.push(self.all.len());
+        self.by.entry((hash, step)).or_default().push(self.all.len());
         self.all.push(kind);
         Some((self.all.len() - 1, Place { turn: DMat3::IDENTITY, at: body.points[0] }))
     }

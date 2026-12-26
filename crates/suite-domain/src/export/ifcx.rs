@@ -1385,7 +1385,8 @@ mod tests {
     fn an_element_that_shows_nothing_is_in_the_file() {
         let mut model = house();
         let level = Document::from_model(&model).levels()[1].path.clone();
-        let definition = json!([{"id": 77, "name": "Wall 7"}]);
+        let flat = bim_core::Shape::Planar(bim_core::PlanarDef { form: bim_core::element::PlanarForm::Wall { start: glam::DVec2::ZERO, end: glam::DVec2::X, base: 0.0, height: 0.0 }, thickness: 0.2, openings: Vec::new(), build_up: None });
+        let definition = json!([bim_core::Element { id: bim_core::ElementId(77), ..bim_core::Element::in_project(&bim_core::TileGrid::default(), "Wall 7", None, flat) }]);
         model.project.undrawn.push(crate::model::Undrawn { id: 77, path: "seventy-seven".into(), name: "Wall 7".into(), class: "IfcWall", level: Some(level.clone()), definition: definition.to_string() });
         let file = write_value(&model, &Document::from_model(&model), "house.ifcx", false);
         let (nodes, _) = by_path(&file);
