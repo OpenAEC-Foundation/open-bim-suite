@@ -262,7 +262,7 @@ pub fn button_style(look: Look, kind: ButtonKind, status: iced_button::Status) -
 /// A text button, with an optional 16 px icon on the left. `None` disables it.
 pub fn button<'a, M: Clone + 'a>(
     look: Look,
-    label: &'a str,
+    label: &str,
     kind: ButtonKind,
     density: Density,
     icon: Option<&'static str>,
@@ -283,7 +283,7 @@ pub fn button<'a, M: Clone + 'a>(
     if let Some(source) = icon {
         content = content.push(glyph(source, 16.0, fg, if on_press.is_none() { fg } else { accent }));
     }
-    content = content.push(text(label).size(look.text.body).font(fonts::STRONG));
+    content = content.push(text(label.to_string()).size(look.text.body).font(fonts::STRONG));
     let enabled = on_press.is_some();
     let control = iced_button(container(content).height(Length::Fill).align_y(Vertical::Center))
         .height(density.height())
@@ -428,6 +428,11 @@ pub fn text_field<'a, M: Clone + 'a>(
     text_field_in(look, placeholder, value, on_input, density, error, fonts::BODY)
 }
 
+/// A [`text_field`] that also sends `on_submit` at Enter, as a search field does.
+pub fn text_field_submit<'a, M: Clone + 'a>(look: Look, placeholder: &str, value: &str, on_input: Option<impl Fn(String) -> M + 'a>, on_submit: M, density: Density) -> Element<'a, M> {
+    field(look, placeholder, value, on_input, Some(on_submit), density, None, fonts::BODY)
+}
+
 /// A text field in another font, such as `fonts::NUMBERS` for number fields.
 /// The placeholder and the value are copied, so the field does not hold on to them: a pane that
 /// is kept between draws can show a value of the state it was made from.
@@ -440,6 +445,20 @@ pub fn text_field_in<'a, M: Clone + 'a>(
     error: Option<&'a str>,
     face: iced::Font,
 ) -> Element<'a, M> {
+    field(look, placeholder, value, on_input, None, density, error, face)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn field<'a, M: Clone + 'a>(
+    look: Look,
+    placeholder: &str,
+    value: &str,
+    on_input: Option<impl Fn(String) -> M + 'a>,
+    on_submit: Option<M>,
+    density: Density,
+    error: Option<&'a str>,
+    face: iced::Font,
+) -> Element<'a, M> {
     let pad_y = (density.height() - 16.0) / 2.0;
     let invalid = error.is_some();
     let mut node = Node::new(Role::TextField, placeholder).value(value).invalid(invalid).disabled(on_input.is_none());
@@ -448,6 +467,7 @@ pub fn text_field_in<'a, M: Clone + 'a>(
     }
     let field = text_input(placeholder, value)
         .on_input_maybe(on_input)
+        .on_submit_maybe(on_submit)
         .size(look.text.body)
         .font(face)
         .padding(Padding::from([pad_y, 8.0]))
@@ -779,6 +799,29 @@ pub fn tree_row<'a, M: Clone + 'a>(
         None => content,
     };
     selectable(look, content, selected, 24.0)
+}
+
+/// A row of a list that a click picks: its words, over more lines when they are long, on the
+/// fill of what is selected. For a row of a tree, see [`tree_row`].
+pub fn list_row<'a, M: Clone + 'a>(look: Look, label: &str, selected: bool, on_press: Option<M>) -> Element<'a, M> {
+    let c = look.color;
+    let hc = look.high_contrast();
+    let enabled = on_press.is_some();
+    let words = text(label.to_string()).size(look.text.body).font(if selected { fonts::STRONG } else { fonts::BODY }).color(c.text).wrapping(text::Wrapping::WordOrGlyph);
+    let content = iced_button(words).padding(Padding::from([4.0, 8.0])).width(Length::Fill).on_press_maybe(on_press).style(move |_, status| iced_button::Style {
+        snap: false,
+        background: if selected && !hc {
+            fill(c.selected)
+        } else if status == iced_button::Status::Hovered && !hc {
+            fill(c.hover)
+        } else {
+            None
+        },
+        text_color: c.text,
+        border: if (selected || status == iced_button::Status::Hovered) && hc { border(c.accent, if selected { 2.0 } else { 1.0 }, 0.0) } else { Border::default() },
+        shadow: Shadow::default(),
+    });
+    a11y::node(focusable(look, content, enabled, 0.0), Node::new(Role::Row, label).selected(selected))
 }
 
 /// The title over a group of rows in a side panel: the mono label, with room above it so a group

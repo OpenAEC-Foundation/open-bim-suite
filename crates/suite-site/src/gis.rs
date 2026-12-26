@@ -21,10 +21,9 @@ use bim_gis::pdok::{self, Layer, Place};
 use bim_gis::{Frame, Rd};
 use glam::DVec3;
 use iced::widget::text::Wrapping;
-use openaec_ui::design::a11y::action::button;
-use iced::widget::{checkbox, column, row, text, text_input};
-use iced::{Center, Element, Length, Task};
-use openaec_ui::{design::a11y, Language};
+use iced::widget::{column, row};
+use iced::{Center, Element, Task};
+use openaec_ui::Language;
 use std::sync::Arc;
 
 pub use crate::app::kinds::site::gis::RADII;
@@ -284,27 +283,33 @@ pub impl App {
 
     /// The GIS tab of the right pane.
     fn gis_tab(&self, p: Palette, l: Language) -> Element<'static, AppMessage> {
-        let section = |title: &str| openaec_ui::design::widgets::mono_label(p.look, title);
-        let note = |words: String| text(words).size(11).color(p.text_muted).wrapping(Wrapping::WordOrGlyph);
-        let plain = |words: String| text(words).size(12).color(p.text).wrapping(Wrapping::WordOrGlyph);
+        use openaec_ui::design::widgets::{self as w, ButtonKind as K, Density as D};
+        let look = p.look;
+        let section = |title: &str| w::mono_label(look, title);
+        let note = |words: String| w::secondary(look, words).wrapping(Wrapping::WordOrGlyph);
+        let plain = |words: String| w::body(look, words).wrapping(Wrapping::WordOrGlyph);
         let gis = &self.gis;
         let mut rows = column![section(l.text("Locatie", "Location"))].spacing(6);
-        let search = button(text(if gis.searching { l.text("Zoeken…", "Searching…") } else { l.text("Zoeken", "Search") }).size(12))
-            .padding([3, 10])
-            .style(move |_, s| p.primary_button(s))
-            .on_press_maybe((!gis.searching && !gis.query.trim().is_empty()).then_some(AppMessage::Gis(Message::Search)));
+        // loading the surroundings is what the tab is for; searching leads up to it
+        let search = w::button(
+            look,
+            if gis.searching { l.text("Zoeken…", "Searching…") } else { l.text("Zoeken", "Search") },
+            K::Secondary,
+            D::Compact,
+            None,
+            (!gis.searching && !gis.query.trim().is_empty()).then_some(AppMessage::Gis(Message::Search)),
+        );
         rows = rows.push(
             row![
-                openaec_ui::design::a11y::named(
-                    text_input(l.text("Adres, plaats, postcode of coördinaten", "Address, place, postcode or coordinates"), &gis.query)
-                        .on_input(|typed| AppMessage::Gis(Message::Query(typed)))
-                        .on_submit(AppMessage::Gis(Message::Search))
-                        .size(12)
-                        .padding([3, 6]),
-                    a11y::Role::TextField,
-                    l.text("Locatie", "Location"),
+                w::text_field_submit(
+                    look,
+                    l.text("Adres, plaats, postcode of coördinaten", "Address, place, postcode or coordinates"),
+                    &gis.query,
+                    Some(|typed| AppMessage::Gis(Message::Query(typed))),
+                    AppMessage::Gis(Message::Search),
+                    D::Compact,
                 ),
-                search.label(l.text("Zoeken", "Search"))
+                search
             ]
             .spacing(4)
             .align_y(Center),
@@ -314,14 +319,7 @@ pub impl App {
             Some(found) if found.is_empty() => rows = rows.push(note(l.text("Geen plaats gevonden", "No place found").to_string())),
             Some(found) => {
                 for (i, place) in found.iter().enumerate() {
-                    let chosen = gis.place.as_ref() == Some(place);
-                    rows = rows.push(
-                        button(text(place.name.clone()).size(12).wrapping(Wrapping::WordOrGlyph))
-                            .width(Length::Fill)
-                            .padding([3, 6])
-                            .style(move |_, s| p.ribbon_button(chosen, s))
-                            .on_press(AppMessage::Gis(Message::Pick(i))),
-                    );
+                    rows = rows.push(w::list_row(look, &place.name, gis.place.as_ref() == Some(place), Some(AppMessage::Gis(Message::Pick(i)))));
                 }
             }
             None => {}
@@ -334,30 +332,27 @@ pub impl App {
         if let Some(center) = self.gis_center() {
             let distance = self.gis_frame(center).0.origin.distance(center);
             if distance > 1000.0 {
-                rows = rows.push(text(format!("⚠ {} · {} {:.1} km", l.text("Nulpunt", "Zero point"), l.text("Afstand", "Distance"), distance / 1000.0)).size(12).color(p.accent));
+                rows = rows.push(w::body(look, format!("⚠ {} · {} {:.1} km", l.text("Nulpunt", "Zero point"), l.text("Afstand", "Distance"), distance / 1000.0)).color(look.color.accent_text));
             }
         }
-        rows = rows.push(iced::widget::rule::horizontal(1)).push(self.map_section(p, l));
-        rows = rows.push(iced::widget::rule::horizontal(1)).push(section(l.text("Omgeving", "Surroundings")));
+        rows = rows.push(w::divider(look)).push(self.map_section(p, l));
+        rows = rows.push(w::divider(look)).push(section(l.text("Omgeving", "Surroundings")));
         if cfg!(target_arch = "wasm32") {
             return rows.push(note(l.text("De browserversie haalt nog geen omgeving op.", "The browser build does not fetch surroundings yet.").to_string())).into();
         }
         for (layer, on) in Layer::ALL.into_iter().zip(gis.layers) {
-            rows = rows.push(checkbox(on).label(word(layer, l)).size(14).text_size(12).on_toggle(move |on| AppMessage::Gis(Message::Layer(layer, on))));
+            rows = rows.push(w::checkbox(look, word(layer, l), on, Some(move |on| AppMessage::Gis(Message::Layer(layer, on)))));
         }
-        let mut radii = row![text(l.text("Straal", "Radius")).size(12).color(p.text_secondary)].spacing(4).align_y(Center);
-        for radius in RADII {
-            let chosen = gis.radius == radius;
-            radii = radii.push(a11y::named(button(text(format!("{radius} m")).size(12)).padding([3, 8]).style(move |_, s| p.ribbon_button(chosen, s)).on_press(AppMessage::Gis(Message::Radius(radius))), a11y::Role::Button, format!("{radius} m")));
-        }
-        rows = rows.push(radii);
+        let radii: Vec<(u32, String)> = RADII.into_iter().map(|radius| (radius, format!("{radius} m"))).collect();
+        rows = rows.push(w::property_row(look, l.text("Straal", "Radius"), w::choice_bar(look, w::ChoiceWeight::Setting, &radii, &[], RADII.len(), gis.radius, |radius| AppMessage::Gis(Message::Radius(radius)))));
         let ready = self.gis_center().is_some() && gis.layers.contains(&true) && !gis.fetching;
-        rows = rows.push(a11y::node(
-            button(text(if gis.fetching { l.text("Omgeving wordt opgehaald…", "Fetching the surroundings…") } else { l.text("Omgeving laden", "Load surroundings") }).size(12))
-                .padding([4, 12])
-                .style(move |_, s| p.primary_button(s))
-                .on_press_maybe(ready.then_some(AppMessage::Gis(Message::Fetch(l)))),
-            a11y::Node::new(a11y::Role::Button, l.text("Omgeving laden", "Load surroundings")).disabled(!ready),
+        rows = rows.push(w::button(
+            look,
+            if gis.fetching { l.text("Omgeving wordt opgehaald…", "Fetching the surroundings…") } else { l.text("Omgeving laden", "Load surroundings") },
+            K::Primary,
+            D::Compact,
+            None,
+            ready.then_some(AppMessage::Gis(Message::Fetch(l))),
         ));
         if self.gis_center().is_none() {
             rows = rows.push(note(l.text("Zoek eerst een plaats, of open een model met een georeferentie.", "Search a place first, or open a model with a georeference.").to_string()));
@@ -380,7 +375,7 @@ pub impl App {
             None => {}
         }
         rows = rows.push(note(l.text("Percelen en panden komen van het Kadaster via PDOK (alleen Nederland). De vraag vertelt PDOK welke plek u bekijkt; verder gaat er niets mee.", "Parcels and buildings come from the Dutch land registry through PDOK (the Netherlands only). The request tells PDOK which place you are looking at; nothing else goes along.").to_string()));
-        rows = rows.push(iced::widget::rule::horizontal(1)).push(self.terrain_section(p, l));
+        rows = rows.push(w::divider(look)).push(self.terrain_section(p, l));
         rows.into()
     }
 }
