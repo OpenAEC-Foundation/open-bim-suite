@@ -164,9 +164,13 @@ fn esc_drops_a_pending_letter_only() {
 fn a_command_of_the_modeller_does_not_go_on_in_another_product() {
     use crate::app::Message;
     let mut studio = modelling_studio();
-    for message in [Message::GridTool, Message::Transform(suite_modeller::transform::TransformKind::Move), Message::DimensionTool(true)] {
-        let _ = studio.app.update(message);
-        assert!(studio.app.commands_on().contains(&true));
+    let column = bim_core::Shape::Linear(bim_core::LinearDef { start: glam::DVec3::ZERO, end: glam::DVec3::Z * 3.0, profile: bim_core::ProfileDef::Rectangle { width: 0.3, height: 0.3 }, roll: 0.0, role: Default::default() });
+    let column = studio.app.add_element("Column", None, column).unwrap();
+    for message in [Message::GridTool, Message::Transform(suite_modeller::transform::TransformKind::Move), Message::NoteTool(true)] {
+        // (a move is of what is selected)
+        studio.app.select_modelled(column);
+        let _ = studio.app.update(message.clone());
+        assert!(studio.app.commands_on().contains(&true), "{message:?}");
         studio.set_product(Product::Collaborator);
         assert!(!studio.app.commands_on().contains(&true));
         studio.set_product(Product::Modeller);

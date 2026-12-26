@@ -488,6 +488,8 @@ fn a_bar_spacing_typed_makes_the_bars_once() {
 #[test]
 fn a_name_typed_follows_its_letters() {
     let mut app = wall_selected();
+    // (drawing the wall is a step of its own)
+    app.keep_model_history();
     let name = |app: &App| app.modeller.model.get(ElementId(1)).unwrap().name.clone();
     let was = name(&app);
     for typed in ["F", "Fr", "Fro"] {

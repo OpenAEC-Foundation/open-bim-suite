@@ -954,7 +954,7 @@ fn a_command_begun_ends_the_one_before_it_and_another_view_starts_it_anew() {
     app.modeller.in_modeller = true;
     let on = |app: &App| app.commands_on().iter().filter(|on| **on).count();
     // one after the other: never two that wait for the same click
-    let begin: [Message; 9] = [
+    let begin: [Message; 8] = [
         Message::Transform(TransformKind::Move),
         Message::ModelTool(Some((ModelTool::Wall, "Wall"))),
         Message::DrawTool(Some(DrawKind::Line)),
@@ -963,12 +963,14 @@ fn a_command_begun_ends_the_one_before_it_and_another_view_starts_it_anew() {
         Message::GridTool,
         Message::NoteTool(true),
         Message::Transform(TransformKind::Copy),
-        Message::DimensionTool(true),
     ];
     for (k, message) in begin.into_iter().enumerate() {
         let _ = app.update(message);
         assert_eq!(on(&app), 1, "message {k}: {:?}", app.commands_on());
     }
+    // (a dimension is measured in 3D, and drawn on a plan: either way the copy is over)
+    let _ = app.update(Message::DimensionTool(true));
+    assert_eq!((on(&app), app.measure.tool), (0, Some(crate::measure::Tool::Dimension)));
     let _ = app.update(Message::DimensionTool(false));
     // a wall begun on one storey does not end on the next: the tool stays, its point goes
     let added = app.document.add_level("Level 1", 3.0).unwrap();
