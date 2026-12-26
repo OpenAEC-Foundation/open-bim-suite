@@ -495,7 +495,10 @@ fn own_platform() -> Option<String> {
         SERVED
             .get_or_init(|| {
                 let (page, projects) = (bim_platform::page_beside_program()?, bim_platform::projects_folder()?);
-                bim_platform::serve(page, projects).map_err(|e| eprintln!("the platform's page: {e}")).ok()
+                // (this program does the checks as well, in a process of its own)
+                let checks = std::env::current_exe().ok().filter(|_| cfg!(feature = "validator")).map(bim_platform::by_program);
+                let settings = bim_platform::Settings { checks, ..bim_platform::Settings::new(page, projects) };
+                bim_platform::serve(settings).map_err(|e| eprintln!("the platform's page: {e}")).ok()
             })
             .clone()
     }

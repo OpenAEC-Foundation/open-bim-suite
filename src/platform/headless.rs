@@ -146,3 +146,29 @@ pub(super) fn finish(result: Result<Value, String>) -> ! {
     println!("{value}");
     std::process::exit(status)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The server of the BIM platform has the suite do its checks, and reads the answer and the
+    /// report: what it reads must be what the suite writes.
+    #[test]
+    fn the_platform_reads_what_a_check_says() {
+        let folder = std::env::temp_dir().join(format!("platform-check-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let (report, issues) = (folder.join("report.json"), folder.join("issues.bcfzip"));
+        let model = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test-models/ifc-wall-opening.ifc");
+        let said = execute("validate_ifc", json!({ "path": model, "reports": [report], "issues": issues, "language": "en" }));
+        let out = said.and_then(|said| bim_platform::check_outcome(&said, &report));
+        let packed = std::fs::read(&issues).unwrap_or_default();
+        let _ = std::fs::remove_dir_all(&folder);
+        let out = out.unwrap();
+        let results = out["results"].as_array().unwrap();
+        assert_eq!(results.len() as u64, out["total"].as_u64().unwrap());
+        assert!(!results.is_empty() && results.iter().all(|r| r["name"].is_string() && r["applicable"].is_u64() && ["passed", "failed", "not_checkable"].contains(&r["status"].as_str().unwrap()) && ["error", "warning"].contains(&r["severity"].as_str().unwrap())));
+        assert_eq!(results.iter().filter(|r| r["status"] == "failed").count() as u64, out["failed"].as_u64().unwrap());
+        assert!(results.iter().flat_map(|r| r["findings"].as_array().unwrap()).any(|f| f["entity"].is_string() && f["reason"].is_string()), "{out}");
+        assert!(packed.starts_with(b"PK"));
+    }
+}
