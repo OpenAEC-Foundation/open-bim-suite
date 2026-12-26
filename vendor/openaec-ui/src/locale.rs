@@ -6,7 +6,7 @@ use std::sync::OnceLock;
 /// the application installs ([`install_catalogue`]), and falls back to English where the
 /// catalogue has no text.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum Language { #[default] Dutch, English, German, French, Spanish, Italian, Portuguese, Polish, Swedish, Turkish }
+pub enum Language { #[default] Dutch, English, German, French, Spanish, Italian, Portuguese, Polish, Swedish, Turkish, Hungarian }
 
 /// Finds the text of an English `en` in a language's catalogue.
 pub type Lookup = fn(Language, &'static str) -> Option<&'static str>;
@@ -20,7 +20,7 @@ pub fn install_catalogue(lookup: Lookup) {
 }
 
 impl Language {
-    pub const ALL: [Self; 10] = [Self::Dutch, Self::English, Self::German, Self::French, Self::Spanish, Self::Italian, Self::Portuguese, Self::Polish, Self::Swedish, Self::Turkish];
+    pub const ALL: [Self; 11] = [Self::Dutch, Self::English, Self::German, Self::French, Self::Spanish, Self::Italian, Self::Portuguese, Self::Polish, Self::Swedish, Self::Turkish, Self::Hungarian];
 
     /// The text in this language: `nl` in Dutch, `en` in English, the catalogue's text for `en`
     /// in the others.
@@ -55,6 +55,7 @@ impl Language {
             Self::Polish => "pl",
             Self::Swedish => "sv",
             Self::Turkish => "tr",
+            Self::Hungarian => "hu",
         }
     }
 
@@ -83,6 +84,7 @@ impl std::fmt::Display for Language {
             Self::Polish => "Polski",
             Self::Swedish => "Svenska",
             Self::Turkish => "Türkçe",
+            Self::Hungarian => "Magyar",
         })
     }
 }
