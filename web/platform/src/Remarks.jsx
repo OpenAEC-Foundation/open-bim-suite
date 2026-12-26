@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { writeBcf } from "./bcf.js";
-import { STATUSES, fromMarkups, guid, merged, readIssues, replied, withIssues, worldOf } from "./remarks.js";
+import { readBcf, writeBcf } from "./bcf.js";
+import { download, pickedFile } from "./files.js";
+import { STATUSES, broughtIn, fromBcf, fromMarkups, guid, merged, readIssues, replied, withIssues, worldOf } from "./remarks.js";
 
 // The remarks of the project beside the model: what was written on its drawings (the markups of
 // its PDFs, read into the project file) and at places in the model, each with its replies. A
@@ -90,11 +91,11 @@ export default function Remarks({ project, editable, keep, run: send, ready, sel
     });
     return () => { current = false; };
   }, [ready, pins, issues, placed, open, only]);
-  const goTo = (at) => run("set_camera", { eye: [at[0] + 6, at[1] - 6, at[2] + 6], target: at }).catch(() => null);
+  const goTo = (at, camera) => run("set_camera", camera && !at ? { eye: camera.eye, target: camera.eye.map((v, n) => v + camera.direction[n] * 10) } : { eye: [at[0] + 6, at[1] - 6, at[2] + 6], target: at }).catch(() => null);
   const pick = (issue, k) => {
     setReply("");
     setOpen(open === issue.guid ? null : issue.guid);
-    if (open !== issue.guid && placed[k] && ready) goTo(placed[k]);
+    if (open !== issue.guid && (placed[k] || issue.camera) && ready) goTo(placed[k], issue.camera);
   };
   const change = (id, patch) => save(issues.map((i) => (i.guid === id ? { ...i, ...patch } : i)));
   // the middle of what is selected, and the element it is
@@ -139,6 +140,17 @@ export default function Remarks({ project, editable, keep, run: send, ready, sel
     if (found > 0 && !(await save(next, "the remarks read from documents"))) return;
     onSaid(`${found} new remarks read from ${paths.length} document${paths.length === 1 ? "" : "s"}${failed ? `; ${failed} could not be read` : ""}.`);
   };
+  const takeBcf = async (file) => {
+    try {
+      const topics = await readBcf(await file.arrayBuffer());
+      for (const t of topics) if (t.picture) URL.revokeObjectURL(t.picture);
+      const { issues: next, added, updated } = broughtIn(issues, fromBcf(topics));
+      if (added + updated > 0 && !(await save(next, `the topics of ${file.name}`))) return;
+      onSaid(`${file.name}: ${added} new remarks, ${updated} brought up to date, ${topics.length} topics read.`);
+    } catch (e) {
+      onNote(`${file.name} could not be read: ${e.message ?? e}`);
+    }
+  };
   const pdfs = project.links.filter((l) => /[.]pdf$/i.test(l.path));
   const latest = (l) => l.revisions.at(-1)?.path ?? l.path;
   const withRemarks = [...new Set(issues.map((i) => i.document).filter(Boolean))];
@@ -179,13 +191,17 @@ export default function Remarks({ project, editable, keep, run: send, ready, sel
           title="Hands the remarks that are listed as a BCF file (bcfzip), for the checking and modelling programs that read BCF: each with its replies, its place in the model and its elements"
           onClick={() => {
             const listed = issues.map((i, k) => ({ ...i, at: placed[k] })).filter((i) => only === "" || (only === "model" ? !i.document : i.document === only));
-            const url = URL.createObjectURL(new Blob([writeBcf(listed, `${project.number} ${project.name}`.trim())], { type: "application/octet-stream" }));
-            Object.assign(document.createElement("a"), { href: url, download: `${project.number || project.id} remarks.bcfzip` }).click();
-            setTimeout(() => URL.revokeObjectURL(url), 10000);
+            download(`${project.number || project.id} remarks.bcfzip`, writeBcf(listed, `${project.number} ${project.name}`.trim()), "application/octet-stream");
           }}
         >
           Download as BCF
         </button>
+        {editable && (
+          <label className="tree-link" title="Takes the topics of a BCF file (bcfzip) into the project as remarks. A topic that is here already gets its status and its new replies.">
+            Read a BCF file…
+            <input type="file" accept=".bcf,.bcfzip" aria-label="Read a BCF file" onChange={(e) => pickedFile(e, takeBcf)} />
+          </label>
+        )}
       </div>
       {editable && (
         <div className="remarks-new">
@@ -201,7 +217,7 @@ export default function Remarks({ project, editable, keep, run: send, ready, sel
           const doc = documents.get(i.document);
           return (
             <li key={i.guid} className={open === i.guid ? "remark on" : "remark"}>
-              <button onClick={() => pick(i, k)} aria-expanded={open === i.guid} title={placed[k] ? "Goes to this remark in the model" : "This remark has no place in the model yet"}>
+              <button onClick={() => pick(i, k)} aria-expanded={open === i.guid} title={placed[k] || i.camera ? "Goes to this remark in the model" : "This remark has no place in the model yet"}>
                 <span className={`remark-no ${STATUS_CLASS[i.status] ?? "open"}${placed[k] ? " placed" : ""}`}>{k + 1}</span>
                 <span className="name">{i.title || "(no text)"}</span>
                 {i.comments.length > 0 && <span className="count">{i.comments.length}</span>}
@@ -231,7 +247,7 @@ export default function Remarks({ project, editable, keep, run: send, ready, sel
                     </>
                   )}
                   <div className="remark-row">
-                    {placed[k] && <button onClick={() => goTo(placed[k])}>Go to</button>}
+                    {(placed[k] || i.camera) && <button onClick={() => goTo(placed[k], i.camera)}>Go to</button>}
                     {editable && (
                       <button onClick={() => place(i)} title="Puts this remark at the middle of the element that is selected in the model">
                         {i.world ? "Move to the selection" : "Put at the selection"}
