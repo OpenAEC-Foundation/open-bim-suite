@@ -2,13 +2,13 @@
 //! curtain walls to take are filtered, counted and selected, and taking them over as a model of
 //! their own beside the files they came from.
 
-use crate::app::{App, Message as AppMessage, SideTab, Status, FONT_BOLD};
+use crate::app::{App, Message as AppMessage, SideTab, Status};
 use crate::model::{ElementKey, Model};
 use crate::selection::Pickable;
 use crate::theme::Palette;
 use iced::widget::text::Wrapping;
-use iced::widget::{button, checkbox, column, row, text, text_input};
-use iced::{Center, Element, Length};
+use iced::widget::{column, row};
+use iced::Element;
 use openaec_ui::Language;
 use std::sync::Arc;
 use suite_domain::scene::frame_candidate::{frames_model, FrameCandidate};
@@ -183,19 +183,15 @@ impl App {
 
     /// The Frames tab of the right pane.
     pub fn frames_tab(&self, p: Palette, l: Language) -> Element<'static, AppMessage> {
-        let section = |title: &str| text(title.to_uppercase()).size(11).font(FONT_BOLD).color(p.group_label);
-        let note = |words: String| text(words).size(11).color(p.text_muted).wrapping(Wrapping::WordOrGlyph);
+        use openaec_ui::design::widgets::{self as w, ButtonKind as K, Density as D};
+        let look = p.look;
         let panel = &self.frames;
         let send = |m: Message| AppMessage::Frames(m);
-        let kind = |label: &'static str, kind: FrameKind, on: bool| checkbox(on).label(label).size(14).text_size(12).on_toggle(move |on| AppMessage::Frames(Message::Kind(kind, on)));
-        let input = |hint: &str, value: &str, field: Field| text_input(hint, value).on_input(move |typed| AppMessage::Frames(Message::Typed(field, typed))).size(12).padding([3, 6]);
-        let labelled = |label: &'static str, value: &str, field: Field| {
-            row![text(label).size(12).color(p.text_secondary).width(Length::Fixed(96.0)), openaec_ui::design::a11y::named(input("", value, field), openaec_ui::design::a11y::Role::Label, label)].spacing(4).align_y(Center)
-        };
-        let range = |label: &'static str, from: &str, to: &str, fields: (Field, Field)| {
-            row![text(label).size(12).color(p.text_secondary).width(Length::Fixed(96.0)), input("min", from, fields.0), input("max", to, fields.1)].spacing(4).align_y(Center)
-        };
-        let mut rows = column![section(l.text("Kozijnen", "Frames"))].spacing(6);
+        let kind = |label: &'static str, kind: FrameKind, on: bool| w::checkbox(look, label, on, Some(move |on| AppMessage::Frames(Message::Kind(kind, on))));
+        let input = |hint: &'static str, value: &str, field: Field| w::text_field(look, hint, value, Some(move |typed| AppMessage::Frames(Message::Typed(field, typed))), D::Compact, None);
+        let labelled = |label: &'static str, value: &str, field: Field| w::property_row(look, label, input("", value, field));
+        let range = |label: &'static str, from: &str, to: &str, fields: (Field, Field)| w::property_row(look, label, row![input("min", from, fields.0), input("max", to, fields.1)].spacing(4).into());
+        let mut rows = column![w::mono_label(look, l.text("Kozijnen", "Frames"))].spacing(6);
         rows = rows
             .push(kind(l.text("Ramen", "Windows"), FrameKind::Window, panel.windows))
             .push(kind(l.text("Deuren", "Doors"), FrameKind::Door, panel.doors))
@@ -207,19 +203,20 @@ impl App {
             .push(labelled(l.text("Waarde", "Value"), &panel.value, Field::Value))
             .push(range(l.text("Breedte (mm)", "Width (mm)"), &panel.width.0, &panel.width.1, (Field::WidthFrom, Field::WidthTo)))
             .push(range(l.text("Hoogte (mm)", "Height (mm)"), &panel.height.0, &panel.height.1, (Field::HeightFrom, Field::HeightTo)))
-            .push(note(l.text("Jokertekens: * en ?, | voor of", "Wildcards: * and ?, | for or").to_string()));
+            .push(w::secondary(look, l.text("Jokertekens: * en ?, | voor of", "Wildcards: * and ?, | for or")).wrapping(Wrapping::WordOrGlyph));
         let ready = self.model.is_some();
         let found = panel.found.filter(|_| ready);
         if let Some(found) = found {
-            rows = rows.push(text(format!("{found} {}", l.text("kozijnen gevonden", "frames found"))).size(12).color(p.text));
+            rows = rows.push(w::body(look, format!("{found} {}", l.text("kozijnen gevonden", "frames found"))));
         }
+        // taking over is what the tab is for; selecting shows first what would be taken
         let some = found.is_none_or(|n| n > 0) && ready;
         rows = rows.push(
             row![
-                button(text(l.text("Selecteren", "Select")).size(12)).padding([4, 12]).style(move |_, s| p.primary_button(s)).on_press_maybe(some.then(|| send(Message::Select))),
-                button(text(l.text("Kozijnen overnemen", "Take frames over")).size(12)).padding([4, 12]).style(move |_, s| p.primary_button(s)).on_press_maybe(some.then(|| send(Message::TakeOver))),
+                w::button(look, l.text("Selecteren", "Select"), K::Secondary, D::Compact, None, some.then(|| send(Message::Select))),
+                w::button(look, l.text("Kozijnen overnemen", "Take frames over"), K::Primary, D::Compact, None, some.then(|| send(Message::TakeOver))),
             ]
-            .spacing(4),
+            .spacing(6),
         );
         rows.into()
     }

@@ -35,12 +35,13 @@ impl ThemeKind {
 
     pub fn palette(self) -> Palette {
         use openaec_ui::design::tokens::ThemeId;
-        let theme = match self {
+        let id = match self {
             Self::Light => ThemeId::Light,
             Self::Forge | Self::Night => ThemeId::Dark,
             Self::Blueprint => ThemeId::Blueprint,
             Self::Contrast => ThemeId::HighContrastDark,
-        }.tokens();
+        };
+        let theme = id.tokens();
         let c = theme.color;
         let mut grid_minor = c.workspace_text;
         grid_minor.a = if theme.high_contrast { 0.18 } else { 0.07 };
@@ -53,6 +54,7 @@ impl ThemeKind {
             hover: c.hover, active: c.selected, group_label: c.text_secondary,
             status_bg: c.statusbar, status_text: c.statusbar_text,
             viewport: c.workspace, grid_minor, grid_major, dark: theme.dark,
+            look: openaec_ui::design::Look::new(id, openaec_ui::design::WorkspaceSetting::Theme, openaec_ui::design::StatusbarSetting::Theme),
         }
     }
 
@@ -96,6 +98,9 @@ pub struct Palette {
     pub grid_minor: Color,
     pub grid_major: Color,
     pub dark: bool,
+    /// The look of the design system these colours were taken from, with the text size that is
+    /// set: a panel drawn with this palette builds its controls from the design system with it.
+    pub look: openaec_ui::design::Look,
 }
 
 pub const fn hex(v: u32) -> Color {

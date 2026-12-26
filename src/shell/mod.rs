@@ -102,6 +102,7 @@ pub fn palette(look: Look) -> Palette {
         group_label: c.text_secondary,
         status_bg: c.statusbar,
         status_text: c.statusbar_text,
+        look,
         ..kind
     }
 }

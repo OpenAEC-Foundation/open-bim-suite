@@ -18,7 +18,8 @@ languages too. To update, copy the crate again from Blueprint, run its
 `scripts/check_portable_ui.py` there first, and reapply the local changes. Preserve the accessible
 button and menu adapters in `src/design/a11y/`, the corresponding operations
 in `a11y.rs`, the localized title bar in `chrome.rs`, and the named select and the document tabs
-whose title stays on one line in `widgets.rs`. The desktop GUI commands
+whose title stays on one line in `widgets.rs`, and the text field there that copies its placeholder
+and value (it does not borrow them, so a pane kept between draws can use it). The desktop GUI commands
 and the suite smoke test depend on these adapters.
 Licenses: see `openaec-ui/LICENSE.md` and `openaec-ui/NOTICE.md`.
 

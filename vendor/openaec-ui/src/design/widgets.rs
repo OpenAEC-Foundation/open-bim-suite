@@ -417,8 +417,8 @@ fn input_style(look: Look, status: text_input::Status, invalid: bool) -> text_in
 /// Without `on_input` the field is disabled.
 pub fn text_field<'a, M: Clone + 'a>(
     look: Look,
-    placeholder: &'a str,
-    value: &'a str,
+    placeholder: &str,
+    value: &str,
     on_input: Option<impl Fn(String) -> M + 'a>,
     density: Density,
     error: Option<&'a str>,
@@ -427,10 +427,12 @@ pub fn text_field<'a, M: Clone + 'a>(
 }
 
 /// A text field in another font, such as `fonts::NUMBERS` for number fields.
+/// The placeholder and the value are copied, so the field does not hold on to them: a pane that
+/// is kept between draws can show a value of the state it was made from.
 pub fn text_field_in<'a, M: Clone + 'a>(
     look: Look,
-    placeholder: &'a str,
-    value: &'a str,
+    placeholder: &str,
+    value: &str,
     on_input: Option<impl Fn(String) -> M + 'a>,
     density: Density,
     error: Option<&'a str>,
