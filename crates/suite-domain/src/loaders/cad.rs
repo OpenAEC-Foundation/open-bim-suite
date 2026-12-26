@@ -79,7 +79,12 @@ fn read(data: Vec<u8>) -> Result<CadDocument, String> {
         // a drawing with a record the reader stumbles over is read again without that record
         return DwgReader::from_stream(Cursor::new(&data[..])).read()
             .or_else(|_| DwgReader::from_stream_with_options(Cursor::new(&data[..]), acadrust::DwgReadOptions::failsafe()).read())
-            .map_err(|error| refused(&data, &error.to_string()));
+            .map_err(|error| refused(&data, &error.to_string()))
+            // (of a version it does not know the reader may find nothing and say nothing)
+            .and_then(|drawing| {
+                let known = VERSIONS.iter().any(|(name, _)| data.starts_with(name.as_bytes()));
+                if known || drawing.model_space_entities().next().is_some() { Ok(drawing) } else { Err(refused(&data, "nothing was found in it")) }
+            });
     }
     // (the reader keeps what it reads from)
     let data: std::sync::Arc<[u8]> = data.into();
@@ -380,7 +385,7 @@ impl Builder<'_> {
         for (face, color) in faces {
             let points = face.into_iter().map(|p| parent.transform.transform_point3(DVec3::new(p.x, p.y, p.z)) * self.scale).collect::<Vec<_>>();
             if points.iter().any(|p| !p.is_finite()) { return Err("DWG/DXF: non-finite vertex".into()); }
-            facets.extend(triangulate(&points)?.into_iter().map(|corners| Facet { corners, normals: None, color }));
+            facets.extend(triangulate(points).into_iter().map(|corners| Facet { corners, normals: None, color }));
         }
         self.facets(facets, entity, common, layer_name, hidden, &parent.transform, "Polygon geometry")
     }
@@ -599,28 +604,10 @@ fn resolve_color(color: Color, layer: Option<Color>) -> [u8; 4] {
     [r, g, b, 255]
 }
 
-fn triangulate(points: &[DVec3]) -> Result<Vec<[DVec3; 3]>, String> {
-    let mut points = points.to_vec();
+fn triangulate(mut points: Vec<DVec3>) -> Vec<[DVec3; 3]> {
     points.dedup();
     if points.len() > 1 && points.first() == points.last() { points.pop(); }
-    if points.len() < 3 { return Ok(Vec::new()); }
-    if points.len() == 3 { return Ok(vec![[points[0], points[1], points[2]]]); }
-    // Project in double precision relative to the first corner, before narrowing to GPU floats.
-    let origin = points[0];
-    let normal = (0..points.len()).fold(DVec3::ZERO, |sum, i| sum + (points[i] - origin).cross(points[(i + 1) % points.len()] - origin));
-    if normal.length_squared() <= 1e-24 { return Ok(Vec::new()); }
-    let axis = if normal.x.abs() >= normal.y.abs() && normal.x.abs() >= normal.z.abs() { 0 }
-        else if normal.y.abs() >= normal.z.abs() { 1 } else { 2 };
-    let coords = points.iter().flat_map(|p| {
-        let p = *p - origin;
-        match axis { 0 => [p.y, p.z], 1 => [p.x, p.z], _ => [p.x, p.y] }
-    }).collect::<Vec<_>>();
-    let indices = earcutr::earcut(&coords, &[], 2).map_err(|error| format!("DWG/DXF: cannot triangulate mesh face: {error}"))?;
-    Ok(indices.chunks_exact(3).map(|t| {
-        let mut triangle = [points[t[0]], points[t[1]], points[t[2]]];
-        if (triangle[1] - triangle[0]).cross(triangle[2] - triangle[0]).dot(normal) < 0.0 { triangle.swap(1, 2); }
-        triangle
-    }).collect())
+    super::polygon::triangles(&points).into_iter().map(|t| t.map(|k| points[k])).collect()
 }
 
 pub fn metres_per_unit(unit: i16) -> f64 {
