@@ -81,6 +81,10 @@ fn mesh_file(robot: &Source, path: std::path::PathBuf) -> Result<(Vec<Layer>, bo
     }
     let file = Source::File(path);
     let loader = super::loader_for(&file)?;
+    // a robot that names itself as one of its meshes would be read without end
+    if loader.name() == "URDF" {
+        return Err("a robot, not a mesh".into());
+    }
     Ok((loader.load(&file)?, loader.source_y_up()))
 }
 

@@ -6,12 +6,12 @@
 //! order of precedence (colour formulas are not evaluated). Units from the file, converted to
 //! metres; Z up. Curved triangle edges, textures and composite materials are not read.
 
+use super::bounds::{self, Placed};
 use super::{Loader, Source, DEFAULT_COLOR};
 use crate::model::Layer;
 use glam::{Mat4, Vec3};
 use roxmltree::{Document, Node};
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::io::Read;
 
 pub struct AmfLoader;
 
@@ -36,9 +36,8 @@ impl Loader for AmfLoader {
                 .or_else(|| names.iter().find(|n| !n.ends_with('/')))
                 .ok_or("AMF: empty zip archive")?
                 .clone();
-            let mut text = String::new();
-            archive.by_name(&name).map_err(|e| format!("AMF: {e}"))?.read_to_string(&mut text).map_err(|e| format!("AMF: {name}: {e}"))?;
-            text
+            let document = bounds::unzip(archive.by_name(&name).map_err(|e| format!("AMF: {e}"))?, "AMF")?;
+            String::from_utf8_lossy(&document).into_owned()
         } else {
             String::from_utf8_lossy(&data).into_owned()
         };
@@ -158,7 +157,7 @@ fn read(text: &str) -> Result<Vec<Layer>, String> {
         }
         constellations.insert(c.attribute("id").unwrap_or(""), instances);
     }
-    let mut out = Out { layers: BTreeMap::new(), next_id: 0 };
+    let mut out = Out { layers: BTreeMap::new(), next_id: 0, placed: Placed::default() };
     let world = Mat4::from_scale(Vec3::splat(scale));
     // the constellations no other one places, then the objects no constellation places
     let mut roots: Vec<&str> = root
@@ -171,6 +170,9 @@ fn read(text: &str) -> Result<Vec<Layer>, String> {
     for id in roots {
         out.place(id, world, &objects, &constellations, 0);
     }
+    if out.placed.too_many() {
+        return Err(Placed::refusal("AMF"));
+    }
     let layers: Vec<Layer> = out.layers.into_values().filter(|l| !l.indices.is_empty()).collect();
     if layers.is_empty() {
         return Err("AMF: no triangles".into());
@@ -181,11 +183,12 @@ fn read(text: &str) -> Result<Vec<Layer>, String> {
 struct Out {
     layers: BTreeMap<String, Layer>,
     next_id: u64,
+    placed: Placed,
 }
 
 impl Out {
     fn place(&mut self, id: &str, at: Mat4, objects: &HashMap<&str, Object>, constellations: &HashMap<&str, Vec<(&str, Mat4)>>, depth: usize) {
-        if depth > 32 {
+        if depth > 32 || !self.placed.part() {
             return;
         }
         if let Some(instances) = constellations.get(id) {
@@ -194,7 +197,7 @@ impl Out {
             }
             return;
         }
-        let Some(object) = objects.get(id) else { return };
+        let Some(object) = objects.get(id).filter(|o| self.placed.triangles(o.triangles.len())) else { return };
         self.next_id += 1;
         let element = self.next_id;
         let mirrored = at.determinant() < 0.0;
@@ -238,7 +241,7 @@ impl Out {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::loaders::{load_with, Progress};
     use std::sync::Arc;
@@ -246,7 +249,7 @@ mod tests {
     /// A 10 mm triangle object (red PLA volume, one blue triangle) placed twice by a nested
     /// constellation, 20 mm apart and once turned 90° about Z, and a loose object with an object
     /// colour.
-    const AMF: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+    pub(in crate::loaders) const AMF: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <amf unit="millimeter" version="1.1">
   <material id="1"><metadata type="name">PLA red</metadata><color><r>1</r><g>0</g><b>0</b></color></material>
   <object id="0">

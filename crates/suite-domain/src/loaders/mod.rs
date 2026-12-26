@@ -6,6 +6,8 @@
 //! [`registry`]. Additional loaders that live outside this crate are added with
 //! [`add`] before the app starts.
 
+mod bounds;
+
 mod gltf;
 mod placed;
 mod svx;

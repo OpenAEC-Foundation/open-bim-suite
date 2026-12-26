@@ -328,8 +328,9 @@ impl Scene<'_> {
         let mut start = 0usize;
         for (face, &count) in counts.iter().enumerate() {
             let count = count.max(0) as usize;
-            let corners = start..start + count;
-            start += count;
+            let Some(end) = start.checked_add(count) else { break };
+            let corners = start..end;
+            start = end;
             let Some(ids) = indices.get(corners.clone()) else { break };
             let Some(p) = ids.iter().map(|&i| points.get(usize::try_from(i).ok()?).map(|p| world.transform_point3(*p))).collect::<Option<Vec<_>>>() else { continue };
             if count < 3 {
@@ -414,12 +415,12 @@ fn read(stage: &usd::Stage) -> Result<Vec<Layer>, String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     /// A 1 x 1 m quad (Z up, metres) moved up 2 m and rotated 90° about z, bound to a red
     /// preview surface; and a triangle referenced from an abstract class prim, with a display colour.
-    const USDA: &str = r#"#usda 1.0
+    pub(in crate::loaders) const USDA: &str = r#"#usda 1.0
 (
     upAxis = "Z"
     metersPerUnit = 1

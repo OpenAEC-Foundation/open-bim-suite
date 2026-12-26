@@ -5,6 +5,7 @@
 //! effects, textures as the default grey. Units and up axis from `<asset>`; converted to metres,
 //! Z up, flat shaded.
 
+use super::bounds::Placed;
 use super::{Loader, DEFAULT_COLOR, Source};
 use crate::model::Layer;
 use glam::{Mat4, Vec3};
@@ -32,7 +33,7 @@ impl Loader for ColladaLoader {
             return Err("COLLADA: no <COLLADA> root element".into());
         }
         let ids: HashMap<&str, Node> = doc.descendants().filter_map(|n| Some((n.attribute("id")?, n))).collect();
-        let scene = Scene { ids: &ids, layers: BTreeMap::new(), next_id: 1 };
+        let scene = Scene { ids: &ids, layers: BTreeMap::new(), next_id: 1, placed: Placed::default() };
         let visual_scene = child(root, "scene")
             .and_then(|s| child(s, "instance_visual_scene"))
             .and_then(|i| scene.resolve(i.attribute("url")))
@@ -42,6 +43,9 @@ impl Loader for ColladaLoader {
         let world = asset_matrix(root);
         for node in visual_scene.children().filter(|n| n.has_tag_name("node")) {
             scene.node(node, world, None, 0);
+        }
+        if scene.placed.too_many() {
+            return Err(Placed::refusal("COLLADA"));
         }
         Ok(scene.layers.into_values().filter(|l| !l.indices.is_empty()).collect())
     }
@@ -101,6 +105,7 @@ struct Scene<'a, 'i> {
     /// Layers by scene layer or material name.
     layers: BTreeMap<String, Layer>,
     next_id: u64,
+    placed: Placed,
 }
 
 impl<'a, 'i> Scene<'a, 'i> {
@@ -111,7 +116,7 @@ impl<'a, 'i> Scene<'a, 'i> {
 
     fn node(&mut self, node: Node<'a, 'i>, parent: Mat4, layer: Option<&str>, depth: usize) {
         // instance_node may refer back to an ancestor in a broken file
-        if depth > 64 {
+        if depth > 64 || !self.placed.part() {
             return;
         }
         let world = parent * local_matrix(node);
@@ -178,6 +183,9 @@ impl<'a, 'i> Scene<'a, 'i> {
                 // one <p> per polygon; <ph> polygons with holes are left out
                 _ => primitive.children().filter(|n| n.has_tag_name("p")).map(|n| ints(n).len() / stride).collect(),
             };
+            if !self.placed.triangles(p.len() / stride) {
+                return;
+            }
             let (material, rgba) = self.material(instance, primitive.attribute("material"));
             let key = layer.map(str::to_string).unwrap_or_else(|| material.clone());
             let out = self.layers.entry(key.clone()).or_insert_with(|| Layer {
@@ -194,6 +202,8 @@ impl<'a, 'i> Scene<'a, 'i> {
             };
             let mut start = 0;
             for count in counts {
+                // (a polygon that claims more corners than are left has none)
+                let count = if count <= (p.len() / stride).saturating_sub(start) { count } else { break };
                 for k in 1..count.saturating_sub(1) {
                     let Some(mut t) = [start, start + k, start + k + 1].map(corner).into_iter().collect::<Option<Vec<_>>>() else { continue };
                     if mirrored {
@@ -229,7 +239,8 @@ impl<'a, 'i> Scene<'a, 'i> {
     /// The positions of a primitive (xyz), the offset of its vertex index and the stride of `<p>`.
     fn inputs(&self, mesh: Node, primitive: Node) -> Option<(Vec<f32>, usize, usize)> {
         let inputs: Vec<Node> = primitive.children().filter(|n| n.has_tag_name("input")).collect();
-        let offset_of = |n: &Node| n.attribute("offset").and_then(|o| o.parse::<usize>().ok()).unwrap_or(0);
+        // (a corner has a few indices: the vertex, the normal, texture coordinates)
+        let offset_of = |n: &Node| n.attribute("offset").and_then(|o| o.parse::<usize>().ok()).unwrap_or(0).min(1 << 16);
         let stride = inputs.iter().map(|n| offset_of(n) + 1).max()?;
         let vertex = inputs.iter().find(|n| n.attribute("semantic") == Some("VERTEX"))?;
         // VERTEX points to <vertices>, whose POSITION input points to the source
@@ -249,13 +260,13 @@ impl<'a, 'i> Scene<'a, 'i> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use std::sync::Arc;
 
     /// A 1 x 1 inch square (one polylist quad, red material) used twice through a library node,
     /// once on SketchUp tag `Walls`, and a mirrored triangle; Z up, inches.
-    const DAE: &str = r##"<?xml version="1.0" encoding="utf-8"?>
+    pub(in crate::loaders) const DAE: &str = r##"<?xml version="1.0" encoding="utf-8"?>
 <COLLADA xmlns="http://www.collada.org/2005/11/COLLADASchema" version="1.4.1">
   <asset><unit meter="0.0254" name="inch"/><up_axis>Z_UP</up_axis></asset>
   <library_effects>

@@ -8,11 +8,11 @@
 //! shaded. Units and axes from `GlobalSettings`; converted to metres, Z up. Textures, NURBS,
 //! lines, cameras, lights, animations, skinning and blend shapes are not read.
 
+use super::bounds::{self, Placed};
 use super::{Loader, Source, DEFAULT_COLOR};
 use crate::model::Layer;
 use glam::{DMat3, DMat4, DVec3};
 use std::collections::{BTreeMap, HashMap};
-use std::io::Read;
 
 pub struct FbxLoader;
 
@@ -28,8 +28,7 @@ impl Loader for FbxLoader {
     fn load(&self, source: &Source) -> Result<Vec<Layer>, String> {
         let data = source.read()?;
         let nodes = if data.starts_with(b"Kaydara FBX Binary") { parse_binary(&data)? } else { parse_ascii(&data)? };
-        let scene = Scene::new(&nodes)?;
-        Ok(scene.layers())
+        Scene::new(&nodes)?.layers()
     }
 }
 
@@ -95,6 +94,15 @@ impl Node {
             }
         }
         out
+    }
+
+    /// How many numbers the node has.
+    fn count(&self) -> usize {
+        self.props.iter().map(|p| match p {
+            Prop::Floats(v) => v.len(),
+            Prop::Ints(v) => v.len(),
+            _ => 1,
+        }).sum()
     }
 
     fn ints(&self) -> Vec<i64> {
@@ -186,7 +194,7 @@ impl Reader<'_> {
     /// A record header field: u32, or u64 in 7.5 and later.
     fn offset(&mut self) -> Result<usize, String> {
         if self.wide {
-            Ok(u64::from_le_bytes(self.bytes(8)?.try_into().unwrap()) as usize)
+            usize::try_from(u64::from_le_bytes(self.bytes(8)?.try_into().unwrap())).map_err(|_| "FBX: broken node record".to_string())
         } else {
             Ok(self.u32()? as usize)
         }
@@ -208,7 +216,8 @@ impl Reader<'_> {
             if record_end == 0 {
                 break;
             }
-            if record_end <= start || record_end > self.data.len() {
+            // (a record that ran on past its list would have what follows read again and again)
+            if record_end <= start || record_end > end {
                 return Err(format!("FBX: broken node record at byte {start}"));
             }
             let name = String::from_utf8_lossy(self.bytes(name_length)?).into_owned();
@@ -257,9 +266,7 @@ impl Reader<'_> {
                 };
                 let wanted = count.checked_mul(size).ok_or("FBX: array too large")?;
                 let raw: std::borrow::Cow<[u8]> = if encoding == 1 {
-                    let mut out = Vec::with_capacity(wanted.min(1 << 30));
-                    flate2::read::ZlibDecoder::new(packed).take(wanted as u64).read_to_end(&mut out).map_err(|e| format!("FBX: compressed array: {e}"))?;
-                    out.into()
+                    bounds::unpack_at_most(flate2::read::ZlibDecoder::new(packed), packed.len() as u64, wanted as u64, "FBX: compressed array")?.into()
                 } else {
                     packed.into()
                 };
@@ -489,9 +496,10 @@ impl<'a> Scene<'a> {
         m
     }
 
-    fn layers(&self) -> Vec<Layer> {
+    fn layers(&self) -> Result<Vec<Layer>, String> {
         let mut out = Output::default();
         let mut memo = HashMap::new();
+        let mut placed = Placed::default();
         let mut next_id = 1;
         for id in &self.order {
             let object = &self.objects[id];
@@ -519,10 +527,14 @@ impl<'a> Scene<'a> {
             let props = serde_json::Value::Object(props).to_string();
             let mut written = false;
             for mesh in meshes {
+                // (models may share a mesh)
+                if !placed.triangles(mesh.child("PolygonVertexIndex").map_or(0, Node::count)) {
+                    return Err(Placed::refusal("FBX"));
+                }
                 written |= out.mesh(mesh, world, &materials, element, (!written).then_some(&props));
             }
         }
-        out.layers.into_values().collect()
+        Ok(out.layers.into_values().collect())
     }
 }
 
@@ -650,6 +662,12 @@ impl LayerElement {
     }
 }
 
+/// The three numbers at place `k` of a list of triples.
+fn triple(values: &[f64], k: usize) -> Option<&[f64]> {
+    let at = k.checked_mul(3)?;
+    values.get(at..at.checked_add(3)?)
+}
+
 #[derive(Default)]
 struct Output {
     /// Layers by material name.
@@ -668,10 +686,11 @@ impl Output {
         let mirrored = world.determinant() < 0.0;
         // polygons (first corner, corner count) per material index
         let mut polygons: BTreeMap<usize, Vec<(usize, usize, usize)>> = BTreeMap::new();
-        let mut start = 0;
+        let (mut start, mut count) = (0, 0);
         for (k, &c) in corners.iter().enumerate() {
             if c < 0 {
-                let polygon = polygons.values().map(Vec::len).sum::<usize>();
+                let polygon = count;
+                count += 1;
                 let m = match &material {
                     Some((mapping, values)) if mapping == "ByPolygon" => values.get(polygon).copied().unwrap_or(0),
                     Some((_, values)) => values.first().copied().unwrap_or(0),
@@ -682,8 +701,8 @@ impl Output {
             }
         }
         let point = |c: i64| -> Option<DVec3> {
-            let v = if c < 0 { !c } else { c } as usize;
-            Some(DVec3::new(*vertices.get(3 * v)?, *vertices.get(3 * v + 1)?, *vertices.get(3 * v + 2)?))
+            let v = triple(&vertices, if c < 0 { !c } else { c } as usize)?;
+            Some(DVec3::from_slice(v))
         };
         let mut drawn = false;
         let mut props = props;
@@ -709,9 +728,8 @@ impl Output {
                     let vertex = if corners[k] < 0 { !corners[k] } else { corners[k] } as usize;
                     let n = normals
                         .as_ref()
-                        .and_then(|e| e.slot(k, polygon, vertex))
-                        .and_then(|s| Some(DVec3::new(*normals.as_ref()?.values.get(3 * s)?, *normals.as_ref()?.values.get(3 * s + 1)?, *normals.as_ref()?.values.get(3 * s + 2)?)))
-                        .map(|n| (normal_matrix * n).normalize_or_zero())
+                        .and_then(|e| triple(&e.values, e.slot(k, polygon, vertex)?))
+                        .map(|n| (normal_matrix * DVec3::from_slice(n)).normalize_or_zero())
                         .filter(|n| *n != DVec3::ZERO)
                         .unwrap_or(flat);
                     layer.positions.extend(p.to_array().map(|v| v as f32));
@@ -736,14 +754,14 @@ impl Output {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use std::io::Write;
     use std::sync::Arc;
 
     /// A unit quad (cm, Y up) in a model moved 100 cm along x, under a parent rotated 90° about
     /// y; one red material; a second model instances the same geometry, without material.
-    const ASCII: &str = r#"; FBX 7.4.0 project file
+    pub(in crate::loaders) const ASCII: &str = r#"; FBX 7.4.0 project file
 FBXHeaderExtension:  {
 	FBXHeaderVersion: 1003
 }
