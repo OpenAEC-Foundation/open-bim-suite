@@ -235,7 +235,14 @@ fn seeds() -> Vec<Seed> {
     let corner = |x: f64, y: f64| acadrust::Vector3::new(x, y, 0.0);
     drawing.add_entity(acadrust::EntityType::Face3D(acadrust::entities::Face3D::new(corner(0., 0.), corner(1000., 0.), corner(1000., 1000.), corner(0., 1000.)))).unwrap();
     drawing.add_entity(acadrust::EntityType::Line(acadrust::Line::from_coords(0., 0., 0., 3000., 0., 0.))).unwrap();
+    let mut solid = acadrust::entities::Solid3D::new();
+    solid.set_sat_document(&acadrust::entities::acis::primitives::build_cylinder([0.0; 3], 500.0, 2000.0));
+    drawing.add_entity(acadrust::EntityType::Solid3D(solid)).unwrap();
     all.push(seed("part.dwg", acadrust::DwgWriter::write_to_vec(&drawing).unwrap()));
+    let mut text = Vec::new();
+    acadrust::DxfWriter::new(&drawing).write_to_writer(&mut text).unwrap();
+    all.push(seed("solid.dxf", text));
+    all.push(seed("model.smc", coordination()));
     all.extend(traps());
     if let Some(folder) = std::env::var_os("DAMAGE_FILES") {
         let mut paths: Vec<_> = std::fs::read_dir(folder).unwrap().flatten().map(|e| e.path()).filter(|p| p.is_file()).collect();
@@ -270,6 +277,38 @@ fn freecad() -> Vec<u8> {
         <Object name="Shape"><Properties><Property name="Shape"><Part file="Shape.brp"/></Property></Properties></Object>
         <Object name="Mesh"><Properties><Property name="Mesh"><Mesh file="Mesh.bms"/></Property></Properties></Object></ObjectData></Document>"#;
     zip(&[("Document.xml", document.as_bytes()), ("Shape.brp", brep.as_bytes()), ("Mesh.bms", &mesh)])
+}
+
+fn java_text(text: &str) -> Vec<u8> {
+    [&(text.len() as u16).to_be_bytes()[..], text.as_bytes()].concat()
+}
+
+/// A class of a Java object stream: its flags, its fields and the class it is derived from.
+fn java_class(name: &str, flags: u8, fields: &[(u8, &str)], parent: Option<Vec<u8>>) -> Vec<u8> {
+    let mut out = [&[0x72][..], &java_text(name), &[0; 8], &[flags], &(fields.len() as u16).to_be_bytes()].concat();
+    for (kind, field) in fields {
+        out.push(*kind);
+        out.extend(java_text(field));
+        if matches!(kind, b'L' | b'[') {
+            out.push(0x74);
+            out.extend(java_text("Lx;"));
+        }
+    }
+    out.push(0x78);
+    out.extend(parent.unwrap_or(vec![0x70]));
+    out
+}
+
+/// A coordination file: a model with a wall that is one triangle.
+fn coordination() -> Vec<u8> {
+    let array = |class: &str, count: u32, items: Vec<u8>| [&[0x75][..], &java_class(class, 2, &[], None), &count.to_be_bytes(), &items].concat();
+    let corners = array("[F", 9, [0f32, 0., 0., 1000., 0., 0., 0., 1000., 0.].iter().flat_map(|v| v.to_be_bytes()).collect());
+    let one = |value: i32| array("[I", 1, value.to_be_bytes().to_vec());
+    let shape = [&[0x73][..], &java_class("x.BoundaryRepresentation", 2, &[(b'[', "vertices"), (b'[', "strips"), (b'[', "contours")], None), &corners, &one(3), &one(1)].concat();
+    let entity = java_class("x.Entity", 2, &[(b'I', "id"), (b'L', "children")], None);
+    let wall = [&[0x73][..], &java_class("x.SEntity", 2, &[(b'L', "label")], Some(entity)), &[0, 0, 0, 7], &array("[Lx.GEntity;", 1, shape), &[0x74], &java_text("Wall")].concat();
+    let model = [&[0x73][..], &java_class("x.Model", 3, &[(b'L', "serializedResource")], None), &[0x74], &java_text("house.ifc"), &wall, &[0x78]].concat();
+    [&[0xac, 0xed, 0, 5][..], &model].concat()
 }
 
 /// Files made to trap a reader.
@@ -308,6 +347,12 @@ fn traps() -> Vec<Seed> {
     all.push(trap("deep.fbx", format!("; FBX 7.4.0 project file\n{}", "Objects:  {\n".repeat(DEEP))));
     all.push(trap("deep.wrl", format!("#VRML V2.0 utf8\n{}", "Group { children [ ".repeat(DEEP))));
     all.push(trap("deep.stp", format!("ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\nENDSEC;\nDATA;\n#1=A({}{});\nENDSEC;\nEND-ISO-10303-21;\n", "(".repeat(DEEP), ")".repeat(DEEP))));
+    // Java objects within each other, and arrays that say they hold billions
+    let link = java_class("x.Link", 2, &[(b'L', "next")], None);
+    all.push(trap("deep.smc", [&[0xac, 0xed, 0, 5, 0x73][..], &link, &[0x73, 0x71, 0, 0x7e, 0, 0].repeat(1_200_000)].concat()));
+    let classes: Vec<u8> = (0..2_000).flat_map(|_| { let mut one = java_class("x.A", 2, &[], None); one.pop(); one }).collect();
+    all.push(trap("long.smc", [&[0xac, 0xed, 0, 5, 0x76][..], &classes, &[0x70]].concat()));
+    all.push(trap("many.smc", [&[0xac, 0xed, 0, 5, 0x75][..], &java_class("[F", 2, &[], None), &[0x7f; 40]].concat()));
     // a part that holds the one before it twice, and one that holds itself
     let shape = "Shape { geometry Box { size 1 1 1 } }";
     let mut wrl = format!("#VRML V2.0 utf8\nDEF A0 {shape}\n");

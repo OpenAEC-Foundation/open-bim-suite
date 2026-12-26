@@ -78,6 +78,10 @@ pub fn sources(d: &Data) -> HashMap<u32, u32> {
 
 /// Makes the triangles of shapes. One per thread: what it works out of the file (where
 /// coordinate systems stand, how heavy shapes are) it keeps for itself.
+/// The most shapes one element is followed through: shapes may be shared, so a few of them within
+/// each other can stand for more than can be drawn.
+const MOST_SHAPES: u32 = 2_000_000;
+
 pub struct Shapes<'a> {
     d: &'a Data,
     world: HashMap<u32, DMat4>,
@@ -85,6 +89,8 @@ pub struct Shapes<'a> {
     source: &'a HashMap<u32, u32>,
     /// How many triangles a shape comes to, about, once worked out.
     heavy: HashMap<u32, u32>,
+    /// The shapes followed for the element being made.
+    followed: u32,
     /// Shapes left out: mapped ones without a form, and shapes cut by another, drawn uncut.
     pub formless: usize,
     pub uncut: usize,
@@ -92,14 +98,14 @@ pub struct Shapes<'a> {
 
 impl<'a> Shapes<'a> {
     pub fn new(d: &'a Data, source: &'a HashMap<u32, u32>) -> Self {
-        Shapes { d, world: HashMap::new(), source, heavy: HashMap::new(), formless: 0, uncut: 0 }
+        Shapes { d, world: HashMap::new(), source, heavy: HashMap::new(), followed: 0, formless: 0, uncut: 0 }
     }
 
     /// About how many triangles an element's shapes come to, without making them: enough to
     /// choose which models fit.
     pub fn weight(&mut self, e: &Elem) -> usize {
         let d = self.d;
-        d.list(e.children).iter().map(|child| if let V::Geo(k) = *child { self.weigh(k, 0) as usize } else { 0 }).sum()
+        d.list(e.children).iter().map(|child| if let V::Geo(k) = *child { self.weigh(k, 0) as usize } else { 0 }).fold(0, usize::saturating_add)
     }
 
     fn weigh(&mut self, k: u32, depth: u32) -> u32 {
@@ -116,14 +122,14 @@ impl<'a> Shapes<'a> {
             (V::I32s(sizes), per_face) => {
                 let corners: i64 = d.i32s[sizes as usize].iter().map(|n| *n as i64).sum();
                 let count = if let V::I32s(c) = per_face { d.i32s[c as usize].len() } else { d.i32s[sizes as usize].len() };
-                (corners - 2 * count as i64).max(0) as u32
+                (corners - 2 * count as i64).clamp(0, i64::from(u32::MAX)) as u32
             }
             _ => 0,
         };
         let weight = match g.kind {
             GeoKind::Brep => faces(g.slots),
             GeoKind::Multi if matches!(g.slots[0], V::F32s(n) if !d.f32s[n as usize].is_empty()) => faces(g.slots),
-            GeoKind::Multi => d.list(g.slots[4]).iter().map(|item| if let V::Geo(inner) = *item { self.weigh(inner, depth + 1) } else { 0 }).sum(),
+            GeoKind::Multi => d.list(g.slots[4]).iter().map(|item| if let V::Geo(inner) = *item { self.weigh(inner, depth + 1) } else { 0 }).fold(0, u32::saturating_add),
             GeoKind::Mapped => self.source.get(&k).copied().map_or(0, |from| self.weigh(from, depth + 1)),
             GeoKind::Extrusion => {
                 // two ends and a side per corner of the profile
@@ -135,9 +141,13 @@ impl<'a> Shapes<'a> {
                     }
                     _ => 0,
                 };
-                corners as u32 * 4
+                u32::try_from(corners).unwrap_or(u32::MAX).saturating_mul(4)
             }
-            GeoKind::Csg => if let V::Geo(first) = g.slots[0] { self.weigh(first, depth + 1) } else { 0 },
+            GeoKind::Csg => {
+                let mut part = |v: V| if let V::Geo(k) = v { self.weigh(k, depth + 1) } else { 0 };
+                // (of two that are joined both are drawn)
+                part(g.slots[0]).saturating_add(if g.slots[3] == V::Int(1) { part(g.slots[1]) } else { 0 })
+            }
             GeoKind::Halfspace | GeoKind::Other => 0,
         };
         self.heavy.insert(k, weight);
@@ -207,6 +217,7 @@ impl<'a> Shapes<'a> {
 
     /// The triangles of an element's shapes.
     pub fn element(&mut self, e: &Elem, out: &mut Mesh) {
+        self.followed = 0;
         for child in self.d.list(e.children) {
             if let V::Geo(k) = *child {
                 let at = self.place(V::Geo(k), 0);
@@ -217,9 +228,10 @@ impl<'a> Shapes<'a> {
 
     /// A shape with its own frame at `at`.
     fn shape(&mut self, k: u32, at: DMat4, color: [u8; 4], depth: u32, out: &mut Mesh) {
-        if depth > DEEPEST {
+        if depth > DEEPEST || self.followed >= MOST_SHAPES {
             return;
         }
+        self.followed += 1;
         let g = &self.d.geos[k as usize];
         let (kind, slots, own_matrix) = (g.kind, g.slots, g.matrix);
         let color = match g.color {
@@ -339,14 +351,14 @@ impl<'a> Shapes<'a> {
             loops.clear();
             for size in sizes[loop_at..].iter().take(count) {
                 let size = (*size).max(0) as usize;
-                let mut corners: Vec<DVec3> = (next..next + size).filter_map(point).collect();
+                let mut corners: Vec<DVec3> = (next..next.saturating_add(size).min(vertices.len() / 3)).filter_map(point).collect();
                 if mirrored {
                     corners.reverse();
                 }
                 loops.push(corners);
-                next += size;
+                next = next.saturating_add(size);
             }
-            loop_at += count;
+            loop_at = loop_at.saturating_add(count);
             face += 1;
             face_loops(&loops, color, out);
         }

@@ -193,9 +193,10 @@ fn layers(data: &Data) -> Result<Loaded, String> {
     let mut weigher = mesh::Shapes::new(data, &source);
     for (k, e) in data.elems.iter().enumerate().filter(|(_, e)| !is_void(data, e)) {
         let heavy = weigher.weight(e);
-        if heavy > 0 {
-            of_model[e.model as usize].push(k as u32);
-            weight[e.model as usize] += heavy;
+        // (an element outside any model has none to be shown with)
+        if let Some(model) = of_model.get_mut(e.model as usize).filter(|_| heavy > 0) {
+            model.push(k as u32);
+            weight[e.model as usize] = weight[e.model as usize].saturating_add(heavy);
         }
     }
     let most = std::env::var("O3V_SMC_TRIANGLES").ok().and_then(|v| v.parse().ok()).unwrap_or(MOST_TRIANGLES);
@@ -211,7 +212,7 @@ fn layers(data: &Data) -> Result<Loaded, String> {
     let mut triangle_skipped = Vec::new();
     for &k in &order {
         let named = wanted.iter().any(|w| model_name(data, k).to_lowercase().contains(w));
-        let wished = (wanted.is_empty() && total + weight[k] <= most) || named;
+        let wished = (wanted.is_empty() && weight[k].saturating_add(total) <= most) || named;
         if wished && !memory.take(crate::memory::mesh_bytes(weight[k] as u64)) {
             eprintln!("left out, not enough free memory: {} (about {} triangles)", model_name(data, k), weight[k]);
             memory_skipped.push(model_name(data, k));
