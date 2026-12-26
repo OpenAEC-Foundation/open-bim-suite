@@ -837,9 +837,10 @@ fn drawn_on(app: &crate::app::App, path: &str) -> Vec<String> {
 fn a_grid_line_drawn_on_a_plan_that_names_its_grid_lines_shows_there_and_undo_takes_both_back() {
     let mut app = grid_plan();
     // a second plan, which names its grid lines too
-    app.document.add_level("Level 1", 3.0).unwrap();
+    let added = app.document.add_level("Level 1", 3.0).unwrap();
     let view = app.shown_view().unwrap().to_string();
-    let other = app.document.levels()[1].path.clone();
+    let other = app.document.levels()[added].path.clone();
+    app.level_added(&other);
     let other = app.document.plans().iter().find(|p| p.level == other).unwrap().path.clone();
     let look = serde_json::json!({ "look": { "show": ["1", "2"], "heads": { "2": "low" } } });
     assert!(app.document.set_view_presentation(&view, look.clone()) && app.document.set_view_presentation(&other, look));
