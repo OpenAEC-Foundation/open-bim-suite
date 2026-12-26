@@ -1,6 +1,8 @@
 //! Opening, saving and exporting: what the longer messages of [`super::UpdateExt::handle`] do.
 
 use super::*;
+use crate::model::Model;
+use std::path::PathBuf;
 
 #[easy_ext::ext(FilesExt)]
 pub(super) impl App {
