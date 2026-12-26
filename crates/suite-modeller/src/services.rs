@@ -325,7 +325,7 @@ pub impl App {
     /// has that is of no type of the library is offered as it is.
     fn insulation_choices(&self, e: &Element, l: Language) -> (Vec<Choice>, Choice) {
         let none = Choice { id: None, name: l.text("Geen", "None").to_string() };
-        let lang = crate::app::kinds::library::lang(l);
+        let lang = crate::app::kinds::library::explorer_tab::lang(l);
         let mut all = vec![none.clone()];
         all.extend(self.library.cover_types.iter().filter(|c| c.place == bim_library::service::Place::Insulation).map(|c| Choice { id: Some(c.id.clone()), name: c.name(&self.library.materials, lang) }));
         let now = match e.insulated() {

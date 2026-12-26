@@ -1,6 +1,6 @@
 use crate::model::Model;
 use bim_core::{ElementId, Refusal};
-use glam::{DVec2, DVec3};
+use glam::DVec3;
 use openaec_ui::Language;
 use std::path::PathBuf;
 use std::sync::Arc;

@@ -847,7 +847,7 @@ pub impl App {
             let here: Vec<&Space> = spaces.iter().filter(|s| s.on(&own_level)).collect();
             for (s, key) in here.iter().zip(tag_keys(&here)).filter(|_| named) {
                 // (one with a label of its own here says itself by that)
-                if plan.labels.iter().any(|l| l.room.is_some_and(|at| inside(&s.outline, at.into()))) {
+                if plan.labels.iter().any(|l| l.room.is_some_and(|at| inside(&s.outline, at))) {
                     continue;
                 }
                 let middle = s.middle();

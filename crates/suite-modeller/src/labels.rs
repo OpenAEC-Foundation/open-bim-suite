@@ -789,7 +789,7 @@ pub impl App {
         let mut made = 0;
         for room in rooms {
             let ty = chosen.as_ref().filter(|t| !t.text(|f| room.says(f, None)).is_empty()).map_or(LabelType::ROOM, |t| t.name.as_str()).to_string();
-            let has = self.document.view_labels(view).iter().any(|l| l.ty == ty && l.room.is_some_and(|at| crate::spaces::inside(&room.outline, at.into())));
+            let has = self.document.view_labels(view).iter().any(|l| l.ty == ty && l.room.is_some_and(|at| crate::spaces::inside(&room.outline, at)));
             if !has && self.document.add_room_label(view, room.middle().to_array(), &ty) {
                 made += 1;
             }
@@ -993,7 +993,7 @@ pub impl App {
             let Some(ty) = types.iter().find(|t| t.name == label.ty) else { boxes.push((Boxed { centre: DVec2::ZERO, half: DVec2::ZERO }, false)); continue };
             let (text, anchor) = match label.room {
                 Some(at) => {
-                    let room = rooms.iter().find(|r| crate::spaces::inside(&r.outline, at.into()));
+                    let room = rooms.iter().find(|r| crate::spaces::inside(&r.outline, at));
                     (room.map(|r| ty.text(|f| r.says(f, level_name))), room.map(|r| (r.middle(), None)))
                 }
                 None => {
@@ -1145,7 +1145,7 @@ pub impl App {
                 }
                 let room = label.room.and_then(|at| {
                     let (rooms, level) = rooms.get(path)?;
-                    Some((rooms.iter().find(|r| crate::spaces::inside(&r.outline, at.into()))?, level.as_deref()))
+                    Some((rooms.iter().find(|r| crate::spaces::inside(&r.outline, at))?, level.as_deref()))
                 });
                 let element = if label.room.is_none() { model.get(ElementId(label.element)) } else { None };
                 let text = element.map(|e| ty.text(|f| said_of(e, f, from, &marks))).or_else(|| room.map(|(r, level)| ty.text(|f| r.says(f, level))));
@@ -1303,7 +1303,7 @@ mod tests {
     }
 
     fn label() -> Label {
-        Label { element: 1, read: None, ty: "T".into(), offset: [0.0, 0.0], angle: None, leader: None, tip: None, stands: Stands::default(), last: "B1".into(), rule: None, nudge: [0.0, 0.0] }
+        Label { element: 1, read: None, ty: "T".into(), offset: [0.0, 0.0], angle: None, leader: None, tip: None, stands: Stands::default(), room: None, last: "B1".into(), rule: None, nudge: [0.0, 0.0] }
     }
 
     #[test]
