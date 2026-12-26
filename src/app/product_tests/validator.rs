@@ -1258,6 +1258,27 @@ pub mod panel {
     }
 
     #[test]
+    fn clashes_made_into_issues_again_are_the_issues_that_are_there() {
+        let mut app = App::default();
+        app.set_model(Arc::new(two_blocks()));
+        let _ = app.collab_update(Event::Tab(Tab::Clashes));
+        let models = vec![("house.ifc".to_string(), 0..1)];
+        let rules = app.collab.rules().unwrap().clashes.clone();
+        let rows = run_clashes(app.model.as_ref().unwrap(), &models, &rules, &AtomicBool::new(false));
+        let run = app.collab.run;
+        let _ = app.collab_update(Event::Clashed(run, rows));
+        assert_eq!(app.collab.clashes.len(), 1);
+        let _ = app.collab_update(Event::IssuesFromClashes);
+        let _ = app.collab_update(Event::IssuesFromClashes);
+        assert_eq!(app.collab.issues.topics.len(), 1, "the same clash is one issue");
+        // closed while the two still clash: a new issue, with an identifier of its own
+        app.collab.issues.topics[0].status = "Closed".into();
+        let _ = app.collab_update(Event::IssuesFromClashes);
+        assert_eq!(app.collab.issues.topics.len(), 2);
+        assert_ne!(app.collab.issues.topics[0].guid, app.collab.issues.topics[1].guid);
+    }
+
+    #[test]
     fn the_bcf_commands_follow_the_issues_and_the_version_and_the_picked_issue_goes_out_alone() {
         use crate::product::PLANNED;
         let planned = |id: &str| *PLANNED.iter().find(|p| p.id == id).unwrap_or_else(|| panic!("{id}"));
@@ -2226,6 +2247,39 @@ pub mod checks {
         assert_eq!((app.collab.issues.topics.len(), app.collab.tab), (1, Tab::Checks));
         // the first one closed while the rule still fails: a new one
         app.collab.issues.topics[0].status = "Closed".into();
+        let _ = app.collab_update(Event::IssuesFromChecks);
+        assert_eq!(app.collab.issues.topics.len(), 2);
+    }
+
+    #[test]
+    fn an_issue_of_a_check_is_the_same_issue_whatever_it_is_called_and_whoever_makes_it() {
+        let checked = |app: &mut App| {
+            let mut report = partial_report("no file", "IFC4", Language::English);
+            report.specifications[0].status = ValidationStatus::Failed;
+            app.collab.checked = vec![Checked { model: 0, name: "house.ifc".into(), report: Ok(Arc::new(report)) }];
+        };
+        let mut app = project();
+        checked(&mut app);
+        let _ = app.collab_update(Event::IssuesFromChecks);
+        let guid = app.collab.issues.topics[0].guid.clone();
+        // given another title, then checked again: still the one issue
+        app.collab.issues.topics[0].title = "Fire rating of the walls".into();
+        checked(&mut app);
+        let _ = app.collab_update(Event::IssuesFromChecks);
+        assert_eq!(app.collab.issues.topics.len(), 1);
+        // someone else makes it of the same check: it has the same identifier, so the two are
+        // one issue where their issues come together
+        let mut other = project();
+        checked(&mut other);
+        let _ = other.collab_update(Event::IssuesFromChecks);
+        assert_eq!(other.collab.issues.topics[0].guid, guid);
+        // closed while the rule still fails: the next one is an issue of its own
+        app.collab.issues.topics[0].status = "Closed".into();
+        let _ = app.collab_update(Event::IssuesFromChecks);
+        assert_eq!(app.collab.issues.topics.len(), 2);
+        assert_ne!(app.collab.issues.topics[1].guid, guid);
+        // and that one too is made once
+        app.collab.issues.topics[1].title = "Again".into();
         let _ = app.collab_update(Event::IssuesFromChecks);
         assert_eq!(app.collab.issues.topics.len(), 2);
     }

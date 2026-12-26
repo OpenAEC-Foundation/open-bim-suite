@@ -124,6 +124,15 @@ pub fn new_guid() -> String {
     uuid::Uuid::new_v4().to_string()
 }
 
+/// The identifier of a topic made of a check: the same for the same `key` (what was checked and
+/// what failed), on every computer and after the issues were written and read again. So the
+/// topic two people make of one finding is one topic when their issues come together. A topic a
+/// person writes has a random one ([`new_guid`]).
+pub fn check_guid(key: &[u8]) -> String {
+    const CHECKS: uuid::Uuid = uuid::Uuid::from_u128(0x9a45da85_d8e1_4708_b3c5_123fced17463);
+    uuid::Uuid::new_v5(&CHECKS, key).to_string()
+}
+
 /// This moment, as BCF writes its dates.
 pub fn now() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
@@ -790,6 +799,16 @@ impl Issues {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_check_gives_its_topic_the_same_identifier_every_time() {
+        let guid = check_guid(b"house.ifc/fire rating/wall 12");
+        assert_eq!(guid, check_guid(b"house.ifc/fire rating/wall 12"));
+        assert_ne!(guid, check_guid(b"house.ifc/fire rating/wall 13"));
+        // an identifier as BCF writes them, made of a name
+        assert_eq!(uuid::Uuid::parse_str(&guid).map(|id| id.get_version_num()), Ok(5));
+        assert_ne!(new_guid(), new_guid());
+    }
 
     #[test]
     fn the_changes_since_an_earlier_state_are_new_changed_and_closed() {

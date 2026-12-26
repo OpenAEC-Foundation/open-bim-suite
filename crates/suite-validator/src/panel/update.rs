@@ -853,6 +853,32 @@ pub impl App {
                             there += 1;
                             continue;
                         }
+                        // its identifier is made of the rule and of what fails it, so the issue
+                        // of the same failures is the same issue: after a check run again
+                        // whatever it was called since, and when someone else makes it too. One
+                        // closed while the rule still fails is followed by a next one
+                        let mut failures: Vec<(Option<&str>, Option<u32>, &str, &str)> =
+                            failed.iter().map(|f| (f.global_id.as_deref(), f.global_id.is_none().then_some(f.express_id), f.facet.as_str(), f.reason.as_str())).collect();
+                        failures.sort_unstable();
+                        let of_rule = whole.then_some((spec.failed_count, &spec.reasons));
+                        let mut round = 0u32;
+                        let guid = loop {
+                            let key = serde_json::to_vec(&(&c.name, &spec.source, &spec.identifier, &spec.name, &spec.severity, &of_rule, &failures, round)).unwrap_or_default();
+                            let guid = bim_bcf::issues::check_guid(&key);
+                            match self.collab.issues.topics[..before].iter().find(|t| t.guid == guid) {
+                                Some(t) if closed(&t.status) => round += 1,
+                                Some(_) => break None,
+                                None => break Some(guid),
+                            }
+                        };
+                        let Some(guid) = guid else {
+                            there += 1;
+                            continue;
+                        };
+                        // (two rules of one name that fail alike in this press are two issues)
+                        if !self.collab.issues.topics[before..].iter().any(|t| t.guid == guid) {
+                            topic.guid = guid;
+                        }
                         topic.viewpoints.push(view);
                         self.collab.issues.topics.push(topic);
                         made += 1;
@@ -1200,13 +1226,37 @@ pub impl App {
                 // one issue for each group: the accepted clashes are left out
                 let mut topics: Vec<Topic> = Vec::new();
                 let mut shots: Vec<(String, Vec<ClashRow>)> = Vec::new();
+                let mut there = 0;
                 for group in self.collab_groups().into_iter().take(1000) {
                     let rows: Vec<&ClashRow> = group.iter().map(|&k| &self.collab.clashes[k]).filter(|c| c.decision != Decision::Accepted).collect();
-                    let topic = match rows.as_slice() {
+                    let mut topic = match rows.as_slice() {
                         [] => continue,
                         [one] => self.collab_clash_topic(one, l),
                         more => self.collab_group_topic(more, l),
                     };
+                    // its identifier is made of its clashes (each its test and its two elements,
+                    // by the keys they keep between versions): the same clashes made into
+                    // issues again are the issue that is there, unless that one was closed
+                    let mut keys: Vec<(&str, String)> = rows.iter().map(|r| (r.rule.as_str(), if r.key.is_empty() { self.collab_clash_key(r) } else { r.key.clone() })).collect();
+                    keys.sort_unstable();
+                    let mut round = 0u32;
+                    let guid = loop {
+                        let key = serde_json::to_vec(&("clashes", &keys, round)).unwrap_or_default();
+                        let guid = bim_bcf::issues::check_guid(&key);
+                        match self.collab.issues.topics.iter().find(|t| t.guid == guid) {
+                            Some(t) if closed(&t.status) => round += 1,
+                            Some(_) => break None,
+                            None => break Some(guid),
+                        }
+                    };
+                    let Some(guid) = guid else {
+                        there += 1;
+                        continue;
+                    };
+                    // (two clashes of one test on the same pair in this press are two issues)
+                    if !topics.iter().any(|t| t.guid == guid) {
+                        topic.guid = guid;
+                    }
                     // a picture for each, as many as a report pictures
                     if shots.len() < crate::reports::PICTURED {
                         shots.push((topic.guid.clone(), rows.iter().map(|&r| r.clone()).collect()));
@@ -1218,7 +1268,11 @@ pub impl App {
                 self.collab.issues.topics.extend(topics);
                 self.collab.issues_changed |= made > 0;
                 self.collab.tab = Tab::Issues;
-                self.collab_note(Tone::Success, format!("{made} {}", l.text("issues gemaakt", "issues made")));
+                let mut said = format!("{made} {}", l.text("issues gemaakt", "issues made"));
+                if there > 0 {
+                    said += &format!(" · {there} {}", l.text("bestonden al", "were there already"));
+                }
+                self.collab_note(Tone::Success, said);
                 return self.collab_clash_shot_next();
             }
             Event::Inform(e) => return self.inform_handle(e),
