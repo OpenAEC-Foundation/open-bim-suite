@@ -1,5 +1,4 @@
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// A server and the project on it.
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
@@ -14,7 +13,6 @@ pub struct Server {
     pub version: String,
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 impl Server {
     pub fn ready(&self) -> bool {
         !self.base.trim().is_empty() && !self.project.trim().is_empty()
@@ -25,7 +23,6 @@ impl Server {
     }
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// What each issue said at the last time, on the server and here (see [`stamp`]): a server sets
 /// its own dates, so what changed is told by what differs from then, not by whose clock is later.
 pub type Seen = std::collections::HashMap<String, (String, String)>;

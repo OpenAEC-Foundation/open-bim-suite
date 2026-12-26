@@ -1,17 +1,10 @@
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use crate::app::kinds::validator::state::Side;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use crate::app::kinds::validator::inform::Key;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use crate::app::kinds::validator::work_packages::InputStatus;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use crate::app::kinds::validator::work_packages::Member;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use crate::app::kinds::validator::work_packages::Stage;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use std::collections::{BTreeMap, HashSet};
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 #[derive(Default)]
 pub struct Panel {
     pub active: Option<usize>,
@@ -29,14 +22,12 @@ pub struct Panel {
     pub group_shown: bool,
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 pub struct Item {
     pub key: Member,
     pub name: String,
     pub steel: bool,
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 #[derive(Debug, Clone)]
 pub enum Action {
     Name(String),

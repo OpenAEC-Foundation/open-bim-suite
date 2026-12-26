@@ -1,19 +1,11 @@
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use crate::app::kinds::validator::state::Side;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use crate::app::kinds::validator::inform::Key;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use crate::app::kinds::validator::rule_views::Pick;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use crate::app::kinds::validator::rules::Severity;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use std::collections::HashMap;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use std::path::PathBuf;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use std::sync::{Arc, Mutex};
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// What the tab keeps.
 #[derive(Debug, Default)]
 pub struct State {
@@ -33,7 +25,6 @@ pub struct State {
 }
 
 /// What a project that was opened brings of the rule set: put in the rule set in use by name.
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 #[derive(Debug, Default)]
 pub struct Adopting {
     pub classifications: Vec<crate::app::kinds::validator::rules::Classification>,
@@ -43,7 +34,6 @@ pub struct Adopting {
     pub views: Vec<crate::app::kinds::validator::rules::RuleView>,
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 #[derive(Debug, Clone)]
 pub enum Event {
     /// Which classification of the rule set the tab shows.
@@ -93,7 +83,6 @@ pub enum Event {
     PairOn(usize, bool),
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// Per element, the classes that took it and the rule of each that did, in the order of the
 /// classes: one, unless the classification lets every class count.
 pub type Sorted = Arc<HashMap<u64, Vec<(usize, usize)>>>;

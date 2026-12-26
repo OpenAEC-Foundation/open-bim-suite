@@ -1,15 +1,9 @@
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use crate::app::kinds::validator::state::Side;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use crate::app::kinds::validator::rules::Takeoff;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use openaec_ui::Language;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use std::collections::HashMap;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use std::sync::Arc;
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// What the panel keeps of it.
 #[derive(Debug, Default)]
 pub struct State {
@@ -29,7 +23,6 @@ pub struct State {
     pub bars_of: crate::app::kinds::validator::rules::Amount,
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 impl State {
     /// The properties to choose from are worked out again (a classification came or went).
     pub fn forget_keys(&mut self) {
@@ -37,7 +30,6 @@ impl State {
     }
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 #[derive(Debug, Clone)]
 pub enum Event {
     ColourBy(Key),
@@ -67,7 +59,6 @@ pub enum Event {
     RemoveTakeoff(usize),
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// A property to colour, filter or group by, as a list to choose from shows it; the empty key
 /// is none.
 #[derive(Debug, Clone, PartialEq)]
@@ -76,14 +67,12 @@ pub struct Key {
     pub label: String,
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 impl std::fmt::Display for Key {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.label)
     }
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// A value of the property coloured by: its colour and its elements.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LegendRow {

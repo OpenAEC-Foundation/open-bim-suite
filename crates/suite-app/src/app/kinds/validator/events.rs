@@ -1,27 +1,15 @@
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use crate::app::kinds::validator::state::{Checked, ClashRow, Decision, GroupChoice, Tab};
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use crate::app::kinds::validator::state::Side;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use crate::app::kinds::validator::view::Choice;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use crate::app::kinds::validator::rules::ClashKind;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use crate::section::SectionPlane;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use crate::selection::Pickable;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use bim_bcf::issues::Issues;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use std::collections::HashMap;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use std::path::PathBuf;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use std::sync::Arc;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use std::time::Instant;
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 #[derive(Debug, Clone)]
 pub enum Event {
     Package(crate::app::kinds::validator::packages::Action),
@@ -303,7 +291,6 @@ pub enum Event {
     Dismiss,
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// A file a dialog asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum File {
@@ -312,7 +299,6 @@ pub enum File {
     Rules,
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// A picture a report takes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Shot {
@@ -324,7 +310,6 @@ pub enum Shot {
     Issue(usize),
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// A report to save.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Report {
@@ -343,7 +328,6 @@ pub enum Report {
     /// The rule set's own rules as an IDS file.
     OwnIds,
 }
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 impl Report {
     pub fn destination(self) -> (&'static str, &'static str) {
         match self {
@@ -361,7 +345,6 @@ impl Report {
     }
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// A PDF report being made: the pictures still to take and those taken, and the view as it
 /// was, to come back to.
 pub struct ReportJob {
@@ -383,7 +366,6 @@ pub struct ReportJob {
     pub started: Instant,
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// A BCF file that went between this project and another party.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Exchange {
@@ -399,7 +381,6 @@ pub struct Exchange {
     pub updated: usize,
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// What the last exchange of issues (a BCF file taken in, a sync with a server) changed here:
 /// the issues new, changed, closed by it and gone, each as its id and its title.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -413,7 +394,6 @@ pub struct Overview {
     pub gone: Vec<(String, String)>,
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 impl Overview {
     /// What `now` differs from `before` by.
     pub fn of(from: &str, before: &Issues, now: &Issues) -> Overview {
@@ -435,7 +415,6 @@ impl Overview {
     }
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// The view as it was before the pictures of issues made of clashes were taken.
 #[derive(Debug, Clone)]
 pub struct ShotBack {

@@ -1,5 +1,4 @@
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// How two elements clash.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {

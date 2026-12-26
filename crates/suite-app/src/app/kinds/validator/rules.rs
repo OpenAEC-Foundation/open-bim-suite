@@ -1,9 +1,6 @@
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use serde::{Deserialize, Serialize};
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use std::path::PathBuf;
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// A rule set.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -53,7 +50,6 @@ pub struct RuleSet {
     pub rooms: RoomRules,
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 impl Default for RuleSet {
     fn default() -> Self {
         RuleSet {
@@ -84,7 +80,6 @@ impl Default for RuleSet {
     }
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// What a clash test looks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -115,7 +110,6 @@ pub enum ClashKind {
     Free,
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// A clash as the rule set remembers it from the last run: the two elements by the keys they
 /// keep from one version of a model to the next, what was decided on it, and what it was called.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -135,7 +129,6 @@ pub struct ClashMemo {
     pub note: String,
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// A clash test: the elements of `a` against those of `b`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -191,7 +184,6 @@ pub struct ClashRule {
     pub accept: bool,
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// What a test measures of an element.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -210,14 +202,12 @@ pub enum Measure {
     Orientation,
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 impl Default for ClashRule {
     fn default() -> Self {
         ClashRule { name: String::new(), a: Selector::default(), b: Selector::default(), kind: ClashKind::Hard, tolerance_mm: 2.0, clearance_mm: 50.0, on: true, between_models: false, storeys: String::new(), property: String::new(), value: String::new(), pair_tolerances: String::new(), sight_m: 20.0, sight_blocked_pct: 50.0, sight_names: String::new(), frame_reach_mm: 250.0, frame_walls: String::new(), both_sides: false, measure: Measure::Volume, bound_min: 0.0, bound_max: 0.0, except: String::new(), severity: Severity::Moderate, accept: false }
     }
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// A discipline of the project: what it is called and which elements are its own (its model, its
 /// layers or its classes).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -227,7 +217,6 @@ pub struct Discipline {
     pub take: Selector,
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// A column of the discipline matrix: whose it is, and how wide it is drawn.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -236,7 +225,6 @@ pub struct MatrixColumn {
     pub width: f32,
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// A set of elements kept under a name: those of a selection, by the keys they keep from one
 /// version of a model to the next (GlobalId, else the file's own id), or those whose property
 /// `property` has the value `value` (`*` at an end stands for anything).
@@ -249,7 +237,6 @@ pub struct SelectionSet {
     pub value: String,
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// An information takeoff: which elements (what they are, and a property with a value when
 /// `property` is set), grouped by up to two properties, with how many there are and their
 /// length, area and volume.
@@ -268,7 +255,6 @@ pub struct Takeoff {
     pub shows: Amount,
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// What the cells of a takeoff with a property across say.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -280,7 +266,6 @@ pub enum Amount {
     Volume,
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// A view made of rules, kept to look at the models for one purpose (the structure in colours,
 /// what has no fire rating, the services alone): every element as the first of its rules that
 /// takes it says, the others as `others` says.
@@ -292,7 +277,6 @@ pub struct RuleView {
     pub others: Others,
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// A classification the project agrees on (NL-SfB, its own): every element of every model in
 /// the first class one of whose rules takes it, whatever its file calls it. Nothing is written
 /// into the files; the class is a property the Validator reads.
@@ -305,7 +289,6 @@ pub struct Classification {
     pub all: bool,
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// A pair of the matrix of classes: the elements of the classes whose code fits `a` (`5*`, a
 /// group of classes) against those that fit `b`, in classification `classification`, how far
 /// they may cross, how much a clash weighs, and whether its clashes are agreed to at once (an
@@ -322,7 +305,6 @@ pub struct ClassPair {
     pub on: bool,
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 impl RuleSet {
     /// Takes in the classifications and pairs of the matrix of a project: a classification of the
     /// same name is replaced, a new one added; a pair of the same classification and sides the same.
@@ -342,7 +324,6 @@ impl RuleSet {
     }
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 impl RuleSet {
     /// Takes in what a project brings: the classes as `adopt_classes`, and each selection set,
     /// takeoff and view by its name (one of the same name is replaced, a new one added).
@@ -362,14 +343,12 @@ impl RuleSet {
     }
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 impl Default for ClassPair {
     fn default() -> Self {
         ClassPair { classification: String::new(), a: String::new(), b: String::new(), tolerance_mm: 2.0, severity: Severity::Moderate, accept: false, on: true }
     }
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 impl ClassPair {
     /// What its test is called: `NL-SfB: 5* × 2*`.
     pub fn name(&self) -> String {
@@ -377,7 +356,6 @@ impl ClassPair {
     }
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// A run of the clash tests: when, how many clashes it found, how many of them the run before
 /// did not have, how many of that run's it no longer found, and how many are not accepted.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -400,7 +378,6 @@ pub struct ClashRun {
     pub sets: Vec<String>,
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// A rule of the project's own on what its elements say: the elements of a class have a
 /// property, with a value when one is asked. The rules are checked as an IDS made of them
 /// ([`RuleSet::own_ids`]), so they hold for every model the IDS check reads.
@@ -422,7 +399,6 @@ pub struct InfoRule {
     pub upto: String,
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// What an own rule asks of its property's value. The rules are written as an IDS, so each is
 /// one of the restrictions an IDS has.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -444,19 +420,16 @@ pub enum ValueCondition {
     Between,
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 impl ValueCondition {
     pub const ALL: [ValueCondition; 8] = [ValueCondition::Exists, ValueCondition::Is, ValueCondition::OneOf, ValueCondition::Contains, ValueCondition::StartsWith, ValueCondition::AtLeast, ValueCondition::AtMost, ValueCondition::Between];
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 impl Default for InfoRule {
     fn default() -> Self {
         InfoRule { name: String::new(), class: "IfcWall".into(), set: String::new(), property: String::new(), value: String::new(), on: true, condition: ValueCondition::Is, upto: String::new() }
     }
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// What the checks of rooms, doors, escape routes and fire separations ask. The values are those
 /// the Dutch building regulations ask of a dwelling or a building of most uses; a project sets
 /// its own.
@@ -485,14 +458,12 @@ pub struct RoomRules {
     pub compartment_area: f32,
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 impl Default for RoomRules {
     fn default() -> Self {
         RoomRules { on: false, room_height: 2.6, door_width: 0.85, door_height: 2.3, escape_distance: 30.0, threshold: 0.02, ramp_run: 12.0, turning_circle: 1.5, door_space: 1.5, compartment_area: 1000.0 }
     }
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// Which elements a clash test takes: those of the models, layers and classes named. An empty
 /// list takes all; a name matches when the model's, layer's or class's name holds it, in any
 /// case, and `*` at an end stands for anything (`IfcWall*`).
@@ -516,7 +487,6 @@ pub struct Selector {
     pub except: Vec<u64>,
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// How much a clash of a test weighs, to sort out what comes first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -527,7 +497,6 @@ pub enum Severity {
     Low,
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// A rule of a view: the elements it takes (what they are, and a property with a value when
 /// `property` is set, `*` at an end for anything), hidden or shown in a colour (none: their own)
 /// and as see-through as `transparency` says (per cent).
@@ -542,7 +511,6 @@ pub struct ViewRule {
     pub transparency: u8,
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// What a view does with the elements none of its rules takes.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -555,7 +523,6 @@ pub enum Others {
     Hidden,
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// A class of a classification: its code, its name, the colour it is shown in, and the rules
 /// that put elements in it.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -567,7 +534,6 @@ pub struct ClassDef {
     pub rules: Vec<ClassRule>,
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 impl ClassDef {
     /// The class as its elements say it: its code and its name.
     pub fn label(&self) -> String {
@@ -579,7 +545,6 @@ impl ClassDef {
     }
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// A rule that puts elements in a class: those `take` takes (their IFC class, model or layer)
 /// whose conditions all hold.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -589,7 +554,6 @@ pub struct ClassRule {
     pub conditions: Vec<Condition>,
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// A condition of a classification rule: property `property` of the element (a key as the
 /// Colours tab lists them: model, layer, class, type or a property of the element) fits `value`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

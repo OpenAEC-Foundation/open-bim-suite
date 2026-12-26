@@ -1,5 +1,4 @@
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// What a report takes in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scope {

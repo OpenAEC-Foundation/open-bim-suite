@@ -1,17 +1,10 @@
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use crate::app::kinds::validator::clash::Kind;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use crate::app::kinds::validator::rules::Selector;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use bim_validator_core::ValidationReport;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use glam::Vec3;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use std::path::PathBuf;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use std::sync::Arc;
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// A tab of the panel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Tab {
@@ -32,7 +25,6 @@ pub enum Tab {
     Classes,
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// What a click on a finding in a list does in the 3D view: one of four.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum OnClick {
@@ -47,18 +39,15 @@ pub enum OnClick {
     Box,
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 impl OnClick {
     pub const ALL: [OnClick; 4] = [OnClick::Nothing, OnClick::Zoom, OnClick::Isolate, OnClick::Box];
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// What a run of the clash tests keeps for the next one: the elements as solids while the model
 /// is the same, and what each test found, also for the model as it is after a change. The Validator knows what is in it; it is shared with the
 /// thread the tests run on.
 pub type KeptRun = Arc<std::sync::Mutex<Option<Arc<dyn std::any::Any + Send + Sync>>>>;
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// How the list of issues is ordered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum IssueOrder {
@@ -73,7 +62,6 @@ pub enum IssueOrder {
     Changed,
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 impl IssueOrder {
     pub const ALL: [IssueOrder; 7] = [IssueOrder::AsKept, IssueOrder::Title, IssueOrder::Status, IssueOrder::Priority, IssueOrder::Assigned, IssueOrder::Due, IssueOrder::Changed];
 
@@ -94,7 +82,6 @@ impl IssueOrder {
     }
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// What the issues of the list are put together by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum IssueGrouping {
@@ -107,7 +94,6 @@ pub enum IssueGrouping {
     Label,
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 impl IssueGrouping {
     pub const ALL: [IssueGrouping; 6] = [IssueGrouping::Off, IssueGrouping::Status, IssueGrouping::Priority, IssueGrouping::Kind, IssueGrouping::Assigned, IssueGrouping::Label];
 
@@ -127,7 +113,6 @@ impl IssueGrouping {
     }
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// What an issue made of failed checks holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum IssuesPer {
@@ -140,7 +125,6 @@ pub enum IssuesPer {
     RuleStorey,
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 impl IssuesPer {
     pub const ALL: [IssuesPer; 3] = [IssuesPer::Rule, IssuesPer::Finding, IssuesPer::RuleStorey];
 
@@ -157,7 +141,6 @@ impl IssuesPer {
     }
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// What a check of one model gave.
 #[derive(Debug, Clone)]
 pub struct Checked {
@@ -167,7 +150,6 @@ pub struct Checked {
     pub report: Result<Arc<ValidationReport>, String>,
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// A clash as the list shows it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ClashRow {
@@ -201,7 +183,6 @@ pub struct ClashRow {
     pub severity: crate::app::kinds::validator::rules::Severity,
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// How the clashes of a test are put together.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Grouping {
@@ -217,19 +198,16 @@ pub enum Grouping {
     Property,
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// A way to group in a list to choose from.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GroupChoice(pub Grouping, pub String);
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 impl std::fmt::Display for GroupChoice {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.1)
     }
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// A side of a clash test in a list to choose from: what it is called and what it takes.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Side {
@@ -237,14 +215,12 @@ pub struct Side {
     pub selector: Selector,
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 impl std::fmt::Display for Side {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.label)
     }
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// What changed between two versions of a model, element by element (by GlobalId).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Comparison {
@@ -260,7 +236,6 @@ pub struct Comparison {
     pub counts: (usize, usize),
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// What a person decided on a clash.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Decision {
@@ -273,7 +248,6 @@ pub enum Decision {
     Rejected,
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 impl Decision {
     pub fn key(self) -> &'static str {
         match self {
@@ -293,7 +267,6 @@ impl Decision {
     }
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// How far a hard clash goes: the one only scrapes the other, goes partly into it, or goes
 /// right through it (a pipe through a wall). The worst sorts first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
@@ -306,7 +279,6 @@ pub enum Reach {
     Through,
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 impl Reach {
     pub fn key(self) -> &'static str {
         match self {
@@ -340,12 +312,10 @@ impl Reach {
     }
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 pub fn user_file() -> Option<PathBuf> {
     Some(crate::ui::host_io::settings_dir()?.join("collaborator-user.txt"))
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// Where the Validator keeps who you are: beside the preferences.
 /// Where the Validator keeps the folder the project is shared through.
 pub fn share_file() -> Option<PathBuf> {
@@ -356,7 +326,6 @@ pub fn share_file() -> Option<PathBuf> {
     Some(crate::ui::host_io::settings_dir()?.join("collaborator-share.txt"))
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// Where the Validator keeps the house its reports are in the style of.
 pub fn house_file() -> Option<PathBuf> {
     // a test starts as a first run: it does not take over what the person set on this machine
@@ -366,7 +335,6 @@ pub fn house_file() -> Option<PathBuf> {
     Some(crate::ui::host_io::settings_dir()?.join("collaborator-house.json"))
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// Where the Validator keeps the BCF server of the project.
 pub fn server_file() -> Option<PathBuf> {
     // a test starts as a first run: it does not take over what the person set on this machine

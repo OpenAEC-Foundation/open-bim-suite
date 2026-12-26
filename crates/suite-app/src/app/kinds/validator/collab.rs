@@ -1,55 +1,29 @@
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use crate::app::kinds::validator::state::Tab;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use crate::app::kinds::validator::state::Checked;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use crate::app::kinds::validator::state::ClashRow;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use crate::app::kinds::validator::state::Grouping;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use crate::app::kinds::validator::events::ReportJob;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use crate::app::kinds::validator::events::Exchange;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use crate::app::kinds::validator::events::Overview;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use crate::app::kinds::validator::events::ShotBack;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use crate::app::kinds::validator::state::GroupChoice;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use crate::app::kinds::validator::state::Side;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use crate::app::kinds::validator::view::Choice;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use crate::app::kinds::validator::state::Comparison;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use crate::app::kinds::validator::view::Label;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use crate::app::kinds::validator::state::user_file;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use crate::app::kinds::validator::state::share_file;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use crate::app::kinds::validator::state::house_file;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use crate::app::kinds::validator::state::server_file;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use crate::app::kinds::validator::rules::RuleSet;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use bim_bcf::issues::Issues;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use openaec_ui::design::widgets::Tone;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use openaec_ui::Language;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use std::collections::HashMap;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use std::path::PathBuf;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use std::sync::atomic::AtomicBool;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use std::sync::Arc;
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// What a clash test said of itself beside its clashes.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct ClashTold {
@@ -60,7 +34,6 @@ pub struct ClashTold {
 }
 
 /// What a clash run was asked: with other answers now, what is shown is of the time before.
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ClashAsked {
     pub tests: Vec<crate::app::kinds::validator::rules::ClashRule>,
@@ -68,7 +41,6 @@ pub struct ClashAsked {
     pub models: Vec<PathBuf>,
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// The rule sets and what was ticked, as they were when the advanced clash settings opened.
 #[derive(Debug, Clone, Default)]
 pub struct ClashBefore {
@@ -78,7 +50,6 @@ pub struct ClashBefore {
     pub clash_sets: (Vec<usize>, bool),
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// The Validator's state of a project.
 pub struct State {
     pub packages: crate::app::kinds::validator::packages::Panel,
@@ -342,7 +313,6 @@ pub struct State {
     pub bsdd_asking: std::collections::HashSet<String>,
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 impl Default for State {
     fn default() -> Self {
         // who you are, as you set it, else the name you log in with

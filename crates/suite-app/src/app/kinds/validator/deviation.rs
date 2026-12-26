@@ -1,7 +1,5 @@
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use glam::Vec3;
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// What the comparison of a cloud with a model gave.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Summary {
@@ -18,7 +16,6 @@ pub struct Summary {
     pub hot_spots: Vec<HotSpot>,
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// A place where many points lie further from the model than allowed.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HotSpot {

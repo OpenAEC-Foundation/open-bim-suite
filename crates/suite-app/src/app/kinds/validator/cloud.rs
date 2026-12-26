@@ -1,9 +1,6 @@
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use crate::app::kinds::validator::deviation::Summary;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use std::sync::Arc;
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// What the panel keeps of it.
 #[derive(Debug)]
 pub struct State {
@@ -16,14 +13,12 @@ pub struct State {
     pub own: Vec<(usize, usize, Option<Vec<[u8; 4]>>)>,
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 impl Default for State {
     fn default() -> Self {
         State { tolerance: "20".into(), summary: None, running: false, run: 0, own: Vec::new() }
     }
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 #[derive(Debug, Clone)]
 pub enum Event {
     Tolerance(String),

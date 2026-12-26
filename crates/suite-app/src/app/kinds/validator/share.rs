@@ -1,5 +1,4 @@
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// What a sync did.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Synced {
@@ -13,7 +12,6 @@ pub struct Synced {
     pub decisions_pushed: usize,
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 impl Synced {
     pub fn nothing(&self) -> bool {
         *self == Synced::default()

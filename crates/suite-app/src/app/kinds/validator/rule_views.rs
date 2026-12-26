@@ -1,18 +1,10 @@
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use crate::app::kinds::validator::state::Side;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use crate::app::kinds::validator::inform::Key;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use crate::app::kinds::validator::rules::Others;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use crate::app::kinds::validator::rules::RuleView;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use std::collections::HashMap;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use std::sync::Arc;
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// What the Colours tab keeps of its views.
 #[derive(Debug, Default)]
 pub struct State {
@@ -27,7 +19,6 @@ pub struct State {
     pub taken: Arc<HashMap<u64, usize>>,
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 impl State {
     /// The elements are sorted again by the rules of the view shown, the next time it is drawn
     /// (a property its rules read changed).
@@ -36,7 +27,6 @@ impl State {
     }
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 #[derive(Debug, Clone)]
 pub enum Event {
     /// A view of the rule set shown, or none.
@@ -60,7 +50,6 @@ pub enum Event {
     Remove(usize),
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// A value in a list to choose from, with what the list shows.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pick<T> {
@@ -68,14 +57,12 @@ pub struct Pick<T> {
     pub label: String,
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 impl<T> Pick<T> {
     pub fn new(value: T, label: String) -> Self {
         Pick { value, label }
     }
 }
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 impl<T> std::fmt::Display for Pick<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.label)
