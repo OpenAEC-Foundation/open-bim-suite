@@ -244,7 +244,6 @@ impl App {
                     Some(bars.iter().map(|b| b.made_weight(&rules)).sum::<f64>())
                 })
                 .sum();
-
             if weight > 0.0 && piece.volume > 0.0 {
                 text.push(format!("{}: {weight:.0} kg ({:.0} kg/m³)", l.text("Wapeningsstaal", "Reinforcing steel"), weight / piece.volume));
             }

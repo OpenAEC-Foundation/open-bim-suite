@@ -383,7 +383,6 @@ pub impl App {
             if let (Some(n), Some(Ok(bars))) = (&e.nets, bars_of(&self.modeller.model, e)) {
                 let rules = self.document.bar_rules().in_concrete(e.grade.as_deref());
                 let weight: f64 = bars.iter().map(|b| b.made_weight(&rules)).sum();
-
                 let holed = wall_of(e).is_some() && !self.modeller.model.openings_of(e.id).is_empty();
                 let press = |label: String, message: Message| a11y::named(button(text(label.clone()).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(message), a11y::Role::Button, label);
                 let equal = self.equal_walls(e).len();

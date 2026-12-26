@@ -304,7 +304,6 @@ pub impl App {
         let own: Vec<_> = bars.iter().filter(|b| b.area == Some(k)).collect();
         let rules = self.document.bar_rules().in_concrete(e.grade.as_deref());
         let weight: f64 = own.iter().map(|b| b.made_weight(&rules)).sum();
-
         let count: u32 = own.iter().map(|b| b.count).sum();
         let mut rows = column![
             text(l.text("Vlakwapening", "Area reinforcement")).size(13),

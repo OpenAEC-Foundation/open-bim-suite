@@ -538,7 +538,6 @@ fn a_frame_copied_or_mirrored_keeps_its_plates_and_bolts() {
 }
 
 /// A ledge beam from (`x`, 0) to (`x` + 6, 0), its nib to the south, with closer stirrups over
-
 /// its first metre.
 fn a_ledge_beam(app: &mut App, x: f64) -> ElementId {
     use bim_core::{LinearDef, ProfileDef};

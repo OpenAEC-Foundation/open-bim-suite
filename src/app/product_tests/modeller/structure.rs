@@ -158,7 +158,6 @@ fn the_pile_schedule_follows_the_model() {
     app.modeller.model.remove(zone);
     app.show_modelled();
     // the piles gone: the schedule stays, empty
-
     for id in [1, 2] {
         app.select_modelled(ElementId(id));
         let _ = app.update(Message::DeletePicked);
@@ -210,7 +209,6 @@ fn a_reinforced_beam_lists_its_bars_and_loses_them_again() {
     let listed: f64 = listed.rows.iter().filter(|r| r.elements == vec![long.0]).filter_map(|r| r.cells[9].as_ref()?.parse::<f64>().ok()).sum();
     let said = format!("{} · {listed:.0} kg", crate::app::common::bars::bars_text(app.modeller.model.get(long).unwrap().reinforcement.as_ref().unwrap()));
     assert!(crate::app::test_ui(&app, iced::Size::new(1400.0, 1600.0)).find(said.as_str()).is_ok(), "{said}");
-
     // the rules of the project: bars delivered 16 m long, a quarter of them lapped at one place
     let rules = app.document.bar_rules();
     let _ = app.update(Message::BarRules(bim_core::reinforcement::detailing::Detailing { stock: 16.0, lapped: 0.25, ..rules }));
