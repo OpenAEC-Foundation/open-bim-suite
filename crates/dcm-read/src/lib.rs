@@ -80,7 +80,8 @@ fn lengths(data: &[u8]) -> Result<(), String> {
         let item = group == 0xFFFE;
         let (size, length) = if item || !explicit {
             (8, long([head[4], head[5], head[6], head[7]]))
-        } else if matches!(vr, b"OB" | b"OD" | b"OF" | b"OL" | b"OV" | b"OW" | b"SQ" | b"SV" | b"UC" | b"UN" | b"UR" | b"UT" | b"UV") {
+        } else if !matches!(vr, b"AE" | b"AS" | b"AT" | b"CS" | b"DA" | b"DS" | b"DT" | b"FL" | b"FD" | b"IS" | b"LO" | b"LT" | b"PN" | b"SH" | b"SL" | b"SS" | b"ST" | b"TM" | b"UI" | b"UL" | b"US") {
+            // (so of a kind that is not known too)
             let Some(length) = data.get(at + 8..at + 12) else { return Ok(()) };
             (12, long([length[0], length[1], length[2], length[3]]))
         } else {
@@ -241,6 +242,9 @@ mod tests {
         let at = whole.windows(6).position(|w| w == [0x42, 0, 0x11, 0, b'O', b'B']).unwrap() + 8;
         let mut long = whole.clone();
         long[at..at + 4].copy_from_slice(&0xFFFF_FFF0u32.to_le_bytes());
+        assert!(read(&long).unwrap_err().contains("4294967280 bytes"));
+        // of a kind that is not known the length is as long
+        long[at - 4..at - 2].copy_from_slice(b"\xff\x00");
         assert!(read(&long).unwrap_err().contains("4294967280 bytes"));
         assert!(read(&whole[..whole.len() - 1]).unwrap_err().contains("not whole"));
         // pixel data in pieces, and implicit elements
