@@ -1389,3 +1389,19 @@ fn undo_in_a_chain_of_lines_goes_on_from_the_point_before() {
     let sketch = app.modeller.sketch.as_ref().unwrap();
     assert!(sketch.segments.is_empty() && sketch.first.is_none());
 }
+
+#[test]
+fn esc_lets_a_corner_picked_go_before_it_leaves_the_sketch() {
+    let (mut app, id) = floor();
+    let _ = app.update(Message::EditProfile);
+    let _ = app.update(Message::Edit(EditEvent::Press { index: 1, add: false }));
+    let _ = app.update(Message::Edit(EditEvent::Release));
+    for c in "gx500".chars() { let _ = app.update(Message::EditKey(c)); }
+    let _ = app.update(Message::MeasureFinish);
+    let _ = app.update(Message::Escape);
+    let sketch = app.modeller.sketch.as_ref().expect("what was drawn is not thrown away with the corner");
+    assert!(sketch.vertex.is_none() && sketch.marked().is_empty());
+    let _ = app.update(Message::Escape);
+    assert!(app.modeller.sketch.is_none(), "then the sketch");
+    assert_eq!(slab_of(&app, id).0.len(), 4);
+}
