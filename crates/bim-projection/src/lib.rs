@@ -205,9 +205,11 @@ impl<S> Cut<S> {
             let from = voids.partition_point(|v| v.0[0] < b.0[0] - small - EDGE);
             voids[from..].iter().take_while(|v| v.0[0] <= b.0[0] + EDGE).any(|v| within(b, &(v.0.map(|x| x - EDGE), v.1.map(|x| x + EDGE))))
         };
+        let boxes: Vec<Segment> = solids.iter().map(|((lo, hi), _)| [*lo, *hi]).collect();
+        let near = Near::within(boxes.iter());
         let in_solid = |s: &Segment| {
             let m = [(s[0][0] + s[1][0]) / 2.0, (s[0][1] + s[1][1]) / 2.0];
-            solids.iter().any(|(b, ring)| within(&(m, m), b) && ring.iter().zip(ring.iter().cycle().skip(1)).filter(|(p, q)| (p[1] > m[1]) != (q[1] > m[1]) && m[0] < p[0] + (q[0] - p[0]) * (m[1] - p[1]) / (q[1] - p[1])).count() % 2 == 1)
+            near.to(&[m, m]).into_iter().map(|k| &solids[k]).any(|(b, ring)| within(&(m, m), b) && ring.iter().zip(ring.iter().cycle().skip(1)).filter(|(p, q)| (p[1] > m[1]) != (q[1] > m[1]) && m[0] < p[0] + (q[0] - p[0]) * (m[1] - p[1]) / (q[1] - p[1])).count() % 2 == 1)
         };
         for fill in &mut self.fills {
             fill.loops.retain(|r| !in_void(&bounds(r)));
@@ -530,13 +532,19 @@ fn part_faint<S>(cut: &mut Cut<S>, scene: &Scene, shown: Shown, map: impl Fn([f3
     cut.faint_segments = apart(&mut cut.segments, &faint_cuts, &plain_cuts);
     cut.faint_below = apart(&mut cut.below, &faint_edges, &plain_edges);
     cut.faint_hidden = apart(&mut cut.hidden, &faint_edges, &plain_edges);
+    // the first vertex of each element cut
+    let cut_ones: std::collections::HashSet<(usize, u64)> = cut.fills.iter().filter_map(|f| Some((f.layer, f.element?))).collect();
+    let mut firsts: HashMap<(usize, u64), u32> = HashMap::new();
+    for (l, layer) in scene.layers.iter().enumerate() {
+        for &(id, first, _) in layer.elements.iter().filter(|e| cut_ones.contains(&(l, e.0))) {
+            if let Some(v) = layer.indices.get(first as usize) {
+                firsts.entry((l, id)).or_insert(*v);
+            }
+        }
+    }
     for fill in &mut cut.fills {
         // by the first vertex of the element
-        let first = fill.element.and_then(|id| {
-            let layer = scene.layers.get(fill.layer)?;
-            let &(_, first, _) = layer.elements.iter().find(|e| e.0 == id)?;
-            layer.indices.get(first as usize).copied()
-        });
+        let first = fill.element.and_then(|id| firsts.get(&(fill.layer, id)).copied());
         fill.faint = first.is_some_and(|v| faint(fill.layer, v));
     }
 }
@@ -582,6 +590,31 @@ pub fn chained(segments: &[Segment]) -> Vec<Vec<[f32; 2]>> {
     runs
 }
 
+/// Gives `each` the squares, `side` metres wide, that a segment passes through or comes within
+/// `margin` of. Only those, not all of the rectangle round it: what stands askew on the axes would
+/// be filed far and wide. False, with nothing given, for one that passes too many to go through.
+fn passes(s: &Segment, side: f64, margin: f64, mut each: impl FnMut((i32, i32))) -> bool {
+    let [a, b] = s.map(|p| p.map(f64::from));
+    // along x as far as it reaches
+    let (a, b) = if a[0] <= b[0] { (a, b) } else { (b, a) };
+    let cell = |v: f64| (v / side).floor() as i32;
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    // (a place that is no number, or beyond all measure, as well)
+    let measured = dx / side < 2000.0 && dy.abs() / side < 2000.0 && a.iter().chain(&b).all(|v| v.abs() / side < 1e9);
+    if !measured {
+        return false;
+    }
+    for x in cell(a[0] - margin)..=cell(b[0] + margin) {
+        // its part in this column, a margin wider at either side
+        let at = |edge: i32, by: f64| if dx > 0.0 { ((edge as f64 * side + by - a[0]) / dx).clamp(0.0, 1.0) } else { f64::from(by > 0.0) };
+        let (p, q) = (a[1] + at(x, -margin) * dy, a[1] + at(x + 1, margin) * dy);
+        for y in cell(p.min(q) - margin)..=cell(p.max(q) + margin) {
+            each((x, y));
+        }
+    }
+    true
+}
+
 /// Lines by the square metre they pass through, to find the ones a line lies on.
 #[derive(Default)]
 struct Lines {
@@ -595,17 +628,9 @@ impl Lines {
     const NEAR: f32 = 0.01;
 
     fn add(&mut self, s: Segment) {
-        let cell = |v: f32| v.floor() as i32;
-        let (x0, x1) = (cell(s[0][0].min(s[1][0]) - Self::NEAR), cell(s[0][0].max(s[1][0]) + Self::NEAR));
-        let (y0, y1) = (cell(s[0][1].min(s[1][1]) - Self::NEAR), cell(s[0][1].max(s[1][1]) + Self::NEAR));
-        if (x1 - x0 + 1) as i64 * (y1 - y0 + 1) as i64 > 64 {
+        // (a hair wider than what is near, for the rounding)
+        if !passes(&s, 1.0, f64::from(Self::NEAR) * 1.1, |cell| self.cells.entry(cell).or_default().push(s)) {
             self.long.push(s);
-            return;
-        }
-        for x in x0..=x1 {
-            for y in y0..=y1 {
-                self.cells.entry((x, y)).or_default().push(s);
-            }
         }
     }
 
@@ -1491,48 +1516,59 @@ fn lies_on(e: &Segment, f: &Segment) -> Option<(f32, f32)> {
     ((to - from) * length > MEET).then_some((from, to))
 }
 
-/// Segments by the half metre squares they pass through, to find the ones near a segment.
+/// Segments, or rectangles, by the half metre squares they lie in, to find the ones near a segment.
+#[derive(Default)]
 struct Near {
     cells: HashMap<(i32, i32), Vec<usize>>,
-    /// The ones too long to file under every square they pass.
+    /// The ones too large to file under every square they lie in.
     long: Vec<usize>,
 }
 
 impl Near {
-    fn squares(s: &Segment) -> ((i32, i32), (i32, i32)) {
-        let cell = |v: f32| (v * 2.0).floor() as i32;
-        ((cell(s[0][0].min(s[1][0]) - MEET), cell(s[0][1].min(s[1][1]) - MEET)), (cell(s[0][0].max(s[1][0]) + MEET), cell(s[0][1].max(s[1][1]) + MEET)))
+    /// How wide a square is (metres).
+    const SIDE: f64 = 0.5;
+    /// A rectangle in more squares than this is looked at for every segment.
+    const MOST: i64 = 4096;
+
+    /// (a hair wider than what meets, for the rounding)
+    fn passed(s: &Segment, each: impl FnMut((i32, i32))) -> bool {
+        passes(s, Self::SIDE, f64::from(MEET) * 1.1, each)
     }
 
     fn of<'a>(segments: impl Iterator<Item = &'a Segment>) -> Self {
-        let mut near = Near { cells: HashMap::new(), long: Vec::new() };
+        let mut near = Near::default();
         for (i, s) in segments.enumerate() {
-            let ((x0, y0), (x1, y1)) = Self::squares(s);
-            if (x1 - x0 + 1) as i64 * (y1 - y0 + 1) as i64 > 256 {
+            if !Self::passed(s, |cell| near.cells.entry(cell).or_default().push(i)) {
+                near.long.push(i);
+            }
+        }
+        near
+    }
+
+    /// Those of rectangles, each from its lower left to its upper right.
+    fn within<'a>(rectangles: impl Iterator<Item = &'a Segment>) -> Self {
+        let mut near = Near::default();
+        let cell = |v: f32| (f64::from(v) / Self::SIDE).floor() as i64;
+        for (i, [lo, hi]) in rectangles.enumerate() {
+            let [(x0, x1), (y0, y1)] = [0, 1].map(|k| (cell(lo[k] - MEET), cell(hi[k] + MEET)));
+            if (x1.saturating_sub(x0)).saturating_add(1).saturating_mul(y1.saturating_sub(y0).saturating_add(1)) > Self::MOST {
                 near.long.push(i);
                 continue;
             }
             for x in x0..=x1 {
                 for y in y0..=y1 {
-                    near.cells.entry((x, y)).or_default().push(i);
+                    near.cells.entry((x as i32, y as i32)).or_default().push(i);
                 }
             }
         }
         near
     }
 
-    /// The segments that may lie on `s`, each once.
+    /// The ones that may lie on `s`, each once.
     fn to(&self, s: &Segment) -> Vec<usize> {
-        let ((x0, y0), (x1, y1)) = Self::squares(s);
         let mut found = self.long.clone();
-        if (x1 - x0 + 1) as i64 * (y1 - y0 + 1) as i64 > 4096 {
+        if !Self::passed(s, |cell| found.extend(self.cells.get(&cell).into_iter().flatten())) {
             found.extend(self.cells.values().flatten());
-        } else {
-            for x in x0..=x1 {
-                for y in y0..=y1 {
-                    found.extend(self.cells.get(&(x, y)).into_iter().flatten());
-                }
-            }
         }
         found.sort_unstable();
         found.dedup();
@@ -1565,7 +1601,7 @@ fn drop_inside<S>(cut: &mut Cut<S>, same: &dyn Fn(usize, usize) -> bool) {
             f.loops.iter().flatten().fold([[f32::INFINITY; 2], [f32::NEG_INFINITY; 2]], |[lo, hi], p| [[lo[0].min(p[0]), lo[1].min(p[1])], [hi[0].max(p[0]), hi[1].max(p[1])]])
         })
         .collect();
-    let near = Near::of(bounds.iter());
+    let near = Near::within(bounds.iter());
     let at = |s: &Segment, t: f32| [s[0][0] + t * (s[1][0] - s[0][0]), s[0][1] + t * (s[1][1] - s[0][1])];
     let mut gone: Vec<Segment> = Vec::new();
     for (i, fill) in cut.fills.iter().enumerate() {
