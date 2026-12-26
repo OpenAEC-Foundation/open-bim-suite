@@ -240,15 +240,22 @@ pub(crate) fn filling(model: &Model, c: &ConnectionDef) -> Vec<PartSolid> {
                 let axes = Axes::new(DVec3::new(0.0, 0.0, gap.base), DVec3::X, DVec3::Z)?;
                 Solid::extrude(&outline, &axes, gap.top - gap.base)
             });
-            let Ok(solid) = made.map(|s| s.translated(offset)) else { continue };
-            // one body where the parts touch
-            match solids.last().and_then(|last| boolean(last, &solid, BooleanOp::Union).ok()) {
-                Some(both) => *solids.last_mut().unwrap() = both,
-                None => solids.push(solid),
-            }
+            solids.extend(made.map(|s| s.translated(offset)));
         }
     }
-    solids.into_iter().map(|solid| PartSolid { class: "IfcBuildingElementPart", solid, material: Some("grout".into()) }).collect()
+    grout(solids)
+}
+
+/// The filling of a joint made of `solids`: one body where the parts touch.
+pub(crate) fn grout(solids: Vec<Solid>) -> Vec<PartSolid> {
+    let mut whole: Vec<Solid> = Vec::new();
+    for solid in solids {
+        match whole.last().and_then(|last| boolean(last, &solid, BooleanOp::Union).ok()) {
+            Some(both) => *whole.last_mut().unwrap() = both,
+            None => whole.push(solid),
+        }
+    }
+    whole.into_iter().map(|solid| PartSolid { class: "IfcBuildingElementPart", solid, material: Some("grout".into()) }).collect()
 }
 
 impl WallJoin {
@@ -284,11 +291,12 @@ fn shares(o: &Wall, base: f64, top: f64) -> bool {
     o.top.min(top) - o.base.max(base) > LINEAR_TOLERANCE
 }
 
-/// The connection (not a cut) that `model` has with both walls `a` and `b` among its members.
+/// The connection of walls (not a cut) that `model` has with both `a` and `b` among its members;
+/// one with a floor in it says nothing about how two walls meet.
 /// Of several, the one added first (the lowest id) holds.
 fn connection_between(model: &Model, a: ElementId, b: ElementId) -> Option<&ConnectionDef> {
     model.connections_of(a).find_map(|e| match &e.shape {
-        Shape::Connection(c) if !matches!(c.kind, ConnectionKind::Cut | ConnectionKind::Joint(_)) && c.joins(a) && c.joins(b) => Some(c),
+        Shape::Connection(c) if !matches!(c.kind, ConnectionKind::Cut | ConnectionKind::Joint(_)) && c.joins(a) && c.joins(b) && (c.others.is_empty() || both_walls(model, c)) => Some(c),
         _ => None,
     })
 }
@@ -1655,10 +1663,15 @@ mod tests {
         assert_eq!(m.add(Element::in_project(&grid, "j", None, Shape::Connection(far))).err(), Some(crate::Refusal::NotTouching));
         let twice = ConnectionDef::of(ConnectionKind::Butt, &[a, b, a]).unwrap();
         assert_eq!(m.add(Element::in_project(&grid, "j", None, Shape::Connection(twice))).err(), Some(crate::Refusal::SameMember));
-        // only walls are joined three at a time: with a floor among them it takes two members
+        // with a floor among them they all stop at it, square only
         let outline = vec![DVec2::new(0.0, -1.0), DVec2::new(9.0, -1.0), DVec2::new(9.0, 4.0), DVec2::new(0.0, 4.0)];
         let floor = add(&mut m, Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, holes: Vec::new(), top: 0.0, bulges: Vec::new(), role: Default::default(), slope: None }, thickness: 0.2, openings: Vec::new(), build_up: None }));
+        let before = [volume(&m, a), volume(&m, b)];
         let mixed = ConnectionDef::of(ConnectionKind::Butt, &[floor, a, b]).unwrap();
+        m.add(Element::in_project(&grid, "j", None, Shape::Connection(mixed))).unwrap();
+        // (they stand on it, so they lose nothing, and their own corner stays as it was)
+        assert!([volume(&m, a), volume(&m, b)].iter().zip(before).all(|(now, was)| close(*now, was)));
+        let mixed = ConnectionDef::of(ConnectionKind::Mitre, &[floor, a, b]).unwrap();
         assert_eq!(m.add(Element::in_project(&grid, "j", None, Shape::Connection(mixed))).err(), Some(crate::Refusal::TwoMembers));
     }
 

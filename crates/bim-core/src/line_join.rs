@@ -8,7 +8,8 @@
 //! - **Square** (a butt): the primary runs through and the secondary stops at its face: the
 //!   secondary loses what it has in common with the primary. A floor over a wall: the floor runs
 //!   over the wall, which stops under it (the floor is the primary), or the wall runs past the
-//!   floor's edge, which stops against it (the wall is the primary).
+//!   floor's edge, which stops against it (the wall is the primary). A cavity of the primary is
+//!   its own: the secondary leaves nothing in it.
 //! - **Mitre**: both are cut by the plane through their inner corner (where their faces towards
 //!   each other meet) and their outer corner (where their faces away from each other meet), both
 //!   lines along the edge they meet at: what of each lies on the other's side of it, near the
@@ -18,6 +19,15 @@
 //!   the joint (where their middle planes meet), towards the outer corner, taken off both. The
 //!   bevel distance is a setting of the join ([`crate::LineJoin::bevel`]); by default the
 //!   thicker one's thickness.
+//!
+//! Three or more elements at one line (a floor with the wall under it and the one on it, two floors
+//! on a wall, a roof plane on a wall and a floor) are joined square in one connection, its members in
+//! the order they go in: each stops at the faces of all that are named before it. Two walls among
+//! them make their own corner or T, as without the connection.
+//!
+//! A gap ([`crate::LineJoin::gap`], the joint of prefab elements) keeps them apart: square, who
+//! stops does so that much before the other's face; in a mitre or a bevel each stands back half
+//! of it. It is a body of its own, unless it is left open.
 //!
 //! A join never lengthens either: a mitre meets face to face only where both reach the plane.
 //! The two never have volume in common after it. Two that run parallel (two level floors) are
@@ -32,7 +42,8 @@
 //! Per layer (a core running through while finishes stop) is not made: a layer of a build-up
 //! does not say what it is (a core, an insulation, a finish), nor a priority.
 
-use crate::element::{ConnectionDef, ConnectionKind, EdgeFinish, Element, ElementId, PlanarDef, PlanarForm, Shape};
+use crate::boolean::{boolean, difference, BooleanOp};
+use crate::element::{ConnectionDef, ConnectionKind, EdgeFinish, Element, ElementId, PartSolid, PlanarDef, PlanarForm, Shape};
 use crate::model::{Model, JOIN_TOLERANCE};
 use crate::profile::Profile;
 use crate::solid::{Axes, Solid};
@@ -63,10 +74,26 @@ fn planar(model: &Model, id: ElementId) -> Option<bool> {
     }
 }
 
-/// Whether connection `c` is a line join this module makes: between two planar elements, at
-/// least one a slab, and no cut (a cut says what becomes of them). It joins two only.
+/// Whether connection `c` is a line join this module makes: between planar elements, at least one
+/// a slab, and no cut (a cut says what becomes of them).
 pub(crate) fn applies(model: &Model, c: &ConnectionDef) -> bool {
-    !matches!(c.kind, ConnectionKind::Cut | ConnectionKind::Joint(_)) && c.others.is_empty() && matches!((planar(model, c.primary), planar(model, c.secondary)), (Some(a), Some(b)) if !(a && b))
+    let mut walls_only = true;
+    !matches!(c.kind, ConnectionKind::Cut | ConnectionKind::Joint(_))
+        && c.members().all(|id| match planar(model, id) {
+            Some(wall) => {
+                walls_only &= wall;
+                true
+            }
+            None => false,
+        })
+        && !walls_only
+}
+
+/// The members of square join `c` that go before `me`, whose faces it stops at. Two walls make
+/// their corner in plan (see `joins`).
+fn before<'a>(model: &'a Model, c: &'a ConnectionDef, me: ElementId) -> impl Iterator<Item = ElementId> + 'a {
+    let wall = planar(model, me) == Some(true);
+    c.members().take_while(move |id| *id != me).filter(move |id| !(wall && planar(model, *id) == Some(true)))
 }
 
 /// The middle plane of planar element `p` (a point, its unit normal) and half its thickness, its
@@ -97,9 +124,18 @@ fn middle(p: &PlanarDef, offset: DVec3) -> Option<(DVec3, DVec3, f64)> {
     }
 }
 
-/// Element `id` as a leaf of a join in the frame of tile `tile`.
+/// Element `id` as a leaf of a join in the frame of tile `tile`: the room it takes, its cavities
+/// with it.
 fn leaf(model: &Model, id: ElementId, tile: TileKey) -> Result<Leaf, Refusal> {
-    let e = model.get(id).ok_or(Refusal::Missing)?;
+    let mut e = model.get(id).ok_or(Refusal::Missing)?.clone();
+    if let Shape::Planar(PlanarDef { build_up: Some(b), .. }) = &mut e.shape {
+        b.layers.iter_mut().for_each(|l| l.cavity = false);
+    }
+    leaf_of(model, &e, tile)
+}
+
+/// As [`leaf`], of the element as it is given.
+fn leaf_of(model: &Model, e: &Element, tile: TileKey) -> Result<Leaf, Refusal> {
     let Shape::Planar(p) = &e.shape else { return Err(Refusal::WallJoin) };
     let offset = model.grid.offset(e.tile, tile);
     let (point, normal, half) = middle(p, offset).ok_or(Refusal::WallJoin)?;
@@ -117,29 +153,48 @@ fn bounds(parts: &[Solid]) -> (DVec3, DVec3) {
     parts.iter().map(Solid::bounds).fold((DVec3::splat(f64::INFINITY), DVec3::splat(f64::NEG_INFINITY)), |(lo, hi), (a, b)| (lo.min(a), hi.max(b)))
 }
 
-/// Whether connection `c` (one [`applies`] to) can be made: butt, mitre or apart between two
-/// different planar elements that meet (their bodies touch, within the join tolerance), which
-/// for a mitre or a bevel do not run parallel.
-pub(crate) fn connection(model: &Model, c: &ConnectionDef) -> Result<(), Refusal> {
-    if c.primary == c.secondary {
-        return Err(Refusal::SameMember);
-    }
-    if !matches!(c.kind, ConnectionKind::Butt | ConnectionKind::Mitre | ConnectionKind::Apart) {
-        return Err(Refusal::WallJoin);
-    }
-    // a half lap and a gap are made between walls only
-    if c.line.gap.is_some() || c.finish() == EdgeFinish::Lap {
-        return Err(Refusal::WallJoin);
-    }
-    let tile = TileKey::default();
-    let (a, b) = (leaf(model, c.primary, tile)?, leaf(model, c.secondary, tile)?);
+/// Whether two leaves meet: the boxes round them touch, within the join tolerance.
+fn meet(a: &Leaf, b: &Leaf) -> bool {
     let ((alo, ahi), (blo, bhi)) = (bounds(&a.parts), bounds(&b.parts));
     let reach = DVec3::splat(JOIN_TOLERANCE);
-    if !((alo - reach).cmplt(bhi).all() && (blo - reach).cmplt(ahi).all()) {
+    (alo - reach).cmplt(bhi).all() && (blo - reach).cmplt(ahi).all()
+}
+
+/// Whether connection `c` (one [`applies`] to) can be made: butt, mitre or apart between
+/// different planar elements that meet (each one that is named before it), which for a mitre or a
+/// bevel are two that do not run parallel. One of which nothing would be left is refused.
+pub(crate) fn connection(model: &Model, c: &ConnectionDef) -> Result<(), Refusal> {
+    let members: Vec<ElementId> = c.members().collect();
+    if (1..members.len()).any(|i| members[..i].contains(&members[i])) {
+        return Err(Refusal::SameMember);
+    }
+    // a half lap is made between walls only
+    if !matches!(c.kind, ConnectionKind::Butt | ConnectionKind::Mitre | ConnectionKind::Apart) || c.finish() == EdgeFinish::Lap {
+        return Err(Refusal::WallJoin);
+    }
+    if c.kind != ConnectionKind::Apart && c.finish() != EdgeFinish::Square && members.len() > 2 {
+        return Err(Refusal::TwoMembers);
+    }
+    let leaves = members.iter().map(|id| leaf(model, *id, TileKey::default())).collect::<Result<Vec<Leaf>, Refusal>>()?;
+    if (1..leaves.len()).any(|k| !leaves[..k].iter().any(|before| meet(before, &leaves[k]))) {
         return Err(Refusal::NotTouching);
     }
     if c.kind != ConnectionKind::Apart && c.finish() != EdgeFinish::Square {
-        mitre(&a, &b, c)?;
+        mitre(&leaves[0], &leaves[1], c)?;
+    }
+    // (only what lies wholly within the others can lose all it has to them)
+    let slack = DVec3::splat(LINEAR_TOLERANCE + c.line.gap.unwrap_or(0.0));
+    for (id, mine) in members.iter().zip(&leaves).skip(1).filter(|_| c.kind != ConnectionKind::Apart && c.finish() == EdgeFinish::Square) {
+        let Some(me) = model.get(*id) else { continue };
+        let boxes = leaves.iter().filter(|l| !std::ptr::eq(*l, mine)).map(|l| bounds(&l.parts));
+        let (from, to) = boxes.reduce(|(lo, hi), (a, b)| (lo.min(a), hi.max(b))).unwrap_or_default();
+        let (lo, hi) = bounds(&mine.parts);
+        if (from - slack).cmple(lo).all() && (to + slack).cmpge(hi).all() {
+            let (tools, body) = (removals(model, c, me)?, leaf(model, *id, me.tile)?);
+            if !tools.is_empty() && body.parts.iter().all(|part| matches!(difference(part, &tools), Err(Refusal::Empty))) {
+                return Err(Refusal::Empty);
+            }
+        }
     }
     Ok(())
 }
@@ -204,30 +259,96 @@ fn past(point: DVec3, normal: DVec3, edge: DVec3, reach: f64, (lo, hi): (DVec3, 
     Solid::extrude(&Profile::rectangle(length, 2.0 * reach)?, &Axes::new(foot, edge, normal)?, reach)
 }
 
-/// What line join `c` takes out of its member `me`, in the frame of `me`'s tile.
-pub(crate) fn removals(model: &Model, c: &ConnectionDef, me: &Element) -> Result<Vec<Solid>, Refusal> {
-    if c.kind == ConnectionKind::Apart || (me.id != c.primary && me.id != c.secondary) {
-        return Ok(Vec::new());
+/// The room of a gap `gap` wide off the faces of `theirs` that `mine` reaches past: its body moved
+/// that far, by no more than its own thickness at a time.
+fn spaced(mine: &Leaf, theirs: &Leaf, gap: f64) -> Vec<Solid> {
+    let steps = (gap / (2.0 * theirs.half)).ceil().clamp(1.0, 64.0) as usize;
+    let mut room = Vec::new();
+    for side in [1.0, -1.0] {
+        let past = |p: &DVec3| (*p - theirs.point).dot(theirs.normal) * side > theirs.half + LINEAR_TOLERANCE;
+        if !mine.parts.iter().flat_map(|s| &s.positions).any(past) {
+            continue;
+        }
+        for k in 1..=steps {
+            let by = theirs.normal * (side * gap * k as f64 / steps as f64);
+            room.extend(theirs.parts.iter().map(|s| s.translated(by)));
+        }
     }
-    let finish = c.finish();
-    if finish == EdgeFinish::Square && me.id == c.primary {
-        return Ok(Vec::new());
-    }
-    let other = if me.id == c.primary { c.secondary } else { c.primary };
-    let (mine, theirs) = (leaf(model, me.id, me.tile)?, leaf(model, other, me.tile)?);
-    if finish == EdgeFinish::Square {
-        return Ok(theirs.parts);
-    }
-    let split = mitre(&mine, &theirs, c)?;
+    room
+}
+
+/// What a mitre or a bevel takes of `mine`, `back` metres before the plane it is split along: what
+/// lies on the other's side near the edge, and past the bevel.
+fn mitred(mine: &Leaf, theirs: &Leaf, c: &ConnectionDef, back: f64) -> Result<Vec<Solid>, Refusal> {
+    let split = mitre(mine, theirs, c)?;
     let (alo, ahi) = bounds(&mine.parts);
     let (blo, bhi) = bounds(&theirs.parts);
     let around = (alo.min(blo), ahi.max(bhi));
-    // what lies on the other's side of the mitre, near the edge; and past the bevel
-    let mut tools = vec![past(split.point, split.normal, split.edge, split.reach, around)?];
+    let mut tools = vec![past(split.point - split.normal * back, split.normal, split.edge, split.reach, around)?];
     if let Some((point, normal)) = split.bevel {
         tools.push(past(point, normal, split.edge, split.reach, around)?);
     }
     Ok(tools)
+}
+
+/// What line join `c` takes out of its member `me`, in the frame of `me`'s tile.
+pub(crate) fn removals(model: &Model, c: &ConnectionDef, me: &Element) -> Result<Vec<Solid>, Refusal> {
+    let square = c.finish() == EdgeFinish::Square;
+    if c.kind == ConnectionKind::Apart || !c.joins(me.id) || (square && me.id == c.primary) {
+        return Ok(Vec::new());
+    }
+    let mine = leaf(model, me.id, me.tile)?;
+    if !square {
+        let theirs = leaf(model, if me.id == c.primary { c.secondary } else { c.primary }, me.tile)?;
+        return mitred(&mine, &theirs, c, c.line.gap.unwrap_or(0.0) / 2.0);
+    }
+    let mut tools = Vec::new();
+    for id in before(model, c, me.id) {
+        let theirs = leaf(model, id, me.tile)?;
+        tools.extend(c.line.gap.map(|gap| spaced(&mine, &theirs, gap)).unwrap_or_default());
+        tools.extend(theirs.parts);
+    }
+    Ok(tools)
+}
+
+/// The filling of the gap line join `c` leaves between its members, in the frame of tile (0, 0):
+/// what the gap takes of each beyond what a join without one does. Nothing without a gap, or with
+/// one left open.
+pub(crate) fn filling(model: &Model, c: &ConnectionDef) -> Vec<PartSolid> {
+    let Some(gap) = c.line.gap.filter(|_| c.line.filled() && c.kind != ConnectionKind::Apart) else { return Vec::new() };
+    let tile = TileKey::default();
+    let square = c.finish() == EdgeFinish::Square;
+    let mut made: Vec<Solid> = Vec::new();
+    for me in c.members().filter_map(|id| model.get(id)) {
+        // the room the gap takes of it, and what the join takes of it anyway
+        let room = || -> Result<(Leaf, Vec<Solid>, Vec<Solid>), Refusal> {
+            let (body, mine) = (leaf_of(model, me, tile)?, leaf(model, me.id, tile)?);
+            if !square {
+                let theirs = leaf(model, if me.id == c.primary { c.secondary } else { c.primary }, tile)?;
+                let mut wide = mitred(&mine, &theirs, c, gap / 2.0)?;
+                wide.truncate(1);
+                return Ok((body, wide, mitred(&mine, &theirs, c, 0.0)?));
+            }
+            let (mut wide, mut taken) = (Vec::new(), Vec::new());
+            for id in before(model, c, me.id) {
+                let theirs = leaf(model, id, tile)?;
+                wide.extend(spaced(&mine, &theirs, gap));
+                taken.extend(theirs.parts);
+            }
+            Ok((body, wide, taken))
+        };
+        let Ok((body, wide, taken)) = room() else { continue };
+        for part in &body.parts {
+            for space in &wide {
+                let Ok(solid) = boolean(part, space, BooleanOp::Intersection) else { continue };
+                let without: Vec<Solid> = taken.iter().chain(&made).cloned().collect();
+                if let Ok(rest) = if without.is_empty() { Ok(solid) } else { difference(&solid, &without) } {
+                    made.push(rest);
+                }
+            }
+        }
+    }
+    crate::joins::grout(made)
 }
 
 #[cfg(test)]
@@ -432,6 +553,111 @@ mod tests {
         assert_eq!(order(&m, w2, w), Ok((ConnectionKind::Mitre, w, w2)));
         // slabs apart do not meet
         assert_eq!(order(&m, twin, thick), Err(crate::Refusal::NotTouching));
+    }
+
+    fn join_all(m: &mut Model, members: &[ElementId], line: LineJoin) -> Result<ElementId, crate::Refusal> {
+        let grid = m.grid;
+        let c = ConnectionDef { line, ..ConnectionDef::of(ConnectionKind::Butt, members).unwrap() };
+        m.add(Element::in_project(&grid, "j", None, Shape::Connection(c)))
+    }
+
+    #[test]
+    fn a_floor_between_two_walls_is_one_join_and_its_members_go_in_order() {
+        // the wall below reaches 0.1 into the floor (z from 2.8 to 3.0), the wall on it stands
+        // from 2.9: each has 0.2 x 0.1 x 4 = 0.08 in common with it, and with each other none
+        let mut m = Model::new(TileGrid::default());
+        let upright = |base: f64, height: f64| match wall() {
+            Shape::Planar(p) => Shape::Planar(PlanarDef { form: PlanarForm::Wall { start: DVec2::ZERO, end: DVec2::new(0.0, 4.0), base, height }, ..p }),
+            other => other,
+        };
+        let below = add(&mut m, upright(0.0, 2.9));
+        let f = add(&mut m, slab((-0.1, 0.0), (5.1, 4.0), 3.0, 0.2));
+        let above = add(&mut m, upright(2.9, 3.0));
+        let j = join_all(&mut m, &[f, below, above], LineJoin::default()).unwrap();
+        assert!(close(volume(&m, f), 4.16) && close(volume(&m, below), 2.24) && close(volume(&m, above), 2.32), "{} {} {}", volume(&m, f), volume(&m, below), volume(&m, above));
+        m.remove(j);
+        // the wall below first: the floor stops at it, and the wall above at what is left of both
+        let j = join_all(&mut m, &[below, f, above], LineJoin::default()).unwrap();
+        assert!(close(volume(&m, below), 2.32) && close(volume(&m, f), 4.08) && close(volume(&m, above), 2.32));
+        for (a, b) in [(below, f), (f, above), (below, above)] {
+            assert!(close(common(&m, a, b), 0.0));
+        }
+        m.remove(j);
+        // three are joined square only, each once, and each meets one before it
+        let mitred = LineJoin { finish: Some(EdgeFinish::Mitre), ..Default::default() };
+        assert_eq!(join_all(&mut m, &[f, below, above], mitred), Err(crate::Refusal::TwoMembers));
+        assert_eq!(join_all(&mut m, &[f, below, f], LineJoin::default()), Err(crate::Refusal::SameMember));
+        let far = add(&mut m, slab((10.0, 0.0), (15.0, 4.0), 3.0, 0.2));
+        assert_eq!(join_all(&mut m, &[f, below, far], LineJoin::default()), Err(crate::Refusal::NotTouching));
+        // the order the model gives them: floors, then walls, the thicker first
+        assert_eq!(m.line_join_of(&[above, below, f]).map(|c| c.members().collect::<Vec<_>>()), Ok(vec![f, below, above]));
+        // when one is made otherwise the others and the join are made again
+        let joined = join_all(&mut m, &[f, below, above], LineJoin::default()).unwrap();
+        let before = m.clone();
+        let mut thinner = m.get(f).unwrap().clone();
+        let Shape::Planar(p) = &mut thinner.shape else { unreachable!() };
+        p.thickness = 0.15;
+        m.replace(thinner).unwrap();
+        let touched = m.touched_since(&before).unwrap();
+        assert!([f, below, above, joined].iter().all(|id| touched.contains(id)), "{touched:?}");
+        assert!(close(volume(&m, below), 0.8 * 2.85), "{}", volume(&m, below));
+    }
+
+    #[test]
+    fn a_gap_keeps_a_wall_and_a_floor_apart_and_is_filled() {
+        // the floor over the wall, 20 mm between them: the wall stops at 2.78
+        let mut m = Model::new(TileGrid::default());
+        let w = add(&mut m, wall());
+        let f = add(&mut m, slab((-0.1, 0.0), (5.1, 4.0), 3.0, 0.2));
+        let gap = LineJoin { gap: Some(0.02), ..Default::default() };
+        let j = join_all(&mut m, &[f, w], gap).unwrap();
+        assert!(close(volume(&m, w), 0.8 * 2.78) && close(volume(&m, f), 4.16), "{}", volume(&m, w));
+        let filling = m.evaluate(j).unwrap();
+        assert_eq!((filling.len(), filling[0].material.as_deref()), (1, Some("grout")));
+        assert!(close(volume(&m, j), 0.8 * 0.02), "{}", volume(&m, j));
+        assert!(close(common(&m, j, w), 0.0) && close(common(&m, j, f), 0.0));
+        m.remove(j);
+        // the wall past the floor: the floor stops 20 mm before its inner face x = 0.1
+        let j = join_all(&mut m, &[w, f], gap).unwrap();
+        assert!(close(volume(&m, w), 2.4) && close(volume(&m, f), 4.0 - 0.02 * 0.8) && close(volume(&m, j), 0.02 * 0.8), "{} {}", volume(&m, f), volume(&m, j));
+        m.remove(j);
+        // left open, nothing fills it
+        let j = join_all(&mut m, &[w, f], LineJoin { open: true, ..gap }).unwrap();
+        assert!(close(volume(&m, f), 4.0 - 0.02 * 0.8) && m.evaluate(j).unwrap().is_empty());
+        m.remove(j);
+        // a mitre: each stands back half of it. The corner in section is a square of 0.2; the
+        // band 0.02 wide along its diagonal has 0.02 x 0.2 sqrt 2, less at the outer corner the
+        // triangle beyond it (0.01 high and 0.02 wide) and more at the inner one the same
+        let j = join_all(&mut m, &[w, f], LineJoin { finish: Some(EdgeFinish::Mitre), ..gap }).unwrap();
+        let band = 4.0 * 0.02 * 0.2 * 2f64.sqrt();
+        assert!((volume(&m, j) - band).abs() < 1e-9, "{} {band}", volume(&m, j));
+        assert!(close(volume(&m, w) + volume(&m, f) + volume(&m, j), 2.4 + 4.16 - 0.16));
+        for (a, b) in [(w, f), (j, w), (j, f)] {
+            assert!(close(common(&m, a, b), 0.0));
+        }
+    }
+
+    #[test]
+    fn a_floor_that_stops_at_a_cavity_wall_leaves_nothing_in_its_cavity() {
+        let mut m = Model::new(TileGrid::default());
+        let layer = |thickness: f64, cavity: bool| crate::LayerDef { material: "brick".into(), thickness, cavity };
+        let Shape::Planar(p) = wall() else { unreachable!() };
+        let build_up = Some(crate::BuildUpDef { id: "t".into(), layers: vec![layer(0.05, false), layer(0.1, true), layer(0.05, false)] });
+        let w = add(&mut m, Shape::Planar(PlanarDef { build_up, ..p }));
+        let f = add(&mut m, slab((-0.1, 0.0), (5.1, 4.0), 2.0, 0.2));
+        join(&mut m, ConnectionKind::Butt, w, f, None).unwrap();
+        assert!(close(volume(&m, f), 5.0 * 4.0 * 0.2), "{}", volume(&m, f));
+    }
+
+    #[test]
+    fn a_join_that_leaves_nothing_of_one_is_refused() {
+        // a slab of 0.1 within the wall: stopping at the wall there is nothing left of it
+        let mut m = Model::new(TileGrid::default());
+        let w = add(&mut m, wall());
+        let f = add(&mut m, slab((-0.05, 1.0), (0.05, 2.0), 2.0, 0.1));
+        assert_eq!(join(&mut m, ConnectionKind::Butt, w, f, None), Err(crate::Refusal::Empty));
+        join(&mut m, ConnectionKind::Butt, f, w, None).unwrap();
+        assert!(close(volume(&m, w), 2.4 - 0.01));
     }
 
     #[test]

@@ -1592,6 +1592,28 @@ impl Model {
         Ok(c)
     }
 
+    /// The line join of the walls and slabs `ids`: of two as [`Model::line_join_default`] says; of
+    /// more with a slab among them one square join, the slabs before the walls and of each the
+    /// thicker first (of equally thick, the lower id); of walls alone a mitre to their centre.
+    pub fn line_join_of(&self, ids: &[ElementId]) -> Result<ConnectionDef, Refusal> {
+        if let [a, b] = ids {
+            return self.line_join_default(*a, *b);
+        }
+        let mut order = Vec::with_capacity(ids.len());
+        for id in ids {
+            match &self.get(*id).ok_or(Refusal::Missing)?.shape {
+                Shape::Planar(p) if !matches!(p.form, PlanarForm::Stair { .. }) => order.push((matches!(p.form, PlanarForm::Wall { .. }), p.total_thickness(), *id)),
+                _ => return Err(Refusal::WallJoin),
+            }
+        }
+        let walls = order.iter().all(|o| o.0);
+        order.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.total_cmp(&a.1)).then(a.2.cmp(&b.2)));
+        let members: Vec<ElementId> = order.iter().map(|o| o.2).collect();
+        let c = ConnectionDef::of(if walls { ConnectionKind::Mitre } else { ConnectionKind::Butt }, &members).ok_or(Refusal::TwoMembers)?;
+        self.check_connection(&c)?;
+        Ok(c)
+    }
+
     /// Whether a connection can be made.
     fn check_connection(&self, c: &ConnectionDef) -> Result<(), Refusal> {
         c.check_stiffness()?;
@@ -1605,7 +1627,7 @@ impl Model {
             return Err(Refusal::SameMember);
         }
         // Multiple members share a wall corner or a linear junction.
-        if !c.others.is_empty() && (c.kind == ConnectionKind::Cut || (!crate::joins::both_walls(self, c) && self.kind_of(c.primary).is_none())) {
+        if !c.others.is_empty() && (c.kind == ConnectionKind::Cut || (!crate::joins::both_walls(self, c) && !crate::line_join::applies(self, c) && self.kind_of(c.primary).is_none())) {
             return Err(Refusal::TwoMembers);
         }
         c.line.check()?;
@@ -1717,7 +1739,7 @@ impl Model {
         if c.primary == c.secondary {
             return Err(Refusal::SameMember);
         }
-        if !c.others.is_empty() && (c.kind == ConnectionKind::Cut || (!crate::joins::both_walls(self, c) && self.kind_of(c.primary).is_none())) {
+        if !c.others.is_empty() && (c.kind == ConnectionKind::Cut || (!crate::joins::both_walls(self, c) && !crate::line_join::applies(self, c) && self.kind_of(c.primary).is_none())) {
             return Err(Refusal::TwoMembers);
         }
         if c.kind == ConnectionKind::Cut {
@@ -1731,7 +1753,7 @@ impl Model {
         // a wall and a slab, or two slabs: their evaluation takes the join (see `crate::line_join`)
         if crate::line_join::applies(self, c) {
             crate::line_join::connection(self, c)?;
-            return Ok((Vec::new(), JoinResult::default()));
+            return Ok((Vec::new(), JoinResult { parts: crate::line_join::filling(self, c), ..JoinResult::default() }));
         }
         // two building systems: they end at each other as their corner or T junction says
         if self.joins_systems(c) {

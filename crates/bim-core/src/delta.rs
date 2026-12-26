@@ -167,8 +167,9 @@ impl Model {
             if let Shape::Connection(c) = &e.shape {
                 if c.kind == ConnectionKind::Cut && touched.contains(&c.primary) {
                     touched.extend([e.id, c.secondary]);
-                } else if crate::line_join::applies(self, c) && (touched.contains(&c.primary) || touched.contains(&c.secondary)) {
-                    touched.extend([e.id, c.primary, c.secondary]);
+                } else if crate::line_join::applies(self, c) && c.members().any(|id| touched.contains(&id)) {
+                    touched.insert(e.id);
+                    touched.extend(c.members());
                 }
             }
         }
