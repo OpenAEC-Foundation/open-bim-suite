@@ -64,4 +64,3 @@ export async function subsurface(files) {
     advice: { count: lowest.size, text: csv(["CPT ID", "Pile tip level", "Pile size", "Rc;net;d"], [...lowest.values()].sort(order)) },
   };
 }
-
