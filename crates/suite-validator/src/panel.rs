@@ -582,11 +582,6 @@ pub impl State {
         std::mem::take(&mut self.rerun)
     }
 
-    /// The model was only drawn again (its points recoloured): no new run.
-    fn same_model(&mut self) {
-        self.rerun = false;
-    }
-
     /// How many issues are not closed.
     fn open_issues(&self) -> usize {
         self.issues.topics.iter().filter(|t| !closed(&t.status)).count()

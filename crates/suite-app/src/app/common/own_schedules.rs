@@ -3,7 +3,7 @@
 
 use crate::app::view_props::said_field;
 use crate::app::{App, Message};
-use crate::document::own_schedule::{Only, OwnColumn, OwnSchedule, Test, COUNT, OWN};
+use crate::document::own_schedule::{Only, OwnColumn, OwnSchedule, Test, COUNT};
 use crate::document::PlanKind;
 use crate::model::Schedule;
 use crate::theme::Palette;
@@ -320,10 +320,5 @@ impl App {
         );
         rows = rows.push(text(l.text("Een formule rekent met [Eigenschap], + - * / ( ) en round, ceil, floor, abs, sqrt, min en max; lengten zijn in meters.", "A formula works with [Property], + - * / ( ) and round, ceil, floor, abs, sqrt, min and max; lengths are in metres.")).size(11).color(p.text_muted).wrapping(text::Wrapping::Word));
         Some(column![rows].padding([2, 8]).into())
-    }
-
-    /// Whether the view at `path` holds an own schedule.
-    pub fn is_own_schedule(&self, path: &str) -> bool {
-        self.document.view_presentation(path)["schedule"]["of"] == OWN
     }
 }

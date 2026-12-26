@@ -1452,11 +1452,6 @@ impl Model {
         self.structural_index.get(&self.structural, id)
     }
 
-    /// The display position (model space, f32) of world point `world` of source model `model`.
-    pub fn display_point(&self, model: u32, world: DVec3) -> [f32; 3] {
-        self.origins.get(model as usize).copied().unwrap_or_default().display(world).as_vec3().to_array()
-    }
-
     /// The bounds of an element at rest (model space): a structural object's point, segment or
     /// target box, else the box of its triangles.
     pub fn element_bounds(&self, id: u64) -> Option<Bounds> {
@@ -1684,7 +1679,6 @@ fn with_source_read(json: &str, source: &str, label: Option<&(String, String)>) 
     serde_json::Value::Object(map).to_string()
 }
 
-/// Moves xyz triples by `t`, each coordinate rounded once from f64.
 /// Turns points about the vertical through `pivot`, and their normals along.
 fn turn_about(positions: &mut [f32], normals: &mut [f32], sin: f64, cos: f64, pivot: DVec3) {
     for p in positions.chunks_exact_mut(3) {
@@ -1699,6 +1693,7 @@ fn turn_about(positions: &mut [f32], normals: &mut [f32], sin: f64, cos: f64, pi
     }
 }
 
+/// Moves xyz triples by `t`, each coordinate rounded once from f64.
 fn translate(positions: &mut [f32], t: DVec3) {
     for p in positions.chunks_exact_mut(3) {
         for k in 0..3 {

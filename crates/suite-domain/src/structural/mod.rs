@@ -647,7 +647,7 @@ pub fn arc_samples(a: DVec3, mid: DVec3, b: DVec3) -> Vec<DVec3> {
     let (sweep, through) = (angle(w), angle(mid - c));
     // the arc runs from a to b the way that passes mid
     let sweep = if through <= sweep { sweep } else { sweep - std::f64::consts::TAU };
-    (1..16).map(|k| c + glam::DQuat::from_axis_angle(n, sweep * k as f64 / 16.0) * u).collect()
+    (1..display::ARC_SEGMENTS).map(|k| c + glam::DQuat::from_axis_angle(n, sweep * k as f64 / display::ARC_SEGMENTS as f64) * u).collect()
 }
 
 /// Metres with up to six decimals.

@@ -399,12 +399,6 @@ impl App {
         self.saved_to(path);
     }
 
-    /// The modelled project as an IFCX file, for a copy kept against a crash: none when it has
-    /// no work that is not saved.
-    pub fn recovery_bytes(&self) -> Option<Vec<u8>> {
-        self.recovery_snapshot()?().ok()
-    }
-
     /// Keep a consistent view of this revision without copying the scene's geometry.
     pub fn recovery_snapshot(&self) -> Option<impl FnOnce() -> Result<Vec<u8>, String> + Send + 'static> {
         if !self.unsaved() {

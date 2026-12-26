@@ -281,11 +281,6 @@ pub fn validate_documents(
     Ok(report)
 }
 
-/// Check an XSD regular expression as accepted by [`IlsOptions`].
-pub fn check_pattern(pattern: &str) -> Result<(), String> {
-    values::pattern_match(pattern, "").map(|_| ())
-}
-
 /// Inspect a document before attaching it to a rule set.
 pub fn ids_summary(xml: &str) -> Result<(String, usize), String> {
     let ids = parse_ids(xml)?;

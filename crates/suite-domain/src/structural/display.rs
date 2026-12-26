@@ -259,11 +259,6 @@ impl StructuralDisplay {
         Some(self.item_of[k].1)
     }
 
-    /// The glyph kind of glyph `g`.
-    pub fn glyph_kind(&self, g: u32) -> Option<GlyphKind> {
-        self.glyph_kinds.iter().find(|(_, first, count)| (*first..first + count).contains(&g)).map(|k| k.0)
-    }
-
     /// The instance ranges of `items`, merged.
     pub fn marks(&self, items: impl IntoIterator<Item = u32>) -> Marks {
         let mut items: Vec<u32> = items.into_iter().filter(|&i| (i as usize) < self.items.len()).collect();
