@@ -524,15 +524,21 @@ impl App {
         Ok(())
     }
 
-    /// Puts the set-up of the project that was being opened back, now its files are in: each
-    /// model where it was moved to and shown or not, the camera and the section plane.
-    pub fn settle_project(&mut self) {
-        let Some(Opening { project, folder, missing }) = self.project_opening.take() else { return };
-        self.work_packages = project.work_packages;
-        self.work_packages.map_sources(|path| resolved(&folder, &path.to_string_lossy()));
-        self.fm.register = project.fm;
-        #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-        { self.refresh_package_index(); self.update_units(); }
+    /// When every file of the project that is being opened is in, or did not open: each model at
+    /// the place the project has it. Before the scene is built, so it is built once.
+    pub(crate) fn place_opening(&mut self) {
+        let Some(opening) = self.project_opening.take() else { return };
+        if self.models.len() + opening.missing.len() + self.opened_together.1.len() >= opening.project.models.len() {
+            self.place_project(&opening.project, &opening.folder);
+            // what was laid by its grids stands where the project has it
+            self.aligned.clear();
+        }
+        self.project_opening = Some(opening);
+    }
+
+    /// Gives each open model what `project` says of its file: its place, its discipline and party,
+    /// whether it shows. Whether the scene has to be built for it.
+    fn place_project(&mut self, project: &Project, folder: &Path) -> bool {
         // the file itself, else a newer revision of it: one of its folder that fits its pattern.
         // A file can be in the project several times, each placed elsewhere: every one of them
         // takes a model of its own, and the files named as they are go before a pattern, so a
@@ -544,7 +550,7 @@ impl App {
                 if place.is_some() || (!exact && source.pattern.is_empty()) {
                     continue;
                 }
-                let path = resolved(&folder, &source.path);
+                let path = resolved(folder, &source.path);
                 let fits = |entry: &crate::app::ModelEntry| {
                     if exact {
                         entry.model.path == path
@@ -562,6 +568,7 @@ impl App {
         for (source, at) in project.models.iter().zip(places) {
             let Some(at) = at else { continue };
             let entry = &mut self.models[at];
+            let before = (entry.placed.moved, entry.placed.turned, entry.discipline.clone(), entry.party.clone());
             entry.placed.pattern = source.pattern.clone();
             entry.metadata.records = source.metadata.clone();
             entry.placed.base = source.base.clone();
@@ -571,8 +578,21 @@ impl App {
             entry.placed.turned = source.turned;
             entry.discipline = source.discipline.clone();
             entry.party = source.party.clone();
-            moved |= entry.placed.moved != DVec3::ZERO || entry.placed.turned != 0.0 || !entry.discipline.is_empty() || !entry.party.is_empty();
+            moved |= before != (entry.placed.moved, entry.placed.turned, entry.discipline.clone(), entry.party.clone());
         }
+        moved
+    }
+
+    /// Puts the set-up of the project that was being opened back, now its files are in: each
+    /// model where it was moved to and shown or not, the camera and the section plane.
+    pub fn settle_project(&mut self) {
+        let Some(Opening { project, folder, missing }) = self.project_opening.take() else { return };
+        let moved = self.place_project(&project, &folder);
+        self.work_packages = project.work_packages;
+        self.work_packages.map_sources(|path| resolved(&folder, &path.to_string_lossy()));
+        self.fm.register = project.fm;
+        #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+        { self.refresh_package_index(); self.update_units(); }
         if moved {
             self.replace_models();
         } else {
@@ -650,6 +670,8 @@ impl App {
         // Apply project overrides to the restored rule set, after selecting it.
         self.adopt_project_classes(&project.classes);
         if !missing.is_empty() {
+            // Save would write the project without them over the one that names them: it asks where
+            self.save_target = None;
             self.status = Status::Error(format!("The project opened without {} of its files: {}", missing.len(), missing.join(", ")));
         }
     }

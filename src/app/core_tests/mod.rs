@@ -30,3 +30,4 @@ pub mod sheet_export_hooks;
 pub mod sheets_hooks;
 pub mod underlays_hooks;
 pub mod views_in_3d_hooks;
+pub mod opening;

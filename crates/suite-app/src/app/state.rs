@@ -76,6 +76,9 @@ pub struct App {
     /// The files still to add after the one loading, when several are added at once: each is
     /// read, and the scene is built once, after the last.
     pub add_queue: Vec<loaders::Source>,
+    /// Of the files that are being opened together: how many are in, and those that did not open,
+    /// each its name and the reason. Said when the last has answered.
+    pub opened_together: (usize, Vec<(String, String)>),
     pub work_packages: crate::app::kinds::validator::work_packages::Register,
     /// Facility management: the installations, their sensors and readings (see `fm`).
     pub fm: crate::app::kinds::fm::Fm,
@@ -594,6 +597,7 @@ impl Default for App {
             models: Vec::new(),
             adding_model: false,
             add_queue: Vec::new(),
+            opened_together: (0, Vec::new()),
             work_packages: Default::default(),
             fm: Default::default(),
             project_opening: None,
