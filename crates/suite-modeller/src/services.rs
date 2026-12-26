@@ -12,6 +12,7 @@ use openaec_ui::design::a11y;
 use openaec_ui::Language;
 
 use super::{vertical_run, ModelTool};
+use crate::placement::Choice;
 
 /// How near in plan a run's end is to a connector to be on it (metres).
 const ON: f64 = 1e-3;
@@ -22,6 +23,11 @@ pub const BESIDE: f64 = 0.15;
 /// How fast air in a duct and water in a pipe usually flow at most (m/s).
 const DUCT_SPEED: f64 = 4.0;
 const PIPE_SPEED: f64 = 1.0;
+
+/// The insulation `round` a run in words: what it is of and how thick.
+pub(crate) fn insulation_text(round: &bim_core::Insulation, library: &bim_library::Library, lang: bim_library::Lang) -> String {
+    format!("{} {} mm", library.material(&round.material).map_or(round.material.as_str(), |m| m.name(lang)), bim_library::millimetres(round.thickness, lang))
+}
 
 /// How large the Appliance tool makes a part of a run: along it, across it and high.
 fn part_size(s: &crate::app::kinds::modeller::placement::Settings) -> glam::DVec3 {
@@ -284,6 +290,55 @@ pub impl App {
         }
     }
 
+    /// Gives the runs selected the insulation of type `id` of the library round them, or takes
+    /// away what they have: one step to take back. What takes none (a cable tray) stays as it is.
+    fn insulate_runs(&mut self, id: Option<&str>) {
+        let insulation = match id {
+            None => None,
+            Some(id) => {
+                let Some(cover) = self.library.cover_type(id).filter(|c| c.place == bim_library::service::Place::Insulation) else { return };
+                Some(Box::new(bim_core::Insulation { kind: Some(cover.id.clone()), material: cover.material.clone(), thickness: cover.thickness }))
+            }
+        };
+        let changed: Vec<Element> = self
+            .selected_runs()
+            .into_iter()
+            .filter_map(|id| self.modeller.model.get(id))
+            .filter(|e| e.linear_kind().is_some_and(bim_core::LinearKind::takes_insulation) && e.insulation != insulation)
+            .map(|e| Element { insulation: insulation.clone(), ..e.clone() })
+            .collect();
+        if changed.is_empty() {
+            return;
+        }
+        let selected = self.selected_modelled();
+        match self.modeller.model.edit_connected(changed, &[]) {
+            Ok(_) => {
+                self.modeller.refusal = None;
+                self.show_modelled();
+                self.select_modelled_all(&selected);
+            }
+            Err(why) => self.modeller.refusal = Some(why),
+        }
+    }
+
+    /// The insulations of the library for the pane, none first, and which of them `e` has. What it
+    /// has that is of no type of the library is offered as it is.
+    fn insulation_choices(&self, e: &Element, l: Language) -> (Vec<Choice>, Choice) {
+        let none = Choice { id: None, name: l.text("Geen", "None").to_string() };
+        let lang = crate::app::kinds::library::lang(l);
+        let mut all = vec![none.clone()];
+        all.extend(self.library.cover_types.iter().filter(|c| c.place == bim_library::service::Place::Insulation).map(|c| Choice { id: Some(c.id.clone()), name: c.name(&self.library.materials, lang) }));
+        let now = match e.insulated() {
+            None => none,
+            Some(round) => all.iter().find(|c| c.id.is_some() && c.id == round.kind).cloned().unwrap_or_else(|| {
+                let own = Choice { id: round.kind.clone(), name: insulation_text(round, &self.library, lang) };
+                all.push(own.clone());
+                own
+            }),
+        };
+        (all, now)
+    }
+
     /// The open connectors a run of `tool` can land on: those of its kind of run and of its
     /// service, no run on them yet.
     fn open_connectors(&self, tool: ModelTool) -> Vec<Connector> {
@@ -427,7 +482,8 @@ pub impl App {
             let number = model.iter().filter(|o| o.class() == e.class()).count() + 1;
             let word = e.name.trim_end_matches(|c: char| c.is_ascii_digit()).trim_end().to_string();
             let mut new = Element::in_project(&model.grid, format!("{word} {number}").trim(), e.level.clone(), shape);
-            (new.service, new.service_type, new.grade) = (e.service, e.service_type.clone(), e.grade.clone());
+            (new.service, new.service_type, new.grade, new.insulation) = (e.service, e.service_type.clone(), e.grade.clone(), e.insulation.clone());
+            new.phase.made = self.phase_drawn_in();
             match model.add(new) {
                 Ok(made) => {
                     added.push(made);
@@ -755,6 +811,18 @@ pub impl App {
                         .align_y(iced::Center),
                     );
                 }
+            }
+            if e.linear_kind().is_some_and(bim_core::LinearKind::takes_insulation) {
+                let label = l.text("Isolatie", "Insulation");
+                let (options, now) = self.insulation_choices(e, l);
+                rows = rows.push(
+                    iced::widget::row![
+                        text(label).size(12).color(p.text_secondary).width(iced::Length::FillPortion(2)),
+                        openaec_ui::design::a11y::menu::pick_list(options, Some(now), |c: Choice| Message::InsulateRuns(c.id)).text_size(12).padding([2, 6]).width(iced::Length::FillPortion(3)),
+                    ]
+                    .spacing(8)
+                    .align_y(iced::Center),
+                );
             }
             if let Some((_, end)) = crate::element_props::inverts(&run) {
                 rows = rows.push(prop_row(p, l.text("Binnenonderkant eind (m)", "Invert at end (m)").to_string(), format!("{end:.3}")));

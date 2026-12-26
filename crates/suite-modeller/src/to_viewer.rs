@@ -23,6 +23,9 @@ pub(super) fn service_colour(service: bim_core::Service) -> [f32; 3] {
     }
 }
 
+/// How much of the way to white the colour of insulation is from that of what it is round.
+const PALER: f32 = 0.55;
+
 /// The colour of a layer of modelled elements, by IFC class (sRGB).
 pub(super) fn class_colour(class: &str) -> [f32; 3] {
     match class {
@@ -447,7 +450,10 @@ pub(super) fn shown_element(model: &bim_core::Model, element: &Element, levels: 
         };
         // of a service: in its colour, so the systems are told apart
         let plain = of_system.unwrap_or_else(|| element.service.map_or_else(|| class_colour(part.class), service_colour));
-        let colour = material.map_or_else(|| plain.map(|c| (c * 255.0).round() as u8), |m| m.colour);
+        // (insulation too, only paler: what it is of says less than what it is round)
+        let round = element.is_insulation(part);
+        let plain = if round { plain.map(|c| c + (1.0 - c) * PALER) } else { plain };
+        let colour = material.filter(|_| !round).map_or_else(|| plain.map(|c| (c * 255.0).round() as u8), |m| m.colour);
         let bare = [colour[0], colour[1], colour[2], 255];
         match &finishes {
             None => shown.colours.extend(std::iter::repeat_n(bare, mesh.positions.len())),
@@ -770,7 +776,7 @@ pub(super) fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core
     }
     // what it is made of, when it is of one material: the cut of it takes that material's hatch
     // (the bars in it apart: concrete with bars is concrete)
-    let body = || parts.iter().filter(|p| p.class != bim_core::reinforcement::BAR_CLASS);
+    let body = || parts.iter().filter(|p| p.class != bim_core::reinforcement::BAR_CLASS && !e.is_insulation(p));
     if let Some(key) = body().next().and_then(|p| p.material.as_deref()).filter(|key| body().all(|p| p.material.as_deref() == Some(key))) {
         put("Material", library.material(key).map_or(key, |m| m.name(bim_library::Lang::En)).to_string());
     } else if e.reinforcement.is_some() || e.nets.is_some() {
@@ -784,6 +790,15 @@ pub(super) fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core
     let volume = bim_core::exact::volume_of(e, parts);
     if volume > 0.0 {
         put("Volume", format!("{volume:.3} m³"));
+    }
+    // what lies round a run or a fitting is counted apart, by its own volume
+    let round = || parts.iter().filter(|p| e.is_insulation(p));
+    if let Some(key) = round().next().and_then(|p| p.material.as_deref()) {
+        put("Insulation", match e.insulated() {
+            Some(own) => services::insulation_text(own, library, bim_library::Lang::En),
+            None => library.material(key).map_or(key, |m| m.name(bim_library::Lang::En)).to_string(),
+        });
+        put("InsulationVolume", format!("{:.4} m³", round().map(|p| p.solid.volume()).sum::<f64>()));
     }
     serde_json::Value::Object(props).to_string()
 }

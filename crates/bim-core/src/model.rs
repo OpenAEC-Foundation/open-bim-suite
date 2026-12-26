@@ -19,8 +19,10 @@ use std::collections::BTreeMap;
 
 mod connectors;
 mod held;
+mod insulation;
 mod nodes;
 mod ports;
+pub use insulation::Insulation;
 pub(crate) use ports::meeting;
 pub use ports::{ServicePort, ServicePorts};
 
@@ -997,7 +999,9 @@ impl Model {
             }
             // its own parts (plates, bolts), from the frame of tile (0, 0) to its own
             let Ok((_, result)) = made.as_ref() else { return Ok(Vec::new()) };
-            return Ok(self.parts_of_join(element, &result.parts));
+            let mut parts = self.parts_of_join(element, &result.parts);
+            parts.extend(self.insulation_parts(element));
+            return Ok(parts);
         }
         let mut parts = self.body(element)?;
         // the cuts made in it, in id order; a cut that cannot be made leaves it as it is
@@ -1069,6 +1073,7 @@ impl Model {
                 parts.extend(bars.into_iter().map(|(_, solid)| Part { class: crate::reinforcement::BAR_CLASS, tile: element.tile, solid, material: Some(crate::reinforcement::BAR_MATERIAL.into()) }));
             }
         }
+        parts.extend(self.insulation_parts(element));
         if let (Some(nets), Shape::Planar(p)) = (element.plate_bars(), &element.shape) {
             // (those of a floor stop at the openings in it)
             let holed = self.slab_with_voids(element);

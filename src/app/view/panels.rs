@@ -967,6 +967,8 @@ pub(crate) fn property_label(key: &str, l: Language) -> String {
         "Area reinforcement" => "Vlakwapening",
         "Service" => "Systeem",
         "Service type" => "Soort systeem",
+        "Insulation" => "Isolatie",
+        "InsulationVolume" => "Isolatievolume",
         "System type" => "Systeemtype",
         "Material" => "Materiaal",
         "Parts" => "Delen",

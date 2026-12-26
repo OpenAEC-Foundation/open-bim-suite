@@ -148,3 +148,45 @@ fn what_carries_cables_is_a_tray_a_ladder_or_a_conduit_by_its_type() {
     let _ = app.update(Message::Undo);
     assert!(round(app.modeller.model.get(id).unwrap()));
 }
+
+#[test]
+fn a_network_gets_insulation_in_one_step_and_says_so_apart_from_itself() {
+    let (mut app, [a, b], _) = ducts();
+    let of = |app: &App, id: ElementId| app.modeller.model.get(id).unwrap().insulation.clone();
+    let said = |app: &App, id: ElementId, key: &str| -> Option<String> {
+        app.model.as_ref()?.element_props(app.shown_modelled(id)?).into_iter().find(|(k, _)| k == key).map(|(_, value)| value)
+    };
+    let volume = said(&app, a, "Volume");
+    assert!(volume.is_some() && said(&app, a, "Insulation").is_none());
+    app.select_modelled(a);
+    let _ = app.update(Message::SelectNetwork);
+    let _ = app.update(Message::InsulateRuns(Some("insulation.mineral-wool-30".into())));
+    assert_eq!(app.modeller.refusal, None);
+    for id in [a, b] {
+        let round = of(&app, id).unwrap();
+        assert_eq!((round.kind.as_deref(), round.material.as_str(), round.thickness), (Some("insulation.mineral-wool-30"), "mineral-wool", 0.03));
+    }
+    assert!(app.selected_modelled().contains(&b), "what was selected still is");
+    // the volume of the duct is still its own, that of the insulation is told by itself
+    assert_eq!(said(&app, a, "Volume"), volume);
+    assert_eq!(said(&app, a, "Insulation").as_deref(), Some("mineral wool 30 mm"));
+    let bend = joints(&app, |k| matches!(k, ConnectionKind::Bend(_)))[0];
+    assert_eq!(said(&app, bend, "Insulation").as_deref(), Some("mineral wool"));
+    let around: f64 = said(&app, a, "InsulationVolume").unwrap().trim_end_matches(" m³").parse().unwrap();
+    // 0.75 times the width of 0.3 taken by the bend
+    let across = 0.36 * 0.26 - 0.3 * 0.2;
+    assert!((around - across * (6.0 - 0.225)).abs() < 1e-4, "{around}");
+    // a run beside it is insulated as well, and none is taken off again
+    app.select_modelled(a);
+    let _ = app.update(Message::ElementField(suite_modeller::element_props::ElementField::Beside, "700".into()));
+    let _ = app.update(Message::RunBeside);
+    let made = app.selected_modelled()[0];
+    assert!(made != a && of(&app, made) == of(&app, a));
+    let _ = app.update(Message::Undo);
+    let _ = app.update(Message::Undo);
+    assert_eq!([of(&app, a), of(&app, b)], [None, None], "one step");
+    let _ = app.update(Message::Redo);
+    app.select_modelled(a);
+    let _ = app.update(Message::InsulateRuns(None));
+    assert!(of(&app, a).is_none() && of(&app, b).is_some());
+}

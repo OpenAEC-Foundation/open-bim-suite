@@ -600,11 +600,52 @@ pub fn cuts(kind: JoinKind, members: &[Member]) -> Result<JoinResult, Refusal> {
         JoinKind::Splice(plate) => splice(first, second, &plate, &mut result)?,
         JoinKind::BasePlate(plate) => base_plate(first, second, &plate, &mut result)?,
         JoinKind::Gusset(plate) => gusset(first, second, &plate, &mut result)?,
-        JoinKind::Bend(b) => bend(first, second, &b, &mut result)?,
+        JoinKind::Bend(b) => bend(first, second, &b, [&first.profile, &second.profile], &mut result)?,
         JoinKind::Tee(t) => tee(first, second, &t, &mut result)?,
         JoinKind::Transition(t) => transition(first, second, &t, &mut result)?,
     }
     Ok(result)
+}
+
+/// The ring `ring` with each of its sides moved `by` outwards: its corners where those meet.
+pub(crate) fn grown(ring: &[DVec2], by: f64) -> Vec<DVec2> {
+    let n = ring.len();
+    let area: f64 = (0..n).map(|i| ring[i].perp_dot(ring[(i + 1) % n])).sum();
+    let out = |i: usize| {
+        let d = (ring[(i + 1) % n] - ring[i]).normalize_or_zero();
+        DVec2::new(d.y, -d.x) * area.signum()
+    };
+    (0..n)
+        .map(|i| {
+            let (a, b) = (out((i + n - 1) % n), out(i));
+            ring[i] + (a + b) * (by / (1.0 + a.dot(b)).max(0.2))
+        })
+        .collect()
+}
+
+/// `member` as the insulation `thick` thick round it: hollow, its hole the outline of the member.
+pub(crate) fn wrapped(member: &Member, thick: f64) -> Result<Member, Refusal> {
+    let outer = member.profile.outer();
+    Ok(Member { profile: Profile::new(grown(outer, thick), vec![outer.to_vec()])?, ..member.clone() })
+}
+
+/// The insulation round the fitting that joins two runs of a building service as `kind` says,
+/// `thick` thick round each of them. A tee takes that of its branch, as its main runs through; the
+/// main may have none (0). Refused where the fitting has no room for it: a bend too sharp to have
+/// it at its inner side, a tee whose branch lies wholly in that of the main.
+pub(crate) fn wrapping(kind: JoinKind, first: &Member, second: &Member, thick: [f64; 2]) -> Result<Vec<Solid>, Refusal> {
+    let round = wrapped(second, thick[1])?;
+    let mut made = JoinResult::default();
+    match kind {
+        JoinKind::Bend(b) => bend(first, second, &b, [&wrapped(first, thick[0])?.profile, &round.profile], &mut made)?,
+        JoinKind::Transition(t) => transition(&wrapped(first, thick[0])?, &round, &t, &mut made)?,
+        JoinKind::Tee(t) => {
+            let main = if thick[0] > 0.0 { wrapped(first, thick[0])? } else { first.clone() };
+            tee(&main, &round, &Tee { length: t.length - thick[0], ..t }, &mut made)?;
+        }
+        _ => {}
+    }
+    Ok(made.parts.into_iter().map(|p| p.solid).collect())
 }
 
 /// An end plate between `first` (which runs through) and `second`: the second's end is cut a
@@ -1075,8 +1116,9 @@ fn base_plate(first: &Member, second: &Member, plate: &BasePlate, result: &mut J
 
 /// A bend between `first` and `second`, whose nearest ends meet: both stop where the bend's arc
 /// leaves their axis, and the fitting is the first's profile turned along the arc: one body, its
-/// sections as large as the runs they meet.
-fn bend(first: &Member, second: &Member, b: &Bend, result: &mut JoinResult) -> Result<(), Refusal> {
+/// sections as large as the runs they meet. `body`: the profiles it is made with at the first and
+/// at the second, which are those of the runs, or of the insulation round them (see [`wrapping`]).
+fn bend(first: &Member, second: &Member, b: &Bend, body: [&Profile; 2], result: &mut JoinResult) -> Result<(), Refusal> {
     if !(b.radius.is_finite() && b.radius >= 0.5) {
         return Err(Refusal::NotPositive);
     }
@@ -1105,15 +1147,15 @@ fn bend(first: &Member, second: &Member, b: &Bend, result: &mut JoinResult) -> R
         if length < crate::LINEAR_TOLERANCE { return Err(Refusal::TooShortForFitting); }
         outlet += to * length;
         let x = glam::DQuat::from_axis_angle(axis, turn) * first.axes.x;
-        let inlet = Member { axes: Axes::new(t1, x, to)?, length, profile: first.profile.clone() };
-        transition_body(&inlet, second, (t1, outlet, to), &Offset::sections(None), b.role, result)?;
+        let inlet = Member { axes: Axes::new(t1, x, to)?, length, profile: body[0].clone() };
+        transition_body(&inlet, &Member { profile: body[1].clone(), ..second.clone() }, (t1, outlet, to), &Offset::sections(None), b.role, result)?;
     }
     result.trims.push((0, e0, Plane { point: t0, normal: from }));
     result.trims.push((1, e1, Plane { point: outlet, normal: -to }));
     let centre = t0 + inward * radius;
     // the profile keeps the side it shows in the first member: its frame runs with the member
     let with = e0 == MemberEnd::End;
-    let solid = revolved(&first.profile, &Axes { origin: t0, ..first.axes }, with, centre, axis, &b.make.sections(turn))?;
+    let solid = revolved(body[0], &Axes { origin: t0, ..first.axes }, with, centre, axis, &b.make.sections(turn))?;
     result.parts.push(PartSolid { class: b.role.fitting_class(), solid, material: None });
     Ok(())
 }
