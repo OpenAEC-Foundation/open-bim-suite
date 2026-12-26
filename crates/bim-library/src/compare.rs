@@ -5,6 +5,7 @@
 //! other says of it. Nothing is worked out for it that an item does not say itself.
 
 use crate::detail::{Datum, Detail};
+use crate::link::LinkKind;
 use crate::{ifcx, millimetres, Lang, Library};
 
 /// What kind of item is compared, or is made of a material.
@@ -61,21 +62,10 @@ impl Library {
         }
     }
 
-    /// The build-ups, linear types and system types with a part of material `key`: the kind, the
-    /// id and the name in `lang` of each, in library order.
-    pub fn types_of_material(&self, key: &str, lang: Lang) -> Vec<(Kind, String, String)> {
-        let mut out = Vec::new();
-        for t in self.buildups.iter().filter(|t| t.layers.iter().any(|l| l.material == key)) {
-            out.push((Kind::BuildUp, t.id.clone(), self.name(&t.id, lang).unwrap_or_default()));
-        }
-        for t in self.linear_types.iter().filter(|t| t.material == key) {
-            out.push((Kind::Linear, t.id.clone(), self.linear_name(&t.id, lang).unwrap_or_default()));
-        }
-        let of_layer = |l: &crate::system::SystemLayer| l.panels.material == key || l.members.as_ref().is_some_and(|m| m.material == key);
-        for t in self.system_types.iter().filter(|t| t.members.material == key || t.panels.material == key || t.layers.iter().any(of_layer)) {
-            out.push((Kind::System, t.id.clone(), self.system_name(&t.id, lang).unwrap_or_default()));
-        }
-        out
+    /// The types of every kind with a part of material `key` ([`Library::made_of`]): the kind,
+    /// the id and the name in `lang` of each, in library order.
+    pub fn types_of_material(&self, key: &str, lang: Lang) -> Vec<(LinkKind, String, String)> {
+        self.made_of(key).into_iter().map(|(kind, id)| (kind, id.clone(), self.type_name(kind, &id, lang).unwrap_or(id))).collect()
     }
 
     /// What is known of item `id` of `kind`, each with what it is called; none where the library
@@ -176,12 +166,14 @@ mod tests {
         assert!(!used.is_empty());
         for (kind, id, name) in &used {
             assert!(!name.is_empty());
-            if *kind == Kind::BuildUp {
+            if *kind == LinkKind::BuildUp {
                 assert!(library.buildup(id).unwrap().layers.iter().any(|l| l.material == "concrete"));
             }
         }
         let layered = library.buildups.iter().filter(|b| b.layers.iter().any(|l| l.material == "concrete")).count();
-        assert_eq!(used.iter().filter(|(kind, _, _)| *kind == Kind::BuildUp).count(), layered);
+        assert_eq!(used.iter().filter(|(kind, _, _)| *kind == LinkKind::BuildUp).count(), layered);
+        // pipes and ducts are types too
+        assert!(library.types_of_material("copper", Lang::En).iter().any(|(kind, _, name)| *kind == LinkKind::Service && !name.is_empty()));
         assert!(library.types_of_material("no such material", Lang::En).is_empty());
     }
 }
