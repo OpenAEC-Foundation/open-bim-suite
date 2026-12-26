@@ -1747,6 +1747,9 @@ type Levels = HashMap<String, HashMap<i64, f64>>;
 /// Adds the planes of one `Allplan_BIM_LevMo_*.xml`: `BottomPlane` and `TopPlane` elements with an
 /// `ObjectGuid` (its first part, hexadecimal, is the plane number) and a `HeightLevel`.
 fn read_levels(text: &str, levels: &mut Levels) {
+    if super::bounds::nesting(text, "Allplan").is_err() {
+        return;
+    }
     let Ok(document) = roxmltree::Document::parse(text.trim_start_matches('\u{feff}')) else { return };
     let root = document.root_element();
     let Some(model) = root.attribute("ObjectGuid").filter(|_| root.tag_name().name() == "Levelmodel") else { return };
@@ -1769,6 +1772,7 @@ const MAX_NODE_DEPTH: usize = 64;
 
 /// The top-level nodes of `BIM/Allplan_BIM_BuildingStructure.xml` (§11.2), read by local name.
 fn read_structure(text: &str) -> Option<Vec<ProjectNode>> {
+    super::bounds::nesting(text, "Allplan").ok()?;
     let document = roxmltree::Document::parse(text.trim_start_matches('\u{feff}')).ok()?;
     Some(child_nodes(document.root_element(), 0))
 }

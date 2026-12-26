@@ -17,7 +17,9 @@ impl Loader for UrdfLoader {
         let data = source.read()?;
         progress.set(Phase::Convert);
         let base = source.path().and_then(|p| p.parent());
-        let robot = urdf_read::read(&String::from_utf8_lossy(&data), base)?;
+        let text = String::from_utf8_lossy(&data);
+        super::bounds::nesting(&text, "URDF")?;
+        let robot = urdf_read::read(&text, base)?;
         let mut layers = Vec::new();
         let mut missing = Vec::new();
         for (k, visual) in robot.visuals.into_iter().enumerate() {

@@ -87,6 +87,7 @@ struct Object {
 }
 
 fn read(text: &str) -> Result<Vec<Layer>, String> {
+    super::bounds::nesting(text, "AMF")?;
     let doc = Document::parse_with_options(text, roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() }).map_err(|e| format!("AMF: {e}"))?;
     let root = doc.root_element();
     if !root.has_tag_name("amf") {

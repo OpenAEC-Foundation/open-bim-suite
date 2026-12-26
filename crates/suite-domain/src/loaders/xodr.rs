@@ -14,7 +14,9 @@ impl Loader for XodrLoader {
         progress.set(Phase::Read);
         let data = source.read()?;
         progress.set(Phase::Convert);
-        let net = xodr_read::read(&String::from_utf8_lossy(&data))?;
+        let text = String::from_utf8_lossy(&data);
+        super::bounds::nesting(&text, "OpenDRIVE")?;
+        let net = xodr_read::read(&text)?;
         let props = |props: Vec<(String, String)>| serde_json::Value::Object(props.into_iter().map(|(k, v)| (k, v.into())).collect()).to_string();
         let mut layers: Vec<Layer> = net.surfaces.into_iter().map(|s| Layer {
             name: s.lane_type, color: s.color, positions: s.positions, normals: s.normals, indices: s.indices, elements: s.elements,

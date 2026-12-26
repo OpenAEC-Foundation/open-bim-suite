@@ -556,6 +556,7 @@ fn xml_node(e: roxmltree::Node, defs: &mut HashMap<String, Rc<Node>>, depth: usi
 
 /// Parses the XML encoding: the nodes of `<Scene>` and the length unit in metres.
 fn xml(text: &str) -> Result<(Vec<Rc<Node>>, f32), String> {
+    super::bounds::nesting(text, "X3D")?;
     let doc = roxmltree::Document::parse_with_options(text, roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() })
         .map_err(|e| format!("X3D: {e}"))?;
     let root = doc.root_element();

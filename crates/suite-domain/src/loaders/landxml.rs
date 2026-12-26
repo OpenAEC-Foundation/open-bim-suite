@@ -85,6 +85,7 @@ fn length_unit(root: Node<'_, '_>) -> Result<(f64, String), String> {
 }
 
 fn read(text: &str) -> Result<Loaded, String> {
+    super::bounds::nesting(text, "LandXML")?;
     let doc = roxmltree::Document::parse(text).map_err(|e| format!("LandXML: {e}"))?;
     let root = doc.root_element();
     if root.tag_name().name() != "LandXML" {

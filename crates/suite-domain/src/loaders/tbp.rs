@@ -52,6 +52,7 @@ fn point(node: roxmltree::Node, name: &str) -> Option<[f64; 3]> {
 }
 
 fn document(xml: &str) -> Result<roxmltree::Document<'_>, String> {
+    super::bounds::nesting(xml, "TBP")?;
     roxmltree::Document::parse(xml.trim_start_matches('\u{feff}')).map_err(|e| e.to_string())
 }
 

@@ -337,13 +337,18 @@ fn traps() -> Vec<Seed> {
             "deep.urdf" => ("<robot name=\"r\">", "</robot>"),
             _ => ("<VTKFile type=\"UnstructuredGrid\">", "</VTKFile>"),
         };
-        all.push(trap(name, format!("{root}{}{}{end}", open.repeat(DEEP), close.repeat(DEEP))));
+        // far too deep, and as deep as is let through
+        for (name, deep) in [(name.to_string(), DEEP), (name.replace("deep", "within"), 250)] {
+            all.push(trap(&name, format!("{root}{}{}{end}", open.repeat(deep), close.repeat(deep))));
+        }
     }
     for (name, open) in [("deep.geojson", "{\"type\":\"Feature\",\"geometry\":["), ("deep.city.json", "{\"a\":["), ("deep.gltf", "{\"asset\":["), ("deep.samjson", "[["), ("deep.ifcx", "{\"data\":[")] {
         all.push(trap(name, open.repeat(DEEP)));
     }
     all.push(trap("nested.geojson", format!("{}{{\"type\":\"Point\",\"coordinates\":[0,0]}}{}", "{\"type\":\"GeometryCollection\",\"geometries\":[".repeat(50), "]}".repeat(50))));
-    all.push(trap("deep.usda", format!("#usda 1.0\n{}{}", "def Xform \"a\" {\n".repeat(DEEP), "}\n".repeat(DEEP))));
+    for (name, deep) in [("deep.usda", DEEP), ("within.usda", 250)] {
+        all.push(trap(name, format!("#usda 1.0\n{}{}", "def Xform \"a\" {\n".repeat(deep), "}\n".repeat(deep))));
+    }
     all.push(trap("deep.fbx", format!("; FBX 7.4.0 project file\n{}", "Objects:  {\n".repeat(DEEP))));
     all.push(trap("deep.wrl", format!("#VRML V2.0 utf8\n{}", "Group { children [ ".repeat(DEEP))));
     all.push(trap("deep.stp", format!("ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\nENDSEC;\nDATA;\n#1=A({}{});\nENDSEC;\nEND-ISO-10303-21;\n", "(".repeat(DEEP), ")".repeat(DEEP))));
@@ -353,6 +358,9 @@ fn traps() -> Vec<Seed> {
     let classes: Vec<u8> = (0..2_000).flat_map(|_| { let mut one = java_class("x.A", 2, &[], None); one.pop(); one }).collect();
     all.push(trap("long.smc", [&[0xac, 0xed, 0, 5, 0x76][..], &classes, &[0x70]].concat()));
     all.push(trap("many.smc", [&[0xac, 0xed, 0, 5, 0x75][..], &java_class("[F", 2, &[], None), &[0x7f; 40]].concat()));
+    // sets of sets, twice as many each
+    let sets: String = (1..TWICE).map(|k| format!("*NSET, NSET=S{k}\nS{0}, S{0}\n", k - 1)).collect();
+    all.push(trap("twice.inp", format!("*NODE, NSET=S0\n1,0,0,0\n*NSET, NSET=S0\n1, 1\n{sets}")));
     // a part that holds the one before it twice, and one that holds itself
     let shape = "Shape { geometry Box { size 1 1 1 } }";
     let mut wrl = format!("#VRML V2.0 utf8\nDEF A0 {shape}\n");

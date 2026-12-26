@@ -12,6 +12,8 @@ use fem_read::fem_model::{self, Document, FieldAt};
 use glam::DVec3;
 use std::path::Path;
 
+mod claims;
+
 /// VTK files (legacy, XML, parallel, multiblock, time series).
 pub struct VtkLoader;
 
@@ -48,9 +50,12 @@ fn read(source: &Source, progress: &Progress, reader: Read) -> Result<Loaded, St
         let Some(file) = &file else { return Err(format!("{rel}: this file needs the files beside it; open it from disk in the desktop app")) };
         let beside = file.parent().unwrap_or(Path::new("")).join(rel);
         super::check_reference(file, &beside)?;
-        std::fs::read(&beside).map_err(|e| format!("{rel}: {e}"))
+        let data = std::fs::read(&beside).map_err(|e| format!("{rel}: {e}"))?;
+        claims::check(rel, &data).map_err(|e| format!("{rel}: {e}"))?;
+        Ok(data)
     };
     progress.set(Phase::Convert);
+    claims::check(&source.name(), &data).map_err(|e| format!("{}: {e}", source.name()))?;
     let doc = reader(&source.name(), &data, &side).map_err(|e| format!("{}: {e}", source.name()))?;
     Ok(loaded(doc, &source.name()))
 }
