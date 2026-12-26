@@ -1342,7 +1342,10 @@ impl Model {
         let mut combined = if properties.is_some() {
             Self::prepared(path, "Multiple models".into(), layers, HashMap::new())
         } else {
-            Self::new(path, "Multiple models", layers.0.into_iter().map(|l| Arc::unwrap_or_clone(l.data)).collect())
+            // a layer of points that were all deleted stays, empty: the models count their layers
+            let mut own = HashMap::new();
+            let ready = layers.0.into_iter().map(|l| if l.data.points && l.data.positions.is_empty() { Ready(vec![l]) } else { Self::ready(Arc::unwrap_or_clone(l.data), &mut own) }).collect();
+            Self::of_ready(path, "Multiple models", ready, own)
         };
         combined.props = props;
         combined.keys = keys;
@@ -1987,6 +1990,16 @@ mod tests {
         assert_eq!(m.elements_with("Category", "WALL"), vec![2]);
         assert_eq!(m.elements_with("level", "0"), Vec::<u64>::new(), "exact, not a part");
         assert_eq!(m.elements_with("LEVEL", "01"), vec![2]);
+    }
+
+    #[test]
+    fn a_layer_whose_points_were_all_deleted_keeps_its_place_when_models_are_combined() {
+        let points = |name: &str| Layer { name: name.into(), points: true, positions: vec![1.0, 2.0, 3.0], ..Layer::default() };
+        let mut cloud = Model::new("cloud.las".into(), "LAS", vec![points("Ground"), points("Building")]);
+        cloud.layers[0].positions.clear();
+        let m = Model::combine(&[std::sync::Arc::new(cloud), square("b", 7, 2.0)]);
+        assert_eq!(m.layers.iter().map(|l| l.vertex_count()).collect::<Vec<_>>(), vec![0, 1, 4]);
+        assert!(m.bounds.is_valid() && m.bounds.min == [1.0, 0.0, 0.0], "{:?}", m.bounds);
     }
 
     #[test]

@@ -266,6 +266,7 @@ impl App {
         #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
         self.collab_before_scene_change();
         let previous = self.model.replace(model);
+        self.settle_cloud(previous.as_deref());
         #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
         self.refresh_package_index();
         self.section = None;
