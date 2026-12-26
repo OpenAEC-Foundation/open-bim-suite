@@ -60,4 +60,96 @@ pub mod tests {
         let _ = model;
     }
 
+    /// A plant with two pumps.
+    fn pumps() -> App {
+        use crate::model::Layer;
+        let layer = Layer {
+            name: "Pumps".into(),
+            positions: vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 3.0, 0.0, 0.0, 4.0, 0.0, 0.0, 3.0, 1.0, 0.0],
+            indices: vec![0, 1, 2, 3, 4, 5],
+            elements: vec![(1, 0, 3), (2, 3, 3)],
+            ..Layer::default()
+        };
+        let mut model = Model::new("plant.ifc".into(), "IFC", vec![layer]);
+        for id in [1u64, 2] {
+            model.props.insert(id, serde_json::json!({"GlobalId": format!("pump-{id}"), "IfcType": "IfcPump", "Name": format!("Pump {id}")}).to_string());
+        }
+        let mut app = App::default();
+        app.set_model(std::sync::Arc::new(model));
+        app
+    }
+
+    #[test]
+    fn every_change_of_the_sensors_is_one_step_to_take_back_and_to_make_again() {
+        use crate::app::Message;
+        let mut app = pumps();
+        let folder = std::env::temp_dir().join(format!("suite-fm-undo-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("readings.csv");
+        std::fs::write(&file, "sensor;tijd;waarde\nT1;2026-11-28 08:00;19,5\nT9;2026-11-28 08:00;21\n").unwrap();
+        // what is only typed or picked is no step
+        for event in [Event::Name("T1".into()), Event::PickGroup("IfcPump".into())] {
+            let _ = app.update(Message::Fm(event));
+        }
+        assert!(!app.modeller.history.can_undo() && !app.unsaved());
+        app.sel.clear();
+        app.sel.extend([Pickable::Element(1)]);
+        let mut states = vec![app.fm.register.clone()];
+        let mut step = |app: &mut App, what: &str, events: Vec<Event>| {
+            for event in events {
+                let _ = app.update(Message::Fm(event));
+            }
+            assert_ne!(states.last(), Some(&app.fm.register), "{what} changes the sensors");
+            states.push(app.fm.register.clone());
+        };
+        step(&mut app, "add", vec![Event::AddSensor]);
+        step(&mut app, "reading", vec![Event::Value("20,5".into()), Event::AddReading(0)]);
+        app.sel.clear();
+        app.sel.extend([Pickable::Element(2)]);
+        step(&mut app, "hang", vec![Event::Hang(0)]);
+        step(&mut app, "import", vec![Event::Imported(Some(file.clone()))]);
+        step(&mut app, "remove", vec![Event::RemoveSensor(0)]);
+        assert!(app.unsaved(), "sensors that are not saved are said to be");
+        // the same file once more brings back the sensor removed, then nothing: no step
+        step(&mut app, "import again", vec![Event::Imported(Some(file.clone()))]);
+        let _ = app.update(Message::Fm(Event::Imported(Some(file))));
+        assert!(app.fm.note.as_ref().is_some_and(|(_, said)| said.starts_with("0 ") && said.contains("; 2 ")), "{:?}", app.fm.note);
+        let _ = std::fs::remove_dir_all(&folder);
+        for before in states.iter().rev().skip(1) {
+            let _ = app.update(Message::Undo);
+            assert_eq!(app.fm.register, *before);
+        }
+        assert!(!app.modeller.history.can_undo() && !app.unsaved());
+        for after in &states[1..] {
+            let _ = app.update(Message::Redo);
+            assert_eq!(app.fm.register, *after);
+        }
+        assert!(!app.modeller.history.can_redo());
+    }
+
+    #[test]
+    fn the_latest_reading_is_the_latest_in_time_whatever_the_order_they_come_in() {
+        let mut app = pumps();
+        let (found, _) = read_csv("sensor;tijd;waarde\nT1;2-12-2026 08:00;22\nT1;28-11-2026 08:00;18\n").unwrap();
+        assert_eq!(app.fm_take_readings(found), (2, 1));
+        assert_eq!(app.fm.register.sensors[0].readings.last().map(|r| r.value), Some(22.0));
+        // an older file later: two rows, one of them there already
+        let (found, _) = read_csv("sensor;tijd;waarde\nT1;28-11-2026 08:00;18\nT1;2026-11-20T08:00:00Z;17\n").unwrap();
+        assert_eq!(app.fm_take_readings(found), (1, 1));
+        assert_eq!(app.fm.register.sensors[0].readings.iter().map(|r| r.value).collect::<Vec<_>>(), [17.0, 18.0, 22.0]);
+    }
+
+    #[test]
+    fn the_elements_are_read_once_for_the_model_shown() {
+        let mut app = pumps();
+        let seen = app.fm_seen();
+        assert_eq!((seen.assets.as_slice(), seen.keys.get("pump-2")), ([("IfcPump".to_string(), vec![1, 2])].as_slice(), Some(&2)));
+        assert!(std::sync::Arc::ptr_eq(&seen, &app.fm_seen()), "asked again, it is what was read before");
+        // another model is read anew
+        let mut other = (**app.model.as_ref().unwrap()).clone();
+        other.props.remove(&2);
+        app.set_model(std::sync::Arc::new(other));
+        assert_eq!(app.fm_seen().keys.get("pump-2"), None);
+        assert!(app.sensor_element(&Sensor { element: "pump-1".into(), ..Sensor::default() }) == Some(1));
+    }
 }

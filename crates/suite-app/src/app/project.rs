@@ -56,6 +56,7 @@ impl App {
     pub fn set_model(&mut self, model: Arc<Model>) {
         self.work_packages = Default::default();
         self.fm.register = Default::default();
+        self.fm.touched = true;
         self.fm.shown = None;
         #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
         { self.collab.packages = Default::default(); }

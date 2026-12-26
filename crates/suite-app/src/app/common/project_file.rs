@@ -530,7 +530,7 @@ impl App {
         let Some(Opening { project, folder, missing }) = self.project_opening.take() else { return };
         self.work_packages = project.work_packages;
         self.work_packages.map_sources(|path| resolved(&folder, &path.to_string_lossy()));
-        self.fm.register = project.fm;
+        self.settle_register(project.fm);
         #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
         { self.refresh_package_index(); self.update_units(); }
         // the file itself, else a newer revision of it: one of its folder that fits its pattern.
