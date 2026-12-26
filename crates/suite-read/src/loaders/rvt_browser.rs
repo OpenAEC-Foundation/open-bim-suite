@@ -15,7 +15,7 @@ use std::path::Path;
 pub(super) fn shown(doc: &rvt_read::Document, path: &Path) -> Option<String> {
     let schema = &doc.object_store()?.schema;
     let tag = schema.tag("BrowserOrganizationTracking")?;
-    let latest = rvt_core::strip_inserted(&stream(std::fs::File::open(path).ok()?, "Latest")?);
+    let latest = rvt_core::strip_inserted(&stream(std::fs::File::open(path).ok()?, "Global", "Latest")?);
     let start = latest.windows(3).take(64).position(|w| w == [0x1f, 0x8b, 0x08])?;
     let body = super::bounds::unpack(flate2::read::GzDecoder::new(&latest[start..]), latest.len() as u64, "Revit").ok()?;
     let (graph, _) = Graph::decode_prefix(schema, &body).ok()?;
@@ -39,9 +39,10 @@ fn within(o: &Object, tag: u16) -> Option<&Object> {
     if o.class == tag { Some(o) } else { o.fields.iter().find_map(|(_, v)| value(v, tag)) }
 }
 
-/// The stream called `name` of a compound file, read by itself: a project is hundreds of
-/// megabytes. None for one so small that it lies in the file's stream of small ones.
-fn stream(mut file: impl Read + Seek, name: &str) -> Option<Vec<u8>> {
+/// The stream called `name` in the storage `storage` of a compound file (others have one of that
+/// name too), read by itself: a project is hundreds of megabytes. None for one so small that it
+/// lies in the file's stream of small ones.
+fn stream(mut file: impl Read + Seek, storage: &str, name: &str) -> Option<Vec<u8>> {
     const DIFAT: usize = 109;
     let u32_at = |b: &[u8], at: usize| Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?));
     let length = file.seek(SeekFrom::End(0)).ok()?;
@@ -84,9 +85,26 @@ fn stream(mut file: impl Read + Seek, name: &str) -> Option<Vec<u8>> {
         }
         Some(out)
     };
-    let name: Vec<u8> = name.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect();
     let entries = chain(u32_at(&header, 0x30)?)?;
-    let entry = entries.chunks_exact(128).find(|e| e[66] == 2 && usize::from(e[64]) == name.len() && e[..64].starts_with(&name))?;
+    let is = |entry: &[u8], kind: u8, name: &str| {
+        let name: Vec<u8> = name.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect();
+        entry[66] == kind && usize::from(entry[64]) == name.len() && entry[..64].starts_with(&name)
+    };
+    // what lies in a storage is a tree: each entry names one before and one after it
+    let mut open = vec![u32_at(entries.chunks_exact(128).find(|e| is(e, 1, storage))?, 76)?];
+    let mut seen = 0;
+    let entry = loop {
+        let Some(entry) = entries.chunks_exact(128).nth(open.pop()? as usize) else { continue };
+        // (a tree that goes round is larger than the list)
+        seen += 1;
+        if seen > entries.len() / 128 {
+            return None;
+        }
+        if is(entry, 2, name) {
+            break entry;
+        }
+        open.extend([u32_at(entry, 68)?, u32_at(entry, 72)?]);
+    };
     let bytes = u32_at(entry, 120)?;
     if bytes < u32_at(&header, 0x38)? {
         return None;
@@ -120,22 +138,33 @@ mod tests {
         let mut table = vec![u32::MAX; 128];
         (table[0], table[1], table[2]) = (u32::MAX - 2, end, end);
         (3..SECTORS + 2).for_each(|k| table[k as usize] = k - 1);
-        let mut directory = vec![0u8; 512];
-        let name: Vec<u8> = "Latest\0".encode_utf16().flat_map(u16::to_le_bytes).collect();
-        directory[128..128 + name.len()].copy_from_slice(&name);
-        (directory[128 + 64], directory[128 + 66]) = (name.len() as u8, 2);
-        directory[128 + 116..128 + 120].copy_from_slice(&(SECTORS + 1).to_le_bytes());
-        directory[128 + 120..128 + 124].copy_from_slice(&5000u32.to_le_bytes());
+        // a stream of the same name that lies elsewhere, the storage, another stream in it and
+        // after that the one that is asked
+        let entry = |name: &str, kind: u8, after: u32, child: u32, start: u32| {
+            let mut e: Vec<u8> = name.encode_utf16().flat_map(u16::to_le_bytes).collect();
+            let length = e.len() as u8 + 2;
+            e.resize(128, 0);
+            (e[64], e[66]) = (length, kind);
+            for (at, v) in [(68, u32::MAX), (72, after), (76, child), (116, start), (120, 5000)] {
+                e[at..at + 4].copy_from_slice(&v.to_le_bytes());
+            }
+            e
+        };
+        let directory = [entry("Latest", 2, u32::MAX, u32::MAX, 5), entry("Global", 1, u32::MAX, 2, 0), entry("History", 2, 3, u32::MAX, 5), entry("Latest", 2, u32::MAX, u32::MAX, SECTORS + 1)].concat();
         let mut parts: Vec<Vec<u8>> = data.chunks(512).map(|c| [c, &vec![0; 512 - c.len()][..]].concat()).collect();
         parts.reverse();
         let file = [header, table.iter().flat_map(|v| v.to_le_bytes()).collect(), directory, parts.concat()].concat();
-        let of = |file: &[u8], name: &str| stream(std::io::Cursor::new(file.to_vec()), name);
+        let of = |file: &[u8], name: &str| stream(std::io::Cursor::new(file.to_vec()), "Global", name);
         assert_eq!(of(&file, "Latest").as_deref(), Some(&data[..]));
         assert!(of(&file, "Lates").is_none());
         // a chain that goes round, a file that is cut off
         let mut round = file.clone();
         round[512 + 4 * 2..512 + 4 * 3].copy_from_slice(&11u32.to_le_bytes());
         assert!(of(&round, "Latest").is_none());
+        // a storage whose streams go round
+        let mut round = file.clone();
+        round[1024 + 3 * 128 + 72..1024 + 3 * 128 + 76].copy_from_slice(&2u32.to_le_bytes());
+        assert!(of(&round, "Latest").is_some() && of(&round, "Lates").is_none());
         for at in (0..file.len() - 600).step_by(100) {
             assert!(of(&file[..at], "Latest").is_none());
         }

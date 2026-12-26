@@ -284,11 +284,13 @@ pub fn add(loaders: Vec<&'static dyn Loader>) {
     let _ = EXTRA.set(loaders);
 }
 
-/// All available readers: those of [`add`], then those of the suite's own files (IFCX and
-/// IFC, and PCD, the point clouds within an IFCX file).
+/// All available readers: those of [`add`] with, before the last of them, those of the suite's
+/// own files (IFCX and IFC, and PCD, the point clouds within an IFCX file). The last one takes the
+/// texts that nothing else claims.
 pub fn registry() -> Vec<&'static dyn Loader> {
     let own: [&'static dyn Loader; 3] = [&ifcx::IfcxLoader, &ifc::IfcLoader, &pcd::PcdLoader];
-    EXTRA.get().into_iter().flatten().copied().chain(own).collect()
+    let (last, extra) = EXTRA.get().and_then(|all| all.split_last()).unzip();
+    extra.into_iter().flatten().copied().chain(own).chain(last.copied()).collect()
 }
 
 /// The issues of the coordination file read last, with its path, until they are taken.
