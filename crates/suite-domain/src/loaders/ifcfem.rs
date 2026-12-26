@@ -117,8 +117,10 @@ impl<'a> File<'a> {
             let Ok(number) = number.trim().parse::<u64>() else { continue };
             let Some(close) = rest.rfind(')') else { continue };
             if close > open {
-                entities.insert(number, (name, &rest[open + 1..close]));
-                order.push(number);
+                // (a number that stands there twice is one entity)
+                if entities.insert(number, (name, &rest[open + 1..close])).is_none() {
+                    order.push(number);
+                }
             }
         }
         File { entities, order }
