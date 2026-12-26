@@ -30,6 +30,7 @@ impl Loader for UsdLoader {
     }
 
     fn load(&self, source: &Source) -> Result<Vec<Layer>, String> {
+        check(source)?;
         let stage = match source {
             Source::File(path) => {
                 let path = path.to_str().ok_or("USD: the file path is not valid UTF-8")?;
@@ -43,6 +44,35 @@ impl Loader for UsdLoader {
         .map_err(|e| format!("USD: {e}"))?;
         read(&stage)
     }
+}
+
+/// Refuses a text whose prims lie deeper within each other than the parser can follow: the file
+/// itself, and in a package the layers in it.
+fn check(source: &Source) -> Result<(), String> {
+    if let Source::File(path) = source {
+        // (a binary layer may be large: its first bytes tell what it is)
+        let mut head = Vec::new();
+        let read = std::fs::File::open(path).and_then(|file| std::io::Read::read_to_end(&mut std::io::Read::take(file, 5), &mut head));
+        if read.is_err() || !(head == b"#usda" || head.starts_with(b"PK")) {
+            return Ok(());
+        }
+    }
+    let data = source.read()?;
+    if data.starts_with(b"#usda") {
+        return super::bounds::braces(&data, "USD");
+    }
+    // (what is wrong with the container the reader tells)
+    let Some(mut archive) = data.starts_with(b"PK").then(|| zip::ZipArchive::new(std::io::Cursor::new(&data[..])).ok()).flatten() else { return Ok(()) };
+    for k in 0..archive.len() {
+        let Ok(file) = archive.by_index(k) else { continue };
+        if file.name().is_ok_and(|n| n.to_lowercase().ends_with(".usda") || n.to_lowercase().ends_with(".usd")) {
+            let layer = super::bounds::unzip(file, "USD")?;
+            if layer.starts_with(b"#usda") {
+                super::bounds::braces(&layer, "USD")?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Serves the bytes of a file picked in the browser, and the entries of it when it is a `.usdz`

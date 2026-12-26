@@ -100,6 +100,7 @@ struct Object {
 
 /// The objects of `Document.xml`, in the order of the file.
 fn objects(xml: &str) -> Result<Vec<Object>, String> {
+    super::bounds::nesting(xml, "FreeCAD")?;
     let doc = roxmltree::Document::parse_with_options(xml, roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() }).map_err(|e| format!("FreeCAD: cannot read Document.xml: {e}"))?;
     let root = doc.root_element();
     fn child<'a, 'i>(n: roxmltree::Node<'a, 'i>, tag: &str) -> Option<roxmltree::Node<'a, 'i>> {
@@ -160,6 +161,9 @@ struct Look {
 
 /// The looks of `GuiDocument.xml`, by object.
 fn looks(xml: &str) -> HashMap<String, Look> {
+    if super::bounds::nesting(xml, "FreeCAD").is_err() {
+        return HashMap::new();
+    }
     let Ok(doc) = roxmltree::Document::parse_with_options(xml, roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() }) else { return HashMap::new() };
     let mut out = HashMap::new();
     for v in doc.descendants().filter(|n| n.has_tag_name("ViewProvider")) {

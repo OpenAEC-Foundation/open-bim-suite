@@ -301,6 +301,7 @@ impl Scene {
 }
 
 fn read(text: &str) -> Result<Loaded, String> {
+    super::bounds::nesting(text, "CityGML")?;
     let doc = Document::parse_with_options(text, roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() }).map_err(|e| format!("CityGML: {e}"))?;
     let root = doc.root_element();
     // the city objects: children of cityObjectMember / featureMember (or the root itself)

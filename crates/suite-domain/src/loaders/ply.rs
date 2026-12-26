@@ -32,6 +32,10 @@ impl Loader for PlyLoader {
             let (layers, info) = points(&data, &header, &source.stem(), MAX_POINTS).map_err(|e| format!("{}: {e}", source.name()))?;
             return Ok(Loaded { structural: Vec::new(), origin: None, layers, views: Vec::new(), project: ProjectData { info, ..ProjectData::default() } });
         }
+        // (records of nothing: the reader would count them, however many the header tells)
+        if let Some(empty) = header.elements.iter().find(|e| e.count > 0 && e.properties.is_empty()) {
+            return Err(format!("PLY: {} times \"{}\", which has no properties; the file is damaged", empty.count, empty.name));
+        }
         let mesh = ply_reader::read(&data)?;
         let layers = vec![Layer { name: source.stem(), color: mesh.color, positions: mesh.positions,
             normals: mesh.normals, colors: mesh.colors, indices: mesh.indices, ..Layer::default() }];
@@ -116,10 +120,6 @@ fn header(data: &[u8]) -> Result<Header, String> {
             _ => {}
         }
     }
-    // (records of nothing: the count would be the only bound on reading them)
-    if let Some(empty) = elements.iter().find(|e| e.count > 0 && e.properties.is_empty()) {
-        return Err(format!("PLY: {} {} without properties", empty.count, empty.name));
-    }
     Ok(Header { encoding: encoding.ok_or("PLY: missing format line")?, elements, body })
 }
 
@@ -180,7 +180,11 @@ fn points(data: &[u8], h: &Header, stem: &str, max: usize) -> Result<(Vec<Layer>
         if element.name == "vertex" {
             break;
         }
-        // elements before the vertices (rare): read over them
+        // elements before the vertices (rare): read over them (one without properties has no data,
+        // whatever number of them the header tells)
+        if element.properties.is_empty() {
+            continue;
+        }
         skip.resize(element.properties.len(), 0.0);
         for _ in 0..element.count {
             values.record(element, &mut skip)?;
