@@ -8,31 +8,21 @@ import { conflictText } from "./merge.js";
 import { newHistory } from "./history.js";
 import { activeDraft, unsavedDrafts, useDrafts } from "./useDraft.jsx";
 import Note from "./Note.jsx";
-import { Extensions, readExtensions, BUILT_IN } from "./extensions.jsx";
-import ProjectInfo from "./ProjectInfo.jsx";
+import { BUILT_IN, readBuiltIn, readOwn } from "./extensions.jsx";
+import { Safe, Wait, later, readAhead } from "./Later.jsx";
 import { useSupercloud } from "./Supercloud.jsx";
-import Communication from "./Communication.jsx";
-import Reports from "./Reports.jsx";
-import Procedures from "./Procedures.jsx";
 import Drawings from "./Drawings.jsx";
-import Analysis from "./Analysis.jsx";
 import BcfReports from "./Bcf.jsx";
 import Remarks from "./Remarks.jsx";
 import { PLANNER_STUDIO, PLANNING_FILE, plannerCsv, plannerStorage } from "./planner.js";
-import { tasksOf } from "./extensions/planning4d/planning.js";
-import Schedules from "./Schedules.jsx";
 import Views2d, { NO_DRAWING } from "./Views2d.jsx";
 import { readIssues } from "./remarks.js";
 import ModelProperties from "./ModelProperties.jsx";
 import { withModelGit, readSurfacePatterns } from "./project.js";
-import PdfStudio, { opensInPdfStudio } from "./PdfStudio.jsx";
 import { useStored, ROLES, PARTIES, DEFAULT_USERS, DEFAULT_CHECKS, STATUS, atLeast } from "./store.js";
-import Admin from "./Admin.jsx";
 import WorkViews, { NO_FILTERS } from "./WorkViews.jsx";
 import { PILE_PLAN_STUDIO, loadPoints, subsurface } from "./PilePlan.js";
 import { download, freeName, pickedFile } from "./files.js";
-import Checking from "./Checking.jsx";
-import Ifcx from "./Ifcx.jsx";
 import Cpt, { cptOf, layerOf, cptFromModel, CptList, CptViewer } from "./Cpt.jsx";
 import Ribbon, { RibbonTarget, Group, Large, Small, Tick, Column, Icon } from "./Ribbon.jsx";
 
@@ -40,6 +30,19 @@ import Ribbon, { RibbonTarget, Group, Large, Small, Tick, Column, Icon } from ".
 // models, in groups: several can show together (ours, the architect's, a supplier's), each with
 // its party, its versions and their status; under them the views. In the middle the models in
 // the viewer of the suite; on the right what the selected element is and what shows of each model.
+
+// the pages under the other tabs and the PDF tool: read when they are first opened
+const Communication = later("Communication", () => import("./Communication.jsx"));
+const Reports = later("Reports", () => import("./Reports.jsx"));
+const Procedures = later("Procedures", () => import("./Procedures.jsx"));
+const ProjectInfo = later("Project", () => import("./ProjectInfo.jsx"));
+const Schedules = later("Schedules", () => import("./Schedules.jsx"));
+const Checking = later("Checks", () => import("./Checking.jsx"));
+const Ifcx = later("IFCX", () => import("./Ifcx.jsx"));
+const Admin = later("Admin", () => import("./Admin.jsx"));
+const Extensions = later("Extensions", () => import("./extensions.jsx").then((m) => ({ default: m.Extensions })));
+const PdfStudio = later("Open PDF Studio", () => import("./PdfStudio.jsx"));
+const Analysis = later("Analysis", () => import("./Analysis.jsx"));
 
 // The themes of the Blueprint (design 0.4).
 const THEMES = [["light", "Light"], ["dark", "Dark"], ["blueprint", "Blueprint"], ["high-contrast-dark", "High contrast dark"], ["high-contrast-light", "High contrast light"]];
@@ -65,6 +68,11 @@ export default function App() {
   const [ribbonTarget, setRibbonTarget] = useState(null);
   const [formatTarget, setFormatTarget] = useState(null);
   const [page, setPage] = useState("model");
+  // the schedules stay in the page once they are opened, with the elements they read
+  const [schedulesOpened, setSchedulesOpened] = useState(false);
+  useEffect(() => {
+    if (page === "schedules") setSchedulesOpened(true);
+  }, [page]);
   const [discussion, setDiscussion] = useState({});
   const [viewerStarted, setViewerStarted] = useState(false);
   // A direct link to a discussion or an offer needs no site geometry.
@@ -124,11 +132,21 @@ export default function App() {
   const [issueMarkers, setIssueMarkers] = useStored("obp.issue-markers", true);
   const markerToggle = <Tick label="Issue markers" checked={issueMarkers} onChange={setIssueMarkers} />;
   const [toCalc, setToCalc] = useState([]);
-  // the extensions the platform offers; a project names the ones it uses
-  const [extensions, setExtensions] = useState(BUILT_IN);
+  // the extensions the platform offers; a project names the ones it uses, and those are read
+  const [builtIn, setBuiltIn] = useState([]);
+  const [own, setOwn] = useState([]);
   useEffect(() => {
-    readExtensions().then(setExtensions);
+    readOwn().then(setOwn);
   }, []);
+  const wanted = page === "extensions" ? Object.keys(BUILT_IN) : project?.extensions ?? [];
+  useEffect(() => {
+    let live = true;
+    readBuiltIn(wanted).then((list) => live && setBuiltIn(list));
+    return () => {
+      live = false;
+    };
+  }, [wanted.join(" ")]);
+  const extensions = useMemo(() => [...builtIn, ...own], [builtIn, own]);
   // the place a model is being given, before it is saved: { [model id]: { x, y, z, turned } } as typed
   const [places, setPlaces] = useState({});
   // what is looked for in the project pane: the models, views, drawings and documents whose name has it
@@ -401,6 +419,7 @@ export default function App() {
         const planning = platform.planning4d ?? { source: "", tasks: [], links: {} };
         let tasks = [];
         if (/[.](ifc|csv)$/i.test(clean) && ["", clean, opened].includes(planning.source)) {
+          const { tasksOf } = await import("./extensions/planning4d/planning.js");
           tasks = tasksOf(clean, new TextDecoder().decode(bytes));
           if (tasks.length > 0) patch.planning4d = { source: clean, tasks, links: Object.fromEntries(Object.entries(planning.links ?? {}).filter(([no]) => tasks.some((t) => t.no === no))) };
         }
@@ -639,6 +658,11 @@ export default function App() {
   // the surface patterns of the project's materials go to the viewer once its models are in
   const surfacePatterns = useMemo(() => (project ? readSurfacePatterns(project.source) : {}), [project?.source]);
   const modelsIn = inViewer.map((m) => m.file).join("|");
+  // the other pages are read once the models show, so the first of them does not wait on them
+  const settled = Boolean(project) && (!viewerStarted || (ready && !busy));
+  useEffect(() => {
+    if (settled) readAhead();
+  }, [settled]);
   useEffect(() => {
     if (!ready || modelsIn === "") return setPatterned(null);
     const has = Object.keys(surfacePatterns).length > 0;
@@ -1385,7 +1409,7 @@ export default function App() {
                 <Remarks project={project} pins={issueMarkers} setPins={setIssueMarkers} editable={contributes} keep={keep} run={run} ready={ready && !busy} selection={selection} user={user?.name ?? ""} onPdf={setPdf} onNote={setNote} onSaid={said} />
               </div>
             )}
-            {extensionPanes.map((p) => pane === p.pane && project && <React.Fragment key={p.pane}>{p.render({ project, editable: contributes, keep, run, ready: ready && !busy, selection, reloadModel })}</React.Fragment>)}
+            {extensionPanes.map((p) => pane === p.pane && project && <Safe key={p.pane} name={p.name}>{p.render({ project, editable: contributes, keep, run, ready: ready && !busy, selection, reloadModel })}</Safe>)}
             {pane === "analysis" && analysis && <Analysis analysis={analysis} set={analyse} />}
             {pane === "calc" && (
               <div className="calc">
@@ -1493,11 +1517,12 @@ export default function App() {
         )}
         {page === "communication" && project && <Communication key={project.id} initial={discussion} project={project} sync={sync}
           user={user?.name ?? ""} editable={contributes} keep={keep} openPdf={setPdf} />}
-        {extensionTab && project && extensionTab.render({ project, sync, editable: contributes, keep, run, role, discuss, openPdf: setPdf, openPlanner, reloadModel })}
+        {extensionTab && project && <Safe key={page} name={extensionTab.name}>{extensionTab.render({ project, sync, editable: contributes, keep, run, role, discuss, openPdf: setPdf, openPlanner, reloadModel })}</Safe>}
+        {!extensionTab && page.startsWith("ext:") && <Wait />}
         {page === "extensions" && <Extensions project={project} extensions={extensions} editable={atLeast(role, "beheerder")} onInstall={(id, on) => keep(withPlatform(project.source, { extensions: on ? [...new Set([...project.extensions, id])] : project.extensions.filter((x) => x !== id) }), { label: on ? "install an extension" : "remove an extension" })} />}
         {page === "reports" && project && <Reports project={project} editable={contributes} keep={keep} onPdf={setPdf} onShow={showElements} />}
         {page === "procedures" && project && <Procedures project={project} editable={contributes} keep={keep} />}
-        {project && <Schedules active={page === "schedules"} project={project} editable={contributes} keep={keep} run={run} ready={ready && !busy} shownModels={inViewer.filter((m) => m.visible !== false).map((m) => m.file).join("|")} onShow={() => setPage("model")} />}
+        {project && schedulesOpened && <Schedules active={page === "schedules"} project={project} editable={contributes} keep={keep} run={run} ready={ready && !busy} shownModels={inViewer.filter((m) => m.visible !== false).map((m) => m.file).join("|")} onShow={() => setPage("model")} />}
         {page === "ifcx" && <Ifcx key={project?.id} project={project} versionShown={versionShown} shortName={shortName} />}
         {page === "checking" && <Checking project={project} role={role} checks={checks} setChecks={setChecks} partyOf={partyOf} run={run} ready={ready && !busy} keep={keep} onShow={() => setPage("model")} />}
         {page === "admin" && atLeast(role, "beheerder") && <Admin users={users} setUsers={setUsers} current={user} />}

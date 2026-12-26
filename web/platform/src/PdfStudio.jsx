@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { opensInPdfStudio } from "./files.js";
 import { revisionLetter } from "./project.js";
 
 // A PDF of the project opened in Open PDF Studio, in a frame over the view. The page is the host
@@ -17,8 +18,6 @@ import { revisionLetter } from "./project.js";
 export const PDF_STUDIO = "/tools/pdf-studio/index.html";
 const ORIGIN = window.location.origin;
 
-/** Whether an address is a PDF of a project of this platform. */
-export const opensInPdfStudio = (url) => typeof url === "string" && /^[/]projects[/].+[.]pdf$/i.test(decodeURI(url));
 
 // Read-only installations can also show reports without the optional editor.
 function PdfReader({ url, startPage }) {

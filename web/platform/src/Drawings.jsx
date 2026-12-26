@@ -2,8 +2,7 @@ import { Branch } from "./ProjectTree.jsx";
 import React, { useEffect, useRef, useState } from "react";
 import { useStored } from "./store.js";
 import { readPlatform, withPlatform } from "./project.js";
-import { pickedFile, putFile } from "./files.js";
-import { opensInPdfStudio } from "./PdfStudio.jsx";
+import { opensInPdfStudio, pickedFile, putFile } from "./files.js";
 
 // The drawings of the project in the model: a PDF (or DWG, DXF) of the project's documents is laid
 // on a level as lines, at its scale and with its origin where it belongs, and shows in 3D among

@@ -1,7 +1,7 @@
 import React, { useRef, useState } from "react";
 import { useStored } from "./store.js";
 import { DOCUMENT_PARTIES } from "./project.js";
-import { opensInPdfStudio } from "./PdfStudio.jsx";
+import { opensInPdfStudio } from "./files.js";
 
 const paths = {
   arrow: "M9 5l7 7-7 7",

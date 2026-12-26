@@ -25,6 +25,9 @@ export function freeName(stem, taken) {
 /** A name a file can have in a folder. */
 export const fileName = (name) => name.replace(/[\\/:*?"<>|]+/g, "_");
 
+/** Whether an address is a PDF of a project of this platform. */
+export const opensInPdfStudio = (url) => typeof url === "string" && /^[/]projects[/].+[.]pdf$/i.test(decodeURI(url));
+
 /** The folder of a project's files, as an address without the last slash. */
 export const folderOf = (project) => project.file.replace(/[.]project[.]ifcx$/, "");
 
