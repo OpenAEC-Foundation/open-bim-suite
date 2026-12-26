@@ -972,13 +972,6 @@ pub impl App {
 
 }
 
-/// Element id â†’ the layers that draw it, for every element in the model.
-/// Where `find_elements` lists a match: the first layer of its triangles, or the structural part
-/// it is in (names resolved for the page shown only).
-enum Listed {
-    Layer(usize),
-    Structural(usize),
-}
 
 /// Whether every one of `ids` can be hidden: an element with triangles, or a structural node,
 /// member or surface (a unit of its own in `index`, which Hide and Isolate reach through the
@@ -1012,6 +1005,7 @@ fn not_drawn(model: &Model, id: u64, what: &str) -> String {
     }
 }
 
+/// Element id → the layers that draw it, for every element in the model.
 fn element_layers(model: &Model) -> BTreeMap<u64, Vec<usize>> {
     let mut out: BTreeMap<u64, Vec<usize>> = BTreeMap::new();
     for (l, layer) in model.layers.iter().enumerate() {
