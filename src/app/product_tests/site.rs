@@ -357,7 +357,8 @@ pub mod terrain {
             assert!(ui.into_messages().next().is_none());
         }
         app.gis.place = Some(Place { name: "Hier".into(), kind: "adres".into(), rd: Rd::new(154_800.0, 463_200.0) });
-        let mut ui = crate::app::test_ui(&app, iced::Size::new(1400.0, 900.0));
+        // the terrain stands below the place, the map and the surroundings: a window high enough to show it
+        let mut ui = crate::app::test_ui(&app, iced::Size::new(1400.0, 1200.0));
         ui.click("1 m").expect("the interval");
         ui.click("Load terrain").expect("the place is chosen");
         let messages: Vec<AppMessage> = ui.into_messages().collect();
