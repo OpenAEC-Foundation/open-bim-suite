@@ -874,7 +874,7 @@ mod tests {
     }
 
     #[test]
-    fn the_label_of_a_turned_or_sloping_beam_says_the_top_it_has() {
+    fn the_label_of_a_turned_beam_says_the_top_it_has() {
         let grid = TileGrid::default();
         let label = |end: DVec3, roll: f64| {
             let mut model = Model::new(grid);
@@ -892,8 +892,8 @@ mod tests {
         // on its side it is 150 high and 300 wide
         let lying = label(level, std::f64::consts::FRAC_PI_2);
         assert!(lying.text.ends_with("+2875") && (lying.at[1] - (0.15 + 0.05)).abs() < 1e-9, "{lying:?}");
-        // sloping at 45 degrees
-        label(DVec3::new(6.0, 0.0, 8.8), 0.0);
+        // laid to a slight fall: over its higher end
+        assert!(label(DVec3::new(6.0, 0.0, 2.86), 0.0).text.ends_with("+3010"));
     }
 
     #[test]
@@ -902,7 +902,10 @@ mod tests {
         let (head, tip) = (DVec3::new(1.0, 2.0, -1.0), DVec3::new(4.0, 2.0, -16.0));
         for (start, end) in [(head, tip), (tip, head)] {
             let mut model = Model::new(grid);
-            model.add(Element::in_project(&grid, "Pile", Some("ground".into()), Shape::Linear(LinearDef { start, end, profile: ProfileDef::Circle { diameter: 0.3 }, roll: 0.0, role: Default::default() }))).unwrap();
+            // (at a rake it is no column by itself: a pile because it was made one)
+            let mut e = Element::in_project(&grid, "Pile", Some("ground".into()), Shape::Linear(LinearDef { start, end, profile: ProfileDef::Circle { diameter: 0.3 }, roll: 0.0, role: Default::default() }));
+            e.kind_data.pile_mut().number = Some(1);
+            model.add(e).unwrap();
             let found = piles(&model, "ground", 0.0, 0.0);
             assert_eq!((found[0].at, found[0].head, found[0].tip), (head.truncate(), -1.0, -16.0));
             // three aside over fifteen down
