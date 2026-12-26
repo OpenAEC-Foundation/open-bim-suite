@@ -1382,7 +1382,7 @@ impl ScenePipeline {
         self.upload_overlay_faces(device, primitive);
         self.upload_cut_faces(device, primitive);
         self.gather_structural_marks(device, primitive);
-        if !self.offsets_written.as_ref().is_some_and(|o| Arc::ptr_eq(o, &primitive.offsets)) {
+        if !self.offsets_written.as_ref().is_some_and(|o| Arc::ptr_eq(o, &primitive.offsets) || **o == *primitive.offsets) {
             let n = primitive.offsets.len().min(self.offsets_len);
             if n > 0 {
                 write_offsets(queue, &self.offsets, &primitive.offsets[..n]);
@@ -1390,7 +1390,7 @@ impl ScenePipeline {
             self.offsets_written = Some(primitive.offsets.clone());
             self.moved = primitive.offsets.iter().any(|o| o[0] != 0.0 || o[1] != 0.0 || o[2] != 0.0);
         }
-        if !self.looks_written.as_ref().is_some_and(|o| Arc::ptr_eq(o, &primitive.looks)) {
+        if !self.looks_written.as_ref().is_some_and(|o| Arc::ptr_eq(o, &primitive.looks) || **o == *primitive.looks) {
             // all zero where it was written longer before: as its material
             let mut looks = primitive.looks.as_ref().clone();
             looks.resize(self.offsets_len, [0.0; 4]);
