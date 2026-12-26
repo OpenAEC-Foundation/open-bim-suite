@@ -1,5 +1,6 @@
 use super::*;
-use openaec_ui::design::a11y::action::button;
+use openaec_ui::design::a11y::{Node, Role};
+use openaec_ui::design::widgets as w;
 use super::column;
 use crate::loaders::ifc_facts::Facet;
 
@@ -17,8 +18,9 @@ pub impl App {
     /// their counts. The layers are in the right pane, per view.
     fn model_body(&self, p: Palette, l: Language) -> Element<'static, Message> {
         let Some(model) = &self.model else {
-            return text(l.text("Geen model geopend", "No model loaded")).size(12).color(p.text_muted).into();
+            return w::empty_note(p.look, l.text("Geen model geopend", "No model loaded"));
         };
+        let look = p.look;
         let query = self.layer_filter.to_lowercase();
         let searching = !query.is_empty();
         let hit = |s: &str| !searching || s.to_lowercase().contains(&query);
@@ -26,19 +28,14 @@ pub impl App {
             container(content).padding(Padding { top: 0.0, right: 0.0, bottom: 0.0, left: 14.0 }).width(Fill).into()
         };
         let subheader = |label: &str| -> Element<'static, Message> {
-            container(text(label.to_uppercase()).size(10).font(FONT_BOLD).color(p.group_label))
+            container(text(label.to_uppercase()).size(look.text.label).font(FONT_BOLD).color(p.group_label))
                 .padding(Padding { top: 6.0, right: 0.0, bottom: 2.0, left: 20.0 })
                 .into()
         };
         let mut body = column![].spacing(1);
 
-        let plus = svg(icons::handle(icons::ADD)).width(16).height(16).style(move |_, _| svg::Style { color: Some(p.text_secondary) });
-        let add = button(container(plus).center(26)).label(l.text("Model toevoegen", "Add model")).width(26).height(26).padding(0)
-            .style(move |_, status| p.ribbon_button(false, status)).on_press(Message::AddDialog);
-        body = body.push(container(row![
-            text(l.text("Modellen", "Models")).size(12).font(FONT_BOLD).width(Fill),
-            text(self.models.len().to_string()).size(11).color(p.text_secondary), add,
-        ].spacing(6).align_y(Center)).padding([2, 6]).style(move |_| p.panel_header()));
+        let add = w::icon_button(look, icons::ADD, 24.0, false, l.text("Model toevoegen", "Add model"), Some(Message::AddDialog));
+        body = body.push(list_header(p, l.text("Modellen", "Models"), self.models.len(), None, Some(add)));
         // what a model holds lies under it: its views, schedules, sheets, legends and levels. The
         // scene is the models one after the other, so each has its run of them
         let (mut views_from, mut sheets_from, mut drafts_from, mut rooms_from) = (0, 0, 0, 0);
@@ -54,32 +51,24 @@ pub impl App {
             let rooms = rooms_from..(rooms_from + own.project.rooms.len()).min(model.project.rooms.len());
             (views_from, sheets_from, drafts_from, rooms_from) = (views.end, sheets.end, drafts.end, rooms.end);
 
-            let eye = svg(icons::handle(if shown { icons::EYE } else { icons::EYE_OFF })).width(16).height(16)
-                .style(move |_, _| svg::Style { color: Some(if shown { p.text_secondary } else { p.text_muted }) });
-            let eye = button(container(eye).center(22)).label(format!("{} {}", l.text("Zichtbaarheid", "Visibility"), own.file_name())).width(22).height(22).padding(0)
-                .style(move |_, status| p.row_button(status)).on_press(Message::ModelVisible(i, !shown));
-            let arrow = {
-                use openaec_ui::icons::Icon;
-                svg(svg::Handle::from_memory(if open { Icon::DisclosureExpanded } else { Icon::DisclosureCollapsed }.bytes()))
-                    .width(12).height(12).style(move |_, _| svg::Style { color: Some(p.text_secondary) })
-            };
+            let shows = Node::new(Role::ToggleButton, format!("{} {}", l.text("Zichtbaarheid", "Visibility"), own.file_name())).checked(shown);
+            let eye = w::icon_button_with(look, if shown { icons::EYE } else { icons::EYE_OFF }, 24.0, false, shows, Some(Message::ModelVisible(i, !shown)));
             let mut label = column![
-                text(own.file_name()).size(12).font(FONT_BOLD).color(if picked { p.accent } else if shown { p.text } else { p.text_muted })
+                text(own.file_name()).size(look.text.body).font(FONT_BOLD).color(if shown { p.text } else { look.color.text_disabled })
                     .wrapping(Wrapping::WordOrGlyph),
-                text(own.format.clone()).size(10).color(p.text_secondary),
+                text(own.format.clone()).size(look.text.label).color(p.text_secondary),
             ].spacing(0).width(Fill);
             // how far the model is moved and turned against its file: the correction lives here
             if let Some(offset) = crate::app::origin::offset_text(&entry.placed, l) {
-                label = label.push(text(offset).size(10).color(p.accent).wrapping(Wrapping::WordOrGlyph));
+                label = label.push(text(offset).size(look.text.label).color(p.accent).wrapping(Wrapping::WordOrGlyph));
             }
-            let name = button(row![arrow, label].spacing(6).align_y(Center)).padding([2, 4]).width(Fill)
-                .style(move |_, status| if picked { p.ribbon_button(true, status) } else { p.row_button(status) })
-                .on_press(Message::PickModel(i));
+            let node = Node::new(Role::Button, own.file_name()).selected(picked).expanded(open);
+            let name = w::content_row_with(look, node, row![w::fold_arrow(look, open), label].spacing(6).align_y(Center), Some(Message::PickModel(i)));
             body = body.push(row![eye, name].spacing(2).align_y(Center));
             // its file was written since: read it again
             if self.newer_file(i) {
-                let said = text(l.text("Nieuwere versie op schijf", "Newer version on disk")).size(11).color(p.accent).width(Fill);
-                let read = button(text(l.text("Bijwerken", "Update")).size(11)).padding([2, 8]).style(move |_, status| p.ribbon_button(false, status)).on_press(Message::RereadModel(i));
+                let said = text(l.text("Nieuwere versie op schijf", "Newer version on disk")).size(look.text.label).color(p.accent).width(Fill);
+                let read = w::button(look, l.text("Bijwerken", "Update"), w::ButtonKind::Secondary, w::Density::Compact, None, Some(Message::RereadModel(i)));
                 body = body.push(row![said, read].spacing(6).align_y(Center).padding(Padding { top: 0.0, right: 4.0, bottom: 2.0, left: 46.0 }));
             }
             if !open {
@@ -131,24 +120,12 @@ pub impl App {
                         Some(k) => choices.iter().find(|c| c.1 == orders[k].name).cloned(),
                         None => choices.first().cloned(),
                     };
-                    let pick = openaec_ui::design::a11y::menu::pick_list(choices, picked, |c: OrderChoice| Message::ViewOrder(Some(c.1))).text_size(11).padding([2, 6]).width(Fill);
-                    let row = row![text(l.text("Ordenen", "Order")).size(11).color(p.text_secondary), pick].spacing(6).align_y(Center);
+                    let row = w::select_row(look, l.text("Ordenen", "Order"), choices, picked, |c: OrderChoice| Message::ViewOrder(Some(c.1)));
                     inner = inner.push(container(row).padding(Padding { top: 2.0, right: 4.0, bottom: 4.0, left: 14.0 }).width(Fill));
                 }
                 // a view's row, set in as deep as its folder lies
                 let item = |v: usize, depth: usize| -> Element<'static, Message> {
-                    let active = self.active_view == Some(v);
-                    let open = button(
-                        text(model.views[v].name.clone())
-                            .size(12)
-                            .color(if active { p.accent } else { p.text })
-                            .wrapping(Wrapping::WordOrGlyph)
-                            .width(Fill),
-                    )
-                    .padding([3, 6])
-                    .width(Fill)
-                    .style(move |_, s| if active { p.ribbon_button(true, s) } else { p.row_button(s) })
-                    .on_press(Message::ApplyView(v));
+                    let open = w::list_row(look, &model.views[v].name, self.active_view == Some(v), Some(Message::ApplyView(v)));
                     container(open).padding(Padding { top: 0.0, right: 0.0, bottom: 0.0, left: 14.0 + 10.0 * depth as f32 }).width(Fill).into()
                 };
                 if unfolded && listed.iter().any(|&v| !folder_of(v).is_empty()) {
@@ -167,17 +144,8 @@ pub impl App {
                         let shared = folder.iter().zip(last).take_while(|(a, b)| a == b).count();
                         for (depth, name) in folder.iter().enumerate().skip(shared).take_while(|(depth, _)| *depth <= shown) {
                             let open = unfolds(&folder[..=depth]);
-                            let arrow = {
-                                use openaec_ui::icons::Icon;
-                                svg(svg::Handle::from_memory(if open { Icon::DisclosureExpanded } else { Icon::DisclosureCollapsed }.bytes()))
-                                    .width(10).height(10).style(move |_, _| svg::Style { color: Some(p.text_secondary) })
-                            };
-                            let label = text(if depth == 0 { name.to_uppercase() } else { name.clone() }).size(if depth == 0 { 10 } else { 11 }).font(FONT_BOLD).color(p.group_label);
-                            let header = button(row![arrow, label].spacing(5).align_y(Center))
-                                .padding([3, 4])
-                                .width(Fill)
-                                .style(move |_, s| p.row_button(s))
-                                .on_press(Message::ToggleFolder(key(&folder[..=depth])));
+                            let title = if depth == 0 { name.to_uppercase() } else { name.clone() };
+                            let header = w::expander(look, &title, None, None, open, Message::ToggleFolder(key(&folder[..=depth])));
                             inner = inner.push(container(header).padding(Padding { top: if depth == 0 { 3.0 } else { 0.0 }, right: 0.0, bottom: 0.0, left: 10.0 + 10.0 * depth as f32 }).width(Fill));
                         }
                         last = folder;
@@ -233,9 +201,9 @@ pub impl App {
                         for r in items {
                             let extra = r.extra.iter().map(|(_, v)| v.as_str()).collect::<Vec<_>>().join(" · ");
                             let item = row![
-                                text(r.number.clone()).size(11).color(p.text_muted).width(30),
-                                column![text(r.name.clone()).size(12).color(p.text).wrapping(Wrapping::WordOrGlyph)]
-                                    .push((!extra.is_empty()).then(|| text(extra).size(10).color(p.text_muted).wrapping(Wrapping::WordOrGlyph)))
+                                text(r.number.clone()).size(look.text.label).color(p.text_muted).width(30),
+                                column![text(r.name.clone()).size(look.text.body).color(p.text).wrapping(Wrapping::WordOrGlyph)]
+                                    .push((!extra.is_empty()).then(|| text(extra).size(look.text.label).color(p.text_muted).wrapping(Wrapping::WordOrGlyph)))
                                     .width(Fill),
                             ]
                             .spacing(4)
@@ -249,10 +217,7 @@ pub impl App {
             body = body.push(container(inner).padding(Padding { top: 0.0, right: 0.0, bottom: 4.0, left: 12.0 }).width(Fill));
         }
 
-        let search = text_input(l.text("Zoeken in verkenner…", "Search explorer…"), &self.layer_filter)
-            .on_input(Message::LayerFilter)
-            .size(12)
-            .padding([5, 8]);
+        let search = w::text_field(look, l.text("Zoeken in verkenner…", "Search explorer…"), &self.layer_filter, Some(Message::LayerFilter), w::Density::Regular, None);
         let id = iced::widget::Id::new("explorer");
         let list = scrollable(body.padding(Padding { top: 0.0, right: 4.0, bottom: 8.0, left: 0.0 })).id(id.clone()).height(Fill).spacing(4);
         // a finger drags the list, also where it starts on a row
@@ -268,18 +233,17 @@ pub impl App {
 
     /// The right pane's Properties tab: the view shown and project data (nothing selected) or the
     /// selection, the section box, then file, geometry and bounds. Labels and values share the
-    /// width 2 : 3 and wrap, so long words never run into each other.
-    fn properties_tab(&self, p: Palette, l: Language) -> Element<'static, Message> {
+    /// width 2 : 3 and wrap, so long words never run into each other. `sketch_on_ribbon`: the
+    /// ribbon has the tools of the open sketch, else they stand here.
+    fn properties_tab(&self, p: Palette, l: Language, sketch_on_ribbon: bool) -> Element<'static, Message> {
         // Docs shown: the project folder and the picked document, also without a model
         if let Some(docs) = self.docs_properties(p, l) {
             return docs;
         }
         let Some(model) = &self.model else {
-            return text(l.text("Open een model om de eigenschappen te zien", "Open a model to see its properties"))
-                .size(12)
-                .color(p.text_muted)
-                .into();
+            return w::empty_note(p.look, l.text("Open een model om de eigenschappen te zien", "Open a model to see its properties"));
         };
+        let look = p.look;
         let b = transform_bounds(&model.bounds, &self.model_matrix());
         let size = b.size();
         let visible_tris: usize = model
@@ -294,7 +258,7 @@ pub impl App {
         let visible_points: usize = model.layers.iter().zip(&self.visible).filter(|(_, v)| **v).map(|(l, _)| l.point_count()).sum();
         let mut content = column![].spacing(5).padding(Padding { top: 0.0, right: 6.0, bottom: 8.0, left: 0.0 });
         let section = |title: &str| -> Element<'static, Message> {
-            openaec_ui::design::widgets::section_title(p.look, title)
+            w::section_title(look, title)
         };
         let prop = |k: &str, v: String| prop_row(p, k.to_string(), v);
         // the Grid tool: a straight line or a curved one
@@ -306,7 +270,26 @@ pub impl App {
             content = content.push(section(l.text("Reeks stramienen", "Series of grid lines"))).push(rows).push(rule::horizontal(1));
         }
 
-        // project data while nothing is selected
+        // the sketch open: its tools where the ribbon does not show them, and the options of the
+        // tool that is on; on top, as what is drawn with
+        let tools = self.sketch_tools(p, l).filter(|_| !sketch_on_ribbon);
+        let options = self.sketch_options(p, l);
+        if tools.is_some() || options.is_some() {
+            content = content.push(section(l.text("Schets", "Sketch"))).push(tools).push(options).push(rule::horizontal(1));
+        }
+        // the mesh being edited: what of it is picked, and its sizes
+        if let Some((edit, mesh)) = self.modeller.edit.as_ref().and_then(|e| Some((e, e.mesh.as_ref()?))) {
+            content = content.push(section(l.text("Geometrie", "Geometry"))).push(self.mesh_tools(p, l))
+                .push(prop(l.text("Punten", "Vertices"), mesh.points.len().to_string()))
+                .push(prop(l.text("Randen", "Edges"), mesh.edges.len().to_string()))
+                .push(prop(l.text("Driehoeken", "Triangles"), mesh.triangles().to_string()));
+            if let [i] = edit.picked[..] {
+                let at = mesh.points[i] + edit.grab.as_ref().map_or(glam::DVec3::ZERO, |g| g.delta);
+                content = content.push(prop("X / Y / Z (m)", format!("{:.3} / {:.3} / {:.3}", at.x, at.y, at.z)));
+            }
+            content = content.push(rule::horizontal(1));
+        }
+
         // the project data of the model picked in the explorer
         let picked = self.picked_model.and_then(|i| self.models.get(i));
         let pd = picked.map_or(&model.project, |e| &e.model.project);
@@ -345,10 +328,10 @@ pub impl App {
                 if self.annotates {
                     content = content.push(self.origin_section(p, l, entry));
                 } else {
-                    content = content.push(text(l.text(
+                    content = content.push(w::note(look, l.text(
                         "Alleen-lezen. Bewerk de positie in Modeller.",
                         "Read-only. Edit model placement in Modeller.",
-                    )).size(12).color(p.text_muted))
+                    )))
                         .push(prop(l.text("Discipline", "Discipline"), entry.discipline.clone()))
                         .push(prop(l.text("Partij", "Party"), entry.party.clone()))
                         .push(prop(l.text("Model verplaatst (m)", "Model moved (m)"), format!("{:.3}", entry.placed.moved)))
@@ -375,7 +358,7 @@ pub impl App {
             if picked && !pd.phases.is_empty() {
                 content = content
                     .push(section(l.text("Fasen", "Phases")))
-                    .push(text(pd.phases.join(" → ")).size(12).color(p.text).wrapping(Wrapping::WordOrGlyph))
+                    .push(text(pd.phases.join(" → ")).size(look.text.body).color(p.text).wrapping(Wrapping::WordOrGlyph))
                     .push(rule::horizontal(1));
             }
         }
@@ -388,10 +371,6 @@ pub impl App {
         // the IFCX file shown: what it is, its views and its search
         if let Some(rows) = self.ifc_properties(p, l) {
             content = content.push(section("IFCX")).push(rows).push(rule::horizontal(1));
-        }
-        // the sketch of a floor: the options of its tool (its tools are on the ribbon)
-        if let Some(rows) = self.sketch_options(p, l) {
-            content = content.push(section(l.text("Schets", "Sketch"))).push(rows).push(rule::horizontal(1));
         }
         // the angle of a turn under way
         if let Some(rows) = self.turn_options(p, l) {
@@ -428,21 +407,8 @@ pub impl App {
 
         // the sheet shown: its paper and views, or what is picked on it
         if let Some(rows) = self.sheet_properties(p, l) {
-            content = content.push(section(l.text("Blad", "Sheet"))).push(rows).push(rule::horizontal(1));
-        }
-
-        if let Some(edit) = self.modeller.edit.as_ref().filter(|e| e.mesh.is_some()) {
-            if let Some(mesh) = &edit.mesh {
-                content = content.push(section(l.text("Geometrie", "Geometry")))
-                    .push(prop(l.text("Punten", "Vertices"), mesh.points.len().to_string()))
-                    .push(prop(l.text("Randen", "Edges"), mesh.edges.len().to_string()))
-                    .push(prop(l.text("Driehoeken", "Triangles"), mesh.triangles().to_string()));
-                if let [i] = edit.picked[..] {
-                    let at = mesh.points[i] + edit.grab.as_ref().map_or(glam::DVec3::ZERO, |g| g.delta);
-                    content = content.push(prop("X / Y / Z (m)", format!("{:.3} / {:.3} / {:.3}", at.x, at.y, at.z)));
-                }
-                content = content.push(rule::horizontal(1));
-            }
+            let fit = w::button(look, l.text("Passend", "Fit sheet"), w::ButtonKind::Secondary, w::Density::Compact, Some(crate::b2::small("view.fit")), Some(Message::Fit));
+            content = content.push(section(l.text("Blad", "Sheet"))).push(container(fit).padding([2, 8])).push(rows).push(rule::horizontal(1));
         }
 
         // a modelled element's definition, typed in
@@ -493,16 +459,12 @@ pub impl App {
             content = content.push(section(if sounding { l.text("Sondering", "Cone penetration test") } else { l.text("Selectie", "Selection") }));
             if self.sel.len() > 1 {
                 let count = format!("{} {}", self.sel.len(), l.text("elementen geselecteerd", "elements selected"));
-                content = content.push(container(text(count).size(12).color(p.text_secondary)).padding([2, 8]));
+                content = content.push(container(w::secondary(look, count)).padding([2, 8]));
             }
             // a floor, roof or zone: its outline opens as a sketch (Tab does the same)
             if element.is_some() && self.modeller.sketch.is_none() && self.sel.len() <= 1 {
                 if self.has_sketch_selection() {
-                    let label = l.text("Schets bewerken", "Edit sketch");
-                    let edit = openaec_ui::design::a11y::node(
-                        button(text(label).size(12)).padding([3, 10]).style(move |_, st| p.ribbon_button(false, st)).on_press(Message::SketchEdit),
-                        openaec_ui::design::a11y::Node::new(openaec_ui::design::a11y::Role::Button, label),
-                    );
+                    let edit = w::button(look, l.text("Schets bewerken", "Edit sketch"), w::ButtonKind::Secondary, w::Density::Compact, None, Some(Message::SketchEdit));
                     content = content.push(container(edit).padding([2, 8]));
                 }
             }
@@ -544,16 +506,9 @@ pub impl App {
                     continue;
                 }
                 // every element with this value, one click away
-                let pick = button(svg(icons::handle(crate::b2::small("view.fit-selection"))).width(12).height(12))
-                    .padding(2)
-                    .style(move |_, s| p.row_button(s))
-                    .label(format!("{} {label}", l.text("Selecteer op", "Select by")))
-                    .on_press(Message::SelectWhere(k.clone(), v.clone()));
-                let pick = iced::widget::tooltip(
-                    pick,
-                    container(text(l.text("Alles met deze waarde selecteren", "Select all with this value")).size(11)).padding(4).style(move |_| container::Style { background: Some(Background::Color(p.surface)), border: Border { color: p.text_muted, width: 1.0, radius: 3.0.into() }, text_color: Some(p.text), ..container::Style::default() }),
-                    iced::widget::tooltip::Position::Left,
-                );
+                let name = format!("{} {label}", l.text("Selecteer op", "Select by"));
+                let pick = w::icon_button(look, crate::b2::small("view.fit-selection"), 20.0, false, &name, Some(Message::SelectWhere(k.clone(), v.clone())));
+                let pick = w::with_tooltip(look, pick, l.text("Alles met deze waarde selecteren", "Select all with this value"), None);
                 content = content.push(row![container(prop_row(p, label, v)).width(Fill), pick].spacing(2).align_y(Center));
             }
             content = content.push(rule::horizontal(1));
@@ -658,37 +613,18 @@ pub impl App {
         if let (Some(s), true, Some(world)) = (self.section, self.section_on, self.world_bounds()) {
             let r = s.local_bounds(&world);
             content = content.push(section(l.text("Doorsnedebox", "Section box")));
-            let slider_row = |label: String, control: Element<'static, Message>, value: String| -> Element<'static, Message> {
-                column![
-                    row![
-                        text(label).size(12).color(p.text_secondary).width(Fill),
-                        text(value).size(11).color(p.text_muted),
-                    ]
-                    .spacing(6),
-                    control,
-                ]
-                .spacing(2)
-                .into()
-            };
             for (axis, name) in ["X", "Y", "Z"].into_iter().enumerate() {
                 let span = (r.max[axis] - r.min[axis]).max(1e-6);
                 for is_min in [true, false] {
                     let v = if is_min { s.min[axis] } else { s.max[axis] };
                     let percent = ((v - r.min[axis]) / span * 100.0).clamp(0.0, 100.0);
-                    content = content.push(slider_row(
-                        format!("{name} {}", if is_min { "min" } else { "max" }),
-                        slider(0.0..=100.0, percent, move |v| Message::SectionSlider(axis, is_min, v)).step(0.1_f32).width(Fill).into(),
-                        format!("{v:.2} m"),
-                    ));
+                    let label = format!("{name} {}", if is_min { "min" } else { "max" });
+                    content = content.push(w::slider_row(look, &label, 0.0..=100.0, 0.1, percent, move |v| Message::SectionSlider(axis, is_min, v), &format!("{v:.2} m")));
                 }
             }
             let degrees = s.turn.to_degrees();
             content = content
-                .push(slider_row(
-                    l.text("Draaiing", "Turn").to_string(),
-                    slider(-180.0..=180.0, degrees, Message::SectionTurn).step(0.5_f32).width(Fill).into(),
-                    format!("{degrees:.1}°"),
-                ))
+                .push(w::slider_row(look, l.text("Draaiing", "Turn"), -180.0..=180.0, 0.5, degrees, Message::SectionTurn, &format!("{degrees:.1}°")))
                 .push(rule::horizontal(1));
         }
 
@@ -700,17 +636,7 @@ pub impl App {
             content = content
                 .push(section(l.text("Doorsnedevlak", "Section plane")))
                 .push(prop(l.text("Normaal", "Normal"), format!("{:.2}, {:.2}, {:.2}", n.x, n.y, n.z)))
-                .push(
-                    column![
-                        row![
-                            text(l.text("Positie", "Position")).size(12).color(p.text_secondary).width(Fill),
-                            text(format!("{:.2} m", plane.offset)).size(11).color(p.text_muted),
-                        ]
-                        .spacing(6),
-                        slider(0.0..=100.0, percent, Message::PlaneSlider).step(0.1_f32).width(Fill),
-                    ]
-                    .spacing(2),
-                )
+                .push(w::slider_row(look, l.text("Positie", "Position"), 0.0..=100.0, 0.1, percent, Message::PlaneSlider, &format!("{:.2} m", plane.offset)))
                 .push(rule::horizontal(1));
         }
 
@@ -718,30 +644,22 @@ pub impl App {
         if let (true, Some(index)) = (self.explode_on, &self.explode_index) {
             let mode = index.mode(self.explode_mode);
             let small = |label: &'static str, active: bool, msg: Option<Message>| {
-                button(text(label).size(11)).padding([3, 8]).style(move |_, s| p.ribbon_button(active, s)).on_press_maybe(msg)
+                w::toggle_chip(look, label, active, msg)
             };
             let storeys = (index.storeys() > 0).then_some(Message::ExplodeMode(ExplodeMode::Storeys));
-            content = content.push(section("Explode")).push(
+            content = content.push(section(l.text("Uit elkaar", "Explode"))).push(
                 row![
                     small(l.text("Verdiepingen", "Storeys"), mode == ExplodeMode::Storeys, storeys),
                     small(l.text("Elementen", "Elements"), mode == ExplodeMode::Elements, Some(Message::ExplodeMode(ExplodeMode::Elements))),
                     Space::new().width(Fill),
-                    small(l.text("Herstellen", "Reset"), false, (self.explode != [0.0; 3]).then_some(Message::ResetExplode)),
+                    w::button(look, l.text("Herstellen", "Reset"), w::ButtonKind::Quiet, w::Density::Compact, None, (self.explode != [0.0; 3]).then_some(Message::ResetExplode)),
                 ]
                 .spacing(4)
                 .align_y(Center),
             );
             for (axis, name) in ["X", "Y", "Z"].into_iter().enumerate() {
                 let v = self.explode[axis];
-                content = content.push(
-                    row![
-                        text(name).size(12).font(FONT_BOLD).color(AXIS_COLORS[axis]).width(14),
-                        slider(0.0..=100.0, v, move |v| Message::Explode(axis, v)).step(1.0_f32).width(Fill),
-                        text(format!("{v:.0}%")).size(11).color(p.text_muted).width(34).align_x(iced::alignment::Horizontal::Right),
-                    ]
-                    .spacing(8)
-                    .align_y(Center),
-                );
+                content = content.push(w::slider_row(look, name, 0.0..=100.0, 1.0, v, move |v| Message::Explode(axis, v), &format!("{v:.0}%")));
             }
             content = content.push(rule::horizontal(1));
         }
@@ -784,40 +702,33 @@ pub impl App {
     fn measurements_body(&self, p: Palette, l: Language) -> Element<'static, Message> {
         let m = &self.measure;
         let units = &m.units;
+        let look = p.look;
         let heading = |title: &str| -> Element<'static, Message> {
-            openaec_ui::design::widgets::section_title(p.look, title)
-        };
-        let chip = |label: String, active: bool, msg: Option<Message>| {
-            button(text(label).size(11)).padding([2, 6]).style(move |_, s| p.ribbon_button(active, s)).on_press_maybe(msg)
+            w::section_title(look, title)
         };
         let mut body = column![heading(l.text("Metingen", "Measurements"))].spacing(5);
         // the remark tool: its text first, then a click in the model
         if m.tool == Some(Tool::Note) {
-            body = body.push(text_input(l.text("Tekst van de opmerking", "Text of the note"), &m.note).on_input(Message::MeasureNote).size(12).padding(5));
+            body = body.push(w::text_field(look, l.text("Tekst van de opmerking", "Text of the note"), &m.note, Some(Message::MeasureNote), w::Density::Regular, None));
         }
         for (i, dim) in self.scene_dimensions() {
             let result = crate::measure::Measurement::from_dimension(dim);
             body = body.push(row![
-                text(result.title(l)).size(12).color(p.text_secondary).width(Fill),
-                text(result.label(units, l)).size(12).font(FONT_BOLD).color(p.text),
-                chip("×".into(), false, self.annotates.then_some(Message::DeleteDimension3d(i))),
+                w::secondary(look, result.title(l)).width(Fill),
+                text(result.label(units, l)).size(look.text.body).font(FONT_BOLD).color(p.text),
+                remove_button(p, l, &result.title(l), self.annotates.then_some(Message::DeleteDimension3d(i))),
             ].spacing(6).align_y(Center));
         }
         if m.results.is_empty() && self.scene_dimensions().next().is_none() {
-            body = body.push(
-                text(l.text("Nog geen metingen", "No measurements yet")).size(12).color(p.text_muted),
-            );
+            body = body.push(w::empty_note(look, l.text("Nog geen metingen", "No measurements yet")));
         }
         for (i, result) in m.results.iter().enumerate() {
+            let title = format!("{}. {}", i + 1, result.title(l));
             body = body.push(
                 row![
-                    text(format!("{}. {}", i + 1, result.title(l)))
-                        .size(12)
-                        .color(p.text_secondary)
-                        .width(Fill)
-                        .wrapping(Wrapping::WordOrGlyph),
-                    text(result.label(units, l)).size(12).font(FONT_BOLD).color(p.text),
-                    chip("×".into(), false, Some(Message::MeasureDelete(i))),
+                    w::secondary(look, title.clone()).width(Fill).wrapping(Wrapping::WordOrGlyph),
+                    text(result.label(units, l)).size(look.text.body).font(FONT_BOLD).color(p.text),
+                    remove_button(p, l, &title, Some(Message::MeasureDelete(i))),
                 ]
                 .spacing(6)
                 .align_y(Center),
@@ -841,19 +752,22 @@ pub impl App {
             }
         }
         if !m.results.is_empty() {
-            body = body.push(chip(l.text("Alles wissen", "Clear all").into(), false, Some(Message::MeasureClear)));
+            body = body.push(w::button(look, l.text("Alles wissen", "Clear all"), w::ButtonKind::Quiet, w::Density::Compact, None, Some(Message::MeasureClear)));
         }
 
         // units and decimals
         body = body.push(heading(l.text("Eenheden", "Units")));
         let unit_row = |category: Category, choices: Element<'static, Message>, decimals: u8| -> Element<'static, Message> {
-            let step = |label: &str, to: Option<u8>| chip(label.into(), false, to.map(|n| Message::MeasureDecimals(category, n)));
+            let step = |label: &str, does: &str, to: Option<u8>| {
+                let name = format!("{}: {does}", category.label(l));
+                w::button_named(look, label, &name, w::ButtonKind::Quiet, w::Density::Compact, None, to.map(|n| Message::MeasureDecimals(category, n)))
+            };
             row![
-                text(category.label(l)).size(12).color(p.text_secondary).width(Fill),
+                w::secondary(look, category.label(l)).width(Fill),
                 choices,
-                step("−", decimals.checked_sub(1)),
-                text(decimals.to_string()).size(11).color(p.text).width(12).align_x(Center),
-                step("+", (decimals < MAX_DECIMALS).then_some(decimals + 1)),
+                step("−", l.text("minder decimalen", "fewer decimals"), decimals.checked_sub(1)),
+                text(decimals.to_string()).size(look.text.label).color(p.text).width(12).align_x(Center),
+                step("+", l.text("meer decimalen", "more decimals"), (decimals < MAX_DECIMALS).then_some(decimals + 1)),
             ]
             .spacing(3)
             .align_y(Center)
@@ -862,27 +776,23 @@ pub impl App {
         body = body
             .push(unit_row(
                 Category::Length,
-                row(LengthUnit::ALL.map(|u| chip(u.label().into(), units.length == u, Some(Message::MeasureLength(u))).into())).spacing(2).into(),
+                row(LengthUnit::ALL.map(|u| w::toggle_chip(look, u.label(), units.length == u, Some(Message::MeasureLength(u))))).spacing(2).into(),
                 units.length_decimals,
             ))
             .push(unit_row(
                 Category::Area,
-                row(AreaUnit::ALL.map(|u| chip(u.label().into(), units.area == u, Some(Message::MeasureArea(u))).into())).spacing(2).into(),
+                row(AreaUnit::ALL.map(|u| w::toggle_chip(look, u.label(), units.area == u, Some(Message::MeasureArea(u))))).spacing(2).into(),
                 units.area_decimals,
             ))
             .push(unit_row(
                 Category::Volume,
-                row(VolumeUnit::ALL.map(|u| chip(u.label().into(), units.volume == u, Some(Message::MeasureVolume(u))).into())).spacing(2).into(),
+                row(VolumeUnit::ALL.map(|u| w::toggle_chip(look, u.label(), units.volume == u, Some(Message::MeasureVolume(u))))).spacing(2).into(),
                 units.volume_decimals,
             ))
-            .push(unit_row(Category::Angle, text("°").size(11).color(p.text_muted).into(), units.angle_decimals));
+            .push(unit_row(Category::Angle, text("°").size(look.text.label).color(p.text_muted).into(), units.angle_decimals));
         body.into()
     }
 }
-
-/// The axes on the exploded view's sliders: X and Y as the axis lines of the ground grid (red,
-/// green), Z blue.
-const AXIS_COLORS: [Color; 3] = [Color::from_rgb8(217, 70, 60), Color::from_rgb8(80, 170, 80), Color::from_rgb8(60, 120, 216)];
 
 /// Element property keys (from the loaders) and their labels, in display order.
 const PROP_ORDER: [(&str, &str, &str); 7] = [

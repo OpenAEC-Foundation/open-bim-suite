@@ -122,11 +122,11 @@ impl Studio {
         let l = self.l();
         let c = look.color;
         let mut line = iced::widget::Row::new().spacing(2).align_y(iced::Alignment::Center);
-        line = line.push(iced::widget::text("SNAP").size(10).font(fonts::MONO).color(c.statusbar_text));
+        line = line.push(iced::widget::text("SNAP").size(look.text.label).font(fonts::MONO).color(c.statusbar_text));
         // F3: the snaps of objects, all at once
         {
             let on = self.app.modeller.snaps_saved.is_none();
-            let label = iced::widget::text(l.text("Alle (F3)", "All (F3)")).size(11).color(if on { c.accent } else { c.statusbar_text });
+            let label = iced::widget::text(l.text("Alle (F3)", "All (F3)")).size(look.text.label).color(if on { c.accent } else { c.statusbar_text });
             let master = iced::widget::button(label)
                 .padding([1, 6])
                 .style(move |_, status| iced::widget::button::Style {
@@ -140,7 +140,7 @@ impl Studio {
         }
         for snap in Snap::ALL {
             let on = self.app.modeller.snaps.is(snap);
-            let label = iced::widget::text(snap.label(l)).size(11).color(if on { c.accent } else { c.statusbar_text });
+            let label = iced::widget::text(snap.label(l)).size(look.text.label).color(if on { c.accent } else { c.statusbar_text });
             let switch = iced::widget::button(label)
                 .padding([1, 6])
                 .style(move |_, status| iced::widget::button::Style {
@@ -179,7 +179,7 @@ impl Studio {
         let c = look.color;
         let settings = self.app.modeller.angles;
         let chip = move |label: String, on: bool| {
-            button(text(label).size(11).color(if on { c.accent } else { c.statusbar_text }))
+            button(text(label).size(look.text.label).color(if on { c.accent } else { c.statusbar_text }))
                 .padding([1, 6])
                 .style(move |_, status| button::Style {
                     background: matches!(status, button::Status::Hovered).then(|| c.frame.into()),
@@ -188,7 +188,7 @@ impl Studio {
                 })
         };
         let mut line = iced::widget::Row::new().spacing(2).align_y(iced::Alignment::Center);
-        line = line.push(text(l.text("HOEK", "ANGLE")).size(10).font(fonts::MONO).color(c.statusbar_text));
+        line = line.push(text(l.text("HOEK", "ANGLE")).size(look.text.label).font(fonts::MONO).color(c.statusbar_text));
         for step in crate::app::modeller::snaps::AngleSettings::PRESETS {
             let on = settings.step == step && self.app.modeller.angle_text.is_none();
             let label = format!("{step}°");
@@ -198,7 +198,7 @@ impl Studio {
         }
         let shown = self.app.modeller.angle_text.clone().unwrap_or_else(|| if crate::app::modeller::snaps::AngleSettings::PRESETS.contains(&settings.step) { String::new() } else { format!("{}", settings.step) });
         let field = text_input("°", &shown)
-            .size(11)
+            .size(look.text.label)
             .padding([1, 4])
             .width(44)
             .on_input(|t| Msg::App(Message::AngleStepText(t)));
@@ -234,7 +234,7 @@ impl Studio {
             border: iced::Border { radius: 4.0.into(), ..Default::default() },
             ..Default::default()
         });
-        let line = row![dot, iced::widget::text(label).size(11).font(fonts::MONO).color(c.statusbar_text)].spacing(6).align_y(iced::Alignment::Center);
+        let line = row![dot, iced::widget::text(label).size(look.text.label).font(fonts::MONO).color(c.statusbar_text)].spacing(6).align_y(iced::Alignment::Center);
         let cell = column![
             w::divider(look),
             container(line)
@@ -1076,10 +1076,7 @@ impl Studio {
             .style(move |_| container::Style { background: Some(look.color.workspace.into()), ..Default::default() })
             .into()
         } else {
-            let sketch_ribbon = self.ribbon_page() == RibbonPage::Sketch
-                && !(self.compact() && self.ribbon_folded)
-                && self.prefs.ribbon_hidden.is_empty();
-            app.workspace_with_ribbon(p, l, sketch_ribbon).map(Msg::App)
+            app.workspace_view(p, l).map(Msg::App)
         };
         // document tabs once a view, schedule or sheet is open: the model (the 3D view, pinned),
         // the floor plans, the schedules and the sheets
@@ -1194,6 +1191,7 @@ impl Studio {
         let p = palette(look);
         // the GIS and Geo tabs belong to GIC
         let geo = self.product() == Product::Gis;
+        let sketching = self.sketch_on_ribbon();
         // Library: the editor of the picked build-up, or the fields of what is picked of the
         // drawing standard
         if self.product() == Product::Library {
@@ -1205,20 +1203,28 @@ impl Studio {
             return column![
                 container(iced::widget::scrollable(Self::pane(app.cloud_pane(look, l)))).height(Length::FillPortion(3)),
                 iced::widget::rule::horizontal(1),
-                container(Self::pane(app.properties_body_for(p, l, geo))).height(Length::FillPortion(2)),
+                container(Self::pane(app.properties_body_for(p, l, geo, sketching))).height(Length::FillPortion(2)),
             ]
             .into();
         }
         if self.product() != Product::Modeller || (app.active_doc_sheet.is_some() && !app.picked_on_sheet().is_empty()) {
-            return self.kept_pane(move || Self::pane(app.properties_body_for(p, l, geo)));
+            return self.kept_pane(move || Self::pane(app.properties_body_for(p, l, geo, sketching)));
         }
         self.kept_pane(move || column![
             container(w::mono_label(look, l.text("Modelverkenner", "Model explorer"))).padding([4, 8]),
             container(app.model_explorer(p, l).map(Msg::App)).padding([0, 4]).width(Length::Fill).height(Length::FillPortion(2)),
             iced::widget::rule::horizontal(1),
-            container(Self::pane(app.properties_body_for(p, l, geo))).height(Length::FillPortion(3)),
+            container(Self::pane(app.properties_body_for(p, l, geo, sketching))).height(Length::FillPortion(3)),
         ]
         .into())
+    }
+
+    /// Whether the ribbon shows the tools of the open sketch, all of them: its own tab, and for a
+    /// free body the tab that is drawn on. Where it does not, the right pane has them.
+    fn sketch_on_ribbon(&self) -> bool {
+        let page = self.ribbon_page();
+        let body = self.app.modeller.sketch.as_ref().is_some_and(|s| s.body);
+        (page == RibbonPage::Sketch || (body && page == RibbonPage::Free)) && !(self.compact() && self.ribbon_folded) && self.prefs.ribbon_hidden.is_empty()
     }
 
     /// What `make` makes, made again only when something other than the camera changed: a panel
@@ -1276,7 +1282,7 @@ impl Studio {
                             #[cfg(target_arch = "wasm32")]
                             let draws: Option<(String, Option<String>)> = None;
                             draws.map_or(column![], |(name, faster)| {
-                                let row = column![w::property_row(look, l.text("Grafische kaart", "Graphics card"), iced::widget::text(name).size(12).into())].spacing(6);
+                                let row = column![w::property_row(look, l.text("Grafische kaart", "Graphics card"), w::body(look, name).into())].spacing(6);
                                 match faster {
                                     Some(faster) => row.push(w::secondary(look, l.text("Deze computer heeft een snellere: {name}. Die wordt nu niet gebruikt.", "This computer has a faster one: {name}. It is not used now.").replace("{name}", &faster))),
                                     None => row,
@@ -1413,7 +1419,7 @@ impl Studio {
                     .placeholder(l.text("Vertel wat je ervan vindt (minstens 10 tekens)", "Tell us what you think (at least 10 characters)"))
                     .on_action(|a| Msg::Feedback(FeedbackMsg::Message(a)))
                     .height(140)
-                    .size(13)
+                    .size(look.text.panel_heading)
                     .font(fonts::BODY)
                     .style(move |_, status| iced::widget::text_editor::Style {
                         background: c.raised.into(),

@@ -15,7 +15,7 @@ pub impl App {
             Status::Error(e) => (format!("Error: {e}"), iced::Color::from_rgb8(0xF8, 0x71, 0x71)),
         };
         let item = |label: &'static str, value: String| {
-            row![text(format!("{label}:")).size(11).color(Palette::dim(p.status_text)), text(value).size(11)].spacing(4)
+            row![text(format!("{label}:")).size(p.look.text.label).color(Palette::dim(p.status_text)), text(value).size(p.look.text.label)].spacing(4)
         };
         let mut right = row![].spacing(16).align_y(Center);
         if let Some(m) = &self.model {
@@ -41,7 +41,7 @@ pub impl App {
             .into(),
         ));
         container(
-            row![text(msg).size(11).color(color).width(Fill), right]
+            row![text(msg).size(p.look.text.label).color(color).width(Fill), right]
                 .align_y(Vertical::Center)
                 .padding([0, 10]),
         )

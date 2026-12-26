@@ -99,7 +99,7 @@ use iced::{Background, Border, Color, Padding};
 use openaec_ui::Language;
 use iced::alignment::Vertical;
 use iced::widget::{
-    canvas, center, column, container, row, rule, scrollable, shader, slider, stack, svg, text, text_input, Space,
+    canvas, center, column, container, row, rule, scrollable, shader, stack, svg, text, Space,
 };
 use iced::{event, keyboard, window, Center, Element, Fill, Subscription, Task};
 use std::sync::Arc;

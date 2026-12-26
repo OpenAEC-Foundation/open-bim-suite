@@ -1,5 +1,5 @@
 use super::*;
-use openaec_ui::design::a11y::action::button;
+use openaec_ui::design::widgets as w;
 use super::column;
 
 #[easy_ext::ext(ViewportExt)]
@@ -8,11 +8,8 @@ pub impl App {
 
     /// The 3D viewport with its overlays; the shell's workspace.
     fn viewport_view(&self, p: Palette, l: Language) -> Element<'_, Message> {
-        self.viewport_with_ribbon(p, l, false)
-    }
-
-    fn viewport_with_ribbon(&self, p: Palette, l: Language, sketch_ribbon: bool) -> Element<'_, Message> {
         let _timing = crate::frame_log::canvas("viewport");
+        let look = p.look;
         // a picture for a report or an issue: the model alone, without the cube, the grids, the
         // handles and the hints
         #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
@@ -123,7 +120,7 @@ pub impl App {
         };
         let hint = container(
             text(if clean || filmed { "" } else { hint })
-                .size(11)
+                .size(look.text.label)
                 .color(p.text_muted),
         )
         .padding(8)
@@ -144,26 +141,23 @@ pub impl App {
             // solid with its edges is shaded too
             let shown = if self.mode == RenderMode::SolidEdges { RenderMode::Solid } else { self.mode };
             let picked = styles.iter().find(|s| s.0 == shown).copied();
-            let pick = openaec_ui::design::a11y::menu::pick_list(styles, picked, |s: Look| Message::Mode(s.0)).label("3D").text_size(11).padding([2, 6]).width(STYLE_WIDTH);
+            let pick = container(w::select_of(look, "3D", None, styles.to_vec(), picked, |s: Look| Message::Mode(s.0), w::Density::Compact)).width(STYLE_WIDTH);
             let mut controls = iced::widget::column![pick].spacing(3).align_x(iced::Alignment::End);
             if cube.is_some() {
-                use openaec_ui::design::a11y::{node as named, Node, Role};
+                use openaec_ui::design::a11y::{Node, Role};
                 let active = self.section_on;
                 let label = l.text("Doorsnedebox", "Section box");
                 let state = if active { l.text("Aan", "On") } else { l.text("Uit", "Off") };
-                let toggle = button(row![
-                    text(label).size(11).width(Fill),
-                    text(state).size(11).font(FONT_BOLD),
-                ].align_y(Center))
-                    .width(STYLE_WIDTH)
-                    .padding([3, 6])
-                    .style(move |_, s| p.ribbon_button(active, s))
-                    .on_press(Message::ToggleSection);
-                controls = controls.push(container(named(toggle, Node::new(Role::ToggleButton, label).selected(active)))
+                let line = row![
+                    text(label).size(look.text.label).width(Fill),
+                    text(state).size(look.text.label).font(FONT_BOLD),
+                ].align_y(Center);
+                let toggle = w::content_row_with(look, Node::new(Role::ToggleButton, label).selected(active), line, Some(Message::ToggleSection));
+                controls = controls.push(container(toggle).width(STYLE_WIDTH)
                     .style(move |_| container::Style { background: Some(Background::Color(p.surface)), ..container::Style::default() }));
             }
             if let Some(scale) = self.shown_view().and_then(|path| self.document.view_scale(path)) {
-                controls = controls.push(text(format!("1:{scale}")).size(12).color(p.text));
+                controls = controls.push(text(format!("1:{scale}")).size(look.text.body).color(p.text));
             }
             // under the cube in 3D; a plan or a section has no cube, and there they stand in the
             // corner, not loose where the cube would be
@@ -311,28 +305,14 @@ pub impl App {
             .width(Fill)
             .height(Fill)
         });
-        // Keep the floating sketch tools in standalone and folded layouts.
-        let mut sketch_tools = self.mesh_bar(p, l).or_else(|| {
-            if sketch_ribbon { None } else { self.sketch_bar(p, l) }
-        });
         let picking = banner.filter(|_| overlay.is_none()).map(|banner| {
-            let mut over = iced::widget::Column::new().spacing(6).align_x(iced::Alignment::Center).push(
-                container(text(banner).size(12).color(Color::WHITE))
-                    .padding([6, 12])
-                    .style(|_| container::Style {
-                        background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.6))),
-                        border: Border { radius: 4.0.into(), ..Default::default() },
-                        ..Default::default()
-                    }),
-            );
-            if let Some(tools) = sketch_tools.take() {
-                // no wider than leaves the view cube free: its buttons wrap
-                over = over.push(container(tools).padding(4).max_width(520).style(move |_| container::Style {
-                    background: Some(Background::Color(p.surface)),
-                    border: Border { radius: 4.0.into(), width: 1.0, color: p.border },
+            let over = container(text(banner).size(look.text.body).color(Color::WHITE))
+                .padding([6, 12])
+                .style(|_| container::Style {
+                    background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.6))),
+                    border: Border { radius: 4.0.into(), ..Default::default() },
                     ..Default::default()
-                }));
-            }
+                });
             // clear of the view cube, and in a plan of the choice of display and the scale
             let right = 144.0;
             container(over).padding(iced::Padding { right, ..iced::Padding::from(12) }).align_top(Fill).center_x(Fill)
@@ -438,7 +418,7 @@ pub impl App {
         let revealing = self.reveal_hidden.then(|| {
             let [r, g, b] = suite_app::app::selecting::REVEALED;
             let ink = iced::Color::from_rgb8(r, g, b);
-            let words = text(l.text("Verborgen elementen getoond · selecteer er een en kies Zichtbaar maken", "Hidden elements revealed · select one and choose Unhide")).size(12).color(iced::Color::WHITE);
+            let words = text(l.text("Verborgen elementen getoond · selecteer er een en kies Zichtbaar maken", "Hidden elements revealed · select one and choose Unhide")).size(look.text.body).color(iced::Color::WHITE);
             let label = container(words).padding([2, 8]).style(move |_| container::Style { background: Some(ink.into()), ..Default::default() });
             container(label).width(Fill).height(Fill).style(move |_| container::Style { border: iced::Border { color: ink, width: 3.0, radius: 0.0.into() }, ..Default::default() })
         }).filter(|_| overlay.is_none());
@@ -487,14 +467,10 @@ pub impl App {
                 Some(own) if !id.is_empty() => own.get(id).cloned().unwrap_or_default(),
                 _ => keys.to_string(),
             };
-            let color = if on { p.text } else { p.text_muted };
-            button(row![text(label).size(12).color(color).width(Fill), text(keys).size(11).color(p.text_muted)].spacing(24))
-                .width(Fill)
-                .padding([5, 10])
-                .style(move |_, s| p.row_button(s))
-                .label(label)
-                .on_press_maybe(on.then_some(Message::ContextMenu(item)))
-                .into()
+            let look = p.look;
+            let color = if on { p.text } else { look.color.text_disabled };
+            let line = row![text(label).size(look.text.body).color(color).width(Fill), text(keys).size(look.text.label).color(p.text_muted)].spacing(24);
+            w::content_row(look, label, line, false, on.then_some(Message::ContextMenu(item)))
         };
         let items = column![
             item(l.text("Verbergen in aanzicht", "Hide in view"), key('h'), MenuItem::Hide, selected),

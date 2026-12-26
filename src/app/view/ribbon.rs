@@ -9,12 +9,12 @@ pub impl App {
     fn ribbon(&self, p: Palette) -> Element<'_, Message> {
         let tab = |label: &'static str, t: RibbonTab| {
             let active = self.tab == t;
-            button(text(label).size(12).font(if active { FONT_BOLD } else { FONT }))
+            button(text(label).size(p.look.text.body).font(if active { FONT_BOLD } else { FONT }))
                 .padding([4, 14])
                 .style(move |_, s| p.ribbon_button(active, s))
                 .on_press(Message::Tab(t))
         };
-        let file_tab = button(text("Open").size(12).font(FONT_BOLD))
+        let file_tab = button(text("Open").size(p.look.text.body).font(FONT_BOLD))
             .padding([4, 14])
             .style(move |_, s| p.primary_button(s))
             .on_press(Message::OpenDialog);
@@ -23,8 +23,8 @@ pub impl App {
             tab("Home", RibbonTab::Home),
             tab("View", RibbonTab::View),
             Space::new().width(Fill),
-            text("Open BIM Suite").size(12).font(FONT_BOLD).color(p.accent),
-            text(" · iced").size(12).color(p.text_muted),
+            text("Open BIM Suite").size(p.look.text.body).font(FONT_BOLD).color(p.accent),
+            text(" · iced").size(p.look.text.body).color(p.text_muted),
         ]
         .spacing(4)
         .align_y(Center)
@@ -85,7 +85,7 @@ pub impl App {
                         let active = self.theme == t;
                         let swatch = container(Space::new().width(14).height(14))
                             .style(move |_| Palette::swatch(t.palette().viewport));
-                        button(column![swatch, text(t.label()).size(11)].spacing(4).align_x(Center))
+                        button(column![swatch, text(t.label()).size(p.look.text.label)].spacing(4).align_x(Center))
                             .padding([6, 6])
                             .width(64)
                             .style(move |_, s| p.ribbon_button(active, s))
