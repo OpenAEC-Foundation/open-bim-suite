@@ -508,26 +508,13 @@ pub impl App {
         exts.sort();
         container(
             column![
-                text("Open BIM Suite").size(24).font(FONT_BOLD).color(p.text),
-                text("Rust + iced edition").size(13).color(p.accent),
+                w::heading(p.look, "Open BIM Suite", p.look.text.page_heading),
+                w::body(p.look, "Rust + iced edition").color(p.accent),
                 Space::new().height(8),
-                text("Open a model or drop a file on the window.").size(13).color(p.text_secondary),
-                text(exts.join("  ")).size(12).color(p.text_muted),
+                w::secondary(p.look, "Open a model or drop a file on the window."),
+                w::note(p.look, &exts.join("  ")),
                 Space::new().height(8),
-                button(
-                    row![
-                        svg(icons::handle(icons::OPEN))
-                            .width(18)
-                            .height(18)
-                            .style(move |_, _| svg::Style { color: Some(p.accent_text) }),
-                        text("Open file…").size(13).font(FONT_BOLD),
-                    ]
-                    .spacing(8)
-                    .align_y(Center)
-                )
-                .padding([8, 18])
-                .style(move |_, s| p.primary_button(s))
-                .on_press(Message::OpenDialog),
+                w::button(p.look, "Open file…", w::ButtonKind::Primary, w::Density::Regular, Some(icons::OPEN), Some(Message::OpenDialog)),
             ]
             .spacing(6)
             .align_x(Center),

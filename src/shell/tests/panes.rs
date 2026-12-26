@@ -148,3 +148,19 @@ fn the_text_size_reaches_the_rows_of_the_panes() {
         assert!(large > usual, "{name}, {row}: {usual} → {large}");
     }
 }
+
+/// The buttons that still take their style from the palette follow the design system, so they have
+/// their line in high contrast, and what lies over the model is not seen through.
+#[test]
+fn high_contrast_reaches_the_buttons_of_the_palette() {
+    use iced::widget::button::Status;
+    let mut studio = building();
+    let line = |studio: &Studio, on: bool| palette(studio.look()).ribbon_button(on, Status::Active).border;
+    let usual = line(&studio, true);
+    let _ = studio.update(Msg::Theme(ThemeId::HighContrastDark));
+    assert_eq!(studio.look().theme, ThemeId::HighContrastDark);
+    let p = palette(studio.look());
+    let now = line(&studio, true);
+    assert!(now.width >= 1.0 && now != usual, "{now:?}");
+    assert!(matches!(p.overlay().background, Some(iced::Background::Color(c)) if c.a == 1.0));
+}

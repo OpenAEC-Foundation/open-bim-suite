@@ -9,7 +9,7 @@ use std::path::Path;
 /// Per crate: its raw widgets and its texts with a size of their own.
 const LEFT: &[(&str, usize, usize)] = &[
     ("bim-core", 0, 5),
-    ("open-bim", 9, 5),
+    ("open-bim", 8, 0),
     ("openaec-ui", 45, 87),
     ("suite-app", 67, 112),
     ("suite-docs", 2, 0),
