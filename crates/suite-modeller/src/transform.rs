@@ -852,6 +852,11 @@ pub impl App {
             _ => return None,
         }
         let before = self.modeller.model.clone();
+        // (of a linear element what is joined past the cut goes with the second part)
+        let line_cut = match &first {
+            Shape::Linear(a) => Some(a.end),
+            _ => None,
+        };
         let mut kept = e.reshaped(&grid, first);
         kept.id = e.id;
         let mut made = e.reshaped(&grid, second);
@@ -860,7 +865,10 @@ pub impl App {
         made.name = self.modeller.model.free_name(base, number);
         made.source = None;
         made.reinforcement_areas.clear();
-        let result = self.modeller.model.replace(kept).and_then(|()| self.modeller.model.add(made));
+        let result = match line_cut {
+            Some(cut) => self.modeller.model.part_in_two(id, cut, cut, &made.name),
+            None => self.modeller.model.replace(kept).and_then(|()| self.modeller.model.add(made)),
+        };
         match result {
             Ok(new) => {
                 self.show_modelled();

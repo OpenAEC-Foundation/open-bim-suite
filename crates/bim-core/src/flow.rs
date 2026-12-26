@@ -312,30 +312,10 @@ impl Model {
     pub fn put_in_run(&mut self, run: ElementId, at: DVec3, role: PointRole, size: DVec3, name: &str, next_name: &str) -> Result<(ElementId, ElementId), Refusal> {
         let part = self.part_in_run(run, at, role, size)?;
         let e = self.get(run).cloned().ok_or(Refusal::Missing)?;
-        let Shape::Linear(line) = e.shape_in_project(&self.grid) else { return Err(Refusal::NotLinear) };
-        let way = (line.end - line.start).truncate().normalize_or_zero();
-        let along = (part.at - line.start).truncate().dot(way);
         let ends: Vec<DVec3> = part.connectors().iter().map(|c| c.at).collect();
         let &[before, after] = &ends[..] else { return Err(Refusal::NotInLine) };
         let mut next = self.clone();
-        let mut beyond = e.reshaped(&self.grid, Shape::Linear(LinearDef { start: after, ..line.clone() }));
-        beyond.name = next_name.to_string();
-        beyond.source = None;
-        let beyond = next.add(beyond)?;
-        // the joins past the part are of the new run
-        let joints: Vec<ElementId> = next.connections_of(run).map(|j| j.id).collect();
-        for id in joints {
-            let past = next.join_node(id).is_some_and(|node| (node - line.start).truncate().dot(way) > along);
-            let Some(mut joint) = next.get(id).filter(|_| past).cloned() else { continue };
-            if let Shape::Connection(c) = &mut joint.shape {
-                for member in [&mut c.primary, &mut c.secondary].into_iter().chain(c.others.iter_mut()).filter(|m| **m == run) {
-                    *member = beyond;
-                }
-            }
-            next.insert(joint);
-        }
-        next.insert(e.reshaped(&self.grid, Shape::Linear(LinearDef { end: before, ..line })));
-        next.evaluate(run)?;
+        let beyond = next.part_in_two(run, before, after, next_name)?;
         let mut element = Element::in_project(&self.grid, name, e.level.clone(), Shape::Point(part));
         element.service = e.service;
         element.phase = e.phase.clone();

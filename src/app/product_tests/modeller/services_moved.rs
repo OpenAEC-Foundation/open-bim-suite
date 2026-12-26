@@ -190,3 +190,25 @@ fn a_network_gets_insulation_in_one_step_and_says_so_apart_from_itself() {
     let _ = app.update(Message::InsulateRuns(None));
     assert!(of(&app, a).is_none() && of(&app, b).is_some());
 }
+
+#[test]
+fn a_run_cut_in_two_leaves_what_it_runs_on_into_where_it_is() {
+    let (mut app, [a, b], grille) = ducts();
+    let before = app.modeller.model.clone();
+    let c = app.split_element(a, DVec2::new(2.0, 0.1)).expect("a cut");
+    assert_eq!(app.modeller.refusal, None);
+    let model = &app.modeller.model;
+    let line = |id: ElementId| match model.get(id).unwrap().shape_in_project(&model.grid) { Shape::Linear(l) => [l.start.x, l.end.x], _ => panic!("a run") };
+    assert_eq!((line(a), line(c)), ([0.0, 2.0], [2.0, 6.0]));
+    // the next run and the grille have not moved, and the bend and the cap are where they were
+    assert_eq!([b, grille].map(|id| model.get(id).unwrap().shape.clone()), [b, grille].map(|id| before.get(id).unwrap().shape.clone()));
+    assert_eq!(model.iter().count(), before.iter().count() + 1);
+    let on = |id: ElementId| model.connections_of(id).map(|e| match &e.shape { Shape::Connection(c) => matches!(c.kind, ConnectionKind::Bend(_)), _ => false }).collect::<Vec<_>>();
+    assert_eq!((on(a), on(c)), (vec![false], vec![true]));
+    // still one system, all of it with the flow of the grille
+    let flows = model.flows();
+    assert_eq!([a, b, c].map(|id| flows[&id].hourly), [120.0; 3]);
+    assert!([a, b, c].iter().all(|id| model.open_service_ends(*id).is_empty()));
+    let _ = app.update(Message::Undo);
+    assert_eq!(app.modeller.model, before, "one step");
+}
