@@ -44,9 +44,17 @@ pub(crate) fn element_name(model: &Model, id: u64) -> String {
 struct Item {
     id: u64,
     model: usize,
+    /// The model within its file, by its name: a coordination file or a project package holds
+    /// several, each element naming its own. Empty where the file is one model.
+    part: String,
     layer: usize,
     class: String,
     solid: Solid,
+}
+
+/// Whether two elements are of one model: one file, and in it the same model.
+fn one_model(a: &Item, b: &Item) -> bool {
+    a.model == b.model && a.part == b.part
 }
 
 /// What a run leaves for the next one: its elements as solids, and what each test found, by what
@@ -165,6 +173,7 @@ fn prints(items: &[Item], models: &[(String, std::ops::Range<usize>)]) -> Vec<u6
         .map(|item| {
             let mut print = std::collections::hash_map::DefaultHasher::new();
             names.get(item.model).hash(&mut print);
+            item.part.hash(&mut print);
             for p in item.solid.triangles.iter().flatten() {
                 p.to_array().map(f32::to_bits).hash(&mut print);
             }
@@ -281,8 +290,10 @@ fn solid_items(model: &Model, models: &[(String, std::ops::Range<usize>)], left:
                     Arc::make_mut(&mut item.solid.triangles).extend(solid.triangles.iter().copied());
                 }
                 None => {
-                    let class = model.props.get(&id).and_then(|p| field(p, "IfcType")).unwrap_or("").to_string();
-                    items.push(Item { id, model: which, layer: l, class, solid });
+                    let props = model.props.get(&id).map(|p| &**p).unwrap_or("");
+                    let class = field(props, "IfcType").unwrap_or("").to_string();
+                    let part = field(props, "Model").unwrap_or("").trim().to_string();
+                    items.push(Item { id, model: which, part, layer: l, class, solid });
                 }
             }
         }
@@ -315,6 +326,8 @@ fn run_tests(model: &Model, models: &[(String, std::ops::Range<usize>)], left: &
     let levels = &model.project.levels;
     let mut rows: Vec<ClashRow> = Vec::new();
     let mut seen = std::collections::HashSet::new();
+    // more than one model: files, or models within a file
+    let several = models.len() > 1 || items.first().is_some_and(|first| items.iter().any(|i| !one_model(i, first)));
     for rule in rules.iter().filter(|r| r.on) {
         if cancel.load(Ordering::Relaxed) {
             break;
@@ -323,7 +336,9 @@ fn run_tests(model: &Model, models: &[(String, std::ops::Range<usize>)], left: &
         let mut elsewhere = 0;
         let side = |s: &Selector| -> Vec<usize> {
             let takes = |item: &Item| {
-                s.takes_element(item.id, &models[item.model.min(models.len().saturating_sub(1))].0, &model.layers[item.layer].name, &item.class)
+                // by the name of its file, or of its model within the file
+                (s.takes_element(item.id, &models[item.model.min(models.len().saturating_sub(1))].0, &model.layers[item.layer].name, &item.class)
+                    || !item.part.is_empty() && s.takes_element(item.id, &item.part, &model.layers[item.layer].name, &item.class))
                     && (s.names.is_empty() || s.takes_name(model.props.get(&item.id).and_then(|p| field(p, "Name")).unwrap_or("")))
             };
             // a side that takes what an earlier test found: the elements of its clashes
@@ -581,7 +596,7 @@ fn run_tests(model: &Model, models: &[(String, std::ops::Range<usize>)], left: &
                 }
                 let device = &items[t];
                 let near: Vec<usize> = index.near(&stand, &device.solid, depth, 0).into_iter()
-                    .filter(|&k| { let other = &items[things[k]]; other.id != device.id && !(rule.between_models && models.len() > 1 && other.model == device.model) })
+                    .filter(|&k| { let other = &items[things[k]]; other.id != device.id && !(rule.between_models && several && one_model(other, device)) })
                     .collect();
                 for way in crate::collab::free::in_the_way(&device.solid, near.iter().map(|&k| (k, &stand[k])), depth, rule.both_sides) {
                     let other = &items[things[way.other]];
@@ -613,8 +628,8 @@ fn run_tests(model: &Model, models: &[(String, std::ops::Range<usize>)], left: &
             continue;
         }
         // a test between models leaves the pairs of one model out, when there is more than one
-        let apart = rule.between_models && models.len() > 1;
-        let skip = |i: usize, j: usize| apart && items[a[i]].model == items[b[j]].model;
+        let apart = rule.between_models && several;
+        let skip = |i: usize, j: usize| apart && one_model(&items[a[i]], &items[b[j]]);
         let mut full = false;
         // what the test found, by the places of the elements; answers whether there is room for more
         let mut take = |found: &[clash::Clash]| -> bool {
@@ -1387,7 +1402,7 @@ mod tests {
     /// A triangle that stands at x = `at`, as element `id`.
     fn item(id: u64, at: f32) -> Item {
         let solid = Solid::new(vec![[Vec3::new(at, 0.0, 0.0), Vec3::new(at, 1.0, 0.0), Vec3::new(at, 0.0, 1.0)]]).unwrap();
-        Item { id, model: 0, layer: 0, class: String::new(), solid }
+        Item { id, model: 0, part: String::new(), layer: 0, class: String::new(), solid }
     }
 
     #[test]

@@ -888,8 +888,24 @@ mod tests {
         let between = ClashRule { between_models: true, ..rule(&[], &[]) };
         assert_eq!(run_clashes(&model, &models, std::slice::from_ref(&between), &AtomicBool::new(false)).len(), 1);
         let two = vec![("house.ifc".to_string(), 0..model.layers.len()), ("pipes.ifc".to_string(), model.layers.len()..model.layers.len() + 1)];
-        assert!(run_clashes(&model, &two, &[between], &AtomicBool::new(false)).is_empty());
+        assert!(run_clashes(&model, &two, std::slice::from_ref(&between), &AtomicBool::new(false)).is_empty());
         assert_eq!(run_clashes(&model, &two, &[rule(&[], &[])], &AtomicBool::new(false)).len(), 1);
+        // one file of several models (a coordination file, a project package): each element
+        // names its model, and those are the models the test is between
+        let mut package = two_blocks();
+        for (id, of) in [(1u64, "Structure"), (2, "Services")] {
+            let props = package.props.get(&id).unwrap().replacen('{', &format!("{{\"Model\":\"{of}\","), 1);
+            package.props.insert(id, props.into());
+        }
+        assert_eq!(run_clashes(&package, &models, std::slice::from_ref(&between), &AtomicBool::new(false)).len(), 1);
+        // a side takes the elements of a model by that name too
+        let named = ClashRule { a: Selector { models: vec!["Structure".into()], ..Selector::default() }, b: Selector { models: vec!["Services".into()], ..Selector::default() }, ..rule(&[], &[]) };
+        assert_eq!(run_clashes(&package, &models, &[named], &AtomicBool::new(false)).len(), 1);
+        // with a second file beside it, the pair is left alone once both are of one model
+        assert_eq!(run_clashes(&package, &two, std::slice::from_ref(&between), &AtomicBool::new(false)).len(), 1);
+        let same = package.props.get(&2).unwrap().replace("Services", "Structure");
+        package.props.insert(2, same.into());
+        assert!(run_clashes(&package, &two, &[between], &AtomicBool::new(false)).is_empty());
     }
 
 }

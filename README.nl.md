@@ -115,7 +115,7 @@ Eén codebase, één app, drie producten. De schakelaar rechtsboven in het venst
 
 - **Viewer**: openen, bekijken, meten en doorsnijden, zoals hierboven.
 - **Modeller**: het tabblad **Modelleren** met de basiselementen (hieronder), en een tabblad **Beeld** met de weergave, camera, doorsnede en meten van de Viewer.
-- **BIM Validator** (een opzet): de modellen van het project samen, met issues (BCF), controleren tegen een IDS, opmerkingen en delen die nog komen. Het lint toont die opdrachten al, nog niet werkend, en het paneel zegt wat elk gaat bevatten.
+- **BIM Validator**: de modellen van het project samen, gecontroleerd: tegen een IDS en tegen regelsets voor modelkwaliteit, clashes tussen en binnen modellen, twee versies van een model vergeleken, kleuren en een classificatie op eigenschap. Wat niet voldoet wordt in één stap een issue (BCF). Het werkt op de desktop, nog niet in de browser. Uittrekstaten en samenwerken met de andere partijen (issues, werkpakketten, delen via een map of een BCF-server) zijn de producten **Take-off** en **Collaborator** ernaast, op dezelfde modellen en regelset.
 
 **Extensies.** Elk product is een extensie: Instellingen, tabblad Extensies, toont ze, en wat uit staat verdwijnt van de schakelaar tot het weer aan gaat. De Viewer is de suite zelf en blijft. Onder elke extensie staan de tools die erop draaien, de groepen van zijn lint, elk aan of uit te zetten.
 

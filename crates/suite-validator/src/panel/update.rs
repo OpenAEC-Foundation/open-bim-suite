@@ -1420,15 +1420,15 @@ pub impl App {
                 }
             }
             Event::Bsdd(k) => {
-                let Some(class) = self.collab.custom_rules().and_then(|r| r.info_rules.get(k)).map(|r| r.class.clone()) else { return Task::none() };
+                let Some((class, set)) = self.collab.custom_rules().and_then(|r| r.info_rules.get(k)).map(|r| (r.class.clone(), r.set.trim().to_string())) else { return Task::none() };
                 self.collab.running = true;
                 let dutch = l == Language::Dutch;
                 return job(move || {
                     let found = crate::collab::bsdd::class_properties(&class, dutch);
-                    Event::BsddGave(class, found)
+                    Event::BsddGave(class, set, found)
                 });
             }
-            Event::BsddGave(class, found) => {
+            Event::BsddGave(class, set, found) => {
                 self.collab.running = false;
                 match found {
                     Err(e) => self.collab_note(Tone::Error, e.clone()),
@@ -1439,7 +1439,8 @@ pub impl App {
                         // the project ticks the ones it asks
                         let mut added = 0;
                         if let Some(rules) = Some(self.collab.custom_mut()) {
-                            for p in properties {
+                            // with a property set typed only its properties: a class has hundreds
+                            for p in properties.into_iter().filter(|p| set.is_empty() || p.set.eq_ignore_ascii_case(&set)) {
                                 let has = rules.info_rules.iter().any(|r| r.class.eq_ignore_ascii_case(&class) && r.property == p.code);
                                 if !has {
                                     rules.info_rules.push(crate::collab::rules::InfoRule { name: format!("{} · {}", class.trim(), p.name), class: class.trim().to_string(), set: p.set, property: p.code, value: String::new(), on: false, ..Default::default() });

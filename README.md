@@ -113,7 +113,7 @@ One code base, one app, three products. The switch at the top right of the windo
 
 - **Viewer**: open, look, measure and cut, as above.
 - **Modeller**: the **Model** tab with the base elements (below), and a **View** tab with the Viewer's display, camera, section and measure tools.
-- **BIM Validator** (an outline): the project's models together, with issues (BCF), checking against IDS, comments and sharing to come. Its ribbon already shows those commands, not working yet, and its panel says what each will hold.
+- **BIM Validator**: the project's models together, checked: against an IDS and against rule sets for model quality, clashes between and within models, two versions of a model compared, colours and a classification by property. What fails becomes an issue (BCF) in one step. It works on the desktop, not in the browser yet. Take-offs and working with the other parties (issues, work packages, sharing through a folder or a BCF server) are the products **Take-off** and **Collaborator** beside it, on the same models and rule set.
 
 **Extensions.** Every product is an extension: Settings, tab Extensions, lists them, and one that is switched off leaves the switch until it is switched on again. The Viewer is the suite itself and stays. Under each extension are the tools that run on it, the groups of its ribbon, each switched on or off.
 

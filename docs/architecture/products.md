@@ -109,7 +109,7 @@ the Validator.
 | | Viewer | Modeller | BIM Validator |
 | --- | --- | --- | --- |
 | Ribbon | **Start**: file, display, show, IFC, camera, selection, section, measure, more | **Model**: planar, linear, system, point, openings (door, window), connection, modify. **Project**: levels, views, sheets, library. **Annotate**: dimensions and texts in the plan or sheet shown. **View**: the Viewer's display, camera, section and measure groups (see `docs/superpowers/specs/2026-11-10-modeller-ribbon-design.md`) | **Collaborate**: file (open, add), issues, check, comments, share. **View** |
-| Left panel | Explorer: Model, Levels, Views | Explorer: Model, Levels, Views | Collaboration: the open models, issues, checks |
+| Left panel | Explorer: Model, Levels, Views | Explorer: Model, Levels, Views | The open models and the part chosen: Checks, Clashes, Compare, Colours or Classification |
 | Right panel | Properties, Layers | Properties (the element's definition), Layers | Properties, Layers |
 | Start screen | Open a model | New model, or open one | Open the project's models |
 
@@ -117,25 +117,31 @@ What is the same in all three: the title bar with the switch, project tabs, docu
 plans, sections, sheets, schedules, IFC), the status bar, Bestand and the settings. Switching
 keeps the project; it ends a modelling tool that was on.
 
-## The BIM Validator: a proposal
+## The BIM Validator: what it holds
 
-Not defined yet. What it would hold, in a proposed order:
+Built and working on the desktop (the feature `validator`; not on the web yet). Its code is in
+`crates/suite-validator` (the panel in `src/panel/`), its state and events in
+`crates/suite-app/src/app/kinds/validator.rs`, the checks themselves in `crates/bim-validator-core`
+and BCF in `crates/bim-bcf`.
 
-1. **Federated models**: the discipline models of a project open together (Add exists), each
-   with its own visibility, version and origin.
-2. **Model checking against IDS**: load an `.ids`, check the models, see per specification what
-   passed, failed or could not be checked; failed elements selected and coloured. The validator
-   core of the draft validator branch does this natively.
-3. **Issues (BCF)**: an issue on a selection with its viewpoint (camera, section, what is
-   hidden), comments, assignee, status, priority, due date; `.bcfzip` in and out; a click goes
-   to the viewpoint. A failed check becomes an issue in one step.
-4. **Comments and markup**: notes in 3D on an element, and on a sheet.
-5. **Shared models**: a project shared with the team (a folder, a BCF server, the OpenAEC
-   SuperCloud), issues kept in step.
-6. Later: model versions compared, clashes between models.
+1. **Federated models**: the discipline models of a project open together, each with its own
+   visibility and origin; a model can be left out of a run.
+2. **Checks**: against an `.ids` and against rule sets for model quality; per rule what passed,
+   failed or could not be checked, the failed elements selected and coloured. A report goes out as
+   PDF, HTML or CSV.
+3. **Clashes**: tests between two sides chosen by model, layer, class or name: crossing, too
+   close, and room that has to stay free; and a matrix between disciplines. A test only between
+   models counts the models within one file too (a coordination file, a project package). A run
+   keeps what it found for the next.
+4. **Compare**: two versions of a model against each other.
+5. **Colours and classification**: the model coloured by a property, and classes by rules.
+6. **Issues (BCF)**, in the Collaborator: an issue on a selection with its viewpoint, comments,
+   assignee, status, priority and due date; `.bcfzip` in and out; a failed check or a clash
+   becomes an issue in one step. A project is shared through a folder or a BCF server.
+7. **Take-offs**, in Take-off: the elements grouped by up to two properties with count, length,
+   area and volume.
 
-The first step of the Validator is a skeleton: its ribbon with the planned commands shown
-but not yet working, and a panel that says what comes.
+Not there yet: the Validator in the browser, and notes drawn in 3D or on a sheet.
 
 ## Questions for the owner
 

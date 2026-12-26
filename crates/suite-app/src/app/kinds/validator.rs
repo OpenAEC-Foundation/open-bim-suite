@@ -784,7 +784,8 @@ pub enum Event {
     AddInfoRule,
     /// The properties the data dictionary has for the class of a rule: asked for, and given.
     Bsdd(usize),
-    BsddGave(String, Result<Vec<crate::app::kinds::validator::bsdd::Property>, String>),
+    /// The class asked, the property set typed with it (empty for all), and what the bSDD gave.
+    BsddGave(String, String, Result<Vec<crate::app::kinds::validator::bsdd::Property>, String>),
     /// The picker of a rule's class (1) or property (3) opened, or closed (none); what its
     /// search has typed; a class picked (its properties are then asked of bSDD), a property
     /// picked with its set.
