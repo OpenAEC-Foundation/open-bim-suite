@@ -38,14 +38,14 @@ fn run(app: &mut App, cmd: &str, args: Value) -> Answer {
 
 #[test]
 fn every_file_a_command_names_is_held_to_the_work_folder() {
-    let held = |path: &str| if path.contains("..") { Err(format!("{path} lies outside")) } else { Ok(PathBuf::from(format!("work/{path}"))) };
+    let held = |path: &str, _: bool| if path.contains("..") { Err(format!("{path} lies outside")) } else { Ok(format!("work/{path}")) };
     let mut args = json!({ "action": "export", "path": "a.pdf", "folder": "out", "paths": ["b.ifc", "c.ifc"], "save_to": "", "name": "n.pdf" });
-    each_disk_param(&mut args, held).unwrap();
+    choice::each_file("collab_export", &mut args, &held).unwrap();
     assert_eq!(args, json!({ "action": "export", "path": "work/a.pdf", "folder": "work/out", "paths": ["work/b.ifc", "work/c.ifc"], "save_to": "", "name": "n.pdf" }));
     for args in [json!({ "output": "../a.ifc" }), json!({ "paths": ["b.ifc", "../c.ifc"] })] {
-        assert!(each_disk_param(&mut args.clone(), held).unwrap_err().contains("outside"));
+        assert!(choice::each_file("collab_export", &mut args.clone(), &held).unwrap_err().contains("outside"));
     }
-    assert_eq!(each_disk_param(&mut Value::Null, held), Ok(()));
+    assert_eq!(choice::each_file("collab_export", &mut Value::Null, &held), Ok(()));
 }
 
 #[test]

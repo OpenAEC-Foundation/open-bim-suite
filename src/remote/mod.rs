@@ -347,41 +347,17 @@ fn confine(path: &str) -> Result<PathBuf, String> {
     Ok(PathBuf::from(path))
 }
 
-/// The parameters of the commands that name a file or a folder on disk.
-const DISK_PARAMS: [&str; 6] = ["path", "paths", "output", "folder", "save_to", "file_path"];
-
-/// Has `f` rewrite every file or folder that `args` name.
-fn each_disk_param(args: &mut Value, f: impl Fn(&str) -> Result<PathBuf, String>) -> Result<(), String> {
-    let Some(args) = args.as_object_mut() else { return Ok(()) };
-    for value in DISK_PARAMS.iter().filter_map(|k| args.get_mut(*k).map(std::mem::take).map(|v| (*k, v))).collect::<Vec<_>>() {
-        let (key, mut value) = value;
-        let each: Vec<&mut Value> = match &mut value {
-            Value::Array(all) => all.iter_mut().collect(),
-            one => vec![one],
-        };
-        for v in each {
-            if let Some(path) = v.as_str().filter(|p| !p.trim().is_empty()) {
-                *v = Value::String(f(path)?.to_string_lossy().into_owned());
-            }
-        }
-        args.insert(key.to_string(), value);
-    }
-    Ok(())
-}
-
 /// Holds a command to the work folder where the program is held to it: every file it names, for
 /// whatever command, is taken from that folder and lies in it.
-pub fn hold_to_work_folder(args: &mut Value) -> Result<(), String> {
+pub fn hold_to_work_folder(command: &str, args: &mut Value) -> Result<(), String> {
     #[cfg(not(target_arch = "wasm32"))]
     if crate::managed::confined() {
-        return each_disk_param(args, confine);
+        return choice::each_file(command, args, &|path, _| confine(path).map(|p| p.to_string_lossy().into_owned()));
     }
-    let _ = args;
+    let _ = (command, args);
     Ok(())
 }
 
-/// Where a screenshot's `save_to` writes: a `.png` in the work folder, and an existing file only
-/// with `overwrite`, as `save_file` (so a screenshot never replaces a model).
 /// Where a film is written: an .mp4 in the folder this window may write in.
 pub fn film_target(path: &str, overwrite: bool) -> Result<PathBuf, String> {
     let path = confine(path)?;
@@ -394,6 +370,8 @@ pub fn film_target(path: &str, overwrite: bool) -> Result<PathBuf, String> {
     Ok(path)
 }
 
+/// Where a screenshot's `save_to` writes: a `.png` in the work folder, and an existing file only
+/// with `overwrite`, as `save_file` (so a screenshot never replaces a model).
 fn shot_target(path: &Value, a: &Value) -> Result<PathBuf, String> {
     let path = confine(path.as_str().ok_or("save_to must be a path")?)?;
     if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("png")) {
