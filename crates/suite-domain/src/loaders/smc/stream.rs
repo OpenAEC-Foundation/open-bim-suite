@@ -166,11 +166,43 @@ enum Role {
     Rec,
 }
 
+/// The stream has millions of small property names and values. Append them into
+/// chunks so reading and releasing a model need no allocation per string.
+#[derive(Default)]
+struct TextPool {
+    chunks: Vec<String>,
+    starts: Vec<(usize, usize)>,
+}
+
+impl TextPool {
+    fn push(&mut self, value: &str) -> u32 {
+        const CHUNK: usize = 256 * 1024;
+        if self.chunks.last().is_none_or(|s| s.capacity() - s.len() < value.len()) {
+            self.chunks.push(String::with_capacity(CHUNK.max(value.len())));
+        }
+        let k = self.chunks.len() - 1;
+        let start = self.chunks[k].len();
+        self.chunks[k].push_str(value);
+        self.starts.push((k, start));
+        (self.starts.len() - 1) as u32
+    }
+
+    fn get(&self, index: usize) -> Option<&str> {
+        let &(chunk, start) = self.starts.get(index)?;
+        let text = &self.chunks[chunk];
+        let end = match self.starts.get(index + 1) {
+            Some(&(next, at)) if next == chunk => at,
+            _ => text.len(),
+        };
+        text.get(start..end)
+    }
+}
+
 /// What a file holds after reading.
 #[derive(Default)]
 pub struct Data {
     pub classes: Vec<Class>,
-    pub strings: Vec<Box<str>>,
+    strings: TextPool,
     pub longs: Vec<i64>,
     pub mats: Vec<[f64; 16]>,
     pub csys: Vec<(V, V)>,
@@ -196,7 +228,7 @@ pub struct Data {
 impl Data {
     pub fn text(&self, v: V) -> Option<&str> {
         match v {
-            V::Str(k) => self.strings.get(k as usize).map(|s| &**s),
+            V::Str(k) => self.strings.get(k as usize),
             _ => None,
         }
     }
@@ -389,6 +421,12 @@ impl<R: Read> Reader<R> {
     }
 
     fn string(&mut self, n: u64) -> Res<u32> {
+        if n <= (self.end - self.at) as u64 {
+            let from = self.at;
+            self.at += n as usize;
+            let name = String::from_utf8_lossy(&self.buf[from..self.at]);
+            return Ok(self.data.strings.push(&name));
+        }
         let mut bytes = Vec::with_capacity(n.min(1 << 16) as usize);
         let mut left = n;
         while left > 0 {
@@ -398,8 +436,7 @@ impl<R: Read> Reader<R> {
             self.at += step;
             left -= step as u64;
         }
-        self.data.strings.push(String::from_utf8_lossy(&bytes).into_owned().into_boxed_str());
-        Ok(self.data.strings.len() as u32 - 1)
+        Ok(self.data.strings.push(&String::from_utf8_lossy(&bytes)))
     }
 
     fn utf(&mut self) -> Res<Box<str>> {
@@ -560,6 +597,20 @@ impl<R: Read> Reader<R> {
         }
     }
 
+    // Decode whole runs in the current buffer, even if a number straddles a refill.
+    fn numbers<const N: usize, T>(&mut self, n: usize, convert: impl Fn([u8; N]) -> T) -> Res<Vec<T>> {
+        let mut out = Vec::with_capacity(n.min(1 << 24));
+        while out.len() < n {
+            self.need(N)?;
+            let count = (n - out.len()).min((self.end - self.at) / N);
+            let end = self.at + count * N;
+            let (values, _) = self.buf[self.at..end].as_chunks::<N>();
+            out.extend(values.iter().copied().map(&convert));
+            self.at = end;
+        }
+        Ok(out)
+    }
+
     fn array(&mut self) -> Res<V> {
         let Some(class) = self.class_desc()? else { return bad("an array without a class") };
         let h = self.handle(V::Other);
@@ -575,18 +626,12 @@ impl<R: Read> Reader<R> {
                 V::List(self.data.lists.len() as u32 - 1)
             }
             b'F' => {
-                let mut out = Vec::with_capacity(n.min(1 << 24));
-                for _ in 0..n {
-                    out.push(f32::from_be_bytes(self.take()?));
-                }
+                let out = self.numbers(n, f32::from_be_bytes)?;
                 self.data.f32s.push(out);
                 V::F32s(self.data.f32s.len() as u32 - 1)
             }
             b'I' => {
-                let mut out = Vec::with_capacity(n.min(1 << 24));
-                for _ in 0..n {
-                    out.push(self.i32()?);
-                }
+                let out = self.numbers(n, i32::from_be_bytes)?;
                 self.data.i32s.push(out);
                 V::I32s(self.data.i32s.len() as u32 - 1)
             }
@@ -599,10 +644,7 @@ impl<R: Read> Reader<R> {
                 V::Mat(self.data.mats.len() as u32 - 1)
             }
             b'D' => {
-                let mut out = Vec::with_capacity(n.min(1 << 24));
-                for _ in 0..n {
-                    out.push(f64::from_be_bytes(self.take()?) as f32);
-                }
+                let out = self.numbers(n, |x| f64::from_be_bytes(x) as f32)?;
                 self.data.f32s.push(out);
                 V::F32s(self.data.f32s.len() as u32 - 1)
             }
@@ -672,7 +714,7 @@ impl<R: Read> Reader<R> {
                 }
                 for f in 0..self.data.classes[c as usize].fields.len() {
                     let field = &self.data.classes[c as usize].fields[f];
-                    let (ty, long) = (field.ty, matches!(&*field.name, "hashValue" | "modDate" | "timeStamp"));
+                    let (ty, long) = (field.ty, field.ty == b'J' && matches!(&*field.name, "hashValue" | "modDate" | "timeStamp"));
                     let v = if ty == b'L' || ty == b'[' { self.content()? } else { self.prim(ty, long)? };
                     self.vals.push(v);
                 }
@@ -713,8 +755,11 @@ impl<R: Read> Reader<R> {
     }
 
     fn reduce(&mut self, class: u32, role: Role, parts_at: usize) -> V {
-        let short = self.data.classes[class as usize].short.clone();
-        if let Some(left) = self.watch.get_mut(&*short).filter(|n| **n > 0) {
+        if role == Role::Skip && self.watch.is_empty() {
+            return V::Other;
+        }
+        let short = &self.data.classes[class as usize].short;
+        if let Some(left) = self.watch.get_mut(short.as_ref()).filter(|n| **n > 0) {
             *left -= 1;
             println!("--- {} (object {})", self.data.classes[class as usize].full, self.data.objects);
             for part in &self.parts[parts_at..] {
@@ -743,11 +788,18 @@ impl<R: Read> Reader<R> {
                 } else {
                     let inner = last.iter().flat_map(|p| &self.vals[p.fields_at..p.extras_at]).find(|v| matches!(v, V::List(_))).copied();
                     let count = self.of(parts_at, "Vector", "elementCount");
-                    let mut items = inner.map(|v| self.data.list(v).to_vec()).unwrap_or_default();
-                    if let V::Int(n) = count {
-                        items.truncate(n.max(0) as usize);
+                    if let Some(inner) = inner {
+                        let items = self.data.list(inner);
+                        if let V::Int(n) = count {
+                            let end = n.max(0) as usize;
+                            if end < items.len() {
+                                self.data.lists.push(items[..end].into());
+                                return V::List(self.data.lists.len() as u32 - 1);
+                            }
+                        }
+                        return inner;
                     }
-                    items
+                    Vec::new()
                 };
                 self.data.lists.push(items.into_boxed_slice());
                 V::List(self.data.lists.len() as u32 - 1)
@@ -845,5 +897,32 @@ impl<R: Read> Reader<R> {
                 V::Rec(self.data.recs.len() as u32 - 1)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_references_survive_chunk_changes_and_empty_values() {
+        let mut pool = TextPool::default();
+        let big = "é".repeat(150_000);
+        for text in ["", "α", &big, "tail", ""] {
+            pool.push(text);
+        }
+        for (i, text) in ["", "α", &big, "tail", ""].into_iter().enumerate() {
+            assert_eq!(pool.get(i), Some(text));
+        }
+        assert_eq!(pool.get(5), None);
+    }
+
+    #[test]
+    fn numeric_blocks_span_refills_and_report_truncation() {
+        let raw: Vec<_> = (0..100i32).flat_map(i32::to_be_bytes).collect();
+        let mut reader = Reader::new(raw.as_slice());
+        reader.buf.truncate(13);
+        assert_eq!(reader.numbers(100, i32::from_be_bytes).ok().unwrap(), (0..100).collect::<Vec<_>>());
+        assert!(reader.numbers(1, i32::from_be_bytes).is_err());
     }
 }

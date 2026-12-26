@@ -69,13 +69,23 @@ impl Loader for SmcLoader {
                     Source::Bytes { data, .. } => read(std::io::Cursor::new(data.as_slice())),
                 }?;
                 eprintln!("TIMING smc read {:?}", started.elapsed());
-                let found = issues(&data);
+                // the issues are found while the models are made: neither changes what was read
+                let (found, loaded) = std::thread::scope(|scope| {
+                    let topics = scope.spawn(|| issues(&data));
+                    let loaded = layers(&data);
+                    (topics.join(), loaded)
+                });
+                let found = found.map_err(|_| "The issues of the file could not be read".to_string())?;
+                let loaded = loaded?;
+                let release = std::time::Instant::now();
+                drop(data);
+                eprintln!("TIMING smc release {:?}, total {:?}", release.elapsed(), started.elapsed());
                 if !found.topics.is_empty() {
                     if let Ok(mut kept) = ISSUES.lock() {
                         *kept = Some((source.model_path(), found));
                     }
                 }
-                layers(&data)
+                Ok(loaded)
             })
             .map_err(|e| e.to_string())?
             .join()
@@ -94,8 +104,64 @@ fn read<R: Read + Seek>(mut file: R) -> Result<Data, String> {
     }
     let mut zip = zip::ZipArchive::new(file).map_err(|e| format!("Not a coordination file: {e}"))?;
     let largest = (0..zip.len()).max_by_key(|&k| zip.by_index(k).map_or(0, |f| f.size())).ok_or("The file is empty")?;
-    let entry = zip.by_index(largest).map_err(|e| e.to_string())?;
-    stream::Reader::new(entry).run()
+    let mut entry = zip.by_index(largest).map_err(|e| e.to_string())?;
+    if entry.size() < OVERLAP_FROM {
+        return stream::Reader::new(entry).run();
+    }
+    // a large stream is inflated here while another thread decodes the block before: the two
+    // take about as long, so the file opens in the time of the slower one. The queue holds two
+    // blocks, so a stream of gigabytes adds a few megabytes
+    let (writer, reader) = std::sync::mpsc::sync_channel(2);
+    let parser = std::thread::Builder::new()
+        .stack_size(1 << 30)
+        .spawn(move || {
+            let start = std::time::Instant::now();
+            let result = stream::Reader::new(Blocks { reader, block: Default::default() }).run();
+            eprintln!("TIMING smc decode including input waits {:?}", start.elapsed());
+            result
+        })
+        .map_err(|e| e.to_string())?;
+    let mut inflate = std::time::Duration::ZERO;
+    let transfer = (|| -> std::io::Result<()> {
+        loop {
+            let mut block = Vec::with_capacity(BLOCK);
+            let start = std::time::Instant::now();
+            let n = entry.by_ref().take(BLOCK as u64).read_to_end(&mut block)?;
+            inflate += start.elapsed();
+            // (a reader that stopped on what it read takes no more)
+            if n == 0 || writer.send(block).is_err() {
+                break;
+            }
+        }
+        Ok(())
+    })();
+    drop(writer);
+    eprintln!("TIMING smc inflate excluding queue waits {inflate:?}");
+    let parsed = parser.join().map_err(|_| "The coordination stream could not be decoded".to_string())?;
+    transfer.map_err(|e| e.to_string())?;
+    parsed
+}
+
+/// The size of the stream from which it is inflated on one thread and decoded on another.
+const OVERLAP_FROM: u64 = 8 * 1024 * 1024;
+/// The size of the blocks the inflated stream is handed over in.
+const BLOCK: usize = 1024 * 1024;
+
+/// The inflated stream as the decoding thread reads it: block after block as they come in.
+struct Blocks {
+    reader: std::sync::mpsc::Receiver<Vec<u8>>,
+    block: std::io::Cursor<Vec<u8>>,
+}
+
+impl Read for Blocks {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.block.position() == self.block.get_ref().len() as u64 {
+            // the end of the stream, or the inflating stopped on an error (told by its thread)
+            let Ok(bytes) = self.reader.recv() else { return Ok(0) };
+            self.block = std::io::Cursor::new(bytes);
+        }
+        self.block.read(buf)
+    }
 }
 
 /// The file name of a model's source, without the folder it came from and its extension.
@@ -214,15 +280,9 @@ fn model_layers(data: &Data, shapes: &mut mesh::Shapes, model: usize, elements: 
         });
         let layer = &mut out[at];
         let first = layer.indices.len() as u32;
-        let base = layer.vertex_count() as u32;
         let count = mesh.indices.len() as u32;
-        layer.positions.extend(&mesh.positions);
-        layer.normals.extend(&mesh.normals);
-        if let Some(colors) = &mut layer.colors {
-            // a shape without a colour of its own takes the layer's
-            colors.extend(mesh.colors.iter().map(|c| if c[..3] == [184, 184, 189] { [grey[0], grey[1], grey[2], c[3]] } else { *c }));
-        }
-        layer.indices.extend(mesh.indices.iter().map(|i| base + i));
+        // (a shape without a colour of its own takes the layer's)
+        mesh.append_to(&mut layer.positions, &mut layer.normals, layer.colors.get_or_insert_with(Vec::new), &mut layer.indices, grey);
         let id = k as u64 + 1;
         layer.elements.push((id, first, count));
         layer.props.push((id, props(data, e, &name)));
