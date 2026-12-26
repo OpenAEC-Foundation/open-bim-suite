@@ -235,6 +235,26 @@ fn closing_a_tab_shows_its_neighbour_and_the_last_leaves_an_empty_project() {
 }
 
 #[test]
+fn closing_a_project_stops_the_file_it_is_loading() {
+    let mut studio = Studio::new(App::default());
+    for beside in [true, false] {
+        if beside {
+            studio.app.set_model(triangle("a.rvt"));
+        }
+        let _ = studio.update(Msg::App(Message::Open(PathBuf::from("b.ifc"))));
+        let Status::Loading { progress, .. } = &studio.app.status else { panic!("{:?}", studio.app.status) };
+        let progress = progress.clone();
+        let at = studio.tabs.iter().position(|t| *t == studio.project).unwrap();
+        studio.close_project_now(at);
+        assert!(progress.go_on().is_err() && !progress.answer(), "nothing comes of it any more");
+        if beside {
+            // the only project left, empty again
+            studio.close_project_now(0);
+        }
+    }
+}
+
+#[test]
 fn a_project_closed_lets_go_of_its_model_however_often_it_is_opened() {
     let mut studio = Studio::new(App::default());
     studio.set_product(Product::Modeller);

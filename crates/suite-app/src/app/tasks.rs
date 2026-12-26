@@ -1,19 +1,28 @@
 use super::*;
 
-/// Loads a file (or files that layer into one model) on a worker thread.
+/// Loads a file (or files that layer into one model) on a worker thread. A load that is
+/// cancelled gives no message: whoever cancelled it has answered for it ([`loaders::Progress`]).
 #[cfg(not(target_arch = "wasm32"))]
 pub fn load_task(sources: Vec<loaders::Source>, progress: Arc<loaders::Progress>) -> Task<Message> {
     Task::perform(
         async move {
             let (tx, rx) = iced::futures::channel::oneshot::channel();
+            let reading = progress.clone();
             std::thread::spawn(move || {
                 // the model first: its drawings are read while it shows (`later`)
-                let _ = tx.send(loaders::load_first(&sources, &progress).map(Arc::new));
+                let read = loaders::load_first(&sources, &reading).map(Arc::new);
+                if reading.answer() {
+                    let _ = tx.send(read);
+                }
             });
-            rx.await.unwrap_or_else(|_| Err("loader thread stopped".to_string()))
+            match rx.await {
+                Ok(read) => Some(read),
+                Err(_) => progress.answer().then(|| Err("loader thread stopped".to_string())),
+            }
         },
-        Message::Loaded,
+        |read| read,
     )
+    .and_then(|read| Task::done(Message::Loaded(read)))
 }
 
 /// Builds the edges of `layers` for snapping on a worker thread.
@@ -52,10 +61,13 @@ pub fn load_task(sources: Vec<loaders::Source>, progress: Arc<loaders::Progress>
     Task::perform(
         async move {
             crate::ui::host_io::next_frame().await;
-            loaders::load_stack(&sources, &progress).map(Arc::new)
+            // (cancelled in that frame: nothing is read)
+            let read = loaders::load_stack(&sources, &progress).map(Arc::new);
+            progress.answer().then_some(read)
         },
-        Message::Loaded,
+        |read| read,
     )
+    .and_then(|read| Task::done(Message::Loaded(read)))
 }
 
 /// Asks for a model file: the native dialog on the desktop, the browser's file picker on the web

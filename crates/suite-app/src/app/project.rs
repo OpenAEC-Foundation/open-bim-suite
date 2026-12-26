@@ -88,7 +88,13 @@ impl App {
     }
 
     pub fn add_model(&mut self, model: Arc<Model>) {
-        if self.model.is_none() { self.set_model(model); return; }
+        if self.model.is_none() {
+            // it opens as the first: what was kept for it goes, else the next would take that
+            self.placing_added.pop_front();
+            self.hiding_added.pop_front();
+            self.set_model(model);
+            return;
+        }
         if self.models.is_empty() {
             self.models.push(ModelEntry::new(self.model.as_ref().unwrap().clone(), 0));
         }
@@ -148,6 +154,7 @@ impl App {
         // Levels and drawings contributed by its other files are loaded data.
         // Never absorb edits made while those files were loading.
         let restoring = self.project_opening.is_some() && !self.unsaved();
+        self.place_opening();
         let sources: Vec<_> = self.models.iter().map(|entry| entry.model.clone()).collect();
         let moves: Vec<glam::DVec3> = self.models.iter().map(|entry| entry.placed.moved).collect();
         let turns: Vec<f64> = self.models.iter().map(|entry| entry.placed.turned).collect();
@@ -188,6 +195,14 @@ impl App {
     /// Files to add after the one that is loading (see `add_queue`).
     pub fn queue_added(&mut self, sources: Vec<loaders::Source>) {
         self.add_queue = sources;
+    }
+
+    /// What the scene of the open models takes with `model` added to them, in bytes: the geometry
+    /// of every file is copied into it. Nothing for the first, which is the scene itself.
+    pub fn scene_bytes_with(&self, model: &Model) -> u64 {
+        let Some(shown) = &self.model else { return 0 };
+        let open = if self.models.is_empty() { shown.bytes() } else { self.models.iter().map(|entry| entry.model.bytes()).sum() };
+        open + model.bytes()
     }
 
     /// Takes a model in among the open ones without building the scene: more follow, and the
@@ -258,11 +273,7 @@ impl App {
         );
         self.document.recognise(&model);
         self.settle_pile_phases(&model);
-        self.layer_bounds = Arc::new(model.layers.iter().map(|layer| {
-            let mut b = crate::model::Bounds::empty();
-            layer.positions.chunks_exact(3).for_each(|p| b.extend([p[0], p[1], p[2]]));
-            b
-        }).collect());
+        self.layer_bounds = Arc::new(model.layers.bounds().collect());
         #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
         self.collab_before_scene_change();
         let previous = self.model.replace(model);
@@ -380,6 +391,72 @@ impl App {
         let progress = Arc::new(loaders::Progress::default());
         self.status = Status::Loading { file: source.name(), since: Instant::now(), progress: progress.clone() };
         load_task(sources, progress)
+    }
+
+    /// Opens the first of the files that wait (`add_queue`), beside the models that are in or, when
+    /// none is, in the place of the file they were opened with. Every file that waits gives one
+    /// answer ([`Message::Loaded`]), also when there is nothing to load (a folder without scans).
+    pub fn open_next(&mut self, add: bool) -> Task<Message> {
+        let next = self.add_queue.remove(0);
+        // Save writes where it did for the first: these files belong to the same project
+        let target = self.save_target.clone();
+        self.status = Status::Loaded(String::new());
+        let task = self.open(next.clone(), add);
+        self.save_target = target;
+        if matches!(self.status, Status::Loading { .. }) {
+            return task;
+        }
+        let why = match std::mem::replace(&mut self.status, Status::Ready) {
+            Status::Error(why) => why,
+            _ => "there is nothing in it to open".into(),
+        };
+        self.loading_stack = (vec![next], false);
+        self.adding_model = add;
+        Task::done(Message::Loaded(Err(why)))
+    }
+
+    /// A file did not open: what was kept for it goes with it, and the files opened with it still
+    /// come. The task that opens the next of them, or `None` when this was the last.
+    pub fn not_opened(&mut self, why: String) -> Option<Task<Message>> {
+        let (stack, restack) = std::mem::take(&mut self.loading_stack);
+        // a new revision that does not read leaves the model it was for as it is
+        let revision = self.replacing.take().is_some();
+        if self.adding_model && !restack && !revision {
+            // its place among those that follow
+            self.placing_added.pop_front();
+            self.hiding_added.pop_front();
+        }
+        self.opened_together.1.push((stack.last().map(loaders::Source::name).unwrap_or_default(), why));
+        (!self.add_queue.is_empty()).then(|| self.open_next(self.adding_model))
+    }
+
+    /// The last of the files opened together has answered: a project is set up with those that are
+    /// in, and those that did not open are named. Whether any is in.
+    pub fn settle_together(&mut self) -> bool {
+        let (opened, failed) = std::mem::take(&mut self.opened_together);
+        let mut named: Vec<String> = failed.iter().map(|(name, why)| format!("{name}: {why}")).collect();
+        if opened == 0 && self.project_opening.take().is_some() {
+            // no file of the project is in: what is shown is what was open before it, and Save
+            // must not write that over the project
+            self.save_target = None;
+        }
+        if let Some(opening) = &mut self.project_opening {
+            opening.missing.append(&mut named);
+        }
+        self.settle_project();
+        if !named.is_empty() {
+            let l = crate::app::generated_language();
+            let said = if opened == 0 {
+                l.text("Geen van de {all} bestanden is geopend: {files}", "None of the {all} files opened: {files}")
+            } else {
+                l.text("{count} van de {all} bestanden niet geopend, de andere wel: {files}", "{count} of the {all} files did not open, the others did: {files}")
+            };
+            self.status = Status::Error(match failed.as_slice() {
+                [(_, why)] if opened == 0 => why.clone(),
+                _ => said.replace("{count}", &named.len().to_string()).replace("{all}", &(opened + named.len()).to_string()).replace("{files}", &named.join("; ")),
+            });
+        }
+        opened > 0
     }
 
     /// Puts a model in the place of the last one (an IFCX stack with a file added).

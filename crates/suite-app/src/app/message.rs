@@ -35,6 +35,8 @@ pub enum Message {
     AddPicked(Option<loaders::Source>),
     /// Several files to add at once: read one after the other, shown together.
     AddSeveral(Vec<loaders::Source>),
+    /// Stop the load that runs, and leave the files that wait for it: those that are in stay.
+    CancelLoad,
     ModelVisible(usize, bool),
     /// Pick a model in the explorer (its project data show); picked already: fold or unfold it.
     PickModel(usize),

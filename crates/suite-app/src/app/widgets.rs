@@ -37,12 +37,23 @@ impl std::fmt::Display for Look {
 /// with its running time (the loaders report steps, not percentages).
 pub fn load_fraction(phase: loaders::Phase, seconds: f32, slow: bool) -> f32 {
     use loaders::Phase;
-    let (start, share, tau) = match phase {
-        Phase::Read => (0.0, 0.3, if slow { 3.0 } else { 0.8 }),
-        Phase::Convert => (0.3, 0.6, if slow { 15.0 } else { 1.5 }),
-        Phase::Scene => (0.9, 0.09, 0.5),
+    let tau = match phase {
+        Phase::Read => if slow { 3.0 } else { 0.8 },
+        Phase::Convert => if slow { 15.0 } else { 1.5 },
+        Phase::Scene => 0.5,
     };
-    start + share * (1.0 - (-seconds / tau).exp())
+    step_fraction(phase, 1.0 - (-seconds / tau).exp())
+}
+
+/// As [`load_fraction`], for a reader that counts how much of its step is done (0 to 1).
+pub fn step_fraction(phase: loaders::Phase, done: f32) -> f32 {
+    use loaders::Phase;
+    let (start, share) = match phase {
+        Phase::Read => (0.0, 0.3),
+        Phase::Convert => (0.3, 0.6),
+        Phase::Scene => (0.9, 0.09),
+    };
+    start + share * done
 }
 
 // ---- small view helpers ---------------------------------------------------------------------
@@ -50,19 +61,25 @@ pub fn load_fraction(phase: loaders::Phase, seconds: f32, slow: bool) -> f32 {
 /// The loading card (as the OpenAEC dialogs: 12 px radius, amber accent): format badge, file name
 /// and elapsed time; the three steps; a bar that eases within the current step with a moving
 /// sheen; the step and percentage; for Revit after a few seconds a hint why it takes a while.
+/// Under it the button that cancels, with how many files follow this one (`waiting`).
 pub fn loading_card<'a>(
     p: Palette,
     l: Language,
     file: &'a str,
     since: Instant,
     progress: &loaders::Progress,
+    waiting: usize,
 ) -> Element<'a, Message> {
+    use openaec_ui::design::widgets::{self as w, ButtonKind as K, Density as D};
     let mono = openaec_ui::fonts::MONO;
     let (phase, in_phase) = progress.get();
     let elapsed = since.elapsed().as_secs_f32();
     let ext = std::path::Path::new(file).extension().map(|e| e.to_string_lossy().to_uppercase()).unwrap_or_default();
     let slow = matches!(ext.as_str(), "RVT" | "RFA");
-    let fraction = load_fraction(phase, in_phase.as_secs_f32(), slow);
+    let fraction = match progress.part() {
+        Some(done) => step_fraction(phase, done),
+        None => load_fraction(phase, in_phase.as_secs_f32(), slow),
+    };
 
     let badge = container(text(ext).size(10).font(mono).color(p.accent)).padding([3, 6]).style(move |_| container::Style {
         background: Some(Background::Color(Color { a: 0.12, ..p.accent })),
@@ -169,7 +186,18 @@ pub fn loading_card<'a>(
         })
     });
 
-    container(column![head, steps, bar, foot].push(hint).spacing(12))
+    let follow = match waiting {
+        0 => String::new(),
+        1 => l.text("Hierna nog 1 bestand", "1 more file to follow").to_string(),
+        n => l.text("Hierna nog {count} bestanden", "{count} more files to follow").replace("{count}", &n.to_string()),
+    };
+    let stop = row![
+        text(follow).size(11).color(p.text_secondary).width(Fill),
+        w::button(p.look, l.text("Annuleren", "Cancel"), K::Quiet, D::Compact, None, Some(Message::CancelLoad)),
+    ]
+    .align_y(Center);
+
+    container(column![head, steps, bar, foot].push(hint).push(stop).spacing(12))
         .width(420)
         .padding([18, 20])
         .style(move |_| container::Style {

@@ -7,10 +7,221 @@
 
 use super::{Loaded, Loader, Phase, Progress, Source};
 use crate::model::{GridLine, Layer, ProjectData};
-use ifc_lite_processing::{process, ProcessingRequest};
-use std::collections::{BTreeMap, BTreeSet};
+use bim_projection::parallel::{both, stretches};
+use ifc_lite_core::{ColumnarEntityIndex, EntityDecoder, EntityScanner};
+use ifc_lite_processing::{process, Batching, FrameEvent, MeshData, MeshFrame, ProcessingRequest, ProcessingSink};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Arc;
 
 pub struct IfcLoader;
+
+/// The text of a STEP file, and where in it each record stands. The passes that read what a file
+/// says besides its shapes share the one list of places: each made its own (24 bytes and more a
+/// record) before.
+#[derive(Clone)]
+pub(super) struct Step<'a> {
+    pub content: &'a [u8],
+    places: Option<Arc<ColumnarEntityIndex>>,
+}
+
+impl<'a> Step<'a> {
+    /// `content` with the places of its records looked up. (A file of more than 4 GB has places
+    /// that do not fit the list: each pass finds those it needs.)
+    fn indexed(content: &'a [u8]) -> Self {
+        Self { content, places: ColumnarEntityIndex::from_scan(content).ok().map(Arc::new) }
+    }
+
+    pub fn scanner(&self) -> EntityScanner<'a> {
+        EntityScanner::new(self.content)
+    }
+
+    pub fn decoder(&self) -> EntityDecoder<'a> {
+        match &self.places {
+            Some(places) => EntityDecoder::with_arc_columnar_index(self.content, places.clone()),
+            None => EntityDecoder::new(self.content),
+        }
+    }
+}
+
+impl<'a, T: AsRef<[u8]> + ?Sized> From<&'a T> for Step<'a> {
+    fn from(content: &'a T) -> Self {
+        Self { content: content.as_ref(), places: None }
+    }
+}
+
+/// What a file says besides its shapes, each read in a pass of its own over the text.
+struct Said {
+    materials: ElementProperties,
+    frames: HashMap<u32, Vec<(String, String)>>,
+    curves: Vec<AnnotationCurves>,
+    storeys: Box<dyn FnOnce(f64, &mut ProjectData) + Send>,
+    grids: Vec<(String, [f64; 3], [f64; 3], f64)>,
+    located: Vec<(String, String)>,
+    placed: Vec<(String, String)>,
+    facts: super::ifc_facts::IfcFacts,
+}
+
+/// Every pass at the same time: together they take as long as the longest.
+fn said(content: &[u8]) -> Said {
+    let step = &Step::indexed(content);
+    // metres per file unit, as the geometry takes it (1 for a unit it refuses)
+    let scale = ifc_lite_core::UnitScales::resolve(content, None, &mut step.decoder()).geometry_length_scale();
+    let (((materials, frames), (curves, storeys)), ((grids, located), (placed, facts))) = both(
+        || {
+            both(
+                || both(|| element_properties(step.clone(), scale), || super::ifc_frames::frame_facts(step.clone(), scale)),
+                || both(|| annotation_curves(step.clone(), scale), || storeys(step.clone(), scale)),
+            )
+        },
+        || {
+            both(
+                || both(|| grid_lines(step.clone(), scale), || georeference(step.clone(), scale)),
+                || both(|| placement_info(step.clone(), scale), || super::ifc_facts::IfcFacts::read(content, scale)),
+            )
+        },
+    );
+    Said { materials, frames, curves, storeys, grids, located, placed, facts }
+}
+
+/// What the geometry says of an element, for its properties.
+struct Described {
+    id: u32,
+    ifc_type: String,
+    name: Option<String>,
+    global_id: Option<String>,
+    material: Option<String>,
+    properties: Option<BTreeMap<String, String>>,
+}
+
+impl Described {
+    /// Its properties as the model keeps them, with what the file says of it besides its shape.
+    fn props(&self, materials: &ElementProperties, frames: &HashMap<u32, Vec<(String, String)>>) -> Result<String, String> {
+        let mut props = self.properties.clone().unwrap_or_default();
+        if let Some(value) = materials.external.get(&self.id) {
+            props.insert("IsExternal".into(), value.to_string());
+        }
+        if let Some(kind) = materials.slab_type.get(&self.id) {
+            props.insert("PredefinedType".into(), kind.clone());
+        }
+        props.insert("IfcType".into(), self.ifc_type.clone());
+        props.insert("ExpressId".into(), self.id.to_string());
+        if let Some(name) = &self.name {
+            props.insert("Name".into(), name.clone());
+        }
+        if let Some(global_id) = &self.global_id {
+            props.insert("GlobalId".into(), global_id.clone());
+        }
+        // (the name of a surface style stands in for a material, but not one that is a colour)
+        let styled = self.material.as_ref().filter(|name| !(name.starts_with('#') && name.len() == 7));
+        if let Some(material) = materials.names.get(&self.id).or(styled) {
+            props.insert("Material".into(), material.clone());
+        }
+        if let Some((name, layers)) = materials.layers.get(&self.id) {
+            // as a modelled element says them: each material and its thickness in millimetres
+            let said: Vec<String> = layers.iter().map(|(material, thickness)| format!("{material} {}", bim_library::millimetres(*thickness, bim_library::Lang::En))).collect();
+            props.insert("Layers".into(), said.join(", "));
+            if let Some(name) = name {
+                props.insert("Type".into(), name.clone());
+            }
+        }
+        for (key, value) in frames.get(&self.id).into_iter().flatten() {
+            props.entry(key.clone()).or_insert_with(|| value.clone());
+        }
+        serde_json::to_string(&props).map_err(|e| format!("IFC properties: {e}"))
+    }
+}
+
+/// How many elements are meshed before their meshes go into the layers.
+const BATCH: usize = 2048;
+
+/// Takes the meshes into the layers while they are made: beside the layers there is a batch of
+/// them, where all of them stood there before.
+struct Gather<'a> {
+    progress: &'a Progress,
+    frame: Option<MeshFrame>,
+    layers: BTreeMap<(Option<Helper>, String), (Layer, Vec<Described>)>,
+    spatial_volume_ids: BTreeSet<u32>,
+    opening_ids: BTreeSet<u32>,
+    failed: Result<(), String>,
+}
+
+impl ProcessingSink for Gather<'_> {
+    fn on_frame(&mut self, event: &FrameEvent) {
+        self.frame = Some(event.frame);
+    }
+
+    fn on_batch(&mut self, meshes: &[MeshData], done: usize, all: usize) {
+        if self.failed.is_ok() {
+            self.failed = self.take(meshes);
+        }
+        self.progress.set_part(done, all);
+    }
+}
+
+impl Gather<'_> {
+    fn take(&mut self, meshes: &[MeshData]) -> Result<(), String> {
+        let frame = self.frame.ok_or("IFC: the geometry came without its frame")?;
+        let world = frame.world_mapper();
+        let direction = frame.direction_mapper();
+        let anchor = frame.to_world([0.0; 3]);
+        for mesh in meshes {
+            if mesh.indices.is_empty() || mesh.positions.is_empty() {
+                continue;
+            }
+            let helper = Helper::of(&mesh.ifc_type);
+            let base_name = mesh.presentation_layer.as_ref().filter(|s| !s.is_empty()).unwrap_or(&mesh.ifc_type);
+            let name = match helper {
+                Some(helper) => format!("{}: {base_name}", helper.layer_prefix()),
+                None => base_name.clone(),
+            };
+            match helper {
+                Some(Helper::Space) => { self.spatial_volume_ids.insert(mesh.express_id); }
+                Some(Helper::Opening | Helper::Virtual) => { self.opening_ids.insert(mesh.express_id); }
+                None => {}
+            }
+            // A presentation layer may mix physical elements with room or opening volumes.
+            // Keep those in separate toggleable layers, retaining all source geometry.
+            let (layer, described) = self.layers.entry((helper, name.clone())).or_insert_with(|| (Layer {
+                name,
+                color: [mesh.color[0], mesh.color[1], mesh.color[2]],
+                colors: Some(Vec::new()),
+                hidden: helper.is_some(),
+                ..Layer::default()
+            }, Vec::new()));
+            let base = u32::try_from(layer.vertex_count()).map_err(|_| "IFC: layer exceeds the mesh index limit")?;
+            let first = u32::try_from(layer.indices.len()).map_err(|_| "IFC: layer exceeds the mesh index limit")?;
+            let count = u32::try_from(mesh.indices.len()).map_err(|_| "IFC: element exceeds the mesh index limit")?;
+            for point in mesh.positions.chunks_exact(3) {
+                let p = world(std::array::from_fn(|k| point[k] as f64 + mesh.origin[k]));
+                layer.positions.extend((0..3).map(|k| (p[k] - anchor[k]) as f32));
+            }
+            for normal in mesh.normals.chunks_exact(3) {
+                let n = direction([normal[0] as f64, normal[1] as f64, normal[2] as f64]);
+                layer.normals.extend(n.map(|v| v as f32));
+            }
+            let rgba = mesh.color.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
+            layer.colors.as_mut().unwrap().extend(std::iter::repeat_n(rgba, mesh.positions.len() / 3));
+            for index in &mesh.indices {
+                layer.indices.push(base.checked_add(*index).ok_or("IFC: layer exceeds the mesh index limit")?);
+            }
+            layer.elements.push((u64::from(mesh.express_id), first, count));
+            // an element comes as a mesh per colour or part, one after the other: the last says
+            // what it is
+            if described.last().is_some_and(|d| d.id == mesh.express_id) {
+                described.pop();
+            }
+            described.push(Described {
+                id: mesh.express_id,
+                ifc_type: mesh.ifc_type.clone(),
+                name: mesh.name.clone(),
+                global_id: mesh.global_id.clone(),
+                material: mesh.material_name.clone(),
+                properties: mesh.properties.clone(),
+            });
+        }
+        Ok(())
+    }
+}
 
 /// Geometry that marks out a volume instead of something built. IfcLite meshes these too
 /// (openings in a fixed translucent red), but they start hidden on layers of their own.
@@ -85,103 +296,50 @@ impl IfcLoader {
         }
         progress.set(Phase::Convert);
         // Disable GPU instancing because this viewer consumes flat triangle meshes.
-        let request = ProcessingRequest::full_pass().instancing(false);
-        // IFClite supplies a large-stack worker pool for nested placements/CSG.
-        #[cfg(not(target_arch = "wasm32"))]
-        let result = ifc_lite_processing::run_on_geometry_pool(|| process(header, &request, &mut ()))
-            .map_err(|error| format!("IFC: cannot start geometry processing: {error}"))?;
-        // The browser cannot start threads: IFClite's parallel steps fall back to this thread.
-        #[cfg(target_arch = "wasm32")]
-        let result = process(header, &request, &mut ());
-        let world = result.frame.world_mapper();
-        let direction = result.frame.direction_mapper();
+        let request = ProcessingRequest::full_pass()
+            .instancing(false)
+            .batching(Batching::new(BATCH, BATCH))
+            .retain_meshes(false)
+            .cancel(progress.stop_mark());
+        let mut gather = Gather {
+            progress,
+            frame: None,
+            layers: BTreeMap::new(),
+            spatial_volume_ids: BTreeSet::new(),
+            opening_ids: BTreeSet::new(),
+            failed: Ok(()),
+        };
+        // what the file says besides its shapes is read while the shapes are made
+        let (said, result) = both(|| said(header), || {
+            // IFClite supplies a large-stack worker pool for nested placements/CSG.
+            #[cfg(not(target_arch = "wasm32"))]
+            let result = ifc_lite_processing::run_on_geometry_pool(|| process(header, &request, &mut gather))
+                .map_err(|error| format!("IFC: cannot start geometry processing: {error}"));
+            // The browser cannot start threads: IFClite's parallel steps fall back to this thread.
+            #[cfg(target_arch = "wasm32")]
+            let result = Ok::<_, String>(process(header, &request, &mut gather));
+            result
+        });
+        // (what is meshed of a cancelled file is a part of it)
+        progress.go_on()?;
+        let result = result?;
+        let Gather { layers: gathered, spatial_volume_ids, opening_ids, failed, .. } = gather;
+        failed?;
+        drop(data);
+        let Said { materials, frames, curves, storeys, grids, located, placed, facts } = said;
         let anchor = result.frame.to_world([0.0; 3]);
         let mut layers = BTreeMap::<(Option<Helper>, String), Layer>::new();
-        let mut spatial_volume_ids = BTreeSet::new();
-        let mut opening_ids = BTreeSet::new();
-        // the layers of the elements with a material layer set, to show among their properties
-        let materials = element_properties(header, result.metadata.length_unit_scale.unwrap_or(1.0));
-        // what the file says of its windows, doors and curtain walls besides their shape
-        let frames = super::ifc_frames::frame_facts(header, result.metadata.length_unit_scale.unwrap_or(1.0));
-        for mesh in result.meshes {
-            if mesh.indices.is_empty() || mesh.positions.is_empty() {
-                continue;
+        for (key, (mut layer, described)) in gathered {
+            layer.props.reserve_exact(described.len());
+            for part in stretches(&described, 2000, |part| part.iter().map(|d| d.props(&materials, &frames).map(|props| (u64::from(d.id), props))).collect::<Result<Vec<_>, String>>()) {
+                layer.props.extend(part?);
             }
-            let helper = Helper::of(&mesh.ifc_type);
-            let base_name = mesh.presentation_layer.as_ref().filter(|s| !s.is_empty()).unwrap_or(&mesh.ifc_type);
-            let name = match helper {
-                Some(helper) => format!("{}: {base_name}", helper.layer_prefix()),
-                None => base_name.clone(),
-            };
-            match helper {
-                Some(Helper::Space) => { spatial_volume_ids.insert(mesh.express_id); }
-                Some(Helper::Opening | Helper::Virtual) => { opening_ids.insert(mesh.express_id); }
-                None => {}
-            }
-            // A presentation layer may mix physical elements with room or opening volumes.
-            // Keep those in separate toggleable layers, retaining all source geometry.
-            let layer = layers.entry((helper, name.clone())).or_insert_with(|| Layer {
-                name,
-                color: [mesh.color[0], mesh.color[1], mesh.color[2]],
-                colors: Some(Vec::new()),
-                hidden: helper.is_some(),
-                ..Layer::default()
-            });
-            let base = u32::try_from(layer.vertex_count()).map_err(|_| "IFC: layer exceeds the mesh index limit")?;
-            let first = u32::try_from(layer.indices.len()).map_err(|_| "IFC: layer exceeds the mesh index limit")?;
-            let count = u32::try_from(mesh.indices.len()).map_err(|_| "IFC: element exceeds the mesh index limit")?;
-            for point in mesh.positions.chunks_exact(3) {
-                let p = world(std::array::from_fn(|k| point[k] as f64 + mesh.origin[k]));
-                layer.positions.extend((0..3).map(|k| (p[k] - anchor[k]) as f32));
-            }
-            for normal in mesh.normals.chunks_exact(3) {
-                let n = direction([normal[0] as f64, normal[1] as f64, normal[2] as f64]);
-                layer.normals.extend(n.map(|v| v as f32));
-            }
-            let rgba = mesh.color.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
-            layer.colors.as_mut().unwrap().extend(std::iter::repeat_n(rgba, mesh.positions.len() / 3));
-            for index in mesh.indices {
-                layer.indices.push(base.checked_add(index).ok_or("IFC: layer exceeds the mesh index limit")?);
-            }
-            let id = u64::from(mesh.express_id);
-            layer.elements.push((id, first, count));
-            let mut props = mesh.properties.unwrap_or_default();
-            if let Some(value) = materials.external.get(&mesh.express_id) {
-                props.insert("IsExternal".into(), value.to_string());
-            }
-            if let Some(kind) = materials.slab_type.get(&mesh.express_id) {
-                props.insert("PredefinedType".into(), kind.clone());
-            }
-            props.insert("IfcType".into(), mesh.ifc_type);
-            props.insert("ExpressId".into(), mesh.express_id.to_string());
-            if let Some(name) = mesh.name {
-                props.insert("Name".into(), name);
-            }
-            if let Some(global_id) = mesh.global_id {
-                props.insert("GlobalId".into(), global_id);
-            }
-            // (the name of a surface style stands in for a material, but not one that is a colour)
-            let styled = mesh.material_name.filter(|name| !(name.starts_with('#') && name.len() == 7));
-            if let Some(material) = materials.names.get(&mesh.express_id).cloned().or(styled) {
-                props.insert("Material".into(), material);
-            }
-            if let Some((name, layers)) = materials.layers.get(&mesh.express_id) {
-                // as a modelled element says them: each material and its thickness in millimetres
-                let said: Vec<String> = layers.iter().map(|(material, thickness)| format!("{material} {}", bim_library::millimetres(*thickness, bim_library::Lang::En))).collect();
-                props.insert("Layers".into(), said.join(", "));
-                if let Some(name) = name {
-                    props.insert("Type".into(), name.clone());
-                }
-            }
-            for (key, value) in frames.get(&mesh.express_id).into_iter().flatten() {
-                props.entry(key.clone()).or_insert_with(|| value.clone());
-            }
-            layer.props.push((id, serde_json::to_string(&props).map_err(|e| format!("IFC properties: {e}"))?));
+            layers.insert(key, layer);
         }
         // the curves of annotations (IfcAnnotation: Rhino's curves, dimensions and leaders, plan
         // symbols): lines of their element, beside its triangles where it has them
         let with_props: BTreeSet<u64> = layers.values().flat_map(|l| l.props.iter().map(|p| p.0)).collect();
-        for curve in annotation_curves(header, result.metadata.length_unit_scale.unwrap_or(1.0)) {
+        for curve in curves {
             let name = curve.layer.clone().filter(|s| !s.is_empty()).unwrap_or_else(|| "IfcAnnotation".to_string());
             let layer = layers.entry((None, name.clone())).or_insert_with(|| Layer { name, color: [0.15, 0.15, 0.15], colors: Some(Vec::new()), ..Layer::default() });
             let rgba = curve.color.unwrap_or([38, 38, 38, 255]);
@@ -226,10 +384,9 @@ impl IfcLoader {
             for layer in layers.values_mut() { layer.hidden = false; }
         }
         // the storeys, in the frame of the meshes: above the building's placement, less the anchor
-        let scale = result.metadata.length_unit_scale.unwrap_or(1.0);
         let building_z = result.building_transform.as_ref().and_then(|m| m.get(14)).copied().unwrap_or(0.0);
         let mut spatial = ProjectData::default();
-        storeys(header, scale, building_z - anchor[2], &mut spatial);
+        storeys(building_z - anchor[2], &mut spatial);
         let mut levels = std::mem::take(&mut spatial.levels);
         levels.sort_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
         levels.dedup();
@@ -237,13 +394,12 @@ impl IfcLoader {
         let zero = building_z - anchor[2];
         let ground = levels.iter().map(|l| l.1 as f64).min_by(|a, b| (a - zero).abs().total_cmp(&(b - zero).abs())).unwrap_or(zero);
         let to_scene = |p: [f64; 3]| [(p[0] - anchor[0]) as f32, (p[1] - anchor[1]) as f32, ground as f32];
-        let mut grids: Vec<GridLine> = grid_lines(header, scale).into_iter().map(|(name, a, b, rise)| GridLine { name, a: to_scene(a), b: to_scene(b), rise: rise as f32, bare: [false; 2] }).collect();
+        let mut grids: Vec<GridLine> = grids.into_iter().map(|(name, a, b, rise)| GridLine { name, a: to_scene(a), b: to_scene(b), rise: rise as f32, bare: [false; 2] }).collect();
         // one grid per storey (as Revit writes them) is the same grid: once, to the millimetre
         let mut seen = std::collections::HashSet::new();
         let mm = |p: [f32; 3]| [(p[0] * 1000.0).round() as i64, (p[1] * 1000.0).round() as i64];
         grids.retain(|g| seen.insert((g.name.clone(), mm(g.a), mm(g.b))));
         grids.sort_by(|a, b| a.name.cmp(&b.name));
-        let located = georeference(header, scale);
         let mut project = ProjectData {
             levels,
             grids,
@@ -260,12 +416,11 @@ impl IfcLoader {
             ],
             ..ProjectData::default()
         };
-        let facts = super::ifc_facts::IfcFacts::read(header, scale);
         project.facts = (!facts.is_empty()).then(|| std::sync::Arc::new(facts));
         project.level_branches = spatial.level_branches;
         project.spatial_containment = spatial.spatial_containment;
         project.info.extend(located);
-        project.info.extend(placement_info(header, scale));
+        project.info.extend(placed);
         // the anchor subtracted above: it places this model when models are combined
         let origin = Some(glam::DVec3::from_array(anchor));
         Ok(Loaded { structural: Vec::new(), origin, layers: layers.into_values().collect(), views: Vec::new(), project })
@@ -287,11 +442,12 @@ pub fn unzip_ifc(data: &[u8]) -> Result<Vec<u8>, String> {
 
 /// The building storeys in file order: name (else long name) and elevation in metres above the
 /// building (`Elevation`, else the Z of the storey's own placement, which is relative to the
-/// building as `Elevation` is).
-fn storeys(content: &[u8], scale: f64, zero: f64, project: &mut ProjectData) {
-    use ifc_lite_core::{decode_ifc_string, EntityDecoder, EntityScanner};
-    let mut scanner = EntityScanner::new(content);
-    let mut decoder = EntityDecoder::new(content);
+/// building as `Elevation` is). What it gives puts them in the project, once the shapes are made
+/// and tell where the building's `zero` lies.
+fn storeys(step: Step, scale: f64) -> Box<dyn FnOnce(f64, &mut ProjectData) + Send> {
+    use ifc_lite_core::decode_ifc_string;
+    let mut scanner = step.scanner();
+    let mut decoder = step.decoder();
     let mut sites = BTreeMap::new();
     let mut buildings = BTreeMap::new();
     let mut parents = BTreeMap::new();
@@ -299,7 +455,7 @@ fn storeys(content: &[u8], scale: f64, zero: f64, project: &mut ProjectData) {
     let mut levels = Vec::new();
     while let Some((id, keyword, start, end)) = scanner.next_entity() {
         if keyword.eq_ignore_ascii_case("IFCRELAGGREGATES") || keyword.eq_ignore_ascii_case("IFCRELCONTAINEDINSPATIALSTRUCTURE") {
-            let Ok(rel) = decoder.decode_at(start,end) else { continue };
+            let Ok(rel) = decoder.decode_at_uncached(start,end) else { continue };
             if keyword.eq_ignore_ascii_case("IFCRELAGGREGATES") {
                 if let Some(parent) = rel.get_ref(4) {
                     for child in rel.get_refs(5).unwrap_or_default() { parents.insert(child,parent); }
@@ -311,7 +467,7 @@ fn storeys(content: &[u8], scale: f64, zero: f64, project: &mut ProjectData) {
         }
         let site = keyword.eq_ignore_ascii_case("IFCSITE");
         if site || keyword.eq_ignore_ascii_case("IFCBUILDING") {
-            let Ok(node) = decoder.decode_at(start,end) else { continue };
+            let Ok(node) = decoder.decode_at_uncached(start,end) else { continue };
             let name = node.get_string(2).map(|s| decode_ifc_string(s).trim().to_string()).filter(|s| !s.is_empty())
                 .unwrap_or_else(|| format!("{} #{id}",if site {"Site"} else {"Building"}));
             let path = crate::document::uuid(&format!("spatial/{id}/{}",node.get_string(0).unwrap_or_default()));
@@ -321,28 +477,31 @@ fn storeys(content: &[u8], scale: f64, zero: f64, project: &mut ProjectData) {
         if !keyword.eq_ignore_ascii_case("IFCBUILDINGSTOREY") {
             continue;
         }
-        let Ok(storey) = decoder.decode_at(start, end) else { continue };
+        let Ok(storey) = decoder.decode_at_uncached(start, end) else { continue };
         let text = |i: usize| storey.get_string(i).map(|s| decode_ifc_string(s).trim().to_string()).filter(|s| !s.is_empty());
         let name = text(2).or_else(|| text(7)).unwrap_or_else(|| format!("Storey #{id}"));
         let z = storey.get_float(9).or_else(|| placement_z(&mut decoder, storey.get_ref(5)?));
         if let Some(z) = z.map(|z| z * scale).filter(|z| z.is_finite()) {
             let path = crate::document::uuid(&format!("storey/{id}/{}",storey.get_string(0).unwrap_or_default()));
-            levels.push((id,path,name,(z+zero) as f32));
+            levels.push((id,path,name,z));
         }
     }
-    let mut paths = BTreeMap::new();
-    for (id,path,name,elevation) in levels {
-        let building = parents.get(&id).and_then(|b| buildings.get(b)).cloned();
-        let site = parents.get(&id).and_then(|b| sites.get(b).or_else(|| parents.get(b).and_then(|s| sites.get(s)))).cloned();
-        project.levels.push((name.clone(),elevation));
-        paths.insert(id,path.clone());
-        project.level_branches.insert(path,crate::model::LevelBranch {site,building,name,elevation});
-    }
-    for (owner,items) in contents {
-        if let Some(path) = paths.get(&owner) {
-            for id in items { project.spatial_containment.insert(id.to_string(),path.clone()); }
+    Box::new(move |zero: f64, project: &mut ProjectData| {
+        let mut paths = BTreeMap::new();
+        for (id,path,name,z) in levels {
+            let elevation = (z+zero) as f32;
+            let building = parents.get(&id).and_then(|b| buildings.get(b)).cloned();
+            let site = parents.get(&id).and_then(|b| sites.get(b).or_else(|| parents.get(b).and_then(|s| sites.get(s)))).cloned();
+            project.levels.push((name.clone(),elevation));
+            paths.insert(id,path.clone());
+            project.level_branches.insert(path,crate::model::LevelBranch {site,building,name,elevation});
         }
-    }
+        for (owner,items) in contents {
+            if let Some(path) = paths.get(&owner) {
+                for id in items { project.spatial_containment.insert(id.to_string(),path.clone()); }
+            }
+        }
+    })
 }
 
 /// Where the file says its model lies on the map, as project information: the map conversion
@@ -350,15 +509,16 @@ fn storeys(content: &[u8], scale: f64, zero: f64, project: &mut ProjectData) {
 /// is turned from east) with the name of its coordinate system (`IfcProjectedCRS`), and the
 /// latitude and longitude of the site (`IfcSite`, degrees). For the Dutch national grid
 /// (EPSG:28992) the latitude and longitude of the map conversion are worked out as well.
-fn georeference(content: &[u8], scale: f64) -> Vec<(String, String)> {
-    use ifc_lite_core::{decode_ifc_string, EntityDecoder, EntityScanner};
-    let mut scanner = EntityScanner::new(content);
-    let mut decoder = EntityDecoder::new(content);
+fn georeference<'a>(step: impl Into<Step<'a>>, scale: f64) -> Vec<(String, String)> {
+    use ifc_lite_core::decode_ifc_string;
+    let step = step.into();
+    let mut scanner = step.scanner();
+    let mut decoder = step.decoder();
     let mut out = Vec::new();
     let (mut conversion, mut site, mut reference) = (false, false, false);
     while let Some((_, keyword, start, end)) = scanner.next_entity() {
         if keyword.eq_ignore_ascii_case("IFCMAPCONVERSION") && !conversion {
-            let Ok(map) = decoder.decode_at(start, end) else { continue };
+            let Ok(map) = decoder.decode_at_uncached(start, end) else { continue };
             let (Some(east), Some(north)) = (map.get_float(2), map.get_float(3)) else { continue };
             conversion = true;
             // the map unit is the file's length unit unless the system names its own
@@ -378,7 +538,7 @@ fn georeference(content: &[u8], scale: f64) -> Vec<(String, String)> {
                 out.push(("Georeference latitude, longitude".into(), format!("{lat:.6}, {lon:.6}")));
             }
         } else if keyword.eq_ignore_ascii_case("IFCSITE") && !site {
-            let Ok(entity) = decoder.decode_at(start, end) else { continue };
+            let Ok(entity) = decoder.decode_at_uncached(start, end) else { continue };
             // degrees, minutes, seconds and millionths of a second
             let angle = |i: usize| {
                 let parts: Vec<f64> = entity.get_list(i)?.iter().filter_map(|v| v.as_float().or_else(|| v.as_int().map(|n| n as f64))).collect();
@@ -442,37 +602,48 @@ struct AnnotationCurves {
 /// At most this many points of annotation curves are read from a file.
 const MAX_CURVE_POINTS: usize = 10_000_000;
 
-fn annotation_curves(content: &[u8], scale: f64) -> Vec<AnnotationCurves> {
-    use ifc_lite_core::{decode_ifc_string, EntityDecoder, EntityScanner, IfcType};
-    let mut scanner = EntityScanner::new(content);
-    let mut decoder = EntityDecoder::new(content);
+fn annotation_curves<'a>(step: impl Into<Step<'a>>, scale: f64) -> Vec<AnnotationCurves> {
+    use ifc_lite_core::{decode_ifc_string, IfcType};
+    let step = step.into();
+    let mut scanner = step.scanner();
+    let mut decoder = step.decoder();
+    let (mut assigned, mut styled, mut annotations) = (Vec::new(), Vec::new(), Vec::new());
+    while let Some((id, keyword, start, end)) = scanner.next_entity() {
+        if keyword.eq_ignore_ascii_case("IFCPRESENTATIONLAYERASSIGNMENT") {
+            assigned.push((start, end));
+        } else if keyword.eq_ignore_ascii_case("IFCSTYLEDITEM") {
+            styled.push((start, end));
+        } else if keyword.eq_ignore_ascii_case("IFCANNOTATION") {
+            annotations.push((id, start, end));
+        }
+    }
+    // a file without annotations has no use for the colour of every shape in it
+    if annotations.is_empty() {
+        return Vec::new();
+    }
     // first the presentation layers and curve colours, by the representations and items
     let mut layer_of = std::collections::HashMap::<u32, String>::new();
     let mut color_of = std::collections::HashMap::<u32, [u8; 4]>::new();
-    let mut annotations = Vec::new();
-    while let Some((id, keyword, start, end)) = scanner.next_entity() {
-        if keyword.eq_ignore_ascii_case("IFCPRESENTATIONLAYERASSIGNMENT") {
-            let Ok(e) = decoder.decode_at(start, end) else { continue };
-            let name = e.get_string(0).map(|s| decode_ifc_string(s).to_string()).unwrap_or_default();
-            for item in e.get_refs(2).unwrap_or_default() {
-                layer_of.insert(item, name.clone());
+    for (start, end) in assigned {
+        let Ok(e) = decoder.decode_at_uncached(start, end) else { continue };
+        let name = e.get_string(0).map(|s| decode_ifc_string(s).to_string()).unwrap_or_default();
+        for item in e.get_refs(2).unwrap_or_default() {
+            layer_of.insert(item, name.clone());
+        }
+    }
+    for (start, end) in styled {
+        let Ok(e) = decoder.decode_at_uncached(start, end) else { continue };
+        let Some(item) = e.get_ref(0) else { continue };
+        for style in e.get_refs(1).unwrap_or_default() {
+            if let Some(c) = curve_colour(&mut decoder, style) {
+                color_of.insert(item, c);
             }
-        } else if keyword.eq_ignore_ascii_case("IFCSTYLEDITEM") {
-            let Ok(e) = decoder.decode_at(start, end) else { continue };
-            let Some(item) = e.get_ref(0) else { continue };
-            for style in e.get_refs(1).unwrap_or_default() {
-                if let Some(c) = curve_colour(&mut decoder, style) {
-                    color_of.insert(item, c);
-                }
-            }
-        } else if keyword.eq_ignore_ascii_case("IFCANNOTATION") {
-            annotations.push((id, start, end));
         }
     }
     let mut out = Vec::new();
     let mut budget = MAX_CURVE_POINTS;
     for (id, start, end) in annotations {
-        let Ok(a) = decoder.decode_at(start, end) else { continue };
+        let Ok(a) = decoder.decode_at_uncached(start, end) else { continue };
         let placement = match ifc_lite_geometry::placement::resolve_object_placement(&a, &mut decoder) {
             Ok(Some(m)) => glam::DMat4::from_cols_slice(m.as_slice()),
             Ok(None) => glam::DMat4::IDENTITY,
@@ -540,16 +711,17 @@ fn curve_colour(decoder: &mut ifc_lite_core::EntityDecoder, style: u32) -> Optio
     }
 }
 
-fn grid_lines(content: &[u8], scale: f64) -> Vec<(String, [f64; 3], [f64; 3], f64)> {
-    use ifc_lite_core::{decode_ifc_string, EntityDecoder, EntityScanner};
-    let mut scanner = EntityScanner::new(content);
-    let mut decoder = EntityDecoder::new(content);
+fn grid_lines<'a>(step: impl Into<Step<'a>>, scale: f64) -> Vec<(String, [f64; 3], [f64; 3], f64)> {
+    use ifc_lite_core::decode_ifc_string;
+    let step = step.into();
+    let mut scanner = step.scanner();
+    let mut decoder = step.decoder();
     let mut out = Vec::new();
     while let Some((_, keyword, start, end)) = scanner.next_entity() {
         if !keyword.eq_ignore_ascii_case("IFCGRID") {
             continue;
         }
-        let Ok(grid) = decoder.decode_at(start, end) else { continue };
+        let Ok(grid) = decoder.decode_at_uncached(start, end) else { continue };
         let placement = match ifc_lite_geometry::placement::resolve_object_placement(&grid, &mut decoder) {
             Ok(Some(m)) => glam::DMat4::from_cols_slice(m.as_slice()),
             Ok(None) => glam::DMat4::IDENTITY,
@@ -646,10 +818,12 @@ fn assigned_names(decoder: &mut ifc_lite_core::EntityDecoder, id: u32) -> Option
     (!names.is_empty()).then(|| names.into_iter().collect::<Vec<_>>().join(", "))
 }
 
-fn element_properties(content: &[u8], scale: f64) -> ElementProperties {
-    use ifc_lite_core::{decode_ifc_string, EntityDecoder, EntityScanner};
-    let mut scanner = EntityScanner::new(content);
-    let mut decoder = EntityDecoder::new(content);
+fn element_properties<'a>(step: impl Into<Step<'a>>, scale: f64) -> ElementProperties {
+    use ifc_lite_core::decode_ifc_string;
+    let step = step.into();
+    let content = step.content;
+    let mut scanner = step.scanner();
+    let mut decoder = step.decoder();
     let mut out = ElementProperties::default();
     let mut types = Vec::new();
     // The classification rules need these attributes even when the tessellator
@@ -667,7 +841,7 @@ fn element_properties(content: &[u8], scale: f64) -> ElementProperties {
             continue;
         }
         if keyword.eq_ignore_ascii_case("IFCSLAB") || keyword.eq_ignore_ascii_case("IFCSLABSTANDARDCASE") {
-            if let Ok(slab) = decoder.decode_at(start, end) {
+            if let Ok(slab) = decoder.decode_at_uncached(start, end) {
                 if let Some(kind) = slab.get_enum(8) {
                     out.slab_type.insert(id, kind.trim_matches('.').to_ascii_uppercase());
                 }
@@ -676,7 +850,7 @@ fn element_properties(content: &[u8], scale: f64) -> ElementProperties {
         }
         if keyword.eq_ignore_ascii_case("IFCPROPERTYSINGLEVALUE") {
             if content[start..end].windows(10).any(|s| s.eq_ignore_ascii_case(b"IsExternal")) {
-                if let Ok(prop) = decoder.decode_at(start, end) {
+                if let Ok(prop) = decoder.decode_at_uncached(start, end) {
                     if prop.get_string(0).is_some_and(|s| s.eq_ignore_ascii_case("IsExternal")) {
                         if let Some(value) = prop.get_bool(2) {
                             flags.insert(id, value);
@@ -695,7 +869,7 @@ fn element_properties(content: &[u8], scale: f64) -> ElementProperties {
             continue;
         }
         if keyword.eq_ignore_ascii_case("IFCRELDEFINESBYTYPE") {
-            if let Ok(rel) = decoder.decode_at(start, end) {
+            if let Ok(rel) = decoder.decode_at_uncached(start, end) {
                 if let (Some(ty), Some(ids)) = (rel.get_ref(5), rel.get_refs(4)) {
                     types.extend(ids.into_iter().map(|id| (id, ty)));
                 }
@@ -705,7 +879,7 @@ fn element_properties(content: &[u8], scale: f64) -> ElementProperties {
         if !keyword.eq_ignore_ascii_case("IFCRELASSOCIATESMATERIAL") {
             continue;
         }
-        let Ok(relation) = decoder.decode_at(start, end) else { continue };
+        let Ok(relation) = decoder.decode_at_uncached(start, end) else { continue };
         let Some(material) = relation.get_ref(5) else { continue };
         if let Some(name) = assigned_names(&mut decoder, material).filter(|s| !s.is_empty()) {
             for id in relation.get_refs(4).unwrap_or_default() { out.names.insert(id, name.clone()); }
@@ -730,13 +904,13 @@ fn element_properties(content: &[u8], scale: f64) -> ElementProperties {
     if !flags.is_empty() {
         let mut external = BTreeMap::new();
         for (id, start, end) in sets {
-            let Ok(set) = decoder.decode_at(start, end) else { continue };
+            let Ok(set) = decoder.decode_at_uncached(start, end) else { continue };
             if let Some(value) = set.get_refs(4).unwrap_or_default().iter().find_map(|k| flags.get(k)) {
                 external.insert(id, *value);
             }
         }
         for (start, end) in assignments {
-            let Ok(rel) = decoder.decode_at(start, end) else { continue };
+            let Ok(rel) = decoder.decode_at_uncached(start, end) else { continue };
             if let Some(value) = rel.get_ref(5).and_then(|k| external.get(&k)) {
                 for id in rel.get_refs(4).unwrap_or_default() {
                     out.external.insert(id, *value);
@@ -783,21 +957,21 @@ pub const TRUE_NORTH_KEY: &str = "IFC true north (degrees)";
 /// place of the site in metres, including rotations in its parent placement chain, and the
 /// angle of true north (`IfcGeometricRepresentationContext`, degrees anticlockwise from the
 /// y axis). They tell which coordinate base a model is best placed by.
-fn placement_info(content: &[u8], scale: f64) -> Vec<(String, String)> {
-    use ifc_lite_core::{EntityDecoder, EntityScanner};
-    let mut scanner = EntityScanner::new(content);
-    let mut decoder = EntityDecoder::new(content);
+fn placement_info<'a>(step: impl Into<Step<'a>>, scale: f64) -> Vec<(String, String)> {
+    let step = step.into();
+    let mut scanner = step.scanner();
+    let mut decoder = step.decoder();
     let mut out = Vec::new();
     let (mut site, mut north) = (false, false);
     while let Some((_, keyword, start, end)) = scanner.next_entity() {
         if keyword.eq_ignore_ascii_case("IFCSITE") && !site {
-            let Ok(entity) = decoder.decode_at(start, end) else { continue };
+            let Ok(entity) = decoder.decode_at_uncached(start, end) else { continue };
             let Ok(Some(transform)) = ifc_lite_geometry::placement::resolve_object_placement(&entity, &mut decoder) else { continue };
             let at = glam::DMat4::from_cols_slice(transform.as_slice()).w_axis;
             site = true;
             out.push((SITE_PLACEMENT_KEY.into(), format!("{}, {}, {}", at[0] * scale, at[1] * scale, at[2] * scale)));
         } else if keyword.eq_ignore_ascii_case("IFCGEOMETRICREPRESENTATIONCONTEXT") && !north {
-            let Ok(context) = decoder.decode_at(start, end) else { continue };
+            let Ok(context) = decoder.decode_at_uncached(start, end) else { continue };
             let Some(direction) = context.get_ref(5).and_then(|d| decoder.decode_by_id(d).ok()) else { continue };
             let ratios: Vec<f64> = direction.get_list(0).map(|l| l.iter().filter_map(|v| v.as_float().or_else(|| v.as_int().map(|n| n as f64))).collect()).unwrap_or_default();
             if let [x, y, ..] = ratios[..] {
@@ -1096,6 +1270,67 @@ END-ISO-10303-21;"#;
         }
         let props = model.props.get(&18).expect("pickable IFC wall");
         assert!(props.contains("Extruded wall") && props.contains("IfcWall"), "{props}");
+    }
+
+    /// `count` walls of 1 x 0.2 x 3 m, one every 2 m, each with a mark of its own.
+    fn row_of_walls(count: usize) -> Vec<u8> {
+        let mut step = String::from("ISO-10303-21;
+HEADER;
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCCARTESIANPOINT((0.,0.,0.));
+#4=IFCAXIS2PLACEMENT3D(#1,$,$);
+#2=IFCDIRECTION((0.,0.,1.));
+#5=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#4,$);
+#6=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#7=IFCUNITASSIGNMENT((#6));
+#8=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',$,'Row',$,$,$,$,(#5),#7);
+#9=IFCCARTESIANPOINT((0.,0.));
+#10=IFCAXIS2PLACEMENT2D(#9,$);
+#11=IFCRECTANGLEPROFILEDEF(.AREA.,$,#10,1.,0.2);
+#12=IFCEXTRUDEDAREASOLID(#11,#4,#2,3.);
+#13=IFCSHAPEREPRESENTATION(#5,'Body','SweptSolid',(#12));
+#14=IFCPRODUCTDEFINITIONSHAPE($,$,(#13));
+#15=IFCPROPERTYSINGLEVALUE('IsExternal',$,IFCBOOLEAN(.T.),$);
+#16=IFCPROPERTYSET('0set',$,'Pset_WallCommon',$,(#15));
+");
+        for k in 0..count {
+            let id = 100 + 10 * k;
+            step += &format!("#{id}=IFCCARTESIANPOINT(({}.,0.,0.));\n#{}=IFCAXIS2PLACEMENT3D(#{id},$,$);\n#{}=IFCLOCALPLACEMENT($,#{});\n#{}=IFCWALL('wall{k:018}',$,'W{k}',$,$,#{},#14,'{k}',.NOTDEFINED.);\n#{}=IFCRELDEFINESBYPROPERTIES('rel{k:019}',$,$,$,(#{}),#16);\n",
+                2 * k, id + 1, id + 2, id + 1, id + 3, id + 2, id + 4, id + 3);
+        }
+        (step + "ENDSEC;\nEND-ISO-10303-21;\n").into_bytes()
+    }
+
+    #[test]
+    fn more_elements_than_a_batch_come_in_whole_and_in_the_order_of_the_file() {
+        let count = 2 * BATCH + 100;
+        let source = Source::Bytes { name: "row.ifc".into(), data: Arc::new(row_of_walls(count)) };
+        let progress = Progress::default();
+        let loaded = IfcLoader.load_with(&source, &progress).expect("the walls");
+        assert_eq!(progress.part(), Some(1.0), "the bar goes with the elements");
+        let [layer] = &loaded.layers[..] else { panic!("{} layers", loaded.layers.len()) };
+        assert_eq!(layer.elements.len(), count);
+        assert_eq!(layer.triangle_count(), 12 * count);
+        assert_eq!(layer.props.len(), count);
+        let anchor = loaded.origin.unwrap().x as f32;
+        for (k, ((id, first, _), (of, props))) in layer.elements.iter().zip(&layer.props).enumerate() {
+            assert_eq!((*id, *of), (103 + 10 * k as u64, 103 + 10 * k as u64));
+            assert!(props.contains(&format!("\"W{k}\"")) && props.contains("\"IsExternal\":\"true\""), "{props}");
+            // the triangles of the range are its own: within half a metre of where it stands
+            let corner = layer.indices[*first as usize] as usize;
+            let x = layer.positions[3 * corner] + anchor;
+            assert!((x - 2.0 * k as f32).abs() < 0.51, "element {k} at {x}");
+        }
+    }
+
+    #[test]
+    fn a_cancelled_file_gives_no_part_of_it() {
+        let source = Source::Bytes { name: "row.ifc".into(), data: Arc::new(row_of_walls(10)) };
+        let progress = Progress::default();
+        assert!(progress.cancel());
+        assert_eq!(IfcLoader.load_with(&source, &progress).err().as_deref(), Some(crate::loaders::CANCELLED));
     }
 
     /// A building placed 10 m up its site with two storeys: the ground floor without an

@@ -98,6 +98,34 @@ pub impl App {
         Some(edges_task(model, layers))
     }
 
+    /// The last of the files opened together did not open: those read before it are in the scene
+    /// yet to be built.
+    fn last_answered(&mut self) -> Task<Message> {
+        self.adding_model = false;
+        if std::mem::take(&mut self.scene_stale) {
+            self.rebuild_scene();
+        }
+        self.opening_done()
+    }
+
+    /// The files opened together have all answered: what follows once they are in.
+    fn opening_done(&mut self) -> Task<Message> {
+        let opened = self.settle_together();
+        self.remote_loaded();
+        if !opened {
+            return self.shot_after_delay();
+        }
+        self.open_window_drawing();
+        // the register of the project folder, so the elements say which documents are about them
+        let register = self.docs_register();
+        // what the Pointcloud product reads of a cloud when it is in
+        #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+        let cloud = self.cloud_loaded();
+        #[cfg(not(all(feature = "pointcloud", not(target_arch = "wasm32"))))]
+        let cloud = Task::none();
+        Task::batch([self.compute_schedules(), self.shot_after_delay(), register, cloud])
+    }
+
     fn handle(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::OpenDialog => return pick_model_task(false),
@@ -140,19 +168,26 @@ pub impl App {
                 return self.open(loaders::Source::File(path), add);
             }
             Message::Loaded(Ok(model)) => {
+                // no room for the scene with this file in it: it is left out, as one that does not
+                // read, where the copy would end the program
+                if self.adding_model && self.replacing.is_none() {
+                    if let Some(short) = suite_domain::memory::shortage(self.scene_bytes_with(&model)) {
+                        let why = loaders::no_room(&model.file_name(), short);
+                        return self.handle(Message::Loaded(Err(why)));
+                    }
+                }
                 let drawings = self.read_drawings(&model);
                 let (mut stack, restack) = std::mem::take(&mut self.loading_stack);
                 if self.independent_links || !stack.last().is_some_and(loaders::composes) {
                     stack.clear();
                 }
                 let id = model.id;
+                self.opened_together.0 += 1;
                 // more files wait to be added: this one joins the models, and the scene is built
                 // once, after the last
-                if self.adding_model && !restack && !self.add_queue.is_empty() && self.model.is_some() {
+                if self.adding_model && !restack && self.replacing.is_none() && !self.add_queue.is_empty() && self.model.is_some() {
                     self.add_model_later(model);
-                    let next = self.add_queue.remove(0);
-                    self.status = Status::Loaded(String::new());
-                    return Task::batch([drawings, self.open(next, true)]);
+                    return Task::batch([drawings, self.open_next(true)]);
                 }
                 self.scene_stale = false;
                 if restack {
@@ -168,41 +203,41 @@ pub impl App {
                 self.adding_model = false;
                 // the first of several is in: the others are added after it
                 if !self.add_queue.is_empty() {
-                    let next = self.add_queue.remove(0);
-                    return Task::batch([drawings, self.open(next, true)]);
+                    return Task::batch([drawings, self.open_next(true)]);
                 }
-                self.settle_project();
-                self.remote_loaded();
-                self.open_window_drawing();
-                // the register of the project folder, so the elements say which documents are about them
-                let register = self.docs_register();
-                // what the Pointcloud product reads of a cloud when it is in
-                #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
-                let cloud = self.cloud_loaded();
-                #[cfg(not(all(feature = "pointcloud", not(target_arch = "wasm32"))))]
-                let cloud = Task::none();
-                return Task::batch([drawings, self.compute_schedules(), self.shot_after_delay(), register, cloud]);
+                return Task::batch([drawings, self.opening_done()]);
             }
             Message::Loaded(Err(e)) => {
-                // a new revision that does not read leaves the model it was for as it is
-                self.replacing = None;
                 // one of several files does not read: the others still come
-                if self.adding_model && !self.add_queue.is_empty() {
-                    eprintln!("not added: {e}");
-                    let next = self.add_queue.remove(0);
-                    self.status = Status::Loaded(String::new());
-                    return self.open(next, true);
+                if let Some(next) = self.not_opened(e) {
+                    return next;
                 }
-                if std::mem::take(&mut self.scene_stale) {
-                    self.rebuild_scene();
+                return self.last_answered();
+            }
+            Message::CancelLoad => {
+                // an answer that is on its way is not held back: the file is read
+                if !matches!(&self.status, Status::Loading { progress, .. } if progress.cancel()) {
+                    return Task::none();
                 }
-                // the last file of a project did not read: the others are set up as it had them
-                self.settle_project();
-                self.adding_model = false;
-                self.loading_stack = (Vec::new(), false);
-                self.status = Status::Error(e);
-                self.remote_loaded();
-                return self.shot_after_delay();
+                let project = self.project_opening.is_some();
+                let waiting = std::mem::take(&mut self.add_queue);
+                let _ = self.not_opened(loaders::CANCELLED.into());
+                self.opened_together.1.extend(waiting.iter().map(|file| (file.name(), loaders::CANCELLED.to_string())));
+                self.placing_added.clear();
+                self.hiding_added.clear();
+                let (opened, left) = (self.opened_together.0, self.opened_together.1.len());
+                let task = self.last_answered();
+                // (a project says which of its files are not there, as Save may not lose them)
+                if opened == 0 || !project {
+                    let l = crate::app::generated_language();
+                    self.status = Status::Loaded(if opened == 0 {
+                        l.text("Openen geannuleerd", "Opening cancelled").into()
+                    } else {
+                        l.text("Openen geannuleerd: {count} van de {all} bestanden zijn geopend", "Opening cancelled: {count} of the {all} files are open")
+                            .replace("{count}", &opened.to_string()).replace("{all}", &(opened + left).to_string())
+                    });
+                }
+                return task;
             }
             Message::Remote(call) => return self.remote_with_crew(call),
             Message::Crew(message) => return self.crew_update(message),

@@ -1,6 +1,8 @@
 //! The neutral scene model every loader produces: Z-up, metres (or file units), one
 //! triangle mesh or point cloud per layer.
 
+use super::units::FastHashMap;
+use bim_projection::parallel;
 use crate::structural::display::StructuralDisplay;
 use crate::structural::{StructuralIndex, StructuralItem, StructuralPart};
 use glam::DVec3;
@@ -119,9 +121,36 @@ impl SplatData {
     }
 }
 
+/// So many vertices and indices a thread of its own is worth, making layers ready.
+const LAYERS_AT_ONCE: usize = 100_000;
+
 impl Layer {
     pub fn vertex_count(&self) -> usize {
         self.positions.len() / 3
+    }
+
+    /// How much work it is to go through: its vertices and its indices.
+    fn length(&self) -> usize {
+        self.vertex_count() + self.indices.len()
+    }
+
+    /// Gives back what its lists hold beyond their contents: a list that grew by doubling, as
+    /// those of a reader do, holds up to twice what is in it.
+    fn let_go_of_spare_room(&mut self) {
+        fn fit<T>(list: &mut Vec<T>) {
+            if list.capacity() > list.len() + list.len() / 16 {
+                list.shrink_to_fit();
+            }
+        }
+        fit(&mut self.positions);
+        fit(&mut self.normals);
+        fit(&mut self.indices);
+        fit(&mut self.elements);
+        fit(&mut self.lines);
+        fit(&mut self.line_elements);
+        if let Some(colors) = &mut self.colors {
+            fit(colors);
+        }
     }
 
     pub fn triangle_count(&self) -> usize {
@@ -233,6 +262,7 @@ pub struct ElementKey {
 
 #[path = "shared_layers.rs"]
 mod shared_layers;
+use shared_layers::SharedLayer;
 pub use shared_layers::{Layers, Ready};
 
 /// Labelled property strings for the last edit of a federated project.
@@ -245,7 +275,33 @@ struct FileProperties {
     placed: shared_layers::Placed,
     name: String,
     label: Option<(String, String)>,
-    entries: HashMap<u64, (String, String)>,
+    entries: HashMap<u64, Labelled>,
+}
+
+/// The properties of an element with the name of its file in them, and what they were made from.
+#[derive(Debug, Clone)]
+struct Labelled {
+    text: String,
+    /// What it was made from, where that is not simply the start of `text` and a brace.
+    raw: Option<String>,
+    /// How long that start is.
+    start: usize,
+}
+
+impl Labelled {
+    fn new(raw: &str, source: &str, label: Option<&(String, String)>) -> Self {
+        let made = Self { text: with_source(raw, source, label), raw: None, start: raw.len().saturating_sub(1) };
+        // (held once: what an element says is most of what a large model says)
+        if made.of(raw) { made } else { Self { raw: Some(raw.to_owned()), ..made } }
+    }
+
+    /// Whether it was made from `raw`.
+    fn of(&self, raw: &str) -> bool {
+        match &self.raw {
+            Some(old) => old == raw,
+            None => raw.len() == self.start + 1 && raw.ends_with('}') && self.text.as_bytes().get(..self.start) == Some(&raw.as_bytes()[..self.start]),
+        }
+    }
 }
 
 impl FileProperties {
@@ -257,8 +313,8 @@ impl FileProperties {
         }
         self.entries.retain(|id, _| model.props.contains_key(id));
         for (&id, raw) in &model.props {
-            if self.entries.get(&id).is_some_and(|(old,_)| old == raw) { continue; }
-            self.entries.insert(id, (raw.clone(), with_source(raw, source, label)));
+            if self.entries.get(&id).is_some_and(|old| old.of(raw)) { continue; }
+            self.entries.insert(id, Labelled::new(raw, source, label));
         }
     }
 }
@@ -1203,12 +1259,16 @@ impl Model {
         let reference = models.iter().find_map(|m| Some((m.origins.iter().find_map(|o| o.anchor)?, !m.structural.is_empty())));
         for (m, model) in models.iter().enumerate() {
             let source = model.file_name();
-            let sources: std::collections::BTreeSet<_> = model.props.keys().copied()
+            let mut sources: Vec<u64> = model.props.keys().copied()
                 .chain(model.layers.iter().flat_map(|layer| layer.elements.iter().map(|e| e.0)))
                 .chain(model.structural_index.element_ids()).collect();
+            sources.sort_unstable();
+            sources.dedup();
+            keys.reserve(sources.len());
+            ids.reserve(sources.len());
             // the first model keeps its own ids, the others follow after the highest JSON-safe id
             // so far, so no id changes when another model is added and the new ids stay compact
-            let remap: HashMap<_, _> = sources.into_iter().map(|id| {
+            let remap: FastHashMap<u64, u64> = sources.into_iter().map(|id| {
                 let mapped = if m == 0 { id } else {
                     model.project.source_ids.get(&id).copied()
                         .filter(|k| m == 1 && !keys.contains_key(k) && *k <= crate::structural::MAX_SAFE_ID)
@@ -1254,27 +1314,28 @@ impl Model {
             project.symbolised.extend(model.project.symbolised.iter().map(|&(l, first, count)| (first_layer + l, first, count)));
             let mut placed = properties.as_deref_mut().map(|cache| &mut cache.0[m].placed);
             if let Some(cache) = &mut placed { cache.set(&source, moved, turn, model.layers.len()); }
-            for (i, raw) in model.layers.0.iter().enumerate() {
-                let build = || {
-                    let mut layer = raw.data.as_ref().clone();
-                    layer.name = format!("{source} / {}", layer.name);
-                    for element in &mut layer.elements { element.0 = remap[&element.0]; }
-                    if let Some(((sin, cos), pivot)) = turn {
-                        turn_about(&mut layer.positions, &mut layer.normals, sin, cos, pivot);
-                        if let Some(splats) = &mut layer.splats {
-                            Arc::make_mut(splats).turn_z(sin as f32, cos as f32);
-                        }
+            // the layers were made ready with their own file: what is copied is as ready
+            let build = |raw: &SharedLayer| {
+                let mut layer = raw.data.as_ref().clone();
+                layer.name = format!("{source} / {}", layer.name);
+                for element in &mut layer.elements { element.0 = remap[&element.0]; }
+                if let Some(((sin, cos), pivot)) = turn {
+                    turn_about(&mut layer.positions, &mut layer.normals, sin, cos, pivot);
+                    if let Some(splats) = &mut layer.splats {
+                        Arc::make_mut(splats).turn_z(sin as f32, cos as f32);
                     }
-                    if let Some(t) = moved {
-                        translate(&mut layer.positions, t);
-                    }
-                    layer
-                };
-                layers.0.push(match &mut placed {
-                    Some(cache) => cache.layer(i, raw, &remap, build),
-                    None => build().into(),
-                });
-            }
+                }
+                if let Some(t) = moved {
+                    translate(&mut layer.positions, t);
+                }
+                let layer = SharedLayer::from(layer);
+                layer.bounds();
+                layer
+            };
+            let asked: Vec<_> = model.layers.0.iter().enumerate().map(|(i, raw)| (raw, placed.as_ref().and_then(|cache| cache.kept(i, raw, &remap)))).collect();
+            let shown = parallel::each(asked, |(raw, kept)| if kept.is_some() { 0 } else { raw.data.length() }, LAYERS_AT_ONCE, |(raw, kept)| kept.unwrap_or_else(|| build(raw)));
+            if let Some(cache) = placed { cache.keep(&model.layers.0, &shown); }
+            layers.0.extend(shown);
             for (id, wall) in &model.project.walls {
                 if let Some(mapped) = remap.get(id) {
                     let mut wall = wall.clone();
@@ -1301,9 +1362,13 @@ impl Model {
             if let Some(cache) = properties.as_deref_mut() {
                 let file = &mut cache.0[m];
                 file.update(model, &source, labels.get(m));
-                props.extend(file.entries.iter().map(|(id, (_, value))| (remap[id], value.clone())));
+                props.extend(file.entries.iter().map(|(id, said)| (remap[id], said.text.clone())));
             } else {
-                props.extend(model.props.iter().map(|(id, value)| (remap[&id], with_source(value, &source, labels.get(m)))));
+                let said: Vec<(&u64, &String)> = model.props.iter().collect();
+                props.reserve(said.len());
+                for part in parallel::stretches(&said, 2000, |part| part.iter().map(|(id, value)| (remap[*id], with_source(value, &source, labels.get(m)))).collect::<Vec<_>>()) {
+                    props.extend(part);
+                }
             }
             parts.extend(model.structural.iter().map(|part| part.renumbered(first_origin + part.model, |id| remap[&id])));
             let first_view = views.len();
@@ -1372,15 +1437,7 @@ impl Model {
         project.levels.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
         project.levels.dedup();
         let path = format!("{} models", models.len()).into();
-        let mut combined = if properties.is_some() {
-            Self::prepared(path, "Multiple models".into(), layers, HashMap::new())
-        } else {
-            // a layer of points that were all deleted stays, empty: the models count their layers
-            let mut own = HashMap::new();
-            let ready = layers.0.into_iter().map(|l| if l.data.points && l.data.positions.is_empty() { Ready(vec![l]) } else { Self::ready(Arc::unwrap_or_clone(l.data), &mut own) }).collect();
-            Self::of_ready(path, "Multiple models", ready, own)
-        };
-        combined.props = props;
+        let mut combined = Self::prepared(path, "Multiple models".into(), layers, props);
         combined.keys = keys;
         combined.ids = ids;
         combined.views = views;
@@ -1393,9 +1450,12 @@ impl Model {
     }
 
     /// Builds a model from layers: drops empty layers and computes the bounds.
-    pub fn new(path: PathBuf, format: impl Into<String>, layers: Vec<Layer>) -> Self {
-        let mut props = HashMap::new();
-        let layers = layers.into_iter().map(|l| Self::ready(l, &mut props)).collect();
+    pub fn new(path: PathBuf, format: impl Into<String>, mut layers: Vec<Layer>) -> Self {
+        let mut props = HashMap::with_capacity(layers.iter().map(|l| l.props.len()).sum());
+        for layer in &mut layers {
+            props.extend(std::mem::take(&mut layer.props));
+        }
+        let layers = parallel::each(layers, Layer::length, LAYERS_AT_ONCE, |layer| Self::ready(layer, &mut HashMap::new()));
         Self::of_ready(path, format, layers, props)
     }
 
@@ -1408,7 +1468,12 @@ impl Model {
         }
         unshare_element_vertices(&mut layer);
         let parts = if layer.points { split_points(layer, MAX_PART_POINTS) } else { split_layer(layer, MAX_PART_VERTICES, MAX_PART_TRIANGLES) };
-        Ready(parts.into_iter().map(Into::into).collect())
+        Ready(parts.into_iter().map(|mut layer| {
+            layer.let_go_of_spare_room();
+            let layer = SharedLayer::from(layer);
+            layer.bounds();
+            layer
+        }).collect())
     }
 
     /// A model of layers made ready before (see [`Model::ready`]), with the properties of their
@@ -1536,6 +1601,15 @@ impl Model {
 
     pub fn triangle_count(&self) -> usize {
         self.layers.iter().map(Layer::triangle_count).sum()
+    }
+
+    /// What a copy of its geometry and of what its elements say takes, in bytes.
+    pub fn bytes(&self) -> u64 {
+        let layers = self.layers.iter().map(|l| {
+            let floats = l.positions.len() + l.normals.len() + l.indices.len() + l.lines.len() + l.colors.as_ref().map_or(0, Vec::len);
+            4 * floats + std::mem::size_of_val(&l.elements[..]) + std::mem::size_of_val(&l.line_elements[..])
+        }).sum::<usize>();
+        (layers + self.props.values().map(String::len).sum::<usize>()) as u64
     }
 
     /// The points of the point cloud layers.
@@ -1871,7 +1945,7 @@ pub fn unshare_element_vertices(layer: &mut Layer) {
         return;
     }
     // the owner of every triangle: 1 + the element's number in the layer, 0 outside elements
-    let mut number: HashMap<u64, u32> = HashMap::new();
+    let mut number: FastHashMap<u64, u32> = FastHashMap::default();
     let mut owner_of_triangle = vec![0u32; layer.triangle_count()];
     for &(id, first, count) in &layer.elements {
         let next = number.len() as u32 + 1;
@@ -1883,7 +1957,7 @@ pub fn unshare_element_vertices(layer: &mut Layer) {
     }
     let n = layer.vertex_count();
     let mut owner_of_vertex = vec![u32::MAX; n];
-    let mut copies: HashMap<(u32, u32), u32> = HashMap::new();
+    let mut copies: FastHashMap<(u32, u32), u32> = FastHashMap::default();
     let Layer { positions, normals, colors, indices, .. } = layer;
     for (k, index) in indices.iter_mut().enumerate() {
         let (v, Some(&owner)) = (*index as usize, owner_of_triangle.get(k / 3)) else { break };
@@ -2073,6 +2147,90 @@ mod tests {
             assert_eq!(edited.layers[1].elements,fresh.layers[1].elements);
             assert_eq!(edited.bounds.max, fresh.bounds.max);
         }
+    }
+
+    #[test]
+    fn the_properties_of_an_edited_project_are_not_kept_beside_their_labelled_text() {
+        let label = ("Structure".to_string(), String::new());
+        for (raw, twice) in [(r#"{"Name":"wall"}"#, false), ("{}", false), (r#"{ "Discipline":"Fire" }"#, true), (r#"{"Name":"a"} "#, true), ("[1]", true), ("", false)] {
+            let said = Labelled::new(raw, "a.ifc", Some(&label));
+            assert_eq!(said.text, with_source(raw, "a.ifc", Some(&label)));
+            assert!(said.of(raw), "{raw}");
+            assert!(!twice || said.raw.is_some(), "{raw}");
+            assert!(twice || raw.is_empty() || said.raw.is_none(), "{raw}");
+            for other in [r#"{"Name":"walk"}"#, r#"{"Name":"wall","B":1}"#, r#"{"Name":"wall","SourceModel":"a.ifc"}"#, r#"{"Name":"wall"]"#, "{", "[2]"] {
+                assert!(!said.of(other), "{raw} is not {other}");
+            }
+        }
+    }
+
+    /// A model of `layers` layers of `count` squares each, every square an element.
+    fn squares(name: &str, layers: usize, count: usize) -> Arc<Model> {
+        let layers = (0..layers).map(|l| {
+            let mut layer = Layer { name: format!("Layer {l}"), ..Layer::default() };
+            for k in 0..count as u32 {
+                let (x, y) = (2.0 * k as f32, 5.0 * l as f32);
+                layer.positions.extend([x, y, 0.0, x + 1.0, y, 0.0, x + 1.0, y + 1.0, 0.0, x, y + 1.0, 0.0]);
+                layer.normals.extend([0.0, 0.0, 1.0].repeat(4));
+                layer.indices.extend([0, 1, 2, 0, 2, 3].map(|i| i + 4 * k));
+                let id = 8 * (l * count + k as usize) as u64 + 8;
+                layer.elements.push((id, 6 * k, 6));
+                layer.props.push((id, format!(r#"{{"Name":"{l}/{k}"}}"#)));
+            }
+            layer
+        }).collect();
+        Arc::new(Model::new(PathBuf::from(format!("{name}.ifc")), "IFC", layers))
+    }
+
+    #[test]
+    fn a_model_holds_no_more_room_than_its_geometry_takes() {
+        let model = squares("a", 3, 9000);
+        for layer in &model.layers {
+            for (held, used) in [(layer.positions.capacity(), layer.positions.len()), (layer.normals.capacity(), layer.normals.len()), (layer.indices.capacity(), layer.indices.len()), (layer.elements.capacity(), layer.elements.len())] {
+                assert!(held <= used + used / 16, "{held} held for {used}");
+            }
+        }
+    }
+
+    #[test]
+    fn many_layers_made_at_once_combine_in_their_order_and_place() {
+        // (enough for several threads)
+        let (a, b) = (squares("a", 12, 5000), squares("b", 7, 9000));
+        let m = Model::combine_moved(&[a.clone(), b.clone()], &[DVec3::ZERO, DVec3::new(0.0, 0.0, 3.0)]);
+        assert_eq!(m.layers.len(), 19);
+        assert_eq!(m.props.len(), 12 * 5000 + 7 * 9000);
+        for (l, (layer, bounds)) in m.layers.iter().zip(m.layers.bounds()).enumerate() {
+            let (model, from, up) = if l < 12 { (0, &a.layers[l], 0.0) } else { (1, &b.layers[l - 12], 3.0) };
+            assert_eq!(layer.name, format!("{} / {}", if model == 0 { "a.ifc" } else { "b.ifc" }, from.name));
+            assert_eq!(layer.indices, from.indices);
+            assert_eq!((bounds.min[2], bounds.max[2]), (up, up));
+            assert_eq!(bounds.max[0], 2.0 * (from.elements.len() - 1) as f32 + 1.0);
+            for (shown, own) in [(layer.elements[0], from.elements[0]), (*layer.elements.last().unwrap(), *from.elements.last().unwrap())] {
+                assert_eq!(m.element_key(shown.0), ElementKey { model, source: own.0 });
+                let said = &if model == 0 { &a } else { &b }.props[&own.0];
+                assert!(m.props[&shown.0].starts_with(&said[..said.len() - 1]), "{} of {said}", m.props[&shown.0]);
+            }
+        }
+    }
+
+    #[test]
+    fn a_scene_of_several_files_takes_the_bytes_of_each() {
+        let (a, b) = (squares("a", 2, 10), squares("b", 1, 10));
+        // a square: 4 vertices of 24 bytes, 6 indices of 4, an element of 16
+        assert_eq!(b.bytes(), 10 * (4 * 24 + 6 * 4 + 16) + b.props.values().map(|p| p.len() as u64).sum::<u64>());
+        let scene = Model::combine(&[a.clone(), b.clone()]);
+        // (its elements also say which file they are of)
+        assert_eq!(scene.bytes(), a.bytes() + b.bytes() + 30 * r#","SourceModel":"a.ifc""#.len() as u64);
+    }
+
+    #[test]
+    fn a_layer_left_empty_keeps_its_place_among_those_of_the_other_files() {
+        let mut a = (*squares("a", 3, 2)).clone();
+        // every point of it cleaned away, as the point cloud tools do
+        a.layers.edit_slice(|layers| layers[1] = Layer { name: "Layer 1".into(), points: true, ..Layer::default() });
+        let m = Model::combine(&[Arc::new(a), squares("b", 1, 2)]);
+        let names: Vec<&str> = m.layers.iter().map(|l| l.name.as_str()).collect();
+        assert_eq!(names, ["a.ifc / Layer 0", "a.ifc / Layer 1", "a.ifc / Layer 2", "b.ifc / Layer 0"]);
     }
 
     #[test]

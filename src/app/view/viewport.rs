@@ -102,7 +102,7 @@ pub impl App {
 
         let overlay: Option<Element<'_, Message>> = match (&self.model, &self.status) {
             (_, Status::Loading { file, since, progress }) => {
-                Some(center(loading_card(p, l, file, *since, progress)).into())
+                Some(center(loading_card(p, l, file, *since, progress, self.add_queue.len())).into())
             }
             (None, _) => Some(center(self.welcome(p)).into()),
             _ => None,

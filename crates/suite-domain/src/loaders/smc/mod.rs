@@ -58,6 +58,7 @@ impl Loader for SmcLoader {
     fn load_with(&self, source: &Source, progress: &Progress) -> Result<Loaded, String> {
         progress.set(Phase::Read);
         let source = source.clone();
+        let progress = progress.clone();
         // objects lie deep in each other (a model, its classes, their elements, their shapes):
         // the reader follows them on a stack of its own
         std::thread::Builder::new()
@@ -69,6 +70,8 @@ impl Loader for SmcLoader {
                     Source::Bytes { data, .. } => read(std::io::Cursor::new(data.as_slice())),
                 }?;
                 eprintln!("TIMING smc read {:?}", started.elapsed());
+                progress.go_on()?;
+                progress.set(Phase::Convert);
                 // the issues are found while the models are made: neither changes what was read
                 let (found, loaded) = std::thread::scope(|scope| {
                     let topics = scope.spawn(|| issues(&data));
