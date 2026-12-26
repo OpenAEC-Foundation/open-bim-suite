@@ -151,6 +151,7 @@ fn the_spaces_kept_are_those_of_the_model_after_every_change() {
         fresh.modeller.model = app.modeller.model.clone();
         fresh.spaces()
     };
+    let shown = |app: &App| app.model.as_ref().unwrap().layers.shared().find(|l| l.name == SPACE_LAYER).cloned().unwrap();
     assert_eq!(app.spaces().len(), 9);
     let shift = |x: f64, y: f64| Map::Shift(DVec3::new(x, y, 0.0));
     type Work = fn(&mut App, &Map);
@@ -165,13 +166,25 @@ fn the_spaces_kept_are_those_of_the_model_after_every_change() {
         }, shift(0.0, 0.0), 8),
     ];
     for (what, work, by, count) in works {
+        let before = shown(&app);
         work(&mut app, &by);
         assert_eq!(app.spaces(), anew(&app), "{what}");
+        // their layer is made again when one of them is another, and only then
+        let layer = space_layer(&app.spaces(), &[(app.document.levels()[0].path.clone(), app.document.levels()[0].name.clone())]).unwrap();
+        assert_eq!((&shown(&app).positions, &shown(&app).elements), (&layer.positions, &layer.elements), "{what}");
+        assert_eq!(Arc::ptr_eq(&before, &shown(&app)), what == "a beam moved", "{what}");
         assert_eq!(app.spaces().len(), count, "{what}");
     }
     let _ = app.update(Message::Undo);
     assert_eq!(app.spaces(), anew(&app));
     assert_eq!(app.spaces().len(), 9);
+    // a name given to one shows, though the walls are the same
+    let before = shown(&app);
+    app.name_space(2, "Kitchen");
+    assert!(!Arc::ptr_eq(&before, &shown(&app)));
+    let model = app.model.as_ref().unwrap();
+    let named = model.layers.iter().filter(|l| l.name == SPACE_LAYER).flat_map(|l| &l.elements).filter(|e| model.element_props(e.0).iter().any(|(k, v)| k == "Name" && v == "Kitchen")).count();
+    assert_eq!(named, 1);
 }
 
 #[test]
@@ -215,21 +228,42 @@ fn a_zone_and_its_piles_say_what_they_are_after_every_change() {
 }
 
 /// Walls in one storey that close nothing in, as the table of `docs/performance/large-models.md`
-/// is of. Run it alone and by name: from here on nothing kept is compared with the same made anew.
+/// is of, and a building of storeys of rooms. Run it alone and by name: from here on nothing kept
+/// is compared with the same made anew.
 #[test]
 #[ignore = "a measurement; run it by name"]
 fn how_long_an_edit_of_many_walls_takes() {
     suite_app::testing::measure();
     crate::frame_log::switch_on();
-    for n in [500, 2_000, 8_000, 17_500] {
+    let loose = [500, 2_000, 8_000, 17_500].map(|n| {
+        let across = (n as f64).sqrt().ceil() as usize;
+        let walls = (0..n).map(|k| {
+            let at = DVec2::new((k % across) as f64 * 5.0, (k / across) as f64 * 5.0);
+            (0, at, at + if k % 2 == 0 { DVec2::X } else { DVec2::Y } * 4.0)
+        });
+        (format!("{n} walls"), walls.collect::<Vec<_>>())
+    });
+    // storeys of 10 by 10 rooms, a wall for each side
+    let storeys = [10, 80].map(|storeys| {
+        let walls = (0..storeys).flat_map(|storey| (0..11).flat_map(move |i| (0..10).flat_map(move |k| {
+            let (i, k) = (f64::from(i) * 4.0, f64::from(k) * 4.0);
+            [(storey, DVec2::new(k, i), DVec2::new(k + 4.0, i)), (storey, DVec2::new(i, k), DVec2::new(i, k + 4.0))]
+        })));
+        let walls: Vec<_> = walls.collect();
+        (format!("{} walls round {} rooms on {storeys} storeys", walls.len(), 100 * storeys), walls)
+    });
+    for (name, walls) in loose.into_iter().chain(storeys) {
+        let n = walls.len();
         let mut app = modelling();
         let grid = app.modeller.model.grid;
         let level = app.document.levels()[0].path.clone();
-        let across = (n as f64).sqrt().ceil() as usize;
-        let walls: Vec<Element> = (0..n)
-            .map(|k| {
-                let at = DVec2::new((k % across) as f64 * 5.0, (k / across) as f64 * 5.0);
-                Element::in_project(&grid, format!("Wall {}", k + 1), Some(level.clone()), wall(at, at + if k % 2 == 0 { DVec2::X } else { DVec2::Y } * 4.0))
+        let walls: Vec<Element> = walls
+            .into_iter()
+            .enumerate()
+            .map(|(k, (storey, a, b))| {
+                let shape = Shape::Planar(PlanarDef { form: PlanarForm::Wall { start: a, end: b, base: f64::from(storey) * 3.0, height: 2.8 }, thickness: 0.2, openings: Vec::new(), build_up: None });
+                let on = if storey == 0 { level.clone() } else { format!("{level}-{storey}") };
+                Element::in_project(&grid, format!("Wall {}", k + 1), Some(on), shape)
             })
             .collect();
         app.modeller.model.add_all(walls).unwrap();
@@ -260,7 +294,7 @@ fn how_long_an_edit_of_many_walls_takes() {
         }
         for ((what, _), mut times) in steps.into_iter().zip(times) {
             times.sort_by(f64::total_cmp);
-            println!("{n} walls, {what}: {:.1} ms", times[2]);
+            println!("{name}, {what}: {:.1} ms", times[2]);
         }
     }
 }
