@@ -480,6 +480,8 @@ pub struct App {
     pub cut_queue: std::collections::VecDeque<String>,
     pub cutting: std::collections::HashSet<String>,
     pub cut_epoch: u64,
+    /// The views being cut that changed since by themselves: they alone are cut again.
+    pub cut_stale: std::collections::HashSet<String>,
     /// Measurements shown in the viewport (made through remote control).
     pub measurements: Vec<crate::annotations::Measurement>,
     /// The remarks pinned in the 3D view (of the page around the viewer: `remarks`).
@@ -795,6 +797,7 @@ impl Default for App {
             cut_queue: Default::default(),
             cutting: Default::default(),
             cut_epoch: 0,
+            cut_stale: Default::default(),
             measurements: Vec::new(),
             remarks: Vec::new(),
             viewport_origin: (0.0, 0.0),
