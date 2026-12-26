@@ -21,8 +21,7 @@ use bim_civil::ground::{Boring, Soil, Sounding};
 use bim_gis::{Frame, Rd};
 use glam::DVec3;
 use iced::widget::text::Wrapping;
-use openaec_ui::design::a11y::action::button;
-use iced::widget::{column, text};
+use iced::widget::column;
 use iced::{Element, Task};
 use openaec_ui::Language;
 use std::path::PathBuf;
@@ -472,9 +471,11 @@ pub impl App {
 
     /// The Geotechnics tab of the right pane.
     fn geo_tab(&self, p: Palette, l: Language) -> Element<'static, AppMessage> {
-        let section = |title: &str| openaec_ui::design::widgets::mono_label(p.look, title);
-        let note = |words: String| text(words).size(11).color(p.text_muted).wrapping(Wrapping::WordOrGlyph);
-        let plain = |words: String| text(words).size(12).color(p.text).wrapping(Wrapping::WordOrGlyph);
+        use openaec_ui::design::widgets::{self as w, ButtonKind as K, Density as D};
+        let look = p.look;
+        let section = |title: &str| w::mono_label(look, title);
+        let note = |words: String| w::secondary(look, words).wrapping(Wrapping::WordOrGlyph);
+        let plain = |words: String| w::body(look, words).wrapping(Wrapping::WordOrGlyph);
         let send = |message: Message| AppMessage::Gis(crate::gis::Message::Geo(message));
         let state = &self.gis.geo;
         let mut rows = column![section(l.text("Sonderingen", "Soundings"))].spacing(6);
@@ -483,19 +484,13 @@ pub impl App {
         }
         let place = self.gis_center().is_some();
         rows = rows.push(
-            button(text(if state.working { l.text("Bezig…", "Working…") } else { l.text("Sonderingen rond de plek laden", "Load soundings around the place") }).size(12))
-                .padding([4, 12])
-                .style(move |_, s| p.primary_button(s))
-                .on_press_maybe((place && !state.working).then_some(send(Message::Fetch(l)))),
+            w::button(look, if state.working { l.text("Bezig…", "Working…") } else { l.text("Sonderingen rond de plek laden", "Load soundings around the place") }, K::Secondary, D::Compact, None, (place && !state.working).then_some(send(Message::Fetch(l)))),
         );
         if !place {
             rows = rows.push(note(l.text("Kies eerst een plek in het tabblad GIS, of open een model met een georeferentie.", "Choose a place in the GIS tab first, or open a model with a georeference.").to_string()));
         }
         rows = rows.push(
-            button(text(l.text("GEF-bestanden openen", "Open GEF files")).size(12))
-                .padding([4, 12])
-                .style(move |_, s| p.ribbon_button(false, s))
-                .on_press_maybe((!state.working).then_some(send(Message::Pick(l)))),
+            w::button(look, l.text("GEF-bestanden openen", "Open GEF files"), K::Secondary, D::Compact, None, (!state.working).then_some(send(Message::Pick(l)))),
         );
         match &state.note {
             Some(Note::Loaded { count, unplaced, more, failed }) => {
@@ -520,18 +515,12 @@ pub impl App {
             l.text("De lijn ernaast is de conusweerstand tegen de diepte: een meter opzij is", "The line beside it is the cone resistance against the depth: a metre sideways is"),
             1.0 / GRAPH
         )));
-        rows = rows.push(iced::widget::rule::horizontal(1)).push(section(l.text("Boringen", "Borings")));
+        rows = rows.push(w::divider(look)).push(section(l.text("Boringen", "Borings")));
         rows = rows.push(
-            button(text(if state.working { l.text("Bezig…", "Working…") } else { l.text("Boringen rond de plek laden", "Load borings around the place") }).size(12))
-                .padding([4, 12])
-                .style(move |_, s| p.primary_button(s))
-                .on_press_maybe((place && !state.working).then_some(send(Message::FetchBorings(l)))),
+            w::button(look, if state.working { l.text("Bezig…", "Working…") } else { l.text("Boringen rond de plek laden", "Load borings around the place") }, K::Secondary, D::Compact, None, (place && !state.working).then_some(send(Message::FetchBorings(l)))),
         );
         rows = rows.push(
-            button(text(l.text("GEF-bestanden van boringen openen", "Open GEF files of borings")).size(12))
-                .padding([4, 12])
-                .style(move |_, s| p.ribbon_button(false, s))
-                .on_press_maybe((!state.working).then_some(send(Message::PickBorings(l)))),
+            w::button(look, l.text("GEF-bestanden van boringen openen", "Open GEF files of borings"), K::Secondary, D::Compact, None, (!state.working).then_some(send(Message::PickBorings(l)))),
         );
         match &state.borings_note {
             Some(Note::Loaded { count, unplaced, more, failed }) => {
@@ -551,13 +540,10 @@ pub impl App {
             None => {}
         }
         rows = rows.push(note(l.text("Elke beschreven laag is een blok van de kolom, aan te klikken. Kleur naar hoofdgrondsoort: grind oranje, zand geel, silt en leem vaalgroen, klei groen, veen bruin, overig grijs.", "Each described layer is a block of the column, to be picked. Coloured by main soil: gravel orange, sand yellow, silt and loam pale olive, clay green, peat brown, anything else grey.").to_string()));
-        rows = rows.push(iced::widget::rule::horizontal(1)).push(section(l.text("Ondergrondmodel", "Ground model")));
+        rows = rows.push(w::divider(look)).push(section(l.text("Ondergrondmodel", "Ground model")));
         let with_place = state.borings.iter().filter(|boring| boring.place.is_some()).count();
         rows = rows.push(
-            button(text(l.text("Ondergrondmodel maken", "Make ground model")).size(12))
-                .padding([4, 12])
-                .style(move |_, s| p.primary_button(s))
-                .on_press_maybe((with_place > 0 && !state.working).then_some(send(Message::Model(l)))),
+            w::button(look, l.text("Ondergrondmodel maken", "Make ground model"), K::Primary, D::Compact, None, (with_place > 0 && !state.working).then_some(send(Message::Model(l)))),
         );
         if let Some(blocks) = state.modelled {
             rows = rows.push(plain(format!("{}: {blocks} {} {with_place} {}", l.text("Gemaakt", "Made"), l.text("lagen uit", "layers of"), l.text("boringen", "borings"))));
