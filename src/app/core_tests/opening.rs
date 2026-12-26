@@ -1,7 +1,6 @@
 #![allow(dead_code)]
 //! Several files opened together: one that does not read, or a load that is cancelled, leaves the
 //! others whole.
-use crate::app::ext::*;
 use crate::app::{App, Message, SaveTarget, Status};
 use crate::loaders;
 use std::path::{Path, PathBuf};

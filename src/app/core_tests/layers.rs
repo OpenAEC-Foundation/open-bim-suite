@@ -105,7 +105,7 @@ pub mod tests {
         let _ = app.update(Message::ViewLookClass(class.clone()));
         // a press on the tick of the pane
         let press = |app: &mut App| {
-            let rows = app.look_rows(&plan, app.theme.palette(), crate::i18n::Language::English);
+            let rows = app.look_rows(&plan, app.theme.palette(), openaec_ui::Language::English);
             let mut ui = crate::app::test_ui_of(iced::Size::new(400.0, 1600.0), rows);
             ui.click("Visible").expect("the tick");
             let pressed: Vec<Message> = ui.into_messages().collect();

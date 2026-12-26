@@ -397,7 +397,7 @@ fn save_as(args: &Args, out: &std::path::Path) -> Result<(), String> {
     let mut model = loaders::load(file)?;
     model.complete();
     let start = web_time::Instant::now();
-    if extension == "ifcx" {
+    if crate::loaders::has_extension(out, &["ifcx"]) {
         let mut app = App::default();
         app.modeller.in_modeller = true;
         app.set_model(Arc::new(model));

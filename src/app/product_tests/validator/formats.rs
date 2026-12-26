@@ -2,7 +2,6 @@
 //! The same small building as IFC-SPF and as IFCX is the same to all that looks at it: the element
 //! tree, the properties pane and the Validator.
 
-use crate::app::ext::*;
 use crate::app::App;
 use crate::loaders::ifc_facts::Facet;
 use suite_app::app::common::element_tree::TreeBy;

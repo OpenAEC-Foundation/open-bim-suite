@@ -1,7 +1,6 @@
 #![allow(dead_code)]
 //! What opening a file costs, in time and in memory, on a building that is made here. Run by hand:
 //! `cargo test --release -p open-3d-viewer --lib opening_time -- --ignored --nocapture`.
-use crate::app::ext::*;
 use crate::app::App;
 use crate::loaders;
 use crate::model::Model;
