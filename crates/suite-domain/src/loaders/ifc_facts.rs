@@ -76,6 +76,19 @@ pub struct IfcFacts {
     part_of: HashMap<u32, Vec<Row>>,
     /// The properties stand by themselves, without the names of the sets IFC has them in.
     without_sets: bool,
+    /// The IFC type of the value of a property or quantity that says one (`IFCBOOLEAN`,
+    /// `IFCLENGTHMEASURE`), or of the quantity itself (`IFCQUANTITYAREA`); a label has none.
+    kinds: HashMap<u32, Text>,
+    /// The GlobalIds of the project, the sites, the buildings and the storeys, in file order.
+    spatial: Vec<(u32, Text)>,
+    /// The element each opening is in, and what stands in it.
+    voids: HashMap<u32, u32>,
+    fills: HashMap<u32, u32>,
+    /// Metres per unit of length of the file, and square and cubic metres per unit of its areas
+    /// and volumes where it has them in units of the SI.
+    scale: f64,
+    area_scale: Option<f64>,
+    volume_scale: Option<f64>,
 }
 
 /// How an object is part of another, for [`Given::part_of`].
@@ -101,7 +114,7 @@ impl Default for Given {
     fn default() -> Self {
         let mut texts = Texts::default();
         texts.of("");
-        Given { facts: IfcFacts { without_sets: true, ..IfcFacts::default() }, texts, last: u32::MAX }
+        Given { facts: IfcFacts { without_sets: true, scale: 1.0, ..IfcFacts::default() }, texts, last: u32::MAX }
     }
 }
 
@@ -151,6 +164,14 @@ impl Given {
         self.facts.texts = self.texts.all;
         (!self.facts.is_empty()).then_some(self.facts)
     }
+}
+
+/// A property or a quantity of a set: its name, what it says and the IFC type of its value
+/// (empty for a label).
+pub struct Said {
+    pub name: String,
+    pub value: String,
+    pub kind: String,
 }
 
 /// The texts met so far, each with its number.
@@ -259,7 +280,7 @@ impl IfcFacts {
             _ => "",
         };
         let mut texts = Texts::default();
-        let mut out = IfcFacts::default();
+        let mut out = IfcFacts { scale, ..IfcFacts::default() };
         // the classification systems, which a reference names after its own record as often as before
         let mut systems: HashMap<u32, String> = HashMap::new();
         let mut sources: Vec<(u32, u32)> = Vec::new();
@@ -268,7 +289,7 @@ impl IfcFacts {
             let kind = keyword.to_ascii_uppercase();
             let relation = kind.starts_with("IFCREL");
             let property = kind.starts_with("IFCPROPERTY") || kind.starts_with("IFCQUANTITY") || kind == "IFCCOMPLEXPROPERTY" || kind == "IFCPHYSICALCOMPLEXQUANTITY";
-            let known = relation || property || matches!(kind.as_str(), "IFCELEMENTQUANTITY" | "IFCCLASSIFICATIONREFERENCE" | "IFCCLASSIFICATION") || kind.starts_with("IFCMATERIAL");
+            let known = relation || property || matches!(kind.as_str(), "IFCSIUNIT" | "IFCELEMENTQUANTITY" | "IFCCLASSIFICATIONREFERENCE" | "IFCCLASSIFICATION") || kind.starts_with("IFCMATERIAL");
             let bytes = &content[start..end];
             // anything else that counts has an identity: a text of 22 letters first
             if !known && !rooted(bytes) {
@@ -285,6 +306,25 @@ impl IfcFacts {
                 "IFCELEMENTQUANTITY" => {
                     let name = texts.of(&text(2).unwrap_or_default());
                     out.sets.insert(id, Set { name, quantities: true, members: references(args.get(5)) });
+                }
+                "IFCSIUNIT" => {
+                    let prefix = match args.get(2).map(|p| p.trim_matches('.')) {
+                        Some("MILLI") => 1e-3,
+                        Some("CENTI") => 1e-2,
+                        Some("DECI") => 1e-1,
+                        Some("$") => 1.0,
+                        _ => continue,
+                    };
+                    match args.get(3).map(|n| n.trim_matches('.')) {
+                        Some("SQUARE_METRE") => out.area_scale = out.area_scale.or(Some(f64::powi(prefix, 2))),
+                        Some("CUBIC_METRE") => out.volume_scale = out.volume_scale.or(Some(f64::powi(prefix, 3))),
+                        _ => {}
+                    }
+                }
+                "IFCRELVOIDSELEMENT" | "IFCRELFILLSELEMENT" => {
+                    if let (Some(a), Some(b)) = (args.get(4).and_then(|a| reference(a)), args.get(5).and_then(|a| reference(a))) {
+                        if kind == "IFCRELVOIDSELEMENT" { out.voids.insert(b, a) } else { out.fills.insert(a, b) };
+                    }
                 }
                 "IFCCLASSIFICATION" => {
                     systems.insert(id, text(3).unwrap_or_default());
@@ -376,6 +416,14 @@ impl IfcFacts {
                         _ => None,
                     };
                     if let (Some(name), Some(said)) = (text(0), said) {
+                        let given = match kind.as_str() {
+                            "IFCPROPERTYSINGLEVALUE" => args.get(2).and_then(|a| a.split_once('(')).map(|(k, _)| k.trim().to_ascii_uppercase()),
+                            quantity if quantity.starts_with("IFCQUANTITY") => Some(kind.clone()),
+                            _ => None,
+                        };
+                        if let Some(given) = given.filter(|k| !matches!(k.as_str(), "" | "IFCLABEL" | "IFCTEXT")) {
+                            out.kinds.insert(id, texts.of(&given));
+                        }
                         let row = (texts.of(&name), texts.of(&said));
                         out.values.insert(id, row);
                     }
@@ -401,8 +449,14 @@ impl IfcFacts {
                         give(if spatial { "LongName" } else { "Tag" }, text(7).or_else(|| (kind == "IFCZONE").then(|| text(5)).flatten()));
                     }
                     // the kind within its class: the last choice among its own attributes
-                    let kind_at = args.iter().skip(8).rfind(|a| a.len() > 2 && a.starts_with('.') && a.ends_with('.') && !matches!(**a, ".T." | ".F." | ".U."));
+                    // (a door, a window, a pile and a bar say more of themselves after it)
+                    let mut choices = args.iter().skip(8).filter(|a| a.len() > 2 && a.starts_with('.') && a.ends_with('.') && !matches!(**a, ".T." | ".F." | ".U."));
+                    let first = ["IFCDOOR", "IFCWINDOW", "IFCPILE", "IFCREINFORCINGBAR"].iter().any(|c| kind.starts_with(c)) && !kind.ends_with("STYLE");
+                    let kind_at = if first { choices.next() } else { choices.last() };
                     give("PredefinedType", kind_at.map(|a| a.trim_matches('.').to_string()).filter(|_| !matches!(kind.as_str(), "IFCSITE" | "IFCBUILDING" | "IFCBUILDINGSTOREY")));
+                    if matches!(kind.as_str(), "IFCPROJECT" | "IFCSITE" | "IFCBUILDING" | "IFCBUILDINGSTOREY") {
+                        out.spatial.push((id, texts.of(&text(0).unwrap_or_default())));
+                    }
                     out.attributes.insert(id, rows);
                 }
             }
@@ -570,6 +624,41 @@ impl IfcFacts {
         groups
     }
 
+    /// The GlobalIds of the records of `class` (the project, a site, a building, a storey) in the
+    /// order of the file, each with the number of its record.
+    pub fn spatial_ids(&self, class: &str) -> Vec<(u32, String)> {
+        self.spatial.iter().filter(|(id, _)| self.attribute(*id, "Class").is_some_and(|c| c.eq_ignore_ascii_case(class))).map(|(id, guid)| (*id, self.texts[*guid as usize].to_string())).collect()
+    }
+
+    /// The property sets and quantities of the record `id` itself, not those of its type, by the
+    /// numbers of their records: elements may share one.
+    pub fn sets_of(&self, id: u32) -> &[u32] {
+        self.sets_of.get(&id).map_or(&[], Vec::as_slice)
+    }
+
+    /// What the set of record `id` is: its name, whether it holds quantities, and what it says.
+    pub fn set(&self, id: u32) -> Option<(String, bool, Vec<Said>)> {
+        let text = |n: &Text| self.texts[*n as usize].to_string();
+        let said = |m: &u32| self.values.get(m).map(|(name, value)| Said { name: text(name), value: text(value), kind: self.kinds.get(m).map(text).unwrap_or_default() });
+        self.sets.get(&id).map(|set| (text(&set.name), set.quantities, set.members.iter().filter_map(said).collect()))
+    }
+
+    /// The record of the type of `id`.
+    pub fn type_of(&self, id: u32) -> Option<u32> {
+        self.type_of.get(&id).copied()
+    }
+
+    /// The element the opening `id` is in, and what stands in it.
+    pub fn opening(&self, id: u32) -> (Option<u32>, Option<u32>) {
+        (self.voids.get(&id).copied(), self.fills.get(&id).copied())
+    }
+
+    /// Metres, square metres and cubic metres per unit of the file; no area or volume where the
+    /// file does not have them in units of the SI.
+    pub fn scales(&self) -> (f64, Option<f64>, Option<f64>) {
+        (self.scale, self.area_scale, self.volume_scale)
+    }
+
     /// The classes the file gives the record `id` or its type: the system and the class (its code
     /// and name). Asked for many elements at once by rules, so without the rest of [`Self::of`].
     pub fn classes_of(&self, id: u32) -> Vec<(String, String)> {
@@ -715,6 +804,32 @@ END-ISO-10303-21;
         assert!(facts.of(99).is_empty(), "no such record");
         assert_eq!((facts.groups_of(1), facts.groups_of(3).len()), (vec!["Zone A".to_string()], 0), "the group alone, not the storey");
         assert_eq!((facts.storey_of(1).as_deref(), facts.storey_of(99)), (Some("Ground"), None));
+    }
+
+    #[test]
+    fn the_kind_of_a_door_a_pile_or_a_bar_is_its_predefined_type_not_what_follows_it() {
+        let step = b"ISO-10303-21;
+DATA;
+#1=IFCDOOR('0abcdefghijklmnopqrstu',$,'D',$,$,$,$,$,2300.,930.,.GATE.,.SINGLE_SWING_LEFT.,$);
+#2=IFCPILE('1abcdefghijklmnopqrstu',$,'P',$,$,$,$,$,.BORED.,.CAST_IN_PLACE.);
+#3=IFCREINFORCINGBAR('2abcdefghijklmnopqrstu',$,'B',$,$,$,$,$,$,12.,$,$,.MAIN.,.TEXTURED.);
+#4=IFCELEMENTASSEMBLY('3abcdefghijklmnopqrstu',$,'T',$,$,$,$,$,.FACTORY.,.TRUSS.);
+ENDSEC;";
+        let facts = IfcFacts::read(step, 0.001);
+        for (id, kind) in [(1, "GATE"), (2, "BORED"), (3, "MAIN"), (4, "TRUSS")] {
+            assert_eq!(facts.attribute(id, "PredefinedType").as_deref(), Some(kind), "#{id}");
+        }
+    }
+
+    #[test]
+    fn a_set_says_the_ifc_type_of_its_values() {
+        let facts = IfcFacts::read(FILE, 0.001);
+        let sets: Vec<_> = facts.sets_of(1).iter().filter_map(|s| facts.set(*s)).collect();
+        assert_eq!(sets.iter().map(|(name, quantities, _)| (name.as_str(), *quantities)).collect::<Vec<_>>(), [("Pset_WallCommon", false), ("Qto_WallBaseQuantities", true)]);
+        let kinds = |k: usize| sets[k].2.iter().map(|s| (s.name.as_str(), s.kind.as_str())).collect::<Vec<_>>();
+        assert_eq!(kinds(0), [("LoadBearing", "IFCBOOLEAN"), ("FireRating", ""), ("Status", "")]);
+        assert_eq!(kinds(1), [("Length", "IFCQUANTITYLENGTH"), ("NetSideArea", "IFCQUANTITYAREA")]);
+        assert_eq!(facts.spatial_ids("IfcBuildingStorey"), [(3, "2abcdefghijklmnopqrstu".to_string()), (8, "habcdefghijklmnopqrstu".to_string())]);
     }
 
     #[test]

@@ -28,7 +28,7 @@ pub fn find(text: &str) -> Option<serde_json::Value> {
     let line = text.lines().find(|l| l.contains("=IFCPROPERTYSINGLEVALUE('Inhoud'"))?;
     let from = line.find("IFCTEXT(")? + "IFCTEXT(".len();
     let to = line.rfind("')")? + 1;
-    let json = super::ifcfem::string(line.get(from..to)?)?.replace("\\\\", "\\");
+    let json = super::ifcfem::string(line.get(from..to)?)?;
     serde_json::from_str(&json).ok()
 }
 

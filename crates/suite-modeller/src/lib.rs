@@ -548,4 +548,6 @@ pub(crate) fn stair_risers(s: &Settings, height: f64) -> usize {
 const NEAR_PIXELS: f32 = 6.0;
 
 #[cfg(test)]
+mod ifc_round_trip;
+#[cfg(test)]
 mod tests;

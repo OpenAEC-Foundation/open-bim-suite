@@ -34,7 +34,7 @@ mod rvt_props;
 #[cfg(not(target_arch = "wasm32"))]
 mod rvt_filters;
 mod ifc;
-pub use ifc::unzip_ifc;
+pub use ifc::{unzip_ifc, TRUE_NORTH_KEY};
 pub mod ifc_facts;
 mod ifc_frames;
 

@@ -160,7 +160,9 @@ impl IfcLoader {
             if let Some(global_id) = mesh.global_id {
                 props.insert("GlobalId".into(), global_id);
             }
-            if let Some(material) = materials.names.get(&mesh.express_id).cloned().or(mesh.material_name) {
+            // (the name of a surface style stands in for a material, but not one that is a colour)
+            let styled = mesh.material_name.filter(|name| !(name.starts_with('#') && name.len() == 7));
+            if let Some(material) = materials.names.get(&mesh.express_id).cloned().or(styled) {
                 props.insert("Material".into(), material);
             }
             if let Some((name, layers)) = materials.layers.get(&mesh.express_id) {
@@ -629,6 +631,8 @@ fn assigned_names(decoder: &mut ifc_lite_core::EntityDecoder, id: u32) -> Option
     let ids = match material.ifc_type {
         IfcType::IfcMaterial => return material.get_string(0).map(|s| decode_ifc_string(s).trim().to_owned()),
         IfcType::IfcMaterialList => material.get_refs(0)?,
+        // the parts of an element, each its own material (a window's frame and glazing)
+        IfcType::IfcMaterialConstituentSet => material.get_refs(2)?.into_iter().filter_map(|id| decoder.decode_by_id(id).ok()?.get_ref(2)).collect(),
         IfcType::IfcMaterialProfileSet | IfcType::IfcMaterialProfileSetUsage | IfcType::IfcMaterialProfileSetUsageTapering => {
             let set = if material.ifc_type == IfcType::IfcMaterialProfileSet { material } else { decoder.decode_by_id(material.get_ref(0)?).ok()? };
             set.get_refs(2)?.into_iter().filter_map(|id| decoder.decode_by_id(id).ok()?.get_ref(2)).collect()
@@ -653,7 +657,15 @@ fn element_properties(content: &[u8], scale: f64) -> ElementProperties {
     let mut flags = BTreeMap::new();
     let mut sets = Vec::new();
     let mut assignments = Vec::new();
+    // the types with property sets of their own (`HasPropertySets`)
+    let mut with_sets: Vec<(u32, Vec<u32>)> = Vec::new();
     while let Some((id, keyword, start, end)) = scanner.next_entity() {
+        if keyword.len() > 7 && keyword.as_bytes()[keyword.len() - 4..].eq_ignore_ascii_case(b"TYPE") && !keyword.as_bytes()[..6].eq_ignore_ascii_case(b"IFCREL") {
+            if let Some(sets) = decoder.decode_at(start, end).ok().and_then(|ty| ty.get_refs(5)) {
+                with_sets.push((id, sets));
+            }
+            continue;
+        }
         if keyword.eq_ignore_ascii_case("IFCSLAB") || keyword.eq_ignore_ascii_case("IFCSLABSTANDARDCASE") {
             if let Ok(slab) = decoder.decode_at(start, end) {
                 if let Some(kind) = slab.get_enum(8) {
@@ -731,9 +743,21 @@ fn element_properties(content: &[u8], scale: f64) -> ElementProperties {
                 }
             }
         }
+        for (ty, sets) in with_sets {
+            if let Some(value) = sets.iter().find_map(|set| external.get(set)) {
+                out.external.entry(ty).or_insert(*value);
+            }
+        }
     }
+    // what a type says, its elements say, unless they say otherwise themselves
     for (id, ty) in types {
-        if let Some(name) = out.names.get(&ty).cloned() { out.names.entry(id).or_insert(name); }
+        if let Some(value) = out.external.get(&ty).copied() { out.external.entry(id).or_insert(value); }
+        // (a material of its own, one or a build-up, goes before that of the type)
+        if out.names.contains_key(&id) || out.layers.contains_key(&id) {
+            continue;
+        }
+        if let Some(name) = out.names.get(&ty).cloned() { out.names.insert(id, name); }
+        if let Some(layers) = out.layers.get(&ty).cloned() { out.layers.insert(id, layers); }
     }
     out
 }
@@ -855,6 +879,40 @@ END-ISO-10303-21;";
         let materials = element_properties(step, 1.0);
         assert_eq!(materials.names[&70], "S355J2");
         assert_eq!(materials.names[&71], "S235");
+    }
+
+    #[test]
+    fn what_a_type_says_its_elements_say_unless_they_say_otherwise() {
+        // a wall type of two layers that is external; the second wall has a material and a
+        // property set of its own; a window of a frame and glazing
+        let step = b"ISO-10303-21;
+DATA;
+#1=IFCMATERIAL('Brick',$,$);
+#2=IFCMATERIAL('Wool',$,$);
+#3=IFCMATERIALLAYER(#1,100.,$,$,$,$,$);
+#4=IFCMATERIALLAYER(#2,140.,$,$,$,$,$);
+#5=IFCMATERIALLAYERSET((#3,#4),'Outer 240',$);
+#6=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#80),#5);
+#7=IFCRELDEFINESBYTYPE('b',$,$,$,(#70,#71),#80);
+#8=IFCRELASSOCIATESMATERIAL('c',$,$,$,(#71),#1);
+#9=IFCPROPERTYSINGLEVALUE('IsExternal',$,IFCBOOLEAN(.T.),$);
+#10=IFCPROPERTYSET('d',$,'Pset_WallCommon',$,(#9));
+#11=IFCPROPERTYSINGLEVALUE('IsExternal',$,IFCBOOLEAN(.F.),$);
+#12=IFCPROPERTYSET('e',$,'Pset_WallCommon',$,(#11));
+#13=IFCRELDEFINESBYPROPERTIES('f',$,$,$,(#71),#12);
+#20=IFCMATERIALCONSTITUENT('Frame',$,#1,$,$);
+#21=IFCMATERIALCONSTITUENT('Glazing',$,#2,$,$);
+#22=IFCMATERIALCONSTITUENTSET('Window',$,(#20,#21));
+#23=IFCRELASSOCIATESMATERIAL('g',$,$,$,(#72),#22);
+#80=IFCWALLTYPE('h',$,'Outer 240',$,$,(#10),$,$,$,.STANDARD.);
+ENDSEC;
+END-ISO-10303-21;";
+        let read = element_properties(step, 0.001);
+        assert_eq!(read.layers[&70], (Some("Outer 240".to_string()), vec![("Brick".to_string(), 0.1), ("Wool".to_string(), 0.14)]));
+        assert_eq!(read.external.get(&70), Some(&true));
+        assert!(!read.layers.contains_key(&71) && read.names[&71] == "Brick");
+        assert_eq!(read.external.get(&71), Some(&false));
+        assert_eq!(read.names[&72], "Brick, Wool");
     }
 
     #[test]

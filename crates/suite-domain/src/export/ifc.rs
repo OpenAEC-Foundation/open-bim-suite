@@ -34,9 +34,22 @@
 //!   voids it (IfcRelVoidsElement), filled by the door or window standing in it
 //!   (IfcRelFillsElement). The grid lines are an IfcGrid of the lowest storey, when they run two
 //!   ways (it has two sets of axes).
-//! - GlobalIds are derived from the file name and the element, so saving again gives the same ids.
+//! - An element read from an IFC file is written as what it was: its class, kind, GlobalId, type
+//!   and property sets (`read`), and its openings as openings of what they void. A class the
+//!   schema written does not have is a proxy that names it.
+//! - The type of an element (a build-up, a profile, a Revit family type) is an IfcTypeObject of its
+//!   class, with the layer set or the profile set it is made of; the sizes a modelled element is
+//!   defined by are its base quantities (`types`).
+//! - Bars in the concrete of an element are an IfcReinforcingBar beside it, not part of its body.
+//! - GlobalIds: that of the file an element was read from, else that of its node in the project
+//!   file, which stays when the project is saved under another name; the others are derived from
+//!   the file name and what they belong to, so saving again gives the same ids.
 //! - Units: metres. OBJ, STL and PLY carry no unit; such a model larger than 500 units is taken to
 //!   be in millimetres.
+
+mod classes;
+mod read;
+mod types;
 
 use crate::document::Document;
 use crate::model::Model;
@@ -162,6 +175,8 @@ enum Key {
     Layer(String),
     /// An assembly of an element (a prefab unit of a framed system): the element and its number.
     Assembly(u64, u32),
+    /// The reinforcing bars in the concrete of an element, drawn on a layer of their own.
+    Bars(u64),
 }
 
 /// An element to write: its key and where it is drawn (layer, first index, index count).
@@ -219,13 +234,14 @@ fn products(model: &Model) -> Vec<Product> {
         if name == "IfcOpeningElement" && layer.elements.iter().any(|e| model.props.get(&e.0).is_some_and(|p| p.contains(crate::export::ifcx::DEFINITION))) {
             continue;
         }
+        let bars = layer.name.split_once(" › ").is_some_and(|(_, part)| crate::model::unsplit_layer(part) == "IfcReinforcingBar");
         let loose = Key::Layer(name.to_string());
         let mut covered = 0u32;
         for &(id, first, count) in &layer.elements {
             if first > covered {
                 add(loose.clone(), (li, covered, first - covered), name, false);
             }
-            add(Key::Element(id), (li, first, count), name, false);
+            add(if bars { Key::Bars(id) } else { Key::Element(id) }, (li, first, count), name, false);
             // the element's assemblies after it, each with its own part of the element's triangles
             for a in model.project.assemblies_of(li, id).filter(|a| a.first >= first && a.first + a.count <= first + count) {
                 add(Key::Assembly(id, a.number), (li, a.first, a.count), name, false);
@@ -240,7 +256,51 @@ fn products(model: &Model) -> Vec<Product> {
             add(Key::Element(id), (li, first, count), name, true);
         }
     }
+    // the openings of a file after what they are in, and what stands in them
+    out.sort_by_cached_key(|p| matches!(p.key, Key::Element(id) if read::is_opening(&model.element_props(id))));
     out
+}
+
+/// Where an element is placed: a point (metres, world), and which way in plan its x axis runs.
+/// It stands upright.
+#[derive(Clone, Copy, Debug)]
+struct Frame {
+    origin: glam::DVec3,
+    x: glam::DVec2,
+}
+
+impl Frame {
+    /// A direction of the world in it.
+    fn turned(&self, v: glam::DVec3) -> glam::DVec3 {
+        glam::DVec3::new(v.truncate().dot(self.x), self.x.perp_dot(v.truncate()), v.z)
+    }
+
+    /// A point of the world in it.
+    fn local(&self, p: glam::DVec3) -> glam::DVec3 {
+        self.turned(p - self.origin)
+    }
+}
+
+/// An element that is written, for what refers to it.
+struct Placed {
+    entity: u64,
+    storey: usize,
+    /// Where it reaches (metres, world).
+    reach: (glam::DVec3, glam::DVec3),
+    placement: u64,
+    frame: Frame,
+    /// What the GlobalIds of what belongs to it follow from.
+    key: String,
+}
+
+/// A storey that is written.
+struct Storey {
+    entity: u64,
+    placement: u64,
+    /// Quantised.
+    elevation: i64,
+    /// What the GlobalIds of its relations follow from.
+    key: String,
 }
 
 /// One IfcTriangulatedFaceSet under construction: welded points (quantised, relative to the
@@ -292,6 +352,25 @@ struct Body {
     /// Polylines (quantised, relative to the placement) and their colours.
     curves: Vec<([u8; 4], Vec<[i64; 3]>)>,
     min_z: f64,
+}
+
+impl Body {
+    /// The same body relative to `frame` instead of to its corner.
+    fn placed(mut self, frame: &Frame, scale: f64) -> Body {
+        let origin = self.origin;
+        let turned = |p: [i64; 3]| {
+            let world = glam::DVec3::from_array([0, 1, 2].map(|k| (origin[k] + p[k]) as f64 / scale));
+            frame.local(world).to_array().map(|v| (v * scale).round() as i64)
+        };
+        for (_, set) in &mut self.sets {
+            set.points.iter_mut().for_each(|p| *p = turned(*p));
+        }
+        for (_, curve) in &mut self.curves {
+            curve.iter_mut().for_each(|p| *p = turned(*p));
+        }
+        self.origin = frame.origin.to_array().map(|v| (v * scale).round() as i64);
+        self
+    }
 }
 
 /// `paint`: one colour for all of it, in place of the model's.
@@ -646,8 +725,12 @@ struct Identity {
 }
 
 /// `run`: how the element runs, where its body is known (a Tekla beam's class follows it).
-fn identity(format: &str, key: &Key, layer: &str, props: &[(String, String)], run: Option<Run>) -> Identity {
+/// `told`: what the IFC file it was read from says of it besides its properties.
+fn identity(format: &str, key: &Key, layer: &str, props: &[(String, String)], run: Option<Run>, told: &[(String, String)], x3: bool) -> Identity {
     let get = |k: &str| props.iter().find(|(p, _)| p == k).map(|(_, v)| v.as_str()).filter(|v| !v.is_empty());
+    if let Some(class) = read::class_of(props) {
+        return read::identity(class, props, told, x3);
+    }
     let category = get("category").unwrap_or(layer);
     if format == "Tekla Structures" && matches!(key, Key::Element(_)) {
         // as Tekla's own export: the name, the profile as description, the material as tag; a
@@ -702,13 +785,8 @@ fn identity(format: &str, key: &Key, layer: &str, props: &[(String, String)], ru
             class => (modelled_class(class), "NOTDEFINED"),
         },
     };
-    // a building system says what kind of wall or covering it is
-    let predefined = match (class, get("PredefinedType")) {
-        ("IFCWALL", Some("STANDARD")) => "STANDARD",
-        ("IFCWALL", Some("ELEMENTEDWALL")) => "ELEMENTEDWALL",
-        ("IFCCOVERING", Some("CLADDING")) => "CLADDING",
-        _ => predefined,
-    };
+    // a building system says what kind of wall or covering it is, a stair how it turns
+    let predefined = get("PredefinedType").and_then(|kind| classes::class(class, x3)?.kind(kind)).unwrap_or(predefined);
     let name = match (get("family"), get("type")) {
         (Some(f), Some(t)) => format!("{f}:{t}"),
         (None, Some(t)) => t.to_string(),
@@ -729,7 +807,7 @@ fn identity(format: &str, key: &Key, layer: &str, props: &[(String, String)], ru
 /// The IFC class (upper case) the export gives an element of `format` with these properties on
 /// layer `layer`.
 pub fn export_class(format: &str, layer: &str, props: &[(String, String)]) -> &'static str {
-    identity(format, &Key::Element(0), layer, props, None).class
+    identity(format, &Key::Element(0), layer, props, None, &[], false).class
 }
 
 /// The property of an element with its NL-SfB code: written as a classification reference, not
@@ -746,28 +824,66 @@ fn materials(props: &[(String, String)]) -> Vec<String> {
     }
 }
 
-/// The build-up of a modelled wall or slab, for its material layer set.
-#[derive(PartialEq)]
+/// The build-up of a wall or slab, for its material layer set.
+#[derive(Clone, PartialEq)]
 struct Layered {
     /// Its type's name.
     name: String,
-    wall: bool,
-    /// Each layer: its material's name, its thickness in metres, and whether it is a cavity.
-    layers: Vec<(String, f64, bool)>,
+    /// Each layer: its material's name, its thickness in metres, and whether it is a cavity,
+    /// where that is known.
+    layers: Vec<(String, f64, Option<bool>)>,
+}
+
+/// How the layers of a build-up lie in an element, against its placement.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Lies {
+    /// Across a wall, half on either side of the x axis of its placement.
+    Across,
+    /// Down from the placement of a slab.
+    Down,
+    /// Not known, or askew: the layers alone are told.
+    Askew,
+}
+
+/// The definition of an element this viewer modelled: the element itself, not its joints.
+fn definition(props: &[(String, String)]) -> Option<bim_core::Element> {
+    let said = props.iter().find(|(k, _)| k == super::ifcx::DEFINITION)?;
+    serde_json::from_str::<Vec<bim_core::Element>>(&said.1).ok()?.into_iter().next()
+}
+
+/// Where a modelled wall or slab is placed, so that its layers follow from its placement: a wall
+/// at the start of its axis, along it; a slab at its top, above the corner `low` of its body.
+/// `None` for one that leans or slopes, and for what has no layers.
+fn frame_of(element: &bim_core::Element, low: glam::DVec3) -> Option<(Frame, Lies)> {
+    use bim_core::element::PlanarForm;
+    let bim_core::Shape::Planar(p) = element.shape_in_project(&bim_core::TileGrid::default()) else { return None };
+    if element.tilt.is_some() {
+        return None;
+    }
+    match p.form {
+        PlanarForm::Wall { start, end, base, .. } => Some((Frame { origin: start.extend(base), x: (end - start).try_normalize()? }, Lies::Across)),
+        PlanarForm::Slab { top, slope: None, .. } => Some((Frame { origin: low.truncate().extend(top), x: glam::DVec2::X }, Lies::Down)),
+        _ => None,
+    }
+}
+
+/// The build-up of an element read from a file, as its properties say it: "brick 100, wool 140".
+fn read_layers(props: &[(String, String)]) -> Option<Layered> {
+    let get = |k: &str| props.iter().find(|(p, _)| p == k).map(|(_, v)| v.as_str()).filter(|v| !v.is_empty());
+    let layers: Option<Vec<_>> = get("Layers")?.split(", ").map(|part| part.rsplit_once(' ').and_then(|(name, mm)| Some((name.trim().to_string(), mm.parse::<f64>().ok()? / 1000.0, None)))).collect();
+    Some(Layered { name: get("Type").unwrap_or_default().to_string(), layers: layers? })
 }
 
 /// The build-up of an element this viewer modelled, from its definition; the names of its type
 /// and of its materials from its properties, where those name them.
-fn layered(props: &[(String, String)]) -> Option<Layered> {
-    use bim_core::element::PlanarForm;
+fn layered(element: &bim_core::Element, props: &[(String, String)]) -> Option<Layered> {
     let get = |k: &str| props.iter().find(|(p, _)| p == k).map(|(_, v)| v.as_str()).filter(|v| !v.is_empty());
-    let all: Vec<bim_core::Element> = serde_json::from_str(get(super::ifcx::DEFINITION)?).ok()?;
-    let bim_core::Shape::Planar(p) = &all.first()?.shape else { return None };
+    let bim_core::Shape::Planar(p) = &element.shape else { return None };
     let b = p.build_up.as_ref()?;
     // "brickwork 100, air cavity 40": each layer's material name before its thickness
     let named: Vec<&str> = get("Layers").map(|l| l.split(", ").map(|part| part.rsplit_once(' ').map_or(part, |(name, _)| name)).collect()).unwrap_or_default();
-    let layers = b.layers.iter().enumerate().map(|(i, l)| (named.get(i).filter(|_| named.len() == b.layers.len()).map_or_else(|| l.material.clone(), |n| n.to_string()), l.thickness, l.cavity)).collect();
-    Some(Layered { name: get("Type").unwrap_or(&b.id).to_string(), wall: matches!(p.form, PlanarForm::Wall { .. }), layers })
+    let layers = b.layers.iter().enumerate().map(|(i, l)| (named.get(i).filter(|_| named.len() == b.layers.len()).map_or_else(|| l.material.clone(), |n| n.to_string()), l.thickness, Some(l.cavity))).collect();
+    Some(Layered { name: get("Type").unwrap_or(&b.id).to_string(), layers })
 }
 
 /// Writes the model as an IFC 4 file named `file_name`, with the document's levels as storeys.
@@ -783,7 +899,12 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
     let list_end = if x3 { "),$)" } else { "))" };
     let units = Units::of(model);
     let app = format!("Open BIM Suite {}", env!("CARGO_PKG_VERSION"));
-    let ids = Guids { seed: file_name.to_string() };
+    let ids = Guids { seed: file_name.to_string(), given: Default::default() };
+    // an IFC file that was read says more of its elements than their properties do
+    let facts = read::facts(model);
+    let mut read_sets = read::Sets::default();
+    let in_units = |metres: f64| real(metres * if units.millimetres { 1000.0 } else { 1.0 });
+    let q = |metres: f64| fixed(units.quantise(metres), units.decimals);
 
     writeln!(out, "ISO-10303-21;")?;
     writeln!(out, "HEADER;")?;
@@ -807,22 +928,26 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
     let unit_assignment = f.add(format!("IFCUNITASSIGNMENT({})", refs(&[length, area, volume, angle])))?;
     let origin = f.add("IFCCARTESIANPOINT((0.,0.,0.))")?;
     let world = f.add(format!("IFCAXIS2PLACEMENT3D(#{origin},$,$)"))?;
-    let north = f.add("IFCDIRECTION((0.,1.))")?;
+    // where the north is: as the file read said it, else that of the map the model lies on
+    let info = |k: &str| model.project.info.iter().find(|(key, _)| key == k).map(|(_, v)| v.as_str()).filter(|v| !v.is_empty());
+    let map = map_conversion(model);
+    let said = info(crate::loaders::TRUE_NORTH_KEY).and_then(|v| v.trim().parse::<f64>().ok()).filter(|v| v.is_finite());
+    let turned = said.map(|degrees| -degrees).or(map.as_ref().map(|m| m.rotation)).unwrap_or(0.0).to_radians();
+    let north = f.add(format!("IFCDIRECTION(({},{}))", ratio(turned.sin()), ratio(turned.cos())))?;
     let precision = format!("1.E-{:02}", units.decimals);
     let context = f.add(format!("IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,{precision},#{world},#{north})"))?;
     let body_context = f.add(format!("IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Body','Model',*,*,*,*,#{context},$,.MODEL_VIEW.,$)"))?;
     // the georeference the model's file gave: a map conversion of the scene's origin
-    if let Some(map) = map_conversion(model) {
+    if let Some(map) = &map {
         let crs = f.add(format!("IFCPROJECTEDCRS({},$,$,$,$,$,$)", text(&map.crs)))?;
-        let in_units = |metres: f64| real(metres * if units.millimetres { 1000.0 } else { 1.0 });
         let (sin, cos) = map.rotation.to_radians().sin_cos();
         f.add(format!(
             "IFCMAPCONVERSION(#{context},#{crs},{},{},{},{},{},$)",
             in_units(map.east),
             in_units(map.north),
             in_units(map.height),
-            real(cos),
-            real(sin)
+            ratio(cos),
+            ratio(sin)
         ))?;
     }
     // made when the first curve or annotation is written
@@ -831,16 +956,29 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
 
     // project, site, building
     let tekla = model.format == "Tekla Structures";
-    let info = |k: &str| model.project.info.iter().find(|(key, _)| key == k).map(|(_, v)| v.as_str()).filter(|v| !v.is_empty());
     let stem = Path::new(file_name).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    let project_name = info("name").or(info("Project name")).map(str::to_string).unwrap_or(stem);
+    // the project, the site and the building of a file that was read, where it has one of each
+    let spatial = |class: &str| {
+        let facts = facts?;
+        let all = facts.spatial_ids(class);
+        let [(record, guid)] = &all[..] else { return None };
+        let name = read::attributes(facts, *record as u64).into_iter().find(|(k, _)| k == "Name").map(|(_, v)| v);
+        Some((*record as u64, guid.clone(), name.filter(|n| !n.trim().is_empty())))
+    };
+    let (read_project, read_site, read_building) = (spatial("IfcProject"), spatial("IfcSite"), spatial("IfcBuilding"));
+    let given = |of: &Option<(u64, String, Option<String>)>, key: &str| of.as_ref().and_then(|(_, guid, _)| ids.own(guid)).unwrap_or_else(|| ids.get(key));
+    let read_name = |of: &Option<(u64, String, Option<String>)>| of.as_ref().and_then(|(_, _, name)| name.clone());
+    let project_name = info("name").or(info("Project name")).map(str::to_string).or(read_name(&read_project)).unwrap_or(stem);
     let project = f.add(format!(
         "IFCPROJECT({},$,{},$,$,{},$,(#{context}),#{unit_assignment})",
-        text(&ids.get("project")),
+        text(&given(&read_project, "project")),
         text(&project_name),
         opt(info("number")),
     ))?;
-    let project_props: Vec<(String, String)> = model.project.info.iter().filter(|(_, v)| !v.is_empty()).cloned().collect();
+    // (what the reader noted of an IFC file, its schema and its place on the map, is written as
+    // what it is)
+    let noted = |k: &str| model.format == "IFC" && ["IFC ", "Georeference ", SITE_PLACE, crate::document::SITE_REFERENCE_KEY].iter().any(|n| k.starts_with(n));
+    let project_props: Vec<(String, String)> = model.project.info.iter().filter(|(k, v)| !v.is_empty() && !noted(k)).cloned().collect();
     property_set(&mut f, &ids, "project", "Project information", &project_props, project)?;
 
     // Tekla: as Tekla's own export, site, building and storey are 'Unknown' where the model's
@@ -848,17 +986,43 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
     let tekla_places = if tekla { TeklaPlaces::of(model, document) } else { TeklaPlaces::default() };
     let address = if tekla { postal_address(&mut f, &info)? } else { None };
     let address = address.map_or("$".to_string(), |a| format!("#{a}"));
-    let (site_name, building_name) = if tekla { ("Unknown", tekla_places.building.as_deref().unwrap_or("Unknown")) } else { ("Site", "Building") };
-    let site_placement = f.add(format!("IFCLOCALPLACEMENT($,#{world})"))?;
+    let (site_name, building_name) = if tekla {
+        ("Unknown".to_string(), tekla_places.building.clone().unwrap_or("Unknown".to_string()))
+    } else {
+        (read_name(&read_site).unwrap_or("Site".to_string()), read_name(&read_building).unwrap_or("Building".to_string()))
+    };
+    // a model that was brought near the origin goes back where it was, by its map conversion or
+    // else by its site
+    let moved = model.origins.first().and_then(|o| o.anchor).filter(|a| map.is_none() && a.is_finite() && *a != glam::DVec3::ZERO);
+    let site_axes = match moved {
+        Some(a) => {
+            let point = f.add(format!("IFCCARTESIANPOINT(({},{},{}))", in_units(a.x), in_units(a.y), in_units(a.z)))?;
+            f.add(format!("IFCAXIS2PLACEMENT3D(#{point},$,$)"))?
+        }
+        None => world,
+    };
+    let site_placement = f.add(format!("IFCLOCALPLACEMENT($,#{site_axes})"))?;
     // the site's reference height: where the project's zero lies above NAP
     let site_elevation = document.reference_height().map_or_else(|| "$".to_string(), |h| fixed(units.quantise(h), units.decimals));
-    let site = f.add(format!("IFCSITE({},$,{},$,$,#{site_placement},$,$,.ELEMENT.,$,$,{site_elevation},$,{address})", text(&ids.get("site")), text(site_name)))?;
+    let [latitude, longitude] = info(SITE_PLACE)
+        .or_else(|| info("Georeference latitude, longitude"))
+        .and_then(|v| v.split_once(','))
+        .and_then(|(lat, lon)| Some([lat.trim().parse::<f64>().ok().filter(|v| v.abs() <= 90.0)?, lon.trim().parse::<f64>().ok().filter(|v| v.abs() <= 360.0)?]))
+        .map_or(["$".to_string(), "$".to_string()], |at| at.map(plane_angle));
+    let site = f.add(format!("IFCSITE({},$,{},$,$,#{site_placement},$,$,.ELEMENT.,{latitude},{longitude},{site_elevation},$,{address})", text(&given(&read_site, "site")), text(&site_name)))?;
     let building_placement = f.add(format!("IFCLOCALPLACEMENT(#{site_placement},#{world})"))?;
     let building = f.add(format!(
         "IFCBUILDING({},$,{},$,$,#{building_placement},$,$,.ELEMENT.,$,$,{address})",
-        text(&ids.get("building")),
-        text(building_name)
+        text(&given(&read_building, "building")),
+        text(&building_name)
     ))?;
+    if let Some(facts) = facts {
+        for (of, entity) in [(&read_project, project), (&read_site, site), (&read_building, building)] {
+            if let Some((record, ..)) = of {
+                read_sets.of_element(&mut f, &ids, facts, *record, entity)?;
+            }
+        }
+    }
     f.add(format!("IFCRELAGGREGATES({},$,$,$,#{project},(#{site}))", text(&ids.get("aggregates/project"))))?;
     f.add(format!("IFCRELAGGREGATES({},$,$,$,#{site},(#{building}))", text(&ids.get("aggregates/site"))))?;
 
@@ -880,29 +1044,35 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
 
     // storeys: the document's levels (low to high: the model's and those added), else one at
     // zero; Tekla's: those of its locations, else one
-    let mut levels: Vec<(String, f64)> = document.levels().iter().map(|l| (l.name.clone(), l.elevation)).collect();
+    // (each with the path of its level, which stays when another is added below it)
+    let mut levels: Vec<(String, f64, String)> = document.levels().iter().map(|l| (l.name.clone(), l.elevation, l.path.clone())).collect();
     let by_location = tekla && (tekla_places.named || levels.is_empty());
     if by_location {
-        levels = tekla_places.storeys.clone();
+        levels = tekla_places.storeys.iter().map(|(name, z)| (name.clone(), *z, name.clone())).collect();
     }
     if levels.is_empty() {
-        levels.push(("Level 0".to_string(), 0.0));
+        levels.push(("Level 0".to_string(), 0.0, "Level 0".to_string()));
     }
-    let mut storeys: Vec<(u64, u64, i64)> = Vec::new(); // entity, placement, elevation (quantised)
-    for (i, (name, z)) in levels.iter().enumerate() {
+    // the storeys of a file that was read, by the paths its reader gives their levels
+    let read_storeys: HashMap<String, (u32, String)> = facts.map_or_else(HashMap::new, |f| f.spatial_ids("IfcBuildingStorey").into_iter().map(|(id, guid)| (crate::document::uuid(&format!("storey/{id}/{guid}")), (id, guid))).collect());
+    let mut storeys: Vec<Storey> = Vec::new();
+    for (name, z, path) in &levels {
         let elevation = units.quantise(*z);
         let point = f.add(format!("IFCCARTESIANPOINT((0.,0.,{}))", fixed(elevation, units.decimals)))?;
         let axes = f.add(format!("IFCAXIS2PLACEMENT3D(#{point},$,$)"))?;
         let placement = f.add(format!("IFCLOCALPLACEMENT(#{building_placement},#{axes})"))?;
         let storey = f.add(format!(
             "IFCBUILDINGSTOREY({},$,{},$,$,#{placement},$,$,.ELEMENT.,{})",
-            text(&ids.get(&format!("storey/{i}/{name}"))),
+            text(&read_storeys.get(path).and_then(|(_, guid)| ids.own(guid)).unwrap_or_else(|| ids.get(&format!("storey/{path}")))),
             text(name),
             fixed(elevation, units.decimals),
         ))?;
-        storeys.push((storey, placement, elevation));
+        if let (Some(facts), Some((record, _))) = (facts, read_storeys.get(path)) {
+            read_sets.of_element(&mut f, &ids, facts, *record as u64, storey)?;
+        }
+        storeys.push(Storey { entity: storey, placement, elevation, key: path.clone() });
     }
-    let storey_ids: Vec<u64> = storeys.iter().map(|s| s.0).collect();
+    let storey_ids: Vec<u64> = storeys.iter().map(|s| s.entity).collect();
     f.add(format!("IFCRELAGGREGATES({},$,$,$,#{building},{})", text(&ids.get("aggregates/building")), refs(&storey_ids)))?;
 
     // elements
@@ -913,20 +1083,28 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
     let mut contained: Vec<Vec<u64>> = vec![Vec::new(); storeys.len()];
     let mut spaces: Vec<Vec<u64>> = vec![Vec::new(); storeys.len()];
     let mut by_material: Vec<(Vec<String>, Vec<u64>)> = Vec::new();
-    let mut by_build_up: Vec<(Layered, Vec<u64>)> = Vec::new();
+    // the build-ups, and the elements of each by how its layers lie in them
+    let mut build_ups: Vec<Layered> = Vec::new();
+    let mut by_build_up: Vec<((usize, Lies), Vec<u64>)> = Vec::new();
+    // the profiles of a material (the profile's name, the material's), and the elements of each
+    let mut profiles: Vec<(String, String)> = Vec::new();
+    let mut by_profile: Vec<Vec<u64>> = Vec::new();
+    let mut by_type: Vec<(types::Type, Vec<u64>)> = Vec::new();
     let mut by_layer: Vec<(String, Vec<u64>)> = Vec::new();
-    // the elements of each NL-SfB code
+    // the elements of each NL-SfB code, and of each class of another system
     let mut by_code: Vec<(String, Vec<u64>)> = Vec::new();
+    let mut by_class: Vec<((String, String), Vec<u64>)> = Vec::new();
     let mut material_ids: HashMap<String, u64> = HashMap::new();
-    // the GlobalIds the source file gives its elements (Tekla's, from its object GUIDs), once each
-    let mut own_ids: HashSet<String> = HashSet::new();
     // the elements written as their assemblies: the assemblies of each, and each one's own entity
     let mut assembled: Vec<(u64, u64, Vec<u64>)> = Vec::new();
     // what the Modeller's definitions tell: the openings of walls, the extrusions elements are
     let modelled = if units.millimetres { None } else { super::ifc_modelled::read(model) };
     let voids = modelled.as_ref().map(|m| m.voids()).unwrap_or_default();
-    // each element of the model shown that was written: its entity, its storey, where it reaches
-    let mut written: HashMap<u64, (u64, usize, (glam::DVec3, glam::DVec3))> = HashMap::new();
+    // the object types of the project's library, by their ids
+    let objects: HashMap<String, bim_library::object::ObjectType> =
+        model.project.types.iter().filter_map(|node| serde_json::from_value::<bim_library::object::ObjectType>(node["attributes"].get(bim_library::object::OBJECT_TYPE)?.clone()).ok()).map(|o| (o.id.clone(), o)).collect();
+    // each element of the model shown that was written
+    let mut written: HashMap<u64, Placed> = HashMap::new();
     let scale = 10f64.powi(units.decimals as i32);
     for product in products(model) {
         let unit = match product.key {
@@ -941,20 +1119,53 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
                 props.extend([("Name".to_string(), a.mark.clone()), ("Unit".to_string(), format!("{} / {}", a.number, a.of)), ("Length".to_string(), format!("{:.3} m", a.length)), ("Parts".to_string(), a.parts.to_string())]);
                 props
             }
+            (Key::Bars(id), _) => {
+                let of = model.element_props(*id);
+                let said = |k: &str| of.iter().find(|(p, _)| p == k).map(|(_, v)| v.clone());
+                let mut props = vec![("Name".to_string(), format!("Reinforcement of {}", said("Name").unwrap_or_default())), ("class".to_string(), "IfcReinforcingBar".to_string())];
+                props.extend(said("level").map(|level| ("level".to_string(), level)));
+                props.extend(said("Reinforcement").map(|bars| ("Reinforcement".to_string(), bars)));
+                props
+            }
             _ => Vec::new(),
         };
+        let record = match product.key {
+            Key::Element(id) => facts.map(|f| (f, id)),
+            _ => None,
+        };
+        // an opening is written with what it is in: the file says what that is
+        let opening = read::is_opening(&props);
+        let (host, filler) = record.filter(|_| opening).and_then(|(f, id)| Some(f.opening(u32::try_from(id).ok()?))).map_or((None, None), |(host, filler)| (host.and_then(|h| written.get(&(h as u64))), filler.and_then(|f| written.get(&(f as u64)))));
+        if opening && host.is_none() {
+            continue;
+        }
+        let made = if modelled.is_some() { definition(&props) } else { None };
         let prop = |k: &str| props.iter().find(|(p, _)| p == k).map(|(_, v)| v.as_str()).filter(|v| !v.is_empty());
         let kind = if tekla { prop("Type").unwrap_or("") } else { "" };
         if tekla && tekla_left_out(kind) {
             continue;
         }
         let Some(body) = body(model, &product, units, if tekla { tekla_colour(kind) } else { None }) else { continue };
-        let key = match &product.key {
-            Key::Element(id) => format!("element/{id}"),
-            Key::Layer(name) => format!("layer/{name}"),
-            Key::Assembly(id, number) => format!("element/{id}/assembly/{number}"),
+        // its own GlobalId where its file gives one (so the IFC matches the source's own export),
+        // or that of its node in the project file; else one derived from the file and the element
+        let own = match product.key {
+            Key::Element(id) => own_global_id(&props).or_else(|| node_id(model, id)),
+            _ => None,
         };
-        let mut who = identity(&model.format, &product.key, &product.layer, &props, if tekla { run(&body) } else { None });
+        let of_element = |id: u64| written.get(&id).map(|p| p.key.clone()).or_else(|| node_id(model, id).map(|guid| format!("element/{guid}"))).unwrap_or_else(|| format!("element/{id}"));
+        let key = match &product.key {
+            Key::Element(id) => own.as_ref().map_or_else(|| format!("element/{id}"), |guid| format!("element/{guid}")),
+            Key::Layer(name) => format!("layer/{name}"),
+            Key::Assembly(id, number) => format!("{}/assembly/{number}", of_element(*id)),
+            Key::Bars(id) => format!("{}/bars", of_element(*id)),
+        };
+        let told = record.map_or_else(Vec::new, |(f, id)| read::attributes(f, id));
+        let mut who = identity(&model.format, &product.key, &product.layer, &props, if tekla { run(&body) } else { None }, &told, x3);
+        let object = made.as_ref().and_then(|e| objects.get(e.object_type.as_ref()?));
+        if let (Some(e), None) = (&made, prop("PredefinedType")) {
+            let kind = if who.class == "IFCSTAIR" { types::stair_kind(e) } else { object.and_then(|o| classes::class(who.class, x3)?.kind(&o.ifc().2)) };
+            who.predefined = kind.unwrap_or(who.predefined);
+        }
         if unit.is_some() {
             (who.class, who.predefined) = ("IFCELEMENTASSEMBLY", "NOTDEFINED");
         }
@@ -976,11 +1187,16 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
         let storey = if by_location {
             tekla_places.storey(prop("Storey"))
         } else {
-            prop("level")
-                .and_then(|l| levels.iter().position(|(n, _)| n == l))
-                .unwrap_or_else(|| levels.iter().rposition(|(_, z)| *z <= body.min_z + 0.01).unwrap_or(0))
+            // (a file that was read may have two storeys of one name: it says which by its path)
+            let named = |name: &str| levels.iter().position(|(n, _, _)| n == name);
+            record
+                .and_then(|(_, id)| model.project.spatial_containment.get(&id.to_string()))
+                .and_then(|path| levels.iter().position(|(_, _, p)| p == path))
+                .or_else(|| prop("level").and_then(named))
+                .or_else(|| record.and_then(|(f, id)| f.storey_of(u32::try_from(id).ok()?)).and_then(|name| named(&name)))
+                .unwrap_or_else(|| levels.iter().rposition(|(_, z, _)| *z <= body.min_z + 0.01).unwrap_or(0))
         };
-        let (_, storey_placement, elevation) = storeys[storey];
+        let Storey { placement: storey_placement, elevation, .. } = storeys[storey];
 
         let mut items = Vec::new();
         let style_name = tekla_material.as_ref().map(|(m, _)| m.clone());
@@ -992,6 +1208,13 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
             }),
             _ => None,
         };
+        // where it reaches and what it measures, before it is taken to its own placement
+        let reach = body_bounds(&body, scale);
+        let volume = body_volume(&body, scale);
+        let corner = glam::DVec3::from_array(body.origin.map(|v| v as f64 / scale));
+        // a wall is placed along its axis and a slab at its top, for their layers to follow from
+        let (frame, lies) = made.as_ref().and_then(|e| frame_of(e, corner)).unwrap_or((Frame { origin: corner, x: glam::DVec2::X }, Lies::Askew));
+        let body = if lies == Lies::Askew { body } else { body.placed(&frame, scale) };
         if let Some(e) = &swept {
             // in the colour most of it has
             let colour = body.sets.iter().max_by_key(|(_, s)| s.triangles.len()).map(|(c, _)| *c).unwrap_or([200, 200, 200, 255]);
@@ -1003,8 +1226,7 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
                     s
                 }
             };
-            let origin = glam::DVec3::from_array(body.origin.map(|v| v as f64 / scale));
-            let item = extruded_solid(&mut f, e, origin, units.decimals)?;
+            let item = extruded_solid(&mut f, e, &frame, units.decimals)?;
             f.add(format!("IFCSTYLEDITEM(#{item},(#{style}),$)"))?;
             items.push(item);
         }
@@ -1087,18 +1309,28 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
             representations.push(f.add(format!("IFCSHAPEREPRESENTATION(#{},'Annotation','Curve3D',{})", annotation_context.unwrap_or(body_context), refs(&curve_items)))?);
         }
         let shape = if representations.is_empty() { "$".to_string() } else { format!("#{}", f.add(format!("IFCPRODUCTDEFINITIONSHAPE($,$,{})", refs(&representations)))?) };
-        let at = [body.origin[0], body.origin[1], body.origin[2] - elevation];
-        let point = f.add(format!(
-            "IFCCARTESIANPOINT(({},{},{}))",
-            fixed(at[0], units.decimals),
-            fixed(at[1], units.decimals),
-            fixed(at[2], units.decimals)
-        ))?;
-        let axes = f.add(format!("IFCAXIS2PLACEMENT3D(#{point},$,$)"))?;
-        let placement = f.add(format!("IFCLOCALPLACEMENT(#{storey_placement},#{axes})"))?;
-        // its own GlobalId where its file gives one (so the IFC matches the source's own export),
-        // else one derived from the file and the element
-        let global_id = own_global_id(&props).filter(|g| own_ids.insert(g.clone())).unwrap_or_else(|| ids.get(&key));
+        let placement = match host {
+            Some(host) => placed_in(&mut f, units, host, frame.origin, None)?,
+            None => {
+                let at = [units.quantise(frame.origin.x), units.quantise(frame.origin.y), units.quantise(frame.origin.z) - elevation];
+                placed_at(&mut f, units, storey_placement, at, Some(frame.x).filter(|x| *x != glam::DVec2::X))?
+            }
+        };
+        let global_id = own.as_ref().and_then(|guid| ids.own(guid)).unwrap_or_else(|| ids.get(&key));
+        if let Some(host) = host {
+            // it voids what it is in, and what stands in it fills it; it is on no storey of its own
+            let (host, filler) = (host.entity, filler.map(|p| p.entity));
+            let kind = told.iter().find(|(k, _)| k == "PredefinedType").map(|(_, v)| v.as_str()).filter(|v| ["OPENING", "RECESS"].contains(v)).unwrap_or("NOTDEFINED");
+            let opening = f.add(format!("IFCOPENINGELEMENT({},$,{},{},{},#{placement},{shape},{},.{kind}.)", text(&global_id), text(&who.name), opt(who.description.as_deref()), opt(who.object_type.as_deref().filter(|t| !t.starts_with("IfcOpening"))), opt(who.tag.as_deref())))?;
+            if let Some((facts, id)) = record {
+                read_sets.of_element(&mut f, &ids, facts, id, opening)?;
+            }
+            f.add(format!("IFCRELVOIDSELEMENT({},$,$,$,#{host},#{opening})", text(&ids.get(&format!("voids/{key}")))))?;
+            if let Some(filler) = filler {
+                f.add(format!("IFCRELFILLSELEMENT({},$,$,$,#{opening},#{filler})", text(&ids.get(&format!("fills/{key}")))))?;
+            }
+            continue;
+        }
         let head = format!(
             "{}({},$,{},{},{},#{placement},{shape},{}",
             who.class,
@@ -1108,35 +1340,39 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
             opt(who.object_type.as_deref()),
             opt(who.tag.as_deref()),
         );
-        let predefined = enumeration(who.predefined);
-        let element = f.add(match who.class {
+        let element = f.add(if annotation {
             // an annotation has no tag; a predefined type in IFC 4x3 only
-            "IFCANNOTATION" => format!(
+            format!(
                 "IFCANNOTATION({},$,{},$,{},#{placement},{shape}{})",
-                text(&ids.get(&key)),
+                text(&global_id),
                 text(&who.name),
                 opt(who.object_type.as_deref()),
                 if x3 { ",.NOTDEFINED." } else { "" },
-            ),
-            "IFCDOOR" => format!("{head},$,$,{predefined},.NOTDEFINED.,$)"),
-            "IFCWINDOW" => format!("{head},$,$,{predefined},.NOTDEFINED.,$)"),
-            "IFCREINFORCINGBAR" => format!("{head},$,$,$,$,{predefined},$)"),
-            // nominal diameter and length unknown here
-            "IFCMECHANICALFASTENER" => format!("{head},$,$,{predefined})"),
-            // the tag is the long name; an element of its storey, not a composite
-            "IFCSPACE" => format!("{head},.ELEMENT.,{predefined},$)"),
-            // IFC 4 gives a pile a construction type after its predefined type; 4x3 does not
-            "IFCPILE" => format!("{head},{predefined}{})", if x3 { "" } else { ",$" }),
-            // made in the workshop
-            "IFCELEMENTASSEMBLY" => format!("{head},.FACTORY.,{predefined})"),
-            _ => format!("{head},{predefined})"),
+            )
+        } else {
+            // how big it is, where its class has room for that: as its definition or its file says
+            let metres = |k: &str| prop(k).and_then(|v| v.parse::<f64>().ok()).filter(|v| v.is_finite() && *v > 0.0);
+            let overall = made.as_ref().and_then(types::overall).or_else(|| Some([metres("Overall height (m)")?, metres("Overall width (m)")?]));
+            let sizes = Sizes { overall, bar: made.as_ref().and_then(types::bar), grade: prop("Grade").map(str::to_string) };
+            format!("{head}{})", after_tag(who.class, who.predefined, x3, &sizes, &in_units))
         })?;
-        // what IFC has a property set of its own for goes there, the rest in the model's
-        let (common, props_own) = common_properties(who.class, &props);
-        common_set(&mut f, &ids, &key, who.class, &common, element)?;
-        property_set(&mut f, &ids, &key, &model.format, &props_own, element)?;
-        if let Key::Element(id) = product.key {
-            written.insert(id, (element, storey, body_bounds(&body, scale)));
+        if let Some(said) = read::class_of(&props) {
+            // the sets of its file, as they are there; else its properties by the sets they name
+            // (those of a site are with the site)
+            if let Some((facts, id)) = record.filter(|_| !said.eq_ignore_ascii_case("IfcSite")) {
+                read_sets.of_element(&mut f, &ids, facts, id, element)?;
+            }
+            for (set, rows) in read::grouped(&model.format, who.class, &props, record.is_some()) {
+                read_set(&mut f, &ids, &format!("{key}/{set}"), &set, &rows, element)?;
+            }
+        } else {
+            // what IFC has a property set of its own for goes there, the rest in the model's
+            let (common, props_own) = common_properties(who.class, &props);
+            common_set(&mut f, &ids, &key, who.class, &common, element)?;
+            property_set(&mut f, &ids, &key, &model.format, &props_own, element)?;
+        }
+        if let Some(quantities) = made.as_ref().and_then(|e| types::quantities(who.class, e, volume)) {
+            types::write_quantities(&mut f, &ids, &key, &quantities, element)?;
         }
         if let (true, Key::Element(id)) = (whole, &product.key) {
             assembled.push((*id, element, Vec::new()));
@@ -1153,19 +1389,77 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
         } else {
             contained[storey].push(element);
         }
-        // a build-up is a layer set; else the materials the properties name
-        let build_up = if annotation { None } else { layered(&props) };
-        let mats = if build_up.is_some() || annotation {
+        // a build-up is a layer set, a modelled member a profile of its material; else the
+        // materials the properties name (a space is made of nothing)
+        let bare = annotation || matches!(who.class, "IFCSPACE" | "IFCSPATIALZONE" | "IFCVIRTUALELEMENT");
+        let build_up = if bare { None } else { made.as_ref().map_or_else(|| read::class_of(&props).and_then(|_| read_layers(&props)), |e| layered(e, &props)) };
+        let profile = made.as_ref().filter(|_| matches!(who.class, "IFCBEAM" | "IFCCOLUMN" | "IFCMEMBER" | "IFCPILE")).and_then(|_| Some((prop("Profile")?.to_string(), prop("Material").or(prop("Grade"))?.to_string())));
+        let mats = if build_up.is_some() || profile.is_some() || bare {
             Vec::new()
         } else if tekla {
             tekla_material.iter().map(|(m, _)| m.clone()).collect()
         } else {
             materials(&props)
         };
+        let mut of_what = None;
         if let Some(build_up) = build_up {
-            match by_build_up.iter_mut().find(|(b, _)| *b == build_up) {
+            let at = build_ups.iter().position(|b| *b == build_up).unwrap_or(build_ups.len());
+            if at == build_ups.len() {
+                build_ups.push(build_up);
+            }
+            of_what = Some(types::Made::BuildUp(at));
+            match by_build_up.iter_mut().find(|(b, _)| *b == (at, lies)) {
                 Some((_, list)) => list.push(element),
-                None => by_build_up.push((build_up, vec![element])),
+                None => by_build_up.push(((at, lies), vec![element])),
+            }
+        }
+        if let Some(profile) = profile {
+            let at = profiles.iter().position(|p| *p == profile).unwrap_or(profiles.len());
+            if at == profiles.len() {
+                profiles.push(profile);
+                by_profile.push(Vec::new());
+            }
+            of_what = Some(types::Made::Profile(at));
+            by_profile[at].push(element);
+        }
+        // its type: that of its file, that of its definition, or the family type it is one of
+        let of_type = if bare || tekla || !types::has_type(who.class, x3) {
+            None
+        } else if let Some((facts, id)) = record {
+            u32::try_from(id).ok().and_then(|id| facts.type_of(id)).map(|of| {
+                let said = |k: &str| told.iter().find(|(key, _)| key.strip_prefix("Type.") == Some(k)).map(|(_, v)| v.clone());
+                let kind = said("PredefinedType").and_then(|k| classes::class(who.class, x3)?.kind(&k)).unwrap_or("NOTDEFINED");
+                types::Type { class: who.class, name: said("Name").unwrap_or_default(), kind, record: Some(of), made: of_what }
+            })
+        } else {
+            let name = match &made {
+                Some(e) => types::type_name(e, &props, object),
+                None => prop("family").zip(prop("type")).map(|(family, ty)| format!("{family}:{ty}")),
+            };
+            name.map(|name| types::Type { class: who.class, name, kind: who.predefined, record: None, made: of_what })
+        };
+        if let Some(ty) = of_type {
+            match by_type.iter_mut().find(|(t, _)| *t == ty) {
+                Some((_, list)) => list.push(element),
+                None => by_type.push((ty, vec![element])),
+            }
+        }
+        // the classes its file gives it
+        for (system, class) in record.map_or_else(Vec::new, |(f, id)| u32::try_from(id).map(|id| f.classes_of(id)).unwrap_or_default()) {
+            let code = class.split(' ').next().unwrap_or_default();
+            if system.to_ascii_uppercase().replace(['-', ' '], "").contains("NLSFB") && bim_library::nlsfb::valid(code) {
+                match by_code.iter_mut().find(|(c, _)| c == code) {
+                    Some((_, list)) if list.last() == Some(&element) => {}
+                    Some((_, list)) => list.push(element),
+                    None => by_code.push((code.to_string(), vec![element])),
+                }
+            } else {
+                match by_class.iter_mut().find(|(c, _)| c.0 == system && c.1 == class) {
+                    // (of the element and of its type both)
+                    Some((_, list)) if list.last() == Some(&element) => {}
+                    Some((_, list)) => list.push(element),
+                    None => by_class.push(((system, class), vec![element])),
+                }
             }
         }
         if !mats.is_empty() {
@@ -1186,24 +1480,36 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
             Some((_, list)) => list.extend(&representations),
             None => by_layer.push((layer.to_string(), representations)),
         }
+        if let Key::Element(id) = product.key {
+            written.insert(id, Placed { entity: element, storey, reach, placement, frame, key });
+        }
     }
+    let gridded = !grid_layers.is_empty();
     by_layer.extend(grid_layers);
 
     // the openings of the walls: each voids its wall and is filled by what stands in it
-    for (k, v) in voids.iter().enumerate() {
-        let Some(&(wall, storey, (lo, hi))) = written.get(&v.host) else { continue };
+    let mut numbers: HashMap<u64, u32> = HashMap::new();
+    for v in &voids {
+        let Some(host) = written.get(&v.host) else { continue };
+        let (wall, (lo, hi)) = (host.entity, host.reach);
+        // named after the opening it is, or what stands in it: those stay when another is made
+        let own = v.by.and_then(|id| node_id(model, id));
+        let key = match (&own, v.filler.and_then(|id| written.get(&id))) {
+            (Some(guid), _) => format!("element/{guid}"),
+            (None, Some(filler)) => format!("{}/of/{}", host.key, filler.key),
+            (None, None) => {
+                let number = numbers.entry(v.host).or_insert(0);
+                *number += 1;
+                format!("{}/{number}", host.key)
+            }
+        };
         // only where the wall is drawn: else the definition and what is shown went apart
         let middle = v.origin + glam::DVec3::Z * (v.height / 2.0);
         if middle.cmplt(lo - 0.05).any() || middle.cmpgt(hi + 0.05).any() {
             continue;
         }
-        let (_, storey_placement, elevation) = storeys[storey];
-        let q = |x: f64| fixed(units.quantise(x), units.decimals);
-        let point = f.add(format!("IFCCARTESIANPOINT(({},{},{}))", q(v.origin.x), q(v.origin.y), fixed(units.quantise(v.origin.z) - elevation, units.decimals)))?;
+        let placement = placed_in(&mut f, units, host, v.origin, Some(v.along))?;
         let up = f.add("IFCDIRECTION((0.,0.,1.))")?;
-        let along = f.add(format!("IFCDIRECTION(({},{},0.))", real(v.along.x), real(v.along.y)))?;
-        let axes = f.add(format!("IFCAXIS2PLACEMENT3D(#{point},#{up},#{along})"))?;
-        let placement = f.add(format!("IFCLOCALPLACEMENT(#{storey_placement},#{axes})"))?;
         let tapered = v.own.as_ref().and_then(|o| o.tapered.as_ref());
         let (kind, solid) = if let Some(body) = tapered {
             // one with a draft has flat faces that are not square to each other: they are given
@@ -1233,56 +1539,53 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
         let shape = f.add(format!("IFCPRODUCTDEFINITIONSHAPE($,$,(#{representation}))"))?;
         let opening = f.add(format!(
             "IFCOPENINGELEMENT({},$,{},$,$,#{placement},#{shape},$,.OPENING.)",
-            text(&ids.get(&format!("opening/{}/{k}", v.host))),
+            text(&own.as_ref().and_then(|guid| ids.own(guid)).unwrap_or_else(|| ids.get(&format!("opening/{key}")))),
             text(v.own.as_ref().map_or("Opening", |o| o.name.as_str()))
         ))?;
         if let Some(own) = &v.own {
-            property_set(&mut f, &ids, &format!("opening/{}/{k}", v.host), "OpenAEC_Opening", &own.properties, opening)?;
+            property_set(&mut f, &ids, &format!("opening/{key}"), "OpenAEC_Opening", &own.properties, opening)?;
         }
-        f.add(format!("IFCRELVOIDSELEMENT({},$,$,$,#{wall},#{opening})", text(&ids.get(&format!("voids/{}/{k}", v.host)))))?;
-        if let Some(&(filler, _, _)) = v.filler.and_then(|id| written.get(&id)) {
-            f.add(format!("IFCRELFILLSELEMENT({},$,$,$,#{opening},#{filler})", text(&ids.get(&format!("fills/{}/{k}", v.host)))))?;
+        f.add(format!("IFCRELVOIDSELEMENT({},$,$,$,#{wall},#{opening})", text(&ids.get(&format!("voids/{key}")))))?;
+        if let Some(filler) = v.filler.and_then(|id| written.get(&id)).map(|p| p.entity) {
+            f.add(format!("IFCRELFILLSELEMENT({},$,$,$,#{opening},#{filler})", text(&ids.get(&format!("fills/{key}")))))?;
         }
     }
     // the building services: the ports of each element (nested in it), the connections between
     // them, and a system for all that is connected in one service
     let services = modelled.as_ref().map(|m| m.services()).unwrap_or_default();
-    let mut port_ids: Vec<Option<u64>> = vec![None; services.ports.len()];
+    let mut port_ids: Vec<Option<(u64, String)>> = vec![None; services.ports.len()];
     let mut nested: Vec<(u64, u64, Vec<u64>)> = Vec::new();
     for (k, port) in services.ports.iter().enumerate() {
-        let Some(&(element, storey, _)) = written.get(&port.of) else { continue };
+        let Some(of) = written.get(&port.of) else { continue };
         let at = match nested.iter().position(|(of, ..)| *of == port.of) {
             Some(at) => at,
             None => {
-                nested.push((port.of, element, Vec::new()));
+                nested.push((port.of, of.entity, Vec::new()));
                 nested.len() - 1
             }
         };
         let number = nested[at].2.len() + 1;
-        let (_, storey_placement, elevation) = storeys[storey];
-        let q = |x: f64| fixed(units.quantise(x), units.decimals);
-        let point = f.add(format!("IFCCARTESIANPOINT(({},{},{}))", q(port.at.x), q(port.at.y), fixed(units.quantise(port.at.z) - elevation, units.decimals)))?;
-        let axes = f.add(format!("IFCAXIS2PLACEMENT3D(#{point},$,$)"))?;
-        let placement = f.add(format!("IFCLOCALPLACEMENT(#{storey_placement},#{axes})"))?;
+        let placement = placed_in(&mut f, units, of, port.at, None)?;
+        let key = format!("{}/{number}", of.key);
         let id = f.add(format!(
             "IFCDISTRIBUTIONPORT({},$,'Port {number}',$,$,#{placement},$,.NOTDEFINED.,.{}.,.{}.)",
-            text(&ids.get(&format!("port/{}/{number}", port.of))),
+            text(&ids.get(&format!("port/{key}"))),
             port.kind,
             port.system
         ))?;
         nested[at].2.push(id);
-        port_ids[k] = Some(id);
+        port_ids[k] = Some((id, key));
     }
     for (of, element, ports) in &nested {
-        f.add(format!("IFCRELNESTS({},$,$,$,#{element},{})", text(&ids.get(&format!("ports/{of}"))), refs(ports)))?;
+        f.add(format!("IFCRELNESTS({},$,$,$,#{element},{})", text(&ids.get(&format!("ports/{}", written[of].key))), refs(ports)))?;
     }
-    for (k, (a, b)) in services.pairs.iter().enumerate() {
-        if let (Some(a), Some(b)) = (port_ids[*a], port_ids[*b]) {
-            f.add(format!("IFCRELCONNECTSPORTS({},$,$,$,#{a},#{b},$)", text(&ids.get(&format!("connects/{k}")))))?;
+    for (a, b) in &services.pairs {
+        if let (Some((a, one)), Some((b, other))) = (&port_ids[*a], &port_ids[*b]) {
+            f.add(format!("IFCRELCONNECTSPORTS({},$,$,$,#{a},#{b},$)", text(&ids.get(&format!("connects/{one}/{other}")))))?;
         }
     }
     for system in &services.systems {
-        let members: Vec<u64> = system.members.iter().filter_map(|id| written.get(id)).map(|(element, ..)| *element).collect();
+        let members: Vec<u64> = system.members.iter().filter_map(|id| written.get(id)).map(|p| p.entity).collect();
         if members.is_empty() {
             continue;
         }
@@ -1291,21 +1594,22 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
     }
     // the labels of the plans and sections: an IfcAnnotation each, assigned to the element it labels
     for (view, label) in document.all_labels() {
-        let Some(&(element, storey, _)) = written.get(&label.element) else { continue };
+        let Some(&Placed { entity: element, storey, key: ref of, .. }) = written.get(&label.element) else { continue };
         if label.last.trim().is_empty() {
             continue;
         }
-        let key = format!("label/{}/{}/{}", view, label.element, label.ty);
+        let key = format!("label/{view}/{of}/{}", label.ty);
         let annotation = f.add(format!("IFCANNOTATION({},$,{},$,'Label',$,${})", text(&ids.get(&key)), text(&label.last), if x3 { ",.NOTDEFINED." } else { "" }))?;
         f.add(format!("IFCRELASSIGNSTOPRODUCT({},$,$,$,(#{annotation}),$,#{element})", text(&ids.get(&format!("assigns/{key}")))))?;
         contained[storey].push(annotation);
     }
-    // the grid lines, an IfcGrid of the lowest storey: one set of axes each way
+    // the grid lines, an IfcGrid of the lowest storey: one set of axes each way (Tekla's are
+    // written already, one grid per level)
     let numbered = |g: &crate::model::GridLine| (g.b[1] - g.a[1]).abs() > (g.b[0] - g.a[0]).abs();
     let (u_lines, v_lines): (Vec<&crate::model::GridLine>, Vec<&crate::model::GridLine>) = model.project.grids.iter().partition(|g| numbered(g));
-    if !u_lines.is_empty() && !v_lines.is_empty() {
+    if !gridded && !u_lines.is_empty() && !v_lines.is_empty() {
         let footprint = f.add(format!("IFCGEOMETRICREPRESENTATIONSUBCONTEXT('FootPrint','Model',*,*,*,*,#{context},$,.MODEL_VIEW.,$)"))?;
-        let (_, storey_placement, elevation) = storeys[0];
+        let Storey { placement: storey_placement, elevation, .. } = storeys[0];
         let q = |x: f32| fixed(units.quantise(x as f64), units.decimals);
         let axes_of = |lines: &[&crate::model::GridLine], f: &mut Step<_>| -> io::Result<(Vec<u64>, Vec<u64>)> {
             let (mut axes, mut curves) = (Vec::new(), Vec::new());
@@ -1331,27 +1635,28 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
         let representation = f.add(format!("IFCSHAPEREPRESENTATION(#{footprint},'FootPrint','GeometricCurveSet',(#{set}))"))?;
         let shape = f.add(format!("IFCPRODUCTDEFINITIONSHAPE($,$,(#{representation}))"))?;
         let grid = f.add(format!(
-            "IFCGRID({},$,'Grid',$,$,#{placement},#{shape},{},{},$,.RECTANGULAR.)",
+            "IFCGRID({},$,'Grid',$,$,#{placement},#{shape},{},{},$,.{}.)",
             text(&ids.get("grid")),
             refs(&u_axes),
-            refs(&v_axes)
+            refs(&v_axes),
+            grid_kind(&u_lines, &v_lines)
         ))?;
         contained[0].push(grid);
     }
 
     // relations
     for (id, element, units) in assembled.iter().filter(|(_, _, units)| !units.is_empty()) {
-        f.add(format!("IFCRELAGGREGATES({},$,$,$,#{element},{})", text(&ids.get(&format!("assemblies/{id}"))), refs(units)))?;
+        f.add(format!("IFCRELAGGREGATES({},$,$,$,#{element},{})", text(&ids.get(&format!("assemblies/{}", written[id].key))), refs(units)))?;
     }
     for (i, elements) in spaces.iter().enumerate().filter(|(_, e)| !e.is_empty()) {
-        f.add(format!("IFCRELAGGREGATES({},$,$,$,#{},{})", text(&ids.get(&format!("spaces/{i}"))), storeys[i].0, refs(elements)))?;
+        f.add(format!("IFCRELAGGREGATES({},$,$,$,#{},{})", text(&ids.get(&format!("spaces/{}", storeys[i].key))), storeys[i].entity, refs(elements)))?;
     }
     for (i, elements) in contained.iter().enumerate().filter(|(_, e)| !e.is_empty()) {
         f.add(format!(
             "IFCRELCONTAINEDINSPATIALSTRUCTURE({},$,$,$,{},#{})",
-            text(&ids.get(&format!("contained/{i}"))),
+            text(&ids.get(&format!("contained/{}", storeys[i].key))),
             refs(elements),
-            storeys[i].0
+            storeys[i].entity
         ))?;
     }
     // NL-SfB: the classification once, a reference per code, and the elements of each code
@@ -1362,6 +1667,21 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
             let reference = f.add(format!("IFCCLASSIFICATIONREFERENCE({},{},{},#{classification},$,$)", text(&bim_library::nlsfb::uri(code)), text(code), text(name)))?;
             f.add(format!("IFCRELASSOCIATESCLASSIFICATION({},$,$,$,{},#{reference})", text(&ids.get(&format!("nlsfb/{code}"))), refs(elements)))?;
         }
+    }
+    // the other classifications a file that was read has, by their names
+    let mut systems: HashMap<&str, u64> = HashMap::new();
+    for ((system, class), elements) in &by_class {
+        let classification = match systems.get(system.as_str()) {
+            Some(&id) => id,
+            None => {
+                let id = f.add(format!("IFCCLASSIFICATION($,$,$,{},$,$,$)", text(system)))?;
+                systems.insert(system, id);
+                id
+            }
+        };
+        let (code, name) = class.split_once(' ').map_or((class.as_str(), None), |(code, name)| (code, Some(name)));
+        let reference = f.add(format!("IFCCLASSIFICATIONREFERENCE($,{},{},#{classification},$,$)", text(code), opt(name)))?;
+        f.add(format!("IFCRELASSOCIATESCLASSIFICATION({},$,$,$,{},#{reference})", text(&ids.get(&format!("class/{system}/{class}"))), refs(elements)))?;
     }
     for (mats, elements) in &by_material {
         let mut one = Vec::new();
@@ -1391,8 +1711,8 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
             refs(elements)
         ))?;
     }
-    for (i, (build_up, elements)) in by_build_up.iter().enumerate() {
-        let in_units = |metres: f64| real(metres * if units.millimetres { 1000.0 } else { 1.0 });
+    let mut layer_sets = Vec::new();
+    for build_up in &build_ups {
         let mut layers = Vec::new();
         for (name, thickness, cavity) in &build_up.layers {
             let material = match material_ids.get(name) {
@@ -1403,24 +1723,62 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
                     id
                 }
             };
-            let ventilated = if *cavity { ".T." } else { ".F." };
+            let ventilated = match cavity {
+                Some(true) => ".T.",
+                Some(false) => ".F.",
+                None => "$",
+            };
             layers.push(f.add(format!("IFCMATERIALLAYER(#{material},{},{ventilated},{},$,$,$)", in_units(*thickness), text(name)))?);
         }
-        let set = f.add(format!("IFCMATERIALLAYERSET({},{},$)", refs(&layers), text(&build_up.name)))?;
-        let total: f64 = build_up.layers.iter().map(|l| l.1).sum();
-        let usage = if build_up.wall {
-            f.add(format!("IFCMATERIALLAYERSETUSAGE(#{set},.AXIS2.,.POSITIVE.,{},$)", in_units(-total / 2.0)))?
-        } else {
-            f.add(format!("IFCMATERIALLAYERSETUSAGE(#{set},.AXIS3.,.NEGATIVE.,0.,$)"))?
-        };
-        f.add(format!(
-            "IFCRELASSOCIATESMATERIAL({},$,$,$,{},#{usage})",
-            text(&ids.get(&format!("layers/{i}/{}", build_up.name))),
-            refs(elements)
-        ))?;
+        let name = Some(build_up.name.as_str()).filter(|n| !n.is_empty());
+        layer_sets.push(f.add(format!("IFCMATERIALLAYERSET({},{},$)", refs(&layers), opt(name)))?);
     }
+    for ((at, lies), elements) in &by_build_up {
+        let (set, build_up) = (layer_sets[*at], &build_ups[*at]);
+        let total: f64 = build_up.layers.iter().map(|l| l.1).sum();
+        let (how, usage) = match lies {
+            Lies::Across => ("across", f.add(format!("IFCMATERIALLAYERSETUSAGE(#{set},.AXIS2.,.POSITIVE.,{},$)", in_units(-total / 2.0)))?),
+            Lies::Down => ("down", f.add(format!("IFCMATERIALLAYERSETUSAGE(#{set},.AXIS3.,.NEGATIVE.,0.,$)"))?),
+            Lies::Askew => ("set", set),
+        };
+        f.add(format!("IFCRELASSOCIATESMATERIAL({},$,$,$,{},#{usage})", text(&ids.get(&format!("layers/{}/{how}", build_up.name))), refs(elements)))?;
+    }
+    let mut profile_sets = Vec::new();
+    for ((profile, name), elements) in profiles.iter().zip(&by_profile) {
+        let material = match material_ids.get(name) {
+            Some(&id) => id,
+            None => {
+                let id = f.add(format!("IFCMATERIAL({},$,$)", text(name)))?;
+                material_ids.insert(name.clone(), id);
+                id
+            }
+        };
+        let of = f.add(format!("IFCPROFILEDEF(.AREA.,{})", text(profile)))?;
+        let of = f.add(format!("IFCMATERIALPROFILE({},$,#{material},#{of},$,$)", text(profile)))?;
+        let set = f.add(format!("IFCMATERIALPROFILESET({},$,(#{of}),$)", text(profile)))?;
+        profile_sets.push(set);
+        f.add(format!("IFCRELASSOCIATESMATERIAL({},$,$,$,{},#{set})", text(&ids.get(&format!("profile/{profile}/{name}"))), refs(elements)))?;
+    }
+    // the types, with what all of a type are made of
+    for (ty, elements) in &by_type {
+        let sets = match (facts, ty.record) {
+            (Some(facts), Some(record)) => read_sets.of_type(&mut f, &ids, facts, record)?,
+            _ => Vec::new(),
+        };
+        let key = format!("type/{}/{}/{}/{}", ty.class, ty.kind, ty.name, ty.record.map(|r| r.to_string()).unwrap_or_default());
+        let entity = ty.write(&mut f, &ids.get(&key), &sets)?;
+        f.add(format!("IFCRELDEFINESBYTYPE({},$,$,$,{},#{entity})", text(&ids.get(&format!("{key}/of"))), refs(elements)))?;
+        if let Some(made) = ty.made {
+            let set = match made {
+                types::Made::BuildUp(at) => layer_sets[at],
+                types::Made::Profile(at) => profile_sets[at],
+            };
+            f.add(format!("IFCRELASSOCIATESMATERIAL({},$,$,$,(#{entity}),#{set})", text(&ids.get(&format!("{key}/material")))))?;
+        }
+    }
+    read_sets.finish(&mut f, &ids)?;
     material_properties(&mut f, model, &material_ids, x3)?;
-    for (name, representations) in &by_layer {
+    for (name, representations) in by_layer.iter().filter(|(_, r)| !r.is_empty()) {
         f.add(format!("IFCPRESENTATIONLAYERASSIGNMENT({},$,{},$)", text(name), refs(representations)))?;
     }
 
@@ -1509,6 +1867,16 @@ fn postal_address<'a>(f: &mut Step<impl Write>, info: &impl Fn(&str) -> Option<&
     ))?))
 }
 
+/// What kind of grid these lines make: a rectangular one when all are straight, those of each way
+/// parallel and the two ways square to each other.
+fn grid_kind(u: &[&crate::model::GridLine], v: &[&crate::model::GridLine]) -> &'static str {
+    let way = |g: &crate::model::GridLine| glam::DVec2::new((g.b[0] - g.a[0]) as f64, (g.b[1] - g.a[1]) as f64).normalize_or_zero();
+    let Some(first) = u.first().map(|g| way(g)) else { return "IRREGULAR" };
+    let straight = u.iter().chain(v).all(|g| g.points().len() == 2);
+    let square = u.iter().all(|g| way(g).perp_dot(first).abs() < 1e-3) && v.iter().all(|g| way(g).dot(first).abs() < 1e-3);
+    if straight && square { "RECTANGULAR" } else { "IRREGULAR" }
+}
+
 /// An IfcGrid at a level, as Tekla's export writes one per level of its grids: the grid lines
 /// that run along y as its U axes, those along x as its V axes, each a 2D line in the grid's
 /// placement; with its 'FootPrint' representation. `None` without lines both ways.
@@ -1554,6 +1922,7 @@ fn grid(
         }
         Ok(out)
     };
+    let kind = grid_kind(&u, &v);
     let u = axes(f, &u)?;
     let v = axes(f, &v)?;
     let point = f.add(format!("IFCCARTESIANPOINT((0.,0.,{}))", fixed(units.quantise(elevation), units.decimals)))?;
@@ -1563,13 +1932,83 @@ fn grid(
     let representation = f.add(format!("IFCSHAPEREPRESENTATION(#{footprint},'FootPrint','GeometricCurveSet',(#{set}))"))?;
     let shape = f.add(format!("IFCPRODUCTDEFINITIONSHAPE($,$,(#{representation}))"))?;
     let grid = f.add(format!(
-        "IFCGRID({},$,{},$,$,#{placement},#{shape},{},{},$,.RECTANGULAR.)",
+        "IFCGRID({},$,{},$,$,#{placement},#{shape},{},{},$,.{kind}.)",
         text(&ids.get(&format!("grid/{name}"))),
         text(name),
         refs(&u),
         refs(&v),
     ))?;
     Ok(Some((grid, representation)))
+}
+
+/// A placement at `at` (quantised) in placement `of`, its x axis along `x` in plan (`None`: as
+/// that of `of`).
+fn placed_at(f: &mut Step<impl Write>, units: Units, of: u64, at: [i64; 3], x: Option<glam::DVec2>) -> io::Result<u64> {
+    let point = f.add(format!("IFCCARTESIANPOINT(({},{},{}))", fixed(at[0], units.decimals), fixed(at[1], units.decimals), fixed(at[2], units.decimals)))?;
+    let turn = match x {
+        Some(x) => {
+            let up = f.add("IFCDIRECTION((0.,0.,1.))")?;
+            let along = f.add(format!("IFCDIRECTION(({},{},0.))", ratio(x.x), ratio(x.y)))?;
+            format!("#{up},#{along}")
+        }
+        None => "$,$".to_string(),
+    };
+    let axes = f.add(format!("IFCAXIS2PLACEMENT3D(#{point},{turn})"))?;
+    f.add(format!("IFCLOCALPLACEMENT(#{of},#{axes})"))
+}
+
+/// A placement at `at` (metres, world) in that of an element, its x axis along `x` in plan (`None`:
+/// along that of the world): what is of an element goes with it.
+fn placed_in(f: &mut Step<impl Write>, units: Units, of: &Placed, at: glam::DVec3, x: Option<glam::DVec2>) -> io::Result<u64> {
+    let x = of.frame.turned(x.unwrap_or(glam::DVec2::X).extend(0.0)).truncate();
+    let local = of.frame.local(at).to_array().map(|v| units.quantise(v));
+    placed_at(f, units, of.placement, local, Some(x).filter(|x| x.distance(glam::DVec2::X) > 1e-12))
+}
+
+/// The sizes some classes have an attribute for.
+#[derive(Default)]
+struct Sizes {
+    /// Height and width over all, of a door or a window (metres).
+    overall: Option<[f64; 2]>,
+    /// Diameter and length of a bar (metres).
+    bar: Option<[f64; 2]>,
+    /// The grade of the steel of a bar.
+    grade: Option<String>,
+}
+
+/// The attributes of an element of `class` after its tag, each after a comma.
+fn after_tag(class: &str, predefined: &str, x3: bool, sizes: &Sizes, in_units: &impl Fn(f64) -> String) -> String {
+    let kind = enumeration(predefined);
+    let grade = opt(sizes.grade.as_deref());
+    match class {
+        "IFCDOOR" | "IFCWINDOW" => {
+            let [height, width] = sizes.overall.map_or(["$".to_string(), "$".to_string()], |size| size.map(in_units));
+            format!(",{height},{width},{kind},.NOTDEFINED.,$")
+        }
+        "IFCREINFORCINGBAR" => match sizes.bar {
+            Some([diameter, length]) => {
+                let area = std::f64::consts::PI * diameter * diameter / 4.0;
+                format!(",{grade},{},{},{},{kind},$", in_units(diameter), real(area), in_units(length))
+            }
+            None => format!(",{grade},$,$,$,{kind},$"),
+        },
+        "IFCREINFORCINGMESH" => format!(",{grade},$,$,$,$,$,$,$,$,{kind}"),
+        // nominal diameter and length unknown here
+        "IFCMECHANICALFASTENER" => format!(",$,$,{kind}"),
+        // the tag is the long name; an element of its storey, not a composite
+        "IFCSPACE" => format!(",.ELEMENT.,{kind},$"),
+        // (its construction type, which both schemas keep though they advise against it)
+        "IFCPILE" => format!(",{kind},$"),
+        // made in the workshop
+        "IFCELEMENTASSEMBLY" => format!(",.FACTORY.,{kind}"),
+        "IFCSTAIRFLIGHT" => format!(",$,$,$,$,{kind}"),
+        "IFCTENDON" => format!(",{grade},{kind},$,$,$,$,$,$,$"),
+        "IFCTENDONANCHOR" | "IFCTENDONCONDUIT" => format!(",{grade},{kind}"),
+        // IFC 4x3 gives it a predefined type
+        "IFCVIRTUALELEMENT" => if x3 { ",.NOTDEFINED.".to_string() } else { String::new() },
+        _ if classes::class(class, x3).is_some_and(|c| c.after == classes::After::Bare) => String::new(),
+        _ => format!(",{kind}"),
+    }
 }
 
 /// An enumeration value: `.VALUE.`, or `$` for none (`""`).
@@ -1737,6 +2176,30 @@ fn material_properties(f: &mut Step<impl Write>, model: &Model, written: &HashMa
     Ok(())
 }
 
+/// A property set named `set` of an element read from a file: the yes and no of a set of IFC as
+/// such, any other value as text.
+fn read_set(f: &mut Step<impl Write>, ids: &Guids, key: &str, set: &str, rows: &[(String, String)], object: u64) -> io::Result<()> {
+    if !set.starts_with("Pset_") {
+        return property_set(f, ids, key, set, rows, object);
+    }
+    let mut values = Vec::new();
+    for (k, v) in rows.iter().filter(|(k, v)| !k.is_empty() && !v.is_empty()) {
+        let value = match v.trim().to_ascii_lowercase().as_str() {
+            "true" => "IFCBOOLEAN(.T.)".to_string(),
+            "false" => "IFCBOOLEAN(.F.)".to_string(),
+            _ if v.chars().count() <= 255 => format!("IFCLABEL({})", text(v)),
+            _ => format!("IFCTEXT({})", text(v)),
+        };
+        values.push(f.add(format!("IFCPROPERTYSINGLEVALUE({},$,{value},$)", text(k)))?);
+    }
+    if values.is_empty() {
+        return Ok(());
+    }
+    let entity = f.add(format!("IFCPROPERTYSET({},$,{},$,{})", text(&ids.get(&format!("pset/{key}"))), text(set), refs(&values)))?;
+    f.add(format!("IFCRELDEFINESBYPROPERTIES({},$,$,$,(#{object}),#{entity})", text(&ids.get(&format!("defines/{key}")))))?;
+    Ok(())
+}
+
 /// A property set of text values for one object (none when there are no values).
 fn property_set(
     f: &mut Step<impl Write>,
@@ -1775,20 +2238,41 @@ impl<W: Write> Step<'_, W> {
     }
 }
 
-/// The GlobalId an element's source gives it (`IFC GlobalId`, as the Tekla reader derives it from
-/// the object's GUID), when it is one: 22 characters of IFC's base-64 alphabet.
+/// The GlobalId an element's source gives it (that of the IFC file it was read from, or
+/// `IFC GlobalId`, as the Tekla reader derives it from the object's GUID), when it is one: 22
+/// characters of IFC's base-64 alphabet, the first of two bits.
 fn own_global_id(props: &[(String, String)]) -> Option<String> {
-    let id = props.iter().find(|(k, _)| k == "IFC GlobalId").map(|(_, v)| v.trim().trim_matches('"'))?;
-    (id.len() == 22 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'$')).then(|| id.to_string())
+    let id = ["IFC GlobalId", "GlobalId"].iter().find_map(|key| props.iter().find(|(k, _)| k == key)).map(|(_, v)| v.trim().trim_matches('"'))?;
+    (id.len() == 22 && id.starts_with(['0', '1', '2', '3']) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'$')).then(|| id.to_string())
 }
 
-/// Stable GlobalIds: a 128-bit hash of the file name and a key, in IFC's base-64 form.
+/// The GlobalId of element `id` after its node in the project file, whose path is a UUID that
+/// stays the element's however often it is saved.
+fn node_id(model: &Model, id: u64) -> Option<String> {
+    let path = model.project.authored_paths.get(&id).filter(|p| !p.is_empty())?;
+    let number = |path: &str| u128::from_str_radix(&path.replace('-', ""), 16).ok().filter(|_| path.len() == 36);
+    number(path).or_else(|| number(&crate::document::uuid(path))).map(compress_guid)
+}
+
+/// Stable GlobalIds: a 128-bit hash of the file name and a key, in IFC's base-64 form. None is
+/// given twice in a file.
 struct Guids {
     seed: String,
+    given: std::cell::RefCell<HashSet<String>>,
 }
 
 impl Guids {
+    /// The GlobalId something already has, unless it was given before.
+    fn own(&self, id: &str) -> Option<String> {
+        self.given.borrow_mut().insert(id.to_string()).then(|| id.to_string())
+    }
+
+    /// The GlobalId of `key`; asked for once more, another.
     fn get(&self, key: &str) -> String {
+        std::iter::once(self.of(key)).chain((2..).map(|n| self.of(&format!("{key}#{n}")))).find_map(|id| self.own(&id)).unwrap_or_default()
+    }
+
+    fn of(&self, key: &str) -> String {
         let hash = |basis: u64| {
             let mut h = basis;
             for b in self.seed.bytes().chain([0]).chain(key.bytes()) {
@@ -1881,7 +2365,6 @@ fn fixed(v: i64, decimals: u32) -> String {
     format!("{sign}{int}.{frac:0digits$}")
 }
 
-/// A STEP real with up to six decimals.
 /// Where the scene's origin lies on a map, as the model's project information says (the keys
 /// the loaders write: coordinate system, eastings and northings, height, rotation), for the
 /// origin of the scene: an anchor the loader took off is put back.
@@ -1925,30 +2408,29 @@ fn body_bounds(body: &Body, scale: f64) -> (glam::DVec3, glam::DVec3) {
     (lo, hi)
 }
 
+/// What a body measures (m³); `None` when it is not closed.
+fn body_volume(body: &Body, scale: f64) -> Option<f64> {
+    if body.sets.is_empty() || body.sets.iter().any(|(_, s)| !s.closed()) {
+        return None;
+    }
+    let corners = body.sets.iter().flat_map(|(_, s)| s.triangles.iter().map(move |t| t.map(|i| glam::DVec3::from_array(s.points[i as usize].map(|v| v as f64)))));
+    Some(corners.map(|[a, b, c]| a.dot(b.cross(c))).sum::<f64>() / 6.0 / scale.powi(3))
+}
+
 /// Whether extrusion `e`, with `voided` taken out of it by its openings, is what `body` shows:
 /// the same volume (to half a percent) and reaching as far (to 2 mm) every way. Any joint, cut or
 /// opening it does not know of makes it another body, and the triangles are written instead.
 fn matches_triangles(e: &super::ifc_modelled::Extrusion, voided: f64, body: &Body, scale: f64) -> bool {
-    if body.sets.iter().any(|(_, s)| !s.closed()) {
-        return false;
-    }
-    let volume: f64 = body
-        .sets
-        .iter()
-        .flat_map(|(_, s)| s.triangles.iter().map(move |t| t.map(|i| glam::DVec3::from_array(s.points[i as usize].map(|v| v as f64)))))
-        .map(|[a, b, c]| a.dot(b.cross(c)))
-        .sum::<f64>()
-        / 6.0
-        / scale.powi(3);
+    let Some(volume) = body_volume(body, scale) else { return false };
     let expected = e.volume() - voided;
     let (lo, hi) = body_bounds(body, scale);
     let (elo, ehi) = e.bounds();
     expected > 0.0 && (volume - expected).abs() <= expected * 0.005 && lo.abs_diff_eq(elo, 0.002) && hi.abs_diff_eq(ehi, 0.002)
 }
 
-/// Writes extrusion `e` as an IfcExtrudedAreaSolid relative to the element's placement at
-/// `origin` (world): its profile an arbitrary closed one (with voids where it has holes).
-fn extruded_solid(f: &mut Step<impl Write>, e: &super::ifc_modelled::Extrusion, origin: glam::DVec3, decimals: u32) -> io::Result<u64> {
+/// Writes extrusion `e` as an IfcExtrudedAreaSolid relative to the element's placement `frame`:
+/// its profile an arbitrary closed one (with voids where it has holes).
+fn extruded_solid(f: &mut Step<impl Write>, e: &super::ifc_modelled::Extrusion, frame: &Frame, decimals: u32) -> io::Result<u64> {
     let q = |v: f64| fixed((v * 10f64.powi(decimals as i32)).round() as i64, decimals);
     let ring = |points: &[glam::DVec2], f: &mut Step<_>| -> io::Result<u64> {
         let mut ids = Vec::with_capacity(points.len() + 1);
@@ -1969,17 +2451,37 @@ fn extruded_solid(f: &mut Step<impl Write>, e: &super::ifc_modelled::Extrusion, 
         }
         f.add(format!("IFCARBITRARYPROFILEDEFWITHVOIDS(.AREA.,$,#{outer},{})", refs(&inner)))?
     };
-    let at = e.origin - origin;
+    let at = frame.local(e.origin);
     let point = f.add(format!("IFCCARTESIANPOINT(({},{},{}))", q(at.x), q(at.y), q(at.z)))?;
-    let z = f.add(format!("IFCDIRECTION(({},{},{}))", real(e.z.x), real(e.z.y), real(e.z.z)))?;
-    let x = f.add(format!("IFCDIRECTION(({},{},{}))", real(e.x.x), real(e.x.y), real(e.x.z)))?;
+    let (z, x) = (frame.turned(e.z), frame.turned(e.x));
+    let z = f.add(format!("IFCDIRECTION(({},{},{}))", ratio(z.x), ratio(z.y), ratio(z.z)))?;
+    let x = f.add(format!("IFCDIRECTION(({},{},{}))", ratio(x.x), ratio(x.y), ratio(x.z)))?;
     let position = f.add(format!("IFCAXIS2PLACEMENT3D(#{point},#{z},#{x})"))?;
     let up = f.add("IFCDIRECTION((0.,0.,1.))")?;
     f.add(format!("IFCEXTRUDEDAREASOLID(#{profile},#{position},#{up},{})", q(e.depth)))
 }
 
+/// A STEP real with up to six decimals.
 fn real(v: f64) -> String {
     fixed((if v.is_finite() { v } else { 0.0 } * 1e6).round() as i64, 6)
+}
+
+/// Under which the reader of an IFC file notes the latitude and longitude of its site.
+const SITE_PLACE: &str = "Site latitude, longitude";
+
+/// Degrees as IFC gives a latitude: whole degrees, minutes, seconds and millionths of a second,
+/// all of one sign.
+fn plane_angle(degrees: f64) -> String {
+    let sign = if degrees < 0.0 { -1 } else { 1 };
+    let all = (degrees.abs() * 3600.0 * 1e6).round() as i64;
+    let (seconds, millionths) = (all / 1_000_000, all % 1_000_000);
+    format!("({},{},{},{})", sign * (seconds / 3600), sign * (seconds / 60 % 60), sign * (seconds % 60), sign * millionths)
+}
+
+/// A part of a direction as a STEP real, to twelve decimals: with fewer, a wall of a hundred
+/// metres ends beside where it should.
+fn ratio(v: f64) -> String {
+    fixed((if v.is_finite() { v } else { 0.0 } * 1e12).round() as i64, 12)
 }
 
 /// The current time as ISO 8601 (UTC), for the header.
