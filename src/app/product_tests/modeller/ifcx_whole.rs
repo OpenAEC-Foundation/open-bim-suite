@@ -137,8 +137,8 @@ fn every_kind_of_element_and_what_stands_beside_them_comes_back_from_the_file() 
 
     // and a small change is a small difference
     let mut changed = again;
-    let id = changed.modeller.model.iter().find(|e| e.name == "Column").unwrap().id;
-    let mut column = changed.modeller.model.get(id).unwrap().clone();
+    let mut column = changed.modeller.model.iter().find(|e| e.class() == "IfcColumn").expect("the column").clone();
+    let name = column.name.clone();
     column.facts.push(("Supplier".into(), "Another".into()));
     changed.modeller.model.replace(column).unwrap();
     changed.show_modelled();
@@ -148,7 +148,7 @@ fn every_kind_of_element_and_what_stands_beside_them_comes_back_from_the_file() 
     };
     let (before, after) = (nodes(&bytes), nodes(&save(&changed)));
     let differ: Vec<&serde_json::Value> = after.iter().filter(|(path, node)| before.get(*path) != Some(*node)).map(|(_, n)| &n["attributes"]["bsi::ifc::prop::Name"]).collect();
-    assert_eq!(differ, [&json!("Column")]);
+    assert_eq!(differ, [&json!(name)]);
     assert_eq!(before.len(), after.len());
 }
 
