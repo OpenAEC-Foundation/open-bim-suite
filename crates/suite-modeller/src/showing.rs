@@ -1,0 +1,356 @@
+//! What is selected of the modelled elements, connecting and deleting them, and showing the
+//! model again after a change.
+
+use super::*;
+
+#[easy_ext::ext(ModellerShowExt)]
+pub impl App {
+    /// The modelled elements among the selection, in pick order.
+    fn selected_modelled_impl(&self) -> Vec<ElementId> {
+        let (Some(model), Some(shown)) = (&self.model, self.modeller.shown) else { return Vec::new() };
+        let Some(entry) = self.models.iter().position(|e| e.model.id == shown) else { return Vec::new() };
+        // a model shown alone keeps its own ids
+        let entry = if self.models.len() == 1 { 0 } else { entry as u32 };
+        self.sel
+            .items()
+            .iter()
+            .filter_map(|item| match item {
+                Pickable::Element(id) => {
+                    let key = model.element_key(*id);
+                    // a space is made from the walls: no element of the modelled project
+                    (key.model == entry && key.source < spaces::SPACE_IDS).then_some(ElementId(key.source))
+                }
+                Pickable::Layer(_) => None,
+            })
+            .filter(|id| self.modeller.model.get(*id).is_some())
+            .collect()
+    }
+
+    /// How many modelled linear elements are selected.
+    fn selected_linear(&self) -> usize {
+        self.selected_modelled().into_iter().filter(|id| self.modeller.model.get(*id).is_some_and(|e| e.base() == bim_core::BaseKind::Linear)).count()
+    }
+
+    /// The through member is picked first. End-to-end and planar tools keep
+    /// their two-member rules.
+    fn selected_node_kind(&self) -> Option<bim_core::LinearKind> {
+        let picked = self.selected_modelled();
+        if picked.len()<2 {return None}
+        let first = self.modeller.model.get(picked[0])?.linear_kind()?;
+        (picked.iter().all(|id|self.modeller.model.get(*id).and_then(|e|e.linear_kind()).is_some_and(|k|k.runs_with(first)))
+            && (first.is_service() || (first.is_member() && picked.len()>2))).then_some(first)
+    }
+
+    /// Two linear members, two building systems or two walls can meet at a butt joint.
+    fn selected_joinable(&self) -> bool {
+        let picked = self.selected_modelled();
+        let mut elements = picked.iter().filter_map(|id| self.modeller.model.get(*id))
+            .filter(|e| e.base() != bim_core::BaseKind::Connection);
+        let (Some(a), Some(b), None) = (elements.next(), elements.next(), elements.next()) else { return false };
+        a.base() == b.base() && (matches!(a.base(), bim_core::BaseKind::Linear | bim_core::BaseKind::System)
+            || (a.shape.is_wall() && b.shape.is_wall()))
+    }
+
+    /// How many modelled elements with a body (not connections) are selected.
+    fn selected_bodies(&self) -> usize {
+        self.selected_modelled().into_iter().filter(|id| self.modeller.model.get(*id).is_some_and(|e| e.base() != bim_core::BaseKind::Connection)).count()
+    }
+
+    /// Joins the steel frame of the model: every place two steel members meet without a
+    /// connection gets the one that fits there, sized from their profiles, in one step. The
+    /// status line says how many of each were made and how many the model refused.
+    fn connect_frame(&mut self) {
+        use bim_core::frame_joints::Meeting;
+        let done = self.modeller.model.connect_frame();
+        if done.made.is_empty() && done.refused.is_empty() {
+            self.status = crate::app::Status::Loaded("No steel members meet without a connection: nothing to join".to_string());
+            return;
+        }
+        self.modeller.refusal = done.refused.first().map(|(_, why)| *why);
+        self.show_modelled();
+        let count = |name: &str| done.made.iter().filter(|(_, m)| m.name() == name).count();
+        let mut said: Vec<String> = [Meeting::OnFlange, Meeting::OnWeb, Meeting::InLine, Meeting::Foot, Meeting::Brace]
+            .into_iter()
+            .map(|m| (count(m.name()), m.name().to_lowercase()))
+            .filter(|(n, _)| *n > 0)
+            .map(|(n, name)| format!("{n} {name}{}", if n == 1 { "" } else { "s" }))
+            .collect();
+        if !done.refused.is_empty() {
+            said.push(format!("{} could not be made", done.refused.len()));
+        }
+        self.status = crate::app::Status::Loaded(format!("Steel frame joined: {}", said.join(", ")));
+    }
+
+    /// Joins the two selected members, walls or systems: the first is the
+    /// primary.
+    fn connect_selected(&mut self, kind: ConnectionKind, name: &str) {
+        if let Some(base)=self.selected_node_kind().filter(|_| matches!(kind,ConnectionKind::Butt|ConnectionKind::ButtToProfile|ConnectionKind::EndPlate(_)|ConnectionKind::FinPlate(_))) {
+            let ids=self.selected_modelled();
+            let kind=if base.is_service() {
+                if kind!=ConnectionKind::Butt {self.modeller.refusal=Some(Refusal::NotLinear);return}
+                ConnectionKind::Tee(bim_core::join::Tee::of(base.service_role()))
+            } else {kind};
+            match self.modeller.model.connect_node(&ids,kind,name) {
+                Ok(id)=>{self.modeller.refusal=None;self.show_modelled();self.select_modelled(id);}
+                Err(reason)=>self.modeller.refusal=Some(reason),
+            }
+            return;
+        }
+        // a join takes two linear elements, butt or apart also two building systems (the kernel
+        // refuses a mixed pair); a cut any two with a body, the first cutting the second
+        let fits = |e: &Element| match kind {
+            ConnectionKind::Cut => e.base() != bim_core::BaseKind::Connection,
+            ConnectionKind::Butt | ConnectionKind::Apart => matches!(e.base(), bim_core::BaseKind::Linear | bim_core::BaseKind::System) || e.shape.is_wall(),
+            ConnectionKind::Mitre | ConnectionKind::ButtToProfile | ConnectionKind::EndPlate(_) | ConnectionKind::FinPlate(_) | ConnectionKind::Gusset(_) | ConnectionKind::Bend(_) | ConnectionKind::Tee(_) | ConnectionKind::Transition(_) | ConnectionKind::Cap(_) | ConnectionKind::Splice(_) | ConnectionKind::BasePlate(_) | ConnectionKind::Joint(_) => e.base() == bim_core::BaseKind::Linear,
+        };
+        let picked: Vec<ElementId> = self.selected_modelled().into_iter().filter(|id| self.modeller.model.get(*id).is_some_and(fits)).collect();
+        let [primary, secondary] = picked[..] else {
+            self.modeller.refusal = Some(if kind == ConnectionKind::Cut { Refusal::NoBody } else { Refusal::NotLinear });
+            return;
+        };
+        // two members joined already: their join takes the new kind (and this order)
+        let pair = |c: &ConnectionDef| c.kind != ConnectionKind::Cut && ((c.primary, c.secondary) == (primary, secondary) || (c.primary, c.secondary) == (secondary, primary));
+        let existing = self.modeller.model.iter().find(|e| matches!(&e.shape, Shape::Connection(c) if pair(c))).cloned();
+        if let Some(mut joined) = existing.filter(|_| kind != ConnectionKind::Cut) {
+            joined.shape = Shape::Connection(ConnectionDef::new(kind, primary, secondary));
+            match self.modeller.model.replace(joined) {
+                Ok(()) => self.show_modelled(),
+                Err(refusal) => self.modeller.refusal = Some(refusal),
+            }
+            return;
+        }
+        let level = self.modeller.model.get(primary).and_then(|e| e.level.clone());
+        if let Err(refusal) = self.add_element(name, level, Shape::Connection(ConnectionDef::new(kind, primary, secondary))) {
+            self.modeller.refusal = Some(refusal);
+        }
+    }
+
+    /// Joins the selected members with all they meet, as when they are drawn now: also where a
+    /// join was taken away, and a pile cap that a beam sawed off is whole again.
+    fn join_again(&mut self) {
+        let ids: Vec<ElementId> = self.selected_modelled().into_iter().filter(|id| self.modeller.model.get(*id).is_some_and(|e| e.base() == bim_core::BaseKind::Linear)).collect();
+        if ids.is_empty() {
+            self.modeller.refusal = Some(Refusal::NotLinear);
+            return;
+        }
+        let block = |id: ElementId| self.modeller.model.get(id).is_some_and(|e| matches!(&e.shape, Shape::Linear(l) if bim_core::is_block(l)));
+        let sawed: Vec<ElementId> = self
+            .modeller
+            .model
+            .iter()
+            .filter(|e| matches!(&e.shape, Shape::Connection(c) if c.kind == ConnectionKind::Butt && c.members().any(|m| ids.contains(&m)) && block(c.secondary) && !block(c.primary)))
+            .map(|e| e.id)
+            .collect();
+        for id in sawed {
+            self.modeller.model.remove(id);
+        }
+        self.modeller.refusal = None;
+        self.joins_follow(&ids);
+        self.show_modelled();
+    }
+
+    /// Removes the modelled elements selected (and the connections that join them). False when
+    /// none was selected.
+    fn delete_modelled(&mut self) -> bool {
+        let picked = self.selected_modelled();
+        if picked.is_empty() {
+            return false;
+        }
+        for id in picked {
+            self.modeller.model.remove(id);
+        }
+        if self.modeller.edit.as_ref().is_some_and(|e| self.modeller.model.get(e.element).is_none()) {
+            self.modeller.edit = None;
+        }
+        self.show_modelled();
+        true
+    }
+
+    /// Shows the modelled elements again after a change: their viewer model takes the place of
+    /// the one shown before, and the scene is put together again without moving the camera.
+    fn show_modelled_impl(&mut self) {
+        let mut steps = crate::frame_log::steps("a change of the model");
+        // an element added while an option is edited goes into it
+        self.options_take_new();
+        self.modeller.touched = true;
+        self.issue_pile_numbers();
+        // the openings made for a door or a window go with it
+        self.modeller.model.fit_voids();
+        // and the names of the systems with those as they are now
+        self.find_systems();
+        steps.done("before");
+        let levels: Vec<(String, String)> = self.document.levels().iter().map(|l| (l.path.clone(), l.name.clone())).collect();
+        let made = viewer_layers_kept(&self.modeller.model, &levels, &self.library, &mut self.modeller.kept);
+        steps.done("layers");
+        // what is kept of the unchanged elements is what making them all again gives
+        if suite_app::testing::active() {
+            let whole = viewer_layers(&self.modeller.model, &levels, &self.library);
+            let same = |a: &Layer, b: &Layer| a.name == b.name && a.hidden == b.hidden && a.color == b.color && a.positions == b.positions && a.normals == b.normals && a.colors == b.colors && a.indices == b.indices && a.elements == b.elements;
+            let layers = |of: &ViewerLayers| of.layers.iter().flat_map(|l| l.layers().cloned()).collect::<Vec<_>>();
+            let (a, b) = (layers(&whole), layers(&made));
+            assert!(a.len() == b.len() && a.iter().zip(&b).all(|(a, b)| same(a, b)) && whole.props == made.props && whole.parts == made.parts && whole.assemblies == made.assemblies && whole.bars == made.bars && whole.symbolised == made.symbolised, "the model shown after a change is not the model made anew");
+        }
+        let built = self.built_project(made, &levels);
+        steps.done("project");
+        let built = Arc::new(built);
+        self.modeller.join_geometry = Default::default();
+        let before = self.modeller.shown.replace(built.id);
+        if self.models.is_empty() {
+            if let Some(m) = self.model.clone().filter(|m| Some(m.id) != before) {
+                self.models.push(ModelEntry::new(m, 0));
+            }
+        }
+        match before.and_then(|id| self.models.iter().position(|e| e.model.id == id)) {
+            Some(k) => {
+                let old = std::mem::replace(&mut self.models[k], ModelEntry::new(built, 0));
+                // its layers keep their switches by name; new ones show
+                let switched: std::collections::HashMap<&str, bool> = old.model.layers.iter().map(|l| l.name.as_str()).zip(old.layer_visibility.iter().copied()).collect();
+                let entry = &mut self.models[k];
+                entry.visible = old.visible;
+                for (layer, shown) in entry.model.layers.iter().zip(entry.layer_visibility.iter_mut()) {
+                    if let Some(&s) = switched.get(layer.name.as_str()) {
+                        *shown = s;
+                    }
+                }
+            }
+            None => self.models.push(ModelEntry::new(built, 0)),
+        }
+        self.recompose_modelled();
+        steps.done("scene");
+        self.follow_dimensions();
+        steps.done("dimensions");
+        self.list_piles();
+        self.list_caps();
+        steps.done("piles");
+        self.list_bars();
+        steps.done("bars");
+        self.list_bolts();
+        steps.done("bolts");
+        self.list_planks();
+        steps.done("planks");
+        self.list_own_schedules();
+        steps.done("own schedules");
+        // (after the schedules: a table on a sheet says what they list)
+        self.tag_plans();
+        steps.done("tags");
+    }
+
+    /// Reuse authored meshes when only the geometry in an imported layer changed.
+    fn recompose_modelled(&mut self) {
+        let mut first = 0;
+        for entry in &mut self.models {
+            entry.layers = first..first + entry.model.layers.len();
+            first = entry.layers.end;
+        }
+        let scene = if self.models.len() == 1 {
+            self.models[0].model.clone()
+        } else {
+            let sources: Vec<Arc<Model>> = self.models.iter().map(|e| e.model.clone()).collect();
+            let moves: Vec<_> = self.models.iter().map(|e| e.placed.moved).collect();
+            let turns: Vec<_> = self.models.iter().map(|e| e.placed.turned).collect();
+            let mut combined = Model::combine_edited(&sources, &moves, &turns, &self.model_labels(), &mut self.modeller.kept.properties);
+            // a project that took over an opened file's walls is an IFCX document of its own
+            if let Some(file) = &self.modeller.project_file {
+                combined.path = file.clone();
+                combined.format = "IFCX".into();
+            }
+            Arc::new(combined)
+        };
+        self.replace_scene(scene);
+    }
+
+    /// Puts `model` in the place of the scene shown, keeping the camera, the views and the
+    /// document: what follows the scene's layers and ids is built again.
+    fn replace_scene(&mut self, model: Arc<Model>) {
+        let previous = self.model.replace(model.clone());
+        self.visible = model.layers.iter().map(|l| !l.hidden).collect();
+        self.restore_model_visibility();
+        self.sel.clear();
+        self.selected = None;
+        self.selection.clear();
+        // (made at the first look, not again for every ray)
+        self.pick_index = Some((model.id, Arc::default()));
+        self.hover_scene = None;
+        self.measure.forget_edges();
+        self.cuts.clear();
+        self.cut_epoch += 1;
+        let reuse = previous.as_deref().zip(self.explode_index.as_deref());
+        self.explode_index = Some(Arc::new(crate::explode::ExplodeIndex::rebuild(&model, reuse)));
+        self.refresh_surface_patterns();
+        self.update_explode();
+        if let Some(b) = self.world_bounds() {
+            self.camera.scene_radius = self.camera.scene_radius.max(b.radius());
+        }
+    }
+
+    /// The viewer model of the modelled project, its elements' layers being `made`: with its
+    /// spaces, grid lines, library, drawing standard, house style, names of spaces and design
+    /// options, as its file holds them.
+    fn built_project(&mut self, made: ViewerLayers, levels: &[(String, String)]) -> Model {
+        let ViewerLayers { mut layers, mut props, parts, assemblies, bars, symbolised } = made;
+        // the spaces its walls close in stand beside its elements, on a layer of their own
+        layers.extend(spaces::space_layer(&self.spaces(), levels).map(|l| Model::ready(l, &mut props)));
+        let mut built = Model::of_ready(PathBuf::from("model.ifcx"), "IFCX", layers, props);
+        // the phases, for a film of the building
+        if !self.document.phases().is_empty() {
+            built.project.phases = self.document.phases().to_vec();
+            built.project.phasing.elements = self.modeller.model.iter().map(|e| (e.id.0, self.document.phase_of(&e.phase))).collect();
+        }
+        for &id in built.props.keys().filter(|&&id| self.modeller.model.get(ElementId(id)).is_some()) {
+            let path = self.modeller.authored_paths.entry(id).or_insert_with(|| {
+                use std::hash::{BuildHasher, RandomState};
+                crate::document::uuid(&format!("element/{id}/{}", RandomState::new().hash_one(id)))
+            });
+            built.project.authored_paths.insert(id, path.clone());
+        }
+        if self.models.iter().all(|m| Some(m.model.id)==self.modeller.shown || m.model.project.components.is_empty()) {
+            built.project.components = self.modeller.components.clone();
+        }
+        for e in self.modeller.model.iter() {
+            if let Some(local) = e.source.as_ref().and_then(|s| s.get("localId")).and_then(|id|id.parse().ok()) {
+                built.project.source_ids.insert(e.id.0, local);
+            }
+        }
+        built.project.grids = self.modelled_grid_lines();
+        // the project's library goes into its file: materials and types, those taken from a file too;
+        // a material with a hatch of its own in the hatch catalogue is cut with it. Made again
+        // when the library changed, not with every change of the model
+        let (types, cut_patterns, part_materials) = self.modeller.kept.of_library.get_or_insert_with(|| (bim_library::ifcx::nodes(&self.library), crate::hatching::library_patterns(&self.library), crate::hatching::part_materials(&self.library))).clone();
+        built.project.types = types;
+        built.project.cut_patterns = cut_patterns;
+        // an element of several materials is cut a face per part, each hatched as its material
+        built.project.parts = parts;
+        // a framed system is an assembly per prefab unit
+        built.project.assemblies = assemblies;
+        built.project.bars = bars;
+        built.project.symbolised = symbolised;
+        built.project.part_materials = part_materials;
+        // and its drawing standard: the kinds of drawing and their settings, a node each
+        built.project.types.extend(bim_library::drawing::nodes(&self.standard));
+        // and the house style it follows
+        built.project.types.push(bim_library::house::node(&self.house));
+        // and the names given to its spaces
+        if !self.modeller.rooms.is_empty() {
+            built.project.types.push(serde_json::json!({ "path": "openaec-rooms", "attributes": { crate::export::ifcx::ROOMS: self.modeller.rooms } }));
+        }
+        // and the numberings kept with it
+        if !self.modeller.model.numberings().is_empty() {
+            built.project.types.push(serde_json::json!({ "path": "openaec-numberings", "attributes": { crate::export::ifcx::NUMBERINGS: self.modeller.model.numberings() } }));
+        }
+        // and what is said of its systems of building services
+        if !self.modeller.model.named_systems().is_empty() {
+            built.project.types.push(serde_json::json!({ "path": "openaec-systems", "attributes": { crate::export::ifcx::SYSTEMS: self.modeller.model.named_systems() } }));
+        }
+        // and its groups and assemblies
+        if !self.modeller.model.groups().is_empty() {
+            built.project.types.push(serde_json::json!({ "path": "openaec-groups", "attributes": { crate::export::ifcx::GROUPS: self.modeller.model.groups() } }));
+        }
+        // and its design options and variants
+        built.project.types.extend(self.options_node_of_file());
+        // a variant's own file is what its tab is named after
+        if let Some(file) = self.modeller.file.as_ref().or(self.modeller.options_ui.viewed.as_ref()) {
+            built.path = file.clone();
+        }
+        built
+    }
+}
