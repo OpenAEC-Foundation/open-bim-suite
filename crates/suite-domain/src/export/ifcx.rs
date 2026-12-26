@@ -828,6 +828,17 @@ pub(super) fn graph(model: &Model, document: &Document, file_name: &str, stable:
             }
         }
     }
+    // what the modelled project holds and shows nothing of: its definition alone
+    for e in &model.project.undrawn {
+        let Ok(definition) = serde_json::from_str::<Value>(&e.definition) else { continue };
+        let path = if stable { stable_element_path(file_name, e.id) } else { e.path.clone() };
+        data.push(json!({"path": path, "attributes": {"bsi::ifc::class": class_value(e.class), "bsi::ifc::prop::Name": e.name, MODEL_ELEMENT: definition}}));
+        let label = format!("{} #{}", e.name, e.id);
+        match levels.iter().position(|l| Some(&l.path) == e.level.as_ref()) {
+            Some(s) => add_child(&mut storey_children[s], label, path),
+            None => add_child(&mut building_children, label, path),
+        }
+    }
 
     shapes.write(&mut data, meshes);
     // the layer sets the walls and slabs use, each once
@@ -1368,6 +1379,21 @@ mod tests {
         let read = reopen(file.to_string().into_bytes());
         let lines: Vec<bim_core::GridDef> = read.project.elements.iter().filter_map(|d| serde_json::from_value(d.get(GRID)?.clone()).ok()).collect();
         assert_eq!(lines.iter().map(|g| (g.name.as_str(), g.locked)).collect::<Vec<_>>(), [("1", false), ("3", true)]);
+    }
+
+    #[test]
+    fn an_element_that_shows_nothing_is_in_the_file() {
+        let mut model = house();
+        let level = Document::from_model(&model).levels()[1].path.clone();
+        let definition = json!([{"id": 77, "name": "Wall 7"}]);
+        model.project.undrawn.push(crate::model::Undrawn { id: 77, path: "seventy-seven".into(), name: "Wall 7".into(), class: "IfcWall", level: Some(level.clone()), definition: definition.to_string() });
+        let file = write_value(&model, &Document::from_model(&model), "house.ifcx", false);
+        let (nodes, _) = by_path(&file);
+        assert_eq!(nodes["seventy-seven"]["attributes"][MODEL_ELEMENT], definition);
+        assert_eq!(nodes[level.as_str()]["children"]["Wall 7 #77"], "seventy-seven");
+        let read = reopen(file.to_string().into_bytes());
+        assert!(read.project.elements.contains(&definition[0]), "{:?}", read.project.elements);
+        assert_eq!(read.project.authored_paths[&77], "seventy-seven");
     }
 
     #[test]

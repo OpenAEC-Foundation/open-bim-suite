@@ -303,6 +303,12 @@ pub impl App {
             });
             built.project.authored_paths.insert(id, path.clone());
         }
+        // one that shows nothing now is still an element of the project
+        for e in self.modeller.model.iter().filter(|e| !built.props.contains_key(&e.id.0) && !matches!(e.shape, bim_core::Shape::Connection(_))) {
+            let path = self.modeller.authored_paths.get(&e.id.0).cloned().unwrap_or_else(|| crate::document::uuid(&format!("element/{}", e.id.0)));
+            let definition = to_viewer::definitions(&self.modeller.model, e);
+            built.project.undrawn.push(crate::model::Undrawn { id: e.id.0, path, name: e.name.clone(), class: e.class(), level: e.level.clone(), definition });
+        }
         if self.models.iter().all(|m| Some(m.model.id)==self.modeller.shown || m.model.project.components.is_empty()) {
             built.project.components = self.modeller.components.clone();
         }
