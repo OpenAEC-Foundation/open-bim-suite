@@ -188,6 +188,14 @@ pub enum ElementField {
     Invert,
 }
 
+impl ElementField {
+    /// Whether what is typed in the field waits until it is done: every size does, or 150 would
+    /// first be 1. A name follows its letters, and the highest speed is no part of the model.
+    pub fn waits(self) -> bool {
+        !matches!(self, ElementField::Name | ElementField::SpeedLimit)
+    }
+}
+
 /// A door's and a window's size and sill when added (metres).
 pub const DOOR: (f64, f64, f64) = (0.9, 2.1, 0.0);
 

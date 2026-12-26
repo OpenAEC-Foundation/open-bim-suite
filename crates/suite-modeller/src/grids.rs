@@ -195,6 +195,37 @@ pub impl App {
         true
     }
 
+    /// After a step: a view can name the grid lines and the levels it shows, and how far each
+    /// runs there. One made while such a view is shown shows on it, and one given another name
+    /// keeps its place on every view; in the same step.
+    fn keep_named_lines(&mut self) {
+        let base = &self.modeller.base;
+        let (before, now) = (base.model.grids(), self.modeller.model.grids());
+        let (levels_before, levels) = (&base.levels, self.document.levels());
+        let mut added: Vec<String> = Vec::new();
+        let mut renamed: Vec<(String, String)> = Vec::new();
+        if before.len() == now.len() {
+            renamed.extend(before.iter().zip(now).filter(|(a, b)| a.name != b.name).map(|(a, b)| (a.name.clone(), b.name.clone())));
+            // (one name less and another more: lines that changed places keep their names)
+            renamed.retain(|(old, new)| now.iter().all(|g| g.name != *old) && before.iter().all(|g| g.name != *new));
+        } else if before.len() < now.len() {
+            added.extend(now.iter().filter(|g| before.iter().all(|b| b.name != g.name)).map(|g| g.name.clone()));
+        }
+        for level in levels {
+            match levels_before.iter().find(|b| b.path == level.path) {
+                Some(b) if b.name != level.name => renamed.push((b.name.clone(), level.name.clone())),
+                Some(_) => {}
+                None => added.push(level.name.clone()),
+            }
+        }
+        for (old, new) in renamed {
+            self.document.rename_line(&old, &new);
+        }
+        if let Some(view) = self.shown_view().filter(|_| !added.is_empty()).map(str::to_string) {
+            self.document.show_lines(&view, &added);
+        }
+    }
+
     /// The modelled grid lines `indices` go through `map`: moved, turned or mirrored, or (`copy`)
     /// left where they are with a line made there under the next name of its kind. The lines
     /// moved or made are picked, so they can be moved or copied on.

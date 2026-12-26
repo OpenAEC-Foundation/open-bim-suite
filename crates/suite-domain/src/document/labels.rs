@@ -117,6 +117,8 @@ impl LabelType {
     /// The label types an assembly drawing says its reinforcement and its cast-in items with.
     pub const REINFORCEMENT: &'static str = "Reinforcement";
     pub const CAST_IN: &'static str = "Cast-in";
+    /// The label type a room is labelled with when the one chosen says nothing of it.
+    pub const ROOM: &'static str = "Room";
 
     /// The label types a document has before it is given others.
     pub fn defaults() -> Vec<LabelType> {
@@ -130,6 +132,7 @@ impl LabelType {
             t("Mark", &[LabelField::Mark], false, true),
             t(Self::REINFORCEMENT, &[LabelField::Reinforcement], true, false),
             t(Self::CAST_IN, &[LabelField::Designation], false, false),
+            LabelType { separator: "\n".into(), place: Place::Centre, ..t(Self::ROOM, &[LabelField::Name, LabelField::Area], false, false) },
         ]
     }
 
@@ -172,6 +175,8 @@ pub struct Label {
     pub element: u64,
     /// The element of a model that was read (an IFC or Revit file), when it labels such a one.
     pub read: Option<ReadElement>,
+    /// A point in the room, when it labels one: a room follows from the walls and is no element.
+    pub room: Option<[f64; 2]>,
     /// The name of its [`LabelType`].
     pub ty: String,
     /// How far it was moved from where its type puts it (model metres, x and y).
@@ -269,10 +274,21 @@ pub struct ReadElement {
 }
 
 impl Label {
+    /// What stands for its element in the label of a room.
+    pub const NO_ELEMENT: u64 = u64::MAX;
+
+    /// The label of `element` as type `ty` puts it.
+    fn new(element: u64, ty: &str) -> Self {
+        Self { element, read: None, room: None, ty: ty.into(), offset: [0.0, 0.0], angle: None, leader: None, tip: None, stands: Stands::default(), last: String::new(), rule: None, nudge: [0.0, 0.0] }
+    }
+
     pub(super) fn to_ifcx(&self) -> Value {
         let mut v = json!({"element": self.element, "type": self.ty, "last": self.last});
         if let Some(read) = &self.read {
             v["read"] = json!({"model": read.model, "source": read.source});
+        }
+        if let Some(at) = self.room {
+            v["room"] = json!(at);
         }
         if self.offset != [0.0, 0.0] {
             v["offset"] = json!(self.offset);
@@ -300,6 +316,7 @@ impl Label {
         Some(Self {
             element: v.get("element")?.as_u64()?,
             read: v.get("read").and_then(|r| Some(ReadElement { model: r.get("model")?.as_str()?.to_string(), source: r.get("source")?.as_u64()? })),
+            room: pair(v.get("room")),
             ty: v.get("type")?.as_str()?.to_string(),
             offset: pair(v.get("offset")).unwrap_or([0.0, 0.0]),
             angle: v.get("angle").and_then(Value::as_f64).filter(|a| a.is_finite()),
@@ -379,10 +396,22 @@ impl Document {
             return false;
         }
         let Some(labels) = self.view_labels_mut(view) else { return false };
-        if labels.iter().any(|l| l.read.is_none() && l.element == element && l.ty == ty) {
+        if labels.iter().any(|l| l.read.is_none() && l.room.is_none() && l.element == element && l.ty == ty) {
             return false;
         }
-        labels.push(Label { element, read: None, ty: ty.into(), offset: [0.0, 0.0], angle: None, leader: None, tip: None, stands: Stands::default(), last: String::new(), rule: None, nudge: [0.0, 0.0] });
+        labels.push(Label::new(element, ty));
+        true
+    }
+
+    /// Labels the room that holds point `at` on floor plan `view` with label type `ty`; false when
+    /// there is no such plan or type. (Whether the room has one already takes its outline: the
+    /// caller sees to that.)
+    pub fn add_room_label(&mut self, view: &str, at: [f64; 2], ty: &str) -> bool {
+        if self.label_type(ty).is_none() || self.plan(view).is_none() {
+            return false;
+        }
+        let Some(labels) = self.view_labels_mut(view) else { return false };
+        labels.push(Label { room: Some(at), ..Label::new(Label::NO_ELEMENT, ty) });
         true
     }
 
@@ -397,7 +426,7 @@ impl Document {
         if labels.iter().any(|l| l.read.as_ref() == Some(&read) && l.ty == ty) {
             return false;
         }
-        labels.push(Label { element, read: Some(read), ty: ty.into(), offset: [0.0, 0.0], angle: None, leader: None, tip: None, stands: Stands::default(), last: String::new(), rule: None, nudge: [0.0, 0.0] });
+        labels.push(Label { read: Some(read), ..Label::new(element, ty) });
         true
     }
 
@@ -569,6 +598,8 @@ mod tests {
         assert!(doc.add_label(&plan, 7, "Profile"));
         assert!(!doc.add_label(&plan, 7, "Profile"), "once per element and type");
         assert!(!doc.add_label(&plan, 7, "Nonesuch"));
+        assert!(!doc.add_room_label(&plan, [2.0, 1.5], "Nonesuch"));
+        assert!(doc.add_room_label(&plan, [2.0, 1.5], LabelType::ROOM));
         {
             let l = &mut doc.view_labels_mut(&plan).unwrap()[0];
             l.offset = [0.5, -0.25];

@@ -175,3 +175,22 @@ fn esc_drops_what_was_typed_and_a_text_that_is_no_number_moves_nothing() {
     let _ = app.update(Message::TempDim(TempDimMessage::Apply(0)));
     assert_eq!(ends(&app, 2), (DVec2::new(0.0, 3.0), DVec2::new(6.0, 3.0)));
 }
+
+#[test]
+fn a_distance_typed_for_one_wall_is_not_given_to_the_next_one_selected() {
+    let mut app = modelling();
+    walls(&mut app, &[(0.0, 0.0), (6.0, 0.0)]);
+    walls(&mut app, &[(0.0, 3.0), (6.0, 3.0)]);
+    let at = |app: &App, id| ends(app, id).0.y;
+    app.select_modelled(ElementId(2));
+    let _ = app.update(Message::TempDim(TempDimMessage::Typed(0, "4".into())));
+    app.select_modelled(ElementId(1));
+    let _ = app.update(Message::TempDim(TempDimMessage::Apply(0)));
+    assert_eq!((at(&app, 1), at(&app, 2)), (0.0, 3.0), "nothing was typed for this wall");
+    // and Esc lets this wall go at once, not first what was typed for the other
+    app.select_modelled(ElementId(2));
+    let _ = app.update(Message::TempDim(TempDimMessage::Typed(0, "4".into())));
+    app.select_modelled(ElementId(1));
+    let _ = app.update(Message::Escape);
+    assert!(app.selected_modelled().is_empty());
+}

@@ -36,7 +36,7 @@ pub enum SurfaceAction {
     Normal,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct SurfacePage {
     pub origin: DVec2,
     pub top: f64,
@@ -146,6 +146,123 @@ impl Sketch {
             Some(f) => f.origin + f.along * p.x + DVec3::Z * p.y,
             None => p.extend(self.top + self.rise.map_or(0.0, |(origin, gradient)| (p - origin).dot(gradient))),
         }
+    }
+}
+
+/// What was done in the open sketch, to take back step by step: Undo works in the sketch while one
+/// is open, and leaves the model under it alone.
+#[derive(Debug, Clone, Default)]
+pub struct SketchSteps {
+    /// The sketch as its last step left it.
+    base: Option<Sketch>,
+    done: Vec<Sketch>,
+    undone: Vec<Sketch>,
+    /// The field the last step was typed in, for which line and which plane.
+    typed: Option<SketchField>,
+}
+
+/// A field a sketch is typed in: its number, the line picked and the plane shown.
+pub type SketchField = (usize, Option<usize>, usize);
+
+impl SketchSteps {
+    /// After any message: what is drawn in `now` becomes a step when it changed. Typing on in one
+    /// field (`typed`) is one step, and a move under way is none yet.
+    pub fn keep(&mut self, now: Option<&Sketch>, typed: Option<SketchField>) {
+        let Some(now) = now else { return *self = Self::default() };
+        if now.busy() {
+            return;
+        }
+        let Some(base) = self.base.as_ref().filter(|b| b.same_sketch(now)) else {
+            return *self = Self { base: Some(now.clone()), ..Default::default() };
+        };
+        if !base.same_drawing(now) {
+            let before = self.base.replace(now.clone());
+            if typed.is_none() || typed != self.typed {
+                self.done.extend(before);
+            }
+            self.typed = typed;
+            self.undone.clear();
+        } else if (base.first, base.second, base.tool, base.active()) != (now.first, now.second, now.tool, now.active()) {
+            // no step: but what a step goes back to has the point the next line starts from
+            self.base = Some(now.clone());
+        }
+    }
+
+    pub fn can_undo(&self, now: &Sketch) -> bool {
+        !now.busy() && (!self.done.is_empty() || !now.spline.is_empty())
+    }
+
+    pub fn can_redo(&self, now: &Sketch) -> bool {
+        !now.busy() && now.spline.is_empty() && !self.undone.is_empty()
+    }
+
+    /// Takes back the last step in `now`: the last point of a spline under way, else the last change.
+    pub fn undo(&mut self, now: &mut Sketch) {
+        if self.can_undo(now) && now.spline.pop().is_none() {
+            Self::go(&mut self.done, &mut self.undone, now);
+            (self.base, self.typed) = (Some(now.clone()), None);
+        }
+    }
+
+    /// Makes the step taken back last in `now` again.
+    pub fn redo(&mut self, now: &mut Sketch) {
+        if self.can_redo(now) {
+            Self::go(&mut self.undone, &mut self.done, now);
+            (self.base, self.typed) = (Some(now.clone()), None);
+        }
+    }
+
+    fn go(from: &mut Vec<Sketch>, to: &mut Vec<Sketch>, now: &mut Sketch) {
+        let Some(mut then) = from.pop() else { return };
+        // the tool at hand stays, and with it a line under way that goes on from one still there
+        let goes_on = then.tool == now.tool && then.second.is_none()
+            && then.first.is_some_and(|p| then.segments.iter().any(|s| s.a.distance(p) <= SAME || s.b.distance(p) <= SAME));
+        if !goes_on {
+            (then.first, then.second) = (None, None);
+        }
+        (then.tool, then.cursor) = (now.tool, now.cursor);
+        then.choose(Vec::new());
+        then.corners.clear();
+        (then.vertex, then.pending, then.tracing, then.error) = (None, None, None, None);
+        to.push(std::mem::replace(now, then));
+    }
+}
+
+/// Two points of a sketch closer than this (metres) are one.
+const SAME: f64 = 1e-6;
+
+impl Sketch {
+    /// A point or a line is being moved: what is drawn is not settled.
+    fn busy(&self) -> bool {
+        self.held.is_some() || self.moving.is_some()
+    }
+
+    /// The plane of a slab with several that is shown; 0 for any other sketch.
+    pub fn active(&self) -> usize {
+        self.surface.as_ref().map_or(0, |s| s.active)
+    }
+
+    /// `other` is a sketch of the same thing.
+    fn same_sketch(&self, other: &Sketch) -> bool {
+        let what = |s: &Sketch| (s.element, s.new.clone(), s.stair, s.zone, s.body, s.bars);
+        what(self) == what(other)
+    }
+
+    /// What is drawn is the same in both, whichever plane is shown.
+    fn same_drawing(&self, other: &Sketch) -> bool {
+        let planes = match (&self.surface, &other.surface) {
+            (Some(a), Some(b)) => {
+                // (the lines of the plane shown are the sketch's own)
+                let lines = |s: &Sketch, e: &SurfaceEdit, i: usize| if i == e.active { s.segments.clone() } else { e.pages[i].segments.clone() };
+                a.pages.len() == b.pages.len() && (0..a.pages.len()).all(|i| {
+                    let (p, q) = (&a.pages[i], &b.pages[i]);
+                    (p.origin, p.top, p.grade, p.detached) == (q.origin, q.top, q.grade, q.detached) && lines(self, a, i) == lines(other, b, i)
+                })
+            }
+            (None, None) => self.segments == other.segments,
+            _ => false,
+        };
+        planes && self.path == other.path && self.slopes == other.slopes
     }
 }
 

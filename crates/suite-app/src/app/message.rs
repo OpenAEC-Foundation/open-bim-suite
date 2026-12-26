@@ -724,10 +724,18 @@ pub enum Message {
     Reinforcement(crate::app::kinds::modeller::reinforcement::Action),
     /// Shift+C in the Modeller: the 3D cursor goes home.
     Cursor3dHome,
-    /// Typed in a field of the selected modelled element's Definition section.
+    /// A value given in the selected modelled element's Definition section: used at once.
     ElementField(crate::app::kinds::modeller::element_props::ElementField, String),
-    /// Enter in such a field: it shows the value in use again.
+    /// Typed in a field there: a size waits until the field is done or left.
+    ElementTyping(crate::app::kinds::modeller::element_props::ElementField, String),
+    /// Enter in such a field, or it is left: what waits is used, and the field shows the value in
+    /// use again.
     ElementFieldDone,
+    /// Escape in such a field: what waits is dropped.
+    ElementFieldDrop,
+    /// Tab in such a field (`true`: with Shift): what waits is used, and the focus goes on to the
+    /// next field, or back.
+    ElementFieldTab(bool),
     /// A character of the length typed for what a tool draws.
     ToolDigit(char),
     /// Tab while a tool draws: from the distance on to the angle typed beside it.

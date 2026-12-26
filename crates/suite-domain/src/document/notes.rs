@@ -226,6 +226,21 @@ impl Document {
         true
     }
 
+    /// The texts a plan writes itself go by another name now, as pairs of the old and the new one
+    /// that `renamed` gives of each plan: one that was dragged stays where it was put.
+    pub fn rename_plan_tags(&mut self, renamed: impl Fn(&PlanView) -> Vec<(String, String)>) {
+        for p in &mut self.plans {
+            if !p.presentation["tagOffsets"].is_object() {
+                continue;
+            }
+            let renamed: Vec<_> = renamed(p).into_iter().filter(|(old, new)| old != new).collect();
+            let Some(offsets) = p.presentation["tagOffsets"].as_object_mut() else { continue };
+            // (all of them out before any goes back: one may take the name another leaves)
+            let moved: Vec<_> = renamed.into_iter().filter_map(|(old, new)| Some((new, offsets.remove(&old)?))).collect();
+            offsets.extend(moved);
+        }
+    }
+
     pub fn move_pile_tag(&mut self, view: &str, index: usize, at: [f64; 2]) -> bool {
         if !at.iter().all(|x| x.is_finite()) { return false; }
         let Some(p) = self.plans.iter_mut().find(|p| p.path == view) else { return false };

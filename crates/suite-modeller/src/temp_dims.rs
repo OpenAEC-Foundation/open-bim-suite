@@ -153,10 +153,10 @@ pub impl App {
                 let id = dimension_id(index);
                 return iced::widget::operation::focus(id.clone()).chain(iced::widget::operation::select_all(id));
             }
-            TempDimMessage::Typed(index, text) => self.modeller.temp_dim = Some((index, text)),
+            TempDimMessage::Typed(index, text) => self.modeller.temp_dim = self.temp_dimmed().map(|id| (id, index, text)),
             TempDimMessage::Apply(index) => {
-                let typed = self.modeller.temp_dim.take().filter(|(i, _)| *i == index);
-                if let Some(value) = typed.and_then(|(_, text)| crate::document::parse_elevation(&text)) {
+                let typed = self.modeller.temp_dim.take().filter(|(id, i, _)| *i == index && self.temp_dimmed() == Some(*id));
+                if let Some(value) = typed.and_then(|(.., text)| crate::document::parse_elevation(&text)) {
                     self.set_temp_dim(index, value);
                 }
             }
@@ -164,9 +164,10 @@ pub impl App {
         iced::Task::none()
     }
 
-    /// Esc while a value is typed: what was typed goes. False when nothing was.
+    /// Esc while a value is typed: what was typed goes. False when nothing was, or for a wall that
+    /// is no longer the one selected.
     fn temp_dim_escape(&mut self) -> bool {
-        self.modeller.temp_dim.take().is_some()
+        self.modeller.temp_dim.take().is_some_and(|(id, ..)| self.temp_dimmed() == Some(id))
     }
 
     /// The lines of the temporary dimensions over the viewport.
@@ -189,9 +190,11 @@ pub impl App {
         let mut layers = stack![].width(Fill).height(Fill);
         let grips: Vec<_> = self.handles_shown().unwrap_or_default().into_iter().flatten().collect();
         let mut fields = Vec::new();
+        let element = self.temp_dimmed();
         for (i, d) in dims.iter().enumerate() {
             let Some((x, y)) = self.on_screen((d.from + d.to) / 2.0, width.max(1.0), height.max(1.0)) else { continue };
-            let typed = self.modeller.temp_dim.as_ref().filter(|(k, _)| *k == i).map(|(_, text)| text.clone());
+            // (what was typed for another wall does not go on to this one)
+            let typed = self.modeller.temp_dim.as_ref().filter(|(id, k, _)| *k == i && element == Some(*id)).map(|(.., text)| text.clone());
             let value = typed.unwrap_or_else(|| format!("{:.3}", d.distance));
             let label = match d.kind {
                 TempDimKind::Distance => l.text("Afstand", "Distance"),

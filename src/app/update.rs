@@ -8,6 +8,11 @@ pub impl App {
         if let Message::ModelVisible(i, on) = &message {
             if self.models.get(*i).is_none_or(|entry| entry.visible == *on) { return Task::none(); }
         }
+        // a size typed is used before anything else is done, as a step of its own
+        if self.modeller.typing_waits && self.leaves_element_field(&message) {
+            let used = self.run_update(Message::ElementFieldDone);
+            return Task::batch([used, self.run_update(message)]);
+        }
         let mut steps = crate::frame_log::steps("a message");
         let before = changes_visibility(&message).then(|| self.view_state());
         let shown = before.is_some() || matches!(message, Message::Undo | Message::Redo);
@@ -17,9 +22,16 @@ pub impl App {
         self.step_typing = self.typing_of(&message);
         self.look_at_setup();
         self.remember_command(&message);
+        let (commands, view) = (self.commands_on(), self.active_plan.clone());
+        let sketch_field = self.sketch_field(&message);
         steps.done("before");
         let task = self.handle(message);
         steps.done("the message");
+        self.keep_one_command(commands, view.as_deref());
+        // (a sketch put aside while the project is only looked at keeps its steps)
+        if self.modeller.parked_sketch.is_none() {
+            self.modeller.sketch_steps.keep(self.modeller.sketch.as_ref(), sketch_field);
+        }
         if self.modeller.grid_name_edit.is_some() && (!self.selecting() || !self.grid_surface() || self.picked_grid.is_none() || self.modeller.grid_edit.is_some()) {
             self.modeller.grid_name_edit = None;
         }
@@ -46,6 +58,9 @@ pub impl App {
         if self.modeller.touched && !shown && !self.moving() {
             self.keep_ties();
             self.keep_dimensions();
+        }
+        if self.modeller.touched && !shown && !self.moving() {
+            self.keep_named_lines();
         }
         self.share_dependent_views();
         // a step that changed the modelled elements can be taken back
@@ -317,7 +332,14 @@ pub impl App {
             Message::SketchEdit => self.edit_sketch_of_selected(),
             Message::TempDim(message) => return self.temp_dim_message(message),
             Message::ElementField(field, typed) => self.type_element_field(field, typed),
+            Message::ElementTyping(field, typed) => self.hold_element_field(field, typed),
             Message::ElementFieldDone => self.finish_element_field(),
+            Message::ElementFieldDrop => self.drop_element_field(),
+            Message::ElementFieldTab(back) => {
+                use openaec_ui::keyboard::{navigate, Navigation};
+                self.finish_element_field();
+                return navigate(if back { Navigation::Previous } else { Navigation::Next });
+            }
             Message::ToolDigit(c) => {
                 self.tool_digit(c);
             }
@@ -1850,6 +1872,7 @@ pub impl App {
             Message::ShowAllElements => self.show_all_elements(),
             Message::ToggleRevealHidden => self.toggle_reveal_hidden(),
             Message::UnhideSelection => self.unhide_selection(),
+            Message::Escape if self.modeller.typing_waits => self.drop_element_field(),
             Message::Escape if self.reference_target.is_some() => self.reference_target = None,
             Message::Escape if self.plane_picking => self.plane_picking = false,
             Message::Escape if self.moving_model.is_some() => {
@@ -1870,9 +1893,7 @@ pub impl App {
             }
             Message::Escape if self.modeller.grid_name_edit.is_some() => self.modeller.grid_name_edit = None,
             Message::Escape if self.note_edit.is_some() => self.note_edit = None,
-            Message::Escape if self.modeller.temp_dim.is_some() => {
-                self.temp_dim_escape();
-            }
+            Message::Escape if self.temp_dim_escape() => {}
             Message::Escape if self.modeller.grid_edit.is_some() => self.cancel_grid_ends(),
             Message::Escape if self.modeller.sketch.is_some() => {
                 self.sketch_escape();

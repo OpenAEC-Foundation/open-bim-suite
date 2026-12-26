@@ -241,7 +241,7 @@ pub struct Modeller {
     pub edit: Option<crate::app::kinds::modeller::edit::Edit>,
     /// The value being typed in a temporary dimension's field: which one, and the text (see
     /// `temp_dims`).
-    pub temp_dim: Option<(usize, String)>,
+    pub temp_dim: Option<(ElementId, usize, String)>,
     /// The selected elements grabbed with G, following the cursor (see `grab`).
     pub grab: Option<crate::app::kinds::modeller::grab::ObjectGrab>,
     /// The arrow of the selection's gizmo a move is held to (see `gizmo`).
@@ -294,6 +294,8 @@ pub struct Modeller {
     pub type_select: Option<String>,
     /// The sketch of a floor outline, open (see `sketch`).
     pub sketch: Option<crate::app::kinds::modeller::sketch::Sketch>,
+    /// What was done in the sketch that is open, to take back.
+    pub sketch_steps: crate::app::kinds::modeller::sketch::SketchSteps,
     /// An unfinished floor outline kept while its project is being inspected.
     pub parked_sketch: Option<crate::app::kinds::modeller::sketch::Sketch>,
     /// Where the next click of the tool would place a point (snapped, scene coordinates), while
@@ -318,6 +320,8 @@ pub struct Modeller {
     pub project_file: Option<PathBuf>,
     /// A value being typed in the Definition section: the element, the field, the text.
     pub typing: Option<(ElementId, crate::app::kinds::modeller::element_props::ElementField, String)>,
+    /// What is being typed there waits: it is used at Enter or when its field is left.
+    pub typing_waits: bool,
     /// The model before each step that changed it, to take the step back (`crate::app::undo`).
     /// A move, copy, turn or mirror of the selected elements under way (`crate::app::transform`).
     pub transform: Option<crate::app::kinds::modeller::transform::Transform>,

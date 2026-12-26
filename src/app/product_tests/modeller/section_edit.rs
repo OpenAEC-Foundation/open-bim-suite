@@ -184,3 +184,72 @@ fn a_wall_changed_in_the_plan_shows_in_the_section_when_it_is_opened_again() {
     app.open_plan(&section);
     assert!((top_shown(&app) - 3.6).abs() < 1e-3, "{}", top_shown(&app));
 }
+
+#[test]
+fn a_move_and_a_copy_in_the_section_go_the_distance_typed_the_way_the_drawing_shows() {
+    use suite_modeller::transform::TransformKind;
+    let (mut app, _, _) = in_section();
+    let hover = |app: &mut App, p: DVec3| {
+        let (x, y) = at(app, p);
+        let _ = app.update(Message::Navigate(Navigate::Hover { x, y, width: 1000.0, height: 800.0 }));
+    };
+    let type_in = |app: &mut App, typed: &str| {
+        typed.chars().for_each(|c| assert!(app.tool_digit(c), "{typed}"));
+        let _ = app.update(Message::MeasureFinish);
+    };
+    pick(&mut app, DVec3::new(2.0, 3.0, 1.5), false);
+    let _ = app.update(Message::Transform(TransformKind::Move));
+    pick(&mut app, DVec3::new(2.0, 3.0, 0.0), false);
+    // the cursor points straight up: so does the distance typed, and not along the ground
+    hover(&mut app, DVec3::new(2.0, 3.0, 0.6));
+    assert!(app.tool_readout().unwrap().ends_with("90.0°"), "{:?}", app.tool_readout());
+    type_in(&mut app, "1250");
+    let start = start_of(&app, 2);
+    assert!((start - DVec3::new(0.0, 3.0, 1.25)).length() < 1e-9, "{start}");
+    // a copy half a metre away from the cursor
+    let _ = app.update(Message::Transform(TransformKind::Copy));
+    pick(&mut app, DVec3::new(2.0, 3.0, 1.25), false);
+    hover(&mut app, DVec3::new(2.0, 4.5, 1.25));
+    type_in(&mut app, "-500");
+    assert_eq!(app.modeller.model.len(), 3);
+    let copy = app.selected_modelled()[0].0;
+    let made = start_of(&app, copy);
+    assert!((made - DVec3::new(0.0, 2.5, 1.25)).length() < 1e-9, "{made}");
+    let _ = app.update(Message::Undo);
+    assert_eq!(app.modeller.model.len(), 2, "one step");
+}
+
+#[test]
+fn a_beam_drawn_in_the_section_takes_a_length_and_an_angle_typed_in_the_drawing() {
+    use suite_modeller::ModelTool;
+    let (mut app, _, _) = in_section();
+    app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Beam), "Beam")));
+    pick(&mut app, DVec3::new(2.0, 1.0, 0.5), false);
+    "2000<30".chars().for_each(|c| assert!(app.tool_digit(c)));
+    // a click makes what is typed, as Enter does
+    pick(&mut app, DVec3::new(2.0, 2.0, 0.9), false);
+    let beam = app.modeller.model.iter().last().unwrap().id.0;
+    let Shape::Linear(l) = shape_of(&app, beam) else { panic!("a beam") };
+    assert!((l.start - DVec3::new(2.0, 1.0, 0.5)).length() < 1e-9 && (l.end - DVec3::new(2.0, 1.0 + 3f64.sqrt(), 1.5)).length() < 1e-9, "{} {}", l.start, l.end);
+}
+
+#[test]
+fn split_in_a_section_cuts_a_column_at_the_height_clicked() {
+    use suite_modeller::ModelTool;
+    let (mut app, _, _) = in_section();
+    let tool = ModelTool::Linear(bim_core::LinearKind::Column);
+    let foot = DVec3::new(2.0, 4.2, 0.0);
+    let shape = app.shape_for(tool, foot, foot + DVec3::Z * 3.0);
+    let id = app.add_element("Column", None, shape).unwrap();
+    let Shape::Linear(whole) = shape_of(&app, id.0) else { panic!("a column") };
+    app.keep_model_history();
+    let _ = app.update(Message::SplitTool);
+    let half = (whole.start + whole.end) / 2.0;
+    pick(&mut app, half, false);
+    let new = app.modeller.model.iter().last().unwrap().id;
+    assert_ne!(new, id, "cut in two");
+    let (Shape::Linear(a), Shape::Linear(b)) = (shape_of(&app, id.0), shape_of(&app, new.0)) else { panic!("two columns") };
+    assert!((a.start - whole.start).length() < 1e-9 && (a.end - half).length() < 1e-6 && (b.start - half).length() < 1e-6 && (b.end - whole.end).length() < 1e-9, "{a:?} {b:?}");
+    let _ = app.update(Message::Undo);
+    assert!(app.modeller.model.get(new).is_none());
+}

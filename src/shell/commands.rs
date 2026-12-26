@@ -565,7 +565,7 @@ impl Studio {
             Command::new("edit.offset", l.text("Offset", "Offset"), go(Message::OffsetTool))
                 .icon(small("transform.offset"), large("transform.offset"))
                 .toggle(app.modeller.offset.is_some())
-                .enabled(app.drawn_picked().is_some() || app.modeller.offset.is_some()),
+                .enabled(app.drawn_picked().is_some() || app.run_picked().is_some() || app.modeller.offset.is_some()),
         );
         let on_plan = app.shown_drawing().is_some_and(|v| app.document.plan(&v).is_some());
         list.extend(crate::app::drawn_edit::PairKind::ALL.map(|kind| {

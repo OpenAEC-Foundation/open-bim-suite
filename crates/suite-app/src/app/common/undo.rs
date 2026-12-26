@@ -176,7 +176,7 @@ impl App {
             Message::SheetRevision(sheet, row, date, _) => Some(Typing::SheetRevision(sheet.clone(), *row, *date)),
             Message::PileLegendField(path, field, _) if *field != crate::document::PileLegendField::Layout => Some(Typing::PileLegend(path.clone(), field.clone())),
             Message::GeneralNote(view, k, _) => Some(Typing::GeneralNote(view.clone(), *k)),
-            Message::ElementField(field, _) => Some(Typing::Element(self.selected_modelled(), *field)),
+            Message::ElementField(field, _) | Message::ElementTyping(field, _) => Some(Typing::Element(self.selected_modelled(), *field)),
             Message::Standard(StandardMessage::Typed(field, _, lang)) => Some(Typing::Standard(self.standard_view.picked.clone()?, *field, *lang)),
             _ => None,
         }
@@ -189,7 +189,7 @@ impl App {
         if matches!(message, Message::PickOnSheet(_) | Message::PickAllOnSheet(_)) {
             self.last_typing = None;
         }
-        if let Message::ElementField(field, typed) = message {
+        if let Message::ElementField(field, typed) | Message::ElementTyping(field, typed) = message {
             let on = self.modeller.typing.as_ref().is_some_and(|(_, f, before)| f == field && one_keystroke(before, typed));
             if !on {
                 self.last_typing = None;
@@ -243,6 +243,18 @@ impl App {
     /// cursor, and is one step once it is put down.
     pub fn moving(&self) -> bool {
         self.modeller.edit.as_ref().is_some_and(|e| e.grab.is_some()) || self.modeller.grab.is_some() || self.modeller.grid_drag.is_some() || self.modeller.grid_edit.is_some()
+    }
+
+    /// The field of the open sketch `message` types into.
+    pub fn sketch_field(&self, message: &Message) -> Option<crate::app::kinds::modeller::sketch::SketchField> {
+        use crate::app::kinds::modeller::sketch::SurfaceAction;
+        let sketch = self.modeller.sketch.as_ref()?;
+        let field = match message {
+            Message::SurfaceEdit(SurfaceAction::Value(field, _)) => *field,
+            Message::SketchSlope(_) => usize::MAX,
+            _ => return None,
+        };
+        Some((field, sketch.picked, sketch.active()))
     }
 
     /// After any message: when the modelled elements, the library or the drawing standard
@@ -469,6 +481,7 @@ impl App {
     }
 
     pub fn can_undo(&self) -> bool {
+        if let Some(sketch) = &self.modeller.sketch { return self.modeller.sketch_steps.can_undo(sketch); }
         let view = self.history.can_undo();
         let model = self.modeller.history.can_undo();
         if self.annotates { return view || model; }
@@ -476,6 +489,7 @@ impl App {
     }
 
     pub fn can_redo(&self) -> bool {
+        if let Some(sketch) = &self.modeller.sketch { return self.modeller.sketch_steps.can_redo(sketch); }
         let view = self.history.can_redo();
         let model = self.modeller.history.can_redo();
         if self.annotates { return view || model; }
@@ -617,6 +631,14 @@ impl App {
         self.modeller.points.clear();
         self.modeller.aim = None;
         self.modeller.typing = None;
+        // what was typed for the line under way goes with it, or the next one begun would have it
+        self.modeller.length_typed.clear();
+        self.modeller.axis_hold = None;
+        // and so does a move or a copy of what is no longer there
+        let model = &self.modeller.model;
+        if self.modeller.transform.as_ref().is_some_and(|t| t.elements.iter().any(|id| model.get(*id).is_none())) {
+            self.modeller.transform = None;
+        }
         // (a project with no model, in Library, gets none shown by a step taken back)
         if self.modeller.shown.is_some() || !self.modeller.model.is_empty() {
             self.show_modelled();
@@ -650,6 +672,8 @@ impl App {
 
     /// Takes back the last step.
     pub fn undo_step(&mut self) {
+        // while a sketch is open its own steps are taken back, not those of the model under it
+        if let Some(sketch) = &mut self.modeller.sketch { return self.modeller.sketch_steps.undo(sketch); }
         // a move under way is dropped first: the model is then as its last step left it
         if self.moving() || !self.can_undo() { return; }
         match Self::next_step(&mut self.undo_trail, self.history.can_undo(), self.modeller.history.can_undo()) {
@@ -671,6 +695,7 @@ impl App {
 
     /// Makes the step taken back last again.
     pub fn redo_step(&mut self) {
+        if let Some(sketch) = &mut self.modeller.sketch { return self.modeller.sketch_steps.redo(sketch); }
         if self.moving() || !self.can_redo() { return; }
         match Self::next_step(&mut self.redo_trail, self.history.can_redo(), self.modeller.history.can_redo()) {
             Some(true) => {
