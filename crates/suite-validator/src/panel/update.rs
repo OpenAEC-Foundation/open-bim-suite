@@ -1,5 +1,6 @@
 use crate::ext::validator::*;
 use super::*;
+use crate::app::kinds::validator::state::IssuesPer;
 
 /// Writes the issues to `path`: a BCF archive, or by its name an IFCX file. An IFCX file that is
 /// there (that of the model) keeps all it holds but its issues; with `beside` those stay too, and
@@ -288,6 +289,7 @@ pub impl App {
             Event::TickShown(false) => self.collab.ticked.clear(),
             Event::OrderIssues(order) => self.collab.issue_order = order,
             Event::GroupIssues(by) => self.collab.issue_grouping = by,
+            Event::IssuesPer(per) => self.collab.issues_per = per,
             // the issues ticked or the one picked, alone in a file: the project's own file stays as it was
             Event::SaveSelection => {
                 let chosen = self.collab.issues_chosen();
@@ -810,15 +812,40 @@ pub impl App {
                 for c in &self.collab.checked {
                     let Ok(report) = &c.report else { continue };
                     for spec in report.specifications.iter().filter(|s| s.status == ValidationStatus::Failed) {
-                        let mut topic = Topic::new(&format!("{}: {}", c.name, spec.name), &author);
+                      let all: Vec<&bim_validator_core::Finding> = spec.findings.iter().filter(|f| f.status == ValidationStatus::Failed).collect();
+                      // the issues of this rule: one with all that fails, one for each element, or
+                      // one for each storey; a rule that fails with no element named is one issue
+                      let mut groups: Vec<(Option<String>, Vec<&bim_validator_core::Finding>)> = Vec::new();
+                      match self.collab.issues_per {
+                          IssuesPer::Finding if !all.is_empty() => {
+                              groups.extend(all.iter().map(|f| (Some(f.name.clone().filter(|n| !n.trim().is_empty()).map_or_else(|| format!("{} #{}", f.entity_type, f.express_id), |n| format!("{n} ({})", f.entity_type))), vec![*f])));
+                          }
+                          IssuesPer::RuleStorey if !all.is_empty() => {
+                              for f in &all {
+                                  let storey = f.storey.clone().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| l.text("geen bouwlaag", "no storey").to_string());
+                                  match groups.iter_mut().find(|(s, _)| s.as_deref() == Some(storey.as_str())) {
+                                      Some((_, list)) => list.push(f),
+                                      None => groups.push((Some(storey), vec![*f])),
+                                  }
+                              }
+                          }
+                          _ => groups.push((None, all)),
+                      }
+                      for (of, failed) in groups {
+                        let whole = of.is_none();
+                        let title = match &of {
+                            Some(of) => format!("{}: {} · {of}", c.name, spec.name),
+                            None => format!("{}: {}", c.name, spec.name),
+                        };
+                        let mut topic = Topic::new(&title, &author);
                         topic.kind = if spec.severity == Severity::Warning { "Remark".into() } else { "Issue".into() };
                         topic.priority = if spec.severity == Severity::Warning { "Low".into() } else { "Normal".into() };
                         topic.labels = spec.identifier.iter().cloned().collect();
-                        let failed: Vec<&bim_validator_core::Finding> = spec.findings.iter().filter(|f| f.status == ValidationStatus::Failed).collect();
                         let mut reasons = spec.reasons.clone();
                         reasons.extend(failed.iter().map(|f| f.explanation(l == Language::Dutch)));
                         reasons.dedup();
-                        topic.description = format!("{} {}\n{}", spec.failed_count, l.text("elementen voldoen niet.", "elements fail."), reasons.into_iter().take(5).collect::<Vec<_>>().join("\n"));
+                        let count = if whole { spec.failed_count } else { failed.len() };
+                        topic.description = format!("{count} {}\n{}", l.text("elementen voldoen niet.", "elements fail."), reasons.into_iter().take(5).collect::<Vec<_>>().join("\n"));
                         let mut view = Viewpoint::new();
                         view.selection = failed.iter().filter_map(|f| f.global_id.clone()).take(2000).collect();
                         let same = |t: &Topic| t.title == topic.title && !closed(&t.status) && t.viewpoints.first().is_some_and(|v| v.selection == view.selection);
@@ -829,6 +856,7 @@ pub impl App {
                         topic.viewpoints.push(view);
                         self.collab.issues.topics.push(topic);
                         made += 1;
+                      }
                     }
                 }
                 // nothing new: said here, and the checks stay in view

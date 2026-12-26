@@ -16,6 +16,8 @@ struct Request {
     #[serde(default)]
     reports: Vec<PathBuf>,
     issues: Option<PathBuf>,
+    /// What each issue holds: rule (as left out), finding or rule-storey.
+    issues_per: Option<String>,
     language: Option<String>,
 }
 
@@ -80,6 +82,9 @@ pub(crate) fn execute(cmd: &str, args: Value) -> Result<Value, String> {
     if let Some(code) = request.language {
         app.collab.language = Language::from_code(&code).ok_or("unknown language")?;
     }
+    if let Some(per) = &request.issues_per {
+        app.collab.issues_per = crate::app::kinds::validator::state::IssuesPer::parse(per).ok_or("issues_per is rule, finding or rule-storey")?;
+    }
     app.set_model(Arc::new(loaders::load(&file)?));
     let (summary, failed) = app.collab_check_many(
         request.rules.as_deref(),
@@ -125,7 +130,7 @@ pub(super) fn cli(args: &super::Args) -> Result<Value, String> {
     } else {
         execute(
             "validate_ifc",
-            json!({"path":file,"ids":args.ids,"rules":args.rules,"language":args.language.map(|l|l.code()),"reports":args.check,"issues":args.issues}),
+            json!({"path":file,"ids":args.ids,"rules":args.rules,"language":args.language.map(|l|l.code()),"reports":args.check,"issues":args.issues,"issues_per":args.issues_per}),
         )
     }
 }

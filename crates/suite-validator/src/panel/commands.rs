@@ -106,6 +106,7 @@ pub impl App {
             write(out, bytes).map_err(|e| format!("{}: {e}", out.display()))?;
         }
         if let Some(path) = issues {
+            // (what each issue holds is the choice of the panel, or what the call set before this)
             let _ = self.collab_update(Event::IssuesFromChecks);
             super::update::write_issues(&self.collab.issues, self.collab.bcf3, path, false, overwrite)?;
             lines.push(format!("{} issues in {}", self.collab.issues.topics.len(), path.display()));

@@ -840,7 +840,8 @@ pub fn tools() -> Vec<Value> {
             "language": {"type":"string"},
             "ids": {"type":"array","items":{"type":"string"}},
             "reports": {"type":"array","items":{"type":"string"},"description":"New output paths (.json, .html, .csv, .xlsx, .pdf)"},
-            "issues": {"type":"string","description":"New .bcf or .bcfzip path"}
+            "issues": {"type":"string","description":"New .bcf or .bcfzip path"},
+            "issues_per": {"type":"string","enum":["rule","finding","rule-storey"],"description":"What each issue holds: a failed rule with all its elements (rule, as left out), one element (finding), or a rule on one storey (rule-storey)"}
         }), &["path"], false),
         #[cfg(feature = "validator")]
         tool("optimize_ifc", "Write a new compact .ifc or a lossless .ifczip from a local .ifc source without opening a window. Returns both sizes in bytes.", json!({

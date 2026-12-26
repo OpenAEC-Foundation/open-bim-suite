@@ -2231,6 +2231,43 @@ pub mod checks {
     }
 
     #[test]
+    fn an_issue_holds_a_rule_one_element_or_a_rule_on_a_storey() {
+        use crate::app::kinds::validator::state::IssuesPer;
+        let finding = |id: u32, storey: Option<&str>| bim_validator_core::Finding {
+            express_id: id,
+            global_id: Some(format!("guid-{id}")),
+            entity_type: "IfcWall".into(),
+            facet: String::new(),
+            status: ValidationStatus::Failed,
+            reason: "no fire rating".into(),
+            comparison: None,
+            name: Some(format!("Wall {id}")),
+            storey: storey.map(str::to_string),
+        };
+        let made = |per: IssuesPer| {
+            let mut app = project();
+            let mut report = partial_report("no file", "IFC4", Language::English);
+            report.specifications[0].status = ValidationStatus::Failed;
+            report.specifications[0].findings = vec![finding(1, Some("Ground")), finding(2, Some("Ground")), finding(3, Some("First")), finding(4, None)];
+            report.specifications[0].failed_count = 4;
+            app.collab.checked = vec![Checked { model: 0, name: "house.ifc".into(), report: Ok(Arc::new(report)) }];
+            let _ = app.collab_update(Event::IssuesPer(per));
+            let _ = app.collab_update(Event::IssuesFromChecks);
+            app.collab.issues.topics.iter().map(|t| (t.title.clone(), t.viewpoints[0].selection.len())).collect::<Vec<_>>()
+        };
+        // as it was: the rule, with all four
+        let rule = made(IssuesPer::Rule);
+        assert_eq!((rule.len(), rule[0].1), (1, 4), "{rule:?}");
+        // one for each element, named after it
+        let each = made(IssuesPer::Finding);
+        assert_eq!(each.len(), 4, "{each:?}");
+        assert!(each.iter().all(|(_, picked)| *picked == 1) && each[0].0.ends_with("· Wall 1 (IfcWall)"), "{each:?}");
+        // one for each storey, and one for what is on none
+        let storeys = made(IssuesPer::RuleStorey);
+        assert_eq!(storeys.iter().map(|(title, picked)| (title.rsplit("· ").next().unwrap(), *picked)).collect::<Vec<_>>(), [("Ground", 2), ("First", 1), ("no storey", 1)], "{storeys:?}");
+    }
+
+    #[test]
     fn a_finding_gets_a_box_with_room_around_it_and_the_camera_on_that_box() {
         let mut app = project();
         let full = app.fitted(app.camera).distance;

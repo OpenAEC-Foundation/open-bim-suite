@@ -18,7 +18,7 @@
 //!   open-3d-viewer FILE --render OUT.png   (a still rendered by Blender)
 //!   open-3d-viewer FILE.ifcx --element-drawings FOLDER [--drawing-format pdf|dxf|dwg|svg|png|ifccad]
 //!                  (a drawing of every prefab unit of the project's timber frames, without a window)
-//!   open-3d-viewer FILE.ifc --headless [--check OUT.html|json|csv|pdf|xlsx]... [--ids FILE.ids]... [--rules NAME] [--issues OUT.bcf]
+//!   open-3d-viewer FILE.ifc --headless [--check OUT.html|json|csv|pdf|xlsx]... [--ids FILE.ids]... [--rules NAME] [--issues OUT.bcf] [--issues-per rule|finding|rule-storey]
 //!   open-3d-viewer FILE.ifc --optimize-ifc OUT.ifc|ifczip
 //!                  (the BIM Validator without a window: the report, and an issue per failed rule;
 //!                  ends with code 1 when a rule failed)
@@ -132,6 +132,8 @@ struct Args {
     check: Vec<PathBuf>,
     rules: Option<String>,
     issues: Option<PathBuf>,
+    /// `--issues-per`: what each issue holds (rule, finding or rule-storey).
+    issues_per: Option<String>,
     /// `--since`: the JSON report of an earlier check, for the summary (`--check OUT.txt`) to set this one against.
     since: Option<PathBuf>,
     /// `--schema`: the IFC schema `--save-as` writes a `.ifc` in (IFC 4 when not given).
@@ -244,6 +246,7 @@ fn parse_args() -> Result<Args, String> {
             "--check" => args.check.push(PathBuf::from(value()?)),
             "--rules" => args.rules = Some(value()?),
             "--issues" => args.issues = Some(PathBuf::from(value()?)),
+            "--issues-per" => args.issues_per = Some(value()?),
             "--since" => args.since = Some(PathBuf::from(value()?)),
             "--schema" => {
                 let v = value()?;

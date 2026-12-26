@@ -209,6 +209,8 @@ pub struct State {
     /// How the list of issues is ordered and grouped, and what those are chosen from.
     pub issue_order: crate::app::kinds::validator::state::IssueOrder,
     pub issue_grouping: crate::app::kinds::validator::state::IssueGrouping,
+    /// What an issue made of failed checks holds: a rule, one element, or a rule on a storey.
+    pub issues_per: crate::app::kinds::validator::state::IssuesPer,
     pub issue_orders: Vec<Choice>,
     pub issue_groupings: Vec<Choice>,
     pub comment: String,
@@ -468,6 +470,7 @@ impl Default for State {
             ticked: Default::default(),
             issue_order: Default::default(),
             issue_grouping: Default::default(),
+            issues_per: Default::default(),
             issue_orders: Vec::new(),
             issue_groupings: Vec::new(),
             comment: String::new(),
@@ -653,6 +656,8 @@ pub enum Event {
     /// How the list of issues is ordered and grouped.
     OrderIssues(crate::app::kinds::validator::state::IssueOrder),
     GroupIssues(crate::app::kinds::validator::state::IssueGrouping),
+    /// What an issue made of failed checks holds.
+    IssuesPer(crate::app::kinds::validator::state::IssuesPer),
     /// The issues ticked, else the one picked, as a BCF file of their own: asks where, then writes.
     SaveSelection,
     SaveSelectionTo(Option<PathBuf>),
@@ -2224,6 +2229,36 @@ impl IssueGrouping {
 
     pub fn parse(s: &str) -> Option<IssueGrouping> {
         IssueGrouping::ALL.into_iter().find(|g| g.key() == s.trim())
+    }
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// What an issue made of failed checks holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum IssuesPer {
+    /// A failed rule of a model, with every element that fails it.
+    #[default]
+    Rule,
+    /// One element that fails a rule.
+    Finding,
+    /// A failed rule on one storey, with the elements of that storey.
+    RuleStorey,
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+impl IssuesPer {
+    pub const ALL: [IssuesPer; 3] = [IssuesPer::Rule, IssuesPer::Finding, IssuesPer::RuleStorey];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            IssuesPer::Rule => "rule",
+            IssuesPer::Finding => "finding",
+            IssuesPer::RuleStorey => "rule-storey",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<IssuesPer> {
+        IssuesPer::ALL.into_iter().find(|p| p.key() == s.trim())
     }
 }
 

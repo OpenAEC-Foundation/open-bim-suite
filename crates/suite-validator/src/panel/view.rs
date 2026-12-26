@@ -1,6 +1,6 @@
 use crate::ext::validator::*;
 use super::*;
-use crate::app::kinds::validator::state::{IssueGrouping, IssueOrder};
+use crate::app::kinds::validator::state::{IssueGrouping, IssueOrder, IssuesPer};
 use iced::widget::column;
 
 /// The room between the rows of the panel, the same everywhere.
@@ -1204,6 +1204,10 @@ pub impl App {
             .spacing(6)
             .align_y(Alignment::Center),
         );
+        // what each issue made holds
+        let per: Vec<Choice> = [l.text("Een issue per regel", "An issue per rule"), l.text("Een issue per element", "An issue per element"), l.text("Een issue per regel en bouwlaag", "An issue per rule and storey")].into_iter().enumerate().map(|(k, words)| Choice(k, words.to_string())).collect();
+        let per_now = IssuesPer::ALL.iter().position(|p| *p == state.issues_per).and_then(|k| per.get(k)).cloned();
+        head = head.push(pick(look, l.text("Wat een issue bevat", "What an issue holds"), per, per_now, |c: Choice| go(Event::IssuesPer(IssuesPer::ALL[c.0.min(2)]))));
         head = head.push(w::checkbox(look, l.text("Verberg wat voldoet", "Hide passed"), state.only_failed, Some(|on| go(Event::OnlyFailed(on)))));
         head = head.push(self.class_filter_field(look, l));
         // the findings held to the classes asked: those on an element of one of them
