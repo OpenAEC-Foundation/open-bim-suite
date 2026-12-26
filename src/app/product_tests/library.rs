@@ -16,4 +16,5 @@ pub mod standards;
 pub mod systems;
 pub mod view_templates;
 pub mod library;
+pub mod whole;
 pub mod explorer_tab_modelled;

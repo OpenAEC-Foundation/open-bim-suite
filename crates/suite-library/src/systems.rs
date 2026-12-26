@@ -26,6 +26,7 @@ use crate::{Category, Editor, Shelf};
 use crate::app::type_follow::{use_note, TypeRef};
 use crate::app::{App, Message, FONT, FONT_BOLD};
 use crate::theme::Palette;
+use bim_library::link::LinkKind;
 use bim_library::{Corner, Framing, Grid, Library, LibraryError, Members, Panels, Pattern, SystemGroup, SystemType};
 use iced::widget::text::Wrapping;
 use openaec_ui::design::a11y::menu::pick_list;
@@ -172,6 +173,7 @@ pub fn duplicate(library: &mut Library, id: &str) -> Result<String, LibraryError
     copy.id = fresh_id(library, copy.group);
     let new = copy.id.clone();
     library.system_types.insert(at + 1, copy);
+    library.copy_aspects(&LinkKind::System.path(id), &LinkKind::System.path(&new));
     Ok(new)
 }
 
@@ -179,18 +181,12 @@ pub fn duplicate(library: &mut Library, id: &str) -> Result<String, LibraryError
 /// its id.
 pub fn copy(library: &mut Library, from: &Library, id: &str) -> Result<String, LibraryError> {
     let source = from.system_type(id).ok_or(LibraryError::NoKey)?;
-    let named: Vec<&str> = source.faces().flat_map(|(_, _, members, panels)| members.map(|m| m.material.as_str()).into_iter().chain(std::iter::once(panels.material.as_str()))).collect();
-    for key in named {
-        if library.material(key).is_none() {
-            if let Some(material) = from.material(key) {
-                library.add_material(material.clone())?;
-            }
-        }
-    }
+    library.bring_materials_of(from, LinkKind::System, id)?;
     let mut fresh = source.clone();
     fresh.id = fresh_id(library, source.group);
     let new = fresh.id.clone();
     library.add_system_type(fresh)?;
+    library.take_aspects(from, &LinkKind::System.path(id), &LinkKind::System.path(&new));
     Ok(new)
 }
 
@@ -408,7 +404,7 @@ pub impl App {
             SystemMessage::Duplicate => picked.as_deref().map(|id| duplicate(&mut self.library, id).map(|new| self.system_view.picked = Some(new))),
             SystemMessage::Remove => {
                 if let Some(id) = &picked {
-                    self.library.system_types.retain(|t| &t.id != id);
+                    self.library.remove_type(LinkKind::System, id);
                     self.system_view = SystemView { group: self.system_view.group, ..SystemView::default() };
                 }
                 Some(Ok(()))

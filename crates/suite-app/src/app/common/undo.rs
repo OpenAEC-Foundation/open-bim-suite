@@ -45,6 +45,8 @@ pub enum Typing {
     TypePrice(String),
     /// The physics typed for a material (its key).
     MaterialProperty(String),
+    /// The maker's data typed for a material (its key).
+    MaterialMaker(String),
     /// A field of a view template (its key).
     ViewTemplate(String, crate::app::kinds::library::view_templates::Field),
     /// A field of a drawing set (its key).
@@ -134,6 +136,7 @@ impl App {
             Message::Material(MaterialMessage::Hex(_) | MaterialMessage::Channel(..) | MaterialMessage::Shown) => Some(Typing::MaterialColour(self.material_view.picked.clone()?)),
             Message::House(crate::app::kinds::library::house::HouseMessage::Typed(field, _, _)) => Some(Typing::House(*field)),
             Message::Material(MaterialMessage::Property(..)) => Some(Typing::MaterialProperty(self.material_view.picked.clone()?)),
+            Message::Material(MaterialMessage::MakerData(..)) => Some(Typing::MaterialMaker(self.material_view.picked.clone()?)),
             Message::Material(MaterialMessage::Priced(..)) => Some(Typing::MaterialPrice(self.material_view.picked.clone()?)),
             Message::Price(crate::app::kinds::library::prices::PriceMessage::Typed(..)) => Some(Typing::TypePrice(self.priced_type()?)),
             Message::Material(MaterialMessage::Graded(_)) => Some(Typing::MaterialGrade(self.material_view.picked.clone()?)),
