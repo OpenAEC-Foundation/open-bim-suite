@@ -29,9 +29,9 @@ use iced::Rectangle;
 use crate::section::SectionBox;
 use std::sync::Arc;
 
-pub(crate) const SAMPLES: u32 = 4;
+pub const SAMPLES: u32 = 4;
 /// With stencil, for the cut fill of the section box.
-pub(crate) const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth24PlusStencil8;
+pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth24PlusStencil8;
 /// The depth the ambient shadows read: a texture of its own, as a multisampled one cannot be
 /// read everywhere (WebGL2).
 const SHADOW_DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -2291,7 +2291,7 @@ fn same_mesh_buffers(a: &crate::model::Layer, b: &crate::model::Layer) -> bool {
 
 /// Finds the feature edges of a model's layers ahead, on a thread of its own (in the browser
 /// they are found when first drawn).
-pub fn precompute_edges(model: &Arc<Model>, pick: Option<Arc<std::sync::OnceLock<crate::app::PickIndex>>>) {
+pub fn precompute_edges(model: &Arc<Model>, pick: Option<Arc<std::sync::OnceLock<crate::scene::pick::PickIndex>>>) {
     #[cfg(not(target_arch = "wasm32"))]
     {
         let model = model.clone();
@@ -2303,7 +2303,7 @@ pub fn precompute_edges(model: &Arc<Model>, pick: Option<Arc<std::sync::OnceLock
         std::thread::spawn(move || {
             crate::units::work_in_background();
             if let Some(slot) = pick {
-                slot.get_or_init(|| crate::app::PickIndex::new(&model));
+                slot.get_or_init(|| crate::scene::pick::PickIndex::new(&model));
             }
             for (slot, layer) in slots.iter().zip(&model.layers) {
                 slot.find(layer, true);

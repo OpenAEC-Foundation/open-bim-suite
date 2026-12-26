@@ -281,8 +281,8 @@ Elke pull request en elke release start de Linux-build zo op GitHub Actions, op 
 
 | Map | Wat erin staat |
 |-----|----------------|
-| [`src/`](src/) | De viewer: het venster ([`shell/`](src/shell/)), de app-toestand ([`app.rs`](src/app.rs)), de 3D-weergave ([`viewport/`](src/view3d/viewport/)), meten, doorsnedes, uit elkaar halen, en de afstandsbediening voor de MCP-server |
-| [`crates/suite-domain/src/loaders/`](crates/suite-domain/src/loaders/) | Eén adapter per bestandsformaat; [`crates/suite-domain/src/export/`](crates/suite-domain/src/export/) schrijft IFC 4, IFC 4x3 en IFCX |
+| [`src/`](src/) | De viewer: het venster ([`shell/`](src/shell/)), de app-toestand ([`app.rs`](src/app.rs)), de 3D-weergave ([`viewport/`](crates/suite-view3d/src/view3d/viewport/)), meten, doorsnedes, uit elkaar halen, en de afstandsbediening voor de MCP-server |
+| [`crates/suite-read/src/loaders/`](crates/suite-read/src/loaders/) | Eén adapter per bestandsformaat; [`crates/suite-domain/src/export/`](crates/suite-domain/src/export/) schrijft IFC 4, IFC 4x3 en IFCX |
 | [`crates/suite-domain/`](crates/suite-domain/) | Alles onder de interface: het scènemodel, het document, tekeningen, exports, loaders en constructiegegevens, zonder vensterbeheer |
 | [`src/bin/open-bim-headless.rs`](src/bin/open-bim-headless.rs) | De suite zonder venster, aangestuurd over HTTP ([`docs/headless.md`](docs/headless.md)) |
 | [`src/bin/suite-cli.rs`](src/bin/suite-cli.rs) | De opdrachten van de suite op de opdrachtregel ([`docs/headless.md`](docs/headless.md#on-the-command-line)) |

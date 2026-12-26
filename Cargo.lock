@@ -6740,32 +6740,19 @@ dependencies = [
  "bim-library",
  "bim-structural",
  "bim-validator-core",
- "bytemuck",
- "easy-ext",
- "flate2",
  "glam 0.30.10",
  "iced",
- "iced_test",
- "iced_tiny_skia",
  "image",
- "js-sys",
  "lyon_tessellation",
- "naga",
  "openaec-ui",
- "png 0.18.1",
  "pointcloud-core",
  "rfd",
  "serde",
  "serde_json",
  "suite-domain",
- "tempfile",
- "ttf-parser",
+ "suite-view3d",
  "ureq",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "web-sys",
  "web-time",
- "windows 0.58.0",
 ]
 
 [[package]]
@@ -6995,6 +6982,32 @@ dependencies = [
  "suite-app",
  "ureq",
  "zip 9.3.0",
+]
+
+[[package]]
+name = "suite-view3d"
+version = "0.1.0"
+dependencies = [
+ "bim-core",
+ "bim-structural",
+ "bytemuck",
+ "flate2",
+ "glam 0.30.10",
+ "iced",
+ "js-sys",
+ "lyon_tessellation",
+ "naga",
+ "openaec-ui",
+ "png 0.18.1",
+ "serde",
+ "serde_json",
+ "suite-domain",
+ "ttf-parser",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "web-time",
+ "windows 0.58.0",
 ]
 
 [[package]]

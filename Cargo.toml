@@ -15,7 +15,7 @@ default-run = "open-3d-viewer"
 # The desktop app includes Revit, Vertex BD and BTL support; the web target uses byte-oriented readers.
 # Headless crates live under crates/; `cargo test` in the root still tests only the app.
 [workspace]
-members = ["crates/suite-domain", "crates/suite-read", "crates/suite-app", "crates/suite-pointcloud", "crates/suite-fm", "crates/suite-site", "crates/suite-docs", "crates/suite-library", "crates/suite-validator", "crates/suite-modeller", "crates/bim-structural", "crates/bim-core", "crates/bim-projection", "crates/bim-library", "crates/bim-validator-core", "crates/bim-bcf", "crates/bim-docs", "crates/bim-gis", "crates/bim-civil", "crates/bim-nl", "crates/bim-platform", "crates/dcm-read", "crates/xodr-read", "crates/urdf-read", "crates/vox-read"]
+members = ["crates/suite-domain", "crates/suite-read", "crates/suite-view3d", "crates/suite-app", "crates/suite-pointcloud", "crates/suite-fm", "crates/suite-site", "crates/suite-docs", "crates/suite-library", "crates/suite-validator", "crates/suite-modeller", "crates/bim-structural", "crates/bim-core", "crates/bim-projection", "crates/bim-library", "crates/bim-validator-core", "crates/bim-bcf", "crates/bim-docs", "crates/bim-gis", "crates/bim-civil", "crates/bim-nl", "crates/bim-platform", "crates/dcm-read", "crates/xodr-read", "crates/urdf-read", "crates/vox-read"]
 # The shared part of every OpenAEC tool is a copy with crates of its own, built as a dependency only
 exclude = ["openaec"]
 
@@ -325,6 +325,9 @@ opt-level = 2
 # Every frame builds the whole window anew: without optimisation that alone took 40 ms for a
 # model of a few hundred bars (22 frames a second), with it less than 1 ms.
 [profile.dev.package.suite-app]
+opt-level = 2
+
+[profile.dev.package.suite-view3d]
 opt-level = 2
 
 [profile.dev.package.suite-modeller]

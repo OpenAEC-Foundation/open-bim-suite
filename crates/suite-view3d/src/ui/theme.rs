@@ -200,3 +200,9 @@ pub fn srgb3(c: Color) -> [f32; 3] {
 pub fn srgb4(c: Color) -> [f32; 4] {
     [c.r, c.g, c.b, c.a]
 }
+
+impl Palette {
+    pub fn dim(c: iced::Color) -> iced::Color {
+        iced::Color { a: c.a * 0.7, ..c }
+    }
+}

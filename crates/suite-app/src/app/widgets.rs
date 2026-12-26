@@ -411,9 +411,3 @@ pub fn format_bytes(n: u64) -> String {
 pub fn format_vec(v: [f32; 3]) -> String {
     format!("{:.2}, {:.2}, {:.2}", v[0], v[1], v[2])
 }
-
-impl Palette {
-    pub fn dim(c: iced::Color) -> iced::Color {
-        iced::Color { a: c.a * 0.7, ..c }
-    }
-}

@@ -11,7 +11,7 @@ use iced::{alignment, mouse, Color, Point, Rectangle};
 
 /// World-space strokes shared by the depth pass and the selection overlay.
 /// Project each stroke separately so the gaps also agree in perspective.
-pub(crate) fn datum_strokes(a: Vec3, b: Vec3, mut emit: impl FnMut(Vec3, Vec3)) {
+pub fn datum_strokes(a: Vec3, b: Vec3, mut emit: impl FnMut(Vec3, Vec3)) {
     let len = a.distance(b);
     if !len.is_finite() || len < 1e-3 { return; }
     let dir = (b - a) / len;
@@ -234,7 +234,7 @@ pub const PICKED: iced::Color = iced::Color { r: 0.25, g: 0.66, b: 1.0, a: 1.0 }
 pub const LOCKED: iced::Color = iced::Color { r: 0.85, g: 0.52, b: 0.08, a: 1.0 };
 
 /// A small padlock with its body's top left corner at `at`: a shackle over a body, in `ink`.
-pub(crate) fn draw_padlock(frame: &mut Frame, at: Point, ink: Color, fill: Color, scale: f32) {
+pub fn draw_padlock(frame: &mut Frame, at: Point, ink: Color, fill: Color, scale: f32) {
     let (w, h, rise) = (9.0 * scale, 6.0 * scale, 4.0 * scale);
     // the shackle: three sides of a box over the body
     let shackle = Path::new(|b| {
@@ -357,7 +357,7 @@ fn grid_text_width(name: &str) -> f32 {
 }
 
 /// Allow for the corners of the label and a margin inside the circular stroke.
-pub(crate) fn grid_label_radius(base: f32, font: f32, name: &str) -> f32 {
+pub fn grid_label_radius(base: f32, font: f32, name: &str) -> f32 {
     let width = grid_text_width(name);
     base.max(font * (0.5 * width.hypot(1.0) + 0.22))
 }
