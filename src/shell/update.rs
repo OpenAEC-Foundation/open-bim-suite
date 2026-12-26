@@ -10,6 +10,16 @@ pub(super) fn splitter_pulled(event: &iced::Event) -> Option<Msg> {
     }
 }
 
+/// Whether a message of the shell means that the field being typed in is done with.
+fn leaves_field(message: &Msg) -> bool {
+    use iced::keyboard::{key::Named, Key};
+    match message {
+        Msg::Key(press) => !matches!(press.key, Key::Named(Named::Escape | Named::Shift | Named::Control | Named::Alt | Named::AltGraph | Named::Super | Named::CapsLock | Named::NumLock)),
+        Msg::Navigate(_) | Msg::CloseWindow | Msg::CloseProject(_) | Msg::SelectProject(_) | Msg::Product(_) | Msg::RibbonTab(_) | Msg::RibbonRun(_) | Msg::Backstage(_) | Msg::Dialog(_) => true,
+        _ => false,
+    }
+}
+
 impl Studio {
     pub fn update(&mut self, message: Msg) -> Task<Msg> {
         // Camera motion leaves the command set intact. Invalidate on any
@@ -19,6 +29,16 @@ impl Studio {
             Message::Tick | Message::NavigateSheet { .. } | Message::Navigate(Navigate::Orbit { .. } | Navigate::Pan { .. } | Navigate::Zoom { .. } | Navigate::Look { .. })
         ));
         self.tell_keys();
+        // what is typed for an element is used before a key or the shell does something else
+        // (the messages of the app see to it themselves; Escape drops it)
+        if self.app.modeller.typing_waits && leaves_field(&message) {
+            let used = self.update(Msg::App(Message::ElementFieldDone));
+            // Tab goes on to the next field, and does not edit the element
+            return Task::batch([used, match message {
+                Msg::Navigate(step) => openaec_ui::keyboard::navigate(step),
+                message => self.update(message),
+            }]);
+        }
         let ortho = self.app.camera.ortho;
         // (a frame of a file that loads or is saved moves its progress, no camera)
         let still = matches!(self.app.status, Status::Loading { .. } | Status::Saving { .. });

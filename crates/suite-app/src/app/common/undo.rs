@@ -173,7 +173,7 @@ impl App {
             Message::SheetRevision(sheet, row, date, _) => Some(Typing::SheetRevision(sheet.clone(), *row, *date)),
             Message::PileLegendField(path, field, _) if *field != crate::document::PileLegendField::Layout => Some(Typing::PileLegend(path.clone(), field.clone())),
             Message::GeneralNote(view, k, _) => Some(Typing::GeneralNote(view.clone(), *k)),
-            Message::ElementField(field, _) => Some(Typing::Element(self.selected_modelled(), *field)),
+            Message::ElementField(field, _) | Message::ElementTyping(field, _) => Some(Typing::Element(self.selected_modelled(), *field)),
             Message::Standard(StandardMessage::Typed(field, _, lang)) => Some(Typing::Standard(self.standard_view.picked.clone()?, *field, *lang)),
             _ => None,
         }
@@ -186,7 +186,7 @@ impl App {
         if matches!(message, Message::PickOnSheet(_) | Message::PickAllOnSheet(_)) {
             self.last_typing = None;
         }
-        if let Message::ElementField(field, typed) = message {
+        if let Message::ElementField(field, typed) | Message::ElementTyping(field, typed) = message {
             let on = self.modeller.typing.as_ref().is_some_and(|(_, f, before)| f == field && one_keystroke(before, typed));
             if !on {
                 self.last_typing = None;

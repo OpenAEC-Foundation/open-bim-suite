@@ -390,3 +390,142 @@ fn a_floor_system_is_sketched_gets_openings_and_keeps_its_place_mirrored() {
     let after: f64 = parts.iter().map(|p| p.solid.volume()).sum();
     assert!((before - after).abs() < 1e-6, "{before} {after}");
 }
+
+/// Types `typed` in a field of the right pane letter by letter, as its text field sends it.
+fn by_letter(app: &mut App, field: ElementField, typed: &str) {
+    for end in 1..=typed.len() {
+        let _ = app.update(Message::ElementTyping(field, typed[..end].into()));
+    }
+}
+
+#[test]
+fn a_size_typed_waits_until_its_field_is_done_and_is_one_step() {
+    let mut app = wall_selected();
+    let before = app.modeller.model.clone();
+    // 1200 mm, letter by letter: never 1 or 12 mm in between
+    for typed in ["1 mm", "12 mm", "120 mm", "1200 mm"] {
+        let _ = app.update(Message::ElementTyping(ElementField::Height, typed.into()));
+        assert_eq!(app.modeller.model, before, "{typed}");
+        assert_eq!(app.element_field_text(app.defined().unwrap(), ElementField::Height), typed, "the field keeps it");
+    }
+    let _ = app.update(Message::ElementFieldDone);
+    let PlanarForm::Wall { height, .. } = wall(&app).form else { panic!() };
+    assert_eq!(height, 1.2);
+    assert_eq!(app.element_field_text(app.defined().unwrap(), ElementField::Height), "1.200");
+    // one step, back and forth
+    let _ = app.update(Message::Undo);
+    assert_eq!(app.modeller.model, before);
+    let _ = app.update(Message::Redo);
+    let PlanarForm::Wall { height, .. } = wall(&app).form else { panic!() };
+    assert_eq!(height, 1.2);
+    // Escape drops what is typed; so does Escape of the window, and the wall stays selected
+    app.select_modelled(ElementId(1));
+    for drop in [Message::ElementFieldDrop, Message::Escape] {
+        by_letter(&mut app, ElementField::Height, "2,8");
+        let _ = app.update(drop);
+        assert_eq!(app.element_field_text(app.defined().unwrap(), ElementField::Height), "1.200");
+        let _ = app.update(Message::ElementFieldDone);
+        assert_eq!(app.element_field_text(app.defined().unwrap(), ElementField::Height), "1.200");
+    }
+}
+
+#[test]
+fn a_size_typed_is_used_on_its_own_element_before_something_else_is_done() {
+    let mut app = wall_selected();
+    let two = app.add_element("Wall", None, Shape::Planar(PlanarDef { form: PlanarForm::Wall { start: DVec2::new(0.0, 4.0), end: DVec2::new(5.0, 4.0), base: 0.0, height: 3.0 }, thickness: 0.2, openings: Vec::new(), build_up: None })).unwrap();
+    let height = |app: &App, id: ElementId| match &app.modeller.model.get(id).unwrap().shape {
+        Shape::Planar(PlanarDef { form: PlanarForm::Wall { height, .. }, .. }) => *height,
+        _ => panic!("a wall"),
+    };
+    app.select_modelled(ElementId(1));
+    // the cursor over the view and the time do not use it
+    by_letter(&mut app, ElementField::Height, "2,5");
+    let _ = app.update(Message::Tick);
+    let _ = app.update(Message::Navigate(crate::viewport::Navigate::Hover { x: 10.0, y: 10.0, width: 100.0, height: 100.0 }));
+    assert_eq!(height(&app, ElementId(1)), 3.0);
+    // the selection dropped: used first, on the wall it was typed for
+    let _ = app.update(Message::DropSelection);
+    assert_eq!((height(&app, ElementId(1)), height(&app, two)), (2.5, 3.0));
+    // another field begun: the first is used, and the other waits
+    app.select_modelled(two);
+    by_letter(&mut app, ElementField::Height, "2,6");
+    by_letter(&mut app, ElementField::Base, "0,5");
+    assert_eq!(height(&app, two), 2.6);
+    // Undo while the other waits takes that one back, and not the height with it
+    let _ = app.update(Message::Undo);
+    assert_eq!(height(&app, two), 2.6);
+    let base = |app: &App| match app.modeller.model.get(two).unwrap().shape_in_project(&app.modeller.model.grid) {
+        Shape::Planar(PlanarDef { form: PlanarForm::Wall { base, .. }, .. }) => base,
+        _ => panic!("a wall"),
+    };
+    assert_eq!(base(&app), 0.0);
+    let _ = app.update(Message::Undo);
+    assert_eq!(height(&app, two), 3.0);
+}
+
+#[test]
+fn a_bar_spacing_typed_makes_the_bars_once() {
+    let mut app = App::default();
+    app.new_model("Level 0");
+    let beam = Shape::Linear(LinearDef { role: Default::default(), start: DVec3::new(0.0, 0.0, 3.0), end: DVec3::new(6.0, 0.0, 3.0), profile: ProfileDef::Rectangle { width: 0.3, height: 0.5 }, roll: 0.0 });
+    let id = app.add_element("Beam", None, beam).unwrap();
+    app.select_modelled(id);
+    let _ = app.update(Message::Reinforce(true));
+    app.select_modelled(id);
+    let spacing = |app: &App| app.modeller.model.get(id).unwrap().reinforcement.unwrap().spacing;
+    let was = spacing(&app);
+    let mut made = Vec::new();
+    for typed in ["1 mm", "10 mm", "100 mm"] {
+        let _ = app.update(Message::ElementTyping(ElementField::StirrupSpacing, typed.into()));
+        made.push(spacing(&app));
+    }
+    assert_eq!(made, [was; 3], "no bars at 1 mm and none at 10 mm");
+    let _ = app.update(Message::ElementFieldDone);
+    assert_eq!(spacing(&app), 0.1);
+}
+
+/// A name is no size: it follows its letters, as one step.
+#[test]
+fn a_name_typed_follows_its_letters() {
+    let mut app = wall_selected();
+    let name = |app: &App| app.modeller.model.get(ElementId(1)).unwrap().name.clone();
+    let was = name(&app);
+    for typed in ["F", "Fr", "Fro"] {
+        let _ = app.update(Message::ElementTyping(ElementField::Name, typed.into()));
+        assert_eq!(name(&app), typed);
+    }
+    let _ = app.update(Message::ElementFieldDone);
+    let _ = app.update(Message::Undo);
+    assert_eq!(name(&app), was);
+}
+
+/// The field itself says when it is left: with a click elsewhere, with Tab and with Escape, and
+/// not with a click in it.
+#[test]
+fn a_field_tells_that_it_is_left() {
+    use iced::keyboard::{key::Named, Key};
+    use iced::widget::{column, space, text_input};
+    use iced_test::runtime::UserInterface;
+    use iced_test::simulator::{click, tap_key};
+    let said = |then: Vec<iced::Event>, at: iced::Point| {
+        let field = text_input("", "150").on_input(|t| Message::ElementTyping(ElementField::Height, t)).on_submit(Message::ElementFieldDone);
+        let field = suite_modeller::leaving::leaving(field, Message::ElementFieldDone, Message::ElementFieldDrop, Message::ElementFieldTab);
+        let mut renderer = iced::Renderer::Secondary(iced_tiny_skia::Renderer::new(iced::Font::DEFAULT, iced::Pixels(12.0)));
+        let view: iced::Element<'_, Message> = column![field, space().height(100.0)].into();
+        let mut ui = UserInterface::build(view, iced::Size::new(200.0, 200.0), Default::default(), &mut renderer);
+        let mut messages = Vec::new();
+        let mut send = |events: Vec<iced::Event>, at: iced::Point| {
+            let _ = ui.update(&events, iced::mouse::Cursor::Available(at), &mut renderer, &mut iced_test::core::clipboard::Null, &mut messages);
+        };
+        send(click().collect(), iced::Point::new(20.0, 8.0));
+        send(then, at);
+        messages.iter().map(|m| format!("{m:?}")).collect::<Vec<_>>()
+    };
+    let (inside, beside) = (iced::Point::new(30.0, 8.0), iced::Point::new(30.0, 150.0));
+    let key = |k: Named| tap_key(Key::Named(k), None).collect::<Vec<_>>();
+    assert!(said(click().collect(), inside).is_empty());
+    assert_eq!(said(click().collect(), beside), ["ElementFieldDone"]);
+    assert_eq!(said(key(Named::Escape), inside), ["ElementFieldDrop"]);
+    assert_eq!(said(key(Named::Tab), inside), ["ElementFieldTab(false)"]);
+    assert_eq!(said(key(Named::Enter), inside), ["ElementFieldDone"]);
+}

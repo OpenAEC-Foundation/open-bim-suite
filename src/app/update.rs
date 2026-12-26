@@ -8,6 +8,11 @@ pub impl App {
         if let Message::ModelVisible(i, on) = &message {
             if self.models.get(*i).is_none_or(|entry| entry.visible == *on) { return Task::none(); }
         }
+        // a size typed is used before anything else is done, as a step of its own
+        if self.modeller.typing_waits && self.leaves_element_field(&message) {
+            let used = self.run_update(Message::ElementFieldDone);
+            return Task::batch([used, self.run_update(message)]);
+        }
         let mut steps = crate::frame_log::steps("a message");
         let before = changes_visibility(&message).then(|| self.view_state());
         let shown = before.is_some() || matches!(message, Message::Undo | Message::Redo);
@@ -282,7 +287,14 @@ pub impl App {
             Message::SketchEdit => self.edit_sketch_of_selected(),
             Message::TempDim(message) => return self.temp_dim_message(message),
             Message::ElementField(field, typed) => self.type_element_field(field, typed),
+            Message::ElementTyping(field, typed) => self.hold_element_field(field, typed),
             Message::ElementFieldDone => self.finish_element_field(),
+            Message::ElementFieldDrop => self.drop_element_field(),
+            Message::ElementFieldTab(back) => {
+                use openaec_ui::keyboard::{navigate, Navigation};
+                self.finish_element_field();
+                return navigate(if back { Navigation::Previous } else { Navigation::Next });
+            }
             Message::ToolDigit(c) => {
                 self.tool_digit(c);
             }
@@ -1814,6 +1826,7 @@ pub impl App {
             Message::ShowAllElements => self.show_all_elements(),
             Message::ToggleRevealHidden => self.toggle_reveal_hidden(),
             Message::UnhideSelection => self.unhide_selection(),
+            Message::Escape if self.modeller.typing_waits => self.drop_element_field(),
             Message::Escape if self.reference_target.is_some() => self.reference_target = None,
             Message::Escape if self.plane_picking => self.plane_picking = false,
             Message::Escape if self.moving_model.is_some() => {

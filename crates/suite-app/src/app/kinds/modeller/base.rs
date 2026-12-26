@@ -315,6 +315,8 @@ pub struct Modeller {
     pub project_file: Option<PathBuf>,
     /// A value being typed in the Definition section: the element, the field, the text.
     pub typing: Option<(ElementId, crate::app::kinds::modeller::element_props::ElementField, String)>,
+    /// What is being typed there waits: it is used at Enter or when its field is left.
+    pub typing_waits: bool,
     /// The model before each step that changed it, to take the step back (`crate::app::undo`).
     /// A move, copy, turn or mirror of the selected elements under way (`crate::app::transform`).
     pub transform: Option<crate::app::kinds::modeller::transform::Transform>,
