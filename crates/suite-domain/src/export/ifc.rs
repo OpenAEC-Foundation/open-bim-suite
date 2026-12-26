@@ -2219,10 +2219,12 @@ mod tests {
     fn tekla_parts_keep_their_own_global_ids_on_their_levels() {
         let s = ifc(&tekla_model());
         let column = s.lines().find(|l| l.contains("=IFCCOLUMN(")).unwrap();
-        assert!(column.contains("('0jkHcwGzv0G8EA3Z1pFnsL',$,'KOLOM',$,'HEA300',") && column.ends_with(",'5701',.COLUMN.);"), "{column}");
+        // named as the file's own program writes a part: its name, its profile as the description
+        // and its material as the tag
+        assert!(column.contains("('0jkHcwGzv0G8EA3Z1pFnsL',$,'KOLOM','HEA300',$,") && column.contains(",'S355J2',"), "{column}");
         // a GlobalId twice: the second element gets one of its own
         let beam = s.lines().find(|l| l.contains("=IFCBEAM(")).unwrap();
-        assert!(!beam.contains("0jkHcwGzv0G8EA3Z1pFnsL") && beam.ends_with(",'5726',.BEAM.);"), "{beam}");
+        assert!(!beam.contains("0jkHcwGzv0G8EA3Z1pFnsL") && beam.contains(",'LIGGER','IPE300',$,") && beam.contains(",'S355J2',"), "{beam}");
         assert_eq!(s.matches("=IFCBUILDINGSTOREY(").count(), 2);
         assert_eq!(own_global_id(&[("IFC GlobalId".into(), "not a guid".into())]), None);
     }
