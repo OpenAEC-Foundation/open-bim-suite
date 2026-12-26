@@ -468,9 +468,7 @@ pub impl App {
         };
         // (a run that has gone is no longer in the model: it was in one of the systems)
         let changed = match self.modeller.kept.model.as_ref() {
-            Some(before) => {
-                model.iter().any(|e| of_services(e) && before.get(e.id) != Some(e)) || before.iter().any(|e| of_services(e) && model.get(e.id).is_none())
-            }
+            Some(before) => model.differing(before).into_iter().any(|(now, was)| now.into_iter().chain(was).any(of_services)),
             None => true,
         };
         if changed {
