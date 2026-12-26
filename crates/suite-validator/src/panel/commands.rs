@@ -230,6 +230,13 @@ pub impl App {
             return Ok(serde_json::json!({ "project": self.collab.server.project_name, "version": self.collab.server.version, "issues": self.collab.issues.topics.len(), "pulled": synced.map(|s| s.pulled), "pushed": synced.map(|s| s.pushed) }));
         }
         if cmd == "collab_house" {
+            // (what is wrong is said before anything is kept)
+            if a.get("logo").and_then(|v| v.as_str()).is_some_and(|p| !std::path::Path::new(p).is_file()) {
+                return Err("give an existing logo file".into());
+            }
+            if a.get("accent").and_then(|v| v.as_str()).is_some_and(|c| !crate::export::report::House { accent: c.into(), ..Default::default() }.accent_reads()) {
+                return Err("accent: a colour as #RRGGBB, or empty for that of the project".into());
+            }
             if let Some(v) = a.get("company").and_then(|v| v.as_str()) {
                 let _ = self.collab_handle(Event::House(0, v.to_string()));
             }
