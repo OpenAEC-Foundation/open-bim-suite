@@ -73,6 +73,24 @@ fn the_library_of_a_project_is_as_it_was_saved_after_it_is_opened() {
 }
 
 #[test]
+fn a_library_is_kept_beside_an_element_of_one_material() {
+    // (such an element names its material in the file, and stands before the library there)
+    let mut app = modelled();
+    let own = bim_library::BuildUp::new("wall.own", bim_library::Role::Wall, vec![bim_library::Layer::new("concrete", 0.217)]);
+    app.library.add_buildup(own.clone()).unwrap();
+    let mut shape = app.shape_for(crate::app::kinds::modeller::base::ModelTool::Wall, glam::DVec3::new(0.0, 5.0, 0.0), glam::DVec3::new(4.0, 5.0, 0.0));
+    let bim_core::Shape::Planar(wall) = &mut shape else { panic!("a wall is planar") };
+    *wall = wall.clone().with_build_up(bim_core::BuildUpDef::from_library(&app.library, "wall.own"));
+    app.add_element("Wall", None, shape).expect("a wall of one material");
+    let scene = app.model.clone().unwrap();
+    let says = |id: &u64| scene.element_props(*id).iter().any(|(key, value)| key == "Material" && value == "concrete");
+    assert!(scene.props.keys().any(says), "the wall says what it is made of");
+    let back = opened(&app);
+    assert_eq!(back.library.buildup("wall.own"), Some(&own));
+    assert_eq!(back.library.materials, app.library.materials);
+}
+
+#[test]
 fn a_new_project_does_not_get_the_types_of_the_project_before() {
     let mut app = App::default();
     // made before there is a project: the project's
