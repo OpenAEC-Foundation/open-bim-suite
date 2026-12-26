@@ -11,12 +11,13 @@ const LEFT: &[(&str, usize, usize)] = &[
     ("bim-core", 0, 5),
     ("open-bim", 8, 0),
     ("openaec-ui", 45, 87),
-    ("suite-app", 67, 112),
+    ("suite-app", 64, 109),
     ("suite-docs", 2, 0),
     ("suite-fm", 2, 0),
-    ("suite-library", 147, 361),
-    ("suite-modeller", 180, 300),
+    ("suite-library", 147, 360),
+    ("suite-modeller", 167, 274),
     ("suite-pointcloud", 2, 0),
+    ("suite-site", 1, 0),
     ("suite-validator", 36, 18),
 ];
 

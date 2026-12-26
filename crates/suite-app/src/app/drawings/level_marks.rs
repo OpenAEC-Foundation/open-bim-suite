@@ -18,9 +18,10 @@ use crate::app::{App, Message, Status};
 use crate::measure::hover::Screen;
 use crate::theme::Palette;
 use bim_core::LevelBasis;
-use iced::widget::{column, text, text_input, Row};
+use iced::widget::{column, text, Row};
 use openaec_ui::design::a11y::action::button;
 use iced::{Element, Point};
+use openaec_ui::design::widgets as w;
 use openaec_ui::Language;
 use std::sync::Arc;
 
@@ -135,6 +136,9 @@ impl App {
         let tool = |label: &'static str, on: bool, message: Message| -> Element<'static, Message> {
             button(text(label).size(12)).padding([3, 8]).style(move |_, s| p.ribbon_button(on, s)).on_press(message).into()
         };
+        let field = |name: &str, hint: &str, value: &str, typed: Box<dyn Fn(String) -> Message>, done: Message| -> Element<'static, Message> {
+            w::text_field_named(p.look, name, hint, value, Some(typed), Some(done), w::Density::Compact, None)
+        };
         let mut rows = column![].spacing(6);
         rows = rows.push(text(level.name.clone()).size(13).font(crate::app::FONT_BOLD));
         // the heights it has: against the project zero, and against NAP where the project knows it
@@ -148,9 +152,9 @@ impl App {
             let send = |m: crate::app::kinds::modeller::levels::LevelEditMessage| Message::LevelEdit(m);
             use crate::app::kinds::modeller::levels::LevelEditMessage as M;
             rows = rows.push(hint(l.text("Naam", "Name")));
-            rows = rows.push(text_input("", &form.name).on_input(move |s| send(M::Name(s))).on_submit(send(M::Apply)).size(12).padding([3, 6]));
+            rows = rows.push(field(l.text("Naam", "Name"), "", &form.name, Box::new(move |s| send(M::Name(s))), send(M::Apply)));
             rows = rows.push(hint(l.text("Hoogte (m)", "Elevation (m)")));
-            rows = rows.push(text_input("0.000", &form.elevation).on_input(move |s| send(M::Elevation(s))).on_submit(send(M::Apply)).size(12).padding([3, 6]));
+            rows = rows.push(field(l.text("Hoogte (m)", "Elevation (m)"), "0.000", &form.elevation, Box::new(move |s| send(M::Elevation(s))), send(M::Apply)));
             if let Some(error) = form.error {
                 use crate::app::kinds::modeller::levels::LevelEditError as E;
                 let why = match error {
@@ -181,7 +185,7 @@ impl App {
                 "Klik de hoogte van de kopie in de tekening, of typ de afstand in mm (negatief: eronder) en druk Enter. Esc stopt.",
                 "Click the height of the copy in the drawing, or type the distance in mm (negative: below) and press Enter. Esc stops.",
             )));
-            rows = rows.push(text_input("3000", typed).on_input(Message::LevelCopyText).on_submit(Message::LevelCopyApply).size(12).padding([3, 6]));
+            rows = rows.push(field(l.text("Afstand (mm)", "Distance (mm)"), "3000", typed, Box::new(Message::LevelCopyText), Message::LevelCopyApply));
         } else if !level.added {
             rows = rows.push(hint(l.text("Een niveau van het model kan hier niet worden verwijderd.", "A level of the model cannot be removed here.")));
         }

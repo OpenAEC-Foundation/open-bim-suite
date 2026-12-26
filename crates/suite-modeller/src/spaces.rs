@@ -540,22 +540,13 @@ pub impl App {
     /// The Definition section for the one space selected: its name, typed in.
     fn space_properties(&self, p: crate::theme::Palette, l: openaec_ui::Language) -> Option<iced::Element<'static, crate::app::Message>> {
         if !self.annotates { return None; }
-        use iced::widget::{row, text, text_input};
         let k = self.selected_space()?;
         let space = self.spaces().into_iter().nth(k)?;
         let shown = match &self.modeller.space_typing {
             Some((of, typed)) if *of == k => typed.clone(),
             _ => space.name,
         };
-        Some(
-            row![
-                text(l.text("Naam", "Name")).size(12).color(p.text_secondary).width(iced::Length::FillPortion(2)),
-                text_input("", &shown).on_input(crate::app::Message::SpaceName).on_submit(crate::app::Message::SpaceNameDone).size(12).padding([2, 6]).width(iced::Length::FillPortion(3)),
-            ]
-            .spacing(8)
-            .align_y(iced::Center)
-            .into(),
-        )
+        Some(openaec_ui::design::widgets::text_row(p.look, l.text("Naam", "Name"), "", &shown, crate::app::Message::SpaceName, Some(crate::app::Message::SpaceNameDone)))
     }
 
     /// The name typed for the space selected: in use at once.

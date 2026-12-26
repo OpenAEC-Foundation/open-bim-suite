@@ -192,7 +192,7 @@ pub fn loading_card<'a>(
         n => l.text("Hierna nog {count} bestanden", "{count} more files to follow").replace("{count}", &n.to_string()),
     };
     let stop = row![
-        text(follow).size(11).color(p.text_secondary).width(Fill),
+        w::note(p.look, &follow).width(Fill),
         w::button(p.look, l.text("Annuleren", "Cancel"), K::Quiet, D::Compact, None, Some(Message::CancelLoad)),
     ]
     .align_y(Center);

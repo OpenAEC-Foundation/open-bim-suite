@@ -138,7 +138,7 @@ fn every_control_of_the_panes_has_a_name() {
 #[test]
 fn the_text_size_reaches_the_rows_of_the_panes() {
     let height = |studio: &Studio, name: &str| accessibility(studio).nodes.iter().find(|f| f.node.name == name).map(|f| f.bounds.height);
-    for (name, row) in [("layers", "IfcWall"), ("views", "3D VIEWS"), ("project", "Views")] {
+    for (name, row) in [("layers", "IfcWall"), ("views", "3D VIEWS"), ("project", "FLOOR PLANS")] {
         let (_, mut studio) = states().into_iter().find(|(what, _)| *what == name).unwrap();
         let row = accessibility(&studio).summary().into_iter().find(|line| line.contains(row)).unwrap_or_else(|| panic!("{name}: no {row}: {:?}", accessibility(&studio).summary()));
         let row = row.split_once(": ").unwrap().1.to_string();
