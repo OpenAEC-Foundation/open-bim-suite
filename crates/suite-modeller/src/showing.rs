@@ -110,7 +110,7 @@ pub impl App {
         };
         // two members joined already: their join takes the new kind (and this order)
         let pair = |c: &ConnectionDef| c.kind != ConnectionKind::Cut && ((c.primary, c.secondary) == (primary, secondary) || (c.primary, c.secondary) == (secondary, primary));
-        let existing = self.modeller.model.iter().find(|e| matches!(&e.shape, Shape::Connection(c) if pair(c))).cloned();
+        let existing = self.modeller.model.connections_of(primary).find(|e| matches!(&e.shape, Shape::Connection(c) if pair(c))).cloned();
         if let Some(mut joined) = existing.filter(|_| kind != ConnectionKind::Cut) {
             joined.shape = Shape::Connection(ConnectionDef::new(kind, primary, secondary));
             match self.modeller.model.replace(joined) {
@@ -134,16 +134,13 @@ pub impl App {
             return;
         }
         let block = |id: ElementId| self.modeller.model.get(id).is_some_and(|e| matches!(&e.shape, Shape::Linear(l) if bim_core::is_block(l)));
-        let sawed: Vec<ElementId> = self
-            .modeller
-            .model
+        let sawed: Vec<ElementId> = ids
             .iter()
-            .filter(|e| matches!(&e.shape, Shape::Connection(c) if c.kind == ConnectionKind::Butt && c.members().any(|m| ids.contains(&m)) && block(c.secondary) && !block(c.primary)))
+            .flat_map(|id| self.modeller.model.connections_of(*id))
+            .filter(|e| matches!(&e.shape, Shape::Connection(c) if c.kind == ConnectionKind::Butt && block(c.secondary) && !block(c.primary)))
             .map(|e| e.id)
             .collect();
-        for id in sawed {
-            self.modeller.model.remove(id);
-        }
+        self.modeller.model.remove_all(&sawed);
         self.modeller.refusal = None;
         self.joins_follow(&ids);
         self.show_modelled();
@@ -156,9 +153,7 @@ pub impl App {
         if picked.is_empty() {
             return false;
         }
-        for id in picked {
-            self.modeller.model.remove(id);
-        }
+        self.modeller.model.remove_all(&picked);
         if self.modeller.edit.as_ref().is_some_and(|e| self.modeller.model.get(e.element).is_none()) {
             self.modeller.edit = None;
         }
@@ -183,7 +178,7 @@ pub impl App {
         let made = viewer_layers_kept(&self.modeller.model, &levels, &self.library, &mut self.modeller.kept);
         steps.done("layers");
         // what is kept of the unchanged elements is what making them all again gives
-        if suite_app::testing::active() {
+        if suite_app::testing::compares() {
             let whole = viewer_layers(&self.modeller.model, &levels, &self.library);
             let same = |a: &Layer, b: &Layer| a.name == b.name && a.hidden == b.hidden && a.color == b.color && a.positions == b.positions && a.normals == b.normals && a.colors == b.colors && a.indices == b.indices && a.elements == b.elements;
             let layers = |of: &ViewerLayers| of.layers.iter().flat_map(|l| l.layers().cloned()).collect::<Vec<_>>();

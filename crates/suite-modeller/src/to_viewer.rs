@@ -166,9 +166,33 @@ pub(super) fn viewer_layers_kept(model: &bim_core::Model, levels: &[(String, Str
         touched
     });
     said.retain(|id| !units(id));
-    match &touched {
-        Some(touched) => kept.shown.retain(|id, _| !touched.contains(id) && model.get(*id).is_some()),
-        None => kept.shown.clear(),
+    match (&touched, &kept.model) {
+        (Some(touched), Some(before)) => {
+            for id in touched {
+                kept.shown.remove(id);
+            }
+            // a zone's properties count its piles and a pile's name its zone: a zone goes with the
+            // piles that came into it, left it or changed, and its piles go with a zone that changed
+            let mut zones = std::collections::BTreeSet::new();
+            for (now, was) in model.differing(before) {
+                for e in now.into_iter().chain(was) {
+                    if e.is_zone() {
+                        zones.insert(e.id);
+                        for (pile, _) in model.piles_of_zone(e.id) {
+                            kept.shown.remove(&pile);
+                        }
+                    }
+                    zones.extend(e.pile_data().and_then(|pile| pile.zone).map(|link| link.zone));
+                    if now.is_none() {
+                        kept.shown.remove(&e.id);
+                    }
+                }
+            }
+            for zone in zones {
+                kept.shown.remove(&zone);
+            }
+        }
+        _ => kept.shown.clear(),
     }
     for id in recoded.iter().flatten() {
         kept.shown.remove(id);
@@ -178,13 +202,6 @@ pub(super) fn viewer_layers_kept(model: &bim_core::Model, levels: &[(String, Str
         let colour = |model: &bim_core::Model, id: ElementId| model.named_system_of(id).and_then(|s| s.colour);
         kept.shown.retain(|id, _| colour(before, *id) == colour(model, *id));
     }
-    // a zone's properties count its piles and a pile's name its zone: what depends on a zone that
-    // changed or went, or on a pile that came or went, is made again with it
-    let zones: Vec<ElementId> = model.iter().filter(|e| e.is_zone()).map(|e| e.id).collect();
-    kept.shown.retain(|id, _| !zones.contains(id));
-    let gone: Vec<ElementId> = kept.model.as_ref().map(|before| before.iter().filter(|e| e.is_zone() && model.get(e.id).is_none()).map(|e| e.id).collect()).unwrap_or_default();
-    let redo: Vec<ElementId> = zones.iter().chain(&gone).filter(|z| gone.contains(z) || touched.as_ref().is_some_and(|t| t.contains(z))).flat_map(|z| model.piles_of_zone(*z)).map(|(pile, _)| pile).collect();
-    kept.shown.retain(|id, _| !redo.contains(id));
     // of what only something else is said, the solids stay as they are
     let Kept { shown, said: words, .. } = &mut *kept;
     words.retain(|id, _| shown.contains_key(id));

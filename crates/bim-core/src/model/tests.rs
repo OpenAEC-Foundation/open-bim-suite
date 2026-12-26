@@ -681,6 +681,7 @@ fn looking_only_at_what_changed_gives_the_joins_of_the_whole() {
     }
     for m in [&mut quick, &mut whole] {
         m.elements.remove(&ids[8]);
+        // (behind the back of what elements are found by)
         m.index = Kept::default();
     }
     step(&mut quick, &mut whole, ids[8], "taken away");

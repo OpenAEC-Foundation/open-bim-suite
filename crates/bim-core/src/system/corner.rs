@@ -34,7 +34,7 @@
 use super::tee::{self, Tee};
 use super::{build, faces, parts, plan, units, Ends, FaceEnd};
 use crate::element::{ConnectionDef, ConnectionKind, Element, ElementId, PartSolid, Shape, SystemDef};
-use crate::model::{Model, JOIN_TOLERANCE};
+use crate::model::{Kind, Model, JOIN_TOLERANCE};
 use crate::tile::TileKey;
 use crate::{Refusal, LINEAR_TOLERANCE};
 use glam::DVec2;
@@ -158,11 +158,17 @@ impl<'a> Framed<'a> {
     }
 }
 
+/// The systems that may reach point `p` of tile `tile`, in id order.
+pub(super) fn standing_at(model: &Model, p: DVec2, tile: TileKey) -> Vec<&Element> {
+    let p = p + model.grid.origin(tile).truncate();
+    model.near(Kind::System, p - JOIN_TOLERANCE, p + JOIN_TOLERANCE)
+}
+
 /// The one other framed system with an end at end `end` of `me`, and which of its ends; `None`
 /// when there is none or more than one.
 fn at_end<'a>(model: &'a Model, me: &Framed<'_>, end: usize, tile: TileKey) -> Option<(Framed<'a>, usize)> {
     let mut found = None;
-    for e in model.iter().filter(|e| e.id != me.id) {
+    for e in standing_at(model, me.ends[end], tile).into_iter().filter(|e| e.id != me.id) {
         let Some(other) = Framed::of(model, e, tile).filter(|o| o.beside(me)) else { continue };
         for k in 0..2 {
             if (other.ends[k] - me.ends[end]).length() <= JOIN_TOLERANCE {
@@ -226,7 +232,7 @@ fn geometric<'a>(model: &'a Model, me: &Framed<'_>, end: usize, tile: TileKey) -
 
 /// The connection (not a cut) the model has between elements `a` and `b`, either way round.
 fn connected(model: &Model, a: ElementId, b: ElementId) -> Option<&ConnectionDef> {
-    model.iter().find_map(|e| match &e.shape {
+    model.connections_of(a).find_map(|e| match &e.shape {
         Shape::Connection(c) if !matches!(c.kind, ConnectionKind::Cut | ConnectionKind::Joint(_)) && ((c.primary, c.secondary) == (a, b) || (c.primary, c.secondary) == (b, a)) => Some(c),
         _ => None,
     })

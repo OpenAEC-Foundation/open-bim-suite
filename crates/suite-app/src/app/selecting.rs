@@ -120,9 +120,21 @@ impl App {
         self.selection_changed();
     }
 
+    /// Selects `items` and nothing else, as clicks on each of them do, in one go.
+    pub fn select_all(&mut self, items: impl IntoIterator<Item = Pickable>) {
+        let mut items = items.into_iter();
+        let Some(first) = items.next() else { return };
+        self.set_structural_selection(Vec::new());
+        self.sel.set(Some(first));
+        self.expand_rebar_pick();
+        self.sel.extend(items);
+        self.selection_changed();
+    }
+
     /// After `sel` changed: the shown element (the first picked), the index ranges and the flags
     /// of the units.
     pub fn selection_changed(&mut self) {
+        crate::testing::note_selection();
         // an element selected is no level picked
         if !self.sel.items().is_empty() {
             self.let_go_level();

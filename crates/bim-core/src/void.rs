@@ -23,7 +23,7 @@
 
 use crate::element::{Element, Opening, OpeningKind, PlanarDef, PlanarForm, PointDef, Shape};
 use crate::predicates::{point_in_ring, Inside};
-use crate::model::Model;
+use crate::model::{Kind, Model, STANDS_IN};
 use crate::solid::{Face, Solid};
 use crate::{ElementId, Refusal, LINEAR_TOLERANCE};
 use glam::{DVec2, DVec3};
@@ -262,7 +262,7 @@ impl Model {
     /// highest level floor over or under its middle, in project coordinates.
     pub fn shaft_span(&self, e: &Element) -> Option<(f64, f64)> {
         let Shape::Point(p) = &e.shape else { return None };
-        let spans = self.iter().filter_map(|slab| {
+        let spans = self.near_element(Kind::Slab, e, 0.0).into_iter().filter_map(|slab| {
             let (top, thickness) = slab_of(slab)?;
             // (an opening as high as this one floor)
             let mut here = e.clone();
@@ -280,7 +280,7 @@ impl Model {
         if slab_of(slab).is_none() {
             return Vec::new();
         }
-        self.iter().filter(|e| self.lies_in(slab, e)).map(|e| e.id).collect()
+        self.near_element(Kind::Opening, slab, 0.0).into_iter().filter(|e| self.lies_in(slab, e)).map(|e| e.id).collect()
     }
 
     /// The definition of slab `e` with the openings that go through it as holes of its own (as wide
@@ -351,17 +351,17 @@ impl Model {
 
     /// The opening made for door or window `id`, when there is one.
     pub fn void_around(&self, id: ElementId) -> Option<ElementId> {
-        self.iter().find(|e| e.void_form().is_some_and(|f| f.around == Some(id))).map(|e| e.id)
+        self.naming(id).find(|e| e.void_form().is_some_and(|f| f.around == Some(id))).map(|e| e.id)
     }
 
     /// Puts every opening that is made for a door or a window around it again, and makes every one
     /// as deep as the wall it stands in. One whose door or window is gone stays where it is and
     /// follows nothing. The openings that changed.
     pub fn fit_voids(&mut self) -> Vec<ElementId> {
-        let voids: Vec<ElementId> = self.iter().filter(|e| e.void_form().is_some()).map(|e| e.id).collect();
+        let voids = self.voids();
         let mut changed = Vec::new();
         let mut taken = std::collections::BTreeSet::new();
-        for id in voids {
+        for &id in voids.iter() {
             let Some(now) = self.get(id) else { continue };
             let Some(mut form) = now.void_form() else { continue };
             let mut fitted = now.clone();
@@ -390,7 +390,7 @@ impl Model {
             }
             // one in a floor goes from the underside to the top of what it lies in
             if form.lying {
-                let spans = self.iter().filter(|s| self.lies_in(s, &fitted)).filter_map(|s| {
+                let spans = self.near_element(Kind::Slab, &fitted, 0.0).into_iter().filter(|s| self.lies_in(s, &fitted)).filter_map(|s| {
                     let (top, thickness) = slab_of(s)?;
                     let top = top + self.grid.offset(s.tile, fitted.tile).z;
                     Some((top - thickness, top))
@@ -405,7 +405,9 @@ impl Model {
                 continue;
             }
             // as deep as the thinnest wall it stands in: what it is cut in shows its sides
-            let deep = self.iter().filter(|w| self.stands_in(w, &fitted).is_some()).filter_map(|w| wall_of(w).map(|w| w.3)).min_by(f64::total_cmp);
+            let mut hosts = self.near_element(Kind::Wall, &fitted, STANDS_IN);
+            hosts.extend(self.near_element(Kind::System, &fitted, STANDS_IN));
+            let deep = hosts.into_iter().filter(|w| self.stands_in(w, &fitted).is_some()).filter_map(|w| wall_of(w).map(|w| w.3)).min_by(f64::total_cmp);
             if let (Some(deep), Shape::Point(p)) = (deep, &mut fitted.shape) {
                 p.size.y = deep;
             }

@@ -116,7 +116,7 @@ impl Model {
 
     /// What is on circuit `number` of `board`, in id order.
     pub fn on_circuit(&self, board: ElementId, number: u16) -> Vec<ElementId> {
-        self.iter().filter(|e| e.electric.as_ref().is_some_and(|x| x.on == Some((board, number)))).map(|e| e.id).collect()
+        self.naming(board).filter(|e| e.electric.as_ref().is_some_and(|x| x.on == Some((board, number)))).map(|e| e.id).collect()
     }
 
     /// What the appliances on each circuit of `board` take together (watts) and how many they
@@ -124,7 +124,7 @@ impl Model {
     pub fn circuit_load(&self, board: ElementId) -> Vec<(f64, usize)> {
         let Some(circuits) = self.get(board).and_then(|e| e.electric.as_ref()).map(|x| &x.circuits) else { return Vec::new() };
         let mut loads = vec![(0.0, 0); circuits.len()];
-        for x in self.iter().filter_map(|e| e.electric.as_ref()) {
+        for x in self.naming(board).filter_map(|e| e.electric.as_ref()) {
             let Some((_, number)) = x.on.filter(|(b, _)| *b == board) else { continue };
             if let Some(k) = circuits.iter().position(|c| c.number == number) {
                 loads[k].0 += x.watts;

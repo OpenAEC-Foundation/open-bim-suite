@@ -13,7 +13,7 @@
 //! from its own definition alone.
 
 use crate::element::{Element, ElementId, PlanarForm, Shape};
-use crate::model::Model;
+use crate::model::{Kind, Model};
 use crate::ConnectionKind;
 use glam::DVec3;
 use std::collections::BTreeSet;
@@ -33,7 +33,11 @@ fn reach(model: &Model, e: &Element) -> Option<(DVec3, DVec3)> {
             (start.min(*end).extend(*base) - half, start.max(*end).extend(base + height) + half)
         }
         Shape::System(s) => {
-            let points = || [s.start, s.end].into_iter().chain(s.outline.iter().copied());
+            // (the outline of a standing one is in its own face; a lying one goes across its line)
+            let lies = s.lies();
+            let across = if lies { (s.end - s.start).normalize_or_zero().perp() * s.height } else { glam::DVec2::ZERO };
+            let outline = if lies { &s.outline[..] } else { &[] };
+            let points = || [s.start, s.end, s.start + across, s.end + across].into_iter().chain(outline.iter().copied());
             let lo = points().fold(s.start, |a, b| a.min(b));
             let hi = points().fold(s.start, |a, b| a.max(b));
             let thick = s.member.max_element().max(s.panel);
@@ -96,14 +100,7 @@ impl Model {
             return None;
         }
         // what was added, changed or removed, as it is now and as it was
-        let changed: Vec<(Option<&Element>, Option<&Element>)> = self
-            .iter()
-            .filter_map(|e| match before.get(e.id) {
-                Some(old) if old == e => None,
-                old => Some((Some(e), old)),
-            })
-            .chain(before.iter().filter(|old| self.get(old.id).is_none()).map(|old| (None, Some(old))))
-            .collect();
+        let changed = self.differing(before);
         let (said, changed): (Vec<_>, Vec<_>) = changed.into_iter().partition(|(now, was)| now.zip(*was).is_some_and(|(now, was)| only_words(now, was)));
         let mut said: BTreeSet<ElementId> = said.iter().filter_map(|(now, _)| now.map(|e| e.id)).collect();
         // of what differs in its bars alone nothing but itself is made again
@@ -115,9 +112,9 @@ impl Model {
         let mut boxes: Vec<(DVec3, DVec3)> = Vec::new();
         // a wall up to a roof or a floor that changed (or went) is made again
         let changed_ids: BTreeSet<ElementId> = changed.iter().flat_map(|(a, b)| [a.map(|e| e.id), b.map(|e| e.id)]).flatten().collect();
-        touched.extend(self.iter().filter(|e| e.under.into_iter().chain(e.on).any(|u| changed_ids.contains(&u))).map(|e| e.id));
+        touched.extend(changed_ids.iter().flat_map(|id| self.naming(*id).filter(move |e| e.under == Some(*id) || e.on == Some(*id))).map(|e| e.id));
         // what is on a circuit says of which board and what that circuit is called
-        touched.extend(self.iter().filter(|e| e.electric.as_ref().and_then(|x| x.on).is_some_and(|(board, _)| changed_ids.contains(&board))).map(|e| e.id));
+        touched.extend(changed_ids.iter().flat_map(|id| self.naming(*id).filter(move |e| e.electric.as_ref().and_then(|x| x.on).is_some_and(|(board, _)| board == *id))).map(|e| e.id));
         for (now, was) in &changed {
             for (e, model) in [(now, self), (was, before)] {
                 let Some(e) = e else { continue };
@@ -126,7 +123,7 @@ impl Model {
                 touched.extend(e.cast_in.as_ref().map(|c| c.host));
                 // an opening in a floor changed: the floor is made again
                 if e.void_form().is_some_and(|f| f.lying) {
-                    touched.extend(model.iter().filter(|s| model.lies_in(s, e)).map(|s| s.id));
+                    touched.extend(model.near_element(Kind::Slab, e, 0.0).into_iter().filter(|s| model.lies_in(s, e)).map(|s| s.id));
                 }
                 // a connection changed: its members are made again
                 if let Shape::Connection(c) = &e.shape {
@@ -136,42 +133,45 @@ impl Model {
             }
         }
         // what stands near something changed
-        if !boxes.is_empty() {
-            for e in self.iter().filter(|e| !touched.contains(&e.id)).collect::<Vec<_>>() {
-                if reach(self, e).is_some_and(|b| boxes.iter().any(|c| near(&b, c))) {
-                    touched.insert(e.id);
-                }
+        for around in &boxes {
+            for kind in [Kind::Wall, Kind::System, Kind::Opening] {
+                let near_it = self.near(kind, around.0.truncate() - NEAR, around.1.truncate() + NEAR);
+                touched.extend(near_it.into_iter().filter(|e| reach(self, e).is_some_and(|b| near(&b, around))).map(|e| e.id));
             }
         }
         // the starters of a wall lie in the floors it meets: they go with a floor that changed
-        let floor = |e: &Option<&Element>| e.is_some_and(|e| matches!(&e.shape, Shape::Planar(crate::element::PlanarDef { form: PlanarForm::Slab { .. }, .. })));
-        if changed.iter().any(|(now, was)| floor(now) || floor(was)) {
-            let starters = |e: &Element| e.extras.iter().any(|x| matches!(x, crate::reinforcement::Extra::Starters { .. }));
-            let moved = |e: &Element| self.footings_of(e) != before.footings_of(e);
-            let walls: Vec<ElementId> = self.iter().filter(|e| starters(e) && !touched.contains(&e.id) && moved(e)).map(|e| e.id).collect();
-            touched.extend(walls);
+        let starters = |e: &Element| e.extras.iter().any(|x| matches!(x, crate::reinforcement::Extra::Starters { .. }));
+        let moved = |e: &Element| self.footings_of(e) != before.footings_of(e);
+        for (now, was) in &changed {
+            for (floor, model) in [(now, self), (was, before)] {
+                let Some(floor) = floor.filter(|e| matches!(&e.shape, Shape::Planar(crate::element::PlanarDef { form: PlanarForm::Slab { .. }, .. }))) else { continue };
+                // (the walls there are now, where the floor lies or lay)
+                let Some((lo, hi)) = model.place_of(floor) else { continue };
+                let walls: Vec<ElementId> = self.near(Kind::Wall, lo - 0.1, hi + 0.1).into_iter().filter(|e| starters(e) && !touched.contains(&e.id) && moved(e)).map(|e| e.id).collect();
+                touched.extend(walls);
+            }
         }
         // a connection with a member changed: the connection and its other members
-        let changed_ids: BTreeSet<ElementId> = changed.iter().filter_map(|(now, was)| now.or(*was).map(|e| e.id)).collect();
-        for e in self.iter() {
+        for e in changed_ids.iter().flat_map(|id| self.connections_of(*id)) {
             if let Shape::Connection(c) = &e.shape {
-                if c.members().any(|m| changed_ids.contains(&m)) {
-                    touched.insert(e.id);
-                    touched.extend(c.members());
-                }
+                touched.insert(e.id);
+                touched.extend(c.members());
             }
         }
         // a cutter made again cuts its target again (its body follows its neighbours too); a
-        // planar element made again is joined again along the lines it meets others at
-        for e in self.iter() {
+        // planar element made again is joined again along the lines it meets others at. (A body
+        // is made without the cuts in it, so what is cut again goes no further.)
+        let mut again: BTreeSet<ElementId> = BTreeSet::new();
+        for e in touched.iter().flat_map(|id| self.connections_of(*id)) {
             if let Shape::Connection(c) = &e.shape {
                 if c.kind == ConnectionKind::Cut && touched.contains(&c.primary) {
-                    touched.extend([e.id, c.secondary]);
-                } else if crate::line_join::applies(self, c) && (touched.contains(&c.primary) || touched.contains(&c.secondary)) {
-                    touched.extend([e.id, c.primary, c.secondary]);
+                    again.extend([e.id, c.secondary]);
+                } else if crate::line_join::applies(self, c) {
+                    again.extend([e.id, c.primary, c.secondary]);
                 }
             }
         }
+        touched.append(&mut again);
         touched.retain(|id| self.get(*id).is_some());
         said.retain(|id| !touched.contains(id));
         Some((touched, said))

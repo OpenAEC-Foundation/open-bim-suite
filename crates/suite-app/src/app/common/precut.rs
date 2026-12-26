@@ -120,7 +120,7 @@ impl CutJob {
         }
         steps.done("lines");
         // what a plan passes over would have given nothing
-        if near.is_some() && crate::testing::active() {
+        if near.is_some() && crate::testing::compares() {
             assert!(cut == made(Shown { near: None, ..shown }), "a plan without the other storeys is not the plan of all");
         }
         // drawn small, the cores of a slab would run into one black: its thickness alone
