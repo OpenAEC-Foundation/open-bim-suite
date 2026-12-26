@@ -1455,6 +1455,8 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
                 }
             } else {
                 match by_class.iter_mut().find(|(c, _)| c.0 == system && c.1 == class) {
+                    // (of the element and of its type both)
+                    Some((_, list)) if list.last() == Some(&element) => {}
                     Some((_, list)) => list.push(element),
                     None => by_class.push(((system, class), vec![element])),
                 }

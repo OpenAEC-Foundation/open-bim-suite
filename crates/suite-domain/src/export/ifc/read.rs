@@ -189,7 +189,8 @@ impl Sets {
     pub fn of_element(&mut self, f: &mut Step<impl Write>, ids: &Guids, facts: &IfcFacts, id: u64, element: u64) -> io::Result<()> {
         for set in u32::try_from(id).map_or(&[][..], |id| facts.sets_of(id)) {
             self.entity(f, ids, facts, *set)?;
-            if let Some((_, of)) = self.written.get_mut(set).filter(|(_, of)| !of.contains(&element)) {
+            // (told twice, it follows itself)
+            if let Some((_, of)) = self.written.get_mut(set).filter(|(_, of)| of.last() != Some(&element)) {
                 of.push(element);
             }
         }
