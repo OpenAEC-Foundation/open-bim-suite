@@ -80,7 +80,7 @@ impl Panel {
 
     /// The filter typed: millimetres as metres, a size that is no number as no limit.
     pub fn filter(&self) -> FrameFilter {
-        let metres = |typed: &String| typed.trim().replace(',', ".").parse::<f64>().ok().filter(|v| v.is_finite() && *v >= 0.0).map(|v| v / 1000.0);
+        let metres = |typed: &String| crate::document::typed_number(typed).filter(|v| *v >= 0.0).map(|v| v / 1000.0);
         FrameFilter {
             windows: self.windows,
             doors: self.doors,

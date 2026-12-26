@@ -101,6 +101,14 @@ fn suggests_the_next_free_name_three_metres_above_the_highest_level() {
 }
 
 #[test]
+fn a_typed_number_has_a_comma_or_a_point_and_an_end() {
+    assert_eq!((typed_number(" 2,5 "), typed_number("-0.75"), typed_number("1e3")), (Some(2.5), Some(-0.75), Some(1000.0)));
+    for none in ["", " ", "1,2,3", "1 000", "2 mm", "inf", "NaN"] {
+        assert_eq!(typed_number(none), None, "{none:?}");
+    }
+}
+
+#[test]
 fn parses_elevations_as_typed() {
     assert_eq!(parse_elevation("3"), Some(3.0));
     assert_eq!(parse_elevation(" -2,75 "), Some(-2.75));

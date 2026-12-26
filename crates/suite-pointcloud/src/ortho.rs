@@ -44,7 +44,7 @@ fn colour_of(point: &Point, low: f64, high: f64) -> [u8; 3] {
 /// The size of a pixel as typed, the Dutch or the English way: `None` when it is empty or not more
 /// than zero.
 pub fn pixel_of(text: &str) -> Option<f64> {
-    text.trim().replace(',', ".").parse::<f64>().ok().filter(|p| p.is_finite() && *p > 0.0)
+    crate::document::typed_number(text).filter(|p| *p > 0.0)
 }
 
 /// Where the world file of `picture` goes: beside it, with the extension `pgw`.

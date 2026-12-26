@@ -276,7 +276,7 @@ pub impl App {
             Event::Value(v) => fm.value = v,
             Event::At(v) => fm.at = v,
             Event::AddReading(k) => {
-                let value = fm.value.trim().replace(',', ".").parse::<f64>().ok().filter(|v| v.is_finite());
+                let value = crate::document::typed_number(&fm.value);
                 let at = if fm.at.trim().is_empty() { crate::export::ifcx::timestamp() } else { fm.at.trim().to_string() };
                 match (value, fm.register.sensors.get_mut(k)) {
                     (Some(value), Some(sensor)) => {

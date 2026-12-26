@@ -238,9 +238,9 @@ pub fn copy(library: &mut Library, id: &str) -> Result<String, LibraryError> {
 fn put(recipe: &mut Recipe, field: Field, typed: &str) -> bool {
     // a bend's radius is a multiple of the profile's size, typed as a number
     if let (Recipe::Bend { radius, .. }, Field::Radius) = (&mut *recipe, field) {
-        return typed.trim().replace(',', ".").parse::<f64>().ok().filter(|v| v.is_finite()).map(|v| *radius = v).is_some();
+        return crate::document::typed_number(typed).map(|v| *radius = v).is_some();
     }
-    let metres = typed.trim().replace(',', ".").parse::<f64>().ok().filter(|v| v.is_finite()).map(|mm| mm / 1000.0);
+    let metres = crate::document::typed_number(typed).map(|mm| mm / 1000.0);
     // a line join may leave its sizes unsaid
     if let (Recipe::LineJoin { bevel: size, .. }, Field::Bevel) | (Recipe::LineJoin { gap: size, .. }, Field::Gap) = (&mut *recipe, field) {
         let said = metres.is_some() || typed.trim().is_empty();

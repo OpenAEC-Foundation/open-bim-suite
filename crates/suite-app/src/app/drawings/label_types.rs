@@ -79,7 +79,7 @@ pub fn retyped(ty: &LabelType, what: LabelTypeText, typed: &str) -> Option<Label
         LabelTypeText::Prefix => out.prefix = typed.to_string(),
         LabelTypeText::Suffix => out.suffix = typed.to_string(),
         LabelTypeText::Size => {
-            out.size = typed.trim().replace(',', ".").parse::<f64>().ok().filter(|mm| (0.5..=50.0).contains(mm))? / 1000.0;
+            out.size = crate::document::typed_number(typed).filter(|mm| (0.5..=50.0).contains(mm))? / 1000.0;
             // (a height of its own: no longer that of a text type)
             (out.text_type, out.face) = (None, Default::default());
         }

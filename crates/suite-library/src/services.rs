@@ -99,7 +99,7 @@ pub fn run(library: &mut Library, from: &Library, id: &str, nominal: &str, lang:
 
 /// Millimetres typed, in metres.
 fn metres(typed: &str) -> Option<f64> {
-    typed.trim().replace(',', ".").parse::<f64>().ok().filter(|v| v.is_finite()).map(|mm| mm / 1000.0)
+    crate::document::typed_number(typed).map(|mm| mm / 1000.0)
 }
 
 /// What is typed into `field` put on `service`; false when it is no number or the type has no

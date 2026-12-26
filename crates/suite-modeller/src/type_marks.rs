@@ -17,11 +17,11 @@ fn own_name(taken: &[String]) -> String {
 
 /// Millimetres on paper as typed (a comma or a point), in metres; none for what is no length.
 fn metres(typed: &str) -> Option<f64> {
-    typed.trim().replace(',', ".").parse::<f64>().ok().filter(|v| v.is_finite() && *v > 0.0).map(|mm| mm / 1000.0)
+    crate::document::typed_number(typed).filter(|v| *v > 0.0).map(|mm| mm / 1000.0)
 }
 
 fn number(typed: &str) -> Option<f64> {
-    typed.trim().replace(',', ".").parse::<f64>().ok().filter(|v| v.is_finite() && *v > 0.0)
+    crate::document::typed_number(typed).filter(|v| *v > 0.0)
 }
 
 fn shown(v: f64) -> String {
@@ -337,7 +337,7 @@ impl TypeProvider for Grids {
         match key {
             "name" => return app.document.rename_grid_type(id, value).then(|| value.trim().to_string()),
             "bubble" => t.bubble = number(value)?,
-            "extension" => t.extension = value.trim().replace(',', ".").parse::<f64>().ok().filter(|e| e.is_finite() && *e >= 0.0)?,
+            "extension" => t.extension = crate::document::typed_number(value).filter(|e| *e >= 0.0)?,
             _ => return None,
         }
         app.document.set_grid_type_values(t);
@@ -409,7 +409,7 @@ impl TypeProvider for ViewTitles {
     }
     fn set_field(&self, app: &mut App, id: &str, key: &str, value: &str) -> Option<String> {
         let mut t = Self::get(app, id)?;
-        let or_none = || value.trim().replace(',', ".").parse::<f64>().ok().filter(|v| v.is_finite() && *v >= 0.0);
+        let or_none = || crate::document::typed_number(value).filter(|v| *v >= 0.0);
         match key {
             "name" => return app.document.rename_view_title_type(id, value).then(|| value.trim().to_string()),
             "size" => t.size = metres(value)?,

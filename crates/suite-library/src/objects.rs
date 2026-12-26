@@ -47,7 +47,7 @@ pub use crate::app::kinds::library::objects::ObjectView;
 
 /// What is typed as a size: millimetres, with a point or a comma; in metres.
 fn metres(typed: &str) -> Option<f64> {
-    typed.trim().replace(',', ".").parse::<f64>().ok().filter(|v| v.is_finite()).map(|mm| mm / 1000.0)
+    crate::document::typed_number(typed).map(|mm| mm / 1000.0)
 }
 
 /// The first id of the project's own objects that is free: "project.object.1", and on.

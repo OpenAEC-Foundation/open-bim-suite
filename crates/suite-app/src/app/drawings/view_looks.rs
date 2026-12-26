@@ -404,7 +404,7 @@ impl App {
 
 /// A place on paper as typed.
 fn millimetres(typed: &str) -> Option<f64> {
-    typed.trim().replace(',', ".").parse::<f64>().ok().filter(|v| v.abs() <= 5000.0)
+    crate::document::typed_number(typed).filter(|v| v.abs() <= 5000.0)
 }
 
 #[cfg(test)]

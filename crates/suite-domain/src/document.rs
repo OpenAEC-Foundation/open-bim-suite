@@ -169,15 +169,20 @@ impl Document {
     }
 }
 
+/// A number as the user types it: with a comma or a point, spaces around it left out. `None` for
+/// what is no number, and for one without an end (`inf`, `nan`).
+pub fn typed_number(text: &str) -> Option<f64> {
+    text.trim().replace(',', ".").parse::<f64>().ok().filter(|v| v.is_finite())
+}
+
 /// An elevation as the user types it: metres, a comma or a point, an optional `m`; or
 /// millimetres with `mm` behind them.
 pub fn parse_elevation(text: &str) -> Option<f64> {
     let text = text.trim();
     if let Some(mm) = text.strip_suffix("mm") {
-        return mm.trim().replace(',', ".").parse::<f64>().ok().filter(|z| z.is_finite()).map(|z| z / 1000.0);
+        return typed_number(mm).map(|z| z / 1000.0);
     }
-    let text = text.strip_suffix('m').unwrap_or(text).trim().replace(',', ".");
-    text.parse::<f64>().ok().filter(|z| z.is_finite())
+    typed_number(text.strip_suffix('m').unwrap_or(text))
 }
 
 /// A length the model keeps in metres as its field shows it, in millimetres to a tenth: `value`

@@ -323,7 +323,7 @@ pub fn retyped(sign: &Value, field: Field, text: &str) -> Option<Value> {
     if !fields(sign).contains(&field) {
         return None;
     }
-    let any = |t: &str| t.trim().replace(',', ".").parse::<f64>().ok().filter(|v| v.is_finite());
+    let any = crate::document::typed_number;
     let size = |t: &str| any(t).filter(|v| (0.01..=1000.0).contains(v));
     // the sign for a diameter is on no keyboard: the letter that looks like it stands for it
     let text = &text.replace(['Ø', 'ø'], "⌀")[..];

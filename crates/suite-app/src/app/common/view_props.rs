@@ -148,7 +148,7 @@ impl App {
             }),
             ViewField::Depth => parse_elevation(&typed).is_some_and(|depth| self.document.set_view_depth(&path, depth)),
             ViewField::Scale => {
-                if let Some(scale) = typed.trim().trim_start_matches("1:").trim().replace(',', ".").parse::<f64>().ok().filter(|s| (1.0..=100_000.0).contains(s)) {
+                if let Some(scale) = crate::document::typed_number(typed.trim().trim_start_matches("1:")).filter(|s| (1.0..=100_000.0).contains(s)) {
                     self.document.set_view_scale(&path, scale);
                 }
                 false

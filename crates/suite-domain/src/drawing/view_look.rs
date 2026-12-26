@@ -202,7 +202,7 @@ pub fn typed(shown: &Value, field: &Field) -> String {
 /// `shown` with `text` in `field` (`all`: the names of the grid lines and levels there are); none
 /// while that says nothing it can have.
 pub fn retyped(shown: &Value, field: &Field, text: &str, all: &[String]) -> Option<Value> {
-    let number = |t: &str| t.trim().replace(',', ".").parse::<f64>().ok().filter(|v| v.is_finite());
+    let number = crate::document::typed_number;
     let width = || if text.trim().is_empty() { Some(Value::Null) } else { number(text).filter(|v| (0.01..=5.0).contains(v)).map(Value::from) };
     let colour = || if text.trim().is_empty() { Some(Value::Null) } else { crate::drawing::signs::edit::colour_typed(text).map(|c| json!(c)) };
     let paper = |least: f64| number(text).filter(|v| (least..=2000.0).contains(v)).map(|v| Value::from(v / 1000.0));

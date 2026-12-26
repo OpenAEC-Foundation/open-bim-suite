@@ -150,7 +150,7 @@ impl App {
                 }
             }
             MarkPick::Note(k) if field == Field::Turn => {
-                let typed = if typed.trim().is_empty() { Some(0.0) } else { typed.trim().replace(',', ".").parse::<f64>().ok().filter(|v| v.is_finite()) };
+                let typed = if typed.trim().is_empty() { Some(0.0) } else { crate::document::typed_number(typed) };
                 if let (Some(typed), Some(now)) = (typed, self.document.view_notes(&view).and_then(|n| n.get(k)).map(|n| n.angle)) {
                     self.document.turn_note(&view, k, typed.to_radians() - now, &|q| q);
                 }

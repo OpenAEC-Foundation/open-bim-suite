@@ -505,7 +505,7 @@ impl App {
 
 /// A number as typed: a comma counts as a decimal point.
 fn number(typed: &str) -> Option<f64> {
-    typed.trim().replace(',', ".").parse::<f64>().ok().filter(|v| v.is_finite() && v.abs() < 1.0e7)
+    crate::document::typed_number(typed).filter(|v| v.abs() < 1.0e7)
 }
 
 /// A coordinate as shown: millimetres kept, no trailing zeros.

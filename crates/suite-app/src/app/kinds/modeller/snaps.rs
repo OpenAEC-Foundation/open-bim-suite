@@ -255,7 +255,7 @@ pub fn parse_step(text: &str) -> Option<f64> {
 
 /// An angle typed, in degrees (a comma may be the decimal mark, a degree sign ends it).
 pub fn parse_angle(text: &str) -> Option<f64> {
-    text.trim().trim_end_matches('°').trim().replace(',', ".").parse::<f64>().ok().filter(|v| v.is_finite())
+    crate::document::typed_number(text.trim().trim_end_matches('°'))
 }
 
 #[cfg(test)]

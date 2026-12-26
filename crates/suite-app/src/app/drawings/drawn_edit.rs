@@ -313,7 +313,7 @@ impl App {
             self.mark_pick = Some(MarkPick::Line(k));
             return;
         };
-        let size = edit.size.trim().replace(',', ".").parse::<f64>().ok().filter(|mm| mm.is_finite() && *mm >= 0.0).map_or(0.0, |mm| mm / 1000.0);
+        let size = crate::document::typed_number(&edit.size).filter(|mm| *mm >= 0.0).map_or(0.0, |mm| mm / 1000.0);
         let lines = self.document.view_lines(view);
         let Some((changed, between)) = pair_edit(edit.kind, lines[first], at, lines[k], p, size) else { return };
         // a line of a shape changed is a line of its own from here on

@@ -254,7 +254,7 @@ pub impl App {
                 self.gis.terrain.measured = None;
             }
             Message::Measure => {
-                let typed = self.gis.terrain.level.trim().replace(',', ".").parse::<f64>().ok().filter(|v| v.is_finite());
+                let typed = crate::document::typed_number(&self.gis.terrain.level);
                 self.gis.terrain.measured = typed.zip(self.kept_surface()).map(|(level, kept)| (level, kept.tin.volume(level - kept.level)));
             }
             Message::Rain(l) => {
