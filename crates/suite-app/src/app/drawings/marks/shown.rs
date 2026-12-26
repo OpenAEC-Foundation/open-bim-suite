@@ -406,7 +406,6 @@ impl App {
                     }
                     None => rows = rows.push(tool(l.text("Lijn verwijderen", "Remove line"), false, Message::RemoveMark)),
                 }
-
             }
             // a level picked: its properties come first
             None if self.picked_level_now().is_some() && self.annotates => {

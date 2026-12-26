@@ -206,11 +206,12 @@ fn mapped_surface(e: &bim_core::Element, grid: &bim_core::TileGrid, shape: &mut 
     let Shape::Planar(p) = e.shape_in_project(grid) else { return None };
     let PlanarForm::Slab { outline: original, .. } = p.form else { return None };
     let Shape::Planar(p) = shape else { return None };
-    let PlanarForm::Slab { outline, bulges, .. } = &mut p.form else { return None };
+    let PlanarForm::Slab { outline, bulges, slope, .. } = &mut p.form else { return None };
     if map.flips() {
         // Keep the plane's elevation and thickness datum at the same vertex.
         outline.rotate_right(1);
         if !bulges.is_empty() { bulges.rotate_right(1); }
+        if let Some(slope) = slope { slope.edge = (slope.edge + 1) % outline.len().max(1); }
     }
     surface.map(original[0], outline[0], |v| map.plan(v), map.flips());
     Some(surface)
@@ -256,9 +257,14 @@ pub fn transformed(shape: &Shape, map: &Map) -> Option<Shape> {
                 (*start, *end) = run(map, *start, *end, &mut p.openings);
                 *base += map.lift();
             }
-            PlanarForm::Slab { outline, holes, top, bulges, .. } => {
-                // mirrored, the outline runs the other way round: each edge keeps its bow, which
-                // is then the bulge of the edge that takes its place
+            PlanarForm::Slab { outline, holes, top, bulges, slope, .. } => {
+                // mirrored, the outline runs the other way round: a roof still rises from its own
+                // eave, and each edge keeps its bow, which is then the bulge of the edge that
+                // takes its place
+                if let (Some(slope), true) = (slope.as_mut(), map.flips()) {
+                    let n = outline.len().max(1);
+                    slope.edge = (2 * n - 2 - slope.edge % n) % n;
+                }
                 if map.flips() && !bulges.is_empty() {
                     let n = outline.len();
                     bulges.resize(n, 0.0);
@@ -1452,5 +1458,18 @@ mod tests {
         let cover = flipped_cover(cover, &slab, &mirrored, &map);
         let [(k, depth)] = cover.sides[..] else { panic!("{cover:?}") };
         assert!(depth == 0.05 && (outline[k].x - 6.0).abs() < 1e-9 && (outline[(k + 1) % 4].x - 6.0).abs() < 1e-9, "{k}: {outline:?}");
+    }
+
+    #[test]
+    fn a_sloping_roof_mirrored_still_rises_from_its_own_eave() {
+        let outline = vec![DVec2::new(0.0, 0.0), DVec2::new(4.0, 0.0), DVec2::new(4.0, 3.0), DVec2::new(0.0, 3.0)];
+        for edge in 0..4 {
+            let slope = Some(bim_core::Slope { edge, angle: 0.5 });
+            let roof = Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline: outline.clone(), holes: Vec::new(), top: 3.0, bulges: Vec::new(), role: Default::default(), slope }, thickness: 0.2, openings: Vec::new(), build_up: None });
+            let map = Map::Flip { on: DVec2::new(5.0, 0.0), along: DVec2::Y };
+            let Some(Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline: after, slope: Some(slope), .. }, .. })) = transformed(&roof, &map) else { panic!() };
+            let eave = [map.plan(outline[edge]), map.plan(outline[(edge + 1) % 4])];
+            assert_eq!([after[(slope.edge + 1) % 4], after[slope.edge]], eave, "eave {edge}");
+        }
     }
 }
