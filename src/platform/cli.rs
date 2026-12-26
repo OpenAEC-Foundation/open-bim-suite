@@ -141,9 +141,11 @@ mod tests {
         suite.execute("file.save", &json!({ "path": text(&second) })).unwrap();
         assert!(suite.execute("file.open", &json!({ "path": text(&dir.join("none.ifcx")) })).is_err());
         assert!(suite.execute("no.such", &json!({})).is_err());
-        // a picture is one for an assistant
-        let shot = suite.execute("document.preview", &json!({})).unwrap();
-        assert!(shot.get("png_base64").is_none());
+        // a picture is one for an assistant; a computer without a graphics adapter makes none, and says so
+        match suite.execute("document.preview", &json!({})) {
+            Ok(shot) => assert!(shot.get("png_base64").is_none(), "{shot}"),
+            Err(why) => assert!(why.contains("graphics adapter"), "{why}"),
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
