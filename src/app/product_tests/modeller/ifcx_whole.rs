@@ -7,6 +7,7 @@ use bim_core::{ConnectionDef, ConnectionKind, Element, ElementId, GridDef, Linea
 use glam::{DVec2, DVec3};
 use serde_json::json;
 use std::sync::Arc;
+use suite_modeller::placement::PlaceMessage;
 use suite_modeller::*;
 
 fn wall(a: [f64; 2], b: [f64; 2], openings: Vec<Opening>) -> Shape {
@@ -50,6 +51,7 @@ fn everything() -> App {
     add(&mut app, "Frame", Shape::System(generic.typed_from(&library, &frame).expect("a frame of that type")));
     // services: two ducts that meet, and a lamp
     app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Duct), "Duct")));
+    app.place_message(PlaceMessage::Service(Some(bim_core::Service::SupplyAir)));
     app.place_service_runs(&json!({"runs": [{"start": [0, 20, 2.7], "end": [5, 20, 2.7], "width": 0.3}, {"start": [5, 20, 2.7], "end": [5, 20, 6.1], "width": 0.3}]})).unwrap();
     app.set_model_tool(Some((ModelTool::Appliance, "Appliance")));
     app.place_service_points(&json!({"class": "IfcLightFixture", "size": [0.6, 0.6, 0.015], "points": [{"at": [1, 20, 2.635]}]})).unwrap();
@@ -76,8 +78,8 @@ fn everything() -> App {
     }
     model.insert_group(serde_json::from_value(json!({"id": 1, "name": "Steel", "members": [column, beam], "mark": "A1"})).unwrap());
     model.keep_numbering(serde_json::from_value(json!({"name": "Doors", "classes": ["IfcDoor"], "equal": true})).unwrap(), None);
-    let duct = model.iter().find(|e| e.class() == "IfcDuctSegment").unwrap().id;
-    model.keep_systems(vec![serde_json::from_value(json!({"service": "supply_air", "name": "Supply 1", "colour": [1, 2, 3], "of": [duct]})).unwrap()]);
+    let (_, of) = app.modeller.systems.first().expect("the ducts are a system");
+    model.keep_systems(vec![serde_json::from_value(json!({"service": "supply_air", "name": "Supply 1", "colour": [1, 2, 3], "of": of})).unwrap()]);
     app.modeller.rooms = vec![serde_json::from_value(json!({"level": level, "at": [2.0, 2.0], "name": "Kitchen"})).unwrap()];
     app.show_modelled();
     app
@@ -135,8 +137,8 @@ fn every_kind_of_element_and_what_stands_beside_them_comes_back_from_the_file() 
 
     // and a small change is a small difference
     let mut changed = again;
-    let id = changed.modeller.model.iter().find(|e| e.name == "Column").unwrap().id;
-    let mut column = changed.modeller.model.get(id).unwrap().clone();
+    let mut column = changed.modeller.model.iter().find(|e| e.class() == "IfcColumn").expect("the column").clone();
+    let name = column.name.clone();
     column.facts.push(("Supplier".into(), "Another".into()));
     changed.modeller.model.replace(column).unwrap();
     changed.show_modelled();
@@ -146,7 +148,7 @@ fn every_kind_of_element_and_what_stands_beside_them_comes_back_from_the_file() 
     };
     let (before, after) = (nodes(&bytes), nodes(&save(&changed)));
     let differ: Vec<&serde_json::Value> = after.iter().filter(|(path, node)| before.get(*path) != Some(*node)).map(|(_, n)| &n["attributes"]["bsi::ifc::prop::Name"]).collect();
-    assert_eq!(differ, [&json!("Column")]);
+    assert_eq!(differ, [&json!(name)]);
     assert_eq!(before.len(), after.len());
 }
 
