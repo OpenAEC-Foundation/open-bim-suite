@@ -1,9 +1,8 @@
 //! Which way of ordering its views a Revit file shows in its project browser.
 //!
 //! The document itself (stream `Global/Latest`, the graph of its `ADocument`) keeps it: its
-//! `BrowserOrganizationTracking` names in `m_currentBrOrgFamilies` the browser organization in
-//! use for each kind of list (`BrowserOrganization::m_type`: 0 the views, 1 the sheets, 3 the
-//! schedules).
+//! `BrowserOrganizationTracking` names the browser organization in use for the views in
+//! `m_currentBrOrgViews` (beside it stand those for the sheets and the schedules).
 
 use rvt_core::graph::{Graph, Object, Value};
 use rvt_model::FieldValue;
@@ -20,11 +19,9 @@ pub(super) fn shown(doc: &rvt_read::Document, path: &Path) -> Option<String> {
     let body = super::bounds::unpack(flate2::read::GzDecoder::new(&latest[start..]), latest.len() as u64, "Revit").ok()?;
     let (graph, _) = Graph::decode_prefix(schema, &body).ok()?;
     let tracking = graph.objects.iter().find_map(|o| within(o, tag))?;
-    tracking.get("m_currentBrOrgFamilies")?.as_list()?.iter().find_map(|id| {
-        let o = doc.object(u64::try_from(id.element_id()?).ok()?)?;
-        let of_views = o.class == "BrowserOrganization" && o.get("m_type").and_then(FieldValue::as_i64) == Some(0);
-        of_views.then(|| o.path(&["m_symbolInfo", "m_name"]).and_then(FieldValue::as_str).map(str::to_string)).flatten()
-    })
+    let organization = doc.object(u64::try_from(tracking.get("m_currentBrOrgViews")?.element_id()?).ok()?)?;
+    let name = organization.path(&["m_symbolInfo", "m_name"]).and_then(FieldValue::as_str)?;
+    (organization.class == "BrowserOrganization").then(|| name.to_string())
 }
 
 /// The object of class `tag` in an object or the values that lie in it.
