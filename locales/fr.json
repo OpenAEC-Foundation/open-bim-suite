@@ -4106,6 +4106,15 @@
     "An issue per element": "Un sujet par élément",
     "An issue per rule and storey": "Un sujet par règle et par niveau",
     "What an issue holds": "Ce que contient un sujet",
-    "no storey": "aucun niveau"
+    "no storey": "aucun niveau",
+    "Arrows: move along an axis": "Flèches : déplacer le long d'un axe",
+    "Click a face of a slab or a wall · Esc: stop": "Cliquez sur une face d'une dalle ou d'un mur · Échap : arrêter",
+    "Click a slab where the first corner of the area comes · Esc: stop": "Cliquez sur une dalle à l'endroit du premier coin de la zone · Échap : arrêter",
+    "Enter confirm · Esc cancel": "Entrée valider · Échap annuler",
+    "Ring X: turn about x": "Anneau X : tourner autour de x",
+    "Ring Y: turn about y": "Anneau Y : tourner autour de y",
+    "Ring Z: turn about z": "Anneau Z : tourner autour de z",
+    "Show the gizmo": "Afficher le gizmo",
+    "Square: move over the plane": "Carré : déplacer dans le plan"
   }
 }

@@ -4106,6 +4106,15 @@
     "An issue per element": "Ett ärende per element",
     "An issue per rule and storey": "Ett ärende per regel och våning",
     "What an issue holds": "Vad ett ärende innehåller",
-    "no storey": "ingen våning"
+    "no storey": "ingen våning",
+    "Arrows: move along an axis": "Pilar: flytta längs en axel",
+    "Click a face of a slab or a wall · Esc: stop": "Klicka på en yta på ett bjälklag eller en vägg · Esc: avsluta",
+    "Click a slab where the first corner of the area comes · Esc: stop": "Klicka på ett bjälklag där områdets första hörn ska ligga · Esc: avsluta",
+    "Enter confirm · Esc cancel": "Enter bekräfta · Esc avbryt",
+    "Ring X: turn about x": "Ring X: rotera kring x",
+    "Ring Y: turn about y": "Ring Y: rotera kring y",
+    "Ring Z: turn about z": "Ring Z: rotera kring z",
+    "Show the gizmo": "Visa gizmon",
+    "Square: move over the plane": "Kvadrat: flytta i planet"
   }
 }

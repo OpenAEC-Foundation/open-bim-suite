@@ -4106,6 +4106,15 @@
     "An issue per element": "Jedno zgłoszenie na element",
     "An issue per rule and storey": "Jedno zgłoszenie na regułę i kondygnację",
     "What an issue holds": "Co zawiera zgłoszenie",
-    "no storey": "brak kondygnacji"
+    "no storey": "brak kondygnacji",
+    "Arrows: move along an axis": "Strzałki: przesuń wzdłuż osi",
+    "Click a face of a slab or a wall · Esc: stop": "Kliknij powierzchnię stropu lub ściany · Esc: zakończ",
+    "Click a slab where the first corner of the area comes · Esc: stop": "Kliknij strop w miejscu pierwszego narożnika obszaru · Esc: zakończ",
+    "Enter confirm · Esc cancel": "Enter zatwierdź · Esc anuluj",
+    "Ring X: turn about x": "Pierścień X: obróć wokół x",
+    "Ring Y: turn about y": "Pierścień Y: obróć wokół y",
+    "Ring Z: turn about z": "Pierścień Z: obróć wokół z",
+    "Show the gizmo": "Pokaż gizmo",
+    "Square: move over the plane": "Kwadrat: przesuń w płaszczyźnie"
   }
 }

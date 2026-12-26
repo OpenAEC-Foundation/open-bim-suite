@@ -4106,6 +4106,15 @@
     "An issue per element": "Elemenként egy észrevétel",
     "An issue per rule and storey": "Szabályonként és szintenként egy észrevétel",
     "What an issue holds": "Mit tartalmaz egy észrevétel",
-    "no storey": "nincs szint"
+    "no storey": "nincs szint",
+    "Arrows: move along an axis": "Nyilak: mozgatás egy tengely mentén",
+    "Click a face of a slab or a wall · Esc: stop": "Kattintson egy födém vagy fal felületére · Esc: leállítás",
+    "Click a slab where the first corner of the area comes · Esc: stop": "Kattintson egy födémre ott, ahová a terület első sarka kerül · Esc: leállítás",
+    "Enter confirm · Esc cancel": "Enter megerősítés · Esc mégse",
+    "Ring X: turn about x": "X gyűrű: forgatás az x körül",
+    "Ring Y: turn about y": "Y gyűrű: forgatás az y körül",
+    "Ring Z: turn about z": "Z gyűrű: forgatás a z körül",
+    "Show the gizmo": "Gizmo megjelenítése",
+    "Square: move over the plane": "Négyzet: mozgatás a síkban"
   }
 }

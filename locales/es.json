@@ -4106,6 +4106,15 @@
     "An issue per element": "Una incidencia por elemento",
     "An issue per rule and storey": "Una incidencia por regla y planta",
     "What an issue holds": "Qué contiene una incidencia",
-    "no storey": "sin planta"
+    "no storey": "sin planta",
+    "Arrows: move along an axis": "Flechas: mover a lo largo de un eje",
+    "Click a face of a slab or a wall · Esc: stop": "Haga clic en una cara de una losa o un muro · Esc: detener",
+    "Click a slab where the first corner of the area comes · Esc: stop": "Haga clic en una losa donde va la primera esquina del área · Esc: detener",
+    "Enter confirm · Esc cancel": "Intro confirmar · Esc cancelar",
+    "Ring X: turn about x": "Anillo X: girar alrededor de x",
+    "Ring Y: turn about y": "Anillo Y: girar alrededor de y",
+    "Ring Z: turn about z": "Anillo Z: girar alrededor de z",
+    "Show the gizmo": "Mostrar el gizmo",
+    "Square: move over the plane": "Cuadrado: mover sobre el plano"
   }
 }

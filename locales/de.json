@@ -4106,6 +4106,15 @@
     "An issue per element": "Ein Issue pro Element",
     "An issue per rule and storey": "Ein Issue pro Regel und Geschoss",
     "What an issue holds": "Was ein Issue enthält",
-    "no storey": "kein Geschoss"
+    "no storey": "kein Geschoss",
+    "Arrows: move along an axis": "Pfeile: entlang einer Achse verschieben",
+    "Click a face of a slab or a wall · Esc: stop": "Fläche einer Decke oder Wand anklicken · Esc: beenden",
+    "Click a slab where the first corner of the area comes · Esc: stop": "Decke anklicken, wo die erste Ecke des Bereichs liegen soll · Esc: beenden",
+    "Enter confirm · Esc cancel": "Enter bestätigen · Esc abbrechen",
+    "Ring X: turn about x": "Ring X: um x drehen",
+    "Ring Y: turn about y": "Ring Y: um y drehen",
+    "Ring Z: turn about z": "Ring Z: um z drehen",
+    "Show the gizmo": "Gizmo anzeigen",
+    "Square: move over the plane": "Quadrat: in der Ebene verschieben"
   }
 }

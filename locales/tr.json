@@ -4106,6 +4106,15 @@
     "An issue per element": "Eleman başına bir konu",
     "An issue per rule and storey": "Kural ve kat başına bir konu",
     "What an issue holds": "Bir konunun içeriği",
-    "no storey": "kat yok"
+    "no storey": "kat yok",
+    "Arrows: move along an axis": "Oklar: bir eksen boyunca taşı",
+    "Click a face of a slab or a wall · Esc: stop": "Bir döşemenin veya duvarın yüzeyine tıklayın · Esc: dur",
+    "Click a slab where the first corner of the area comes · Esc: stop": "Alanın ilk köşesinin geleceği yerde bir döşemeye tıklayın · Esc: dur",
+    "Enter confirm · Esc cancel": "Enter onayla · Esc iptal",
+    "Ring X: turn about x": "Halka X: x etrafında döndür",
+    "Ring Y: turn about y": "Halka Y: y etrafında döndür",
+    "Ring Z: turn about z": "Halka Z: z etrafında döndür",
+    "Show the gizmo": "Gizmoyu göster",
+    "Square: move over the plane": "Kare: düzlem üzerinde taşı"
   }
 }

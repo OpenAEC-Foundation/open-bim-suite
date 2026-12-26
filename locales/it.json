@@ -4106,6 +4106,15 @@
     "An issue per element": "Una segnalazione per elemento",
     "An issue per rule and storey": "Una segnalazione per regola e piano",
     "What an issue holds": "Cosa contiene una segnalazione",
-    "no storey": "nessun piano"
+    "no storey": "nessun piano",
+    "Arrows: move along an axis": "Frecce: sposta lungo un asse",
+    "Click a face of a slab or a wall · Esc: stop": "Fai clic su una faccia di un solaio o di un muro · Esc: interrompi",
+    "Click a slab where the first corner of the area comes · Esc: stop": "Fai clic su un solaio dove va il primo angolo dell'area · Esc: interrompi",
+    "Enter confirm · Esc cancel": "Invio conferma · Esc annulla",
+    "Ring X: turn about x": "Anello X: ruota attorno a x",
+    "Ring Y: turn about y": "Anello Y: ruota attorno a y",
+    "Ring Z: turn about z": "Anello Z: ruota attorno a z",
+    "Show the gizmo": "Mostra il gizmo",
+    "Square: move over the plane": "Quadrato: sposta sul piano"
   }
 }
