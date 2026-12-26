@@ -132,6 +132,33 @@ Opening the same project from its file until the first picture took 13.0 s and t
 worked out from its triangles once, a joint between two elements is made once and kept, the layers are made beside each
 other, and the tables of bars use the bars already counted.
 
+## Less for every frame, 2026-12-26
+
+A generated building of many parts (`the_cost_of_a_frame` in `src/platform/bench.rs`: ten layers of 10 000 boxes behind
+facades with windows, 1.2 million triangles) at 1920x1080. The middle of 60 frames, one at a time; optimised build of the
+view with debug checks, on the graphics card that `wgpu` gives first, once before and once after, with other work on the
+computer.
+
+| | Processor, before | now (ms) | Whole frame, before | now (ms) | Questions, before | now |
+|---|---:|---:|---:|---:|---:|---:|
+| turning | 1.75 | 1.11 | 3.49 | 2.08 | 4 096 | 1 816 |
+| turning, edges | 1.85 | 1.05 | 3.81 | 2.32 | 4 096 | 1 821 |
+| turning, edges, cut and filled | 2.99 | 1.07 | 5.92 | 2.56 | 4 096 | 1 274 |
+| at rest, edges, the window drawn again | 0.72 | 0.04 | 2.82 | 0.12 | 0 | 0 |
+
+- **At rest the picture is kept.** The window is drawn again for a button under the pointer or a line being drawn. When
+  nothing of the scene changed, its last picture is copied.
+- **Fewer questions about what is hidden.** Every frame asked about every part, up to the 4 096 a frame can ask.
+  While the view moves, hidden parts share a question by at most eight and those that show are asked about in turns.
+  A pause or rest asks about each part.
+- **A selection keeps the answers**, and what a section leaves of the parts is worked out once a cut.
+- **Depth before colour.** Without a section and without see-through elements the shaders throw no pixel away, so
+  that what lies behind something is not coloured first.
+- **Shadows that are off take no memory**: two depth textures as large as the view are only made with them.
+
+What each of these gives apart was not measured, nor the integrated GPU and the browser. The pictures are the same to the
+pixel as those of a view drawn for the first time.
+
 ## Zooming a sheet
 
 The heaviest sheet of the same project (a plan of a whole storey, with 55 grid lines and its dimensions) zooming by itself,
