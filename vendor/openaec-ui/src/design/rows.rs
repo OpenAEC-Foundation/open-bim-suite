@@ -107,6 +107,13 @@ pub fn fold_arrow<'a, M: 'a>(look: Look, open: bool) -> Element<'a, M> {
     arrow.view(12, look.color.text_secondary).into()
 }
 
+/// A [`fold_arrow`] to press on its own, beside a row that does something else. `name` is what a
+/// screen reader and a command read.
+pub fn fold_button<'a, M: Clone + 'a>(look: Look, name: &str, open: bool, on_press: M) -> Element<'a, M> {
+    let control = button(container(fold_arrow(look, open)).center(Length::Fill)).width(20).height(20).padding(0).on_press(on_press).style(move |_, status| row_style(look, false, status));
+    a11y::node(focusable(look, control, true, radius::SMALL), Node::new(Role::Button, name).expanded(open))
+}
+
 /// The head of a group that opens and folds: an arrow, its title, a word in the accent colour
 /// after it and what is said at the end of the row, such as a count.
 pub fn expander<'a, M: Clone + 'a>(look: Look, title: &str, tag: Option<&str>, end: Option<String>, open: bool, on_press: M) -> Element<'a, M> {
@@ -168,6 +175,7 @@ mod tests {
             content_row(look, "Wanden", text("Wanden"), false, Some(6)),
             expander(look, "Weergaven", Some("beta"), Some("3".into()), true, 7),
             w::checkbox(look, "Knopen", true, Some(|_| 8)),
+            fold_button(look, "Inklappen: Wanden", true, 9),
         ]
         .into()
     }
@@ -177,7 +185,7 @@ mod tests {
         let (found, _) = read(panel(look(ThemeId::Light)));
         assert!(found.unnamed.is_empty(), "{:?}", found.unnamed);
         let names = found.summary();
-        for name in ["TextField: Naam", "ComboBox: Soort", "Slider: Draaiing", "ToggleButton: mm", "Button: Meer decimalen", "Button: Wanden", "Button: Weergaven", "CheckBox: Knopen"] {
+        for name in ["TextField: Naam", "ComboBox: Soort", "Slider: Draaiing", "ToggleButton: mm", "Button: Meer decimalen", "Button: Wanden", "Button: Weergaven", "CheckBox: Knopen", "Button: Inklappen: Wanden"] {
             assert_eq!(names.iter().filter(|n| *n == name).count(), 1, "{name} in {names:?}");
         }
         let state = |name: &str| found.nodes.iter().find(|f| f.node.name == name).map(|f| f.node.clone()).unwrap();

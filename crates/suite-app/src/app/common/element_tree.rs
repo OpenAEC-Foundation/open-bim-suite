@@ -12,7 +12,6 @@ use crate::theme::Palette;
 use iced::widget::text::Wrapping;
 use iced::widget::{column, container, row, scrollable, text, Column};
 use iced::{Center, Element, Fill, Padding};
-use openaec_ui::design::a11y::{Node, Role};
 use openaec_ui::design::widgets as w;
 use openaec_ui::Language;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -247,8 +246,7 @@ impl App {
         let line = |label: String, count: usize, open: bool, depth: f32, at: (usize, Option<usize>)| -> Element<'static, Message> {
             // the arrow unfolds the branch, its row selects what is in it
             let does = if open { l.text("Inklappen", "Collapse") } else { l.text("Uitklappen", "Expand") };
-            let node = Node::new(Role::Button, format!("{does}: {label}")).expanded(open);
-            let arrow = w::icon_button_with(look, if open { FOLDED_OUT } else { FOLDED_IN }, 20.0, false, node, Some(press(TreeMessage::Toggle(at.0, at.1))));
+            let arrow = w::fold_button(look, &format!("{does}: {label}"), open, press(TreeMessage::Toggle(at.0, at.1)));
             let face = if at.1.is_none() { FONT_BOLD } else { crate::app::FONT };
             let words = row![text(label.clone()).size(look.text.body).font(face).color(p.text).width(Fill).wrapping(Wrapping::WordOrGlyph), text(count.to_string()).size(look.text.label).color(p.text_secondary)].spacing(6).align_y(Center);
             let name = w::content_row(look, &label, words, false, Some(press(TreeMessage::Select(at.0, at.1))));
