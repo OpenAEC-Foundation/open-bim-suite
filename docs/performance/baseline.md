@@ -159,6 +159,27 @@ computer.
 What each of these gives apart was not measured, nor the integrated GPU and the browser. The pictures are the same to the
 pixel as those of a view drawn for the first time.
 
+## Opening an IFC file that is made for it
+
+20 000 elements in an IFC file of 59 MB (1.09 million triangles, 52 MB of geometry and properties), written by the
+test itself, on the thread that asks and with the others helping. Test build (our own crates with `opt-level = 1`), the
+least of three times, with other programs at work on the same computer:
+
+| | On one thread (ms) | On all (ms) | Held at most (MB) |
+|---|---|---|---|
+| Reading the file | 4172 | 2849 | 165 |
+| One scene of four of them | 729 | 388 | 231 |
+| The window takes that scene | 431 | 160 | 45 |
+| Its triangles in chunks, for the first frame | 185 | 49 | 95 |
+
+The scene itself is 228 MB of what is held. It is made of layers that were ready in their own files; making them ready
+again (103 ms on all threads, 291 on one) is no longer done. The kernel that makes the shapes has threads of its own, also
+in the first column. With `opt-level = 2` for our own crates an earlier run took 1325 ms for the file, 134 ms for the
+scene, 43 ms for the window and 27 ms for the chunks: only times of one run say something of each other. Not measured:
+the same steps with the code from before, a real project, the browser.
+
+`cargo test -p open-3d-viewer --lib opening_time -- --ignored --nocapture`
+
 ## Zooming a sheet
 
 The heaviest sheet of the same project (a plan of a whole storey, with 55 grid lines and its dimensions) zooming by itself,
