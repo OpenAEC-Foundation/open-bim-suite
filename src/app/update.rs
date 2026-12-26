@@ -98,6 +98,16 @@ pub impl App {
         Some(edges_task(model, layers))
     }
 
+    /// The last of the files opened together did not open: those read before it are in the scene
+    /// yet to be built.
+    fn last_answered(&mut self) -> Task<Message> {
+        self.adding_model = false;
+        if std::mem::take(&mut self.scene_stale) {
+            self.rebuild_scene();
+        }
+        self.opening_done()
+    }
+
     /// The files opened together have all answered: what follows once they are in.
     fn opening_done(&mut self) -> Task<Message> {
         let opened = self.settle_together();
@@ -194,12 +204,32 @@ pub impl App {
                 if let Some(next) = self.not_opened(e) {
                     return next;
                 }
-                self.adding_model = false;
-                // those read before it are in the scene yet to be built
-                if std::mem::take(&mut self.scene_stale) {
-                    self.rebuild_scene();
+                return self.last_answered();
+            }
+            Message::CancelLoad => {
+                // an answer that is on its way is not held back: the file is read
+                if !matches!(&self.status, Status::Loading { progress, .. } if progress.cancel()) {
+                    return Task::none();
                 }
-                return self.opening_done();
+                let project = self.project_opening.is_some();
+                let waiting = std::mem::take(&mut self.add_queue);
+                let _ = self.not_opened(loaders::CANCELLED.into());
+                self.opened_together.1.extend(waiting.iter().map(|file| (file.name(), loaders::CANCELLED.to_string())));
+                self.placing_added.clear();
+                self.hiding_added.clear();
+                let (opened, left) = (self.opened_together.0, self.opened_together.1.len());
+                let task = self.last_answered();
+                // (a project says which of its files are not there, as Save may not lose them)
+                if opened == 0 || !project {
+                    let l = crate::app::generated_language();
+                    self.status = Status::Loaded(if opened == 0 {
+                        l.text("Openen geannuleerd", "Opening cancelled").into()
+                    } else {
+                        l.text("Openen geannuleerd: {count} van de {all} bestanden zijn geopend", "Opening cancelled: {count} of the {all} files are open")
+                            .replace("{count}", &opened.to_string()).replace("{all}", &(opened + left).to_string())
+                    });
+                }
+                return task;
             }
             Message::Remote(call) => return self.remote_with_crew(call),
             Message::Crew(message) => return self.crew_update(message),

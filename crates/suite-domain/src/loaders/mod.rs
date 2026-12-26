@@ -88,6 +88,7 @@ use crate::model::{Layer, Model, Origin, ProjectData, SavedView};
 use crate::structural::StructuralPart;
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use web_time::Instant;
@@ -201,28 +202,71 @@ pub enum Phase {
     Scene = 2,
 }
 
-/// Progress of one load, shared by the loader thread and the UI.
-#[derive(Debug)]
+/// The answer of a load that was cancelled.
+pub const CANCELLED: &str = "the load was cancelled";
+
+/// Progress of one load, shared by the loader thread and the UI. A clone is the same load.
+#[derive(Debug, Clone)]
 pub struct Progress {
-    state: Mutex<(Phase, Instant)>,
+    /// The step, since when, and how much of it is done when the reader counts that.
+    state: Arc<Mutex<(Phase, Instant, Option<f32>)>>,
+    stop: Arc<AtomicBool>,
+    answered: Arc<AtomicBool>,
 }
 
 impl Default for Progress {
     fn default() -> Self {
-        Self { state: Mutex::new((Phase::Read, Instant::now())) }
+        Self { state: Arc::new(Mutex::new((Phase::Read, Instant::now(), None))), stop: Arc::default(), answered: Arc::default() }
     }
 }
 
 impl Progress {
     pub fn set(&self, phase: Phase) {
         if let Ok(mut s) = self.state.lock() {
-            *s = (phase, Instant::now());
+            *s = (phase, Instant::now(), None);
         }
     }
 
     /// The current step and how long it has been running.
     pub fn get(&self) -> (Phase, Duration) {
         self.state.lock().map(|s| (s.0, s.1.elapsed())).unwrap_or((Phase::Read, Duration::ZERO))
+    }
+
+    /// How much of the current step is done, for a reader that counts it: `done` of `all`.
+    pub fn set_part(&self, done: usize, all: usize) {
+        if let Ok(mut s) = self.state.lock() {
+            s.2 = (all > 0).then(|| (done as f32 / all as f32).min(1.0));
+        }
+    }
+
+    /// The share of the current step that is done, 0 to 1; `None` when the reader does not count.
+    pub fn part(&self) -> Option<f32> {
+        self.state.lock().ok().and_then(|s| s.2)
+    }
+
+    /// Takes the one answer a load gives: whether nothing answered before. The thread that read
+    /// takes it to hand over the model, [`Progress::cancel`] to say that none comes.
+    pub fn answer(&self) -> bool {
+        !self.answered.swap(true, Ordering::AcqRel)
+    }
+
+    /// Cancels the load, unless its answer is on its way. The reader stops at its next step.
+    pub fn cancel(&self) -> bool {
+        let first = self.answer();
+        if first {
+            self.stop.store(true, Ordering::Release);
+        }
+        first
+    }
+
+    /// Whether to go on: an error once the load is cancelled. Readers ask between their steps.
+    pub fn go_on(&self) -> Result<(), String> {
+        if self.stop.load(Ordering::Acquire) { Err(CANCELLED.into()) } else { Ok(()) }
+    }
+
+    /// The mark that is set when the load is cancelled, for a library that looks at one itself.
+    pub fn stop_mark(&self) -> Arc<AtomicBool> {
+        self.stop.clone()
     }
 }
 
@@ -480,13 +524,18 @@ pub fn load_first(sources: &[Source], progress: &Progress) -> Result<Model, Stri
     if let Some(short) = crate::memory::shortage(loader.memory_for(sources.iter().map(Source::len).sum())) {
         return Err(no_room(&source.name(), short));
     }
+    progress.go_on()?;
     let start = Instant::now();
     let loaded = guarded(&source.name(), || match sources {
         [one] => loader.load_with(one, progress),
         _ => loader.load_stack(sources, progress),
-    })??;
+    });
+    // (a reader that was stopped may say something else went wrong)
+    progress.go_on()?;
+    let loaded = loaded??;
     progress.set(Phase::Scene);
     let mut model = Model::new(source.model_path(), loader.name(), loaded.layers);
+    progress.go_on()?;
     model.file_size = sources.iter().map(Source::len).sum();
     model.views = loaded.views;
     model.project = loaded.project;
@@ -576,6 +625,20 @@ mod tests {
         assert!(message.starts_with("broken.xyz: the file is damaged"), "{message}");
         assert!(message.contains("index out of bounds"), "{message}");
         assert_eq!(guarded("fine.xyz", || 7).unwrap(), 7);
+    }
+
+    #[test]
+    fn a_load_gives_one_answer_the_model_or_that_it_was_cancelled() {
+        let cube = Source::File(repo_file("test-models/test-cube.obj"));
+        let progress = Progress::default();
+        assert!(progress.cancel(), "nothing answered yet");
+        assert_eq!(load_stack(std::slice::from_ref(&cube), &progress).err().as_deref(), Some(CANCELLED));
+        assert!(!progress.answer(), "the reader has nothing to say any more");
+        // the other way round: the model is on its way, there is nothing left to cancel
+        let progress = Progress::default();
+        assert!(progress.answer());
+        assert!(!progress.cancel());
+        assert!(load_stack(&[cube], &progress).is_ok());
     }
 
     #[test]

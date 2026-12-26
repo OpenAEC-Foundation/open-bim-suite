@@ -133,6 +133,77 @@ pub mod tests {
         app
     }
 
+    /// Reads `n` of the files the app is loading.
+    fn read_some(app: &mut App, n: usize) {
+        for _ in 0..n {
+            let read = loaders::load_stack(&app.loading_stack.0, &loaders::Progress::default()).map(Arc::new);
+            let _ = app.update(Message::Loaded(read));
+        }
+    }
+
+    #[test]
+    fn cancelling_keeps_the_files_that_are_in_and_leaves_the_rest() {
+        let four = || vec![file("a.obj", 0.0), file("b.obj", 10.0), file("c.obj", 20.0), file("d.obj", 30.0)];
+        for read in 0..4 {
+            let mut app = App::default();
+            let mut sources = four();
+            let _ = app.update(Message::Picked(Some(sources.remove(0))));
+            app.queue_added(sources);
+            read_some(&mut app, read);
+            let Status::Loading { progress, .. } = &app.status else { panic!("{read}: {:?}", app.status) };
+            let progress = progress.clone();
+            let _ = app.update(Message::CancelLoad);
+            assert!(progress.go_on().is_err(), "the reader is told");
+            assert!(matches!(&app.status, Status::Loaded(_)), "{read}: {:?}", app.status);
+            assert!(app.add_queue.is_empty() && !app.adding_model && !app.scene_stale);
+            if read == 0 {
+                assert!(app.model.is_none());
+            } else {
+                assert_eq!(lefts(&app), [0.0, 10.0, 20.0, 30.0][..read], "{read} were in");
+                assert_eq!(names(&app).len(), read);
+            }
+            // and the next file opens as always
+            let _ = app.update(Message::Dropped(PathBuf::from("late.obj")));
+            assert_eq!(app.adding_model, read > 0);
+            assert!(matches!(&app.status, Status::Loading { file, .. } if file == "late.obj"));
+        }
+    }
+
+    #[test]
+    fn a_file_that_is_read_already_is_not_cancelled_any_more() {
+        let mut app = App::default();
+        let _ = app.update(Message::Picked(Some(file("a.obj", 0.0))));
+        let Status::Loading { progress, .. } = &app.status else { panic!("{:?}", app.status) };
+        assert!(progress.answer(), "the reader hands the model over");
+        let _ = app.update(Message::CancelLoad);
+        read_all(&mut app);
+        assert_eq!(app.model.as_ref().unwrap().file_name(), "a.obj");
+    }
+
+    #[test]
+    fn the_loading_card_cancels_and_says_what_follows() {
+        let mut app = App::default();
+        let _ = app.update(Message::Picked(Some(file("a.obj", 0.0))));
+        app.queue_added(vec![file("b.obj", 10.0), file("c.obj", 20.0)]);
+        let mut ui = crate::app::test_ui(&app, iced::Size::new(1400.0, 900.0));
+        ui.find("2 more files to follow").expect("what follows");
+        ui.click("Cancel").expect("the button");
+        assert!(ui.into_messages().any(|m| matches!(m, Message::CancelLoad)));
+    }
+
+    #[test]
+    fn a_project_cancelled_halfway_does_not_save_over_its_file() {
+        let disk = OnDisk::new("cancelled", 100.0);
+        let mut app = App::default();
+        let _ = app.update(Message::Open(disk.project()));
+        read_some(&mut app, 2);
+        let _ = app.update(Message::CancelLoad);
+        assert_eq!(lefts(&app), [0.0, 100.0]);
+        assert_eq!(app.save_target, None);
+        assert!(matches!(&app.status, Status::Error(e) if e.contains("c.obj")), "{:?}", app.status);
+        assert!(app.project_opening.is_none());
+    }
+
     #[test]
     fn a_project_builds_its_scene_once_with_every_model_at_its_place() {
         let disk = OnDisk::new("whole", 100.0);
