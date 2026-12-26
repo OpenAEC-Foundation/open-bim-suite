@@ -223,6 +223,30 @@ pub mod gis {
         let messages: Vec<AppMessage> = ui.into_messages().collect();
         assert!(matches!(messages[..], [AppMessage::Gis(Message::Radius(500)), AppMessage::Gis(Message::Fetch(_))]), "{messages:?}");
     }
+
+    #[test]
+    fn a_section_of_the_gis_tab_folds_and_opens() {
+        let mut app = App::default();
+        let _ = app.update(AppMessage::SideTab(SideTab::Gis));
+        // where the maps come from is folded until it is asked for
+        let sources = "Parcels and buildings come from the Dutch land registry through PDOK (the Netherlands only). The request tells PDOK which place you are looking at; nothing else goes along.";
+        let press = |app: &mut App, title: &str| {
+            let mut ui = crate::app::test_ui(app, iced::Size::new(1400.0, 1200.0));
+            ui.click(title).unwrap_or_else(|_| panic!("{title}"));
+            let messages: Vec<AppMessage> = ui.into_messages().collect();
+            assert!(matches!(messages[..], [AppMessage::Gis(Message::Fold(_))]), "{messages:?}");
+            for message in messages {
+                let _ = app.update(message);
+            }
+        };
+        let shows = |app: &App, words: &str| crate::app::test_ui(app, iced::Size::new(1400.0, 1200.0)).find(words).is_ok();
+        assert!(!shows(&app, sources) && shows(&app, "Load surroundings"));
+        press(&mut app, "SOURCES AND PRIVACY");
+        press(&mut app, "SURROUNDINGS");
+        assert!(shows(&app, sources) && !shows(&app, "Load surroundings") && shows(&app, "Load terrain"));
+        press(&mut app, "SURROUNDINGS");
+        assert!(shows(&app, "Load surroundings"));
+    }
 }
 
 pub mod terrain {
@@ -307,6 +331,32 @@ pub mod terrain {
     }
 
     #[test]
+    fn terrain_loaded_again_comes_in_place_of_the_last_and_takes_its_rain_away() {
+        let center = Rd::new(154_800.0, 463_200.0);
+        let mut app = App::default();
+        app.gis.place = Some(Place { name: "Hier".into(), kind: "adres".into(), rd: center });
+        let send = |app: &mut App, message: Message| { let _ = app.update(AppMessage::Gis(crate::app::gis::Message::Terrain(message))); };
+        let made = |interval: f64| of_grid(&grid(center), &Frame::at(center), None, interval, &words()).unwrap();
+        let first = made(1.0);
+        send(&mut app, Message::Done(Some(Ok(first.clone()))));
+        let names = crate::app::site::terrain::RainWords { model: "Rainwater".into(), streams: "Water course".into(), pools: "Pool".into() };
+        let (model, rain) = crate::app::site::terrain::rain_model(&first.tin, first.level, &names);
+        send(&mut app, Message::Rained(first.model.id, std::sync::Arc::new(model), rain));
+        assert_eq!(app.models.len(), 2);
+        // the same place with contours every 5 m: one surface, the new one, and no rain of the old
+        let second = made(5.0);
+        send(&mut app, Message::Done(Some(Ok(second.clone()))));
+        assert_eq!(app.models.iter().map(|entry| entry.model.id).collect::<Vec<_>>(), [second.model.id]);
+        assert!(app.gis.terrain.rain.is_none() && app.is_map_layer(&second.model));
+        assert_eq!(app.kept_terrain().map(|kept| kept.model), Some(second.model.id));
+        // a surface with another name stands beside it
+        let mut other = words();
+        other.model = "Design".into();
+        send(&mut app, Message::Done(Some(Ok(of_grid(&grid(center), &Frame::at(center), None, 1.0, &other).unwrap()))));
+        assert_eq!(app.models.len(), 2);
+    }
+
+    #[test]
     fn rain_over_the_terrain_runs_to_its_foot_and_is_worked_out_again_in_place_of_the_last() {
         let center = Rd::new(154_800.0, 463_200.0);
         // the ground rises to the east, with a pit of a metre in it
@@ -357,8 +407,12 @@ pub mod terrain {
             assert!(ui.into_messages().next().is_none());
         }
         app.gis.place = Some(Place { name: "Hier".into(), kind: "adres".into(), rd: Rd::new(154_800.0, 463_200.0) });
-        // the terrain stands below the place, the map and the surroundings: a window high enough to show it
-        let mut ui = crate::app::test_ui(&app, iced::Size::new(1400.0, 1200.0));
+        // the terrain stands below the place, the map and the surroundings, and still in a window 800 high
+        let mut ui = crate::app::test_ui(&app, iced::Size::new(1400.0, 800.0));
+        for words in ["Load terrain", "Surface from a points file…"] {
+            let seen = ui.find(words).unwrap().visible_bounds().unwrap_or_else(|| panic!("{words} lies out of sight"));
+            assert!(seen.y + seen.height <= 800.0 && seen.height > 10.0, "{words}: {seen:?}");
+        }
         ui.click("1 m").expect("the interval");
         ui.click("Load terrain").expect("the place is chosen");
         let messages: Vec<AppMessage> = ui.into_messages().collect();
@@ -434,6 +488,28 @@ pub mod geo_hooked {
         assert_eq!(app.models.len(), 2);
         assert!(app.models.iter().all(|entry| app.is_map_layer(&entry.model)));
         assert_eq!(app.side_tab, SideTab::Geo);
+        // made again: in place of the last
+        let _ = app.update_geo(Message::Model(Language::English));
+        assert_eq!(app.models.len(), 2);
+    }
+
+    #[test]
+    fn what_the_register_gives_again_comes_in_place_of_the_last_and_files_stay_beside_each_other() {
+        let mut app = App::default();
+        let borings = |source: &str, names: &[&str]| Bored { borings: names.iter().map(|name| boring(name, Some([154_980.0, 463_000.0]), Some(2.0), 2.0)).collect(), source: source.into(), more: false, failed: Vec::new() };
+        let register = bim_gis::bro::BORINGS_SOURCE;
+        let _ = app.update_geo(Message::Bored(Language::English, Some(Ok(borings(register, &["A", "B"])))));
+        let _ = app.update_geo(Message::Bored(Language::English, Some(Ok(borings(register, &["A", "B", "C"])))));
+        assert_eq!((app.models.len(), app.gis.geo.borings.len()), (1, 3));
+        let soundings = || Read { soundings: vec![sounding("S01", Some([155_010.0, 463_020.0]), Some(4.0))], source: bim_gis::bro::SOURCE.into(), more: false, failed: Vec::new() };
+        for _ in 0..2 {
+            let _ = app.update_geo(Message::Done(Language::English, Some(Ok(soundings()))));
+        }
+        assert_eq!(app.models.len(), 2);
+        // files opened one after another are each there
+        let _ = app.update_geo(Message::Bored(Language::English, Some(Ok(borings("GEF", &["D"])))));
+        let _ = app.update_geo(Message::Bored(Language::English, Some(Ok(borings("GEF", &["E"])))));
+        assert_eq!((app.models.len(), app.gis.geo.borings.len()), (4, 5));
     }
 }
 

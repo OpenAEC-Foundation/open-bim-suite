@@ -579,6 +579,38 @@ fn a_wall_and_a_slab_or_two_slabs_are_joined_from_the_selection() {
 }
 
 #[test]
+fn a_floor_and_the_walls_at_its_edge_are_one_join_that_takes_a_gap_and_undoes_in_one_step() {
+    let mut app = App::default();
+    app.new_model("Level 0");
+    let along = app.add_element("Along", None, wall(DVec2::ZERO, DVec2::new(5.0, 0.0))).unwrap();
+    let across = app.add_element("Across", None, wall(DVec2::ZERO, DVec2::new(0.0, 4.0))).unwrap();
+    let floor = app.add_element("Slab", None, slab([(0.0, 0.0), (6.0, 0.0), (6.0, 5.0), (0.0, 5.0)], 0.1)).unwrap();
+    app.keep_model_history();
+    app.select_modelled_all(&[across, along, floor]);
+    assert!(app.selected_planars() && !app.selected_wall_node());
+    let _ = app.update(Message::JoinPlanes("Connection"));
+    assert!(app.modeller.refusal.is_none(), "{:?}", app.modeller.refusal);
+    let made = joins(&app);
+    assert_eq!(made.len(), 1);
+    let members = |app: &App| match &app.modeller.model.get(made[0]).unwrap().shape {
+        Shape::Connection(c) => c.members().collect::<Vec<_>>(),
+        _ => unreachable!(),
+    };
+    // the floor runs through, the walls stop at it
+    assert_eq!(members(&app)[0], floor);
+    assert_eq!(members(&app).len(), 3);
+    app.select_modelled(made[0]);
+    let _ = app.update(Message::JoinGap(Some(0.01)));
+    assert!(app.modeller.refusal.is_none(), "{:?}", app.modeller.refusal);
+    assert_eq!(line_of(&app, made[0]).1.gap, Some(0.01));
+    assert!(!app.modeller.model.evaluate(made[0]).unwrap().is_empty(), "the gap is filled");
+    let _ = app.update(Message::Undo);
+    assert_eq!(line_of(&app, made[0]).1.gap, None);
+    let _ = app.update(Message::Undo);
+    assert!(joins(&app).is_empty());
+}
+
+#[test]
 fn three_walls_meeting_at_one_point_are_one_join() {
     let mut app = App::default();
     app.new_model("Level 0");
@@ -667,6 +699,34 @@ fn connect_frame_joins_the_steel_members_that_meet_in_one_step() {
     let _ = app.update(Message::Undo);
     assert!(joins(&app).iter().all(|id| !matches!(line_of(&app, *id).0, ConnectionKind::EndPlate(_) | ConnectionKind::FinPlate(_))));
     assert!(app.modeller.model.len() <= before);
+}
+
+#[test]
+fn a_beam_that_gets_a_smaller_profile_keeps_a_connection_with_bolts_that_fit() {
+    use suite_modeller::type_select::TypeSelectMessage;
+    let mut app = App::default();
+    app.new_model("Level 0");
+    let steel = |start: [f64; 3], end: [f64; 3], profile: &str, roll: f64| Shape::Linear(LinearDef { start: DVec3::from(start), end: DVec3::from(end), profile: ProfileDef::steel(profile).unwrap(), roll, role: Default::default() });
+    app.add_element("Column", None, steel([0.0, 0.0, 0.0], [0.0, 0.0, 4.0], "HEA 200", std::f64::consts::FRAC_PI_2)).unwrap();
+    let beam = app.add_element("Beam", None, steel([0.0, 0.0, 3.0], [5.0, 0.0, 3.0], "IPE 400", 0.0)).unwrap();
+    let _ = app.update(Message::ConnectFrame);
+    app.keep_model_history();
+    let was = joins(&app);
+    assert_eq!(was.len(), 1);
+    let sizes = line_of(&app, was[0]).0;
+    app.select_modelled(beam);
+    let _ = app.update(Message::TypeSelect(TypeSelectMessage::Pick(Some("IPE 120".into()))));
+    assert!(app.modeller.refusal.is_none(), "{:?}", app.modeller.refusal);
+    assert_eq!(joins(&app), was);
+    assert!(matches!(line_of(&app, was[0]).0, ConnectionKind::EndPlate(_)));
+    let model = &app.modeller.model;
+    let bolts = model.evaluate(was[0]).unwrap().iter().filter(|p| p.class == bim_core::bolt::CLASS).count();
+    assert!(bolts >= 2, "{bolts}");
+    // the beam ends at its plate, not at the axis of the column
+    assert!(model.evaluate(beam).unwrap()[0].solid.bounds().0.x > 0.09);
+    // the profile and the sizes of its connection are one step
+    let _ = app.update(Message::Undo);
+    assert_eq!(line_of(&app, was[0]).0, sizes);
 }
 
 #[test]

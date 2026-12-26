@@ -99,8 +99,8 @@ pub impl App {
                 if model.element_key(id).model != which || !seen.insert(id) {
                     continue;
                 }
-                let class = model.props.get(&id).and_then(|p| field(p, "IfcType")).unwrap_or("");
-                if class.is_empty() || loose_by_nature(class) {
+                let class = model.props.get(&id).and_then(|p| field(p, "IfcType")).unwrap_or_default();
+                if class.is_empty() || loose_by_nature(&class) {
                     continue;
                 }
                 if let Some(b) = model.element_bounds(id) {
@@ -144,12 +144,12 @@ pub impl App {
                     Finding {
                         comparison: None,
                         express_id: model.element_key(p.id).source as u32,
-                        global_id: field(props, "GlobalId").map(str::to_string),
-                        entity_type: field(props, "IfcType").unwrap_or("").to_ascii_uppercase(),
+                        global_id: field(props, "GlobalId").map(String::from),
+                        entity_type: field(props, "IfcType").unwrap_or_default().to_ascii_uppercase(),
                         facet: facet.into(),
                         status: S::Failed,
                         reason,
-                        name: field(props, "Name").map(str::to_string),
+                        name: field(props, "Name").map(String::from),
                         storey: None,
                     }
                 };

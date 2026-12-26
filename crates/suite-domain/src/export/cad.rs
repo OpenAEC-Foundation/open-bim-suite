@@ -124,6 +124,8 @@ pub fn cad_document(d: &Drawing2d) -> Document {
     for t in &d.texts {
         let mut text = Text::with_value(t.text.clone(), mm(t.at)).with_height(t.height * MM);
         text.common.layer = t.pen.name().into();
+        // (black is the layer's own, that a CAD program shows light on its dark ground)
+        if let Some([r, g, b]) = t.color.filter(|c| *c != [0; 3]) { text.common.color = opencaddocument::Color::from_rgb(r, g, b); }
         let align = match t.align {
             Align::Left => None,
             Align::Center => Some(TextHorizontalAlignment::Center),
@@ -228,6 +230,18 @@ mod tests {
             }
         }
         (lines, texts)
+    }
+
+    #[test]
+    fn a_text_keeps_its_colour() {
+        let mut d = drawing();
+        for color in [Some([0, 0, 0]), Some([200, 30, 30])] {
+            let text = Text2d { color, ..d.texts[0].clone() };
+            d.texts.push(text);
+        }
+        let colors: Vec<_> = cad_document(&d).entities().filter_map(|e| match e { EntityType::Text(t) => Some(t.common.color.clone()), _ => None }).collect();
+        let own = opencaddocument::Color::ByLayer;
+        assert_eq!(colors, [own.clone(), own, opencaddocument::Color::from_rgb(200, 30, 30)]);
     }
 
     #[test]

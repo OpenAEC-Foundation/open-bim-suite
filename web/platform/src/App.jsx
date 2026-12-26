@@ -1,32 +1,33 @@
 import { Branch, Documents, TreeHeader, TreeIcon, useProjectTree } from "./ProjectTree.jsx";
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { VIEWER, connect, openLink, linkIndices, showLink, shownLinks, listLayers, groupLayers } from "./viewer.js";
 import LayerVisibility from "./LayerVisibility.jsx";
-import { initiallyShown, readProject, readProjects, saveProject, withDocumentParty, withDocumentRevision, withPlacement, withPlatform, withReports } from "./project.js";
-import { Extensions, readExtensions, BUILT_IN } from "./extensions.jsx";
-import ProjectInfo from "./ProjectInfo.jsx";
+import { initiallyShown, projectOf, readProjects, revisionLetter, withDocument, withDocumentRevision, withKnownFile, withModel, withModelVersion, withPlacement, withPlatform, withReports, withSession, withVersionStatus } from "./project.js";
+import { projectKeeper } from "./keeper.js";
+import { conflictText } from "./merge.js";
+import { newHistory } from "./history.js";
+import { activeDraft, unsavedDrafts, useDrafts } from "./useDraft.jsx";
+import { peopleOf, serverOf } from "./server.js";
+import { werkplek } from "./werkplek.js";
+import Compare from "./Compare.jsx";
+import { apart, sideBySide } from "./compare.js";
+import Note from "./Note.jsx";
+import PaneEdge from "./PaneEdge.jsx";
+import { BUILT_IN, readBuiltIn, readOwn } from "./extensions.jsx";
+import { Safe, Wait, later, readAhead } from "./Later.jsx";
 import { useSupercloud } from "./Supercloud.jsx";
-import Communication from "./Communication.jsx";
-import Reports from "./Reports.jsx";
-import Procedures from "./Procedures.jsx";
 import Drawings from "./Drawings.jsx";
-import Analysis from "./Analysis.jsx";
 import BcfReports from "./Bcf.jsx";
 import Remarks from "./Remarks.jsx";
 import { PLANNER_STUDIO, PLANNING_FILE, plannerCsv, plannerStorage } from "./planner.js";
-import { tasksOf } from "./extensions/planning4d/planning.js";
-import Schedules from "./Schedules.jsx";
 import Views2d, { NO_DRAWING } from "./Views2d.jsx";
 import { readIssues } from "./remarks.js";
 import ModelProperties from "./ModelProperties.jsx";
 import { withModelGit, readSurfacePatterns } from "./project.js";
-import PdfStudio, { opensInPdfStudio } from "./PdfStudio.jsx";
-import { useStored, ROLES, PARTIES, DEFAULT_USERS, DEFAULT_CHECKS, STATUS, atLeast } from "./store.js";
-import Admin from "./Admin.jsx";
+import { useStored, ROLES, PARTIES, DEFAULT_USERS, DEFAULT_CHECKS, STATUS, statusName, atLeast } from "./store.js";
 import WorkViews, { NO_FILTERS } from "./WorkViews.jsx";
-import { PILE_PLAN_STUDIO, download, loadPoints, subsurface } from "./PilePlan.js";
-import Checking from "./Checking.jsx";
-import Ifcx from "./Ifcx.jsx";
+import { PILE_PLAN_STUDIO, loadPoints, subsurface } from "./PilePlan.js";
+import { download, freeName, opensInPdfStudio, pickedFile, putFile } from "./files.js";
 import Cpt, { cptOf, layerOf, cptFromModel, CptList, CptViewer } from "./Cpt.jsx";
 import Ribbon, { RibbonTarget, Group, Large, Small, Tick, Column, Icon } from "./Ribbon.jsx";
 
@@ -34,6 +35,20 @@ import Ribbon, { RibbonTarget, Group, Large, Small, Tick, Column, Icon } from ".
 // models, in groups: several can show together (ours, the architect's, a supplier's), each with
 // its party, its versions and their status; under them the views. In the middle the models in
 // the viewer of the suite; on the right what the selected element is and what shows of each model.
+
+// the pages under the other tabs and the PDF tool: read when they are first opened
+const Communication = later("Communication", () => import("./Communication.jsx"));
+const Reports = later("Reports", () => import("./Reports.jsx"));
+const Procedures = later("Procedures", () => import("./Procedures.jsx"));
+const ProjectInfo = later("Project", () => import("./ProjectInfo.jsx"));
+const Schedules = later("Schedules", () => import("./Schedules.jsx"));
+const Checking = later("Checks", () => import("./Checking.jsx"));
+const Ifcx = later("IFCX", () => import("./Ifcx.jsx"));
+const Admin = later("Admin", () => import("./Admin.jsx"));
+const ServerUsers = later("Admin", () => import("./ServerUsers.jsx"));
+const Extensions = later("Extensions", () => import("./extensions.jsx").then((m) => ({ default: m.Extensions })));
+const PdfStudio = later("Open PDF Studio", () => import("./PdfStudio.jsx"));
+const Analysis = later("Analysis", () => import("./Analysis.jsx"));
 
 // The themes of the Blueprint (design 0.4).
 const THEMES = [["light", "Light"], ["dark", "Dark"], ["blueprint", "Blueprint"], ["high-contrast-dark", "High contrast dark"], ["high-contrast-light", "High contrast light"]];
@@ -48,9 +63,10 @@ const CALC_KINDS = [
   ["Voetplaat", "Base plates", "calc-unique"],
 ];
 const calcKind = (name) => CALC_KINDS.find(([word]) => (name.split(" | ")[2] ?? "").includes(word))?.[0];
-const nextLetter = (versions) => String.fromCharCode(65 + versions.length);
-const Dot = ({ status }) => <span className={`dot ${STATUS[status] ?? "concept"}`} title={status} />;
-const Status = ({ value }) => <span className={`status ${STATUS[value] ?? "concept"}`}>{value}</span>;
+// what an older version is known by in the view while it is compared
+const COMPARED = "compared:";
+const Dot = ({ status }) => <span className={`dot ${STATUS[status] ?? "concept"}`} title={statusName(status)} />;
+const Status = ({ value }) => <span className={`status ${STATUS[value] ?? "concept"}`}>{statusName(value)}</span>;
 
 export default function App() {
   const [projects, setProjects] = useState(null);
@@ -59,6 +75,11 @@ export default function App() {
   const [ribbonTarget, setRibbonTarget] = useState(null);
   const [formatTarget, setFormatTarget] = useState(null);
   const [page, setPage] = useState("model");
+  // the schedules stay in the page once they are opened, with the elements they read
+  const [schedulesOpened, setSchedulesOpened] = useState(false);
+  useEffect(() => {
+    if (page === "schedules") setSchedulesOpened(true);
+  }, [page]);
   const [discussion, setDiscussion] = useState({});
   const [viewerStarted, setViewerStarted] = useState(false);
   // A direct link to a discussion or an offer needs no site geometry.
@@ -72,6 +93,12 @@ export default function App() {
   };
   const [users, setUsers] = useStored("obp.users.en", DEFAULT_USERS);
   const [userId, setUserId] = useStored("obp.user", DEFAULT_USERS[0].id);
+  // who is signed in, where the platform's server has users; the levels above are a trial then
+  const [me, setMe] = useState(null);
+  useEffect(() => {
+    if (!werkplek) peopleOf().me().then(setMe).catch(() => {});
+  }, []);
+  const signOut = () => leaving(() => peopleOf().signOut().then(() => window.location.reload()).catch((e) => setNote(`You could not be signed out: ${e.message ?? e}`)));
   const [parties, setParties] = useStored("obp.parties.en", {});
   const [views, setViews] = useStored("obp.views", {});
   const [groups, setGroups] = useStored("obp.groups", {});
@@ -87,13 +114,15 @@ export default function App() {
     // the 3D view takes the background of the theme
     viewer.current?.run("set_display", { theme }).catch(() => {});
   }, [theme]);
-  const user = users.find((u) => u.id === userId) ?? users[0];
+  const user = me ?? users.find((u) => u.id === userId) ?? users[0];
   const role = user?.role ?? "kijker";
   const contributes = atLeast(role, "bijdrager");
 
   // of the project shown: which models show, the version of each, the one whose versions are open
   const [shown, setShown] = useState([]);
   const [versionOf, setVersionOf] = useState({});
+  // two versions of a model side by side, and what differs
+  const [comparison, setComparison] = useState(null);
   const [open, setOpen] = useState(null);
   const [restart, setRestart] = useState(0);
 
@@ -118,11 +147,21 @@ export default function App() {
   const [issueMarkers, setIssueMarkers] = useStored("obp.issue-markers", true);
   const markerToggle = <Tick label="Issue markers" checked={issueMarkers} onChange={setIssueMarkers} />;
   const [toCalc, setToCalc] = useState([]);
-  // the extensions the platform offers; a project names the ones it uses
-  const [extensions, setExtensions] = useState(BUILT_IN);
+  // the extensions the platform offers; a project names the ones it uses, and those are read
+  const [builtIn, setBuiltIn] = useState([]);
+  const [own, setOwn] = useState([]);
   useEffect(() => {
-    readExtensions().then(setExtensions);
+    readOwn().then(setOwn);
   }, []);
+  const wanted = page === "extensions" ? Object.keys(BUILT_IN) : project?.extensions ?? [];
+  useEffect(() => {
+    let live = true;
+    readBuiltIn(wanted).then((list) => live && setBuiltIn(list));
+    return () => {
+      live = false;
+    };
+  }, [wanted.join(" ")]);
+  const extensions = useMemo(() => [...builtIn, ...own], [builtIn, own]);
   // the place a model is being given, before it is saved: { [model id]: { x, y, z, turned } } as typed
   const [places, setPlaces] = useState({});
   // what is looked for in the project pane: the models, views, drawings and documents whose name has it
@@ -173,6 +212,20 @@ export default function App() {
   // the PDF of the project that is open in Open PDF Studio, over the page ({ url, label })
   const [pdf, setPdf] = useState(null);
   useEffect(() => setPdf(null), [projectId]);
+  // a tool beside the model that marks its title with a star has changes that are not saved: it
+  // does not close, nor make place for another, before that was said
+  const leaving = (then) => {
+    let changed = false;
+    try {
+      changed = document.querySelector(".tool-b iframe")?.contentDocument?.title.startsWith("*") ?? false;
+    } catch {
+      // a tool of another site says nothing of itself
+    }
+    if (!changed) return then();
+    return setNote({ text: `What was changed in ${pdf?.label ?? report?.label ?? "the tool beside the model"} is not saved yet.`, action: "Close it without saving", run: then });
+  };
+  const openPdf = (next) => (next?.url === pdf?.url && next?.page === pdf?.page ? undefined : leaving(() => setPdf(next)));
+  const openTool = (next) => leaving(() => setReport(next));
   // the document shown over the view: the report of a CPT ({ label, url })
   const [report, setReport] = useState(null);
   // what shows beside the models: the grid lines and their dimensions, the levels in 3D, the
@@ -195,13 +248,14 @@ export default function App() {
     // each is a project file of the suite (see project.js)
     readProjects("/projects")
       .catch(() => readProjects("sample"))
-      .then((list) => {
+      .then(({ projects: list, broken }) => {
         setProjects(list);
         const route = new URLSearchParams(location.search);
         const requested = list.find((p) => p.id === route.get("project"));
         pickProject(requested ?? list.find((p) => p.id === lastProject()) ?? list[0]);
         if (requested && route.get("tab") === "communication") setPage("communication");
         if (requested?.extensions.includes("options") && route.get("tab") === "options") setPage("ext:options:options");
+        if (broken.length) setNote(`Not every project could be read: ${broken.map((b) => `${b.name} (${b.reason})`).join(", ")}.`);
       })
       .catch((e) => setFailed(String(e.message ?? e)));
   }, []);
@@ -234,6 +288,16 @@ export default function App() {
     setShown(initiallyShown(p.models));
     setVersionOf({});
     setOpen(null);
+    // what was set for the models of the other project is not for these
+    setFilters(NO_FILTERS);
+    setOpacity({});
+    setPlaces({});
+    setToCalc([]);
+    setAnalysis(null);
+    setVisibility(false);
+    setNote(null);
+    // a document of the other project closes; a tool stays, with what is in it that is not saved
+    setReport((r) => (r?.tool ? r : null));
     setRestart((n) => n + 1);
   }
 
@@ -252,28 +316,110 @@ export default function App() {
     if (first && dash > 0 && short.slice(0, dash).toLowerCase().startsWith(first.toLowerCase())) short = short.slice(dash + 3);
     return short.trim() || name;
   };
-  // keeps the project file (where the server keeps files; else it is handed to the user) and shows it
-  const keep = async (file, update) => {
-    if (!project) return;
-    try {
-      await saveProject(project.file, file);
-    } catch {
-      const url = URL.createObjectURL(new Blob([JSON.stringify(file, null, 2)], { type: "application/json" }));
-      Object.assign(document.createElement("a"), { href: url, download: project.file.split("/").pop() }).click();
-      setTimeout(() => URL.revokeObjectURL(url), 500);
-    }
-    setProjects((all) => all.map((p) => (p.id === project.id ? (update ? update(p) : readProject(JSON.stringify(file), p.file)) : p)));
+  // the project files are kept one save after another, with what others changed (see keeper.js)
+  const keeper = useRef(null);
+  keeper.current ??= projectKeeper();
+  // the steps back and forward of the page, per project
+  const histories = useRef({});
+  const historyOf = (id) => (histories.current[id] ??= newHistory());
+  const [, stepped] = useReducer((n) => n + 1, 0);
+  const did = (id, label, undo, redo) => {
+    historyOf(id).did(label, undo, redo);
+    stepped();
   };
-  // the project and how it is kept, as they are now: for what outlives a turn of the page (the
+  const showKept = (address, kept) => setProjects((all) => all.map((p) => (p.file === address ? { ...withSession(projectOf(kept.file, p.file), p), unsaved: !kept.saved } : p)));
+  // writes a change of a project file, made from `base`; what the server refuses stays in the page
+  const write = async (address, base, file) => {
+    const kept = await keeper.current.keep(address, base, file);
+    showKept(address, kept);
+    if (!kept.saved) setNote({ text: `The project file is not saved: ${kept.reason}. The change stays in this page until it is closed, and goes along with the next save.`, action: "Download the project file", run: () => downloadProject(address) });
+    else if (kept.conflicts.length) setNote({ info: `Changed by someone else at the same time: ${conflictText(kept.conflicts, kept.file)}.` });
+    else if (kept.others) said("Someone else changed this project too: both changes are in it now.");
+    return kept.saved;
+  };
+  // the project file as it is in the page, handed to the user
+  const downloadProject = (address) => {
+    const file = keeper.current.head(address) ?? projects.find((p) => p.file === address)?.source;
+    if (file) download(address.split("/").pop(), JSON.stringify(file, null, 2), "application/json");
+  };
+  // how a project is kept: gives whether the server took it; one step to undo, named by `label`
+  const keepOf = (p) => async (file, { label = "the last change", undo = true, undoTo = p?.source } = {}) => {
+    if (!p) return false;
+    const base = p.source;
+    if (undo) did(p.id, label, () => write(p.file, file, undoTo), () => write(p.file, undoTo, file));
+    return write(p.file, base, file);
+  };
+  const keep = keepOf(project);
+  // the projects and how they are kept, as they are now: for what outlives a turn of the page (the
   // storage a tool beside the model saves through)
-  const now = useRef({ project: null, keep: null });
-  now.current = { project, keep };
+  const now = useRef({ projects: [], project: null, keepOf: null });
+  now.current = { projects: projects ?? [], project, keepOf, ready };
+  // what others changed shows when one comes back to the page
+  useEffect(() => {
+    let last = Date.now();
+    const look = async () => {
+      const { project: p } = now.current;
+      if (document.visibilityState !== "visible" || !p || Date.now() - last < 15000) return;
+      last = Date.now();
+      const found = await keeper.current.look(p.file, p.source);
+      if (found) showKept(p.file, { file: found.file, saved: !keeper.current.unsaved(p.file) });
+    };
+    window.addEventListener("focus", look);
+    document.addEventListener("visibilitychange", look);
+    return () => {
+      window.removeEventListener("focus", look);
+      document.removeEventListener("visibilitychange", look);
+    };
+  }, []);
+  // leaving the page with something that is not saved is asked first
+  useDrafts();
+  const drafts = unsavedDrafts(projectId ?? "");
+  const unsaved = Boolean(projects?.some((p) => p.unsaved)) || unsavedDrafts().length > 0;
+  useEffect(() => {
+    if (!unsaved) return undefined;
+    const ask = (e) => e.preventDefault();
+    window.addEventListener("beforeunload", ask);
+    return () => window.removeEventListener("beforeunload", ask);
+  }, [unsaved]);
+  // a sheet that is being changed goes first with undo and redo, then what was done on the page
+  const sheet = activeDraft();
+  const next = projectId ? historyOf(projectId).next() : { undo: null, redo: null };
+  const step = async (way) => {
+    const draft = activeDraft();
+    if (draft?.[way]) return draft[way]();
+    const label = projectId ? await historyOf(projectId)[way]() : null;
+    if (label) said(`${way === "undo" ? "Undone" : "Done again"}: ${label}.`);
+    stepped();
+  };
+  const keys = useRef(null);
+  keys.current = (e) => {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+    const key = e.key.toLowerCase();
+    const way = key === "z" ? (e.shiftKey ? "redo" : "undo") : key === "y" ? "redo" : null;
+    if (key === "s" && activeDraft()) {
+      e.preventDefault();
+      activeDraft().save();
+    }
+    // a field that is not of the sheet has the undo of its own text
+    const typing = e.target.closest?.("textarea, input:not([type=checkbox]):not([type=range]):not([type=radio]), [contenteditable]");
+    if (!way || (typing && !(activeDraft()?.[way] && typing.closest(".sheet")))) return;
+    e.preventDefault();
+    step(way);
+  };
+  useEffect(() => {
+    const press = (e) => keys.current(e);
+    window.addEventListener("keydown", press);
+    return () => window.removeEventListener("keydown", press);
+  }, []);
   // Open Planner Studio beside the model, on a planning of the project (or an empty one). It opens
   // and saves through the page; a planning it saves is a document of the project, and its tasks
   // are those of the 4D planning at once, with the links of the tasks that are still there.
-  const openPlanner = (fileUrl) => {
+  const openPlanner = (fileUrl) => leaving(() => startPlanner(fileUrl));
+  const startPlanner = (fileUrl) => {
     if (!project) return;
     const folder = project.file.replace(/[.]project[.]ifcx$/, "");
+    // the planner stays with the project it was opened for, also when the page goes to another
+    const ofPlanner = () => now.current.projects.find((p) => p.id === project.id);
     const nameOf = (url) => decodeURIComponent(String(url).split("/").pop());
     const planned = project.source.data.find((n) => n.attributes?.["o3v::project"])?.attributes?.["openaec::platform"]?.planning4d ?? { source: "", tasks: [] };
     // a 4D planning that is no file of the planner (a list of tasks of another program) is
@@ -281,7 +427,7 @@ export default function App() {
     const listed = planned.tasks.length > 0 && !/[.]ifc$/i.test(planned.source) ? { id: "4d:tasks", name: `${planned.source.replace(/[.][a-z0-9]+$/i, "") || "Planning"}.csv` } : null;
     const opened = listed ? planned.source : fileUrl ? nameOf(fileUrl) : "";
     const storage = plannerStorage({
-      files: async () => [...(listed ? [listed] : []), ...(now.current.project?.links ?? []).filter((l) => PLANNING_FILE.test(l.url)).map((l) => ({ id: l.url, name: nameOf(l.url) }))],
+      files: async () => [...(listed ? [listed] : []), ...(ofPlanner()?.links ?? []).filter((l) => PLANNING_FILE.test(l.url)).map((l) => ({ id: l.url, name: nameOf(l.url) }))],
       read: async (id) => {
         if (listed && id === listed.id) return new TextEncoder().encode(plannerCsv(planned.tasks));
         const answer = await fetch(id, { cache: "no-store" });
@@ -294,7 +440,7 @@ export default function App() {
         const url = id ?? `${folder}/${encodeURIComponent(clean)}`;
         const answer = await fetch(url, { method: "PUT", body: bytes });
         if (!answer.ok) throw new Error(`The project's folder does not take this file (HTTP ${answer.status}); save the planning as IFC.`);
-        const p = now.current.project;
+        const p = ofPlanner();
         const platform = p.source.data.find((n) => n.attributes?.["o3v::project"])?.attributes?.["openaec::platform"] ?? {};
         const patch = {};
         const path = `${folder.split("/").pop()}/${clean}`;
@@ -303,10 +449,11 @@ export default function App() {
         const planning = platform.planning4d ?? { source: "", tasks: [], links: {} };
         let tasks = [];
         if (/[.](ifc|csv)$/i.test(clean) && ["", clean, opened].includes(planning.source)) {
+          const { tasksOf } = await import("./extensions/planning4d/planning.js");
           tasks = tasksOf(clean, new TextDecoder().decode(bytes));
           if (tasks.length > 0) patch.planning4d = { source: clean, tasks, links: Object.fromEntries(Object.entries(planning.links ?? {}).filter(([no]) => tasks.some((t) => t.no === no))) };
         }
-        if (Object.keys(patch).length > 0) await now.current.keep(withPlatform(p.source, patch));
+        if (Object.keys(patch).length > 0 && !(await now.current.keepOf(p)(withPlatform(p.source, patch), { label: `${clean} in the project` }))) return url;
         said(`${clean} saved in the project${patch.planning4d ? `: ${tasks.length} tasks in the 4D planning` : ""}.`);
         return url;
       },
@@ -314,7 +461,7 @@ export default function App() {
     const first = listed?.id ?? fileUrl;
     window.openaecHost = { storage, ...(first ? { initialFileId: first } : {}) };
     setPdf(null);
-    setReport({ label: "Open Planner Studio", url: PLANNER_STUDIO, tool: "planner", key: `${first ?? "new"}/${Date.now()}` });
+    setReport({ label: `Open Planner Studio · ${project.name}`, url: PLANNER_STUDIO, tool: "planner", key: `${first ?? "new"}/${Date.now()}` });
     setPage("model");
   };
   // the page offers its storage only while the planner is open beside the model
@@ -328,7 +475,7 @@ export default function App() {
   };
   // a report and the elements of the models it is about (a calculation of a pile cap and that
   // pile cap): linked by the GlobalId of the element, shown from either side
-  const linkReport = async (reportId) => {
+  const linkToSelection = async (what) => {
     const ids = selection?.elements ?? [];
     const found = [];
     for (const id of ids.slice(0, 200)) {
@@ -336,36 +483,55 @@ export default function App() {
       const globalId = e?.properties?.GlobalId ?? e?.properties?.Id;
       if (globalId) found.push({ globalId: String(globalId), name: String(e.properties.Name ?? "") });
     }
-    if (found.length === 0) return setNote("The selected element has no GlobalId to link a report to.");
-    const reports = project.reports.map((r) => (r.id === reportId ? { ...r, elements: [...(r.elements ?? []).filter((x) => !found.some((f) => f.globalId === x.globalId)), ...found] } : r));
-    await keep(withReports(project.source, reports));
+    if (found.length === 0) return setNote("The selected element has no GlobalId to link anything to.");
+    const added = (elements = []) => [...elements.filter((x) => !found.some((f) => f.globalId === x.globalId)), ...found];
+    await keep(withElements(what, added), { label: `link ${what.title ?? what.label}` });
   };
-  const unlinkReport = (reportId, globalId) => keep(withReports(project.source, project.reports.map((r) => (r.id === reportId ? { ...r, elements: (r.elements ?? []).filter((x) => x.globalId !== globalId) } : r))));
-  const showElements = async (report) => {
+  // the project file with the elements of a report or of a document (what has a path as its name) changed
+  const withElements = (what, change) => (what.id
+    ? withReports(project.source, project.reports.map((r) => (r.id === what.id ? { ...r, elements: change(r.elements) } : r)))
+    : withDocument(project.source, what.path, { elements: change(what.elements) }));
+  const unlink = (what, globalId) => keep(withElements(what, (elements = []) => elements.filter((x) => x.globalId !== globalId)), { label: `take an element off ${what.title ?? what.label}` });
+  const showElements = async (what) => {
     const ids = [];
-    for (const e of report.elements ?? []) {
+    for (const e of what.elements ?? []) {
       const answer = await run("find_elements", { text: e.globalId, limit: 3 }).catch(() => null);
       ids.push(...(answer?.elements ?? []).map((x) => x.id));
     }
-    if (ids.length === 0) return setNote("The elements of this report are not in the models shown: switch on the model they are in.");
+    if (ids.length === 0) return setNote("The elements it is about are not in the models shown: switch on the model they are in.");
     setPage("model");
     await run("select", { ids });
     run("zoom_to", { target: "selection" });
   };
+  const openDocument = (d) => {
+    const latest = d.revisions.at(-1);
+    if (opensInPdfStudio(d.url)) openPdf(latest ? { url: latest.url, label: `${d.label} · rev ${latest.rev}` } : { url: d.url, label: d.label });
+    else window.open(d.url, "_blank", "noopener");
+  };
   const openReport = (r) => {
     const folder = project.file.slice(0, project.file.lastIndexOf("/") + 1);
     const url = r.path ? folder + r.path.split("/").map(encodeURIComponent).join("/") : null;
-    if (url && /[.]pdf$/i.test(r.path)) setPdf({ url, label: r.title });
+    if (url && /[.]pdf$/i.test(r.path)) openPdf({ url, label: r.title });
     else if (url) window.open(url, "_blank", "noopener");
   };
   const selectedGlobalId = selection?.properties?.GlobalId ?? selection?.properties?.Id;
-  const reportsOfSelection = selectedGlobalId ? (project?.reports ?? []).filter((r) => (r.elements ?? []).some((e) => e.globalId === String(selectedGlobalId))) : [];
+  // the reports and the documents about what is selected, and those that are not
+  const linkable = [...(project?.reports ?? []).map((r) => ({ what: r, key: r.id, title: r.title, about: [r.kind, r.program, r.status], open: () => openReport(r) })), ...(project?.links ?? []).map((d) => ({ what: d, key: d.path, title: d.label, about: ["Document", d.party, statusName(d.status)], open: () => openDocument(d) }))];
+  const isLinked = (l) => Boolean(selectedGlobalId) && (l.what.elements ?? []).some((e) => e.globalId === String(selectedGlobalId));
+  const linkedHere = linkable.filter(isLinked);
   // a model stands where the project file says: moved and turned about its zero point
   const place = (m, placement) => {
     if (!placement) return Promise.resolve();
     return Promise.all(linkIndices(loaded.current, m.id).map((model) =>
       run("place_model", { action: "set", model, moved: placement.moved, turned: placement.turned })
     )).catch((e) => setNote(String(e.message ?? e)));
+  };
+  // a model that is read again is drawn as see-through as it was set
+  const seeThrough = (m) => {
+    for (const [key, layer] of [[m.id, {}], [`ground:${m.id}`, { layer: "/ ifcgeo" }]]) {
+      if (opacity[key] === undefined) continue;
+      for (const model of linkIndices(loaded.current, m.id)) run("model_opacity", { model, opacity: opacity[key], ...layer });
+    }
   };
   const typed = (m) => places[m.id] ?? { x: String(m.placement?.moved?.[0] ?? 0), y: String(m.placement?.moved?.[1] ?? 0), z: String(m.placement?.moved?.[2] ?? 0), turned: String(m.placement?.turned ?? 0) };
   const placementOf = (m) => {
@@ -377,7 +543,7 @@ export default function App() {
     const read = ++layerRead.current;
     const [list, { models }] = await Promise.all([listLayers(link), link.run("list_models")]);
     if (viewer.current !== link || read !== layerRead.current) return;
-    if (models.length === loaded.current.length) setShown(shownLinks(loaded.current, models));
+    if (models.length === loaded.current.length) setShown(shownLinks(loaded.current, models).filter((id) => !id.startsWith(COMPARED)));
     setLayers(list);
     setInViewer(models);
   };
@@ -401,7 +567,7 @@ export default function App() {
   // a model whose file was made anew (the construction aids, the equipment of the site): the
   // copy the viewer holds is switched off and the new file added in its place, switched on
   const made = useRef(0);
-  const reloadModel = async (path) => {
+  const reloadModel = async (path, newest = false) => {
     await new Promise((r) => setTimeout(r, 60));
     const link = viewer.current;
     const m = (now.current.project?.models ?? []).find((x) => x.path === path);
@@ -412,10 +578,11 @@ export default function App() {
         await showLink(link, loaded.current, m.id, false);
         loaded.current = loaded.current.map((id) => (id === m.id ? `stale-${(made.current += 1)}` : id));
       }
-      const file = versionShown(m).file;
+      const { file } = newest ? m.versions[0] : versionShown(m);
       const indices = await openLink(link, `${file}${file.includes("?") ? "&" : "?"}made=${Date.now()}`, loaded.current.length);
       for (const index of indices) loaded.current[index] = m.id;
       await place(m, m.placement);
+      seeThrough(m);
       setShown((ids) => [...new Set([...ids, m.id])]);
       await refresh();
     } catch (e) {
@@ -440,6 +607,7 @@ export default function App() {
             if (viewer.current !== link) return;
             for (const index of indices) loaded.current[index] = m.id;
             await place(m, m.placement);
+            seeThrough(m);
           }
           if (viewer.current !== link) return;
           setShown((now) => on ? [...new Set([...now, m.id])] : now.filter((id) => id !== m.id));
@@ -465,6 +633,7 @@ export default function App() {
     setFileViews([]);
     setBoxed(false);
     loaded.current = [];
+    setComparison(null);
     if (!frame.current || !project) return;
     const link = connect(frame.current, {
       onReady: async () => {
@@ -491,20 +660,100 @@ export default function App() {
     };
   }, [projectId, restart, viewerStarted]);
 
+  // the older version comes into the view beside the one that shows, and what differs in colour
+  const compareWith = async (m, older) => {
+    const link = viewer.current;
+    if (!link) return;
+    if (comparison) await closeComparison();
+    if (!shown.includes(m.id)) await setModels([m], true);
+    const newer = loaded.current.indexOf(m.id);
+    if (viewer.current !== link || newer < 0) return;
+    setBusy(true);
+    const key = `${COMPARED}${m.id}/${older.version}`;
+    try {
+      // (a version that was compared before is still there, switched off)
+      if (loaded.current.includes(key)) await showLink(link, loaded.current, key, true);
+      else {
+        const indices = await openLink(link, older.file, loaded.current.length);
+        if (viewer.current !== link) return;
+        for (const index of indices) loaded.current[index] = key;
+      }
+      await place({ id: key }, m.placement);
+      const outcome = await sideBySide(link.run, loaded.current.indexOf(key), newer);
+      if (viewer.current !== link) return;
+      setComparison({ ...outcome, key, name: m.name, before: older.version, after: versionShown(m).version });
+      setOpen(null);
+      setPane("properties");
+    } catch (e) {
+      if (viewer.current !== link) return;
+      setNote(`The versions could not be compared: ${e.message ?? e}.`);
+      if (loaded.current.includes(key)) await showLink(link, loaded.current, key, false).catch(() => null);
+      await apart(link.run).catch(() => null);
+    }
+    await refreshLayers(link).catch(() => null);
+    if (viewer.current === link) setBusy(false);
+  };
+  const closeComparison = async () => {
+    const link = viewer.current;
+    const { key } = comparison;
+    setComparison(null);
+    if (!link) return;
+    try {
+      await showLink(link, loaded.current, key, false);
+      await apart(link.run);
+      await refreshLayers(link);
+    } catch (e) {
+      setNote(`The view could not be put back: ${e.message ?? e}.`);
+    }
+  };
+  const showDifference = async (e) => {
+    await run("select", { ids: [e.id] })?.catch(() => null);
+    run("zoom_to", { target: "selection" })?.catch(() => null);
+  };
+
   const pickVersion = (m, version) => {
     setVersionOf((v) => ({ ...v, [m.id]: version }));
     if (loaded.current.includes(m.id) && version !== versionShown(m).version) setRestart((n) => n + 1);
   };
 
-  // a model or a new version linked (a contributor's): the file stays in this session
-  const link = (modelId, file) => {
+  // a model or a new version linked (a contributor's): the file goes into the folder of the
+  // project and the project file names it, so everyone has it
+  const linkFile = async (m, file) => {
+    const p = project;
+    if (m && !m.path) return linkHere(m.id, file);
+    said(`${file.name} goes into the project (${(file.size / 1e6).toFixed(1)} MB)…`);
+    let put;
+    try {
+      put = await putFile(p, file.name, file);
+    } catch (e) {
+      linkHere(m?.id, file);
+      return setNote(`${file.name} is linked in this page only, until it is closed: ${e.message ?? e}.`);
+    }
+    // (the project as it is by now: a large file takes a while)
+    const after = now.current.projects.find((x) => x.id === p.id);
+    const base = withKnownFile(after.source, put.name);
+    const what = `${file.name.split(".").pop().toUpperCase()} · ${(file.size / 1e6).toFixed(1)} MB`;
+    const next = m ? withModelVersion(base, m.path, { path: put.path, date: new Date().toISOString().slice(0, 10), note: file.name }) : withModel(base, put.path, put.name.replace(/[.][^.]+$/, ""), what, "Unknown", file.name);
+    const kept = await now.current.keepOf(after)(next, { label: m ? `a new version of ${m.name}` : `link ${file.name}`, undoTo: base });
+    if (!kept) return;
+    said(m ? `${file.name} is the newest version of ${m.name}.` : `${file.name} is a model of the project.`);
+    if (now.current.project?.id !== p.id) return;
+    if (m) setVersionOf((v) => ({ ...v, [m.id]: undefined }));
+    if (checks.auto && /[.]ifc(zip)?$/i.test(put.name)) {
+      const begun = await serverOf(p)?.start(put.path).catch(() => null);
+      if (begun) said(`${file.name} is in the project; its check by rules has begun, see Procedures and checks.`);
+    }
+    if (now.current.ready && (!m || loaded.current.includes(m.id))) await reloadModel(m?.path ?? put.path, true);
+  };
+  // where the server keeps no files: linked in this session
+  const linkHere = (modelId, file) => {
     const url = URL.createObjectURL(file);
     const today = new Date().toISOString().slice(0, 10);
     setProjects((all) =>
       all.map((p) => {
         if (p.id !== projectId) return p;
         if (modelId) {
-          return { ...p, models: p.models.map((m) => (m.id === modelId ? { ...m, versions: [{ version: nextLetter(m.versions), date: today, status: "Draft", file: url, note: file.name }, ...m.versions] } : m)) };
+          return { ...p, models: p.models.map((m) => (m.id === modelId ? { ...m, versions: [{ version: revisionLetter(m.versions.length), date: today, status: "Draft", file: url, note: file.name }, ...m.versions] } : m)) };
         }
         return { ...p, models: [...p.models, { id: `new-${Date.now()}`, name: file.name, discipline: "Linked in this session", versions: [{ version: "A", date: today, status: "Draft", file: url, note: file.name }], links: [] }] };
       }),
@@ -516,15 +765,27 @@ export default function App() {
   };
 
   // the groups of the project's models, made and filled here
-  const editGroups = (change) => setGroups((all) => ({ ...all, [projectId]: change(all[projectId] ?? []) }));
-  const addGroup = () => editGroups((list) => [...list, { id: `g${Date.now()}`, name: `Group ${list.length + 1}`, models: [] }]);
-  const moveTo = (m, groupId) => editGroups((list) => list.map((g) => ({ ...g, models: g.id === groupId ? [...new Set([...g.models, m.id])] : g.models.filter((id) => id !== m.id) })));
+  // (a step to undo when it has a label)
+  const editGroups = (change, label) => {
+    const [id, before] = [projectId, projectGroups];
+    const after = change(before);
+    const put = (list) => () => setGroups((all) => ({ ...all, [id]: list }));
+    put(after)();
+    if (label) did(id, label, put(before), put(after));
+  };
+  const addGroup = () => editGroups((list) => [...list, { id: `g${Date.now()}`, name: `Group ${list.length + 1}`, models: [] }], "a new group");
+  const moveTo = (m, groupId) => editGroups((list) => list.map((g) => ({ ...g, models: g.id === groupId ? [...new Set([...g.models, m.id])] : g.models.filter((id) => id !== m.id) })), `the group of ${m.name}`);
 
   const properties = selection?.properties ? Object.entries(selection.properties).filter(([, value]) => !/^\s*[\[{]/.test(String(value))) : [];
   const count = selection?.elements?.length ?? 0;
   // the surface patterns of the project's materials go to the viewer once its models are in
   const surfacePatterns = useMemo(() => (project ? readSurfacePatterns(project.source) : {}), [project?.source]);
   const modelsIn = inViewer.map((m) => m.file).join("|");
+  // the other pages are read once the models show, so the first of them does not wait on them
+  const settled = Boolean(project) && (!viewerStarted || (ready && !busy));
+  useEffect(() => {
+    if (settled) readAhead();
+  }, [settled]);
   useEffect(() => {
     if (!ready || modelsIn === "") return setPatterned(null);
     const has = Object.keys(surfacePatterns).length > 0;
@@ -574,7 +835,7 @@ export default function App() {
   useEffect(() => {
     // a CPT shows its graph among its properties
     setPane((now) => (cpt || now === "cpt" ? "properties" : now));
-    if (!cpt) setReport(null);
+    if (!cpt) setReport((r) => (r?.tool ? r : null));
   }, [cpt?.id]);
   // a document of a model lies beside it: in the folder of the subsurface model shown
   const beside = (path) => {
@@ -608,7 +869,13 @@ export default function App() {
   const saveView = async () => {
     const state = await run("get_state").catch(() => null);
     if (!state?.camera) return;
-    setViews((all) => ({ ...all, [projectId]: [...ownViews, { name: `View ${ownViews.length + 1}`, eye: state.camera.eye, target: state.camera.target, by: user.name, filters }] }));
+    editViews([...ownViews, { name: freeName("View", ownViews.map((v) => v.name)), eye: state.camera.eye, target: state.camera.target, by: user.name, filters }], "a saved view");
+  };
+  const editViews = (after, label) => {
+    const [id, before] = [projectId, ownViews];
+    const put = (list) => () => setViews((all) => ({ ...all, [id]: list }));
+    put(after)();
+    did(id, label, put(before), put(after));
   };
   const layerGroups = useMemo(() => groupLayers(inViewer, layers).map(({ model, items }) => {
     const id = loaded.current[model.index];
@@ -718,7 +985,7 @@ export default function App() {
                   const value = Number(e.target.value);
                   setOpacity((o) => ({ ...o, [m.id]: value }));
                   for (const model of linkIndices(loaded.current, m.id)) {
-                    run("model_opacity", { model, opacity: value }).catch(() => {});
+                    run("model_opacity", { model, opacity: value })?.catch((err) => setNote(String(err.message ?? err)));
                   }
                 }}
                 aria-label={`How see-through ${m.name} is`}
@@ -739,7 +1006,7 @@ export default function App() {
                     const value = Number(e.target.value);
                     setOpacity((o) => ({ ...o, [`ground:${m.id}`]: value }));
                     for (const model of linkIndices(loaded.current, m.id)) {
-                      run("model_opacity", { model, opacity: value, layer: "/ ifcgeo" }).catch(() => {});
+                      run("model_opacity", { model, opacity: value, layer: "/ ifcgeo" })?.catch((err) => setNote(String(err.message ?? err)));
                     }
                   }}
                   aria-label={`How see-through the ground of ${m.name} is`}
@@ -750,7 +1017,7 @@ export default function App() {
             <h3>Versions ({m.versions.length})</h3>
             <ul className="versions">
               {m.versions.map((x) => (
-                <li key={x.version}>
+                <li key={x.version} className="with-compare">
                   <button className={x.version === v.version ? "version on" : "version"} disabled={!ready || busy} onClick={() => pickVersion(m, x.version)}>
                     <span className="letter">{x.version}</span>
                     <span className="what">
@@ -758,6 +1025,11 @@ export default function App() {
                     </span>
                     <Status value={x.status} />
                   </button>
+                  {x.version !== v.version && (
+                    <button className="version-compare" disabled={!ready || busy} onClick={() => compareWith(m, x)} title={`Shows version ${v.version} with what differs from version ${x.version} in colour`} aria-label={`Compare with version ${x.version}`}>
+                      Compare
+                    </button>
+                  )}
                 </li>
               ))}
             </ul>
@@ -780,7 +1052,7 @@ export default function App() {
                   onClick={async () => {
                     const placement = placementOf(m);
                     await place(m, placement);
-                    await keep(withPlacement(project.source, m.path, placement));
+                    await keep(withPlacement(project.source, m.path, placement), { label: `the place of ${m.name}` });
                     setPlaces((all) => ({ ...all, [m.id]: undefined }));
                   }}
                   title="Keeps this place in the project file"
@@ -792,7 +1064,7 @@ export default function App() {
             {contributes && (
               <label className="upload">
                 Link new version…
-                <input type="file" accept={FILES} onChange={(e) => e.target.files[0] && link(m.id, e.target.files[0])} />
+                <input type="file" accept={FILES} onChange={(e) => pickedFile(e, (file) => linkFile(m, file))} />
               </label>
             )}
           </div>
@@ -821,16 +1093,9 @@ export default function App() {
   // a second tool beside the model (a report, a CPT): the page is split in two, ribbon and all
   const split = Boolean(pdf && project) || (Boolean(report) && page === "model");
   const activeModel = project?.models.find((model) => model.id === open);
-  const saveModelGit = async (git) => {
-    const file = activeModel.path ? withModelGit(project.source, activeModel.path, git) : project.source;
-    // Keep session links and local versions intact when changing model metadata.
-    const update = (p) => ({
-      ...p, source: file,
-      models: p.models.map((m) => m.id === activeModel.id ? { ...m, git } : m),
-    });
-    if (activeModel.path) await keep(file, update);
-    else setProjects((all) => all.map((p) => p.id === project.id ? update(p) : p));
-  };
+  const saveModelGit = (git) => (activeModel.path
+    ? keep(withModelGit(project.source, activeModel.path, git), { label: "the version control of a model" })
+    : setProjects((all) => all.map((p) => (p.id === project.id ? { ...p, models: p.models.map((m) => (m.id === activeModel.id ? { ...m, git } : m)) } : p))));
 
   return (
     <>
@@ -840,6 +1105,16 @@ export default function App() {
             <Icon id="project.folder" />
           </span>
           <span className="titlebar-app">Open BIM Platform</span>
+          <div className="titlebar-quick-access">
+            {[["undo", "Undo", "Ctrl+Z"], ["redo", "Redo", "Ctrl+Y"]].map(([way, name, key]) => {
+              const what = sheet?.[way] ? "the last change on this sheet" : next[way];
+              return (
+                <button key={way} className="titlebar-quick-btn" disabled={!what} aria-label={name} title={what ? `${name}: ${what} (${key})` : `Nothing to ${way}`} onClick={() => step(way)}>
+                  <TreeIcon name={way} />
+                </button>
+              );
+            })}
+          </div>
         </div>
         <div className="titlebar-title">{project ? `${project.number} · ${project.name}` : ""}</div>
         <div className="titlebar-right">
@@ -852,15 +1127,22 @@ export default function App() {
               ))}
             </select>
           </label>
-          <label className="who" title={`${ROLES.find((r) => r.id === role)?.name}: the user of this proof`}>
-            <select value={user?.id} onChange={(e) => setUserId(e.target.value)} aria-label="User (proof)">
-              {users.map((u) => (
-                <option key={u.id} value={u.id}>
-                  {u.name}
-                </option>
-              ))}
-            </select>
-          </label>
+          {me ? (
+            <span className="who" title={ROLES.find((r) => r.id === role)?.may}>
+              {me.name} · {ROLES.find((r) => r.id === role)?.name}
+              <button onClick={signOut}>Sign out</button>
+            </span>
+          ) : (
+            <label className="who" title={`${ROLES.find((r) => r.id === role)?.name}: the user of this proof`}>
+              <select value={user?.id} onChange={(e) => setUserId(e.target.value)} aria-label="User (proof)">
+                {users.map((u) => (
+                  <option key={u.id} value={u.id}>
+                    {u.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
         </div>
       </div>
       <div className="workspace" ref={workspace}>
@@ -937,7 +1219,7 @@ export default function App() {
               ))}
             </Group>
             <Group name="Tools">
-              <Large icon="pile.columns" label="Pile plan" title="Opens Open Pile Plan Studio beside the model, with the load points, CPTs and foundation advice of this project to read into it" disabled={!project} onClick={() => setReport({ label: "Open Pile Plan Studio", url: PILE_PLAN_STUDIO, tool: "pileplan" })} />
+              <Large icon="pile.columns" label="Pile plan" title="Opens Open Pile Plan Studio beside the model, with the load points, CPTs and foundation advice of this project to read into it" disabled={!project} onClick={() => openTool({ label: "Open Pile Plan Studio", url: PILE_PLAN_STUDIO, tool: "pileplan" })} />
               {project?.extensions.includes("planning4d") && <Large icon="resource.level" label="Planner" title="Opens Open Planner Studio beside the model, on the planning of the 4D planning (an empty one without). What it saves goes into the project, and its tasks are those of the 4D planning at once." disabled={!project} onClick={() => openPlanner(planningUrl())} />}
             </Group>
             {optionsTab && (
@@ -965,7 +1247,7 @@ export default function App() {
             <Large icon="ifc.compare-files" label="Checks" title="The checks of the models: clashes and rules" on={page === "checking"} onClick={() => setPage("checking")} />
           </Group>
         )}
-        {page === "admin" && atLeast(role, "beheerder") && (
+        {page === "admin" && !me && atLeast(role, "beheerder") && (
           <Group name="Users">
             <Large icon="team.add" label="Add user" onClick={() => setUsers((all) => [...all, { id: `u${Date.now()}`, name: "New user", role: "kijker" }])} />
           </Group>
@@ -986,7 +1268,11 @@ export default function App() {
             {failed && <p className="error">The projects could not be loaded: {failed}</p>}
             <div className="tree-settings" hidden={!tree.settings}>
               <label className="project-pick">
-                <select value={projectId ?? ""} onChange={(e) => pickProject(projects.find((p) => p.id === e.target.value))} aria-label="Project">
+                <select value={projectId ?? ""} onChange={(e) => {
+                  const next = projects.find((p) => p.id === e.target.value);
+                  if (pdf) leaving(() => pickProject(next));
+                  else pickProject(next);
+                }} aria-label="Project">
                   {(projects ?? []).map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.number ? `${p.number} · ` : ""}
@@ -1043,7 +1329,7 @@ export default function App() {
                               )}
                               <span className="n">{members.length}</span>
                               {contributes && (
-                                <button className="x" title="Remove the group (its models stay)" onClick={() => editGroups((list) => list.filter((x) => x.id !== g.id))}>
+                                <button className="x" title="Remove the group (its models stay)" aria-label={`Remove the group ${g.name}`} onClick={() => editGroups((list) => list.filter((x) => x.id !== g.id), `remove the group ${g.name}`)}>
                                   ×
                                 </button>
                               )}
@@ -1071,7 +1357,7 @@ export default function App() {
                       <div className="tree-model-actions">
                         <label className="tree-link">
                           + Link model
-                          <input type="file" aria-label="Link model" accept={FILES} onChange={(e) => e.target.files[0] && link(null, e.target.files[0])} />
+                          <input type="file" aria-label="Link model" accept={FILES} onChange={(e) => pickedFile(e, (file) => linkFile(null, file))} />
                         </label>
                         <button className="bar-action" onClick={addGroup} title="Make a group to put models under">+ Group</button>
                       </div>
@@ -1108,7 +1394,7 @@ export default function App() {
                             {v.name}
                           </button>
                           <span className="by">{v.filters && v.filters.works.length + v.filters.parties.length + (v.filters.colour ? 1 : 0) > 0 ? "filtered · " : ""}{v.by}</span>
-                          <button className="x" title="Remove the view" onClick={() => setViews((all) => ({ ...all, [projectId]: ownViews.filter((_, i) => i !== k) }))}>
+                          <button className="x" title="Remove the view" aria-label={`Remove the view ${v.name}`} onClick={() => editViews(ownViews.filter((_, i) => i !== k), `remove the view ${v.name}`)}>
                             ×
                           </button>
                         </li>
@@ -1135,16 +1421,9 @@ export default function App() {
                       {project.reports.length === 0 && <li className="hint">No reports yet.</li>}
                       {project.reports.filter((r) => hit(r.title)).map((r) => (
                         <li key={r.id}>
-                          <a
-                            href="#"
-                            onClick={(e) => {
-                              e.preventDefault();
-                              openReport(r);
-                            }}
-                            title={[r.kind, r.program, r.status, r.date].filter(Boolean).join(" · ")}
-                          >
+                          <button className="link" disabled={!r.path} onClick={() => openReport(r)} title={[r.kind, r.program, r.status, r.date].filter(Boolean).join(" · ")}>
                             {r.title}
-                          </a>
+                          </button>
                           {(r.elements ?? []).length > 0 && (
                             <button className="in-pdf" onClick={() => showElements(r)} title="Shows the elements of the models this report is about">
                               3D
@@ -1155,29 +1434,30 @@ export default function App() {
                     </ul>
                   </>
                 )}
-                <BcfReports project={project} run={run} ready={ready && !busy} title={title("bcf", "BCF reports")} folded={closed("bcf")} filter={hit} onNote={setNote} onSaid={said} onShow={() => setPage("model")} />
-                <Drawings tree={tree} items={documents} onBox={setBoxed} project={project} run={run} ready={ready && !busy} session={`${projectId}/${restart}`} editable={contributes} keep={keep} onNote={setNote} onSaid={said} title={(count) => title("drawings", "Drawings in 3D", count)} folded={Boolean(closed("drawings"))} onPdf={setPdf} />
+                <BcfReports editable={contributes} keep={keep} project={project} run={run} ready={ready && !busy} title={title("bcf", "BCF reports")} folded={closed("bcf")} filter={hit} onNote={setNote} onSaid={said} onShow={() => setPage("model")} />
+                <Drawings tree={tree} items={documents} onBox={setBoxed} project={project} run={run} ready={ready && !busy} session={`${projectId}/${restart}`} editable={contributes} keep={keep} onNote={setNote} onSaid={said} title={(count) => title("drawings", "Drawings in 3D", count)} folded={Boolean(closed("drawings"))} onPdf={openPdf} />
                 {searching && modelHits + viewHits + sheetHits + reportHits + documents.length === 0 && <p className="hint" role="status">No results in this project.</p>}
                 {documents.length > 0 && (
-                  <Documents tree={tree} projectNumber={project.number} items={documents} selected={pdf?.url} onPdf={setPdf}
-                    onParty={contributes ? (path, party) => keep(withDocumentParty(project.source, path, party)) : null} />
+                  <Documents tree={tree} projectNumber={project.number} items={documents} selected={pdf?.url} onPdf={openPdf}
+                    onParty={contributes ? (path, party) => keep(withDocument(project.source, path, { party }), { label: "the party of a document" }) : null}
+                    onStatus={contributes ? (path, status) => keep(withDocument(project.source, path, { status }), { label: "the status of a document" }) : null} onShow={showElements} />
                 )}
               </>
             )}
           </div>
         </aside>
 
-        <div hidden={tree.narrow} className={dragging ? "pane-resize on" : "pane-resize"} onMouseDown={dragLeft} onDoubleClick={() => setLeftWidth(306)} title="Drag to make the project pane wider or narrower; double click for its own width" role="separator" aria-orientation="vertical" />
+        <PaneEdge hidden={tree.narrow} className={dragging ? "on" : ""} label="Width of the project pane" value={leftWidth} min={180} max={Math.max(306, Math.round(window.innerWidth * 0.6))} own={306} step={16} set={setLeftWidth} onMouseDown={dragLeft} />
         {/* while the edge is dragged the frames must not take the pointer */}
         {dragging && <div className="drag-shield" />}
         {/* the viewer stays in the page under the other tabs, so it keeps what it shows */}
         <main className="main-view view" hidden={page !== "model"}>
           {project && viewerStarted ? <iframe ref={frame} key={`${projectId}/${restart}`} src={VIEWER} title="Model" allow="fullscreen" /> : <div className="empty">Choose a project</div>}
           {visibility && (
-            <div className="visibility" role="dialog" aria-label="Visibility">
+            <div className="visibility" role="dialog" aria-label="Visibility" onKeyDown={(e) => e.key === "Escape" && setVisibility(false)}>
               <header>
                 <span>Visibility</span>
-                <button onClick={() => setVisibility(false)}>Close</button>
+                <button autoFocus onClick={() => setVisibility(false)}>Close</button>
               </header>
               <div className="visibility-body">
                 <section>
@@ -1219,55 +1499,50 @@ export default function App() {
               </div>
             </div>
           )}
-          {note && (
-            <div className={note.info ? "note info" : "note"} onClick={() => setNote(null)} title="Click to close">
-              {note.info ?? note}
-            </div>
-          )}
         </main>
 
         {page === "model" && (
           <aside className={`right-panel platform-right${pane === "properties" && !activeModel && cpt ? " wide" : ""}`}>
-            <nav className="tabs">
-              <button className={pane === "properties" ? "on" : ""} onClick={() => setPane("properties")}>
+            <nav className="tabs" aria-label="Beside the model">
+              <button aria-current={pane === "properties" || undefined} className={pane === "properties" ? "on" : ""} onClick={() => setPane("properties")}>
                 Properties
               </button>
-              <button className={pane === "visibility" ? "on" : ""} onClick={openVisibility}>
+              <button aria-current={pane === "visibility" || undefined} className={pane === "visibility" ? "on" : ""} onClick={openVisibility}>
                 Visibility
               </button>
-              <button className={pane === "filters" ? "on" : ""} onClick={() => setPane("filters")} title="What of the models shows: by kind of work and by party, and the colours of a value">
+              <button aria-current={pane === "filters" || undefined} className={pane === "filters" ? "on" : ""} onClick={() => setPane("filters")} title="What of the models shows: by kind of work and by party, and the colours of a value">
                 Filters{filters.works.length + filters.parties.length + (filters.colour ? 1 : 0) > 0 ? " •" : ""}
               </button>
-              <button className={pane === "remarks" ? "on" : ""} onClick={() => setPane("remarks")} title="What was written on the drawings and at places in the model, with the replies">
+              <button aria-current={pane === "remarks" || undefined} className={pane === "remarks" ? "on" : ""} onClick={() => setPane("remarks")} title="What was written on the drawings and at places in the model, with the replies">
                 Remarks{remarkCount > 0 ? ` (${remarkCount})` : ""}
               </button>
               {extensionPanes.map((p) => (
-                <button key={p.pane} className={pane === p.pane ? "on" : ""} onClick={() => setPane(p.pane)}>
+                <button key={p.pane} aria-current={pane === p.pane || undefined} className={pane === p.pane ? "on" : ""} onClick={() => setPane(p.pane)}>
                   {p.name}
                 </button>
               ))}
               {analysis && (
-                <button className={pane === "analysis" ? "on" : ""} onClick={() => setPane("analysis")}>
+                <button aria-current={pane === "analysis" || undefined} className={pane === "analysis" ? "on" : ""} onClick={() => setPane("analysis")}>
                   Analysis
                 </button>
               )}
               {toCalc.length > 0 && (
-                <button className={pane === "calc" ? "on" : ""} onClick={() => setPane("calc")}>
+                <button aria-current={pane === "calc" || undefined} className={pane === "calc" ? "on" : ""} onClick={() => setPane("calc")}>
                   To calculate ({toCalc.length})
                 </button>
               )}
             </nav>
             {/* the filters stay in the page under the other tabs, so they keep what they show */}
             <ul className="viewlist filters" hidden={pane !== "filters"}>
-              <WorkViews run={run} ready={ready && !busy} shown={inViewer.map((m) => m.file).join("|")} hit={hit} off={filters} setOff={setFilters} parties={Object.fromEntries((project?.models ?? []).filter((m) => shown.includes(m.id)).map((m) => [decodeURIComponent(versionShown(m).file.split("/").pop()), partyOf(m)]))} />
+              <WorkViews run={run} ready={ready && !busy && !comparison} shown={inViewer.map((m) => m.file).join("|")} hit={hit} onNote={setNote} off={filters} setOff={setFilters} parties={Object.fromEntries((project?.models ?? []).filter((m) => shown.includes(m.id)).map((m) => [decodeURIComponent(versionShown(m).file.split("/").pop()), partyOf(m)]))} />
             </ul>
             {/* the remarks stay in the page under the other tabs, so their pins stay in the 3D view */}
             {project && (
               <div hidden={pane !== "remarks"}>
-                <Remarks project={project} pins={issueMarkers} setPins={setIssueMarkers} editable={contributes} keep={keep} run={run} ready={ready && !busy} selection={selection} user={user?.name ?? ""} onPdf={setPdf} onNote={setNote} onSaid={said} />
+                <Remarks project={project} pins={issueMarkers} setPins={setIssueMarkers} editable={contributes} keep={keep} run={run} ready={ready && !busy} selection={selection} user={user?.name ?? ""} onPdf={openPdf} onNote={setNote} onSaid={said} />
               </div>
             )}
-            {extensionPanes.map((p) => pane === p.pane && project && <React.Fragment key={p.pane}>{p.render({ project, editable: contributes, keep, run, ready: ready && !busy, selection, reloadModel })}</React.Fragment>)}
+            {extensionPanes.map((p) => pane === p.pane && project && <Safe key={p.pane} name={p.name}>{p.render({ project, editable: contributes, keep, run, ready: ready && !busy, selection, reloadModel })}</Safe>)}
             {pane === "analysis" && analysis && <Analysis analysis={analysis} set={analyse} />}
             {pane === "calc" && (
               <div className="calc">
@@ -1304,11 +1579,13 @@ export default function App() {
                 })}
               </div>
             )}
+            {pane === "properties" && comparison && <Compare key={comparison.key} outcome={comparison} busy={busy} onShow={showDifference} onClose={closeComparison} />}
             {pane === "properties" &&
               (activeModel ? (
                 <ModelProperties key={activeModel.id} model={activeModel} version={versionShown(activeModel)}
                   party={partyOf(activeModel)} project={project} admin={atLeast(role, "beheerder")}
-                  contributes={contributes} onSave={saveModelGit} />
+                  contributes={contributes} onSave={saveModelGit}
+                  onStatus={activeModel.path ? (version, status) => keep(withVersionStatus(project.source, activeModel.path, version, status), { label: `the status of ${activeModel.name}` }) : null} />
               ) : count === 0 ? (
                 <>
                   <p className="hint">Click an element in the model to see what it is.</p>
@@ -1320,28 +1597,33 @@ export default function App() {
                     {count === 1 ? "1 element selected" : `${count} elements selected`}
                     {selection.layer ? ` · ${selection.layer}` : ""}
                   </p>
-                  {cpt && <Cpt cpt={cpt} onReport={(r) => setReport({ label: r.label, url: beside(r.path) })} onView={() => setReport({ label: `CPT ${cpt.name}`, cpt })} />}
-                  {(reportsOfSelection.length > 0 || (contributes && project?.reports.length > 0 && selectedGlobalId)) && (
+                  {cpt && <Cpt cpt={cpt} onReport={(r) => openTool({ label: r.label, url: beside(r.path) })} onView={() => openTool({ label: `CPT ${cpt.name}`, cpt })} />}
+                  {(linkedHere.length > 0 || (contributes && linkable.length > 0 && selectedGlobalId)) && (
                     <div className="el-reports">
-                      {reportsOfSelection.map((r) => (
-                        <div key={r.id} className="el-report">
-                          <button onClick={() => openReport(r)} title={[r.kind, r.program].filter(Boolean).join(" · ")}>
-                            {r.title}
+                      {linkedHere.map((l) => (
+                        <div key={l.key} className="el-report">
+                          <button onClick={l.open} title={l.about.filter(Boolean).join(" · ")}>
+                            {l.title}
                           </button>
+                          {l.about[2] && <Dot status={l.about[2]} />}
                           {contributes && (
-                            <button className="x" onClick={() => unlinkReport(r.id, String(selectedGlobalId))} title="Take this element off the report">
+                            <button className="x" onClick={() => unlink(l.what, String(selectedGlobalId))} title="Take this element off it" aria-label={`Take this element off ${l.title}`}>
                               ×
                             </button>
                           )}
                         </div>
                       ))}
-                      {contributes && project.reports.some((r) => !reportsOfSelection.includes(r)) && (
-                        <select value="" onChange={(e) => e.target.value && linkReport(e.target.value)} aria-label="Link a report or calculation to what is selected">
-                          <option value="">Link a report or calculation…</option>
-                          {project.reports.filter((r) => !reportsOfSelection.includes(r)).map((r) => (
-                            <option key={r.id} value={r.id}>
-                              {r.title}
-                            </option>
+                      {contributes && linkable.length > linkedHere.length && (
+                        <select value="" onChange={(e) => linkToSelection(linkable.find((l) => l.key === e.target.value).what)} aria-label="Link a report or document to what is selected">
+                          <option value="">Link a report or document…</option>
+                          {[["Reports", linkable.filter((l) => l.what.id)], ["Documents", linkable.filter((l) => !l.what.id)]].map(([name, list]) => (
+                            <optgroup key={name} label={name}>
+                              {list.filter((l) => !isLinked(l)).map((l) => (
+                                <option key={l.key} value={l.key}>
+                                  {l.title}
+                                </option>
+                              ))}
+                            </optgroup>
                           ))}
                         </select>
                       )}
@@ -1370,35 +1652,37 @@ export default function App() {
           <ProjectInfo
             project={project}
             editable={atLeast(role, "beheerder")}
-            onSaved={(file) => setProjects((all) => all.map((p) => (p.id === project.id ? readProject(JSON.stringify(file), p.file) : p)))}
+            keep={keep}
           />
         )}
         {page === "communication" && project && <Communication key={project.id} initial={discussion} project={project} sync={sync}
-          user={user?.name ?? ""} editable={contributes} keep={keep} openPdf={setPdf} />}
-        {extensionTab && project && extensionTab.render({ project, sync, editable: contributes, keep, run, role, discuss, openPdf: setPdf, openPlanner, reloadModel })}
-        {page === "extensions" && <Extensions project={project} extensions={extensions} editable={atLeast(role, "beheerder")} onInstall={(id, on) => keep(withPlatform(project.source, { extensions: on ? [...new Set([...project.extensions, id])] : project.extensions.filter((x) => x !== id) }))} />}
-        {page === "reports" && project && <Reports project={project} editable={contributes} keep={keep} onPdf={setPdf} onShow={showElements} />}
+          user={user?.name ?? ""} editable={contributes} keep={keep} openPdf={openPdf} />}
+        {extensionTab && project && <Safe key={page} name={extensionTab.name}>{extensionTab.render({ project, sync, editable: contributes, keep, run, role, discuss, openPdf, openPlanner, reloadModel })}</Safe>}
+        {!extensionTab && page.startsWith("ext:") && <Wait />}
+        {page === "extensions" && <Extensions project={project} extensions={extensions} editable={atLeast(role, "beheerder")} onInstall={(id, on) => keep(withPlatform(project.source, { extensions: on ? [...new Set([...project.extensions, id])] : project.extensions.filter((x) => x !== id) }), { label: on ? "install an extension" : "remove an extension" })} />}
+        {page === "reports" && project && <Reports project={project} editable={contributes} keep={keep} onPdf={openPdf} onShow={showElements} />}
         {page === "procedures" && project && <Procedures project={project} editable={contributes} keep={keep} />}
-        {project && <Schedules active={page === "schedules"} project={project} editable={contributes} keep={keep} run={run} ready={ready && !busy} shownModels={inViewer.filter((m) => m.visible !== false).map((m) => m.file).join("|")} onShow={() => setPage("model")} />}
+        {project && schedulesOpened && <Schedules active={page === "schedules"} project={project} editable={contributes} keep={keep} run={run} ready={ready && !busy} shownModels={inViewer.filter((m) => m.visible !== false).map((m) => m.file).join("|")} onShow={() => setPage("model")} />}
         {page === "ifcx" && <Ifcx key={project?.id} project={project} versionShown={versionShown} shortName={shortName} />}
-        {page === "checking" && <Checking project={project} role={role} checks={checks} setChecks={setChecks} partyOf={partyOf} run={run} ready={ready && !busy} keep={keep} onShow={() => setPage("model")} />}
-        {page === "admin" && atLeast(role, "beheerder") && <Admin users={users} setUsers={setUsers} current={user} />}
+        {page === "checking" && <Checking project={project} role={role} checks={checks} setChecks={setChecks} partyOf={partyOf} run={run} ready={ready && !busy} keep={keep} user={user?.name ?? ""} showElements={showElements} onShow={() => setPage("model")} />}
+        {page === "admin" && me && atLeast(role, "beheerder") && <ServerUsers me={me} onNote={setNote} />}
+        {page === "admin" && !me && atLeast(role, "beheerder") && <Admin users={users} setUsers={setUsers} current={user} onNote={setNote} />}
       </div>
       </RibbonTarget.Provider>
 
       </div>
       {split && (
         <>
-          <div className={dragging ? "pane-resize tool-split on" : "pane-resize tool-split"} onMouseDown={dragSplit} onDoubleClick={() => setSplitAt(50)} title="Drag to give the model or the other tool more of the page; double click for half each" role="separator" aria-orientation="vertical" />
+          <PaneEdge className={dragging ? "tool-split on" : "tool-split"} label="Place of the model beside the other tool" value={splitAt} min={20} max={85} own={50} step={2} unit="percent for the model" set={setSplitAt} onMouseDown={dragSplit} />
           <div className="tool-b">
             {pdf && project ? (
-              <PdfStudio key={pdf.url + "#" + (pdf.page || "")} file={pdf} files={project.links} editable={contributes} by={user.name} onRevision={(path, revision) => keep(withDocumentRevision(project.source, path, revision))} onClose={() => setPdf(null)} onNote={setNote} onSaid={said} />
+              <PdfStudio key={pdf.url + "#" + (pdf.page || "")} file={pdf} files={project.links} editable={contributes} by={user.name} onRevision={(path, revision) => keep(withDocumentRevision(project.source, path, revision), { label: "a revision of a document" })} onClose={() => leaving(() => setPdf(null))} onNote={setNote} onSaid={said} />
             ) : (
             <>
             <Ribbon tab="tool" onTab={() => {}} tabs={[{ id: "tool", name: report.label }]}>
               <Group name="Document">
                 {report.url && <Large icon="file.open" label="Open in a tab" onClick={() => window.open(report.url, "_blank", "noopener")} />}
-                <Large icon="ui.close" label="Close" title="Closes this tool; the model takes the whole page again" onClick={() => setReport(null)} />
+                <Large icon="ui.close" label="Close" title="Closes this tool; the model takes the whole page again" onClick={() => openTool(null)} />
               </Group>
               {report.tool === "pileplan" && (
                 <Group name="From this project">
@@ -1419,6 +1703,7 @@ export default function App() {
       {dragging && <div className="drag-shield" />}
       </div>
 
+      <Note note={note} onClose={() => setNote(null)} />
       <div className="status-bar">
         <div className="status-bar-left">
           <div className="status-item">
@@ -1436,6 +1721,12 @@ export default function App() {
           </div>
         </div>
         <div className="status-bar-right">
+          {(project?.unsaved || drafts.length > 0) && (
+            <div className="status-item unsaved" title={project?.unsaved ? "The server did not take the last changes of the project file: they are in this page until it is closed" : `Changed and not saved yet: ${drafts.join(", ")}`}>
+              <span className="status-item-label">Not saved{drafts.length > 0 ? `: ${drafts.join(", ")}` : ""}</span>
+              {project?.unsaved && <button onClick={() => downloadProject(project.file)}>Download the project file</button>}
+            </div>
+          )}
           <div className="status-item">
             <span className="status-item-label">{contributes && (page === "communication" || page === optionsTab?.page) ? "Project editing" : "View only"}</span>
           </div>

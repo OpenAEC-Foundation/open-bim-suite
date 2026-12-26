@@ -649,3 +649,73 @@ fn the_label_types_of_a_drawing_set_of_the_library_become_the_documents() {
     let said = said(&app, &plan);
     assert!(said[0].0.contains(" d= ") && said[0].0.chars().last().is_some_and(|c| c.is_ascii_digit()), "{said:?}");
 }
+
+/// Two rooms of 4 × 4 m beside each other, and a floor plan of their level.
+fn two_rooms() -> (App, String) {
+    let mut app = super::modeller_lib::modelling();
+    app.modeller.in_modeller = true;
+    for run in [&[(0.0, 0.0), (8.0, 0.0), (8.0, 4.0), (0.0, 4.0), (0.0, 0.0)][..], &[(4.0, 0.0), (4.0, 4.0)][..]] {
+        app.set_model_tool(Some((ModelTool::Wall, "Wall")));
+        run.iter().for_each(|(x, y)| super::modeller_lib::click(&mut app, *x, *y));
+        app.set_model_tool(None);
+    }
+    let level = app.document.levels()[0].path.clone();
+    let plan = app.document.add_plan(&level).unwrap();
+    app.tag_plans();
+    app.keep_model_history();
+    (app, plan)
+}
+
+#[test]
+fn a_room_has_a_label_of_its_own_that_reads_its_name_and_area() {
+    let (mut app, plan) = two_rooms();
+    let texts = |app: &App| said(app, &plan).into_iter().map(|(t, _)| t).collect::<Vec<_>>();
+    assert_eq!(texts(&app), ["Space 1", "14.44 m²", "Space 2", "14.44 m²"]);
+    let view: Arc<str> = plan.as_str().into();
+    let _ = app.update(Message::LabelTool(Some(false)));
+    let _ = app.update(Message::LabelType("Profile".into()));
+    let _ = app.update(Message::LabelAt(view.clone(), [1.0, 1.0]));
+    // a profile says nothing of a room: it gets the label for rooms, in place of the plan's own text
+    assert_eq!(app.document.view_labels(&plan).iter().map(|l| l.ty.as_str()).collect::<Vec<_>>(), [LabelType::ROOM]);
+    assert_eq!(texts(&app), ["Space 2", "14.44 m²", "Space 1\n14.44 m²"]);
+    // the same room again: it has one
+    let _ = app.update(Message::LabelAt(view.clone(), [3.0, 3.0]));
+    assert_eq!(app.document.view_labels(&plan).len(), 1);
+    // every room of the plan at once, in one step
+    let _ = app.update(Message::LabelTool(Some(true)));
+    let _ = app.update(Message::LabelAt(view.clone(), [1.0, 1.0]));
+    assert_eq!(texts(&app), ["Space 1\n14.44 m²", "Space 2\n14.44 m²"]);
+    let _ = app.update(Message::Undo);
+    assert_eq!(app.document.view_labels(&plan).len(), 1);
+    let _ = app.update(Message::LabelTool(None));
+    // it is moved as any label, and a name typed in it is the room's
+    let at = said(&app, &plan)[2].1;
+    let _ = app.update(Message::MoveNote(view.clone(), 2, [at[0] + 0.5, at[1]]));
+    assert!((said(&app, &plan)[2].1[0] - at[0] - 0.5).abs() < 1e-9);
+    assert_eq!(app.label_values(&plan, 0), [(LabelField::Name, "Space 1".to_string())]);
+    let _ = app.update(Message::ChangeLabel(view.clone(), 0, crate::app::LabelChange::Value(LabelField::Name, "Kitchen".into())));
+    assert_eq!(app.spaces()[0].name, "Kitchen");
+    assert_eq!(texts(&app)[2], "Kitchen\n14.44 m²");
+    // it follows the walls: the one between the rooms a metre to the right
+    app.transform_elements(&[ElementId(5)], &Map::Shift(DVec3::new(1.0, 0.0, 0.0)), false);
+    assert_eq!(texts(&app)[2], "Kitchen\n18.24 m²");
+    // taken off, the plan says the room itself again
+    let _ = app.update(Message::ChangeLabel(view, 0, crate::app::LabelChange::Remove));
+    assert_eq!(texts(&app)[..2], ["Kitchen", "18.24 m²"]);
+}
+
+#[test]
+fn a_text_of_a_room_stays_where_it_was_dragged_when_the_room_gets_a_name_another_has_too() {
+    let (mut app, plan) = two_rooms();
+    let view: Arc<str> = plan.as_str().into();
+    let of = |app: &App, k: usize| said(app, &plan)[k].1;
+    let (first, second) = (of(&app, 0), of(&app, 2));
+    let _ = app.update(Message::MoveNote(view.clone(), 2, [second[0] + 0.5, second[1] + 1.0]));
+    app.name_space(0, "Bedroom");
+    app.name_space(1, "Bedroom");
+    assert_eq!(said(&app, &plan).iter().map(|(t, _)| t.as_str()).step_by(2).collect::<Vec<_>>(), ["Bedroom", "Bedroom"]);
+    assert_eq!(of(&app, 0), first, "the other room's stays in place");
+    assert_eq!(of(&app, 2), [second[0] + 0.5, second[1] + 1.0]);
+    let _ = app.update(Message::MoveNote(view, 0, [first[0] - 0.5, first[1]]));
+    assert_eq!(of(&app, 2), [second[0] + 0.5, second[1] + 1.0], "each has a place of its own");
+}

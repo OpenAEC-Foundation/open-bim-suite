@@ -25,8 +25,11 @@ choices with a sliding thumb (`src/design/choice.rs`, `choice_bar` in `widgets.r
 side panel and a choice among a few settings), the title over a group of rows (`section_title`) and
 a slider that says what it sets (`slider_named`), a row of a list that a click picks (`list_row`, and `row_style` for a row that holds more than words), the
 style of a small button that stays on (`chip_style`), a text
-field that sends at Enter (`text_field_submit`), and a button that copies its label as the text field
-does.
+field that sends at Enter (`text_field_submit`), a button that copies its label as the text field
+does, the rows of a side panel (`src/design/rows.rs`: `value_row`, `control_row`, `select_row`,
+`text_row`, `slider_row`, `toggle_chip`, `content_row`, `entry_row`, `expander`, `fold_button`, `note` and `empty_note`), and controls whose name stands
+beside them rather than in them (`button_named`, `text_field_named`, `select_of`). The tick, the
+switch and the property row copy their label, and `glyph` also colours a source drawn in black.
 Licenses: see `openaec-ui/LICENSE.md` and `openaec-ui/NOTICE.md`.
 
 `vertex/` holds the Vertex BD / BTL reader as compiled shared libraries (`vertex.dll`,

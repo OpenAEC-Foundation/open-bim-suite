@@ -475,7 +475,7 @@ pub fn described(element: &Element, grid: &bim_core::TileGrid, levels: &[(String
         Shape::Linear(l) => {
             type_name = l.profile.name();
             props.push(("Profile".into(), type_name.clone()));
-            props.push(("Length".into(), format!("{:.3} m", (l.end - l.start).length())));
+            props.push(("Length".into(), crate::document::metres_text((l.end - l.start).length(), 3)));
             if let Some(top) = crate::structure::top_of_steel(element) {
                 props.push(("TopOfSteel".into(), crate::document::level_text(top)));
             }
@@ -485,15 +485,15 @@ pub fn described(element: &Element, grid: &bim_core::TileGrid, levels: &[(String
                 type_name = library.name(&b.id, lang).unwrap_or_default();
                 code = b.code.clone().unwrap_or_default();
             }
-            props.push(("Thickness".into(), format!("{:.3} m", p.total_thickness())));
+            props.push(("Thickness".into(), crate::document::metres_text(p.total_thickness(), 3)));
         }
         Shape::System(s) => {
             if let Some(t) = s.system_type.as_ref().and_then(|t| library.system_type(&t.id)) {
                 type_name = library.system_name(&t.id, lang).unwrap_or_default();
                 code = t.nlsfb();
             }
-            props.push(("Thickness".into(), format!("{:.3} m", s.thickness())));
-            props.push(("Length".into(), format!("{:.3} m", s.start.distance(s.end))));
+            props.push(("Thickness".into(), crate::document::metres_text(s.thickness(), 3)));
+            props.push(("Length".into(), crate::document::metres_text(s.start.distance(s.end), 3)));
             props.push(("LoadBearing".into(), s.group().carries().to_string()));
             props.push(("Building system".into(), s.group().name(bim_library::Lang::En).into()));
         }
@@ -661,6 +661,11 @@ pub impl App {
     fn label_values_impl(&self, view: &str, index: usize) -> Vec<(LabelField, String)> {
         let types = self.document.label_types();
         let Some(label) = self.document.view_labels(view).get(index).filter(|l| l.read.is_none()) else { return Vec::new() };
+        if label.room.is_some() {
+            let Some(room) = self.room_labelled(view, index).and_then(|k| crate::spaces::SpacesExt::spaces(self).into_iter().nth(k)) else { return Vec::new() };
+            let named = types.iter().any(|t| t.name == label.ty && t.fields.contains(&LabelField::Name));
+            return if named { vec![(LabelField::Name, room.name)] } else { Vec::new() };
+        }
         let (Some(element), Some(ty)) = (self.modeller.model.get(ElementId(label.element)), types.iter().find(|t| t.name == label.ty)) else { return Vec::new() };
         let typed = |f: &&LabelField| matches!(f, LabelField::Name | LabelField::Height | LabelField::Grade | LabelField::Mark);
         ty.fields.iter().filter(typed).filter_map(|f| Some((f.clone(), field_value(element, f.clone(), &[], &self.modeller.model.grid)?))).collect()
@@ -716,6 +721,11 @@ pub impl App {
     fn edit_label_value(&mut self, view: &str, index: usize, field: LabelField, typed: String) -> bool {
         use crate::ext::modeller::*;
         use crate::app::kinds::modeller::element_props::ElementField;
+        if self.document.view_labels(view).get(index).is_some_and(|l| l.room.is_some()) {
+            let Some(k) = self.room_labelled(view, index).filter(|_| field == LabelField::Name) else { return false };
+            crate::spaces::SpacesExt::name_space(self, k, &typed);
+            return true;
+        }
         let Some(id) = self.document.view_labels(view).get(index).map(|l| ElementId(l.element)) else { return false };
         let element = match field {
             LabelField::Name => ElementField::Name,
@@ -749,7 +759,7 @@ pub impl App {
             };
             (off <= reach).then_some((id, (off, !cut, large)))
         }).min_by(|(_, a), (_, b)| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.total_cmp(&b.2)));
-        // no modelled element there: an element of a model that was read
+        // no modelled element there: an element of a model that was read, or the room it is in
         let Some((id, _)) = near else { return self.label_read_at(view, q, all) };
         let ty = if self.label_type.is_empty() { self.document.label_types().first().map(|t| t.name.clone()).unwrap_or_default() } else { self.label_type.clone() };
         if all {
@@ -759,10 +769,42 @@ pub impl App {
         }
     }
 
+    /// The rooms on the level of floor plan `view`; none on another view.
+    fn rooms_on(&self, view: &str) -> Vec<crate::spaces::Space> {
+        let Some(plan) = self.document.plan(view) else { return Vec::new() };
+        crate::spaces::SpacesExt::spaces(self).into_iter().filter(|s| s.on(&plan.level)).collect()
+    }
+
+    /// The room that label `index` of view `view` is of: its place among all the rooms.
+    fn room_labelled(&self, view: &str, index: usize) -> Option<usize> {
+        let at = DVec2::from(self.document.view_labels(view).get(index)?.room?);
+        let level = &self.document.plan(view)?.level;
+        crate::spaces::SpacesExt::spaces(self).iter().position(|s| s.on(level) && crate::spaces::inside(&s.outline, at))
+    }
+
+    /// Labels `rooms` on floor plan `view` with the type the label tool makes, or with the type
+    /// for rooms where that one says nothing of a room; how many had no such label yet.
+    fn label_rooms(&mut self, view: &str, rooms: &[crate::spaces::Space]) -> usize {
+        let chosen = self.document.label_type(&self.label_type);
+        let mut made = 0;
+        for room in rooms {
+            let ty = chosen.as_ref().filter(|t| !t.text(|f| room.says(f, None)).is_empty()).map_or(LabelType::ROOM, |t| t.name.as_str()).to_string();
+            let has = self.document.view_labels(view).iter().any(|l| l.ty == ty && l.room.is_some_and(|at| crate::spaces::inside(&room.outline, at)));
+            if !has && self.document.add_room_label(view, room.middle().to_array(), &ty) {
+                made += 1;
+            }
+        }
+        if made > 0 {
+            self.tag_plans();
+        }
+        made
+    }
+
     /// A click of the label tool on an element that was read from a file: the smallest element
     /// of the storey of floor plan `view` that covers `q` (seen from above) is labelled, in a
     /// section the smallest it shows there; or with `all` every element of its class in that
-    /// view. How many were labelled.
+    /// view. In a room with nothing smaller there the room is labelled, or every room of the
+    /// plan; on a modelled floor that floor. How many were labelled.
     fn label_read_at(&mut self, view: &str, q: [f64; 2], all: bool) -> usize {
         let Some(model) = self.model.clone() else { return 0 };
         let (Some(seen), Some(scale)) = (self.labels_seen(view), self.document.view_scale(view)) else { return 0 };
@@ -808,8 +850,21 @@ pub impl App {
         let at = glam::Vec2::new(q[0] as f32, q[1] as f32);
         let covers = |(min, max): &(glam::Vec3, glam::Vec3)| at.x >= min.x - reach && at.x <= max.x + reach && at.y >= min.y - reach && at.y <= max.y + reach;
         let area = |(min, max): &(glam::Vec3, glam::Vec3)| (max.x - min.x) * (max.y - min.y);
-        let Some(id) = boxes.iter().filter(|(_, b)| covers(b)).min_by(|a, b| area(a.1).total_cmp(&area(b.1)).then(a.0.cmp(b.0))).map(|(id, _)| *id) else { return 0 };
+        // (the bodies of the rooms are no elements: a room is labelled as a room)
+        let modelled = self.modeller.shown.and_then(|shown| self.models.iter().position(|m| m.model.id == shown)).map(|k| if self.models.len() == 1 { 0 } else { k as u32 });
+        let own = |id: u64| Some(model.element_key(id)).filter(|k| Some(k.model) == modelled).map(|k| k.source);
+        let is_room = |id: u64| own(id).is_some_and(|source| source >= crate::spaces::SPACE_IDS);
+        let hit = boxes.iter().filter(|(id, b)| covers(b) && !is_room(**id)).min_by(|a, b| area(a.1).total_cmp(&area(b.1)).then(a.0.cmp(b.0))).map(|(id, b)| (*id, area(b)));
+        let rooms = self.rooms_on(view);
+        if let Some(room) = rooms.iter().find(|r| crate::spaces::inside(&r.outline, DVec2::from(q))).filter(|r| hit.is_none_or(|(_, area)| r.area <= f64::from(area) * 1.01)) {
+            return if all { self.label_rooms(view, &rooms) } else { self.label_rooms(view, std::slice::from_ref(room)) };
+        }
+        let Some((id, _)) = hit else { return 0 };
         let ty = if self.label_type.is_empty() { self.document.label_types().first().map(|t| t.name.clone()).unwrap_or_default() } else { self.label_type.clone() };
+        // one the project holds itself (a floor clicked in its middle) is labelled as such
+        if let Some(source) = own(id).filter(|source| self.modeller.model.get(ElementId(*source)).is_some()) {
+            return if all { self.label_kind(view, ElementId(source), &ty) } else { usize::from(self.label_element(view, ElementId(source), &ty)) };
+        }
         let class_of = |id: u64| read_field_value(&model.element_props(id), [0.0; 3], LabelField::Class);
         let ids: Vec<u64> = if all {
             let class = class_of(id);
@@ -930,13 +985,23 @@ pub impl App {
         }
         let types = self.document.label_types();
         let marks = self.marks_said(self.document.view_labels(view), &types);
+        let rooms = if self.document.view_labels(view).iter().any(|l| l.room.is_some()) { self.rooms_on(view) } else { Vec::new() };
+        let level_name = self.document.plan(view).and_then(|p| levels.iter().find(|(path, _)| *path == p.level)).map(|(_, name)| name.as_str());
         // each label as it would stand with no nudge: its box, and whether the rules may move it
         let mut boxes: Vec<(Boxed, bool)> = Vec::new();
         for label in self.document.view_labels(view) {
             let Some(ty) = types.iter().find(|t| t.name == label.ty) else { boxes.push((Boxed { centre: DVec2::ZERO, half: DVec2::ZERO }, false)); continue };
-            let element = self.modeller.model.get(ElementId(label.element));
-            let text = element.map(|e| ty.text(|f| said_of(e, f, Said { model: &self.modeller.model, levels: &levels, library: &self.library }, &marks)));
-            let anchor = element.and_then(|e| seen.stand(&e.shape_in_project(&grid), ty));
+            let (text, anchor) = match label.room {
+                Some(at) => {
+                    let room = rooms.iter().find(|r| crate::spaces::inside(&r.outline, at));
+                    (room.map(|r| ty.text(|f| r.says(f, level_name))), room.map(|r| (r.middle(), None)))
+                }
+                None => {
+                    let element = self.modeller.model.get(ElementId(label.element));
+                    let text = element.map(|e| ty.text(|f| said_of(e, f, Said { model: &self.modeller.model, levels: &levels, library: &self.library }, &marks)));
+                    (text, element.and_then(|e| seen.stand(&e.shape_in_project(&grid), ty)))
+                }
+            };
             let mut bare = label.clone();
             bare.nudge = [0.0, 0.0];
             let (note, _) = draw_label(&bare, ty, text, anchor, scale, DVec2::ZERO);
@@ -1041,6 +1106,12 @@ pub impl App {
         let from = Said { model, levels: &levels, library: &self.library };
         let views: std::collections::BTreeSet<&str> = self.document.all_labels().map(|(view, _)| view).collect();
         let seen: std::collections::HashMap<String, Seen> = views.into_iter().filter_map(|view| Some((view.to_string(), self.labels_seen(view)?))).collect();
+        // the rooms of each plan that labels one, with the name of its level
+        let labelled: std::collections::BTreeSet<&str> = self.document.all_labels().filter(|(_, l)| l.room.is_some()).map(|(view, _)| view).collect();
+        let rooms: std::collections::HashMap<String, (Vec<crate::spaces::Space>, Option<String>)> = labelled.into_iter().map(|view| {
+            let level = self.document.plan(view).and_then(|p| levels.iter().find(|(path, _)| *path == p.level)).map(|(_, name)| name.clone());
+            (view.to_string(), (self.rooms_on(view), level))
+        }).collect();
         self.document.add_label_tags(|path, scale, labels| {
             let Some(seen) = seen.get(path) else { return LabelsSaid::default() };
             let (mut notes, mut lines, mut whose) = (Vec::new(), Vec::new(), Vec::new());
@@ -1072,12 +1143,16 @@ pub impl App {
                     of_read.push((index, text, middle, along));
                     continue;
                 }
-                let element = model.get(ElementId(label.element));
-                let text = element.map(|e| ty.text(|f| said_of(e, f, from, &marks)));
+                let room = label.room.and_then(|at| {
+                    let (rooms, level) = rooms.get(path)?;
+                    Some((rooms.iter().find(|r| crate::spaces::inside(&r.outline, at))?, level.as_deref()))
+                });
+                let element = if label.room.is_none() { model.get(ElementId(label.element)) } else { None };
+                let text = element.map(|e| ty.text(|f| said_of(e, f, from, &marks))).or_else(|| room.map(|(r, level)| ty.text(|f| r.says(f, level))));
                 if let Some(t) = text.as_ref().filter(|t| !t.is_empty()) {
                     label.last.clone_from(t);
                 }
-                let anchor = element.and_then(|e| seen.stand(&e.shape_in_project(&grid), ty));
+                let anchor = element.and_then(|e| seen.stand(&e.shape_in_project(&grid), ty)).or_else(|| room.map(|(r, _)| (r.middle(), None)));
                 label.stands = Stands(anchor.map(|(at, _)| at.to_array()));
                 let (note, mut drawn) = draw_label(label, ty, text, anchor, scale, DVec2::ZERO);
                 if note.is_some() {
@@ -1228,7 +1303,7 @@ mod tests {
     }
 
     fn label() -> Label {
-        Label { element: 1, read: None, ty: "T".into(), offset: [0.0, 0.0], angle: None, leader: None, tip: None, stands: Stands::default(), last: "B1".into(), rule: None, nudge: [0.0, 0.0] }
+        Label { element: 1, read: None, ty: "T".into(), offset: [0.0, 0.0], angle: None, leader: None, tip: None, stands: Stands::default(), room: None, last: "B1".into(), rule: None, nudge: [0.0, 0.0] }
     }
 
     #[test]

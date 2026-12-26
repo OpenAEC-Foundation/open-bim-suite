@@ -10,8 +10,8 @@
 //! chosen one, and sets the material's hatch under it: of a cut, of a face seen, the scale it is
 //! drawn from and what a smaller drawing shows (`bim_library::standard`).
 //!
-//! A material that a build-up, a linear type or a system type is made of is not removed. A
-//! material of another library is edited as a copy in the project, under the key it had.
+//! A material that a type of any kind is made of is not removed. A material of another library
+//! is edited as a copy in the project, under the key it had.
 //!
 //! The model takes a material's colour as it is. A material hatched as air is a cavity in the
 //! walls and slabs made of it: they follow when its hatch changes (see `type_follow`).
@@ -20,6 +20,8 @@ use crate::ext::library::*;
 use crate::{Category, Editor, Shelf};
 use crate::app::{App, Message, FONT_BOLD};
 use crate::theme::Palette;
+use bim_library::items::apart;
+use bim_library::link::LinkKind;
 use bim_library::{Below, DrawingStandard, HatchKind, HatchStandard, Lang, Library, LibraryError, Material, Names};
 use iced::widget::text::Wrapping;
 use openaec_ui::design::a11y::menu::pick_list;
@@ -57,11 +59,11 @@ pub fn props_of(library: &Library, key: &str) -> [String; 7] {
 /// The physics the fields say, with where they are from; why not when a field is no value.
 pub fn props_read(typed: &[String; 7]) -> Result<(bim_library::physics::Physics, bim_library::aspect::Origin), &'static str> {
     let number = |at: Prop| -> Result<Option<f64>, &'static str> {
-        let text = typed[at.at()].trim().replace(',', ".");
+        let text = typed[at.at()].trim();
         if text.is_empty() {
             return Ok(None);
         }
-        text.parse::<f64>().map(Some).map_err(|_| "a number")
+        crate::document::typed_number(text).map(Some).ok_or("a number")
     };
     let fire = Some(typed[Prop::Fire.at()].trim().to_string()).filter(|class| !class.is_empty());
     let physics = bim_library::physics::Physics { density: number(Prop::Density)?, conductivity: number(Prop::Conductivity)?, specific_heat: number(Prop::SpecificHeat)?, vapour_resistance: number(Prop::Vapour)?, fire_class: fire };
@@ -96,11 +98,11 @@ pub fn price_at(library: &Library, item: &str, unit: bim_library::cost::Unit) ->
 pub fn price_read(typed: &[String; 11], unit: bim_library::cost::Unit, verified: bool) -> Result<(bim_library::cost::Cost, bim_library::aspect::Origin), &'static str> {
     let text = |at: Price| typed[at.at()].trim().to_string();
     let number = |at: Price| -> Result<f64, &'static str> {
-        let text = text(at).replace(',', ".");
+        let text = text(at);
         if text.is_empty() {
             return Ok(0.0);
         }
-        text.parse::<f64>().map_err(|_| "a number")
+        crate::document::typed_number(&text).ok_or("a number")
     };
     let index = match (text(Price::IndexName), number(Price::IndexValue)?) {
         (name, value) if name.is_empty() && value == 0.0 => None,
@@ -220,57 +222,44 @@ pub fn change(library: &mut Library, key: &str, change: impl FnOnce(&mut Materia
 
 /// A key no material of the library has: "own-material-1".
 fn fresh_key(library: &Library) -> String {
-    (1..).map(|n| format!("own-material-{n}")).find(|key| library.material(key).is_none()).unwrap_or_default()
+    bim_library::first_free(1, |n| format!("own-material-{n}"), |key| library.material(key).is_some())
 }
 
 /// A material more, grey and with the general hatch, to be named; its key.
 pub fn add(library: &mut Library) -> Result<String, LibraryError> {
     let key = fresh_key(library);
-    library.add_material(Material::new(&key, Names::new("nieuw materiaal", "new material", "neues Material", "nouveau matériau"), HatchKind::Generic, [175, 182, 195]))?;
+    let names = apart(&Names::new("nieuw materiaal", "new material", "neues Material", "nouveau matériau"), library.materials.iter().map(|m| &m.names));
+    library.add_material(Material::new(&key, names, HatchKind::Generic, [175, 182, 195]))?;
     Ok(key)
 }
 
-/// A copy of material `key`, right after it, its names told apart by a 2; the copy's key.
+/// A copy of material `key`, right after it, its names told apart by a number, with what is
+/// known of it; the copy's key.
 pub fn duplicate(library: &mut Library, key: &str) -> Result<String, LibraryError> {
     let at = library.materials.iter().position(|m| m.key == key).ok_or(LibraryError::NoKey)?;
     let mut copy = library.materials[at].clone();
     copy.key = fresh_key(library);
-    for lang in Lang::ALL {
-        name_mut(&mut copy.names, lang).push_str(" 2");
-    }
+    copy.names = apart(&copy.names, library.materials.iter().map(|m| &m.names));
     let new = copy.key.clone();
     library.materials.insert(at + 1, copy);
+    library.copy_aspects(&bim_library::ifcx::material_path(key), &bim_library::ifcx::material_path(&new));
     Ok(new)
 }
 
 /// Material `key` of `from` in `library`, under the same key: the one it has, or a copy.
 pub fn copy(library: &mut Library, from: &Library, key: &str) -> Result<String, LibraryError> {
-    if library.material(key).is_none() {
-        library.add_material(from.material(key).ok_or(LibraryError::NoKey)?.clone())?;
+    if library.material(key).is_none() && from.material(key).is_none() {
+        return Err(LibraryError::NoKey);
     }
+    library.bring_material(from, key)?;
     Ok(key.to_string())
 }
 
-/// How many build-ups, linear types and system types of the library are made of material `key`.
-pub fn users(library: &Library, key: &str) -> [usize; 3] {
-    let rest: Vec<Material> = library.materials.iter().filter(|m| m.key != key).cloned().collect();
-    [
-        library.buildups.iter().filter(|b| b.layers.iter().any(|layer| layer.material == key)).count(),
-        library.linear_types.iter().filter(|t| t.material == key).count(),
-        // (a system names its materials in several places: it uses one it does not check without)
-        library.system_types.iter().filter(|t| t.check(&library.materials).is_ok() && t.check(&rest).is_err()).count(),
-    ]
-}
-
-/// Takes material `key` out of the library; refused, with how many types are made of it, while
-/// one is.
-pub fn remove(library: &mut Library, key: &str) -> Result<(), usize> {
-    let used: usize = users(library, key).iter().sum();
-    if used > 0 {
-        return Err(used);
-    }
-    library.materials.retain(|m| m.key != key);
-    Ok(())
+/// How many types of each kind of the library are made of material `key`, in the order of
+/// `LinkKind::ALL`: build-ups, linear types, systems, objects, connections, services and covers.
+pub fn users(library: &Library, key: &str) -> [usize; 7] {
+    let made = library.made_of(key);
+    LinkKind::ALL.map(|kind| made.iter().filter(|(of, _)| *of == kind).count())
 }
 
 /// The names a standard more starts with.
@@ -298,8 +287,8 @@ pub fn scale_of(typed: &str) -> Option<f64> {
     if typed.is_empty() {
         return Some(0.0);
     }
-    let number = typed.strip_prefix('1').map(str::trim_start).and_then(|rest| rest.strip_prefix(':')).unwrap_or(typed).trim().replace(',', ".");
-    number.parse::<f64>().ok().filter(|scale| scale.is_finite() && *scale >= 0.0)
+    let number = typed.strip_prefix('1').map(str::trim_start).and_then(|rest| rest.strip_prefix(':')).unwrap_or(typed);
+    crate::document::typed_number(number).filter(|scale| *scale >= 0.0)
 }
 
 /// A field of the right pane: its label, and beside it what sets it.
@@ -356,7 +345,7 @@ pub impl App {
             }
             MaterialMessage::Remove => {
                 if let Some(key) = &picked {
-                    match remove(&mut self.library, key) {
+                    match self.library.remove_material(key) {
                         Ok(()) => {
                             self.material_view = MaterialView::default();
                             changed = true;
@@ -485,7 +474,8 @@ pub impl App {
                     self.library.hatch_standards = bim_library::standard::starter();
                 }
                 let from = self.library.hatch_standard().map(|s| s.key.clone()).unwrap_or_default();
-                if let Ok(key) = self.library.copy_hatch_standard(&from, own_standard()) {
+                let names = apart(&own_standard(), self.library.hatch_standards.iter().map(|s| &s.names));
+                if let Ok(key) = self.library.copy_hatch_standard(&from, names) {
                     changed = self.library.choose_hatch_standard(&key);
                     (self.material_view.from, self.material_view.standard) = (None, None);
                 }
@@ -772,12 +762,8 @@ pub impl App {
             }
         }
         // what is made of it
-        let [buildups, linear, systems] = users(library, &m.key);
-        let made: Vec<String> = [(l.text("Opbouwen", "Build-ups"), buildups), (l.text("Staaftypen", "Linear types"), linear), (l.text("Systemen", "Systems"), systems)]
-            .into_iter()
-            .filter(|(_, count)| *count > 0)
-            .map(|(what, count)| format!("{what} {count}"))
-            .collect();
+        let kinds = [l.text("Opbouwen", "Build-ups"), l.text("Staaftypen", "Linear types"), l.text("Systemen", "Systems"), l.text("Objecten", "Objects"), l.text("Verbindingen", "Connections"), l.text("Installaties", "Services"), l.text("Isolatie en bekleding", "Insulation and lining")];
+        let made: Vec<String> = kinds.into_iter().zip(users(library, &m.key)).filter(|(_, count)| *count > 0).map(|(what, count)| format!("{what} {count}")).collect();
         let made = if made.is_empty() { l.text("geen type", "no type").to_string() } else { made.join(" · ") };
         fields = fields.push(labelled(p, l.text("Gebruikt door", "Used by"), text(made).size(12).color(p.text_secondary).wrapping(Wrapping::Word).into()));
         let act = |label: &'static str, message: MaterialMessage| button(text(label).size(12).color(p.text_secondary)).padding([3, 8]).style(move |_, s| p.row_button(s)).on_press(message);

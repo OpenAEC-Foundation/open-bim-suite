@@ -2,6 +2,82 @@
 //! selecting them.
 
 use super::*;
+use crate::app::kinds::remote::base::{Asked, Found, Listed, Ranges};
+
+/// The most questions whose answers are kept for their next page: a few clients at once.
+const QUESTIONS: usize = 4;
+
+/// The properties of a match, with the category it is found by.
+fn match_props(model: &Model, id: u64, listed: Listed) -> Vec<(String, String)> {
+    match listed {
+        Listed::Layer(l) => {
+            let mut props = model.element_props(id);
+            if !props.iter().any(|(k, _)| k == "category") {
+                props.push(("category".into(), model.layers[l as usize].name.clone()));
+            }
+            props
+        }
+        Listed::Structural(_) => model.structural_item(id).map(|item| structural_props(&item)).unwrap_or_default(),
+    }
+}
+
+fn structural_props(item: &crate::structural::StructuralItem) -> Vec<(String, String)> {
+    let mut props = item.props();
+    props.push(("category".into(), crate::structural::class_name(item.kind()).into()));
+    props
+}
+
+/// Gives `each` every element of `model` that fits `asked`, with its properties: elements with
+/// triangles (listed under their first layer), then structural objects drawn from their document
+/// (listed under their analysis model). How many it looked at.
+fn matches(model: &Model, asked: &Asked, each: &mut dyn FnMut(u64, Listed, Vec<(String, String)>)) -> usize {
+    let Asked { text, layer, conditions, sight } = asked;
+    let on = |list: &[bool], k: usize| list.get(k).copied().unwrap_or(true);
+    let drawn = element_layers(model);
+    let structural: Vec<crate::structural::StructuralItem> = if model.structural.is_empty() {
+        Vec::new()
+    } else {
+        model.structural_index.all(&model.structural).into_iter().filter(|item| !drawn.contains_key(&item.element)).collect()
+    };
+    let looked_at = drawn.len() + structural.len();
+    let passes = |id: u64, props: &[(String, String)]| {
+        let value = |key: &str| props.iter().find(|(k, _)| k.to_lowercase() == key).map(|(_, v)| v.to_lowercase());
+        conditions.iter().all(|(k, v)| value(k).is_some_and(|x| x == *v || x.contains(v.as_str())))
+            && (text.is_empty() || props.iter().any(|(_, v)| v.to_lowercase().contains(text)) || id.to_string() == *text)
+    };
+    for (id, layers) in drawn {
+        if !layer.is_empty() && !layers.iter().any(|&l| model.layers[l].name.to_lowercase().contains(layer)) {
+            continue;
+        }
+        if sight.as_ref().is_some_and(|(shown, _)| !layers.iter().any(|&l| on(shown, l))) {
+            continue;
+        }
+        let listed = Listed::Layer(layers[0] as u32);
+        let props = match_props(model, id, listed);
+        if passes(id, &props) {
+            each(id, listed, props);
+        }
+    }
+    for item in structural {
+        if !layer.is_empty() && !format!("structural: {}", item.doc().name.to_lowercase()).contains(layer) {
+            continue;
+        }
+        // (of the analysis models, those that are switched on)
+        if sight.as_ref().is_some_and(|(_, analysis)| !on(analysis, item.part.model as usize)) {
+            continue;
+        }
+        // a structural object's category is its class: test it before building properties
+        let class = crate::structural::class_name(item.kind());
+        if conditions.iter().any(|(k, v)| (k == "category" || k == "class") && !class.to_lowercase().contains(v.as_str())) {
+            continue;
+        }
+        let props = structural_props(&item);
+        if passes(item.element, &props) {
+            each(item.element, Listed::Structural(item.part_index), props);
+        }
+    }
+    looked_at
+}
 
 #[easy_ext::ext(RemoteElementsExt)]
 pub impl App {
@@ -9,88 +85,42 @@ pub impl App {
 
     fn find_elements(&self, a: &Value) -> Answer {
         let model = self.require_model()?;
+        // shown: only what is in sight, without the layers and the models that are switched off
+        let sight = flag(a, "shown").unwrap_or(false).then(|| (self.visible.clone(), self.structural_models_on(&model)));
         let text = a.get("text").and_then(Value::as_str).unwrap_or("").to_lowercase();
         let layer = a.get("layer").and_then(Value::as_str).unwrap_or("").to_lowercase();
         let conditions: Vec<(String, String)> = a
             .get("where")
             .and_then(Value::as_object)
-            .map(|o| o.iter().map(|(k, v)| (k.to_lowercase(), v.as_str().map_or_else(|| v.to_string(), str::to_string).to_lowercase())).collect())
+            .map(|o| o.iter().map(|(k, v)| (k.to_lowercase(), value_text(v).to_lowercase())).collect())
             .unwrap_or_default();
         let group_by = a.get("group_by").and_then(Value::as_str);
         // with details every element comes with all its properties and its bounds, a thousand at
         // a time: a whole model is read in a few calls instead of one call per element
-        let details = a.get("details").and_then(Value::as_bool).unwrap_or(false);
+        let details = flag(a, "details").unwrap_or(false);
         let (offset, limit) = page(a, 50, if details { 1000 } else { 100 });
-        // shown: only what is in sight, without the layers and the models that are switched off
-        let shown = a.get("shown").and_then(Value::as_bool).unwrap_or(false);
-        let in_sight = |l: usize| self.visible.get(l).copied().unwrap_or(true);
-
-        // elements with triangles (listed under their first layer), then structural objects
-        // drawn from their document (listed under their analysis model)
-        let drawn = element_layers(&model);
-        let structural: Vec<crate::structural::StructuralItem> = if model.structural.is_empty() {
-            Vec::new()
-        } else {
-            model.structural_index.all(&model.structural).into_iter().filter(|item| !drawn.contains_key(&item.element)).collect()
-        };
-        let passes = |id: u64, props: &[(String, String)]| {
-            let value = |key: &str| props.iter().find(|(k, _)| k.to_lowercase() == key).map(|(_, v)| v.to_lowercase());
-            conditions.iter().all(|(k, v)| value(k).is_some_and(|x| x == *v || x.contains(v.as_str())))
-                && (text.is_empty() || props.iter().any(|(_, v)| v.to_lowercase().contains(&text)) || id.to_string() == text)
-        };
-        let mut matches: Vec<(u64, Listed, Vec<(String, String)>)> = Vec::new();
-        for (id, layers) in drawn {
-            if !layer.is_empty() && !layers.iter().any(|&l| model.layers[l].name.to_lowercase().contains(&layer)) {
-                continue;
-            }
-            if shown && !layers.iter().any(|&l| in_sight(l)) {
-                continue;
-            }
-            let mut props = model.element_props(id);
-            if !props.iter().any(|(k, _)| k == "category") {
-                props.push(("category".into(), model.layers[layers[0]].name.clone()));
-            }
-            if passes(id, &props) {
-                matches.push((id, Listed::Layer(layers[0]), props));
-            }
-        }
-        // (of the analysis models, those that are switched on)
-        let analysis_on = shown.then(|| self.structural_models_on(&model));
-        for item in structural {
-            if !layer.is_empty() && !format!("structural: {}", item.doc().name.to_lowercase()).contains(&layer) {
-                continue;
-            }
-            if analysis_on.as_ref().is_some_and(|on| !on.get(item.part.model as usize).copied().unwrap_or(true)) {
-                continue;
-            }
-            // a structural object's category is its class: test it before building properties
-            let class = crate::structural::class_name(item.kind());
-            if conditions.iter().any(|(k, v)| (k == "category" || k == "class") && !class.to_lowercase().contains(v.as_str())) {
-                continue;
-            }
-            let mut props = item.props();
-            props.push(("category".into(), class.into()));
-            if passes(item.element, &props) {
-                matches.push((item.element, Listed::Structural(item.part_index as usize), props));
-            }
-        }
-        let total = matches.len();
+        let asked = Asked { text, layer, conditions, sight };
         if let Some(key) = group_by {
-            let mut groups: BTreeMap<String, usize> = BTreeMap::new();
-            for (_, _, props) in &matches {
+            let (mut total, mut groups) = (0, BTreeMap::<String, usize>::new());
+            matches(&model, &asked, &mut |_, _, props| {
                 let v = props.iter().find(|(k, _)| k.eq_ignore_ascii_case(key)).map_or("(none)".to_string(), |(_, v)| v.clone());
                 *groups.entry(v).or_default() += 1;
-            }
+                total += 1;
+            });
             return Ok(json!({ "total": total, "group_by": key, "groups": groups }));
         }
-        let shown: Vec<Value> = matches
-            .into_iter()
+        let found = self.found_for(&model, asked);
+        let ranges = details.then(|| self.ranges_in(&model));
+        let total = found.len();
+        let shown: Vec<Value> = found
+            .iter()
             .skip(offset)
             .take(limit)
-            .map(|(id, listed, props)| {
+            .map(|&(id, listed)| {
+                let props = match_props(&model, id, listed);
                 let (layer, structural) = match listed {
-                    Listed::Layer(l) => (model.layers[l].name.clone(), false),
-                    Listed::Structural(p) => (format!("Structural: {}", model.structural[p].doc.name), true),
+                    Listed::Layer(l) => (model.layers[l as usize].name.clone(), false),
+                    Listed::Structural(p) => (format!("Structural: {}", model.structural[p as usize].doc.name), true),
                 };
                 let keep = ["category", "family", "type", "name", "level", "class"];
                 let keep_structural = ["Class", "Number", "Name", "Kind", "Section", "Support"];
@@ -100,9 +130,9 @@ pub impl App {
                     .filter(|(k, _)| keep.contains(&k.as_str()) || (structural && keep_structural.contains(&k.as_str())))
                     .map(|(k, v)| (k, Value::String(v)))
                     .collect();
-                if details && !structural {
+                if let Some(ranges) = ranges.as_ref().filter(|_| !structural) {
                     let mut b = Bounds::empty();
-                    for t in self.element_triangles(&model, id) {
+                    for t in self.triangles_in(&model, ranges.get(&id).map(Vec::as_slice).unwrap_or_default()) {
                         for p in t {
                             b.extend(p.to_array());
                         }
@@ -115,6 +145,49 @@ pub impl App {
         Ok(json!({ "total": total, "offset": offset, "returned": shown.len(), "truncated": offset.saturating_add(shown.len()) < total, "elements": shown }))
     }
 
+    /// What is kept of `model`: nothing yet when it is another one than before.
+    fn kept_of(&self, model: &Arc<Model>) -> std::sync::MutexGuard<'_, Found> {
+        let mut kept = self.remote.found.lock().unwrap_or_else(|e| e.into_inner());
+        let this = Arc::downgrade(model);
+        if !kept.model.ptr_eq(&this) {
+            *kept = Found { model: this, looked_at: kept.looked_at, ..Found::default() };
+        }
+        kept
+    }
+
+    /// All that fits `asked`, in order: found once for all its pages.
+    fn found_for(&self, model: &Arc<Model>, asked: Asked) -> Arc<Vec<(u64, Listed)>> {
+        let mut kept = self.kept_of(model);
+        if let Some(k) = kept.lists.iter().position(|(before, _)| *before == asked) {
+            let again = kept.lists.remove(k);
+            kept.lists.push(again);
+        } else {
+            let mut all = Vec::new();
+            kept.looked_at += matches(model, &asked, &mut |id, listed, _| all.push((id, listed)));
+            if kept.lists.len() == QUESTIONS {
+                kept.lists.remove(0);
+            }
+            kept.lists.push((asked, Arc::new(all)));
+        }
+        kept.lists.last().expect("just put there").1.clone()
+    }
+
+    /// Where every element of `model` is drawn, looked up once for all of them.
+    fn ranges_in(&self, model: &Arc<Model>) -> Arc<Ranges> {
+        let mut kept = self.kept_of(model);
+        if let Some(ranges) = &kept.ranges {
+            return ranges.clone();
+        }
+        let mut ranges = Ranges::new();
+        for (l, layer) in model.layers.iter().enumerate() {
+            kept.looked_at += layer.elements.len();
+            for &(id, first, count) in &layer.elements {
+                ranges.entry(id).or_default().push((l, first, count));
+            }
+        }
+        kept.ranges.insert(Arc::new(ranges)).clone()
+    }
+
     /// Whether the elements of each pair really run through each other, from their triangles.
     fn clash_pairs(&self, a: &Value) -> Answer {
         let model = self.require_model()?;
@@ -122,13 +195,14 @@ pub impl App {
         if pairs.len() > 2000 {
             return Err("at most 2000 pairs at a time".into());
         }
+        let ranges = self.ranges_in(&model);
         let mut meshes: std::collections::HashMap<u64, Vec<clash::Triangle>> = std::collections::HashMap::new();
         let mut out = Vec::with_capacity(pairs.len());
         for pair in pairs {
             let ids = pair.as_array().filter(|p| p.len() == 2).and_then(|p| Some((id_of(&p[0])?, id_of(&p[1])?)));
             let Some((one, other)) = ids else { return Err(format!("not a pair of elements: {pair}")) };
             for id in [one, other] {
-                meshes.entry(id).or_insert_with(|| self.element_triangles(&model, id));
+                meshes.entry(id).or_insert_with(|| self.triangles_in(&model, ranges.get(&id).map(Vec::as_slice).unwrap_or_default()));
             }
             let met = clash::meeting(&meshes[&one], &meshes[&other]);
             out.push(clash::answer(crate::structural::id_json(one), crate::structural::id_json(other), met));
@@ -138,9 +212,14 @@ pub impl App {
 
     /// The triangles of an element in world space.
     fn element_triangles(&self, model: &Model, id: u64) -> Vec<[Vec3; 3]> {
+        self.triangles_in(model, &model.element_ranges(id))
+    }
+
+    /// The triangles of `ranges` in world space.
+    fn triangles_in(&self, model: &Model, ranges: &[(usize, u32, u32)]) -> Vec<[Vec3; 3]> {
         let mm = self.model_matrix();
         let mut out = Vec::new();
-        for (l, first, count) in model.element_ranges(id) {
+        for &(l, first, count) in ranges {
             let layer = &model.layers[l];
             let Some(tris) = layer.indices.get(first as usize..(first + count) as usize) else { continue };
             for t in tris.chunks_exact(3) {

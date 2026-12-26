@@ -25,6 +25,8 @@ use crate::app::type_follow::{use_note_asked, TypeRef};
 use crate::app::{App, Message, FONT_BOLD};
 use crate::theme::Palette;
 use bim_library::service::{BendStyle, Carrier, Joint, Section, ServiceType, Size, TeeStyle, TransitionStyle};
+use bim_library::items::apart;
+use bim_library::link::LinkKind;
 use bim_library::{Lang, Library, LibraryError};
 use iced::widget::text::Wrapping;
 use openaec_ui::design::a11y::menu::pick_list;
@@ -39,39 +41,36 @@ pub use crate::app::kinds::library::services::ServiceMessage;
 
 pub use crate::app::kinds::library::services::ServiceView;
 
-/// A material of `from` that `library` lacks, taken with a type that is of it.
-fn bring(library: &mut Library, from: &Library, key: &str) -> Result<(), LibraryError> {
-    match from.material(key).filter(|_| library.material(key).is_none()) {
-        Some(material) => library.add_material(material.clone()),
-        None => Ok(()),
-    }
-}
 
 /// A service type of `from` taken into `library`, with its material; its key. A type the
 /// library has is not taken twice.
 pub fn take(library: &mut Library, from: &Library, id: &str) -> Result<String, LibraryError> {
     let service = from.service_type(id).ok_or(LibraryError::NoKey)?.clone();
-    bring(library, from, &service.material)?;
+    library.bring_material(from, &service.material)?;
     library.add_service_type(service)?;
+    library.take_aspects(from, &LinkKind::Service.path(id), &LinkKind::Service.path(id));
     Ok(id.to_string())
 }
 
 /// A cover type of `from` taken into `library`, as a service type is.
 pub fn take_cover(library: &mut Library, from: &Library, id: &str) -> Result<String, LibraryError> {
     let cover = from.cover_type(id).ok_or(LibraryError::NoKey)?.clone();
-    bring(library, from, &cover.material)?;
+    library.bring_material(from, &cover.material)?;
     library.add_cover_type(cover)?;
+    library.take_aspects(from, &LinkKind::Cover.path(id), &LinkKind::Cover.path(id));
     Ok(id.to_string())
 }
 
 /// A copy of service type `id` beside it, under the first free key of the project's own
-/// ("project.service.1", and on); its key.
+/// ("project.service.1", and on), its names told apart; its key.
 pub fn copy(library: &mut Library, id: &str) -> Result<String, LibraryError> {
     let at = library.service_types.iter().position(|s| s.id == id).ok_or(LibraryError::NoKey)?;
     let mut service = library.service_types[at].clone();
-    service.id = (1..).map(|n| format!("project.service.{n}")).find(|key| library.service_type(key).is_none()).expect("a free key");
+    service.id = bim_library::first_free(1, |n| format!("project.service.{n}"), |key| library.service_type(key).is_some());
+    service.names = apart(&service.names, library.service_types.iter().map(|s| &s.names));
     let key = service.id.clone();
     library.service_types.insert(at + 1, service);
+    library.copy_aspects(&LinkKind::Service.path(id), &LinkKind::Service.path(&key));
     Ok(key)
 }
 
@@ -79,9 +78,11 @@ pub fn copy(library: &mut Library, id: &str) -> Result<String, LibraryError> {
 pub fn copy_cover(library: &mut Library, id: &str) -> Result<String, LibraryError> {
     let at = library.cover_types.iter().position(|c| c.id == id).ok_or(LibraryError::NoKey)?;
     let mut cover = library.cover_types[at].clone();
-    cover.id = (1..).map(|n| format!("project.cover.{n}")).find(|key| library.cover_type(key).is_none()).expect("a free key");
+    cover.id = bim_library::first_free(1, |n| format!("project.cover.{n}"), |key| library.cover_type(key).is_some());
+    cover.names = cover.names.map(|names| apart(&names, library.cover_types.iter().filter_map(|c| c.names.as_ref())));
     let key = cover.id.clone();
     library.cover_types.insert(at + 1, cover);
+    library.copy_aspects(&LinkKind::Cover.path(id), &LinkKind::Cover.path(&key));
     Ok(key)
 }
 
@@ -91,7 +92,7 @@ pub fn run(library: &mut Library, from: &Library, id: &str, nominal: &str, lang:
     let linear = from.service_type(id).and_then(|service| service.linear(nominal, lang)).ok_or(LibraryError::NoKey)?;
     let key = linear.id.clone();
     if library.linear_type(&key).is_none() {
-        bring(library, from, &linear.material)?;
+        library.bring_material(from, &linear.material)?;
         library.add_linear_type(linear)?;
     }
     Ok(key)
@@ -133,13 +134,7 @@ fn put(service: &mut ServiceType, field: Field, typed: &str) -> bool {
         }),
         Field::Height(at) => !round && size(&mut service.sizes, at, &|size, value| size.height = value),
         Field::Wall(at) => size(&mut service.sizes, at, &|size, value| size.wall = value),
-        Field::Radius => match typed.trim().replace(',', ".").parse::<f64>() {
-            Ok(value) if value.is_finite() => {
-                service.fittings.radius = value;
-                true
-            }
-            _ => false,
-        },
+        Field::Radius => crate::document::typed_number(typed).map(|value| service.fittings.radius = value).is_some(),
         Field::Cover => false,
     }
 }
@@ -236,10 +231,10 @@ pub impl App {
             ServiceMessage::Remove => {
                 if covers {
                     if let Some(id) = self.service_view.cover.take() {
-                        self.library.cover_types.retain(|c| c.id != id);
+                        self.library.remove_type(LinkKind::Cover, &id);
                     }
                 } else if let Some(id) = self.service_view.picked.take() {
-                    self.library.service_types.retain(|s| s.id != id);
+                    self.library.remove_type(LinkKind::Service, &id);
                 }
                 self.service_view = ServiceView::default();
             }
@@ -274,7 +269,7 @@ pub impl App {
             ServiceMessage::AddSize => self.service_change(|service| {
                 // one more like the last, named apart so the type still holds together
                 if let Some(mut size) = service.sizes.last().cloned() {
-                    size.nominal = (2..).map(|n| format!("{} ({n})", size.nominal)).find(|name| service.size(name).is_none()).expect("a free name");
+                    size.nominal = bim_library::first_free(2, |n| format!("{} ({n})", size.nominal), |name| service.size(name).is_some());
                     service.sizes.push(size);
                 }
             }),

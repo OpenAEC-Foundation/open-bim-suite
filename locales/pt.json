@@ -4115,6 +4115,24 @@
     "Ring Y: turn about y": "Anel Y: rodar em torno de y",
     "Ring Z: turn about z": "Anel Z: rodar em torno de z",
     "Show the gizmo": "Mostrar o gizmo",
-    "Square: move over the plane": "Quadrado: mover no plano"
+    "Square: move over the plane": "Quadrado: mover no plano",
+    "1 more file to follow": "Falta mais 1 ficheiro",
+    "For drawings at 1:50. A material of the project picks it in its own fields, per hatch standard.": "Para desenhos a 1:50. Um material do projeto escolhe-o nos seus próprios campos, por norma de tramas.",
+    "Friction": "Atrito",
+    "Insulation and lining": "Isolamento e revestimento",
+    "Joins of these sizes in the model": "Ligações com estas medidas no modelo",
+    "Move forward": "Mover para a frente",
+    "Next match": "Resultado seguinte",
+    "No points in view: the cloud stays as it is": "Nenhum ponto à vista: a nuvem fica como está",
+    "None of the {all} files opened: {files}": "Nenhum dos {all} ficheiros foi aberto: {files}",
+    "Opening cancelled": "Abertura cancelada",
+    "Opening cancelled: {count} of the {all} files are open": "Abertura cancelada: {count} dos {all} ficheiros estão abertos",
+    "Previous match": "Resultado anterior",
+    "Sources and privacy": "Fontes e privacidade",
+    "Up one folder": "Subir uma pasta",
+    "fewer decimals": "menos casas decimais",
+    "more decimals": "mais casas decimais",
+    "{count} more files to follow": "Faltam mais {count} ficheiros",
+    "{count} of the {all} files did not open, the others did: {files}": "{count} dos {all} ficheiros não foram abertos, os outros sim: {files}"
   }
 }

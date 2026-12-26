@@ -1,0 +1,225 @@
+//! Everything a modelled project holds goes into its IFCX file and comes back from it.
+
+use super::modeller_lib::modelling;
+use crate::app::{App, Message};
+use bim_core::element::PlanarForm;
+use bim_core::{ConnectionDef, ConnectionKind, Element, ElementId, GridDef, LinearDef, Opening, PlanarDef, ProfileDef, Shape, SystemDef};
+use glam::{DVec2, DVec3};
+use serde_json::json;
+use std::sync::Arc;
+use suite_modeller::*;
+
+fn wall(a: [f64; 2], b: [f64; 2], openings: Vec<Opening>) -> Shape {
+    Shape::Planar(PlanarDef { form: PlanarForm::Wall { start: a.into(), end: b.into(), base: 0.0, height: 3.0 }, thickness: 0.2, openings, build_up: None })
+}
+
+fn linear(a: [f64; 3], b: [f64; 3], profile: ProfileDef) -> Shape {
+    Shape::Linear(LinearDef { start: a.into(), end: b.into(), profile, roll: 0.0, role: Default::default() })
+}
+
+/// A project with an element of every kind and all that is kept beside the elements.
+fn everything() -> App {
+    let mut app = modelling();
+    app.modeller.in_modeller = true;
+    app.document.add_level("Level 1", 3.1).unwrap();
+    app.document.set_phases(vec!["Now".into(), "New".into()]);
+    let level = Some(app.document.levels()[0].path.clone());
+    let library = app.library.clone();
+    let add = |app: &mut App, name: &str, shape: Shape| app.add_element(name, level.clone(), shape).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+
+    // walls that meet at a corner, one with a door and one of layers; a floor
+    let door = Opening { along: 1.0, sill: 0.0, width: 0.93, height: 2.315, framing: None };
+    let first = add(&mut app, "Wall", wall([0.0, 0.0], [6.0, 0.0], vec![door]));
+    add(&mut app, "Wall", wall([6.0, 0.0], [6.0, 4.0], Vec::new()));
+    let layers = library.buildups_of(bim_library::Role::Wall).next().and_then(|b| bim_core::BuildUpDef::from_library(&library, &b.id)).expect("a layered wall in the library");
+    let Shape::Planar(plain) = wall([0.0, 8.0], [5.0, 8.0], Vec::new()) else { unreachable!() };
+    add(&mut app, "Wall", Shape::Planar(plain.with_build_up(Some(layers))));
+    let floor = Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline: [[0.0, 0.0], [6.0, 0.0], [6.0, 4.0], [0.0, 4.0]].map(DVec2::from).to_vec(), holes: Vec::new(), top: 3.0, bulges: Vec::new(), role: Default::default(), slope: None }, thickness: 0.25, openings: Vec::new(), build_up: None });
+    add(&mut app, "Floor", floor);
+    // steel with a connection between, a timber beam, and a system of the library
+    let steel = |name: &str| ProfileDef::steel(name).unwrap_or_else(|| panic!("{name} is in the catalogue"));
+    let column = add(&mut app, "Column", linear([10.0, 0.0, 0.0], [10.0, 0.0, 3.0], steel("HEA200")));
+    let beam = add(&mut app, "Beam", linear([10.0, 0.0, 2.4], [13.6, 0.0, 2.4], steel("IPE200")));
+    let joint = app.modeller.model.connections_of(column).map(|c| c.id).next();
+    let plate = Shape::Connection(ConnectionDef::new(ConnectionKind::EndPlate(Default::default()), column, beam));
+    match joint {
+        // (one that came by itself between the two)
+        Some(id) => {
+            let mut joint = app.modeller.model.get(id).unwrap().clone();
+            joint.shape = plate;
+            app.modeller.model.replace(joint).unwrap();
+        }
+        None => {
+            add(&mut app, "End plate", plate);
+        }
+    }
+    add(&mut app, "Beam", linear([10.0, 5.0, 2.4], [13.6, 5.0, 2.4], ProfileDef::Rectangle { width: 0.07, height: 0.2 }));
+    let frame = library.system_types_of(bim_library::SystemGroup::TimberFrame).next().expect("a timber frame in the library").id.clone();
+    let generic = SystemDef { start: DVec2::new(20.0, 0.0), end: DVec2::new(23.6, 0.0), base: 0.0, height: 2.7, spacing: SYSTEM_SPACING, member: SYSTEM_MEMBER, panel: SYSTEM_PANEL, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None, pitch: 0.0 };
+    add(&mut app, "Frame", Shape::System(generic.typed_from(&library, &frame).expect("a frame of that type")));
+    // services: two ducts that meet, and a lamp
+    app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Duct), "Duct")));
+    app.place_service_runs(&json!({"runs": [{"start": [0, 20, 2.7], "end": [5, 20, 2.7], "width": 0.3}, {"start": [5, 20, 2.7], "end": [5, 20, 6.1], "width": 0.3}]})).unwrap();
+    app.set_model_tool(Some((ModelTool::Appliance, "Appliance")));
+    app.place_service_points(&json!({"class": "IfcLightFixture", "size": [0.6, 0.6, 0.015], "points": [{"at": [1, 20, 2.635]}]})).unwrap();
+    app.select_tool();
+
+    // what an element says besides its shape
+    let model = &mut app.modeller.model;
+    let mut said = model.get(first).unwrap().clone();
+    said.facts = vec![("Supplier".into(), "Someone".into()), ("Cost".into(), "12.50".into())];
+    said.mark = Some("W-01".into());
+    said.grade = Some("C30/37".into());
+    said.phase = bim_core::Phased { made: Some("Now".into()), gone: Some("New".into()) };
+    model.replace(said).unwrap();
+    // one the kernel makes nothing of: as high as nothing
+    let mut flat = Element::in_project(&model.grid, "Wall of no height", None, wall([30.0, 0.0], [34.0, 0.0], Vec::new()));
+    flat.id = ElementId(900);
+    if let Shape::Planar(PlanarDef { form: PlanarForm::Wall { height, .. }, .. }) = &mut flat.shape {
+        *height = 0.0;
+    }
+    model.insert(flat);
+    // and beside the elements: grid lines, one locked and one curved, a group, a numbering, a system
+    for (name, x, locked, rise) in [("1", 0.0, false, 0.0), ("2", 6.0, true, 0.0), ("10", 12.0, false, 0.5)] {
+        model.insert_grid(GridDef { name: name.into(), start: DVec2::new(x, -1.0), end: DVec2::new(x, 9.0), z_offsets: [0.0; 2], locked, rise, bare: [false, x > 0.0] }).unwrap();
+    }
+    model.insert_group(serde_json::from_value(json!({"id": 1, "name": "Steel", "members": [column, beam], "mark": "A1"})).unwrap());
+    model.keep_numbering(serde_json::from_value(json!({"name": "Doors", "classes": ["IfcDoor"], "equal": true})).unwrap(), None);
+    let duct = model.iter().find(|e| e.class() == "IfcDuctSegment").unwrap().id;
+    model.keep_systems(vec![serde_json::from_value(json!({"service": "supply_air", "name": "Supply 1", "colour": [1, 2, 3], "of": [duct]})).unwrap()]);
+    app.modeller.rooms = vec![serde_json::from_value(json!({"level": level, "at": [2.0, 2.0], "name": "Kitchen"})).unwrap()];
+    app.show_modelled();
+    app
+}
+
+fn written(app: &App) -> Vec<u8> {
+    crate::export::to_bytes(app.model.as_ref().unwrap(), &app.document_now(), "whole.ifcx").unwrap()
+}
+
+fn opened(bytes: Vec<u8>) -> App {
+    let source = crate::loaders::Source::Bytes { name: "whole.ifcx".into(), data: Arc::new(bytes) };
+    let read = crate::loaders::load_stack(&[source], &crate::loaders::Progress::default()).expect("the file opens");
+    let mut app = modelling();
+    let _ = app.update(Message::Loaded(Ok(Arc::new(read))));
+    app
+}
+
+#[test]
+fn every_kind_of_element_and_what_stands_beside_them_comes_back_from_the_file() {
+    let app = everything();
+    let was = &app.modeller.model;
+    assert!(was.evaluate(ElementId(900)).map_or(true, |parts| parts.is_empty()), "an element that shows nothing is among them");
+    let bytes = written(&app);
+    let again = opened(bytes.clone());
+    let now = &again.modeller.model;
+    let ids = |m: &bim_core::Model| m.iter().map(|e| (e.id, e.name.clone())).collect::<Vec<_>>();
+    assert_eq!(ids(now), ids(was));
+    for e in was.iter() {
+        assert_eq!(now.get(e.id), Some(e), "{}", e.name);
+    }
+    // (the lines come in the order of their names)
+    let grids = |m: &bim_core::Model| {
+        let mut all = m.grids().to_vec();
+        all.sort_by(|a, b| a.name.cmp(&b.name));
+        all
+    };
+    assert_eq!(grids(now), grids(was));
+    assert_eq!(now.groups(), was.groups());
+    assert_eq!(now.numberings(), was.numberings());
+    assert_eq!(now.named_systems(), was.named_systems());
+    assert_eq!(serde_json::to_value(&again.modeller.rooms).unwrap(), serde_json::to_value(&app.modeller.rooms).unwrap());
+    assert_eq!(again.document.phases(), app.document.phases());
+    let levels = |app: &App| app.document.levels().iter().map(|l| (l.path.clone(), l.name.clone(), l.elevation)).collect::<Vec<_>>();
+    assert_eq!(levels(&again), levels(&app));
+
+    // saved again without a change it is the same file, to the byte
+    let save = |app: &App| {
+        let from = app.opened_file();
+        let from = from.lock().unwrap();
+        assert!(from.is_some(), "the file is kept to save into");
+        crate::export::ifcx_keep::bytes(from.as_ref(), app.model.clone().unwrap(), app.document_now(), "whole.ifcx").expect("saved").0
+    };
+    let second = save(&again);
+    assert!(second == bytes, "{}", first_difference(&bytes, &second));
+
+    // and a small change is a small difference
+    let mut changed = again;
+    let id = changed.modeller.model.iter().find(|e| e.name == "Column").unwrap().id;
+    let mut column = changed.modeller.model.get(id).unwrap().clone();
+    column.facts.push(("Supplier".into(), "Another".into()));
+    changed.modeller.model.replace(column).unwrap();
+    changed.show_modelled();
+    let nodes = |bytes: &[u8]| -> std::collections::BTreeMap<String, serde_json::Value> {
+        let file: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+        file["data"].as_array().unwrap().iter().map(|n| (n["path"].as_str().unwrap().to_string(), n.clone())).collect()
+    };
+    let (before, after) = (nodes(&bytes), nodes(&save(&changed)));
+    let differ: Vec<&serde_json::Value> = after.iter().filter(|(path, node)| before.get(*path) != Some(*node)).map(|(_, n)| &n["attributes"]["bsi::ifc::prop::Name"]).collect();
+    assert_eq!(differ, [&json!("Column")]);
+    assert_eq!(before.len(), after.len());
+}
+
+/// Where two texts part, with what stands there.
+fn first_difference(a: &[u8], b: &[u8]) -> String {
+    let at = a.iter().zip(b).take_while(|(a, b)| a == b).count();
+    let part = |t: &[u8]| String::from_utf8_lossy(&t[at.saturating_sub(200)..(at + 200).min(t.len())]).into_owned();
+    format!("{} and {} bytes, at {at}:\n{}\n---\n{}", a.len(), b.len(), part(a), part(b))
+}
+
+/// A project of `n` walls, each of its own length, as the Modeller shows them.
+fn many(n: usize) -> (Arc<crate::model::Model>, crate::document::Document) {
+    let mut model = bim_core::Model::default();
+    for k in 0..n {
+        let at = DVec2::new((k % 100) as f64 * 8.0, (k / 100) as f64 * 5.0);
+        let door = Opening { along: 1.0, sill: 0.0, width: 0.9, height: 2.1, framing: None };
+        let end = at + DVec2::new(4.0 + k as f64 * 0.0001, 0.0);
+        model.insert(Element { id: ElementId(k as u64 + 1), ..Element::in_project(&model.grid, "Wall", None, wall(at.to_array(), end.to_array(), vec![door])) });
+    }
+    let shown = viewer_model(&model, &[], &bim_library::Library::default());
+    let document = crate::document::Document::from_model(&shown);
+    (Arc::new(shown), document)
+}
+
+/// How long saving takes and how large the file is: a new file, saved again without a change,
+/// and with one element changed.
+#[test]
+#[ignore = "a measurement; run it by name"]
+fn measures_saving_a_large_project_as_ifcx() {
+    let n = 20_000;
+    let (model, document) = many(n);
+    let of = |what: &str, start: std::time::Instant, bytes: usize| println!("{what}: {:.0} ms, {:.2} MB", start.elapsed().as_secs_f64() * 1e3, bytes as f64 / 1e6);
+    for turn in 1..=3 {
+        println!("turn {turn} of 3, {n} walls with a door, 0 ms");
+        let start = std::time::Instant::now();
+        let bytes = crate::export::to_bytes(&model, &document, "many.ifcx").unwrap();
+        of("a new file", start, bytes.len());
+        let text = crate::export::ifcx_keep::Packed::of(&bytes).unwrap();
+        let opened = crate::export::ifcx_keep::Opened::new("many.ifcx".into(), text, model.clone(), document.clone());
+        let start = std::time::Instant::now();
+        let (same, _) = crate::export::ifcx_keep::bytes(Some(&opened), model.clone(), document.clone(), "many.ifcx").unwrap();
+        of("into the file, nothing changed", start, same.len());
+        assert!(same == bytes);
+        let mut changed = (*model).clone();
+        let props = changed.props.get_mut(&1).unwrap();
+        *props = props.replacen("\"Wall\"", "\"Wall one\"", 1);
+        let start = std::time::Instant::now();
+        let (other, _) = crate::export::ifcx_keep::bytes(Some(&opened), Arc::new(changed), document.clone(), "many.ifcx").unwrap();
+        of("into the file, one wall changed", start, other.len());
+        assert!(other != bytes);
+    }
+    let start = std::time::Instant::now();
+    let (model, document) = cloud(1_000_000);
+    println!("a cloud of a million points made, {:.0} ms", start.elapsed().as_secs_f64() * 1e3);
+    let start = std::time::Instant::now();
+    let bytes = crate::export::to_bytes(&model, &document, "cloud.ifcx").unwrap();
+    of("a cloud of a million points in colour", start, bytes.len());
+}
+
+fn cloud(n: usize) -> (crate::model::Model, crate::document::Document) {
+    let positions = (0..n).flat_map(|k| DVec3::new((k % 1000) as f64 * 0.013, (k / 1000) as f64 * 0.017, (k % 7) as f64 * 0.31).as_vec3().to_array()).collect();
+    let colors = Some((0..n).map(|k| [(k % 256) as u8, (k % 200) as u8, (k % 150) as u8, 255]).collect());
+    let layer = crate::model::Layer { name: "Scan".into(), points: true, positions, colors, ..Default::default() };
+    let model = crate::model::Model::new("cloud.las".into(), "LAS", vec![layer]);
+    let document = crate::document::Document::from_model(&model);
+    (model, document)
+}

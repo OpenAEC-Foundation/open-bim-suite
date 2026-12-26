@@ -1,15 +1,15 @@
 //! Open BIM Suite, the core of the application: the state and messages of the app, the views and
-//! tools the products share (`app`), the interface library (`ui`) and the 3D view (`view3d`).
+//! tools the products share (`app`).
 //! The products and the top layer (window, platform, remote control) build on it.
 //! Module paths are the same as in the application crate, which re-exports them.
 
-pub mod view3d;
+// The interface library and the 3D view live in a crate of their own; their paths stay valid here.
+pub use suite_view3d::{ui, view3d};
 // The layers below the interface live in a crate of their own; their paths stay valid here.
 pub use suite_domain::{surface_pattern, align, caps, cloud_color, cloud_detail, cloud_edit, cloud_ortho, cloud_register, cloud_stations, document, drawing, drawing2d, element_class, element_drawing, export, fields, hatching, ifcx_structure, ifcx_cards, loaders, model, phasing, raster, section, sheet_layout, signs, structural, typeface, underlay, views3d, scene, INTER_REGULAR, INTER_SEMIBOLD};
 pub use suite_domain::{explode, frame_log, history, memory, selection, title_block, units};
 #[cfg(not(target_arch = "wasm32"))]
 pub use suite_domain::project_git;
-pub mod ui;
 pub use view3d::annotations;
 pub use ui::b2;
 pub mod app;
@@ -41,6 +41,34 @@ pub mod testing {
     /// True in the tests of this crate and in the tests of the crates above it.
     pub fn active() -> bool {
         cfg!(test) || ACTIVE.load(Ordering::Relaxed)
+    }
+
+    static MEASURING: AtomicBool = AtomicBool::new(false);
+
+    /// Called by a test that measures time, on its own in its process: what is kept is no longer
+    /// compared with the same made anew.
+    pub fn measure() {
+        MEASURING.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether what is kept is compared with the same made anew: in every test but one that
+    /// measures time.
+    pub fn compares() -> bool {
+        active() && !MEASURING.load(Ordering::Relaxed)
+    }
+
+    thread_local! {
+        static SELECTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    /// The app followed a change of the selection: that goes through the whole model shown.
+    pub(crate) fn note_selection() {
+        SELECTED.with(|n| n.set(n.get() + 1));
+    }
+
+    /// How often the app has followed a change of the selection, on this thread.
+    pub fn selections() -> usize {
+        SELECTED.with(std::cell::Cell::get)
     }
 }
 

@@ -14,9 +14,7 @@ pub impl super::App {
             self.picked_model?
         };
         let path = &self.models.get(i)?.model.path;
-        path.extension()
-            .is_some_and(|x| x.eq_ignore_ascii_case("ifc"))
-            .then(|| path.clone())
+        crate::loaders::has_extension(path, &["ifc"]).then(|| path.clone())
     }
 }
 
@@ -71,10 +69,7 @@ fn compact(input: &[u8]) -> Result<Vec<u8>, String> {
 }
 
 pub fn optimize(source: &Path, out: &Path) -> Result<(u64, u64), String> {
-    if !source
-        .extension()
-        .is_some_and(|s| s.eq_ignore_ascii_case("ifc"))
-    {
+    if !crate::loaders::has_extension(source, &["ifc"]) {
         return Err("Expected an .ifc source".into());
     }
     let data = fs::read(source).map_err(|e| e.to_string())?;
@@ -86,14 +81,9 @@ pub fn optimize(source: &Path, out: &Path) -> Result<(u64, u64), String> {
     {
         return Err("Not a complete IFC STEP file".into());
     }
-    let zip = match out
-        .extension()
-        .and_then(|x| x.to_str())
-        .map(str::to_ascii_lowercase)
-        .as_deref()
-    {
-        Some("ifczip") => true,
-        Some("ifc") => false,
+    let zip = match crate::loaders::extension(out).as_str() {
+        "ifczip" => true,
+        "ifc" => false,
         _ => return Err("Expected .ifc or .ifczip".into()),
     };
     let body = if zip {

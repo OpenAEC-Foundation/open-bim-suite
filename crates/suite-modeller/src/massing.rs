@@ -151,5 +151,5 @@ pub impl App {
 pub fn properties(model: &bim_core::Model, e: &Element) -> Vec<(&'static str, String)> {
     let Some(solid) = mass(model, e) else { return Vec::new() };
     let (lo, hi): (DVec3, DVec3) = solid.bounds();
-    vec![("FacadeArea", format!("{:.1} m²", massing::wall_area(&solid))), ("MassHeight", format!("{:.2} m", hi.z - lo.z))]
+    vec![("FacadeArea", format!("{:.1} m²", massing::wall_area(&solid))), ("MassHeight", crate::document::metres_text(hi.z - lo.z, 2))]
 }

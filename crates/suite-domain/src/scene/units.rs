@@ -57,7 +57,9 @@ impl Hasher for KeyHasher {
         self.add(n as u64);
     }
     fn finish(&self) -> u64 {
-        self.0
+        // a table looks at the low bits, and those of a product are only as good as those of the
+        // number: ids that differ by a fixed step (every eighth, as writers do) would share them
+        self.0.rotate_left(26)
     }
 }
 
@@ -113,6 +115,19 @@ pub fn unit_look(look: &crate::hatching::Look) -> [f32; 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ids_that_differ_by_a_fixed_step_do_not_share_the_low_bits_of_their_hash() {
+        for step in [1u64, 8, 40, 1024, 1 << 20] {
+            let places: HashSet<u64> = (0..1024).map(|k| {
+                let mut hasher = KeyHasher::default();
+                hasher.write_u64(k * step);
+                hasher.finish() & 1023
+            }).collect();
+            // (random hashes would take some 650 of the 1024)
+            assert!(places.len() > 400, "step {step}: {} places", places.len());
+        }
+    }
 
     #[test]
     fn a_look_packs_its_colours_exactly() {

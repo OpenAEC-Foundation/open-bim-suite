@@ -1,6 +1,6 @@
 # Layout of the source tree
 
-**Status:** 2026-12-02. The tree is split into folders by layer; the domain code has its own crate.
+**Status:** 2026-12-26. The tree is split into crates by layer; the readers and the 3D view have their own.
 
 ## Layers
 
@@ -17,13 +17,18 @@ From the top of the window down to the data:
    - `modeller/`, `validator/`, `library/`, `pointcloud/`, `site/`, `docs/`, `fm/`: one folder per
      product or panel group. `library/mod.rs` is the Library; `library/explorer_tab.rs` its
      explorer tab; `validator/collab.rs` and `validator/collab/` hold the collaboration panel.
-4. `crates/suite-domain/`: everything below the interface, with no window code.
+4. `crates/suite-app/`: the state, the messages and what every product shares; the crates of the
+   products (`suite-modeller`, `suite-library`, ...) stand on it.
+   `crates/suite-view3d/`: the 3D view (`view3d/`) and the interface library (`ui/`: theme, icons,
+   languages) below it. They know nothing of the state.
+   `crates/suite-read/`: the readers of every format but IFCX and IFC. Only the program itself
+   builds on it; `suite_read::install()` adds them at start.
+   `crates/suite-domain/`: everything below the interface, with no window code.
 5. `crates/bim-*` and the reader crates: the kernel, library, validator, GIS, civil, structural
    and docs crates, and one reader per format family.
 
 Beside these layers in `src/`: `remote/` (`mod.rs`, `link.rs`, `mcp.rs`, `ui_control.rs`,
-`structural.rs`), `ui/` (theme, icons, b2, i18n), `view3d/` (`viewport/`, `measure/`,
-`view_cube.rs`, `annotations.rs`, `build_film.rs`) and `collab/`.
+`structural.rs`) and `collab/`.
 
 ## What `crates/suite-domain/src/` holds
 
@@ -37,10 +42,20 @@ Beside these layers in `src/`: `remote/` (`mod.rs`, `link.rs`, `mcp.rs`, `ui_con
   `projection.rs` are of the app: that a model, its layers and what a view hides reach it as they
   should.
 - `export/`: IFC, IFCX (and `ifcx_structure.rs`), CAD, PDF, SVG, XLSX, report.
-- `loaders/`: one adapter per file format.
+- `loaders/`: how a file is opened, and the readers of the suite's own files, IFCX and IFC.
 - `structural/`: analysis display, diagrams, pick and solids.
 - `view3d/`: section, caps, views3d, explode, camera.
 - `managed.rs` and `frame_log.rs`.
+
+## Compile time
+
+One crate compiles as one piece, and what stands on it waits. So:
+
+- What many build on is small, and what is large has little on top of it. A change in a reader
+  compiles `suite-read` and the program, not the interface or the products.
+- Two crates that do not need each other compile side by side: the readers beside the 3D view and
+  the products.
+- A new format goes into `suite-read`, a widget or a pass of the 3D view into `suite-view3d`.
 
 ## Rules
 

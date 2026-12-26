@@ -4115,6 +4115,24 @@
     "Ring Y: turn about y": "Ring Y: um y drehen",
     "Ring Z: turn about z": "Ring Z: um z drehen",
     "Show the gizmo": "Gizmo anzeigen",
-    "Square: move over the plane": "Quadrat: in der Ebene verschieben"
+    "Square: move over the plane": "Quadrat: in der Ebene verschieben",
+    "1 more file to follow": "Noch 1 Datei folgt",
+    "For drawings at 1:50. A material of the project picks it in its own fields, per hatch standard.": "Für Zeichnungen im Maßstab 1:50. Ein Material des Projekts wählt sie in seinen eigenen Feldern, je Schraffurnorm.",
+    "Friction": "Reibung",
+    "Insulation and lining": "Dämmung und Auskleidung",
+    "Joins of these sizes in the model": "Verbindungen mit diesen Maßen im Modell",
+    "Move forward": "Nach vorne",
+    "Next match": "Nächster Treffer",
+    "No points in view: the cloud stays as it is": "Keine Punkte im Bild: Die Wolke bleibt, wie sie ist",
+    "None of the {all} files opened: {files}": "Keine der {all} Dateien wurde geöffnet: {files}",
+    "Opening cancelled": "Öffnen abgebrochen",
+    "Opening cancelled: {count} of the {all} files are open": "Öffnen abgebrochen: {count} der {all} Dateien sind geöffnet",
+    "Previous match": "Vorheriger Treffer",
+    "Sources and privacy": "Quellen und Datenschutz",
+    "Up one folder": "Einen Ordner höher",
+    "fewer decimals": "weniger Nachkommastellen",
+    "more decimals": "mehr Nachkommastellen",
+    "{count} more files to follow": "Noch {count} Dateien folgen",
+    "{count} of the {all} files did not open, the others did: {files}": "{count} der {all} Dateien wurden nicht geöffnet, die anderen schon: {files}"
   }
 }

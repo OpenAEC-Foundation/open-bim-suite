@@ -145,13 +145,15 @@ pub fn gef(text: &str, file: &str) -> Result<Sounding, String> {
     }
     let (Some(depth), Some(cone)) = (corrected.or(length), cone) else { return Err(format!("{file}: no column with the depth and one with the cone resistance")) };
     for line in lines {
-        let numbers: Vec<f64> = line
-            .split(|c: char| c.is_whitespace() || Some(c) == column_mark || Some(c) == record_mark)
-            .filter(|part| !part.is_empty())
-            .filter_map(|part| part.parse().ok())
-            .collect();
+        let line = line.split(|c| Some(c) == record_mark).next().unwrap_or_default();
+        // a column left empty between two marks is a column all the same: what follows keeps its place
+        let marked = column_mark.filter(|mark| line.contains(*mark));
+        let numbers: Vec<Option<f64>> = match marked {
+            Some(mark) => line.split(mark).map(|part| part.trim().parse().ok()).collect(),
+            None => line.split_whitespace().map(|part| part.parse().ok()).collect(),
+        };
         // a column counts from 1; a number that stands for "not measured" is none
-        let at = |column: usize| numbers.get(column.checked_sub(1)?).copied().filter(|value| !voids.iter().any(|(c, void)| *c == column && (value - void).abs() < 1e-9));
+        let at = |column: usize| numbers.get(column.checked_sub(1)?).copied().flatten().filter(|value| !voids.iter().any(|(c, void)| *c == column && (value - void).abs() < 1e-9));
         let (Some(depth), Some(cone)) = (at(depth), at(cone)) else { continue };
         sounding.rows.push(Row { depth: depth.abs(), cone, friction: friction.and_then(at), ratio: ratio.and_then(at) });
     }
@@ -381,6 +383,17 @@ mod tests {
     use super::*;
 
     const GEF: &str = "#GEFID= 1, 1, 0\n#COLUMN= 4\n#COLUMNINFO= 1, m, Sondeerlengte, 1\n#COLUMNINFO= 2, MPa, Conusweerstand, 2\n#COLUMNINFO= 3, MPa, Wrijvingsweerstand, 3\n#COLUMNINFO= 4, %, Wrijvingsgetal, 4\n#COLUMNVOID= 3, -9999.99\n#COLUMNVOID= 4, -9999.99\n#REPORTCODE= GEF-CPT-Report, 1, 1, 2\n#STARTDATE= 2020, 3, 9\n#TESTID= S01\n#XYID= 31000, 154652.00, 463125.00, 0.01, 0.01\n#ZID= 31000, 4.07, 0.01\n#EOH=\n0.02 0.50 0.010 2.0\n0.04 1.00 0.020 2.0\n0.06 2.00 -9999.99 -9999.99\n0.50 12.00 0.060 -9999.99\n";
+
+    #[test]
+    fn a_column_left_empty_does_not_move_the_ones_after_it() {
+        // the friction of the second row was not measured: its ratio is no friction
+        let text = "#COLUMNINFO= 1, m, l, 1\n#COLUMNINFO= 2, MPa, qc, 2\n#COLUMNINFO= 3, MPa, fs, 3\n#COLUMNINFO= 4, %, Rf, 4\n#COLUMNSEPARATOR= ;\n#RECORDSEPARATOR= !\n#EOH=\n1.0;5.0;0.05;1.0;!\n1.2;6.0;;2.5;!\n1.4;;0.05;1.0;!\n";
+        let sounding = gef(text, "a.gef").unwrap();
+        assert_eq!(sounding.rows, [Row { depth: 1.0, cone: 5.0, friction: Some(0.05), ratio: Some(1.0) }, Row { depth: 1.2, cone: 6.0, friction: None, ratio: Some(2.5) }]);
+        // a file that names a mark and does not use it is read by its spaces
+        let spaces = gef(&text.replace("1.0;5.0;0.05;1.0;!\n1.2;6.0;;2.5;!\n1.4;;0.05;1.0;!", "  1.0  5.0  0.05  1.0"), "b.gef").unwrap();
+        assert_eq!(spaces.rows, [Row { depth: 1.0, cone: 5.0, friction: Some(0.05), ratio: Some(1.0) }]);
+    }
 
     #[test]
     fn a_gef_file_gives_its_place_ground_day_and_measurements() {

@@ -55,11 +55,12 @@ const OUTLINE_TONE: [u8; 3] = [208, 208, 208];
 /// part, that reads as its main material. (Position in the cut's fills, for each of them.)
 fn main_parts(cut: &Cut) -> Vec<usize> {
     use std::collections::HashMap;
+    // (without its holes: a lining round a core is not larger than the core)
     let area = |fill: &Fill| {
-        let of = |l: &Vec<[f32; 2]>| (0..l.len()).map(|k| (l[k], l[(k + 1) % l.len()])).map(|(a, b)| a[0] * b[1] - b[0] * a[1]).sum::<f32>().abs() / 2.0;
-        fill.loops.iter().map(of).sum::<f32>()
+        let loops: Vec<Vec<[f64; 2]>> = fill.loops.iter().map(|l| l.iter().map(|p| p.map(f64::from)).collect()).collect();
+        crate::caps::filled_area(&loops)
     };
-    let mut sizes: HashMap<(usize, u64), Vec<(Option<u32>, f32, usize)>> = HashMap::new();
+    let mut sizes: HashMap<(usize, u64), Vec<(Option<u32>, f64, usize)>> = HashMap::new();
     for (k, fill) in cut.fills.iter().enumerate() {
         let Some(element) = fill.element else { continue };
         let parts = sizes.entry((fill.layer, element)).or_default();
@@ -661,6 +662,15 @@ mod tests {
     }
 
     #[test]
+    fn a_lining_round_a_core_is_not_the_main_part_of_a_column() {
+        let square = |half: f32| vec![[-half, -half], [half, -half], [half, half], [-half, half]];
+        let part = |part: u32, loops: Vec<Vec<[f32; 2]>>| Fill { layer: 0, element: Some(7), part: Some(part), loops, ..Fill::default() };
+        // 12 mm of board round a column of 300 mm
+        let cut = Cut { fills: vec![part(0, vec![square(0.162), square(0.15)]), part(1, vec![square(0.15)])], ..Cut::default() };
+        assert_eq!(main_parts(&cut), [1, 1]);
+    }
+
+    #[test]
     fn an_element_shows_as_much_as_its_own_look_says_whatever_the_drawing_does() {
         let mut model = model(vec![box_layer("Walls")]);
         let material = |name: &str, kind| PartMaterial { name: name.into(), kind, pattern: None, face: None };
@@ -745,6 +755,12 @@ mod tests {
         let rows = grid_lines(&[outer, inner], &Grid { offset: 0.5, ..Grid::default() }, 1.0);
         let through: Vec<_> = rows.iter().filter(|(_, [a, _])| (a[1] - 2.0).abs() < 0.01).collect();
         assert_eq!(through.len(), 2, "a line through the hole is two pieces: {through:?}");
+        // an island in the hole is hatched again
+        let island = vec![[1.8, 1.8], [2.2, 1.8], [2.2, 2.2], [1.8, 2.2]];
+        let (ring, hole) = (vec![[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0]], vec![[1.0, 1.0], [3.0, 1.0], [3.0, 3.0], [1.0, 3.0]]);
+        let with = grid_lines(&[island, hole, ring], &Grid { offset: 0.5, ..Grid::default() }, 1.0);
+        assert_eq!(with.iter().filter(|(_, [a, _])| (a[1] - 2.0).abs() < 0.01).count(), 3);
+        assert_eq!(with.len(), rows.len() + 1);
         assert!(rows.iter().all(|(_, [a, b])| !(a[1] > 1.01 && a[1] < 2.99 && a[0].min(b[0]) < 2.0 && a[0].max(b[0]) > 2.0)), "none crosses the hole");
     }
 

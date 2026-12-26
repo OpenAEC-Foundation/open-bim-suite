@@ -1,5 +1,6 @@
 //! A source archive is a conversion of an explicit input file. Normal project
 //! saves never embed the source binary or follow paths contained in the document.
+use crate::loaders::extension;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use sha2::{Digest, Sha256};
 use std::io;
@@ -21,10 +22,6 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 
 pub fn is_archive(path: &Path) -> bool {
     path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.to_ascii_lowercase().ends_with(".source.ifcx"))
-}
-
-fn extension(path: &Path) -> String {
-    path.extension().and_then(|s| s.to_str()).unwrap_or_default().to_ascii_lowercase()
 }
 
 pub fn pack(file: &Path, out: &Path) -> Result<(), String> {

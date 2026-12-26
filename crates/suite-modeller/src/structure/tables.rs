@@ -46,7 +46,7 @@ pub fn counted_bars<'a>(model: &'a Model, kept: &'a crate::app::kinds::modeller:
 /// As `bar_rows`, from the bars counted already.
 pub fn kept_bar_rows(model: &Model, kept: &crate::app::kinds::modeller::base::Kept, rules: &Detailing, words: &[&'static str; 22]) -> Vec<BarLine> {
     let rows = bar_rows_of(counted_bars(model, kept), rules, words);
-    if suite_app::testing::active() {
+    if suite_app::testing::compares() {
         assert!(rows == bar_rows(model, rules, words), "the bars kept are those of the model");
     }
     rows
@@ -319,7 +319,7 @@ fn schedule_cells(s: &crate::model::Schedule) -> Vec<Vec<String>> {
 
 /// The columns of `rows` (their names first) that hold figures alone.
 fn figures(rows: &[Vec<String>]) -> Vec<usize> {
-    let figure = |t: &str| t.replace(',', ".").trim().parse::<f64>().is_ok();
+    let figure = |t: &str| crate::document::typed_number(t).is_some();
     (0..rows.first().map_or(0, Vec::len)).filter(|c| {
         let mut said = rows[1..].iter().map(|r| r[*c].as_str()).filter(|t| !t.is_empty()).peekable();
         said.peek().is_some() && said.all(figure)
@@ -418,7 +418,7 @@ pub fn table_drawing(plan: &mut PlanView, title: &str, rows: &[Vec<String>], num
     let mut lines: Vec<[[f64; 2]; 2]> = Vec::new();
     let top = 8.0;
     // the heads and at least one row under them
-    let high = plan.presentation["table_high"].as_str().and_then(|t| t.trim().replace(',', ".").parse::<f64>().ok()).filter(|h| *h > 0.0);
+    let high = plan.presentation["table_high"].as_str().and_then(crate::document::typed_number).filter(|h| *h > 0.0);
     let most = high.map_or(usize::MAX, |high| (((high - top) / ROW).floor() as usize).max(2) - 1);
     let mut parts: Vec<&[Vec<String>]> = rows[1..].chunks(most.min(rows.len())).collect();
     if parts.is_empty() {

@@ -49,7 +49,7 @@ const MATERIALS: [(&str, &str); 16] = [
 /// The materials of the catalogue that the starter library lacks.
 fn own_materials() -> Vec<Material> {
     use HatchKind::*;
-    let m = |key: &str, nl: &str, en: &str, de: &str, fr: &str, hatch, colour| Material::new(key, Names::new(nl, en, de, fr), hatch, colour);
+    let m = |key: &str, nl: &str, en: &str, de: &str, fr: &str, hatch, colour| Material { sign: material::starter_sign(key).map(str::to_string), ..Material::new(key, Names::new(nl, en, de, fr), hatch, colour) };
     vec![
         m("precast-concrete", "prefab beton", "precast concrete", "Betonfertigteil", "béton préfabriqué", Concrete, [175, 175, 175]),
         m("unreinforced-concrete", "ongewapend beton", "unreinforced concrete", "unbewehrter Beton", "béton non armé", Concrete, [195, 195, 190]),
@@ -130,6 +130,16 @@ mod tests {
         assert_eq!(inb.linear_name("inb.column.bk-300x300", Lang::En).as_deref(), Some("BK 300x300"));
         // the same name as a wall and as a floor: a type of each
         assert!(inb.buildup("inb.wall.clt_100").is_some() && inb.buildup("inb.floor.clt_100").is_some());
+    }
+
+    #[test]
+    fn the_materials_of_the_template_have_the_hatch_of_the_catalogue() {
+        for m in own_materials() {
+            assert!(m.catalogue_hatch().is_some(), "{} is drawn by the hatch of its kind alone", m.key);
+        }
+        let of = |key: &str| library().material(key).and_then(|m| m.sign.clone());
+        assert_eq!((of("brick-porous").as_deref(), of("insulation-pur").as_deref(), of("timber-clt").as_deref()), (Some("openaec-1-porous-brick"), Some("openaec-17-pur"), Some("openaec-12-spruce-clt")));
+        assert_eq!((of("unreinforced-concrete").as_deref(), of("precast-concrete").as_deref()), (Some("openaec-7"), Some("openaec-6")));
     }
 
     #[test]

@@ -182,12 +182,15 @@ impl Bent {
         }
     }
 
-    /// Whether `other` is the same bar within a millimetre: one mark in a schedule.
+    /// Whether `other` is the same bar within a millimetre: one mark in a schedule. It may be
+    /// walked from its other end (an L of 300 by 500 is one of 500 by 300), and turned over.
     pub fn same_as(&self, other: &Bent) -> bool {
+        // walked back, a bend to the left is one to the right: a bar turned over has them so too
+        let bends = |back: bool, over: f64| (0..self.bends.len()).all(|k| (self.bends[k] - over * other.bends[if back { self.bends.len() - 1 - k } else { k }]).abs() < 0.5);
+        let legs = |back: bool| (0..self.legs.len()).all(|k| (self.legs[k] - other.legs[if back { self.legs.len() - 1 - k } else { k }]).abs() < SAME);
         (self.diameter - other.diameter).abs() < 1e-6
-            && self.legs.len() == other.legs.len()
-            && self.legs.iter().zip(&other.legs).all(|(a, b)| (a - b).abs() < SAME)
-            && self.bends.iter().zip(&other.bends).all(|(a, b)| (a - b).abs() < 0.5)
+            && (self.legs.len(), self.bends.len()) == (other.legs.len(), other.bends.len())
+            && [false, true].into_iter().any(|back| legs(back) && (bends(back, 1.0) || bends(back, -1.0)))
     }
 }
 
@@ -531,8 +534,8 @@ impl BarRow {
             BarShape::Stirrup(w, h) => Bent::stirrup(w + d, h + d, HOOK_DIAMETERS * d, d),
             // (rolled round, not bent at corners: as long as the row says)
             BarShape::Hoop(_) => Bent::straight(self.length, d),
-            BarShape::Hairpin(leg, apart) => Bent::u(leg, apart + d, leg, d),
             // (its legs run to the centre line of the other)
+            BarShape::Hairpin(leg, apart) => Bent::u(leg + d / 2.0, apart + d, leg + d / 2.0, d),
             BarShape::Starter(up, into) => Bent::l(up + d / 2.0, into + d / 2.0, d),
         }
     }
@@ -549,6 +552,12 @@ impl BarRow {
         // (a lap in whole centimetres, as it is drawn and laid)
         let lap = (lap_length(self.diameter, rules.fyk, rules.fck, bond, rules.lapped) * 100.0).ceil() / 100.0;
         straight_rows(&[(self.length, self.count)], self.diameter, rules.stock, lap)
+    }
+
+    /// The weight of all its bars as they are made (kg): cut to their centre lines with their
+    /// hooks, long ones in pieces that lap. What the schedule says, and a panel or a drawing too.
+    pub fn made_weight(&self, rules: &Detailing) -> f64 {
+        self.pieces(rules).iter().map(|(piece, count)| piece.weight() * f64::from(*count)).sum()
     }
 }
 
@@ -592,6 +601,11 @@ mod tests {
         // a hairpin with legs of 600, 230 apart on its centre line
         let hairpin = BarRow { kind: BarKind::Extra, diameter: 0.012, count: 5, length: 0.0, shape: BarShape::Hairpin(0.6, 0.218), extra: None, area: None };
         assert!(hairpin.bent().name() == ShapeName::U && near(hairpin.bent().legs[1], 0.23, 1e-9));
+        // its legs run from the centre line of the bar that joins them: 606 outside
+        assert!(near(hairpin.bent().legs[0], 0.606, 1e-9) && near(hairpin.bent().legs[2], 0.606, 1e-9));
+        // so an L of a starter and a hairpin with the same leg are measured alike
+        let starter = BarRow { shape: BarShape::Starter(0.6, 0.218), ..hairpin };
+        assert_eq!(starter.bent().legs[0], hairpin.bent().legs[0]);
         // a bottom bar of 9 m is one bar; one of 20 m is two that lap
         let short = BarRow { kind: BarKind::NetBottom, diameter: 0.012, count: 30, length: 9.0, shape: BarShape::Straight, extra: None, area: None };
         assert_eq!(short.pieces(&rules), [(Bent::straight(9.0, 0.012), 30)]);
@@ -691,6 +705,16 @@ mod tests {
     }
 
     #[test]
+    fn a_row_weighs_what_its_pieces_weigh() {
+        // 20 m of Ø16: 1.578 kg a metre and a lap of 1.5 × 572 mm, in whole centimetres 860
+        let row = BarRow { kind: BarKind::Bottom, diameter: 0.016, count: 3, shape: BarShape::Straight, length: 20.0, extra: None, area: None };
+        assert!(near(row.made_weight(&Detailing::default()), 3.0 * 20.86 * 1.578, 0.05), "{}", row.made_weight(&Detailing::default()));
+        // a stirrup by its hooks and its bends, as `Bent` cuts it
+        let stirrup = BarRow { kind: BarKind::Stirrup, diameter: 0.008, count: 40, shape: BarShape::Stirrup(0.232, 0.432), length: 1.488, extra: None, area: None };
+        assert!(near(stirrup.made_weight(&Detailing::default()), 40.0 * 1.468 * 0.3946, 0.05), "{}", stirrup.made_weight(&Detailing::default()));
+    }
+
+    #[test]
     fn a_run_longer_than_the_stock_is_made_of_pieces_that_lap() {
         assert_eq!(pieces(8.0, 12.0, 0.6), [8.0]);
         // 30 m with laps of 0.6: 12 + 12 + 7.2, and laid they cover the 30 m
@@ -720,6 +744,25 @@ mod tests {
         assert_eq!(order.len(), 2);
         assert!(near(order[0].0, 0.012, 1e-9) && near(order[0].1, 2.0 * 4.0 + 15.0 * 3.0, 1e-9));
         assert!(near(order[0].2, 53.0 * 0.888, 0.05), "{}", order[0].2);
+    }
+
+    #[test]
+    fn a_bar_walked_from_its_other_end_or_turned_over_is_the_same_bar() {
+        let l = Bent::l(0.5, 0.3, 0.012);
+        assert!(l.same_as(&Bent::l(0.3, 0.5, 0.012)));
+        assert!(l.same_as(&Bent { bends: vec![-90.0], ..l.clone() }));
+        // a hook at the start is one at the end
+        let hooked = |start, end| Bent::straight(2.0, 0.012).hooked(start, end);
+        assert!(hooked(Some((180.0, 0.1)), None).same_as(&hooked(None, Some((180.0, 0.1)))));
+        // a crank with unequal ends, the other way round
+        assert!(Bent::crank(0.8, 0.1, 0.5, 45.0, 0.02).same_as(&Bent::crank(0.5, 0.1, 0.8, 45.0, 0.02)));
+        // other legs, or a U against a Z of the same legs, stay other bars
+        assert!(!l.same_as(&Bent::l(0.5, 0.31, 0.012)));
+        let u = Bent::u(0.4, 0.2, 0.3, 0.012);
+        assert!(!u.same_as(&Bent { bends: vec![90.0, -90.0], ..u.clone() }) && !u.same_as(&Bent::u(0.2, 0.4, 0.3, 0.012)));
+        // so they come under one mark
+        let schedule = marks(&[(l, 4), (Bent::l(0.3, 0.5, 0.012), 6)]);
+        assert_eq!(schedule.iter().map(|m| m.count).collect::<Vec<_>>(), [10]);
     }
 
     #[test]

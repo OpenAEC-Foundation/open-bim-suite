@@ -5,8 +5,14 @@
 //! clash. An element that lies wholly inside another clashes too. Two elements clash on
 //! **clearance** when they do not cross and come nearer than the clearance asked for.
 //!
-//! The work is in two steps: the boxes of the elements, looked up in a grid of cells, give the pairs that can
-//! clash; for each pair the triangles in the part their boxes share are tested one against one.
+//! How far two elements cross is measured the way they lie closest: along the axes and square to
+//! the faces that cross, so a building that stands askew gives what the same building along the
+//! axes gives. Elements whose faces lie in one plane (a wall drawn twice, two walls in line that
+//! overlap) have no surface that crosses another; they are found by a point that lies in both.
+//!
+//! The work is in two steps: the boxes of the elements, looked up in a grid of cells, give the
+//! pairs that can clash; for each pair the triangles in the part their boxes share are tested,
+//! each against those near it.
 
 use glam::Vec3;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -276,6 +282,105 @@ pub fn segment_hits(solid: &Solid, p: Vec3, q: Vec3) -> bool {
     })
 }
 
+/// Rounding: what crosses or overlaps by no more than this (metres) only touches.
+const ROUNDING: f32 = 1e-4;
+/// The most ways to measure along how far two elements cross: a round thing has a face every way.
+const WAYS: usize = 40;
+/// How many triangles of each of two elements are tried for a point that lies in both: this many,
+/// or fewer when each is looked for among so many triangles that all take more than `LOOKS`.
+const TRIED: usize = 24;
+const LOOKS: usize = 200_000;
+
+/// The way a triangle faces, along with those known, unless one of them says the same or there
+/// are enough. The axes are left out: the boxes tell those.
+fn add_way(ways: &mut Vec<Vec3>, t: &Triangle) {
+    let Some(way) = normal(t).try_normalize() else { return };
+    if ways.len() < WAYS && way.abs().max_element() < 0.999_999 && ways.iter().all(|w| w.dot(way).abs() < 0.999_9) {
+        ways.push(way);
+    }
+}
+
+/// How far two solids overlap the way they overlap least, of the ways to look `ways`: moved
+/// apart by that much, they are free of each other. With `flat`, a way in which one of them has
+/// no size (a sheet without thickness) does not count.
+fn narrowest(a: &Solid, b: &Solid, ways: &[Vec3], flat: bool) -> f32 {
+    // (from a point of one of them: far from the origin the way there would eat the millimetres)
+    let from = a.min;
+    let extent = |s: &Solid, way: Vec3| s.triangles.iter().flatten().map(|p| (*p - from).dot(way)).fold((f32::MAX, f32::MIN), |(lo, hi), d| (lo.min(d), hi.max(d)));
+    ways.iter()
+        .filter_map(|&way| {
+            let ((a0, a1), (b0, b1)) = (extent(a, way), extent(b, way));
+            (!(flat && (a1 - a0).min(b1 - b0) <= ROUNDING)).then(|| a1.min(b1) - a0.max(b0))
+        })
+        .fold(f32::INFINITY, f32::min)
+}
+
+/// The middle of the part of a triangle that lies in a box; none when no part does.
+fn middle_in(t: &Triangle, lo: Vec3, hi: Vec3) -> Option<Vec3> {
+    let mut shape = t.to_vec();
+    for k in 0..3 {
+        for (sign, bound) in [(1.0, lo[k]), (-1.0, -hi[k])] {
+            let mut kept = Vec::with_capacity(shape.len() + 1);
+            for (i, &p) in shape.iter().enumerate() {
+                let q = shape[(i + 1) % shape.len()];
+                let (d, e) = (p[k] * sign - bound, q[k] * sign - bound);
+                if d >= 0.0 {
+                    kept.push(p);
+                }
+                if (d > 0.0 && e < 0.0) || (d < 0.0 && e > 0.0) {
+                    kept.push(p + (q - p) * (d / (d - e)));
+                }
+            }
+            shape = kept;
+        }
+    }
+    (!shape.is_empty()).then(|| shape.iter().sum::<Vec3>() / shape.len() as f32)
+}
+
+/// Where two solids whose surfaces do not cross share room for more than `tolerance`: a point
+/// that far behind a face of one of them lies in both. That holds of faces in one plane (the
+/// surfaces lie on each other there) as well as of an element wholly inside another, also one
+/// that lies flush with a face of it; and not of one that fills an opening. Where, and how far.
+/// `ta` and `tb` are the triangles of each that reach into the box the two share.
+fn overlap(a: &Solid, b: &Solid, ta: &[Triangle], tb: &[Triangle], tolerance: f32) -> Option<(Kind, Vec3, f32)> {
+    let (lo, hi) = (a.min.max(b.min), a.max.min(b.max));
+    // a ray along an edge may miscount: two that say the same do not
+    let lies_in = |p: Vec3, solid: &Solid| SKEW.iter().all(|&ray| inside_by(p, solid, ray));
+    let (mut sum, mut count) = (Vec3::ZERO, 0);
+    for (side, own, other) in [(ta, a, b), (tb, b, a)] {
+        let tried = (LOOKS / other.triangles.len().max(1)).clamp(4, TRIED);
+        for t in side.iter().step_by(side.len().div_ceil(tried).max(1)) {
+            let (Some(at), Some(way)) = (middle_in(t, lo, hi), normal(t).try_normalize()) else { continue };
+            // the other is on both sides of the face, or on the side its own element is (which
+            // side that is, is not certain of every file)
+            let (back, front) = (at - way * tolerance, at + way * tolerance);
+            let found = match (lies_in(back, other), lies_in(front, other)) {
+                (true, true) => at,
+                (true, false) if lies_in(back, own) => back,
+                (false, true) if lies_in(front, own) => front,
+                _ => continue,
+            };
+            sum += found;
+            count += 1;
+        }
+    }
+    if count == 0 {
+        return None;
+    }
+    let mut ways = Vec::new();
+    ta.iter().chain(tb).for_each(|t| add_way(&mut ways, t));
+    let depth = (hi - lo).min_element().min(narrowest(a, b, &ways, false));
+    if depth <= tolerance {
+        return None;
+    }
+    for (inner, outer) in [(a, b), (b, a)] {
+        if inner.min.cmpge(outer.min - Vec3::splat(ROUNDING)).all() && inner.max.cmple(outer.max + Vec3::splat(ROUNDING)).all() {
+            return Some((Kind::Inside, (inner.min + inner.max) / 2.0, depth));
+        }
+    }
+    Some((Kind::Crossing, sum / count as f32, depth))
+}
+
 /// The triangles of a solid that reach into a box.
 fn within(solid: &Solid, lo: Vec3, hi: Vec3) -> Vec<Triangle> {
     let reaches = |t: &Triangle| {
@@ -307,10 +412,10 @@ fn across(t: &Triangle, origin: Vec3, n: Vec3) -> Option<([Vec3; 2], f32)> {
     (points.len() == 2).then(|| ([points[0], points[1]], above.min(below)))
 }
 
-/// Where two triangles cross: the middle of the line they share, its length, and how far the
-/// one that reaches furthest goes through the other's plane. None when they do not cross, also
-/// when they lie in one plane.
-fn crossing(s: &Triangle, t: &Triangle) -> Option<(Vec3, f32, f32)> {
+/// Where two triangles cross: the middle of the line they share, its length, and how far each
+/// goes through the other's plane, the furthest first. None when they do not cross, also when
+/// they lie in one plane.
+fn crossing(s: &Triangle, t: &Triangle) -> Option<(Vec3, f32, [f32; 2])> {
     let (ns, nt) = (normal(s).try_normalize()?, normal(t).try_normalize()?);
     let (ps, through_t) = across(s, t[0], nt)?;
     let (pt, through_s) = across(t, s[0], ns)?;
@@ -325,16 +430,25 @@ fn crossing(s: &Triangle, t: &Triangle) -> Option<(Vec3, f32, f32)> {
     }
     // a point of the line: one of the crossing points, moved along it
     let base = ps[0] + line * ((from + to) / 2.0 - along(ps[0]));
-    Some((base, to - from, through_t.max(through_s)))
+    Some((base, to - from, [through_t.max(through_s), through_t.min(through_s)]))
 }
 
+/// The ways of the rays that tell inside from outside: skew, so they seldom run along an edge, and
+/// the second about opposite to the first, so of a point on a face they say different things.
+const SKEW: [Vec3; 2] = [Vec3::new(0.577_215_7, 0.301_029_99, 0.757_872_1), Vec3::new(-0.541_196_1, -0.324_919_7, -0.775_990_3)];
+
 /// Whether a point lies inside a closed mesh: a ray from it crosses the mesh an odd number of
-/// times. The ray's direction is skew, so it seldom runs along an edge.
+/// times.
 pub(crate) fn inside(p: Vec3, solid: &Solid) -> bool {
+    inside_by(p, solid, SKEW[0])
+}
+
+/// As [`inside`], by a ray along `way`.
+fn inside_by(p: Vec3, solid: &Solid, way: Vec3) -> bool {
     if p.cmplt(solid.min).any() || p.cmpgt(solid.max).any() {
         return false;
     }
-    let dir = Vec3::new(0.577_215_7, 0.301_029_99, 0.757_872_1).normalize();
+    let dir = way.normalize();
     let mut hits = 0;
     for t in solid.triangles.iter() {
         // Möller–Trumbore
@@ -360,43 +474,145 @@ pub(crate) fn inside(p: Vec3, solid: &Solid) -> bool {
 
 /// How two solids clash hard, where, and by how much.
 fn hard(a: &Solid, b: &Solid, tolerance: f32) -> Option<(Kind, Vec3, f32, Option<[Vec3; 2]>)> {
+    let tolerance = tolerance.max(ROUNDING);
     let (lo, hi) = (a.min.max(b.min), a.max.min(b.max));
     // how far the boxes share: no more than that can cross
     let shared = (hi - lo).min_element();
     if shared <= tolerance {
         return None;
     }
-    let (ta, tb) = (within(a, lo - Vec3::splat(1e-4), hi + Vec3::splat(1e-4)), within(b, lo - Vec3::splat(1e-4), hi + Vec3::splat(1e-4)));
+    let room = Vec3::splat(ROUNDING);
+    let (ta, tb) = (within(a, lo - room, hi + room), within(b, lo - room, hi + room));
     let (mut sum, mut weight, mut deepest) = (Vec3::ZERO, 0.0f32, 0.0f32);
-    for s in &ta {
-        let (smin, smax) = (s[0].min(s[1]).min(s[2]), s[0].max(s[1]).max(s[2]));
-        for t in &tb {
-            let (tmin, tmax) = (t[0].min(t[1]).min(t[2]), t[0].max(t[1]).max(t[2]));
-            if smin.cmpgt(tmax).any() || tmin.cmpgt(smax).any() {
+    let mut ways = Vec::new();
+    each_pair(&ta, &tb, 0.0, &mut |s, t, _| {
+        // (faces that end on each other cross by what rounding leaves, and may reach far beside it)
+        if let Some((at, length, [through, least])) = crossing(s, t) {
+            if through > tolerance && least > ROUNDING && length > 1e-6 {
+                sum += at * length;
+                weight += length;
+                deepest = deepest.max(through);
+                add_way(&mut ways, s);
+                add_way(&mut ways, t);
+            }
+        }
+        true
+    });
+    if weight > 0.0 {
+        // a face may go far through the plane of another and yet the elements hardly cross
+        let depth = deepest.min(shared).min(narrowest(a, b, &ways, true));
+        return (depth > tolerance).then_some((Kind::Crossing, sum / weight, depth, None));
+    }
+    // no surface crosses: one may lie inside the other, or on it
+    overlap(a, b, &ta, &tb, tolerance).map(|(kind, at, depth)| (kind, at, depth, None))
+}
+
+/// The most pairs of triangles looked at one by one; of more, those near each other are looked
+/// up in a tree of boxes.
+const PAIRS: usize = 4096;
+/// The most triangles in a leaf of that tree.
+const LEAF: usize = 8;
+
+/// The boxes of triangles, halved over and over: the triangles near a box are found without
+/// looking at each.
+struct Tree {
+    /// The place of each triangle in the list it is of.
+    order: Vec<u32>,
+    boxes: Vec<(Vec3, Vec3)>,
+    /// The box of a run of `order` and, of one that is halved, the place of its second half; the
+    /// first half comes right after it.
+    nodes: Vec<(Vec3, Vec3, u32)>,
+}
+
+impl Tree {
+    fn new(triangles: &[Triangle]) -> Tree {
+        let boxes = triangles.iter().map(box_of).collect();
+        let mut tree = Tree { order: (0..triangles.len() as u32).collect(), boxes, nodes: Vec::with_capacity(2 * triangles.len() / LEAF + 1) };
+        tree.halve(0, triangles.len());
+        tree
+    }
+
+    fn halve(&mut self, from: usize, to: usize) {
+        let (lo, hi) = self.order[from..to].iter().fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(lo, hi), &k| (lo.min(self.boxes[k as usize].0), hi.max(self.boxes[k as usize].1)));
+        let node = self.nodes.len();
+        self.nodes.push((lo, hi, 0));
+        if to - from <= LEAF {
+            return;
+        }
+        let size = hi - lo;
+        let axis = if size.x >= size.y && size.x >= size.z { 0 } else if size.y >= size.z { 1 } else { 2 };
+        let half = (from + to) / 2;
+        let boxes = &self.boxes;
+        self.order[from..to].select_nth_unstable_by(half - from, |&i, &j| {
+            let middle = |k: u32| boxes[k as usize].0[axis] + boxes[k as usize].1[axis];
+            middle(i).total_cmp(&middle(j)).then(i.cmp(&j))
+        });
+        self.halve(from, half);
+        self.nodes[node].2 = self.nodes.len() as u32;
+        self.halve(half, to);
+    }
+
+    /// The triangles whose boxes meet that from `lo` to `hi`, by their places; answers how many
+    /// boxes it looked at.
+    fn near(&self, lo: Vec3, hi: Vec3, each: &mut dyn FnMut(usize) -> bool) -> (usize, bool) {
+        let mut seen = 0;
+        let mut stack = vec![(0usize, 0usize, self.order.len())];
+        while let Some((node, from, to)) = stack.pop() {
+            seen += 1;
+            let (nlo, nhi, second) = self.nodes[node];
+            if nlo.cmpgt(hi).any() || nhi.cmplt(lo).any() {
                 continue;
             }
-            if let Some((at, length, through)) = crossing(s, t) {
-                if through > tolerance && length > 1e-6 {
-                    sum += at * length;
-                    weight += length;
-                    deepest = deepest.max(through);
+            if to - from <= LEAF {
+                for &k in &self.order[from..to] {
+                    seen += 1;
+                    let (tlo, thi) = self.boxes[k as usize];
+                    if !(tlo.cmpgt(hi).any() || thi.cmplt(lo).any()) && !each(k as usize) {
+                        return (seen, false);
+                    }
+                }
+                continue;
+            }
+            let half = (from + to) / 2;
+            stack.push((second as usize, half, to));
+            stack.push((node + 1, from, half));
+        }
+        (seen, true)
+    }
+}
+
+fn box_of(t: &Triangle) -> (Vec3, Vec3) {
+    (t[0].min(t[1]).min(t[2]), t[0].max(t[1]).max(t[2]))
+}
+
+/// The pairs of triangles whose boxes come within `reach` of each other, with how far apart the
+/// two boxes are, until `each` answers to stop. Answers how many boxes were looked at.
+fn each_pair(ta: &[Triangle], tb: &[Triangle], reach: f32, each: &mut dyn FnMut(&Triangle, &Triangle, f32) -> bool) -> usize {
+    let grow = Vec3::splat(reach);
+    let apart = |s: (Vec3, Vec3), t: (Vec3, Vec3)| (s.0 - t.1).max(t.0 - s.1).max(Vec3::ZERO).length();
+    if ta.len() * tb.len() <= PAIRS {
+        let boxes: Vec<(Vec3, Vec3)> = tb.iter().map(box_of).collect();
+        for s in ta {
+            let (lo, hi) = box_of(s);
+            for (t, &(tlo, thi)) in tb.iter().zip(&boxes) {
+                if !((lo - grow).cmpgt(thi).any() || tlo.cmpgt(hi + grow).any()) && !each(s, t, apart((lo, hi), (tlo, thi))) {
+                    return ta.len() * tb.len();
                 }
             }
         }
+        return ta.len() * tb.len();
     }
-    if weight > 0.0 {
-        return Some((Kind::Crossing, sum / weight, deepest.min(shared), None));
-    }
-    // no surface crosses: one may lie inside the other
-    let middle = |s: &Solid| s.triangles.first().map(|t| (t[0] + t[1] + t[2]) / 3.0);
-    for (inner, outer) in [(a, b), (b, a)] {
-        let fits = inner.min.cmpge(outer.min - Vec3::splat(1e-4)).all() && inner.max.cmple(outer.max + Vec3::splat(1e-4)).all();
-        if middle(inner).is_some_and(|p| fits && inside(p, outer)) {
-            let size = (inner.max - inner.min).min_element();
-            return (size > tolerance).then_some((Kind::Inside, (inner.min + inner.max) / 2.0, size, None));
+    let tree = Tree::new(tb);
+    let mut seen = 0;
+    for s in ta {
+        let (lo, hi) = box_of(s);
+        let (looked, go_on) = tree.near(lo - grow, hi + grow, &mut |k| each(s, &tb[k], apart((lo, hi), tree.boxes[k])));
+        seen += looked;
+        if !go_on {
+            break;
         }
     }
-    None
+    seen
 }
 
 /// How two elements clash: whether the clash lies the other way round (the second element of the
@@ -534,23 +750,27 @@ fn near(a: &Solid, b: &Solid, distance: f32) -> Option<(Kind, Vec3, f32, Option<
     let (lo, hi) = (a.min.max(b.min) - grow, a.max.min(b.max) + grow);
     let (ta, tb) = (within(a, lo, hi), within(b, lo, hi));
     let mut best: Option<([Vec3; 2], f32)> = None;
-    for s in &ta {
-        let (smin, smax) = (s[0].min(s[1]).min(s[2]) - grow, s[0].max(s[1]).max(s[2]) + grow);
-        for t in &tb {
-            let (tmin, tmax) = (t[0].min(t[1]).min(t[2]), t[0].max(t[1]).max(t[2]));
-            if smin.cmpgt(tmax).any() || tmin.cmpgt(smax).any() {
-                continue;
-            }
-            // crossing elements are a hard clash, not one on clearance
-            if crossing(s, t).is_some_and(|(_, length, through)| length > 1e-6 && through > 1e-5) {
-                return None;
-            }
-            let (p, q) = nearest(s, t);
-            let d = p.distance(q);
-            if d < distance && best.is_none_or(|(_, least)| d < least) {
-                best = Some(([p, q], d));
-            }
+    let mut cross = false;
+    each_pair(&ta, &tb, grow.x, &mut |s, t, apart| {
+        // triangles further apart than two that were found say nothing more
+        if best.is_some_and(|(_, least)| apart > least) {
+            return true;
         }
+        // crossing elements are a hard clash, not one on clearance (faces that touch may cross
+        // by what rounding leaves)
+        if apart <= 0.0 && crossing(s, t).is_some_and(|(_, length, [_, through])| length > 1e-6 && through > ROUNDING) {
+            cross = true;
+            return false;
+        }
+        let (p, q) = nearest(s, t);
+        let d = p.distance(q);
+        if d < distance && best.is_none_or(|(_, least)| d < least) {
+            best = Some(([p, q], d));
+        }
+        true
+    });
+    if cross {
+        return None;
     }
     best.map(|(points, d)| (Kind::Near, (points[0] + points[1]) / 2.0, d, Some(points)))
 }
@@ -609,6 +829,148 @@ mod tests {
         assert_eq!(c.kind, Kind::Crossing);
         assert!((c.distance - 0.05).abs() < 1e-3, "{c:?}");
         assert!(c.at.x > 0.9 && c.at.x < 1.3 && c.at.y > 0.9 && c.at.y < 4.1 && c.at.z.abs() < 0.06, "{c:?}");
+    }
+
+    /// The same element in a building that stands askew, away from the origin.
+    fn turned(solid: &Solid) -> Solid {
+        let turn = glam::Quat::from_rotation_z(0.6);
+        Solid::new(solid.triangles.iter().map(|t| t.map(|p| turn * p + Vec3::new(80.0, -12.0, 3.0))).collect()).unwrap()
+    }
+
+    /// The same element with its triangles in every order they can start in.
+    fn every_start(solid: &Solid) -> impl Iterator<Item = Solid> + '_ {
+        (0..solid.triangles.len()).map(|k| {
+            let mut triangles = solid.triangles.to_vec();
+            triangles.rotate_left(k);
+            Solid::new(triangles).unwrap()
+        })
+    }
+
+    #[test]
+    fn a_building_that_stands_askew_has_the_clashes_of_one_along_the_axes() {
+        let hard = Test::Hard { tolerance: 0.002 };
+        // a wall that ends against the face of another, let into it by so much
+        let along = block([0.0, 0.0, 0.0], [6.0, 0.2, 3.0]);
+        let across = |into: f32| block([2.0, 0.2 - into, 0.0], [2.1, 4.0, 3.0]);
+        let ways: [fn(&Solid) -> Solid; 2] = [Solid::clone, turned];
+        for way in ways {
+            assert!(run(way(&across(0.0)), way(&along), hard).is_empty(), "touching");
+            assert!(run(way(&across(0.001)), way(&along), hard).is_empty(), "within the tolerance");
+            let found = run(way(&across(0.05)), way(&along), hard);
+            assert_eq!((found.len(), found[0].kind), (1, Kind::Crossing));
+            assert!((found[0].distance - 0.05).abs() < 1e-3, "{:?}", found[0]);
+            // walls that touch are nearer than any clearance
+            let near = run(way(&across(0.0)), way(&along), Test::Clearance { distance: 0.05 });
+            assert!(near.len() == 1 && near[0].distance < 1e-4, "{near:?}");
+        }
+    }
+
+    #[test]
+    fn walls_in_line_that_overlap_clash_though_no_face_crosses() {
+        let (first, second) = (block([0.0, 0.0, 0.0], [3.0, 0.2, 3.0]), block([2.0, 0.0, 0.0], [5.0, 0.2, 3.0]));
+        let found = run(first.clone(), second.clone(), Test::Hard { tolerance: 0.002 });
+        assert_eq!((found.len(), found[0].kind), (1, Kind::Crossing));
+        // they share a metre of their length: the least way apart is their thickness
+        let c = found[0];
+        assert!((c.distance - 0.2).abs() < 1e-3 && c.at.x > 2.0 && c.at.x < 3.0, "{c:?}");
+        let found = run(turned(&first), turned(&second), Test::Hard { tolerance: 0.002 });
+        assert!(found.len() == 1 && (found[0].distance - 0.2).abs() < 1e-3, "{found:?}");
+        // end to end they do not, nor by less than the tolerance
+        for start in [3.0, 2.999] {
+            let next = block([start, 0.0, 0.0], [5.0, 0.2, 3.0]);
+            assert!(run(first.clone(), next.clone(), Test::Hard { tolerance: 0.002 }).is_empty(), "{start}");
+            assert!(run(turned(&first), turned(&next), Test::Hard { tolerance: 0.002 }).is_empty(), "{start} askew");
+        }
+    }
+
+    #[test]
+    fn an_element_drawn_twice_or_flush_in_another_clashes_whichever_of_its_faces_comes_first() {
+        let hard = Test::Hard { tolerance: 0.002 };
+        let wall = block([0.0, 0.0, 0.0], [5.0, 0.2, 3.0]);
+        for again in every_start(&wall) {
+            let found = run(wall.clone(), again, hard);
+            assert!(found.len() == 1 && (found[0].distance - 0.2).abs() < 1e-3, "drawn twice: {found:?}");
+        }
+        // a box for a socket, its front in the face of the wall
+        for socket in every_start(&block([1.0, 0.0, 1.0], [1.1, 0.06, 1.1])) {
+            let found = run(socket, wall.clone(), hard);
+            assert_eq!(found.iter().map(|c| c.kind).collect::<Vec<_>>(), [Kind::Inside]);
+            assert!((found[0].distance - 0.06).abs() < 1e-3, "{found:?}");
+        }
+    }
+
+    #[test]
+    fn a_door_that_fills_the_opening_of_a_wall_does_not_lie_inside_the_wall() {
+        // a wall of 5 × 0.2 × 3 with an opening of 1 × 2.1 in it, from its underside up
+        let quad = |a: [f32; 3], b: [f32; 3], c: [f32; 3], d: [f32; 3]| [[a, b, c], [a, c, d]].map(|t| t.map(Vec3::from_array));
+        let mut triangles = Vec::new();
+        for y in [0.0, 0.2] {
+            for (x0, x1, z0, z1) in [(0.0, 2.0, 0.0, 3.0), (3.0, 5.0, 0.0, 3.0), (2.0, 3.0, 2.1, 3.0)] {
+                triangles.extend(quad([x0, y, z0], [x1, y, z0], [x1, y, z1], [x0, y, z1]));
+            }
+        }
+        for (x, top) in [(0.0, 3.0), (2.0, 2.1), (3.0, 2.1), (5.0, 3.0)] {
+            triangles.extend(quad([x, 0.0, 0.0], [x, 0.2, 0.0], [x, 0.2, top], [x, 0.0, top]));
+        }
+        for (x0, x1, z) in [(0.0, 2.0, 0.0), (3.0, 5.0, 0.0), (2.0, 3.0, 2.1), (0.0, 5.0, 3.0)] {
+            triangles.extend(quad([x0, 0.0, z], [x1, 0.0, z], [x1, 0.2, z], [x0, 0.2, z]));
+        }
+        let wall = Solid::new(triangles).unwrap();
+        let hard = Test::Hard { tolerance: 0.002 };
+        for door in every_start(&block([2.0, 0.0, 0.0], [3.0, 0.2, 2.1])) {
+            assert!(run(door.clone(), wall.clone(), hard).is_empty());
+            assert!(run(turned(&door), turned(&wall), hard).is_empty(), "askew");
+        }
+        // one a hand wider than the opening goes into the wall
+        assert_eq!(run(block([1.9, 0.05, 0.0], [3.1, 0.15, 2.05]), wall, hard).len(), 1);
+    }
+
+    /// A ball as triangles, `rings` from pole to pole and twice as many round.
+    fn ball(middle: Vec3, radius: f32, rings: usize) -> Solid {
+        let at = |i: usize, j: usize| {
+            let (down, round) = (i as f32 / rings as f32 * std::f32::consts::PI, (j % (2 * rings)) as f32 / rings as f32 * std::f32::consts::PI);
+            middle + radius * Vec3::new(down.sin() * round.cos(), down.sin() * round.sin(), down.cos())
+        };
+        let faces = (0..rings).flat_map(|i| (0..2 * rings).map(move |j| (i, j)));
+        Solid::new(faces.flat_map(|(i, j)| [[at(i, j), at(i + 1, j), at(i + 1, j + 1)], [at(i, j), at(i + 1, j + 1), at(i, j + 1)]]).filter(|t| normal(t).length() > 1e-12).collect()).unwrap()
+    }
+
+    #[test]
+    fn round_elements_of_small_faces_clash_by_more_than_the_size_of_a_face() {
+        // balls of 0.2 m that go 0.1 m into each other, their faces 7 mm large
+        let (a, b) = (ball(Vec3::ZERO, 0.2, 96), ball(Vec3::new(0.3, 0.0, 0.0), 0.2, 96));
+        let found = run(a.clone(), b.clone(), Test::Hard { tolerance: 0.03 });
+        assert!(found.len() == 1 && (found[0].distance - 0.1).abs() < 2e-3, "{found:?}");
+        assert!(run(a, b, Test::Hard { tolerance: 0.11 }).is_empty());
+    }
+
+    #[test]
+    fn the_faces_near_each_other_are_found_without_looking_at_every_pair() {
+        let (a, b) = (ball(Vec3::ZERO, 0.2, 24), ball(Vec3::new(0.35, 0.03, 0.02), 0.2, 24));
+        let (ta, tb) = (&a.triangles[..], &b.triangles[..]);
+        for reach in [0.0, 0.02] {
+            let key = |s: &Triangle, t: &Triangle| (s.map(|p| p.to_array().map(f32::to_bits)), t.map(|p| p.to_array().map(f32::to_bits)));
+            let mut found = Vec::new();
+            let looked = each_pair(ta, tb, reach, &mut |s, t, _| {
+                found.push(key(s, t));
+                true
+            });
+            let mut want = Vec::new();
+            for s in ta {
+                for t in tb {
+                    let ((slo, shi), (tlo, thi)) = (box_of(s), box_of(t));
+                    if (slo - Vec3::splat(reach)).cmple(thi).all() && tlo.cmple(shi + Vec3::splat(reach)).all() {
+                        want.push(key(s, t));
+                    }
+                }
+            }
+            assert!(!want.is_empty());
+            found.sort_unstable();
+            want.sort_unstable();
+            assert!(found == want, "{} pairs, not {}", found.len(), want.len());
+            // of some five million pairs
+            assert!(looked * 20 < ta.len() * tb.len(), "looked at {looked} boxes for {} pairs", ta.len() * tb.len());
+        }
     }
 
     #[test]

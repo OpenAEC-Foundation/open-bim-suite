@@ -38,7 +38,7 @@ pub impl App {
         };
         match action {
             "picking" => {
-                let on = a.get("on").and_then(Value::as_bool).unwrap_or(!self.cloud.points.picking);
+                let on = flag(a, "on").unwrap_or(!self.cloud.points.picking);
                 if on != self.cloud.points.picking {
                     send(self, Event::Picking);
                 }
@@ -48,7 +48,7 @@ pub impl App {
                     return Err("switch the picking on first: action \"picking\"".into());
                 }
                 let ((x0, y0), (x1, y1)) = self.drag_ends(a)?;
-                let add = a.get("add").and_then(Value::as_bool).unwrap_or(false);
+                let add = flag(a, "add").unwrap_or(false);
                 let (width, height) = self.viewport_size;
                 for done in [false, true] {
                     let _ = self.update(Message::Navigate(crate::viewport::Navigate::Box { x0, y0, x1, y1, width, height, done, add }));

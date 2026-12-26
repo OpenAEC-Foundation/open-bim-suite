@@ -3,7 +3,7 @@
 
 use crate::cast_in::{ray_face, CastIn, CastInKind, SLEEVE_WALL};
 use crate::element::linear_axes;
-use crate::{Element, ElementId, Model, PlanarDef, PlanarForm, PointDef, PointRole, Refusal, Shape};
+use crate::{Element, ElementId, LinearDef, Model, PlanarDef, PlanarForm, PointDef, PointRole, Refusal, Shape};
 use glam::{DVec2, DVec3};
 
 /// How far a run may lean from square to a face and still get a hole in it: the cosine.
@@ -19,8 +19,8 @@ pub struct Crossing {
     pub normal: DVec3,
     /// How far the hole goes, square to the face.
     pub thick: f64,
-    /// The room the run takes on the face, across (x in a floor) and up (y in a floor); more than
-    /// its own size where it does not go through square.
+    /// The room the run takes on the face with its insulation, across (x in a floor) and up (y in
+    /// a floor); more than its own size where it does not go through square.
     pub size: DVec2,
     /// Whether the run is round.
     pub round: bool,
@@ -94,6 +94,15 @@ fn can_be_crossed(e: &Element) -> bool {
     matches!(&e.shape, Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. } | PlanarForm::Slab { .. }, .. }) | Shape::System(_))
 }
 
+/// The outline of run `e` along `line`, with the insulation it has.
+fn outline(e: &Element, line: &LinearDef) -> Result<Vec<DVec2>, Refusal> {
+    let bare = line.profile.profile()?.outer().to_vec();
+    Ok(match e.insulated() {
+        Some(round) => crate::join::grown(&bare, round.thickness),
+        None => bare,
+    })
+}
+
 impl Model {
     /// Where run `id` goes through a wall or a floor from one face to the other, from its start
     /// on. Where there is an opening or a sleeve already it goes through nothing.
@@ -102,8 +111,7 @@ impl Model {
         let Shape::Linear(line) = e.shape_in_project(&self.grid) else { return Err(Refusal::NotLinear) };
         let (axes, length) = linear_axes(&line)?;
         let (from, dir) = (axes.origin, axes.z);
-        let profile = line.profile.profile()?;
-        let outer = profile.outer();
+        let outer = &outline(e, &line)?[..];
         let middle = outer.iter().sum::<DVec2>() / outer.len() as f64;
         let radius = outer[0].distance(middle);
         let round = outer.len() > 8 && outer.iter().all(|p| (p.distance(middle) - radius).abs() < 1e-4 * radius.max(1.0));
@@ -159,8 +167,7 @@ impl Model {
         let e = self.get(id).ok_or(Refusal::Missing)?;
         let Shape::Linear(line) = e.shape_in_project(&self.grid) else { return Err(Refusal::NotLinear) };
         let axes = linear_axes(&line)?.0;
-        let profile = line.profile.profile()?;
-        let corners: Vec<DVec3> = profile.outer().iter().map(|p| axes.point(*p)).collect();
+        let corners: Vec<DVec3> = outline(e, &line)?.iter().map(|p| axes.point(*p)).collect();
         let shared = |hole: &Hole| {
             self.iter().filter(|other| other.id != id && other.linear_kind().is_some_and(crate::LinearKind::is_service)).any(|other| match other.shape_in_project(&self.grid) {
                 Shape::Linear(l) => hole.passed_by(l.start, l.end),
@@ -202,7 +209,7 @@ impl Model {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{LinearDef, LinearRole, ProfileDef, SlabRole};
+    use crate::{LinearRole, ProfileDef, SlabRole};
 
     fn wall(m: &mut Model, start: [f64; 2], end: [f64; 2]) -> ElementId {
         let form = PlanarForm::Wall { start: start.into(), end: end.into(), base: 0.0, height: 3.0 };

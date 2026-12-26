@@ -1,6 +1,7 @@
 import { Group, Large, PageTools } from "./Ribbon.jsx";
-import React, { useEffect, useState } from "react";
+import React from "react";
 import { ACTOR_ROLES, readProcedures, withProcedures } from "./project.js";
+import { DraftTools, useDraft } from "./useDraft.jsx";
 
 // How the project works: its procedures and its work packages. A procedure is a workflow: steps
 // in order, each with who does it (a role on the project) and what it comes to. A work package
@@ -19,17 +20,10 @@ const TEMPLATES = [
 const STATES = ["Not started", "In progress", "Waiting", "Done"];
 
 export default function Procedures({ project, editable, keep }) {
-  const [state, setState] = useState(() => readProcedures(project.source));
-  const [changed, setChanged] = useState(false);
-  useEffect(() => {
-    setState(readProcedures(project.source));
-    setChanged(false);
-  }, [project.id, project.source]);
-  const { procedures, packages } = state;
-  const set = (patch) => {
-    setState((s) => ({ ...s, ...patch }));
-    setChanged(true);
-  };
+  const draft = useDraft(project, "Procedures", readProcedures);
+  const { changed } = draft;
+  const { procedures, packages } = draft.value;
+  const set = (patch) => draft.set((s) => ({ ...s, ...patch }));
   const setProcedure = (p) => set({ procedures: procedures.map((x) => (x.id === p.id ? p : x)) });
   const setPackage = (p) => set({ packages: packages.map((x) => (x.id === p.id ? p : x)) });
   // the parties of the project by their role, and what a package can be about
@@ -39,19 +33,16 @@ export default function Procedures({ project, editable, keep }) {
 
   const addProcedure = () => set({ procedures: [...procedures, { id: id(), name: "New procedure", purpose: "", steps: [step("First step", "Other")] }] });
   const addPackage = () => set({ packages: [...packages, { id: id(), name: "New work package", procedure: procedures[0]?.id ?? "", step: procedures[0]?.steps[0]?.id ?? "", party: "", status: "Not started", due: "", about: [] }] });
-  const save = async () => {
-    await keep(withProcedures(project.source, state));
-    setChanged(false);
-  };
+  const save = () => draft.save((value) => keep(withProcedures(project.source, value), { label: "the procedures" }));
   return (
     <section className="sheet procedures">
       <PageTools>
         <Group name="Workflow">
           <Large icon="list.item-add" label="Add procedure" disabled={!editable} onClick={addProcedure} />
           <Large icon="budget.add-item" label="Add package" disabled={!editable} onClick={addPackage} />
-          <Large icon="file.save" label="Save" disabled={!editable || !changed} title="Save in the project file" onClick={save} />
         </Group>
       </PageTools>
+      <DraftTools draft={draft} editable={editable} onSave={save} />
       <h1>Procedures</h1>
       <p className="lead">How the project works: the procedures (workflows of steps, each with who does it) and the work packages that follow them. Kept in the project file (IFCX).</p>
 

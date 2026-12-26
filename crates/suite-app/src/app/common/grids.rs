@@ -12,9 +12,9 @@ use crate::document::SectionView;
 use crate::model::GridLine;
 use crate::theme::Palette;
 use glam::Vec3;
-use iced::widget::{button, column, container, text, text_input};
-use iced::{Center, Element, Length, Point};
-use openaec_ui::design::a11y;
+use iced::widget::column;
+use iced::{Element, Point};
+use openaec_ui::design::widgets as w;
 use openaec_ui::Language;
 
 /// How far in front of a view's cut its grid lines and levels are drawn (metres): over the cut
@@ -825,7 +825,7 @@ impl App {
                 let by = edit.moving.as_ref().and_then(|m| m.delta()).unwrap_or_default();
                 rows = rows.push(row(l.text("Naam","Name"),line.name.clone()));
                 for (axis,d) in ["X","Y","Z"].into_iter().zip((pt.as_dvec3()+by).to_array()) {
-                    rows = rows.push(row(axis,format!("{:.0} mm", d * 1000.)));
+                    rows = rows.push(row(axis,crate::document::millimetres_text(d, 0)));
                 }
             }
             return Some(rows.into());
@@ -837,18 +837,7 @@ impl App {
             // the name of one grid line is a field: Enter takes what was typed
             let label = l.text("Naam", "Name");
             let value = self.modeller.grid_name.clone().unwrap_or_else(|| grid.name.clone());
-            rows = rows.push(
-                iced::widget::row![
-                    text(label.to_string()).size(12).color(p.text_secondary).width(Length::FillPortion(2)),
-                    container(a11y::node(
-                        text_input("", &value).on_input(Message::GridName).on_submit(Message::GridNameDone).size(12).padding([2, 6]),
-                        a11y::Node::new(a11y::Role::TextField, label).value(value.clone()),
-                    ))
-                    .width(Length::FillPortion(3)),
-                ]
-                .spacing(8)
-                .align_y(Center),
-            );
+            rows = rows.push(w::text_row(p.look, label, "", &value, Message::GridName, Some(Message::GridNameDone)));
         } else {
             rows = rows.push(row(l.text("Naam", "Name"), grid.name.clone()));
         }
@@ -856,54 +845,25 @@ impl App {
             // the length of every one picked: one field
             let label = l.text("Lengte (mm)", "Length (mm)");
             let value = self.grid_length_text();
-            rows = rows.push(
-                iced::widget::row![
-                    text(label.to_string()).size(12).color(p.text_secondary).width(Length::FillPortion(2)),
-                    container(a11y::node(
-                        text_input("", &value).on_input(Message::GridLength).on_submit(Message::GridLengthDone).size(12).padding([2, 6]),
-                        a11y::Node::new(a11y::Role::TextField, label).value(value.clone()),
-                    ))
-                    .width(Length::FillPortion(3)),
-                ]
-                .spacing(8)
-                .align_y(Center),
-            );
+            rows = rows.push(w::text_row(p.look, label, "", &value, Message::GridLength, Some(Message::GridLengthDone)));
         } else {
-            rows = rows.push(row(l.text("Lengte", "Length"), format!("{:.0} mm", if grid.is_curved() { grid.course().length() } else { f64::from(along.length()) } * 1000.)));
+            rows = rows.push(row(l.text("Lengte", "Length"), crate::document::millimetres_text(if grid.is_curved() { grid.course().length() } else { f64::from(along.length()) }, 0)));
         }
         if modelled {
             // straight, or curved: how far the middle of it lies out of the straight line
             let label = l.text("Pijl van de boog (mm)", "Rise of the arc (mm)");
             let value = self.grid_rise_text();
-            rows = rows.push(
-                iced::widget::row![
-                    text(label.to_string()).size(12).color(p.text_secondary).width(Length::FillPortion(2)),
-                    container(a11y::node(
-                        text_input("0", &value).on_input(Message::GridRise).on_submit(Message::GridRiseDone).size(12).padding([2, 6]),
-                        a11y::Node::new(a11y::Role::TextField, label).value(value.clone()),
-                    ))
-                    .width(Length::FillPortion(3)),
-                ]
-                .spacing(8)
-                .align_y(Center),
-            );
+            rows = rows.push(w::text_row(p.look, label, "0", &value, Message::GridRise, Some(Message::GridRiseDone)));
         }
         if let Some((_, radius)) = grid.course().circle() {
-            rows = rows.push(row(l.text("Straal", "Radius"), format!("{:.0} mm", radius * 1000.)));
+            rows = rows.push(row(l.text("Straal", "Radius"), crate::document::millimetres_text(radius, 0)));
         }
         if modelled {
             let label = l.text("Bollen", "Bubbles");
             let bare: Vec<[bool; 2]> = picked.iter().filter_map(|&i| self.modeller.model.grids().get(i)).map(|g| g.bare).collect();
             let now = bare.first().filter(|first| bare.iter().all(|b| b == *first)).map(|b| Bubbles { bare: *b, language: l });
             let list = [[false, false], [false, true], [true, false], [true, true]].map(|bare| Bubbles { bare, language: l }).to_vec();
-            rows = rows.push(
-                iced::widget::row![
-                    text(label.to_string()).size(12).color(p.text_secondary).width(Length::FillPortion(2)),
-                    container(a11y::menu::pick_list(list, now, |b| Message::GridBubbles(b.bare)).label(label).text_size(12).padding([2, 6]).width(Length::Fill)).width(Length::FillPortion(3)),
-                ]
-                .spacing(8)
-                .align_y(Center),
-            );
+            rows = rows.push(w::select_row(p.look, label, list, now, |b: Bubbles| Message::GridBubbles(b.bare)));
         }
         rows = rows
             .push(row(l.text("Richting", "Direction"), format!("{direction:.1}°")))
@@ -921,14 +881,11 @@ impl App {
                 n => format!("{n} / {}", picked.len()),
             };
             let all = self.picked_grids_locked();
-            let press = |label: &'static str, on: bool, message: Message| {
-                a11y::named(button(text(label).size(12)).padding([3, 10]).style(move |_, s| p.ribbon_button(on, s)).on_press(message), a11y::Role::Button, label)
-            };
             let toggle = if all { l.text("Ontgrendelen", "Unlock") } else { l.text("Vergrendelen", "Lock") };
             rows = rows
                 .push(row(l.text("Vergrendeld", "Locked"), state))
-                .push(press(toggle, false, Message::GridLock))
-                .push(press(l.text("Nieuwe stramienen vergrendelen", "Lock new grid lines"), self.modeller.lock_new_grids, Message::GridLockNew(!self.modeller.lock_new_grids)));
+                .push(w::button(p.look, toggle, w::ButtonKind::Secondary, w::Density::Compact, None, Some(Message::GridLock)))
+                .push(w::toggle_chip(p.look, l.text("Nieuwe stramienen vergrendelen", "Lock new grid lines"), self.modeller.lock_new_grids, Some(Message::GridLockNew(!self.modeller.lock_new_grids))));
         }
         Some(rows.into())
     }

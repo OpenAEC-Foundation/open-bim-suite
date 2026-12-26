@@ -809,3 +809,28 @@ fn a_typed_system_keeps_its_type_in_json_and_an_old_one_reads() {
     assert_eq!(serde_json::from_str::<SystemDef>(old).unwrap(), system(3.0, 3.0));
     assert!(!serde_json::to_string(&system(3.0, 3.0)).unwrap().contains("system_type"));
 }
+
+#[test]
+fn a_system_of_any_type_and_size_is_made_of_whole_parts_or_refused() {
+    let library = Library::starter();
+    let mut c = crate::chance::Chance::new(21);
+    for t in &library.system_types {
+        let mut made = 0;
+        for k in 0..14 {
+            // from nothing and no number to some metres, the last two with an opening
+            let sizes = [0.0, -1.0, f64::NAN, 0.01, 0.12, 0.4, 0.9, 1.7, 2.4, 3.1];
+            let (length, height) = if k < 10 { (sizes[k], c.pick(&sizes[4..])) } else { (c.between(1.5, 3.2), c.between(2.2, 3.0)) };
+            let Some(mut s) = system(length, height).typed(t) else { continue };
+            if k >= 12 {
+                s.openings.push(Opening { along: c.between(-0.2, 1.0), sill: c.pick(&[0.0, 0.9]), width: c.pick(&[0.0, 0.9]), height: 1.1, framing: None });
+            }
+            let Ok(parts) = parts(&s) else { continue };
+            made += 1;
+            assert!(length > 0.0, "{}: made {length} long", t.id);
+            for part in &parts {
+                assert!(part.solid.check().is_ok() && part.solid.volume() > 0.0, "{} of {length} by {height}: {:?}", t.id, part.solid.bounds());
+            }
+        }
+        assert!(made > 0, "{} is never made", t.id);
+    }
+}

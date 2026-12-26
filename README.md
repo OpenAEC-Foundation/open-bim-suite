@@ -279,8 +279,8 @@ Every pull request and every release starts the Linux build this way on GitHub A
 
 | Folder | What is in it |
 |--------|---------------|
-| [`src/`](src/) | The viewer: the window ([`shell/`](src/shell/)), the app state ([`app.rs`](src/app.rs)), the 3D view ([`viewport/`](src/view3d/viewport/)), measuring, sections, the exploded view, and the remote control for the MCP server |
-| [`crates/suite-domain/src/loaders/`](crates/suite-domain/src/loaders/) | One adapter per file format; [`crates/suite-domain/src/export/`](crates/suite-domain/src/export/) writes IFC 4, IFC 4x3 and IFCX |
+| [`src/`](src/) | The viewer: the window ([`shell/`](src/shell/)), the app state ([`app.rs`](src/app.rs)), the 3D view ([`viewport/`](crates/suite-view3d/src/view3d/viewport/)), measuring, sections, the exploded view, and the remote control for the MCP server |
+| [`crates/suite-read/src/loaders/`](crates/suite-read/src/loaders/) | One adapter per file format; [`crates/suite-domain/src/export/`](crates/suite-domain/src/export/) writes IFC 4, IFC 4x3 and IFCX |
 | [`crates/suite-domain/`](crates/suite-domain/) | Everything below the interface: the scene model, the document, drawings, exports, loaders and structural data, with no window code |
 | [`src/bin/open-bim-headless.rs`](src/bin/open-bim-headless.rs) | The suite without a window, driven over HTTP ([`docs/headless.md`](docs/headless.md)) |
 | [`src/bin/suite-cli.rs`](src/bin/suite-cli.rs) | The commands of the suite on the command line ([`docs/headless.md`](docs/headless.md#on-the-command-line)) |

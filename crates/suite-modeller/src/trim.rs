@@ -87,6 +87,23 @@ pub impl App {
         true
     }
 
+    /// A click with Offset on and a wall or a member selected: a copy of it on that side, the
+    /// distance typed from it. The copy is selected, so the next click offsets on from that.
+    /// False when a drawn line is what is offset.
+    fn offset_run_click(&mut self, x: f32, y: f32, width: f32, height: f32) -> bool {
+        let Some((id, line)) = self.run_picked().filter(|_| self.drawn_picked().is_none()) else { return false };
+        let (z, ..) = self.work_plane();
+        let (Some(p), Some(distance)) = (self.plane_point(x, y, width, height, z), self.offset_distance()) else { return true };
+        let [a, b] = line.map(DVec2::from_array);
+        let left = (b - a).normalize().perp();
+        let side = (p.truncate() - a).dot(left);
+        if side.abs() > 1e-6 {
+            self.modeller.refusal = None;
+            self.transform_elements(&[id], &crate::transform::Map::Shift((left * distance * side.signum()).extend(0.0)), true);
+        }
+        true
+    }
+
     /// The wall or linear element the plan shows at `p`: the one whose axis lies nearest, `reach`
     /// past its sides at most.
     fn runs_at(&self, p: DVec2, reach: f64) -> Option<ElementId> {
@@ -107,11 +124,11 @@ pub impl App {
                 if range.is_some_and(|(low, high)| a.z.min(b.z) > high || top < low) {
                     return None;
                 }
-                let run = (*b - *a).truncate();
-                let t = (p - a.truncate()).dot(run) / run.length_squared();
-                let away = p.distance(a.truncate() + run * t.clamp(0.0, 1.0));
+                let (a, b) = (a.truncate(), b.truncate());
+                let away = bim_core::predicates::to_segment(p, a, b);
                 let half = half_width(&shape).unwrap_or(0.1);
-                (t.is_finite() && away <= half + reach).then_some((e.id, away))
+                // (one that stands upright has no line in a plan to trim to)
+                (a != b && away <= half + reach).then_some((e.id, away))
             })
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(id, _)| id)

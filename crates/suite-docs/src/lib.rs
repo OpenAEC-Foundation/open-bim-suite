@@ -36,8 +36,9 @@ use crate::theme::Palette;
 use bim_docs::git::{Commit, Standing as GitStanding};
 use bim_docs::{Document, ElementLink, File, Kind, Register, Service, State, Status as Standing, Sync};
 use iced::widget::text::Wrapping;
-use openaec_ui::design::a11y::action::button;
-use iced::widget::{column, container, row, rule, scrollable, svg, text, text_input, Column};
+use openaec_ui::design::a11y::{action::button, Node, Role};
+use openaec_ui::design::widgets as w;
+use iced::widget::{column, container, row, rule, scrollable, svg, text, Column};
 use iced::{Center, Element, Fill, Padding, Task};
 use openaec_ui::Language;
 use std::path::PathBuf;
@@ -281,7 +282,7 @@ fn register_task(_folder: PathBuf) -> Task<Message> {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn choose_folder() -> Task<Message> {
-    Task::perform(async { rfd::AsyncFileDialog::new().pick_folder().await.map(|f| f.path().to_path_buf()) }, |folder| Message::Docs(DocsMessage::Chosen(folder)))
+    crate::app::ask_path(rfd::AsyncFileDialog::new(), crate::app::Asked::Folder, |folder| Message::Docs(DocsMessage::Chosen(folder)))
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -864,16 +865,8 @@ pub impl App {
             if !document.revision.is_empty() {
                 said.push(document.revision.clone());
             }
-            rows = rows.push(
-                button(column![
-                    text(document.name().to_string()).size(12).color(p.text).wrapping(Wrapping::WordOrGlyph),
-                    row![text(said.remove(0)).size(11).color(p.text_muted)].push(said.pop().map(|revision| text(revision).size(11).color(p.text_muted))).spacing(8),
-                ])
-                .padding([2, 6])
-                .width(Fill)
-                .style(move |_, s| p.row_button(s))
-                .on_press(Message::Docs(DocsMessage::Show(document.file.clone()))),
-            );
+            let words = column![w::body(p.look, document.name().to_string()).wrapping(Wrapping::WordOrGlyph), w::note(p.look, &said.join("   "))];
+            rows = rows.push(w::content_row(p.look, document.name(), words, false, Some(Message::Docs(DocsMessage::Show(document.file.clone())))));
         }
         any.then(|| rows.into())
     }
@@ -1016,7 +1009,7 @@ pub impl App {
     fn docs_selected_links(&self) -> Vec<ElementLink> {
         let Some(model) = &self.model else { return Vec::new() };
         let file = model.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let ifcx = model.path.extension().is_some_and(|e| e.eq_ignore_ascii_case("ifcx"));
+        let ifcx = crate::loaders::has_extension(&model.path, &["ifcx"]);
         let elements = self.sel.items().iter().filter_map(|item| match item {
             Pickable::Element(id) => Some(*id),
             Pickable::Layer(_) => None,
@@ -1048,17 +1041,17 @@ pub impl App {
         let Some(folder) = &docs.folder else {
             // no project folder yet: what Docs is, and the way to choose one
             let ask = column![
-                text("Docs").size(20).font(FONT_BOLD).color(p.text),
+                w::heading(p.look, "Docs", p.look.text.page_heading),
                 text(l.text(
                     "De documenten van het project: modellen, tekeningen, PDF's en rapporten, met hun status en versies. Kies de projectmap die Dropbox, SharePoint, Synology Drive, GitHub of een netwerkschijf voor iedereen gelijk houdt, of een map op deze computer.",
                     "The documents of the project: models, drawings, PDFs and reports, with their status and revisions. Choose the project folder that Dropbox, SharePoint, Synology Drive, GitHub or a network drive keeps the same for everyone, or a folder on this computer.",
                 ))
-                .size(12)
+                .size(p.look.text.body)
                 .color(p.text_secondary)
                 .width(460)
                 .wrapping(Wrapping::Word)
                 .center(),
-                button(text(l.text("Projectmap kiezen…", "Choose project folder…")).size(13).color(p.accent_text)).padding([6, 14]).style(move |_, s| p.primary_button(s)).on_press(Message::Docs(DocsMessage::Choose)),
+                w::button(p.look, l.text("Projectmap kiezen…", "Choose project folder…"), w::ButtonKind::Primary, w::Density::Regular, None, Some(Message::Docs(DocsMessage::Choose))),
             ]
             .spacing(12)
             .align_x(Center);
@@ -1067,7 +1060,7 @@ pub impl App {
         let name = folder.file_name().map_or_else(|| folder.to_string_lossy().into_owned(), |n| n.to_string_lossy().into_owned());
         // the path, a name to click per folder, as in the address line of a file manager
         let crumb = |label: String, to: String, last: bool| -> Element<'_, Message> {
-            let label = text(label).size(13).color(if last { p.text } else { p.text_secondary });
+            let label = text(label).size(p.look.text.panel_heading).color(if last { p.text } else { p.text_secondary });
             let label = if last { label.font(FONT_BOLD) } else { label };
             button(label).padding([2, 6]).style(move |_, s| p.row_button(s)).on_press(Message::Docs(DocsMessage::Folder(to))).into()
         };
@@ -1075,15 +1068,15 @@ pub impl App {
         let mut path = row![icon_view(icon(None, true, false))].spacing(2).align_y(Center);
         path = path.push(crumb(name, String::new(), docs.at.is_empty() && !searching));
         if docs.at == MISSING {
-            path = path.push(text("›").size(13).color(p.text_muted)).push(crumb(l.text("Vermiste bestanden", "Missing files").to_string(), MISSING.to_string(), true));
+            path = path.push(text("›").size(p.look.text.panel_heading).color(p.text_muted)).push(crumb(l.text("Vermiste bestanden", "Missing files").to_string(), MISSING.to_string(), true));
         } else if !docs.at.is_empty() {
             let parts: Vec<&str> = docs.at.split('/').collect();
             for (i, part) in parts.iter().enumerate() {
-                path = path.push(text("›").size(13).color(p.text_muted)).push(crumb(part.to_string(), parts[..=i].join("/"), i + 1 == parts.len() && !searching));
+                path = path.push(text("›").size(p.look.text.panel_heading).color(p.text_muted)).push(crumb(part.to_string(), parts[..=i].join("/"), i + 1 == parts.len() && !searching));
             }
         }
         if searching {
-            path = path.push(text("›").size(13).color(p.text_muted)).push(text(format!("{} “{}”", l.text("Zoeken naar", "Search for"), docs.query.trim())).size(13).font(FONT_BOLD).color(p.text));
+            path = path.push(text("›").size(p.look.text.panel_heading).color(p.text_muted)).push(text(format!("{} “{}”", l.text("Zoeken naar", "Search for"), docs.query.trim())).size(p.look.text.panel_heading).font(FONT_BOLD).color(p.text));
         }
         let mut about = vec![sync_text(docs.sync.as_ref(), l)];
         if searching {
@@ -1095,7 +1088,7 @@ pub impl App {
             about.push(l.text("wordt gelezen…", "reading…").to_string());
         }
         about.retain(|part| !part.is_empty());
-        let header = row![path.width(Fill), text(about.join(" · ")).size(11).color(p.text_muted)].spacing(10).align_y(Center);
+        let header = row![path.width(Fill), text(about.join(" · ")).size(p.look.text.label).color(p.text_muted)].spacing(10).align_y(Center);
         let files = scrollable(self.docs_files(p, l)).width(Fill).height(Fill);
         // in the Docs product the folders are the left pane; elsewhere they stand beside the files
         let body: Element<'_, Message> = if docs.in_product {
@@ -1113,7 +1106,7 @@ pub impl App {
     /// The folders of the project folder as the left pane of the Docs product.
     fn docs_tree_pane(&self, p: Palette, l: Language) -> Element<'_, Message> {
         if self.docs.folder.is_none() {
-            return container(text(l.text("Nog geen projectmap gekozen.", "No project folder chosen yet.")).size(12).color(p.text_muted)).padding(8).into();
+            return w::empty_note(p.look, l.text("Nog geen projectmap gekozen.", "No project folder chosen yet."));
         }
         self.docs_tree(p, l)
     }
@@ -1137,38 +1130,38 @@ pub impl App {
     /// show is marked.
     fn docs_tree(&self, p: Palette, l: Language) -> Element<'_, Message> {
         let docs = &self.docs;
-        let line = |path: &str, label: String, depth: usize, count: usize, mark: &'static str| -> Element<'_, Message> {
-            let shown = docs.at == path && docs.query.trim().is_empty();
-            button(
-                row![
-                    text(mark).size(11).color(p.text_secondary).width(10),
-                    icon_view(icon(None, path != MISSING, false)),
-                    text(label).size(12).color(p.text).width(Fill).wrapping(Wrapping::None),
-                    text(count.to_string()).size(11).color(p.text_muted),
-                ]
-                .spacing(5)
-                .align_y(Center),
-            )
-            .padding(Padding { top: 3.0, right: 6.0, bottom: 3.0, left: 4.0 + 14.0 * depth as f32 })
-            .width(Fill)
-            .style(move |_, s| if shown { p.ribbon_button(true, s) } else { p.row_button(s) })
-            .on_press(Message::Docs(DocsMessage::Folder(path.to_string())))
-            .into()
+        let line = |path: &str, label: String, depth: usize, count: usize, open: Option<bool>| -> Element<'_, Message> {
+            let look = p.look;
+            let mut node = Node::new(Role::Button, label.clone()).selected(docs.at == path && docs.query.trim().is_empty());
+            // a folder without folders in it has nothing to fold, so it has no arrow
+            let arrow = match open {
+                Some(open) => {
+                    node = node.expanded(open);
+                    w::fold_arrow(look, open)
+                }
+                None => iced::widget::Space::new().width(12).into(),
+            };
+            let line = row![
+                arrow,
+                icon_view(icon(None, path != MISSING, false)),
+                w::body(look, label).width(Fill).wrapping(Wrapping::None),
+                w::note(look, &count.to_string()),
+            ]
+            .spacing(5)
+            .align_y(Center);
+            let line = w::content_row_with(look, node, line, Some(Message::Docs(DocsMessage::Folder(path.to_string()))));
+            container(line).padding(Padding { left: 14.0 * depth as f32, ..Padding::ZERO }).into()
         };
         let mut body = Column::new().spacing(1).padding(4);
         let project = docs.folder.as_ref().and_then(|f| f.file_name()).map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-        body = body.push(line("", project, 0, docs.listing.files.len(), "▾"));
+        body = body.push(line("", project, 0, docs.listing.files.len(), Some(true)));
         // depth first, the folders of an open folder under it
         let mut todo: Vec<(&str, usize)> = docs.listing.folders_in("").map(|f| (f, 1)).collect();
         todo.reverse();
         while let Some((folder, depth)) = todo.pop() {
             let open = docs.opened.contains(folder);
             let mut inside: Vec<(&str, usize)> = docs.listing.folders_in(folder).map(|f| (f, depth + 1)).collect();
-            let mark = match (inside.is_empty(), open) {
-                (true, _) => "",
-                (false, true) => "▾",
-                (false, false) => "▸",
-            };
+            let mark = (!inside.is_empty()).then_some(open);
             let label = folder.rsplit('/').next().unwrap_or(folder).to_string();
             body = body.push(line(folder, label, depth, docs.counts.get(folder).copied().unwrap_or(0), mark));
             if open {
@@ -1178,12 +1171,9 @@ pub impl App {
         }
         let missing = self.docs_missing().count();
         if missing > 0 {
-            body = body.push(line(MISSING, l.text("Vermiste bestanden", "Missing files").to_string(), 0, missing, ""));
+            body = body.push(line(MISSING, l.text("Vermiste bestanden", "Missing files").to_string(), 0, missing, None));
         }
-        let search = text_input(l.text("Zoeken in projectmap", "Search project folder"), &docs.query)
-            .on_input(|query| Message::Docs(DocsMessage::Query(query)))
-            .size(12)
-            .padding([4, 8]);
+        let search = w::text_field(p.look, l.text("Zoeken in projectmap", "Search project folder"), &docs.query, Some(|query| Message::Docs(DocsMessage::Query(query))), w::Density::Regular, None);
         column![container(search).padding(Padding { top: 6.0, right: 6.0, bottom: 4.0, left: 6.0 }), scrollable(body).height(Fill)].height(Fill).into()
     }
 
@@ -1192,14 +1182,14 @@ pub impl App {
     /// sync tool, a later change or a check-out says of the file; in a search, its folder.
     fn docs_files(&self, p: Palette, l: Language) -> Element<'_, Message> {
         let docs = &self.docs;
-        let cell = |value: String, width: f32, muted: bool| text(value).size(12).color(if muted { p.text_muted } else { p.text }).width(width).wrapping(Wrapping::None);
+        let cell = |value: String, width: f32, muted: bool| text(value).size(p.look.text.body).color(if muted { p.text_muted } else { p.text }).width(width).wrapping(Wrapping::None);
         let (kind_w, status_w, revision_w, changed_w, size_w) = (88.0, 104.0, 56.0, 118.0, 72.0);
         let searching = !docs.query.trim().is_empty();
         // a heading sorts by its column; again turns the order round
         let heading = |label: &'static str, column: By, width: Option<f32>| -> Element<'_, Message> {
             let (by, turned) = docs.sort;
             let arrow = if by == column { if turned { " ▾" } else { " ▴" } } else { "" };
-            let label = button(text(format!("{label}{arrow}")).size(11).font(FONT_BOLD).color(p.group_label).wrapping(Wrapping::None)).padding([2, 0]).style(move |_, s| p.row_button(s)).on_press(Message::Docs(DocsMessage::Sort(column)));
+            let label = button(text(format!("{label}{arrow}")).size(p.look.text.label).font(FONT_BOLD).color(p.group_label).wrapping(Wrapping::None)).padding([2, 0]).style(move |_, s| p.row_button(s)).on_press(Message::Docs(DocsMessage::Sort(column)));
             match width {
                 Some(width) => label.width(width).into(),
                 None => label.width(Fill).into(),
@@ -1216,21 +1206,22 @@ pub impl App {
         ]
         .spacing(8)
         .align_y(Center)
-        .padding([2, 12]);
-        let mut body = Column::new().spacing(1).push(head).push(rule::horizontal(1));
+        .padding([2, 6]);
+        let mut body = Column::new().spacing(1).padding([0, 6]).push(head).push(rule::horizontal(1));
         let rows = self.docs_rows();
         // as in a file manager: the way up, then the folders of this folder, then its files
         let folder_row = |path: &str, label: String, count: Option<usize>, up: bool| -> Element<'_, Message> {
+            let name = if up { l.text("Een map hoger", "Up one folder").to_string() } else { label.clone() };
             let line = row![
                 icon_view(icon(None, true, up)),
-                text(label).size(12).color(p.text).width(Fill).wrapping(Wrapping::None),
+                text(label).size(p.look.text.body).color(p.text).width(Fill).wrapping(Wrapping::None),
                 cell(if up { String::new() } else { l.text("Map", "Folder").to_string() }, kind_w, true),
                 container(text("")).width(status_w + revision_w + changed_w + 16.0),
                 cell(count.map_or_else(String::new, |n| format!("{n} {}", l.text("bestanden", "files"))), size_w, true),
             ]
             .spacing(8)
             .align_y(Center);
-            button(line).padding([3, 12]).width(Fill).style(move |_, s| p.row_button(s)).on_press(Message::Docs(DocsMessage::Folder(path.to_string()))).into()
+            w::content_row(p.look, &name, line, false, Some(Message::Docs(DocsMessage::Folder(path.to_string()))))
         };
         let mut folders = 0;
         if docs.at != MISSING && !searching {
@@ -1255,12 +1246,11 @@ pub impl App {
             } else {
                 l.text("Geen bestanden in deze map", "No files in this folder")
             };
-            return body.push(container(text(empty).size(12).color(p.text_muted)).padding(12)).into();
+            return body.push(w::empty_note(p.look, empty)).into();
         }
         let more = rows.len().saturating_sub(ROWS);
         for (path, file, document) in rows.into_iter().take(ROWS) {
-            let picked = docs.pick.as_deref() == Some(path);
-            let name = path.rsplit('/').next().unwrap_or(path).to_string();
+            let name = path.rsplit('/').next().unwrap_or(path);
             let mut marks: Vec<String> = Vec::new();
             match (file, document.map(|d| d.state(file))) {
                 (None, _) => marks.push(l.text("bestand is weg", "file is gone").to_string()),
@@ -1283,13 +1273,13 @@ pub impl App {
             }
             under.extend(document.map(|d| d.title.clone()).filter(|t| !t.is_empty()));
             // the name has the width; its title and marks stand under it
-            let mut label = Column::new().push(text(name).size(12).color(p.text).wrapping(Wrapping::None));
+            let mut label = Column::new().push(text(name).size(p.look.text.body).color(p.text).wrapping(Wrapping::None));
             // the marks on a line of their own: they say what to look at, and are not cut off
             if !under.is_empty() {
-                label = label.push(text(under.join(" · ")).size(11).color(p.text_muted).wrapping(Wrapping::None));
+                label = label.push(text(under.join(" · ")).size(p.look.text.label).color(p.text_muted).wrapping(Wrapping::None));
             }
             if !marks.is_empty() {
-                label = label.push(text(marks.join(" · ")).size(11).color(p.accent).wrapping(Wrapping::None));
+                label = label.push(text(marks.join(" · ")).size(p.look.text.label).color(p.accent).wrapping(Wrapping::None));
             }
             let kind = file.map(|f| f.kind());
             let line = row![
@@ -1303,16 +1293,10 @@ pub impl App {
             ]
             .spacing(8)
             .align_y(Center);
-            body = body.push(
-                button(line)
-                    .padding([3, 12])
-                    .width(Fill)
-                    .style(move |_, s| if picked { p.ribbon_button(true, s) } else { p.row_button(s) })
-                    .on_press(Message::Docs(DocsMessage::Pick(path.to_string()))),
-            );
+            body = body.push(w::content_row(p.look, name, line, docs.pick.as_deref() == Some(path), Some(Message::Docs(DocsMessage::Pick(path.to_string())))));
         }
         if more > 0 {
-            body = body.push(container(text(format!("… {more} {}", l.text("meer", "more"))).size(12).color(p.text_muted)).padding([4, 12]));
+            body = body.push(w::empty_note(p.look, &format!("… {more} {}", l.text("meer", "more"))));
         }
         body.into()
     }
@@ -1326,17 +1310,22 @@ pub impl App {
         if !docs.shown {
             return None;
         }
-        let section = |title: &str| -> Element<'static, Message> { openaec_ui::design::widgets::section_title(p.look, title) };
-        let note = |value: String| text(value).size(11).color(p.text_muted).wrapping(Wrapping::WordOrGlyph);
-        let action = |label: &str, message: DocsMessage| button(text(label.to_string()).size(12)).padding([3, 8]).style(move |_, s| p.ribbon_button(false, s)).on_press(Message::Docs(message));
+        let section = |title: &str| -> Element<'static, Message> { w::section_title(p.look, title) };
+        let look = p.look;
+        let note = |value: String| w::note(look, &value);
+        // what a notice says: in the accent colour, so it is seen
+        let said = |value: String| w::body(look, value).color(p.accent).wrapping(Wrapping::WordOrGlyph);
+        let action = |label: &str, message: DocsMessage| w::button(look, label, w::ButtonKind::Secondary, w::Density::Compact, None, Some(Message::Docs(message)));
+        // a button of one version: its words are those of every version, so its name says which
+        let of_version = |label: &str, version: &str, message: DocsMessage| w::button_named(look, label, &format!("{label} {version}"), w::ButtonKind::Secondary, w::Density::Compact, None, Some(Message::Docs(message)));
         let field = |hint: &'static str, value: &str, typed: fn(String) -> DocsMessage, entered: DocsMessage| {
-            text_input(hint, value).on_input(move |t| Message::Docs(typed(t))).on_submit(Message::Docs(entered)).size(12).padding([3, 8])
+            w::text_field_submit(look, hint, value, Some(move |t| Message::Docs(typed(t))), Message::Docs(entered), w::Density::Compact)
         };
         let mut content = Column::new().spacing(5).push(section(l.text("Projectmap", "Project folder")));
         match &docs.folder {
             None => content = content.push(note(l.text("Nog geen projectmap gekozen.", "No project folder chosen yet.").to_string())),
             Some(folder) => {
-                content = content.push(text(folder.to_string_lossy().into_owned()).size(12).color(p.text).wrapping(Wrapping::WordOrGlyph));
+                content = content.push(w::body(look, folder.to_string_lossy().into_owned()).wrapping(Wrapping::WordOrGlyph));
                 if let Some(sync) = &docs.sync {
                     content = content.push(note(sync_text(Some(sync), l)));
                     if let Some(site) = &sync.site {
@@ -1358,19 +1347,19 @@ pub impl App {
             }
         }
         match &docs.notice {
-            Some(Notice::CodeFirst) => content = content.push(text(l.text("Geef de versie eerst een code", "Give the revision a code first")).size(12).color(p.accent)),
+            Some(Notice::CodeFirst) => content = content.push(said(l.text("Geef de versie eerst een code", "Give the revision a code first").to_string())),
             Some(Notice::NotKept(why)) => {
-                content = content.push(text(format!("{}: {why}", l.text("Versie vastgelegd, maar zonder kopie", "Revision recorded, but without a copy"))).size(12).color(p.accent).wrapping(Wrapping::WordOrGlyph));
+                content = content.push(said(format!("{}: {why}", l.text("Versie vastgelegd, maar zonder kopie", "Revision recorded, but without a copy"))));
             }
             Some(Notice::PutBack(aside)) => {
-                content = content.push(text(l.text("De eerdere versie staat terug.", "The earlier version is back.")).size(12).color(p.accent)).push(note(format!(
+                content = content.push(said(l.text("De eerdere versie staat terug.", "The earlier version is back.").to_string())).push(note(format!(
                     "{} {}",
                     l.text("Het bestand zoals het was:", "The file as it was:"),
                     aside.display()
                 )));
             }
-            Some(Notice::Copied) => content = content.push(text(l.text("Staat op het klembord", "On the clipboard")).size(12).color(p.accent)),
-            Some(Notice::Failed(error)) => content = content.push(text(error.clone()).size(12).color(p.accent).wrapping(Wrapping::WordOrGlyph)),
+            Some(Notice::Copied) => content = content.push(said(l.text("Staat op het klembord", "On the clipboard").to_string())),
+            Some(Notice::Failed(error)) => content = content.push(said(error.clone()).color(look.color.error)),
             None => {}
         }
         let Some(path) = docs.pick.as_deref() else { return Some(container(content).padding([2, 8]).into()) };
@@ -1380,7 +1369,7 @@ pub impl App {
 
         // the document: what it is, and the ways to open it
         content = content.push(section(l.text("Document", "Document"))).push(
-            row![icon_view(icon(file.map(|f| f.kind()), false, false)), text(path.rsplit('/').next().unwrap_or(path).to_string()).size(12).font(FONT_BOLD).color(p.text).wrapping(Wrapping::WordOrGlyph)]
+            row![icon_view(icon(file.map(|f| f.kind()), false, false)), w::body(look, path.rsplit('/').next().unwrap_or(path).to_string()).font(FONT_BOLD).wrapping(Wrapping::WordOrGlyph)]
                 .spacing(6)
                 .align_y(Center),
         );
@@ -1422,7 +1411,7 @@ pub impl App {
             Some(out) => {
                 let by = if out.by == me { l.text("jou", "you").to_string() } else { out.by.clone() };
                 content = content
-                    .push(text(format!("{} {by} · {}", l.text("Uitgecheckt door", "Checked out by"), day_and_hour(&out.since))).size(12).color(p.accent).wrapping(Wrapping::WordOrGlyph))
+                    .push(said(format!("{} {by} · {}", l.text("Uitgecheckt door", "Checked out by"), day_and_hour(&out.since))))
                     .push(action(l.text("Inchecken", "Check in"), DocsMessage::CheckIn));
             }
             None if file.is_some() => {
@@ -1445,12 +1434,7 @@ pub impl App {
         let mut standing = row![].spacing(4);
         for status in Standing::ALL {
             let active = document.is_some_and(|d| d.status == status);
-            standing = standing.push(
-                button(text(standing_text(status, l)).size(12).color(if active { p.accent } else { p.text_secondary }))
-                    .padding([3, 8])
-                    .style(move |_, s| p.ribbon_button(active, s))
-                    .on_press(Message::Docs(DocsMessage::Standing(status))),
-            );
+            standing = standing.push(w::toggle_chip(look, standing_text(status, l), active, Some(Message::Docs(DocsMessage::Standing(status)))));
         }
         content = content.push(section(l.text("Status", "Status"))).push(standing.wrap());
 
@@ -1475,26 +1459,26 @@ pub impl App {
             content = content
                 .push(field(l.text("Code, bijvoorbeeld P01", "Code, for example P01"), &docs.code, DocsMessage::Code, DocsMessage::Record))
                 .push(field(l.text("Opmerking bij deze versie", "Note on this revision"), &docs.note, DocsMessage::Note, DocsMessage::Record))
-                .push(action(record, DocsMessage::Record));
+                .push(w::button(look, record, w::ButtonKind::Primary, w::Density::Compact, None, Some(Message::Docs(DocsMessage::Record))));
             if !in_git {
                 content = content.push(note(l.text("Vastleggen bewaart een kopie in de projectmap, om later te openen of terug te zetten.", "Recording keeps a copy in the project folder, to open or put back later.").to_string()));
             }
         }
         // the button that puts a version back asks once more before it does
-        let put_back = |version: Version| {
+        let put_back = |version: Version, of: &str| {
             let sure = docs.confirm.as_ref() == Some(&version);
             let label = if sure { l.text("Zeker terugzetten?", "Put back for sure?") } else { l.text("Terugzetten", "Put back") };
-            button(text(label).size(12).color(if sure { p.accent } else { p.text })).padding([3, 8]).style(move |_, s| p.ribbon_button(sure, s)).on_press(Message::Docs(DocsMessage::PutBack(version)))
+            w::toggle_chip_named(look, label, &format!("{label} {of}"), sure, Some(Message::Docs(DocsMessage::PutBack(version))))
         };
         for revision in document.into_iter().flat_map(|d| d.revisions.iter().rev()) {
             let current = document.is_some_and(|d| d.revision == revision.code) && document.and_then(|d| d.revisions.last()).is_some_and(|last| last == revision);
-            let mut line = row![text(format!("{} · {} · {}", revision.code, day_and_hour(&revision.date), revision.by)).size(12).font(if current { FONT_BOLD } else { iced::Font::DEFAULT }).color(p.text).width(Fill).wrapping(Wrapping::WordOrGlyph)]
+            let mut line = row![w::body(look, format!("{} · {} · {}", revision.code, day_and_hour(&revision.date), revision.by)).font(if current { FONT_BOLD } else { openaec_ui::fonts::BODY }).width(Fill).wrapping(Wrapping::WordOrGlyph)]
                 .spacing(4)
                 .align_y(Center);
             if !revision.copy.is_empty() {
-                line = line.push(action(l.text("Openen", "Open"), DocsMessage::OpenRecorded { code: revision.code.clone(), date: revision.date.clone() }));
+                line = line.push(of_version(l.text("Openen", "Open"), &revision.code, DocsMessage::OpenRecorded { code: revision.code.clone(), date: revision.date.clone() }));
                 if file.is_some() {
-                    line = line.push(put_back(Version::Recorded { code: revision.code.clone(), date: revision.date.clone() }));
+                    line = line.push(put_back(Version::Recorded { code: revision.code.clone(), date: revision.date.clone() }, &revision.code));
                 }
             }
             content = content.push(line);
@@ -1519,12 +1503,12 @@ pub impl App {
                     ));
                     for (i, commit) in commits.iter().enumerate() {
                         let day = commit.date.get(..10).unwrap_or(&commit.date);
-                        let mut line = row![text(format!("{} · {day} · {}", commit.short(), commit.by)).size(12).color(p.text).width(Fill).wrapping(Wrapping::WordOrGlyph), action(l.text("Openen", "Open"), DocsMessage::OpenVersion(commit.hash.clone()))]
+                        let mut line = row![w::body(look, format!("{} · {day} · {}", commit.short(), commit.by)).width(Fill).wrapping(Wrapping::WordOrGlyph), of_version(l.text("Openen", "Open"), commit.short(), DocsMessage::OpenVersion(commit.hash.clone()))]
                             .spacing(4)
                             .align_y(Center);
                         // the newest one is the file as it is, unless it changed since
                         if i > 0 || *standing == GitStanding::Changed {
-                            line = line.push(put_back(Version::Git(commit.hash.clone())));
+                            line = line.push(put_back(Version::Git(commit.hash.clone()), commit.short()));
                         }
                         content = content.push(line);
                         if !commit.subject.is_empty() {
@@ -1580,13 +1564,8 @@ pub impl App {
         for element in document.into_iter().flat_map(|d| d.elements.iter()) {
             content = content.push(
                 row![
-                    button(text(element.name.clone()).size(12).color(p.text).wrapping(Wrapping::WordOrGlyph))
-                        .padding([2, 6])
-                        .width(Fill)
-                        .style(move |_, s| p.row_button(s))
-                        .on_press(Message::Docs(DocsMessage::Go(element.key.clone()))),
-                    text(element.model.clone()).size(11).color(p.text_muted),
-                    button(text("×").size(12).color(p.text_secondary)).padding([0, 6]).style(move |_, s| p.row_button(s)).on_press(Message::Docs(DocsMessage::Unlink(element.key.clone()))),
+                    w::entry_row(look, &element.name, Some(element.model.clone()), false, Some(Message::Docs(DocsMessage::Go(element.key.clone())))),
+                    suite_app::app::remove_button(p, l, &element.name, Some(Message::Docs(DocsMessage::Unlink(element.key.clone())))),
                 ]
                 .spacing(4)
                 .align_y(Center),

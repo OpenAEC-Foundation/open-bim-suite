@@ -681,6 +681,7 @@ fn looking_only_at_what_changed_gives_the_joins_of_the_whole() {
     }
     for m in [&mut quick, &mut whole] {
         m.elements.remove(&ids[8]);
+        // (behind the back of what elements are found by)
         m.index = Kept::default();
     }
     step(&mut quick, &mut whole, ids[8], "taken away");
@@ -957,6 +958,51 @@ fn a_cap_closes_an_open_end_until_a_run_meets_it() {
     let beam = add(&mut m, beam(DVec3::new(0.0, 9.0, 0.0), DVec3::new(4.0, 9.0, 0.0)));
     let on_beam = Element::in_project(&m.grid, "Cap", None, Shape::Connection(ConnectionDef::new(ConnectionKind::Cap(join::Cap::of(crate::LinearRole::Pipe)), beam, beam)));
     assert_eq!(m.add(on_beam), Err(Refusal::NotLinear));
+}
+
+#[test]
+fn a_cap_is_moved_with_the_end_it_closes() {
+    let mut m = Model::new(TileGrid::default());
+    let (from, to) = (DVec3::new(0.0, 0.0, 2.6), DVec3::new(4.0, 0.0, 2.6));
+    let a = add(&mut m, duct(from, to));
+    for (at_end, at) in [(false, from), (true, to)] {
+        let cap = add(&mut m, Shape::Connection(ConnectionDef::new(ConnectionKind::Cap(join::Cap { at_end, ..join::Cap::of(crate::LinearRole::Duct) }), a, a)));
+        assert_eq!(m.movable_node(cap), Some(at));
+        let mut moved = m.clone();
+        moved.edit_connected(vec![], &[(cap, DVec3::Y)]).unwrap();
+        let line = moved.member(a).unwrap();
+        let by = |end: bool| if end == at_end { DVec3::Y } else { DVec3::ZERO };
+        assert_eq!((line.start, line.end), (from + by(false), to + by(true)), "the other end stays");
+    }
+}
+
+#[test]
+fn a_run_made_two_shares_out_its_cap_and_the_hole_it_makes() {
+    let mut m = Model::new(TileGrid::default());
+    let a = add(&mut m, duct(DVec3::new(0.0, 0.0, 2.6), DVec3::new(4.0, 0.0, 2.6)));
+    let cap = add(&mut m, Shape::Connection(ConnectionDef::new(ConnectionKind::Cap(join::Cap { at_end: true, ..join::Cap::of(crate::LinearRole::Duct) }), a, a)));
+    // a block round the duct at 3 m, out of which it is cut
+    let block = add(&mut m, Shape::Linear(LinearDef { start: DVec3::new(3.0, 0.0, 2.0), end: DVec3::new(3.0, 0.0, 3.2), profile: ProfileDef::Rectangle { width: 0.8, height: 0.8 }, roll: 0.0, role: Default::default() }));
+    let cut = add(&mut m, Shape::Connection(ConnectionDef::new(ConnectionKind::Cut, a, block)));
+    let left = |m: &Model| m.evaluate(block).unwrap().iter().map(|p| p.solid.volume()).sum::<f64>();
+    let (hollow, members) = (left(&m), |m: &Model, id: ElementId| match &m.get(id).unwrap().shape { Shape::Connection(c) => (c.primary, c.secondary), _ => panic!("a connection") });
+    // (the sheet of the duct, 1 mm thick, is taken out of it)
+    assert!(hollow < 0.8 * 0.8 * 1.2 - 5e-4, "{hollow}");
+    let at = |x: f64| DVec3::new(x, 0.0, 2.6);
+    // before the block: cap and hole are of the second part
+    let mut one = m.clone();
+    let b = one.part_in_two(a, at(1.0), at(1.0), "Duct 2").unwrap();
+    assert_eq!((members(&one, cap), members(&one, cut)), ((b, b), (b, block)));
+    assert!((left(&one) - hollow).abs() < 1e-9);
+    // in the block: the two parts make the hole together
+    let mut two = m.clone();
+    let b = two.part_in_two(a, at(3.0), at(3.0), "Duct 2").unwrap();
+    assert_eq!((members(&two, cap), members(&two, cut)), ((b, b), (a, block)));
+    assert!((left(&two) - hollow).abs() < 1e-9, "{} {hollow}", left(&two));
+    // a part shorter than nothing is refused, and nothing is changed
+    let before = m.clone();
+    assert!(m.part_in_two(a, at(4.0), at(4.0), "Duct 2").is_err());
+    assert_eq!(m, before);
 }
 
 #[test]

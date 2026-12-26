@@ -110,7 +110,7 @@ impl App {
                 return;
             }
             C::Copy => {
-                let free = (2..).map(|n| format!("{name} ({n})")).find(|n| self.document.label_type(n).is_none()).unwrap_or_default();
+                let free = bim_library::first_free(2, |n| format!("{name} ({n})"), |n| self.document.label_type(n).is_some());
                 ty.name.clone_from(&free);
                 self.document.set_label_type(ty);
                 self.modeller.label_type_open = true;

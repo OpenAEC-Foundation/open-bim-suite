@@ -294,9 +294,7 @@ impl Side {
         let mut within = false;
         for ring in &self.rings {
             for (a, b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
-                let along = *b - *a;
-                let t = ((p - *a).dot(along) / along.length_squared().max(1e-18)).clamp(0.0, 1.0);
-                if p.distance(*a + along * t) <= ALIKE {
+                if crate::predicates::to_segment(p, *a, *b) <= ALIKE {
                     return true;
                 }
                 let ([ax, ay], [bx, by]) = ([(*a - p).dot(u), (*a - p).dot(v)], [(*b - p).dot(u), (*b - p).dot(v)]);

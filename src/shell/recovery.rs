@@ -23,7 +23,7 @@ pub(super) fn left_over(dir: &Path, age: Duration) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = entries
         .filter_map(|e| e.ok())
         .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("ifcx")))
+        .filter(|p| crate::loaders::has_extension(p, &["ifcx"]))
         .filter(|p| !p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(&mine)))
         .filter(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|e| e >= age))
         .collect();

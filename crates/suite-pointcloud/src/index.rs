@@ -162,6 +162,9 @@ pub impl App {
                 );
                 self.cloud.index = Some(indexed);
             }
+            Done::Detailed(detailed) if detailed.points == 0 => {
+                self.status = Status::Error(l.text("Geen punten in beeld: de wolk blijft zoals hij is", "No points in view: the cloud stays as it is").to_string());
+            }
             Done::Detailed(detailed) => {
                 let (file, points, total) = (detailed.file.clone(), detailed.points, detailed.total);
                 if self.replace_cloud_layers(&file, detailed.layers) {

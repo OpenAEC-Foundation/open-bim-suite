@@ -10,14 +10,14 @@ pub impl App {
                 return known.clone();
             }
         }
-        let index: HashMap<String, u64> = model.props.iter().filter_map(|(&id, props)| Some((field(props, "GlobalId")?.to_string(), id))).collect();
+        let index: HashMap<String, u64> = model.props.iter().filter_map(|(&id, props)| Some((field(props, "GlobalId")?.into_owned(), id))).collect();
         let index = Arc::new(index);
         self.collab.guids = Some((model.id, index.clone()));
         index
     }
 
     fn collab_guid_of(&self, id: u64) -> Option<String> {
-        self.model.as_ref()?.props.get(&id).and_then(|p| field(p, "GlobalId")).map(str::to_string)
+        self.model.as_ref()?.props.get(&id).and_then(|p| field(p, "GlobalId")).map(String::from)
     }
 
     /// The model's place in the world: BCF's coordinates are the model's own, in metres.
@@ -197,9 +197,9 @@ pub impl App {
             for layer in model.layers.iter().filter(|layer| !layer.elements.is_empty()) {
                 sides.push(Side { label: format!("{}: {}", l.text("Laag", "Layer"), layer.name), selector: Selector { layers: vec![layer.name.clone()], ..Selector::default() } });
             }
-            let classes: std::collections::BTreeSet<&str> = model.props.values().filter_map(|p| field(p, "IfcType")).collect();
+            let classes: std::collections::BTreeSet<std::borrow::Cow<str>> = model.props.values().filter_map(|p| field(p, "IfcType")).collect();
             for class in classes {
-                sides.push(Side { label: format!("{}: {class}", l.text("Klasse", "Class")), selector: Selector::classes(&[class]) });
+                sides.push(Side { label: format!("{}: {class}", l.text("Klasse", "Class")), selector: Selector::classes(&[&*class]) });
             }
         }
         self.collab.model_names = self.models.iter().enumerate().map(|(k, e)| Choice(k, e.model.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())).collect();

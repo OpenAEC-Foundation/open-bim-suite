@@ -61,7 +61,7 @@ pub impl App {
                     continue;
                 }
                 let props = model.props.get(&id).map(String::as_str).unwrap_or("");
-                let class = field(props, "IfcType").unwrap_or("").to_ascii_lowercase();
+                let class = field(props, "IfcType").unwrap_or_default().to_ascii_lowercase();
                 if class != "ifcspace" && !class.starts_with("ifcdoor") && !class.starts_with("ifcstair") {
                     continue;
                 }
@@ -103,11 +103,11 @@ pub impl App {
             let rooms: Vec<Room> = floors.rooms.iter().map(|r| r.1.clone()).collect();
             let doors: Vec<Way> = floors.doors.iter().map(|d| d.1).collect();
             let walked = floor::walk(&rooms, &doors, &floors.stairs, 0.2);
-            let name = |id: u64| model.props.get(&id).and_then(|p| field(p, "Name")).map(str::to_string);
+            let name = |id: u64| model.props.get(&id).and_then(|p| field(p, "Name")).map(String::from);
             let finding = |id: u64, class: &str, facet: &str, reason: String| Finding {
                 comparison: None,
                 express_id: model.element_key(id).source as u32,
-                global_id: model.props.get(&id).and_then(|p| field(p, "GlobalId")).map(str::to_string),
+                global_id: model.props.get(&id).and_then(|p| field(p, "GlobalId")).map(String::from),
                 entity_type: class.into(),
                 facet: facet.into(),
                 status: S::Failed,

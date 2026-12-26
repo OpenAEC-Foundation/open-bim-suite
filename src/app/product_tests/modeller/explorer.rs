@@ -117,3 +117,33 @@ fn a_click_selects_toggles_and_the_selection_opens_its_branch() {
     assert!(!rows.iter().any(|r| r.label == "Wall 1"));
     assert_eq!(row(&rows, "Walls").count, Some(1));
 }
+
+#[test]
+fn a_type_is_one_row_with_all_that_is_of_it() {
+    use bim_core::element::{BuildUpDef, LayerDef};
+    use bim_core::{LinearDef, ProfileDef};
+    let mut app = modelling();
+    app.modeller.in_modeller = true;
+    let beam = |x: f64, profile: &str| Shape::Linear(LinearDef { start: DVec3::new(x, 0.0, 3.0), end: DVec3::new(x, 4.0, 3.0), profile: ProfileDef::steel(profile).unwrap(), roll: 0.0, role: Default::default() });
+    // (a build-up the library does not have is called by its id)
+    let wall = |x: f64, id: &str| Shape::Planar(PlanarDef { form: PlanarForm::Wall { start: DVec2::new(x, 0.0), end: DVec2::new(x, 4.0), base: 0.0, height: 3.0 }, thickness: 0.2, openings: Vec::new(), build_up: Some(BuildUpDef { id: id.into(), layers: vec![LayerDef { material: "concrete".into(), thickness: 0.2, cavity: false }] }) });
+    let ids: Vec<_> = [beam(0.0, "HEA 200"), wall(10.0, "own"), beam(1.0, "IPE 300"), wall(20.0, "HEA 200"), beam(2.0, "HEA 200"), beam(3.0, "IPE 300"), wall(30.0, "own")]
+        .into_iter()
+        .map(|shape| app.add_element("Part", None, shape).unwrap())
+        .collect();
+    open(&mut app, "types");
+    let rows = app.explorer_rows(Language::English);
+    // in the order they come in, each with its elements in theirs
+    let types: Vec<(&str, Vec<_>)> = rows
+        .iter()
+        .skip_while(|r| r.key != "types")
+        .skip(1)
+        .take_while(|r| r.depth == 2)
+        .filter_map(|r| match &r.on_click {
+            ExplorerMessage::Select(ids) => Some((r.label.as_str(), ids.clone())),
+            _ => None,
+        })
+        .collect();
+    let of = |k: &[usize]| k.iter().map(|k| ids[*k]).collect::<Vec<_>>();
+    assert_eq!(types, [("HEA 200", of(&[0, 3, 4])), ("own", of(&[1, 6])), ("IPE 300", of(&[2, 5]))]);
+}

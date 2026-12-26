@@ -10,8 +10,9 @@ use iced::widget::operation::AbsoluteOffset;
 use iced::widget::scrollable::{Direction, RelativeOffset, Scrollbar, Viewport};
 use iced::widget::text::Wrapping;
 use openaec_ui::design::a11y::action::button;
+use openaec_ui::design::widgets as w;
 use iced::widget::{column, container, operation, row, rule, scrollable, text, Column, Space};
-use iced::{Center, Element, Fill, Padding, Task};
+use iced::{Center, Element, Fill, Task};
 use openaec_ui::Language;
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -98,12 +99,10 @@ impl App {
         let workbook = crate::export::xlsx::workbook(&schedules).map_err(|e| format!("Cannot export {name}: {e}"));
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let mut dialog = rfd::AsyncFileDialog::new().set_title("Export").set_file_name(name).add_filter("Excel", &["xlsx"]);
-            if let Some(folder) = model.path.parent().filter(|f| f.is_dir()) {
-                dialog = dialog.set_directory(folder);
-            }
-            Task::perform(
-                async move {
+            let dialog = crate::app::dialog_beside("Export", Some(&model.path)).set_file_name(name).add_filter("Excel", &["xlsx"]);
+            crate::app::ask(
+                dialog,
+                move |dialog| async move {
                     let path = dialog.save_file().await?.path().to_path_buf();
                     let start = web_time::Instant::now();
                     // the dialog asked before replacing a file
@@ -129,12 +128,10 @@ impl App {
         let name = format!("{stem}.abs");
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let mut dialog = rfd::AsyncFileDialog::new().set_title("Export").set_file_name(name).add_filter("BVBS", &["abs"]);
-            if let Some(folder) = self.model.as_ref().and_then(|m| m.path.parent()).filter(|f| f.is_dir()) {
-                dialog = dialog.set_directory(folder);
-            }
-            Task::perform(
-                async move {
+            let dialog = crate::app::dialog_beside("Export", self.model.as_ref().map(|m| m.path.as_path())).set_file_name(name).add_filter("BVBS", &["abs"]);
+            crate::app::ask(
+                dialog,
+                move |dialog| async move {
                     let path = dialog.save_file().await?.path().to_path_buf();
                     let start = web_time::Instant::now();
                     // the dialog asked before replacing a file
@@ -239,15 +236,8 @@ impl App {
             return body;
         }
         for i in shown {
-            let active = self.active_schedule == Some(i);
-            // schedules without computed rows (material takeoffs, key schedules) are muted
-            let color = if active { p.accent } else if schedules[i].computed { p.text } else { p.text_muted };
-            let item = button(text(schedules[i].name.clone()).size(12).color(color).wrapping(Wrapping::WordOrGlyph).width(Fill))
-                .padding([3, 6])
-                .width(Fill)
-                .style(move |_, s| if active { p.ribbon_button(true, s) } else { p.row_button(s) })
-                .on_press(Message::OpenSchedule(i));
-            body = body.push(container(item).padding(Padding { left: 14.0, ..Padding::ZERO }).width(Fill));
+            // schedules without computed rows (material takeoffs, key schedules) are faint
+            body = body.push(crate::app::explorer_entry(p, &schedules[i].name, self.active_schedule == Some(i), !schedules[i].computed, Message::OpenSchedule(i)));
         }
         body
     }
@@ -267,7 +257,7 @@ impl App {
         let width: f32 = widths.iter().sum();
         let cell = |t: iced::widget::Text<'a>, w: f32| container(t.wrapping(Wrapping::None)).width(w).padding([0, 6]).clip(true);
 
-        let header = row(s.columns.iter().zip(&widths).map(|(h, &w)| cell(text(h.as_str()).size(11).font(FONT_BOLD).color(p.text_secondary), w).into()))
+        let header = row(s.columns.iter().zip(&widths).map(|(h, &w)| cell(text(h.as_str()).size(p.look.text.label).font(FONT_BOLD).color(p.text_secondary), w).into()))
             .height(ROW + 4.0)
             .align_y(Center);
 
@@ -284,9 +274,9 @@ impl App {
             let cells = row(r.cells.iter().zip(&widths).map(|(v, &w)| {
                 let t = match v {
                     Some(v) => text(v.as_str()).color(if active { p.accent } else { p.text }),
-                    None => text("?").color(p.text_muted),
+                    None => text("?").color(p.look.color.text_disabled),
                 };
-                cell(t.size(12).font(font), w).into()
+                cell(t.size(p.look.text.body).font(font), w).into()
             }))
             .height(ROW)
             .align_y(Center);
@@ -311,13 +301,10 @@ impl App {
             l.text("rijen van materiaal- en sleutelstaten worden nog niet berekend", "rows of material takeoffs and key schedules are not computed yet")
                 .to_string()
         };
-        let close = button(text("×").size(14).color(p.text_secondary))
-            .padding([0, 6])
-            .style(move |_, st| p.row_button(st))
-            .on_press(Message::CloseSchedule(index));
+        let close = w::icon_button(p.look, crate::b2::small("ui.close"), 20.0, false, &format!("{} {}", l.text("Sluiten", "Close"), s.name), Some(Message::CloseSchedule(index)));
         let bar = row![
-            text(s.title.as_str()).size(12).font(FONT_BOLD).color(p.text),
-            text(info).size(11).color(p.text_muted),
+            text(s.title.as_str()).size(p.look.text.body).font(FONT_BOLD).color(p.text),
+            text(info).size(p.look.text.label).color(p.text_muted),
             Space::new().width(Fill),
             close,
         ]
@@ -345,9 +332,9 @@ impl App {
     /// The export of every schedule of the file to an Excel workbook, a sheet each: for the
     /// right pane, so no button stands over the table.
     pub fn schedule_export_control(&self, p: Palette, l: Language) -> Element<'static, Message> {
-        let excel = button(text("Excel").size(12)).padding([3, 10]).style(move |_, st| p.ribbon_button(false, st)).on_press(Message::ExportSchedules);
+        let excel = w::button(p.look, "Excel", w::ButtonKind::Secondary, w::Density::Compact, None, Some(Message::ExportSchedules));
         // with reinforcement in the model: its bending schedule for the bending machine
-        let bars = self.bar_exchange().is_some().then(|| button(text("BVBS").size(12)).padding([3, 10]).style(move |_, st| p.ribbon_button(false, st)).on_press(Message::ExportBars));
+        let bars = self.bar_exchange().is_some().then(|| w::button(p.look, "BVBS", w::ButtonKind::Secondary, w::Density::Compact, None, Some(Message::ExportBars)));
         let mut controls = iced::widget::Row::new().spacing(6).push(excel);
         if let Some(bars) = bars {
             controls = controls.push(bars);
@@ -356,15 +343,15 @@ impl App {
         if self.bar_exchange().is_some() {
             // what the bars are detailed with: a choice a row, the one in force marked
             let rules = self.document.bar_rules();
-            let choice = move |label: String, on: bool, to: bim_core::reinforcement::detailing::Detailing| button(text(label).size(11)).padding([3, 8]).style(move |_, st| p.ribbon_button(on, st)).on_press(Message::BarRules(to));
-            let named = |name: &'static str| text(name).size(11).color(p.text_secondary);
+            let choice = move |label: String, on: bool, to: bim_core::reinforcement::detailing::Detailing| w::toggle_chip(p.look, &label, on, Some(Message::BarRules(to)));
+            let named = |name: &'static str| w::note(p.look, name);
             let mut concrete = iced::widget::Row::new().spacing(4);
             for fck in [20.0, 25.0, 30.0, 35.0, 45.0] {
                 concrete = concrete.push(choice(format!("C{fck:.0}"), rules.fck == fck, bim_core::reinforcement::detailing::Detailing { fck, ..rules }));
             }
             let mut stock = iced::widget::Row::new().spacing(4);
             for length in [6.0, 12.0, 14.0, 16.0] {
-                stock = stock.push(choice(format!("{length:.0} m"), rules.stock == length, bim_core::reinforcement::detailing::Detailing { stock: length, ..rules }));
+                stock = stock.push(choice(crate::document::metres_text(length, 0), rules.stock == length, bim_core::reinforcement::detailing::Detailing { stock: length, ..rules }));
             }
             let mut lapped = iced::widget::Row::new().spacing(4);
             for (share, label) in [(0.25, "25%"), (1.0 / 3.0, "33%"), (0.5, "50%"), (1.0, "100%")] {

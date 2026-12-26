@@ -282,7 +282,7 @@ impl PaperDrawing {
     /// The same, and how many triangles that layer is.
     #[doc(hidden)]
     pub fn under_for_tests(self) -> (u64, usize) {
-        Self::layer_for_tests(super::paper::PaperUnder(std::rc::Rc::new(self)))
+        Self::layer_for_tests(super::paper::PaperUnder(std::sync::Arc::new(self)))
     }
 
     fn layer_for_tests(layer: impl crate::kept_canvas::Drawing) -> (u64, usize) {
@@ -295,7 +295,7 @@ impl PaperDrawing {
     /// What the layer of turned texts is drawn for, and how many triangles they are.
     #[doc(hidden)]
     pub fn letters_for_tests(self) -> (u64, usize) {
-        Self::layer_for_tests(super::paper::PaperLetters(std::rc::Rc::new(self)))
+        Self::layer_for_tests(super::paper::PaperLetters(std::sync::Arc::new(self)))
     }
 
     /// The message that moves all that is picked at once.

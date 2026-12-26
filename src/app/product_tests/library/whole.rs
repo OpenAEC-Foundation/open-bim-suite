@@ -1,0 +1,343 @@
+//! What holds for every kind of thing of the library at once: that it is as it was after a save,
+//! that a copy is its own, that a search finds it, that each edit is a step to take back.
+
+use crate::app::ext::*;
+use crate::app::undo::Typing;
+use crate::app::{App, Message};
+use bim_library::connection::ConnectionType;
+use bim_library::ifcx::{buildup_path, material_path};
+use bim_library::link::LinkKind;
+use bim_library::object::ObjectGroup;
+use bim_library::{HatchKind, Lang, Library};
+use openaec_ui::Language;
+use suite_library::buildups::BuildUpMessage;
+use suite_library::codes::CodeMessage;
+use suite_library::connections::{ConnectionMessage, Field as ConnectionField};
+use suite_library::drawing_sets::DrawingSetMessage;
+use suite_library::materials::MaterialMessage;
+use suite_library::objects::{Field as ObjectField, ObjectMessage};
+use suite_library::profiles::ProfileMessage;
+use suite_library::services::{Field as ServiceField, ServiceMessage};
+use suite_library::systems::SystemMessage;
+use suite_library::view_templates::ViewTemplateMessage;
+use suite_library::{Category, Item, LibrariesMessage, Shelf, Source};
+
+/// The project of `app` saved as a file and opened in a new program.
+fn opened(app: &App) -> App {
+    let model = app.model.clone().expect("a model");
+    let bytes = crate::export::to_bytes(&model, &app.document_now(), "library.ifcx").expect("IFCX");
+    let source = crate::loaders::Source::Bytes { name: "library.ifcx".into(), data: std::sync::Arc::new(bytes) };
+    let mut back = App::default();
+    back.set_model(std::sync::Arc::new(crate::loaders::load_with(&source, &crate::loaders::Progress::default()).expect("read back")));
+    back
+}
+
+/// An app in a new model with one wall.
+fn modelled() -> App {
+    let mut app = App::default();
+    app.new_model("Level 0");
+    let shape = app.shape_for(crate::app::kinds::modeller::base::ModelTool::Wall, glam::DVec3::ZERO, glam::DVec3::new(4.0, 0.0, 0.0));
+    app.add_element("Wall", None, shape).expect("a wall");
+    app.keep_model_history();
+    app
+}
+
+#[test]
+fn the_library_of_a_project_is_as_it_was_saved_after_it_is_opened() {
+    let mut app = modelled();
+    // a material every project starts with, in another colour and with other hatches
+    assert!(app.library.choose_hatch_standard("nen47"));
+    let brick = app.library.materials.iter_mut().find(|m| m.key == "brick").expect("brick");
+    brick.colour = [1, 2, 3];
+    brick.hatch = HatchKind::Generic;
+    // an object every project starts with, larger and no longer linked; one of its own; a
+    // favourite connection
+    let id = app.library.object_types[0].id.clone();
+    app.library.break_link(&id);
+    app.library.object_types[0].size[0] += 0.123;
+    let own = suite_library::objects::add(&mut app.library, ObjectGroup::Luminaire).expect("an object");
+    app.library.connection_types[3].favourite = true;
+    app.library.detail = Some(bim_library::detail::Detail::D500);
+    app.show_modelled();
+    let back = opened(&app);
+    assert_eq!(back.library.material("brick"), app.library.material("brick"));
+    assert_eq!(back.library.hatch_standard().map(|s| s.key.as_str()), Some("nen47"));
+    assert_eq!((back.library.object_type(&id), back.library.object_type(&own)), (app.library.object_type(&id), app.library.object_type(&own)));
+    assert_eq!((back.library.detail, back.library.connection_types[3].favourite), (app.library.detail, true));
+    // nothing came twice, and everything is where it was
+    for kind in LinkKind::ALL {
+        let ids = |app: &App| app.library.ids(kind).into_iter().collect::<std::collections::BTreeSet<_>>();
+        assert_eq!((ids(&back), back.library.ids(kind).len()), (ids(&app), app.library.ids(kind).len()), "{kind:?}");
+    }
+    assert!(!back.can_undo(), "opening a project is no step");
+}
+
+#[test]
+fn a_new_project_does_not_get_the_types_of_the_project_before() {
+    let mut app = App::default();
+    // made before there is a project: the project's
+    let first = suite_library::objects::add(&mut app.library, ObjectGroup::Luminaire).unwrap();
+    app.new_model("Level 0");
+    assert!(app.library.object_type(&first).is_some());
+    app.library.materials[0].colour = [1, 2, 3];
+    let _ = app.update(Message::NewModel("Level 0"));
+    let start = Library::starter();
+    assert_eq!((&app.library.materials, &app.library.object_types), (&start.materials, &start.object_types));
+    assert!(!app.can_undo(), "a new project has nothing to take back");
+}
+
+#[test]
+fn types_of_one_name_keep_their_numbers_through_a_save() {
+    let mut app = modelled();
+    let first = app.library.buildups[0].id.clone();
+    // two copies of one build-up: a list tells them apart by a number, in the order they stand
+    let copies: Vec<String> = (0..2).map(|_| suite_library::buildups::duplicate(&mut app.library, &first).expect("a copy")).collect();
+    app.show_modelled();
+    let back = opened(&app);
+    for id in std::iter::once(&first).chain(&copies) {
+        assert_eq!(back.library.name(id, Lang::En), app.library.name(id, Lang::En), "{id}");
+    }
+}
+
+#[test]
+fn a_copy_has_a_name_of_its_own_and_what_is_known_of_its_original() {
+    let mut app = App::default();
+    let priced = |app: &App, path: &str| app.library.cost(path).map(|(cost, _)| cost.material);
+    let origin = bim_library::aspect::Origin { source: "own".into(), date: "2026-12-26".into(), region: None };
+    let cost = |material: f64| bim_library::cost::Cost { unit: bim_library::cost::Unit::SquareMetre, currency: "EUR".into(), material, ..Default::default() };
+    app.library.set_cost(&material_path("brick"), &cost(12.5), origin.clone()).unwrap();
+    let copy = suite_library::materials::duplicate(&mut app.library, "brick").expect("a copy");
+    assert_eq!(priced(&app, &material_path(&copy)), Some(12.5));
+    // the copy's price is its own
+    app.library.set_cost(&material_path(&copy), &cost(20.0), origin.clone()).unwrap();
+    assert_eq!((priced(&app, &material_path("brick")), priced(&app, &material_path(&copy))), (Some(12.5), Some(20.0)));
+    let id = app.library.buildups[0].id.clone();
+    app.library.set_cost(&buildup_path(&id), &cost(80.0), origin).unwrap();
+    let copy = suite_library::buildups::duplicate(&mut app.library, &id).expect("a copy");
+    assert_eq!(priced(&app, &buildup_path(&copy)), Some(80.0));
+    // removed, nothing of it stays behind
+    let _ = app.buildup_update(BuildUpMessage::Pick(copy.clone()));
+    let _ = app.buildup_update(BuildUpMessage::Remove);
+    assert!(priced(&app, &buildup_path(&copy)).is_none() && !app.library.aspects.iter().any(|a| a.item == buildup_path(&copy)));
+
+    // two copies of each kind with a name of its own: no two of one name
+    let (object, service) = (app.library.object_types[0].id.clone(), app.library.service_types[0].id.clone());
+    for _ in 0..2 {
+        suite_library::objects::copy(&mut app.library, &object).unwrap();
+        suite_library::services::copy(&mut app.library, &service).unwrap();
+        suite_library::materials::add(&mut app.library).unwrap();
+        let _ = app.material_update(MaterialMessage::AddStandard);
+    }
+    let alike = |names: Vec<&str>| names.len() - names.iter().collect::<std::collections::HashSet<_>>().len();
+    for lang in Lang::ALL {
+        assert_eq!(alike(app.library.object_types.iter().map(|o| o.name(lang)).collect()), 0);
+        assert_eq!(alike(app.library.service_types.iter().map(|s| s.name(lang)).collect()), 0);
+        assert_eq!(alike(app.library.materials.iter().map(|m| m.name(lang)).collect()), 0);
+        assert_eq!(alike(app.library.hatch_standards.iter().map(|s| s.name(lang)).collect()), 0);
+    }
+}
+
+#[test]
+fn a_material_only_a_pipe_is_made_of_is_not_removed() {
+    let mut app = App::default();
+    let _ = suite_library::materials::add(&mut app.library);
+    let key = app.library.materials.last().map(|m| m.key.clone()).expect("the material");
+    let id = suite_library::services::copy(&mut app.library, "pipe.copper").expect("a copy");
+    app.library.service_types.iter_mut().find(|s| s.id == id).unwrap().material = key.clone();
+    let _ = app.material_update(MaterialMessage::Pick(key.clone()));
+    let _ = app.material_update(MaterialMessage::Remove);
+    assert_eq!((app.library.material(&key).is_some(), app.material_view.in_use), (true, Some(1)));
+    // its pane says what it is used by
+    let mut pane = crate::app::test_ui_of(iced::Size::new(360.0, 3000.0), app.material_pane(app.theme.palette(), Language::English));
+    assert!(pane.find("Services 1").is_ok());
+    drop(pane);
+    app.library.remove_type(LinkKind::Service, &id);
+    let _ = app.material_update(MaterialMessage::Remove);
+    assert!(app.library.material(&key).is_none());
+}
+
+#[test]
+fn a_search_finds_every_kind_of_thing_by_its_words_its_accents_and_other_words_for_it() {
+    let mut app = App::default();
+    let l = Language::Dutch;
+    let has = |app: &App, typed: &str, fits: &dyn Fn(&Item) -> bool| app.library_search(typed, l).iter().any(|f| fits(&f.item));
+    // an object, by its name, by another word for it and by its name in English
+    for typed in ["armatuur", "lamp", "luminaire"] {
+        assert!(has(&app, typed, &|i| matches!(i, Item::Kept(Shelf::Project, Category::Objects(ObjectGroup::Luminaire), _))), "{typed}");
+    }
+    // the kinds a search passed over
+    assert!(has(&app, "pipe.copper", &|i| matches!(i, Item::Kept(_, Category::Services(_), id) if id == "pipe.copper")));
+    assert!(has(&app, "fin-plate.m20-3", &|i| matches!(i, Item::Kept(_, Category::Connections(_), id) if id == "steel.fin-plate.m20-3")));
+    let (set, template, code) = (app.library.drawing_sets[0].clone(), app.library.view_templates[0].clone(), app.library.codes[0].clone());
+    assert!(has(&app, set.name(Lang::Nl), &|i| *i == Item::Kept(Shelf::Project, Category::DrawingSets, set.key.clone())));
+    assert!(has(&app, template.name(Lang::Nl), &|i| *i == Item::Kept(Shelf::Project, Category::ViewTemplates, template.key.clone())));
+    assert!(has(&app, code.name(Lang::Nl), &|i| *i == Item::Kept(Shelf::Project, Category::Codes, code.code.clone())));
+    // whatever the accents, on either side
+    let key = suite_library::materials::add(&mut app.library).unwrap();
+    app.library.materials.iter_mut().find(|m| m.key == key).unwrap().names = bim_library::Names::same("Travertin crème");
+    let found = |i: &Item| *i == Item::Material(Shelf::Project, key.clone());
+    assert!(has(&app, "creme travertin", &found) && has(&app, "CRÈME", &found) && has(&app, "travertîn", &found));
+    // what holds the typed words comes before what is only another word for them
+    let walls = app.library_search("wand", l);
+    let first = |fits: &dyn Fn(&str) -> bool| walls.iter().position(|f| fits(&f.name.to_lowercase()));
+    assert!(walls.len() <= 60 && first(&|name| name.contains("wand")) == Some(0), "{walls:?}");
+}
+
+#[test]
+fn a_found_object_connection_or_service_shows_picked_where_it_lives() {
+    let mut app = App::default();
+    let l = Language::English;
+    let look = |app: &mut App, shelf: Shelf, category: Category, id: &str| {
+        let _ = app.libraries_update(LibrariesMessage::Search(id.into()));
+        // the page has a tile of each
+        let _ = crate::app::test_ui_of(iced::Size::new(1200.0, 800.0), app.libraries_page(app.theme.palette(), l));
+        let _ = app.libraries_update(LibrariesMessage::Look(Item::Kept(shelf, category, id.into())));
+        assert_eq!((app.category(), app.libraries.query.as_str()), (category, ""));
+    };
+    let steel = app.library.connection_type("steel.fin-plate.m20-3").unwrap().family;
+    look(&mut app, Shelf::Project, Category::Connections(steel), "steel.fin-plate.m20-3");
+    assert_eq!((app.libraries.source, app.connection_view.picked.as_deref()), (Source::Project, Some("steel.fin-plate.m20-3")));
+    look(&mut app, Shelf::General, Category::Objects(ObjectGroup::Luminaire), "object.luminaire");
+    assert_eq!((app.libraries.source, app.object_view.picked.as_deref()), (Source::General, Some("object.luminaire")));
+    assert_eq!(app.connection_view.picked, None, "one editor at a time");
+    let cover = app.library.cover_types[0].id.clone();
+    look(&mut app, Shelf::Project, Category::Covers, &cover);
+    assert_eq!((app.service_view.cover.clone(), app.object_view.picked.clone()), (Some(cover), None));
+    let set = app.library.drawing_sets[0].key.clone();
+    look(&mut app, Shelf::Project, Category::DrawingSets, &set);
+    assert_eq!(app.drawing_set_view.picked, Some(set));
+    let code = app.library.codes[0].code.clone();
+    look(&mut app, Shelf::Project, Category::Codes, &code);
+    assert_eq!((app.code_view.picked.clone(), app.drawing_set_view.picked.clone()), (Some(code), None));
+}
+
+#[test]
+fn an_editor_forgets_what_was_typed_when_another_thing_is_picked() {
+    let mut app = App::default();
+    app.object_update(ObjectMessage::Add(ObjectGroup::Luminaire));
+    app.object_update(ObjectMessage::Typed(ObjectField::Size(0), "12a".into()));
+    assert!(app.object_view.draft.is_some());
+    let _ = app.libraries_update(LibrariesMessage::Category(Category::Materials));
+    assert_eq!((app.object_view.picked.clone(), app.object_view.draft.clone()), (None, None));
+    app.connection_update(ConnectionMessage::Pick("steel.fin-plate.m20-3".into()));
+    app.connection_update(ConnectionMessage::Copy);
+    app.connection_update(ConnectionMessage::Typed(ConnectionField::Thickness, "12a".into()));
+    app.connection_update(ConnectionMessage::Pick("steel.fin-plate.m20-4".into()));
+    assert_eq!(app.connection_view.draft, None);
+}
+
+#[test]
+fn a_connection_gets_a_name_of_its_own_and_the_rule_s_again() {
+    let mut app = App::default();
+    app.connection_update(ConnectionMessage::Pick("steel.fin-plate.m20-3".into()));
+    app.connection_update(ConnectionMessage::Copy);
+    let id = app.connection_view.picked.clone().unwrap();
+    let of = |app: &App| -> ConnectionType { app.library.connection_type(&id).cloned().unwrap() };
+    let by_rule = of(&app).name(Lang::En);
+    app.connection_update(ConnectionMessage::Typed(ConnectionField::Name, "Beam to gutter ".into()));
+    assert_eq!((of(&app).name(Lang::En), of(&app).name(Lang::Nl)), ("Beam to gutter".to_string(), "Beam to gutter".to_string()));
+    assert_eq!(app.connection_view.draft, Some((ConnectionField::Name, "Beam to gutter ".into())), "the space stays in the field");
+    // a copy of a named one is told apart; one named by the rule keeps the rule
+    app.connection_update(ConnectionMessage::Copy);
+    let copy = app.connection_view.picked.clone().unwrap();
+    assert_eq!(app.library.connection_type(&copy).unwrap().name(Lang::En), "Beam to gutter 2");
+    app.connection_update(ConnectionMessage::Pick(id.clone()));
+    app.connection_update(ConnectionMessage::Typed(ConnectionField::Name, String::new()));
+    assert_eq!((of(&app).name(Lang::En), of(&app).names), (by_rule, None));
+}
+
+#[test]
+fn a_connection_of_the_project_is_given_a_code_and_a_material() {
+    let mut app = App::default();
+    app.connection_update(ConnectionMessage::Pick("steel.fin-plate.m20-3".into()));
+    app.connection_update(ConnectionMessage::Copy);
+    let id = app.connection_view.picked.clone().unwrap();
+    app.connection_update(ConnectionMessage::Coded(Some("23".into())));
+    app.connection_update(ConnectionMessage::Made(Some("aluminium".into())));
+    let read = bim_library::ifcx::read(&bim_library::ifcx::file(&app.library, "test", "test", "2026-12-26T00:00:00Z")).expect("the library reads");
+    let now = read.connection_type(&id).unwrap();
+    assert_eq!((now.nlsfb().as_deref(), now.material.as_deref()), (Some("23"), Some("aluminium")));
+    app.connection_update(ConnectionMessage::Coded(None));
+    assert_eq!(app.library.connection_type(&id).unwrap().nlsfb().as_deref(), Some("28"), "its family's again");
+}
+
+#[test]
+fn a_code_typed_anew_moves_the_connections_and_services_that_had_it() {
+    let mut app = App::default();
+    let code = app.library.codes.last().unwrap().code.clone();
+    let (connection, service) = (app.library.connection_types[0].id.clone(), app.library.service_types[0].id.clone());
+    app.library.connection_types[0].code = Some(code.clone());
+    app.library.service_types[0].code = Some(code.clone());
+    let names = suite_library::codes::type_names(&app.library, &code, Lang::En);
+    assert!(names.contains(&app.library.connection_types[0].name(Lang::En)) && names.contains(&app.library.service_types[0].name(Lang::En).to_string()), "{names:?}");
+    suite_library::codes::recode(&mut app.library, &code, "21.99").expect("a free code");
+    assert_eq!((app.library.connection_type(&connection).unwrap().code.as_deref(), app.library.service_type(&service).unwrap().code.as_deref()), (Some("21.99"), Some("21.99")));
+}
+
+#[test]
+fn each_edit_of_the_library_is_one_step_to_take_back() {
+    let mut app = App::default();
+    let start = |app: &App| -> Library { app.library.clone() };
+    let pick = |id: &str| id.to_string();
+    // what is edited is a copy: a type every project starts with follows the general library
+    let (buildup, linear, system) = (app.library.buildups[0].id.clone(), app.library.linear_types[0].id.clone(), app.library.system_types[0].id.clone());
+    let (object, service) = (app.library.object_types[0].id.clone(), app.library.service_types[0].id.clone());
+    let (set, template) = (app.library.drawing_sets[0].key.clone(), app.library.view_templates[0].key.clone());
+    let mut steps: Vec<Vec<Message>> = vec![
+        vec![Message::Material(MaterialMessage::Pick("brick".into())), Message::Material(MaterialMessage::Duplicate)],
+        vec![Message::Material(MaterialMessage::Hatch(HatchKind::Generic))],
+        vec![Message::Material(MaterialMessage::AddStandard)],
+        vec![Message::Material(MaterialMessage::Remove)],
+        vec![Message::BuildUp(BuildUpMessage::Pick(pick(&buildup))), Message::BuildUp(BuildUpMessage::Duplicate)],
+        vec![Message::BuildUp(BuildUpMessage::Named("another".into()))],
+        vec![Message::BuildUp(BuildUpMessage::Remove)],
+        vec![Message::Profile(ProfileMessage::Pick(pick(&linear))), Message::Profile(ProfileMessage::Duplicate)],
+        vec![Message::Profile(ProfileMessage::Remove)],
+        vec![Message::SystemType(SystemMessage::Pick(pick(&system))), Message::SystemType(SystemMessage::Duplicate)],
+        vec![Message::SystemType(SystemMessage::Remove)],
+        vec![Message::Object(ObjectMessage::Pick(pick(&object))), Message::Object(ObjectMessage::Copy)],
+        vec![Message::Object(ObjectMessage::Typed(ObjectField::Base, "1234,5".into()))],
+        vec![Message::Object(ObjectMessage::Remove)],
+        vec![Message::Connection(ConnectionMessage::Pick("steel.fin-plate.m20-3".into())), Message::Connection(ConnectionMessage::Favourite)],
+        vec![Message::Connection(ConnectionMessage::Copy)],
+        vec![Message::Connection(ConnectionMessage::Typed(ConnectionField::Name, "another".into()))],
+        vec![Message::Connection(ConnectionMessage::Remove)],
+    ];
+    steps.push(vec![Message::Libraries(LibrariesMessage::Look(Item::Kept(Shelf::Project, Category::Services(app.library.service_types[0].carrier), service))), Message::Service(ServiceMessage::Copy)]);
+    steps.push(vec![Message::Service(ServiceMessage::Typed(ServiceField::Name(Lang::En), "another".into()))]);
+    steps.push(vec![Message::Service(ServiceMessage::Remove)]);
+    steps.push(vec![Message::Libraries(LibrariesMessage::Look(Item::Kept(Shelf::Project, Category::DrawingSets, set.clone()))), Message::DrawingSet(DrawingSetMessage::Copy(set))]);
+    steps.push(vec![Message::DrawingSet(DrawingSetMessage::Remove)]);
+    steps.push(vec![Message::Libraries(LibrariesMessage::Look(Item::Kept(Shelf::Project, Category::ViewTemplates, template.clone()))), Message::ViewTemplate(ViewTemplateMessage::Copy(template))]);
+    steps.push(vec![Message::ViewTemplate(ViewTemplateMessage::Remove)]);
+    steps.push(vec![Message::Libraries(LibrariesMessage::Look(Item::Kept(Shelf::Project, Category::Codes, "21".into()))), Message::Code(CodeMessage::Add)]);
+    steps.push(vec![Message::Code(CodeMessage::Remove)]);
+    let mut before = vec![start(&app)];
+    for step in steps {
+        let said = format!("{step:?}");
+        for message in step {
+            let _ = app.update(message);
+        }
+        assert_ne!(before.last(), Some(&app.library), "{said} changes the library");
+        before.push(start(&app));
+    }
+    // taken back one by one, and made again
+    for library in before.iter().rev().skip(1) {
+        let _ = app.update(Message::Undo);
+        assert!(app.library == *library, "a step back is the library of before the edit");
+    }
+    assert!(!app.can_undo());
+    for library in before.iter().skip(1) {
+        let _ = app.update(Message::Redo);
+        assert!(app.library == *library);
+    }
+}
+
+#[test]
+fn a_maker_typed_key_by_key_is_one_step() {
+    use crate::app::kinds::library::materials::MakerProp;
+    let mut app = App::default();
+    let _ = app.update(Message::Material(MaterialMessage::Pick("brick".into())));
+    let typed = |prop| Message::Material(MaterialMessage::MakerData(prop, "a".into()));
+    assert_eq!(app.typing_of(&typed(MakerProp::Name)), Some(Typing::MaterialMaker("brick".into())));
+}

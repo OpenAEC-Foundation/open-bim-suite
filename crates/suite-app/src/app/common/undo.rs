@@ -45,6 +45,8 @@ pub enum Typing {
     TypePrice(String),
     /// The physics typed for a material (its key).
     MaterialProperty(String),
+    /// The maker's data typed for a material (its key).
+    MaterialMaker(String),
     /// A field of a view template (its key).
     ViewTemplate(String, crate::app::kinds::library::view_templates::Field),
     /// A field of a drawing set (its key).
@@ -134,6 +136,7 @@ impl App {
             Message::Material(MaterialMessage::Hex(_) | MaterialMessage::Channel(..) | MaterialMessage::Shown) => Some(Typing::MaterialColour(self.material_view.picked.clone()?)),
             Message::House(crate::app::kinds::library::house::HouseMessage::Typed(field, _, _)) => Some(Typing::House(*field)),
             Message::Material(MaterialMessage::Property(..)) => Some(Typing::MaterialProperty(self.material_view.picked.clone()?)),
+            Message::Material(MaterialMessage::MakerData(..)) => Some(Typing::MaterialMaker(self.material_view.picked.clone()?)),
             Message::Material(MaterialMessage::Priced(..)) => Some(Typing::MaterialPrice(self.material_view.picked.clone()?)),
             Message::Price(crate::app::kinds::library::prices::PriceMessage::Typed(..)) => Some(Typing::TypePrice(self.priced_type()?)),
             Message::Material(MaterialMessage::Graded(_)) => Some(Typing::MaterialGrade(self.material_view.picked.clone()?)),
@@ -173,7 +176,7 @@ impl App {
             Message::SheetRevision(sheet, row, date, _) => Some(Typing::SheetRevision(sheet.clone(), *row, *date)),
             Message::PileLegendField(path, field, _) if *field != crate::document::PileLegendField::Layout => Some(Typing::PileLegend(path.clone(), field.clone())),
             Message::GeneralNote(view, k, _) => Some(Typing::GeneralNote(view.clone(), *k)),
-            Message::ElementField(field, _) => Some(Typing::Element(self.selected_modelled(), *field)),
+            Message::ElementField(field, _) | Message::ElementTyping(field, _) => Some(Typing::Element(self.selected_modelled(), *field)),
             Message::Standard(StandardMessage::Typed(field, _, lang)) => Some(Typing::Standard(self.standard_view.picked.clone()?, *field, *lang)),
             _ => None,
         }
@@ -186,7 +189,7 @@ impl App {
         if matches!(message, Message::PickOnSheet(_) | Message::PickAllOnSheet(_)) {
             self.last_typing = None;
         }
-        if let Message::ElementField(field, typed) = message {
+        if let Message::ElementField(field, typed) | Message::ElementTyping(field, typed) = message {
             let on = self.modeller.typing.as_ref().is_some_and(|(_, f, before)| f == field && one_keystroke(before, typed));
             if !on {
                 self.last_typing = None;
@@ -227,6 +230,7 @@ impl App {
         self.look_at_setup();
         let base = &self.modeller.base;
         base.library.as_deref() != Some(&self.library) || base.standard.as_deref() != Some(&self.standard) || base.house.as_deref() != Some(&self.house) || !base.annotations.as_deref().is_some_and(|a| self.document.annotations_are(a)) || !base.sheets.as_deref().is_some_and(|s| self.document.sheets_are(s))
+            || (self.fm.touched && *base.fm.0 != self.fm.register)
     }
 
     /// The id of a type that follows the general library but is not as the general library has it
@@ -239,6 +243,18 @@ impl App {
     /// cursor, and is one step once it is put down.
     pub fn moving(&self) -> bool {
         self.modeller.edit.as_ref().is_some_and(|e| e.grab.is_some()) || self.modeller.grab.is_some() || self.modeller.grid_drag.is_some() || self.modeller.grid_edit.is_some()
+    }
+
+    /// The field of the open sketch `message` types into.
+    pub fn sketch_field(&self, message: &Message) -> Option<crate::app::kinds::modeller::sketch::SketchField> {
+        use crate::app::kinds::modeller::sketch::SurfaceAction;
+        let sketch = self.modeller.sketch.as_ref()?;
+        let field = match message {
+            Message::SurfaceEdit(SurfaceAction::Value(field, _)) => *field,
+            Message::SketchSlope(_) => usize::MAX,
+            _ => return None,
+        };
+        Some((field, sketch.picked, sketch.active()))
     }
 
     /// After any message: when the modelled elements, the library or the drawing standard
@@ -291,6 +307,7 @@ impl App {
         let model = if model_same { base.model.clone() } else { Arc::new(self.modeller.model.clone()) };
         let now = self.modelled_step_of(model);
         let before = std::mem::replace(&mut self.modeller.base, now);
+        self.fm.touched = false;
         // typing on in the field the last step was typed in is that step: what is kept to go
         // back to is the project before its first keystroke
         if typing.is_some() && typing == self.last_typing {
@@ -335,6 +352,7 @@ impl App {
             drawn: if self.document.drawn_is(&self.modeller.base.drawn) { self.modeller.base.drawn.clone() } else { Arc::new(self.document.drawn()) },
             options: if self.modeller.options == *self.modeller.base.options { self.modeller.base.options.clone() } else { Arc::new(self.modeller.options.clone()) },
             drawing_sets: self.modeller.drawing_sets_there.clone(),
+            fm: if self.fm.touched && *base.fm.0 != self.fm.register { crate::app::kinds::fm::KeptRegister(Arc::new(self.fm.register.clone())) } else { base.fm.clone() },
         }
     }
 
@@ -352,12 +370,54 @@ impl App {
         }
     }
 
+    /// Where the history of the model is, for [`Self::one_step_since`].
+    pub fn step_mark(&self) -> (usize, usize) {
+        (self.modeller.history.steps(), self.undo_trail.len())
+    }
+
+    /// What went into the history of the model since `mark` is one step to take back, however
+    /// many it was made in.
+    pub fn one_step_since(&mut self, mark: (usize, usize)) {
+        if self.modeller.history.steps() > mark.0 + 1 {
+            if let Some(before) = self.cut_steps(mark) {
+                self.modeller.history.record(before);
+                self.undo_trail.push(true);
+                self.last_typing = None;
+            }
+        }
+    }
+
+    /// Puts the modelled project back as it was at `mark`, as if nothing happened since.
+    pub fn back_to(&mut self, mark: (usize, usize)) {
+        // (what is not in the history yet was changed too)
+        self.keep_model_history();
+        if let Some(before) = self.cut_steps(mark) {
+            self.restore_modelled(before);
+        }
+    }
+
+    /// Takes the steps of the model since `mark` out of the history; gives how it was before them.
+    fn cut_steps(&mut self, (steps, trail): (usize, usize)) -> Option<Step> {
+        let before = self.modeller.history.cut(steps)?;
+        let since = self.undo_trail.split_off(trail.min(self.undo_trail.len()));
+        self.undo_trail.extend(since.into_iter().filter(|modelled| !modelled));
+        Some(before)
+    }
+
+    /// What was made again of the modelled elements to show them (their labels, what a schedule
+    /// lists) belongs to the step that changed them: it is none of its own.
+    pub fn settle_shown(&mut self) {
+        self.modeller.base = self.modelled_step();
+        self.modeller.touched = false;
+    }
+
     /// The model as it is now is what later changes are measured against, with nothing to take
     /// back: after a file gave its elements.
     pub fn settle_modelled(&mut self) {
         self.modeller.base = self.modelled_step();
         self.modeller.history.clear();
         self.modeller.touched = false;
+        self.fm.touched = false;
         self.modeller.saved = Some(self.modeller.base.clone());
     }
 
@@ -372,7 +432,19 @@ impl App {
     /// changes are measured against the project with it.
     pub(crate) fn settle_opened(&mut self) {
         self.modeller.base = self.modelled_step();
+        self.fm.touched = false;
         self.modeller.saved = Some(self.modeller.base.clone());
+    }
+
+    /// The register of a project file just opened: what later changes are measured against has it.
+    pub(crate) fn settle_register(&mut self, register: crate::app::kinds::fm::Register) {
+        self.fm.register = register;
+        self.fm.touched = false;
+        let kept = crate::app::kinds::fm::KeptRegister(Arc::new(self.fm.register.clone()));
+        self.modeller.base.fm = kept.clone();
+        if let Some(saved) = &mut self.modeller.saved {
+            saved.fm = kept;
+        }
     }
 
     /// The project shown is a variant's own file, put together from the files of its project: it
@@ -397,12 +469,6 @@ impl App {
 
     pub fn saved_to_for_test(&mut self, path: &std::path::Path) {
         self.saved_to(path);
-    }
-
-    /// The modelled project as an IFCX file, for a copy kept against a crash: none when it has
-    /// no work that is not saved.
-    pub fn recovery_bytes(&self) -> Option<Vec<u8>> {
-        self.recovery_snapshot()?().ok()
     }
 
     /// Keep a consistent view of this revision without copying the scene's geometry.
@@ -438,13 +504,19 @@ impl App {
         for entry in self.models.iter_mut().filter(|entry| entry.model.path == path) {
             entry.file_is_read();
         }
-        let ext = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();
-        if ext == "ifcx" || crate::app::project_file::Project::peek(path).is_some() {
-            self.modeller.saved = Some(self.modelled_step());
+        let ifcx = crate::loaders::has_extension(path, &["ifcx"]);
+        if ifcx || crate::app::project_file::Project::peek(path).is_some() {
+            let mut now = self.modelled_step();
+            if ifcx {
+                // the sensors go into a project file only: those not saved there are still to save
+                now.fm = self.modeller.saved.as_ref().map(|saved| saved.fm.clone()).unwrap_or_default();
+            }
+            self.modeller.saved = Some(now);
         }
     }
 
     pub fn can_undo(&self) -> bool {
+        if let Some(sketch) = &self.modeller.sketch { return self.modeller.sketch_steps.can_undo(sketch); }
         let view = self.history.can_undo();
         let model = self.modeller.history.can_undo();
         if self.annotates { return view || model; }
@@ -452,6 +524,7 @@ impl App {
     }
 
     pub fn can_redo(&self) -> bool {
+        if let Some(sketch) = &self.modeller.sketch { return self.modeller.sketch_steps.can_redo(sketch); }
         let view = self.history.can_redo();
         let model = self.modeller.history.can_redo();
         if self.annotates { return view || model; }
@@ -593,6 +666,14 @@ impl App {
         self.modeller.points.clear();
         self.modeller.aim = None;
         self.modeller.typing = None;
+        // what was typed for the line under way goes with it, or the next one begun would have it
+        self.modeller.length_typed.clear();
+        self.modeller.axis_hold = None;
+        // and so does a move or a copy of what is no longer there
+        let model = &self.modeller.model;
+        if self.modeller.transform.as_ref().is_some_and(|t| t.elements.iter().any(|id| model.get(*id).is_none())) {
+            self.modeller.transform = None;
+        }
         // (a project with no model, in Library, gets none shown by a step taken back)
         if self.modeller.shown.is_some() || !self.modeller.model.is_empty() {
             self.show_modelled();
@@ -612,10 +693,22 @@ impl App {
             self.modeller.base.drawn = Arc::new(self.document.drawn());
         }
         self.modeller.touched = false;
+        // the sensors and their readings as they stood, and the model in their colours
+        if *self.modeller.base.fm.0 != self.fm.register {
+            self.fm.register = (*self.modeller.base.fm.0).clone();
+            self.fm.picked = self.fm.picked.filter(|k| *k < self.fm.register.sensors.len());
+            self.fm.note = None;
+            if self.fm.shown.is_some() {
+                self.update_units();
+            }
+        }
+        self.fm.touched = false;
     }
 
     /// Takes back the last step.
     pub fn undo_step(&mut self) {
+        // while a sketch is open its own steps are taken back, not those of the model under it
+        if let Some(sketch) = &mut self.modeller.sketch { return self.modeller.sketch_steps.undo(sketch); }
         // a move under way is dropped first: the model is then as its last step left it
         if self.moving() || !self.can_undo() { return; }
         match Self::next_step(&mut self.undo_trail, self.history.can_undo(), self.modeller.history.can_undo()) {
@@ -637,6 +730,7 @@ impl App {
 
     /// Makes the step taken back last again.
     pub fn redo_step(&mut self) {
+        if let Some(sketch) = &mut self.modeller.sketch { return self.modeller.sketch_steps.redo(sketch); }
         if self.moving() || !self.can_redo() { return; }
         match Self::next_step(&mut self.redo_trail, self.history.can_redo(), self.modeller.history.can_redo()) {
             Some(true) => {

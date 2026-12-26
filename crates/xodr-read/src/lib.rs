@@ -147,6 +147,11 @@ pub fn network(drive: &OpenDrive) -> Network {
             net.skipped.push(format!("road {}: no length", road.id));
             continue;
         }
+        // a length no road has (a damaged file) would be sampled until the memory is full
+        if line.length > LONGEST {
+            net.skipped.push(format!("road {}: {:.0} km long", road.id, line.length / 1000.0));
+            continue;
+        }
         net.reference_lines.push((road.id.clone(), line.samples(0.0, line.length).iter().map(|&s| local(line.point(s, 0.0, 0.0))).collect()));
         let sections = road.lanes.lane_section.as_slice();
         for (k, section) in sections.iter().enumerate() {
@@ -290,6 +295,8 @@ fn strip(surface: &mut Surface, samples: &[f64], inner: &[f64], outer: &[f64], a
 /// The longest step along a road between two samples (metres), and the most its heading may turn
 /// in one step (radians).
 const STEP: f64 = 2.0;
+/// The longest road that is read (metres).
+const LONGEST: f64 = 500_000.0;
 const TURN: f64 = 0.05;
 
 /// A road's reference line with its profiles.
@@ -526,6 +533,13 @@ mod tests {
             }
         }
         (lo, hi)
+    }
+
+    #[test]
+    fn a_road_of_an_impossible_length_is_left_out() {
+        let net = read(&NETWORK.replacen(r#"name="Main" length="115.70796326794897""#, r#"name="Main" length="115e70""#, 1)).unwrap();
+        assert!(net.skipped.iter().any(|why| why.starts_with("road 1:") && why.ends_with("km long")), "{:?}", net.skipped);
+        assert_eq!(net.reference_lines.len(), 1, "the other road is there");
     }
 
     #[test]

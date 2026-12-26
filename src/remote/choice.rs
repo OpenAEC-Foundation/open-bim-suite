@@ -7,7 +7,7 @@
 
 pub use openaec_command::link::{Choice, Settings, WhenClosed};
 use openaec_command::Folders;
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
 
 /// The name of the suite among the OpenAEC tools: of its settings folder and before its tools for
@@ -19,11 +19,50 @@ pub const NAME: &str = "Open BIM Suite";
 pub const WHEN_CLOSED: [WhenClosed; 3] = [WhenClosed::Launch, WhenClosed::Headless, WhenClosed::Error];
 
 /// The commands that only read the files they name; the others write there.
-const READERS: [&str; 8] = ["open_file", "validate_ifc", "underlays", "place_model", "ui_press", "ui_button", "collab_rules", "get_state"];
+const READERS: [&str; 6] = ["open_file", "underlays", "place_model", "ui_press", "ui_button", "get_state"];
 /// With the commands that can save without naming a file: the folders that file has to be in.
 const ONLY_IN: &str = "_only_in";
-/// The parameters that name a file or a folder.
+/// The parameters that name a file or a folder, whatever the command.
 const PATHS: [&str; 6] = ["path", "paths", "output", "folder", "save_to", "file_path"];
+
+/// The parameters of command `plain` that name a file or a folder, and whether it writes there.
+/// A command that names a file under another name than [`PATHS`] has a line here: without one its
+/// files would lie anywhere on the disk.
+fn files(plain: &str, args: &Map<String, Value>) -> Vec<(&'static str, bool)> {
+    let reads = READERS.contains(&plain)
+        || match plain {
+            "collab_rules" => args.get("action").is_none_or(|a| a != "save"),
+            "collab_bcf" => args.get("action").is_some_and(|a| a == "open"),
+            _ => false,
+        };
+    let mut all: Vec<(&'static str, bool)> = match plain {
+        "validate_ifc" => vec![("ids", false), ("reports", true), ("issues", true)],
+        "collab_house" => vec![("logo", false), ("brand", false)],
+        "show" => vec![("film", true)],
+        _ => Vec::new(),
+    };
+    all.extend(PATHS.map(|key| (key, !reads && !(key == "path" && matches!(plain, "optimize_ifc" | "validate_ifc")))));
+    all
+}
+
+/// Has `put` rewrite every file and folder that command `plain` names in `args`, told whether the
+/// command writes there.
+pub fn each_file(plain: &str, args: &mut Value, put: &dyn Fn(&str, bool) -> Result<String, String>) -> Result<(), String> {
+    let Some(args) = args.as_object_mut() else { return Ok(()) };
+    for (key, writes) in files(plain, args) {
+        let named: Vec<&mut Value> = match args.get_mut(key) {
+            Some(Value::Array(all)) => all.iter_mut().collect(),
+            Some(one) => vec![one],
+            None => continue,
+        };
+        for value in named {
+            if let Some(path) = value.as_str().filter(|p| !p.trim().is_empty()) {
+                *value = Value::String(put(path, writes)?);
+            }
+        }
+    }
+    Ok(())
+}
 
 /// Where the choice is kept.
 pub fn dir() -> Option<PathBuf> {
@@ -58,18 +97,8 @@ pub fn admit(choice: &Choice, command: &str, args: &mut Value) -> Result<(), Str
 /// chose are those of their own computer, and Documents may not be there at all. Without a work
 /// folder no file is reachable.
 fn held(work: Option<&Path>, command: &str, args: &mut Value) -> Result<(), String> {
+    each_file(command, args, &|path, _| Ok(crate::managed::confine_to(Path::new(path.trim()), work)?.to_string_lossy().into_owned()))?;
     let Some(args) = args.as_object_mut() else { return Ok(()) };
-    for (_, value) in args.iter_mut().filter(|(key, _)| PATHS.contains(&key.as_str())) {
-        let named: Vec<&mut Value> = match value {
-            Value::Array(all) => all.iter_mut().collect(),
-            one => vec![one],
-        };
-        for value in named {
-            if let Some(path) = value.as_str().filter(|p| !p.trim().is_empty()) {
-                *value = Value::String(crate::managed::confine_to(Path::new(path.trim()), work)?.to_string_lossy().into_owned());
-            }
-        }
-    }
     args.remove(ONLY_IN);
     if command == "save_file" || command.starts_with("ui_") {
         args.insert(ONLY_IN.to_string(), serde_json::json!(work.into_iter().collect::<Vec<_>>()));
@@ -89,25 +118,12 @@ pub fn folders_now(choice: &Choice) -> Folders {
 
 /// The files and folders command `plain` names in `args`, each put where it may be.
 pub fn placed(folders: &Folders, plain: &str, args: &mut Value) -> Result<(), String> {
-    let Some(args) = args.as_object_mut() else { return Ok(()) };
     let replaces = args.get("overwrite").is_some_and(|v| v == true);
-    for key in PATHS {
-        let saves = plain == "collab_rules" && args.get("action").is_some_and(|a| a == "save");
-        let writes = (saves || !READERS.contains(&plain)) && !(plain == "optimize_ifc" && key == "path");
-        let named: Vec<&mut Value> = match args.get_mut(key) {
-            Some(Value::Array(all)) => all.iter_mut().collect(),
-            Some(one) => vec![one],
-            None => continue,
-        };
-        for value in named {
-            if let Some(path) = value.as_str().filter(|p| !p.trim().is_empty()) {
-                // a button both opens and saves: a file it makes or replaces is written
-                let button = plain.starts_with("ui_") && (replaces || !whole(folders, path, false).exists());
-                *value = Value::String(place(folders, path, writes || button)?);
-            }
-        }
-    }
-    Ok(())
+    each_file(plain, args, &|path, writes| {
+        // a button both opens and saves: a file it makes or replaces is written
+        let button = plain.starts_with("ui_") && (replaces || !whole(folders, path, false).exists());
+        place(folders, path, writes || button)
+    })
 }
 
 /// A path as it is given, or, when it names no folder, in the first folder to open from or to
@@ -231,9 +247,26 @@ mod tests {
             ("open_file", json!({ "path": text(&root.join("c.ifc")) })),
             ("open_file", json!({ "paths": ["a.ifc", "../../c.ifc"] })),
             ("optimize_ifc", json!({ "path": "a.ifc", "output": text(&read.join("small.ifc")) })),
+            // (the files a command names under a name of its own)
+            ("validate_ifc", json!({ "path": "a.ifc", "ids": [text(&root.join("c.ids"))] })),
+            ("validate_ifc", json!({ "path": "a.ifc", "reports": ["r.html", text(&read.join("r.html"))] })),
+            ("validate_ifc", json!({ "path": "a.ifc", "issues": text(&root.join("i.bcfzip")) })),
+            ("collab_house", json!({ "logo": text(&root.join("c.ifc")) })),
+            ("collab_house", json!({ "brand": text(&root) })),
+            ("show", json!({ "film": text(&root.join("film.mp4")) })),
+            ("collab_bcf", json!({ "action": "save", "path": text(&read.join("i.bcfzip")) })),
         ] {
             let why = ask(command, args.clone()).unwrap_err();
             assert!(why.contains("outside") || why.contains("no such") || why.contains("does not exist"), "{command} {args}: {why}");
+        }
+        let checked = ask("validate_ifc", json!({ "path": "a.ifc", "reports": ["r.html"], "issues": "i.bcfzip" })).unwrap();
+        assert_eq!((&checked["path"], &checked["reports"][0], &checked["issues"]), (&json!(known(&read.join("a.ifc"))), &json!(known(&write.join("r.html"))), &json!(known(&write.join("i.bcfzip")))));
+        // what the other parties sent is read where it may be read
+        std::fs::write(read.join("in.bcfzip"), "").unwrap();
+        assert_eq!(ask("collab_bcf", json!({ "action": "open", "path": "in.bcfzip" })).unwrap()["path"], known(&read.join("in.bcfzip")));
+        // the ids of elements are no files, nor is the name of a set of rules
+        for (command, args) in [("select", json!({ "ids": ["12", "13"] })), ("validate_ifc", json!({ "rules": "../basic" })), ("collab_house", json!({ "logo": null }))] {
+            assert_eq!(ask(command, args.clone()).unwrap(), args);
         }
         // a save that names no file is told which folders it has to stay in, whatever it says itself
         let told = ask("save_file", json!({ "_only_in": [text(&read)] })).unwrap();
@@ -271,6 +304,8 @@ mod tests {
             ("save_file", json!({ "path": text(&outside.join("new.ifcx")) })),
             ("screenshot", json!({ "save_to": "../x.png" })),
             ("optimize_ifc", json!({ "path": "a.obj", "output": text(&outside.join("small.ifc")) })),
+            ("collab_house", json!({ "logo": text(&outside.join("a.obj")) })),
+            ("validate_ifc", json!({ "path": "a.obj", "ids": [text(&outside.join("a.obj"))] })),
         ] {
             let why = ask(command, args.clone()).unwrap_err();
             assert!(why.contains("outside the work folder"), "{command} {args}: {why}");

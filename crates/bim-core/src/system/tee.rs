@@ -16,10 +16,10 @@
 //!
 //! A T junction is made only when both systems can be made with it and without it, as a corner is.
 
-use super::corner::{after, applied, before, short, Framed, Section, SQUARE};
+use super::corner::{after, applied, before, short, standing_at, Framed, Section, SQUARE};
 use super::{FaceBreak, FaceEnd};
 use crate::element::{Element, ElementId, Shape};
-use crate::model::{Model, JOIN_TOLERANCE};
+use crate::model::{Kind, Model, JOIN_TOLERANCE};
 use crate::tile::TileKey;
 use crate::LINEAR_TOLERANCE;
 use glam::DVec2;
@@ -88,7 +88,7 @@ fn between<'a>(runs: Framed<'a>, stands: Framed<'a>, end: usize) -> Option<Tee<'
 pub(super) fn geometric<'a>(model: &'a Model, stands: Framed<'a>, end: usize, tile: TileKey) -> Option<Tee<'a>> {
     let p = stands.ends[end];
     let mut runs = None;
-    for e in model.iter().filter(|e| e.id != stands.id) {
+    for e in standing_at(model, p, tile).into_iter().filter(|e| e.id != stands.id) {
         let Some(other) = Framed::of(model, e, tile).filter(|o| o.beside(&stands)) else { continue };
         if other.ends.iter().any(|q| (*q - p).length() <= JOIN_TOLERANCE) {
             return None;
@@ -112,7 +112,9 @@ pub(super) fn geometric<'a>(model: &'a Model, stands: Framed<'a>, end: usize, ti
 /// its side, in order along it.
 pub(super) fn standing<'a>(model: &'a Model, runs: Framed<'a>, tile: TileKey) -> Vec<Tee<'a>> {
     let mut tees = Vec::new();
-    for e in model.iter().filter(|e| e.id != runs.id) {
+    let origin = model.grid.origin(tile).truncate();
+    let (lo, hi) = (runs.ends[0].min(runs.ends[1]) + origin, runs.ends[0].max(runs.ends[1]) + origin);
+    for e in model.near(Kind::System, lo - JOIN_TOLERANCE, hi + JOIN_TOLERANCE).into_iter().filter(|e| e.id != runs.id) {
         let Some(other) = Framed::of(model, e, tile) else { continue };
         for end in 0..2 {
             if along(&runs, other.ends[end]).is_some() && geometric(model, other, end, tile).is_some_and(|t| t.runs.id == runs.id) {

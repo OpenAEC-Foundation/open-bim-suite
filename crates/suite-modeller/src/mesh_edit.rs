@@ -245,15 +245,16 @@ pub impl App {
         }
     }
 
-    /// Each mode picks directly on the displayed mesh.
-    fn mesh_bar(&self, p: crate::theme::Palette, l: openaec_ui::Language) -> Option<iced::Element<'_, crate::app::Message>> {
+    /// What of the mesh is picked, the move and the end of the editing, for the right pane. Each
+    /// mode picks directly on the displayed mesh.
+    fn mesh_tools(&self, p: crate::theme::Palette, l: openaec_ui::Language) -> Option<iced::Element<'static, crate::app::Message>> {
         use crate::app::Message;
-        use openaec_ui::design::a11y::action::button;
-        use iced::widget::{row, text};
-        use openaec_ui::design::a11y::{node, Node, Role};
+        use iced::widget::{column, row};
+        use openaec_ui::design::widgets::{self as w, ButtonKind, Density};
         let mesh = self.modeller.edit.as_ref()?.mesh.as_ref()?;
         if mesh.whole { return None; }
-        let mut bar = row![].spacing(4);
+        let look = p.look;
+        let mut modes = row![].spacing(4);
         for (mode, key, label) in [
             (Mode::Vertex, '1', l.text("Punt (1)", "Vertex (1)")),
             (Mode::Edge, '2', l.text("Rand (2)", "Edge (2)")),
@@ -263,23 +264,19 @@ pub impl App {
             (Mode::Void, '6', l.text("Uitsparing (6)", "Void (6)")),
         ] {
             if sweep::grouped(mode) && mesh.sweep.as_ref().is_none_or(|s|mode==Mode::Void && s.loops.len()<2) {continue}
-            let on = mesh.mode == mode;
-            let control = button(text(label).size(12)).padding([3, 8]).style(move |_, s| p.ribbon_button(on, s)).on_press(Message::EditKey(key));
-            bar = bar.push(node(control, Node::new(Role::ToggleButton, label).checked(on)));
+            modes = modes.push(w::toggle_chip(look, label, mesh.mode == mode, Some(Message::EditKey(key))));
         }
         let ready = self.mesh_box_ready();
         let move_label = if ready { l.text("Verplaats (Tab)", "Move (Tab)") } else { l.text("Verplaats (MV)", "Move (MV)") };
         let enabled = self.mesh_selection_count() > 0 && !self.edit_follows_cursor();
-        let control = button(text(move_label).size(12)).padding([3, 8])
-            .style(move |_, s| p.ribbon_button(ready, s)).on_press_maybe(enabled.then_some(Message::EditKey('g')));
-        bar = bar.push(node(control, Node::new(Role::Button, move_label).disabled(!enabled)));
         let done = if ready { l.text("Klaar", "Finish") } else { l.text("Klaar (Tab)", "Finish (Tab)") };
-        let cancel = l.text("Annuleren", "Cancel");
-        for (label, action) in [(done, Message::EditMode), (cancel, Message::MeshCancel)] {
-            let control = button(text(label).size(12)).padding([3, 8]).style(move |_, s| p.ribbon_button(false, s)).on_press(action);
-            bar = bar.push(node(control, Node::new(Role::Button, label)));
-        }
-        Some(bar.wrap().into())
+        let act = |label: &str, kind, message| w::button(look, label, kind, Density::Compact, None, message);
+        let ends = row![
+            act(move_label, ButtonKind::Secondary, enabled.then_some(Message::EditKey('g'))),
+            act(done, ButtonKind::Primary, Some(Message::EditMode)),
+            act(l.text("Annuleren", "Cancel"), ButtonKind::Secondary, Some(Message::MeshCancel)),
+        ];
+        Some(column![modes.wrap(), ends.spacing(4).wrap()].spacing(6).into())
     }
 
     /// Pick the frontmost triangle under the pointer or one of its edges.
@@ -335,15 +332,13 @@ pub impl App {
             if mesh.mode == Mode::Face {
                 continue;
             }
-            let mut distance = f32::INFINITY;
+            let mut distance = f64::INFINITY;
             for k in 0..3 {
                 let j = (k + 1) % 3;
-                let start = pts[k].truncate();
-                let d = pts[j].truncate() - start;
-                let nearest = start + d * ((mouse - start).dot(d) / d.length_squared()).clamp(0.0, 1.0);
-                if mouse.distance(nearest) < distance {
+                let off = bim_core::predicates::to_segment(mouse, pts[k].truncate(), pts[j].truncate());
+                if off < distance {
                     hit = vec![t[k], t[j]];
-                    distance = mouse.distance(nearest);
+                    distance = off;
                 }
             }
         }

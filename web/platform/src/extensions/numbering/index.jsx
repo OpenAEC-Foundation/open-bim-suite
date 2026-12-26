@@ -1,5 +1,6 @@
 import { Group, Large, PageTools } from "../../Ribbon.jsx";
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
+import { download as handOver } from "../../files.js";
 import { withPlatform } from "../../project.js";
 import { compared, FIELDS, kept, kindOf, nextName, ordered, partOf, toCsv, usual, WAYS, written } from "./numbering.js";
 
@@ -87,7 +88,7 @@ function Rule({ rule, onChange, classes }) {
 }
 
 function Numbering({ project, editable, keep, run }) {
-  const [state, setState] = useState(() => saved(project));
+  const state = saved(project);
   const [rule, setRule] = useState(() => state.rules[0] ?? usual());
   const [was, setWas] = useState(() => state.rules[0]?.name ?? null);
   const [made, setMade] = useState(null);
@@ -96,14 +97,12 @@ function Numbering({ project, editable, keep, run }) {
   const [clear, setClear] = useState(false);
   const [note, setNote] = useState(null);
   const [busy, setBusy] = useState(false);
-  useEffect(() => setState(saved(project)), [project.id, project.source]);
   const change = (next) => {
     setRule(next);
     setMade(null);
   };
-  const store = (next) => {
-    setState(next);
-    keep(withPlatform(project.source, { numbering: next }));
+  const store = (next, label) => {
+    return keep(withPlatform(project.source, { numbering: next }), { label });
   };
   const preview = async () => {
     setBusy(true);
@@ -124,19 +123,19 @@ function Numbering({ project, editable, keep, run }) {
     }
     setBusy(false);
   };
-  const apply = () => {
+  const apply = async () => {
     const nameless = made.rows.filter((r) => !r.globalId).length;
-    store({ ...state, marks: written(state.marks, made.rows, clear) });
+    if (!(await store({ ...state, marks: written(state.marks, made.rows, clear) }, "the numbers of the elements"))) return;
     setMade({ ...made, rows: made.rows.map((r) => (r.globalId ? { ...r, before: r.after } : r)) });
     setNote(`${made.rows.length - nameless} numbers kept in the project file.${nameless ? ` ${nameless} elements have no GlobalId and got none.` : ""}`);
   };
   const keepRule = () => {
-    store({ ...state, rules: kept(state.rules, rule, was) });
+    store({ ...state, rules: kept(state.rules, rule, was) }, "a numbering");
     setWas(rule.name);
   };
   const removeRule = () => {
     const rules = state.rules.filter((r) => r.name !== was);
-    store({ ...state, rules });
+    store({ ...state, rules }, `delete the numbering ${was}`);
     change(rules[0] ?? usual());
     setWas(rules[0]?.name ?? null);
   };
@@ -151,9 +150,7 @@ function Numbering({ project, editable, keep, run }) {
     setNote(`${row.after || row.name} selected in the model: see it on the tab Model.`);
   };
   const download = () => {
-    const url = URL.createObjectURL(new Blob([toCsv(made.rows)], { type: "text/csv" }));
-    Object.assign(document.createElement("a"), { href: url, download: `${project.number || project.id} numbering.csv` }).click();
-    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    handOver(`${project.number || project.id} numbering.csv`, toCsv(made.rows));
   };
   const changes = made?.rows.filter((r) => r.before !== r.after).length ?? 0;
   return (
@@ -223,10 +220,10 @@ function Pane({ project, editable, keep, selection }) {
   const id = String(selection?.properties?.GlobalId ?? selection?.properties?.Id ?? "");
   const mark = state.marks[id] ?? "";
   const [text, setText] = useState(mark);
-  useEffect(() => setText(mark), [id, mark]);
+  React.useEffect(() => setText(mark), [id, mark]);
   const store = () => {
     if (text.trim() === mark) return;
-    keep(withPlatform(project.source, { numbering: { ...state, marks: written(state.marks, [{ globalId: id, after: text.trim() }], false) } }));
+    keep(withPlatform(project.source, { numbering: { ...state, marks: written(state.marks, [{ globalId: id, after: text.trim() }], false) } }), { label: "the number of an element" });
   };
   const twice = text.trim() && Object.entries(state.marks).some(([other, m]) => other !== id && m === text.trim());
   return (

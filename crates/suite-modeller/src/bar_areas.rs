@@ -17,17 +17,12 @@ use crate::theme::Palette;
 use bim_core::element::PlanarForm;
 use bim_core::reinforcement::detailing::{lap_length, Bond};
 use bim_core::reinforcement::{BarArea, Frame, Net};
+use crate::document::short_mm as mm;
 use bim_core::{Element, ElementId, PlanarDef, Shape};
 use glam::{DVec2, Vec3};
 use iced::widget::{button, column, text};
 use openaec_ui::design::a11y;
 use openaec_ui::Language;
-
-/// Millimetres as they are typed: whole ones without decimals.
-fn mm(v: f64) -> String {
-    let v = (v * 10_000.0).round() / 10.0;
-    if v.fract() == 0.0 { format!("{v:.0}") } else { format!("{v:.1}") }
-}
 
 /// What an area has in a line: "onder Ø10-150, boven Ø10-150".
 pub(crate) fn area_text(area: &BarArea, below: &str, above: &str) -> String {
@@ -236,7 +231,7 @@ pub impl App {
                 Some(area) => area.outline = outline,
                 None => {
                     let word = crate::app::widgets::standalone_language().text("Gebied", "Area");
-                    let name = (1..).map(|n| format!("{word} {n}")).find(|n| changed.bar_areas.iter().all(|a| a.name != *n)).unwrap_or_default();
+                    let name = bim_library::first_free(1, |n| format!("{word} {n}"), |name| changed.bar_areas.iter().any(|a| a.name == name));
                     changed.bar_areas.push(BarArea::new(name, outline));
                     picked = picked.or(Some(changed.bar_areas.len() - 1));
                 }
@@ -302,7 +297,8 @@ pub impl App {
         let press = |label: String, on: bool, message: AreaMessage| a11y::named(button(text(label.clone()).size(12)).padding([3, 10]).style(move |_, s| if on { p.primary_button(s) } else { p.row_button(s) }).on_press(Message::Area(message, l)), a11y::Role::Button, label);
         let bars = bars_of(&self.modeller.model, e).and_then(Result::ok).unwrap_or_default();
         let own: Vec<_> = bars.iter().filter(|b| b.area == Some(k)).collect();
-        let weight: f64 = own.iter().map(|b| b.weight()).sum();
+        let rules = self.document.bar_rules().in_concrete(e.grade.as_deref());
+        let weight: f64 = own.iter().map(|b| b.made_weight(&rules)).sum();
         let count: u32 = own.iter().map(|b| b.count).sum();
         let mut rows = column![
             text(l.text("Vlakwapening", "Area reinforcement")).size(13),

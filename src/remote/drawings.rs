@@ -4,6 +4,7 @@
 //! level marks and coordinates. A tool is only on while a 2D view shows: the 3D view is not
 //! marked.
 
+use super::flag;
 use crate::app::{App, Message};
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -369,7 +370,7 @@ pub fn command(app: &mut App, a: &Value) -> Answer {
             if let Some(kind) = word(a, "tag_type") {
                 let _ = app.update(Message::LabelType(kind.to_string()));
             }
-            let all = a.get("all").and_then(|v| v.as_bool()).unwrap_or(false);
+            let all = flag(a, "all").unwrap_or(false);
             let _ = app.update(Message::LabelTool(Some(all)));
             let _ = app.update(Message::LabelAt(view.as_str().into(), at));
             tools_off(app);
@@ -394,8 +395,4 @@ fn view_to_mark(app: &App, a: &Value) -> Result<String, String> {
 
 fn marked(app: &App, view: &str) -> usize {
     app.document.view_marks(view).map_or(0, |(d, _)| d.len())
-}
-
-fn flag(a: &Value, key: &str) -> Option<bool> {
-    a.get(key).and_then(|v| v.as_bool())
 }

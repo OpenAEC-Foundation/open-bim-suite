@@ -7,12 +7,13 @@ use super::*;
 /// from `library`). A wall's `a` and `b` are its axis ends, already on its location line.
 /// The profile of a run of a building service: a duct of 1 mm sheet `width` × `depth`, a round
 /// duct (`round`) or a pipe of diameter `width` (a pipe's wall a twentieth of it, at least 1 mm),
-/// a cable tray `width` wide with sides `depth` high, of 2 mm sheet, open above.
+/// a cable tray `width` wide with sides `depth` high, of 2 mm sheet, open above, and round a
+/// conduit for cables, of a pipe's wall.
 pub fn service_profile(kind: bim_core::LinearKind, round: bool, width: f64, depth: f64, wall: Option<f64>) -> ProfileDef {
     let mm = |v: f64| format!("{}", (v * 1000.0).round());
     match kind {
-        bim_core::LinearKind::Pipe | bim_core::LinearKind::Duct if kind.is_round(round) => {
-            let t = wall.unwrap_or_else(|| if kind == bim_core::LinearKind::Pipe { (width / 20.0).max(0.001) } else { 0.001 });
+        _ if kind.is_round(round) => {
+            let t = wall.unwrap_or_else(|| if kind == bim_core::LinearKind::Duct { 0.001 } else { (width / 20.0).max(0.001) });
             ProfileDef::Catalogue { designation: format!("Ø{}", mm(width)), shape: bim_library::ProfileShape::Chs { d: width, t } }
         }
         bim_core::LinearKind::CableTray => {

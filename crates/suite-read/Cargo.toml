@@ -1,0 +1,155 @@
+[package]
+name = "suite-read"
+version = "0.1.0"
+description = "The readers of the file formats Open BIM Suite opens, apart from its own IFCX and IFC"
+license = "LGPL-3.0-or-later"
+edition = "2021"
+rust-version = "1.96"
+publish = false
+
+[lib]
+name = "suite_read"
+path = "src/lib.rs"
+
+[features]
+default = ["viewer", "modeller", "validator", "pointcloud", "planner"]
+viewer = ["suite-domain/viewer"]
+modeller = ["suite-domain/modeller"]
+validator = ["suite-domain/validator"]
+# Reads a scan through the library of Open Pointcloud Studio, on the desktop.
+pointcloud = ["dep:pointcloud-core", "suite-domain/pointcloud"]
+planner = ["suite-domain/planner"]
+
+[dependencies]
+# The model the readers fill, and the readers of the suite's own files
+suite-domain = { path = "../suite-domain", default-features = false }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+# GUI: iced (MIT) with the wgpu renderer (MIT OR Apache-2.0); `advanced` gives the custom shader widget.
+iced = { version = "0.14", default-features = false, features = ["wgpu", "tiny-skia", "crisp", "web-colors", "advanced", "svg", "canvas", "image"] }
+glam = { version = "0.30", features = ["bytemuck"] }
+# The structural analysis model (nodes, members, supports, sections, loads, results) and its
+# sam-json exchange format; headless, in this workspace
+bim-structural = { path = "../bim-structural" }
+# The BIM kernel: f64 geometry in tile frames and the five base elements; headless, in this workspace
+bim-core = { path = "../bim-core" }
+# The modeller's libraries: materials, layered build-ups, profiles and linear types; headless, in this workspace
+bim-library = { path = "../bim-library" }
+# GIS: the Dutch national grid and the open services for a place and its surroundings; headless, in this workspace
+bim-gis = { path = "../bim-gis" }
+# DICOM (.dcm) files that carry a 3D model (Encapsulated STL, OBJ, MTL); headless, in this workspace
+dcm-read = { path = "../dcm-read" }
+# ASAM OpenDRIVE (.xodr): road reference lines and lanes as 3D surfaces; headless, in this workspace
+xodr-read = { path = "../xodr-read" }
+# URDF (.urdf): the links' visual geometry placed by the joints; headless, in this workspace
+urdf-read = { path = "../urdf-read" }
+# MagicaVoxel (.vox): the voxels merged into faces and placed by the scene; headless, in this workspace
+vox-read = { path = "../vox-read" }
+# Element properties (flat JSON objects from the BIM loaders)
+serde = { version = "1", features = ["derive"] }
+# (`raw_value`: what a file holds that did not change goes back as the text it was)
+serde_json = { version = "1", features = ["raw_value"] }
+# std::time::Instant / SystemTime that also work in the browser (MIT OR Apache-2.0)
+web-time = "1"
+# The widths of the house font's letters, for reports set in it (MIT OR Apache-2.0; already built for the fonts of iced)
+ttf-parser = "0.25"
+# The gzip-compressed B2 icon masters in assets/b2, and the zlib-compressed arrays of FBX and Rhino
+# .3dm meshes (MIT OR Apache-2.0). Rhino .3dm needs no other dependency: src/loaders/rhino.rs is
+# written from McNeel's openNURBS source (published for reading 3dm files); no openNURBS code is built.
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+# Mesh formats
+gltf = { version = "1.4", default-features = false, features = ["import", "names", "utils", "extras"] }
+tobj = { version = "4", default-features = false }
+# Polygon triangulation, LandXML surfaces and native CAD mesh import.
+earcutr = "0.5"
+# Zstandard, as Blender compresses its files from 3.0 on (MIT)
+ruzstd = "0.9"
+roxmltree = "0.20"
+# The shared OpenCAD drawing model (MPL-2.0): DWG and DXF through its acadrust codec (also the DWG/DXF
+# reader of src/loaders/cad.rs), IFCCAD (the open 2D drawing profile on IFCX) through ifccad (MPL-2.0).
+opencaddocument = { git = "https://github.com/HakanSeven12/opencaddocument", rev = "b9e1762969f3897e67e1801a2199445b6cf83b5d", features = ["ifcx"] }
+# Independent OpenAEC libraries, pinned to immutable upstream commits.
+skp-reader = { git = "https://github.com/OpenAEC-Foundation/sketchup-dll", rev = "10f4ec3d405f03951438aaeaa2441a4b2cd8789a" }
+tekla-read = { git = "https://github.com/OpenAEC-Foundation/tekla-dll", rev = "bba6ab49192de1d0a72bbb86a36de28a6de04808" }
+ply-reader = { git = "https://github.com/OpenAEC-Foundation/ply-dll", rev = "a5ae8302ca2c6a60f1589f7c90cf2748767415da" }
+# Compressed glTF (Draco, meshopt, quantization, KTX2) made plain, through the 3d-tiles-dll library; pure Rust
+tiles-gltf = { git = "https://github.com/OpenAEC-Foundation/3d-tiles-dll", rev = "8a21a10854e585cc48ddf140a9e9879e1733524d" }
+# 3D Tiles (tileset.json, b3dm, i3dm, pnts, cmpt, implicit tiling) and quantized-mesh terrain, through the 3d-tiles-dll library; pure Rust
+tiles-read = { git = "https://github.com/OpenAEC-Foundation/3d-tiles-dll", rev = "8a21a10854e585cc48ddf140a9e9879e1733524d" }
+tiles-model = { git = "https://github.com/OpenAEC-Foundation/3d-tiles-dll", rev = "8a21a10854e585cc48ddf140a9e9879e1733524d" }
+# Smithsonian Voyager scenes (.svx.json) through the svx-dll library; pure Rust
+svx-read = { git = "https://github.com/OpenAEC-Foundation/svx-dll", rev = "c868d0412e961907783eab05445375ca98597cfe" }
+svx-model = { git = "https://github.com/OpenAEC-Foundation/svx-dll", rev = "c868d0412e961907783eab05445375ca98597cfe" }
+# Finite element meshes, simulation results (VTK, through vtkio) and analysis text models through
+# the public fem-dll library; pure Rust on bytes, so also in the browser
+fem-read = { git = "https://github.com/OpenAEC-Foundation/fem-dll", rev = "55bfffd374a6a2eb99c225ce15d960547efe92d6" }
+# SAF, the open Structural Analysis Format (.xlsx), through the public saf-dll library; it shares
+# fem-model with fem-read, so both pin the same fem-dll revision
+saf-read = { git = "https://github.com/OpenAEC-Foundation/saf-dll", rev = "d431b146148b041d58a6bf2abde9828dd82f9622" }
+# 3MF (.3mf) with its extensions and slicer project files, through the 3mf-dll library; pure Rust on bytes
+threemf-read = { git = "https://github.com/OpenAEC-Foundation/3mf-dll", rev = "4dd4a40b654cd3d87fd955190dc15d8d97bad413" }
+# 3D Gaussian splat scenes: splat PLY, SPZ and glTF with KHR_gaussian_splatting (LGPL-3.0-or-later, public)
+splat-read = { git = "https://github.com/OpenAEC-Foundation/splat-dll", rev = "34dbe7c7fc0f842dd729cc3421075a56085f9123" }
+# The objects of AutoCAD Architecture drawings (walls, doors, slabs) through the public autocad-dll
+# library; pure Rust on the bytes the DWG codec hands over, so also in the browser
+aec-read = { git = "https://github.com/OpenAEC-Foundation/autocad-dll", rev = "891c54f0856135cd70242764435aee91cb52d48d" }
+# Vectorworks (.vwx) through the private vwx-dll library; pure Rust on bytes, so also in the browser
+vwx-read = { git = "https://github.com/OpenAEC-Foundation/vwx-dll", rev = "f63a4cf5580c54987d1e5af4d93d9493d6b34f54" }
+# SolidWorks parts and assemblies (.sldprt, .sldasm) through the private solidworks-dll library; pure Rust on bytes
+sldw-read = { git = "https://github.com/OpenAEC-Foundation/solidworks-dll", rev = "708c3e62025b2d45bab2393da73712c46a78f7af" }
+# Solid Edge (.par, .psm, .asm) through the private solidedge-dll library; pure Rust on bytes, so also in the browser
+sedge-read = { git = "https://github.com/OpenAEC-Foundation/solidedge-dll", rev = "db3b68b1b05a1de4037fbfe342979acda038042e" }
+# Rhino .3dm files (texts are set in the viewer's own Inter, so without the crate's copy)
+threedm-read = { git = "https://github.com/OpenAEC-Foundation/rhino-dll", rev = "5e4279172cdfdbb1bf50750c7960039acc6cfcec", default-features = false }
+# Private standalone Inventor library (parts and assemblies, clean-room); reads in the browser too.
+inventor-read = { git = "https://github.com/OpenAEC-Foundation/inventor-dll", rev = "20cb692632755063b97dcfc25320e63a2d077cb9" }
+# Private standalone MicroStation DGN library (V7 and V8, clean-room); reads in the browser too.
+dgn-read = { git = "https://github.com/OpenAEC-Foundation/microstation-dll", rev = "e9f75c3ff7e5f0672866db0c3edffb073322465f" }
+dgn-export = { git = "https://github.com/OpenAEC-Foundation/microstation-dll", rev = "e9f75c3ff7e5f0672866db0c3edffb073322465f" }
+# QuickLZ 1.5 decompression for Archicad projects (MIT OR Apache-2.0)
+quicklz = "0.3.1"
+# ZIP containers: 3MF packages and zipped IFC (.ifczip) (MIT); deflate through the flate2 above
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
+# USD stages (.usda, .usdc, .usdz) with composition, pure Rust (MIT)
+openusd = { version = "0.8", default-features = false }
+# Point clouds: LAS and LAZ (las MIT, laz Apache-2.0) and E57 (MIT), all pure Rust
+las = { version = "0.11", features = ["laz"] }
+e57 = "0.11"
+# Shapefiles with their .dbf attributes (shapefile and dbase, MIT, pure Rust); code pages through encoding_rs
+shapefile = { version = "0.9", features = ["encoding_rs"] }
+# STEP (AP203, AP214, AP242): Part 21 reader to a B-rep model and its face tessellator, pure Rust
+# (Apache-2.0); cadmpeg-ir is large and takes long to compile
+cadmpeg-codec-step = "0.6.8"
+cadmpeg-ir = "0.6.8"
+cadmpeg-tessellate = "0.6.8"
+# its entity scanner and decoder (MPL-2.0, already built for the above): the building storeys
+ifc-lite-core = "=25.0.1"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# The library of Open Pointcloud Studio: reads a cloud from its file and meshes it (LGPL-3.0-or-later)
+pointcloud-core = { git = "https://github.com/OpenAEC-Foundation/open-pointcloud-studio", tag = "v2026.45.1", default-features = false, optional = true }
+# decodes the images of Revit title blocks
+image = "0.25"
+# Loads the Vertex BD / BTL reader (vertex.dll, shipped in vendor/vertex) at run time (ISC)
+libloading = "0.8"
+# Private standalone Revit library; compiled into the normal desktop application.
+rvt-read = { git = "https://github.com/OpenAEC-Foundation/revit-dll", rev = "d055526424d6c1d8fcff9c3a72613879eaa5df1f" }
+rvt-export = { git = "https://github.com/OpenAEC-Foundation/revit-dll", rev = "d055526424d6c1d8fcff9c3a72613879eaa5df1f", default-features = false }
+rvt-model = { git = "https://github.com/OpenAEC-Foundation/revit-dll", rev = "d055526424d6c1d8fcff9c3a72613879eaa5df1f" }
+# The saved graphics of a tag type are read with the library's own graph decoder.
+rvt-core = { git = "https://github.com/OpenAEC-Foundation/revit-dll", rev = "d055526424d6c1d8fcff9c3a72613879eaa5df1f" }
+# The BIM Validator: issues (BCF) and information checks (IDS, model checks, ILS), in this workspace
+bim-bcf = { path = "../bim-bcf" }
+iced = { version = "0.14", default-features = false, features = ["thread-pool"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+iced = { version = "0.14", default-features = false, features = ["webgl"] }
+
+[dev-dependencies]
+# DGN files written in the tests from the specification
+dgn-read = { git = "https://github.com/OpenAEC-Foundation/microstation-dll", rev = "e9f75c3ff7e5f0672866db0c3edffb073322465f", features = ["synth"] }
+# Inventor files written in the tests from the specification
+inventor-read = { git = "https://github.com/OpenAEC-Foundation/inventor-dll", rev = "20cb692632755063b97dcfc25320e63a2d077cb9", features = ["synth"] }
+# The 3dm writer of the Rhino tests
+threedm-core = { git = "https://github.com/OpenAEC-Foundation/rhino-dll", rev = "5e4279172cdfdbb1bf50750c7960039acc6cfcec" }
+# Adds the readers before the first test starts
+ctor = "0.10"

@@ -35,8 +35,7 @@ pub fn properties(e: &Element) -> Vec<(&'static str, String)> {
 }
 
 fn percent(fall: f64) -> String {
-    let v = (fall * 1e4).round() / 100.0;
-    format!("{v}")
+    crate::document::short_number(fall * 100.0, 2)
 }
 
 #[easy_ext::ext(FallsExt)]

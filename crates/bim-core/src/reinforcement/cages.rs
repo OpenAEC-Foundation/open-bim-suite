@@ -306,13 +306,11 @@ impl Cages {
         }
         bars.extend(closed);
         // none of it in a hole that differs from the others: a bar stops the cover before it
-        let rings: Vec<Vec<DVec2>> = holes.iter().map(|(a, b)| vec![*a, DVec2::new(b.x, a.y), *b, DVec2::new(a.x, b.y)]).collect();
-        let rows: Vec<&[DVec2]> = std::iter::once(plate.outline.as_slice()).chain(rings.iter().map(Vec::as_slice)).collect();
         let mut kept = Vec::with_capacity(bars.len());
         for bar in bars {
             let u = (bar.b - bar.a).normalize_or_zero();
             let run = bar.a.distance(bar.b);
-            for (from, to) in plate.room(&rows, cover, bar.a, u) {
+            for (from, to) in plate.room(cover, bar.a, u, bar.diameter) {
                 let (from, to) = (from.max(0.0), to.min(run));
                 if to - from >= SHORTEST {
                     kept.push(NetBar { a: bar.a + u * from, b: bar.a + u * to, ..bar });

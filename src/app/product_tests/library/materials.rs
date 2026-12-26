@@ -388,7 +388,7 @@ fn a_material_is_named_coloured_and_hatched() {
 fn a_material_a_type_is_made_of_is_not_removed() {
     let mut app = App::default();
     // concrete: build-ups and columns are made of it
-    let [buildups, linear, _] = users(&app.library, "concrete");
+    let [buildups, linear, ..] = users(&app.library, "concrete");
     assert!(buildups > 0 && linear > 0);
     let _ = app.material_update(MaterialMessage::Pick("concrete".into()));
     let _ = app.material_update(MaterialMessage::Remove);
@@ -401,7 +401,7 @@ fn a_material_a_type_is_made_of_is_not_removed() {
     // one no type is made of goes
     let _ = app.material_update(MaterialMessage::Add);
     let key = app.material_view.picked.clone().unwrap();
-    assert_eq!(users(&app.library, &key), [0, 0, 0]);
+    assert_eq!(users(&app.library, &key), [0; 7]);
     let _ = app.material_update(MaterialMessage::Remove);
     assert!(app.library.material(&key).is_none());
 }

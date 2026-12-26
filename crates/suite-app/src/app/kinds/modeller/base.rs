@@ -1,6 +1,6 @@
 use crate::model::Model;
 use bim_core::{ElementId, Refusal};
-use glam::{DVec2, DVec3};
+use glam::DVec3;
 use openaec_ui::Language;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -81,9 +81,8 @@ pub struct Modeller {
     /// The point a click stands for when it was given in metres and not by the cursor
     /// (see `place_model_point`).
     pub exact: Option<DVec3>,
-    /// The regions the walls of each level close in, as last found: the walls they were found
-    /// for and the regions (see `spaces`).
-    pub regions: std::cell::RefCell<Vec<(Vec<crate::app::kinds::modeller::spaces::Bound>, Vec<Vec<DVec2>>)>>,
+    /// The regions the walls of each level close in, as last found (see `spaces`).
+    pub closed_in: std::cell::RefCell<crate::app::kinds::modeller::spaces::ClosedIn>,
     /// What was shown of the model the last time: a change makes only what it touches again.
     pub kept: Kept,
     /// The systems of the building services as they are now (see `Model::service_systems`):
@@ -238,7 +237,7 @@ pub struct Modeller {
     pub edit: Option<crate::app::kinds::modeller::edit::Edit>,
     /// The value being typed in a temporary dimension's field: which one, and the text (see
     /// `temp_dims`).
-    pub temp_dim: Option<(usize, String)>,
+    pub temp_dim: Option<(ElementId, usize, String)>,
     /// The selected elements grabbed with G, following the cursor (see `grab`).
     pub grab: Option<crate::app::kinds::modeller::grab::ObjectGrab>,
     /// The arrow of the selection's gizmo a move is held to (see `gizmo`).
@@ -291,6 +290,8 @@ pub struct Modeller {
     pub type_select: Option<String>,
     /// The sketch of a floor outline, open (see `sketch`).
     pub sketch: Option<crate::app::kinds::modeller::sketch::Sketch>,
+    /// What was done in the sketch that is open, to take back.
+    pub sketch_steps: crate::app::kinds::modeller::sketch::SketchSteps,
     /// An unfinished floor outline kept while its project is being inspected.
     pub parked_sketch: Option<crate::app::kinds::modeller::sketch::Sketch>,
     /// Where the next click of the tool would place a point (snapped, scene coordinates), while
@@ -315,6 +316,8 @@ pub struct Modeller {
     pub project_file: Option<PathBuf>,
     /// A value being typed in the Definition section: the element, the field, the text.
     pub typing: Option<(ElementId, crate::app::kinds::modeller::element_props::ElementField, String)>,
+    /// What is being typed there waits: it is used at Enter or when its field is left.
+    pub typing_waits: bool,
     /// The model before each step that changed it, to take the step back (`crate::app::undo`).
     /// A move, copy, turn or mirror of the selected elements under way (`crate::app::transform`).
     pub transform: Option<crate::app::kinds::modeller::transform::Transform>,
@@ -667,10 +670,24 @@ pub struct Kept {
     /// The layers these were put together in: one whose elements all stayed as they are is taken
     /// over as it is.
     pub layers: Vec<KeptLayer>,
+    /// The layer of the spaces, with their properties, and what it was made of.
+    pub spaces: Option<KeptSpaces>,
     /// What follows from the library alone: its nodes in the file, its materials' cut patterns
     /// and the materials of the parts.
     #[allow(clippy::type_complexity)]
     pub of_library: Option<(Vec<serde_json::Value>, std::collections::HashMap<String, crate::hatching::Pattern>, Vec<crate::hatching::PartMaterial>)>,
+}
+
+/// The layer of the spaces as it was made.
+#[derive(Debug, Clone)]
+pub struct KeptSpaces {
+    pub of: Vec<super::spaces::Regions>,
+    /// The names given to spaces, and what one without is called.
+    pub rooms: Vec<super::spaces::Room>,
+    pub word: &'static str,
+    pub levels: Vec<(String, String)>,
+    pub ready: crate::model::Ready,
+    pub props: std::collections::HashMap<u64, String>,
 }
 
 /// A layer of the model shown, and what of it other things point at (their places in the layer).
@@ -727,6 +744,8 @@ pub struct Step {
     pub options: Arc<bim_core::options::DesignOptions>,
     /// The drawing sets that are in the document: places in [`Modeller::drawing_sets`].
     pub drawing_sets: Arc<Vec<usize>>,
+    /// The sensors and their readings: one added, hung elsewhere or read is a step too.
+    pub fm: crate::app::kinds::fm::KeptRegister,
 }
 
 /// What one element shows: its triangles (the indices from its own first vertex), its parts of

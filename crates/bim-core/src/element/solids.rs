@@ -130,7 +130,9 @@ impl PointDef {
             return Vec::new();
         }
         let (sin, cos) = self.rotation.sin_cos();
-        let turned = |v: DVec3| DVec3::new(v.x * cos - v.y * sin, v.x * sin + v.y * cos, v.z);
+        // (mirrored, what is at its right is at its left)
+        let hand = if self.mirrored { -1.0 } else { 1.0 };
+        let turned = |v: DVec3| DVec3::new(hand * v.x * cos - v.y * sin, hand * v.x * sin + v.y * cos, v.z);
         if !own.is_empty() {
             return own
                 .iter()

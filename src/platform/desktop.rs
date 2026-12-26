@@ -391,14 +391,13 @@ fn save_as(args: &Args, out: &std::path::Path) -> Result<(), String> {
     if export::source::is_archive(out) {
         return export::source::pack(file, out);
     }
-    let extension = out.extension().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
-    if export::source::is_archive(file) && matches!(extension.as_str(), "rvt" | "rfa") {
+    if export::source::is_archive(file) && crate::loaders::has_extension(out, &["rvt", "rfa"]) {
         return export::source::unpack(file, out);
     }
     let mut model = loaders::load(file)?;
     model.complete();
     let start = web_time::Instant::now();
-    if extension == "ifcx" {
+    if crate::loaders::has_extension(out, &["ifcx"]) {
         let mut app = App::default();
         app.modeller.in_modeller = true;
         app.set_model(Arc::new(model));

@@ -1,4 +1,6 @@
+use bim_core::ElementId;
 use glam::DVec2;
+use std::collections::BTreeMap;
 
 /// A wall as the spaces see it: its axis in plan and half its thickness.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -17,4 +19,36 @@ pub struct Room {
     pub level: Option<String>,
     pub at: [f64; 2],
     pub name: String,
+}
+
+/// The regions the walls of a level close in: the level (none for the walls on no level), the
+/// height the first of its walls stands at, and the outlines.
+pub type Regions = (Option<String>, f64, Vec<Vec<DVec2>>);
+
+/// The regions of a model as last found, with what they were found from: a change searches only
+/// what it reaches again.
+#[derive(Debug, Clone, Default)]
+pub struct ClosedIn {
+    /// The model they are of.
+    pub of: Option<bim_core::Model>,
+    /// Its levels by path.
+    pub levels: BTreeMap<Option<String>, Storey>,
+    pub regions: Vec<Regions>,
+}
+
+/// What closes rooms in on one level.
+#[derive(Debug, Clone, Default)]
+pub struct Storey {
+    /// The walls and what counts as one, with the height each stands at.
+    pub walls: BTreeMap<ElementId, (Bound, f64)>,
+    pub groups: Vec<Group>,
+}
+
+/// Walls that have nothing to do with those outside `extent` (its lowest and highest corner), and
+/// the regions they close in.
+#[derive(Debug, Clone)]
+pub struct Group {
+    pub extent: (DVec2, DVec2),
+    pub walls: Vec<ElementId>,
+    pub regions: Vec<Vec<DVec2>>,
 }

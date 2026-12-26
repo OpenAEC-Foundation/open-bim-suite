@@ -47,7 +47,7 @@ export function readIssues(file) {
     return {
       guid: i.guid, title: n.attributes[LABEL] ?? "", type: i.type ?? "Remark", status: i.status ?? "Open", author: i.author ?? "", date: i.date ?? "", description: i.description ?? "",
       ...(i.buyer ? { buyer: i.buyer } : {}),
-      document: links.find((l) => l.relation === "remarks")?.target ?? "", page: i.page ?? null, at: i.at ?? null, world: i.world ?? null, source: i.source ?? null,
+      document: links.find((l) => l.relation === "remarks")?.target ?? "", page: i.page ?? null, at: i.at ?? null, world: i.world ?? null, ...(i.camera ? { camera: i.camera } : {}), source: i.source ?? null,
       elements: links.filter((l) => l.relation === "concerns" && String(l.target).startsWith(ELEMENT)).map((l) => String(l.target).slice(ELEMENT.length)),
       comments: (i.comments ?? []).map(copyComment),
     };
@@ -68,7 +68,7 @@ export function withIssues(file, issues) {
       path,
       attributes: {
         [LABEL]: i.title || firstLine(i.description),
-        [ISSUE]: { guid: i.guid, type: i.type ?? "Remark", status: i.status ?? "Open", author: i.author ?? "", date: i.date ?? "", description: i.description ?? "", ...(i.page ? { page: i.page } : {}), ...(i.at ? { at: i.at } : {}), ...(i.world ? { world: i.world } : {}), ...(i.source ? { source: i.source } : {}), ...(i.buyer ? { buyer: i.buyer } : {}), comments: (i.comments ?? []).map(copyComment) },
+        [ISSUE]: { guid: i.guid, type: i.type ?? "Remark", status: i.status ?? "Open", author: i.author ?? "", date: i.date ?? "", description: i.description ?? "", ...(i.page ? { page: i.page } : {}), ...(i.at ? { at: i.at } : {}), ...(i.world ? { world: i.world } : {}), ...(i.camera ? { camera: i.camera } : {}), ...(i.source ? { source: i.source } : {}), ...(i.buyer ? { buyer: i.buyer } : {}), comments: (i.comments ?? []).map(copyComment) },
         [LINKS]: [...(i.document ? [{ relation: "remarks", target: i.document }] : []), ...(i.elements ?? []).map((e) => ({ relation: "concerns", target: ELEMENT + e }))],
       },
     });
@@ -107,12 +107,56 @@ export function fromMarkups(document, markups) {
   return [...issues.values()];
 }
 
+// what a remark is known by: the markup of a document, what a check found, or itself
+const keyOf = (i) => (i.source?.kind === "pdf-markup" ? `${i.document}#${i.source.markup}` : i.source?.key ? `${i.source.kind}:${i.source.key}` : i.guid);
+
 /** `issues` with those of `more` it does not hold yet: a remark of a markup is known by its document and markup. */
 export function merged(issues, more) {
-  const key = (i) => (i.source?.kind === "pdf-markup" ? `${i.document}#${i.source.markup}` : i.guid);
+  const key = keyOf;
   const known = new Set(issues.map(key));
   return [...issues, ...more.filter((i) => !known.has(key(i)))];
 }
+
+/**
+ * `issues` with what a check or a BCF file brings: what is new is added, what is known is brought
+ * up to date and keeps its replies. Found again after it was closed, it is open again; a topic of
+ * a BCF file brings its status and the replies that are not there yet. Gives how many of each.
+ */
+export function broughtIn(issues, more) {
+  const known = new Map(issues.map((i) => [keyOf(i), i]));
+  const news = [];
+  const changed = new Map();
+  for (const m of more) {
+    const was = changed.get(keyOf(m)) ?? known.get(keyOf(m));
+    if (!was) {
+      known.set(keyOf(m), m);
+      news.push(m);
+      continue;
+    }
+    const said = new Set(was.comments.map((c) => c.guid));
+    const text = new Set(was.comments.map((c) => `${c.author} ${c.comment}`));
+    const comments = [...was.comments, ...m.comments.filter((c) => !said.has(c.guid) && !text.has(`${c.author} ${c.comment}`))];
+    const now = m.source?.key
+      ? { ...was, title: m.title, description: m.description, elements: m.elements, status: was.status === "Closed" ? "Open" : was.status }
+      : { ...was, comments, status: m.status, elements: [...new Set([...was.elements, ...m.elements])] };
+    if (JSON.stringify(now) !== JSON.stringify(was)) changed.set(keyOf(m), now);
+  }
+  const all = [...issues, ...news].map((i) => changed.get(keyOf(i)) ?? i);
+  return { issues: all, added: news.length, updated: [...changed.keys()].filter((k) => issues.some((i) => keyOf(i) === k)).length };
+}
+
+const STATUS_OF = (status) => (/clos|resolv|done|opgelost|gesloten/i.test(status) ? "Closed" : /progress|active|bezig|assigned/i.test(status) ? "In progress" : "Open");
+
+/** The topics of a BCF file (as readBcf gives them) as remarks, each still the topic it was. */
+export const fromBcf = (topics) => topics.map((t) => {
+  const { eye, direction, components = [] } = t.viewpoint ?? {};
+  const camera = [eye, direction].every((v) => v?.length === 3 && v.every(Number.isFinite)) ? { eye, direction } : null;
+  return {
+    guid: t.guid, title: t.title || firstLine(t.description), type: t.type || "Remark", status: STATUS_OF(t.status), author: t.author, date: t.date, description: t.description || t.title, document: "", page: null, at: null, world: null,
+    ...(camera ? { camera } : {}), source: { kind: "bcf" }, elements: [...new Set(components)],
+    comments: t.comments.map((c) => ({ guid: c.guid || guid(), author: c.author, date: c.date, comment: c.text })),
+  };
+});
 
 /** `issues` with a reply to one of them. */
 export const replied = (issues, to, author, comment, date) => issues.map((i) => (i.guid === to ? { ...i, comments: [...i.comments, { guid: guid(), author, date, comment }] } : i));

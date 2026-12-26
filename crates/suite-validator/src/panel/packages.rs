@@ -64,7 +64,7 @@ pub impl App {
                 let value = |key: &str| self.inform_value(&model, id, layer, key).unwrap_or_default();
                 let take = selector(group);
                 take.takes_element(id, &value(crate::inform::MODEL), &model.layers[layer].name, &value(crate::inform::CLASS))
-                    && (take.names.is_empty() || take.takes_name(model.props.get(&id).and_then(|p| field(p, "Name")).unwrap_or("")))
+                    && (take.names.is_empty() || take.takes_name(&model.props.get(&id).and_then(|p| field(p, "Name")).unwrap_or_default()))
                     && (group.property.is_empty() || self.inform_value(&model, id, layer, &group.property).is_some_and(|v| value_matches(&group.property, if group.value.is_empty() { "*" } else { &group.value }, &v)))
             })
             .map(|(id, _)| id)

@@ -69,7 +69,7 @@ use crate::view_cube::CubeEvent;
 use crate::viewport::Navigate;
 use glam::{Mat4, Vec2, Vec3};
 use iced::widget::text::Wrapping;
-use iced::{Background, Border, Color, Padding, Shadow};
+use iced::{Background, Border, Color, Shadow};
 use openaec_ui::Language;
 use iced::widget::{
     column, container, row, rule, scrollable, svg, text, Space,

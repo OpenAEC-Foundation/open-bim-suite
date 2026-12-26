@@ -153,8 +153,7 @@ pub fn number(x: f64) -> String {
         return format!("{x:.3e}");
     }
     let decimals = (3 - magnitude).max(0) as usize;
-    let s = format!("{x:.decimals$}");
-    if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.').to_string() } else { s }
+    crate::document::short_number(x, decimals)
 }
 
 #[cfg(test)]

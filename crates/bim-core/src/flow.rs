@@ -23,6 +23,66 @@ pub struct Flow {
     pub speed: Option<f64>,
 }
 
+/// What flows through a run, as far as the friction in it goes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Fluid {
+    /// Kilograms a cubic metre.
+    pub density: f64,
+    /// The kinematic viscosity (square metres a second).
+    pub viscosity: f64,
+}
+
+impl Fluid {
+    /// Air at 20 °C.
+    pub const AIR: Fluid = Fluid { density: 1.2, viscosity: 15.1e-6 };
+    /// Water at 10 °C, as it comes from the main.
+    pub const COLD_WATER: Fluid = Fluid { density: 999.7, viscosity: 1.307e-6 };
+    /// Water at 60 °C.
+    pub const HOT_WATER: Fluid = Fluid { density: 983.2, viscosity: 0.474e-6 };
+}
+
+impl Service {
+    /// What fills its runs. None where a run is not filled (a waste pipe, a rain pipe), carries
+    /// no air or water, or what it carries has to be told first (gas).
+    pub fn fluid(self) -> Option<Fluid> {
+        match self {
+            Service::SupplyAir | Service::ReturnAir | Service::ExhaustAir => Some(Fluid::AIR),
+            Service::ColdWater | Service::FireWater => Some(Fluid::COLD_WATER),
+            Service::HotWater | Service::HeatingSupply | Service::HeatingReturn => Some(Fluid::HOT_WATER),
+            Service::Waste | Service::RainWater | Service::Gas | Service::Power | Service::Data => None,
+        }
+    }
+}
+
+/// Below this Reynolds number what flows does so in layers.
+const LAMINAR: f64 = 2300.0;
+
+/// The pressure lost to friction in a straight run of `profile` through which `hourly` cubic
+/// metres an hour of `fluid` flow, in pascals a metre; `roughness`: that of the inside of its wall
+/// (metres). By Darcy and Weisbach over the hydraulic diameter, four times the clear area by its
+/// outline; the friction factor is 64/Re in layered flow and else that of Colebrook and White,
+/// also just above the limit, which is on the safe side. None where the run has no size or
+/// nothing flows. Fittings and parts are not in it.
+pub fn friction(profile: &crate::ProfileDef, hourly: f64, fluid: Fluid, roughness: f64) -> Option<f64> {
+    let area = clear_area(profile);
+    let profile = profile.profile().ok()?;
+    let round = |ring: &[glam::DVec2]| (0..ring.len()).map(|k| ring[k].distance(ring[(k + 1) % ring.len()])).sum::<f64>();
+    let wet = profile.holes().iter().map(|h| round(h)).reduce(f64::max).unwrap_or_else(|| round(profile.outer()));
+    if !(area > 1e-9 && wet > 0.0 && hourly > 0.0 && roughness >= 0.0) {
+        return None;
+    }
+    let (across, speed) = (4.0 * area / wet, hourly / 3600.0 / area);
+    let reynolds = speed * across / fluid.viscosity;
+    let factor = if reynolds < LAMINAR {
+        64.0 / reynolds
+    } else {
+        // (what it asks for is the inverse of the root; a few rounds settle it)
+        let next = |root: f64| -2.0 * (roughness / (3.71 * across) + 2.51 * root / reynolds).log10();
+        (0..30).fold(7.0, |root, _| next(root)).powi(-2)
+    };
+    Some(factor / across * fluid.density * speed * speed / 2.0)
+}
+
 impl PointRole {
     /// The runs it stands in, when it is a part of a run: they stop at either side of it.
     pub fn in_line(self) -> Option<LinearRole> {
@@ -60,18 +120,6 @@ impl Run {
         self.kind == kind && (self.service.is_none() || service.is_none() || self.service == service)
     }
 
-    /// Whether an end of either lies on the other.
-    fn meets(&self, other: &Run) -> bool {
-        let (a, b) = (&self.line, &other.line);
-        let (lo, hi) = (b.start.min(b.end) - TOUCH, b.start.max(b.end) + TOUCH);
-        // (most lie far apart)
-        if a.start.max(a.end).cmplt(lo).any() || a.start.min(a.end).cmpgt(hi).any() {
-            return false;
-        }
-        let ends = |l: &LinearDef, o: &LinearDef| [l.start, l.end].into_iter().any(|q| join::to_segment(q, o.start, o.end) < TOUCH);
-        ends(a, b) || ends(b, a)
-    }
-
     fn section(&self) -> f64 {
         clear_area(&self.line.profile)
     }
@@ -87,7 +135,8 @@ pub fn clear_area(profile: &crate::ProfileDef) -> f64 {
 
 impl Model {
     /// What every run of duct and pipe carries that has terminals beyond it which say how much.
-    /// It is counted from the unit that feeds the network; without one, from its largest run. A
+    /// It is counted from the unit that feeds the network; without one, from the one valve,
+    /// damper or meter it comes in through, else from its largest run. A
     /// network fed by two units has none, for then it cannot be said which way a part of it flows,
     /// and in a ring everything goes the way with the fewest runs.
     pub fn flows(&self) -> BTreeMap<ElementId, Flow> {
@@ -116,18 +165,16 @@ impl Model {
                 next[b].push(a);
             }
         };
-        // (from west to east, so that only runs that overlap that way are held against each other)
-        let mut sweep: Vec<(f64, f64, usize)> = runs.iter().enumerate().map(|(k, r)| (r.line.start.x.min(r.line.end.x), r.line.start.x.max(r.line.end.x), k)).collect();
-        sweep.sort_by(|a, b| a.0.total_cmp(&b.0));
-        for (at, &(_, east, a)) in sweep.iter().enumerate() {
-            for &(_, _, b) in sweep[at + 1..].iter().take_while(|(west, ..)| *west <= east + TOUCH) {
-                if runs[a].takes(runs[b].kind, runs[b].service) && runs[a].meets(&runs[b]) {
-                    link(a, b);
-                }
+        for (a, b) in crate::model::meeting(&runs.iter().map(|r| &r.line).collect::<Vec<_>>()) {
+            if runs[a].takes(runs[b].kind, runs[b].service) {
+                link(a, b);
             }
         }
         let mut asked = vec![0.0; runs.len()];
         let mut fed: Vec<Option<ElementId>> = vec![None; runs.len()];
+        // where a run ends on a part that only lets through what comes to it, at its other side
+        // nothing (a main valve, a meter): it feeds nothing, but what flows comes in there
+        let mut comes_in = vec![false; runs.len()];
         let mut twice = vec![false; runs.len()];
         for e in self.iter() {
             if let Shape::Connection(ConnectionDef { kind: ConnectionKind::Transition(_), primary, secondary, .. }) = &e.shape {
@@ -149,6 +196,8 @@ impl Model {
                 }
             } else if let (Some(_), [a, b]) = (role.in_line(), &met[..]) {
                 link(*a, *b);
+            } else if role.in_line().is_some() && !matches!(role, PointRole::Pump | PointRole::Fan) {
+                met.into_iter().for_each(|k| comes_in[k] = true);
             } else {
                 for k in met {
                     twice[k] |= fed[k].is_some_and(|by| by != e.id);
@@ -178,6 +227,10 @@ impl Model {
                 continue;
             }
             let mut roots: Vec<usize> = all.iter().copied().filter(|k| fed[*k].is_some()).collect();
+            if roots.is_empty() {
+                let open: Vec<usize> = all.iter().copied().filter(|k| comes_in[*k]).collect();
+                roots.extend(open.first().filter(|_| open.len() == 1));
+            }
             if roots.is_empty() {
                 let largest = all.iter().copied().reduce(|a, b| if runs[b].section() > runs[a].section() + 1e-9 { b } else { a });
                 roots.extend(largest);
@@ -258,30 +311,10 @@ impl Model {
     pub fn put_in_run(&mut self, run: ElementId, at: DVec3, role: PointRole, size: DVec3, name: &str, next_name: &str) -> Result<(ElementId, ElementId), Refusal> {
         let part = self.part_in_run(run, at, role, size)?;
         let e = self.get(run).cloned().ok_or(Refusal::Missing)?;
-        let Shape::Linear(line) = e.shape_in_project(&self.grid) else { return Err(Refusal::NotLinear) };
-        let way = (line.end - line.start).truncate().normalize_or_zero();
-        let along = (part.at - line.start).truncate().dot(way);
         let ends: Vec<DVec3> = part.connectors().iter().map(|c| c.at).collect();
         let &[before, after] = &ends[..] else { return Err(Refusal::NotInLine) };
         let mut next = self.clone();
-        let mut beyond = e.reshaped(&self.grid, Shape::Linear(LinearDef { start: after, ..line.clone() }));
-        beyond.name = next_name.to_string();
-        beyond.source = None;
-        let beyond = next.add(beyond)?;
-        // the joins past the part are of the new run
-        let joints: Vec<ElementId> = next.connections_of(run).map(|j| j.id).collect();
-        for id in joints {
-            let past = next.join_node(id).is_some_and(|node| (node - line.start).truncate().dot(way) > along);
-            let Some(mut joint) = next.get(id).filter(|_| past).cloned() else { continue };
-            if let Shape::Connection(c) = &mut joint.shape {
-                for member in [&mut c.primary, &mut c.secondary].into_iter().chain(c.others.iter_mut()).filter(|m| **m == run) {
-                    *member = beyond;
-                }
-            }
-            next.insert(joint);
-        }
-        next.insert(e.reshaped(&self.grid, Shape::Linear(LinearDef { end: before, ..line })));
-        next.evaluate(run)?;
+        let beyond = next.part_in_two(run, before, after, next_name)?;
         let mut element = Element::in_project(&self.grid, name, e.level.clone(), Shape::Point(part));
         element.service = e.service;
         element.phase = e.phase.clone();
@@ -295,6 +328,27 @@ impl Model {
 mod tests {
     use super::*;
     use crate::ProfileDef;
+
+    #[test]
+    fn friction_in_a_straight_run_is_that_worked_out_by_hand() {
+        let near = |found: Option<f64>, by_hand: f64| assert!((found.unwrap() / by_hand - 1.0).abs() < 0.005, "{found:?} {by_hand}");
+        // A square duct of 0.3 m: its hydraulic diameter is 4 × 0.09 / 1.2 = 0.3 m. Air at 4 m/s
+        // is 0.36 m³/s, 1296 m³/h. Re = 4 × 0.3 / 15.1e-6 = 79 470. With a wall 0.15 mm rough:
+        // λ = 0.02097, for 1/√λ = 6.905 and -2 log(0.00015/(3.71 × 0.3) + 2.51 × 6.905/79470) =
+        // -2 log(0.0001348 + 0.0002181) = 6.905. So 0.02097 / 0.3 × 1.2 × 4² / 2 = 0.671 Pa/m.
+        near(friction(&ProfileDef::Rectangle { width: 0.3, height: 0.3 }, 1296.0, Fluid::AIR, 0.00015), 0.671);
+        // A duct of 0.4 by 0.2 at the same speed: 4 × 0.08 / 1.2 = 0.2667 m, 1152 m³/h.
+        // Re = 70 640, λ = 0.02155, 0.02155 / 0.2667 × 9.6 = 0.776 Pa/m.
+        near(friction(&ProfileDef::Rectangle { width: 0.4, height: 0.2 }, 1152.0, Fluid::AIR, 0.00015), 0.776);
+        // Water of 60 °C through a clear 13 by 13 mm at 0.05 m/s: 0.03042 m³/h. Re = 0.05 × 0.013
+        // / 0.474e-6 = 1371, in layers: λ = 64 / 1371 = 0.04667, 0.04667 / 0.013 × 983.2 × 0.05² /
+        // 2 = 4.41 Pa/m, whatever the wall is like.
+        for rough in [0.0, 0.0001] {
+            near(friction(&ProfileDef::Rectangle { width: 0.013, height: 0.013 }, 0.03042, Fluid::HOT_WATER, rough), 4.41);
+        }
+        assert_eq!(friction(&ProfileDef::Rectangle { width: 0.3, height: 0.3 }, 0.0, Fluid::AIR, 0.00015), None);
+        assert!(Service::Waste.fluid().is_none() && Service::Gas.fluid().is_none());
+    }
 
     fn run(m: &mut Model, role: LinearRole, service: Service, from: [f64; 3], to: [f64; 3], profile: ProfileDef) -> ElementId {
         let line = LinearDef { start: from.into(), end: to.into(), profile, roll: 0.0, role };
@@ -394,6 +448,42 @@ mod tests {
         assert!(m.open_service_ends(main).is_empty() && m.open_service_ends(beyond).is_empty());
         let flows = m.flows();
         assert_eq!([main, beyond, near, far].map(|id| flows[&id].hourly), [450.0, 450.0, 150.0, 300.0]);
+    }
+
+    #[test]
+    fn what_a_ring_carries_is_counted_once() {
+        let mut m = Model::default();
+        // from the unit to a ring of four ducts, a terminal at its far corner and one halfway
+        point(&mut m, PointRole::AirHandlingUnit, [-1.0, -0.25, 2.5], [2.0, 1.0, 1.0], None);
+        let main = duct(&mut m, [0.0, 0.0, 3.0], [2.0, 0.0, 3.0], 0.5, 0.25);
+        let ring = [([2.0, 0.0], [6.0, 0.0]), ([6.0, 0.0], [6.0, 4.0]), ([6.0, 4.0], [2.0, 4.0]), ([2.0, 4.0], [2.0, 0.0])].map(|(a, b): ([f64; 2], [f64; 2])| duct(&mut m, [a[0], a[1], 3.0], [b[0], b[1], 3.0], 0.3, 0.2));
+        let far = duct(&mut m, [6.0, 4.0, 3.0], [6.0, 4.0, 2.6], 0.2, 0.2);
+        let near = duct(&mut m, [2.0, 2.0, 3.0], [2.0, 2.0, 2.6], 0.2, 0.2);
+        point(&mut m, PointRole::AirTerminal, [6.0, 4.0, 2.5], [0.3, 0.3, 0.1], Some(300.0));
+        point(&mut m, PointRole::AirTerminal, [2.0, 2.0, 2.5], [0.3, 0.3, 0.1], Some(150.0));
+        let flows = m.flows();
+        assert_eq!([main, far, near].map(|id| flows[&id].hourly), [450.0, 300.0, 150.0]);
+        let into: f64 = [ring[0], ring[3]].map(|id| flows.get(&id).map_or(0.0, |f| f.hourly)).iter().sum();
+        assert_eq!(into, 450.0, "what goes into the ring is what comes out: {flows:?}");
+    }
+
+    #[test]
+    fn a_damper_with_nothing_at_its_other_side_feeds_nothing() {
+        let (mut m, [main, near, far, ..]) = network();
+        let before = m.flows();
+        // a branch that ends on a damper, not connected any further
+        duct(&mut m, [2.0, 0.0, 3.0], [2.0, 2.0, 3.0], 0.2, 0.2);
+        let damper = Shape::Point(PointDef { at: DVec3::new(2.0, 2.1, 2.9), rotation: std::f64::consts::FRAC_PI_2, size: DVec3::splat(0.2), opening: None, mirrored: false, role: PointRole::Damper });
+        let damper = Element::in_project(&m.grid, "Damper", None, damper);
+        let damper = m.add(damper).unwrap();
+        assert_eq!(m.connectors(damper).iter().filter(|(_, run)| run.is_some()).count(), 1);
+        assert_eq!(m.flows(), before);
+        // without the unit it is the place the air comes in: the main is counted from there
+        let unit = m.iter().find(|e| role_of(e) == Some(PointRole::AirHandlingUnit)).unwrap().id;
+        m.remove(unit);
+        let flows = m.flows();
+        assert_eq!([main, near, far].map(|id| flows[&id].hourly), [450.0, 150.0, 300.0]);
+        assert_eq!(flows.len(), before.len() + 1, "the branch the air comes in through carries it all");
     }
 
     #[test]

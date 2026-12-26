@@ -39,6 +39,32 @@ pub fn stretches_mut<T: Send>(items: &mut [T], unit: usize, least: usize, work: 
     });
 }
 
+/// `work` on every item, for items that differ much in size: a thread that is done takes the next
+/// one. As many threads as there is `least` in the `size` of all together; what it gave, in the
+/// order of the items.
+pub fn each<T: Send, R: Send>(items: Vec<T>, size: impl Fn(&T) -> usize, least: usize, work: impl Fn(T) -> R + Sync) -> Vec<R> {
+    let parts = (items.iter().map(size).sum::<usize>() / least.max(1)).clamp(1, threads()).min(items.len());
+    if parts <= 1 {
+        return items.into_iter().map(work).collect();
+    }
+    let next = std::sync::Mutex::new(items.into_iter().enumerate());
+    let (next, work) = (&next, &work);
+    let mut done: Vec<(usize, R)> = std::thread::scope(|scope| {
+        let running: Vec<_> = (0..parts).map(|_| scope.spawn(move || {
+            let mut done = Vec::new();
+            loop {
+                // (let go of before the work starts)
+                let taken = next.lock().unwrap_or_else(std::sync::PoisonError::into_inner).next();
+                let Some((k, item)) = taken else { return done };
+                done.push((k, work(item)));
+            }
+        })).collect();
+        running.into_iter().flat_map(|r| r.join().unwrap_or_else(|e| std::panic::resume_unwind(e))).collect()
+    });
+    done.sort_unstable_by_key(|d| d.0);
+    done.into_iter().map(|d| d.1).collect()
+}
+
 /// Two things at a time.
 pub fn both<A: Send, B>(a: impl FnOnce() -> A + Send, b: impl FnOnce() -> B) -> (A, B) {
     if threads() == 1 {
@@ -68,5 +94,15 @@ mod tests {
         });
         assert_eq!(places, (0..1000).collect::<Vec<_>>());
         assert_eq!(super::both(|| 1, || 2), (1, 2));
+    }
+
+    #[test]
+    fn items_of_uneven_size_come_back_in_their_order() {
+        for least in [1, 100, 1_000_000] {
+            let items: Vec<Vec<usize>> = (0..40).map(|k| vec![k; if k % 7 == 0 { 5000 } else { 1 }]).collect();
+            let got = super::each(items, Vec::len, least, |item| (item[0], item.len()));
+            assert_eq!(got, (0..40).map(|k| (k, if k % 7 == 0 { 5000 } else { 1 })).collect::<Vec<_>>(), "{least}");
+        }
+        assert!(super::each(Vec::<u8>::new(), |_| 9, 1, |item| item).is_empty());
     }
 }

@@ -10,6 +10,27 @@ pub impl App {
 
     // ---- files ----
 
+    /// Takes the house style of a `brand.yaml`, or of the folder one is in, with the logo beside
+    /// it, as the Library does with a file picked there. How many things it took.
+    #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+    fn take_brand_file(&mut self, path: &str) -> Result<usize, String> {
+        let given = std::path::Path::new(path);
+        let file = if given.is_dir() { ["brand.yaml", "brand.yml"].map(|name| given.join(name)).into_iter().find(|f| f.is_file()).ok_or(format!("{path}: there is no brand.yaml in this folder"))? } else { given.to_path_buf() };
+        let size = file.metadata().map_err(|e| format!("{}: {e}", file.display()))?.len();
+        if size > 8 << 20 {
+            return Err(format!("{}: too large for a brand.yaml", file.display()));
+        }
+        let text = std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+        // (a logo elsewhere on the disk is not read: only the folder was named)
+        let beside = bim_library::house::brand_value(&text, "logos", "main").is_none_or(|name| std::path::Path::new(&name).components().all(|c| matches!(c, std::path::Component::Normal(_) | std::path::Component::CurDir)));
+        let text = if beside { suite_library::house::with_logo(text, &file) } else { text };
+        let _ = self.update(Message::House(crate::app::kinds::library::house::HouseMessage::BrandRead(Some(Ok(text)))));
+        match self.house_view.refused.take() {
+            Some(why) => Err(format!("{}: {why}", file.display())),
+            None => Ok(self.house_view.brand.as_deref().and_then(|taken| taken.parse().ok()).unwrap_or(0)),
+        }
+    }
+
     fn remote_open(&mut self, call: RemoteCall) -> Task<Message> {
         // several files at once: all added (the first opened, without `add`), the scene built once
         if let Some(list) = call.args.get("paths").and_then(Value::as_array) {
@@ -32,7 +53,7 @@ pub impl App {
                 call.answer(Err("paths is empty, or another file is still loading".into()));
                 return Task::none();
             }
-            let add = call.args.get("add").and_then(Value::as_bool).unwrap_or(false) && self.model.is_some();
+            let add = flag(&call.args, "add").unwrap_or(false) && self.model.is_some();
             let task = if add {
                 self.update(Message::AddSeveral(sources))
             } else {
@@ -65,7 +86,7 @@ pub impl App {
             return Task::none();
         }
         // beside the models open, as Add does, or in their place
-        let add = call.args.get("add").and_then(Value::as_bool).unwrap_or(false) && self.model.is_some();
+        let add = flag(&call.args, "add").unwrap_or(false) && self.model.is_some();
         let task = self.update(if add { Message::AddPicked(Some(crate::loaders::Source::File(path))) } else { Message::Open(path) });
         if let Status::Error(message) = &self.status {
             // A linked project with no accessible sources fails before a load task exists.
@@ -101,7 +122,7 @@ pub impl App {
             None if model.path.as_os_str().is_empty() => return Err("the model has no file; give a path".into()),
             None => {
                 let mut path = model.path.with_extension(default_ext);
-                if model.path.extension().is_some_and(|e| e.eq_ignore_ascii_case(default_ext)) {
+                if crate::loaders::has_extension(&model.path, &[default_ext]) {
                     let stem = model.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
                     path.set_file_name(format!("{stem}-viewer.{default_ext}"));
                 }
@@ -131,7 +152,7 @@ pub impl App {
             return Ok(crate::export::IfcSchema::Ifc4);
         };
         let schema = crate::export::IfcSchema::parse(name).ok_or_else(|| format!("unknown schema {name}: IFC4 or IFC4X3"))?;
-        if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("ifc")) {
+        if !crate::loaders::has_extension(path, &["ifc"]) {
             return Err("a schema is for a .ifc path".into());
         }
         Ok(schema)

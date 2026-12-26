@@ -696,7 +696,7 @@ mod tests {
     }
 
     fn cover() -> Cover {
-        Cover { title: "Controle- en clashrapport".into(), subtitle: "2044 Pijnacker".into(), facts: vec![("Datum".into(), "2026-11-14".into())], picture: Some(Jpeg { bytes: vec![0xFF, 0xD8, 0xFF, 0xD9], width: 400, height: 300 }) }
+        Cover { title: "Controle- en clashrapport".into(), subtitle: "1234 School".into(), facts: vec![("Datum".into(), "2026-11-14".into())], picture: Some(Jpeg { bytes: vec![0xFF, 0xD8, 0xFF, 0xD9], width: 400, height: 300 }) }
     }
 
     #[test]

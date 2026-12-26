@@ -76,6 +76,9 @@ pub struct App {
     /// The files still to add after the one loading, when several are added at once: each is
     /// read, and the scene is built once, after the last.
     pub add_queue: Vec<loaders::Source>,
+    /// Of the files that are being opened together: how many are in, and those that did not open,
+    /// each its name and the reason. Said when the last has answered.
+    pub opened_together: (usize, Vec<(String, String)>),
     pub work_packages: crate::app::kinds::validator::work_packages::Register,
     /// Facility management: the installations, their sensors and readings (see `fm`).
     pub fm: crate::app::kinds::fm::Fm,
@@ -246,6 +249,8 @@ pub struct App {
     pub active_doc_sheet: Option<String>,
     pub sheet_zoom: f64,
     pub sheet_pan: [f64; 2],
+    /// The sheet as its tab drew it last.
+    pub sheet_kept: paper::KeptSheet,
     /// The cut of every floor plan placed on a sheet, by the plan's path.
     pub cuts: std::collections::HashMap<String, Arc<crate::drawing::Cut>>,
     /// What the colour scheme of each floor plan last coloured, a row to a value.
@@ -478,6 +483,8 @@ pub struct App {
     pub cut_queue: std::collections::VecDeque<String>,
     pub cutting: std::collections::HashSet<String>,
     pub cut_epoch: u64,
+    /// The views being cut that changed since by themselves: they alone are cut again.
+    pub cut_stale: std::collections::HashSet<String>,
     /// Measurements shown in the viewport (made through remote control).
     pub measurements: Vec<crate::annotations::Measurement>,
     /// The remarks pinned in the 3D view (of the page around the viewer: `remarks`).
@@ -594,6 +601,7 @@ impl Default for App {
             models: Vec::new(),
             adding_model: false,
             add_queue: Vec::new(),
+            opened_together: (0, Vec::new()),
             work_packages: Default::default(),
             fm: Default::default(),
             project_opening: None,
@@ -676,6 +684,7 @@ impl Default for App {
             active_doc_sheet: None,
             sheet_zoom: 1.0,
             sheet_pan: [0.; 2],
+            sheet_kept: Default::default(),
             cuts: Default::default(),
             scheme_rows: Default::default(),
             scheme_typing: None,
@@ -792,6 +801,7 @@ impl Default for App {
             cut_queue: Default::default(),
             cutting: Default::default(),
             cut_epoch: 0,
+            cut_stale: Default::default(),
             measurements: Vec::new(),
             remarks: Vec::new(),
             viewport_origin: (0.0, 0.0),

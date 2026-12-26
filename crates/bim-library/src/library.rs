@@ -6,6 +6,7 @@ use crate::buildup::{self, BuildUp, Role};
 use crate::material::{self, Material};
 use crate::nlsfb::{self, Code};
 use crate::connection::{self, ConnectionType, Family};
+use crate::link::LinkKind;
 use crate::object::{self, ObjectGroup, ObjectType};
 use crate::profile::{self, LinearRole, LinearType};
 use crate::service::{self, Carrier, CoverType, ServiceType};
@@ -71,18 +72,23 @@ pub struct Library {
     pub links: Vec<crate::link::Link>,
 }
 
-/// Names made unique: " (2)", " (3)" after a name given before, in order.
+/// Names made unique: " (2)", " (3)" after a name given before, in order. A number that is part
+/// of another name in the list ("wall (2)", typed) is passed over.
 fn numbered(names: impl Iterator<Item = String>) -> Vec<String> {
-    let mut seen: Vec<String> = Vec::new();
+    let names: Vec<String> = names.collect();
+    let mut taken: std::collections::HashSet<String> = names.iter().cloned().collect();
+    let mut last: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     names
+        .into_iter()
         .map(|name| {
-            let same = seen.iter().filter(|n| **n == name).count();
-            seen.push(name.clone());
-            if same == 0 {
-                name
-            } else {
-                format!("{name} ({})", same + 1)
-            }
+            let Some(before) = last.get(&name).copied() else {
+                last.insert(name.clone(), 1);
+                return name;
+            };
+            let (n, fresh) = (before + 1..).map(|n| (n, format!("{name} ({n})"))).find(|(_, fresh)| !taken.contains(fresh)).expect("a free number");
+            taken.insert(fresh.clone());
+            last.insert(name, n);
+            fresh
         })
         .collect()
 }
@@ -102,13 +108,7 @@ pub(crate) fn slug(name: &str) -> String {
 
 /// `id`, or the first of `id-2`, `id-3`, ... that `taken` says is free.
 fn free_id(id: &str, taken: impl Fn(&str) -> bool) -> String {
-    let mut fresh = id.to_string();
-    let mut n = 1;
-    while taken(&fresh) {
-        n += 1;
-        fresh = format!("{id}-{n}");
-    }
-    fresh
+    crate::free_or_numbered(id, |n| format!("{id}-{n}"), taken)
 }
 
 impl Library {
@@ -384,7 +384,7 @@ impl Library {
         let slug: String = names.en.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
         let slug = slug.split('-').filter(|part| !part.is_empty()).collect::<Vec<_>>().join("-");
         let slug = if slug.is_empty() { "standard".to_string() } else { slug };
-        let key = std::iter::once(slug.clone()).chain((2..).map(|n| format!("{slug}-{n}"))).find(|key| !self.hatch_standards.iter().any(|s| &s.key == key)).expect("a free key");
+        let key = free_id(&slug, |key| self.hatch_standards.iter().any(|s| s.key == key));
         self.add_hatch_standard(HatchStandard::new(&key, names, set))?;
         for m in &mut self.materials {
             if let Some(own) = m.hatches.get(from).cloned() {
@@ -461,11 +461,12 @@ impl Library {
         self.drawing_sets.iter_mut().find(|s| s.key == key)
     }
 
-    /// Takes a drawing set as a copy under a key of its own ("-2", "-3" after one it has); its
-    /// key.
+    /// Takes a drawing set as a copy under a key of its own ("-2", "-3" after one it has), its
+    /// names told apart from those it has; its key.
     pub fn copy_drawing_set(&mut self, from: &DrawingSet) -> String {
-        let key = std::iter::once(from.key.clone()).chain((2..).map(|n| format!("{}-{n}", from.key))).find(|key| self.drawing_set(key).is_none()).unwrap_or_default();
-        self.drawing_sets.push(DrawingSet { key: key.clone(), ..from.clone() });
+        let key = free_id(&from.key, |key| self.drawing_set(key).is_some());
+        let names = crate::items::apart(&from.names, self.drawing_sets.iter().map(|s| &s.names));
+        self.drawing_sets.push(DrawingSet { key: key.clone(), names, ..from.clone() });
         key
     }
 
@@ -535,11 +536,12 @@ impl Library {
         self.view_templates.iter_mut().find(|t| t.key == key)
     }
 
-    /// Takes a view template as a copy under a key of its own ("-2", "-3" after one it has);
-    /// its key.
+    /// Takes a view template as a copy under a key of its own ("-2", "-3" after one it has), its
+    /// names told apart from those it has; its key.
     pub fn copy_view_template(&mut self, from: &ViewTemplate) -> String {
-        let key = std::iter::once(from.key.clone()).chain((2..).map(|n| format!("{}-{n}", from.key))).find(|key| self.view_template(key).is_none()).unwrap_or_default();
-        self.view_templates.push(ViewTemplate { key: key.clone(), ..from.clone() });
+        let key = free_id(&from.key, |key| self.view_template(key).is_some());
+        let names = crate::items::apart(&from.names, self.view_templates.iter().map(|t| &t.names));
+        self.view_templates.push(ViewTemplate { key: key.clone(), names, ..from.clone() });
         key
     }
 
@@ -706,27 +708,26 @@ impl Library {
                 added += 1;
             }
         }
-        // (after the materials: an object names what it is made of)
-        for o in &other.object_types {
-            if self.add_object_type(o.clone()).is_ok() {
-                added += 1;
-            }
-        }
-        // (by their keys: a connection the library has is not taken again)
-        for c in &other.connection_types {
-            if self.add_connection_type(c.clone()).is_ok() {
-                added += 1;
-            }
-        }
-        // (service and cover types by their keys too, each once its material is there)
-        for s in &other.service_types {
-            if self.add_service_type(s.clone()).is_ok() {
-                added += 1;
-            }
-        }
-        for c in &other.cover_types {
-            if self.add_cover_type(c.clone()).is_ok() {
-                added += 1;
+        // (after the materials: these name what they are made of) an object, a connection, a
+        // service or a cover type the library has, whatever its id, is not taken again; another
+        // one under an id it has is a type of its own beside it
+        for kind in [LinkKind::Object, LinkKind::Connection, LinkKind::Service, LinkKind::Cover] {
+            let mut have: std::collections::HashMap<String, String> = self.ids(kind).into_iter().filter_map(|id| Some((self.fingerprint(kind, &id)?, id))).collect();
+            for id in other.ids(kind) {
+                let Some(content) = other.fingerprint(kind, &id) else { continue };
+                // (one under its own id is itself, also where a twin of it has another)
+                let same = if self.fingerprint(kind, &id).as_ref() == Some(&content) { Some(id.clone()) } else { have.get(&content).cloned() };
+                if let Some(same) = same {
+                    at.insert(kind.path(&id), Some(kind.path(&same)));
+                    continue;
+                }
+                let fresh = free_id(&id, |id| self.has(kind, id));
+                let taken = self.add_copy(kind, other, &id, &fresh).is_ok();
+                at.insert(kind.path(&id), taken.then(|| kind.path(&fresh)));
+                if taken {
+                    have.insert(content, fresh);
+                    added += 1;
+                }
             }
         }
         for s in &other.hatch_standards {
@@ -744,6 +745,61 @@ impl Library {
             }
         }
         added
+    }
+
+    /// This library, read from a project's file, as the one the project goes on with: all it
+    /// says stands as it was saved, and what `start` (the library a project starts with) has
+    /// under a key or an id it lacks stands beside it, so that a project of an older version has
+    /// the types that came after it. In the order of `start`, then what is the project's own.
+    pub fn completed(mut self, start: &Library) -> Self {
+        fn complete<T: Clone>(mine: &mut Vec<T>, start: &[T], key: impl Fn(&T) -> &str) {
+            let mut own = std::mem::take(mine);
+            for item in start {
+                match own.iter().position(|t| key(t) == key(item)) {
+                    Some(at) => mine.push(own.remove(at)),
+                    None => mine.push(item.clone()),
+                }
+            }
+            mine.append(&mut own);
+        }
+        // (a file from before the hatch standards may be from before the signs of the materials
+        // too: it did not say that a material has none)
+        if self.hatch_standards.is_empty() {
+            for m in self.materials.iter_mut().filter(|m| m.sign.is_none()) {
+                m.sign = start.material(&m.key).and_then(|m| m.sign.clone());
+            }
+        }
+        let chosen = self.hatch_standard().map(|s| s.key.clone());
+        complete(&mut self.materials, &start.materials, |m| &m.key);
+        complete(&mut self.buildups, &start.buildups, |b| &b.id);
+        complete(&mut self.linear_types, &start.linear_types, |t| &t.id);
+        complete(&mut self.system_types, &start.system_types, |t| &t.id);
+        complete(&mut self.object_types, &start.object_types, |o| &o.id);
+        complete(&mut self.connection_types, &start.connection_types, |c| &c.id);
+        complete(&mut self.service_types, &start.service_types, |s| &s.id);
+        complete(&mut self.cover_types, &start.cover_types, |c| &c.id);
+        complete(&mut self.drawing_sets, &start.drawing_sets, |s| &s.key);
+        complete(&mut self.view_templates, &start.view_templates, |t| &t.key);
+        complete(&mut self.hatch_standards, &start.hatch_standards, |s| &s.key);
+        complete(&mut self.codes, &start.codes, |c| &c.code);
+        self.codes.sort_by(|a, b| a.code.cmp(&b.code));
+        if let Some(chosen) = chosen {
+            self.choose_hatch_standard(&chosen);
+        }
+        self
+    }
+
+    /// The object, connection, service or cover type `id` of `other` under id `fresh` here.
+    fn add_copy(&mut self, kind: LinkKind, other: &Library, id: &str, fresh: &str) -> Result<(), LibraryError> {
+        let id_of = || fresh.to_string();
+        match kind {
+            LinkKind::Object => self.add_object_type(ObjectType { id: id_of(), ..other.object_type(id).ok_or(LibraryError::NoKey)?.clone() }),
+            LinkKind::Connection => self.add_connection_type(ConnectionType { id: id_of(), ..other.connection_type(id).ok_or(LibraryError::NoKey)?.clone() }),
+            LinkKind::Service => self.add_service_type(ServiceType { id: id_of(), ..other.service_type(id).ok_or(LibraryError::NoKey)?.clone() }),
+            LinkKind::Cover => self.add_cover_type(CoverType { id: id_of(), ..other.cover_type(id).ok_or(LibraryError::NoKey)?.clone() }),
+            // (these are taken by what they are made of, above)
+            LinkKind::BuildUp | LinkKind::Linear | LinkKind::System => Err(LibraryError::NoKey),
+        }
     }
 
     /// The level of detail its drawings show at: what it says, else 350.
@@ -917,6 +973,159 @@ mod tests {
         assert_eq!(project.buildup("wall.concrete-150"), before.buildup("wall.concrete-150"));
         assert_eq!(project.buildup("wall.concrete-150-2").unwrap().layers[0].thickness, 0.175);
         assert_eq!(project.merge(&other), 0, "merging twice adds nothing");
+    }
+
+    #[test]
+    fn a_type_changed_under_the_id_it_had_is_a_type_of_its_own_in_a_merge() {
+        let mut project = Library::starter();
+        let mut other = Library::starter();
+        // one of each kind that goes by its id, changed; and one that is a twin of the project's
+        other.object_types[0].size[0] += 0.1;
+        other.connection_types[0].names = Some(Names::same("office joint"));
+        // (a favourite is the same type)
+        other.connection_types[1].favourite = !other.connection_types[1].favourite;
+        other.service_types[0].names = Names::same("office duct");
+        other.cover_types[0].thickness = 0.033;
+        let twin = ObjectType { id: "office.door".into(), ..project.object_types[1].clone() };
+        other.object_types.push(twin);
+        let path = crate::object::path(&other.object_types[0].id);
+        other.set_aspect(crate::aspect::Aspect { item: path.clone(), kind: crate::aspect::Kind::Maintenance, properties: serde_json::from_value(serde_json::json!({"interval": 5})).unwrap(), origin: crate::aspect::Origin { source: "own".into(), date: "2026-12-26".into(), region: None } }).unwrap();
+        let before = project.clone();
+        assert_eq!(project.merge(&other), 4);
+        // what the project had stays; the changed ones stand beside it, with what is known of them
+        assert_eq!(project.object_type(&before.object_types[0].id), Some(&before.object_types[0]));
+        let id = format!("{}-2", before.object_types[0].id);
+        assert_eq!(project.object_type(&id).map(|o| o.size), Some(other.object_types[0].size));
+        assert!(project.aspects_of(&crate::object::path(&id)).next().is_some() && project.aspects_of(&path).next().is_none());
+        assert!(project.service_type(&format!("{}-2", before.service_types[0].id)).is_some_and(|s| s.name(Lang::Nl) == "office duct"));
+        assert!(project.object_type("office.door").is_none(), "a twin is not taken twice");
+        assert_eq!(project.merge(&other), 0, "nor is anything a second time");
+    }
+
+    #[test]
+    fn the_library_of_a_project_comes_back_from_its_file_as_it_was_saved() {
+        // what is changed of the types every project starts with, and what is the project's own
+        let mut project = Library::starter();
+        project.materials[0].colour = [1, 2, 3];
+        project.materials[0].sign = None;
+        project.buildups[0].layers[0].thickness += 0.01;
+        project.object_types[0].size[0] += 0.1;
+        project.set_material_hatch("timber", "nen47", Some(MaterialHatch { cut: Some("nen47-13".into()), from: 50.0, ..MaterialHatch::default() })).unwrap();
+        assert!(project.choose_hatch_standard("nen47"));
+        project.detail = Some(crate::detail::Detail::D200);
+        project.add_material(Material { grade: Some("C30/37".into()), exposure: vec!["XC4".into()], ..Material::new("own-1", Names::new("eigen", "own", "eigen", "propre"), HatchKind::Concrete, [9, 8, 7]) }).unwrap();
+        let mut own = project.buildups[1].clone();
+        own.id = "own.wall.1".into();
+        project.add_buildup(own).unwrap();
+        project.link_taken(crate::link::GENERAL, &Library::starter(), &project.buildups[2].id.clone(), &project.buildups[2].id.clone());
+        let read = crate::ifcx::read(&crate::ifcx::file(&project, "p.ifcx", "test", "2026-12-26T00:00:00Z")).unwrap();
+        assert_eq!(read.clone().completed(&Library::starter()), project);
+        // a file from before the hatch standards, that has a part of the types: the rest is there
+        let old = Library { materials: vec![Material { sign: None, ..Library::starter().materials[0].clone() }], ..Library::default() };
+        let completed = old.completed(&Library::starter());
+        assert_eq!(completed, Library::starter());
+    }
+
+    #[test]
+    fn a_number_that_is_part_of_a_name_is_not_given_twice() {
+        let names = |list: &[&str]| numbered(list.iter().map(|n| n.to_string()));
+        assert_eq!(names(&["wall", "wall", "wall"]), ["wall", "wall (2)", "wall (3)"]);
+        assert_eq!(names(&["wall", "wall (2)", "wall", "wall"]), ["wall", "wall (2)", "wall (3)", "wall (4)"]);
+        assert_eq!(names(&["wall", "wall", "wall (2)", "wall (2)"]), ["wall", "wall (3)", "wall (2)", "wall (2) (2)"]);
+    }
+
+    #[test]
+    fn a_copied_set_or_template_is_told_apart_by_its_name() {
+        let mut library = Library::starter();
+        let (set, template) = (library.drawing_sets[0].clone(), library.view_templates[0].clone());
+        let (set_key, template_key) = (library.copy_drawing_set(&set), library.copy_view_template(&template));
+        assert_eq!(library.drawing_set(&set_key).unwrap().name(Lang::Nl), format!("{} 2", set.name(Lang::Nl)));
+        assert_eq!(library.view_template(&template_key).unwrap().names.get(Lang::En), format!("{} 2", template.names.get(Lang::En)));
+        // taken into a library that lacks it, a set keeps its name
+        let mut bare = Library::default();
+        let key = bare.copy_drawing_set(&set);
+        assert_eq!(bare.drawing_set(&key), Some(&set));
+    }
+
+    /// Every type a project can start with or take: named in every language, of materials that
+    /// are there, with a hatch, of a size, under an id of its own.
+    #[test]
+    fn every_type_of_the_libraries_that_come_with_the_suite_is_whole() {
+        let mut faults: Vec<String> = Vec::new();
+        // the grades that name no class of a standard's table, as Project Ocondat has them:
+        // C25/35 is none of EN 1992, the FeB steels are of before the Eurocodes
+        let unknown = ["concrete-c25-35", "reinforcing-steel-feb220", "reinforcing-steel-feb400", "reinforcing-steel-feb500", "timber-board-ce2p", "sand-lime-cs12", "insulation-eps100"];
+        for (of, library) in [("starter", Library::starter()), ("Netherlands", crate::dutch::library())] {
+            let mut ids = std::collections::HashSet::new();
+            for m in &library.materials {
+                assert!(!m.key.is_empty() && ids.insert(crate::ifcx::material_path(&m.key)), "{of}: material {} twice", m.key);
+                for lang in Lang::ALL {
+                    assert!(!m.name(lang).trim().is_empty(), "{of}: material {} has no name in {lang:?}", m.key);
+                }
+                // a hatch: the catalogue's where it names one, else that of its kind
+                assert!(m.sign.is_none() || m.catalogue_hatch().is_some(), "{of}: material {} names a hatch there is not", m.key);
+                if m.grade.is_some() && m.class().is_none() != unknown.contains(&m.key.as_str()) {
+                    faults.push(format!("{of}: {} has grade {:?}", m.key, m.grade));
+                }
+            }
+            for kind in LinkKind::ALL {
+                for id in library.ids(kind) {
+                    assert!(!id.is_empty() && ids.insert(kind.path(&id)), "{of}: {kind:?} {id} twice");
+                    for lang in Lang::ALL {
+                        assert!(library.type_name(kind, &id, lang).is_some_and(|name| !name.trim().is_empty()), "{of}: {id} has no name in {lang:?}");
+                    }
+                    for key in library.materials_of(kind, &id) {
+                        assert!(library.material(&key).is_some(), "{of}: {id} is of {key}, which is not there");
+                    }
+                }
+                // no two types of a kind that are the same under two ids
+                let mut contents: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+                for id in library.ids(kind) {
+                    if let Some(twin) = library.fingerprint(kind, &id).and_then(|content| contents.insert(content, id.clone())) {
+                        faults.push(format!("{of}: {id} and {twin} are the same type"));
+                    }
+                }
+            }
+            for b in &library.buildups {
+                assert!(b.layers.iter().all(|l| l.thickness > 0.0), "{of}: {}", b.id);
+                b.check(&library.materials).unwrap_or_else(|why| panic!("{of}: {}: {why}", b.id));
+            }
+            for t in &library.linear_types {
+                assert!(t.profile.size().min_element() > 0.0, "{of}: {}", t.id);
+                t.check(&library.materials).unwrap_or_else(|why| panic!("{of}: {}: {why}", t.id));
+            }
+            for t in &library.system_types {
+                assert!(t.faces().all(|(_, grid, _, panels)| grid.bay > 0.0 && grid.row > 0.0 && panels.thickness > 0.0), "{of}: {}", t.id);
+                t.check(&library.materials).unwrap_or_else(|why| panic!("{of}: {}: {why}", t.id));
+            }
+            for o in &library.object_types {
+                assert!(o.size.iter().all(|v| *v > 0.0), "{of}: {}", o.id);
+                o.check().unwrap_or_else(|why| panic!("{of}: {}: {why}", o.id));
+            }
+            for c in &library.connection_types {
+                c.check().unwrap_or_else(|why| panic!("{of}: {}: {why}", c.id));
+            }
+            for s in &library.service_types {
+                assert!(s.sizes.iter().all(|size| size.width > 0.0 && size.height > 0.0), "{of}: {}", s.id);
+            }
+        }
+        // two types of one kind that a list shows are told apart by their names
+        let library = Library::starter();
+        for lang in Lang::ALL {
+            for group in ObjectGroup::ALL {
+                let names: Vec<&str> = library.object_types_of(group).map(|o| o.name(lang)).collect();
+                if names.iter().collect::<std::collections::HashSet<_>>().len() != names.len() {
+                    faults.push(format!("{lang:?} {names:?}"));
+                }
+            }
+            for family in Family::ALL {
+                let names: Vec<String> = library.connection_types_of(family).map(|c| c.name(lang)).collect();
+                if names.iter().collect::<std::collections::HashSet<_>>().len() != names.len() {
+                    faults.push(format!("{lang:?} {names:?}"));
+                }
+            }
+        }
+        assert!(faults.is_empty(), "{faults:#?}");
     }
 
     #[test]

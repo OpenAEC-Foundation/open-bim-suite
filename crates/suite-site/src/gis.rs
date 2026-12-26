@@ -21,8 +21,8 @@ use bim_gis::pdok::{self, Layer, Place};
 use bim_gis::{Frame, Rd};
 use glam::DVec3;
 use iced::widget::text::Wrapping;
-use iced::widget::{column, row};
-use iced::{Center, Element, Task};
+use iced::widget::{column, container, row};
+use iced::{Center, Element, Fill, Task};
 use openaec_ui::Language;
 use std::sync::Arc;
 
@@ -83,6 +83,27 @@ pub fn coordinates(rd: Rd) -> String {
     format!("RD {:.2}, {:.2} · {:.6}, {:.6}", rd.x, rd.y, place.lat, place.lon)
 }
 
+/// What stands in a section of the GIS and Geotechnics tabs.
+pub type SectionBody = fn(&App, Palette, Language) -> Element<'static, AppMessage>;
+
+/// A line of a section of the GIS and Geotechnics tabs, starting where the property rows start.
+pub(crate) fn lined<'a>(content: impl Into<Element<'a, AppMessage>>) -> Element<'a, AppMessage> {
+    container(content).padding([0, 8]).width(Fill).into()
+}
+
+/// The head of a section of the GIS and Geotechnics tabs: an arrow and the title, a press folds
+/// it or opens it.
+pub(crate) fn section_head(p: Palette, title: &'static str, name: &'static str, open: bool) -> Element<'static, AppMessage> {
+    use openaec_ui::design::a11y::{self, Node, Role};
+    use openaec_ui::design::{focus::focusable, widgets as w};
+    use openaec_ui::icons::Icon;
+    let look = p.look;
+    let arrow = if open { Icon::DisclosureExpanded } else { Icon::DisclosureCollapsed };
+    let head = w::section_header(look, std::str::from_utf8(arrow.bytes()).unwrap_or_default(), title);
+    let press = iced::widget::button(head).padding(0).width(Fill).style(move |_, status| w::row_style(look, false, status)).on_press(AppMessage::Gis(Message::Fold(name)));
+    a11y::node(focusable(look, press, true, 0.0), Node::new(Role::Button, title).expanded(open))
+}
+
 #[easy_ext::ext(GisExt)]
 pub impl App {
     /// The first model that says where it lies on the grid: how the grid lies in it, and what
@@ -139,6 +160,11 @@ pub impl App {
 
     fn update_gis(&mut self, message: Message) -> Task<AppMessage> {
         match message {
+            Message::Fold(name) => {
+                if !self.gis.folded.remove(name) {
+                    self.gis.folded.insert(name);
+                }
+            }
             Message::Query(query) => self.gis.query = query,
             Message::Search => {
                 let query = self.gis.query.trim().to_string();
@@ -233,27 +259,32 @@ pub impl App {
         let old = self.models.iter().position(|e| self.is_map_layer(&e.model) && e.model.path == model.path);
         let id = model.id;
         if let Some(i) = old {
-            let previous = &self.models[i];
-            let mut entry = ModelEntry::new(model, previous.layers.start);
-            entry.visible = previous.visible;
-            entry.placed.moved = offset;
-            self.gis.fetched.retain(|&old_id| old_id != previous.model.id);
-            self.models[i] = entry;
-            self.reindex_model_layers();
-        } else {
-            if self.model.is_none() {
-                self.set_model(model);
-            } else {
-                let first = self.models.last().map_or(0, |entry| entry.layers.end);
-                if self.models.is_empty() {
-                    self.models.push(ModelEntry::new(self.model.clone().unwrap(), first));
-                }
-                let first = self.models.last().unwrap().layers.end;
-                self.models.push(ModelEntry::new(model, first));
-            }
-            self.models.last_mut().unwrap().placed.moved = offset;
+            return self.refresh_gis_layer(i, model, offset);
         }
+        if self.model.is_none() {
+            self.set_model(model);
+        } else {
+            let first = self.models.last().map_or(0, |entry| entry.layers.end);
+            if self.models.is_empty() {
+                self.models.push(ModelEntry::new(self.model.clone().unwrap(), first));
+            }
+            let first = self.models.last().unwrap().layers.end;
+            self.models.push(ModelEntry::new(model, first));
+        }
+        self.models.last_mut().unwrap().placed.moved = offset;
         self.gis.fetched.push(id);
+    }
+
+    /// Puts `model` in the place of the map layer at `i`, shown or hidden as that was.
+    fn refresh_gis_layer(&mut self, i: usize, model: Arc<Model>, offset: DVec3) {
+        let previous = &self.models[i];
+        self.gis.fetched.retain(|&old_id| old_id != previous.model.id);
+        self.gis.fetched.push(model.id);
+        let mut entry = ModelEntry::new(model, previous.layers.start);
+        entry.visible = previous.visible;
+        entry.placed.moved = offset;
+        self.models[i] = entry;
+        self.reindex_model_layers();
     }
 
     /// Adds the fetched models to the project, each where the grid puts it; `frame` is how the
@@ -281,15 +312,42 @@ pub impl App {
         self.gis.note = Some(Note::Loaded(fetched.iter().map(|part| (part.layer, part.count)).collect(), fetched.iter().any(|part| part.more)));
     }
 
-    /// The GIS tab of the right pane.
+    /// The GIS tab of the right pane: what is asked, a section each, and where it comes from.
     fn gis_tab(&self, p: Palette, l: Language) -> Element<'static, AppMessage> {
+        self.gis_sections(p, l, &[
+            ("place", l.text("Locatie", "Location"), App::place_section),
+            ("map", l.text("Kaart", "Map"), App::map_section),
+            ("surroundings", l.text("Omgeving", "Surroundings"), App::surroundings_section),
+            ("terrain", l.text("Terrein", "Terrain"), App::terrain_section),
+            (crate::app::kinds::site::gis::SOURCES, l.text("Bronnen en privacy", "Sources and privacy"), App::sources_section),
+        ])
+    }
+
+    /// Sections one under the other, each under a head that folds it: its name, its title and
+    /// what stands in it.
+    fn gis_sections(&self, p: Palette, l: Language, sections: &[(&'static str, &'static str, SectionBody)]) -> Element<'static, AppMessage> {
+        let mut rows = column![].spacing(4);
+        for (i, (name, title, body)) in sections.iter().copied().enumerate() {
+            if i > 0 {
+                rows = rows.push(openaec_ui::design::widgets::divider(p.look));
+            }
+            let open = !self.gis.folded.contains(name);
+            rows = rows.push(section_head(p, title, name, open));
+            if open {
+                rows = rows.push(body(self, p, l));
+            }
+        }
+        rows.into()
+    }
+
+    /// Where the project lies, and how far around it is looked.
+    fn place_section(&self, p: Palette, l: Language) -> Element<'static, AppMessage> {
         use openaec_ui::design::widgets::{self as w, ButtonKind as K, Density as D};
         let look = p.look;
-        let section = |title: &str| w::mono_label(look, title);
-        let note = |words: String| w::secondary(look, words).wrapping(Wrapping::WordOrGlyph);
-        let plain = |words: String| w::body(look, words).wrapping(Wrapping::WordOrGlyph);
+        let note = |words: String| lined(w::secondary(look, words).wrapping(Wrapping::WordOrGlyph));
+        let plain = |words: String| lined(w::body(look, words).wrapping(Wrapping::WordOrGlyph));
         let gis = &self.gis;
-        let mut rows = column![section(l.text("Locatie", "Location"))].spacing(6);
+        let mut rows = column![].spacing(4);
         // loading the surroundings is what the tab is for; searching leads up to it
         let search = w::button(
             look,
@@ -299,7 +357,7 @@ pub impl App {
             None,
             (!gis.searching && !gis.query.trim().is_empty()).then_some(AppMessage::Gis(Message::Search)),
         );
-        rows = rows.push(
+        rows = rows.push(lined(
             row![
                 w::text_field_submit(
                     look,
@@ -313,7 +371,7 @@ pub impl App {
             ]
             .spacing(4)
             .align_y(Center),
-        );
+        ));
         // the places found, the one chosen marked
         match &gis.found {
             Some(found) if found.is_empty() => rows = rows.push(note(l.text("Geen plaats gevonden", "No place found").to_string())),
@@ -332,33 +390,41 @@ pub impl App {
         if let Some(center) = self.gis_center() {
             let distance = self.gis_frame(center).0.origin.distance(center);
             if distance > 1000.0 {
-                rows = rows.push(w::body(look, format!("⚠ {} · {} {:.1} km", l.text("Nulpunt", "Zero point"), l.text("Afstand", "Distance"), distance / 1000.0)).color(look.color.accent_text));
+                rows = rows.push(lined(w::body(look, format!("⚠ {} · {} {:.1} km", l.text("Nulpunt", "Zero point"), l.text("Afstand", "Distance"), distance / 1000.0)).color(look.color.accent_text)));
             }
+        } else {
+            rows = rows.push(note(l.text("Zoek eerst een plaats, of open een model met een georeferentie.", "Search a place first, or open a model with a georeference.").to_string()));
         }
-        rows = rows.push(w::divider(look)).push(self.map_section(p, l));
-        rows = rows.push(w::divider(look)).push(section(l.text("Omgeving", "Surroundings")));
-        if cfg!(target_arch = "wasm32") {
-            return rows.push(note(l.text("De browserversie haalt nog geen omgeving op.", "The browser build does not fetch surroundings yet.").to_string())).into();
-        }
-        for (layer, on) in Layer::ALL.into_iter().zip(gis.layers) {
-            rows = rows.push(w::checkbox(look, word(layer, l), on, Some(move |on| AppMessage::Gis(Message::Layer(layer, on)))));
-        }
+        // the map, the surroundings and the terrain are all asked this far around the place
         let radii: Vec<(u32, String)> = RADII.into_iter().map(|radius| (radius, format!("{radius} m"))).collect();
         rows = rows.push(w::property_row(look, l.text("Straal", "Radius"), w::choice_bar(look, w::ChoiceWeight::Setting, &radii, &[], RADII.len(), gis.radius, |radius| AppMessage::Gis(Message::Radius(radius)))));
+        rows.into()
+    }
+
+    /// The parcels, buildings and topography around the place.
+    fn surroundings_section(&self, p: Palette, l: Language) -> Element<'static, AppMessage> {
+        use openaec_ui::design::widgets::{self as w, ButtonKind as K, Density as D};
+        let look = p.look;
+        let note = |words: String| lined(w::secondary(look, words).wrapping(Wrapping::WordOrGlyph));
+        let plain = |words: String| lined(w::body(look, words).wrapping(Wrapping::WordOrGlyph));
+        let gis = &self.gis;
+        if cfg!(target_arch = "wasm32") {
+            return note(l.text("De browserversie haalt nog geen omgeving op.", "The browser build does not fetch surroundings yet.").to_string());
+        }
+        let mut layers = column![].spacing(2);
+        for (layer, on) in Layer::ALL.into_iter().zip(gis.layers) {
+            layers = layers.push(w::checkbox(look, word(layer, l), on, Some(move |on| AppMessage::Gis(Message::Layer(layer, on)))));
+        }
+        let mut rows = column![lined(layers)].spacing(4);
         let ready = self.gis_center().is_some() && gis.layers.contains(&true) && !gis.fetching;
-        rows = rows.push(w::button(
+        rows = rows.push(lined(w::button(
             look,
             if gis.fetching { l.text("Omgeving wordt opgehaald…", "Fetching the surroundings…") } else { l.text("Omgeving laden", "Load surroundings") },
             K::Primary,
             D::Compact,
             None,
             ready.then_some(AppMessage::Gis(Message::Fetch(l))),
-        ));
-        if self.gis_center().is_none() {
-            rows = rows.push(note(l.text("Zoek eerst een plaats, of open een model met een georeferentie.", "Search a place first, or open a model with a georeference.").to_string()));
-        } else if self.georeferenced().is_none() {
-            rows = rows.push(note(l.text("Zonder georeferentie ligt de plek van de eerste keer laden op het nulpunt van het project.", "Without a georeference the place of the first load lies at the zero point of the project.").to_string()));
-        }
+        )));
         match &gis.note {
             Some(Note::Loaded(parts, more)) => {
                 for (layer, count) in parts {
@@ -374,8 +440,22 @@ pub impl App {
             Some(Note::Failed(why)) => rows = rows.push(note(why.clone())),
             None => {}
         }
-        rows = rows.push(note(l.text("Percelen en panden komen van het Kadaster via PDOK (alleen Nederland). De vraag vertelt PDOK welke plek u bekijkt; verder gaat er niets mee.", "Parcels and buildings come from the Dutch land registry through PDOK (the Netherlands only). The request tells PDOK which place you are looking at; nothing else goes along.").to_string()));
-        rows = rows.push(w::divider(look)).push(self.terrain_section(p, l));
+        rows.into()
+    }
+
+    /// Where the map, the surroundings and the terrain come from, how they are laid and what a
+    /// request tells.
+    fn sources_section(&self, p: Palette, l: Language) -> Element<'static, AppMessage> {
+        use openaec_ui::design::widgets as w;
+        let look = p.look;
+        let note = |words: &'static str| lined(w::secondary(look, words).wrapping(Wrapping::WordOrGlyph));
+        let mut rows = column![].spacing(6);
+        if self.gis_center().is_some() && self.georeferenced().is_none() {
+            rows = rows.push(note(l.text("Zonder georeferentie ligt de plek van de eerste keer laden op het nulpunt van het project.", "Without a georeference the place of the first load lies at the zero point of the project.")));
+        }
+        rows = rows.push(note(l.text("De kaart komt in het model als een eigen laag, op het terrein als dat geladen is. Zet hem aan en uit in de verkenner; kijk van boven voor 2D. Kaart en luchtfoto: PDOK (alleen Nederland).", "The map comes into the model as a layer of its own, on the terrain when that is loaded. Switch it on and off in the explorer; look from above for 2D. Map and aerial photograph: PDOK (the Netherlands only).")));
+        rows = rows.push(note(l.text("Percelen en panden komen van het Kadaster via PDOK (alleen Nederland). De vraag vertelt PDOK welke plek u bekijkt; verder gaat er niets mee.", "Parcels and buildings come from the Dutch land registry through PDOK (the Netherlands only). The request tells PDOK which place you are looking at; nothing else goes along.")));
+        rows = rows.push(note(l.text("Terrein laden haalt de hoogtes van het maaiveld uit het Actueel Hoogtebestand Nederland (AHN) via PDOK, voor de plek en straal hierboven. Onder gebouwen en water heeft het geen hoogte: daar is het terrein aangevuld vanaf de rand.", "Load terrain fetches the ground heights from the national height model of the Netherlands (AHN) through PDOK, for the place and radius above. Under buildings and water it has no height: there the terrain is filled in from the edge.")));
         rows.into()
     }
 }

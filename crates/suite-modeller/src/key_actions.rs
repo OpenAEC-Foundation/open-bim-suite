@@ -139,7 +139,7 @@ pub impl App {
     fn remember_command(&mut self, message: &Message) {
         let starts = match message {
             Message::ModelKey(key, _) => repeatable(*key),
-            Message::ModelTool(Some(_)) | Message::LinearTool(..) | Message::GridTool | Message::Transform(_) | Message::DrawTool(Some(_)) | Message::OffsetTool | Message::PairEdit(_) | Message::LabelTool(Some(_)) => true,
+            Message::ModelTool(Some(_)) | Message::LinearTool(..) | Message::GridTool | Message::Transform(_) | Message::DrawTool(Some(_)) | Message::OffsetTool | Message::PairEdit(_) | Message::LabelTool(Some(_)) | Message::SplitTool | Message::MatchType | Message::RampTool => true,
             Message::DimensionTool(on) | Message::NoteTool(on) | Message::LevelTool(on) | Message::SectionTool(on) => *on,
             _ => false,
         };

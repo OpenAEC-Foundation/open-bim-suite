@@ -130,25 +130,39 @@ impl Solid {
         let mut back: Vec<(u32, u32)> = edges.iter().map(|&(a, b)| (b, a)).collect();
         back.sort_unstable();
         let paired = edges == back && edges.windows(2).all(|w| w[0] != w[1]);
-        if !paired || self.volume() <= 0.0 {
+        let volume = self.volume();
+        // (a volume that is no number is not above zero either)
+        if !paired || !volume.is_finite() || volume <= 0.0 {
             return Err(Refusal::NotClosed);
         }
         Ok(())
     }
 
-    /// The volume (m³), by the divergence theorem over the faces' rings.
+    /// The volume (m³), by the divergence theorem over the faces' rings. Seen from a corner of the
+    /// solid, not from the frame's origin: a kilometre out the products from there are so large
+    /// that what is left of a small body is rounding.
     pub fn volume(&self) -> f64 {
+        let Some(&from) = self.positions.first() else { return 0.0 };
         let mut six = 0.0;
         for face in &self.faces {
             for ring in &face.rings {
-                let r0 = self.positions[ring[0] as usize];
+                let r0 = self.positions[ring[0] as usize] - from;
                 for k in 1..ring.len().saturating_sub(1) {
-                    let (a, b) = (self.positions[ring[k] as usize], self.positions[ring[k + 1] as usize]);
+                    let (a, b) = (self.positions[ring[k] as usize] - from, self.positions[ring[k + 1] as usize] - from);
                     six += r0.dot(a.cross(b));
                 }
             }
         }
         six / 6.0
+    }
+
+    /// The surface (m²), holes left out.
+    pub(crate) fn area(&self) -> f64 {
+        let vector = |ring: &Vec<u32>| {
+            let from = self.positions[ring[0] as usize];
+            ring.windows(2).map(|w| (self.positions[w[0] as usize] - from).cross(self.positions[w[1] as usize] - from)).sum::<DVec3>()
+        };
+        self.faces.iter().map(|f| f.rings.iter().map(vector).sum::<DVec3>().length() / 2.0).sum()
     }
 
     /// The axis-aligned bounds.
@@ -228,6 +242,27 @@ mod tests {
             }
         }
         assert_eq!(inside_out.check(), Err(Refusal::NotClosed), "negative volume");
+    }
+
+    #[test]
+    fn a_small_body_far_out_has_the_volume_it_has_at_home() {
+        // a cube of a tenth of a millimetre, a kilometre from the tile's origin
+        let small = Solid::extrude(&Profile::rectangle(1e-4, 1e-4).unwrap(), &axes(), 1e-4).unwrap();
+        let far = small.translated(DVec3::new(1000.0, -1000.0, 1000.0));
+        assert!((far.volume() / small.volume() - 1.0).abs() < 1e-6, "{} vs {}", far.volume(), small.volume());
+        assert_eq!(far.check(), Ok(()));
+        assert!((far.area() / 6e-8 - 1.0).abs() < 1e-6, "{}", far.area());
+    }
+
+    #[test]
+    fn a_body_at_no_place_is_refused() {
+        for bad in [f64::NAN, f64::INFINITY] {
+            let at = Axes { origin: DVec3::new(0.0, bad, 0.0), ..axes() };
+            assert!(Solid::extrude(&Profile::rectangle(1.0, 1.0).unwrap(), &at, 1.0).is_err(), "{bad}");
+            let mut s = Solid::extrude(&Profile::rectangle(1.0, 1.0).unwrap(), &axes(), 1.0).unwrap();
+            s.positions[3].z = bad;
+            assert_eq!(s.check(), Err(Refusal::NotClosed), "{bad}");
+        }
     }
 
     #[test]

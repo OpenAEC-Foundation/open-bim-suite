@@ -59,3 +59,7 @@ export const STATUS = {
   Superseded: "void",
   Vervallen: "void",
 };
+
+/** The statuses a file can have, and the one an older (Dutch) name stands for. */
+export const STATUS_NAMES = ["Draft", "For review", "Final", "Superseded"];
+export const statusName = (status) => STATUS_NAMES.find((name) => STATUS[name] === STATUS[status]) ?? status ?? "";

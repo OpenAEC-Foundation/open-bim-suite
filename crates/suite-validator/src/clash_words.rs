@@ -121,8 +121,8 @@ fn weigh(a: &str, b: &str, kind: Kind, reach: Reach, copy: bool, count: usize) -
 
 #[easy_ext::ext(ClashWordsExt)]
 pub impl App {
-    fn class_of(&self, id: u64) -> &str {
-        self.model.as_ref().and_then(|m| m.props.get(&id)).and_then(|p| field(p, "IfcType")).unwrap_or("")
+    fn class_of(&self, id: u64) -> std::borrow::Cow<'_, str> {
+        self.model.as_ref().and_then(|m| m.props.get(&id)).and_then(|p| field(p, "IfcType")).unwrap_or_default()
     }
 
     /// What a group of clashes is called and how soon it asks to be picked up: by the pair of

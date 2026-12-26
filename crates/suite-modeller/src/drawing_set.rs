@@ -135,15 +135,9 @@ impl View {
 #[easy_ext::ext(DrawingSetExt)]
 pub impl App {
     fn drawing_set_dialog(&self) -> Task<Message> {
-        Task::perform(
-            async {
-                let file = rfd::AsyncFileDialog::new()
-                    .set_title("Open BIM Suite - Drawing set")
-                    .add_filter("JSON", &["json"])
-                    .pick_file()
-                    .await?;
-                Some(file.read().await)
-            },
+        crate::app::ask(
+            crate::app::dialog_titled("Open BIM Suite - Drawing set").add_filter("JSON", &["json"]),
+            |dialog| async move { Some(dialog.pick_file().await?.read().await) },
             |data| match data {
                 Some(data) => Message::DrawingSetRead(data),
                 None => Message::Picked(None),

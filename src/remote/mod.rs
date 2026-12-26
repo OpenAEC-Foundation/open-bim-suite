@@ -25,7 +25,7 @@ use crate::app::ext::*;
 use crate::annotations::Measurement;
 use crate::app::{face_at, pick_triangle, App, Message, Status};
 use crate::explode::ExplodeMode;
-use crate::model::{Bounds, Model, ViewKind};
+use crate::model::{value_text, Bounds, Model, ViewKind};
 use crate::remote_link::{self, Announcement};
 use crate::selection::Pickable;
 use crate::section::{SectionBox, SectionPlane};
@@ -56,6 +56,10 @@ pub use view::RemoteViewExt;
 pub use crate::app::kinds::remote::base::Answer;
 
 pub use crate::app::kinds::remote::base::RemoteCall;
+
+/// Beside the one modelling command of a call: its work may be shown together with that of the
+/// next ones (see `App::show_waiting`).
+pub const LATER: &str = "_later";
 
 // ---- the socket -------------------------------------------------------------------------------
 
@@ -259,15 +263,16 @@ fn serve_client(read: TcpStream, stream: TcpStream, tx: &iced::futures::channel:
     // an answer goes at once, whole: not in as many pieces as it has values, each waited for
     let _ = stream.set_nodelay(true);
     let mut write = stream;
-    for line in BufReader::new(read).lines() {
-        let Ok(line) = line else { break };
-        if line.trim().is_empty() {
+    let mut read = BufReader::new(read);
+    while let Some(line) = next_line(&mut read, LONGEST) {
+        if line.as_ref().is_ok_and(|line| line.trim().is_empty()) {
             continue;
         }
-        let (answer, close) = match serde_json::from_str::<Value>(&line) {
-            Err(e) => (Err(format!("bad request: {e}")), false),
-            Ok(req) if req["token"].as_str() != Some(token) => (Err("wrong token".to_string()), true),
-            Ok(mut req) => {
+        let (answer, close) = match line.map(|line| serde_json::from_str::<Value>(&line)) {
+            Err(why) => (Err(why), true),
+            Ok(Err(e)) => (Err(format!("bad request: {e}")), false),
+            Ok(Ok(req)) if req["token"].as_str() != Some(token) => (Err("wrong token".to_string()), true),
+            Ok(Ok(mut req)) => {
                 let cmd = req["cmd"].as_str().unwrap_or("").to_string();
                 let mut args = req["args"].take();
                 let admitted = admitted(&cmd, &mut args);
@@ -325,6 +330,16 @@ fn flag(a: &Value, key: &str) -> Option<bool> {
     a.get(key)?.as_bool()
 }
 
+/// The elements of the modelled project that `key` lists by id. Refused when it holds something
+/// else, which would be left out in silence.
+fn modelled_ids(a: &Value, key: &str) -> Result<Vec<bim_core::ElementId>, String> {
+    let list = match a.get(key) {
+        None | Some(Value::Null) => return Ok(Vec::new()),
+        Some(v) => v.as_array().ok_or_else(|| format!("{key}: a list of ids"))?,
+    };
+    list.iter().map(|id| id.as_u64().map(bim_core::ElementId).ok_or_else(|| format!("{key}: {id} is no id of an element"))).collect()
+}
+
 /// The most entries a listing gives in one answer.
 const MAX_LIST: usize = 200;
 
@@ -339,6 +354,35 @@ pub(crate) fn paged(key: &str, items: Vec<Value>, (offset, limit): (usize, usize
     out
 }
 
+/// The list `key` of answer `whole` a page at a time (`offset`, `limit`), for an assistant that
+/// keeps all it gets. The page around the viewer in a browser takes it whole.
+fn paged_in(mut whole: Value, key: &str, a: &Value) -> Value {
+    if cfg!(target_arch = "wasm32") {
+        return whole;
+    }
+    if let Some(Value::Array(all)) = whole.get_mut(key).map(Value::take) {
+        for (name, value) in paged(key, all, page(a, MAX_LIST, 1000)).as_object_mut().into_iter().flatten() {
+            whole[name.as_str()] = value.take();
+        }
+    }
+    whole
+}
+
+/// The longest line a client may send: longer than any command, and no more than the program holds
+/// for one client.
+const LONGEST: u64 = 16 << 20;
+
+/// The next line of `reader`, without its end; none when there are no more. An error when it goes
+/// on for longer than `most` bytes: what comes after it cannot be told from it.
+fn next_line(reader: &mut impl BufRead, most: u64) -> Option<Result<String, String>> {
+    let mut line = Vec::new();
+    match std::io::Read::take(&mut *reader, most + 1).read_until(b'\n', &mut line) {
+        Err(_) | Ok(0) => None,
+        Ok(_) if line.len() as u64 > most => Some(Err(format!("a request is at most {} MB", most >> 20))),
+        Ok(_) => Some(String::from_utf8(line).map_err(|_| "a request is a line of JSON in UTF-8".to_string())),
+    }
+}
+
 /// A path from a remote client: in the work folder of the SuperCloud (`managed::confine`).
 fn confine(path: &str) -> Result<PathBuf, String> {
     #[cfg(not(target_arch = "wasm32"))]
@@ -347,45 +391,21 @@ fn confine(path: &str) -> Result<PathBuf, String> {
     Ok(PathBuf::from(path))
 }
 
-/// The parameters of the commands that name a file or a folder on disk.
-const DISK_PARAMS: [&str; 6] = ["path", "paths", "output", "folder", "save_to", "file_path"];
-
-/// Has `f` rewrite every file or folder that `args` name.
-fn each_disk_param(args: &mut Value, f: impl Fn(&str) -> Result<PathBuf, String>) -> Result<(), String> {
-    let Some(args) = args.as_object_mut() else { return Ok(()) };
-    for value in DISK_PARAMS.iter().filter_map(|k| args.get_mut(*k).map(std::mem::take).map(|v| (*k, v))).collect::<Vec<_>>() {
-        let (key, mut value) = value;
-        let each: Vec<&mut Value> = match &mut value {
-            Value::Array(all) => all.iter_mut().collect(),
-            one => vec![one],
-        };
-        for v in each {
-            if let Some(path) = v.as_str().filter(|p| !p.trim().is_empty()) {
-                *v = Value::String(f(path)?.to_string_lossy().into_owned());
-            }
-        }
-        args.insert(key.to_string(), value);
-    }
-    Ok(())
-}
-
 /// Holds a command to the work folder where the program is held to it: every file it names, for
 /// whatever command, is taken from that folder and lies in it.
-pub fn hold_to_work_folder(args: &mut Value) -> Result<(), String> {
+pub fn hold_to_work_folder(command: &str, args: &mut Value) -> Result<(), String> {
     #[cfg(not(target_arch = "wasm32"))]
     if crate::managed::confined() {
-        return each_disk_param(args, confine);
+        return choice::each_file(command, args, &|path, _| confine(path).map(|p| p.to_string_lossy().into_owned()));
     }
-    let _ = args;
+    let _ = (command, args);
     Ok(())
 }
 
-/// Where a screenshot's `save_to` writes: a `.png` in the work folder, and an existing file only
-/// with `overwrite`, as `save_file` (so a screenshot never replaces a model).
 /// Where a film is written: an .mp4 in the folder this window may write in.
 pub fn film_target(path: &str, overwrite: bool) -> Result<PathBuf, String> {
     let path = confine(path)?;
-    if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("mp4")) {
+    if !crate::loaders::has_extension(&path, &["mp4"]) {
         return Err(format!("film {}: a film is saved as .mp4", path.display()));
     }
     if path.exists() && !overwrite {
@@ -394,9 +414,11 @@ pub fn film_target(path: &str, overwrite: bool) -> Result<PathBuf, String> {
     Ok(path)
 }
 
+/// Where a screenshot's `save_to` writes: a `.png` in the work folder, and an existing file only
+/// with `overwrite`, as `save_file` (so a screenshot never replaces a model).
 fn shot_target(path: &Value, a: &Value) -> Result<PathBuf, String> {
     let path = confine(path.as_str().ok_or("save_to must be a path")?)?;
-    if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("png")) {
+    if !crate::loaders::has_extension(&path, &["png"]) {
         return Err(format!("save_to {}: a screenshot is saved as .png", path.display()));
     }
     if path.symlink_metadata().is_ok() && !flag(a, "overwrite").unwrap_or(false) {
@@ -547,7 +569,7 @@ pub impl App {
                 return task;
             }
             #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-            "collab_clashes" if matches!(call.args.get("action").and_then(|v| v.as_str()), None | Some("run" | "")) && call.args.get("selection").and_then(|v| v.as_bool()) == Some(true) => {
+            "collab_clashes" if matches!(call.args.get("action").and_then(|v| v.as_str()), None | Some("run" | "")) && flag(&call.args, "selection") == Some(true) => {
                 let (answer, task) = self.collab_selection_run();
                 call.answer(answer);
                 return task;
@@ -577,7 +599,33 @@ pub impl App {
             }
             _ => {}
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(why) = mcp::mistyped(&call.cmd, &call.args) {
+            call.answer(Err(format!("{}: {why}", commands::said(&call.cmd))));
+            return Task::none();
+        }
+        // (what was changed before it is no part of its step)
+        self.keep_model_history();
+        let mark = self.step_mark();
+        // (a browser has no clock to show it by: there each is shown at once)
+        self.remote.shows_later = !cfg!(target_arch = "wasm32") && call.cmd == "model_run" && call.args[LATER] == true;
         let answer = self.command(&call.cmd, &call.args);
+        self.remote.shows_later = false;
+        // one command is one step to take back, also when it did its work in several, and one
+        // that is refused halfway leaves nothing of what it had done
+        match &answer {
+            Err(_) => self.back_to(mark),
+            // (a redo puts back a step there was, and makes none)
+            Ok(_) if self.step_mark().0 > mark.0 && !matches!(call.cmd.as_str(), "undo" | "redo") => {
+                if self.modeller.touched && !self.moving() {
+                    self.keep_ties();
+                    self.keep_dimensions();
+                }
+                self.keep_model_history();
+                self.one_step_since(mark);
+            }
+            Ok(_) => {}
+        }
         // a remote command shows its end state at once: no camera transition
         self.finish_animation();
         call.answer(answer);
@@ -629,8 +677,8 @@ pub impl App {
             }
             "apply_view" => self.remote_apply_view(a),
             "get_project_info" => self.project_info(a),
-            "list_schedules" => self.schedules_json(),
-            "list_sheets" => self.sheets_json(),
+            "list_schedules" => Ok(paged_in(self.schedules_json()?, "schedules", a)),
+            "list_sheets" => Ok(paged_in(self.sheets_json()?, "sheets", a)),
             "find_elements" => self.find_elements(a),
             "clash_pairs" => self.clash_pairs(a),
             "list_structural" => crate::remote::structural::list(&*self.require_model()?),
@@ -648,13 +696,13 @@ pub impl App {
                 let _ = self.update(Message::ShowAllElements);
                 Ok(self.visibility_json())
             }
-            "undo" => {
-                let _ = self.update(Message::Undo);
-                Ok(self.visibility_json())
-            }
-            "redo" => {
-                let _ = self.update(Message::Redo);
-                Ok(self.visibility_json())
+            "undo" | "redo" => {
+                let undo = cmd == "undo";
+                let done = if undo { self.can_undo() } else { self.can_redo() };
+                let _ = self.update(if undo { Message::Undo } else { Message::Redo });
+                let mut out = self.visibility_json();
+                out[if undo { "undone" } else { "redone" }] = json!(done);
+                Ok(out)
             }
             "modeller_options" => self.options_command(a),
             "place_service_points" => self.place_service_points(a),
@@ -668,7 +716,7 @@ pub impl App {
                 Ok(json!({ "levels": self.document.levels().iter().map(|l| json!([l.name, l.elevation])).collect::<Vec<_>>() }))
             }
             "model_run" => self.run_model_commands(&a["commands"], flag(a, "dry").unwrap_or(false)),
-            "place_model_point" => self.place_model_point(a.get("x").and_then(Value::as_f64).ok_or("x in metres required")?, a.get("y").and_then(Value::as_f64).ok_or("y in metres required")?, a.get("rotation").and_then(Value::as_f64), a.get("mirrored").and_then(Value::as_bool)),
+            "place_model_point" => self.place_model_point(a.get("x").and_then(Value::as_f64).ok_or("x in metres required")?, a.get("y").and_then(Value::as_f64).ok_or("y in metres required")?, a.get("rotation").and_then(Value::as_f64), flag(a, "mirrored")),
             "sketch_line" => {
                 let index = a.get("index").and_then(Value::as_u64).ok_or("index: the line's place in the sketch, from 0")? as usize;
                 let lines = self.sketch_pick_line(index, a.get("slope").and_then(Value::as_f64))?;
@@ -686,10 +734,8 @@ pub impl App {
                 Ok(json!({ "cursor": self.modeller.cursor3d.at.to_array() }))
             }
             "click_drawing" => {
-                let points: Vec<(f32, f32)> = a.get("points").and_then(Value::as_array).map(|l| l.iter().filter_map(Self::screen_xy).map(|(x, y)| self.to_viewport(x, y)).collect()).unwrap_or_default();
-                if points.is_empty() {
-                    return Err("points: [[x, y], ...] is required".into());
-                }
+                let given = a.get("points").and_then(Value::as_array).filter(|l| !l.is_empty()).ok_or("points: [[x, y], ...] is required")?;
+                let points: Vec<(f32, f32)> = given.iter().map(|p| Self::screen_xy(p).map(|(x, y)| self.to_viewport(x, y))).collect::<Option<_>>().ok_or("points: [[x, y], ...], each two numbers; nothing was clicked")?;
                 let sent = self.click_marks(&points).ok_or("no drawing is shown: open a floor plan, a section or an elevation first (open_drawing)")?;
                 Ok(json!({ "clicks": points.len(), "messages": sent }))
             }
@@ -703,7 +749,7 @@ pub impl App {
                 if !self.drag_selects() && (!self.editing_mesh() || self.edit_follows_cursor()) {
                     return Err("a drag selects only in the Modeller with the Select tool on, or over a point cloud with Drag a box on: switch the tool that is on off first".into());
                 }
-                let add = a.get("add").and_then(|v| v.as_bool()).unwrap_or(false);
+                let add = flag(a, "add").unwrap_or(false);
                 let (width, height) = self.viewport_size;
                 let grids_before = self.modeller.model.grids().to_vec();
                 for done in [false, true] {
@@ -827,14 +873,14 @@ pub impl App {
                 Ok(json!({ "lists": lists }))
             }
             #[cfg(not(target_arch = "wasm32"))]
-            "element_drawings" if a.get("sheets").and_then(|v| v.as_bool()).unwrap_or(false) => {
+            "element_drawings" if flag(a, "sheets").unwrap_or(false) => {
                 let language = a.get("language").and_then(|v| v.as_str()).and_then(openaec_ui::Language::from_code).unwrap_or(openaec_ui::Language::English);
-                let selection = a.get("selection").and_then(|v| v.as_bool()).unwrap_or(false);
+                let selection = flag(a, "selection").unwrap_or(false);
                 let only = if selection { self.selected_modelled() } else { Vec::new() };
                 if selection && only.is_empty() {
                     return Err("nothing modelled is selected".into());
                 }
-                let whole = a.get("set").and_then(|v| v.as_bool()).unwrap_or(false);
+                let whole = flag(a, "set").unwrap_or(false);
                 let sheets = if whole { self.framed_set(language) } else { self.element_sheets(&only, language) };
                 if sheets.is_empty() {
                     return Err("nothing to draw: element drawings are of framed systems, systems on a grid, floors, ceilings and roofs".into());
@@ -846,8 +892,8 @@ pub impl App {
                 let wanted = a.get("format").and_then(|v| v.as_str()).unwrap_or("pdf").to_ascii_lowercase();
                 let format = crate::export::drawing::DrawingFormat::ALL.into_iter().find(|f| f.extension() == wanted).ok_or_else(|| format!("format is pdf, svg, dxf, dwg, png or ifccad, not '{wanted}'"))?;
                 let language = a.get("language").and_then(|v| v.as_str()).and_then(openaec_ui::Language::from_code).unwrap_or(openaec_ui::Language::English);
-                let only = if a.get("selection").and_then(|v| v.as_bool()).unwrap_or(false) { self.selected_modelled() } else { Vec::new() };
-                if a.get("selection").and_then(|v| v.as_bool()).unwrap_or(false) && only.is_empty() {
+                let only = if flag(a, "selection").unwrap_or(false) { self.selected_modelled() } else { Vec::new() };
+                if flag(a, "selection").unwrap_or(false) && only.is_empty() {
                     return Err("nothing modelled is selected".into());
                 }
                 let w = self.write_element_drawings(std::path::Path::new(folder), format, &only, language)?;
@@ -915,6 +961,17 @@ pub impl App {
                 let _ = self.update(Message::MeasureClear);
                 Ok(json!({ "cleared": n }))
             }
+            // the house style of an office from outside, for the project and what is made of it
+            #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+            "collab_house" if a.get("brand").is_some_and(|b| !b.is_null()) => {
+                let taken = self.take_brand_file(a["brand"].as_str().unwrap_or_default())?;
+                let mut out = self.collab_command(cmd, a)?;
+                out["taken"] = json!(taken);
+                out["project_style"] = json!({ "company": self.house.company.name, "colours": self.house.colours.len(), "logo": self.house.logo.is_some(), "fonts": [self.house.fonts.heading, self.house.fonts.text] });
+                Ok(out)
+            }
+            #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+            "collab_issue" if a.get("action").is_none_or(|action| action == "list") => Ok(paged_in(self.collab_command(cmd, a)?, "issues", a)),
             #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
             cmd if cmd.starts_with("collab_") => self.collab_command(cmd, a),
             "cancel" => {
@@ -927,13 +984,6 @@ pub impl App {
 
 }
 
-/// Element id â†’ the layers that draw it, for every element in the model.
-/// Where `find_elements` lists a match: the first layer of its triangles, or the structural part
-/// it is in (names resolved for the page shown only).
-enum Listed {
-    Layer(usize),
-    Structural(usize),
-}
 
 /// Whether every one of `ids` can be hidden: an element with triangles, or a structural node,
 /// member or surface (a unit of its own in `index`, which Hide and Isolate reach through the
@@ -967,6 +1017,7 @@ fn not_drawn(model: &Model, id: u64, what: &str) -> String {
     }
 }
 
+/// Element id → the layers that draw it, for every element in the model.
 fn element_layers(model: &Model) -> BTreeMap<u64, Vec<usize>> {
     let mut out: BTreeMap<u64, Vec<usize>> = BTreeMap::new();
     for (l, layer) in model.layers.iter().enumerate() {

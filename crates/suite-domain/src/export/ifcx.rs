@@ -69,6 +69,19 @@ pub const MATERIAL_LAYERS: &str = "openaec::materialLayers";
 pub const LAYER_SET_USAGE: &str = "openaec::materialLayerSetUsage";
 /// The attribute of a wall's or slab's node that names its layer set, as the shared schema has it.
 pub const LAYER_SET: &str = "openaec::materialLayerSet";
+/// The attribute of a modelled element's node that names the nodes of the materials it is made of,
+/// as the shared schema has it (beside its `bsi::ifc::material`).
+pub const ASSIGNED_MATERIALS: &str = "openaec::assignedMaterials";
+/// The attribute of a modelled element's node that names the node of its type in the library, as
+/// the shared schema has it.
+pub const ELEMENT_TYPE: &str = "openaec::elementType";
+
+/// The path of the node of the type in the library that the definitions of an element name.
+fn type_path(definition: &Value) -> Option<String> {
+    let shape = &definition.as_array().and_then(|all| all.first()).unwrap_or(definition)["shape"];
+    let id = |of: &str, key: &str| shape[of][key]["id"].as_str();
+    id("planar", "build_up").map(bim_library::ifcx::buildup_path).or_else(|| id("system", "system_type").map(bim_library::ifcx::system_type_path))
+}
 
 /// The attributes an element's definitions give besides [`MODEL_ELEMENT`] (its [`WALL_DEFINITION`]
 /// and its [`LAYER_SET_USAGE`]), and the node of the layer set it uses ([`MATERIAL_LAYERS`]) as
@@ -183,7 +196,7 @@ pub fn element_paths(model: &Model) -> HashMap<(usize, u64), String> {
             nodes.push((li, u64::MAX));
         }
         let mut seen = std::collections::HashSet::new();
-        nodes.extend(layer.elements.iter().filter(|e| seen.insert(e.0)).map(|e| (li, e.0)));
+        nodes.extend(layer.elements.iter().chain(&layer.line_elements).filter(|e| seen.insert(e.0)).map(|e| (li, e.0)));
     }
     // first the paths the file already gave
     let mut kept: HashMap<u64, String> = HashMap::new();
@@ -281,6 +294,79 @@ fn joined(model: &Model, ranges: &[(usize, u32, u32)]) -> crate::model::Layer {
     out
 }
 
+/// The stretches of a layer's triangles (first index and count) that are of no element, where it
+/// has elements. What the suite modelled has none: a layer of its elements is made of them alone.
+fn loose(model: &Model, layer: &crate::model::Layer) -> Vec<(u32, u32)> {
+    if layer.elements.first().is_none_or(|e| made_here(model, e.0)) {
+        return Vec::new();
+    }
+    let (mut out, mut at) = (Vec::new(), 0);
+    for (first, end) in layer.elements.iter().map(|e| (e.1, e.1 + e.2)).chain([(layer.indices.len() as u32, 0)]) {
+        if first > at {
+            out.push((at, first - at));
+        }
+        at = at.max(end);
+    }
+    out
+}
+
+/// The curves of a layer by element (`u64::MAX` for what is of no element): the segments that go
+/// on from one another as one polyline.
+fn curves_of(layer: &crate::model::Layer) -> HashMap<u64, MeshData> {
+    let mut out: HashMap<u64, MeshData> = HashMap::new();
+    let own = layer.color.map(|c| (c * 255.0).round() as u8);
+    let mut add = |id: u64, from: usize, to: usize| {
+        let segments = layer.lines.get(from..to.min(layer.lines.len())).unwrap_or_default();
+        if segments.len() < 2 {
+            return;
+        }
+        let into = out.entry(id).or_insert_with(|| MeshData { form: Form::Curves, ..MeshData::default() });
+        let mut last = None;
+        for s in segments.chunks_exact(2) {
+            let put = |k: u32, into: &mut MeshData| {
+                let p = &layer.positions[k as usize * 3..k as usize * 3 + 3];
+                into.points.push([p[0], p[1], p[2]]);
+                into.colours.push(layer.colors.as_ref().and_then(|c| c.get(k as usize)).copied().unwrap_or([own[0], own[1], own[2], 255]));
+            };
+            if last != Some(s[0]) {
+                into.indices.push(1);
+                put(s[0], into);
+            }
+            put(s[1], into);
+            if let Some(n) = into.indices.last_mut() {
+                *n += 1;
+            }
+            last = Some(s[1]);
+        }
+    };
+    let mut at = 0;
+    for &(id, first, count) in &layer.line_elements {
+        add(u64::MAX, at, first as usize);
+        add(id, first as usize, (first + count) as usize);
+        at = at.max((first + count) as usize);
+    }
+    add(u64::MAX, at, layer.lines.len());
+    out
+}
+
+/// Height `z` seen from a storey at `lift`, as a number of few digits that lies at `z` again once
+/// the storey lifts it: 5.8 on a storey at 3 is 2.8, where singles give 2.8000002.
+fn lowered(z: f32, lift: f64) -> f32 {
+    if lift == 0.0 {
+        return z;
+    }
+    // (as fine as a single of this size is)
+    let size = f64::from(z).abs().max(lift.abs());
+    let fine = if size < 16.0 { 1e6 } else if size < 128.0 { 1e5 } else if size < 1024.0 { 1e4 } else { 1e3 };
+    let low = ((f64::from(z) - lift) * fine).round() / fine + 0.0;
+    if (low + lift) as f32 == z { low as f32 } else { (f64::from(z) - lift) as f32 }
+}
+
+/// A part of a colour (0 to 1) as it is written: finer than the 255 steps it is shown in.
+fn tone(v: f64) -> f64 {
+    (v * 1e4).round() / 1e4
+}
+
 /// `v` as the shortest number that is read back as the same one: `-0.26`, where the number itself
 /// written out in full is `-0.25999999046325684`.
 fn short(v: f32) -> f64 {
@@ -303,9 +389,26 @@ fn runs(colours: &[[u8; 4]]) -> Vec<[u32; 5]> {
     runs
 }
 
-/// The mesh of a node, kept as it is until it is written: as a JSON value its numbers take ten
-/// times the memory, more than there is for a large model.
+/// What the points of a [`MeshData`] are.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub(super) enum Form {
+    #[default]
+    Mesh,
+    /// Points alone (`points::array`).
+    Cloud,
+    /// Polylines, one after the other: `indices` says how many points each has, which the file
+    /// says of more than one (`usd::usdgeom::basiscurves`).
+    Curves,
+}
+
+/// The attribute of a node with curves.
+pub const CURVES: &str = "usd::usdgeom::basiscurves";
+
+/// The mesh of a node, its curves or its point cloud, kept as it is until it is written: as a JSON
+/// value its numbers take ten times the memory, more than there is for a large model.
+#[derive(Default)]
 pub(super) struct MeshData {
+    pub form: Form,
     pub points: Vec<[f32; 3]>,
     pub indices: Vec<u32>,
     pub colours: Vec<[u8; 4]>,
@@ -317,7 +420,7 @@ impl MeshData {
         use std::hash::{DefaultHasher, Hash, Hasher};
         let half = |salt: u8| {
             let mut h = DefaultHasher::new();
-            salt.hash(&mut h);
+            (salt, self.form).hash(&mut h);
             self.points.iter().for_each(|p| p.map(f32::to_bits).hash(&mut h));
             self.indices.hash(&mut h);
             self.colours.hash(&mut h);
@@ -327,12 +430,23 @@ impl MeshData {
     }
 
     fn value(self) -> Value {
-        let points: Vec<[f64; 3]> = self.points.into_iter().map(|p| p.map(short)).collect();
-        let mut mesh = json!({"points":points, "faceVertexIndices":self.indices});
+        let points: Vec<[f64; 3]> = self.points.iter().map(|p| p.map(short)).collect();
+        let mut mesh = match self.form {
+            Form::Mesh => json!({"points":points, "faceVertexIndices":self.indices}),
+            Form::Curves if self.indices.len() < 2 => json!({"points":points}),
+            Form::Curves => json!({"points":points, "curveVertexCounts":self.indices}),
+            Form::Cloud if self.colours.is_empty() => return json!({"positions":points}),
+            Form::Cloud => return json!({"positions":points, "colors":self.tones().map(|c| c.map(short)).collect::<Vec<_>>()}),
+        };
         if !self.colours.is_empty() {
             mesh[COLOUR_RUNS] = json!(runs(&self.colours));
         }
         mesh
+    }
+
+    /// The colours of the points of a cloud, 0 to 1, in as many digits as tell the 255 steps apart.
+    fn tones(&self) -> impl Iterator<Item = [f32; 3]> + '_ {
+        self.colours.iter().map(|c| [c[0], c[1], c[2]].map(|v| (f32::from(v) / 0.255).round() / 1000.0))
     }
 }
 
@@ -341,12 +455,32 @@ impl serde::Serialize for MeshData {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeMap;
         let mut map = s.serialize_map(None)?;
-        map.serialize_entry("faceVertexIndices", &self.indices)?;
+        if self.form == Form::Cloud {
+            if !self.colours.is_empty() {
+                map.serialize_entry("colors", &Tones(self))?;
+            }
+            map.serialize_entry("positions", &self.points)?;
+            return map.end();
+        }
+        match self.form {
+            Form::Curves if self.indices.len() < 2 => {}
+            Form::Curves => map.serialize_entry("curveVertexCounts", &self.indices)?,
+            _ => map.serialize_entry("faceVertexIndices", &self.indices)?,
+        }
         if !self.colours.is_empty() {
             map.serialize_entry(COLOUR_RUNS, &runs(&self.colours))?;
         }
         map.serialize_entry("points", &self.points)?;
         map.end()
+    }
+}
+
+/// The colours of a cloud as they are written, one after the other.
+struct Tones<'a>(&'a MeshData);
+
+impl serde::Serialize for Tones<'_> {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.collect_seq(self.0.tones())
     }
 }
 
@@ -359,7 +493,7 @@ pub(super) struct Meshes(Vec<MeshData>);
 
 impl Meshes {
     fn keep(&mut self, points: Vec<[f32; 3]>, indices: Vec<u32>, colours: Vec<[u8; 4]>) -> Value {
-        self.keep_mesh(MeshData { points, indices, colours })
+        self.keep_mesh(MeshData { form: Form::Mesh, points, indices, colours })
     }
 
     pub(super) fn keep_mesh(&mut self, mesh: MeshData) -> Value {
@@ -374,14 +508,13 @@ impl Meshes {
     /// The mesh `value` stands for, taken out; none where it stands for no mesh.
     pub(super) fn take(&mut self, value: &Value) -> Option<MeshData> {
         let k = Self::of(value)?;
-        Some(std::mem::replace(self.0.get_mut(k)?, MeshData { points: Vec::new(), indices: Vec::new(), colours: Vec::new() }))
+        Some(std::mem::take(self.0.get_mut(k)?))
     }
 
     /// Puts every mesh in its place in `value`.
     pub(super) fn fill(&mut self, value: &mut Value) {
         if let Some(k) = Self::of(value) {
-            let mesh = std::mem::replace(&mut self.0[k], MeshData { points: Vec::new(), indices: Vec::new(), colours: Vec::new() });
-            *value = mesh.value();
+            *value = std::mem::take(&mut self.0[k]).value();
             return;
         }
         match value {
@@ -478,38 +611,80 @@ pub(super) fn graph(model: &Model, document: &Document, file_name: &str, stable:
         children.insert(key, path.into());
     };
 
-    // a modelled element is one node, also when its parts are on layers of their own
-    let mut drawn: HashMap<u64, Vec<(usize, u32, u32)>> = HashMap::new();
+    // a modelled element is one node, also when its parts are on layers of their own (these
+    // under no layer); any other is one on each layer, however many stretches it has there
+    const EVERY: usize = usize::MAX;
+    let mut parts: HashMap<u64, Vec<(usize, u32, u32)>> = HashMap::new();
     for (li, layer) in model.layers.iter().enumerate() {
         for &(id, first, count) in &layer.elements {
-            drawn.entry(id).or_default().push((li, first, count));
+            parts.entry(id).or_default().push((li, first, count));
         }
     }
-    drawn.retain(|id, ranges| ranges.len() > 1 && made_here(model, *id));
+    let mut drawn: HashMap<(usize, u64), Vec<(usize, u32, u32)>> = HashMap::new();
+    for (id, ranges) in parts.into_iter().filter(|(_, ranges)| ranges.len() > 1) {
+        let made = made_here(model, id);
+        for range in ranges {
+            drawn.entry((if made { EVERY } else { range.0 }, id)).or_default().push(range);
+        }
+    }
+    drawn.retain(|_, ranges| ranges.len() > 1);
+    // the materials of the library by the name an element has them by
+    let materials: HashMap<&str, (&Value, &Value)> = model.project.types.iter().filter_map(|n| {
+        let attributes = n["attributes"].as_object()?;
+        attributes.get(bim_library::ifcx::MATERIAL)?;
+        Some((attributes.get("bsi::ifc::prop::Name")?.as_str()?, (attributes.get("bsi::ifc::material")?, n.get("path")?)))
+    }).collect();
+    let types: std::collections::HashSet<&str> = model.project.types.iter().filter_map(|n| n["path"].as_str()).collect();
+    let mut clouds: HashMap<&str, usize> = HashMap::new();
     for (li, layer) in model.layers.iter().enumerate() {
         if layer.points {
-            let path = uuid(&format!("{file_name}/cloud/{li}"));
-            let positions: Vec<[f32; 3]> = layer.positions.chunks_exact(3).map(|p| [p[0], p[1], p[2]]).collect();
-            let mut cloud = json!({"positions": positions});
-            if let Some(colors) = &layer.colors {
-                let colors: Vec<[f32; 3]> = colors.iter().map(|c| [c[0], c[1], c[2]].map(|v| v as f32 / 255.0)).collect();
-                cloud["colors"] = json!(colors);
+            // (the reader calls it a point cloud before its name)
+            let name = layer.name.strip_prefix("Point cloud: ").unwrap_or(&layer.name);
+            let nth = clouds.entry(name).and_modify(|n| *n += 1).or_insert(1);
+            let path = uuid(&format!("{file_name}/cloud/{name}/{nth}"));
+            let points = layer.positions.chunks_exact(3).map(|p| [p[0], p[1], p[2]]).collect();
+            // one colour all over is that of the node
+            let mut colours = layer.colors.clone().unwrap_or_default();
+            let mut colour = layer.color.map(f64::from);
+            if colours.windows(2).all(|w| w[0] == w[1]) {
+                colour = colours.first().map_or(colour, |c| [c[0], c[1], c[2]].map(|v| f64::from(v) / 255.0));
+                colours.clear();
             }
-            data.push(json!({"path": path, "attributes": {"bsi::ifc::prop::Name": layer.name, "points::array": cloud}}));
-            add_child(&mut building_children, layer.name.clone(), path);
+            let cloud = meshes.keep_mesh(MeshData { form: Form::Cloud, points, indices: Vec::new(), colours });
+            data.push(json!({"path": path, "attributes": {"bsi::ifc::prop::Name": name, "o3v::layer": {"name": name, "hidden": layer.hidden}, "bsi::ifc::presentation::diffuseColor": colour.map(tone), "points::array": cloud}}));
+            add_child(&mut building_children, name.to_string(), path);
             continue;
         }
-        // an element per range; a layer without elements is one element
-        let whole = [(u64::MAX, 0u32, layer.indices.len() as u32)];
-        let ranges: &[(u64, u32, u32)] = if layer.elements.is_empty() { &whole } else { &layer.elements };
-        for &(id, first, count) in ranges {
+        // an element per range; a layer without elements is one element, and so is what is of no
+        // element in a layer that has them
+        let mut curves = if layer.lines.is_empty() { HashMap::new() } else { curves_of(layer) };
+        let rest = loose(model, layer);
+        if rest.len() > 1 {
+            drawn.insert((li, u64::MAX), rest.iter().map(|r| (li, r.0, r.1)).collect());
+        }
+        let mut elements: Vec<(u64, u32, u32)> = if layer.elements.is_empty() { vec![(u64::MAX, 0, layer.indices.len() as u32)] } else { layer.elements.clone() };
+        elements.extend(rest.first().map(|r| (u64::MAX, r.0, r.1)));
+        // those of curves alone
+        let mut of_curves: Vec<u64> = Vec::new();
+        if !curves.is_empty() {
+            let solid: std::collections::HashSet<u64> = elements.iter().map(|e| e.0).collect();
+            of_curves.extend(curves.keys().filter(|id| !solid.contains(id)));
+            of_curves.sort_unstable();
+        }
+        elements.extend(of_curves.into_iter().map(|id| (id, 0, 0)));
+        for (id, first, count) in elements {
             let Some(indices) = layer.indices.get(first as usize..(first + count) as usize) else { continue };
             let own = [(li, first, count)];
-            let ranges: &[(usize, u32, u32)] = drawn.get(&id).map_or(&own, Vec::as_slice);
+            let ranges: &[(usize, u32, u32)] = drawn.get(&(EVERY, id)).or_else(|| drawn.get(&(li, id))).map_or(&own, Vec::as_slice);
             if ranges[0] != own[0] {
                 continue;
             }
-            let one = (ranges.len() > 1).then(|| crate::model::Layer { name: super::ifc::whole_layer(&layer.name).to_string(), color: layer.color, hidden: layer.hidden, ..joined(model, ranges) });
+            let one = (ranges.len() > 1).then(|| crate::model::Layer {
+                name: if ranges.iter().all(|r| r.0 == li) { layer.name.clone() } else { super::ifc::whole_layer(&layer.name).to_string() },
+                color: layer.color,
+                hidden: layer.hidden,
+                ..joined(model, ranges)
+            });
             let (layer, indices) = one.as_ref().map_or((layer, indices), |one| (one, &one.indices[..]));
             let mut props = if id == u64::MAX { Vec::new() } else { model.element_props(id) };
             // the levels of a pile or a zone against NAP too, where the project says its zero lies
@@ -523,22 +698,28 @@ pub(super) fn graph(model: &Model, document: &Document, file_name: &str, stable:
             let name = prop("Name").or(prop("name")).map(str::to_string).unwrap_or_else(|| layer.name.clone());
             // its own vertices, numbered from 0, and its lowest point
             let (points, faces, colour, colours) = mesh_of(layer, indices);
-            if points.is_empty() {
+            let curve = curves.remove(&id);
+            if points.is_empty() && curve.is_none() {
                 continue;
             }
-            let base = points.iter().map(|p| p[2]).fold(f32::INFINITY, f32::min) as f64;
+            let colour = colour.or_else(|| curve.as_ref().filter(|_| points.is_empty()).map(|c| c.colours[0].map(|v| f64::from(v) / 255.0)));
+            let base = points.iter().chain(curve.iter().flat_map(|c| &c.points)).map(|p| p[2]).fold(f32::INFINITY, f32::min) as f64;
             // its storey: the level it names, else the highest at or below its lowest point
             let storey = prop("Id").or_else(|| prop("ExpressId")).and_then(|id| model.project.spatial_containment.get(id))
                 .and_then(|path| levels.iter().position(|level| &level.path == path))
                 .or_else(|| prop("level").and_then(|l| levels.iter().position(|level| level.name == l)))
                 .or_else(|| levels.iter().rposition(|level| level.elevation <= base + 0.01));
-            let lift = storey.map_or(0.0, |s| levels[s].elevation) as f32;
-            let lifted = |points: Vec<[f32; 3]>| -> Vec<[f32; 3]> { points.into_iter().map(|p| [p[0], p[1], p[2] - lift]).collect() };
-            let rgba = colour.unwrap_or([layer.color[0] as f64, layer.color[1] as f64, layer.color[2] as f64, 1.0]);
+            let lift = storey.map_or(0.0, |s| levels[s].elevation);
+            let lifted = |points: Vec<[f32; 3]>| -> Vec<[f32; 3]> { points.into_iter().map(|p| [p[0], p[1], lowered(p[2], lift)]).collect() };
+            let rgba = colour.unwrap_or([layer.color[0] as f64, layer.color[1] as f64, layer.color[2] as f64, 1.0]).map(tone);
             let mut attributes = Map::new();
             attributes.insert("bsi::ifc::class".into(), class_value(&class));
             attributes.insert("bsi::ifc::prop::Name".into(), name.clone().into());
-            for (key, value) in props.iter().filter(|(k, _)| !OWN_KEYS.contains(&k.as_str()) && k != members::SWEEP) {
+            // its NL-SfB code as IFCX has it, not as a property; and what the reader made
+            // properties of is written as what it was
+            let code = prop(super::ifc::NLSFB).or(prop("nlsfb::class::code")).filter(|code| bim_library::nlsfb::valid(code));
+            let read = |k: &str| k.starts_with("o3v::layer::") || [ASSIGNED_MATERIALS, ELEMENT_TYPE].contains(&k) || (code.is_some() && k.starts_with("nlsfb::class::"));
+            for (key, value) in props.iter().filter(|(k, _)| !OWN_KEYS.contains(&k.as_str()) && k != members::SWEEP && !read(k)) {
                 attributes.insert(format!("bsi::ifc::prop::{key}"), property_value(key, value));
             }
             if let Some(said) = model.project.phased.get(&id) {
@@ -561,8 +742,7 @@ pub(super) fn graph(model: &Model, document: &Document, file_name: &str, stable:
                 let name = layer.name.strip_prefix(&format!("{source} / ")).unwrap_or(&layer.name);
                 attributes.entry("bsi::ifc::prop::SourceLayer").or_insert_with(|| Value::from(name));
             }
-            // its NL-SfB code as IFCX has it, not as a property
-            if let Some(code) = prop(super::ifc::NLSFB).filter(|code| bim_library::nlsfb::valid(code)) {
+            if let Some(code) = code {
                 attributes.insert(bim_library::nlsfb::CLASS.into(), bim_library::nlsfb::class_value(code));
             }
             if let Some(definition) = prop(DEFINITION).and_then(|d| serde_json::from_str::<Value>(d).ok()) {
@@ -571,6 +751,15 @@ pub(super) fn graph(model: &Model, document: &Document, file_name: &str, stable:
                 if let Some((path, set, materials)) = layer_set {
                     layer_sets.insert(path, set);
                     layer_materials.extend(materials);
+                }
+                // what it is made of and its type, as the shared schema has them, where the
+                // library in the file holds these
+                if let Some((class, path)) = prop("Material").and_then(|name| materials.get(name)) {
+                    attributes.insert("bsi::ifc::material".into(), (*class).clone());
+                    attributes.insert(ASSIGNED_MATERIALS.into(), json!([path]));
+                }
+                if let Some(path) = type_path(&definition).filter(|path| types.contains(path.as_str())) {
+                    attributes.insert(ELEMENT_TYPE.into(), path.into());
                 }
                 attributes.insert(MODEL_ELEMENT.into(), definition);
             }
@@ -598,13 +787,13 @@ pub(super) fn graph(model: &Model, document: &Document, file_name: &str, stable:
                 if points.is_empty() {
                     continue;
                 }
-                let rgba = colour.unwrap_or(rgba);
+                let rgba = colour.unwrap_or(rgba).map(tone);
                 let unit = if stable { uuid(&format!("{file_name}/element/{id}/assembly/{}", a.number)) } else { uuid(&format!("{path}/assembly/{}", a.number)) };
                 let mut node = json!({"path": unit, "attributes": {
                     "bsi::ifc::class": class_value("IfcElementAssembly"),
                     "bsi::ifc::prop::Name": a.mark,
                     "bsi::ifc::prop::Unit": format!("{} / {}", a.number, a.of),
-                    "bsi::ifc::prop::Length": property_value("Length", &format!("{:.3} m", a.length)),
+                    "bsi::ifc::prop::Length": property_value("Length", &crate::document::metres_text(a.length, 3)),
                     "bsi::ifc::prop::Parts": a.parts.to_string(),
                     "bsi::ifc::presentation::diffuseColor": [rgba[0], rgba[1], rgba[2]],
                 }});
@@ -616,10 +805,16 @@ pub(super) fn graph(model: &Model, document: &Document, file_name: &str, stable:
                 data.push(node);
                 units.insert(a.mark.clone(), unit.into());
             }
+            if let Some(MeshData { form, points, indices, mut colours }) = curve {
+                if colours.windows(2).all(|w| w[0] == w[1]) {
+                    colours.clear();
+                }
+                attributes.insert(CURVES.into(), meshes.keep_mesh(MeshData { form, points: lifted(points), indices, colours }));
+            }
             if units.is_empty() {
                 if share {
                     shapes.keep(data.len(), lifted(points), faces, colours);
-                } else {
+                } else if !points.is_empty() {
                     attributes.insert("usd::usdgeom::mesh".into(), meshes.keep(lifted(points), faces, colours));
                 }
                 data.push(json!({"path": path, "attributes": attributes}));
@@ -631,6 +826,17 @@ pub(super) fn graph(model: &Model, document: &Document, file_name: &str, stable:
                 Some(s) => add_child(&mut storey_children[s], label, path),
                 None => add_child(&mut building_children, label, path),
             }
+        }
+    }
+    // what the modelled project holds and shows nothing of: its definition alone
+    for e in &model.project.undrawn {
+        let Ok(definition) = serde_json::from_str::<Value>(&e.definition) else { continue };
+        let path = if stable { stable_element_path(file_name, e.id) } else { e.path.clone() };
+        data.push(json!({"path": path, "attributes": {"bsi::ifc::class": class_value(e.class), "bsi::ifc::prop::Name": e.name, MODEL_ELEMENT: definition}}));
+        let label = format!("{} #{}", e.name, e.id);
+        match levels.iter().position(|l| Some(&l.path) == e.level.as_ref()) {
+            Some(s) => add_child(&mut storey_children[s], label, path),
+            None => add_child(&mut building_children, label, path),
         }
     }
 
@@ -680,9 +886,8 @@ pub(super) fn graph(model: &Model, document: &Document, file_name: &str, stable:
         add_child(&mut project_children,name,path);
     }
     let base = levels.iter().map(|l| l.elevation).reduce(f64::min).unwrap_or_default() as f32;
-    for (i, grid) in model.project.grids.iter().enumerate() {
+    for grid in &model.project.grids {
         let z_offsets = [grid.a, grid.b].map(|p| (f64::from(p[2] - base) * 1e4).round() / 1e4);
-        let path = uuid(&format!("{file_name}/grid/{i}"));
         // to a tenth of a millimetre: the scene keeps them in single precision
         let end = |p: [f32; 3]| json!([(f64::from(p[0]) * 1e4).round() / 1e4, (f64::from(p[1]) * 1e4).round() / 1e4]);
         let mut key = format!("Grid {}", grid.name);
@@ -691,6 +896,9 @@ pub(super) fn graph(model: &Model, document: &Document, file_name: &str, stable:
             n += 1;
             key = format!("Grid {} ({n})", grid.name);
         }
+        // named by what it is called, not by its place among them: one that goes or comes in
+        // between leaves the others as they are
+        let path = uuid(&format!("{file_name}/{key}"));
         project_children.insert(key, path.clone().into());
         let mut definition = json!({"name": grid.name, "start": end(grid.a), "end": end(grid.b), "z_offsets": z_offsets});
         if grid.rise != 0.0 {
@@ -698,6 +906,9 @@ pub(super) fn graph(model: &Model, document: &Document, file_name: &str, stable:
         }
         if grid.bare != [false; 2] {
             definition["bare"] = json!(grid.bare);
+        }
+        if model.project.modelled_grids.iter().any(|g| g.locked && g.name == grid.name) {
+            definition["locked"] = true.into();
         }
         data.push(json!({"path": path, "attributes": {"bsi::ifc::class": class_value("IfcGridAxis"), "bsi::ifc::prop::Name": grid.name, GRID: definition}}));
     }
@@ -716,7 +927,15 @@ pub(super) fn graph(model: &Model, document: &Document, file_name: &str, stable:
     let bare: Vec<Value> = layer_materials.into_iter().map(|key| (bim_library::ifcx::material_path(&key), key)).filter(|(path, _)| !held.contains(path.as_str())).map(|(path, key)| json!({"path": path, "attributes": {"bsi::ifc::prop::Name": key, bim_library::ifcx::MATERIAL: {"name": key}}})).collect();
     data.extend(bare);
     data.push(json!({"path": project, "children": project_children, "attributes": {"bsi::ifc::class": class_value("IfcProject"), "bsi::ifc::prop::Name": stem}}));
-    data.extend(document.ifcx_drawing_nodes_with(&|set| hidden_paths(model, file_name, set, stable)));
+    let grids = model.project.modelled_grid_names();
+    let first = std::cell::OnceCell::new();
+    let labelled = |read: &crate::document::ReadElement, id: u64| -> Option<String> {
+        // (the layer each element is on first)
+        let first: &HashMap<u64, usize> = first.get_or_init(|| model.layers.iter().enumerate().rev().filter(|(_, l)| !l.points).flat_map(|(li, l)| l.elements.iter().map(move |e| (e.0, li))).collect());
+        let layer = *first.get(&id).filter(|_| model.element_key(id).source == read.source)?;
+        Some(node_path(&paths, file_name, layer, id, stable))
+    };
+    data.extend(document.ifcx_drawing_nodes_of(&crate::document::DrawingsWritten { hidden: &|set| hidden_paths(model, file_name, set, stable), grids: &grids, element: &labelled }));
 
     json!({
         "header": {
@@ -746,18 +965,34 @@ fn element_nodes(model: &Model, file_name: &str, stable: bool) -> Vec<(UnitKey, 
             if one_file {
                 nodes.push((UnitKey::LayerRest { model: 0, layer: li as u32 }, node_path(&paths, file_name, li, u64::MAX, stable)));
             }
-            continue;
         }
         let mut seen = std::collections::HashSet::new();
-        for &(id, _, _) in layer.elements.iter().filter(|e| seen.insert(e.0)) {
+        for &(id, _, _) in layer.elements.iter().chain(&layer.line_elements).filter(|e| seen.insert(e.0)) {
             // (a modelled element is written once, where it is drawn first)
             if made_here(model, id) && !whole.insert(id) {
                 continue;
             }
             nodes.push((UnitKey::Element(model.element_key(id)), node_path(&paths, file_name, li, id, stable)));
         }
+        if one_file && !loose(model, layer).is_empty() {
+            nodes.push((UnitKey::LayerRest { model: 0, layer: li as u32 }, node_path(&paths, file_name, li, u64::MAX, stable)));
+        }
     }
     nodes
+}
+
+/// The elements of a model read from an IFCX file by the path of their node (their `Id`); one
+/// drawn on several layers by the first.
+pub fn elements_by_path(model: &Model) -> HashMap<String, u64> {
+    let ids = model.layers.iter().flat_map(|l| l.elements.iter().map(|e| e.0));
+    let mut out = HashMap::new();
+    for id in ids {
+        let path = model.props.get(&id).and_then(|json| serde_json::from_str::<Value>(json).ok()).and_then(|p| Some(p.get("Id")?.as_str()?.to_string()));
+        if let Some(path) = path {
+            out.entry(path).or_insert(id);
+        }
+    }
+    out
 }
 
 /// The attribute a view's node gets for the elements it hides: the paths of their nodes in the
@@ -879,7 +1114,7 @@ mod tests {
     #[test]
     fn a_point_is_written_as_its_shortest_number_and_read_back_the_same() {
         let points = [[-0.26_f32, 30.4452229, 11.1623173], [1.0e-7, -1234.5678, 0.1], [f32::MIN_POSITIVE, 3.0, 16_777_215.0]];
-        let mesh = MeshData { points: points.to_vec(), indices: vec![0, 1, 2], colours: vec![[1, 2, 3, 255], [1, 2, 3, 255], [4, 5, 6, 255]] };
+        let mesh = MeshData { form: Form::Mesh, points: points.to_vec(), indices: vec![0, 1, 2], colours: vec![[1, 2, 3, 255], [1, 2, 3, 255], [4, 5, 6, 255]] };
         let written = serde_json::to_string(&mesh).unwrap();
         let text = mesh.value().to_string();
         assert_eq!(written, text, "written as its value is");
@@ -999,6 +1234,182 @@ mod tests {
         let mut bytes = Vec::new();
         write(model, document, name, &mut bytes).unwrap();
         bytes
+    }
+
+    /// The nodes of a file by path, and the order they stand in.
+    fn by_path(file: &Value) -> (std::collections::BTreeMap<&str, &Value>, Vec<&str>) {
+        let nodes = file["data"].as_array().unwrap();
+        (nodes.iter().map(|n| (n["path"].as_str().unwrap(), n)).collect(), nodes.iter().map(|n| n["path"].as_str().unwrap()).collect())
+    }
+
+    /// A project with what other files give: an element in two stretches of its layer, triangles
+    /// of no element beside elements, a classification, and point clouds, one in one colour.
+    fn mixed() -> Model {
+        let mut walls = house().layers[0].clone();
+        walls.color = [0.8, 0.4, 0.2];
+        // (the second storey stands at 3.1 m)
+        for z in walls.positions[24..].iter_mut().skip(2).step_by(3) {
+            *z = if *z < 4.0 { 3.1 } else { 6.05 };
+        }
+        walls.props = vec![
+            (10, json!({"Name": "Ground walls", "IfcType": "IfcWall", "level": "00", super::super::ifc::NLSFB: "21.21"}).to_string()),
+            (20, r#"{"Name":"First walls","category":"Walls"}"#.into()),
+        ];
+        let corner = |k: usize| [k as f32 * 2.0, 0.1, 0.0, k as f32 * 2.0 + 1.0, 0.1, 0.0, k as f32 * 2.0, 1.1, 0.0];
+        let slabs = Layer {
+            name: "Slabs".into(),
+            color: [0.6, 0.6, 0.6],
+            positions: (0..4).flat_map(corner).collect(),
+            indices: (0..12).collect(),
+            elements: vec![(30, 0, 3), (40, 3, 3), (30, 6, 3)],
+            props: vec![(30, r#"{"Name":"Slab","IfcType":"IfcSlab"}"#.into()), (40, r#"{"Name":"Other slab","IfcType":"IfcSlab"}"#.into())],
+            ..Layer::default()
+        };
+        let scan = |name: &str, colors: Vec<[u8; 4]>| Layer { name: name.into(), color: [0.2, 0.2, 0.2], points: true, positions: vec![1.0, 2.0, 0.123, 3.5, 2.0, 1.0, 4.0, 4.0, 4.0], colors: Some(colors), ..Layer::default() };
+        let clouds = [scan("Scan", vec![[10, 20, 30, 255], [11, 21, 31, 255], [250, 130, 1, 255]]), scan("Trees", vec![[51, 102, 0, 255]; 3])];
+        let mut model = Model::new(PathBuf::from("house.rvt"), "Revit", [walls, slabs].into_iter().chain(clouds).collect());
+        model.project.levels = vec![("00".into(), 0.0), ("01".into(), 3.1)];
+        model
+    }
+
+    #[test]
+    fn what_was_read_is_written_again_as_it_was() {
+        let model = mixed();
+        let first = write_value(&model, &Document::from_model(&model), "house.ifcx", false);
+        let slabs = first["data"].as_array().unwrap().iter().filter(|n| n["attributes"]["bsi::ifc::prop::Name"] == "Slab").count();
+        assert_eq!(slabs, 1, "one element is one node, however many stretches it has");
+        let mut read = reopen(first.to_string().into_bytes());
+        assert_eq!((read.triangle_count(), read.point_count()), (model.triangle_count(), model.point_count()), "with the triangles of no element");
+        assert_eq!(read.layers.iter().filter(|l| l.points).map(|l| l.colors.clone().unwrap()).collect::<Vec<_>>(), model.layers.iter().filter(|l| l.points).map(|l| l.colors.clone().unwrap()).collect::<Vec<_>>());
+        for turn in ["second", "third"] {
+            let again = write_value(&read, &Document::from_model(&read), "house.ifcx", false);
+            let ((was, _), (now, _)) = (by_path(&first), by_path(&again));
+            assert_eq!(now.keys().collect::<Vec<_>>(), was.keys().collect::<Vec<_>>(), "the same nodes the {turn} time");
+            for (path, node) in &was {
+                assert_eq!(now[path]["attributes"], node["attributes"], "{turn} time");
+            }
+            read = reopen(again.to_string().into_bytes());
+        }
+    }
+
+    #[test]
+    fn the_curves_of_a_model_are_in_its_file() {
+        let layer = Layer {
+            name: "Lines".into(),
+            positions: vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 5.0, 5.0, 0.0, 6.0, 5.0, 0.0],
+            lines: vec![0, 1, 1, 2, 3, 4, 0, 3],
+            line_elements: vec![(5, 0, 4), (6, 4, 2)],
+            props: vec![(5, r#"{"Name":"Bend","IfcType":"IfcAnnotation"}"#.into())],
+            ..Layer::default()
+        };
+        let model = Model::new(PathBuf::from("lines.dxf"), "DXF", vec![layer]);
+        let file = write_value(&model, &Document::from_model(&model), "lines.ifcx", false);
+        let curves: Vec<(&Value, &Value)> = file["data"].as_array().unwrap().iter().filter_map(|n| Some((&n["attributes"]["bsi::ifc::prop::Name"], n["attributes"].get(CURVES)?))).collect();
+        // (the last segment is of no element)
+        assert_eq!(curves.len(), 3, "{curves:?}");
+        assert!(curves.contains(&(&json!("Bend"), &json!({"points": [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0]]}))), "{curves:?}");
+        // several curves of one element say how many points each has, and are written as their value is
+        let mut two = curves_of(&Layer { line_elements: vec![(5, 0, 8)], ..model.layers[0].clone() });
+        let two = two.remove(&5).unwrap();
+        let text = serde_json::to_string(&two).unwrap();
+        assert!(text.contains(r#""curveVertexCounts":[3,2,2]"#), "{text}");
+        assert_eq!(text, two.value().to_string());
+    }
+
+    #[test]
+    fn a_height_in_a_storey_has_few_digits_and_is_where_it_was() {
+        assert_eq!((lowered(5.8, 3.0), lowered(3.1, 3.1), lowered(-2.0, 0.0)), (2.8, 0.0, -2.0));
+        let (lift, mut digits) = (3.1, 0);
+        for k in 0..5000 {
+            let z = ((f64::from(k) * 0.0137 - 9.0) * 1e4).round() as f32 / 1e4;
+            let low = lowered(z, lift);
+            // as a reader has it: the number as it is written, and the storey's height on it
+            let read = (low.to_string().parse::<f64>().unwrap() + lift) as f32;
+            assert!((read - z).abs() <= f32::EPSILON * z.abs().max(1.0), "{z} came back as {read}");
+            digits += low.to_string().len();
+        }
+        assert!(digits < 5000 * 8, "{digits} characters for 5000 heights");
+    }
+
+    #[test]
+    fn a_label_on_an_element_that_was_read_finds_it_again() {
+        let model = house();
+        let mut document = Document::from_model(&model);
+        let plan = document.add_plan(&document.levels()[0].path.clone()).unwrap();
+        for id in [20, 10] {
+            assert!(document.add_read_label(&plan, id, crate::document::ReadElement { model: model.file_name(), source: model.element_key(id).source }, "Mark"));
+        }
+        let back = reopen(saved(&model, &document, "other name.ifcx"));
+        let again = Document::from_model(&back);
+        let labels = again.view_labels(&plan);
+        let on: Vec<String> = labels.iter().map(|l| back.element_props(l.element).into_iter().find(|(k, _)| k == "Name").map(|(_, v)| v).unwrap_or_default()).collect();
+        assert_eq!(on, ["First walls", "Ground walls"]);
+        for label in labels {
+            let read = label.read.as_ref().unwrap();
+            assert_eq!((read.model.as_str(), read.source), (back.file_name().as_str(), back.element_key(label.element).source), "as the file that is open names it");
+        }
+    }
+
+    /// `house` with these grid lines, `locked` those of them that are.
+    fn with_grids(names: &[&str], locked: &str) -> Model {
+        let mut model = house();
+        let line = |name: &str| {
+            let x = name.bytes().map(f64::from).sum::<f64>() / 10.0;
+            serde_json::from_value::<bim_core::GridDef>(json!({"name": name, "start": [x, 0.0], "end": [x, 9.0], "locked": name == locked})).unwrap()
+        };
+        model.project.modelled_grids = names.iter().map(|n| line(n)).collect();
+        model.project.grids = model.project.modelled_grids.iter().map(|g| crate::model::GridLine { name: g.name.clone(), a: [g.start.x as f32, 0.0, 0.0], b: [g.end.x as f32, 9.0, 0.0], rise: 0.0, bare: [false; 2] }).collect();
+        model
+    }
+
+    #[test]
+    fn a_grid_line_keeps_its_node_when_others_come_and_go_and_says_it_is_locked() {
+        let grids = |model: &Model| -> std::collections::BTreeMap<String, Value> {
+            let file = write_value(model, &Document::from_model(model), "house.ifcx", false);
+            file["data"].as_array().unwrap().iter().filter(|n| n["attributes"].get(GRID).is_some()).map(|n| (n["path"].as_str().unwrap().to_string(), n["attributes"].clone())).collect()
+        };
+        let (few, more) = (grids(&with_grids(&["1", "3"], "3")), grids(&with_grids(&["0", "1", "2", "3"], "3")));
+        assert_eq!((few.len(), more.len()), (2, 4));
+        for (path, line) in &few {
+            assert_eq!(more.get(path), Some(line), "the same node, with the same in it");
+        }
+        let locked: Vec<&Value> = few.values().filter(|a| a[GRID]["locked"] == true).map(|a| &a[GRID]["name"]).collect();
+        assert_eq!(locked, ["3"]);
+        let file = write_value(&with_grids(&["1", "3"], "3"), &Document::default(), "house.ifcx", false);
+        let read = reopen(file.to_string().into_bytes());
+        let lines: Vec<bim_core::GridDef> = read.project.elements.iter().filter_map(|d| serde_json::from_value(d.get(GRID)?.clone()).ok()).collect();
+        assert_eq!(lines.iter().map(|g| (g.name.as_str(), g.locked)).collect::<Vec<_>>(), [("1", false), ("3", true)]);
+    }
+
+    #[test]
+    fn an_element_that_shows_nothing_is_in_the_file() {
+        let mut model = house();
+        let level = Document::from_model(&model).levels()[1].path.clone();
+        let definition = json!([{"id": 77, "name": "Wall 7"}]);
+        model.project.undrawn.push(crate::model::Undrawn { id: 77, path: "seventy-seven".into(), name: "Wall 7".into(), class: "IfcWall", level: Some(level.clone()), definition: definition.to_string() });
+        let file = write_value(&model, &Document::from_model(&model), "house.ifcx", false);
+        let (nodes, _) = by_path(&file);
+        assert_eq!(nodes["seventy-seven"]["attributes"][MODEL_ELEMENT], definition);
+        assert_eq!(nodes[level.as_str()]["children"]["Wall 7 #77"], "seventy-seven");
+        let read = reopen(file.to_string().into_bytes());
+        assert!(read.project.elements.contains(&definition[0]), "{:?}", read.project.elements);
+        assert_eq!(read.project.authored_paths[&77], "seventy-seven");
+    }
+
+    #[test]
+    fn the_same_project_is_written_the_same_and_a_small_change_changes_one_node() {
+        let model = mixed();
+        let document = Document::from_model(&model);
+        let write = |model: &Model| write_value(model, &document, "house.ifcx", false);
+        let first = write(&model);
+        assert_eq!(first["data"].to_string(), write(&model)["data"].to_string(), "twice the same project");
+        let mut changed = mixed();
+        changed.props.insert(20, r#"{"Name":"First walls","category":"Walls","FireRating":"R90"}"#.into());
+        let second = write(&changed);
+        let ((was, order), (now, after)) = (by_path(&first), by_path(&second));
+        assert_eq!(order, after, "in the same order");
+        let differ: Vec<&Value> = was.iter().filter(|(path, node)| now[*path] != **node).map(|(_, node)| &node["attributes"]["bsi::ifc::prop::Name"]).collect();
+        assert_eq!(differ, ["First walls"]);
     }
 
     #[test]
@@ -1331,6 +1742,29 @@ mod tests {
             let plain = saved(&modelled_model(&[wall(1, (0.0, 0.0), (5.0, 0.0), 3.0)]));
             assert_eq!(nodes_with(&plain, WALL_DEFINITION).len(), 1);
             assert!(nodes_with(&plain, MATERIAL_LAYERS).is_empty() && nodes_with(&plain, LAYER_SET_USAGE).is_empty());
+        }
+
+        #[test]
+        fn a_modelled_element_names_its_material_and_its_type_as_the_shared_schema_does() {
+            use bim_library::ifcx::{buildup_path, material_path, MATERIAL};
+            let wall = layered_wall(1, "cavity");
+            let mut model = modelled_model(std::slice::from_ref(&wall));
+            let mut props: Value = serde_json::from_str(&model.props[&1]).unwrap();
+            props["Material"] = "Concrete".into();
+            model.props.insert(1, props.to_string());
+            // without the library in the file there is nothing to name
+            let attributes = |model: &Model| wall_node(&saved(model))["attributes"].clone();
+            assert!(["bsi::ifc::material", ASSIGNED_MATERIALS, ELEMENT_TYPE].iter().all(|k| attributes(&model).get(k).is_none()));
+            let class = json!({"code": "concrete", "uri": "urn:openaec:material:concrete"});
+            model.project.types = vec![
+                json!({"path": material_path("concrete"), "attributes": {MATERIAL: {"name": "Concrete"}, "bsi::ifc::material": class, "bsi::ifc::prop::Name": "Concrete"}}),
+                json!({"path": buildup_path("cavity"), "attributes": {"bsi::ifc::prop::Name": "Cavity wall"}}),
+            ];
+            let said = attributes(&model);
+            assert_eq!(said["bsi::ifc::material"], class);
+            assert_eq!(said[ASSIGNED_MATERIALS], json!([material_path("concrete")]));
+            assert_eq!(said[ELEMENT_TYPE], json!(buildup_path("cavity")));
+            assert_eq!(said["bsi::ifc::prop::Material"], "Concrete", "and what every reader knew before");
         }
 
         #[test]

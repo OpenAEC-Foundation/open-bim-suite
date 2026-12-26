@@ -125,17 +125,17 @@ impl Document {
             .iter()
             .filter(|(_, z)| z.is_finite())
             .map(|(name, z)| {
-                let elevation = micrometres(*z as f64);
+                let elevation = as_written(*z);
                 // the path the file names the level by, so its elements and plans still find it
                 let named = model.project.level_paths.iter().find(|(n, _)| n == name).map(|(_, path)| path.clone());
-                Level { path: named.unwrap_or_else(|| uuid(&format!("level/{name}/{elevation}"))), name: name.clone(), elevation, added: false, area: None }
+                Level { path: named.unwrap_or_else(|| uuid(&format!("level/{name}/{}", micrometres(f64::from(*z))))), name: name.clone(), elevation, added: false, area: None }
             })
             .collect();
         let branches = &model.project.level_branches;
         if !branches.is_empty() {
-            levels.retain(|l| !branches.values().any(|b| b.name == l.name && micrometres(b.elevation as f64) == l.elevation));
+            levels.retain(|l| !branches.values().any(|b| b.name == l.name && as_written(b.elevation) == l.elevation));
             levels.extend(branches.iter().map(|(path,b)| Level {
-                path: path.clone(), name:b.name.clone(), elevation:micrometres(b.elevation as f64), added:false, area: None,
+                path: path.clone(), name:b.name.clone(), elevation:as_written(b.elevation), added:false, area: None,
             }));
         }
         // Repeated storey references would traverse the same subtree twice on reopen.
@@ -160,7 +160,16 @@ impl Document {
         if let Some(height) = site.filter(|h| h.is_finite()) {
             self.reference_height = Some(micrometres(height));
         }
-        self.adopt_ifcx_with(&model.project.drawings, &|view| crate::export::ifcx::hidden_in(model, view));
+        let grids = model.project.modelled_grid_names();
+        let elements = std::cell::OnceCell::new();
+        let element = |path: &str| {
+            let elements = elements.get_or_init(|| crate::export::ifcx::elements_by_path(model));
+            let id = *elements.get(path)?;
+            let from = model.element_props(id).into_iter().find(|(k, _)| k == "SourceModel").map(|(_, v)| v);
+            Some((ReadElement { model: from.unwrap_or_else(|| model.file_name()), source: model.element_key(id).source }, id))
+        };
+        let hidden = |view: &Value| crate::export::ifcx::hidden_in(model, view);
+        self.adopt_ifcx_of(&model.project.drawings, &DrawingsRead { hidden: &hidden, grids: &grids, element: &element });
         self.retext_level_marks(true);
     }
 
@@ -175,11 +184,39 @@ pub fn typed_number(text: &str) -> Option<f64> {
     text.trim().replace(',', ".").parse::<f64>().ok().filter(|v| v.is_finite())
 }
 
+/// A number with exactly `decimals` decimals, a half away from zero (12.5 is 13, as a person
+/// rounds it); never `-0`.
+pub fn fixed_number(v: impl Into<f64>, decimals: usize) -> String {
+    let v = v.into();
+    let scale = 10f64.powi(decimals as i32);
+    let rounded = (v * scale).round() / scale;
+    // (what is too large to scale has no decimals to round; `+ 0.0` makes a zero of a `-0`)
+    format!("{:.decimals$}", if rounded.is_finite() { rounded } else { v } + 0.0)
+}
+
+/// A written number without the zeros it does not need behind its point.
+pub fn without_zeros(figure: &str) -> &str {
+    if figure.contains('.') { figure.trim_end_matches('0').trim_end_matches('.') } else { figure }
+}
+
 /// A number with at most `decimals` decimals and no trailing zeros; never `-0`.
 pub fn short_number(v: f64, decimals: usize) -> String {
-    let s = format!("{v:.decimals$}");
-    let s = if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.') } else { &s };
-    if s == "-0" { "0".to_string() } else { s.to_string() }
+    without_zeros(&fixed_number(v, decimals)).to_string()
+}
+
+/// A length in metres with its unit: `2.50 m`.
+pub fn metres_text(metres: impl Into<f64>, decimals: usize) -> String {
+    format!("{} m", fixed_number(metres, decimals))
+}
+
+/// A length in metres as millimetres with their unit: `2500 mm`.
+pub fn millimetres_text(metres: impl Into<f64>, decimals: usize) -> String {
+    format!("{} mm", fixed_number(metres.into() * 1000.0, decimals))
+}
+
+/// A length in metres as a figure in millimetres, with a decimal where there is one: `12.5`.
+pub fn short_mm(metres: f64) -> String {
+    short_number(metres * 1000.0, 1)
 }
 
 /// An elevation as the user types it: metres, a comma or a point, an optional `m`; or
@@ -199,7 +236,7 @@ pub fn shown_mm(value: &str) -> String {
         return typed.to_string();
     }
     match value.trim().parse::<f64>() {
-        Ok(v) => format!("{}", (v * 10_000.0).round() / 10.0 + 0.0),
+        Ok(v) => short_mm(v),
         Err(_) => value.to_string(),
     }
 }
@@ -215,16 +252,15 @@ fn same_name(a: &str, b: &str) -> bool {
     a.trim().to_lowercase() == b.trim().to_lowercase()
 }
 
-/// Rounded to micrometres: an f32 elevation of a loader reads as the value it was written as.
+/// The elevation a loader read in single precision, as the number it was written as: 23.47, where
+/// the single itself is 23.469999.
+fn as_written(z: f32) -> f64 {
+    micrometres(z.to_string().parse().unwrap_or(f64::from(z)))
+}
+
+/// Rounded to micrometres.
 fn micrometres(z: f64) -> f64 {
     (z * 1e6).round() / 1e6
 }
 
-/// A UUID (version 8, RFC 9562) derived from `seed`: the same seed gives the same path.
-pub fn uuid(seed: &str) -> String {
-    let fnv = |offset: u64| seed.bytes().fold(offset, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3));
-    let (hi, lo) = (fnv(0xcbf2_9ce4_8422_2325), fnv(0x84222325_cbf29ce4));
-    let hi = (hi & !0xf000) | 0x8000; // version 8
-    let lo = (lo & !(0b11 << 62)) | (0b10 << 62); // variant RFC 9562
-    format!("{:08x}-{:04x}-{:04x}-{:04x}-{:012x}", hi >> 32, (hi >> 16) & 0xffff, hi & 0xffff, lo >> 48, lo & 0xffff_ffff_ffff)
-}
+pub use bim_library::uuid;

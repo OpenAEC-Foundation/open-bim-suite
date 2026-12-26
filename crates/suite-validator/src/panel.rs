@@ -499,7 +499,7 @@ pub impl State {
         }
         let amounts: Vec<f32> = self.rules().map(|r| r.clashes.iter().map(|c| match c.kind { ClashKind::Hard => c.tolerance_mm, ClashKind::Clearance | ClashKind::Above | ClashKind::Free => c.clearance_mm, ClashKind::Sight => c.sight_m, ClashKind::Frame => c.frame_reach_mm, ClashKind::Measure | ClashKind::Must => 0.0 }).collect()).unwrap_or_default();
         // what is typed stays as typed while it says the same amount
-        let same = |typed: &String, amount: f32| typed.trim().replace(',', ".").parse::<f32>().ok() == Some(amount);
+        let same = |typed: &String, amount: f32| crate::document::typed_number(typed).map(|v| v as f32) == Some(amount);
         if amounts.len() != self.amounts.len() || !self.amounts.iter().zip(&amounts).all(|(t, a)| same(t, *a) || t.trim().is_empty() || t.ends_with(['.', ','])) {
             self.amounts = amounts.iter().map(|a| a.to_string()).collect();
         }
@@ -582,11 +582,6 @@ pub impl State {
         std::mem::take(&mut self.rerun)
     }
 
-    /// The model was only drawn again (its points recoloured): no new run.
-    fn same_model(&mut self) {
-        self.rerun = false;
-    }
-
     /// How many issues are not closed.
     fn open_issues(&self) -> usize {
         self.issues.topics.iter().filter(|t| !closed(&t.status)).count()
@@ -653,6 +648,38 @@ mod tests {
         // the pipe changed in name and place; the wall's new express id is no change
         assert_eq!(c.changed.len(), 1, "{c:?}");
         assert!(c.changed[0].2.contains("geometry") && c.changed[0].2.contains("Name"), "{c:?}");
+    }
+
+    #[test]
+    fn an_element_with_a_new_global_id_is_the_same_element_when_it_stands_where_it_stood() {
+        let old = two_blocks();
+        // the tool wrote the version anew: other GlobalIds, the pipe 10 cm further
+        let mut new = two_blocks();
+        new.path = PathBuf::from("house-2.ifc");
+        for id in [1, 2] {
+            let other = new.props[&id].replace("guid-", "other-");
+            new.props.insert(id, other);
+        }
+        for p in new.layers[0].positions.chunks_exact_mut(3).skip(8) {
+            p[0] += 0.1;
+        }
+        let c = compare_models(&Model::combine(&[Arc::new(old.clone()), Arc::new(new.clone())]), 0, 1);
+        assert_eq!((c.added.len(), c.removed.len()), (0, 0), "{c:?}");
+        assert_eq!(c.changed.iter().map(|x| (x.1.as_str(), x.2.as_str())).collect::<Vec<_>>(), [("E1 (IfcWall)", "GlobalId"), ("E2 (IfcPipeSegment)", "geometry, GlobalId")]);
+        // two metres further it is another, unless it has the number of the tool it was made in
+        for p in new.layers[0].positions.chunks_exact_mut(3).skip(8) {
+            p[0] += 2.0;
+        }
+        let both = Model::combine(&[Arc::new(old.clone()), Arc::new(new.clone())]);
+        let c = compare_models(&both, 0, 1);
+        assert_eq!((c.added.len(), c.removed.len(), c.changed.len()), (1, 1, 1), "{c:?}");
+        let mut old = old;
+        for of in [&mut old, &mut new] {
+            let tagged = of.props[&2].replace("\"Name\"", "\"Tag\":\"4711\",\"Name\"");
+            of.props.insert(2, tagged);
+        }
+        let c = compare_models(&Model::combine(&[Arc::new(old), Arc::new(new)]), 0, 1);
+        assert_eq!((c.added.len(), c.removed.len(), c.changed.len()), (0, 0, 2), "{c:?}");
     }
 
     fn row(rule: &str, a: u64, b: u64, at: [f32; 3]) -> ClashRow {
@@ -868,7 +895,8 @@ mod tests {
     #[test]
     fn a_field_reads_from_flat_properties() {
         let props = r#"{"IfcType":"IfcWall","Name":"W \"1\"","GlobalId":"0LV8Pid0X3IA3jJLVDPidY"}"#;
-        assert_eq!((field(props, "GlobalId"), field(props, "IfcType"), field(props, "Name"), field(props, "Tag")), (Some("0LV8Pid0X3IA3jJLVDPidY"), Some("IfcWall"), Some(r#"W \"1\""#), None));
+        let field = |key: &str| field(props, key).map(String::from);
+        assert_eq!((field("GlobalId").as_deref(), field("IfcType").as_deref(), field("Name").as_deref(), field("Tag")), (Some("0LV8Pid0X3IA3jJLVDPidY"), Some("IfcWall"), Some("W \"1\""), None));
     }
 
     #[test]

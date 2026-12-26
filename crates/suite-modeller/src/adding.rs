@@ -76,7 +76,7 @@ pub impl App {
             let width = dimension("width", settings.width)?;
             let depth = dimension("depth", settings.depth)?;
             let series=settings.kind.as_deref().and_then(|id|self.library.service_type(id))
-                .filter(|t|Some(t.carrier)==kind.carrier() && (t.section==bim_library::service::Section::Round)==kind.is_round(settings.round));
+                .filter(|t|kind.carriers().any(|c|c==t.carrier) && (t.section==bim_library::service::Section::Round)==kind.is_round(settings.round));
             let size=series.and_then(|t|t.sizes.iter().find(|s|(s.width-width).abs()<1e-6 && (kind.is_round(settings.round) || (s.height-depth).abs()<1e-6)));
             let profile = if kind.is_member() { ProfileDef::Rectangle { width, height:depth } } else { run_profile(series, kind, settings.round, width, depth, size.map(|s|s.wall)) };
             let line = LinearDef { start, end, profile, roll: 0.0, role: kind.service_role() };
@@ -493,6 +493,7 @@ pub impl App {
     /// ends that meet another linear element get one (see `bim_core::Model::update_joins`).
     fn joins_follow(&mut self, changed: &[ElementId]) {
         let word = if self.modeller.join_word.is_empty() { "Connection" } else { self.modeller.join_word };
+        self.modeller.model.refit_connections(changed);
         let (added, _) = self.modeller.model.update_joins(word, Some(changed));
         for id in &added {
             self.fit_to_type(*id);

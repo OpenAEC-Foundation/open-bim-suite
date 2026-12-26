@@ -1,6 +1,7 @@
 import { Group, Large, PageTools } from "../../Ribbon.jsx";
-import React, { useEffect, useMemo, useRef, useState } from "react";
-import { withPlatform } from "../../project.js";
+import React, { useMemo, useRef, useState } from "react";
+import { DraftTools, useDraft } from "../../useDraft.jsx";
+import { readPlatform, withPlatform } from "../../project.js";
 import { CONDITIONS, conditionColour, nextMaintenance, openFaults, overdue, takeOver } from "./fm.js";
 
 // The extension Open FM Studio: building management on the model, for after the building is
@@ -10,7 +11,7 @@ import { CONDITIONS, conditionColour, nextMaintenance, openFaults, overdue, take
 // beside the model shows the object of the element that is selected, takes a fault on it, and
 // colours the model by condition or by overdue maintenance.
 
-const saved = (project) => project.source.data.find((n) => n.attributes?.["o3v::project"])?.attributes?.["openaec::platform"]?.fm ?? { assets: [], faults: [] };
+const readFm = (file) => readPlatform(file).fm ?? { assets: [], faults: [] };
 const today = () => new Date().toISOString().slice(0, 10);
 const FAULT_STATES = ["Open", "In progress", "Solved"];
 
@@ -25,26 +26,11 @@ async function elementsShown(run) {
   return all;
 }
 
-function useFm(project, keep) {
-  const [state, setState] = useState(() => saved(project));
-  const [changed, setChanged] = useState(false);
-  useEffect(() => {
-    setState(saved(project));
-    setChanged(false);
-  }, [project.id, project.source]);
-  const set = (patch) => {
-    setState((s) => ({ ...s, ...patch }));
-    setChanged(true);
-  };
-  const save = (next = state) => {
-    keep(withPlatform(project.source, { fm: next }));
-    setChanged(false);
-  };
-  return { state, set, save, changed };
-}
-
 function Management({ project, editable, keep, run }) {
-  const { state, set, save, changed } = useFm(project, keep);
+  const draft = useDraft(project, "Open FM Studio", readFm);
+  const { value: state, changed } = draft;
+  const set = (patch) => draft.set((s) => ({ ...s, ...patch }));
+  const save = () => draft.save((value) => keep(withPlatform(project.source, { fm: value }), { label: "the management objects" }));
   const [note, setNote] = useState(null);
   const [busy, setBusy] = useState(false);
   const [kind, setKind] = useState("");
@@ -76,7 +62,6 @@ function Management({ project, editable, keep, run }) {
       <PageTools>
         <Group name="Assets">
           <Large icon="panel.model-tree" label="Read model" disabled={!editable || busy} onClick={take} />
-          <Large icon="file.save" label="Save" disabled={!editable || !changed} onClick={() => save()} />
         </Group>
         <Group name="Show">
           <Large icon="view.list" label="All" on={kind === ""} onClick={() => setKind("")} />
@@ -84,6 +69,7 @@ function Management({ project, editable, keep, run }) {
           <Large icon="ui.settings" label="Installation" on={kind === "Installation"} onClick={() => setKind("Installation")} />
         </Group>
       </PageTools>
+      <DraftTools draft={draft} editable={editable} onSave={save} />
       <h1>Open FM Studio</h1>
       <p className="lead">Building management on the model. The spaces and installations of the models are taken over as management objects, each linked to its element. Per object: its brand and type, how often it is maintained and when that was last done, its condition (NEN 2767, 1 to 6) and the faults reported on it.</p>
       {note && <p className="note">{note}</p>}
@@ -100,7 +86,7 @@ function Management({ project, editable, keep, run }) {
           ))}
         </select>
         {editable && (
-          <button className="pi-save" disabled={!changed} onClick={() => save()}>
+          <button className="pi-save" disabled={!changed} onClick={save}>
             Save in the project file
           </button>
         )}
@@ -205,17 +191,19 @@ function Management({ project, editable, keep, run }) {
 
 /** The pane beside the model: the object of the selected element, a fault on it, and the colours. */
 function Pane({ project, editable, keep, run, ready, selection }) {
-  const { state, save } = useFm(project, keep);
+  // (what is changed here is saved at once; what is not saved yet on the tab stays there)
+  const state = useMemo(() => readFm(project.source), [project.source]);
+  const save = (fm, label) => keep(withPlatform(project.source, { fm }), { label });
   const [text, setText] = useState("");
   const [note, setNote] = useState(null);
   const ids = useRef(null);
   const globalId = String(selection?.properties?.GlobalId ?? selection?.properties?.Id ?? "");
   const asset = useMemo(() => state.assets.find((a) => a.globalId === globalId), [state, globalId]);
   const now = today();
-  const patch = (change) => save({ ...state, assets: state.assets.map((a) => (a.globalId === globalId ? { ...a, ...change } : a)) });
+  const patch = (change) => save({ ...state, assets: state.assets.map((a) => (a.globalId === globalId ? { ...a, ...change } : a)) }, "a management object");
   const report = () => {
     if (!text.trim() || !globalId) return;
-    save({ ...state, faults: [...state.faults, { id: `f${Date.now()}`, globalId, name: String(selection?.properties?.Name ?? ""), date: now, text: text.trim(), by: "", status: "Open" }] });
+    save({ ...state, faults: [...state.faults, { id: `f${Date.now()}`, globalId, name: String(selection?.properties?.Name ?? ""), date: now, text: text.trim(), by: "", status: "Open" }] }, "a fault");
     setText("");
   };
   // the elements of the view by their GlobalId, read once

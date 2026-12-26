@@ -5,27 +5,47 @@
 //! attribute; a child taken out is left out, not drawn as a root of its own), `children` and `inherits` pull in other nodes (an occurrence inherits the children
 //! and attributes of its type and material), and a path `a/b` adds to child `b` of `a`. Several
 //! files compose the same way, the later stronger: local `imports` (a relative `.ifcx` next to the
-//! file, desktop only) go under the file, and a file added to an open IFCX model goes on top of it.
+//! file, or a name the `manifest.json` of a package gives a file; desktop only) go under the file,
+//! and a file added to an open IFCX model goes on top of it.
 //!
 //! Every node with a `bsi::ifc::class` is a pickable element with its name, class, tree path and
 //! attributes (`bsi::ifc::prop::*` without their prefix, its material, other namespaces as they
-//! are); one layer per class, spaces, openings and virtual elements hidden as in IFC. Meshes
-//! (`usd::usdgeom::mesh`: `points`, `faceVertexIndices`, optional `faceVertexCounts`) are placed with
+//! are); one layer per class, spaces, openings and virtual elements hidden as in IFC. What holds
+//! it, its type, its material, its systems and its classes in other classifications are its facts,
+//! as those of an IFC-SPF file (see [`super::ifc_facts`]). Meshes (`usd::usdgeom::mesh`: `points`,
+//! `faceVertexIndices`, optional `faceVertexCounts`, `holeIndices` and `normals`) are placed with
 //! the `usd::xformop` transforms of their node and its parents, coloured by the nearest
 //! `bsi::ifc::presentation::diffuseColor` and `opacity` (or a glTF `baseColorFactor`, or the `openaec::appearance` IFCX Explorer writes), flat
-//! shaded; `invisible` nodes are left out. Point clouds (`points::array`, `points::base64`) are
-//! drawn as points. Metres, Z up. Curves (`usd::usdgeom::basiscurves`), `pcd::base64` clouds,
-//! textures, georeferencing and imports from the web (the schema files on ifcx.dev) are not read.
+//! shaded where the file gives no normals; `invisible` nodes are left out. Curves
+//! (`usd::usdgeom::basiscurves`) are lines, point clouds (`points::array`, `points::base64`,
+//! `pcd::base64`) are drawn as points. Metres, Z up. Textures, georeferencing and imports from the
+//! web (the schema files on ifcx.dev) are not read.
 //!
-//! A file is parsed into the document model of `ifcx-core` from `OpenAEC-Foundation/ifcx`, shared with IFCX Explorer.
-//! The composition and the scene, storeys and `o3v::` views are this viewer's own.
+//! A file with a fault opens without what is wrong, and says so in the project's information
+//! ([`notes`]). Reading is in [`read`], the composition in [`compose`], what is drawn in [`scene`].
 
-use super::{Loaded, Loader, Phase, Progress, Source, DEFAULT_COLOR};
-use crate::model::{Layer, ProjectData};
-use glam::{DMat4, DVec3};
-use serde_json::Value;
-use std::collections::{BTreeMap, HashMap, HashSet};
+mod compose;
+mod notes;
+mod read;
+#[cfg(test)]
+mod rules;
+mod scene;
+
+pub use notes::{dutch, ROW};
+
+use super::{Loaded, Loader, Phase, Progress, Source};
+use crate::export::ifcx as names;
+use crate::export::ifcx_keep::Packed;
+use crate::model::ProjectData;
+use compose::{Graph, Tree, MATERIAL};
+use notes::Notes;
+use read::{Attribute, File};
+use scene::{Drawn, Scene};
+use serde_json::{json, Map, Value};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 
 pub struct IfcxLoader;
 
@@ -38,7 +58,7 @@ impl Loader for IfcxLoader {
         &["ifcx"]
     }
 
-    fn load(&self, source: &Source) -> Result<Vec<Layer>, String> {
+    fn load(&self, source: &Source) -> Result<Vec<crate::model::Layer>, String> {
         self.load_with(source, &Progress::default()).map(|loaded| loaded.layers)
     }
 
@@ -52,814 +72,324 @@ impl Loader for IfcxLoader {
 
     fn load_stack(&self, sources: &[Source], progress: &Progress) -> Result<Loaded, String> {
         progress.set(Phase::Read);
-        let mut files = Vec::new();
-        let mut seen = HashSet::new();
+        let mut stack = Stack { named: sources.iter().map(|source| source.name().to_lowercase()).collect(), ..Stack::default() };
+        let mut text = None;
         for source in sources {
-            read_with_imports(source, &mut files, &mut seen, 0)?;
+            // the text of the one file, to save into; several laid over each other are saved as one
+            text = stack.read(source, sources.len() == 1)?;
         }
         progress.set(Phase::Convert);
-        let mut loaded = convert(files)?;
-        // the text of the one file, to save into; several laid over each other are saved as one
-        if let [only] = sources {
-            loaded.project.source_text = crate::export::ifcx_keep::Packed::of(&only.read()?);
-        }
+        let mut loaded = convert(stack.files, stack.notes)?;
+        loaded.project.source_text = text;
         Ok(loaded)
     }
 }
 
-/// Whether a path adds to a child of another node (`a/b`: child `b` of `a`). A path that begins
-/// with a slash (`/elements/0021…`, as IFCX Explorer writes its nodes) is a name of its own.
-fn nested(path: &str) -> bool {
-    !path.starts_with('/') && path.contains('/')
-}
-
-/// The node a path starts from: the part before its first slash, or the whole path where it
-/// begins with one.
-fn head(path: &str) -> &str {
-    if path.starts_with('/') {
-        return path;
-    }
-    path.split('/').next().unwrap_or(path)
-}
-
-/// An IFCX file as `ifcx-core` reads it: its header, imports and nodes (`data`).
-type File = ifcx_core::IfcxDocument;
-
-/// Display metadata only where a source supplies non-empty text. The shared core keeps
-/// absent headers/fields distinct from explicit empty strings when saving a document.
-fn given(text: Option<&str>) -> Option<String> {
-    let text = text?.trim();
+/// Display metadata only where a source supplies non-empty text.
+fn given(text: &Value) -> Option<String> {
+    let text = text.as_str()?.trim();
     (!text.is_empty()).then(|| text.to_string())
 }
 
-/// One read file and its name.
-struct Read {
-    name: String,
-    file: File,
-}
-
-fn parse(source: &Source) -> Result<File, String> {
-    let data = source.read()?;
-    let data = data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&data);
-    ifcx_core::parser::from_slice(data).map_err(|e| format!("IFCX: {} is not an IFCX file ({e})", source.name()))
-}
-
-/// Reads a file after the local files it imports (they are layered under it).
-fn read_with_imports(source: &Source, files: &mut Vec<Read>, seen: &mut HashSet<String>, depth: usize) -> Result<(), String> {
-    let key = source.path().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| source.name());
-    if depth > 16 || !seen.insert(key) {
-        return Ok(());
-    }
-    let file = parse(source)?;
-    if let Some(dir) = source.path().and_then(|p| p.parent()) {
-        for import in &file.imports {
-            let uri = import.uri.trim();
-            if uri.contains("://") || !uri.to_ascii_lowercase().ends_with(".ifcx") {
-                continue;
-            }
-            let path = dir.join(uri.trim_start_matches("./"));
-            if path.is_file() {
-                read_with_imports(&Source::File(path), files, seen, depth + 1)?;
-            }
-        }
-    }
-    files.push(Read { name: source.name(), file });
-    Ok(())
-}
-
-/// The data of all nodes with one path, layered.
+/// The files to lay over each other, each after the local files it imports.
 #[derive(Default)]
-struct Flat {
-    /// `None` removes the child the weaker layers gave.
-    children: BTreeMap<String, Option<String>>,
-    inherits: BTreeMap<String, String>,
-    attributes: BTreeMap<String, Rc<Value>>,
+struct Stack {
+    files: Vec<(String, File)>,
+    notes: Notes,
+    /// The names of the files that were asked for: one that imports another finds it here.
+    named: HashSet<String>,
+    seen: HashSet<PathBuf>,
+    /// The files whose imports are being read.
+    open: Vec<PathBuf>,
+    /// The files of the package in a folder, by the names it gives them.
+    packages: HashMap<PathBuf, HashMap<String, PathBuf>>,
 }
 
-/// A node after composition: its attributes and its children by name.
-#[derive(Clone, Default)]
-struct Composed {
-    /// The path of the node it was made from.
-    source: Option<String>,
-    attributes: BTreeMap<String, Rc<Value>>,
-    children: Vec<(String, Rc<Composed>)>,
+/// What an import names.
+enum Import {
+    /// The shared schema, which is known.
+    Known,
+    Web,
+    File(PathBuf),
+    Missing,
 }
 
-impl Composed {
-    fn attribute(&self, name: &str) -> Option<&Value> {
-        self.attributes.get(name).map(|v| v.as_ref()).filter(|v| !v.is_null())
-    }
-
-    fn set_child(&mut self, name: &str, child: Rc<Composed>) {
-        match self.children.iter_mut().find(|(n, _)| n == name) {
-            Some(slot) => slot.1 = child,
-            None => self.children.push((name.to_string(), child)),
+impl Stack {
+    /// Reads a file after the local files it imports (they are layered under it); its text when
+    /// it is to be kept.
+    fn read(&mut self, source: &Source, keep: bool) -> Result<Option<Arc<Packed>>, String> {
+        let key = source.path().map_or_else(|| source.name().into(), |path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf()));
+        if self.open.contains(&key) {
+            self.notes.say(&notes::IMPORT_CIRCLE, &source.name());
+            return Ok(None);
         }
-    }
-}
-
-struct Composer<'a> {
-    flat: &'a HashMap<String, Flat>,
-    /// The paths under which a node with a deeper path (`a/b/c`) adds data: `a` and `a/b`.
-    deep: HashSet<String>,
-    memo: HashMap<String, Rc<Composed>>,
-    busy: HashSet<String>,
-}
-
-impl Composer<'_> {
-    fn compose(&mut self, path: &str) -> Rc<Composed> {
-        if let Some(node) = self.memo.get(path) {
-            return node.clone();
+        if !self.seen.insert(key.clone()) {
+            return Ok(None);
         }
-        // a node that (indirectly) holds or inherits itself: left empty there
-        if !self.busy.insert(path.to_string()) {
-            return Rc::default();
-        }
-        let mut node = Composed { source: Some(path.to_string()), ..Composed::default() };
-        if let Some(flat) = self.flat.get(path) {
-            self.add(flat, &mut node);
-        }
-        self.overrides(path, &mut node);
-        self.busy.remove(path);
-        let node = Rc::new(node);
-        self.memo.insert(path.to_string(), node.clone());
-        node
-    }
-
-    /// The node at `head/child/..`; a path that begins with a slash is the name of a node.
-    fn resolve(&mut self, target: &str) -> Option<Rc<Composed>> {
-        if target.starts_with('/') {
-            return Some(self.compose(target));
-        }
-        let mut parts = target.split('/').filter(|p| !p.is_empty());
-        let mut node = self.compose(parts.next()?);
-        for part in parts {
-            node = node.children.iter().find(|(name, _)| name == part)?.1.clone();
-        }
-        Some(node)
-    }
-
-    /// Inherited children and attributes, then the node's own children and attributes.
-    fn add(&mut self, flat: &Flat, node: &mut Composed) {
-        for target in flat.inherits.values() {
-            let Some(base) = self.resolve(target) else { continue };
-            for (name, child) in &base.children {
-                node.set_child(name, child.clone());
-            }
-            for (key, value) in &base.attributes {
-                node.attributes.insert(key.clone(), value.clone());
-            }
-        }
-        for (name, child) in &flat.children {
-            match child {
-                Some(target) => {
-                    if let Some(child) = self.resolve(target) {
-                        node.set_child(name, child);
+        let data = source.read()?;
+        let file = read::file(&data, &mut self.notes).map_err(|e| format!("IFCX: {} is {e}", source.name()))?;
+        let text = if keep { Packed::of(&data) } else { None };
+        drop(data);
+        self.open.push(key);
+        for uri in &file.imports {
+            match self.import(source, uri) {
+                Import::Known | Import::Web => {}
+                Import::File(path) => {
+                    if let Err(why) = self.read(&Source::File(path), false) {
+                        self.notes.say(&notes::IMPORT_UNREAD, &why);
                     }
                 }
-                None => node.children.retain(|(n, _)| n != name),
+                Import::Missing => self.notes.say(&notes::IMPORT_MISSING, uri),
             }
         }
-        for (key, value) in &flat.attributes {
-            match value.is_null() {
-                true => node.attributes.remove(key),
-                false => node.attributes.insert(key.clone(), value.clone()),
-            };
-        }
+        self.open.pop();
+        self.files.push((source.name(), file));
+        Ok(text)
     }
 
-    /// Adds the nodes with a deeper path (`path/child/..`) to the children of `node`.
-    fn overrides(&mut self, path: &str, node: &mut Composed) {
-        if !self.deep.contains(path) {
-            return;
+    /// What `uri` names in a file at `source`.
+    fn import(&mut self, source: &Source, uri: &str) -> Import {
+        if bim_library::schema::release_of(uri).is_some() {
+            return Import::Known;
         }
-        let flat = self.flat;
-        for i in 0..node.children.len() {
-            let child_path = format!("{path}/{}", node.children[i].0);
-            let own = flat.get(&child_path);
-            if own.is_none() && !self.deep.contains(&child_path) {
+        // (`file:///C:/x`, and `file:///home/x` where paths begin with a slash)
+        let local = uri.strip_prefix("file://").map(|path| path.strip_prefix('/').filter(|path| path.get(1..2) == Some(":")).unwrap_or(path));
+        if local.is_none() && uri.contains("://") {
+            return Import::Web;
+        }
+        let named = uri.rsplit(['/', '\\']).next().unwrap_or(uri).to_lowercase();
+        let Some(dir) = source.path().and_then(Path::parent) else {
+            // (without a folder there is only what was opened together)
+            return if self.named.contains(&named) { Import::Known } else { Import::Missing };
+        };
+        let written = local.unwrap_or(uri);
+        for name in [written.to_string(), unescaped(written)] {
+            if !name.to_ascii_lowercase().ends_with(".ifcx") || elsewhere(&name) {
                 continue;
             }
-            let mut child = (*node.children[i].1).clone();
-            if let Some(own) = own {
-                self.add(own, &mut child);
+            let path = dir.join(name);
+            if path.is_file() {
+                return Import::File(path);
             }
-            self.overrides(&child_path, &mut child);
-            node.children[i].1 = Rc::new(child);
         }
+        for dir in dir.ancestors().take(4) {
+            if let Some(path) = self.package(dir).get(uri) {
+                return Import::File(path.clone());
+            }
+        }
+        if self.named.contains(&named) { Import::Known } else { Import::Missing }
+    }
+
+    /// The files of the package whose `manifest.json` stands in `dir`, by the names it gives them
+    /// (as the packages of IFCX Explorer have it).
+    fn package(&mut self, dir: &Path) -> &HashMap<String, PathBuf> {
+        self.packages.entry(dir.to_path_buf()).or_insert_with(|| {
+            let manifest = dir.join("manifest.json");
+            // (a list of names: another file of this name may be of any size)
+            let small = std::fs::metadata(&manifest).is_ok_and(|m| m.is_file() && m.len() < 16 << 20);
+            let read = small.then(|| std::fs::read(&manifest).ok()).flatten().and_then(|text| serde_json::from_slice::<Value>(&text).ok());
+            let files = read.as_ref().and_then(|manifest| manifest.get("files")?.as_array()).map(Vec::as_slice).unwrap_or_default();
+            files
+                .iter()
+                .filter_map(|file| {
+                    let path = Path::new(file.get("path")?.as_str()?);
+                    // (what a package holds lies in it)
+                    let inside = path.components().all(|part| matches!(part, Component::Normal(_) | Component::CurDir));
+                    let path = dir.join(path);
+                    (inside && path.is_file()).then(|| Some((file.get("id")?.as_str()?.to_string(), path))).flatten()
+                })
+                .collect()
+        })
     }
 }
 
-/// Geometry that marks out a volume instead of something built: starts hidden, as in IFC.
-fn helper(class: &str) -> bool {
-    ["IfcSpace", "IfcSpatialZone", "IfcExternalSpatialElement", "IfcOpeningElement", "IfcOpeningStandardCase", "IfcVoidingFeature", "IfcVirtualElement"]
-        .iter()
-        .any(|c| c.eq_ignore_ascii_case(class))
+/// Whether a path is one on another computer, or no file at all (`\\server\share`, in any mix of
+/// slashes): it is not asked for, as opening a file calls nobody.
+fn elsewhere(path: &str) -> bool {
+    path.chars().take(2).filter(|c| matches!(c, '/' | '\\')).count() == 2
 }
 
-/// `[[a, b, c, d], ..]` with the translation in the last row (as USD): read as columns, it is ours.
-fn transform(node: &Composed) -> Option<DMat4> {
-    let rows = node.attribute("usd::xformop")?.get("transform")?.as_array()?;
-    let m: Vec<f64> = rows.iter().flat_map(|r| r.as_array().into_iter().flatten()).filter_map(Value::as_f64).collect();
-    (m.len() == 16).then(|| DMat4::from_cols_slice(&m)).filter(|m| m.is_finite())
-}
-
-/// The phases a node says it is made in and goes in (`openaec::library::phase`).
-fn phase(node: &Composed) -> Option<bim_core::Phased> {
-    use crate::document::phases::{CUT_OFF, DRIVING};
-    let said = node.attribute(crate::export::ifcx::LIBRARY_PHASE)?;
-    let name = |key: &str| said.get(key).and_then(Value::as_str).map(str::trim).filter(|n| !n.is_empty()).map(str::to_string);
-    let (made, gone) = (name("made"), name("demolished"));
-    // the head cut off a pile was driven with it
-    let made = made.or_else(|| (gone.as_deref() == Some(CUT_OFF)).then(|| DRIVING.to_string()));
-    (made.is_some() || gone.is_some()).then_some(bim_core::Phased { made, gone })
-}
-
-fn invisible(node: &Composed) -> bool {
-    let v = node.attribute("usd::usdgeom::visibility");
-    v.and_then(|v| v.get("visibility")).or(v).and_then(Value::as_str) == Some("invisible")
-}
-
-/// The colour (RGBA, 0..1) a node sets for itself and its children.
-fn color(node: &Composed) -> Option<[f32; 4]> {
-    let number = |v: &Value| v.as_f64().or_else(|| v.as_str()?.trim().parse().ok());
-    let rgb = |v: &Value| -> Option<[f32; 4]> {
-        let c: Vec<f64> = v.as_array()?.iter().filter_map(number).collect();
-        (c.len() >= 3).then(|| [c[0], c[1], c[2], c.get(3).copied().unwrap_or(1.0)].map(|v| v.clamp(0.0, 1.0) as f32))
-    };
-    if let Some(c) = node.attribute("gltf::material").and_then(|m| m.get("pbrMetallicRoughness")?.get("baseColorFactor")).and_then(rgb) {
-        return Some(c);
+/// An address with its `%20` as the characters they stand for.
+fn unescaped(uri: &str) -> String {
+    let mut bytes = Vec::with_capacity(uri.len());
+    let mut rest = uri.as_bytes();
+    while let [first, after @ ..] = rest {
+        let code = after.first_chunk::<2>().filter(|_| *first == b'%').and_then(|hex| u8::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok());
+        bytes.push(code.unwrap_or(*first));
+        rest = if code.is_some() { &after[2..] } else { after };
     }
-    // as IFCX Explorer writes it: `openaec::appearance` with a `color` and an `opacity`
-    if let Some(appearance) = node.attribute("openaec::appearance") {
-        if let Some(mut c) = appearance.get("color").and_then(rgb) {
-            if let Some(opacity) = appearance.get("opacity").and_then(number) {
-                c[3] = opacity.clamp(0.0, 1.0) as f32;
-            }
-            return Some(c);
-        }
-    }
-    let mut c = node.attribute("bsi::ifc::presentation::diffuseColor").and_then(rgb)?;
-    if let Some(opacity) = node.attribute("bsi::ifc::presentation::opacity").and_then(number) {
-        c[3] = opacity.clamp(0.0, 1.0) as f32;
-    }
-    Some(c)
+    String::from_utf8(bytes).unwrap_or_else(|_| uri.to_string())
 }
 
-fn class(node: &Composed) -> Option<String> {
-    let class = node.attribute("bsi::ifc::class")?;
-    class.get("code").unwrap_or(class).as_str().map(str::to_string)
-}
-
-/// A storey as a level: its `Name` (else its name as a child) and its `Elevation` (else the Z of
-/// its placement).
-fn storey(node: &Composed, name: &str, world: DMat4) -> (String, f32) {
-    let own_name = node.attribute("bsi::ifc::prop::Name").map(text).filter(|n| !n.trim().is_empty());
-    let elevation = node.attribute("bsi::ifc::prop::Elevation").and_then(|v| v.as_f64().or_else(|| v.as_str()?.trim().parse().ok()));
-    let z = elevation.filter(|z: &f64| z.is_finite()).unwrap_or(world.w_axis.z);
-    (own_name.unwrap_or_else(|| name.to_string()), z as f32)
-}
-
-/// A value for the properties panel.
-fn text(value: &Value) -> String {
-    match value {
-        Value::String(s) => s.clone(),
-        Value::Null => String::new(),
-        other => other.to_string(),
-    }
-}
-
-/// The element's properties: name, class, tree path, source path and attributes.
-fn properties(node: &Composed, name: &str, class: &str, tree: &str) -> String {
-    let mut props = serde_json::Map::new();
-    let own_name = node.attribute("bsi::ifc::prop::Name").map(text).filter(|n| !n.is_empty());
-    props.insert("Name".into(), own_name.unwrap_or_else(|| name.to_string()).into());
-    props.insert("Class".into(), class.into());
-    props.insert("Path".into(), tree.into());
-    if let Some(source) = &node.source {
-        props.insert("Id".into(), source.clone().into());
-    }
-    for (key, value) in &node.attributes {
-        let skip = ["usd::", "points::", "pcd::", "gltf::", "customdata", "__", "bsi::ifc::presentation::"];
-        if value.is_null() || key == crate::export::ifcx::LAYER_SET || key == crate::export::ifcx::LIBRARY_PHASE || key == "bsi::ifc::class" || key == "bsi::ifc::prop::Name" || skip.iter().any(|s| key.starts_with(s)) {
-            continue;
-        }
-        if key == crate::export::ifcx::SOURCE_WALL {
-            props.insert(key.to_string(), text(value).into());
-            continue;
-        }
-        if key == crate::scene::members::SOURCE_TYPE {
-            for (field, property) in [("name", "type"), ("symbol", "SourceTypeId"), ("category", "category"), ("family", "family"), ("material", "materials")] {
-                if let Some(v) = value.get(field).and_then(Value::as_str).filter(|s| !s.is_empty()) {
-                    props.entry(property).or_insert_with(|| Value::from(v));
-                }
-            }
-            continue;
-        }
-        if key == crate::scene::members::SWEEP {
-            if value["unit"] == "m" && value["frame"] == "project" {
-                props.insert(key.to_string(), text(&value["definition"]).into());
-            }
-            continue;
-        }
-        if key == "bsi::ifc::material" {
-            props.insert("Material".into(), text(value.get("code").unwrap_or(value)).into());
-            continue;
-        }
-        let key = key.strip_prefix("bsi::ifc::prop::").unwrap_or(key);
-        match value.as_ref() {
-            Value::Object(fields) => {
-                for (field, v) in fields {
-                    props.insert(format!("{key}::{field}"), text(v).into());
-                }
-            }
-            v => {
-                let shown = v.as_f64().and_then(|n| bim_library::schema::shown_property(key, n));
-                props.insert(key.to_string(), shown.unwrap_or_else(|| text(v)).into());
-            }
-        }
-    }
-    Value::Object(props).to_string()
-}
-
-/// xyz triples of `[[x, y, z], ..]` or `[x, y, z, ..]`.
-fn points(value: &Value) -> Vec<DVec3> {
-    let Some(items) = value.as_array() else { return Vec::new() };
-    let flat: Vec<f64> = match items.first() {
-        Some(Value::Array(_)) => items.iter().flat_map(|p| p.as_array().into_iter().flatten().take(3)).filter_map(Value::as_f64).collect(),
-        _ => items.iter().filter_map(Value::as_f64).collect(),
-    };
-    flat.chunks_exact(3).map(|c| DVec3::new(c[0], c[1], c[2])).collect()
-}
-
-fn ints(value: Option<&Value>) -> Vec<i64> {
-    value.and_then(Value::as_array).map(|v| v.iter().filter_map(Value::as_i64).collect()).unwrap_or_default()
-}
-
-/// Standard base64 (no padding needed).
-fn base64(text: &str) -> Vec<u8> {
-    let mut out = Vec::with_capacity(text.len() * 3 / 4);
-    let (mut acc, mut bits) = (0u32, 0);
-    for c in text.bytes() {
-        let v = match c {
-            b'A'..=b'Z' => c - b'A',
-            b'a'..=b'z' => c - b'a' + 26,
-            b'0'..=b'9' => c - b'0' + 52,
-            b'+' | b'-' => 62,
-            b'/' | b'_' => 63,
-            _ => continue,
-        };
-        acc = (acc << 6) | u32::from(v);
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            out.push((acc >> bits) as u8);
-        }
-    }
-    out
-}
-
-/// Little-endian 32-bit floats.
-fn floats(bytes: &[u8]) -> Vec<f64> {
-    bytes.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]) as f64).collect()
-}
-
-fn to_rgba(c: [f32; 4]) -> [u8; 4] {
-    c.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8)
-}
-
-struct Element {
-    id: u64,
-    /// Its phases, its own or those of the element it is of.
-    phase: Option<bim_core::Phased>,
-    layer: Option<(bool, String)>,
-    class: String,
-    props: String,
-}
-
-struct Scene {
-    layers: BTreeMap<(bool, String), Layer>,
-    clouds: BTreeMap<String, Layer>,
-    /// Elements whose properties a layer already holds.
-    written: HashSet<(String, u64)>,
-    next_id: u64,
-    elements: usize,
-    /// The storeys (`IfcBuildingStorey`): name and elevation.
-    levels: Vec<(String, f32)>,
-    /// The path of each storey's node, by the storey's name.
-    level_paths: Vec<(String, String)>,
-    branches: BTreeMap<String, crate::model::LevelBranch>,
-    containment: HashMap<String, String>,
-    authored_paths: HashMap<u64, String>,
-    phased: HashMap<u64, bim_core::Phased>,
-    /// The definitions of elements this viewer modelled (`openaec::obs::modelElement`, or the
-    /// legacy `openaec::element`).
-    definitions: Vec<Value>,
-    /// The reference height of the site (`IfcSite`): where the project's zero lies above NAP.
-    site_elevation: Option<f64>,
-}
-
-impl Scene {
-    #[allow(clippy::too_many_arguments)]
-    fn walk<'a>(&mut self, node: &'a Composed, name: &str, tree: &str, parent: DMat4, color: Option<[f32; 4]>, element: Option<&Element>, depth: usize, mut branch: crate::model::LevelBranch, mut storey_path: Option<&'a str>) {
-        if depth > 256 || invisible(node) {
-            return;
-        }
-        // a modelled element: its definitions (its own and its connections') come back, its mesh is
-        // made from them again
-        if let (Some(path), Some(owner)) = (&node.source, storey_path) {
-            self.containment.insert(path.clone(),owner.to_string());
-        }
-        if let Some(definition) = crate::export::ifcx::model_element(|name| node.attribute(name)) {
-            // The first definition belongs to this node. Further definitions are its connections.
-            let element = definition.as_array().and_then(|items| items.first()).unwrap_or(definition);
-            if let (Some(id), Some(path)) = (element.get("id").and_then(Value::as_u64), &node.source) {
-                self.authored_paths.insert(id, path.clone());
-            }
-            match definition {
-                Value::Array(all) => self.definitions.extend(all.iter().cloned()),
-                one => self.definitions.push(one.clone()),
-            }
-            return;
-        }
-        // what a modelled project makes from its elements by itself (a space): made again
-        if node.attribute("openaec::derived").is_some() {
-            return;
-        }
-        // a grid line this viewer wrote: its definition comes back under its key
-        if let Some(grid) = node.attribute(crate::export::ifcx::GRID) {
-            self.definitions.push(serde_json::json!({ crate::export::ifcx::GRID: grid }));
-            return;
-        }
-        let world = transform(node).map_or(parent, |m| parent * m);
-        let color = self::color(node).or(color);
-        let own;
-        let element = match class(node) {
-            Some(class) => {
-                let spatial = || (node.source.clone().unwrap_or_else(|| crate::document::uuid(tree)),
-                    node.attribute("bsi::ifc::prop::Name").map(text).filter(|s| !s.trim().is_empty()).unwrap_or_else(|| name.to_string()));
-                if class.eq_ignore_ascii_case("IfcSite") {
-                    branch.site = Some(spatial());
-                    branch.building = None;
-                } else if class.eq_ignore_ascii_case("IfcBuilding") {
-                    branch.building = Some(spatial());
-                }
-                if class.eq_ignore_ascii_case(crate::document::STOREY_CLASS) {
-                    let level = storey(node, name, world);
-                    if let Some(path) = &node.source {
-                        self.level_paths.push((level.0.clone(), path.clone()));
-                        storey_path = Some(path.as_str());
-                        branch.name = level.0.clone();
-                        branch.elevation = level.1;
-                        self.branches.insert(path.clone(),branch.clone());
-                    }
-                    self.levels.push(level);
-                }
-                if class.eq_ignore_ascii_case("IfcSite") && self.site_elevation.is_none() {
-                    let height = node.attribute(crate::export::ifcx::SITE_ELEVATION).and_then(|v| v.as_f64().or_else(|| v.as_str()?.trim().parse().ok()));
-                    self.site_elevation = height.filter(|h| h.is_finite());
-                }
-                self.next_id += 1;
-                self.elements += 1;
-                let layer = node.attribute("o3v::layer").and_then(|value| {
-                    let name = value.get("name")?.as_str()?.trim();
-                    (!name.is_empty()).then(|| (value["hidden"].as_bool().unwrap_or(false), name.to_string()))
-                });
-                let phase = phase(node).or_else(|| element.and_then(|e| e.phase.clone()));
-                if let Some(said) = &phase {
-                    self.phased.insert(self.next_id, said.clone());
-                }
-                own = Element { layer, id: self.next_id, phase, props: properties(node, name, &class, tree), class };
-                Some(&own)
-            }
-            // a part of an element that has phases of its own (the head of a pile, cut off later)
-            // is an element by itself, so a view can leave it out
-            None => match (phase(node), element) {
-                (Some(said), Some(whole)) if whole.phase.as_ref() != Some(&said) => {
-                    if let Some(made) = &said.made {
-                        self.phased.entry(whole.id).or_insert_with(|| bim_core::Phased { made: Some(made.clone()), gone: None });
-                    }
-                    self.next_id += 1;
-                    self.elements += 1;
-                    self.phased.insert(self.next_id, said.clone());
-                    let class = "IfcBuildingElementPart".to_string();
-                    let label = node.attribute("openaec::label").and_then(Value::as_str).unwrap_or(name);
-                    own = Element { layer: None, id: self.next_id, phase: Some(said), props: properties(node, label, &class, tree), class };
-                    Some(&own)
-                }
-                _ => element,
-            },
-        };
-        if let Some(mesh) = node.attribute("usd::usdgeom::mesh") {
-            self.mesh(mesh, node, name, tree, world, color, element);
-        }
-        for kind in ["points::array", "points::base64"] {
-            if let Some(cloud) = node.attribute(kind) {
-                self.cloud(kind, cloud, name, world, color, element);
-            }
-        }
-        for (child, node) in &node.children {
-            self.walk(node, child, &format!("{tree}/{child}"), world, color, element, depth + 1, branch.clone(), storey_path);
-        }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn mesh(&mut self, mesh: &Value, node: &Composed, name: &str, tree: &str, world: DMat4, color: Option<[f32; 4]>, element: Option<&Element>) {
-        let points: Vec<DVec3> = mesh.get("points").map(points).unwrap_or_default().into_iter().map(|p| world.transform_point3(p)).collect();
-        // one for every point, or (as they are written now) one for so many points on
-        let colours = mesh.get("openaec::vertexRGBA8")
-            .and_then(|v| v.as_array()).filter(|v| v.len() == points.len())
-            .and_then(|rows| rows.iter().map(|v| <[u8; 4] as serde::Deserialize>::deserialize(v).ok()).collect::<Option<Vec<_>>>())
-            .or_else(|| {
-                let runs = mesh.get(crate::export::ifcx::COLOUR_RUNS)?.as_array()?;
-                let mut all: Vec<[u8; 4]> = Vec::with_capacity(points.len());
-                for run in runs {
-                    let (n, r, g, b, a) = <(u32, u8, u8, u8, u8) as serde::Deserialize>::deserialize(run).ok()?;
-                    if all.len() + n as usize > points.len() {
-                        return None;
-                    }
-                    all.resize(all.len() + n as usize, [r, g, b, a]);
-                }
-                (all.len() == points.len()).then_some(all)
-            });
-        let indices = ints(mesh.get("faceVertexIndices"));
-        let mut counts = ints(mesh.get("faceVertexCounts"));
-        if counts.is_empty() {
-            counts = vec![3; indices.len() / 3];
-        }
-        if points.is_empty() || indices.is_empty() {
-            return;
-        }
-        // a mesh outside any classified element is its own element
-        let fallback;
-        let element = match element {
-            Some(e) => e,
-            None => {
-                self.next_id += 1;
-                if let Some(said) = phase(node) {
-                    self.phased.insert(self.next_id, said);
-                }
-                fallback = Element { layer: None, id: self.next_id, phase: None, class: "Unclassified".into(), props: properties(node, name, "", tree) };
-                &fallback
-            }
-        };
-        let rgba = to_rgba(color.unwrap_or([DEFAULT_COLOR[0], DEFAULT_COLOR[1], DEFAULT_COLOR[2], 1.0]));
-        let (hidden, name) = element.layer.clone().unwrap_or_else(|| {
-            let hidden = helper(&element.class);
-            (hidden, if hidden { format!("Helpers: {}", element.class) } else { element.class.clone() })
-        });
-        let layer = self.layers.entry((hidden, name.clone())).or_insert_with(|| Layer {
-            name,
-            color: [rgba[0], rgba[1], rgba[2]].map(|v| v as f32 / 255.0),
-            colors: Some(Vec::new()),
-            hidden,
-            ..Layer::default()
-        });
-        let flip = world.determinant() < 0.0;
-        let first = layer.indices.len() as u32;
-        let mut start = 0usize;
-        for &count in &counts {
-            let count = count.max(0) as usize;
-            let corners = indices.get(start..start + count);
-            start += count;
-            let Some(corners) = corners else { break };
-            let Some(p) = corners.iter().map(|&i| points.get(usize::try_from(i).ok()?).copied()).collect::<Option<Vec<_>>>() else { continue };
-            for k in 1..count.saturating_sub(1) {
-                let order = if flip { [0, k + 1, k] } else { [0, k, k + 1] };
-                let t = order.map(|j| p[j]);
-                let n = (t[1] - t[0]).cross(t[2] - t[0]).normalize_or_zero();
-                if n == DVec3::ZERO {
-                    continue;
-                }
-                for (j, v) in order.into_iter().zip(t) {
-                    let rgba = colours.as_ref().map_or(rgba, |c| c[corners[j] as usize]);
-                    layer.indices.push(layer.vertex_count() as u32);
-                    layer.positions.extend(v.to_array().map(|c| c as f32));
-                    layer.normals.extend(n.to_array().map(|c| c as f32));
-                    layer.colors.as_mut().unwrap().push(rgba);
-                }
-            }
-        }
-        let count = layer.indices.len() as u32 - first;
-        if count == 0 {
-            return;
-        }
-        match layer.elements.last_mut() {
-            Some(last) if last.0 == element.id && last.1 + last.2 == first => last.2 += count,
-            _ => layer.elements.push((element.id, first, count)),
-        }
-        if self.written.insert((layer.name.clone(), element.id)) {
-            layer.props.push((element.id, element.props.clone()));
-        }
-    }
-
-    fn cloud(&mut self, kind: &str, cloud: &Value, name: &str, world: DMat4, color: Option<[f32; 4]>, element: Option<&Element>) {
-        let (positions, colors) = if kind == "points::array" {
-            (cloud.get("positions").map(points).unwrap_or_default(), cloud.get("colors").map(points).unwrap_or_default())
-        } else {
-            let decode = |key: &str| -> Vec<DVec3> {
-                let values = cloud.get(key).and_then(Value::as_str).map(|s| floats(&base64(s))).unwrap_or_default();
-                values.chunks_exact(3).map(|c| DVec3::new(c[0], c[1], c[2])).collect()
-            };
-            (decode("positions"), decode("colors"))
-        };
-        if positions.is_empty() {
-            return;
-        }
-        let base = to_rgba(color.unwrap_or([0.2, 0.2, 0.2, 1.0]));
-        let label = element.map_or(name.to_string(), |e| e.class.clone());
-        let layer = self.clouds.entry(label.clone()).or_insert_with(|| Layer {
-            name: format!("Point cloud: {label}"),
-            color: [base[0], base[1], base[2]].map(|v| v as f32 / 255.0),
-            colors: Some(Vec::new()),
-            points: true,
-            ..Layer::default()
-        });
-        for (i, p) in positions.iter().enumerate() {
-            let p = world.transform_point3(*p);
-            if !p.is_finite() {
-                continue;
-            }
-            layer.positions.extend(p.to_array().map(|c| c as f32));
-            let c = colors.get(i).map_or(base, |c| to_rgba([c.x as f32, c.y as f32, c.z as f32, 1.0]));
-            layer.colors.as_mut().unwrap().push(c);
-        }
-    }
+/// Whether a node with this attribute may hold a part of the project beside its elements: its
+/// library, its drawing standard, the names of its spaces.
+fn of_project(name: &str) -> bool {
+    let heavy = [names::MODEL_ELEMENT, names::LEGACY_ELEMENT, names::SOURCE_WALL, crate::scene::members::SWEEP, crate::scene::members::SOURCE_TYPE];
+    name == MATERIAL || bim_library::ifcx::owns(name) || (name.starts_with("openaec::") && !heavy.contains(&name))
 }
 
 /// Composes the files (the later stronger) and draws the tree.
-fn convert(mut files: Vec<Read>) -> Result<Loaded, String> {
-    let mut flat: HashMap<String, Flat> = HashMap::new();
-    // roots: top-level paths that no node holds or inherits; also not a child a stronger layer
-    // took out (that one is gone, not a root of its own)
-    let mut used = HashSet::new();
-    for read in &mut files {
-        for node in &mut read.file.data {
-            let targets = node.children.values().flatten();
-            let targets = targets.chain(node.inherits.values().flatten());
-            used.extend(targets.map(|t| head(t).to_string()));
-            let entry = flat.entry(node.path.clone()).or_default();
-            for (name, child) in &node.children {
-                entry.children.insert(name.clone(), child.clone());
-            }
-            for (name, target) in &node.inherits {
-                match target {
-                    Some(target) => entry.inherits.insert(name.clone(), target.clone()),
-                    None => entry.inherits.remove(name),
-                };
-            }
-            // (moved, not copied: the meshes are most of a file; the drawings are read again below)
-            for (key, value) in &mut node.attributes {
-                let value = if key.starts_with("o3v::") { value.clone() } else { value.take() };
-                entry.attributes.insert(key.clone(), Rc::new(value));
-            }
-        }
-    }
-    let mut deep = HashSet::new();
-    for path in flat.keys().filter(|p| nested(p)) {
-        let parts: Vec<&str> = path.split('/').collect();
-        for n in 1..parts.len() {
-            deep.insert(parts[..n].join("/"));
-        }
-    }
-    let mut roots: Vec<&String> = flat.keys().filter(|p| !nested(p) && !used.contains(*p)).collect();
-    roots.sort();
-    if roots.is_empty() && !flat.is_empty() {
-        return Err("IFCX: every node is held by another (a cycle); nothing to draw".into());
-    }
-    let mut composer = Composer { flat: &flat, deep, memo: HashMap::new(), busy: HashSet::new() };
-    let mut scene = Scene { layers: BTreeMap::new(), clouds: BTreeMap::new(), written: HashSet::new(), next_id: 0, elements: 0, levels: Vec::new(), level_paths: Vec::new(), branches: BTreeMap::new(), containment: HashMap::new(), authored_paths: HashMap::new(), phased: HashMap::new(), definitions: Vec::new(), site_elevation: None };
-    for root in roots {
-        let node = composer.compose(root);
-        scene.walk(&node, root, root, DMat4::IDENTITY, None, None, 0, Default::default(), None);
-    }
-    let mut definitions = std::mem::take(&mut scene.definitions);
-    let mut layers: Vec<Layer> = scene.layers.into_values().filter(|l| !l.indices.is_empty()).collect();
-    if layers.iter().all(|l| l.hidden) {
-        // a file of only spaces or openings: show them
-        layers.iter_mut().for_each(|l| l.hidden = false);
-    }
-    for layer in &mut layers {
-        // one opaque colour for the whole layer: no vertex colours
-        let single = layer.colors.as_ref().and_then(|c| c.windows(2).all(|w| w[0] == w[1]).then(|| c.first().copied()).flatten());
-        if let Some(c) = single.filter(|c| c[3] == 255) {
-            layer.color = [c[0], c[1], c[2]].map(|v| v as f32 / 255.0);
-            layer.colors = None;
-        }
-    }
-    layers.extend(scene.clouds.into_values());
-    let header = files.last().and_then(|r| r.file.header.as_ref());
-    let mut info = vec![
-        ("IFCX version".to_string(), header.and_then(|h| given(h.ifcx_version.as_deref())).unwrap_or_default()),
-        ("IFCX files".to_string(), files.iter().map(|r| r.name.as_str()).collect::<Vec<_>>().join(", ")),
-        ("IFCX elements".to_string(), scene.elements.to_string()),
-    ];
-    if let Some(id) = files.first().and_then(|r| r.file.header.as_ref()).and_then(|h| given(h.id.as_deref())) {
-        info.push(("IFCX id".into(), id));
-    }
-    if let Some(author) = header.and_then(|h| given(h.author.as_deref())) {
-        info.push(("IFCX author".into(), author));
-    }
-    // the release of the shared schema a file was written by; what it says is known, not read
-    let imports = || files.iter().flat_map(|r| &r.file.imports);
-    let mut releases: std::collections::BTreeSet<&str> = imports().filter_map(|i| bim_library::schema::release_of(&i.uri)).collect();
-    if releases.is_empty() {
-        // some tools say it in the header alone
-        releases.extend(files.iter().filter_map(|r| r.file.header.as_ref()?.additional.get("openaecSchema")?.as_str()).map(|v| v.trim().trim_start_matches('v')).filter(|v| !v.is_empty()));
-    }
-    if !releases.is_empty() {
-        info.push(("IFCX schema".into(), releases.into_iter().collect::<Vec<_>>().join(", ")));
-    }
-    let remote: usize = imports().filter(|i| i.uri.contains("://") && bim_library::schema::release_of(&i.uri).is_none()).count();
-    if remote > 0 {
-        info.push(("IFCX imports not read (web)".into(), remote.to_string()));
-    }
-    if let Some(height) = scene.site_elevation {
-        info.push((crate::document::SITE_REFERENCE_KEY.into(), format!("{height:.3}")));
-    }
-    // (levels and drawings alone are work too: a project of which no element is drawn yet opens)
-    let drawn = files.iter().flat_map(|r| &r.file.data).any(|node| node.attributes.keys().any(|k| k.starts_with("o3v::") && !bim_library::ifcx::owns(k)));
-    if layers.is_empty() && definitions.is_empty() && scene.levels.is_empty() && !drawn {
-        return Err("IFCX: no meshes found".into());
-    }
-    let level_paths = scene.level_paths;
-    let mut levels = scene.levels;
-    levels.sort_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
-    levels.dedup();
+fn convert(files: Vec<(String, File)>, mut notes: Notes) -> Result<Loaded, String> {
+    let mut info = about(&files, &mut notes);
+    let mut graph = Graph::default();
     // the drawings this viewer wrote (`o3v::` attributes), in file order, the later file winning
-    let mut drawings: Vec<(String, Value)> = Vec::new();
-    for node in files.iter().flat_map(|r| &r.file.data) {
-        let own: serde_json::Map<String, Value> =
-            node.attributes.iter().filter(|(k, _)| k.starts_with("o3v::") && !bim_library::ifcx::owns(k)).map(|(k, v)| (k.clone(), v.clone())).collect();
-        if own.is_empty() {
-            continue;
+    let mut drawings: Vec<(Rc<str>, Vec<(Rc<str>, Rc<Value>)>)> = Vec::new();
+    let mut drawing_of: HashMap<Rc<str>, usize> = HashMap::new();
+    // the nodes that may hold a part of the project beside its elements, in the order the files
+    // give them: a library lists its things in it, and tells types of one name apart by it
+    // ("wall (2)"), which its elements are found by
+    let mut kept: Vec<Rc<str>> = Vec::new();
+    let mut held: HashSet<Rc<str>> = HashSet::new();
+    let mut count = 0;
+    for node in files.into_iter().flat_map(|(_, file)| file.nodes) {
+        count += 1;
+        let own: Vec<_> = node.attributes.iter().filter(|(key, _)| key.starts_with("o3v::") && !bim_library::ifcx::owns(key)).filter_map(|(key, value)| match value {
+            Attribute::Value(value) => Some((key.clone(), value.clone())),
+            Attribute::Shape(_) => None,
+        }).collect();
+        if !own.is_empty() {
+            let at = *drawing_of.entry(node.path.clone()).or_insert_with(|| {
+                drawings.push((node.path.clone(), Vec::new()));
+                drawings.len() - 1
+            });
+            drawings[at].1.extend(own);
         }
-        match drawings.iter_mut().find(|(p, _)| *p == node.path) {
-            Some((_, attributes)) => attributes.as_object_mut().into_iter().for_each(|a| a.extend(own.clone())),
-            None => drawings.push((node.path.clone(), Value::Object(own))),
+        if node.attributes.iter().any(|(key, _)| of_project(key)) && held.insert(node.path.clone()) {
+            kept.push(node.path.clone());
         }
+        graph.lay(node, &mut notes);
+    }
+    drop(drawing_of);
+    let tree = Tree::of(&graph, &mut notes);
+    let roots = graph.roots();
+    if roots.is_empty() && count > 0 {
+        return Err(if graph.only_adds() {
+            "IFCX: this file only adds to the nodes of another file; open it together with that file".into()
+        } else {
+            "IFCX: every node is held by another (a cycle); nothing to draw".into()
+        });
+    }
+    // (a node that many hold is drawn as often as it is held; without end is a fault)
+    let mut scene = Scene::new(&tree, 1_000_000 + 8 * count, &mut notes);
+    for root in roots {
+        scene.draw(root);
+    }
+    let Drawn { layers, facts, elements, mut levels, level_paths, branches, containment, authored_paths, phased, walls, mut definitions, site_elevation } = scene.finish();
+    info.insert(2, ("IFCX elements".into(), elements.to_string()));
+    if let Some(height) = site_elevation {
+        info.push((crate::document::SITE_REFERENCE_KEY.into(), format!("{height:.3}")));
     }
     // the library a modelled project's file holds: its materials and types come back under their
     // own key, before the elements made of them
     if !definitions.is_empty() {
-        let mut nodes: Vec<Value> = flat.iter().map(|(path, node)| serde_json::json!({"path": path, "attributes": node.attributes.iter().filter(|(k, _)| *k != "usd::usdgeom::mesh").map(|(k, v)| (k.clone(), (**v).clone())).collect::<serde_json::Map<String, Value>>()})).collect();
-        nodes.sort_by(|a, b| a["path"].as_str().cmp(&b["path"].as_str()));
-        if let Ok(library) = bim_library::ifcx::read(&serde_json::json!({ "data": nodes })) {
-            if library != bim_library::Library::default() {
-                definitions.insert(0, serde_json::json!({ crate::export::ifcx::LIBRARY: library }));
-            }
+        let nodes: Vec<Value> = kept.iter().filter_map(|path| {
+            let attributes = &graph.flat(path)?.attributes;
+            // (its name and its class with what makes it one, not the shape or the elements)
+            let own = attributes.iter().filter_map(|(key, value)| match value {
+                Attribute::Value(value) if of_project(key) || !(key.starts_with("openaec::") || key.starts_with("points::") || key.starts_with("pcd::")) => Some((key.to_string(), (**value).clone())),
+                _ => None,
+            });
+            Some(json!({ "path": &**path, "attributes": own.collect::<Map<String, Value>>() }))
+        }).collect();
+        let nodes = json!({ "data": nodes });
+        match bim_library::ifcx::read(&nodes) {
+            Ok(library) if library != bim_library::Library::default() => definitions.insert(0, json!({ names::LIBRARY: library })),
+            Ok(_) => {}
+            Err(why) => notes.say(&notes::LIBRARY, &why.to_string()),
         }
         // and its drawing standard, as the nodes it is kept in
-        if let Some(standards) = bim_library::drawing::held(&nodes) {
-            definitions.push(serde_json::json!({ crate::export::ifcx::STANDARDS: standards }));
+        if let Some(standards) = nodes["data"].as_array().and_then(|nodes| bim_library::drawing::held(nodes)) {
+            definitions.push(json!({ names::STANDARDS: standards }));
         }
         // and the house style it follows
-        if let Some(style) = bim_library::house::read(&serde_json::json!({ "data": nodes })).ok().and_then(|styles| styles.into_iter().next()) {
-            definitions.push(serde_json::json!({ crate::export::ifcx::HOUSE: style }));
+        if let Some(style) = bim_library::house::read(&nodes).ok().and_then(|styles| styles.into_iter().next()) {
+            definitions.push(json!({ names::HOUSE: style }));
         }
     }
-    // and the names given to its spaces
-    if let Some(rooms) = flat.values().find_map(|node| node.attributes.get(crate::export::ifcx::ROOMS)) {
-        definitions.push(serde_json::json!({ crate::export::ifcx::ROOMS: (**rooms).clone() }));
-    }
-    // and its groups and assemblies
-    if let Some(groups) = flat.values().find_map(|node| node.attributes.get(crate::export::ifcx::GROUPS)) {
-        definitions.push(serde_json::json!({ crate::export::ifcx::GROUPS: (**groups).clone() }));
-    }
-    // and the numberings kept with it
-    if let Some(rules) = flat.values().find_map(|node| node.attributes.get(crate::export::ifcx::NUMBERINGS)) {
-        definitions.push(serde_json::json!({ crate::export::ifcx::NUMBERINGS: (**rules).clone() }));
-    }
-    // and what is said of its systems of building services
-    if let Some(systems) = flat.values().find_map(|node| node.attributes.get(crate::export::ifcx::SYSTEMS)) {
-        definitions.push(serde_json::json!({ crate::export::ifcx::SYSTEMS: (**systems).clone() }));
-    }
-    // its design options and variants, and whether the files composed are those of a variant or
-    // of a design option of such a project (by path, so the same file each time)
-    let mut paths: Vec<&String> = flat.keys().collect();
-    paths.sort();
-    for key in [crate::export::ifcx::OPTIONS, crate::export::ifcx::OPTION_LAYER, crate::export::ifcx::VARIANT] {
-        if let Some(value) = paths.iter().find_map(|path| flat[*path].attributes.get(key).filter(|v| !v.is_null())) {
-            definitions.push(serde_json::json!({ key: (**value).clone() }));
+    // the names given to its spaces, its groups and assemblies, the numberings kept with it, what
+    // is said of its systems of building services, its design options and variants, and whether
+    // the files composed are those of a variant or of a design option of such a project (by path,
+    // so the same file each time)
+    for key in [names::ROOMS, names::GROUPS, names::NUMBERINGS, names::SYSTEMS, names::OPTIONS, names::OPTION_LAYER, names::VARIANT] {
+        if let Some(value) = kept.iter().find_map(|path| graph.flat(path)?.attributes.get(key)?.value()) {
+            definitions.push(json!({ key: value }));
         }
     }
-    let mut project = ProjectData { info, levels, level_paths, level_branches: scene.branches, spatial_containment: scene.containment, drawings, authored_paths: scene.authored_paths, phased: scene.phased, elements: definitions, ..ProjectData::default() };
-    for path in &paths {
-        if let Some(record) = flat[*path].attributes.get(crate::export::ifcx::COMPONENTS) {
-            project.components.push(std::sync::Arc::new((**record).clone()));
-        }
+    let components = kept.iter().filter_map(|path| graph.flat(path)?.attributes.get(names::COMPONENTS)?.value()).map(|record| Arc::new(record.clone())).collect();
+    drop(tree);
+    drop(graph);
+    // (levels and drawings alone are work too: a project of which no element is drawn yet opens)
+    if layers.is_empty() && definitions.is_empty() && levels.is_empty() && drawings.is_empty() {
+        let why: Vec<String> = notes.rows().map(|(_, said)| said).collect();
+        return Err(if why.is_empty() { "IFCX: no meshes found".into() } else { format!("IFCX: no meshes found. {}", why.join(". ")) });
     }
-    let key = crate::export::ifcx::SOURCE_WALL;
-    for (id, raw) in layers.iter_mut().flat_map(|l| l.props.iter_mut()) {
-        if !raw.contains(key) { continue; }
-        if let Ok(mut map) = serde_json::from_str::<serde_json::Map<String,Value>>(raw) {
-            if let Some(Value::String(wall)) = map.remove(key) {
-                if let Ok(wall) = serde_json::from_str(&wall) { project.walls.insert(*id,wall); }
-                *raw = Value::Object(map).to_string();
-            }
-        }
-    }
+    info.extend(notes.rows());
+    let drawings = drawings.into_iter().map(|(path, own)| {
+        let own: Map<String, Value> = own.into_iter().map(|(key, value)| (key.to_string(), Rc::try_unwrap(value).unwrap_or_else(|shared| (*shared).clone()))).collect();
+        (path.to_string(), Value::Object(own))
+    }).collect();
+    levels.sort_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+    levels.dedup();
+    let project = ProjectData {
+        info,
+        levels,
+        level_paths,
+        level_branches: branches,
+        spatial_containment: containment,
+        drawings,
+        authored_paths,
+        phased,
+        walls,
+        components,
+        elements: definitions,
+        facts: facts.map(Arc::new),
+        ..ProjectData::default()
+    };
     Ok(Loaded { structural: Vec::new(), origin: None, layers, views: Vec::new(), project })
+}
+
+/// What the files say of themselves: their version, names, author and schema.
+fn about(files: &[(String, File)], notes: &mut Notes) -> Vec<(String, String)> {
+    let header = files.last().map(|(_, file)| &file.header).unwrap_or(&Value::Null);
+    let mut info = vec![
+        ("IFCX version".to_string(), given(&header["ifcxVersion"]).unwrap_or_default()),
+        ("IFCX files".to_string(), files.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>().join(", ")),
+    ];
+    if let Some(id) = files.first().and_then(|(_, file)| given(&file.header["id"])) {
+        info.push(("IFCX id".into(), id));
+    }
+    if let Some(author) = given(&header["author"]) {
+        info.push(("IFCX author".into(), author));
+    }
+    // the release of the shared schema a file was written by; what it says is known, not read
+    let mut releases: BTreeSet<String> = BTreeSet::new();
+    let mut in_headers: BTreeSet<String> = BTreeSet::new();
+    let mut remote = 0;
+    for (name, file) in files {
+        if let Some(version) = given(&file.header["ifcxVersion"]).filter(|version| !version.to_ascii_lowercase().starts_with("ifcx_alpha")) {
+            notes.say(&notes::VERSION, &format!("{version} ({name})"));
+        }
+        let imported: BTreeSet<&str> = file.imports.iter().filter_map(|uri| bim_library::schema::release_of(uri)).collect();
+        remote += file.imports.iter().filter(|uri| uri.contains("://") && !uri.starts_with("file:") && bim_library::schema::release_of(uri).is_none()).count();
+        // some tools say it in the header alone; where both say it the imports count
+        if let Some(said) = given(&file.header["openaecSchema"]).map(|v| v.trim_start_matches('v').to_string()).filter(|v| !v.is_empty()) {
+            if !imported.is_empty() && !imported.contains(said.as_str()) {
+                notes.say(&notes::SCHEMA, &format!("{said}, {} ({name})", imported.iter().copied().collect::<Vec<_>>().join(", ")));
+            }
+            in_headers.insert(said);
+        }
+        releases.extend(imported.into_iter().map(str::to_string));
+    }
+    if releases.is_empty() {
+        releases = in_headers;
+    }
+    if !releases.is_empty() {
+        info.push(("IFCX schema".into(), releases.into_iter().collect::<Vec<_>>().join(", ")));
+    }
+    if remote > 0 {
+        info.push(("IFCX imports not read (web)".into(), remote.to_string()));
+    }
+    info
 }
 
 #[cfg(test)]
@@ -928,8 +458,14 @@ mod tests {
         assert_eq!(both.project.phased.len(), 4);
         assert!(both.project.phased.keys().all(|id| both.props.contains_key(id)));
     }
+    use super::scene::{base64, floats};
     use crate::export::ifcx::modelled;
-    use std::sync::Arc;
+    use crate::model::Layer;
+
+    /// The document model the OpenAEC programs share, which writes a file as it was.
+    fn parse(source: &Source) -> Result<ifcx_core::IfcxDocument, String> {
+        ifcx_core::parser::from_slice(&source.read()?).map_err(|e| e.to_string())
+    }
 
     /// A building with a brick wall (a box 4 x 0.2 x 3 m moved 2 m along x, its material
     /// inherited, a hidden void child), a door that inherits its type's panel (a quad, moved 1 m up
@@ -1023,8 +559,6 @@ mod tests {
         ]}"#;
         let model = crate::loaders::load_with(&bytes("explorer.ifcx", file), &Progress::default()).expect("IFCX with absolute paths");
         assert_eq!(model.layers.iter().map(|l| l.indices.len() / 3).sum::<usize>(), 1);
-        assert!(nested("a/b") && !nested("/elements/a") && !nested("a"));
-        assert_eq!((head("a/b"), head("/elements/a")), ("a", "/elements/a"));
         // IFCX Explorer's description of an element under openaec::element: the mesh is drawn
         let described = file.replace(r#""bsi::ifc::class":{"code":"IfcBuildingElementProxy"}"#, r#""bsi::ifc::class":{"code":"IfcBuildingElementProxy"},"openaec::element":{"category":"Overige bouwdelen","role":"component"}"#);
         let model = crate::loaders::load_with(&bytes("described.ifcx", &described), &Progress::default()).expect("IFCX with a description");

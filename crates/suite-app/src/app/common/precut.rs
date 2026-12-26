@@ -120,7 +120,7 @@ impl CutJob {
         }
         steps.done("lines");
         // what a plan passes over would have given nothing
-        if near.is_some() && crate::testing::active() {
+        if near.is_some() && crate::testing::compares() {
             assert!(cut == made(Shown { near: None, ..shown }), "a plan without the other storeys is not the plan of all");
         }
         // drawn small, the cores of a slab would run into one black: its thickness alone
@@ -318,8 +318,9 @@ impl App {
     /// Takes a view cut ahead: kept when nothing changed what views show since it was started.
     pub fn take_cut(&mut self, epoch: u64, view: String, cut: Option<Arc<Cut>>) -> Task<Message> {
         self.cutting.remove(&view);
+        let changed = self.cut_stale.remove(&view);
         match cut {
-            Some(cut) if epoch == self.cut_epoch => {
+            Some(cut) if epoch == self.cut_epoch && !changed => {
                 self.cuts.entry(view.clone()).or_insert(cut);
                 self.refresh_colour_scheme(&view);
             }
@@ -381,6 +382,22 @@ mod tests {
         app.cut_epoch += 1;
         let _ = app.take_cut(0, "plan".into(), Some(Arc::new(Cut::default())));
         assert!(!app.cuts.contains_key("plan"));
+    }
+
+    #[test]
+    fn a_change_to_one_view_leaves_what_is_being_cut_of_the_others() {
+        let mut app = App::default();
+        app.cutting.extend(["plan".to_string(), "section".to_string()]);
+        app.cut_again("plan");
+        app.cut_again("elsewhere");
+        for view in ["plan", "section"] {
+            let _ = app.take_cut(app.cut_epoch, view.into(), Some(Arc::new(Cut::default())));
+        }
+        assert!(app.cuts.contains_key("section") && !app.cuts.contains_key("plan"));
+        // cut once more, as it is now, it stands
+        app.cutting.insert("plan".into());
+        let _ = app.take_cut(app.cut_epoch, "plan".into(), Some(Arc::new(Cut::default())));
+        assert!(app.cuts.contains_key("plan"));
     }
 }
 

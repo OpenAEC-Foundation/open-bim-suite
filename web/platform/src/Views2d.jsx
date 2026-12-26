@@ -76,8 +76,9 @@ export default function Views2d({ returnToModel, frame, formatTarget, filter, pr
     if (sameNodes(views, nodes)) return said && onSaid("The 2D views are in the project file as they are.");
     // what is written now is what the viewer has: read for this session
     read.current = { session, all: true };
-    await keep(withDrawingNodes(project.source, kept(views) > 0 ? views : []));
-    if (said) onSaid(`Saved in the project file: ${kept(views)} ${kept(views) === 1 ? "2D view or sheet" : "2D views and sheets"}, with dimensions, tags and texts.`);
+    // (the viewer has these views: taking them back here would not take them out of it)
+    const saved = await keep(withDrawingNodes(project.source, kept(views) > 0 ? views : []), { undo: false });
+    if (said && saved) onSaid(`Saved in the project file: ${kept(views)} ${kept(views) === 1 ? "2D view or sheet" : "2D views and sheets"}, with dimensions, tags and texts.`);
   };
   // the sheet or view that shows, written by the viewer and handed to the user as a file
   const write = async (format) => {
@@ -97,6 +98,8 @@ export default function Views2d({ returnToModel, frame, formatTarget, filter, pr
     if (answer) await save(false);
     return answer;
   };
+  // the viewer cannot take a view back, so its removal is asked first
+  const remove = (kind, item) => onNote({ text: `The ${kind} ${item.name} goes out of the project with what is drawn on it. This cannot be undone.`, action: `Remove this ${kind}`, run: () => act({ action: "remove", name: item.path }) });
   const showModel = async () => {
     if (!ready || busy || writing) return false;
     onShow?.();
@@ -153,7 +156,7 @@ export default function Views2d({ returnToModel, frame, formatTarget, filter, pr
         enabled={!disabled && drawing.sheets.length > 0} onOpen={() => open(item.path)} onPlace={place} />
       <span className="by">{kind}</span>
       {editable && (
-        <button className="x" title={`Remove this ${kind}`} onClick={() => act({ action: "remove", name: item.path })}>
+        <button className="x" title={`Remove this ${kind}`} aria-label={`Remove the ${kind} ${item.name}`} onClick={() => remove(kind, item)}>
           ×
         </button>
       )}
@@ -212,7 +215,7 @@ export default function Views2d({ returnToModel, frame, formatTarget, filter, pr
                   {s.views.length} view{s.views.length === 1 ? "" : "s"}
                 </span>
                 {editable && (
-                  <button className="x" title="Remove this sheet" onClick={() => act({ action: "remove", name: s.path })}>
+                  <button className="x" title="Remove this sheet" aria-label={`Remove the sheet ${s.name}`} onClick={() => remove("sheet", s)}>
                     ×
                   </button>
                 )}

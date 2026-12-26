@@ -38,6 +38,13 @@ pub fn on_whole_cm(a: DVec2, b: DVec2, c: DVec2, round: bool) -> DVec2 {
     }
 }
 
+/// Where on a line seen from `a` to `b` on the screen (0 to 1) the cursor at `at` is nearest, and
+/// how many pixels off; none for a line seen on its end.
+pub fn along_on_screen(at: (f32, f32), a: (f32, f32), b: (f32, f32)) -> Option<(f64, f32)> {
+    use bim_core::predicates::{along_segment, to_segment};
+    ((b.0 - a.0).hypot(b.1 - a.1) >= 1e-3).then(|| (along_segment(at, a, b), to_segment(at, a, b) as f32))
+}
+
 #[easy_ext::ext(SnapsExt)]
 pub impl App {
     /// The lines a click can land on (in plan): the axes of walls, members and curtain walls, the
@@ -260,6 +267,13 @@ pub(crate) fn tangent_points(from: DVec2, centre: DVec2, radius: f64) -> Option<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_cursor_is_measured_to_a_line_as_it_is_seen_and_not_to_one_seen_on_its_end() {
+        assert_eq!(along_on_screen((30.0, 14.0), (10.0, 10.0), (50.0, 10.0)), Some((0.5, 4.0)));
+        assert_eq!(along_on_screen((7.0, 6.0), (10.0, 10.0), (50.0, 10.0)), Some((0.0, 5.0)));
+        assert_eq!(along_on_screen((10.0, 10.0), (10.0, 10.0), (10.0, 10.0005)), None);
+    }
 
     #[test]
     fn the_nearest_candidate_wins_and_the_priority_settles_a_tie() {

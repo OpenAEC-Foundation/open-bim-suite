@@ -51,7 +51,7 @@ pub const PDF_SCALES: [f64; 7] = [100.0, 200.0, 500.0, 1000.0, 20.0, 50.0, 1.0];
 
 /// Whether the drawing `name` is a PDF (laid at a scale).
 pub fn is_pdf(name: &str) -> bool {
-    std::path::Path::new(name).extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
+    crate::loaders::has_extension(name, &["pdf"])
 }
 
 /// The lines of the drawing `name` (its extension says DWG, DXF or IFCCAD `.ifccad`, or `.ifcx` as older exports are named) in metres, and
@@ -62,7 +62,7 @@ pub fn read(name: &str, bytes: &[u8]) -> Result<(Vec<Segment2>, usize), String> 
 
 /// As [`read`], of the page `page` (from 1) where the drawing is a PDF of more pages.
 pub fn read_page(name: &str, bytes: &[u8], page: usize) -> Result<(Vec<Segment2>, usize), String> {
-    let ext = std::path::Path::new(name).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let ext = crate::loaders::extension(name);
     let format: &dyn Format = match ext.as_str() {
         "dwg" => &Dwg,
         "dxf" => &Dxf,
@@ -80,16 +80,16 @@ pub fn segments(doc: &Document) -> (Vec<Segment2>, usize) {
     for entity in doc.model_space_entities() {
         reader.entity(entity, &DMat4::IDENTITY, &mut BTreeSet::new(), 0);
     }
-    let scale = metres_per_unit(doc.header.insertion_units, &reader.out);
+    let scale = units_of(doc.header.insertion_units, &reader.out);
     let lines = reader.out.into_iter().map(|[a, b]| [[a[0] * scale, a[1] * scale], [b[0] * scale, b[1] * scale]]).collect();
     (lines, reader.left_out)
 }
 
 /// Metres per unit of the drawing: its units, or for a drawing without units millimetres when it
 /// is larger than a kilometre would be in metres, else metres.
-fn metres_per_unit(units: i16, lines: &[Segment2]) -> f64 {
+fn units_of(units: i16, lines: &[Segment2]) -> f64 {
     if units != 0 {
-        return crate::loaders::cad::metres_per_unit(units);
+        return metres_per_unit(units);
     }
     let (lo, hi) = extent(lines).unwrap_or(([0.0; 2], [0.0; 2]));
     if (hi[0] - lo[0]).max(hi[1] - lo[1]) > 1000.0 { 0.001 } else { 1.0 }
@@ -156,7 +156,7 @@ fn bulged(p: [f64; 2], q: [f64; 2], bulge: f64, z: f64) -> Vec<[f64; 3]> {
 }
 
 /// The object coordinate system of an entity with `normal`, as a matrix.
-pub(crate) fn ocs(t: &DMat4, normal: opencaddocument::Vector3) -> DMat4 {
+pub fn ocs(t: &DMat4, normal: opencaddocument::Vector3) -> DMat4 {
     let n = DVec3::new(normal.x, normal.y, normal.z).normalize_or(DVec3::Z);
     if (n - DVec3::Z).length() < 1e-9 {
         return *t;
@@ -198,7 +198,7 @@ fn spline_points(s: &opencaddocument::entities::Spline) -> Vec<[f64; 3]> {
 
 /// The lines of an entity that is made of them (a line, a polyline, an arc, a circle, an ellipse,
 /// a spline), through `t`; none for any other kind.
-pub(crate) fn curves(entity: &EntityType, t: &DMat4) -> Option<Vec<[DVec3; 2]>> {
+pub fn curves(entity: &EntityType, t: &DMat4) -> Option<Vec<[DVec3; 2]>> {
     Some(match entity {
         EntityType::Line(l) => vec![[at(t, l.start.x, l.start.y, l.start.z), at(t, l.end.x, l.end.y, l.end.z)]],
         EntityType::LwPolyline(p) => {
@@ -536,6 +536,19 @@ pub fn to_ifccad(segments: &[Segment2], scale: f64) -> Result<Vec<u8>, String> {
         doc.add_entity(EntityType::Line(Line::from_points(Vector3::new(a[0] * mm, a[1] * mm, 0.0), Vector3::new(b[0] * mm, b[1] * mm, 0.0)))).map_err(|e| e.to_string())?;
     }
     Ifcx.write(&doc).map(|(bytes, _)| bytes).map_err(|e| format!("cannot write the IFCX drawing: {e}"))
+}
+
+/// The metres of one drawing unit, by the unit code of DWG and DXF.
+pub fn metres_per_unit(unit: i16) -> f64 {
+    match unit {
+        1 => 0.0254, 2 => 0.3048, 3 => 1609.344, 4 => 0.001, 5 => 0.01, 6 => 1.0,
+        7 => 1000.0, 8 => 0.0000000254, 9 => 0.0000254, 10 => 0.9144, 11 => 1e-10,
+        12 => 1e-9, 13 => 1e-6, 14 => 0.1, 15 => 10.0, 16 => 100.0,
+        17 => 1e9, 18 => 149_597_870_700.0, 19 => 9.4607304725808e15,
+        20 => 3.085677581491367e16, 21 => 1200.0 / 3937.0,
+        22 => 100.0 / 3937.0, 23 => 3600.0 / 3937.0, 24 => 6336000.0 / 3937.0,
+        _ => 1.0, // Unitless drawings keep their coordinates; the unit code is reported.
+    }
 }
 
 #[cfg(test)]

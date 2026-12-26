@@ -10,12 +10,15 @@ export async function readZip(buffer) {
   for (let k = bytes.length - 22; k >= Math.max(0, bytes.length - 65557); k--) if (view.getUint32(k, true) === 0x06054b50) { end = k; break; }
   if (end < 0) throw new Error("not a zip file");
   const files = new Map();
+  const damaged = () => new Error("the zip file is damaged");
   let at = view.getUint32(end + 16, true);
   for (let n = view.getUint16(end + 10, true); n > 0; n--) {
-    if (view.getUint32(at, true) !== 0x02014b50) throw new Error("the zip's list of files is damaged");
+    if (at + 46 > bytes.length || view.getUint32(at, true) !== 0x02014b50) throw damaged();
     const [method, size, nameLength, extra, comment, local] = [view.getUint16(at + 10, true), view.getUint32(at + 20, true), view.getUint16(at + 28, true), view.getUint16(at + 30, true), view.getUint16(at + 32, true), view.getUint32(at + 42, true)];
     const name = new TextDecoder().decode(bytes.subarray(at + 46, at + 46 + nameLength));
+    if (local + 30 > bytes.length) throw damaged();
     const start = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
+    if (start + size > bytes.length) throw damaged();
     const packed = bytes.subarray(start, start + size);
     if (method === 0) files.set(name, packed);
     else if (method === 8) files.set(name, new Uint8Array(await new Response(new Blob([packed]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).arrayBuffer()));
@@ -48,7 +51,8 @@ export async function readBcf(buffer) {
       viewpoint = {
         eye: vector(camera?.getElementsByTagName("CameraViewPoint")[0]),
         direction: vector(camera?.getElementsByTagName("CameraDirection")[0]),
-        components: [...v.getElementsByTagName("Component")].map((c) => c.getAttribute("IfcGuid")).filter(Boolean),
+        // what is selected; without that (older files) all it names
+        components: [...(v.getElementsByTagName("Selection")[0] ?? v).getElementsByTagName("Component")].map((c) => c.getAttribute("IfcGuid")).filter(Boolean),
       };
     }
     const picture = files.get(folder + snapshotName);
@@ -61,7 +65,7 @@ export async function readBcf(buffer) {
       date: text(topic, "CreationDate").slice(0, 10),
       author: text(topic, "CreationAuthor"),
       description: text(topic, "Description"),
-      comments: [...markup.getElementsByTagName("Comment")].filter((c) => c.parentNode === markup.documentElement).map((c) => ({ date: text(c, "Date").slice(0, 10), author: text(c, "Author"), text: text(c, "Comment") })).filter((c) => c.text),
+      comments: [...markup.getElementsByTagName("Comment")].filter((c) => c.getAttribute("Guid")).map((c) => ({ guid: c.getAttribute("Guid"), date: text(c, "Date").slice(0, 10), author: text(c, "Author"), text: text(c, "Comment") })).filter((c) => c.text),
       viewpoint,
       picture: picture ? URL.createObjectURL(new Blob([picture], { type: /\.jpe?g$/i.test(snapshotName) ? "image/jpeg" : "image/png" })) : null,
     });
@@ -129,16 +133,17 @@ export function writeBcf(topics, projectName = "") {
   const files = [["bcf.version", `<?xml version="1.0" encoding="UTF-8"?>\n<Version VersionId="2.1" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><DetailedVersion>2.1</DetailedVersion></Version>\n`]];
   if (projectName) files.push(["project.bcfp", `<?xml version="1.0" encoding="UTF-8"?>\n<ProjectExtension><Project><Name>${xml(projectName)}</Name></Project><ExtensionSchema/></ProjectExtension>\n`]);
   for (const t of topics) {
-    const seen = t.at || t.elements?.length;
+    const seen = t.at || t.camera || t.elements?.length;
     const comments = (t.comments ?? []).map((c) => `  <Comment Guid="${xml(c.guid)}"><Date>${moment(c.date)}</Date><Author>${xml(c.author)}</Author><Comment>${xml(c.comment)}</Comment></Comment>\n`).join("");
     files.push([`${t.guid}/markup.bcf`, `<?xml version="1.0" encoding="UTF-8"?>\n<Markup>\n  <Topic Guid="${xml(t.guid)}" TopicType="${xml(t.type || "Remark")}" TopicStatus="${xml(t.status || "Open")}">\n    <Title>${xml(t.title)}</Title>\n    <CreationDate>${moment(t.date)}</CreationDate>\n    <CreationAuthor>${xml(t.author)}</CreationAuthor>\n    <Description>${xml(t.description)}</Description>\n  </Topic>\n${comments}${seen ? `  <Viewpoints Guid="${xml(t.guid)}"><Viewpoint>viewpoint.bcfv</Viewpoint></Viewpoints>\n` : ""}</Markup>\n`]);
     if (!seen) continue;
-    const camera = t.at ? (() => {
-      const eye = [t.at[0] + 8, t.at[1] - 8, t.at[2] + 6];
-      const d = [-8, 8, -6].map((v) => v / Math.hypot(8, 8, 6));
+    const camera = t.at || t.camera ? (() => {
+      const eye = t.at ? [t.at[0] + 8, t.at[1] - 8, t.at[2] + 6] : t.camera.eye;
+      const d = (t.at ? [-8, 8, -6] : t.camera.direction).map((v, _, a) => v / Math.hypot(...a));
       const v3 = (tag, [x, y, z]) => `<${tag}><X>${x}</X><Y>${y}</Y><Z>${z}</Z></${tag}>`;
       // up: the part of z square to the direction
-      const up = [-d[0] * d[2], -d[1] * d[2], 1 - d[2] * d[2]].map((v, _, a) => v / Math.hypot(...a));
+      // (seen from straight above that is nothing: then north is up)
+      const up = Math.abs(d[2]) > 0.9999 ? [0, 1, 0] : [-d[0] * d[2], -d[1] * d[2], 1 - d[2] * d[2]].map((v, _, a) => v / Math.hypot(...a));
       return `  <PerspectiveCamera>${v3("CameraViewPoint", eye)}${v3("CameraDirection", d)}${v3("CameraUpVector", up)}<FieldOfView>60</FieldOfView></PerspectiveCamera>\n`;
     })() : "";
     const selected = (t.elements ?? []).map((e) => `<Component IfcGuid="${xml(e)}"/>`).join("");

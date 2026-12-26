@@ -77,11 +77,6 @@ impl TileGrid {
         TilePoint { tile, local: p - self.origin(tile) }
     }
 
-    /// Project point `p` in the frame of tile `tile` (which need not hold it).
-    pub fn local_in(&self, p: DVec3, tile: TileKey) -> DVec3 {
-        p - self.origin(tile)
-    }
-
     /// A tile point in the project frame.
     pub fn to_project(&self, p: TilePoint) -> DVec3 {
         self.origin(p.tile) + p.local

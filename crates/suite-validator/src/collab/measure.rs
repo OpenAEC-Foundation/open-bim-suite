@@ -128,7 +128,7 @@ pub fn value_text(measure: Measure, value: f32) -> String {
     match measure {
         Measure::Volume => format!("{value:.3} m³"),
         Measure::Area => format!("{value:.2} m²"),
-        Measure::Height => format!("{value:.2} m"),
+        Measure::Height => crate::document::metres_text(value, 2),
         Measure::Count => format!("{value:.0}"),
         Measure::Orientation => format!("{:.0}°", value.round() % 360.0),
     }

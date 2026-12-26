@@ -73,7 +73,8 @@ pub struct PointDef {
     pub opening: Option<OpeningKind>,
     /// A door hung the other way: hinged at the end of its width and not at its start. It opens
     /// to the left of the way its width runs either way, so with its rotation a door has each of
-    /// its four ways of opening.
+    /// its four ways of opening. Of an object or an appliance: its left and its right side have
+    /// changed places, and its connectors with them.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub mirrored: bool,
     /// What it is: an object, or a terminal or an appliance of the installations.
@@ -404,15 +405,26 @@ impl LinearKind {
         matches!(self, LinearKind::Beam | LinearKind::Column | LinearKind::Member)
     }
 
-    /// Whether its section is round: a pipe's always, a duct's when the round section is chosen
-    /// (`chosen`), no other kind's.
+    /// Whether its section is round: a pipe's always, a duct's and that of what carries cables
+    /// when the round section is chosen (`chosen`), no other kind's.
     pub fn is_round(self, chosen: bool) -> bool {
-        self == LinearKind::Pipe || (self == LinearKind::Duct && chosen)
+        self == LinearKind::Pipe || (matches!(self, LinearKind::Duct | LinearKind::CableTray) && chosen)
     }
 
     /// Whether the section, round or rectangular, is a choice of the kind: a duct's.
     pub fn has_section_choice(self) -> bool {
         self == LinearKind::Duct
+    }
+
+    /// Whether it can have insulation round it: what carries air or water.
+    pub fn takes_insulation(self) -> bool {
+        matches!(self, LinearKind::Duct | LinearKind::Pipe)
+    }
+
+    /// Whether the type it is of alone says whether its section is round: what carries cables is
+    /// a tray or a ladder, or a conduit.
+    pub fn has_section_of_type(self) -> bool {
+        self == LinearKind::CableTray
     }
 
     /// Whether it has a strength class (a steel grade, a concrete class, a timber class).
@@ -454,15 +466,11 @@ impl LinearKind {
         matches!(self, LinearKind::Pile | LinearKind::Column)
     }
 
-    /// The carrier of the service types a run of this kind takes; none for a member.
-    pub fn carrier(self) -> Option<bim_library::service::Carrier> {
-        use bim_library::service::Carrier;
-        match self {
-            LinearKind::Duct => Some(Carrier::Duct),
-            LinearKind::Pipe => Some(Carrier::Pipe),
-            LinearKind::CableTray => Some(Carrier::CableTray),
-            _ => None,
-        }
+    /// The carriers of the service types a run of this kind takes, the usual one first; none for
+    /// a member.
+    pub fn carriers(self) -> impl Iterator<Item = bim_library::service::Carrier> {
+        let role = self.library_role().filter(|_| self.is_service());
+        bim_library::service::Carrier::ALL.into_iter().filter(move |c| Some(c.role()) == role)
     }
 
     /// The library's role of the type this kind takes; none for a reinforcing bar, which has no
@@ -1120,6 +1128,9 @@ pub struct Element {
     pub service: Option<Service>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub service_type: Option<String>,
+    /// The insulation round it, on a duct or a pipe that has any (see [`Element::insulated`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub insulation: Option<Box<crate::Insulation>>,
     /// How much a terminal of an installation takes or gives (cubic metres an hour), when it is
     /// said: what the runs to it carry follows (see [`crate::Model::flows`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1262,7 +1273,7 @@ impl Element {
     pub fn in_project(grid: &TileGrid, name: impl Into<String>, level: Option<String>, mut shape: Shape) -> Self {
         let tile = shape.placement().map_or(TileKey::default(), |p| grid.tile_of(p));
         shape.translate(-grid.origin(tile));
-        Self { id: ElementId(0), name: name.into(), tile, level, top: None, grade: None, service: None, service_type: None, flow: None, object_type: None, type_connectors: Vec::new(), under: None, on: None, reinforcement: None, nets: None, bar_areas: Vec::new(), cover: None, extras: Vec::new(), kind_data: Default::default(), zone: None, source: None, studio: None, surface: None, fitted: None, wall_profile: Vec::new(), wall_curves: Vec::new(), reinforcement_areas: Vec::new(), cast_in: None, void: None, mark: None, facts: Vec::new(), phase: Phased::default(), electric: None, ties: Vec::new(), paint: Vec::new(), tilt: None, loads: None, shape }
+        Self { id: ElementId(0), name: name.into(), tile, level, top: None, grade: None, service: None, service_type: None, insulation: None, flow: None, object_type: None, type_connectors: Vec::new(), under: None, on: None, reinforcement: None, nets: None, bar_areas: Vec::new(), cover: None, extras: Vec::new(), kind_data: Default::default(), zone: None, source: None, studio: None, surface: None, fitted: None, wall_profile: Vec::new(), wall_curves: Vec::new(), reinforcement_areas: Vec::new(), cast_in: None, void: None, mark: None, facts: Vec::new(), phase: Phased::default(), electric: None, ties: Vec::new(), paint: Vec::new(), tilt: None, loads: None, shape }
     }
 
     /// Where the runs of the building services connect to it, in the frame of its tile: the
@@ -1274,7 +1285,7 @@ impl Element {
         }
     }
 
-    /// The same element (its id, name, level, top, grade and service) with `shape`, given in project coordinates.
+    /// The same element, with all that is said of it, with `shape`, given in project coordinates.
     pub fn reshaped(&self, grid: &TileGrid, shape: Shape) -> Self {
         // a side with a cover of its own keeps it when its outline gets or loses a corner
         let outline = |shape: &Shape| match shape {
@@ -1303,7 +1314,8 @@ impl Element {
                 }
             }
         }
-        Self { id: self.id, kind_data: self.kind_data.clone(), zone: self.zone.clone(), source: self.source.clone(), studio: self.studio.clone(), surface, fitted: self.fitted.clone(), wall_profile: self.wall_profile.clone(), wall_curves: self.wall_curves.clone(), reinforcement_areas: self.reinforcement_areas.clone(), cast_in: self.cast_in.clone(), void: self.void, mark: self.mark.clone(), facts: self.facts.clone(), phase: self.phase.clone(), electric: self.electric.clone(), ties: self.ties.clone(), paint: self.paint.clone(), tilt: self.tilt, loads: self.loads, top: self.top.clone(), grade: self.grade.clone(), service: self.service, service_type: self.service_type.clone(), object_type: self.object_type.clone(), type_connectors: self.type_connectors.clone(), under: self.under, on: self.on, reinforcement: self.reinforcement, nets: self.nets, bar_areas, cover, extras, ..Self::in_project(grid, self.name.clone(), self.level.clone(), shape) }
+        let Self { tile, shape, .. } = Self::in_project(grid, "", None, shape);
+        Self { tile, shape, surface, bar_areas, cover, extras, ..self.clone() }
     }
 
     /// The reinforcement of a slab or a wall: its nets, its areas and what is drawn besides.
@@ -1510,3 +1522,6 @@ impl Shape {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod hard_cases;

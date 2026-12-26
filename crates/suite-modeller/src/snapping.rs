@@ -169,10 +169,7 @@ pub impl App {
             }
             for (a, b) in lines {
                 let (Some(a), Some(b)) = (self.on_screen(a, width, height), self.on_screen(b, width, height)) else { continue };
-                let (a, b, c) = (glam::Vec2::new(a.0, a.1), glam::Vec2::new(b.0, b.1), glam::Vec2::new(x, y));
-                let along = b - a;
-                let t = if along.length_squared() > 0.0 { ((c - a).dot(along) / along.length_squared()).clamp(0.0, 1.0) } else { 0.0 };
-                let d = (a + along * t).distance(c);
+                let d = bim_core::predicates::to_segment((x, y), a, b) as f32;
                 if d <= NEAR_PIXELS && best.is_none_or(|(least, _)| d < least) {
                     best = Some((d, e.id));
                 }
@@ -219,7 +216,12 @@ pub impl App {
     fn snapped_as(&self, p: DVec3, x: f32, y: f32, width: f32, height: f32) -> (DVec3, Option<snaps::Snap>) {
         // (the point an arc goes through is held to no direction from the ends of it)
         let bows = self.modeller.grid_tool && self.modeller.grid_curved && self.modeller.points.len() == 2;
-        let start = self.modeller.points.last().copied().filter(|_| !bows);
+        // (what is moved, copied, turned or mirrored runs from its first point)
+        let start = match self.modeller.transform.as_ref() {
+            Some(t) if t.kind == crate::transform::TransformKind::Align => None,
+            Some(t) => t.points.first().copied(),
+            None => self.modeller.points.last().copied().filter(|_| !bows),
+        };
         let constrain = !self.draws_a_rectangle();
         self.snap_endpoint(p, (x, y), (width, height), start, ElementId(0), constrain)
     }
@@ -229,12 +231,23 @@ pub impl App {
     fn snap_endpoint(&self, p: DVec3, (x, y): (f32, f32), (width, height): (f32, f32), start: Option<DVec3>, except: ElementId, constrain: bool) -> (DVec3, Option<snaps::Snap>) {
         let placing = except == ElementId(0);
         let axis = self.modeller.axis_hold.filter(|_| placing);
-        let heading = self.modeller.last_heading.filter(|_| placing);
+        let heading = self.drawn_heading().filter(|_| placing);
+        // a move, a copy or a turn goes where it is put: Ortho pulls it straight when it is nearly
+        // so, and holds it only with Shift
+        let moving = placing && self.modeller.transform.is_some();
+        let ortho = self.modeller.snaps.ortho && !self.modeller.snaps.polar && !moving;
         // every snap off for this one click (F3): the point as it is
         if self.modeller.snaps_off_once {
             return (p, None);
         }
-        let (q, kind) = self.snapped_free(p, (x, y), (width, height), start, except);
+        let (q, kind) = match self.snapped_free(p, (x, y), (width, height), start.filter(|_| !moving), except) {
+            // (nothing to land on: straight on from its first point when it is nearly so)
+            (_, None) if moving => {
+                let (at, kind) = self.modeller.snaps.track(start.map(|v| v.truncate()), p.truncate());
+                (at.extend(p.z), kind)
+            }
+            landed => landed,
+        };
         // What holds the point to a direction from the last one, whatever it landed on (an end or
         // a line it snapped to is taken across onto it): X or Y typed (that axis), Shift held or
         // Ortho on (the angle steps, strictly, however far off the cursor is; Polar on lets its
@@ -244,7 +257,7 @@ pub impl App {
         let Some(from) = start.filter(|_| constrain).map(|f| f.truncate()) else { return (q, kind) };
         let held = if let Some(axis) = axis {
             Some((axis.hold(from, q.truncate()), snaps::Snap::Ortho))
-        } else if self.modifiers.shift() || (snaps.ortho && !snaps.polar) {
+        } else if self.modifiers.shift() || ortho {
             Some((self.modeller.angles.lock(from, q.truncate(), heading), snaps::Snap::Ortho))
         } else if snaps.square {
             Some((snaps::squared(from, q.truncate()), snaps::Snap::Square))
@@ -385,8 +398,7 @@ pub impl App {
             }
             let on_line = lines()
                 .filter_map(|(a, b, yields)| {
-                    let d = b - a;
-                    let c = a + d * ((p.truncate() - a).dot(d) / d.length_squared()).clamp(0.0, 1.0);
+                    let c = a + (b - a) * bim_core::predicates::along_segment(p.truncate(), a, b);
                     let c = snaps::on_whole_cm(a, b, c, snaps.round);
                     let s = self.on_screen(c.extend(p.z), width, height)?;
                     Some((c, (s.0 - x).hypot(s.1 - y), yields))
@@ -396,15 +408,9 @@ pub impl App {
                 .chain(faces.iter().flat_map(|(a, b, low, high)| {
                     [p.z, *low, *high].into_iter().filter_map(move |z| {
                         let (sa, sb) = (self.on_screen(a.extend(z), width, height)?, self.on_screen(b.extend(z), width, height)?);
-                        let (dx, dy) = (sb.0 - sa.0, sb.1 - sa.1);
-                        let long = dx * dx + dy * dy;
-                        if long < 1e-6 {
-                            return None;
-                        }
-                        let t = (((x - sa.0) * dx + (y - sa.1) * dy) / long).clamp(0.0, 1.0);
-                        let off = (sa.0 + dx * t - x).hypot(sa.1 + dy * t - y);
+                        let (t, off) = snaps::along_on_screen((x, y), sa, sb)?;
                         // (on whole centimetres along the face, as a free click is)
-                        let c = snaps::on_whole_cm(*a, *b, *a + (*b - *a) * t as f64, snaps.round);
+                        let c = snaps::on_whole_cm(*a, *b, *a + (*b - *a) * t, snaps.round);
                         Some((c, off, FACE_YIELDS))
                     })
                 }))

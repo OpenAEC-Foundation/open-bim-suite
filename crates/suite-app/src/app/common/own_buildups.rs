@@ -8,7 +8,7 @@ use bim_library::{BuildUp, Layer, Library, Role};
 /// ("own.wall.sand-lime-300"). What a material and a thickness picked in a tool's strip make.
 pub fn one_layer(library: &Library, role: Role, material: &str, thickness: f64) -> BuildUp {
     let mm = format!("{:.1}", thickness * 1000.0);
-    let id = format!("own.{}.{material}-{}", role.name().to_lowercase(), mm.trim_end_matches('0').trim_end_matches('.'));
+    let id = format!("own.{}.{material}-{}", role.name().to_lowercase(), crate::document::without_zeros(&mm));
     let wanted = BuildUp::new(&id, role, vec![Layer::new(material, thickness)]);
     library.matching(&wanted).cloned().unwrap_or(wanted)
 }

@@ -1,6 +1,8 @@
 import { Group, Large, PageTools } from "../../Ribbon.jsx";
-import React, { useEffect, useMemo, useState } from "react";
-import { withModel, withPlatform } from "../../project.js";
+import React, { useMemo, useState } from "react";
+import { DraftTools, useDraft } from "../../useDraft.jsx";
+import { putFile } from "../../files.js";
+import { readPlatform, withModel, withPlatform } from "../../project.js";
 import { drivingOrder, orderedModel, pdfText, pilesOf, proposeMatch, readSpecification, typesOf } from "./piles.js";
 
 // The extension Contractor: the work the contractor puts out, trade by trade. A package (concrete,
@@ -41,24 +43,19 @@ const CHECKLISTS = {
 const checklist = (trade) => (CHECKLISTS[trade] ?? ["Scope and quantities agreed", "Drawings and calculations received", "Checked by the structural engineer", "Planning and delivery agreed"]).map((text) => ({ id: id(), text, done: false, by: "", date: "", note: "" }));
 const newPackage = (trade) => ({ id: id(), trade, name: trade, subcontractor: "", status: STATES[0], models: [], received: [], check: { by: "outsourced", party: "", status: CHECKED[0], note: "" }, checklist: checklist(trade) });
 
+const NOTHING = { packages: [], piles: { lines: [], total: null, source: "", match: {} } };
+const readContractor = (file) => readPlatform(file).contractor ?? NOTHING;
+
 function Contractor({ project, editable, keep, run }) {
-  const saved = project.source.data.find((n) => n.attributes?.["o3v::project"])?.attributes?.["openaec::platform"]?.contractor;
-  const [state, setState] = useState(() => saved ?? { packages: [], piles: { lines: [], total: null, source: "", match: {} } });
-  const [changed, setChanged] = useState(false);
+  const draft = useDraft(project, "Contractor", readContractor);
+  const { value: state, changed } = draft;
   const [open, setOpen] = useState(null);
   const [piles, setPiles] = useState([]);
   const [note, setNote] = useState(null);
   const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    setState(saved ?? { packages: [], piles: { lines: [], total: null, source: "", match: {} } });
-    setChanged(false);
-  }, [project.id, project.source]);
   const { packages } = state;
   const order = state.piles;
-  const set = (patch) => {
-    setState((s) => ({ ...s, ...patch }));
-    setChanged(true);
-  };
+  const set = (patch) => draft.set((s) => ({ ...s, ...patch }));
   const setPackage = (p) => set({ packages: packages.map((x) => (x.id === p.id ? p : x)) });
   const setOrder = (patch) => set({ piles: { ...order, ...patch } });
   const parties = project.parties.map((p) => p.name).filter(Boolean);
@@ -102,15 +99,11 @@ function Contractor({ project, editable, keep, run }) {
     setNote(null);
     try {
       const { ifcx, counts } = orderedModel({ piles, lines: order.lines, match: order.match, order: drivingOrder(matched), title: `${project.number} ${project.name} - piles as ordered` });
-      const folder = project.file.replace(/[.]project[.]ifcx$/, "");
       const name = `${project.number || project.id} Piles as ordered.ifcx`;
       const text = JSON.stringify(ifcx);
-      const answer = await fetch(`${folder}/${encodeURIComponent(name)}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: text });
-      if (!answer.ok) throw new Error(`this server does not keep files (HTTP ${answer.status})`);
-      const path = `${folder.split("/").pop()}/${name}`;
-      const file = withModel(withPlatform(project.source, { contractor: { ...state, piles: { ...order, made: { date: today(), counts } } } }), path, `${project.number} Piles as ordered`, `IFCX · ${(text.length / 1e6).toFixed(1).replace(".", ",")} MB`, "Contractor", `From ${order.source || "the pile specification"}: ${matched.length} piles`);
-      await keep(file);
-      setChanged(false);
+      const { path } = await putFile(project, name, text, { type: "application/json", replace: true });
+      const file = (value) => withModel(withPlatform(project.source, { contractor: { ...value, piles: { ...order, made: { date: today(), counts } } } }), path, `${project.number} Piles as ordered`, `IFCX · ${(text.length / 1e6).toFixed(1).replace(".", ",")} MB`, "Contractor", `From ${order.source || "the pile specification"}: ${matched.length} piles`);
+      await draft.save((value) => keep(file(value), { label: "the model of the piles as ordered" }));
       setNote(`Model made: ${matched.length} piles (${counts.same} as designed, ${counts.longer} longer, ${counts.shorter} shorter, ${counts.section} with another section). Switch it on under Models; reload the page if it was shown before.`);
     } catch (e) {
       setNote(`The model could not be made: ${e.message ?? e}`);
@@ -119,10 +112,7 @@ function Contractor({ project, editable, keep, run }) {
   };
 
   const number = (text) => Number(String(text).replace(",", "."));
-  const save = async () => {
-    await keep(withPlatform(project.source, { contractor: state }));
-    setChanged(false);
-  };
+  const save = () => draft.save((value) => keep(withPlatform(project.source, { contractor: value }), { label: "the work put out" }));
   const addLine = () => setOrder({ lines: [...order.lines, { ident: "", count: 0, width: 250, depth: 250, length: 20, strands: 4, strand: 9.3 }] });
   return (
     <section className="sheet options contractor">
@@ -132,10 +122,8 @@ function Contractor({ project, editable, keep, run }) {
           <Large icon="list.item-add" label="Add line" disabled={!editable} onClick={addLine} />
           <Large icon="view.grid" label="Make model" disabled={!editable || busy || !matched.length} onClick={makeModel} />
         </Group>
-        <Group name="Project">
-          <Large icon="file.save" label="Save" disabled={!editable || !changed} title="Save in the project file" onClick={save} />
-        </Group>
       </PageTools>
+      <DraftTools draft={draft} editable={editable} onSave={save} />
       <h1>Contractor</h1>
       <p className="lead">The work that is put out, trade by trade: who gets it, the models it is taken from, the documents that come back and their check, and the checklist before the order goes out. Kept in the project file.</p>
 

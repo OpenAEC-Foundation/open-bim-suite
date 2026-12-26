@@ -15,6 +15,7 @@ use crate::{Category, Editor};
 use crate::app::type_follow::{use_note, TypeRef};
 use crate::app::{App, Message, FONT_BOLD};
 use crate::theme::Palette;
+use bim_library::link::LinkKind;
 use bim_library::{BuildUp, Layer, Library, LibraryError, Role};
 use iced::widget::text::Wrapping;
 use openaec_ui::design::a11y::menu::pick_list;
@@ -39,7 +40,7 @@ pub fn change(library: &mut Library, id: &str, change: impl FnOnce(&mut BuildUp)
 
 /// An id no build-up of the library has: "own.wall.1".
 fn fresh_id(library: &Library, role: Role) -> String {
-    (1..).map(|n| format!("own.{}.{n}", role.name().to_lowercase())).find(|id| library.buildup(id).is_none()).unwrap_or_default()
+    bim_library::first_free(1, |n| format!("own.{}.{n}", role.name().to_lowercase()), |id| library.buildup(id).is_some())
 }
 
 pub use suite_app::app::common::own_buildups::one_layer;
@@ -59,23 +60,19 @@ pub fn duplicate(library: &mut Library, id: &str) -> Result<String, LibraryError
     copy.id = fresh_id(library, copy.role);
     let new = copy.id.clone();
     library.buildups.insert(at + 1, copy);
+    library.copy_aspects(&LinkKind::BuildUp.path(id), &LinkKind::BuildUp.path(&new));
     Ok(new)
 }
 
 /// A copy of build-up `id` of `from` in `library`, with the materials it needs; its id.
 pub fn copy(library: &mut Library, from: &Library, id: &str) -> Result<String, LibraryError> {
     let source = from.buildup(id).ok_or(LibraryError::NoKey)?;
-    for layer in &source.layers {
-        if library.material(&layer.material).is_none() {
-            if let Some(material) = from.material(&layer.material) {
-                library.add_material(material.clone())?;
-            }
-        }
-    }
+    library.bring_materials_of(from, LinkKind::BuildUp, id)?;
     let mut fresh = source.clone();
     fresh.id = fresh_id(library, source.role);
     let new = fresh.id.clone();
     library.add_buildup(fresh)?;
+    library.take_aspects(from, &LinkKind::BuildUp.path(id), &LinkKind::BuildUp.path(&new));
     Ok(new)
 }
 
@@ -124,7 +121,7 @@ pub impl App {
             BuildUpMessage::Duplicate => picked.as_deref().map(|id| duplicate(&mut self.library, id).map(|new| self.buildup_view.picked = Some(new))),
             BuildUpMessage::Remove => {
                 if let Some(id) = &picked {
-                    self.library.buildups.retain(|b| &b.id != id);
+                    self.library.remove_type(LinkKind::BuildUp, id);
                     self.buildup_view.picked = None;
                 }
                 Some(Ok(()))

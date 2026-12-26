@@ -42,6 +42,12 @@ impl Studio {
     /// Closes project tab `i`, whatever it holds.
     pub(super) fn close_project_now(&mut self, i: usize) {
         let Some(&id) = self.tabs.get(i) else { return };
+        // a file still loading for it stops: nothing is left that takes it, or the empty project
+        // that comes in its place would
+        let app = if id == self.project { Some(&self.app) } else { self.parked.iter().find(|(p, _)| *p == id).map(|(_, a)| a) };
+        if let Some(Status::Loading { progress, .. }) = app.map(|a| &a.status) {
+            progress.cancel();
+        }
         if self.tabs.len() == 1 {
             self.app = self.app.new_project();
             return;

@@ -9,7 +9,7 @@ use openaec_ui::Language;
 
 /// What a finding that does not meet its limit says.
 fn short(f: &Finding, l: Language) -> String {
-    let mm = |v: f64| format!("{:.0} mm", v * 1000.0);
+    let mm = |v: f64| crate::document::millimetres_text(v, 0);
     let (name, limit) = match f.size {
         Size::Width => (l.text("Breedte", "Width"), l.text("minstens", "at least")),
         Size::Tread => (l.text("Aantrede", "Going"), l.text("minstens", "at least")),
@@ -28,7 +28,7 @@ pub impl App {
         let Some(sizes) = bim_core::element::stair_sizes(height, risers, shape).ok().filter(|_| self.modeller.netherlands) else { return rows };
         let found = existing(&Stair { width: sizes.width, tread: sizes.tread, riser: sizes.riser, landing: sizes.landing });
         // (the usual rule of thumb for a stride: 570 to 630 mm)
-        rows = rows.push(crate::app::prop_row(p, l.text("2 × optrede + aantrede", "2 × riser + going").into(), format!("{:.0} mm", (2.0 * sizes.riser + sizes.tread) * 1000.0)));
+        rows = rows.push(crate::app::prop_row(p, l.text("2 × optrede + aantrede", "2 × riser + going").into(), crate::document::millimetres_text(2.0 * sizes.riser + sizes.tread, 0)));
         rows = rows.push(crate::app::prop_row(p, l.text("Toets", "Check").into(), l.text("Bbl, bestaande bouw", "Bbl, existing building").into()));
         let note = |words: String, colour| text(words).size(12).color(colour).wrapping(Wrapping::WordOrGlyph);
         for f in found.iter().filter(|f| !f.meets) {

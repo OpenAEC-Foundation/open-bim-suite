@@ -113,7 +113,7 @@ impl Document {
     pub fn add_dependent_view(&mut self, path: &str, word: &str) -> Option<String> {
         let main = self.main_view(path).unwrap_or(path).to_string();
         let base = self.plan(&main).map(|p| &p.name).or_else(|| self.section(&main).map(|s| &s.name))?.clone();
-        let name = (1..).map(|n| format!("{base} - {word} {n}")).find(|n| !self.view_name_taken(n, ""))?;
+        let name = bim_library::first_free(1, |n| format!("{base} - {word} {n}"), |name| self.view_name_taken(name, ""));
         let new = self.new_path("dependent", &name);
         if let Some(plan) = self.plan(&main) {
             let mut plan = PlanView { path: new.clone(), name, ..plan.clone() };

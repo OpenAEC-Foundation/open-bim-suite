@@ -209,31 +209,29 @@ pub impl App {
     fn map_section(&self, p: Palette, l: Language) -> Element<'static, AppMessage> {
         use openaec_ui::design::widgets::{self as w, ButtonKind as K, Density as D};
         let look = p.look;
-        let section = |title: &str| w::mono_label(look, title);
-        let note = |words: String| w::secondary(look, words).wrapping(Wrapping::WordOrGlyph);
+        use crate::gis::lined;
+        let note = |words: String| lined(w::secondary(look, words).wrapping(Wrapping::WordOrGlyph));
         let send = |message: Message| AppMessage::Gis(crate::gis::Message::Map(message));
         let state = &self.gis.map;
-        let mut rows = column![section(l.text("Kaart", "Map"))].spacing(6);
         if cfg!(target_arch = "wasm32") {
-            return rows.push(note(l.text("De browserversie haalt nog geen kaart op.", "The browser build does not fetch a map yet.").to_string())).into();
+            return note(l.text("De browserversie haalt nog geen kaart op.", "The browser build does not fetch a map yet.").to_string());
         }
         let sources = [(Source::Background, l.text("Kaart", "Map").to_string()), (Source::Aerial, l.text("Luchtfoto", "Aerial").to_string()), (Source::Own, l.text("Eigen WMS", "Own WMS").to_string())];
-        rows = rows.push(w::choice_bar(look, w::ChoiceWeight::Setting, &sources, &[], 3, state.source, move |source| send(Message::Source(source))));
+        let mut rows = column![lined(w::choice_bar(look, w::ChoiceWeight::Setting, &sources, &[], 3, state.source, move |source| send(Message::Source(source))))].spacing(4);
         if state.source == Source::Own {
-            let field = |hint: &'static str, value: &str, to: fn(String) -> Message| w::text_field(look, hint, value, Some(move |typed| AppMessage::Gis(crate::gis::Message::Map(to(typed)))), D::Compact, None);
+            let field = |hint: &'static str, value: &str, to: fn(String) -> Message| lined(w::text_field(look, hint, value, Some(move |typed| AppMessage::Gis(crate::gis::Message::Map(to(typed)))), D::Compact, None));
             rows = rows
                 .push(field(l.text("Adres van de WMS-dienst (https://…)", "Address of the WMS service (https://…)"), &state.url, Message::Url))
                 .push(field(l.text("Naam van de laag", "Name of the layer"), &state.layer, Message::LayerName));
         }
         let ready = self.gis_center().is_some() && !state.working;
         // loading the surroundings is the main action of the tab this section stands in
-        rows = rows.push(w::button(look, if state.working { l.text("Kaart wordt opgehaald…", "Fetching the map…") } else { l.text("Kaart laden", "Load map") }, K::Secondary, D::Compact, None, ready.then_some(send(Message::Fetch(l)))));
+        rows = rows.push(lined(w::button(look, if state.working { l.text("Kaart wordt opgehaald…", "Fetching the map…") } else { l.text("Kaart laden", "Load map") }, K::Secondary, D::Compact, None, ready.then_some(send(Message::Fetch(l))))));
         match &state.note {
             Some(Note::Loaded(pixel)) => rows = rows.push(note(format!("{} {:.2} m", l.text("Geladen; een beeldpunt is", "Loaded; a pixel is"), pixel))),
             Some(Note::Failed(why)) => rows = rows.push(note(why.clone())),
             None => {}
         }
-        rows = rows.push(note(l.text("De kaart komt in het model als een eigen laag, op het terrein als dat geladen is. Zet hem aan en uit in de verkenner; kijk van boven voor 2D. Kaart en luchtfoto: PDOK (alleen Nederland).", "The map comes into the model as a layer of its own, on the terrain when that is loaded. Switch it on and off in the explorer; look from above for 2D. Map and aerial photograph: PDOK (the Netherlands only).").to_string()));
         rows.into()
     }
 }

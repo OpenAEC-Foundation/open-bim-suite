@@ -51,7 +51,7 @@ pub fn evaluate(text: &str) -> Option<f64> {
                 while t.get(*at).is_some_and(|c| c.is_ascii_digit() || matches!(c, b'.' | b',')) {
                     *at += 1;
                 }
-                std::str::from_utf8(&t[from..*at]).ok()?.replace(',', ".").parse::<f64>().ok()
+                crate::document::typed_number(std::str::from_utf8(&t[from..*at]).ok()?)
             }
         }
     }
@@ -139,8 +139,9 @@ pub impl App {
         if (c == '<' && (typed.contains('<') || self.grid_copying() || turning)) || (c == '-' && typed.contains('<') && !typed.ends_with('<')) {
             return false;
         }
-        // a rotation takes its angle with a minus in front to turn the other way
-        if turning && c == '-' && typed.is_empty() {
+        // a minus in front goes the other way: a rotation turns back, a distance runs away from
+        // the cursor
+        if c == '-' && typed.is_empty() && !self.grid_copying() {
             self.modeller.length_typed.push(c);
             return true;
         }
@@ -195,7 +196,7 @@ pub impl App {
             Some((l, a)) => (l, Some(a)),
             None => (self.modeller.length_typed.as_str(), None),
         };
-        let length = evaluate(length).filter(|v| *v > 0.0).map(|mm| mm / 1000.0);
+        let length = evaluate(length).filter(|v| *v != 0.0).map(|mm| mm / 1000.0);
         (length, angle.and_then(snaps::parse_angle))
     }
 
@@ -261,33 +262,57 @@ pub impl App {
                 self.grid_end(end);
             }
         } else if let Some((tool, name)) = self.modeller.tool {
-            let (_, _, level) = self.work_plane();
+            // (drawn in a section it stands on the level at or under its first point)
+            let (_, _, level) = if self.upright_shown().is_some() { self.plane_under(self.modeller.points.first().map_or(end.z, |p| p.z)) } else { self.work_plane() };
             self.model_point(tool, name, level, end);
         }
         true
     }
 
+    /// The two axes a typed length and its angle are counted in: east and north, and on a section
+    /// or an elevation along the drawing and up it.
+    fn typed_axes(&self) -> (DVec3, DVec3) {
+        self.upright_shown().map_or((DVec3::X, DVec3::Y), |s| (glam::DVec2::from(s.axes().0).extend(0.0), DVec3::Z))
+    }
+
+    /// The direction of the last segment drawn, which angles can be counted from; none for a move
+    /// or a copy, whose way says nothing of what was drawn before it.
+    fn drawn_heading(&self) -> Option<f64> {
+        self.modeller.last_heading.filter(|_| self.modeller.transform.is_none())
+    }
+
+    /// From `first` to the cursor, along the two axes of [`Self::typed_axes`]. (A wall and a
+    /// system stand on their level: drawn in a section they only run along it.)
+    fn typed_toward(&self, first: DVec3) -> Option<glam::DVec2> {
+        let (u, v) = self.typed_axes();
+        let d = self.modeller.cursor? - first;
+        let stands = v == DVec3::Z && self.modeller.transform.is_none() && self.modeller.tool.is_some_and(|(t, _)| t.linear_kind().is_none());
+        Some(glam::DVec2::new(d.dot(u), if stands { 0.0 } else { d.dot(v) }))
+    }
+
     /// Where the end of what is drawn lies when a length or an angle is typed: that far from the
     /// last point, the way the typed angle or else the cursor points (along x when the cursor is
-    /// on the point). `None` when nothing usable is typed. The preview and Enter both use it.
+    /// on the point), and with a minus in front the other way. `None` when nothing usable is
+    /// typed. The preview and Enter both use it.
     fn typed_end(&self) -> Option<DVec3> {
         if self.modeller.length_typed.is_empty() || !self.tool_drawing() || self.grid_copying() {
             return None;
         }
         let (length, angle) = self.typed_parts();
         let first = self.typed_anchor()?;
-        let toward = self.modeller.cursor.map(|c| (c - first).truncate());
+        let toward = self.typed_toward(first);
         // a typed angle gives the way, else the cursor does
         let way = match angle {
             Some(a) => {
-                let radians = self.modeller.angles.direction(a, self.modeller.last_heading).to_radians();
+                let radians = self.modeller.angles.direction(a, self.drawn_heading()).to_radians();
                 glam::DVec2::new(radians.cos(), radians.sin())
             }
             None => toward.filter(|d| d.length() > 1e-9).map_or(glam::DVec2::X, |d| d.normalize()),
         };
         // with only an angle typed the line is as long as the cursor is far
         let length = length.or_else(|| toward.map(|d| d.length()).filter(|l| *l > 1e-9 && angle.is_some()))?;
-        Some(first + (way * length).extend(0.0))
+        let (u, v) = self.typed_axes();
+        Some(first + u * (way.x * length) + v * (way.y * length))
     }
 
     /// What shows beside the cursor while a tool draws: what is typed, else how long and at what
@@ -319,8 +344,8 @@ pub impl App {
             });
         }
         let first: DVec3 = self.typed_anchor()?;
-        let d = (self.modeller.cursor? - first).truncate();
-        let shown = self.modeller.angles.shown(d.y.atan2(d.x).to_degrees(), self.modeller.last_heading);
+        let d = self.typed_toward(first)?;
+        let shown = self.modeller.angles.shown(d.y.atan2(d.x).to_degrees(), self.drawn_heading());
         Some(format!("{:.0} mm  {:.1}°", d.length() * 1000.0, shown))
     }
 }
