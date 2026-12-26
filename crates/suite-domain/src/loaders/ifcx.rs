@@ -555,7 +555,9 @@ impl Scene {
         }
         for kind in ["points::array", "points::base64"] {
             if let Some(cloud) = node.attribute(kind) {
-                self.cloud(kind, cloud, name, world, color, element);
+                // (one the suite wrote says what it is called: not after the building it hangs under)
+                let called = node.attribute("o3v::layer").and_then(|l| l["name"].as_str());
+                self.cloud(kind, cloud, called.unwrap_or(name), world, color, element.filter(|_| called.is_none()));
             }
         }
         for (child, node) in &node.children {

@@ -339,6 +339,31 @@ pub struct LevelBranch {
     pub elevation: f32,
 }
 
+/// An element of the modelled project that shows nothing.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Undrawn {
+    pub id: u64,
+    /// The path of its node.
+    pub path: String,
+    pub name: String,
+    pub class: &'static str,
+    /// The path of its level.
+    pub level: Option<String>,
+    /// Its definition and those of its connections, as the properties of one that shows hold them.
+    pub definition: String,
+}
+
+impl ProjectData {
+    /// The names of the grid lines of the modelled project, in its order; of a file that was read,
+    /// those the modelled project takes over from it.
+    pub fn modelled_grid_names(&self) -> Vec<&str> {
+        match self.modelled_grids.is_empty() {
+            true => self.elements.iter().filter_map(|d| d.get(crate::export::ifcx::GRID)?.get("name")?.as_str()).collect(),
+            false => self.modelled_grids.iter().map(|g| g.name.as_str()).collect(),
+        }
+    }
+}
+
 /// Project data besides geometry (Revit): project information, levels, phases, grids, rooms,
 /// sheets.
 #[derive(Debug, Clone, Default)]
@@ -427,6 +452,12 @@ pub struct ProjectData {
     /// Phases in the order of the project.
     pub phases: Vec<String>,
     pub grids: Vec<GridLine>,
+    /// The grid lines of the modelled project as it holds them, in its order: what a dimension on
+    /// a grid line counts by, and whether each is locked. Those of `grids` are where they show.
+    pub modelled_grids: Vec<bim_core::GridDef>,
+    /// The elements of the modelled project that show nothing (the kernel refuses to make them,
+    /// or nothing is left of them): no layer holds them, a file must.
+    pub undrawn: Vec<Undrawn>,
     pub rooms: Vec<Room>,
     /// The drawings of an IFCX file this viewer wrote: floor plans, sections and sheets as its
     /// `o3v::` nodes (path, attributes), in file order; the project document takes them over.
@@ -1309,6 +1340,8 @@ impl Model {
                 g.b = (glam::Vec3::from_array(g.b) + t).to_array();
                 g
             }));
+            project.modelled_grids.extend(model.project.modelled_grids.iter().cloned());
+            project.undrawn.extend(model.project.undrawn.iter().cloned());
             project.rooms.extend(model.project.rooms.iter().cloned());
             project.types.extend(model.project.types.iter().cloned());
             project.components.extend(model.project.components.iter().cloned());

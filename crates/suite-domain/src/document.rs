@@ -125,17 +125,17 @@ impl Document {
             .iter()
             .filter(|(_, z)| z.is_finite())
             .map(|(name, z)| {
-                let elevation = micrometres(*z as f64);
+                let elevation = as_written(*z);
                 // the path the file names the level by, so its elements and plans still find it
                 let named = model.project.level_paths.iter().find(|(n, _)| n == name).map(|(_, path)| path.clone());
-                Level { path: named.unwrap_or_else(|| uuid(&format!("level/{name}/{elevation}"))), name: name.clone(), elevation, added: false, area: None }
+                Level { path: named.unwrap_or_else(|| uuid(&format!("level/{name}/{}", micrometres(f64::from(*z))))), name: name.clone(), elevation, added: false, area: None }
             })
             .collect();
         let branches = &model.project.level_branches;
         if !branches.is_empty() {
-            levels.retain(|l| !branches.values().any(|b| b.name == l.name && micrometres(b.elevation as f64) == l.elevation));
+            levels.retain(|l| !branches.values().any(|b| b.name == l.name && as_written(b.elevation) == l.elevation));
             levels.extend(branches.iter().map(|(path,b)| Level {
-                path: path.clone(), name:b.name.clone(), elevation:micrometres(b.elevation as f64), added:false, area: None,
+                path: path.clone(), name:b.name.clone(), elevation:as_written(b.elevation), added:false, area: None,
             }));
         }
         // Repeated storey references would traverse the same subtree twice on reopen.
@@ -160,7 +160,16 @@ impl Document {
         if let Some(height) = site.filter(|h| h.is_finite()) {
             self.reference_height = Some(micrometres(height));
         }
-        self.adopt_ifcx_with(&model.project.drawings, &|view| crate::export::ifcx::hidden_in(model, view));
+        let grids = model.project.modelled_grid_names();
+        let elements = std::cell::OnceCell::new();
+        let element = |path: &str| {
+            let elements = elements.get_or_init(|| crate::export::ifcx::elements_by_path(model));
+            let id = *elements.get(path)?;
+            let from = model.element_props(id).into_iter().find(|(k, _)| k == "SourceModel").map(|(_, v)| v);
+            Some((ReadElement { model: from.unwrap_or_else(|| model.file_name()), source: model.element_key(id).source }, id))
+        };
+        let hidden = |view: &Value| crate::export::ifcx::hidden_in(model, view);
+        self.adopt_ifcx_of(&model.project.drawings, &DrawingsRead { hidden: &hidden, grids: &grids, element: &element });
         self.retext_level_marks(true);
     }
 
@@ -215,7 +224,13 @@ fn same_name(a: &str, b: &str) -> bool {
     a.trim().to_lowercase() == b.trim().to_lowercase()
 }
 
-/// Rounded to micrometres: an f32 elevation of a loader reads as the value it was written as.
+/// The elevation a loader read in single precision, as the number it was written as: 23.47, where
+/// the single itself is 23.469999.
+fn as_written(z: f32) -> f64 {
+    micrometres(z.to_string().parse().unwrap_or(f64::from(z)))
+}
+
+/// Rounded to micrometres.
 fn micrometres(z: f64) -> f64 {
     (z * 1e6).round() / 1e6
 }

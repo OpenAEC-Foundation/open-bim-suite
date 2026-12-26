@@ -913,3 +913,220 @@ fn a_level_is_copied_to_a_height_with_a_name_of_its_own() {
     assert_eq!(document.copy_level(&first, f64::NAN, "copy"), Err(LevelError::BadElevation));
     assert!(document.copy_level("no level", 1.0, "copy").is_err());
 }
+
+/// The document of what is written of `document` and read again.
+fn through_a_file(model: &Model, document: &Document) -> Document {
+    let mut bytes = Vec::new();
+    crate::export::ifcx::write(model, document, "house.ifcx", &mut bytes).unwrap();
+    let source = crate::loaders::Source::Bytes { name: "house.ifcx".into(), data: Arc::new(bytes) };
+    let read = crate::loaders::load_with(&source, &crate::loaders::Progress::default()).expect("the file");
+    Document::from_model(&read)
+}
+
+/// Everything of `now` is as in `was`: all a document keeps in a file.
+fn the_same(was: &Document, now: &Document, what: &str) {
+    let levels = |d: &Document| d.levels.iter().map(|l| (l.path.clone(), l.name.clone(), l.elevation, l.area)).collect::<Vec<_>>();
+    assert_eq!(levels(now), levels(was), "{what}: levels");
+    assert_eq!(now.plans, was.plans, "{what}: plans");
+    assert_eq!(now.sections, was.sections, "{what}: sections");
+    assert_eq!(now.views_3d, was.views_3d, "{what}: 3D views");
+    assert_eq!(now.sheets, was.sheets, "{what}: sheets");
+    assert_eq!(now.dimensions_3d, was.dimensions_3d, "{what}: 3D dimensions");
+    assert_eq!(now.pile_high_water, was.pile_high_water, "{what}: pile numbers");
+    assert_eq!(now.project_fields, was.project_fields, "{what}: project fields");
+    assert_eq!(now.project_address, was.project_address, "{what}: address");
+    assert_eq!((&now.phases, &now.phase_work), (&was.phases, &was.phase_work), "{what}: phases");
+    assert_eq!(now.parameters, was.parameters, "{what}: parameters");
+    assert_eq!(now.dimension_styles, was.dimension_styles, "{what}: dimension styles");
+    assert_eq!(now.label_types, was.label_types, "{what}: label types");
+    assert_eq!(now.annotation_types, was.annotation_types, "{what}: annotation types");
+    assert_eq!((now.reference_height, now.level_basis), (was.reference_height, was.level_basis), "{what}: reference height");
+    assert_eq!(now.bar_rules, was.bar_rules, "{what}: bar rules");
+}
+
+/// A thing a document can hold, by name, and what puts it there.
+type Holds = (&'static str, fn(&mut Document));
+
+/// What a document holds beside its views and sheets.
+const OF_THE_PROJECT: [Holds; 15] = [
+    ("a level", |d| {
+        d.add_level("Attic", 26.255).unwrap();
+    }),
+    ("the area of a level", |d| {
+        let path = d.levels()[1].path.clone();
+        assert!(d.set_level_area(&path, Some([[0.0, 0.0], [12.5, 8.0]])));
+    }),
+    ("the reference height", |d| d.set_reference_height(Some(1.25)).unwrap()),
+    ("the basis of heights", |d| d.set_level_basis(bim_core::LevelBasis::Both)),
+    ("bar rules", |d| assert!(d.set_bar_rules(bim_core::reinforcement::detailing::Detailing { life: 100.0, plate: true, controlled: true, ..Default::default() }))),
+    ("phases", |d| {
+        d.set_phases(vec!["Now".into(), "Piles".into(), "New".into()]);
+        assert!(d.set_phase_of_work("driving", "Piles") || d.phase_work.is_empty());
+    }),
+    ("a parameter", |d| d.ask("IfcWall", "Supplier", true)),
+    ("the last pile number", |d| d.pile_high_water = 12),
+    ("the address", |d| d.project_address = "Somewhere 1".into()),
+    ("a 3D dimension", |d| d.dimensions_3d = Arc::new(vec![Dimension3d { view: None, start: [0.0; 3], end: [1.5, 0.0, 0.0], offset: [0.0, 0.5, 0.0], extensions: vec![([0.0; 3], [0.0, 0.5, 0.0])] }])),
+    ("a dimension style", |d| {
+        d.set_dimension_style(DimensionStyle { name: "Fine".into(), size: 0.0018, decimals: 1, overshoot: 0.001, opaque: true, ..DimensionStyle::standard() });
+    }),
+    ("a label type", |d| d.set_label_type(LabelType { name: "Doors".into(), prefix: "D ".into(), ..LabelType::defaults().remove(2) })),
+    ("a text type", |d| d.set_text_type(TextType { name: "Large".into(), size: 0.005, face: Default::default(), align: Align::Center })),
+    ("a line type", |d| d.set_line_type_values(LineType { name: "Hidden".into(), style: Some("dashed".into()) })),
+    ("types of sections, grids and titles", |d| {
+        d.set_section_type_values(SectionType { name: "Close".into(), kind: SectionKind::Section, depth: 2.0, scale: 20.0 });
+        d.set_grid_type_values(GridType { name: "Short".into(), bubble: 5.0, extension: 0.5 });
+        assert!(d.set_grid_type("A", "Short"));
+        d.set_view_title_type(ViewTitleType { name: "Small".into(), size: 2.0, ..Default::default() });
+    }),
+];
+
+/// The views and sheets a document can hold, with all that can be drawn on them.
+const VIEWS: [Holds; 4] = [
+    ("plans", |d| {
+        let ground = d.levels()[0].path.clone();
+        for kind in [PlanKind::Floor, PlanKind::Structural, PlanKind::Ceiling, PlanKind::StructuralUp] {
+            d.add_plan_of(&ground, kind, kind.key()).unwrap();
+        }
+        d.set_label_type(LabelType { name: "Doors".into(), ..LabelType::defaults().remove(2) });
+        let style = d.set_dimension_style(DimensionStyle { name: "Fine".into(), size: 0.0018, ..DimensionStyle::standard() });
+        let plan = d.plans[0].path.clone();
+        assert!(d.add_dimension(&plan, [0.0, 0.0], [8.0, 0.0]) && d.set_dimension_style_of(&plan, 0, style));
+        assert!(d.add_dimension_chain(&plan, &[[0.0, 1.0], [2.0, 1.0], [5.0, 1.0]]));
+        assert!(d.add_note(&plan, [1.0, 2.0], "Text\nof two lines"));
+        assert_eq!(d.add_view_lines(&plan, &[[[0.0, 0.0], [1.0, 0.5]]]), 1);
+        assert_eq!(d.add_view_shape(&plan, ShapeKind::Rectangle, &[[[0.0, 0.0], [2.0, 0.0]], [[2.0, 0.0], [2.0, 1.0]], [[2.0, 1.0], [0.0, 1.0]], [[0.0, 1.0], [0.0, 0.0]]]), 4);
+        assert!(d.add_label(&plan, 15, "Doors"));
+        assert!(d.set_cut(&plan, 1.1) && d.set_view_scale(&plan, 20.0));
+        d.set_crop(&plan, Some(([-1.0, -1.0], [9.0, 6.0])));
+        let p = &mut d.plans[0];
+        p.dimensions[0].anchors = [Some(Anchor { element: 15, point: 1, offset: [0.5, 0.25], lost: false, side: -1, grid: false }), None];
+        let chain = p.dimensions[1].chain.as_mut().unwrap();
+        chain.shifts = vec![0.0, 0.004];
+        chain.keep = Some(Keep::Locked(vec![0.0, 2.0, 5.0]));
+        chain.rule = Some(RuleMark { rule: "outer".into(), element: 15, place: 1, by_hand: true });
+        (p.notes[0].angle, p.notes[0].align) = (0.5, Align::Right);
+        (p.labels[0].offset, p.labels[0].angle, p.labels[0].leader, p.labels[0].tip) = ([0.5, 0.25], Some(1.5), Some(true), Some([4.0, 2.5]));
+        (p.labels[0].last, p.labels[0].rule) = ("D01".into(), Some("doors".into()));
+        p.line_types = vec![Some("Hidden".into())];
+        p.fills.push(Fill { loops: vec![vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]]], color: [1, 2, 3] });
+        p.layers = LayerSwitches::from([("Walls".to_string(), false), ("Doors".to_string(), true)]);
+        p.discipline = Some(bim_library::drawing::Discipline::Structure);
+        p.presentation = json!({"gridlines": false, "pens": [[0.35, "wall"]]});
+        p.drawing = Some("demolition".into());
+        (p.pile_symbols, p.pile_tag_marks) = (true, true);
+        p.pile_offsets.insert(7, [0.25, -0.5]);
+    }),
+    ("sections", |d| {
+        for (k, kind) in [SectionKind::Section, SectionKind::Elevation, SectionKind::Isometric].into_iter().enumerate() {
+            let path = d.add_section_of(kind, &format!("View {k}"), [-1.0, 2.5], [9.0, 2.5], 20.0).unwrap();
+            assert!(d.add_note(&path, [1.0, 2.0], "Text"));
+        }
+        let s = &mut d.sections[0];
+        (s.scale, s.crop, s.ty) = (20.0, Some(([0.0, -1.0], [5.0, 7.0])), Some("Close".into()));
+        s.fills.push(Fill { loops: vec![vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]], vec![[0.5, 0.25], [0.75, 0.25], [0.75, 0.5]]], color: [200, 100, 0] });
+        s.layers = LayerSwitches::from([("Walls".to_string(), false)]);
+        s.presentation = json!({"gridlines": true});
+        let path = s.path.clone();
+        assert!(d.add_dimension(&path, [0.0, 0.0], [0.0, 3.0]) && d.add_level_mark(&path, [1.0, 2.75]) && d.add_label(&path, 3, "Mark"));
+    }),
+    ("3D views", |d| {
+        let camera = Camera3d { eye: [20.0, -15.0, 12.0], target: [4.0, 3.0, 1.5], perspective: false, fov: 40.0 };
+        let section = ViewBox { min: [0.0, 0.0, -0.5], max: [8.0, 6.0, 3.0], turn: 0.25, pivot: [4.0, 3.0, 1.25] };
+        let view = d.add_view_3d("Entrance", camera, Some(section), LayerSwitches::from([("Walls".to_string(), false)]), Arc::default());
+        assert!(d.set_view_3d_analysis(&view, Some(crate::structural::diagrams::Shown { deformed: true, scale: 2.0, ..Default::default() })));
+    }),
+    ("sheets", |d| {
+        let ground = d.levels()[0].path.clone();
+        let views = [
+            d.add_plan(&ground).unwrap(),
+            d.add_section("A", [-1.0, 2.5], [9.0, 2.5], 20.0).unwrap(),
+            d.add_view_3d("Outside", Camera3d { eye: [20.0, -15.0, 12.0], target: [4.0, 3.0, 1.5], perspective: true, fov: 50.0 }, None, LayerSwitches::new(), Arc::default()),
+        ];
+        let sheet = d.add_sheet("Plans");
+        for (k, view) in views.iter().enumerate() {
+            assert_eq!(d.place_plan(&sheet, view), Some(k), "every kind of view can be placed");
+        }
+        assert!(d.move_placed(&sheet, 1, [0.3, 0.2]) && d.set_scale(&sheet, 1, 20.0) && d.set_paper(&sheet, [0.594, 0.42]));
+        d.set_revision(&sheet, 0, true, "2026-12-01".into());
+        d.set_revision(&sheet, 0, false, "First".into());
+        for field in [bim_library::house::Field::Client, bim_library::house::Field::DrawnBy, bim_library::house::Field::Title] {
+            d.set_title_value(&sheet, field, "Said".into());
+        }
+        let placed = &mut d.sheets[0].views[0];
+        (placed.show_title, placed.title_type, placed.title_offset) = (Some(false), Some("Small".into()), [0.01, -0.005]);
+    }),
+];
+
+#[test]
+fn each_thing_a_document_can_hold_comes_back_from_a_file() {
+    // (a file in single precision gives 23.47 as 23.469999)
+    let model = model_with(&[("00", 0.0), ("01", 3.1), ("Roof", 23.47)]);
+    let mut all = Document::from_model(&model);
+    for (what, put) in OF_THE_PROJECT.into_iter().chain(VIEWS) {
+        let mut one = Document::from_model(&model);
+        put(&mut one);
+        the_same(&one, &through_a_file(&model, &one), what);
+        if what != "a level" {
+            put(&mut all);
+        }
+    }
+    let once = through_a_file(&model, &all);
+    the_same(&all, &once, "all of it together");
+    the_same(&all, &through_a_file(&model, &once), "all of it, saved again");
+}
+
+#[test]
+fn a_level_has_the_height_its_file_says_and_the_path_it_always_had() {
+    let level = Document::from_model(&model_with(&[("Roof", 23.47)])).levels()[0].clone();
+    assert_eq!(level.elevation, 23.47);
+    assert_eq!(level.path, uuid("level/Roof/23.469999"), "named as before, so what refers to it still finds it");
+}
+
+#[test]
+fn a_plan_stays_on_its_own_level_where_two_buildings_have_one_of_the_same_name() {
+    let mut model = model_with(&[]);
+    for (path, building, elevation) in [("west", "West", 0.0_f32), ("east", "East", 0.5)] {
+        let building = Some((format!("{path}-building"), building.to_string()));
+        model.project.level_branches.insert(path.into(), crate::model::LevelBranch { site: None, building, name: "00".into(), elevation });
+    }
+    let mut document = Document::from_model(&model);
+    assert_eq!(document.levels().len(), 2);
+    let east = document.add_plan("east").unwrap();
+    let west = document.add_plan("west").unwrap();
+    let again = through_a_file(&model, &document);
+    assert_eq!([&east, &west].map(|p| again.plan(p).map(|p| p.level.as_str())), [Some("east"), Some("west")]);
+    // a file of before says the name alone
+    let mut nodes: Vec<(String, Value)> = document.ifcx_drawing_nodes().into_iter().map(|n| (n["path"].as_str().unwrap().to_string(), n["attributes"].clone())).collect();
+    for (_, attributes) in &mut nodes {
+        if let Some(plan) = attributes.get_mut("o3v::view::plan").and_then(Value::as_object_mut) {
+            plan.remove("levelPath");
+        }
+    }
+    let mut old = Document::from_model(&model);
+    old.adopt_ifcx(&nodes);
+    assert_eq!(old.plans().len(), 2);
+}
+
+#[test]
+fn a_dimension_on_a_grid_line_finds_it_by_its_name_in_a_file_that_has_the_lines_in_another_order() {
+    let mut model = model_with(&[("00", 0.0)]);
+    let line = |name: &str, x: f64| -> bim_core::GridDef { serde_json::from_value(json!({"name": name, "start": [x, 0.0], "end": [x, 9.0]})).unwrap() };
+    model.project.modelled_grids = vec![line("1", 0.0), line("2", 5.0), line("10", 9.0)];
+    model.project.grids = model.project.modelled_grids.iter().map(|g| crate::model::GridLine { name: g.name.clone(), a: [g.start.x as f32, 0.0, 0.0], b: [g.end.x as f32, 9.0, 0.0], rise: 0.0, bare: [false; 2] }).collect();
+    let mut document = Document::from_model(&model);
+    let plan = document.add_plan(&document.levels()[0].path.clone()).unwrap();
+    assert!(document.add_dimension(&plan, [5.0, 0.0], [9.0, 0.0]));
+    let on = |element: u64| Some(Anchor { element, point: 0, offset: [0.0, 0.0], lost: false, side: 0, grid: true });
+    document.plans[0].dimensions[0].anchors = [on(1), on(2)];
+
+    let mut bytes = Vec::new();
+    crate::export::ifcx::write(&model, &document, "house.ifcx", &mut bytes).unwrap();
+    let source = crate::loaders::Source::Bytes { name: "house.ifcx".into(), data: Arc::new(bytes) };
+    let read = crate::loaders::load_with(&source, &crate::loaders::Progress::default()).unwrap();
+    let names = read.project.modelled_grid_names();
+    assert_eq!(names.len(), 3);
+    let again = Document::from_model(&read);
+    let held = again.plan(&plan).unwrap().dimensions[0].anchors.map(|a| names[a.unwrap().element as usize]);
+    assert_eq!(held, ["2", "10"], "the file has them as {names:?}");
+}

@@ -488,10 +488,14 @@ pub impl App {
         let single = self.models.len() == 1;
         let source = &mut self.models[k].model;
         Arc::make_mut(source).project.grids = grids;
+        let modelled = self.modeller.model.grids().to_vec();
+        Arc::make_mut(source).project.modelled_grids = modelled.clone();
         if single {
             self.model = Some(source.clone());
         } else if let Some(scene) = &mut self.model {
-            Arc::make_mut(scene).project.grids[range].clone_from_slice(&source.project.grids);
+            let scene = Arc::make_mut(scene);
+            scene.project.grids[range].clone_from_slice(&source.project.grids);
+            scene.project.modelled_grids = modelled;
         }
         self.modeller.touched = true;
         self.heads_seen = (None, Vec::new());

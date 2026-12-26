@@ -63,6 +63,7 @@ mod studios;
 mod sketch_lines;
 mod installation;
 mod groups;
+mod ifcx_whole;
 mod isometric;
 mod wishes;
 mod voids;
