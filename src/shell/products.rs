@@ -509,6 +509,8 @@ pub(crate) const DEV_PLATFORM_URL: &str = "http://localhost:5180/";
 /// A tool of the same house that shows in a web frame and can run on this computer from its
 /// repository: Open Geotechniek Studio, Open FEM Studio, Open CalcSheet Studio.
 pub(crate) struct WebTool {
+    // (said only where a tool is started, which a test does not do)
+    #[cfg_attr(test, allow(dead_code))]
     pub name: &'static str,
     /// The environment variable that names its page, and the one that names its repository.
     env_url: &'static str,
@@ -572,7 +574,7 @@ pub(crate) fn tool_url(tool: &WebTool) -> Option<String> {
 }
 
 /// Whether something answers where the tool's web version runs on this computer.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(test)))]
 pub(crate) fn tool_answers(tool: &WebTool) -> bool {
     std::net::TcpStream::connect_timeout(&std::net::SocketAddr::from(([127, 0, 0, 1], tool.port)), std::time::Duration::from_millis(300)).is_ok()
 }
@@ -580,7 +582,7 @@ pub(crate) fn tool_answers(tool: &WebTool) -> bool {
 /// Starts the tool's web version from its repository on this computer, when its page is the
 /// local one and nothing answers there yet, and waits until it does (it takes a few seconds).
 /// `Ok(true)`: it was started and now answers, so the frame loads its page again.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(test)))]
 pub(crate) fn start_tool(tool: &WebTool) -> Result<bool, String> {
     if tool_url(tool).as_deref() != Some(local_url(tool).as_str()) || tool_answers(tool) {
         return Ok(false);
