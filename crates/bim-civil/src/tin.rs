@@ -327,9 +327,10 @@ impl Tin {
         while (high - low) / interval > MOST_LEVELS as f64 {
             interval *= 10.0;
         }
-        // (a zero that is no round number leaves a level at the lowest point a hair beside it)
-        const HAIR: f64 = 1e-9;
-        let (first, last) = (((low + zero) / interval - HAIR).ceil() as i64, ((high + zero) / interval + HAIR).floor() as i64);
+        // (a level at the lowest or the highest point comes out a hair beside it: a surface that
+        // was drawn has its heights in single precision, and a zero is seldom a round number)
+        const HAIR: f64 = 1e-4;
+        let (first, last) = (((low + zero - HAIR) / interval).ceil() as i64, ((high + zero + HAIR) / interval).floor() as i64);
         let at = |k: i64| k as f64 * interval - zero;
         let at = |k: i64| if (at(k) - low).abs() < HAIR { low } else { at(k) };
         // the triangles each level can pass, so a level looks at its own and not at all of them
@@ -592,6 +593,13 @@ mod tests {
         let tin = built(&Input { points: &ramp(), ..Input::default() });
         let levels: Vec<f64> = tin.contours_from(1.0, 1.53).into_iter().map(|(level, _)| ((level + 1.53) * 1000.0).round() / 1000.0).collect();
         assert_eq!(levels, vec![2.0, 3.0, 4.0, 5.0]);
+        // a slope from 2 to 6 m that was drawn in single precision, 6.37 m lower: the lowest edge
+        // is a contour and the highest is none, as with whole numbers
+        let whole: Vec<[f64; 3]> = ramp().into_iter().map(|[x, y, z]| [x, y, z + 2.0]).collect();
+        let drawn: Vec<[f64; 3]> = whole.iter().map(|[x, y, z]| [*x, *y, f64::from((z - 6.37) as f32)]).collect();
+        let round = |points: &[[f64; 3]], zero: f64| -> Vec<f64> { built(&Input { points, ..Input::default() }).contours_from(1.0, zero).into_iter().map(|(level, _)| ((level + zero) * 1000.0).round() / 1000.0).collect() };
+        assert_eq!(round(&whole, 0.0), vec![2.0, 3.0, 4.0, 5.0]);
+        assert_eq!(round(&drawn, 6.37), vec![2.0, 3.0, 4.0, 5.0]);
         // each the same as asked for on its own
         for (level, lines) in tin.contours_from(0.25, 1.53) {
             assert_eq!(lines, tin.contour(level), "{level}");
