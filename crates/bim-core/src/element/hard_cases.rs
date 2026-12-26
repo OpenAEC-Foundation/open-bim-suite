@@ -128,6 +128,29 @@ fn member() -> LinearDef {
 }
 
 #[test]
+fn a_slab_with_bowed_edges_and_holes_is_whole_or_refused() {
+    let mut c = Chance::new(13);
+    let mut made = 0;
+    for _ in 0..400 {
+        let mut outline = round(&mut c, 5.0);
+        if c.falls(0.3) {
+            outline.reverse();
+        }
+        let bulges: Vec<f64> = outline.iter().map(|_| c.pick(&[0.0, 0.0, 0.1, -0.2, 0.5, -1.0, 1.0, 5.0])).collect();
+        // within it, at its edge, or outside
+        let at = p(c.between(-6.0, 6.0), c.between(-6.0, 6.0));
+        let holes = if c.falls(0.5) { vec![vec![at, at + p(1.0, 0.0), at + p(1.0, 1.0), at + p(0.0, 1.0)]] } else { Vec::new() };
+        let slope = c.falls(0.4).then(|| Slope { edge: c.below(3), angle: c.between(-1.4, 1.4) });
+        let slab = PlanarDef { form: PlanarForm::Slab { outline, holes, top: 3.0, bulges, role: SlabRole::Roof, slope }, thickness: 0.2, openings: Vec::new(), build_up: None };
+        if let Ok(solids) = planar_solids(&slab) {
+            made += 1;
+            assert!(solids.iter().all(|s| s.check().is_ok() && s.volume() > 0.0), "{slab:?}");
+        }
+    }
+    assert!(made > 100, "{made}");
+}
+
+#[test]
 fn a_size_of_nothing_below_nothing_or_no_number_is_refused() {
     let mut model = crate::Model::new(TileGrid::default());
     let grid = model.grid;
