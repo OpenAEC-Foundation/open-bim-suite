@@ -17,7 +17,8 @@ use crate::rd::Rd;
 /// A web map service and the layer asked of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Wms {
-    /// The address of the service, without a question.
+    /// The address of the service, without what a request asks. A service that needs more than its
+    /// address (`map=…`, a key) keeps that: `https://example.org/wms?map=roads`.
     pub url: String,
     pub layer: String,
 }
@@ -28,20 +29,25 @@ impl Wms {
         Wms { url: "https://service.pdok.nl/hwh/luchtfotorgb/wms/v1_0".into(), layer: "Actueel_orthoHR".into() }
     }
 
-    /// A service as typed: what follows a question mark is left off, so an address copied with a
-    /// request behind it works.
+    /// A service as typed: what a request asks behind the question mark is left off, so an address
+    /// copied with a request works; what is the service's own (`map=…`) stays.
     pub fn typed(url: &str, layer: &str) -> Option<Self> {
-        let url = url.trim().split('?').next().unwrap_or_default().trim_end_matches('/');
+        const ASKED: [&str; 15] = ["service", "version", "request", "layers", "styles", "crs", "srs", "bbox", "width", "height", "format", "transparent", "bgcolor", "exceptions", "time"];
+        let (url, question) = url.trim().split_once('?').unwrap_or((url.trim(), ""));
+        let url = url.trim_end_matches('/');
+        let own: Vec<&str> = question.split('&').filter(|part| !part.is_empty() && !ASKED.contains(&part.split('=').next().unwrap_or_default().to_ascii_lowercase().as_str())).collect();
         let layer = layer.trim();
-        ((url.starts_with("https://") || url.starts_with("http://")) && !layer.is_empty()).then(|| Wms { url: url.to_string(), layer: layer.to_string() })
+        ((url.starts_with("https://") || url.starts_with("http://")) && !layer.is_empty())
+            .then(|| Wms { url: if own.is_empty() { url.to_string() } else { format!("{url}?{}", own.join("&")) }, layer: layer.to_string() })
     }
 
     /// The address of a picture of `bounds`, `width` by `height` pixels, in the national grid.
     pub fn picture_url(&self, bounds: Bounds, width: usize, height: usize) -> String {
-        let layer: String = self.layer.chars().map(|c| if c.is_ascii_alphanumeric() || "-_.:,".contains(c) { c.to_string() } else { format!("%{:02X}", c as u32 & 0xff) }).collect();
+        // each byte of the name's UTF-8 on its own, as an address writes it
+        let layer: String = self.layer.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.:,".contains(&b) { char::from(b).to_string() } else { format!("%{b:02X}") }).collect();
         format!(
-            "{}?service=WMS&version=1.3.0&request=GetMap&layers={layer}&styles=&crs=EPSG:28992&bbox={},{},{},{}&width={width}&height={height}&format=image/png",
-            self.url, bounds.min.x, bounds.min.y, bounds.max.x, bounds.max.y
+            "{}{}service=WMS&version=1.3.0&request=GetMap&layers={layer}&styles=&crs=EPSG:28992&bbox={},{},{},{}&width={width}&height={height}&format=image/png",
+            self.url, if self.url.contains('?') { '&' } else { '?' }, bounds.min.x, bounds.min.y, bounds.max.x, bounds.max.y
         )
     }
 }
@@ -173,6 +179,15 @@ mod tests {
         assert_eq!(Wms::typed("example.org/wms", "roads"), None);
         // a layer name with a space is written so an address takes it
         assert!(Wms::typed("https://example.org/wms", "my roads").unwrap().picture_url(square(), 8, 8).contains("layers=my%20roads"));
+        // an accent and a letter outside Latin-1 go as the bytes of their UTF-8
+        assert!(Wms::typed("https://example.org/wms", "caf\u{e9} \u{142}").unwrap().picture_url(square(), 8, 8).contains("layers=caf%C3%A9%20%C5%82&"));
+    }
+
+    #[test]
+    fn a_service_keeps_what_its_address_needs_behind_the_question_mark() {
+        let wms = Wms::typed("https://example.org/mapserv?map=/maps/roads.map&SERVICE=WMS&Request=GetCapabilities", "roads").unwrap();
+        assert_eq!(wms.url, "https://example.org/mapserv?map=/maps/roads.map");
+        assert!(wms.picture_url(square(), 8, 8).starts_with("https://example.org/mapserv?map=/maps/roads.map&service=WMS&version=1.3.0"));
     }
 
     #[test]
