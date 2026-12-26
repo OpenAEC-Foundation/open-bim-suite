@@ -4,6 +4,8 @@
 use crate::app::App;
 use crate::loaders;
 use crate::model::Model;
+use crate::view3d::viewport::chunks;
+use suite_domain::parallel::on_one_thread;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::fmt::Write;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering::Relaxed};
@@ -130,30 +132,34 @@ fn source(count: usize) -> loaders::Source {
 pub mod tests {
     use super::*;
 
+    /// Does `work` three times on one thread and three times on all, and says what it took.
+    fn compared<T>(what: &str, work: impl Fn() -> T) -> T {
+        let (_, alone, ..) = on_one_thread(|| measured(3, &work));
+        let (made, ms, most, left) = measured(3, &work);
+        println!("{what}: {ms:.0} ms (on one thread {alone:.0} ms), {most:.0} MB held at most, {left:.0} MB after");
+        made
+    }
+
     #[test]
     #[ignore = "measures"]
     fn opening_time_of_a_large_building() {
         let file = source(20_000);
-        let megabytes = file.len() as f64 / 1e6;
+        println!("20 000 elements in {:.0} MB, times in ms:", file.len() as f64 / 1e6);
         let load = || loaders::load_first(std::slice::from_ref(&file), &loaders::Progress::default()).expect("the building");
-        let (model, ms, most, left) = measured(3, load);
-        println!("one file of {megabytes:.0} MB, {} triangles: {ms:.0} ms, {most:.0} MB held at most, {left:.0} MB by the model", model.triangle_count());
+        let model = compared("reading it", load);
+        println!("({} triangles, {:.0} MB of geometry and properties)", model.triangle_count(), model.bytes() as f64 / 1e6);
         let files: Vec<Arc<Model>> = (0..4).map(|_| Arc::new(load())).collect();
         let places: Vec<glam::DVec3> = (0..4).map(|k| glam::DVec3::new(600.0 * k as f64, 0.0, 0.0)).collect();
         let labels = vec![("Structure".to_string(), "Engineer".to_string()); 4];
-        let (scene, ms, most, left) = measured(3, || Model::combine_labelled(&files, &places, &[0.0; 4], &labels));
-        println!("four files as one scene, {} triangles: {ms:.0} ms, {most:.0} MB held at most, {left:.0} MB by the scene", scene.triangle_count());
-        let scene = Arc::new(scene);
-        let (_, ms, most, _) = measured(3, || {
+        let scene = Arc::new(compared("one scene of four of them", || Model::combine_labelled(&files, &places, &[0.0; 4], &labels)));
+        // what was done to it once more before, though its layers were ready in their own files
+        compared("(making its layers ready again)", || Model::new("again".into(), "", scene.layers.iter().cloned().collect()));
+        compared("the window taking the scene", || {
             let mut app = App::default();
             app.set_scene(scene.clone());
             app
         });
-        println!("the window takes the scene: {ms:.0} ms on its own thread, {most:.0} MB held at most");
-        use crate::view3d::viewport::chunks;
         let (low, cell) = (glam::Vec3::from(scene.bounds.min), scene.bounds.radius() / 10.0);
-        let (_, alone, ..) = measured(3, || scene.layers.iter().map(|l| chunks::chunked(l, low, cell)).collect::<Vec<_>>());
-        let (_, together, ..) = measured(3, || chunks::chunked_layers(scene.layers.iter().map(|l| (l, &[][..])).collect(), low, cell));
-        println!("its triangles in chunks for the first frame: layer after layer {alone:.0} ms, at the same time {together:.0} ms");
+        compared("its triangles in chunks for the first frame", || chunks::chunked_layers(scene.layers.iter().map(|l| (l, &[][..])).collect(), low, cell));
     }
 }

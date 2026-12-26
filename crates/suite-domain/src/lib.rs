@@ -22,6 +22,7 @@ pub use export::ifcx_structure;
 pub use export::ifcx_cards;
 pub use scene::{surface_pattern, align, cloud_color, cloud_detail, cloud_edit, cloud_ortho, cloud_register, cloud_stations, element_class, fields, history, model, phasing, selection, units};
 pub use view3d::{camera, caps, explode, section, views3d};
+pub use bim_projection::parallel;
 
 pub const INTER_REGULAR: &[u8] = include_bytes!("../../../assets/fonts/Inter-Regular.ttf");
 pub const INTER_SEMIBOLD: &[u8] = include_bytes!("../../../assets/fonts/Inter-SemiBold.ttf");

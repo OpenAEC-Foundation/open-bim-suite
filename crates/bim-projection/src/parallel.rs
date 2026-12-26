@@ -1,9 +1,26 @@
 //! Work spread over the cores, for what the window waits on. In the browser, where there are no
 //! threads, and for little work it runs where it is.
 
+thread_local! {
+    static ALONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `work` with everything in this module on the thread that calls it: to measure what the other
+/// threads bring, and to test that they change nothing.
+pub fn on_one_thread<R>(work: impl FnOnce() -> R) -> R {
+    struct Back(bool);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            ALONE.set(self.0);
+        }
+    }
+    let _back = Back(ALONE.replace(true));
+    work()
+}
+
 /// How many threads take part: most of the cores, so the window keeps some.
 fn threads() -> usize {
-    if cfg!(target_arch = "wasm32") {
+    if cfg!(target_arch = "wasm32") || ALONE.get() {
         return 1;
     }
     std::thread::available_parallelism().map_or(1, |n| n.get().saturating_sub(2)).clamp(1, 12)
@@ -94,6 +111,19 @@ mod tests {
         });
         assert_eq!(places, (0..1000).collect::<Vec<_>>());
         assert_eq!(super::both(|| 1, || 2), (1, 2));
+    }
+
+    #[test]
+    fn on_one_thread_nothing_leaves_the_thread_that_asks() {
+        let here = std::thread::current().id();
+        let of = || super::stretches(&[0u8; 100], 1, |_| std::thread::current().id());
+        super::on_one_thread(|| {
+            assert_eq!(of(), [here]);
+            assert_eq!(super::both(|| std::thread::current().id(), || 0).0, here);
+            super::on_one_thread(|| ());
+            assert_eq!(of(), [here], "still, after one within it");
+        });
+        assert!(!super::ALONE.get());
     }
 
     #[test]
