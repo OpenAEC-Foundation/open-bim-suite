@@ -192,7 +192,7 @@ impl ScenePrimitive {
         *moving == other.moving
             && *camera == other.camera
             && *settings == other.settings
-            && model.as_ref().map(|m| m.id) == other.model.as_ref().map(|m| m.id)
+            && model.as_ref().map(Arc::as_ptr) == other.model.as_ref().map(Arc::as_ptr)
             && *visible == other.visible
             && pointer(explode) == pointer(&other.explode)
             && alike(offsets, &other.offsets, Vec::is_empty)
@@ -956,6 +956,9 @@ impl ScenePipeline {
     /// How many draw calls the last frame gave for the model (its surfaces, edges, patterns and cut
     /// faces), and how many it gave to ask what of it is hidden.
     pub fn draws_and_questions(&self) -> (usize, usize) {
+        if self.kept {
+            return (0, 0);
+        }
         let model = self.lit_draws.len() + self.glass_draws.len() + self.edge_draws.len() + self.pattern_draws.len() + self.cap_draws.iter().map(Vec::len).sum::<usize>();
         (model, self.hidden.as_ref().map_or(0, hidden::Hidden::questions))
     }
@@ -1448,10 +1451,10 @@ impl ScenePipeline {
         self.upload_cut_faces(device, primitive);
         self.gather_structural_marks(device, primitive);
         if !self.offsets_written.as_ref().is_some_and(|o| Arc::ptr_eq(o, &primitive.offsets) || **o == *primitive.offsets) {
-            let n = primitive.offsets.len().min(self.offsets_len);
-            if n > 0 {
-                write_offsets(queue, &self.offsets, &primitive.offsets[..n]);
-            }
+            // all zero where it was written longer before: in its place, shown and not selected
+            let mut offsets = primitive.offsets.as_ref().clone();
+            offsets.resize(self.offsets_len, [0.0; 4]);
+            write_offsets(queue, &self.offsets, &offsets);
             self.offsets_written = Some(primitive.offsets.clone());
             self.moved = primitive.offsets.iter().any(|o| o[0] != 0.0 || o[1] != 0.0 || o[2] != 0.0);
         }

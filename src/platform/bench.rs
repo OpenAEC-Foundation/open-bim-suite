@@ -1067,7 +1067,7 @@ mod tests {
         assert!(easel.pipeline.drawn_and_hidden().1 > 0);
         assert!(easel.picture() == drawn_afresh(&rest));
         // a click selects, and hides nothing: what is known stays known
-        let selected = easel.scene(camera, &Arc::new(unit_state(&[], &vec![UNIT_SELECTED; 40])), false, None);
+        let selected = easel.scene(camera, &Arc::new(unit_state(&[], &[UNIT_SELECTED; 40])), false, None);
         easel.draw(&selected);
         assert!(!easel.pipeline.kept() && easel.pipeline.drawn_and_hidden().1 > 0);
         assert!(easel.picture() == drawn_afresh(&selected));
