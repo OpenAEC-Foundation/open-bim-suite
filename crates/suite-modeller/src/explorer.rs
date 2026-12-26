@@ -140,6 +140,12 @@ pub impl App {
         let picked = self.explorer_picked();
         let elements: Vec<&Element> = self.modeller.model.iter().filter(|e| listed(e.class())).collect();
         let levels = self.document.levels();
+        // what stands on each level (by its path), and on none there is
+        let mut on_level: std::collections::HashMap<&str, Vec<&Element>> = levels.iter().map(|level| (level.path.as_str(), Vec::new())).collect();
+        let mut loose: Vec<&Element> = Vec::new();
+        for e in &elements {
+            e.level.as_deref().and_then(|path| on_level.get_mut(path)).unwrap_or(&mut loose).push(*e);
+        }
         let project_picked = self.modeller.options_ui.shown && self.selected.is_none() && self.picked_grid.is_none();
         let mut rows = vec![ExplorerRow { depth: 0, key: "project".into(), label: l.text("Project", "Project").into(), beside: String::new(), count: None, open: Some(true), picked: project_picked, on_click: ExplorerMessage::Project }];
 
@@ -148,7 +154,7 @@ pub impl App {
         if open("storeys") {
             for level in levels {
                 let key = format!("level:{}", level.path);
-                let on: Vec<&Element> = elements.iter().copied().filter(|e| e.level.as_deref() == Some(level.path.as_str())).collect();
+                let on = on_level.get(level.path.as_str()).map_or(&[][..], |on| &on[..]);
                 rows.push(ExplorerRow {
                     depth: 2,
                     key: key.clone(),
@@ -160,12 +166,11 @@ pub impl App {
                     on_click: ExplorerMessage::Level(Arc::from(level.path.as_str())),
                 });
                 if open(&key) {
-                    self.kind_rows(&mut rows, &key, 3, &on, &picked, l);
+                    self.kind_rows(&mut rows, &key, 3, on, &picked, l);
                 }
             }
         }
         // what stands on no level
-        let loose: Vec<&Element> = elements.iter().copied().filter(|e| !e.level.as_deref().is_some_and(|path| levels.iter().any(|level| level.path == path))).collect();
         if !loose.is_empty() {
             rows.push(branch(1, "nolevel", l.text("Zonder niveau", "No level"), loose.len()));
             if open("nolevel") {
@@ -236,9 +241,26 @@ pub impl App {
         let lang = crate::app::kinds::library::explorer_tab::lang(l);
         let mut named: std::collections::HashMap<&str, String> = std::collections::HashMap::new();
         let mut roles = Vec::new();
+        // (those made of one type together first: named once a type too)
+        let mut used: Vec<(&Element, Vec<ElementId>)> = Vec::new();
+        let mut first: std::collections::HashMap<(u8, &str), usize> = std::collections::HashMap::new();
+        for e in &elements {
+            let of = match &e.shape {
+                Shape::Planar(p) => p.build_up.as_ref().map(|b| (0, b.id.as_str())),
+                Shape::System(s) => s.system_type.as_ref().map(|t| (1, t.id.as_str())),
+                Shape::Linear(bim_core::LinearDef { profile: ProfileDef::Catalogue { designation, .. }, .. }) => Some((2, designation.as_str())),
+                _ => None,
+            };
+            let Some(of) = of else { continue };
+            let k = *first.entry(of).or_insert_with(|| {
+                used.push((*e, Vec::new()));
+                used.len() - 1
+            });
+            used[k].1.push(e.id);
+        }
         let mut types: Vec<(String, Vec<ElementId>)> = Vec::new();
         let mut at: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-        for e in &elements {
+        for (e, ids) in used {
             let name = match &e.shape {
                 Shape::Planar(bim_core::PlanarDef { build_up: Some(b), .. }) => {
                     if !named.contains_key(b.id.as_str()) {
@@ -253,10 +275,14 @@ pub impl App {
             };
             if let Some(name) = name {
                 match at.get(&name) {
-                    Some(&i) => types[i].1.push(e.id),
+                    // (two types of one name are one row)
+                    Some(&i) => {
+                        types[i].1.extend(ids);
+                        types[i].1.sort_unstable();
+                    }
                     None => {
                         at.insert(name.clone(), types.len());
-                        types.push((name, vec![e.id]));
+                        types.push((name, ids));
                     }
                 }
             }
