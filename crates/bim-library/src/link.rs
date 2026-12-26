@@ -78,11 +78,13 @@ fn fnv(text: &str) -> String {
     format!("{hash:016x}")
 }
 
-/// What a type holds, without its id, in a fixed order.
+/// What a type holds, without its id, in a fixed order. That a project reaches for it first (a
+/// favourite) says nothing of the type.
 fn content(value: Option<Value>) -> Option<String> {
     let mut value = value?;
     if let Some(map) = value.as_object_mut() {
         map.remove("id");
+        map.remove("favourite");
     }
     serde_json::to_string(&value).ok()
 }
@@ -177,21 +179,7 @@ impl Library {
     /// materials it needs that this library lacks. False when `from` has no such type or this
     /// library has no type `id`.
     fn replace_from(&mut self, kind: LinkKind, id: &str, from: &Library, source_id: &str) -> bool {
-        let materials: Vec<String> = match kind {
-            LinkKind::BuildUp => from.buildup(source_id).map(|b| b.layers.iter().map(|l| l.material.clone()).collect()),
-            LinkKind::Linear => from.linear_type(source_id).map(|t| vec![t.material.clone()]),
-            LinkKind::Object => from.object_type(source_id).map(|o| o.material.iter().cloned().collect()),
-            LinkKind::Connection => from.connection_type(source_id).map(|c| c.material.iter().cloned().collect()),
-            _ => from.fingerprint(kind, source_id).map(|_| Vec::new()),
-        }
-        .unwrap_or_default();
-        for key in materials {
-            if self.material(&key).is_none() {
-                if let Some(m) = from.material(&key) {
-                    let _ = self.add_material(m.clone());
-                }
-            }
-        }
+        let _ = self.bring_materials_of(from, kind, source_id);
         macro_rules! put {
             ($list:ident, $get:ident) => {{
                 let Some(mut fresh) = from.$get(source_id).cloned() else { return false };
@@ -222,8 +210,12 @@ impl Library {
             if link.broken {
                 continue;
             }
-            let Some(from) = source(&link.source) else { continue };
-            let Some(now) = from.fingerprint(link.kind, &link.source_id) else { continue };
+            let Some((from, now)) = source(&link.source).and_then(|from| Some((from, from.fingerprint(link.kind, &link.source_id)?))) else {
+                // (the general library no longer has it: a type that is not as it was taken
+                // follows nothing any more, and is the project's own)
+                self.links[k].broken = self.fingerprint(link.kind, &link.id).as_ref() != Some(&link.state);
+                continue;
+            };
             if now == link.state {
                 continue;
             }
@@ -324,6 +316,36 @@ mod tests {
         assert!(project.restore_link(&other, &|key| (key == GENERAL).then_some(&general)));
         assert_eq!(project.object_type(&other).unwrap().size, general.object_type(&other).unwrap().size);
         assert!(project.in_sync(&other));
+    }
+
+    #[test]
+    fn a_favourite_stays_linked_and_a_type_the_general_library_lost_becomes_the_projects_own() {
+        let (mut general, mut project) = pair();
+        let id = project.connection_types[0].id.clone();
+        let state = project.link_of(&id).unwrap().state.clone();
+        project.connection_types[0].favourite = true;
+        assert_eq!(project.fingerprint(LinkKind::Connection, &id), Some(state));
+        // the general library no longer has two of its types; one was changed here meanwhile
+        let (kept, changed) = (general.object_types[0].id.clone(), general.object_types[1].id.clone());
+        general.object_types.drain(..2);
+        project.object_types[1].size[0] += 0.1;
+        assert!(project.sync(&|key| (key == GENERAL).then_some(&general)).is_empty());
+        assert!(project.in_sync(&kept) && !project.in_sync(&changed) && project.link_of(&changed).is_some_and(|l| l.broken));
+    }
+
+    #[test]
+    fn a_restored_system_or_service_brings_the_materials_it_is_made_of() {
+        let general = Library::starter();
+        let mut project = Library { system_types: vec![general.system_types[0].clone()], service_types: vec![general.service_types[0].clone()], materials: general.materials.clone(), ..Library::default() };
+        project.link_all(GENERAL, &general);
+        let (system, service) = (general.system_types[0].id.clone(), general.service_types[0].id.clone());
+        assert!(project.break_link(&system) && project.break_link(&service));
+        // the project has no other material left than concrete
+        project.materials.retain(|m| m.key == "concrete");
+        for id in [&system, &service] {
+            assert!(project.restore_link(id, &|key| (key == GENERAL).then_some(&general)));
+        }
+        assert!(project.system_types[0].check(&project.materials).is_ok() && project.service_types[0].check(&project.materials).is_ok());
     }
 
     #[test]

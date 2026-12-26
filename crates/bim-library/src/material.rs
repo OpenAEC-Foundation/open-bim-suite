@@ -206,7 +206,7 @@ impl Material {
 
 /// The hatch of the catalogue a starter material is drawn with: the suite's sign for its kind
 /// of material. The materials NEN 47 has no sign for are drawn by their hatch kind.
-fn starter_sign(key: &str) -> Option<&'static str> {
+pub(crate) fn starter_sign(key: &str) -> Option<&'static str> {
     Some(match key {
         // (a joint between concrete units is cast full on site)
         "concrete" | "topping-concrete" | "in-situ-concrete" | "grout" => "openaec-5",
@@ -219,7 +219,11 @@ fn starter_sign(key: &str) -> Option<&'static str> {
         "insulation" | "mineral-wool" => "openaec-17",
         "insulation-pir" => "openaec-17-pir",
         "timber" | "timber-cladding" | "glulam" => "openaec-12",
-        "clt" => "openaec-12-spruce-clt",
+        // (some under the keys the INB template's materials have)
+        "clt" | "timber-clt" => "openaec-12-spruce-clt",
+        "unreinforced-concrete" => "openaec-7",
+        "brick-porous" => "openaec-1-porous-brick",
+        "insulation-pur" => "openaec-17-pur",
         "hpl" => "openaec-16",
         "pvc" | "polyethylene" => "openaec-22",
         "elastomeric-foam" => "openaec-17",

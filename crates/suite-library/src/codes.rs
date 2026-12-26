@@ -64,6 +64,8 @@ pub fn recode(library: &mut Library, from: &str, to: &str) -> Result<(), Library
     next.linear_types.iter_mut().for_each(|t| own(&mut t.code));
     next.system_types.iter_mut().for_each(|t| own(&mut t.code));
     next.object_types.iter_mut().for_each(|o| own(&mut o.code));
+    next.connection_types.iter_mut().for_each(|c| own(&mut c.code));
+    next.service_types.iter_mut().for_each(|s| own(&mut s.code));
     *library = next;
     Ok(())
 }
@@ -80,7 +82,7 @@ pub fn remove(library: &mut Library, code: &str) -> Result<(), usize> {
 
 /// The names of the types that have `code`, as the library lists them.
 pub fn type_names(library: &Library, code: &str, lang: Lang) -> Vec<String> {
-    library.coded(code, false).into_iter().filter_map(|id| library.name(id, lang).or_else(|| library.linear_name(id, lang)).or_else(|| library.system_name(id, lang)).or_else(|| library.object_type(id).map(|o| o.name(lang).to_string()))).collect()
+    library.coded(code, false).into_iter().filter_map(|id| library.type_name(library.link_kind(id)?, id, lang)).collect()
 }
 
 fn name_mut(code: &mut Code, lang: Lang) -> &mut String {
@@ -208,7 +210,9 @@ pub fn named(library: &Library, code: &str, lang: Lang) -> String {
 /// own when the library does not have it (a type of a file).
 pub(crate) fn choices(l: Language, library: &Library, rule: &str, own: Option<&str>) -> Vec<CodeChoice> {
     let lang = crate::explorer_tab::lang(l);
-    let by_rule = CodeChoice { code: None, label: format!("{} ({})", named(library, rule, lang), l.text("volgens regel", "by rule")) };
+    // (what the rule gives no code is of none)
+    let of_rule = if rule.is_empty() { l.text("geen", "none").to_string() } else { named(library, rule, lang) };
+    let by_rule = CodeChoice { code: None, label: format!("{of_rule} ({})", l.text("volgens regel", "by rule")) };
     let of_library = library.codes.iter().map(|c| CodeChoice { code: Some(c.code.clone()), label: named(library, &c.code, lang) });
     let stray = own.filter(|own| library.code(own).is_none()).map(|own| CodeChoice { code: Some(own.to_string()), label: named(library, own, lang) });
     std::iter::once(by_rule).chain(of_library).chain(stray).collect()

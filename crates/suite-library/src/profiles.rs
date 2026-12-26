@@ -21,6 +21,7 @@ use crate::app::{App, Message, FONT, FONT_BOLD};
 use crate::theme::Palette;
 use crate::free_shape;
 use glam::DVec2;
+use bim_library::link::LinkKind;
 use bim_library::profile::{steel, steel_profiles};
 use bim_library::{Lang, Library, LibraryError, LinearRole, LinearType, PileKind, PileSymbol, ProfileShape, Series, SteelProfile};
 use iced::widget::text::Wrapping;
@@ -156,21 +157,19 @@ pub fn duplicate(library: &mut Library, id: &str) -> Result<String, LibraryError
     copy.id = fresh_id(library, copy.role);
     let new = copy.id.clone();
     library.linear_types.insert(at + 1, copy);
+    library.copy_aspects(&LinkKind::Linear.path(id), &LinkKind::Linear.path(&new));
     Ok(new)
 }
 
 /// A copy of type `id` of `from` in `library`, with the material it needs; its id.
 pub fn copy(library: &mut Library, from: &Library, id: &str) -> Result<String, LibraryError> {
     let source = from.linear_type(id).ok_or(LibraryError::NoKey)?;
-    if library.material(&source.material).is_none() {
-        if let Some(material) = from.material(&source.material) {
-            library.add_material(material.clone())?;
-        }
-    }
+    library.bring_material(from, &source.material)?;
     let mut fresh = source.clone();
     fresh.id = fresh_id(library, source.role);
     let new = fresh.id.clone();
     library.add_linear_type(fresh)?;
+    library.take_aspects(from, &LinkKind::Linear.path(id), &LinkKind::Linear.path(&new));
     Ok(new)
 }
 
@@ -296,7 +295,7 @@ pub impl App {
             ProfileMessage::Duplicate => picked.as_deref().map(|id| duplicate(&mut self.library, id).map(|new| self.profile_view.picked = Some(new))),
             ProfileMessage::Remove => {
                 if let Some(id) = &picked {
-                    self.library.linear_types.retain(|t| &t.id != id);
+                    self.library.remove_type(LinkKind::Linear, id);
                     self.profile_view.picked = None;
                 }
                 Some(Ok(()))

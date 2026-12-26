@@ -239,9 +239,10 @@ pub impl App {
         for definition in &model.project.elements {
             // a grid line comes under its own key, an element as it is
             if let Some(library) = definition.get(crate::export::ifcx::LIBRARY) {
-                // the file's library: what this one lacks of it is added
+                // the file's library is the project's, as it was saved: also what was changed of
+                // the types every project starts with
                 if let Ok(library) = serde_json::from_value::<bim_library::Library>(library.clone()) {
-                    self.library.merge(&library);
+                    self.library = library.completed(&bim_library::Library::starter());
                 }
             } else if let Some(standards) = definition.get(crate::export::ifcx::STANDARDS) {
                 self.adopt_standard(standards);
@@ -336,6 +337,12 @@ pub impl App {
     /// An empty model to model in, with a first level at 0 named `level`; the model shown before
     /// (if any) goes.
     fn new_model(&mut self, level: &str) {
+        // the types and the drawing standard of the project that was open are that project's; what
+        // was made in the library before there was a project is what this one starts with
+        if self.modeller.shown.is_some() {
+            self.library = bim_library::Library::starter();
+            self.standard = bim_library::drawing::Standard::netherlands();
+        }
         let empty = Arc::new(Model::new(PathBuf::from("model.ifcx"), "IFCX", Vec::new()));
         self.set_model(empty.clone());
         self.modeller = Modeller { shown: Some(empty.id), ..self.modeller.anew() };

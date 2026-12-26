@@ -292,20 +292,52 @@ pub impl App {
                         (if here { (self.libraries.source, self.libraries.country) } else { (Source::Country, Country::Netherlands) }, category)
                     }),
                     Item::Component(id) => component_series(id).map(|series| ((Source::Country, Country::Netherlands), Category::Components(series))),
+                    Item::Kept(shelf, category, _) => Some((place(*shelf), *category)),
                 };
                 if let Some(((source, country), category)) = found {
                     self.edit_none();
                     self.libraries = LibrariesView { source, country, query: String::new(), category: None, looked: None, page: self.libraries.page, apart: self.libraries.apart, beside: None };
                     self.set_category(category);
-                    self.libraries.looked = Some(item);
+                    // (what has a pane of its own is picked there)
+                    match item {
+                        Item::Kept(shelf, category, key) => return self.pick_kept(shelf, category, key),
+                        item => self.libraries.looked = Some(item),
+                    }
                 }
             }
         }
         Task::none()
     }
 
+    /// Picks thing `key` of `category`, of the kinds with a pane of their own for every library.
+    fn pick_kept(&mut self, shelf: Shelf, category: Category, key: String) -> Task<Message> {
+        match category {
+            Category::Objects(_) => self.object_update(crate::objects::ObjectMessage::Pick(key)),
+            Category::Connections(_) => self.connection_update(crate::connections::ConnectionMessage::Pick(key)),
+            Category::Services(_) => self.service_update(crate::services::ServiceMessage::Pick(key)),
+            Category::Covers => self.service_update(crate::services::ServiceMessage::PickCover(key)),
+            Category::DrawingSets => self.drawing_set_update(crate::drawing_sets::DrawingSetMessage::Pick(key)),
+            Category::ViewTemplates => self.view_template_update(crate::view_templates::ViewTemplateMessage::Pick(key)),
+            // (only the project's codes are edited: another library's page shows the code)
+            Category::Codes if shelf == Shelf::Project => return self.code_update(crate::codes::CodeMessage::Pick(key)),
+            _ => {}
+        }
+        Task::none()
+    }
+
+    /// The panes of the kinds that show a picked thing of every library let go of it, with what
+    /// was being typed there: the next thing picked starts afresh.
+    fn let_go_of_kept(&mut self) {
+        self.object_view = Default::default();
+        (self.connection_view.picked, self.connection_view.draft, self.connection_view.refused) = (None, None, None);
+        self.service_view = Default::default();
+        self.drawing_set_view = Default::default();
+        self.view_template_view = Default::default();
+    }
+
     /// One editor at a time in the right pane: the others let go of what they had picked.
     fn edit_only(&mut self, editor: Editor) {
+        self.let_go_of_kept();
         if editor != Editor::Material {
             self.material_view.picked = None;
         }
@@ -331,6 +363,7 @@ pub impl App {
         self.system_view.picked = None;
         self.code_view.picked = None;
         self.standard_view.picked = None;
+        self.let_go_of_kept();
         self.follow_refused.clear();
     }
 
@@ -563,92 +596,99 @@ pub impl App {
         self.libraries.category.filter(has).or_else(|| tree.first().and_then(|(_, categories)| categories.first()).map(|(category, _)| *category)).unwrap_or(Category::Materials)
     }
 
-    /// What `query` finds in every library and in the drawing standard, by name, code or key:
-    /// the project's own first, and nothing twice. From two letters on, at most 60.
+    /// What `query` finds in every library and in the drawing standard, by name, code or key, by
+    /// its name in another language or by another word for the same (see `bim_library::search`):
+    /// what holds it as it is typed first, of those the project's own first, and nothing twice.
+    /// From two letters on, at most 60.
     fn library_search(&self, query: &str, l: Language) -> Vec<Found> {
-        let needle = query.trim().to_lowercase();
-        if needle.chars().count() < 2 {
+        use bim_library::search::{Hit, Query};
+        if query.trim().chars().count() < 2 {
             return Vec::new();
         }
+        let query = Query::new(query);
         let lang = crate::explorer_tab::lang(l);
-        let hit = |texts: &[&str]| texts.iter().any(|text| text.to_lowercase().contains(&needle));
-        let mut found: Vec<Found> = Vec::new();
-        let add = |found: &mut Vec<Found>, name: String, kind: &'static str, place: &'static str, item: Item| {
-            if !found.iter().any(|f| f.kind == kind && f.name == name) {
-                found.push(Found { name, kind, place, item });
+        let mut found: Vec<(Hit, Found)> = Vec::new();
+        let mut listed: std::collections::HashSet<(&'static str, String)> = std::collections::HashSet::new();
+        // `own` are the words it is listed by, `more` its names in other languages
+        let mut look = |own: &[&str], more: &[&str], (kind, place): (&'static str, &'static str), once: bool, item: &dyn Fn() -> Item| {
+            let Some(hit) = query.hit(own, more) else { return };
+            let name = own.first().copied().unwrap_or_default().to_string();
+            if !once || listed.insert((kind, name.clone())) {
+                found.push((hit, Found { name, kind, place, item: item() }));
             }
         };
+        let all = |names: &bim_library::Names| bim_library::Lang::ALL.map(|lang| names.get(lang).to_string()).join("\n");
         for (shelf, place) in [(Shelf::Project, Source::Project.label(l)), (Shelf::General, Source::General.label(l)), (Shelf::Netherlands, Country::Netherlands.label(l))] {
             let library = self.shelf(shelf);
             for material in &library.materials {
-                if hit(&[material.name(lang), &material.key]) {
-                    add(&mut found, material.name(lang).to_string(), l.text("Materialen", "Materials"), place, Item::Material(shelf, material.key.clone()));
-                }
+                look(&[material.name(lang), &material.key], &[&all(&material.names)], (l.text("Materialen", "Materials"), place), true, &|| Item::Material(shelf, material.key.clone()));
             }
             for role in Role::ALL {
                 for (id, name) in library.names(role, lang) {
-                    if hit(&[&name, id]) {
-                        add(&mut found, name, Category::Planar(role).label(l), place, Item::BuildUp(shelf, id.to_string()));
-                    }
+                    look(&[&name, id, library.buildup(id).and_then(|b| b.code.as_deref()).unwrap_or_default()], &[], (Category::Planar(role).label(l), place), true, &|| Item::BuildUp(shelf, id.to_string()));
                 }
             }
             for role in LinearRole::ALL {
                 for (id, name) in library.linear_names(role, lang) {
-                    if hit(&[&name, id]) {
-                        add(&mut found, name, l.text("Staaftypen", "Linear types"), place, Item::Linear(shelf, id.to_string()));
-                    }
+                    look(&[&name, id, library.linear_type(id).and_then(|t| t.code.as_deref()).unwrap_or_default()], &[], (l.text("Staaftypen", "Linear types"), place), true, &|| Item::Linear(shelf, id.to_string()));
                 }
             }
             for group in SystemGroup::ALL {
                 for (id, name) in library.system_names(group, lang) {
-                    if hit(&[&name, id]) {
-                        add(&mut found, name, l.text("Systemen", "Systems"), place, Item::System(shelf, id.to_string()));
-                    }
+                    look(&[&name, id, library.system_type(id).and_then(|t| t.code.as_deref()).unwrap_or_default()], &[], (l.text("Systemen", "Systems"), place), true, &|| Item::System(shelf, id.to_string()));
                 }
+            }
+            for o in &library.object_types {
+                look(&[o.name(lang), &o.id, o.group.name(lang), o.code.as_deref().unwrap_or_default()], &[&all(&o.names)], (l.text("Objecten", "Objects"), place), true, &|| Item::Kept(shelf, Category::Objects(o.group), o.id.clone()));
+            }
+            for c in &library.connection_types {
+                look(&[&c.name(lang), &c.id, c.family.name(lang)], &[], (l.text("Verbindingen", "Connections"), place), true, &|| Item::Kept(shelf, Category::Connections(c.family), c.id.clone()));
+            }
+            for s in &library.service_types {
+                look(&[s.name(lang), &s.id, s.code.as_deref().unwrap_or_default()], &[&all(&s.names)], (l.text("Kanalen en leidingen", "Ducts and pipes"), place), true, &|| Item::Kept(shelf, Category::Services(s.carrier), s.id.clone()));
+            }
+            for c in &library.cover_types {
+                look(&[&c.name(&library.materials, lang), &c.id], &[], (Category::Covers.label(l), place), true, &|| Item::Kept(shelf, Category::Covers, c.id.clone()));
+            }
+            for set in &library.drawing_sets {
+                look(&[set.name(lang), &set.key], &[&all(&set.names)], (Category::DrawingSets.label(l), place), true, &|| Item::Kept(shelf, Category::DrawingSets, set.key.clone()));
+            }
+            for t in &library.view_templates {
+                look(&[t.name(lang), &t.key], &[&all(&t.names)], (Category::ViewTemplates.label(l), place), true, &|| Item::Kept(shelf, Category::ViewTemplates, t.key.clone()));
+            }
+            for code in &library.codes {
+                look(&[code.names.get(lang), &code.code], &[&all(&code.names)], (l.text("Coderingen", "Classification"), place), true, &|| Item::Kept(shelf, Category::Codes, code.code.clone()));
             }
         }
         let standard = &self.standard;
         let place = Country::Netherlands.label(l);
         for kind in &standard.kinds {
-            if hit(&[kind.names.get(lang), &kind.code, &kind.key]) {
-                add(&mut found, kind.names.get(lang).to_string(), l.text("Tekeningsoorten", "Kinds of drawing"), place, Item::Setting(Setting::Kind(kind.key.clone())));
-            }
+            look(&[kind.names.get(lang), &kind.code, &kind.key], &[&all(&kind.names)], (l.text("Tekeningsoorten", "Kinds of drawing"), place), true, &|| Item::Setting(Setting::Kind(kind.key.clone())));
         }
         for style in &standard.line_patterns {
-            if hit(&[style.names.get(lang), &style.key]) {
-                add(&mut found, style.names.get(lang).to_string(), l.text("Lijnpatronen", "Line patterns"), place, Item::Setting(Setting::LinePattern(style.key.clone())));
-            }
+            look(&[style.names.get(lang), &style.key], &[&all(&style.names)], (l.text("Lijnpatronen", "Line patterns"), place), true, &|| Item::Setting(Setting::LinePattern(style.key.clone())));
         }
         for style in &standard.line_styles {
-            if hit(&[style.names.get(lang), &style.key]) {
-                add(&mut found, style.names.get(lang).to_string(), l.text("Lijnstijlen", "Line styles"), place, Item::Setting(Setting::LineStyle(style.key.clone())));
-            }
+            look(&[style.names.get(lang), &style.key], &[&all(&style.names)], (l.text("Lijnstijlen", "Line styles"), place), true, &|| Item::Setting(Setting::LineStyle(style.key.clone())));
         }
         for pen in &standard.pens {
-            if hit(&[pen.names.get(lang)]) {
-                add(&mut found, pen.names.get(lang).to_string(), l.text("Lijndiktes", "Line weights"), place, Item::Setting(Setting::Pen(pen.key.clone())));
-            }
+            look(&[pen.names.get(lang)], &[&all(&pen.names)], (l.text("Lijndiktes", "Line weights"), place), true, &|| Item::Setting(Setting::Pen(pen.key.clone())));
         }
         // the hatches: by their name, their key, their set and the name of their sign (each set
         // has its own of a sign, so none is left out for its name)
         for h in hatch::catalogue() {
             let of_sign = hatch::sign(h.set, h.sign).map_or("", |s| s.name(lang));
-            if hit(&[h.name(lang), &h.key, h.set.name(), of_sign]) {
-                found.push(Found { name: h.name(lang).to_string(), kind: l.text("Arceringen", "Hatches"), place: h.set.name(), item: Item::Hatch(h.key.clone()) });
-            }
+            look(&[h.name(lang), &h.key, h.set.name(), of_sign], &[], (l.text("Arceringen", "Hatches"), h.set.name()), false, &|| Item::Hatch(h.key.clone()));
         }
         for c in bim_library::component::items() {
-            if hit(&[&c.component.name, &c.component.id, c.series.title(lang)]) {
-                found.push(Found { name: c.component.name.clone(), kind: l.text("2D-componenten", "2D components"), place: "Project Ocondat", item: Item::Component(c.component.id.clone()) });
-            }
+            look(&[&c.component.name, &c.component.id, c.series.title(lang)], &[], (l.text("2D-componenten", "2D components"), "Project Ocondat"), false, &|| Item::Component(c.component.id.clone()));
         }
         for steel in steel_profiles() {
-            if hit(&[&steel.designation]) {
-                add(&mut found, steel.designation.clone(), l.text("Staalprofielen", "Steel profiles"), Source::General.label(l), Item::Steel(steel.designation.clone()));
-            }
+            look(&[&steel.designation], &[], (l.text("Staalprofielen", "Steel profiles"), Source::General.label(l)), true, &|| Item::Steel(steel.designation.clone()));
         }
+        found.sort_by_key(|(hit, _)| *hit);
         found.truncate(60);
-        found
+        found.into_iter().map(|(_, found)| found).collect()
     }
 
     /// The left pane of the Library product: the search field, the sources (and under Country
@@ -693,8 +733,7 @@ pub impl App {
                 tree = tree.push(container(leaf).padding(iced::Padding { top, right: 0.0, bottom: 0.0, left: if alone { 0.0 } else { 8.0 } }));
             }
         }
-        let later = text(l.text("Volgt nog: titelblokken, symbolen, objecten en producten van fabrikanten.", "Still to come: title blocks, symbols, objects and products of manufacturers.")).size(10).color(p.text_muted).wrapping(Wrapping::Word);
-        let tree = tree.push(container(later).padding(iced::Padding { top: 12.0, right: 6.0, bottom: 6.0, left: 6.0 }));
+
         let tree = container(tree).padding(iced::Padding { top: 0.0, right: 14.0, bottom: 0.0, left: 0.0 });
         Element::from(column![container(head).padding([2, 4]), scrollable(tree).height(Fill)].spacing(6)).map(Message::Libraries)
     }
@@ -784,7 +823,8 @@ pub impl App {
                 let make = l.text("Maak er een balktype van in het project", "Make a beam type of it in the project");
                 (s.designation.clone(), profile_detail(p, &s.shape, general().material("steel"), Some(&s.source())), Some((make, Message::Profile(ProfileMessage::FromSteel(designation.clone())))))
             }),
-            Item::Setting(_) => None,
+            // (these show in panes of their own)
+            Item::Setting(_) | Item::Kept(..) => None,
             // (a hatch is the catalogue's: there is no copy of it to edit yet)
             Item::Hatch(key) => hatch::hatch(key).map(|h| (h.name(lang).to_string(), hatch_detail(p, l, h), None)),
             // (a component is Ocondat's: its drawing is not in the library yet)
@@ -1114,6 +1154,19 @@ pub impl App {
                 Item::Steel(designation) => profile_outline(p, &bim_library::profile::steel(designation)?.shape, general().material("steel"), LOOK - 8.0),
                 Item::Hatch(key) => tile_hatch_look(hatch::hatch(key)?, p, LOOK, HatchLook::SCALE),
                 Item::Component(id) => component_look(p, bim_library::component::item(id)?),
+                Item::Kept(shelf, category, key) => {
+                    let library = self.shelf(*shelf);
+                    match category {
+                        Category::Objects(_) => words(crate::objects::size_text(library.object_type(key)?.size)),
+                        Category::Connections(_) => container(crate::connections::shown(library.connection_type(key)?, LOOK)).width(Fill).align_x(Center).into(),
+                        Category::Services(_) => words(crate::services::range(library.service_type(key)?)),
+                        Category::Covers => words(format!("{} mm", bim_library::millimetres(library.cover_type(key)?.thickness, lang))),
+                        Category::DrawingSets => words(library.drawing_set(key)?.scale.map_or(String::new(), bim_library::drawing::scale_text)),
+                        // (a layer that others build on is of no scale)
+                        Category::ViewTemplates => words(Some(library.view_template(key)?.scale).filter(|scale| *scale > 0).map_or(String::new(), bim_library::drawing::scale_text)),
+                        _ => words(key.clone()),
+                    }
+                }
                 Item::Setting(setting) => words(match setting {
                     Setting::Kind(key) => self.standard.kind(key).map(|k| format!("{} · {} · {}", k.code, k.discipline.code(), k.scales.iter().map(|s| bim_library::drawing::scale_text(*s)).collect::<Vec<_>>().join(", "))),
                     Setting::LinePattern(key) => self.standard.line_pattern(key).map(|s| s.names.get(lang).to_string()),
@@ -1410,7 +1463,7 @@ fn hatch_detail<'a>(p: Palette, l: Language, h: &'static Hatch) -> Element<'a, M
         fact(l.text("Gedraaid", "Turned"), format!("{}°", h.angle)),
         fact(l.text("Kleur", "Colour"), colour),
         fact(l.text("Sleutel", "Key"), h.key.clone()),
-        text(l.text("Voor tekeningen op 1:50. Een materiaal kiest nog geen arcering uit deze lijst: het wordt getekend met die van zijn soort.", "For drawings at 1:50. A material cannot pick a hatch of this list yet: it is drawn with that of its kind.")).size(11).color(p.text_muted).wrapping(Wrapping::Word),
+        text(l.text("Voor tekeningen op 1:50. Een materiaal van het project kiest haar in zijn eigen velden, per arceerstandaard.", "For drawings at 1:50. A material of the project picks it in its own fields, per hatch standard.")).size(11).color(p.text_muted).wrapping(Wrapping::Word),
     ]
     .spacing(6)
     .into()

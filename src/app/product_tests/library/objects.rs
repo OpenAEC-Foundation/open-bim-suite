@@ -47,7 +47,8 @@ fn an_object_of_the_project_is_added_edited_and_copied() {
     app.object_update(ObjectMessage::Typed(Field::Size(1), "62,5".into()));
     app.object_update(ObjectMessage::Typed(Field::Base, "2600".into()));
     let now = object(&app, &id);
-    assert_eq!((now.name(Lang::En), now.name(Lang::Nl), now.size, now.base), ("line luminaire 1200", "armatuur", [1.2, 0.0625, 0.08], 2.6));
+    // (the project has the starter library's luminaire already: the new one's names say it is another)
+    assert_eq!((now.name(Lang::En), now.name(Lang::Nl), now.size, now.base), ("line luminaire 1200", "armatuur 2", [1.2, 0.0625, 0.08], 2.6));
     assert_eq!((app.object_view.draft.clone(), app.object_view.refused.clone()), (None, None));
     // what does not hold together stays in the field; the object keeps what it had
     app.object_update(ObjectMessage::Typed(Field::Size(2), "8o".into()));
@@ -55,7 +56,7 @@ fn an_object_of_the_project_is_added_edited_and_copied() {
     app.object_update(ObjectMessage::Typed(Field::Size(2), "0".into()));
     assert!(object(&app, &id).size[2] == 0.08 && app.object_view.refused.is_some(), "a box has a height");
     app.object_update(ObjectMessage::Typed(Field::Name(Lang::De), String::new()));
-    assert!(object(&app, &id).name(Lang::De) == "Leuchte" && app.object_view.draft == Some((Field::Name(Lang::De), String::new())));
+    assert!(object(&app, &id).name(Lang::De) == "Leuchte 2" && app.object_view.draft == Some((Field::Name(Lang::De), String::new())));
     app.object_update(ObjectMessage::Typed(Field::Size(2), "60".into()));
     assert_eq!((object(&app, &id).size[2], app.object_view.draft.clone(), app.object_view.refused.clone()), (0.06, None, None));
     // its level, its code, its material and its predefined type
@@ -93,7 +94,8 @@ fn an_object_of_the_project_is_added_edited_and_copied() {
     let twin = app.object_view.picked.clone().expect("the copy is picked");
     let at = |id: &str| app.library.object_types.iter().position(|o| o.id == id).expect("there");
     assert_eq!((twin.as_str(), at(&twin)), ("project.object.2", at(&id) + 1));
-    assert_eq!(ObjectType { id: id.clone(), ..object(&app, &twin) }, object(&app, &id));
+    assert_eq!((object(&app, &twin).name(Lang::En), object(&app, &twin).name(Lang::Nl)), ("line luminaire 1200 2", "armatuur 3"));
+    assert_eq!(ObjectType { id: id.clone(), names: object(&app, &id).names, ..object(&app, &twin) }, object(&app, &id));
     // the edited object is written and read back as it is
     let read = bim_library::ifcx::read(&bim_library::ifcx::file(&app.library, "test", "test", "2026-01-01T00:00:00Z")).expect("the library reads");
     assert_eq!(read.object_type(&id), app.library.object_type(&id));

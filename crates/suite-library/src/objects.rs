@@ -28,6 +28,8 @@ use crate::app::{App, Message, FONT_BOLD};
 use crate::theme::Palette;
 use bim_library::lod::Lod;
 use crate::app::type_follow::{use_note, TypeRef};
+use bim_library::items::apart;
+use bim_library::link::LinkKind;
 use bim_library::object::{ObjectGroup, ObjectType, Side, Trade, TypeConnector};
 use bim_library::{Lang, Library, LibraryError, LinearRole};
 use iced::widget::text::Wrapping;
@@ -56,22 +58,25 @@ fn fresh(library: &Library) -> String {
 }
 
 /// A generic object more in `group`: the group's object of the starter library, at LOD 200,
-/// under an id of its own; its id.
+/// under an id of its own and with names told apart from the others'; its id.
 pub fn add(library: &mut Library, group: ObjectGroup) -> Result<String, LibraryError> {
     let mut object = bim_library::object::starter().into_iter().find(|o| o.group == group).ok_or(LibraryError::NoKey)?;
     object.id = fresh(library);
+    object.names = apart(&object.names, library.object_types.iter().map(|o| &o.names));
     let id = object.id.clone();
     library.add_object_type(object)?;
     Ok(id)
 }
 
-/// A copy of object `id` under an id of its own, beside it; its id.
+/// A copy of object `id` under an id of its own, beside it, its names told apart; its id.
 pub fn copy(library: &mut Library, id: &str) -> Result<String, LibraryError> {
     let at = library.object_types.iter().position(|o| o.id == id).ok_or(LibraryError::NoKey)?;
     let mut object = library.object_types[at].clone();
     object.id = fresh(library);
+    object.names = apart(&object.names, library.object_types.iter().map(|o| &o.names));
     let fresh = object.id.clone();
     library.object_types.insert(at + 1, object);
+    library.copy_aspects(&LinkKind::Object.path(id), &LinkKind::Object.path(&fresh));
     Ok(fresh)
 }
 
@@ -202,8 +207,18 @@ pub use crate::app::kinds::library::objects::Level;
 
 pub use crate::app::kinds::library::objects::Made;
 
+/// The line of a type's editor that picks the material it is of, or none.
+pub(crate) fn material_picker<'a, M: Clone + 'a>(p: Palette, l: Language, library: &Library, own: Option<&str>, on: impl Fn(Option<String>) -> M + 'a) -> Element<'a, M> {
+    let lang = crate::explorer_tab::lang(l);
+    let material = l.text("Materiaal", "Material");
+    let none = Made { key: None, label: l.text("geen", "none").to_string() };
+    let made: Vec<Made> = std::iter::once(none).chain(library.materials.iter().map(|m| Made { key: Some(m.key.clone()), label: m.name(lang).to_string() })).collect();
+    let now = made.iter().find(|m| m.key.as_deref() == own).cloned();
+    field(p, material.to_string(), a11y::named(pick_list(made, now, move |made: Made| on(made.key)).text_size(12).padding([2, 6]).width(Fill), Aria::ComboBox, material))
+}
+
 /// A field of the pane: its label, and beside it what sets it.
-fn field<'a>(p: Palette, label: String, control: Element<'a, ObjectMessage>) -> Element<'a, ObjectMessage> {
+fn field<'a, M: 'a>(p: Palette, label: String, control: Element<'a, M>) -> Element<'a, M> {
     row![text(label).size(12).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph).width(Length::FillPortion(2)), container(control).width(Length::FillPortion(3))].spacing(8).align_y(Center).into()
 }
 
@@ -217,10 +232,9 @@ pub fn size_text(size: [f64; 3]) -> String {
 /// the library has is not taken twice.
 pub fn take(library: &mut Library, from: &Library, id: &str) -> Result<String, bim_library::LibraryError> {
     let object = from.object_type(id).ok_or(bim_library::LibraryError::NoKey)?.clone();
-    if let Some(material) = object.material.as_deref().filter(|key| library.material(key).is_none()).and_then(|key| from.material(key)) {
-        library.add_material(material.clone())?;
-    }
+    library.bring_materials_of(from, LinkKind::Object, id)?;
     library.add_object_type(object)?;
+    library.take_aspects(from, &LinkKind::Object.path(id), &LinkKind::Object.path(id));
     Ok(id.to_string())
 }
 
@@ -287,7 +301,7 @@ pub impl App {
             }
             ObjectMessage::Remove => {
                 if let Some(id) = self.object_view.picked.take() {
-                    self.library.object_types.retain(|o| o.id != id);
+                    self.library.remove_type(LinkKind::Object, &id);
                 }
                 self.object_view = ObjectView::default();
             }
@@ -395,11 +409,7 @@ pub impl App {
             let coded = ObjectType { delivery: Default::default(), ..object.clone() };
             fields = fields.push(crate::buildups::delivery_controls(p, l, None, coded.is_external(), &object.delivery, object.missing(), false, ObjectMessage::Bearing, ObjectMessage::External, ObjectMessage::FireRating));
         }
-        let material = l.text("Materiaal", "Material");
-        let none = Made { key: None, label: l.text("geen", "none").to_string() };
-        let made: Vec<Made> = std::iter::once(none).chain(library.materials.iter().map(|m| Made { key: Some(m.key.clone()), label: m.name(lang).to_string() })).collect();
-        let now = made.iter().find(|m| m.key == object.material).cloned();
-        fields = fields.push(field(p, material.to_string(), a11y::named(pick_list(made, now, |made: Made| ObjectMessage::Made(made.key)).text_size(12).padding([2, 6]).width(Fill), Aria::ComboBox, material)));
+        fields = fields.push(material_picker(p, l, library, object.material.as_deref(), ObjectMessage::Made));
         let (class, _, predefined) = object.ifc();
         fields = fields.push(input(Field::Predefined, l.text("IFC-type", "IFC predefined type").to_string()));
         let act = |label: &'static str, message: ObjectMessage| button(text(label).size(12).color(p.text_secondary)).padding([3, 8]).style(move |_, s| p.row_button(s)).on_press(message);

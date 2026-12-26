@@ -38,8 +38,10 @@ use crate::theme::Palette;
 use bim_core::join::{BasePlate, Bend, Cap, EndPlate, FinPlate, Tee, Transition};
 use bim_core::ConnectionKind;
 use bim_library::connection::{Between, ConnectionType, EdgeFinish, Family, Recipe};
+use bim_library::items::apart;
 use bim_library::joint::Material;
-use bim_library::{Lang, Library, LibraryError};
+use bim_library::link::LinkKind;
+use bim_library::{Lang, Library, LibraryError, Names};
 use iced::widget::image::Handle;
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
@@ -76,7 +78,7 @@ pub fn picture(t: &ConnectionType) -> Option<Handle> {
 }
 
 /// The picture of type `t` on a light ground, `side` wide.
-fn shown<'a, M: 'a>(t: &ConnectionType, side: f32) -> Element<'a, M> {
+pub(crate) fn shown<'a, M: 'a>(t: &ConnectionType, side: f32) -> Element<'a, M> {
     let ground = |_: &iced::Theme| container::Style { background: Some(iced::Color::from_rgb8(0xf4, 0xf5, 0xf7).into()), border: iced::Border { radius: 4.0.into(), ..Default::default() }, ..Default::default() };
     match picture(t) {
         Some(handle) => container(iced::widget::image(handle).width(side).height(side)).style(ground).into(),
@@ -215,21 +217,23 @@ pub use crate::app::kinds::library::connections::ConnectionView;
 /// the library has is not taken twice.
 pub fn take(library: &mut Library, from: &Library, id: &str) -> Result<String, LibraryError> {
     let connection = from.connection_type(id).ok_or(LibraryError::NoKey)?.clone();
-    if let Some(material) = connection.material.as_deref().filter(|key| library.material(key).is_none()).and_then(|key| from.material(key)) {
-        library.add_material(material.clone())?;
-    }
+    library.bring_materials_of(from, LinkKind::Connection, id)?;
     library.add_connection_type(connection)?;
+    library.take_aspects(from, &LinkKind::Connection.path(id), &LinkKind::Connection.path(id));
     Ok(id.to_string())
 }
 
 /// A copy of type `id` beside it, under the first free key of the project's own
-/// ("project.connection.1", and on); its key.
+/// ("project.connection.1", and on), a name of its own told apart; its key.
 pub fn copy(library: &mut Library, id: &str) -> Result<String, LibraryError> {
     let at = library.connection_types.iter().position(|c| c.id == id).ok_or(LibraryError::NoKey)?;
     let mut connection = library.connection_types[at].clone();
     connection.id = (1..).map(|n| format!("project.connection.{n}")).find(|key| library.connection_type(key).is_none()).expect("a free key");
+    // (one named by the rule is told apart by its sizes, once they are changed)
+    connection.names = connection.names.map(|names| apart(&names, library.connection_types.iter().filter_map(|c| c.names.as_ref())));
     let key = connection.id.clone();
     library.connection_types.insert(at + 1, connection);
+    library.copy_aspects(&LinkKind::Connection.path(id), &LinkKind::Connection.path(&key));
     Ok(key)
 }
 
@@ -383,31 +387,59 @@ pub impl App {
             }
             ConnectionMessage::Remove => {
                 if let Some(id) = self.connection_view.picked.take() {
-                    self.library.connection_types.retain(|c| c.id != id);
+                    self.library.remove_type(LinkKind::Connection, &id);
                 }
                 self.show_connection(None);
             }
             ConnectionMessage::Favourite => {
-                if let Some(connection) = self.connection_view.picked.clone().and_then(|id| self.library.connection_types.iter_mut().find(|c| c.id == id)) {
-                    connection.favourite = !connection.favourite;
-                }
+                self.connection_change(|c| c.favourite = !c.favourite);
             }
+            ConnectionMessage::Coded(code) => self.connection_change(|c| c.code = code),
+            ConnectionMessage::Made(material) => self.connection_change(|c| c.material = material),
             ConnectionMessage::Find(typed) => self.connection_view.find = typed,
             ConnectionMessage::Typed(field, typed) => {
                 let Some(at) = self.connection_view.picked.as_deref().and_then(|id| self.library.connection_types.iter().position(|c| c.id == id)) else { return };
                 let mut changed = self.library.connection_types[at].clone();
-                let took = if field == Field::Stiffness { put_stiffness(&mut changed.stiffness, &typed) } else { put(&mut changed.recipe, field, &typed) };
+                let took = match field {
+                    Field::Name => {
+                        changed.names = Some(typed.trim()).filter(|name| !name.is_empty()).map(Names::same);
+                        true
+                    }
+                    Field::Stiffness => put_stiffness(&mut changed.stiffness, &typed),
+                    _ => put(&mut changed.recipe, field, &typed),
+                };
                 let checked = changed.check();
-                // what does not hold together yet stays in the field, the type as it was
+                // what does not hold together yet stays in the field, the type as it was; so
+                // does a space at the end of a name, which the type does not keep
                 self.connection_view.refused = checked.as_ref().err().filter(|_| took).map(|why| why.to_string());
                 if took && checked.is_ok() {
                     self.library.connection_types[at] = changed;
-                    self.connection_view.draft = None;
+                    self.connection_view.draft = (field == Field::Name && typed.trim() != typed).then_some((field, typed));
                 } else {
                     self.connection_view.draft = Some((field, typed));
                 }
             }
         }
+    }
+
+    /// Makes `to` of the picked type of the project.
+    fn connection_change(&mut self, to: impl FnOnce(&mut ConnectionType)) {
+        if let Some(connection) = self.connection_view.picked.clone().and_then(|id| self.library.connection_types.iter_mut().find(|c| c.id == id)) {
+            to(connection);
+        }
+    }
+
+    /// The joins of the model with the recipe of type `t`: a join keeps the sizes it was given,
+    /// not the type they are from.
+    fn joins_like(&self, t: &ConnectionType) -> usize {
+        let model = &self.modeller.model;
+        let planar = |c: &bim_core::ConnectionDef| c.members().all(|id| model.get(id).is_some_and(|e| e.base() == bim_core::BaseKind::Planar));
+        let like = |c: &bim_core::ConnectionDef| match (matches!(t.recipe, Recipe::LineJoin { .. }), planar(c)) {
+            (true, true) => line_type_of(&self.library, c).is_some_and(|of| of.id == t.id),
+            (false, false) => recipe(&c.kind) == Some(t.recipe) && c.stiffness == t.stiffness,
+            _ => false,
+        };
+        model.iter().filter(|e| matches!(&e.shape, bim_core::Shape::Connection(c) if like(c))).count()
     }
 
     /// The pane shows type `id`, with nothing typed or refused yet. What was last given to a join
@@ -465,9 +497,13 @@ pub impl App {
         if shelf == Shelf::Project {
             // a joint with parts may be known to be semi-rigid
             let stiffness = connection.recipe.has_parts().then(|| (Field::Stiffness, l.text("Rotatiestijfheid (kNm/rad)", "Rotational stiffness (kNm/rad)"), connection.stiffness.map_or(String::new(), |k| k.to_string())));
-            for (of, label, value) in fields(&connection.recipe, l).into_iter().chain(stiffness) {
+            // (without a name of its own the field shows the rule's, which follows the sizes)
+            let named = (Field::Name, l.text("Naam", "Name"), connection.names.as_ref().map_or(String::new(), |names| names.get(lang).to_string()));
+            let by_rule = connection.recipe.name(lang);
+            for (of, label, value) in std::iter::once(named).chain(fields(&connection.recipe, l)).chain(stiffness) {
                 let value = view.draft.as_ref().filter(|(field, _)| *field == of).map_or(value, |(_, typed)| typed.clone());
-                let input = a11y::named(text_input("", &value).on_input(move |typed| ConnectionMessage::Typed(of, typed)).size(12).padding([2, 6]), Aria::TextField, label);
+                let hint = if of == Field::Name { by_rule.as_str() } else { "" };
+                let input = a11y::named(text_input(hint, &value).on_input(move |typed| ConnectionMessage::Typed(of, typed)).size(12).padding([2, 6]), Aria::TextField, label);
                 pane = pane.push(row![text(label).size(12).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph).width(Length::FillPortion(2)), container(input).width(Length::FillPortion(3))].spacing(8).align_y(Center));
             }
         } else {
@@ -479,11 +515,19 @@ pub impl App {
             }
         }
         pane = pane.push(line("LOD".to_string(), format!("{} · {}", connection.lod().number(), l.text(says_nl, says_en))));
-        if let Some(code) = connection.nlsfb() {
-            pane = pane.push(line("NL-SfB".to_string(), crate::codes::named(library, &code, lang)));
-        }
-        if let Some(material) = connection.material.as_deref() {
-            pane = pane.push(line(l.text("Materiaal", "Material").to_string(), library.material(material).map_or(material, |m| m.name(lang)).to_string()));
+        if shelf == Shelf::Project {
+            pane = pane.push(crate::codes::picker(p, l, library, connection.family.code().unwrap_or_default(), connection.code.as_deref(), ConnectionMessage::Coded));
+            if connection.recipe.has_parts() {
+                pane = pane.push(crate::objects::material_picker(p, l, library, connection.material.as_deref(), ConnectionMessage::Made));
+            }
+            pane = pane.push(line(l.text("Verbindingen met deze maten in het model", "Joins of these sizes in the model").to_string(), self.joins_like(connection).to_string()));
+        } else {
+            if let Some(code) = connection.nlsfb() {
+                pane = pane.push(line("NL-SfB".to_string(), crate::codes::named(library, &code, lang)));
+            }
+            if let Some(material) = connection.material.as_deref() {
+                pane = pane.push(line(l.text("Materiaal", "Material").to_string(), library.material(material).map_or(material, |m| m.name(lang)).to_string()));
+            }
         }
         if connection.recipe.has_parts() {
             pane = pane.push(text(l.text("De maten zijn een begin om te wijzigen, geen gecontroleerd constructief ontwerp.", "The sizes are a start to change, not a checked structural design.")).size(11).color(p.text_muted).wrapping(Wrapping::Word));
