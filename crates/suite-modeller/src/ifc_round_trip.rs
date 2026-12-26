@@ -150,16 +150,32 @@ fn in_ifc(class: &str) -> &str {
     }
 }
 
-fn compare(one: &BTreeMap<String, Told>, other: &BTreeMap<String, Told>, what: &str) {
+/// How much of a round section the reader may take off: the file has all sides of its outline, the
+/// library that meshes it draws a smooth outline with fewer.
+const FEWER_SIDES: f64 = 0.05;
+
+/// Every difference between the two is told at once. `round`: the names of the elements the file
+/// of the second has as a round outline along a line.
+fn compare(one: &BTreeMap<String, Told>, other: &BTreeMap<String, Told>, round: &[&str], what: &str) {
     assert_eq!(one.keys().collect::<Vec<_>>(), other.keys().collect::<Vec<_>>(), "{what}: the elements there are");
+    let mut wrong = Vec::new();
     for (key, a) in one {
         let b = &other[key];
-        assert_eq!((in_ifc(&a.class), &a.name, &a.of_type), (b.class.as_str(), &b.name, &b.of_type), "{what}: {key}");
         // (the sample building says no level: its elements are on the ground)
-        assert_eq!(if a.storey.is_empty() { "Ground floor" } else { &a.storey }, b.storey, "{what}: {key}");
-        assert!(a.lo.abs_diff_eq(b.lo, 1e-3) && a.hi.abs_diff_eq(b.hi, 1e-3), "{what}: {key} reaches from {} to {}, read from {} to {}", a.lo, a.hi, b.lo, b.hi);
-        assert!((a.volume - b.volume).abs() <= 2e-3 * a.volume.abs() + 1e-6, "{what}: {key} is {} m³, read {} m³", a.volume, b.volume);
+        let storey = if a.storey.is_empty() { "Ground floor" } else { &a.storey };
+        if (in_ifc(&a.class), &a.name, &a.of_type, storey) != (b.class.as_str(), &b.name, &b.of_type, b.storey.as_str()) {
+            wrong.push(format!("{key} is {a:?}, read {b:?}"));
+        }
+        if !(a.lo.abs_diff_eq(b.lo, 1e-3) && a.hi.abs_diff_eq(b.hi, 1e-3)) {
+            wrong.push(format!("{key} reaches from {} to {}, read from {} to {}", a.lo, a.hi, b.lo, b.hi));
+        }
+        let less = if round.contains(&&*a.name) { FEWER_SIDES } else { 2e-3 };
+        let more = b.volume - a.volume;
+        if more < -less * a.volume.abs() - 1e-6 || more > 2e-3 * a.volume.abs() + 1e-6 {
+            wrong.push(format!("{key} is {} m³, read {} m³", a.volume, b.volume));
+        }
     }
+    assert!(wrong.is_empty(), "{what}:\n{}", wrong.join("\n"));
 }
 
 #[test]
@@ -182,6 +198,13 @@ fn a_building_of_everything_is_read_back_from_ifc_as_it_was_made() {
     for schema in [IfcSchema::Ifc4, IfcSchema::Ifc4x3] {
         let bytes = suite_app::export::to_bytes_schema(&made, &Document::from_model(&made), "everything.ifc", schema).expect("it is written");
         let text = String::from_utf8_lossy(&bytes).into_owned();
+        // (to look at with another program)
+        let keep = |of: &str, bytes: &[u8]| {
+            if let Some(folder) = std::env::var_os("OPEN_BIM_KEEP_IFC") {
+                std::fs::write(std::path::Path::new(&folder).join(format!("{}{of}.ifc", schema.label().replace(' ', ""))), bytes).unwrap();
+            }
+        };
+        keep("", &bytes);
         // the hole is an opening of its wall, the bars are beside their beam, the windows and
         // the door fill what they stand in
         let count = |class: &str| text.matches(&format!("={class}(")).count();
@@ -191,21 +214,14 @@ fn a_building_of_everything_is_read_back_from_ifc_as_it_was_made() {
             assert_eq!(text.matches(&format!(",.{kind}.);")).count(), 1, "{kind}");
         }
         let back = read(bytes.clone());
-        compare(&was, &told(&back, true), schema.label());
+        compare(&was, &told(&back, true), &["Pile", "Pipe"], schema.label());
 
         // written again from what was read it is the same building, by the same ids
         let again = suite_app::export::to_bytes_schema(&back, &Document::from_model(&back), "again.ifc", schema).expect("it is written again");
+        keep("-again", &again);
         let twice = read(again.clone());
-        compare(&told(&back, false), &told(&twice, false), "read, written and read again");
+        compare(&told(&back, false), &told(&twice, false), &[], "read, written and read again");
         assert_eq!(global_ids(&back), global_ids(&twice));
         assert!(!String::from_utf8_lossy(&again).contains("=IFCBUILDINGELEMENTPROXY("), "everything has a class");
-
-        // (to look at with another program)
-        if let Some(folder) = std::env::var_os("OPEN_BIM_KEEP_IFC") {
-            let folder = std::path::Path::new(&folder);
-            let name = schema.label().replace(' ', "");
-            std::fs::write(folder.join(format!("{name}.ifc")), &bytes).unwrap();
-            std::fs::write(folder.join(format!("{name}-again.ifc")), &again).unwrap();
-        }
     }
 }
