@@ -49,6 +49,23 @@ pub(super) fn round_trip(app: &App) -> App {
     back
 }
 
+#[test]
+fn a_library_changed_without_a_redraw_is_in_the_file_that_is_saved() {
+    let mut app = two_walls();
+    let written = |app: &App| String::from_utf8(crate::export::to_bytes(app.model.as_ref().unwrap(), &app.document, "walls.ifcx").expect("IFCX")).unwrap();
+    // a material named anew straight in the library: nothing shows the model again
+    app.library.materials[0].names.en = "Timber of the save test".into();
+    assert!(!written(&app).contains("Timber of the save test"), "the model shown has the library of before");
+    let _ = app.start_save(std::env::temp_dir().join("o3v-library-save.ifcx"), true);
+    assert_eq!(app.modeller.kept.library.as_ref(), Some(&app.library));
+    assert!(written(&app).contains("Timber of the save test"), "what is saved has the library as it is");
+    // a save with nothing changed shows nothing again
+    app.status = crate::app::Status::Ready;
+    let shown = app.model.as_ref().unwrap().id;
+    let _ = app.start_save(std::env::temp_dir().join("o3v-library-save.ifcx"), true);
+    assert_eq!(app.model.as_ref().unwrap().id, shown);
+}
+
 fn starts(app: &App) -> Vec<DVec3> {
     WALLS.iter().map(|id| app.modeller.model.get(*id).unwrap().shape_in_project(&app.modeller.model.grid).placement().unwrap()).collect()
 }

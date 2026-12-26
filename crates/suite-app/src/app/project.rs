@@ -5,8 +5,7 @@ impl App {
     /// that was open before another save started gets nothing, so the `Saved` that follows is
     /// always the answer to the save that is running.
     pub fn start_save(&mut self, mut path: PathBuf, replace: bool) -> Task<Message> {
-        let Some(model) = self.model.clone() else { return Task::none() };
-        if matches!(self.status, Status::Loading { .. } | Status::Saving { .. }) {
+        if self.model.is_none() || matches!(self.status, Status::Loading { .. } | Status::Saving { .. }) {
             return Task::none();
         }
         if path.extension().is_none() {
@@ -19,14 +18,27 @@ impl App {
                 return Task::none();
             }
         }
+        if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("ifcx")) {
+            self.sync_library_for_save();
+        }
         // a modelled project kept in Git: its files and a commit
         if let Some(task) = self.save_design_options(&path) {
             return task;
         }
+        let Some(model) = self.model.clone() else { return Task::none() };
         let file = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         self.status = Status::Saving { file, since: Instant::now() };
         let schema = std::mem::take(&mut self.save_schema);
         save_task(self.opened_file(), model, self.document_now(), path, replace, schema)
+    }
+
+    /// Before a save into an IFCX file: the library goes into the file with the model shown, and
+    /// not every change of it shows the model again (a code, a price, a drawing set). When the
+    /// library is no longer the one the model was shown with, the model is shown again first.
+    pub(crate) fn sync_library_for_save(&mut self) {
+        if self.modeller.shown.is_some() && self.modeller.kept.library.as_ref().is_some_and(|shown| *shown != self.library) {
+            self.show_modelled();
+        }
     }
 
     /// The IFCX file a save goes into; none for several files together, which are written as one
