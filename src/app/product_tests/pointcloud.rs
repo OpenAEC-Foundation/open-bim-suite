@@ -290,6 +290,16 @@ fn the_detail_of_a_view_without_an_index_asks_for_the_index_first() {
     let _ = std::fs::remove_file(file);
 }
 
+#[test]
+fn a_view_with_no_points_in_it_leaves_the_cloud_as_it_is() {
+    let mut app = cloud();
+    let file = app.model.as_ref().unwrap().path.clone();
+    let nothing = crate::app::pointcloud::Detailed { file, layers: Vec::new(), points: 0, total: 14 };
+    let _ = app.update(Message::Pointcloud(Event::Done(Ok(crate::app::pointcloud::Done::Detailed(nothing)))));
+    assert_eq!(counts(&app), vec![10, 4]);
+    assert!(matches!(&app.status, crate::app::Status::Error(_)), "{:?}", app.status);
+}
+
 // ---- one cloud laid over another ------------------------------------------------------------
 
 /// The corner points of a room, and the same points as a second scan saw them: turned a quarter
@@ -386,6 +396,117 @@ fn two_pairs_are_not_enough_and_three_lay_the_cloud_over_in_one_step_that_undo_t
     assert_eq!(cloud_points(&app, "fixed.las".as_ref()), fixed);
     let _ = app.update(Message::Redo);
     assert_eq!(cloud_points(&app, "moving.las".as_ref()), moved);
+}
+
+#[test]
+fn the_pairs_go_back_with_the_cloud_so_it_can_be_laid_over_again() {
+    let (mut app, ..) = two_clouds();
+    picked_pairs(&mut app, &[0, 1, 2]);
+    let (before, drawn) = (app.cloud.register.pairs.clone(), app.cloud.register.drawn.clone());
+    let _ = app.update(Message::Pointcloud(Event::RegisterApply));
+    let laid = cloud_points(&app, "moving.las".as_ref());
+    assert_ne!(app.cloud.register.pairs, before);
+    let _ = app.update(Message::Undo);
+    assert_eq!(app.cloud.register.pairs, before, "the pairs mark the points where they are again");
+    assert_eq!(app.cloud.register.drawn, drawn);
+    assert_eq!(app.cloud.register.last, None, "and nothing is laid over any more");
+    let _ = app.update(Message::Pointcloud(Event::RegisterApply));
+    assert_eq!(cloud_points(&app, "moving.las".as_ref()), laid);
+}
+
+#[test]
+fn a_cloud_moved_by_hand_takes_the_points_picked_on_it_along() {
+    let (mut app, ..) = two_clouds();
+    picked_pairs(&mut app, &[0, 1]);
+    let before = app.cloud.register.pairs.clone();
+    let _ = app.update(Message::Pointcloud(Event::Type(Typed::Shift(2), "1,5".into())));
+    // nothing picked: both clouds move
+    let _ = app.update(Message::Pointcloud(Event::Shift));
+    for ((a, b), (c, d)) in before.iter().zip(&app.cloud.register.pairs) {
+        assert_eq!(([a[0], a[1], a[2] + 1.5], [b[0], b[1], b[2] + 1.5]), (*c, *d));
+    }
+}
+
+/// Another cloud, of one point.
+fn one_point(file: &str) -> Arc<Model> {
+    Arc::new(Model::new(file.into(), "LAS", vec![Layer { name: "Scan".into(), points: true, positions: vec![50.0, 50.0, 1.0], ..Layer::default() }]))
+}
+
+#[test]
+fn a_model_added_after_points_were_changed_leaves_them_changed_and_undo_still_takes_them_back() {
+    let (mut app, ..) = two_clouds();
+    let before = cloud_points(&app, "moving.las".as_ref());
+    picked_pairs(&mut app, &[0, 1, 2]);
+    let _ = app.update(Message::Pointcloud(Event::RegisterApply));
+    let laid = cloud_points(&app, "moving.las".as_ref());
+    app.add_model(one_point("third.las"));
+    assert_eq!(cloud_points(&app, "moving.las".as_ref()), laid);
+    assert_eq!(app.cloud.register.pairs.len(), 3, "the pairs are still on their points");
+    let _ = app.update(Message::Undo);
+    assert_eq!(cloud_points(&app, "moving.las".as_ref()), before);
+    // and what is taken back stays so as well
+    app.replace_models();
+    assert_eq!(cloud_points(&app, "moving.las".as_ref()), before);
+}
+
+#[test]
+fn points_of_a_cloud_that_was_moved_and_turned_are_changed_where_it_lies() {
+    let (mut app, ..) = two_clouds();
+    app.models[1].placed.moved = glam::DVec3::new(100.0, -30.0, 2.0);
+    app.models[1].placed.turned = 30.0;
+    app.replace_models();
+    let placed = cloud_points(&app, "moving.las".as_ref());
+    let _ = app.update(Message::Pointcloud(Event::Type(Typed::Shift(0), "0,25".into())));
+    let _ = app.update(Message::Pointcloud(Event::Shift));
+    let shifted = cloud_points(&app, "moving.las".as_ref());
+    assert!((shifted[0][0] - placed[0][0] - 0.25).abs() < 1e-4);
+    app.replace_models();
+    let near = |a: &[[f32; 3]], b: &[[f32; 3]]| a.len() == b.len() && a.iter().zip(b).all(|(a, b)| (0..3).all(|k| (a[k] - b[k]).abs() < 1e-3));
+    assert!(near(&cloud_points(&app, "moving.las".as_ref()), &shifted));
+    // the steps are of the points where they lay: moved elsewhere they are not taken back
+    app.models[1].placed.moved.x += 10.0;
+    app.replace_models();
+    let elsewhere = cloud_points(&app, "moving.las".as_ref());
+    let _ = app.update(Message::Undo);
+    assert_eq!(cloud_points(&app, "moving.las".as_ref()), elsewhere);
+}
+
+#[test]
+fn a_model_can_be_added_after_a_whole_class_was_deleted() {
+    let mut app = cloud();
+    let _ = app.update(Message::Pointcloud(Event::Pick(Pick::Class("Ground".into()))));
+    let _ = app.update(Message::Pointcloud(Event::Delete));
+    assert_eq!(counts(&app), vec![0, 4]);
+    app.add_model(one_point("other.las"));
+    assert_eq!(counts(&app), vec![0, 4, 1]);
+    let _ = app.update(Message::Undo);
+    assert_eq!(counts(&app), vec![10, 4, 1]);
+}
+
+#[test]
+fn points_picked_keep_their_own_colours_in_a_scene_that_is_built_again() {
+    let mut app = cloud();
+    let _ = app.update(Message::Pointcloud(Event::Pick(Pick::Class("Building".into()))));
+    app.add_model(one_point("other.las"));
+    assert!(app.cloud.points.picked.is_empty());
+    assert_eq!(app.model.as_ref().unwrap().layers[1].colors, Some(vec![[10, 20, 30, 255]; 4]));
+}
+
+#[test]
+fn another_file_opened_has_nothing_picked_and_no_steps_of_the_one_before() {
+    let mut app = cloud();
+    let _ = app.update(Message::Pointcloud(Event::Pick(Pick::Class("Ground".into()))));
+    let _ = app.update(Message::Pointcloud(Event::Type(Typed::Shift(0), "1".into())));
+    let _ = app.update(Message::Pointcloud(Event::Shift));
+    let scan = Layer { name: "Scan".into(), points: true, positions: (0..12).flat_map(|i| [i as f32, 7.0, 0.0]).collect(), ..Layer::default() };
+    app.set_model(Arc::new(Model::new("next.las".into(), "LAS", vec![scan])));
+    assert!(app.cloud.points.picked.is_empty() && !app.cloud.points.edits.can_undo());
+    // a delete with nothing picked takes nothing out of it
+    let _ = app.update(Message::Pointcloud(Event::Delete));
+    let _ = app.update(Message::Undo);
+    assert_eq!(counts(&app), vec![12]);
+    assert_eq!(app.model.as_ref().unwrap().layers[0].positions[..3], [0.0, 7.0, 0.0]);
+    assert_eq!(app.model.as_ref().unwrap().layers[0].colors, None);
 }
 
 #[test]

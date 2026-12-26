@@ -227,6 +227,7 @@ impl App {
         self.look_at_setup();
         let base = &self.modeller.base;
         base.library.as_deref() != Some(&self.library) || base.standard.as_deref() != Some(&self.standard) || base.house.as_deref() != Some(&self.house) || !base.annotations.as_deref().is_some_and(|a| self.document.annotations_are(a)) || !base.sheets.as_deref().is_some_and(|s| self.document.sheets_are(s))
+            || (self.fm.touched && *base.fm.0 != self.fm.register)
     }
 
     /// The id of a type that follows the general library but is not as the general library has it
@@ -291,6 +292,7 @@ impl App {
         let model = if model_same { base.model.clone() } else { Arc::new(self.modeller.model.clone()) };
         let now = self.modelled_step_of(model);
         let before = std::mem::replace(&mut self.modeller.base, now);
+        self.fm.touched = false;
         // typing on in the field the last step was typed in is that step: what is kept to go
         // back to is the project before its first keystroke
         if typing.is_some() && typing == self.last_typing {
@@ -335,6 +337,7 @@ impl App {
             drawn: if self.document.drawn_is(&self.modeller.base.drawn) { self.modeller.base.drawn.clone() } else { Arc::new(self.document.drawn()) },
             options: if self.modeller.options == *self.modeller.base.options { self.modeller.base.options.clone() } else { Arc::new(self.modeller.options.clone()) },
             drawing_sets: self.modeller.drawing_sets_there.clone(),
+            fm: if self.fm.touched && *base.fm.0 != self.fm.register { crate::app::kinds::fm::KeptRegister(Arc::new(self.fm.register.clone())) } else { base.fm.clone() },
         }
     }
 
@@ -358,6 +361,7 @@ impl App {
         self.modeller.base = self.modelled_step();
         self.modeller.history.clear();
         self.modeller.touched = false;
+        self.fm.touched = false;
         self.modeller.saved = Some(self.modeller.base.clone());
     }
 
@@ -372,7 +376,19 @@ impl App {
     /// changes are measured against the project with it.
     pub(crate) fn settle_opened(&mut self) {
         self.modeller.base = self.modelled_step();
+        self.fm.touched = false;
         self.modeller.saved = Some(self.modeller.base.clone());
+    }
+
+    /// The register of a project file just opened: what later changes are measured against has it.
+    pub(crate) fn settle_register(&mut self, register: crate::app::kinds::fm::Register) {
+        self.fm.register = register;
+        self.fm.touched = false;
+        let kept = crate::app::kinds::fm::KeptRegister(Arc::new(self.fm.register.clone()));
+        self.modeller.base.fm = kept.clone();
+        if let Some(saved) = &mut self.modeller.saved {
+            saved.fm = kept;
+        }
     }
 
     /// The project shown is a variant's own file, put together from the files of its project: it
@@ -440,7 +456,12 @@ impl App {
         }
         let ext = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();
         if ext == "ifcx" || crate::app::project_file::Project::peek(path).is_some() {
-            self.modeller.saved = Some(self.modelled_step());
+            let mut now = self.modelled_step();
+            if ext == "ifcx" {
+                // the sensors go into a project file only: those not saved there are still to save
+                now.fm = self.modeller.saved.as_ref().map(|saved| saved.fm.clone()).unwrap_or_default();
+            }
+            self.modeller.saved = Some(now);
         }
     }
 
@@ -612,6 +633,16 @@ impl App {
             self.modeller.base.drawn = Arc::new(self.document.drawn());
         }
         self.modeller.touched = false;
+        // the sensors and their readings as they stood, and the model in their colours
+        if *self.modeller.base.fm.0 != self.fm.register {
+            self.fm.register = (*self.modeller.base.fm.0).clone();
+            self.fm.picked = self.fm.picked.filter(|k| *k < self.fm.register.sensors.len());
+            self.fm.note = None;
+            if self.fm.shown.is_some() {
+                self.update_units();
+            }
+        }
+        self.fm.touched = false;
     }
 
     /// Takes back the last step.

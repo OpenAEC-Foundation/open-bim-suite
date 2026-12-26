@@ -5,8 +5,8 @@
 //! element with its properties; simplestyle `fill` / `stroke` colours are used.
 //!
 //! Coordinates: longitude/latitude (RFC 7946, WGS 84, or a CRS84 / EPSG:4326 `crs`) are projected
-//! to local metres around the first coordinate (equirectangular, good to a few centimetres over
-//! a district, not for whole countries); other files (a projected `crs`, or coordinates outside
+//! to local metres around the first coordinate (equirectangular with the radii of the ellipsoid
+//! there, good to a few centimetres over a district, not for whole countries); other files (a projected `crs`, or coordinates outside
 //! the degree range) are taken as metres, moved to a local origin. A third coordinate is the
 //! elevation in metres. The origin and interpretation are shown with the project information.
 
@@ -38,9 +38,17 @@ impl Loader for GeoJsonLoader {
     }
 }
 
-/// Metres per degree of latitude, and of longitude at the equator (WGS 84 mean values).
-const METRES_PER_DEGREE_LAT: f64 = 110_574.0;
-const METRES_PER_DEGREE_LON: f64 = 111_320.0;
+/// Metres per degree of longitude and of latitude at latitude `lat` (degrees), from the radii of
+/// curvature of the WGS 84 ellipsoid. A degree of latitude is 110 574 m at the equator and
+/// 111 694 m at the poles: one number for all would leave a house in the Netherlands 0.6 % short.
+fn metres_per_degree(lat: f64) -> [f64; 2] {
+    const A: f64 = 6_378_137.0;
+    const E2: f64 = 0.006_694_379_990_14;
+    let (sin, cos) = lat.to_radians().sin_cos();
+    let w = (1.0 - E2 * sin * sin).sqrt();
+    [(A / w * cos).to_radians(), (A * (1.0 - E2) / (w * w * w)).to_radians()]
+}
+
 /// Storey height for `building:levels`.
 const LEVEL_HEIGHT: f64 = 3.0;
 const LINE_WIDTH: f64 = 0.3;
@@ -50,12 +58,12 @@ pub(super) struct Frame {
     pub geographic: bool,
     /// The first coordinate: longitude/latitude, or x/y in metres.
     pub origin: [f64; 2],
-    cos_lat: f64,
+    per_degree: [f64; 2],
 }
 
 impl Frame {
     pub fn new(geographic: bool, origin: [f64; 2]) -> Self {
-        Self { geographic, origin, cos_lat: origin[1].to_radians().cos() }
+        Self { geographic, origin, per_degree: metres_per_degree(origin[1]) }
     }
 
     fn local(&self, c: &Value) -> Option<[f64; 3]> {
@@ -68,7 +76,7 @@ impl Frame {
     /// A file coordinate in local metres.
     pub fn local_xyz(&self, x: f64, y: f64, z: f64) -> Option<[f64; 3]> {
         let p = if self.geographic {
-            [(x - self.origin[0]) * METRES_PER_DEGREE_LON * self.cos_lat, (y - self.origin[1]) * METRES_PER_DEGREE_LAT, z]
+            [(x - self.origin[0]) * self.per_degree[0], (y - self.origin[1]) * self.per_degree[1], z]
         } else {
             [x - self.origin[0], y - self.origin[1], z]
         };
@@ -404,9 +412,10 @@ fn read(data: &[u8]) -> Result<Loaded, String> {
     let mut range = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
     extent(&doc, &mut first, &mut range);
     let origin = first.ok_or("GeoJSON: no coordinates")?;
-    // the old `crs` member (GeoJSON 2008): a named CRS other than WGS 84 is projected
+    // the old `crs` member (GeoJSON 2008): a named CRS other than one in degrees (WGS 84, ETRS89,
+    // Amersfoort) is projected
     let crs = doc["crs"]["properties"]["name"].as_str().map(str::to_string);
-    let named_geographic = crs.as_deref().is_none_or(|c| c.contains("CRS84") || c.ends_with(":4326") || c.ends_with("::4326"));
+    let named_geographic = crs.as_deref().is_none_or(|c| c.contains("CRS84") || [":4326", ":4979", ":4258", ":4937", ":4289"].iter().any(|code| c.ends_with(code)));
     let geographic = named_geographic && in_degrees(range);
     let frame = Frame::new(geographic, origin);
     let mut scene = Scene::default();
@@ -501,12 +510,38 @@ mod tests {
 
     #[test]
     fn projects_longitude_latitude_to_metres() {
-        // 0.001° east and north of 52° N: about 68.5 m by 110.6 m
+        // 0.001° east and north of 52° N on the ellipsoid: 68.678 m by 111.267 m (N cos φ and M,
+        // the radii of curvature 6 391 435 m and 6 375 149 m, over 180/π thousand)
         let model = load(r#"{"type":"Polygon","coordinates":[[[5.0,52.0],[5.001,52.0],[5.001,52.001],[5.0,52.001],[5.0,52.0]]]}"#);
         let size = model.bounds.size();
-        assert!((size[0] - 68.5).abs() < 0.2, "{size:?}");
-        assert!((size[1] - 110.6).abs() < 0.2, "{size:?}");
+        assert!((size[0] - 68.678).abs() < 0.005, "{size:?}");
+        assert!((size[1] - 111.267).abs() < 0.005, "{size:?}");
         assert!(model.project.info.iter().any(|(_, v)| v.contains("WGS 84")));
+    }
+
+    #[test]
+    fn a_degree_is_as_long_as_the_published_tables_say() {
+        // the length of a degree of latitude and of longitude on the WGS 84 ellipsoid
+        for (lat, along, north) in [(0.0, 111_320.0, 110_574.0), (45.0, 78_847.0, 111_132.0), (60.0, 55_800.0, 111_412.0), (90.0, 0.0, 111_694.0)] {
+            let [e, n] = metres_per_degree(lat);
+            assert!((e - along).abs() < 1.0 && (n - north).abs() < 1.0, "{lat}: {e} {n}");
+        }
+    }
+
+    #[test]
+    fn a_file_in_the_european_or_dutch_degrees_is_in_degrees() {
+        for code in ["EPSG::4258", "EPSG::4289", "EPSG::4326"] {
+            let text = format!(r#"{{"type":"Feature","crs":{{"type":"name","properties":{{"name":"urn:ogc:def:crs:{code}"}}}},"properties":{{}},"geometry":{{"type":"LineString","coordinates":[[5.0,52.0],[5.0,52.001]]}}}}"#);
+            let size = load(&text).bounds.size();
+            assert!((size[1] - 111.267).abs() < 0.01, "{code}: {size:?}");
+        }
+    }
+
+    #[test]
+    fn a_damaged_file_never_panics() {
+        crate::loaders::damage::assert_robust("GeoJSON", PROJECTED.as_bytes(), |bytes| {
+            let _ = read(bytes);
+        });
     }
 
     #[test]

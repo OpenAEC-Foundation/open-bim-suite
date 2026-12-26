@@ -46,3 +46,39 @@ impl Loader for XodrLoader {
         Ok(Loaded { layers, views: Vec::new(), project: ProjectData { info, ..ProjectData::default() }, structural: Vec::new(), origin })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    fn source(data: &[u8]) -> Source {
+        Source::Bytes { name: "street.xodr".into(), data: Arc::new(data.to_vec()) }
+    }
+
+    /// A street of 100 m straight on, a bend and a spiral, in the national grid.
+    const STREET: &[u8] = include_bytes!("../../../../test-models/opendrive-street.xodr");
+
+    #[test]
+    fn a_street_has_its_lanes_its_reference_line_and_its_origin() {
+        let loaded = XodrLoader.load_with(&source(STREET), &Progress::default()).unwrap();
+        assert!(loaded.layers.iter().any(|l| l.name == "sidewalk" && l.triangle_count() > 0 && !l.props.is_empty()));
+        let line = loaded.layers.iter().find(|l| l.name == "reference lines").unwrap();
+        // the reference line is as long as the road says: 215.708 m seen from above
+        let at = |i: u32| glam::Vec2::new(line.positions[3 * i as usize], line.positions[3 * i as usize + 1]);
+        let length: f32 = line.lines.chunks_exact(2).map(|e| at(e[0]).distance(at(e[1]))).sum();
+        assert!((length - 215.708).abs() < 0.1, "{length}");
+        // near its own origin, so the millimetres stay
+        assert!(loaded.layers.iter().flat_map(|l| &l.positions).all(|v| v.is_finite() && v.abs() < 1000.0));
+        assert!(loaded.origin.is_some_and(|o| (o.x - 155_000.0).abs() < 1000.0 && (o.y - 463_000.0).abs() < 1000.0));
+    }
+
+    #[test]
+    fn an_empty_or_broken_file_is_refused_without_a_panic() {
+        assert!(XodrLoader.load(&source(b"")).is_err());
+        assert!(XodrLoader.load(&source(b"<LandXML/>")).is_err());
+        crate::loaders::damage::assert_robust("OpenDRIVE", STREET, |bytes| {
+            let _ = XodrLoader.load(&source(bytes));
+        });
+    }
+}

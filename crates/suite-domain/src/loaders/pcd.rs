@@ -134,10 +134,11 @@ fn header(data: &[u8]) -> Result<Header, String> {
                 for k in 0..names.len() {
                     let scalar = scalar(&types[k], sizes[k]).ok_or_else(|| format!("unknown type {} {}", types[k], sizes[k]))?;
                     fields.push(Field { name: names[k].to_ascii_lowercase(), scalar, count: counts[k], offset, column });
-                    offset += sizes[k] * counts[k];
+                    // (a count in a damaged header can be any number)
+                    offset = sizes[k].checked_mul(counts[k]).and_then(|size| size.checked_add(offset)).filter(|size| *size <= u32::MAX as usize).ok_or("bad COUNT line")?;
                     column += counts[k];
                 }
-                let points = points.or(width.map(|w| w * height)).ok_or("no POINTS")?;
+                let points = points.or(width.and_then(|w| w.checked_mul(height))).ok_or("no POINTS")?;
                 return Ok(Header { fields, points, data, viewpoint, body: at, version });
             }
             _ => {}
@@ -148,7 +149,8 @@ fn header(data: &[u8]) -> Result<Header, String> {
 /// LZF decompression (liblzf, as PCL writes `binary_compressed`).
 fn lzf(input: &[u8], size: usize) -> Result<Vec<u8>, String> {
     let bad = || "corrupt binary_compressed data".to_string();
-    let mut out = Vec::with_capacity(size);
+    // two bytes give at most 264: the size the file tells is not taken for true
+    let mut out = Vec::with_capacity(size.min(input.len().saturating_mul(264)));
     let mut i = 0;
     while i < input.len() {
         let ctrl = input[i] as usize;
@@ -191,11 +193,14 @@ fn read(data: &[u8], stem: &str, max: usize) -> Result<(Vec<Layer>, Vec<(String,
         _ => None,
     };
     let intensity = find(&["intensity", "i"]);
-    let total = h.points;
-    let mut cloud = Cloud::new(total, max);
-    let layer = cloud.layer(0, || Layer { name: stem.to_string(), color: [0.80, 0.80, 0.82], ..Layer::default() });
     let body = &data[h.body.min(data.len())..];
     let point_size: usize = h.fields.iter().map(|f| f.scalar.size() * f.count).sum();
+    // a line per point: a file cut short has fewer than it tells
+    let lines = || body.iter().filter(|b| **b == b'\n').count() + usize::from(body.last().is_some_and(|b| *b != b'\n'));
+    let total = if h.data == Data::Ascii { h.points.min(lines() as u64) } else { h.points };
+    let size = usize::try_from(total).ok().and_then(|n| n.checked_mul(point_size)).filter(|_| point_size > 0).ok_or("bad header: the size of its points")?;
+    let mut cloud = Cloud::new(total, max);
+    let layer = cloud.layer(0, || Layer { name: stem.to_string(), color: [0.80, 0.80, 0.82], ..Layer::default() });
     // values of point `i`: from a record (binary), a column-major block (compressed) or a line
     let decompressed;
     let (records, column_major): (&[u8], bool) = match h.data {
@@ -203,11 +208,11 @@ fn read(data: &[u8], stem: &str, max: usize) -> Result<(Vec<Layer>, Vec<(String,
         Data::Binary => (body, false),
         Data::Compressed => {
             let word = |k: usize| body.get(4 * k..4 * k + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize);
-            let (Some(packed_size), Some(size)) = (word(0), word(1)) else { return Err("truncated binary_compressed data".into()) };
-            if size < point_size * total as usize {
+            let (Some(packed_size), Some(unpacked)) = (word(0), word(1)) else { return Err("truncated binary_compressed data".into()) };
+            if unpacked < size {
                 return Err("binary_compressed data smaller than its points".into());
             }
-            decompressed = lzf(body.get(8..8 + packed_size).ok_or("truncated binary_compressed data")?, size)?;
+            decompressed = lzf(body[8..].get(..packed_size).ok_or("truncated binary_compressed data")?, unpacked)?;
             (&decompressed, true)
         }
     };
@@ -280,7 +285,7 @@ fn read(data: &[u8], stem: &str, max: usize) -> Result<(Vec<Layer>, Vec<(String,
             }
         }
         _ => {
-            if records.len() < point_size * n {
+            if records.len() < size {
                 return Err(format!("the data holds fewer than its {n} points"));
             }
             if let Some(f) = &intensity {
@@ -410,6 +415,63 @@ mod tests {
         check(&load(data));
         // a back reference: "abc" then copy 4 bytes from 3 back = "abcabca"
         assert_eq!(lzf(&[2, b'a', b'b', b'c', 2 << 5, 2], 7).unwrap(), b"abcabca");
+    }
+
+    #[test]
+    fn a_header_that_asks_for_more_than_there_is_is_refused() {
+        let head = |counts: &str, points: &str, data: &str| format!("VERSION 0.7\nFIELDS x y z rgb\nSIZE 4 4 4 4\nTYPE F F F F\nCOUNT {counts}\n{points}\nDATA {data}\n").into_bytes();
+        let read = |bytes: &[u8]| read(bytes, "s", 100);
+        // no room for the points, or for their number of bytes
+        for points in ["POINTS 9", "POINTS 18446744073709551615", "WIDTH 18446744073709551615\nHEIGHT 9"] {
+            assert!(read(&head("1 1 1 1", points, "binary")).is_err(), "{points}");
+        }
+        // points of no bytes, however many
+        assert!(read(&head("0 0 0 0", "POINTS 18446744073709551615", "binary")).is_err());
+        assert!(read(&head("1 1 1 18446744073709551615", "POINTS 1", "binary")).is_err());
+        // four gigabytes said to be packed in one byte
+        let mut packed = head("1 1 1 1", "POINTS 1", "binary_compressed");
+        packed.extend([1, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF, 0]);
+        assert!(read(&packed).is_err());
+        assert!(lzf(&[0, 7], usize::MAX).is_ok_and(|out| out == [7]));
+        // a text file cut short gives the points it has, and their number
+        let mut cut = head("1 1 1 1", "POINTS 1000000", "ascii");
+        cut.extend(b"1 2 3 0\n4 5 6 0\n");
+        let (layers, info) = read(&cut).unwrap();
+        assert_eq!(layers[0].positions, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+        assert!(info.iter().any(|(k, v)| k == "Points in file" && v == "2"), "{info:?}");
+    }
+
+    #[test]
+    fn clouds_of_no_point_and_of_one() {
+        let cloud = |points: usize, lines: &str| read(format!("VERSION .7\nFIELDS x y z\nSIZE 4 4 4\nTYPE F F F\nCOUNT 1 1 1\nPOINTS {points}\nDATA ascii\n{lines}").as_bytes(), "s", 100);
+        assert!(cloud(0, "").unwrap_err().contains("no points"));
+        assert!(cloud(1, "nan nan nan\n").unwrap_err().contains("no valid points"));
+        assert_eq!(cloud(1, "1 2 3\n").unwrap().0[0].positions, [1.0, 2.0, 3.0]);
+        assert!(read(b"", "s", 100).is_err());
+        assert!(read(b"VERSION .7\nFIELDS x y\nSIZE 4 4\nTYPE F F\nPOINTS 0\nDATA ascii\n", "s", 100).unwrap_err().contains("no x, y and z"));
+    }
+
+    #[test]
+    fn a_damaged_file_never_panics() {
+        let mut binary = format!("{HEADER}DATA binary\n").into_bytes();
+        let mut raw = Vec::new();
+        for (p, c) in points() {
+            raw.extend([p[0], p[1], p[2], c].iter().flat_map(|v| v.to_le_bytes()));
+        }
+        binary.extend(&raw);
+        let mut compressed = format!("{HEADER}DATA binary_compressed\n").into_bytes();
+        compressed.extend((raw.len() as u32 + 2).to_le_bytes());
+        compressed.extend((raw.len() as u32).to_le_bytes());
+        for part in raw.chunks(32) {
+            compressed.push(part.len() as u8 - 1);
+            compressed.extend(part);
+        }
+        assert!(read(&compressed, "s", 100).is_ok());
+        for seed in [binary, compressed, format!("{HEADER}DATA ascii\n0 0 0 1\n1 1 1 1\n2 2 2 1\n").into_bytes()] {
+            crate::loaders::damage::assert_robust("PCD", &seed, |bytes| {
+                let _ = read(bytes, "s", 100);
+            });
+        }
     }
 
     #[test]

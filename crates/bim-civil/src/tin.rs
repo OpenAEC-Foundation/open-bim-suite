@@ -66,6 +66,9 @@ impl HasPosition for Vertex {
     }
 }
 
+/// The contours a surface has at most: at 0.25 m, a height of 2500 m.
+pub const MOST_LEVELS: usize = 10_000;
+
 /// A point's place to the millimetre, to find points that coincide.
 fn key(x: f64, y: f64) -> (i64, i64) {
     ((x * 1000.0).round() as i64, (y * 1000.0).round() as i64)
@@ -139,7 +142,10 @@ impl Tin {
         if let Some(max_edge) = input.max_edge.filter(|m| *m > 0.0) {
             tin = tin.peeled(max_edge);
         }
-        if tin.triangles.is_empty() {
+        // points on one line that differ a hair by their rounding give slivers, no surface: less
+        // than a millimetre wide over the length of the survey
+        let across = bounds(&tin.points).map_or(0.0, |[west, south, east, north]| (east - west).hypot(north - south));
+        if tin.triangles.is_empty() || tin.area() < across * 0.001 {
             return Err("a surface needs three points that are not on one line".into());
         }
         Ok(Built { tin, duplicates, crossing })
@@ -249,13 +255,18 @@ impl Tin {
     /// The contour of a level: its lines over the surface, each a chain of places. A contour
     /// that closes on itself ends on its first place.
     pub fn contour(&self, level: f64) -> Vec<Vec<[f64; 2]>> {
+        self.contour_through(level, self.triangles.iter())
+    }
+
+    /// The contour of a level through `triangles`: those of the surface that reach it, at least.
+    fn contour_through<'a>(&self, level: f64, triangles: impl Iterator<Item = &'a [u32; 3]>) -> Vec<Vec<[f64; 2]>> {
         // a point on the level counts as below it, so a line never splits at a point
         let above = |i: u32| self.points[i as usize][2] > level;
         let mut places: HashMap<(u32, u32), [f64; 2]> = HashMap::new();
         let mut links: HashMap<(u32, u32), Vec<(u32, u32)>> = HashMap::new();
-        for triangle in &self.triangles {
-            let crossed: Vec<(u32, u32)> = edges(triangle).into_iter().filter(|(a, b)| above(*a) != above(*b)).collect();
-            let [from, to] = crossed[..] else { continue };
+        for triangle in triangles {
+            let mut crossed = edges(triangle).into_iter().filter(|(a, b)| above(*a) != above(*b));
+            let (Some(from), Some(to)) = (crossed.next(), crossed.next()) else { continue };
             for (a, b) in [from, to] {
                 places.entry((a, b)).or_insert_with(|| {
                     let (p, q) = (self.points[a as usize], self.points[b as usize]);
@@ -289,6 +300,10 @@ impl Tin {
             if line.len() > 2 && links[&at].contains(&start) && links[&start].len() == 2 {
                 line.push(places[&start]);
             }
+            // a level through a point of the surface crosses all edges of that point in the one
+            // place: it counts once, and a contour that is only that place (the bottom of a pit
+            // that lies on the level) is no line
+            line.dedup_by(|b, a| (a[0] - b[0]).abs() < 1e-6 && (a[1] - b[1]).abs() < 1e-6);
             if line.len() >= 2 {
                 lines.push(line);
             }
@@ -298,12 +313,42 @@ impl Tin {
 
     /// The contours every `interval` metres of height, lowest first: each its level and lines.
     pub fn contours(&self, interval: f64) -> Vec<(f64, Vec<Vec<[f64; 2]>>)> {
-        let Some((low, high)) = self.range().filter(|_| interval > 0.0) else { return Vec::new() };
-        let (first, last) = ((low / interval).ceil() as i64, (high / interval).floor() as i64);
-        (first..=last)
-            .map(|k| k as f64 * interval)
-            .filter(|level| *level < high)
-            .map(|level| (level, self.contour(level)))
+        self.contours_from(interval, 0.0)
+    }
+
+    /// The contours every `interval` metres of a surface whose heights are given from `zero`: the
+    /// levels are round in the heights of the source (a multiple of the interval, with `zero`
+    /// added), and given as the surface has them. A surface that would pass more than
+    /// [`MOST_LEVELS`] of them, as a point with a wrong height makes it do, gets one in ten, or
+    /// one in a hundred, until they are fewer.
+    pub fn contours_from(&self, interval: f64, zero: f64) -> Vec<(f64, Vec<Vec<[f64; 2]>>)> {
+        let Some((low, high)) = self.range().filter(|_| interval > 0.0 && interval.is_finite() && zero.is_finite()) else { return Vec::new() };
+        let mut interval = interval;
+        while (high - low) / interval > MOST_LEVELS as f64 {
+            interval *= 10.0;
+        }
+        // (a zero that is no round number leaves a level at the lowest point a hair beside it)
+        const HAIR: f64 = 1e-9;
+        let (first, last) = (((low + zero) / interval - HAIR).ceil() as i64, ((high + zero) / interval + HAIR).floor() as i64);
+        let at = |k: i64| k as f64 * interval - zero;
+        let at = |k: i64| if (at(k) - low).abs() < HAIR { low } else { at(k) };
+        // the triangles each level can pass, so a level looks at its own and not at all of them
+        let mut through: Vec<Vec<u32>> = vec![Vec::new(); usize::try_from(last - first + 1).unwrap_or(0)];
+        for (t, triangle) in self.triangles.iter().enumerate() {
+            let heights = triangle.map(|i| self.points[i as usize][2]);
+            let (bottom, top) = heights.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), z| (low.min(*z), high.max(*z)));
+            // (one more to each side: a level that is the height of a point may round either way)
+            let (from, to) = (((bottom + zero) / interval).floor() as i64, ((top + zero) / interval).ceil() as i64);
+            for k in from.max(first)..=to.min(last) {
+                through[(k - first) as usize].push(t as u32);
+            }
+        }
+        through
+            .into_iter()
+            .zip(first..)
+            .map(|(triangles, k)| (at(k), triangles))
+            .filter(|(level, _)| *level < high - HAIR)
+            .map(|(level, triangles)| (level, self.contour_through(level, triangles.iter().map(|t| &self.triangles[*t as usize]))))
             .filter(|(_, lines)| !lines.is_empty())
             .collect()
     }
@@ -339,8 +384,8 @@ impl Tin {
         volume
     }
 
-    /// The volumes between this surface and `other` where both lie, sampled every `cell`
-    /// metres: `above` where this one is the higher.
+    /// The volumes between this surface and `other` where both lie, sampled at least every
+    /// `cell` metres: `above` where this one is the higher.
     pub fn volume_between(&self, other: &Tin, cell: f64) -> Volume {
         let mut volume = Volume::default();
         let (Some(mine), Some(theirs)) = (bounds(&self.points), bounds(&other.points)) else { return volume };
@@ -349,15 +394,18 @@ impl Tin {
         if cell <= 0.0 || low[0] >= high[0] || low[1] >= high[1] {
             return volume;
         }
-        let (cols, rows) = (((high[0] - low[0]) / cell).ceil() as usize, ((high[1] - low[1]) / cell).ceil() as usize);
-        for r in 0..rows {
-            for c in 0..cols {
-                let (x, y) = (low[0] + (c as f64 + 0.5) * cell, low[1] + (r as f64 + 0.5) * cell);
+        // the cells fit the area both lie in: a cell that stuck out would count for too much or,
+        // with its middle outside, for nothing
+        let (cols, rows) = (((high[0] - low[0]) / cell).ceil(), ((high[1] - low[1]) / cell).ceil());
+        let (wide, deep) = ((high[0] - low[0]) / cols, (high[1] - low[1]) / rows);
+        for r in 0..rows as usize {
+            for c in 0..cols as usize {
+                let (x, y) = (low[0] + (c as f64 + 0.5) * wide, low[1] + (r as f64 + 0.5) * deep);
                 let (Some(a), Some(b)) = (self.height(x, y), other.height(x, y)) else { continue };
                 if a > b {
-                    volume.above += (a - b) * cell * cell;
+                    volume.above += (a - b) * wide * deep;
                 } else {
-                    volume.below += (b - a) * cell * cell;
+                    volume.below += (b - a) * wide * deep;
                 }
             }
         }
@@ -505,6 +553,86 @@ mod tests {
         assert!((built.tin.height(10.0, 10.0).unwrap() - 1.0).abs() < 1e-9);
         assert!(Tin::build(&Input { points: &[[0.0, 0.0, 0.0], [1.0, 1.0, 0.0], [2.0, 2.0, 0.0]], ..Input::default() }).is_err());
         assert!(Tin::build(&Input::default()).is_err());
+        // the same line in the national grid: its points lie a hair beside it by their rounding
+        let line: Vec<[f64; 3]> = (0..50).map(|k| [155_000.0 + f64::from(k) * 0.1, 463_000.0 + f64::from(k) * 0.3, 1.0]).collect();
+        assert!(Tin::build(&Input { points: &line, ..Input::default() }).is_err());
+        // with one point a metre beside it, it is a surface
+        let mut wider = line.clone();
+        wider.push([155_001.0, 463_000.0, 2.0]);
+        assert!(Tin::build(&Input { points: &wider, ..Input::default() }).is_ok());
+    }
+
+    /// A pit of a metre: the four corners of a 20 m square at 1 m, its middle at 0 m.
+    fn pit() -> Tin {
+        built(&Input { points: &[[0.0, 0.0, 1.0], [20.0, 0.0, 1.0], [20.0, 20.0, 1.0], [0.0, 20.0, 1.0], [10.0, 10.0, 0.0]], ..Input::default() })
+    }
+
+    #[test]
+    fn a_contour_through_a_point_of_the_surface_passes_it_once() {
+        let tin = built(&Input { points: &ramp(), ..Input::default() });
+        for level in [0.0, 1.0, 2.0, 3.0] {
+            let lines = tin.contour(level);
+            assert_eq!(lines.len(), 1, "{level}");
+            // five points of the slope lie on the level: as many places, none twice
+            assert_eq!(lines[0].len(), 5, "{level}: {:?}", lines[0]);
+            let length: f64 = lines[0].windows(2).map(|p| (p[1][0] - p[0][0]).hypot(p[1][1] - p[0][1])).sum();
+            assert!((length - 40.0).abs() < 1e-9, "{length}");
+        }
+        // the bottom of a pit is a place, no line; halfway up is a square of 10 m
+        let pit = pit();
+        assert!(pit.contour(0.0).is_empty(), "{:?}", pit.contour(0.0));
+        let half = pit.contour(0.5);
+        let length: f64 = half[0].windows(2).map(|p| (p[1][0] - p[0][0]).hypot(p[1][1] - p[0][1])).sum();
+        assert!(half.len() == 1 && half[0].first() == half[0].last() && (length - 40.0).abs() < 1e-9, "{half:?}");
+    }
+
+    #[test]
+    fn contours_are_round_in_the_heights_of_the_source() {
+        // the slope from 0 to 4 m, given from a zero that lies 1.53 m high: 1.53 to 5.53 m
+        let tin = built(&Input { points: &ramp(), ..Input::default() });
+        let levels: Vec<f64> = tin.contours_from(1.0, 1.53).into_iter().map(|(level, _)| ((level + 1.53) * 1000.0).round() / 1000.0).collect();
+        assert_eq!(levels, vec![2.0, 3.0, 4.0, 5.0]);
+        // each the same as asked for on its own
+        for (level, lines) in tin.contours_from(0.25, 1.53) {
+            assert_eq!(lines, tin.contour(level), "{level}");
+        }
+    }
+
+    #[test]
+    fn a_point_with_a_wrong_height_does_not_make_contours_without_end() {
+        let mut points = ramp();
+        points.push([15.0, 15.0, 9.9e9]);
+        let tin = built(&Input { points: &points, ..Input::default() });
+        let levels = tin.contours(0.25);
+        assert!(!levels.is_empty() && levels.len() <= MOST_LEVELS, "{}", levels.len());
+    }
+
+    #[test]
+    fn the_volumes_of_a_pit_and_a_hill_are_those_worked_out_by_hand() {
+        // the pit is a pyramid on its head: a base of 400 m² at 1 m, a metre deep: 400 / 3 m³
+        let pit = pit();
+        let level = pit.volume(1.0);
+        assert!((level.below - 400.0 / 3.0).abs() < 1e-9 && level.above.abs() < 1e-9, "{level:?}");
+        // filled to half its depth: half as wide, half as deep: 100 * 0.5 / 3 m³; above it stands
+        // what is left of the 400 m² times 0.5 m less the rest of the pyramid
+        let half = pit.volume(0.5);
+        let (below, all) = (100.0 * 0.5 / 3.0, 400.0 * 0.5 - 400.0 / 3.0);
+        assert!((half.below - below).abs() < 1e-9 && (half.above - (all + below)).abs() < 1e-9, "{half:?}");
+        // a level through no point of a surface wholly under or over it
+        assert!((pit.volume(-1.0).above - (400.0 * 2.0 - 400.0 / 3.0)).abs() < 1e-9);
+        assert!((pit.volume(3.0).below - (400.0 * 2.0 + 400.0 / 3.0)).abs() < 1e-9);
+        // a bank: 1:2 slopes 4 m wide to each side of a 2 m high crest, 10 m long: 2 * 4 / 2 * 2 * 10
+        let bank = built(&Input { points: &[[0.0, 0.0, 0.0], [4.0, 0.0, 2.0], [8.0, 0.0, 0.0], [0.0, 10.0, 0.0], [4.0, 10.0, 2.0], [8.0, 10.0, 0.0]], ..Input::default() });
+        let bank = bank.volume(0.0);
+        assert!((bank.above - 80.0).abs() < 1e-9 && bank.below.abs() < 1e-9, "{bank:?}");
+    }
+
+    #[test]
+    fn a_cell_that_does_not_fit_the_area_loses_no_volume() {
+        let square = |z: f64| Tin::from_parts(vec![[0.0, 0.0, z], [10.0, 0.0, z], [10.0, 10.0, z], [0.0, 10.0, z]], vec![[0, 1, 2], [0, 2, 3]]);
+        // 10 by 10 m, a metre apart, in cells of 3 m: 100 m³
+        let volume = square(1.0).volume_between(&square(0.0), 3.0);
+        assert!((volume.above - 100.0).abs() < 1e-9 && volume.below == 0.0, "{volume:?}");
     }
 
     #[test]

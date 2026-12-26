@@ -128,6 +128,36 @@ fn polygons(rings: Vec<(bool, Vec<[f64; 3]>)>) -> Vec<Vec<Vec<[f64; 3]>>> {
     polygons
 }
 
+/// The range of the shapes themselves: min x, min y, max x, max y. The box in the header is not
+/// used: some writers leave it empty, and a file in metres would then be read as degrees.
+fn range_of(shapes: &[Shape]) -> Option<[f64; 4]> {
+    let mut range = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
+    let mut add = |x: f64, y: f64| {
+        if x.is_finite() && y.is_finite() {
+            range = [range[0].min(x), range[1].min(y), range[2].max(x), range[3].max(y)];
+        }
+    };
+    for shape in shapes {
+        match shape {
+            Shape::NullShape => {}
+            Shape::Point(p) => add(p.x, p.y),
+            Shape::PointM(p) => add(p.x, p.y),
+            Shape::PointZ(p) => add(p.x, p.y),
+            Shape::Multipoint(m) => m.points().iter().for_each(|p| add(p.x, p.y)),
+            Shape::MultipointM(m) => m.points().iter().for_each(|p| add(p.x, p.y)),
+            Shape::MultipointZ(m) => m.points().iter().for_each(|p| add(p.x, p.y)),
+            Shape::Polyline(l) => l.parts().iter().flatten().for_each(|p| add(p.x, p.y)),
+            Shape::PolylineM(l) => l.parts().iter().flatten().for_each(|p| add(p.x, p.y)),
+            Shape::PolylineZ(l) => l.parts().iter().flatten().for_each(|p| add(p.x, p.y)),
+            Shape::Polygon(s) => s.rings().iter().flat_map(|r| r.points()).for_each(|p| add(p.x, p.y)),
+            Shape::PolygonM(s) => s.rings().iter().flat_map(|r| r.points()).for_each(|p| add(p.x, p.y)),
+            Shape::PolygonZ(s) => s.rings().iter().flat_map(|r| r.points()).for_each(|p| add(p.x, p.y)),
+            Shape::Multipatch(m) => m.patches().iter().flat_map(|p| p.points()).for_each(|p| add(p.x, p.y)),
+        }
+    }
+    (range[0] <= range[2]).then_some(range)
+}
+
 /// Triangles of a MultiPatch strip or fan.
 fn strip(points: &[[f64; 3]], fan: bool) -> Vec<[[f64; 3]; 3]> {
     (2..points.len())
@@ -147,7 +177,7 @@ fn rgba(c: [f32; 3]) -> [u8; 4] {
 
 fn read(shp: &[u8], dbf: Option<&[u8]>, prj: Option<&str>, cpg: Option<&str>, desktop: bool) -> Result<Loaded, String> {
     let mut reader = ::shapefile::ShapeReader::new(Cursor::new(shp)).map_err(|e| format!("Shapefile: {e}"))?;
-    let header = reader.header().clone();
+    let shape_type = reader.header().shape_type;
     let shapes: Vec<Shape> = reader.iter_shapes().collect::<Result<_, _>>().map_err(|e| format!("Shapefile: {e}"))?;
     // the attributes, one record per shape
     let mut fields = Vec::new();
@@ -167,13 +197,9 @@ fn read(shp: &[u8], dbf: Option<&[u8]>, prj: Option<&str>, cpg: Option<&str>, de
         }
     }
     let (crs, crs_geographic) = prj.map(coordinate_system).unwrap_or((None, None));
-    let (min, max) = (header.bbox.min, header.bbox.max);
-    let range = [min.x, min.y, max.x, max.y];
+    let range = range_of(&shapes).ok_or("Shapefile: no shapes")?;
     let geographic = crs_geographic.unwrap_or_else(|| in_degrees(range));
-    let origin = if geographic { [min.x, min.y] } else { [min.x.floor(), min.y.floor()] };
-    if !origin.iter().all(|v| v.is_finite()) {
-        return Err("Shapefile: no extent in the header".into());
-    }
+    let origin = if geographic { [range[0], range[1]] } else { [range[0].floor(), range[1].floor()] };
     let frame = Frame::new(geographic, origin);
     let local = |x: f64, y: f64, z: f64| frame.local_xyz(x, y, if z.is_finite() && z.abs() < 1e30 { z } else { 0.0 });
     let mut scene = Scene::default();
@@ -271,7 +297,7 @@ fn read(shp: &[u8], dbf: Option<&[u8]>, prj: Option<&str>, cpg: Option<&str>, de
         return Err("Shapefile: no shapes".into());
     }
     let mut info = vec![
-        ("Shape type".into(), header.shape_type.to_string()),
+        ("Shape type".into(), shape_type.to_string()),
         ("Records".into(), shapes.len().to_string()),
         (
             "Shapefile coordinates".into(),
@@ -456,8 +482,32 @@ mod tests {
         let loaded = read(&shp(&[polygon]), None, Some(prj), None, true).unwrap();
         let p = &loaded.layers[0].positions;
         let max_x = p.chunks_exact(3).map(|p| p[0]).fold(0.0, f32::max);
-        assert!((max_x - 68.5).abs() < 0.2, "{max_x}");
+        assert!((max_x - 68.678).abs() < 0.005, "{max_x}");
         assert!(loaded.project.info.iter().any(|(k, v)| k == "Coordinate reference system" && v == "GCS_WGS_1984"));
+    }
+
+    #[test]
+    fn a_header_without_its_box_does_not_make_metres_into_degrees() {
+        let line = Polyline::new(vec![Point::new(155_000.25, 463_000.5), Point::new(155_030.25, 463_000.5)]);
+        let mut data = shp(&[line]);
+        // the box of the header: eight numbers from byte 36
+        data[36..100].fill(0);
+        let loaded = read(&data, None, None, None, true).unwrap();
+        assert!(loaded.project.info.iter().any(|(_, v)| v == "Metres, moved by -155000, -463000 to a local origin"), "{:?}", loaded.project.info);
+        let x: Vec<f32> = loaded.layers[0].positions.chunks_exact(3).map(|p| p[0]).collect();
+        assert_eq!((x.iter().copied().fold(f32::MAX, f32::min), x.iter().copied().fold(f32::MIN, f32::max)), (0.25, 30.25));
+    }
+
+    #[test]
+    fn files_of_no_shape_of_one_point_and_damaged_ones() {
+        assert!(read(&shp::<Point>(&[]), None, None, None, true).is_err());
+        assert!(read(b"", None, None, None, true).is_err());
+        let one = read(&shp(&[Point::new(155_000.5, 463_000.5)]), None, None, None, true).unwrap();
+        assert_eq!(one.layers[0].positions, [0.5, 0.5, 0.0]);
+        let seed = shp(&[Polygon::new(PolygonRing::Outer(square(0.0, 0.0, 10.0)))]);
+        // (the crate that reads the shapes is not ours: what it panics on, the safety net of the
+        // app catches; here only what this module does with the shapes it gets)
+        assert!(read(&seed[..seed.len() / 2], None, None, None, true).is_err());
     }
 
     #[test]

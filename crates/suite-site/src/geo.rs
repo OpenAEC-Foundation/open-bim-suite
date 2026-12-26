@@ -14,6 +14,7 @@
 //! A request tells the register which place is looked at; nothing of the model goes along.
 
 use crate::ext::site::*;
+use crate::gis::lined;
 use crate::app::{App, Message as AppMessage};
 use crate::model::{Layer, Model};
 use crate::theme::Palette;
@@ -221,8 +222,11 @@ fn stand(place: Option<[f64; 2]>, height: Option<f64>, frame: &Frame, level: f64
     ([x, y], top)
 }
 
+/// The source of a model of the ground, as its blocks say it.
+const NEAREST: &str = "The layers of the nearest boring";
+
 /// What a described layer says, as the properties of its block.
-fn layer_props(boring: &Boring, layer: &bim_civil::ground::Stratum, source: &str, kind: &str) -> String {
+fn layer_props(boring: &Boring, layer: &bim_civil::ground::Stratum, source: &str, kind: &str) -> serde_json::Value {
     serde_json::json!({
         "Name": if layer.name.is_empty() { "?" } else { layer.name.as_str() },
         "Type": kind,
@@ -235,7 +239,6 @@ fn layer_props(boring: &Boring, layer: &bim_civil::ground::Stratum, source: &str
         "Date": boring.date,
         "Source": source,
     })
-    .to_string()
 }
 
 /// The model of a set of borings in the coordinates of `frame`: each a column from the ground
@@ -251,7 +254,7 @@ pub fn borings_model(borings: &[Boring], frame: &Frame, level: f64, ground: Opti
             let first = columns.indices.len() as u32;
             block(&mut columns, [x - half, y - half], [x + half, y + half], top - layer.top, top - layer.bottom, [true; 4], true, true, soil_colour(layer.soil()));
             columns.elements.push((element, first, columns.indices.len() as u32 - first));
-            columns.props.push((element, layer_props(boring, layer, source, "Layer of a boring")));
+            columns.props.push((element, layer_props(boring, layer, source, "Layer of a boring").to_string()));
         }
     }
     Model::new(PathBuf::from(name), "Borings", vec![columns])
@@ -260,8 +263,8 @@ pub fn borings_model(borings: &[Boring], frame: &Frame, level: f64, ground: Opti
 /// A model of the ground between borings: every place takes the layers of the boring nearest to
 /// it, from that boring's ground down. Nothing is laid between borings: where two borings
 /// differ, the model steps. Over the square around the borings that stand in the grid, a
-/// quarter of its size wider to each side; the blocks made are counted. `None` without such a
-/// boring.
+/// quarter of its size wider to each side; the blocks made are counted, and each says its volume.
+/// `None` without such a boring.
 pub fn ground_model(borings: &[Boring], frame: &Frame, level: f64, ground: Option<&dyn Fn(f64, f64) -> Option<f64>>, name: &str, layer_name: &str) -> Option<(Model, usize)> {
     let mut unplaced = 0usize;
     let placed: Vec<(&Boring, [f64; 2], f64)> = borings.iter().filter(|boring| boring.place.is_some()).map(|boring| {
@@ -290,6 +293,7 @@ pub fn ground_model(borings: &[Boring], frame: &Frame, level: f64, ground: Optio
     let mut blocks = Layer { name: layer_name.to_string(), color: [0.6, 0.6, 0.6], colors: Some(Vec::new()), ..Layer::default() };
     let mut element = 0u64;
     for (b, (boring, _, top)) in placed.iter().enumerate() {
+        let area = owner.iter().filter(|o| **o == b).count() as f64 * cell * cell;
         for (k, layer) in boring.layers.iter().enumerate() {
             let start = blocks.indices.len() as u32;
             // a face between two layers that meet is inside: left out
@@ -309,11 +313,19 @@ pub fn ground_model(borings: &[Boring], frame: &Frame, level: f64, ground: Optio
             if blocks.indices.len() as u32 > start {
                 element += 1;
                 blocks.elements.push((element, start, blocks.indices.len() as u32 - start));
-                blocks.props.push((element, layer_props(boring, layer, "The layers of the nearest boring", "Ground model")));
+                let mut props = layer_props(boring, layer, NEAREST, "Ground model");
+                props["Volume (m³)"] = ((area * (layer.bottom - layer.top) * 10.0).round() / 10.0).into();
+                blocks.props.push((element, props.to_string()));
             }
         }
     }
     (element > 0).then(|| (Model::new(PathBuf::from(name), "Ground model", vec![blocks]), element as usize))
+}
+
+/// Whether a model was made of what `source` gave: the first of its elements says so.
+fn made_of(model: &Model, source: &str) -> bool {
+    let props = model.layers.iter().find_map(|layer| layer.props.first()).and_then(|(_, props)| serde_json::from_str::<serde_json::Value>(props).ok());
+    props.is_some_and(|props| props["Source"].as_str() == Some(source))
 }
 
 #[easy_ext::ext(GeoExt)]
@@ -393,14 +405,22 @@ pub impl App {
     }
 
     /// Adds a model of what was investigated as a map layer, and sets the zero of a project
-    /// that has none yet.
+    /// that has none yet. What the register gave before for this place, or a model of the ground
+    /// made before, makes way for it; files opened one after another stay beside each other.
     fn add_ground(&mut self, model: Arc<Model>, frame: Frame, level: f64, placed: bool) {
         let first_model = self.models.is_empty();
         let georeferenced = self.georeferenced();
-        self.gis.fetched.push(model.id);
-        self.add_model(model);
-        if let Some(entry) = self.models.last_mut() {
-            entry.placed.moved = georeferenced.map_or(DVec3::ZERO, |(_, to_scene)| to_scene);
+        let to_scene = georeferenced.map_or(DVec3::ZERO, |(_, to_scene)| to_scene);
+        let source = [bim_gis::bro::SOURCE, bim_gis::bro::BORINGS_SOURCE, NEAREST].into_iter().find(|source| made_of(&model, source));
+        let before = source.and_then(|source| self.models.iter().position(|entry| self.is_map_layer(&entry.model) && entry.model.path == model.path && made_of(&entry.model, source)));
+        if let Some(i) = before {
+            self.refresh_gis_layer(i, model, to_scene);
+        } else {
+            self.gis.fetched.push(model.id);
+            self.add_model(model);
+            if let Some(entry) = self.models.last_mut() {
+                entry.placed.moved = to_scene;
+            }
         }
         if georeferenced.is_none() && placed {
             self.gis.zero = Some(frame.origin);
@@ -441,6 +461,8 @@ pub impl App {
         self.add_ground(model, frame, level, placed);
         let unplaced = read.borings.iter().filter(|boring| boring.place.is_none()).count();
         self.gis.geo.borings_note = Some(Note::Loaded { count: read.borings.len(), unplaced, more: read.more, failed: read.failed });
+        // a boring read again takes the place of itself, not a place beside it
+        self.gis.geo.borings.retain(|kept| !read.borings.iter().any(|new| new.name == kept.name && new.place == kept.place));
         self.gis.geo.borings.extend(read.borings);
         self.gis.geo.modelled = None;
     }
@@ -471,27 +493,34 @@ pub impl App {
 
     /// The Geotechnics tab of the right pane.
     fn geo_tab(&self, p: Palette, l: Language) -> Element<'static, AppMessage> {
+        self.gis_sections(p, l, &[
+            ("soundings", l.text("Sonderingen", "Soundings"), App::soundings_section),
+            ("borings", l.text("Boringen", "Borings"), App::borings_section),
+            ("ground", l.text("Ondergrondmodel", "Ground model"), App::ground_section),
+        ])
+    }
+
+    fn soundings_section(&self, p: Palette, l: Language) -> Element<'static, AppMessage> {
         use openaec_ui::design::widgets::{self as w, ButtonKind as K, Density as D};
         let look = p.look;
-        let section = |title: &str| w::mono_label(look, title);
-        let note = |words: String| w::secondary(look, words).wrapping(Wrapping::WordOrGlyph);
-        let plain = |words: String| w::body(look, words).wrapping(Wrapping::WordOrGlyph);
+        let note = |words: String| lined(w::secondary(look, words).wrapping(Wrapping::WordOrGlyph));
+        let plain = |words: String| lined(w::body(look, words).wrapping(Wrapping::WordOrGlyph));
         let send = |message: Message| AppMessage::Gis(crate::gis::Message::Geo(message));
         let state = &self.gis.geo;
-        let mut rows = column![section(l.text("Sonderingen", "Soundings"))].spacing(6);
         if cfg!(target_arch = "wasm32") {
-            return rows.push(note(l.text("De browserversie laadt nog geen sonderingen.", "The browser build does not load soundings yet.").to_string())).into();
+            return note(l.text("De browserversie laadt nog geen sonderingen.", "The browser build does not load soundings yet.").to_string());
         }
+        let mut rows = column![].spacing(4);
         let place = self.gis_center().is_some();
-        rows = rows.push(
+        rows = rows.push(lined(
             w::button(look, if state.working { l.text("Bezig…", "Working…") } else { l.text("Sonderingen rond de plek laden", "Load soundings around the place") }, K::Secondary, D::Compact, None, (place && !state.working).then_some(send(Message::Fetch(l)))),
-        );
+        ));
         if !place {
             rows = rows.push(note(l.text("Kies eerst een plek in het tabblad GIS, of open een model met een georeferentie.", "Choose a place in the GIS tab first, or open a model with a georeference.").to_string()));
         }
-        rows = rows.push(
+        rows = rows.push(lined(
             w::button(look, l.text("GEF-bestanden openen", "Open GEF files"), K::Secondary, D::Compact, None, (!state.working).then_some(send(Message::Pick(l)))),
-        );
+        ));
         match &state.note {
             Some(Note::Loaded { count, unplaced, more, failed }) => {
                 rows = rows.push(plain(format!("{}: {count}", l.text("Sonderingen geladen", "Soundings loaded"))));
@@ -515,13 +544,27 @@ pub impl App {
             l.text("De lijn ernaast is de conusweerstand tegen de diepte: een meter opzij is", "The line beside it is the cone resistance against the depth: a metre sideways is"),
             1.0 / GRAPH
         )));
-        rows = rows.push(w::divider(look)).push(section(l.text("Boringen", "Borings")));
-        rows = rows.push(
+        rows.into()
+    }
+
+    fn borings_section(&self, p: Palette, l: Language) -> Element<'static, AppMessage> {
+        use openaec_ui::design::widgets::{self as w, ButtonKind as K, Density as D};
+        let look = p.look;
+        let note = |words: String| lined(w::secondary(look, words).wrapping(Wrapping::WordOrGlyph));
+        let plain = |words: String| lined(w::body(look, words).wrapping(Wrapping::WordOrGlyph));
+        let send = |message: Message| AppMessage::Gis(crate::gis::Message::Geo(message));
+        let state = &self.gis.geo;
+        if cfg!(target_arch = "wasm32") {
+            return note(l.text("De browserversie laadt nog geen sonderingen.", "The browser build does not load soundings yet.").to_string());
+        }
+        let place = self.gis_center().is_some();
+        let mut rows = column![].spacing(4);
+        rows = rows.push(lined(
             w::button(look, if state.working { l.text("Bezig…", "Working…") } else { l.text("Boringen rond de plek laden", "Load borings around the place") }, K::Secondary, D::Compact, None, (place && !state.working).then_some(send(Message::FetchBorings(l)))),
-        );
-        rows = rows.push(
+        ));
+        rows = rows.push(lined(
             w::button(look, l.text("GEF-bestanden van boringen openen", "Open GEF files of borings"), K::Secondary, D::Compact, None, (!state.working).then_some(send(Message::PickBorings(l)))),
-        );
+        ));
         match &state.borings_note {
             Some(Note::Loaded { count, unplaced, more, failed }) => {
                 rows = rows.push(plain(format!("{}: {count}", l.text("Boringen geladen", "Borings loaded"))));
@@ -540,11 +583,21 @@ pub impl App {
             None => {}
         }
         rows = rows.push(note(l.text("Elke beschreven laag is een blok van de kolom, aan te klikken. Kleur naar hoofdgrondsoort: grind oranje, zand geel, silt en leem vaalgroen, klei groen, veen bruin, overig grijs.", "Each described layer is a block of the column, to be picked. Coloured by main soil: gravel orange, sand yellow, silt and loam pale olive, clay green, peat brown, anything else grey.").to_string()));
-        rows = rows.push(w::divider(look)).push(section(l.text("Ondergrondmodel", "Ground model")));
+        rows.into()
+    }
+
+    fn ground_section(&self, p: Palette, l: Language) -> Element<'static, AppMessage> {
+        use openaec_ui::design::widgets::{self as w, ButtonKind as K, Density as D};
+        let look = p.look;
+        let note = |words: String| lined(w::secondary(look, words).wrapping(Wrapping::WordOrGlyph));
+        let plain = |words: String| lined(w::body(look, words).wrapping(Wrapping::WordOrGlyph));
+        let send = |message: Message| AppMessage::Gis(crate::gis::Message::Geo(message));
+        let state = &self.gis.geo;
+        let mut rows = column![].spacing(4);
         let with_place = state.borings.iter().filter(|boring| boring.place.is_some()).count();
-        rows = rows.push(
+        rows = rows.push(lined(
             w::button(look, l.text("Ondergrondmodel maken", "Make ground model"), K::Primary, D::Compact, None, (with_place > 0 && !state.working).then_some(send(Message::Model(l)))),
-        );
+        ));
         if let Some(blocks) = state.modelled {
             rows = rows.push(plain(format!("{}: {blocks} {} {with_place} {}", l.text("Gemaakt", "Made"), l.text("lagen uit", "layers of"), l.text("boringen", "borings"))));
         } else if with_place == 0 {
@@ -802,6 +855,10 @@ mod tests {
         let (model, blocks) = ground_model(&borings, &Frame::at(center), 0.0, None, "Ground", "Ground").unwrap();
         assert_eq!(blocks, 4);
         let layer = &model.layers[0];
+        // 60 by 20 m, halved between the two: 30 * 20 m times 2 and 3 m of sand and clay in the
+        // west, 3 and 2 m in the east
+        let volumes: Vec<f64> = layer.props.iter().map(|(_, props)| serde_json::from_str::<serde_json::Value>(props).unwrap()["Volume (m³)"].as_f64().unwrap()).collect();
+        assert_eq!(volumes, [1200.0, 1800.0, 1800.0, 1200.0]);
         let (low, high) = extent(layer);
         // 10 m around the borings (a quarter of 40 m), from the ground to 5 m under it
         assert!((low[0] + 30.0).abs() < 1e-3 && (high[0] - 30.0).abs() < 1e-3 && (low[1] + 10.0).abs() < 1e-3 && (high[1] - 10.0).abs() < 1e-3);

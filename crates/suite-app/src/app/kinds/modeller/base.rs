@@ -727,6 +727,8 @@ pub struct Step {
     pub options: Arc<bim_core::options::DesignOptions>,
     /// The drawing sets that are in the document: places in [`Modeller::drawing_sets`].
     pub drawing_sets: Arc<Vec<usize>>,
+    /// The sensors and their readings: one added, hung elsewhere or read is a step too.
+    pub fm: crate::app::kinds::fm::KeptRegister,
 }
 
 /// What one element shows: its triangles (the indices from its own first vertex), its parts of

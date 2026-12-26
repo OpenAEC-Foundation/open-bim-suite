@@ -404,5 +404,13 @@ mod tests {
     #[test]
     fn rejects_xml_without_polygons() {
         assert!(read("<a><b/></a>").is_err());
+        assert!(read("").is_err());
+    }
+
+    #[test]
+    fn a_damaged_file_never_panics() {
+        crate::loaders::damage::assert_robust("CityGML", GML.as_bytes(), |bytes| {
+            let _ = read(&String::from_utf8_lossy(bytes));
+        });
     }
 }

@@ -51,6 +51,7 @@ fn read(data: &[u8], stem: &str, max: usize) -> Result<(Vec<Layer>, Vec<(String,
     let mut total = 0u64;
     let mut empty = 0u64;
     let mut colored = false;
+    let mut short = false;
     while let Some(first) = lines.next() {
         let header: Vec<Vec<f64>> = std::iter::once(first).chain(lines.by_ref().take(9)).map(numbers).collect();
         let size = |k: usize| header.get(k).and_then(|v| (v.len() == 1).then(|| v[0])).filter(|v| *v >= 0.0 && v.fract() == 0.0);
@@ -71,7 +72,10 @@ fn read(data: &[u8], stem: &str, max: usize) -> Result<(Vec<Layer>, Vec<(String,
         let base = SCAN_COLORS[n as usize % SCAN_COLORS.len()];
         let layer = cloud.layer(n, || Layer { name: format!("Scan {}", n + 1), color: base, ..Layer::default() });
         for _ in 0..(columns * rows) as u64 {
-            let Some(line) = lines.next() else { break };
+            let Some(line) = lines.next() else {
+                short = true;
+                break;
+            };
             if !cloud.keep() {
                 total += 1;
                 continue;
@@ -97,10 +101,16 @@ fn read(data: &[u8], stem: &str, max: usize) -> Result<(Vec<Layer>, Vec<(String,
     if scans == 0 {
         return Err("empty file".into());
     }
+    if cloud.kept() == 0 {
+        return Err("no points".into());
+    }
     let mut info = cloud.info("PTX", total);
     info.insert(0, ("Scans".into(), scans.to_string()));
     if empty > 0 {
         info.push(("Points without a return (left out)".into(), empty.to_string()));
+    }
+    if short {
+        info.push(("File".into(), "ends before the last point of its last scan".into()));
     }
     info.push(("Point colours".into(), if colored { "RGB" } else { "Intensity" }.into()));
     let mut layers = cloud.into_layers(true);
@@ -152,5 +162,32 @@ mod tests {
         assert!(layers.iter().map(Layer::vertex_count).sum::<usize>() <= 4);
         assert!(info.iter().any(|(k, _)| k == "Points shown"));
         assert!(read(b"hello world\n", "s", 10).is_err());
+        assert!(read(b"", "s", 10).unwrap_err().contains("empty"));
+    }
+
+    /// The header of a scan of `points` rows that stays where it is.
+    fn head(points: usize) -> String {
+        format!("1\n{points}\n0 0 0\n1 0 0\n0 1 0\n0 0 1\n1 0 0 0\n0 1 0 0\n0 0 1 0\n0 0 0 1\n")
+    }
+
+    #[test]
+    fn scans_of_no_point_of_one_and_cut_short() {
+        assert!(read((head(0)).as_bytes(), "s", 10).unwrap_err().contains("no points"));
+        // two directions without a return
+        assert!(read((head(2) + "0 0 0 0.5\n0 0 0 0.5\n").as_bytes(), "s", 10).unwrap_err().contains("no points"));
+        let one = read((head(1) + "1 2 3 0.5\n").as_bytes(), "s", 10).unwrap();
+        assert_eq!(one.0[0].positions, [1.0, 2.0, 3.0]);
+        assert!(!one.1.iter().any(|(k, _)| k == "File"));
+        let cut = read((head(5) + "1 2 3 0.5\n4 5 6 0.5").as_bytes(), "s", 10).unwrap();
+        assert_eq!(cut.0[0].vertex_count(), 2);
+        assert!(cut.1.iter().any(|(k, v)| k == "File" && v.contains("ends before")));
+        assert!(read(b"1\n5\n0 0 0\n", "s", 10).unwrap_err().contains("incomplete header"));
+    }
+
+    #[test]
+    fn a_damaged_file_never_panics() {
+        crate::loaders::damage::assert_robust("PTX", PTX.as_bytes(), |bytes| {
+            let _ = read(bytes, "s", 100);
+        });
     }
 }

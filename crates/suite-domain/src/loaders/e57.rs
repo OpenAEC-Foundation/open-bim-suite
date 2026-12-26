@@ -49,6 +49,9 @@ impl Loader for E57Loader {
             Source::Bytes { data, .. } => read(::e57::E57Reader::new(std::io::Cursor::new(data.as_slice())).map_err(error)?, MAX_POINTS),
         }
         .map_err(error)?;
+        if layers.iter().all(|l| l.positions.is_empty()) {
+            return Err(format!("{}: no points", source.name()));
+        }
         progress.set(Phase::Convert);
         Ok(Loaded { structural: Vec::new(), origin: None, layers, views: Vec::new(), project: ProjectData { info, ..ProjectData::default() } })
     }

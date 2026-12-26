@@ -5,6 +5,7 @@
 use openaec_ui::design::widgets::Tone;
 use openaec_ui::Language;
 use serde::{Deserialize, Serialize};
+use std::sync::{Arc, Mutex, Weak};
 
 /// What FM keeps while the app runs: the register, the fields of the pane and what is shown.
 #[derive(Debug, Default)]
@@ -26,6 +27,30 @@ pub struct Fm {
     pub note: Option<(Tone, String)>,
     /// The language the pane and its notes speak (the shell sets it).
     pub lang: Language,
+    /// Whether the register may differ from the one the history last saw.
+    pub touched: bool,
+    /// What FM read from the model shown, kept while that model is shown.
+    pub seen: Mutex<Option<(Weak<crate::model::Model>, Arc<Seen>)>>,
+}
+
+/// What FM reads from a model: every element's properties are read for it, so it is kept.
+#[derive(Debug, Default)]
+pub struct Seen {
+    /// Per kind of asset its elements.
+    pub assets: Vec<(String, Vec<u64>)>,
+    /// The element of each lasting key.
+    pub keys: std::collections::HashMap<String, u64>,
+}
+
+/// The register at one step of the history. A step that left it as it was shares it with the
+/// step before, and is then not compared reading by reading.
+#[derive(Debug, Clone, Default)]
+pub struct KeptRegister(pub Arc<Register>);
+
+impl PartialEq for KeptRegister {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0) || self.0 == other.0
+    }
 }
 
 /// A change in the FM pane.
