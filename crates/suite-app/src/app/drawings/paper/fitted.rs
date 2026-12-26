@@ -264,6 +264,8 @@ impl PaperDrawing {
             let blue = |color: Color| if picked { Color { a: color.a, ..PICKED } } else { color };
             if placed.rules.hatched {
                 crate::app::hatch::draw_fills(pen, cut, crop, &|q| Some(fit.point(self.to_paper(i, q))), per_metre, (fit.scale / 1000.0) as f32, None);
+            } else {
+                crate::app::hatch::draw_set_apart(pen, cut, crop, &|q| Some(fit.point(self.to_paper(i, q))), (fit.scale / 1000.0) as f32, None);
             }
             let mut lines = |segments: &[[[f32; 2]; 2]], line: Line| {
                 let line = Line { color: blue(line.color), ..line };
@@ -287,6 +289,14 @@ impl PaperDrawing {
             for d in &placed.datums {
                 crate::app::marks::draw_datum_lines(pen, &self.datum_line(&fit, i, d), &d.name, d.level.is_some(), d.bare, (fit.scale / 1000.0) as f32, &placed.rules.grid, ink, Color::WHITE, crate::app::marks::GridMark::default());
             }
+        }
+        // what is drawn on the views: a mask covers what the model shows there
+        let (paper, _) = self.colours();
+        for (i, placed) in self.placed.iter().enumerate().take(self.sheet.views.len()) {
+            let ink = if self.is_picked(SheetPick::View(i)) { PICKED } else { ink };
+            let to = |q: [f64; 2]| Some(fit.point(self.to_paper(i, q)));
+            crate::app::marks::draw_shape_fills(pen, &placed.lines, &placed.shapes, ink, paper, &to);
+            crate::app::marks::draw_detail_lines(pen, &placed.lines, &placed.shapes, &placed.pens, placed.marks_crop, ink, &to, (fit.scale / 1000.0) as f32);
         }
     }
 }

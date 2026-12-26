@@ -6,6 +6,8 @@
 //! Metres in the model's frame, Z up; a drawing is in its own plane (x, y), metres.
 
 pub mod parallel;
+#[cfg(test)]
+mod properties;
 
 use std::collections::HashMap;
 
@@ -203,9 +205,11 @@ impl<S> Cut<S> {
             let from = voids.partition_point(|v| v.0[0] < b.0[0] - small - EDGE);
             voids[from..].iter().take_while(|v| v.0[0] <= b.0[0] + EDGE).any(|v| within(b, &(v.0.map(|x| x - EDGE), v.1.map(|x| x + EDGE))))
         };
+        let boxes: Vec<Segment> = solids.iter().map(|((lo, hi), _)| [*lo, *hi]).collect();
+        let near = Near::within(boxes.iter());
         let in_solid = |s: &Segment| {
             let m = [(s[0][0] + s[1][0]) / 2.0, (s[0][1] + s[1][1]) / 2.0];
-            solids.iter().any(|(b, ring)| within(&(m, m), b) && ring.iter().zip(ring.iter().cycle().skip(1)).filter(|(p, q)| (p[1] > m[1]) != (q[1] > m[1]) && m[0] < p[0] + (q[0] - p[0]) * (m[1] - p[1]) / (q[1] - p[1])).count() % 2 == 1)
+            near.to(&[m, m]).into_iter().map(|k| &solids[k]).any(|(b, ring)| within(&(m, m), b) && ring.iter().zip(ring.iter().cycle().skip(1)).filter(|(p, q)| (p[1] > m[1]) != (q[1] > m[1]) && m[0] < p[0] + (q[0] - p[0]) * (m[1] - p[1]) / (q[1] - p[1])).count() % 2 == 1)
         };
         for fill in &mut self.fills {
             fill.loops.retain(|r| !in_void(&bounds(r)));
@@ -528,13 +532,19 @@ fn part_faint<S>(cut: &mut Cut<S>, scene: &Scene, shown: Shown, map: impl Fn([f3
     cut.faint_segments = apart(&mut cut.segments, &faint_cuts, &plain_cuts);
     cut.faint_below = apart(&mut cut.below, &faint_edges, &plain_edges);
     cut.faint_hidden = apart(&mut cut.hidden, &faint_edges, &plain_edges);
+    // the first vertex of each element cut
+    let cut_ones: std::collections::HashSet<(usize, u64)> = cut.fills.iter().filter_map(|f| Some((f.layer, f.element?))).collect();
+    let mut firsts: HashMap<(usize, u64), u32> = HashMap::new();
+    for (l, layer) in scene.layers.iter().enumerate() {
+        for &(id, first, _) in layer.elements.iter().filter(|e| cut_ones.contains(&(l, e.0))) {
+            if let Some(v) = layer.indices.get(first as usize) {
+                firsts.entry((l, id)).or_insert(*v);
+            }
+        }
+    }
     for fill in &mut cut.fills {
         // by the first vertex of the element
-        let first = fill.element.and_then(|id| {
-            let layer = scene.layers.get(fill.layer)?;
-            let &(_, first, _) = layer.elements.iter().find(|e| e.0 == id)?;
-            layer.indices.get(first as usize).copied()
-        });
+        let first = fill.element.and_then(|id| firsts.get(&(fill.layer, id)).copied());
         fill.faint = first.is_some_and(|v| faint(fill.layer, v));
     }
 }
@@ -580,6 +590,31 @@ pub fn chained(segments: &[Segment]) -> Vec<Vec<[f32; 2]>> {
     runs
 }
 
+/// Gives `each` the squares, `side` metres wide, that a segment passes through or comes within
+/// `margin` of. Only those, not all of the rectangle round it: what stands askew on the axes would
+/// be filed far and wide. False, with nothing given, for one that passes too many to go through.
+fn passes(s: &Segment, side: f64, margin: f64, mut each: impl FnMut((i32, i32))) -> bool {
+    let [a, b] = s.map(|p| p.map(f64::from));
+    // along x as far as it reaches
+    let (a, b) = if a[0] <= b[0] { (a, b) } else { (b, a) };
+    let cell = |v: f64| (v / side).floor() as i32;
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    // (a place that is no number, or beyond all measure, as well)
+    let measured = dx / side < 2000.0 && dy.abs() / side < 2000.0 && a.iter().chain(&b).all(|v| v.abs() / side < 1e9);
+    if !measured {
+        return false;
+    }
+    for x in cell(a[0] - margin)..=cell(b[0] + margin) {
+        // its part in this column, a margin wider at either side
+        let at = |edge: i32, by: f64| if dx > 0.0 { ((edge as f64 * side + by - a[0]) / dx).clamp(0.0, 1.0) } else { f64::from(by > 0.0) };
+        let (p, q) = (a[1] + at(x, -margin) * dy, a[1] + at(x + 1, margin) * dy);
+        for y in cell(p.min(q) - margin)..=cell(p.max(q) + margin) {
+            each((x, y));
+        }
+    }
+    true
+}
+
 /// Lines by the square metre they pass through, to find the ones a line lies on.
 #[derive(Default)]
 struct Lines {
@@ -593,17 +628,9 @@ impl Lines {
     const NEAR: f32 = 0.01;
 
     fn add(&mut self, s: Segment) {
-        let cell = |v: f32| v.floor() as i32;
-        let (x0, x1) = (cell(s[0][0].min(s[1][0]) - Self::NEAR), cell(s[0][0].max(s[1][0]) + Self::NEAR));
-        let (y0, y1) = (cell(s[0][1].min(s[1][1]) - Self::NEAR), cell(s[0][1].max(s[1][1]) + Self::NEAR));
-        if (x1 - x0 + 1) as i64 * (y1 - y0 + 1) as i64 > 64 {
+        // (a hair wider than what is near, for the rounding)
+        if !passes(&s, 1.0, f64::from(Self::NEAR) * 1.1, |cell| self.cells.entry(cell).or_default().push(s)) {
             self.long.push(s);
-            return;
-        }
-        for x in x0..=x1 {
-            for y in y0..=y1 {
-                self.cells.entry((x, y)).or_default().push(s);
-            }
         }
     }
 
@@ -707,6 +734,56 @@ impl std::hash::Hasher for Mix {
     }
 }
 
+/// What the faces round an edge are to each other, whichever way round the file gives each of
+/// them: a normal is taken as if its triangle ran along the edge one way, so of two triangles
+/// that go on in one plane the two are opposite, and of two that lie on each other alike.
+#[derive(Clone, Copy, Default)]
+struct Meeting {
+    /// The normal of the first face.
+    first: [f32; 3],
+    faces: u32,
+    seen: u8,
+}
+
+impl Meeting {
+    /// Two faces meet in a crease.
+    const SHARP: u8 = 1;
+    /// A face goes on in the plane of the first, on the other side of the edge.
+    const GOES_ON: u8 = 2;
+    /// Two faces lie on one side of the edge as it is drawn: a body turns away there.
+    const ONE_SIDE: u8 = 4;
+    /// And two on either side of it.
+    const BOTH_SIDES: u8 = 8;
+
+    fn add(&mut self, n: [f32; 3], crease: f32) {
+        self.faces += 1;
+        if self.faces == 1 {
+            self.first = n;
+            return;
+        }
+        let alike = self.first[0] * n[0] + self.first[1] * n[1] + self.first[2] * n[2];
+        if alike.abs() < crease {
+            self.seen |= Self::SHARP;
+        } else if alike < 0.0 {
+            self.seen |= Self::GOES_ON;
+        }
+        // a face seen edge on (a vertical wall) is on neither side
+        let across = self.first[2] * n[2];
+        if across > SIDE * SIDE {
+            self.seen |= Self::ONE_SIDE;
+        } else if across < -SIDE * SIDE {
+            self.seen |= Self::BOTH_SIDES;
+        }
+    }
+
+    /// Whether it is drawn: the border of a face (given once or more), a crease, or the outline
+    /// of a rounded body that has no crease.
+    fn is_edge(self) -> bool {
+        let is = |what: u8| self.seen & what != 0;
+        self.faces > 0 && (is(Self::SHARP) || !is(Self::GOES_ON) || is(Self::ONE_SIDE) && !is(Self::BOTH_SIDES))
+    }
+}
+
 /// [`feature_edges`] of all triangles shown and, with `apart` and where the view draws elements
 /// faint, of the faint ones alone and of the others alone (else those two are empty): found in
 /// one walk over the triangles, each edge keeping what it is among each of the three.
@@ -715,10 +792,8 @@ fn feature_edges_apart(scene: &Scene, shown: Shown, map: impl Fn([f32; 3]) -> [f
     let key = |p: [f32; 3]| p.map(|v| (v * 1e4).round() as i64);
     let crease = CREASE_DEGREES.to_radians().cos();
     let faint = shown.faint.filter(|_| apart);
-    // per edge its ends and, among all faces, the faint ones and the others: the normal of its
-    // first face, how many faces, a crease seen, a silhouette seen (its two faces turned one
-    // towards the viewer and one away: the outline of a rounded body that has no crease)
-    type Among = ([f32; 3], u32, bool, bool);
+    // per edge its ends and, among all faces, the faint ones and the others: what the faces on it are
+    type Edge = ([f32; 3], [f32; 3], [Meeting; 3]);
     // a large model is walked by several threads, each keeping the edges of its own share
     let shares: Vec<u64> = (0..if scene.triangle_count() > 20_000 { 8 } else { 1 }).collect();
     let share_of = |(a, b): &([i64; 3], [i64; 3])| {
@@ -727,7 +802,7 @@ fn feature_edges_apart(scene: &Scene, shown: Shown, map: impl Fn([f32; 3]) -> [f
         (mix.0 >> 32) % shares.len() as u64
     };
     let walk = |share: u64| {
-    let mut edges: HashMap<([i64; 3], [i64; 3]), ([f32; 3], [f32; 3], [Among; 3]), std::hash::BuildHasherDefault<Mix>> = HashMap::default();
+    let mut edges: HashMap<([i64; 3], [i64; 3]), Edge, std::hash::BuildHasherDefault<Mix>> = HashMap::default();
     for (i, layer) in scene.layers.iter().enumerate().filter(|(i, l)| !l.points && shown.on(*i)) {
         let p = layer.positions;
         let corner = |k: u32| p.get(k as usize * 3..k as usize * 3 + 3).map(|v| [v[0], v[1], v[2]]);
@@ -756,24 +831,13 @@ fn feature_edges_apart(scene: &Scene, shown: Shown, map: impl Fn([f32; 3]) -> [f
             let n = n.map(|x| x / len);
             // which of the two it is a face of besides all
             let own = faint.map(|faint| if faint(i, t[0]) { 1 } else { 2 });
-            for k in (0..3).filter(|k| mine[*k]) {
+            // (a side whose ends fall together is no edge: its key would gather unlike ones)
+            for k in (0..3).filter(|k| mine[*k] && ids[*k].0 != ids[*k].1) {
                 let (a, b) = (c[k], c[(k + 1) % 3]);
-                let entry = edges.entry(ids[k]).or_insert((a, b, [([0.0; 3], 0, false, false); 3]));
+                let along = keys[k] == ids[k].0;
+                let entry = edges.entry(ids[k]).or_insert((a, b, [Meeting::default(); 3]));
                 for among in std::iter::once(0).chain(own) {
-                    let state = &mut entry.2[among];
-                    state.1 += 1;
-                    if state.1 == 1 {
-                        state.0 = n;
-                    } else {
-                        if state.0[0] * n[0] + state.0[1] * n[1] + state.0[2] * n[2] < crease {
-                            state.2 = true;
-                        }
-                        // one face toward the viewer (its normal against the depth), the other
-                        // away; a face seen edge on (a vertical wall) is neither
-                        if state.0[2] * n[2] < -SIDE * SIDE {
-                            state.3 = true;
-                        }
-                    }
+                    entry.2[among].add(if along { n } else { n.map(|x| -x) }, crease);
                 }
             }
         }
@@ -794,12 +858,8 @@ fn feature_edges_apart(scene: &Scene, shown: Shown, map: impl Fn([f32; 3]) -> [f
             continue;
         }
         let at = |t: f32| [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]), a[2] + t * (b[2] - a[2])];
-        for (k, (_, faces, sharp, silhouette)) in among.into_iter().enumerate() {
-            // an edge of one face, of faces that meet in a crease, or where two faces turn from
-            // facing the viewer to facing away
-            if faces == 1 || faces > 1 && sharp || faces == 2 && silhouette {
-                out[k].push([at(t0), at(t1)]);
-            }
+        for (k, _) in among.iter().enumerate().filter(|(_, round)| round.is_edge()) {
+            out[k].push([at(t0), at(t1)]);
         }
     }
     out
@@ -1456,48 +1516,59 @@ fn lies_on(e: &Segment, f: &Segment) -> Option<(f32, f32)> {
     ((to - from) * length > MEET).then_some((from, to))
 }
 
-/// Segments by the half metre squares they pass through, to find the ones near a segment.
+/// Segments, or rectangles, by the half metre squares they lie in, to find the ones near a segment.
+#[derive(Default)]
 struct Near {
     cells: HashMap<(i32, i32), Vec<usize>>,
-    /// The ones too long to file under every square they pass.
+    /// The ones too large to file under every square they lie in.
     long: Vec<usize>,
 }
 
 impl Near {
-    fn squares(s: &Segment) -> ((i32, i32), (i32, i32)) {
-        let cell = |v: f32| (v * 2.0).floor() as i32;
-        ((cell(s[0][0].min(s[1][0]) - MEET), cell(s[0][1].min(s[1][1]) - MEET)), (cell(s[0][0].max(s[1][0]) + MEET), cell(s[0][1].max(s[1][1]) + MEET)))
+    /// How wide a square is (metres).
+    const SIDE: f64 = 0.5;
+    /// A rectangle in more squares than this is looked at for every segment.
+    const MOST: i64 = 4096;
+
+    /// (a hair wider than what meets, for the rounding)
+    fn passed(s: &Segment, each: impl FnMut((i32, i32))) -> bool {
+        passes(s, Self::SIDE, f64::from(MEET) * 1.1, each)
     }
 
     fn of<'a>(segments: impl Iterator<Item = &'a Segment>) -> Self {
-        let mut near = Near { cells: HashMap::new(), long: Vec::new() };
+        let mut near = Near::default();
         for (i, s) in segments.enumerate() {
-            let ((x0, y0), (x1, y1)) = Self::squares(s);
-            if (x1 - x0 + 1) as i64 * (y1 - y0 + 1) as i64 > 256 {
+            if !Self::passed(s, |cell| near.cells.entry(cell).or_default().push(i)) {
+                near.long.push(i);
+            }
+        }
+        near
+    }
+
+    /// Those of rectangles, each from its lower left to its upper right.
+    fn within<'a>(rectangles: impl Iterator<Item = &'a Segment>) -> Self {
+        let mut near = Near::default();
+        let cell = |v: f32| (f64::from(v) / Self::SIDE).floor() as i64;
+        for (i, [lo, hi]) in rectangles.enumerate() {
+            let [(x0, x1), (y0, y1)] = [0, 1].map(|k| (cell(lo[k] - MEET), cell(hi[k] + MEET)));
+            if (x1.saturating_sub(x0)).saturating_add(1).saturating_mul(y1.saturating_sub(y0).saturating_add(1)) > Self::MOST {
                 near.long.push(i);
                 continue;
             }
             for x in x0..=x1 {
                 for y in y0..=y1 {
-                    near.cells.entry((x, y)).or_default().push(i);
+                    near.cells.entry((x as i32, y as i32)).or_default().push(i);
                 }
             }
         }
         near
     }
 
-    /// The segments that may lie on `s`, each once.
+    /// The ones that may lie on `s`, each once.
     fn to(&self, s: &Segment) -> Vec<usize> {
-        let ((x0, y0), (x1, y1)) = Self::squares(s);
         let mut found = self.long.clone();
-        if (x1 - x0 + 1) as i64 * (y1 - y0 + 1) as i64 > 4096 {
+        if !Self::passed(s, |cell| found.extend(self.cells.get(&cell).into_iter().flatten())) {
             found.extend(self.cells.values().flatten());
-        } else {
-            for x in x0..=x1 {
-                for y in y0..=y1 {
-                    found.extend(self.cells.get(&(x, y)).into_iter().flatten());
-                }
-            }
         }
         found.sort_unstable();
         found.dedup();
@@ -1530,7 +1601,7 @@ fn drop_inside<S>(cut: &mut Cut<S>, same: &dyn Fn(usize, usize) -> bool) {
             f.loops.iter().flatten().fold([[f32::INFINITY; 2], [f32::NEG_INFINITY; 2]], |[lo, hi], p| [[lo[0].min(p[0]), lo[1].min(p[1])], [hi[0].max(p[0]), hi[1].max(p[1])]])
         })
         .collect();
-    let near = Near::of(bounds.iter());
+    let near = Near::within(bounds.iter());
     let at = |s: &Segment, t: f32| [s[0][0] + t * (s[1][0] - s[0][0]), s[0][1] + t * (s[1][1] - s[0][1])];
     let mut gone: Vec<Segment> = Vec::new();
     for (i, fill) in cut.fills.iter().enumerate() {
@@ -1699,38 +1770,86 @@ impl Faces {
     }
 }
 
-/// The closed outlines the segments make end to end; segments that close nothing are left out.
+/// The closed outlines the segments make end to end, each going over a point once; segments that
+/// close nothing are left out.
 fn outlines(segments: &[Segment]) -> Vec<Vec<[f32; 2]>> {
-    let key = |p: [f32; 2]| ((p[0] / WELD).round() as i64, (p[1] / WELD).round() as i64);
-    let mut at: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
-    for (i, s) in segments.iter().enumerate() {
-        at.entry(key(s[0])).or_default().push(i);
-        at.entry(key(s[1])).or_default().push(i);
+    // the ends as points, those that are one point under one number
+    let mut points: HashMap<(i64, i64), (usize, [f32; 2])> = HashMap::new();
+    let mut count = 0;
+    let mut number = |p: [f32; 2]| {
+        let (x, y) = ((p[0] / WELD).round() as i64, (p[1] / WELD).round() as i64);
+        if let Some((n, _)) = points.get(&(x, y)) {
+            return *n;
+        }
+        // rounding may part two points a hair from each other: a point beside it is it as well
+        let beside = (0..9).filter(|k| *k != 4).filter_map(|k| points.get(&(x + k % 3 - 1, y + k / 3 - 1)));
+        let same = beside.filter(|(_, q)| (p[0] - q[0]).hypot(p[1] - q[1]) <= WELD).map(|(n, _)| *n).min();
+        let n = same.unwrap_or_else(|| {
+            count += 1;
+            count - 1
+        });
+        points.insert((x, y), (n, p));
+        n
+    };
+    let ends: Vec<[usize; 2]> = segments.iter().map(|s| s.map(&mut number)).collect();
+    // the segments at each point, and how many of those have been looked at
+    let mut at: Vec<(Vec<usize>, usize)> = vec![Default::default(); count];
+    for (i, [a, b]) in ends.iter().enumerate().filter(|(_, [a, b])| a != b) {
+        at[*a].0.push(i);
+        at[*b].0.push(i);
     }
     let mut used = vec![false; segments.len()];
+    // a body whose every face is given twice (to be seen from both sides) has one outline, not
+    // two that would make a hole of each other; a side two bodies share is there twice as well,
+    // but then not all of them are
+    let mut times: HashMap<[usize; 2], u32> = HashMap::new();
+    let pair = |[a, b]: [usize; 2]| [a.min(b), a.max(b)];
+    ends.iter().for_each(|e| *times.entry(pair(*e)).or_default() += 1);
+    if times.values().all(|n| n % 2 == 0) {
+        for (i, e) in ends.iter().enumerate() {
+            used[i] = times.remove(&pair(*e)).is_none();
+        }
+    }
     let mut loops = Vec::new();
+    // the points walked over that no outline has taken yet, and where each of them is among those
+    let mut path: Vec<(usize, [f32; 2])> = Vec::new();
+    let mut place: Vec<Option<usize>> = vec![None; count];
     for first in 0..segments.len() {
-        if used[first] {
+        if used[first] || ends[first][0] == ends[first][1] {
             continue;
         }
-        used[first] = true;
-        let (start, mut end) = (key(segments[first][0]), segments[first][1]);
-        let mut points = vec![segments[first][0]];
-        let closed = loop {
-            if key(end) == start {
-                break true;
+        path.push((ends[first][0], segments[first][0]));
+        place[ends[first][0]] = Some(0);
+        while let Some(&(here, _)) = path.last() {
+            let (of, looked) = &mut at[here];
+            while of.get(*looked).is_some_and(|i| used[*i]) {
+                *looked += 1;
             }
-            points.push(end);
-            let Some(next) = at.get(&key(end)).and_then(|l| l.iter().copied().find(|&i| !used[i])) else { break false };
+            let Some(&next) = of.get(*looked) else {
+                // nothing goes on from here: the way to it is of no outline (a loose sheet on a
+                // body), and the walk goes on where it left one
+                place[here] = None;
+                path.pop();
+                continue;
+            };
             used[next] = true;
-            end = if key(segments[next][0]) == key(end) { segments[next][1] } else { segments[next][0] };
-        };
-        let area: f32 = (0..points.len()).map(|k| {
-            let (a, b) = (points[k], points[(k + 1) % points.len()]);
-            a[0] * b[1] - b[0] * a[1]
-        }).sum();
-        if closed && points.len() >= 3 && area.abs() / 2.0 > SLIVER {
-            loops.push(points);
+            let to = usize::from(ends[next][0] == here);
+            let (there, point) = (ends[next][to], segments[next][to]);
+            let Some(start) = place[there] else {
+                place[there] = Some(path.len());
+                path.push((there, point));
+                continue;
+            };
+            // back at a point walked over: what lies between is an outline
+            let ring: Vec<[f32; 2]> = path[start..].iter().map(|p| p.1).collect();
+            path.drain(start + 1..).for_each(|(n, _)| place[n] = None);
+            // (measured from its first corner: far from the origin the products are too large to
+            // tell a small face from none)
+            let from = |p: [f32; 2]| [p[0] - ring[0][0], p[1] - ring[0][1]];
+            let area: f32 = ring.iter().zip(ring.iter().cycle().skip(1)).map(|(a, b)| (from(*a), from(*b))).map(|(a, b)| a[0] * b[1] - b[0] * a[1]).sum();
+            if ring.len() >= 3 && area.abs() / 2.0 > SLIVER {
+                loops.push(ring);
+            }
         }
     }
     loops

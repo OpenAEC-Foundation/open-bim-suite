@@ -54,6 +54,7 @@ impl App {
         Some(PaperDrawing {
             zoom: self.sheet_zoom,
             pan: self.sheet_pan,
+            keys: LayerKeys { made: crate::drawing::Stamp::new(), ..LayerKeys::default() },
             block: crate::title_block::title_block(&self.document, sheet, &self.house),
             typing: self.title_typing.as_ref().filter(|(at, ..)| **at == *path).map(|(_, field, _)| *field),
             sheet: sheet.clone(),
@@ -103,16 +104,39 @@ impl App {
         }
         let path = self.active_doc_sheet.as_ref()?;
         self.document.sheet(path)?;
-        let mut drawing = self.paper_drawing(p, l)?;
-        // what the agents still have to place
+        let drawing = self.sheet_shown(path, p, l)?;
+        let agents = self.crew_overlay().map(|o| canvas_widget(o).width(Fill).height(Fill));
+        Some(iced::widget::stack![paper_canvas(drawing, p, Some(l).filter(|_| !self.crew.films_view()))].push(agents).into())
+    }
+
+    /// The sheet of the tab as it is drawn now: the drawing of the frame before when the sheet
+    /// was only moved or zoomed since, else gathered from the document.
+    pub fn sheet_shown(&self, path: &str, p: Palette, l: Language) -> Option<Arc<PaperDrawing>> {
         if self.crew.busy() {
+            let mut drawing = self.paper_drawing(p, l)?;
+            // what the agents still have to place
             let there: Vec<bool> = (0..drawing.placed.len()).map(|i| self.crew.placed_shown(path, i)).collect();
             let (mut a, mut b) = (there.iter(), there.iter());
             drawing.placed.retain(|_| a.next().copied().unwrap_or(true));
             drawing.sheet.views.retain(|_| b.next().copied().unwrap_or(true));
+            return Some(Arc::new(drawing));
         }
-        let agents = self.crew_overlay().map(|o| canvas_widget(o).width(Fill).height(Fill));
-        Some(iced::widget::stack![paper_canvas(drawing, p, Some(l).filter(|_| !self.crew.films_view()))].push(agents).into())
+        let kept = self.sheet_kept.take(l).filter(|d| {
+            *d.key == *path && d.palette == p && self.document.sheet(path) == Some(&d.sheet)
+                && d.placed.iter().all(|v| v.cut.as_ref().is_none_or(|cut| self.cuts.get(&*v.plan).is_some_and(|now| Arc::ptr_eq(cut, now))))
+        });
+        let kept = kept.and_then(|mut drawing| {
+            // (the frame before is gone; were it not, the sheet is gathered anew)
+            let shown = Arc::get_mut(&mut drawing)?;
+            (shown.zoom, shown.pan) = (self.sheet_zoom, self.sheet_pan);
+            Some(drawing)
+        });
+        let drawing = match kept {
+            Some(drawing) => drawing,
+            None => Arc::new(self.paper_drawing(p, l)?),
+        };
+        self.sheet_kept.keep(drawing.clone(), l);
+        Some(drawing)
     }
 
     /// The booklet's tab: every sheet of the document under the one before, each with its title
@@ -129,7 +153,7 @@ impl App {
                 let paper = drawing.sheet.paper;
                 let width = f64::from(size.width - 24.0).max(200.0);
                 let height = ((width - 2.0 * f64::from(MARGIN)) * paper[1] / paper[0] + 2.0 * f64::from(MARGIN)) as f32;
-                Some(container(paper_canvas(drawing, p, None)).height(height).width(Fill).into())
+                Some(container(paper_canvas(Arc::new(drawing), p, None)).height(height).width(Fill).into())
             });
             scrollable(column(pages).spacing(12).padding([12, 0])).height(Fill).width(Fill).into()
         })

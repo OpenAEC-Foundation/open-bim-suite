@@ -197,7 +197,7 @@ impl Triangles {
 
     fn circle(&self, at: Point, radius: f32) -> impl Iterator<Item = Vector> + use<> {
         let _ = at;
-        let steps = ((radius * 12.0).sqrt().ceil()).clamp(8.0, 96.0) as usize;
+        let steps = ((radius * 12.0).sqrt().ceil()).clamp(8.0, 1024.0) as usize;
         (0..steps).map(move |k| {
             let (sin, cos) = (std::f32::consts::TAU * k as f32 / steps as f32).sin_cos();
             Vector::new(cos, sin)

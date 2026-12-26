@@ -264,7 +264,10 @@ impl App {
     /// Cuts a view again that was cut, through its layers as they are now.
     pub(crate) fn cut_again(&mut self, path: &str) {
         if self.document.plan(path).is_some_and(|p| p.kind.structural()) { self.tag_plans(); }
-        self.cut_epoch += 1;
+        // (what is being cut of the other views stays good)
+        if self.cutting.contains(path) {
+            self.cut_stale.insert(path.to_string());
+        }
         if self.cuts.remove(path).is_some() {
             self.cut_view(path);
         }

@@ -249,6 +249,8 @@ pub struct App {
     pub active_doc_sheet: Option<String>,
     pub sheet_zoom: f64,
     pub sheet_pan: [f64; 2],
+    /// The sheet as its tab drew it last.
+    pub sheet_kept: paper::KeptSheet,
     /// The cut of every floor plan placed on a sheet, by the plan's path.
     pub cuts: std::collections::HashMap<String, Arc<crate::drawing::Cut>>,
     /// What the colour scheme of each floor plan last coloured, a row to a value.
@@ -481,6 +483,8 @@ pub struct App {
     pub cut_queue: std::collections::VecDeque<String>,
     pub cutting: std::collections::HashSet<String>,
     pub cut_epoch: u64,
+    /// The views being cut that changed since by themselves: they alone are cut again.
+    pub cut_stale: std::collections::HashSet<String>,
     /// Measurements shown in the viewport (made through remote control).
     pub measurements: Vec<crate::annotations::Measurement>,
     /// The remarks pinned in the 3D view (of the page around the viewer: `remarks`).
@@ -680,6 +684,7 @@ impl Default for App {
             active_doc_sheet: None,
             sheet_zoom: 1.0,
             sheet_pan: [0.; 2],
+            sheet_kept: Default::default(),
             cuts: Default::default(),
             scheme_rows: Default::default(),
             scheme_typing: None,
@@ -796,6 +801,7 @@ impl Default for App {
             cut_queue: Default::default(),
             cutting: Default::default(),
             cut_epoch: 0,
+            cut_stale: Default::default(),
             measurements: Vec::new(),
             remarks: Vec::new(),
             viewport_origin: (0.0, 0.0),

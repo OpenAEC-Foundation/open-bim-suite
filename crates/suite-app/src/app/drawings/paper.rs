@@ -85,14 +85,14 @@ pub struct Booklet {
 
 /// A sheet's canvas over the images of its views and its background; with `fit`, the button that
 /// fits the sheet in its tab.
-pub(crate) fn paper_canvas<'a>(mut drawing: PaperDrawing, p: Palette, fit: Option<Language>) -> Element<'a, Message> {
+pub(crate) fn paper_canvas<'a>(drawing: Arc<PaperDrawing>, p: Palette, fit: Option<Language>) -> Element<'a, Message> {
     {
         let mut images: Vec<_> = drawing.placed.iter().enumerate().flat_map(|(i, placed)| {
             let drawing = &drawing;
             placed.image.iter().chain(&placed.images).filter_map(move |image| image.placed(None, |q| drawing.to_paper(i, q)))
         }).collect();
         if drawing.sheet.background.is_some() {
-            if let Some(background) = drawing.block.logo.take() { images.insert(0, background); }
+            if let Some(background) = drawing.block.logo.clone() { images.insert(0, background); }
         }
         let fit_button = || -> Element<'a, Message> {
             match fit {
@@ -103,7 +103,6 @@ pub(crate) fn paper_canvas<'a>(mut drawing: PaperDrawing, p: Palette, fit: Optio
         let paper = drawing.sheet.paper;
         let (zoom, pan) = (drawing.zoom, drawing.pan);
         let typed = title_field(&drawing);
-        let drawing = std::rc::Rc::new(drawing);
         let under = crate::kept_canvas::moved(PaperUnder(drawing.clone()), None);
         let letters = crate::kept_canvas::moved(PaperLetters(drawing.clone()), None);
         let drawing = PaperTop(drawing);
@@ -239,9 +238,53 @@ pub enum Side {
     Top,
 }
 
+/// What the layers of a sheet's drawing are drawn for ([`crate::kept_canvas::Drawing::key`]),
+/// each worked out once: it goes over all there is to draw, and a sheet that is only moved or
+/// zoomed asks for it at every frame.
+#[derive(Default)]
+pub struct LayerKeys {
+    /// Which gathering of the sheet from the document this is.
+    pub made: crate::drawing::Stamp,
+    under: std::sync::OnceLock<u64>,
+    letters: std::sync::OnceLock<u64>,
+}
+
+/// The sheet as its tab drew it last, for the next frame where the sheet is only moved or zoomed
+/// ([`Message::NavigateSheet`]): a step of the wheel gathers nothing of its views again.
+#[derive(Default)]
+pub struct KeptSheet(std::sync::Mutex<(bool, Option<(Arc<PaperDrawing>, Language)>)>);
+
+impl KeptSheet {
+    fn state(&self) -> std::sync::MutexGuard<'_, (bool, Option<(Arc<PaperDrawing>, Language)>)> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Something else happened than a move or a zoom of the sheet: it is gathered anew.
+    pub fn forget(&self) {
+        *self.state() = (false, None);
+    }
+
+    /// The sheet was moved or zoomed.
+    pub fn moved(&self) {
+        self.state().0 = true;
+    }
+
+    fn keep(&self, drawing: Arc<PaperDrawing>, l: Language) {
+        *self.state() = (false, Some((drawing, l)));
+    }
+
+    /// The drawing kept, when since then the sheet was moved or zoomed and nothing else happened.
+    /// It is given once: who shows it keeps it again.
+    fn take(&self, l: Language) -> Option<Arc<PaperDrawing>> {
+        let (moved, kept) = std::mem::take(&mut *self.state());
+        kept.filter(|(_, of)| moved && *of == l).map(|(drawing, _)| drawing)
+    }
+}
+
 pub struct PaperDrawing {
     pub zoom: f64,
     pub pan: [f64; 2],
+    pub keys: LayerKeys,
     pub block: crate::title_block::TitleBlock,
     /// The field of its title block being typed into.
     pub typing: Option<bim_library::house::Field>,
@@ -337,7 +380,7 @@ pub struct PaperState {
 
 /// The sheet's canvas as its tab shows it: the one drawing for the layer kept under it and for
 /// the canvas over that.
-pub(crate) struct PaperTop(pub std::rc::Rc<PaperDrawing>);
+pub(crate) struct PaperTop(pub Arc<PaperDrawing>);
 
 impl canvas::Program<Message> for PaperTop {
     type State = PaperState;
@@ -356,9 +399,9 @@ impl canvas::Program<Message> for PaperTop {
 }
 
 /// What of a sheet takes time to draw and changes least: its paper, and its views' filled
-/// regions and cuts, hatched and in their lines. Kept under the sheet's canvas while the sheet
-/// is only moved or zoomed.
-pub(crate) struct PaperUnder(pub std::rc::Rc<PaperDrawing>);
+/// regions and cuts, hatched and in their lines, with what is drawn on them. Kept under the
+/// sheet's canvas while the sheet is only moved or zoomed.
+pub(crate) struct PaperUnder(pub Arc<PaperDrawing>);
 
 impl crate::kept_canvas::Drawing for PaperUnder {
     fn name(&self) -> &'static str {
@@ -366,14 +409,17 @@ impl crate::kept_canvas::Drawing for PaperUnder {
     }
 
     fn key(&self, _size: Size) -> u64 {
-        use std::fmt::Write as _;
-        let d = &self.0;
-        let mut rest = format!("{:?}{}{}{:?}{}", d.sheet.paper, d.palette.dark, d.paper_shows(), d.block.bounds, d.block.polygons.is_empty());
-        for (i, view) in d.sheet.views.iter().enumerate() {
-            let placed = d.placed.get(i);
-            let _ = write!(rest, "{}{:?}{:?}{:?}", d.is_picked(SheetPick::View(i)), view, d.middle(i), placed.map(|p| (&p.fills, p.cut.as_ref().map(|c| c.stamp.0), p.crop, &p.rules, &p.datums)));
-        }
-        crate::kept_canvas::key(&[], &rest)
+        *self.0.keys.under.get_or_init(|| {
+            use std::fmt::Write as _;
+            let d = &self.0;
+            let mut rest = format!("{:?}{}{}{:?}{}", d.sheet.paper, d.palette.dark, d.paper_shows(), d.block.bounds, d.block.polygons.is_empty());
+            for (i, view) in d.sheet.views.iter().enumerate() {
+                let placed = d.placed.get(i);
+                let _ = write!(rest, "{}{:?}{:?}{:?}", d.is_picked(SheetPick::View(i)), view, d.middle(i), placed.map(|p| (&p.fills, p.cut.as_ref().map(|c| c.stamp.0), p.crop, &p.rules, &p.datums)));
+                let _ = write!(rest, "{:?}", placed.map(|p| (&p.lines, &p.shapes, &p.pens, p.marks_crop)));
+            }
+            crate::kept_canvas::key(&[], &rest)
+        })
     }
 
     fn lie(&self, size: Size) -> Option<[f32; 3]> {
@@ -390,7 +436,7 @@ impl crate::kept_canvas::Drawing for PaperUnder {
 /// their dimensions, over its canvas. Their
 /// letters are drawn as shapes, which takes long: they are kept while the sheet is only moved or
 /// zoomed, or the pointer goes over it.
-pub(crate) struct PaperLetters(pub std::rc::Rc<PaperDrawing>);
+pub(crate) struct PaperLetters(pub Arc<PaperDrawing>);
 
 impl crate::kept_canvas::Drawing for PaperLetters {
     fn name(&self) -> &'static str {
@@ -398,6 +444,21 @@ impl crate::kept_canvas::Drawing for PaperLetters {
     }
 
     fn key(&self, _size: Size) -> u64 {
+        *self.0.keys.letters.get_or_init(|| self.said())
+    }
+
+    fn lie(&self, size: Size) -> Option<[f32; 3]> {
+        PaperUnder(self.0.clone()).lie(size)
+    }
+
+    fn draw(&self, pen: &mut dyn Pen, size: Size) {
+        self.letters(pen, size);
+    }
+}
+
+impl PaperLetters {
+    /// Everything its texts and figures say and where they stand on the paper, as a number.
+    fn said(&self) -> u64 {
         use std::fmt::Write as _;
         use std::hash::{Hash, Hasher};
         let d = &self.0;
@@ -418,11 +479,7 @@ impl crate::kept_canvas::Drawing for PaperLetters {
         said.finish() ^ crate::kept_canvas::key(&[], &rest)
     }
 
-    fn lie(&self, size: Size) -> Option<[f32; 3]> {
-        PaperUnder(self.0.clone()).lie(size)
-    }
-
-    fn draw(&self, pen: &mut dyn Pen, size: Size) {
+    fn letters(&self, pen: &mut dyn Pen, size: Size) {
         let d = &self.0;
         let fit = Fit::of(d.sheet.paper, size).navigated(size, d.zoom, d.pan);
         let (paper, ink) = d.colours();

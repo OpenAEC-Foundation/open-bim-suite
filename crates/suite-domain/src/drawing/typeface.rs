@@ -111,17 +111,41 @@ impl Face {
         }
     }
 
-    /// Distance from the baseline of the first line to the bottom of its canvas paragraph.
+    /// Distance from the baseline of the first line to the bottom of its canvas paragraph. It
+    /// grows with the size, so each wording is set once in a font and not at every frame a
+    /// drawing shows it.
     pub fn baseline_to_bottom(&self, content: &str, size: f32) -> f32 {
         use iced::advanced::text::Paragraph as _;
-        let defaults = canvas::Text::default();
-        let paragraph = iced::advanced::graphics::text::Paragraph::with_text(iced::advanced::Text {
-            content, bounds: Size::INFINITE, size: iced::Pixels(size),
-            line_height: defaults.line_height, font: self.font(), align_x: defaults.align_x,
-            align_y: alignment::Vertical::Bottom, shaping: defaults.shaping,
-            wrapping: iced::widget::text::Wrapping::None,
-        });
-        paragraph.buffer().layout_runs().next().map_or(0., |line| paragraph.min_bounds().height - line.line_y)
+        /// The size it is measured at (pixels).
+        const AT: f32 = 100.0;
+        /// More wordings than this are not kept.
+        const MOST: usize = 10_000;
+        thread_local! {
+            static KNOWN: std::cell::RefCell<HashMap<iced::Font, HashMap<String, f32>>> = std::cell::RefCell::default();
+        }
+        let font = self.font();
+        let measure = || {
+            let defaults = canvas::Text::default();
+            let paragraph = iced::advanced::graphics::text::Paragraph::with_text(iced::advanced::Text {
+                content, bounds: Size::INFINITE, size: iced::Pixels(AT),
+                line_height: defaults.line_height, font, align_x: defaults.align_x,
+                align_y: alignment::Vertical::Bottom, shaping: defaults.shaping,
+                wrapping: iced::widget::text::Wrapping::None,
+            });
+            paragraph.buffer().layout_runs().next().map_or(0., |line| paragraph.min_bounds().height - line.line_y) / AT
+        };
+        KNOWN.with_borrow_mut(|known| {
+            let known = known.entry(font).or_default();
+            if let Some(em) = known.get(content) {
+                return *em;
+            }
+            if known.len() >= MOST {
+                known.clear();
+            }
+            let em = measure();
+            known.insert(content.to_string(), em);
+            em
+        }) * size
     }
 
     /// How wide `text` is at a letter size of `size`: its widest line.
@@ -306,19 +330,33 @@ pub fn fill_text(frame: &mut Frame, text: canvas::Text) {
     }
 }
 
-/// [`fill_text`] for a `frame` that is not turned or scaled: nothing for a text of large letters
-/// far beside it ([`may_show`]).
+/// [`fill_text`] for a `frame` that is not turned or scaled: nothing for a text far beside it
+/// ([`may_show`]).
 pub fn fill_text_near(frame: &mut Frame, text: canvas::Text) {
     if may_show(frame, text.position, &text.content, text.size.0) {
         fill_text(frame, text);
     }
 }
 
-/// Whether a text at `at` may show in a `frame` that is not turned or scaled: always for one in
-/// ordinary letters, and for a larger one unless it lies far beside the frame. Zoomed in far most
-/// texts do, and each would be filled as shapes for nothing.
+/// Whether a text at `at` may show in a `frame` that is not turned or scaled: not when it lies far
+/// beside the frame. Zoomed in most texts do, and each would be set, or filled as shapes, for
+/// nothing.
 pub fn may_show(frame: &Frame, at: Point, wording: &str, size: f32) -> bool {
-    size <= LETTERS || comes_near(frame.size(), at, reach(wording, size))
+    comes_near(frame.size(), at, reach(wording, size))
+}
+
+/// Whether what lies between `points`, and as far as `reach` round them, comes within a frame's
+/// size of a `frame` that is not turned or scaled.
+pub fn near_frame(frame: &Frame, points: &[Point], reach: f32) -> bool {
+    between_near(frame.size(), points, reach)
+}
+
+fn between_near(size: iced::Size, points: &[Point], reach: f32) -> bool {
+    let near = |of: fn(&Point) -> f32, long: f32| {
+        let (lo, hi) = points.iter().map(of).fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), v| (lo.min(v), hi.max(v)));
+        hi + reach >= -long && lo - reach <= 2.0 * long
+    };
+    near(|p| p.x, size.width) && near(|p| p.y, size.height)
 }
 
 /// Whether a text at `at` comes within a layer's `size` of the layer, whichever way it is turned.
@@ -496,6 +534,34 @@ mod tests {
         assert!(!comes_near(size, Point::new(400.0, 9000.0), far));
         // the same point, for a text long enough to reach it
         assert!(comes_near(size, Point::new(-5000.0, 300.0), reach(&"long ".repeat(12), 100.0)));
+    }
+
+    #[test]
+    fn what_lies_far_beside_the_view_is_not_drawn() {
+        let size = iced::Size::new(800.0, 600.0);
+        let line = |a: [f32; 2], b: [f32; 2], reach: f32| between_near(size, &[Point::new(a[0], a[1]), Point::new(b[0], b[1])], reach);
+        assert!(line([100.0, 100.0], [200.0, 100.0], 0.0));
+        // one that runs through the view from far on either side
+        assert!(line([-9000.0, 300.0], [9000.0, 300.0], 0.0));
+        assert!(!line([-9000.0, 300.0], [-2000.0, 300.0], 10.0));
+        assert!(line([-9000.0, 300.0], [-2000.0, 300.0], 1500.0), "its text reaches");
+        assert!(!line([100.0, 4000.0], [200.0, 5000.0], 10.0));
+        assert!(!line([f32::NAN, 0.0], [f32::NAN, 0.0], 10.0));
+    }
+
+    #[test]
+    fn the_foot_of_a_text_grows_with_its_size() {
+        let face = Face::default();
+        for (text, size) in [("Kitchen", 12.0f32), ("two\nlines", 12.0), ("Kitchen", 31.0), ("Kitchen", 12.0)] {
+            use iced::advanced::text::Paragraph as _;
+            let defaults = canvas::Text::default();
+            let set = iced::advanced::graphics::text::Paragraph::with_text(iced::advanced::Text {
+                content: text, bounds: Size::INFINITE, size: iced::Pixels(size), line_height: defaults.line_height, font: face.font(), align_x: defaults.align_x,
+                align_y: alignment::Vertical::Bottom, shaping: defaults.shaping, wrapping: iced::widget::text::Wrapping::None,
+            });
+            let foot = set.min_bounds().height - set.buffer().layout_runs().next().unwrap().line_y;
+            assert!((face.baseline_to_bottom(text, size) - foot).abs() < 0.02 * size, "{text:?} at {size}: {foot}");
+        }
     }
 
     #[test]

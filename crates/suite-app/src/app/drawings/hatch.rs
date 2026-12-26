@@ -52,16 +52,7 @@ pub(in crate::app) fn draw_rounds(pen: &mut dyn Pen, cut: &Cut, crop: Option<([f
 /// (`px_per_mm` how many a millimetre of paper is, for lines as wide as on paper; 0: thin lines),
 /// the colour of the faces' outlines where the drawing's own lines do not draw them.
 pub(in crate::app) fn draw_fills(pen: &mut dyn Pen, cut: &Cut, crop: Option<([f64; 2], [f64; 2])>, to: &dyn Fn([f64; 2]) -> Option<Point>, per_metre: f32, px_per_mm: f32, outline: Option<Color>) {
-    let wide = |least: f32, mm: f32| least.max(mm * px_per_mm);
-    // a line of the drawing on the canvas, cut back to the crop
-    let on = |[a, b]: &[[f32; 2]; 2]| {
-        let (a, b) = (a.map(f64::from), b.map(f64::from));
-        let (a, b) = match crop {
-            Some((lo, hi)) => crate::drawing2d::clip(a, b, lo, hi)?,
-            None => (a, b),
-        };
-        Some((to(a)?, to(b)?))
-    };
+    let on = |s: &[[f32; 2]; 2]| laid(s, crop, to);
     for fill in &cut.fills {
         let Some((behind, line)) = fill.look else { continue };
         // a face drawn faint: its colours half way to the paper's white
@@ -69,7 +60,7 @@ pub(in crate::app) fn draw_fills(pen: &mut dyn Pen, cut: &Cut, crop: Option<([f6
         let face: Vec<Vec<Point>> = fill.cropped(crop).iter().filter_map(|outline| outline.iter().map(|q| to(*q)).collect()).collect();
         pen.area(&face, rgb(behind));
         if !fill.rows.is_empty() {
-            pen.lines(&mut fill.lines(fill.spacing() * per_metre, LEAST).filter_map(on), Line::plain(rgb(line), wide(0.6, HATCH_MM)));
+            pen.lines(&mut fill.lines(fill.spacing() * per_metre, LEAST).filter_map(on), Line::plain(rgb(line), 0.6f32.max(HATCH_MM * px_per_mm)));
         }
     }
     // the outlines of the faces: the lines of the cut, without those between faces of one piece
@@ -80,6 +71,25 @@ pub(in crate::app) fn draw_fills(pen: &mut dyn Pen, cut: &Cut, crop: Option<([f6
             pen.lines(&mut inked.lines.iter().filter_map(on), Line::plain(inked.ink.color.map_or(color, rgb), inked.ink.wide(1.2, true)));
         }
     }
+    draw_set_apart(pen, cut, crop, to, px_per_mm, outline);
+}
+
+/// A line of the drawing on the canvas, cut back to the crop.
+fn laid([a, b]: &[[f32; 2]; 2], crop: Option<([f64; 2], [f64; 2])>, to: &dyn Fn([f64; 2]) -> Option<Point>) -> Option<(Point, Point)> {
+    let (a, b) = (a.map(f64::from), b.map(f64::from));
+    let (a, b) = match crop {
+        Some((lo, hi)) => crate::drawing2d::clip(a, b, lo, hi)?,
+        None => (a, b),
+    };
+    Some((to(a)?, to(b)?))
+}
+
+/// Draws the lines `cut` keeps apart from its others: what the view draws faint, and dashed what a
+/// structural plan sees through the floor. They are lines of the drawing as any other, so a view
+/// that hatches nothing (an elevation) draws them with this alone; [`draw_fills`] does it too.
+pub(in crate::app) fn draw_set_apart(pen: &mut dyn Pen, cut: &Cut, crop: Option<([f64; 2], [f64; 2])>, to: &dyn Fn([f64; 2]) -> Option<Point>, px_per_mm: f32, outline: Option<Color>) {
+    let wide = |least: f32, mm: f32| least.max(mm * px_per_mm);
+    let on = |s: &[[f32; 2]; 2]| laid(s, crop, to);
     // what the view draws faint: its edges beyond the cut thin, its cut lines bolder
     for (lines, width) in [(&cut.faint_below, wide(0.5, BEYOND_MM)), (&cut.faint_segments, wide(1.0, FAINT_CUT_MM))] {
         if !lines.is_empty() {

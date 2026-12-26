@@ -4,6 +4,8 @@ use super::*;
 #[easy_ext::ext(UpdateExt)]
 pub impl App {
     fn run_update(&mut self, message: Message) -> Task<Message> {
+        // (a step of the frame log's own turning is a move of the sheet too)
+        if !matches!(message, Message::NavigateSheet { .. }) && !(matches!(message, Message::Tick) && crate::frame_log::spin()) { self.sheet_kept.forget(); }
         if !self.annotates && !message.allowed_in_viewer() && !(self.marks_drawings && message.marks_a_drawing()) { return Task::none(); }
         if let Message::ModelVisible(i, on) = &message {
             if self.models.get(*i).is_none_or(|entry| entry.visible == *on) { return Task::none(); }
@@ -656,7 +658,7 @@ pub impl App {
             },
             Message::Ortho(o) => self.camera.ortho = o,
             Message::Fit => self.fit(),
-            Message::NavigateSheet { zoom, pan } => { self.sheet_zoom = zoom; self.sheet_pan = pan; }
+            Message::NavigateSheet { zoom, pan } => { self.sheet_zoom = zoom; self.sheet_pan = pan; self.sheet_kept.moved(); }
             Message::WalkKey { key, down, fast } => self.walk_key(key, down, fast),
             Message::WalkStop => self.walk_stop(),
             Message::Modifiers(m) => {
