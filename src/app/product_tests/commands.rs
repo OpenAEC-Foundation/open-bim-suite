@@ -57,7 +57,7 @@ fn a_building_goes_in_with_one_call_and_is_one_step_to_take_back() {
 
 /// Runs one modelling command as a client gives them one by one (see `remote::commands::carry`).
 fn one(app: &mut App, id: &str, params: Value) -> Result<Value, String> {
-    let (call, rx) = crate::remote::RemoteCall::new("model_run", json!({ "commands": [{ "id": id, "params": params }], crate::remote::LATER: true }));
+    let (call, rx) = crate::remote::RemoteCall::new("model_run", json!({ "commands": [{ "id": id, "params": params }], (crate::remote::LATER): true }));
     let _ = app.update(Message::Remote(call));
     rx.try_recv().expect("answered at once")
 }
@@ -140,6 +140,9 @@ fn a_command_of_several_steps_is_one_and_a_refused_one_leaves_nothing() {
     // undone and made again by command, which says whether there was something
     let undone = ask(&mut app, "undo", json!({})).unwrap();
     assert_eq!((undone["undone"].as_bool(), placed(&app) == before), (Some(true), true));
+    let redone = ask(&mut app, "redo", json!({})).unwrap();
+    assert_eq!((redone["redone"].as_bool(), placed(&app) != before, app.step_mark().0), (Some(true), true, steps + 1));
+    assert_eq!(ask(&mut app, "redo", json!({})).unwrap()["redone"], false);
     // a list that is refused halfway leaves its levels, its plans and its elements away
     let was = (app.modeller.model.clone(), app.document.levels().len(), app.document.plans().len(), app.step_mark());
     let why = send(&mut app, json!([

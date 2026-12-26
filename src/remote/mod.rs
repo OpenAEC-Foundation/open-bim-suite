@@ -597,14 +597,16 @@ pub impl App {
         // (what was changed before it is no part of its step)
         self.keep_model_history();
         let mark = self.step_mark();
-        self.remote.shows_later = call.cmd == "model_run" && call.args[LATER] == true;
+        // (a browser has no clock to show it by: there each is shown at once)
+        self.remote.shows_later = !cfg!(target_arch = "wasm32") && call.cmd == "model_run" && call.args[LATER] == true;
         let answer = self.command(&call.cmd, &call.args);
         self.remote.shows_later = false;
         // one command is one step to take back, also when it did its work in several, and one
         // that is refused halfway leaves nothing of what it had done
         match &answer {
             Err(_) => self.back_to(mark),
-            Ok(_) if self.step_mark().0 > mark.0 => {
+            // (a redo puts back a step there was, and makes none)
+            Ok(_) if self.step_mark().0 > mark.0 && !matches!(call.cmd.as_str(), "undo" | "redo") => {
                 if self.modeller.touched && !self.moving() {
                     self.keep_ties();
                     self.keep_dimensions();

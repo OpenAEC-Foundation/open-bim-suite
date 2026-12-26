@@ -4,7 +4,7 @@
 use crate::app::App;
 use bim_core::reinforcement::{Net, Nets};
 use bim_core::element::{PlanarDef, PlanarForm};
-use bim_core::{ElementId, Shape};
+use bim_core::Shape;
 use serde_json::{json, Value};
 use suite_modeller::GroupsExt;
 use super::openings::ids;
