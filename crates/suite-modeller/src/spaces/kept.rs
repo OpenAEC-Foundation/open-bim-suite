@@ -195,9 +195,10 @@ mod tests {
     #[test]
     fn a_leaf_that_stands_free_in_another_is_searched_with_it() {
         // a cavity is no room, a gallery round a core is one; neither touches what it lies around
+        // (what lies between is measured from the axis of the leaf within: 0.2 m and 2.9 m here)
         let mut storey = Storey::default();
         change(&mut storey, house(0, 0.0, 0.0, 10.0, 8.0));
-        for (margin, count) in [(0.4, 1), (3.0, 2)] {
+        for (margin, count) in [(0.3, 1), (3.0, 2)] {
             assert_eq!(change(&mut storey, house(4, margin, margin, 10.0 - 2.0 * margin, 8.0 - 2.0 * margin)), 8);
             assert_eq!(rooms(&storey), anew(&storey));
             assert_eq!(rooms(&storey).len(), count, "{margin}");

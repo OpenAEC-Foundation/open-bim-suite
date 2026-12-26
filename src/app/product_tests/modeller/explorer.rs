@@ -125,12 +125,15 @@ fn a_type_is_one_row_with_all_that_is_of_it() {
     let mut app = modelling();
     app.modeller.in_modeller = true;
     let beam = |x: f64, profile: &str| Shape::Linear(LinearDef { start: DVec3::new(x, 0.0, 3.0), end: DVec3::new(x, 4.0, 3.0), profile: ProfileDef::steel(profile).unwrap(), roll: 0.0, role: Default::default() });
-    // (a build-up the library does not have is called by its id)
+    // (a build-up the library does not have is called by its id: put straight into the model, for
+    // the commands take one into the library under a name)
     let wall = |x: f64, id: &str| Shape::Planar(PlanarDef { form: PlanarForm::Wall { start: DVec2::new(x, 0.0), end: DVec2::new(x, 4.0), base: 0.0, height: 3.0 }, thickness: 0.2, openings: Vec::new(), build_up: Some(BuildUpDef { id: id.into(), layers: vec![LayerDef { material: "concrete".into(), thickness: 0.2, cavity: false }] }) });
+    let grid = app.modeller.model.grid;
     let ids: Vec<_> = [beam(0.0, "HEA 200"), wall(10.0, "own"), beam(1.0, "IPE 300"), wall(20.0, "HEA 200"), beam(2.0, "HEA 200"), beam(3.0, "IPE 300"), wall(30.0, "own")]
         .into_iter()
-        .map(|shape| app.add_element("Part", None, shape).unwrap())
+        .map(|shape| app.modeller.model.add(bim_core::Element::in_project(&grid, "Part", None, shape)).unwrap())
         .collect();
+    app.show_modelled();
     open(&mut app, "types");
     let rows = app.explorer_rows(Language::English);
     // in the order they come in, each with its elements in theirs
