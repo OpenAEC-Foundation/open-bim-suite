@@ -1,11 +1,13 @@
 //! glTF 2.0 (.gltf / .glb). The default scene is flattened to world space and grouped into one
 //! layer per material; each node with a mesh is a pickable element with its name. glTF is Y up,
 //! metres; converted to Z up. Base colour = material factor times the average colour of its
-//! base-colour texture (no texture mapping yet). Triangle strips and fans are drawn as
+//! base-colour texture (no texture mapping yet), see-through where the material blends; without
+//! the texture when it cannot be read. Triangle strips and fans are drawn as
 //! triangles; point primitives (scans, photogrammetry) as dots in a point layer per material, in
 //! their vertex colours. Lines are not drawn. Compressed files (Draco, meshopt, quantized, KTX2
 //! textures) are first made plain by the `tiles-gltf` reader.
 
+use super::bounds::Placed;
 use super::{Loader, DEFAULT_COLOR, Source};
 use crate::model::{flat_shaded, y_up_to_z_up, Layer};
 use glam::{Mat3, Mat4, Vec3};
@@ -48,18 +50,32 @@ impl Loader for GltfLoader {
             return Ok(super::splat::loaded(splats, &source.stem()));
         }
         drop(data);
-        let layers = self.load(source)?;
-        Ok(super::Loaded { structural: Vec::new(), origin: None, layers, views: Vec::new(), project: crate::model::ProjectData::default() })
+        let (layers, missing) = read(source)?;
+        let mut project = crate::model::ProjectData::default();
+        if !missing.is_empty() {
+            project.info.push(("glTF textures not read".into(), missing.join(", ")));
+        }
+        Ok(super::Loaded { structural: Vec::new(), origin: None, layers, views: Vec::new(), project })
     }
 
     fn load(&self, source: &Source) -> Result<Vec<Layer>, String> {
-        let (doc, buffers, images) = match (unpacked(source)?, source.path()) {
-            (Some(glb), _) => gltf::import_slice(glb).map_err(|e| format!("glTF: {e}"))?,
+        read(source).map(|(layers, _)| layers)
+    }
+}
+
+/// The layers of a file, and which of its textures could not be read, with why.
+fn read(source: &Source) -> Result<(Vec<Layer>, Vec<String>), String> {
+    {
+        let slice = |bytes: &[u8]| -> Result<Import, String> {
+            let gltf::Gltf { document, blob } = gltf::Gltf::from_slice(bytes).map_err(|e| format!("glTF: {e}"))?;
+            import(document, blob, None)
+        };
+        let Import { document: doc, buffers, texture_average, missing } = match (unpacked(source)?, source.path()) {
+            (Some(glb), _) => slice(&glb)?,
             (None, Some(path)) => import_file(path)?,
             // bytes from the browser: .glb or .gltf with embedded buffers
-            (None, None) => gltf::import_slice(source.read()?).map_err(|e| format!("glTF: {e}"))?,
+            (None, None) => slice(&source.read()?)?,
         };
-        let texture_average: Vec<[f32; 4]> = images.iter().map(average_color).collect();
 
         // (material index (None = default material), points) -> layer under construction
         let mut layers: BTreeMap<(Option<usize>, bool), Layer> = BTreeMap::new();
@@ -67,10 +83,29 @@ impl Loader for GltfLoader {
         let scene = doc.default_scene().or_else(|| doc.scenes().next());
         let roots: Vec<gltf::Node> = match &scene {
             Some(s) => s.nodes().collect(),
-            None => doc.nodes().collect(),
+            // no scene: the nodes no other node holds
+            None => {
+                let held: std::collections::HashSet<usize> = doc.nodes().flat_map(|n| n.children().map(|c| c.index()).collect::<Vec<_>>()).collect();
+                doc.nodes().filter(|n| !held.contains(&n.index())).collect()
+            }
         };
-        let mut stack: Vec<(gltf::Node, Mat4)> = roots.into_iter().map(|n| (n, Mat4::IDENTITY)).collect();
-        while let Some((node, parent)) = stack.pop() {
+        let mut stack: Vec<(gltf::Node, Mat4, usize)> = roots.into_iter().map(|n| (n, Mat4::IDENTITY, 0)).collect();
+        // the nodes from the root to the one at hand: one that holds itself is not placed again
+        let mut above: Vec<usize> = Vec::new();
+        let mut is_above = vec![false; doc.nodes().len()];
+        let mut placed = Placed::default();
+        while let Some((node, parent, depth)) = stack.pop() {
+            for left in above.drain(depth..) {
+                is_above[left] = false;
+            }
+            if is_above[node.index()] {
+                continue;
+            }
+            is_above[node.index()] = true;
+            above.push(node.index());
+            if !placed.part() || !placed.triangles(node.mesh().map_or(0, |m| m.primitives().map(|p| elements(&p, &buffers)).sum())) {
+                return Err(Placed::refusal("glTF"));
+            }
             let world = parent * Mat4::from_cols_array_2d(&node.transform().matrix());
             if let Some(mesh) = node.mesh() {
                 // element ids start at 1: node index + 1
@@ -92,7 +127,7 @@ impl Loader for GltfLoader {
                 }
             }
             for child in node.children() {
-                stack.push((child, world));
+                stack.push((child, world, depth + 1));
             }
         }
 
@@ -101,7 +136,7 @@ impl Loader for GltfLoader {
             y_up_to_z_up(&mut layer.positions);
             y_up_to_z_up(&mut layer.normals);
         }
-        Ok(out)
+        Ok((out, missing))
     }
 }
 
@@ -119,7 +154,91 @@ fn unpacked(source: &Source) -> Result<Option<Vec<u8>>, String> {
     tiles_gltf::unpack(&bytes, &mut resolve).map_err(|e| format!("glTF: {e}"))
 }
 
-type Import = (gltf::Document, Vec<gltf::buffer::Data>, Vec<gltf::image::Data>);
+/// A glTF with its data.
+struct Import {
+    document: gltf::Document,
+    buffers: Vec<gltf::buffer::Data>,
+    /// The average colour of every image (white for one that could not be read).
+    texture_average: Vec<[f32; 4]>,
+    /// The images that could not be read, with why.
+    missing: Vec<String>,
+}
+
+/// Reads the buffers and images of a glTF; `base` is the folder of its file.
+fn import(document: gltf::Document, blob: Option<Vec<u8>>, base: Option<&Path>) -> Result<Import, String> {
+    let buffers = gltf::import_buffers(&document, base, blob).map_err(|e| format!("glTF: {e}"))?;
+    let (mut texture_average, mut missing) = (Vec::new(), Vec::new());
+    // one by one: only their average is kept, and a model is worth showing without a texture
+    for image in document.images() {
+        let whole = match image.source() {
+            gltf::image::Source::View { view, .. } => within(&view, &buffers).is_some(),
+            gltf::image::Source::Uri { uri, .. } => readable(uri),
+        };
+        let read = match whole {
+            true => gltf::image::Data::from_source(image.source(), base, &buffers).map_err(|e| e.to_string()),
+            false => Err("damaged".to_string()),
+        };
+        texture_average.push(match read {
+            Ok(data) => average_color(&data),
+            Err(why) => {
+                let name = match image.source() {
+                    gltf::image::Source::Uri { uri, .. } if !uri.starts_with("data:") => uri.to_string(),
+                    _ => image.name().map_or_else(|| format!("image {}", image.index()), str::to_string),
+                };
+                missing.push(format!("{name} ({why})"));
+                [1.0; 4]
+            }
+        });
+    }
+    Ok(Import { document, buffers, texture_average, missing })
+}
+
+/// Whether the glTF crate can take a relative URI apart (it insists on UTF-8).
+fn readable(uri: &str) -> bool {
+    uri.contains(':') || String::from_utf8(percent_bytes(uri)).is_ok()
+}
+
+/// The bytes of a buffer view, when its buffer has them.
+fn within<'b>(view: &gltf::buffer::View, buffers: &'b [gltf::buffer::Data]) -> Option<&'b [u8]> {
+    buffers.get(view.buffer().index())?.0.get(view.offset()..view.offset().checked_add(view.length())?)
+}
+
+/// Whether every value of an accessor lies within the data it names, so it can be read.
+fn sound(accessor: &gltf::Accessor, buffers: &[gltf::buffer::Data]) -> bool {
+    let fits = |view: &gltf::buffer::View, offset: usize, count: usize, size: usize| -> bool {
+        let stride = view.stride().unwrap_or(size);
+        let end = || stride.checked_mul(count.checked_sub(1)?)?.checked_add(offset)?.checked_add(size);
+        stride >= size && within(view, buffers).zip(end()).is_some_and(|(data, end)| end <= data.len())
+    };
+    let (count, size) = (accessor.count(), accessor.size());
+    let base = match accessor.view() {
+        Some(view) => fits(&view, accessor.offset(), count, size),
+        // all zeros but for the values a sparse accessor names: that has no use beyond a few
+        None => accessor.sparse().is_some() && count <= 1 << 24,
+    };
+    base && accessor.sparse().is_none_or(|sparse| {
+        let (indices, values) = (sparse.indices(), sparse.values());
+        // (its three kinds are numbered 5121, 5123 and 5125)
+        let index = [1, 2, 4][(indices.index_type() as usize - 5121) / 2];
+        fits(&indices.view(), indices.offset(), sparse.count(), index) && fits(&values.view(), values.offset(), sparse.count(), size)
+    })
+}
+
+/// What a primitive reads: an accessor of a kind it can take, whole.
+fn usable<'a>(accessor: Option<gltf::Accessor<'a>>, buffers: &[gltf::buffer::Data], kinds: &[gltf::accessor::DataType], shapes: &[gltf::accessor::Dimensions]) -> Option<gltf::Accessor<'a>> {
+    accessor.filter(|a| kinds.contains(&a.data_type()) && shapes.contains(&a.dimensions()) && sound(a, buffers))
+}
+
+/// How many triangles (or points) a primitive draws at most.
+fn elements(prim: &gltf::Primitive, buffers: &[gltf::buffer::Data]) -> usize {
+    use gltf::mesh::Mode;
+    let accessor = prim.indices().or_else(|| prim.get(&gltf::Semantic::Positions)).filter(|a| sound(a, buffers));
+    let corners = accessor.map_or(0, |a| a.count());
+    match prim.mode() {
+        Mode::TriangleStrip | Mode::TriangleFan => corners,
+        _ => corners / 3,
+    }
+}
 
 /// `gltf::import`, with the files the glTF refers to (buffers, images) checked first: where the AI
 /// connection is held to the work folder, they must lie in it too (`super::check_reference`).
@@ -138,9 +257,13 @@ fn import_file(path: &Path) -> Result<Import, String> {
     for file in uris.iter().filter_map(|uri| referenced_file(base, uri)) {
         super::check_reference(path, &file).map_err(|e| format!("glTF: {e}"))?;
     }
-    let buffers = gltf::import_buffers(&document, Some(base), blob).map_err(|e| format!("glTF: {e}"))?;
-    let images = gltf::import_images(&document, Some(base), &buffers).map_err(|e| format!("glTF: {e}"))?;
-    Ok((document, buffers, images))
+    if let Some(uri) = document.buffers().find_map(|b| match b.source() {
+        gltf::buffer::Source::Uri(uri) if !readable(uri) => Some(uri),
+        _ => None,
+    }) {
+        return Err(format!("glTF: the file name {uri} is damaged"));
+    }
+    import(document, blob, Some(base))
 }
 
 /// The file a URI of a glTF names, as `gltf::import` reads it (`file:` URIs and relative paths,
@@ -153,6 +276,10 @@ fn referenced_file(base: &Path, uri: &str) -> Option<PathBuf> {
 }
 
 fn percent_decoded(s: &str) -> String {
+    String::from_utf8_lossy(&percent_bytes(s)).into_owned()
+}
+
+fn percent_bytes(s: &str) -> Vec<u8> {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
@@ -172,7 +299,7 @@ fn percent_decoded(s: &str) -> String {
             }
         }
     }
-    String::from_utf8_lossy(&out).into_owned()
+    out
 }
 
 fn add_primitive(
@@ -183,15 +310,27 @@ fn add_primitive(
     layers: &mut BTreeMap<(Option<usize>, bool), Layer>,
     element: u64,
 ) -> bool {
+    use gltf::accessor::{DataType, Dimensions};
     use gltf::mesh::Mode;
+    use gltf::Semantic;
     if !matches!(prim.mode(), Mode::Triangles | Mode::TriangleStrip | Mode::TriangleFan | Mode::Points) {
         return false; // lines are not shown
     }
     let reader = prim.reader(|b| buffers.get(b.index()).map(|d| &d.0[..]));
+    // (the crate trusts what an accessor says of its data)
+    if usable(prim.get(&Semantic::Positions), buffers, &[DataType::F32], &[Dimensions::Vec3]).is_none() {
+        return false;
+    }
     let Some(positions) = reader.read_positions() else { return false };
     let positions: Vec<[f32; 3]> = positions.collect();
-    let indices: Vec<u32> = match reader.read_indices() {
-        Some(i) => i.into_u32().collect(),
+    let colors: Option<Vec<[f32; 4]>> = usable(prim.get(&Semantic::Colors(0)), buffers, &[DataType::U8, DataType::U16, DataType::F32], &[Dimensions::Vec3, Dimensions::Vec4])
+        .and_then(|_| reader.read_colors(0))
+        .map(|c| c.into_rgba_f32().collect());
+    let indices: Vec<u32> = match prim.indices() {
+        Some(_) => match usable(prim.indices(), buffers, &[DataType::U8, DataType::U16, DataType::U32], &[Dimensions::Scalar]).and_then(|_| reader.read_indices()) {
+            Some(i) => i.into_u32().collect(),
+            None => return false,
+        },
         None => (0..positions.len() as u32).collect(),
     };
     let indices: Vec<u32> = match prim.mode() {
@@ -203,12 +342,17 @@ fn add_primitive(
         _ => indices,
     };
     if prim.mode() == Mode::Points {
-        let colors = reader.read_colors(0).map(|c| c.into_rgba_f32().collect());
         add_points(prim, world, &positions, &indices, colors, texture_average, layers);
         return false;
     }
-    let normals: Option<Vec<[f32; 3]>> = reader.read_normals().map(|n| n.collect());
-    let colors: Option<Vec<[f32; 4]>> = reader.read_colors(0).map(|c| c.into_rgba_f32().collect());
+    // a placement that mirrors turns the triangles inside out: they are turned back
+    let mirrored = world.determinant() < 0.0;
+    let indices: Vec<u32> = indices
+        .chunks_exact(3)
+        .filter(|t| t.iter().all(|&i| (i as usize) < positions.len()))
+        .flat_map(|t| if mirrored { [t[0], t[2], t[1]] } else { [t[0], t[1], t[2]] })
+        .collect();
+    let normals: Option<Vec<[f32; 3]>> = usable(prim.get(&Semantic::Normals), buffers, &[DataType::F32], &[Dimensions::Vec3]).and_then(|_| reader.read_normals()).map(|n| n.collect());
 
     let material = prim.material();
     let pbr = material.pbr_metallic_roughness();
@@ -221,6 +365,9 @@ fn add_primitive(
         }
     }
     let srgb = [linear_to_srgb(base[0]), linear_to_srgb(base[1]), linear_to_srgb(base[2])];
+    // see-through, when the material says its alpha counts
+    let blends = material.alpha_mode() == gltf::material::AlphaMode::Blend;
+    let alpha = |a: f32| if blends { (a * base[3]).clamp(0.0, 1.0) } else { 1.0 };
 
     // World transform; normals with the inverse transpose
     let normal_matrix = Mat3::from_mat4(world).inverse().transpose();
@@ -265,15 +412,16 @@ fn add_primitive(
     let prim_colors: Option<Vec<[u8; 4]>> = colors.map(|c| {
         let to8 = |c: [f32; 4]| {
             let s = |v: f32| (linear_to_srgb(v * 1.0).clamp(0.0, 1.0) * 255.0).round() as u8;
-            [s(c[0] * base[0]), s(c[1] * base[1]), s(c[2] * base[2]), 255]
+            [s(c[0] * base[0]), s(c[1] * base[1]), s(c[2] * base[2]), (alpha(c[3]) * 255.0).round() as u8]
         };
         match &vertex_map {
             Some(map) => map.iter().map(|&i| to8(c.get(i as usize).copied().unwrap_or([1.0; 4]))).collect(),
-            None => c.into_iter().map(to8).collect(),
+            None => (0..new_vertices).map(|i| to8(c.get(i).copied().unwrap_or([1.0; 4]))).collect(),
         }
     });
     let layer_color8 = layer.color.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
-    let fill = [layer_color8[0], layer_color8[1], layer_color8[2], 255];
+    let fill = [layer_color8[0], layer_color8[1], layer_color8[2], (alpha(1.0) * 255.0).round() as u8];
+    let prim_colors = prim_colors.or_else(|| (fill[3] < 255).then(|| vec![fill; new_vertices]));
     match (&mut layer.colors, prim_colors) {
         (Some(existing), Some(c)) => existing.extend(c),
         (Some(existing), None) => existing.extend(std::iter::repeat_n(fill, new_vertices)),
@@ -388,7 +536,7 @@ fn average_color(image: &gltf::image::Data) -> [f32; 4] {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::path::{Path, PathBuf};
 
     /// The files a glTF refers to, as the importer reads them (and the work folder checks them).
@@ -478,6 +626,67 @@ mod tests {
         assert_eq!(points.colors.as_ref().unwrap()[1], [0, 255, 0, 255]);
         // Y up: the point at y = 1 is at z = 1
         assert_eq!(&points.positions[6..9], &[0.0, 0.0, 1.0]);
+    }
+
+    /// A triangle of 1 by 1 m in the XY plane facing +Z (with a red corner, in COLOR_0), with
+    /// these nodes, materials and whatever else.
+    pub(in crate::loaders) fn triangle(nodes: &str, rest: &str) -> String {
+        let mut bytes = Vec::new();
+        for v in [0.0f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0] {
+            bytes.extend_from_slice(&v.to_le_bytes());
+        }
+        for i in [0u16, 1, 2, 0] {
+            bytes.extend_from_slice(&i.to_le_bytes());
+        }
+        bytes.extend([255, 0, 0, 255, 255, 255, 255, 255, 255, 255, 255, 255]);
+        format!(
+            r#"{{"asset":{{"version":"2.0"}},"nodes":{nodes},{rest}
+            "meshes":[{{"primitives":[{{"attributes":{{"POSITION":0}},"indices":1,"material":0}}]}},{{"primitives":[{{"attributes":{{"POSITION":0,"COLOR_0":2}},"indices":1}}]}}],
+            "accessors":[{{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]}},{{"bufferView":1,"componentType":5123,"count":3,"type":"SCALAR"}},{{"bufferView":2,"componentType":5121,"normalized":true,"count":3,"type":"VEC4"}}],
+            "bufferViews":[{{"buffer":0,"byteLength":36}},{{"buffer":0,"byteOffset":36,"byteLength":6}},{{"buffer":0,"byteOffset":44,"byteLength":12}}],
+            "buffers":[{{"byteLength":56,"uri":"data:application/octet-stream;base64,{}"}}]}}"#,
+            base64_encode(&bytes)
+        )
+    }
+
+    fn open(json: &str) -> crate::model::Model {
+        let source = crate::loaders::Source::Bytes { name: "part.gltf".into(), data: std::sync::Arc::new(json.as_bytes().to_vec()) };
+        crate::loaders::load_with(&source, &crate::loaders::Progress::default()).expect("glTF")
+    }
+
+    #[test]
+    fn a_mirrored_node_keeps_its_faces_outward() {
+        let model = open(&triangle(r#"[{"mesh":0},{"mesh":0,"scale":[-1,1,1]}]"#, r#""materials":[{}],"#));
+        let layer = &model.layers[0];
+        assert_eq!(layer.triangle_count(), 2);
+        for t in layer.indices.chunks_exact(3) {
+            let p = |i: u32| glam::Vec3::from_slice(&layer.positions[3 * i as usize..]);
+            let face = (p(t[1]) - p(t[0])).cross(p(t[2]) - p(t[0])).normalize();
+            // +Z of the file is -Y here
+            assert!((face - glam::Vec3::NEG_Y).length() < 1e-6, "{face}");
+            assert_eq!(glam::Vec3::from_slice(&layer.normals[3 * t[0] as usize..]), face);
+        }
+    }
+
+    #[test]
+    fn a_material_that_blends_is_see_through_and_a_texture_that_is_not_there_costs_no_model() {
+        let glass = r#""materials":[{"alphaMode":"BLEND","pbrMetallicRoughness":{"baseColorFactor":[0,0,1,0.25],"baseColorTexture":{"index":0}}}],"textures":[{"source":0}],"images":[{"uri":"gone.png"}],"#;
+        let model = open(&triangle(r#"[{"mesh":0}]"#, glass));
+        assert_eq!(model.layers[0].colors.as_ref().unwrap(), &vec![[0, 0, 255, 64]; 3]);
+        assert!(model.project.info.iter().any(|(k, v)| k == "glTF textures not read" && v.starts_with("gone.png")), "{:?}", model.project.info);
+        // without a mode the alpha does not count
+        let model = open(&triangle(r#"[{"mesh":0}]"#, &glass.replace(r#""alphaMode":"BLEND","#, "")));
+        assert!(model.layers[0].colors.is_none());
+    }
+
+    #[test]
+    fn a_file_without_a_scene_places_every_node_once_and_a_node_that_holds_itself_ends() {
+        let model = open(&triangle(r#"[{"mesh":1},{"children":[0],"translation":[5,0,0]}]"#, r#""materials":[{}],"#));
+        assert_eq!(model.triangle_count(), 1);
+        assert_eq!((model.bounds.min[0], model.bounds.max[0]), (5.0, 6.0));
+        assert_eq!(model.layers[0].colors.as_ref().unwrap()[0], [255, 0, 0, 255]);
+        let model = open(&triangle(r#"[{"mesh":0,"children":[1,1]},{"mesh":1,"children":[0,1]}]"#, r#""materials":[{}],"scene":0,"scenes":[{"nodes":[0]}],"#));
+        assert_eq!(model.triangle_count(), 3);
     }
 
     fn base64_encode(data: &[u8]) -> String {
