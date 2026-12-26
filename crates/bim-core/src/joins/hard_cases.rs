@@ -170,19 +170,22 @@ fn an_opening_at_a_joint_or_over_it_leaves_the_corner_closed() {
     }
 }
 
-/// The footprint of wall `id` at mid height as it is joined, and those taken out of it; none
+/// The footprint of wall `id` at mid height as it is joined, and those taken out of it, in project
+/// coordinates (a wall is joined in the frame of its own tile, and they may lie in several); none
 /// where a joint of it is told as not made.
 fn plan(m: &Model, id: ElementId) -> Option<(Vec<DVec2>, Vec<[DVec2; 4]>)> {
     let e = m.get(id).unwrap();
     let me = wall_of(m, e, e.tile).unwrap();
     let l = me.left() * me.half;
+    let origin = m.grid.origin(e.tile).truncate();
+    let placed = |ring: Vec<DVec2>| ring.into_iter().map(|q| q + origin).collect::<Vec<_>>();
     let whole = vec![me.start - l, me.start + l, me.end + l, me.end - l];
-    let Some(join) = wall_join(m, e) else { return Some((whole, Vec::new())) };
+    let Some(join) = wall_join(m, e) else { return Some((placed(whole), Vec::new())) };
     if join.joints.iter().any(|j| j.finish == WallFinish::Unjoined) {
         return None;
     }
     let ring = join.bands.first().map_or(whole, |b| b.footprint.clone());
-    Some((ring, join.slots.iter().map(|s| s.footprint).collect()))
+    Some((placed(ring), join.slots.iter().map(|s| s.footprint.map(|q| q + origin)).collect()))
 }
 
 /// Holds `times` plans of `made` against points drawn near the walls: none in two walls, and few

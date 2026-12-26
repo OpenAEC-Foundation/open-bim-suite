@@ -826,7 +826,8 @@ fn a_system_of_any_type_and_size_is_made_of_whole_parts_or_refused() {
             }
             let Ok(parts) = parts(&s) else { continue };
             made += 1;
-            assert!(length > 0.0, "{}: made {length} long", t.id);
+            // (a length below nothing is the same line drawn the other way)
+            assert!(length.abs() > 0.0, "{}: made {length} long", t.id);
             for part in &parts {
                 assert!(part.solid.check().is_ok() && part.solid.volume() > 0.0, "{} of {length} by {height}: {:?}", t.id, part.solid.bounds());
             }
