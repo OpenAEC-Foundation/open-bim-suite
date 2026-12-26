@@ -120,7 +120,6 @@ impl Run {
         self.kind == kind && (self.service.is_none() || service.is_none() || self.service == service)
     }
 
-
     fn section(&self) -> f64 {
         clear_area(&self.line.profile)
     }
