@@ -326,7 +326,10 @@ pub struct ScenePipeline {
     bodies: Vec<Vec<usize>>,
     /// Per layer, whether what lies within its elements' bodies is left out of this frame.
     closed: Vec<bool>,
-    hidden_for: Option<(u64, Vec<bool>, Arc<Vec<[f32; 4]>>, Arc<Vec<[f32; 4]>>, Option<crate::section::Cut>)>,
+    hidden_for: Option<(u64, Vec<bool>, Arc<Vec<[f32; 4]>>, Option<crate::section::Cut>)>,
+    /// What the section leaves something of, worked out once for a cut: per layer its chunks, and
+    /// the parts of the patterns. Of which model, and for which cut.
+    left: Option<(u64, crate::section::Cut, Vec<Vec<bool>>, Vec<bool>)>,
     /// Per face of the section, what it cuts of the solids: layer, first index, end.
     cap_draws: [Vec<(u32, u32, u32)>; 7],
     /// What those were found for: model, cut, what shows, and the solids there were.
@@ -849,6 +852,7 @@ impl ScenePipeline {
             hidden,
             first_box: Vec::new(),
             hidden_for: None,
+            left: None,
             cap_draws: Default::default(),
             cap_for: None,
             solids_sent: 0,
@@ -1196,6 +1200,7 @@ impl ScenePipeline {
             }
         }
         self.hidden_for = None;
+        self.left = None;
         let vertices: Vec<Vertex> = order.iter().map(|k| &drawn.lines[*k as usize]).flat_map(|([a, b], color, unit)| [*a, *b].map(|p| Vertex { position: p, normal: [0.0, 0.0, 1.0], color: *color, unit: *unit })).collect();
         self.patterns = (!vertices.is_empty()).then(|| device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("o3v.patterns"), contents: bytemuck::cast_slice(&vertices), usage: wgpu::BufferUsages::VERTEX }));
         self.patterns_source = primitive.patterns.clone();
@@ -1439,10 +1444,8 @@ impl ScenePipeline {
         if let Some(hidden) = &mut self.hidden {
             hidden.collect(device);
             // the answers hold as long as the model shows as it did when they were asked
-            let same = self.hidden_for.as_ref().is_some_and(|(id, visible, offsets, looks, of)| {
-                let alike = |a: &Arc<Vec<[f32; 4]>>, b: &Arc<Vec<[f32; 4]>>| Arc::ptr_eq(a, b) || (a.is_empty() && b.is_empty());
-                *id == self.model_id && *of == cut && *visible == primitive.visible && alike(offsets, &primitive.offsets) && alike(looks, &primitive.looks)
-            });
+            // (they are only asked and used where nothing is moved or see-through)
+            let same = self.hidden_for.as_ref().is_some_and(|(id, visible, offsets, of)| *id == self.model_id && *of == cut && *visible == primitive.visible && hides_alike(offsets, &primitive.offsets));
             if enabled && !same {
                 let model = self.hidden_for.as_ref().map(|f| f.0);
                 if model != Some(self.model_id) {
@@ -1457,9 +1460,18 @@ impl ScenePipeline {
                 } else {
                     hidden.forget();
                 }
-                self.hidden_for = Some((self.model_id, primitive.visible.clone(), primitive.offsets.clone(), primitive.looks.clone(), cut));
+                self.hidden_for = Some((self.model_id, primitive.visible.clone(), primitive.offsets.clone(), cut));
+            } else if let Some(asked_for) = self.hidden_for.as_mut().filter(|_| same) {
+                asked_for.2 = primitive.offsets.clone();
             }
         }
+        // what the section cuts away as a whole (where it lies when nothing is moved)
+        let leaves = cut.filter(|_| !self.moved && !*DISABLED);
+        if let Some(cut) = leaves.filter(|cut| !self.left.as_ref().is_some_and(|(id, of, ..)| *id == self.model_id && of == cut)) {
+            let layers = self.layers.iter().map(|l| l.chunks.iter().map(|c| cut.leaves(c.min, c.max)).collect()).collect();
+            self.left = Some((self.model_id, cut, layers, self.pattern_parts.iter().map(|p| cut.leaves(p.3, p.4)).collect()));
+        }
+        let left = self.left.as_ref().filter(|_| leaves.is_some());
         // without the graphics card's answers: what single large faces prove
         // (a cut may take that face away)
         if enabled && self.hidden.is_none() && cut.is_none() {
@@ -1486,11 +1498,16 @@ impl ScenePipeline {
             let from = [self.parts.len(), self.behind.len()];
             let sight = chunks::Sight { closed: self.closed.get(l) == Some(&true), ..sight };
             chunks::parts(&layer.chunks, &sight, l as u32, hidden, &mask, &mut self.parts, &mut self.behind);
-            // what the section cuts away as a whole (where it lies when nothing is moved)
-            if let Some(cut) = cut.filter(|_| !self.moved && !*DISABLED) {
+            if let Some((_, _, left, _)) = left {
                 for (parts, from) in [&mut self.parts, &mut self.behind].into_iter().zip(from) {
-                    let left = parts.split_off(from);
-                    parts.extend(left.into_iter().filter(|p| cut.leaves(layer.chunks[p.chunk as usize].min, layer.chunks[p.chunk as usize].max)));
+                    let mut n = from;
+                    for k in from..parts.len() {
+                        if left[l][parts[k].chunk as usize] {
+                            parts.swap(n, k);
+                            n += 1;
+                        }
+                    }
+                    parts.truncate(n);
                 }
             }
             for part in &self.parts[from[0]..] {
@@ -1505,9 +1522,17 @@ impl ScenePipeline {
         }
         // the patterns on what shows
         let first_pattern = self.first_box.last().zip(self.layers.last()).map_or(0, |(n, l)| *n as usize + l.chunks.len());
+        let sides = chunks::Sides::new(&sight.clip);
+        // what of all of it to ask about again, unless this very view was answered already
+        let asks = self.hidden.as_ref().is_some_and(|h| enabled && !settings.covered && !h.knows(&look));
+        let mut boxes = Vec::with_capacity(if asks { self.parts.len() + self.behind.len() } else { 0 });
         for (k, &(layer, first, count, min, max)) in self.pattern_parts.iter().enumerate() {
-            let shows = primitive.visible.get(layer).copied().unwrap_or(true) && (sight.all || chunks::in_view(&sight.clip, min, max) && cut.is_none_or(|cut| *DISABLED || cut.leaves(min, max)));
-            if !shows || left_out.get(first_pattern + k) == Some(&true) {
+            let shows = primitive.visible.get(layer).copied().unwrap_or(true) && (sight.all || sides.meet(min, max) && left.is_none_or(|l| l.3[k]));
+            let behind = left_out.get(first_pattern + k) == Some(&true);
+            if shows && asks && hidden::before(&sight.clip, min, max, margin) {
+                boxes.push(hidden::Asked { number: (first_pattern + k) as u32, triangles: count, behind });
+            }
+            if !shows || behind {
                 continue;
             }
             match self.pattern_draws.last_mut() {
@@ -1515,21 +1540,16 @@ impl ScenePipeline {
                 _ => self.pattern_draws.push((first, first + count)),
             }
         }
-        // ask about all of it again, unless this very view was answered already
-        if let Some(hidden) = self.hidden.as_mut().filter(|h| enabled && !settings.covered && !(h.knows(&look) && !primitive.moving)) {
-            let mut boxes = Vec::with_capacity(self.parts.len() + self.behind.len());
-            for part in self.parts.iter().chain(&self.behind) {
-                let chunk = &self.layers[part.layer as usize].chunks[part.chunk as usize];
-                if hidden::before(&sight.clip, chunk.min, chunk.max, margin) {
-                    boxes.push((self.first_box[part.layer as usize] + part.chunk, chunk.end_of(part.steps) / 3));
+        if let Some(hidden) = self.hidden.as_mut().filter(|_| asks) {
+            for (parts, behind) in [(&self.parts, false), (&self.behind, true)] {
+                for part in parts {
+                    let chunk = &self.layers[part.layer as usize].chunks[part.chunk as usize];
+                    if hidden::before(&sight.clip, chunk.min, chunk.max, margin) {
+                        boxes.push(hidden::Asked { number: self.first_box[part.layer as usize] + part.chunk, triangles: chunk.end_of(part.steps) / 3, behind });
+                    }
                 }
             }
-            for (k, &(layer, _, count, min, max)) in self.pattern_parts.iter().enumerate() {
-                if primitive.visible.get(layer).copied().unwrap_or(true) && chunks::in_view(&sight.clip, min, max) && hidden::before(&sight.clip, min, max, margin) {
-                    boxes.push(((first_pattern + k) as u32, count));
-                }
-            }
-            hidden.ask(boxes, look);
+            hidden.ask(boxes, look, primitive.moving);
         }
         // what the sun sees, in the frame or not: that throws its shadows
         self.sun_draws.clear();
@@ -2156,6 +2176,13 @@ fn edge_slots(model: &Model) -> Vec<Arc<LayerEdges>> {
     made
 }
 
+/// Whether two states of the units (`crate::units`) hide the same ones: a selection hides nothing,
+/// and leaves standing what is known to lie behind something.
+fn hides_alike(a: &Arc<Vec<[f32; 4]>>, b: &Arc<Vec<[f32; 4]>>) -> bool {
+    let hidden = |all: &[[f32; 4]], k: usize| all.get(k).is_some_and(|u| u[3] as u8 & crate::units::UNIT_HIDDEN != 0);
+    Arc::ptr_eq(a, b) || (0..a.len().max(b.len())).all(|k| hidden(a, k) == hidden(b, k))
+}
+
 fn same_mesh_buffers(a: &crate::model::Layer, b: &crate::model::Layer) -> bool {
     !a.points && !b.points && a.splats.is_none() && b.splats.is_none()
         && a.color == b.color && a.elements == b.elements && a.inside == b.inside && a.indices == b.indices
@@ -2295,6 +2322,18 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_selection_keeps_what_is_known_to_be_hidden_and_hiding_an_element_does_not() {
+        use crate::units::{unit_state, UNIT_HIDDEN, UNIT_SELECTED};
+        let state = |flags: &[u8]| Arc::new(unit_state(&[], flags));
+        let plain = state(&[0, 0, 0]);
+        assert!(hides_alike(&plain, &state(&[0, UNIT_SELECTED, 0])));
+        assert!(hides_alike(&plain, &Arc::default()), "nothing said of a unit: it shows");
+        assert!(!hides_alike(&plain, &state(&[0, 0, UNIT_HIDDEN])));
+        assert!(!hides_alike(&state(&[0, UNIT_HIDDEN, 0]), &state(&[0, UNIT_SELECTED, UNIT_HIDDEN])));
+        assert!(hides_alike(&state(&[0, UNIT_HIDDEN]), &state(&[0, UNIT_HIDDEN | UNIT_SELECTED])));
+    }
 
     #[test]
     fn gpu_reuse_requires_the_same_geometry_and_ranges() {
