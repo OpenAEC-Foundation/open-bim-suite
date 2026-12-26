@@ -102,6 +102,9 @@ pub fn matches(v: &Value, s: &str) -> Result<bool, String> {
                         .ok()
                         .filter(|v| v.is_finite())
                         .ok_or("Invalid numeric restriction bound")?;
+                    // a value that went from one unit to another ends a hair beside the bound:
+                    // 4100 mm is 4.1000000000000005 m
+                    let n = if (n - b).abs() <= b.abs() * 1e-12 { b } else { n };
                     if match mode {
                         0 => n < b,
                         1 => n > b,

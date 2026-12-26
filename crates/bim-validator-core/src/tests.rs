@@ -236,13 +236,77 @@ fn unsupported_semantics_are_checked_without_applicable_entities() {
     let m = model("#1=IFCWALL('guid',$,'Wall',$,$,$,$,$,.NOTDEFINED.);");
     let app = "<entity><name><simpleValue>IFCDOOR</simpleValue></name></entity>";
     let ordered="<attribute><name><simpleValue>Name</simpleValue></name><value><xs:restriction xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" base=\"xs:string\"><xs:minInclusive value=\"A\"/></xs:restriction></value></attribute>";
-    let combined="<partOf relation=\"IFCRELVOIDSELEMENT IFCRELFILLSELEMENT\"><entity><name><simpleValue>IFCWALL</simpleValue></name></entity></partOf>";
-    for req in [ordered, combined] {
+    let digits = ordered.replace("<xs:minInclusive value=\"A\"/>", "<xs:totalDigits value=\"3\"/>").replace("xs:string", "xs:decimal");
+    for req in [ordered, &digits] {
         assert_eq!(
             validate(&m, &ids(app, req, 0, "unbounded")).unwrap().status,
             ValidationStatus::NotCheckable
         );
     }
+}
+
+fn status(records: &str, of: &str, requirement: &str) -> ValidationStatus {
+    let app = format!("<entity><name><simpleValue>{of}</simpleValue></name></entity>");
+    validate(&model(records), &ids(&app, requirement, 1, "unbounded")).unwrap().status
+}
+
+fn part_of(relation: &str, whole: &str) -> String {
+    format!("<partOf relation=\"{relation}\"><entity><name><simpleValue>{whole}</simpleValue></name></entity></partOf>")
+}
+
+#[test]
+fn a_door_is_part_of_the_wall_whose_opening_it_fills() {
+    let records = "#1=IFCWALL('guid',$,'Wall',$,$,$,$,$,.NOTDEFINED.);\n#2=IFCOPENINGELEMENT('hole',$,$,$,$,$,$,$,.OPENING.);\n#3=IFCDOOR('door',$,$,$,$,$,$,$,$,$,.NOTDEFINED.,$,$);\n#4=IFCRELVOIDSELEMENT('voids',$,$,$,#1,#2);\n#5=IFCRELFILLSELEMENT('fills',$,$,$,#2,#3);";
+    let through = "IFCRELVOIDSELEMENT IFCRELFILLSELEMENT";
+    assert_eq!(status(records, "IFCDOOR", &part_of(through, "IFCWALL")), ValidationStatus::Passed);
+    assert_eq!(status(records, "IFCDOOR", &part_of(through, "IFCSLAB")), ValidationStatus::Failed);
+    // the opening itself fills nothing
+    assert_eq!(status(records, "IFCOPENINGELEMENT", &part_of(through, "IFCWALL")), ValidationStatus::Failed);
+}
+
+#[test]
+fn a_part_without_a_place_of_its_own_is_contained_where_its_whole_is() {
+    let floor = "#1=IFCBUILDINGSTOREY('floor',$,'Floor',$,$,$,$,$,.ELEMENT.,0.);\n#2=IFCELEMENTASSEMBLY('frame',$,$,$,$,$,$,$,$,.NOTDEFINED.);\n#3=IFCBEAM('beam',$,$,$,$,$,$,$,.BEAM.);\n#4=IFCRELAGGREGATES('has',$,$,$,#2,(#3));\n#5=IFCRELCONTAINEDINSPATIALSTRUCTURE('in',$,$,$,(#2),#1);";
+    let within = |whole: &str| part_of("IFCRELCONTAINEDINSPATIALSTRUCTURE", whole);
+    assert_eq!(status(floor, "IFCBEAM", &within("IFCBUILDINGSTOREY")), ValidationStatus::Passed);
+    // the frame it is a part of does not contain it
+    assert_eq!(status(floor, "IFCBEAM", &within("IFCELEMENTASSEMBLY")), ValidationStatus::Failed);
+    // one with a place of its own is there
+    let own = format!("{floor}\n#6=IFCSPACE('space',$,$,$,$,$,$,$,.ELEMENT.,.NOTDEFINED.,$);\n#7=IFCRELCONTAINEDINSPATIALSTRUCTURE('own',$,$,$,(#3),#6);");
+    assert_eq!(status(&own, "IFCBEAM", &within("IFCSPACE")), ValidationStatus::Passed);
+    assert_eq!(status(&own, "IFCBEAM", &within("IFCBUILDINGSTOREY")), ValidationStatus::Failed);
+}
+
+#[test]
+fn an_attribute_that_holds_an_object_or_a_list_is_there_but_no_value_matches_it() {
+    let records = "#1=IFCWALL('guid',#9,'Wall',$,'',$,$,$,.NOTDEFINED.);\n#9=IFCOWNERHISTORY($,$,$,$,$,$,$,0);\n#10=IFCPERSON('id','Jansen',$,('An','Bo'),$,$,$,$);";
+    let attribute = |name: &str, value: &str, cardinality: &str| {
+        let value = if value.is_empty() { String::new() } else { format!("<value><simpleValue>{value}</simpleValue></value>") };
+        format!("<attribute cardinality=\"{cardinality}\"><name><simpleValue>{name}</simpleValue></name>{value}</attribute>")
+    };
+    assert_eq!(status(records, "IFCWALL", &attribute("OwnerHistory", "", "required")), ValidationStatus::Passed);
+    assert_eq!(status(records, "IFCWALL", &attribute("OwnerHistory", "9", "required")), ValidationStatus::Failed);
+    assert_eq!(status(records, "IFCPERSON", &attribute("MiddleNames", "", "required")), ValidationStatus::Passed);
+    assert_eq!(status(records, "IFCPERSON", &attribute("MiddleNames", "An", "required")), ValidationStatus::Failed);
+    // an empty text is no answer: what may be left out is left out
+    assert_eq!(status(records, "IFCWALL", &attribute("ObjectType", "Outer", "optional")), ValidationStatus::Passed);
+    assert_eq!(status(records, "IFCWALL", &attribute("ObjectType", "Outer", "required")), ValidationStatus::Failed);
+}
+
+#[test]
+fn degrees_celsius_are_checked_in_kelvin_and_a_bound_holds_for_a_value_in_other_units() {
+    let property = |value: &str, unit: &str| format!("#1=IFCWALL('guid',$,'Wall',$,$,$,$,$,.NOTDEFINED.);\n#2=IFCPROPERTYSET('set',$,'Custom',$,(#3));\n#3=IFCPROPERTYSINGLEVALUE('Code',$,{value},#5);\n#4=IFCRELDEFINESBYPROPERTIES('rel',$,$,$,(#1),#2);\n#5=IFCSIUNIT(*,{unit});");
+    let asked = |kind: &str, value: &str| format!("<property dataType=\"{kind}\"><propertySet><simpleValue>Custom</simpleValue></propertySet><baseName><simpleValue>Code</simpleValue></baseName><value>{value}</value></property>");
+    let kelvin = asked("IFCTHERMODYNAMICTEMPERATUREMEASURE", "<simpleValue>293.15</simpleValue>");
+    let degrees = |value: &str, name: &str| property(&format!("IFCTHERMODYNAMICTEMPERATUREMEASURE({value})"), &format!(".THERMODYNAMICTEMPERATUREUNIT.,$,.{name}."));
+    assert_eq!(status(&degrees("20.", "DEGREE_CELSIUS"), "IFCWALL", &kelvin), ValidationStatus::Passed);
+    assert_eq!(status(&degrees("293.15", "KELVIN"), "IFCWALL", &kelvin), ValidationStatus::Passed);
+    assert_eq!(status(&degrees("20.", "KELVIN"), "IFCWALL", &kelvin), ValidationStatus::Failed);
+    let bound = |kind: &str| asked("IFCLENGTHMEASURE", &format!("<xs:restriction xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" base=\"xs:double\"><xs:{kind} value=\"4.1\"/></xs:restriction>"));
+    let length = property("IFCLENGTHMEASURE(4100.)", ".LENGTHUNIT.,.MILLI.,.METRE.");
+    assert_eq!(status(&length, "IFCWALL", &bound("maxInclusive")), ValidationStatus::Passed);
+    assert_eq!(status(&length, "IFCWALL", &bound("minExclusive")), ValidationStatus::Failed);
+    assert_eq!(status(&length.replace("4100.", "4100.01"), "IFCWALL", &bound("maxInclusive")), ValidationStatus::Failed);
 }
 
 #[test]
