@@ -707,6 +707,10 @@ fn identity(format: &str, key: &Key, layer: &str, props: &[(String, String)], ru
         ("IFCWALL", Some("STANDARD")) => "STANDARD",
         ("IFCWALL", Some("ELEMENTEDWALL")) => "ELEMENTEDWALL",
         ("IFCCOVERING", Some("CLADDING")) => "CLADDING",
+        // so does the type of what carries cables
+        ("IFCCABLECARRIERSEGMENT", Some("CABLETRAYSEGMENT")) => "CABLETRAYSEGMENT",
+        ("IFCCABLECARRIERSEGMENT", Some("CABLELADDERSEGMENT")) => "CABLELADDERSEGMENT",
+        ("IFCCABLECARRIERSEGMENT", Some("CONDUITSEGMENT")) => "CONDUITSEGMENT",
         _ => predefined,
     };
     let name = match (get("family"), get("type")) {

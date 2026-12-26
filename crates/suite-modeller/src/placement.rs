@@ -159,7 +159,7 @@ pub impl App {
                         bim_core::ProfileDef::Catalogue { shape: P::Rhs { h, b, .. }, .. } => (*b, *h, false),
                         _ => (of(tool).width, of(tool).depth, false),
                     };
-                    (tool, Settings { width, depth, round: round && kind.has_section_choice(), service: e.service.filter(|v| Some(v.role()) == tool.service()), ..of(tool) })
+                    (tool, Settings { width, depth, round: round && (kind.has_section_choice() || kind.has_section_of_type()), service: e.service.filter(|v| Some(v.role()) == tool.service()), ..of(tool) })
                 } else {
                 let mut s = of(tool);
                 match &d.profile {
@@ -542,8 +542,14 @@ pub impl App {
         let placement = &mut self.modeller.placement;
         match message {
             PlaceMessage::Kind(kind) => {
+                let of_type = tool.linear_kind().is_some_and(bim_core::LinearKind::has_section_of_type);
+                if kind.is_none() && of_type && s.round {
+                    // (no type any more: the usual one, a tray of its usual size)
+                    let usual = Settings::default_for(tool);
+                    (s.round, s.width, s.depth) = (false, usual.width, usual.depth);
+                }
                 if let Some(series) = kind.as_deref().and_then(|id| self.library.service_type(id)) {
-                    if series.carrier==bim_library::service::Carrier::Duct {
+                    if series.carrier==bim_library::service::Carrier::Duct || of_type {
                         s.round=series.section==bim_library::service::Section::Round;
                     }
                     if let Some(size) = series.sizes.iter().min_by(|a,b| {
@@ -1237,11 +1243,11 @@ pub impl App {
                 choices.extend(systems);
             }
             ModelTool::Linear(kind) => {
-                use bim_library::service::{Carrier, Section};
-                let carrier = kind.carrier().unwrap_or(Carrier::Duct);
+                use bim_library::service::Section;
                 // (a flat oval has a width and a height, as a rectangular one)
                 let round = kind.is_round(self.modeller.placement.of(tool).round);
-                choices.extend(self.library.service_types_of(carrier).filter(|series| (series.section == Section::Round) == round)
+                let fits = |series: &&bim_library::service::ServiceType| kind.has_section_of_type() || (series.section == Section::Round) == round;
+                choices.extend(kind.carriers().flat_map(|carrier| self.library.service_types_of(carrier)).filter(fits)
                     .map(|series| Choice { id: Some(series.id.clone()), name: series.name(lang).to_string() }));
             }
             ModelTool::Point | ModelTool::Appliance => {

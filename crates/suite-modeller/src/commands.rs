@@ -470,7 +470,7 @@ pub impl App {
                 let own = library.linear_types.iter().map(|t| (t.id.clone(), [Lang::Nl, Lang::En].iter().filter_map(|l| library.linear_name(&t.id, *l)).collect()));
                 steel.chain(own).collect()
             }
-            ModelTool::Linear(kind) => kind.carrier().into_iter().flat_map(|c| library.service_types_of(c)).map(|t| (t.id.clone(), vec![t.name(Lang::Nl).to_string(), t.name(Lang::En).to_string()])).collect(),
+            ModelTool::Linear(kind) => kind.carriers().flat_map(|c| library.service_types_of(c)).map(|t| (t.id.clone(), vec![t.name(Lang::Nl).to_string(), t.name(Lang::En).to_string()])).collect(),
             _ => Vec::new(),
         }
     }

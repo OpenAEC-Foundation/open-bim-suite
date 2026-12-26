@@ -106,3 +106,45 @@ fn a_cable_tray_mirrored_is_closed_at_the_same_end() {
     assert_eq!(open.len(), 1);
     assert!((open[0].x + 7.0).abs() < 1e-9, "closed at x = -2, where the mirror has the closed end: {open:?}");
 }
+
+#[test]
+fn what_carries_cables_is_a_tray_a_ladder_or_a_conduit_by_its_type() {
+    use suite_modeller::placement::PlaceMessage;
+    use suite_modeller::type_select::TypeSelectMessage;
+    let round = |e: &Element| matches!(&e.shape, Shape::Linear(LinearDef { profile: ProfileDef::Catalogue { shape: bim_library::ProfileShape::Chs { d, .. }, .. }, .. }) if (*d - 0.019).abs() < 1e-9 || (*d - 0.025).abs() < 1e-9);
+    let mut app = modelling();
+    let tool = ModelTool::Linear(LinearKind::CableTray);
+    app.set_model_tool(Some((tool, "Cable tray")));
+    // the tool offers them all
+    let offered = |app: &App| -> Vec<String> { app.type_choices(openaec_ui::Language::English).unwrap().options.into_iter().filter_map(|c| c.id).collect() };
+    let all = ["tray.cable-tray-60", "tray.cable-tray-110", "tray.cable-ladder-60", "tray.cable-ladder-100", "conduit.pvc"];
+    assert_eq!(offered(&app), all);
+    let _ = app.update(Message::Place(PlaceMessage::Kind(Some("conduit.pvc".into()))));
+    let _ = app.update(Message::Place(PlaceMessage::Size("19".into())));
+    for (x, y) in [(0.0, 0.0), (4.0, 0.0), (4.0, 3.0)] {
+        super::modeller_lib::click(&mut app, x, y);
+    }
+    let runs: Vec<Element> = app.modeller.model.iter().filter(|e| e.linear_kind() == Some(LinearKind::CableTray)).cloned().collect();
+    assert_eq!(runs.len(), 2);
+    assert!(runs.iter().all(|e| round(e) && e.service_type.as_deref() == Some("conduit.pvc")), "{runs:?}");
+    // round the corner with the bend of its type
+    let radii: Vec<f64> = app.modeller.model.iter().filter_map(|e| match &e.shape { Shape::Connection(bim_core::ConnectionDef { kind: ConnectionKind::Bend(b), .. }) => Some(b.radius), _ => None }).collect();
+    assert_eq!(radii, [4.0]);
+    // back to no type: a tray again, of its usual size
+    let _ = app.update(Message::Place(PlaceMessage::Kind(None)));
+    assert!(!app.modeller.placement.of(tool).round);
+    assert!((app.modeller.placement.of(tool).width - 0.3).abs() < 1e-9);
+    app.set_model_tool(None);
+
+    // the same list for one that stands: a ladder and a conduit again, each one step
+    let id = runs[0].id;
+    app.select_modelled(id);
+    assert_eq!(offered(&app), all);
+    app.keep_model_history();
+    let _ = app.update(Message::TypeSelect(TypeSelectMessage::Pick(Some("tray.cable-ladder-60".into()))));
+    assert_eq!(app.modeller.refusal, None);
+    let e = app.modeller.model.get(id).unwrap();
+    assert_eq!((round(e), e.service_type.as_deref()), (false, Some("tray.cable-ladder-60")));
+    let _ = app.update(Message::Undo);
+    assert!(round(app.modeller.model.get(id).unwrap()));
+}

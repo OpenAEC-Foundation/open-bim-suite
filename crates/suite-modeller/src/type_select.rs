@@ -277,7 +277,7 @@ struct Linears;
 enum Family {
     /// A member: the role of its linear types.
     Member(LinearRole),
-    /// A run of a service: the carrier of its service types and the section they have.
+    /// A run of a service: the usual carrier of its service types and the section they have.
     Service(Carrier, Section),
 }
 
@@ -287,8 +287,9 @@ impl Family {
     fn of(e: &Element) -> Option<Family> {
         let Shape::Linear(l) = &e.shape else { return None };
         let kind = e.linear_kind()?;
-        if let Some(carrier) = kind.carrier() {
-            let round = matches!(&l.profile, ProfileDef::Catalogue { shape: ProfileShape::Chs { .. }, .. });
+        if let Some(carrier) = kind.carriers().next() {
+            // (a tray and a conduit are one family: the type picked says which it is)
+            let round = !kind.has_section_of_type() && matches!(&l.profile, ProfileDef::Catalogue { shape: ProfileShape::Chs { .. }, .. });
             return Some(Family::Service(carrier, if round { Section::Round } else { Section::Rectangular }));
         }
         (kind.is_member() || kind == bim_core::LinearKind::Pile).then(|| kind.library_role()).flatten().map(Family::Member)
@@ -485,7 +486,7 @@ impl TypeProvider for Linears {
 pub(crate) fn service_retyped(library: &Library, e: &Element, id: &str) -> Option<Element> {
     let Shape::Linear(l) = &e.shape else { return None };
     let Some(Family::Service(carrier, _)) = Family::of(e) else { return None };
-    let series = library.service_type(id).filter(|s|s.carrier==carrier)?;
+    let series = library.service_type(id).filter(|s| s.carrier.role() == carrier.role())?;
     let section=series.section;
     let now = outside(&l.profile)?;
     let size = series.sizes.iter().min_by(|a, b| {
@@ -797,9 +798,11 @@ pub impl App {
         options
     }
 
-    /// The service types of `carrier` that have `section`.
+    /// The service types a run of `carrier` can become: for a pipe those that have `section`,
+    /// for a duct those of any, and for what carries cables every tray, ladder and conduit.
     fn service_choices(&self, carrier: Carrier, section: Section, l: Language) -> Vec<Choice> {
-        choices(self.library.service_types_of(carrier).filter(|t| carrier==Carrier::Duct || t.section == section).map(|t| (t.id.clone(), t.name(lang(l)).to_string())))
+        let alike = Carrier::ALL.into_iter().filter(|c| c.role() == carrier.role());
+        choices(alike.flat_map(|c| self.library.service_types_of(c)).filter(|t| carrier != Carrier::Pipe || t.section == section).map(|t| (t.id.clone(), t.name(lang(l)).to_string())))
     }
 
     /// The system types: of the ones that lie (`Some(true)`), of the ones that stand, or all.

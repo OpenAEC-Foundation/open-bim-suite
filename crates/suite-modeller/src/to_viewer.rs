@@ -631,6 +631,8 @@ pub(super) fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core
     }
     // the service it is of, and the kind of system that is in IFC
     if let Some(key) = &e.service_type { put("Service type", key.clone()); }
+    // (one class in IFC is a tray, a ladder and a conduit: the type says which)
+    if let Some(series) = e.service_type.as_deref().and_then(|id| library.service_type(id)).filter(|_| e.class() == "IfcCableCarrierSegment") { put("PredefinedType", series.carrier.ifc().1.into()); }
     if let Some(key) = &e.object_type { put("Object type", key.clone()); }
     if let Some(service) = e.service {
         put("Service", service.name().into());

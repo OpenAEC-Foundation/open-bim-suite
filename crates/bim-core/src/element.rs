@@ -405,15 +405,21 @@ impl LinearKind {
         matches!(self, LinearKind::Beam | LinearKind::Column | LinearKind::Member)
     }
 
-    /// Whether its section is round: a pipe's always, a duct's when the round section is chosen
-    /// (`chosen`), no other kind's.
+    /// Whether its section is round: a pipe's always, a duct's and that of what carries cables
+    /// when the round section is chosen (`chosen`), no other kind's.
     pub fn is_round(self, chosen: bool) -> bool {
-        self == LinearKind::Pipe || (self == LinearKind::Duct && chosen)
+        self == LinearKind::Pipe || (matches!(self, LinearKind::Duct | LinearKind::CableTray) && chosen)
     }
 
     /// Whether the section, round or rectangular, is a choice of the kind: a duct's.
     pub fn has_section_choice(self) -> bool {
         self == LinearKind::Duct
+    }
+
+    /// Whether the type it is of alone says whether its section is round: what carries cables is
+    /// a tray or a ladder, or a conduit.
+    pub fn has_section_of_type(self) -> bool {
+        self == LinearKind::CableTray
     }
 
     /// Whether it has a strength class (a steel grade, a concrete class, a timber class).
@@ -455,15 +461,11 @@ impl LinearKind {
         matches!(self, LinearKind::Pile | LinearKind::Column)
     }
 
-    /// The carrier of the service types a run of this kind takes; none for a member.
-    pub fn carrier(self) -> Option<bim_library::service::Carrier> {
-        use bim_library::service::Carrier;
-        match self {
-            LinearKind::Duct => Some(Carrier::Duct),
-            LinearKind::Pipe => Some(Carrier::Pipe),
-            LinearKind::CableTray => Some(Carrier::CableTray),
-            _ => None,
-        }
+    /// The carriers of the service types a run of this kind takes, the usual one first; none for
+    /// a member.
+    pub fn carriers(self) -> impl Iterator<Item = bim_library::service::Carrier> {
+        let role = self.library_role().filter(|_| self.is_service());
+        bim_library::service::Carrier::ALL.into_iter().filter(move |c| Some(c.role()) == role)
     }
 
     /// The library's role of the type this kind takes; none for a reinforcing bar, which has no

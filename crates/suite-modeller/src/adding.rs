@@ -76,7 +76,7 @@ pub impl App {
             let width = dimension("width", settings.width)?;
             let depth = dimension("depth", settings.depth)?;
             let series=settings.kind.as_deref().and_then(|id|self.library.service_type(id))
-                .filter(|t|Some(t.carrier)==kind.carrier() && (t.section==bim_library::service::Section::Round)==kind.is_round(settings.round));
+                .filter(|t|kind.carriers().any(|c|c==t.carrier) && (t.section==bim_library::service::Section::Round)==kind.is_round(settings.round));
             let size=series.and_then(|t|t.sizes.iter().find(|s|(s.width-width).abs()<1e-6 && (kind.is_round(settings.round) || (s.height-depth).abs()<1e-6)));
             let profile = if kind.is_member() { ProfileDef::Rectangle { width, height:depth } } else { run_profile(series, kind, settings.round, width, depth, size.map(|s|s.wall)) };
             let line = LinearDef { start, end, profile, roll: 0.0, role: kind.service_role() };
