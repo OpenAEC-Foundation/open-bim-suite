@@ -24,6 +24,8 @@ type Answer<T = Value> = Result<T, String>;
 const NEAR_WALL: f64 = 0.5;
 /// How far a grid line goes on past the outermost line it crosses.
 const PAST: f64 = 1.0;
+/// The most copies one command makes.
+const COPIED: usize = 50_000;
 /// The most elements one listing gives.
 const LISTED: usize = 500;
 
@@ -103,6 +105,51 @@ fn word<'a>(p: &'a Params, key: &str) -> Answer<Option<&'a str>> {
     match p.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(v) => v.as_str().map(Some).ok_or(format!("{key}: a text")),
+    }
+}
+
+/// A whole number from `least` up to `most`.
+fn whole(p: &Params, key: &str, least: usize, most: usize) -> Answer<Option<usize>> {
+    match number(p, key)? {
+        None => Ok(None),
+        Some(n) if n.fract() == 0.0 && (least as f64..=most as f64).contains(&n) => Ok(Some(n as usize)),
+        Some(_) => Err(format!("{key}: a whole number from {least} to {most}")),
+    }
+}
+
+/// The parts of one of a list of objects are those it can have: a misspelt one would be left out
+/// in silence.
+fn only(v: &Value, known: &[&str], say: &str) -> Answer<()> {
+    match v.as_object() {
+        Some(o) => o.keys().find(|k| !known.contains(&k.as_str())).map_or(Ok(()), |k| Err(format!("unknown {k}; {say}"))),
+        None => Err(say.into()),
+    }
+}
+
+/// Refuses a parameter that means nothing for what is placed: it would be left out in silence.
+fn fits_kind(p: &Params, tool: ModelTool) -> Answer<()> {
+    let opening = matches!(tool, ModelTool::Door | ModelTool::Window | ModelTool::Void);
+    let turned = matches!(tool, ModelTool::Point) || tool.linear_kind().is_some_and(|k| reference(k).plumb());
+    let own: [(&[&str], bool, &str); 4] = [
+        (&["holes", "slope", "edge"], tool == ModelTool::Slab, "a floor, a roof or a ceiling"),
+        (&["railing", "spiral", "winders"], tool == ModelTool::Stair, "a stair"),
+        (&["in", "sill"], opening, "a door, a window or an opening"),
+        (&["rotation"], turned, "a column, a pile or an object"),
+    ];
+    for (keys, fits, of) in own {
+        if let Some(key) = keys.iter().find(|k| !fits && p.get(**k).is_some_and(|v| !v.is_null() && *v != false && *v != 0)) {
+            return Err(format!("{key} is only of {of}"));
+        }
+    }
+    Ok(())
+}
+
+/// How far to move: `[dx, dy]` or `[dx, dy, dz]`.
+fn step(p: &Params) -> Option<DVec3> {
+    match numbers(p.get("by")?)?[..] {
+        [x, y] => Some(DVec3::new(x, y, 0.0)),
+        [x, y, z] => Some(DVec3::new(x, y, z)),
+        _ => None,
     }
 }
 
@@ -259,7 +306,9 @@ pub impl App {
             }
         }
         let mut out = json!({ "results": results });
-        if !dry {
+        if dry {
+            out["dry"] = json!(true);
+        } else {
             self.modeller.command_names = std::mem::take(&mut run.named);
         }
         if run.changed {
@@ -279,11 +328,14 @@ pub impl App {
                     self.document.set_levels(before.2);
                 }
                 self.modeller.refusal = None;
-                out["dry"] = json!(true);
                 return Ok(out);
             }
             self.modeller.refusal = None;
-            self.show_modelled();
+            if self.remote.shows_later && !self.others_follow() {
+                self.show_modelled_later();
+            } else {
+                self.show_modelled();
+            }
         }
         Ok(out)
     }
@@ -298,6 +350,9 @@ pub impl App {
         let (_, takes) = COMMANDS.iter().find(|c| c.0 == id).ok_or_else(|| format!("unknown command; there are {}", COMMANDS.map(|c| c.0).join(", ")))?;
         if let Some(other) = p.keys().find(|k| !takes.contains(&k.as_str())) {
             return Err(format!("unknown parameter {other}; it takes {}", takes.join(", ")));
+        }
+        if !matches!(command.get("as"), None | Some(Value::Null | Value::String(_))) {
+            return Err("as: a name, a text".into());
         }
         let made = match id {
             "model.level" => return self.command_level(p, run),
@@ -387,6 +442,7 @@ pub impl App {
         const SAY: &str = "levels: [{\"name\": \"First floor\", \"elevation\": 3.0}, ...]";
         let mut added = 0;
         for l in p.get("levels").and_then(Value::as_array).ok_or(SAY)? {
+            only(l, &["name", "elevation"], SAY)?;
             let (name, z) = (l["name"].as_str().ok_or(SAY)?, l["elevation"].as_f64().ok_or(SAY)?);
             if let Ok(path) = self.command_level_path(name) {
                 let has = self.document.level(&path).map_or(z, |l| l.elevation);
@@ -426,8 +482,17 @@ pub impl App {
             wanted.extend(xs.iter().map(|&x| (None, DVec2::new(x, y0), DVec2::new(x, y1))));
             wanted.extend(ys.iter().map(|&y| (None, DVec2::new(x0, y), DVec2::new(x1, y))));
         }
-        for l in p.get("lines").and_then(Value::as_array).into_iter().flatten() {
-            let Some([ax, ay, bx, by]) = numbers(&l["at"]).and_then(|v| <[f64; 4]>::try_from(v).ok()) else { return Err("lines: [{\"name\": \"A\", \"at\": [x1, y1, x2, y2]}, ...]".into()) };
+        const LINES: &str = "lines: [{\"name\": \"A\", \"at\": [x1, y1, x2, y2]}, ...]";
+        let lines: &[Value] = match p.get("lines") {
+            None | Some(Value::Null) => &[],
+            Some(v) => v.as_array().ok_or(LINES)?,
+        };
+        for l in lines {
+            only(l, &["name", "at"], LINES)?;
+            if !matches!(l["name"], Value::Null | Value::String(_)) {
+                return Err(LINES.into());
+            }
+            let Some([ax, ay, bx, by]) = numbers(&l["at"]).and_then(|v| <[f64; 4]>::try_from(v).ok()) else { return Err(LINES.into()) };
             wanted.push((l["name"].as_str().map(str::to_string), DVec2::new(ax, ay), DVec2::new(bx, by)));
         }
         if wanted.is_empty() {
@@ -522,13 +587,9 @@ pub impl App {
         s.offset = number(p, "offset")?.unwrap_or(s.offset);
         s.sill = number(p, "sill")?.unwrap_or(s.sill);
         s.mirrored = flag(p, "mirrored")?;
-        s.railing = p.get("railing").is_none_or(|r| r.as_bool() != Some(false));
+        s.railing = p.get("railing").is_none_or(Value::is_null) || flag(p, "railing")?;
         s.spiral = flag(p, "spiral")?;
-        s.winders = match number(p, "winders")? {
-            None => 0,
-            Some(n) if (0.0..=12.0).contains(&n) && n.fract() == 0.0 => n as usize,
-            Some(_) => return Err("winders: a whole number from 0 to 12".into()),
-        };
+        s.winders = whole(p, "winders", 0, 12)?.unwrap_or(0);
         s.location = match word(p, "location")? {
             None | Some("centre" | "center") => LocationLine::Centre,
             Some("exterior" | "right") => LocationLine::Exterior,
@@ -558,6 +619,7 @@ pub impl App {
     /// Adds the elements of one kind at every place `at` says.
     fn command_add(&mut self, p: &Params, run: &mut Run) -> Answer<Vec<ElementId>> {
         let Kind { tool, role } = kind_of(p)?;
+        fits_kind(p, tool)?;
         let s = self.command_settings(p, tool, role)?;
         let at = p.get("at").ok_or("at is required: where they are")?;
         let grid = self.modeller.model.grid;
@@ -569,8 +631,15 @@ pub impl App {
             ModelTool::Door | ModelTool::Window | ModelTool::Void => shapes = self.command_openings(p, tool, at, &s, level.as_deref(), run)?,
             ModelTool::Slab => {
                 let holes = p.get("holes").map(|h| outlines(h, "holes")).transpose()?.unwrap_or_default();
-                let slope = number(p, "slope")?.map(|degrees| Slope { edge: number(p, "edge").ok().flatten().unwrap_or(0.0) as usize, angle: degrees.to_radians() });
+                let edge = whole(p, "edge", 0, usize::from(u16::MAX))?;
+                let slope = number(p, "slope")?.map(|degrees| Slope { edge: edge.unwrap_or(0), angle: degrees.to_radians() });
+                if edge.is_some() && slope.is_none() {
+                    return Err("edge goes with slope: it is the edge the roof rises from".into());
+                }
                 for around in outlines(at, "at")? {
+                    if let Some(edge) = edge.filter(|e| *e >= around.len()) {
+                        return Err(format!("edge: there is no edge {edge}; the outline has {}, 0 the first", around.len()));
+                    }
                     let (lo, hi) = around.iter().fold((around[0], around[0]), |(lo, hi), q| (lo.min(*q), hi.max(*q)));
                     let mut shape = crate::tool_shape(tool, lo.extend(z), hi.extend(z), z, storey, &s, &self.library);
                     if let Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, holes: cut, slope: rises, .. }, .. }) = &mut shape {
@@ -701,6 +770,9 @@ pub impl App {
         // each copy: how far it is moved, and how much higher its levels are
         let mut steps: Vec<(DVec3, Option<(f64, String)>)> = Vec::new();
         if let Some(levels) = p.get("levels") {
+            if p.contains_key("by") || p.contains_key("times") {
+                return Err("levels, or by with times: not both".into());
+            }
             let z = from.as_deref().and_then(|f| self.document.level(f)).map(|l| l.elevation).ok_or("levels: these elements are on no level; use by")?;
             for l in levels.as_array().ok_or("levels: a list of names")? {
                 let path = self.command_level_path(l.as_str().ok_or("levels: a list of names")?)?;
@@ -708,12 +780,9 @@ pub impl App {
                 steps.push((DVec3::Z * up, Some((up, path))));
             }
         } else {
-            let by = p.get("by").and_then(numbers).and_then(|v| match v[..] { [x, y] => Some(DVec3::new(x, y, 0.0)), [x, y, z] => Some(DVec3::new(x, y, z)), _ => None }).ok_or("by: [dx, dy] or [dx, dy, dz], or levels: [names]")?;
-            let times = number(p, "times")?.unwrap_or(1.0);
-            if !(1.0..=10_000.0).contains(&times) {
-                return Err("times: from 1 up to 10000".into());
-            }
-            steps.extend((1..=times as usize).map(|k| (by * k as f64, None)));
+            let by = step(p).ok_or("by: [dx, dy] or [dx, dy, dz], or levels: [names]")?;
+            let times = whole(p, "times", 1, 10_000)?.unwrap_or(1);
+            steps.extend((1..=times).map(|k| (by * k as f64, None)));
         }
         let grid = self.modeller.model.grid;
         // the level as much higher as this one, if there is one there
@@ -729,6 +798,9 @@ pub impl App {
         let sources: Vec<Element> = wanted.into_iter().filter(|i| seen.insert(*i)).filter_map(|i| self.modeller.model.get(i)).filter(|e| !matches!(e.shape, Shape::Connection(_))).cloned().collect();
         if sources.is_empty() {
             return Err("elements: connections are made where elements meet, copy those".into());
+        }
+        if sources.len() * steps.len() > COPIED {
+            return Err(format!("{} elements {} times is more than the {COPIED} copies one command makes", sources.len(), steps.len()));
         }
         let mut numbered: HashMap<&'static str, usize> = HashMap::new();
         for e in self.modeller.model.iter() {
@@ -788,11 +860,12 @@ pub impl App {
     /// Moves elements, and what is joined to them as a move by hand does.
     fn command_move(&mut self, p: &Params, run: &Run) -> Answer<Vec<ElementId>> {
         let mut ids = self.command_elements(p, "elements", run)?;
-        let by = p.get("by").and_then(numbers).and_then(|v| match v[..] { [x, y] => Some(DVec3::new(x, y, 0.0)), [x, y, z] => Some(DVec3::new(x, y, z)), _ => None }).ok_or("by: [dx, dy] or [dx, dy, dz]")?;
+        let by = step(p).ok_or("by: [dx, dy] or [dx, dy, dz]")?;
         // the doors and windows in a wall, and what is cast into it, go with it
+        let mut there: std::collections::HashSet<ElementId> = ids.iter().copied().collect();
         for id in ids.clone() {
             for with in self.modeller.model.standing_in(id).into_iter().chain(self.modeller.model.cast_ins_of(id)) {
-                if !ids.contains(&with) { ids.push(with); }
+                if there.insert(with) { ids.push(with); }
             }
         }
         let grid = self.modeller.model.grid;
@@ -823,6 +896,12 @@ pub impl App {
         let to_level = word(p, "to_level")?.map(|l| self.command_level_path(l)).transpose()?;
         let to_z = to_level.as_deref().and_then(|l| self.document.level(l)).map(|l| l.elevation);
         let finish = self.command_finish(p)?;
+        if finish.is_empty() && !sized && height.is_none() && to_level.is_none() && word(p, "grade")?.is_none() && word(p, "name")?.is_none() {
+            return Err("nothing to change: give type, width, depth, height, to_level, grade, name or finish".into());
+        }
+        if height.is_some() && to_level.is_some() {
+            return Err("height or to_level: not both".into());
+        }
         // what the tool makes with these settings gives the section or the layers
         let mut changed = Vec::with_capacity(ids.len());
         for id in &ids {
@@ -928,7 +1007,11 @@ pub impl App {
             .iter()
             .map(|(side, material)| {
                 let side = serde_json::from_value(json!(side)).map_err(|_| format!("finish: {side} is no side; outside, inside, top, bottom, edge"))?;
-                let Some(name) = material.as_str() else { return Ok((side, None)) };
+                let name = match material {
+                    Value::Null => return Ok((side, None)),
+                    Value::String(name) => name.as_str(),
+                    _ => return Err("finish: a material by its key or name, or null to leave the side bare".to_string()),
+                };
                 let same = |m: &&bim_library::Material| m.key == name || [bim_library::Lang::Nl, bim_library::Lang::En].iter().any(|l| m.name(*l).eq_ignore_ascii_case(name));
                 let material = self.library.materials.iter().find(same).ok_or_else(|| format!("finish: the library has no material {name}"))?;
                 Ok((side, Some(material.key.clone())))

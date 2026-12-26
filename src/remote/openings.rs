@@ -10,8 +10,13 @@ use suite_modeller::VoidsExt;
 
 type Answer = Result<Value, String>;
 
-fn ids(v: Option<&Value>) -> Vec<ElementId> {
-    v.and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_u64).map(ElementId).collect()
+/// The ids in a list; none when it holds something else, which would be left out in silence.
+pub(super) fn ids(v: Option<&Value>) -> Result<Vec<ElementId>, String> {
+    let list = match v {
+        None | Some(Value::Null) => return Ok(Vec::new()),
+        Some(v) => v.as_array().ok_or("elements: a list of ids")?,
+    };
+    list.iter().map(|id| id.as_u64().map(ElementId).ok_or_else(|| format!("elements: {id} is no id of an element"))).collect()
 }
 
 fn listed(app: &App) -> Value {
@@ -53,13 +58,14 @@ pub fn openings(app: &mut App, a: &Value) -> Answer {
         "list" => {}
         "place" => {
             let need = |v: Option<f64>, key: &str| v.ok_or(format!("{key}: in mm"));
-            if let Some(floor) = a.get("floor").and_then(Value::as_u64) {
+            if let Some(floor) = a.get("floor").filter(|v| !v.is_null()) {
+                let floor = floor.as_u64().ok_or("floor: the id of a level slab")?;
                 let at = |key: &str| a.get(key).and_then(Value::as_f64).filter(|v| v.is_finite()).ok_or(format!("{key}: of the middle of the opening, in metres"));
                 let width = need(size("width")?, "width")?;
                 let length = if form.round { width } else { need(size("height")?, "height")? };
                 app.void_through(ElementId(floor), glam::DVec2::new(at("x")?, at("y")?), glam::DVec2::new(width, length), form).map_err(|r| r.to_string())?;
                 app.show_modelled();
-                return Ok(json!({ "openings": listed(app) }));
+                return Ok(super::paged_in(json!({ "openings": listed(app) }), "openings", a));
             }
             let wall = a.get("wall").and_then(Value::as_u64).ok_or("wall: the id of a wall, or floor: that of a level slab")?;
             let (along, width, height) = (need(mm("along")?, "along")?, need(size("width")?, "width")?, if form.round { size("width")?.unwrap_or_default() } else { need(size("height")?, "height")? });
@@ -67,14 +73,14 @@ pub fn openings(app: &mut App, a: &Value) -> Answer {
             app.show_modelled();
         }
         "around" => {
-            app.voids_around(&ids(a.get("elements")), form).map_err(|_| "elements: doors or windows of the modelled project that have no opening of their own yet")?;
+            app.voids_around(&ids(a.get("elements"))?, form).map_err(|_| "elements: doors or windows of the modelled project that have no opening of their own yet")?;
             app.show_modelled();
         }
         "set" => {
             let grid = app.modeller.model.grid;
             let (width, height) = (size("width")?, size("height")?);
             let mut changed = Vec::new();
-            for id in ids(a.get("elements")) {
+            for id in ids(a.get("elements"))? {
                 let Some(e) = app.modeller.model.get(id) else { return Err(format!("no element {}", id.0)) };
                 let Some(mut form) = e.void_form() else { return Err(format!("{} is no opening", id.0)) };
                 let Shape::Point(p) = e.shape_in_project(&grid) else { continue };
@@ -99,5 +105,5 @@ pub fn openings(app: &mut App, a: &Value) -> Answer {
         }
         other => return Err(format!("unknown action {other}: list, place, around or set")),
     }
-    Ok(json!({ "openings": listed(app) }))
+    Ok(super::paged_in(json!({ "openings": listed(app) }), "openings", a))
 }

@@ -5,23 +5,19 @@ use crate::app::ext::*;
 use crate::app::{App, Message, Status};
 use iced::{window, Task};
 use serde_json::{json, Value};
-use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
-use suite_app::app::common::crew::{CrewMessage, Job, Stage};
+use suite_app::app::common::crew::{Before, CrewMessage, Job, Stage};
 use suite_app::app::kinds::remote::base::RemoteCall;
 
 /// The seconds a film of the whole project takes, and how fast the camera goes round meanwhile.
 const FILM: f32 = 30.0;
 const ORBIT: f32 = 8.0;
 
-/// What there was before a command.
-pub struct Before {
-    elements: HashSet<u64>,
-    grids: HashSet<String>,
-    dimensions: HashMap<String, usize>,
-    placed: HashMap<String, usize>,
-}
+/// How long the work of modelling commands given one by one waits for the next of them before it
+/// is shown, and how long at most (milliseconds).
+const NEXT: u64 = 60;
+const MOST: u64 = 500;
 
 /// The commands of which the work is shown.
 fn makes(cmd: &str) -> bool {
@@ -31,13 +27,69 @@ fn makes(cmd: &str) -> bool {
 #[easy_ext::ext(CrewExt)]
 pub impl App {
     fn crew_before(&self) -> Before {
-        let views = self.document.plans().iter().map(|p| &p.path).chain(self.document.sections().iter().map(|s| &s.path));
         Before {
             elements: self.modeller.model.iter().map(|e| e.id.0).collect(),
             grids: self.model.iter().flat_map(|m| m.project.grids.iter().map(|g| g.name.clone())).collect(),
-            dimensions: views.filter_map(|p| Some((p.clone(), self.document.view_marks(p)?.0.len()))).collect(),
-            placed: self.document.sheets().iter().map(|s| (s.path.clone(), s.views.len())).collect(),
+            dimensions: self.crew_dimensions().into_iter().collect(),
+            placed: self.crew_placed().into_iter().collect(),
         }
+    }
+
+    /// How many dimensions every view has.
+    fn crew_dimensions(&self) -> Vec<(String, usize)> {
+        let views = self.document.plans().iter().map(|p| &p.path).chain(self.document.sections().iter().map(|s| &s.path));
+        views.filter_map(|p| Some((p.clone(), self.document.view_marks(p)?.0.len()))).collect()
+    }
+
+    /// How many views every sheet has.
+    fn crew_placed(&self) -> Vec<(String, usize)> {
+        self.document.sheets().iter().map(|s| (s.path.clone(), s.views.len())).collect()
+    }
+
+    /// Before `message` is handled: what modelling commands given one by one made is shown, all of
+    /// it together, unless the message is the next of them. A click, a picture, a question: each
+    /// finds the project as it is.
+    fn show_waiting_before(&mut self, message: &Message) {
+        let waits = match message {
+            Message::Remote(call) => call.cmd.starts_with('_') || (call.cmd == "model_run" && call.args[crate::remote::LATER] == true),
+            // (a frame moves the camera and the crew, and changes nothing)
+            Message::Tick | Message::ShowWaiting => true,
+            _ => false,
+        };
+        if !waits {
+            self.show_waiting();
+        }
+    }
+
+    /// Shows what modelling commands made and is not shown yet: the slow part of a change once,
+    /// however many commands there were. It belongs to their steps and is none of its own.
+    fn show_waiting(&mut self) {
+        if self.remote.unshown.is_some() {
+            let settled = !self.modeller.touched;
+            self.show_modelled();
+            if settled {
+                self.settle_shown();
+            }
+        }
+        // (also when something else showed the project meanwhile)
+        if let Some(before) = self.crew.before.take() {
+            self.crew_take(&before, None);
+        }
+    }
+
+    /// Some time after a modelling command: its work is shown when no other came after it, or
+    /// when it waited long enough.
+    fn show_waiting_soon(&mut self) -> Task<Message> {
+        let Some((first, last)) = self.remote.unshown else { return Task::none() };
+        if last.elapsed().as_millis() as u64 >= NEXT || first.elapsed().as_millis() as u64 >= MOST {
+            self.show_waiting();
+            return Task::none();
+        }
+        Self::after_a_moment()
+    }
+
+    fn after_a_moment() -> Task<Message> {
+        Task::perform(async { std::thread::sleep(std::time::Duration::from_millis(NEXT)) }, |_| Message::ShowWaiting)
     }
 
     /// The work of a command: what is there now and was not `before`.
@@ -50,14 +102,14 @@ pub impl App {
         // a building that was not there yet is brought into view
         let whole = before.elements.len() < made.len() / 2;
         self.crew.add(Stage::Model, jobs, whole);
-        for (path, count) in self.crew_before().dimensions {
+        for (path, count) in self.crew_dimensions() {
             let first = before.dimensions.get(&path).copied().unwrap_or(0);
             if count > first {
                 let jobs = self.crew_dimension_jobs(&path, first, agent, l);
                 self.crew.add(Stage::View(Arc::from(path)), jobs, false);
             }
         }
-        for (path, count) in self.crew_before().placed {
+        for (path, count) in self.crew_placed() {
             let first = before.placed.get(&path).copied().unwrap_or(0);
             if count > first {
                 self.crew_cut(&Stage::Sheet(Arc::from(path.as_str())));
@@ -103,7 +155,7 @@ pub impl App {
     /// A remote command, its work put to the crew. The command finds the view that shows as it left
     /// it, wherever the crew is.
     fn remote_with_crew(&mut self, mut call: RemoteCall) -> Task<Message> {
-        if let Err(why) = crate::remote::hold_to_work_folder(&mut call.args) {
+        if let Err(why) = crate::remote::hold_to_work_folder(&call.cmd, &mut call.args) {
             call.answer(Err(why));
             return Task::none();
         }
@@ -118,8 +170,10 @@ pub impl App {
         if matches!(call.cmd.as_str(), "open_file" | "new_project") {
             self.crew_end();
         }
+        let waited = self.remote.unshown.is_some();
         if !self.crew.on || !self.remote.enabled {
-            return self.remote(call);
+            let task = self.remote(call);
+            return if !waited && self.remote.unshown.is_some() { Task::batch([task, Self::after_a_moment()]) } else { task };
         }
         // a picture for the agent shows its work whole: it waits until the crew is done, which
         // then hurries
@@ -137,9 +191,17 @@ pub impl App {
         }
         if makes(&call.cmd) {
             let agent = call.args.get("agent").and_then(Value::as_str).map(str::to_string);
-            let before = self.crew_before();
+            let before = self.crew.before.take().unwrap_or_else(|| self.crew_before());
             tasks.push(self.remote(call));
-            self.crew_take(&before, agent.as_deref());
+            if self.remote.unshown.is_some() {
+                // the crew puts it in its place when it is shown
+                self.crew.before = Some(before);
+                if !waited {
+                    tasks.push(Self::after_a_moment());
+                }
+            } else {
+                self.crew_take(&before, agent.as_deref());
+            }
         } else {
             tasks.push(self.remote(call));
         }

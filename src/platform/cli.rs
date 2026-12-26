@@ -158,6 +158,20 @@ mod tests {
     }
 
     #[test]
+    fn commands_about_the_screen_work_without_one() {
+        let mut suite = session(Folders::everywhere());
+        let shown = suite.execute("ui.controls", &json!({})).unwrap();
+        assert!(shown["count"].as_u64().unwrap() > 10, "{shown}");
+        suite.execute("model.add", &json!({ "kind": "wall", "at": [[0, 0], [8, 0]], "width": 0.3 })).unwrap();
+        suite.execute("view.fit", &json!({})).unwrap();
+        for id in ["app.show", "app.cancel", "document.inspect"] {
+            suite.execute(id, &json!({})).unwrap_or_else(|why| panic!("{id}: {why}"));
+        }
+        // a value of the wrong kind is said, whichever way the command comes
+        assert!(suite.execute("element.select", &json!({ "ids": 5 })).unwrap_err().contains("ids"));
+    }
+
+    #[test]
     fn an_assistant_stays_inside_the_folders_it_is_given() {
         let dir = std::env::temp_dir().join(format!("suite-cli-{}-folders", std::process::id()));
         let (inside, outside) = (dir.join("inside"), dir.join("outside.ifcx"));

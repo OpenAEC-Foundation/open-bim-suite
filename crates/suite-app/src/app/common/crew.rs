@@ -48,6 +48,14 @@ pub enum CrewMessage {
     Shot(iced::window::Screenshot),
 }
 
+/// What there was before a command.
+pub struct Before {
+    pub elements: std::collections::HashSet<u64>,
+    pub grids: std::collections::HashSet<String>,
+    pub dimensions: HashMap<String, usize>,
+    pub placed: HashMap<String, usize>,
+}
+
 /// Where an act is played.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Stage {
@@ -129,6 +137,8 @@ pub struct Crew {
     pub home: Option<Stage>,
     /// The pictures asked for that wait until the crew is done.
     pub waiting: Vec<crate::app::kinds::remote::base::RemoteCall>,
+    /// What there was before the commands whose work is not shown yet.
+    pub before: Option<Before>,
     #[cfg(not(target_arch = "wasm32"))]
     pub film: Option<super::crew_film::Film>,
     /// The last film taken, and what came of it.
@@ -154,6 +164,7 @@ impl Default for Crew {
             set: false,
             home: None,
             waiting: Vec::new(),
+            before: None,
             #[cfg(not(target_arch = "wasm32"))]
             film: None,
             #[cfg(not(target_arch = "wasm32"))]

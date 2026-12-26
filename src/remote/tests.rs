@@ -38,14 +38,121 @@ fn run(app: &mut App, cmd: &str, args: Value) -> Answer {
 
 #[test]
 fn every_file_a_command_names_is_held_to_the_work_folder() {
-    let held = |path: &str| if path.contains("..") { Err(format!("{path} lies outside")) } else { Ok(PathBuf::from(format!("work/{path}"))) };
+    let held = |path: &str, _: bool| if path.contains("..") { Err(format!("{path} lies outside")) } else { Ok(format!("work/{path}")) };
     let mut args = json!({ "action": "export", "path": "a.pdf", "folder": "out", "paths": ["b.ifc", "c.ifc"], "save_to": "", "name": "n.pdf" });
-    each_disk_param(&mut args, held).unwrap();
+    choice::each_file("collab_export", &mut args, &held).unwrap();
     assert_eq!(args, json!({ "action": "export", "path": "work/a.pdf", "folder": "work/out", "paths": ["work/b.ifc", "work/c.ifc"], "save_to": "", "name": "n.pdf" }));
     for args in [json!({ "output": "../a.ifc" }), json!({ "paths": ["b.ifc", "../c.ifc"] })] {
-        assert!(each_disk_param(&mut args.clone(), held).unwrap_err().contains("outside"));
+        assert!(choice::each_file("collab_export", &mut args.clone(), &held).unwrap_err().contains("outside"));
     }
-    assert_eq!(each_disk_param(&mut Value::Null, held), Ok(()));
+    assert_eq!(choice::each_file("collab_export", &mut Value::Null, &held), Ok(()));
+}
+
+/// A model of `count` boxes of their own in two layers, every third of them a door.
+fn many(count: u64) -> Model {
+    let layer = |name: &str, first: u64| {
+        let mut layer = Layer { name: name.into(), ..Layer::default() };
+        for id in (first..=count).step_by(2) {
+            let (at, x) = (layer.positions.len() as u32 / 3, id as f32);
+            layer.positions.extend_from_slice(&[x, 0.0, 0.0, x + 1.0, 0.0, 0.0, x, 1.0, 2.0]);
+            layer.normals.extend_from_slice(&[0.0, 0.0, 1.0].repeat(3));
+            layer.elements.push((id, layer.indices.len() as u32, 3));
+            layer.indices.extend_from_slice(&[at, at + 1, at + 2]);
+            layer.props.push((id, json!({ "category": if id % 3 == 0 { "Doors" } else { "Walls" }, "name": format!("Element {id}") }).to_string()));
+        }
+        layer
+    };
+    Model::new(PathBuf::from("many.rvt"), "Revit", vec![layer("Odd", 1), layer("Even", 2)])
+}
+
+#[test]
+fn a_page_of_what_is_found_costs_what_it_holds_and_not_the_whole_model_again() {
+    let count = 5000;
+    let mut app = App::default();
+    app.set_model(Arc::new(many(count)));
+    let looked = |app: &App| app.remote.found.lock().unwrap().looked_at;
+    let read = |app: &mut App, asked: Value| {
+        let mut all = Vec::new();
+        loop {
+            let mut a = asked.clone();
+            (a["offset"], a["limit"], a["details"]) = (json!(all.len()), json!(500), json!(true));
+            let page = run(app, "find_elements", a).unwrap();
+            all.extend(page["elements"].as_array().unwrap().iter().cloned());
+            assert_eq!(page["truncated"], all.len() < page["total"].as_u64().unwrap() as usize);
+            if page["truncated"] == false {
+                return all;
+            }
+        }
+    };
+    let all = read(&mut app, json!({ "shown": true }));
+    // in the order of their ids, each once, with the box of its own triangles
+    assert_eq!(all.iter().map(|e| e["id"].as_u64().unwrap()).collect::<Vec<_>>(), (1..=count).collect::<Vec<_>>());
+    assert!(all.iter().all(|e| (e["bounds"]["min"][0].as_f64().unwrap() - e["id"].as_f64().unwrap()).abs() < 1e-3), "{}", all[0]);
+    // ten pages: every element looked at once to find it, and once for where it is drawn
+    assert_eq!(looked(&app), 2 * count as usize);
+    // two clients that read something else in turn do not take it from each other
+    for offset in [0, 100, 200] {
+        assert_eq!(run(&mut app, "find_elements", json!({ "text": "element", "offset": offset, "limit": 100 })).unwrap()["elements"][0]["id"], json!(offset + 1));
+        assert_eq!(run(&mut app, "find_elements", json!({ "where": { "category": "doors" }, "offset": offset, "limit": 100 })).unwrap()["elements"][0]["id"], json!(3 * (offset + 1)));
+    }
+    assert_eq!(looked(&app), 4 * count as usize);
+
+    // a layer switched off between two pages: what is in sight is asked anew
+    app.visible[1] = false;
+    let odd = run(&mut app, "find_elements", json!({ "shown": true, "offset": 500, "limit": 100 })).unwrap();
+    assert_eq!((&odd["total"], &odd["elements"][0]["id"]), (&json!(count / 2), &json!(1001)));
+    // the model changed in place, and one that comes in its stead: never what was found before
+    Arc::make_mut(app.model.as_mut().unwrap()).props.insert(3, json!({ "category": "Windows" }).to_string());
+    assert_eq!(run(&mut app, "find_elements", json!({ "where": { "category": "doors" }, "offset": 100 })).unwrap()["total"], json!(count / 3 - 1));
+    app.set_model(Arc::new(many(30)));
+    let doors = run(&mut app, "find_elements", json!({ "where": { "category": "doors" }, "offset": 5 })).unwrap();
+    assert_eq!((&doors["total"], &doors["returned"], &doors["elements"][0]["id"]), (&json!(10), &json!(5), &json!(18)));
+}
+
+#[test]
+fn a_line_of_a_client_ends_and_is_no_longer_than_the_program_holds() {
+    let mut read = std::io::Cursor::new(b"{\"a\":1}\n\n{\"b\":2}".to_vec());
+    let next = |read: &mut std::io::Cursor<Vec<u8>>| next_line(read, 10).map(|l| l.map(|l| l.trim().to_string()));
+    assert_eq!([next(&mut read), next(&mut read), next(&mut read), next(&mut read)], [Some(Ok("{\"a\":1}".into())), Some(Ok(String::new())), Some(Ok("{\"b\":2}".into())), None]);
+    assert!(next(&mut std::io::Cursor::new(vec![b'x'; 5000])).unwrap().unwrap_err().contains("at most"));
+    assert!(next(&mut std::io::Cursor::new(vec![0xff, 0xfe, b'\n'])).unwrap().is_err());
+}
+
+#[test]
+fn a_long_list_comes_a_page_at_a_time() {
+    let whole = json!({ "count": 450, "sheets": (0..450).collect::<Vec<_>>() });
+    let first = paged_in(whole.clone(), "sheets", &json!({}));
+    assert_eq!((first["sheets"].as_array().unwrap().len(), &first["total"], &first["truncated"], &first["count"]), (200, &json!(450), &json!(true), &json!(450)));
+    let last = paged_in(whole, "sheets", &json!({ "offset": 400, "limit": 100 }));
+    assert_eq!((last["sheets"].as_array().unwrap().len(), &last["sheets"][0], &last["truncated"]), (50, &json!(400), &json!(false)));
+}
+
+#[cfg(feature = "validator")]
+#[test]
+fn a_command_gives_the_project_the_house_style_of_an_office_from_its_folder() {
+    let dir = std::env::temp_dir().join(format!("o3v-brand-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("office")).unwrap();
+    std::fs::write(dir.join("outside.png"), [1, 2, 3]).unwrap();
+    std::fs::write(dir.join("office/logo.png"), [1, 2, 3]).unwrap();
+    let brand = |logo: &str| format!("brand:\n  name: \"An Office\"\ncolors:\n  primary: \"#40124A\"\nfonts:\n  heading: \"Inter\"\nlogos:\n  main: \"{logo}\"\n");
+    let folder = dir.join("office").to_string_lossy().into_owned();
+    let mut app = app();
+    assert!(run(&mut app, "collab_house", json!({ "brand": folder })).unwrap_err().contains("no brand.yaml"));
+    // a logo elsewhere on the disk is not taken along
+    std::fs::write(dir.join("office/brand.yaml"), brand("../outside.png")).unwrap();
+    let told = run(&mut app, "collab_house", json!({ "brand": folder })).unwrap();
+    assert_eq!((told["project_style"]["company"].as_str(), told["project_style"]["logo"].as_bool()), (Some("An Office"), Some(false)), "{told}");
+    // the one beside it is, by the folder or by the file
+    std::fs::write(dir.join("office/brand.yaml"), brand("logo.png")).unwrap();
+    let told = run(&mut app, "collab_house", json!({ "brand": dir.join("office/brand.yaml").to_string_lossy() })).unwrap();
+    assert_eq!(told["project_style"]["logo"], true, "{told}");
+    assert_eq!(app.house.colour("primary"), Some([0x40, 0x12, 0x4a]));
+    // what is refused with it leaves the style as it was
+    let was = app.house.clone();
+    std::fs::write(dir.join("office/brand.yaml"), brand("logo.png").replace("An Office", "Another")).unwrap();
+    assert!(run(&mut app, "collab_house", json!({ "brand": folder, "accent": "blue" })).unwrap_err().contains("#RRGGBB"));
+    assert!(app.house == was);
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]

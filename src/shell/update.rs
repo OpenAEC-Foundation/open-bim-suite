@@ -110,6 +110,15 @@ impl Studio {
     }
 
     fn handle(&mut self, message: Msg) -> Task<Msg> {
+        // the window works on the project as it is; what goes to the app, the app sees to
+        let to_app = match &message {
+            Msg::App(Message::Remote(call)) => !call.cmd.starts_with("ui_"),
+            Msg::App(_) | Msg::Project(..) => true,
+            _ => false,
+        };
+        if !to_app {
+            self.app.show_waiting();
+        }
         match message {
             // the window driven as a person drives it: its controls, a click, typing
             #[cfg(not(target_arch = "wasm32"))]

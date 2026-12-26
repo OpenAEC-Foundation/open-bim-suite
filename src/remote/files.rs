@@ -10,6 +10,27 @@ pub impl App {
 
     // ---- files ----
 
+    /// Takes the house style of a `brand.yaml`, or of the folder one is in, with the logo beside
+    /// it, as the Library does with a file picked there. How many things it took.
+    #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+    fn take_brand_file(&mut self, path: &str) -> Result<usize, String> {
+        let given = std::path::Path::new(path);
+        let file = if given.is_dir() { ["brand.yaml", "brand.yml"].map(|name| given.join(name)).into_iter().find(|f| f.is_file()).ok_or(format!("{path}: there is no brand.yaml in this folder"))? } else { given.to_path_buf() };
+        let size = file.metadata().map_err(|e| format!("{}: {e}", file.display()))?.len();
+        if size > 8 << 20 {
+            return Err(format!("{}: too large for a brand.yaml", file.display()));
+        }
+        let text = std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+        // (a logo elsewhere on the disk is not read: only the folder was named)
+        let beside = bim_library::house::brand_value(&text, "logos", "main").is_none_or(|name| std::path::Path::new(&name).components().all(|c| matches!(c, std::path::Component::Normal(_) | std::path::Component::CurDir)));
+        let text = if beside { suite_library::house::with_logo(text, &file) } else { text };
+        let _ = self.update(Message::House(crate::app::kinds::library::house::HouseMessage::BrandRead(Some(Ok(text)))));
+        match self.house_view.refused.take() {
+            Some(why) => Err(format!("{}: {why}", file.display())),
+            None => Ok(self.house_view.brand.as_deref().and_then(|taken| taken.parse().ok()).unwrap_or(0)),
+        }
+    }
+
     fn remote_open(&mut self, call: RemoteCall) -> Task<Message> {
         // several files at once: all added (the first opened, without `add`), the scene built once
         if let Some(list) = call.args.get("paths").and_then(Value::as_array) {
