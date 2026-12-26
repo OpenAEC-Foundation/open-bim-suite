@@ -73,6 +73,22 @@ fn the_library_of_a_project_is_as_it_was_saved_after_it_is_opened() {
 }
 
 #[test]
+fn a_project_without_an_element_keeps_its_library() {
+    let mut app = App::default();
+    app.new_model("Level 0");
+    app.library.materials.iter_mut().find(|m| m.key == "brick").expect("brick").colour = [1, 2, 3];
+    let own = suite_library::objects::add(&mut app.library, ObjectGroup::Luminaire).expect("an object");
+    assert!(app.library.choose_hatch_standard("nen47"));
+    app.show_modelled();
+    let back = opened(&app);
+    assert_eq!(back.library.material("brick"), app.library.material("brick"));
+    assert_eq!(back.library.object_type(&own), app.library.object_type(&own));
+    assert_eq!(back.library.hatch_standard().map(|s| s.key.as_str()), Some("nen47"));
+    assert_eq!(back.document.levels().len(), app.document.levels().len());
+    assert!(!back.can_undo(), "opening a project is no step");
+}
+
+#[test]
 fn a_library_is_kept_beside_an_element_of_one_material() {
     // (such an element names its material in the file, and stands before the library there)
     let mut app = modelled();

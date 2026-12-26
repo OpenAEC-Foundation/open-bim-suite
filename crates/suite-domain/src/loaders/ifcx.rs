@@ -280,8 +280,8 @@ fn convert(files: Vec<(String, File)>, mut notes: Notes) -> Result<Loaded, Strin
         info.push((crate::document::SITE_REFERENCE_KEY.into(), format!("{height:.3}")));
     }
     // the library a modelled project's file holds: its materials and types come back under their
-    // own key, before the elements made of them
-    if !definitions.is_empty() {
+    // own key, before the elements made of them (a project of which nothing is drawn yet has them too)
+    if !definitions.is_empty() || layers.is_empty() && !(levels.is_empty() && drawings.is_empty()) {
         let nodes: Vec<Value> = kept.iter().filter_map(|path| {
             let attributes = &graph.flat(path)?.attributes;
             // (its name and its class with what makes it one, not the shape or the elements)
