@@ -312,6 +312,7 @@ pub impl App {
             }
         }
         built.project.grids = self.modelled_grid_lines();
+        built.project.modelled_grids = self.modeller.model.grids().to_vec();
         // the project's library goes into its file: materials and types, those taken from a file too;
         // a material with a hatch of its own in the hatch catalogue is cut with it. Made again
         // when the library changed, not with every change of the model

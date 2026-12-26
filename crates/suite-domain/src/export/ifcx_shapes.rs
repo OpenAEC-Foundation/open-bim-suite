@@ -9,7 +9,7 @@
 //! points of a modelled element are written to [`GRID`]: its definition, which the viewer reads
 //! it back from, stays exact.
 
-use super::ifcx::{MeshData, Meshes};
+use super::ifcx::{Form, MeshData, Meshes};
 use crate::document::uuid;
 use glam::{DMat3, DVec3};
 use serde_json::{json, Map, Value};
@@ -239,7 +239,7 @@ fn paint(node: &mut Value, colour: [u8; 4]) {
 fn mesh(body: Body, meshes: &mut Meshes) -> Value {
     let points = body.points.iter().map(|p| p.to_array().map(|v| ((v / GRID).round() * GRID) as f32 + 0.0)).collect();
     let colours = if body.colours.windows(2).all(|w| w[0] == w[1]) { Vec::new() } else { body.colours };
-    meshes.keep_mesh(MeshData { points, indices: body.faces, colours })
+    meshes.keep_mesh(MeshData { form: Form::Mesh, points, indices: body.faces, colours })
 }
 
 impl Shapes {
