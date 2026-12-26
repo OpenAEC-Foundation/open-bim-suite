@@ -38,6 +38,8 @@ pub(super) struct Void {
     pub height: f64,
     /// How much of the wall the opening takes out (m³).
     pub volume: f64,
+    /// The element of the model shown that the opening is, when it is one of its own.
+    pub by: Option<u64>,
     /// The opening is an element of its own: what it is called and what it is.
     pub own: Option<OwnVoid>,
 }
@@ -202,6 +204,7 @@ impl Modelled {
                     depth: thickness + 0.1,
                     height: opening.height,
                     volume,
+                    by: void.and_then(|e| self.shown.get(&e.id).copied()),
                     own,
                 });
             }
@@ -229,6 +232,7 @@ impl Modelled {
                     depth: p.size.y,
                     height: deep,
                     volume: solid.volume(),
+                    by: self.shown.get(&id).copied(),
                     own: self.own_void(e, slab, deep),
                 });
             }

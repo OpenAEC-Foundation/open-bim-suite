@@ -82,11 +82,12 @@ fn a_pile_and_a_zone_are_written_as_ifc_classes() {
     assert_eq!(text.matches("=IFCSPATIALZONE(").count(), 1);
     let zone = line("IFCSPATIALZONE");
     assert!(zone.contains("'Driving zone'") && zone.ends_with(",.USERDEFINED.);"), "{zone}");
-    // IFC 4x3 has no construction type
+    // IFC 4x3 advises against the construction type, but its schema still has the attribute: a pile
+    // without it is one attribute short, and a strict reader refuses the file
     let x3 = crate::export::to_bytes_schema(app.model.as_ref().unwrap(), &app.document_now(), "zone.ifc", crate::export::IfcSchema::Ifc4x3).unwrap();
     let x3 = String::from_utf8_lossy(&x3).into_owned();
     let pile = x3.lines().find(|l| l.contains("=IFCPILE(")).unwrap();
-    assert!(pile.ends_with(",.NOTDEFINED.);"), "{pile}");
+    assert!(pile.ends_with(",.NOTDEFINED.,$);"), "{pile}");
 }
 
 mod properties {

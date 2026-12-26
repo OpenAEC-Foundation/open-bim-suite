@@ -467,7 +467,7 @@ fn global_ids_are_stable_and_unique() {
     let b = ifc(&revit_model());
     let strip = |s: &str| s.lines().filter(|l| !l.starts_with("FILE_NAME")).collect::<Vec<_>>().join("\n");
     assert_eq!(strip(&a), strip(&b));
-    let g = Guids { seed: "x.ifc".into() };
+    let g = Guids { seed: "x.ifc".into(), given: Default::default() };
     let all: std::collections::HashSet<String> = (0..10_000).map(|i| g.get(&format!("element/{i}"))).collect();
     assert_eq!(all.len(), 10_000);
     assert!(all.iter().all(|s| s.len() == 22 && matches!(s.as_bytes()[0], b'0'..=b'3')));
@@ -515,4 +515,311 @@ fn step_values() {
     assert_eq!(compress_guid(u128::MAX), "3$$$$$$$$$$$$$$$$$$$$$");
     assert_eq!(base_layer_name("Walls (part 2/3)"), "Walls");
     assert_eq!(timestamp().len(), 19);
+}
+
+/// A STEP file in millimetres as another program writes one: two storeys of the same name, on
+/// the ground floor a wall of a type with a window in it, on the first floor a washbasin that only
+/// its type says is one, and a space with a material.
+const HOUSE: &str = "ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition [ReferenceView_V1.2]'),'2;1');
+FILE_NAME('house.ifc','2026-01-01T00:00:00',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);
+#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);
+#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);
+#4=IFCUNITASSIGNMENT((#1,#2,#3));
+#5=IFCCARTESIANPOINT((0.,0.,0.));
+#6=IFCAXIS2PLACEMENT3D(#5,$,$);
+#7=IFCDIRECTION((-0.5,0.8660254));
+#8=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#6,#7);
+#9=IFCPROJECT('0Project00000000000001',$,'House',$,$,$,$,(#8),#4);
+#10=IFCLOCALPLACEMENT($,#6);
+#11=IFCSITE('0Site00000000000000001',$,'Plot 7',$,$,#10,$,$,.ELEMENT.,$,$,$,$,$);
+#12=IFCBUILDING('0Building0000000000001',$,'House A',$,$,#10,$,$,.ELEMENT.,$,$,$);
+#13=IFCBUILDINGSTOREY('0Storey000000000000001',$,'Floor',$,$,#10,$,$,.ELEMENT.,0.);
+#14=IFCCARTESIANPOINT((0.,0.,3000.));
+#15=IFCAXIS2PLACEMENT3D(#14,$,$);
+#16=IFCLOCALPLACEMENT(#10,#15);
+#17=IFCBUILDINGSTOREY('0Storey000000000000002',$,'Floor',$,$,#16,$,$,.ELEMENT.,3000.);
+#18=IFCRELAGGREGATES('0Agg000000000000000001',$,$,$,#9,(#11));
+#19=IFCRELAGGREGATES('0Agg000000000000000002',$,$,$,#11,(#12));
+#20=IFCRELAGGREGATES('0Agg000000000000000003',$,$,$,#12,(#13,#17));
+#21=IFCDIRECTION((0.,0.,1.));
+#30=IFCCARTESIANPOINT((2000.,150.));
+#31=IFCAXIS2PLACEMENT2D(#30,$);
+#32=IFCRECTANGLEPROFILEDEF(.AREA.,$,#31,4000.,300.);
+#33=IFCEXTRUDEDAREASOLID(#32,#6,#21,2800.);
+#34=IFCSHAPEREPRESENTATION(#8,'Body','SweptSolid',(#33));
+#35=IFCPRODUCTDEFINITIONSHAPE($,$,(#34));
+#36=IFCWALLSTANDARDCASE('0Wall00000000000000001',$,'Wall 1','the front','Outer 300',#10,#35,'W-01',$);
+#40=IFCCARTESIANPOINT((1500.,-100.,900.));
+#41=IFCAXIS2PLACEMENT3D(#40,$,$);
+#42=IFCLOCALPLACEMENT(#10,#41);
+#43=IFCCARTESIANPOINT((500.,250.));
+#44=IFCAXIS2PLACEMENT2D(#43,$);
+#45=IFCRECTANGLEPROFILEDEF(.AREA.,$,#44,1000.,500.);
+#46=IFCEXTRUDEDAREASOLID(#45,#6,#21,1400.);
+#47=IFCSHAPEREPRESENTATION(#8,'Body','SweptSolid',(#46));
+#48=IFCPRODUCTDEFINITIONSHAPE($,$,(#47));
+#49=IFCOPENINGELEMENT('0Opening00000000000001',$,'Hole',$,$,#42,#48,$,.OPENING.);
+#50=IFCRECTANGLEPROFILEDEF(.AREA.,$,#44,1000.,100.);
+#51=IFCEXTRUDEDAREASOLID(#50,#6,#21,1400.);
+#52=IFCSHAPEREPRESENTATION(#8,'Body','SweptSolid',(#51));
+#53=IFCPRODUCTDEFINITIONSHAPE($,$,(#52));
+#54=IFCWINDOW('0Window000000000000001',$,'Window 1',$,$,#42,#53,$,1400.,1000.,.SKYLIGHT.,.NOTDEFINED.,$);
+#55=IFCRELVOIDSELEMENT('0Voids0000000000000001',$,$,$,#36,#49);
+#56=IFCRELFILLSELEMENT('0Fills0000000000000001',$,$,$,#49,#54);
+#60=IFCSHAPEREPRESENTATION(#8,'Body','SweptSolid',(#51));
+#61=IFCPRODUCTDEFINITIONSHAPE($,$,(#60));
+#62=IFCFLOWTERMINAL('0Basin0000000000000001',$,'Basin',$,$,#16,#61,'WT1');
+#63=IFCSANITARYTERMINALTYPE('0BasinType000000000001',$,'Basin 60',$,$,$,$,$,$,.WASHHANDBASIN.);
+#64=IFCRELDEFINESBYTYPE('0Typed0000000000000001',$,$,$,(#62),#63);
+#65=IFCSHAPEREPRESENTATION(#8,'Body','SweptSolid',(#33));
+#66=IFCPRODUCTDEFINITIONSHAPE($,$,(#65));
+#67=IFCSPACE('0Space0000000000000001',$,'0.01',$,$,#10,#66,'Hall',.ELEMENT.,.INTERNAL.,$);
+#68=IFCRELAGGREGATES('0Agg000000000000000004',$,$,$,#13,(#67));
+#69=IFCRELCONTAINEDINSPATIALSTRUCTURE('0In0000000000000000001',$,$,$,(#36,#54),#13);
+#70=IFCRELCONTAINEDINSPATIALSTRUCTURE('0In0000000000000000002',$,$,$,(#62),#17);
+#80=IFCMATERIAL('Brick',$,$);
+#81=IFCMATERIAL('Wool',$,$);
+#82=IFCMATERIALLAYER(#80,100.,$,$,$,$,$);
+#83=IFCMATERIALLAYER(#81,200.,$,$,$,$,$);
+#84=IFCMATERIALLAYERSET((#82,#83),'Outer 300',$);
+#85=IFCWALLTYPE('0WallType0000000000001',$,'Outer 300',$,$,(#90),$,$,$,.STANDARD.);
+#86=IFCRELDEFINESBYTYPE('0Typed0000000000000002',$,$,$,(#36),#85);
+#87=IFCRELASSOCIATESMATERIAL('0Made00000000000000001',$,$,$,(#85),#84);
+#88=IFCRELASSOCIATESMATERIAL('0Made00000000000000002',$,$,$,(#67),#80);
+#89=IFCPROPERTYSINGLEVALUE('IsExternal',$,IFCBOOLEAN(.T.),$);
+#90=IFCPROPERTYSET('0Set000000000000000001',$,'Pset_WallCommon',$,(#89));
+#91=IFCPROPERTYSINGLEVALUE('Depth',$,IFCPOSITIVELENGTHMEASURE(40.),$);
+#92=IFCPROPERTYSINGLEVALUE('Count',$,IFCINTEGER(3),$);
+#93=IFCPROPERTYSET('0Set000000000000000002',$,'Maker',$,(#91,#92));
+#94=IFCRELDEFINESBYPROPERTIES('0Has000000000000000001',$,$,$,(#36,#54),#93);
+#95=IFCQUANTITYLENGTH('Length',$,$,4000.,$);
+#96=IFCQUANTITYVOLUME('NetVolume',$,$,2.94,$);
+#97=IFCELEMENTQUANTITY('0Set000000000000000003',$,'Qto_WallBaseQuantities',$,$,(#95,#96));
+#98=IFCRELDEFINESBYPROPERTIES('0Has000000000000000002',$,$,$,(#36),#97);
+ENDSEC;
+END-ISO-10303-21;
+";
+
+fn read_back(text: &str) -> Model {
+    let source = crate::loaders::Source::Bytes { name: "read.ifc".into(), data: std::sync::Arc::new(text.as_bytes().to_vec()) };
+    crate::loaders::load_with(&source, &crate::loaders::Progress::default()).expect("a file that can be read")
+}
+
+/// The line of the entity of `class` in a file, when it has one of it.
+fn only<'a>(text: &'a str, class: &str) -> &'a str {
+    let all: Vec<&str> = text.lines().filter(|l| l.contains(&format!("={class}("))).collect();
+    assert_eq!(all.len(), 1, "{class}: {all:?}");
+    all[0]
+}
+
+fn number(line: &str) -> &str {
+    line.split('=').next().unwrap()
+}
+
+/// Every reference in the file is to an entity of it, and no GlobalId stands in it twice.
+fn sound(text: &str) {
+    let numbers: HashSet<&str> = text.lines().filter(|l| l.starts_with('#')).map(number).collect();
+    let mut given = HashSet::new();
+    for line in text.lines().filter(|l| l.starts_with('#')) {
+        let (_, said) = line.split_once('=').unwrap();
+        let mut quoted = false;
+        for (at, c) in said.char_indices() {
+            if c == '\'' {
+                quoted = !quoted;
+            } else if c == '#' && !quoted {
+                let digits = said[at + 1..].find(|c: char| !c.is_ascii_digit()).map_or(said.len(), |n| at + 1 + n);
+                assert!(numbers.contains(&said[at..digits]), "{line}");
+            }
+        }
+        let first = said.split_once("('").map(|(_, rest)| rest.split('\'').next().unwrap_or_default()).unwrap_or_default();
+        if first.len() == 22 && said.contains("',$,") && !said.starts_with("IFCMATERIAL") {
+            assert!(given.insert(first), "twice: {line}");
+        }
+    }
+}
+
+#[test]
+fn an_ifc_file_that_was_read_is_written_as_what_it_was() {
+    let model = read_back(HOUSE);
+    let s = ifc(&model);
+    sound(&s);
+    // its project, site, building and storeys, by their own ids and names
+    for own in ["IFCPROJECT('0Project00000000000001',$,'House'", "IFCSITE('0Site00000000000000001',$,'Plot 7'", "IFCBUILDING('0Building0000000000001',$,'House A'", "IFCBUILDINGSTOREY('0Storey000000000000001',$,'Floor'", "IFCBUILDINGSTOREY('0Storey000000000000002',$,'Floor'"] {
+        assert!(s.contains(own), "{own}");
+    }
+    // each element its class, id, name, description, object type, tag and kind; what only a
+    // type says of an element is what it is
+    let wall = only(&s, "IFCWALL");
+    assert!(wall.contains("('0Wall00000000000000001',$,'Wall 1','the front','Outer 300',#") && wall.ends_with(",'W-01',.STANDARD.);"), "{wall}");
+    let window = only(&s, "IFCWINDOW");
+    assert!(window.contains("('0Window000000000000001',$,'Window 1',") && window.ends_with(",$,1.4,1.,.SKYLIGHT.,.NOTDEFINED.,$);"), "{window}");
+    let basin = only(&s, "IFCSANITARYTERMINAL");
+    assert!(basin.contains("'0Basin0000000000000001'") && basin.ends_with(",'WT1',.WASHHANDBASIN.);"), "{basin}");
+    let space = only(&s, "IFCSPACE");
+    assert!(space.contains("'0.01'") && space.ends_with(",'Hall',.ELEMENT.,.INTERNAL.,$);"), "{space}");
+    assert!(!s.contains("IFCBUILDINGELEMENTPROXY("));
+    // the hole is an opening of the wall that the window fills, and stands on no storey itself
+    let opening = only(&s, "IFCOPENINGELEMENT");
+    assert!(opening.contains("('0Opening00000000000001',$,'Hole',") && opening.ends_with(",$,.OPENING.);"), "{opening}");
+    assert!(only(&s, "IFCRELVOIDSELEMENT").ends_with(&format!(",{},{});", number(wall), number(opening))));
+    assert!(only(&s, "IFCRELFILLSELEMENT").ends_with(&format!(",{},{});", number(opening), number(window))));
+    // each on its own storey, though both have one name
+    let on = |storey: &str| {
+        let storey = number(s.lines().find(|l| l.contains(storey)).unwrap());
+        s.lines().find(|l| l.contains("=IFCRELCONTAINEDINSPATIALSTRUCTURE(") && l.ends_with(&format!(",{storey});"))).unwrap_or_default().to_string()
+    };
+    assert!(on("'0Storey000000000000001'").contains(&format!("({},{})", number(wall), number(window))), "{}", on("'0Storey000000000000001'"));
+    assert!(on("'0Storey000000000000002'").contains(&format!("({})", number(basin))));
+    // the types with their sets and layers; the layers of the wall are told once
+    let ty = only(&s, "IFCWALLTYPE");
+    assert!(ty.contains(",$,'Outer 300',$,$,(#") && ty.ends_with(",$,$,$,.STANDARD.);"), "{ty}");
+    assert!(only(&s, "IFCSANITARYTERMINALTYPE").contains("'Basin 60'"));
+    assert!(s.lines().any(|l| l.contains("=IFCRELDEFINESBYTYPE(") && l.ends_with(&format!(",({}),{});", number(wall), number(ty)))));
+    only(&s, "IFCMATERIALLAYERSET");
+    assert_eq!(s.matches("=IFCMATERIALLAYER(").count(), 2);
+    // a space is made of nothing
+    assert!(!s.lines().any(|l| l.contains("=IFCRELASSOCIATESMATERIAL(") && l.contains(number(space))));
+    // one set of two elements stays one set; each value of its own kind, in metres
+    assert_eq!(s.matches(",'Maker',").count(), 1);
+    assert!(s.contains("IFCPROPERTYSINGLEVALUE('Depth',$,IFCPOSITIVELENGTHMEASURE(0.04),$)") && s.contains("('Count',$,IFCINTEGER(3),$)") && s.contains("('IsExternal',$,IFCBOOLEAN(.T.),$)"));
+    assert!(s.contains("IFCQUANTITYLENGTH('Length',$,$,4.,$)") && s.contains("IFCQUANTITYVOLUME('NetVolume',$,$,2.94,$)"));
+    // nothing of what the program itself says of it, and the north where it was
+    for own in ["'ExpressId'", "'IfcType'", "'GlobalId'", "'IFC world origin (metres)'", "'Host'"] {
+        assert!(!s.contains(own), "{own}");
+    }
+    assert!(s.contains("IFCDIRECTION((-0.5,0.866025") || s.contains("IFCDIRECTION((-0.499999") || s.contains("IFCDIRECTION((-0.500000"), "{}", s.lines().find(|l| l.contains("IFCDIRECTION")).unwrap());
+
+    // and read and written once more it says the same
+    let again = ifc(&read_back(&s));
+    let told = |s: &str| {
+        let mut all: Vec<String> = s.lines().filter(|l| l.starts_with('#')).map(|l| {
+            // (without the numbers of the entities)
+            let mut out = String::new();
+            let mut skip = false;
+            for c in l.split_once('=').unwrap().1.chars() {
+                skip = c == '#' || (skip && c.is_ascii_digit());
+                if !skip {
+                    out.push(c);
+                }
+            }
+            out
+        }).filter(|l| ["IFCWALL", "IFCWINDOW", "IFCSANITARY", "IFCSPACE", "IFCOPENING", "IFCBUILDING", "IFCPROPERTY", "IFCQUANTITY", "IFCMATERIAL", "IFCSITE"].iter().any(|k| l.starts_with(k))).collect();
+        all.sort();
+        all
+    };
+    // (the ids of the types and the sets follow from this program: they are left out)
+    let plain = |s: &str| told(s).into_iter().map(|l| if l.contains("TYPE(") || l.starts_with("IFCPROPERTYSET(") { l.split_once(',').unwrap().1.to_string() } else { l }).collect::<Vec<_>>();
+    assert_eq!(plain(&s), plain(&again));
+}
+
+#[test]
+fn a_class_the_schema_does_not_have_is_a_proxy_that_names_it() {
+    let props = |list: &[(&str, &str)]| list.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<Vec<_>>();
+    let who = |class: &str, more: &[(&str, &str)], x3: bool| {
+        let mut said = props(&[("IfcType", class), ("Name", "X")]);
+        said.extend(props(more));
+        let who = read::identity(class, &said, &[], x3);
+        (who.class, who.predefined, who.object_type)
+    };
+    // a course of a road is of IFC 4x3
+    assert_eq!(who("IfcCourse", &[("PredefinedType", "PAVEMENT")], true).0, "IFCCOURSE");
+    assert_eq!(who("IfcCourse", &[], false), ("IFCBUILDINGELEMENTPROXY", "NOTDEFINED", Some("IfcCourse".to_string())));
+    // a kind of its own only with the name of it
+    assert_eq!(who("IfcWall", &[("PredefinedType", "USERDEFINED")], false).1, "NOTDEFINED");
+    assert_eq!(who("IfcWall", &[("PredefinedType", "USERDEFINED"), ("ObjectType", "Dike")], false).1, "USERDEFINED");
+    // a class that only says it is a segment has no predefined type to give
+    assert_eq!(who("IfcFlowSegment", &[], false), ("IFCFLOWSEGMENT", "", None));
+    assert_eq!(who("IfcWallElementedCase", &[("PredefinedType", "partitioning")], false), ("IFCWALL", "PARTITIONING", None));
+}
+
+#[test]
+fn every_class_with_attributes_of_its_own_is_written_with_all_of_them() {
+    let sizes = Sizes::default();
+    let count = |class: &str, x3: bool| after_tag(class, "NOTDEFINED", x3, &sizes, &real).matches(',').count();
+    // as many as the schemas give the class after its tag
+    for (class, of) in [("IFCDOOR", 5), ("IFCWINDOW", 5), ("IFCELEMENTASSEMBLY", 2), ("IFCMECHANICALFASTENER", 3), ("IFCPILE", 2), ("IFCREINFORCINGBAR", 6), ("IFCREINFORCINGMESH", 10), ("IFCSTAIRFLIGHT", 5), ("IFCTENDON", 9), ("IFCTENDONANCHOR", 2), ("IFCSPACE", 3), ("IFCWALL", 1), ("IFCFLOWSEGMENT", 0)] {
+        assert_eq!((count(class, false), count(class, true)), (of, of), "{class}");
+    }
+    assert_eq!((count("IFCVIRTUALELEMENT", false), count("IFCVIRTUALELEMENT", true), count("IFCTENDONCONDUIT", true)), (0, 1, 2));
+    // a bar and a door say how big they are
+    let sizes = Sizes { overall: Some([2.1, 0.9]), bar: Some([0.012, 3.0]), grade: Some("B500B".into()) };
+    assert_eq!(after_tag("IFCDOOR", "DOOR", false, &sizes, &real), ",2.1,0.9,.DOOR.,.NOTDEFINED.,$");
+    assert_eq!(after_tag("IFCREINFORCINGBAR", "MAIN", false, &sizes, &real), ",'B500B',0.012,0.000113,3.,.MAIN.,$");
+}
+
+#[test]
+fn an_element_keeps_its_global_id_when_others_come_and_the_file_is_renamed() {
+    let path = "7d6a2c9e-3f10-4b52-9a77-0c1d2e3f4a5b";
+    let mut model = revit_model();
+    model.project.authored_paths.insert(102, path.into());
+    let id_of = |s: &str, name: &str| s.lines().find(|l| l.contains("=IFCWALL(") && l.contains(name)).unwrap().split('\'').nth(1).unwrap().to_string();
+    let first = ifc(&model);
+    let own = id_of(&first, "Int 100");
+    assert_eq!(own, compress_guid(0x7d6a2c9e_3f10_4b52_9a77_0c1d2e3f4a5b));
+    // under another file name, and with a storey added below
+    model.project.levels.insert(0, ("Cellar".into(), -3.0));
+    let mut out = Vec::new();
+    write(&model, &Document::from_model(&model), "other.ifc", &mut out).unwrap();
+    assert_eq!(id_of(&String::from_utf8(out).unwrap(), "Int 100"), own);
+    // a storey keeps its id too, whatever comes below it
+    let storey = |s: &str| s.lines().find(|l| l.contains("=IFCBUILDINGSTOREY(") && l.contains("'Level 2'")).unwrap().split('\'').nth(1).unwrap().to_string();
+    let second = ifc(&model);
+    assert_eq!(storey(&first), storey(&second));
+    sound(&second);
+    // asked for twice, an id is another: none stands twice in a file
+    let ids = Guids { seed: "x".into(), given: Default::default() };
+    assert_ne!(ids.get("a"), ids.get("a"));
+    assert_eq!((ids.own(&own), ids.own(&own)), (Some(own), None));
+}
+
+#[test]
+fn a_model_brought_near_the_origin_goes_back_where_it_was() {
+    let mut model = revit_model();
+    model.origins = vec![crate::model::Origin { anchor: Some(glam::DVec3::new(155_000.5, 463_000.25, 2.0)), shift: glam::DVec3::ZERO }];
+    let s = ifc(&model);
+    let point = number(s.lines().find(|l| l.contains("=IFCCARTESIANPOINT((155000.5,463000.25,2.))")).expect("the site's place")).to_string();
+    let axes = number(s.lines().find(|l| l.contains(&format!("=IFCAXIS2PLACEMENT3D({point},"))).unwrap()).to_string();
+    let placement = number(s.lines().find(|l| l.contains(&format!("=IFCLOCALPLACEMENT($,{axes})"))).unwrap()).to_string();
+    assert!(only(&s, "IFCSITE").contains(&format!(",{placement},")));
+    // with a map conversion that says so, and turned to the map's north
+    model.project.info.extend([("Georeference coordinate system".into(), "EPSG:28992".into()), ("Georeference eastings, northings (m)".into(), "0, 0".into()), ("Georeference rotation (degrees)".into(), "90".into())]);
+    let s = ifc(&model);
+    assert!(!s.contains("IFCCARTESIANPOINT((155000.5"));
+    assert!(only(&s, "IFCMAPCONVERSION").ends_with(",-463000.25,155000.5,2.,0.,1.,$);"), "{}", only(&s, "IFCMAPCONVERSION"));
+    let context = s.lines().find(|l| l.contains("=IFCGEOMETRICREPRESENTATIONCONTEXT(")).unwrap();
+    let north = context.trim_end_matches(");").rsplit(',').next().unwrap();
+    assert!(s.contains(&format!("\n{north}=IFCDIRECTION((1.,0.));")), "x runs north");
+}
+
+#[test]
+fn a_steel_model_has_one_grid_a_level_and_a_skewed_one_is_not_called_rectangular() {
+    let line = |name: &str, a: [f32; 2], b: [f32; 2]| crate::model::GridLine { name: name.into(), a: [a[0], a[1], 0.0], b: [b[0], b[1], 0.0], rise: 0.0, bare: [false; 2] };
+    let mut model = tekla_model();
+    model.project.grids = vec![line("1", [0.0, 0.0], [0.0, 5.0]), line("2", [4.0, 0.0], [4.0, 5.0]), line("A", [0.0, 0.0], [4.0, 0.0])];
+    let s = ifc(&model);
+    assert_eq!((s.matches("=IFCGRID(").count(), s.matches(".RECTANGULAR.").count()), (2, 2), "one on each of its two levels");
+    sound(&s);
+    model.project.grids[2].b = [4.0, 1.0, 0.0];
+    assert_eq!(ifc(&model).matches(".IRREGULAR.").count(), 2);
+    // another model has one, on its lowest storey
+    let mut model = revit_model();
+    model.project.grids = vec![line("1", [0.0, 0.0], [0.0, 5.0]), line("A", [0.0, 0.0], [4.0, 0.0])];
+    assert_eq!(ifc(&model).matches("=IFCGRID(").count(), 1);
+}
+
+#[test]
+fn family_types_are_types_of_their_class() {
+    let s = ifc(&revit_model());
+    assert_eq!(s.matches("=IFCWALLTYPE(").count(), 2);
+    let ty = s.lines().find(|l| l.contains("=IFCWALLTYPE(") && l.contains("'Basic Wall:Ext 300'")).unwrap();
+    let wall = s.lines().find(|l| l.contains("=IFCWALL(") && l.contains("'Basic Wall:Ext 300'")).unwrap();
+    assert!(s.lines().any(|l| l.contains("=IFCRELDEFINESBYTYPE(") && l.ends_with(&format!("({}),{});", number(wall), number(ty)))));
+    sound(&s);
+    sound(&ifc4x3(&revit_model()));
 }
