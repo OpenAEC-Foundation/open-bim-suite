@@ -320,6 +320,8 @@ pub fn read(file: &Value) -> Result<Library, LibraryError> {
     let mut service_types: Vec<crate::service::ServiceType> = Vec::new();
     let mut cover_types: Vec<crate::service::CoverType> = Vec::new();
     let mut aspects: Vec<crate::aspect::Aspect> = Vec::new();
+    // the nodes that name a material by its code alone
+    let mut coded: Vec<(&str, &Attributes)> = Vec::new();
     for path in order {
         let attributes = &composed[path];
         if let Some(detail) = attributes.get(DETAIL) {
@@ -335,14 +337,7 @@ pub fn read(file: &Value) -> Result<Library, LibraryError> {
             let material: Material = serde_json::from_value(own.clone()).map_err(|e| LibraryError::Unreadable(format!("material {path}: {e}")))?;
             library.add_material(material)?;
         } else if let Some(code) = attributes.get("bsi::ifc::material").and_then(|m| m.get("code").or(Some(m))).and_then(Value::as_str) {
-            if library.material(code).is_none() {
-                let name = attributes.get("bsi::ifc::prop::Name").and_then(Value::as_str).unwrap_or(code);
-                let colour = attributes
-                    .get("bsi::ifc::presentation::diffuseColor")
-                    .and_then(|c| serde_json::from_value::<[f64; 3]>(c.clone()).ok())
-                    .map_or([175, 182, 195], |c| c.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8));
-                library.add_material(Material::new(code, Names::same(name), HatchKind::Generic, colour))?;
-            }
+            coded.push((code, attributes));
         }
         if let Some(own) = attributes.get(nlsfb::CLASSIFICATION).and_then(|own| own.get("system").and_then(Value::as_str).is_none_or(|system| system == "NL-SfB").then_some(own)) {
             let code: Code = serde_json::from_value(own.clone()).map_err(|e| LibraryError::Unreadable(format!("code {path}: {e}")))?;
@@ -425,6 +420,19 @@ pub fn read(file: &Value) -> Result<Library, LibraryError> {
                 system.code = Some(class.clone()).filter(|class| class != system.rule_code());
             }
             system_types.push(system);
+        }
+    }
+    // an element says what it is made of by the same code, and may stand before the material: the
+    // library's own materials go first, then the nodes of a material, then what only an element names
+    coded.sort_by_key(|(_, attributes)| attributes.get("bsi::ifc::class").is_some());
+    for (code, attributes) in coded {
+        if library.material(code).is_none() {
+            let name = attributes.get("bsi::ifc::prop::Name").and_then(Value::as_str).unwrap_or(code);
+            let colour = attributes
+                .get("bsi::ifc::presentation::diffuseColor")
+                .and_then(|c| serde_json::from_value::<[f64; 3]>(c.clone()).ok())
+                .map_or([175, 182, 195], |c| c.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8));
+            library.add_material(Material::new(code, Names::same(name), HatchKind::Generic, colour))?;
         }
     }
     // a build-up's rule needs the materials, which may stand after it in the file
@@ -664,6 +672,20 @@ mod code_tests {
             }
         }
         assert_eq!(read(&changed).unwrap().buildup("wall.metal-stud-75").unwrap().code, None);
+    }
+
+    #[test]
+    fn an_element_that_stands_before_its_material_does_not_take_its_place() {
+        let library = Library::starter();
+        let wall = |code: &str| json!({"path": format!("wall of {code}"), "attributes": {"bsi::ifc::class": {"code": "IfcWall"}, "bsi::ifc::prop::Name": "Wall 1", "bsi::ifc::material": {"code": code}}});
+        let mut data = vec![wall("concrete"), wall("cork")];
+        data.extend(nodes(&library));
+        // (a material of another program, by its code alone)
+        data.push(json!({"path": "cork", "attributes": {"bsi::ifc::prop::Name": "Cork", "bsi::ifc::material": {"code": "cork"}}}));
+        let read = read(&json!({ "data": data })).unwrap();
+        assert_eq!(read.material("concrete"), library.material("concrete"));
+        assert_eq!(read.material("cork").unwrap().name(Lang::En), "Cork", "named by its own node, not by the wall");
+        assert_eq!((read.materials.len(), read.buildups.len()), (library.materials.len() + 1, library.buildups.len()));
     }
 
     #[test]
