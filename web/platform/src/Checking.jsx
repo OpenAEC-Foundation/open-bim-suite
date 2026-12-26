@@ -7,6 +7,7 @@ import { ofClashes } from "./findings.js";
 import { broughtIn, readIssues, withIssues } from "./remarks.js";
 import { atLeast } from "./store.js";
 import { withReports } from "./project.js";
+import { elementsShown } from "./elements.js";
 
 // Checking the models of a project. The procedure says which checks belong to the project; the
 // clash check runs on the models that show: every element of one model against every element of
@@ -20,19 +21,11 @@ import { withReports } from "./project.js";
 const id = () => (crypto.randomUUID ? crypto.randomUUID() : `k-${Date.now()}-${Math.round(Math.random() * 1e6)}`);
 
 /**
- * Every element of the models shown, with its box and the model it is of, read a thousand at a
- * time. Where one model shows alone its elements do not say whose they are: they are `alone`'s.
+ * Every element of the models shown, with its box and the model it is of. Where one model shows
+ * alone its elements do not say whose they are: they are `alone`'s.
  */
-async function elementsShown(run, alone) {
-  const all = [];
-  for (let offset = 0; offset < 200000; offset += 1000) {
-    const answer = await run("find_elements", { details: true, limit: 1000, offset, shown: true });
-    const list = answer?.elements ?? [];
-    all.push(...list.filter((e) => e.bounds?.min).map((e) => ({ id: e.id, name: String(e.properties?.Name ?? ""), type: String(e.properties?.IfcType ?? e.properties?.category ?? ""), globalId: String(e.properties?.GlobalId ?? ""), model: String(e.properties?.SourceModel ?? alone), min: e.bounds.min, max: e.bounds.max })));
-    if (list.length < 1000) break;
-  }
-  return all;
-}
+const elementsPlaced = async (run, alone) =>
+  (await elementsShown(run)).filter((e) => e.bounds?.min).map((e) => ({ id: e.id, name: String(e.properties?.Name ?? ""), type: String(e.properties?.IfcType ?? e.properties?.category ?? ""), globalId: String(e.properties?.GlobalId ?? ""), model: String(e.properties?.SourceModel ?? alone), min: e.bounds.min, max: e.bounds.max }));
 
 /** The pairs of `a` and `b` whose boxes reach into each other by more than `tolerance` (m) on every axis. */
 export function boxClashes(a, b, tolerance, most = 20000) {
@@ -102,7 +95,7 @@ export default function Checking({ project, role, checks, setChecks, partyOf, ru
     try {
       const tolerance = Math.max(0, Number(String(pick.tolerance).replace(",", ".")) || 0) / 1000;
       const real = (e) => !pick.skipMarkers || !/proxy|annotation|grid|space|opening/i.test(e.type);
-      const shown = (await elementsShown(run, models.length === 1 ? models[0] : "")).filter(real);
+      const shown = (await elementsPlaced(run, models.length === 1 ? models[0] : "")).filter(real);
       const a = shown.filter((e) => e.model === pick.a);
       const b = pick.a === pick.b ? a : shown.filter((e) => e.model === pick.b);
       if (a.length === 0 || b.length === 0) setNote(`No elements found of ${a.length === 0 ? pick.a : pick.b}: the models of what shows are ${[...new Set(shown.map((e) => e.model))].join(", ") || "not known"}.`);

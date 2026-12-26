@@ -4,6 +4,7 @@ import { DraftTools, useDraft } from "../../useDraft.jsx";
 import { putFile } from "../../files.js";
 import { readPlatform, withModel, withPlatform } from "../../project.js";
 import { drivingOrder, orderedModel, pdfText, pilesOf, proposeMatch, readSpecification, typesOf } from "./piles.js";
+import { elementsFound } from "../../elements.js";
 
 // The extension Contractor: the work the contractor puts out, trade by trade. A package (concrete,
 // steel, piles) names who gets it and the models it is taken from; the documents that come back
@@ -70,8 +71,7 @@ function Contractor({ project, editable, keep, run }) {
     try {
       const found = [];
       for (const text of ["IfcPile", "funderingspaal", "FP_"]) {
-        const answer = await run("find_elements", { text, details: true, limit: 5000 });
-        found.push(...(answer?.elements ?? []));
+        found.push(...(await elementsFound(run, { text })));
       }
       const list = pilesOf(found);
       setPiles(list);

@@ -8,19 +8,10 @@ import { DraftTools, useDraft } from "./useDraft.jsx";
 import { download } from "./files.js";
 import { readPlatform, withPlatform } from "./project.js";
 import { FIELDS, OPS, TEMPLATES, build, fieldOf, found, fromTemplate, propertyField, recordOf, shown, toCsv, withDefaults } from "./schedules.js";
+import { elementsShown } from "./elements.js";
 
 const readKept = (file) => (readPlatform(file).schedules ?? []).map(withDefaults);
 const STEPS = [["elements", "Elements"], ["filters", "Filters"], ["sorting", "Sorting and grouping"], ["columns", "Columns"]];
-
-async function elementsShown(run) {
-  const all = [];
-  for (let offset = 0; offset < 300000; offset += 1000) {
-    const list = (await run("find_elements", { details: true, limit: 1000, offset, shown: true }))?.elements ?? [];
-    all.push(...list);
-    if (list.length < 1000) break;
-  }
-  return all;
-}
 
 export default function Schedules({ project, editable, keep, run, ready, shownModels, active = true, onShow }) {
   const draft = useDraft(project, "Schedules", readKept);

@@ -3,6 +3,8 @@
 // version to the next), and compared by its properties and its outer size, to the millimetre. The
 // suite's Validator does it with the whole shape; a change that keeps the outer size is not seen here.
 
+import { elementsFound } from "./elements.js";
+
 // what follows from where an element lies in a file or in the federation, not from what it is
 const LOCAL = new Set(["ExpressId", "SourceModel", "Discipline", "Party"]);
 const MM = 0.001;
@@ -10,15 +12,7 @@ const MM = 0.001;
 export const COLOURS = { added: [70, 160, 90], removed: [205, 70, 60], changed: [235, 150, 40] };
 
 /** Every element of the models in the view, with its properties and its box. */
-async function elements(run) {
-  const all = [];
-  for (;;) {
-    const answer = await run("find_elements", { details: true, limit: 1000, offset: all.length });
-    const list = answer?.elements ?? [];
-    all.push(...list.map((e) => ({ id: e.id, props: e.properties ?? {}, box: e.bounds?.min ? [...e.bounds.min, ...e.bounds.max] : null })));
-    if (!answer?.truncated || list.length === 0) return all;
-  }
-}
+const elements = async (run) => (await elementsFound(run)).map((e) => ({ id: e.id, props: e.properties ?? {}, box: e.bounds?.min ? [...e.bounds.min, ...e.bounds.max] : null }));
 
 const differs = (a, b) => {
   const names = new Set([...Object.keys(a.props), ...Object.keys(b.props)]);

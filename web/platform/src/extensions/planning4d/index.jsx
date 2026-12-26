@@ -4,6 +4,7 @@ import { DraftTools, useDraft } from "../../useDraft.jsx";
 import { folderOf, pickedFile, putFile } from "../../files.js";
 import { withModel, withPlatform } from "../../project.js";
 import { KINDS, MACHINES, onLevel, addDays, daysBetween, elementsOf, sequence as sequenceOf, sequenceFrom, span, stateOn, tasksOf } from "./planning.js";
+import { elementsShown } from "../../elements.js";
 
 // The extension 4D planning: the planning of the project over its model. The tasks come from
 // the planning file (IFC as Open Planner Studio saves it, or a CSV: number, name, start, finish);
@@ -42,19 +43,12 @@ const wordsOf = (project) => ({ ...WORDS, ...(platformOf(project).aids ?? {}) })
 const BUSY = [34, 160, 80];
 
 /** Every element of the view as the links read it: its ids and its name, in small letters. */
-async function elementsShown(run) {
-  const all = [];
-  for (let offset = 0; offset < 300000; offset += 1000) {
-    const list = (await run("find_elements", { details: true, limit: 1000, offset, shown: true }))?.elements ?? [];
-    for (const e of list) {
-      const p = e.properties ?? {};
-      const ids = [p.GlobalId, p.Tag, p.tag, p.Id, p.ExpressId, p["openaec::pile::number"], e.id].filter((v) => v !== undefined && v !== "").map((v) => String(v).toLowerCase());
-      all.push({ id: e.id, ids, name: String(p.Name ?? p.name ?? "").toLowerCase(), cls: String(p.IfcType ?? p.Class ?? "").toLowerCase(), globalId: String(p.GlobalId ?? p.Id ?? "") });
-    }
-    if (list.length < 1000) break;
-  }
-  return all;
-}
+const elementsLinked = async (run) =>
+  (await elementsShown(run)).map((e) => {
+    const p = e.properties ?? {};
+    const ids = [p.GlobalId, p.Tag, p.tag, p.Id, p.ExpressId, p["openaec::pile::number"], e.id].filter((v) => v !== undefined && v !== "").map((v) => String(v).toLowerCase());
+    return { id: e.id, ids, name: String(p.Name ?? p.name ?? "").toLowerCase(), cls: String(p.IfcType ?? p.Class ?? "").toLowerCase(), globalId: String(p.GlobalId ?? p.Id ?? "") };
+  });
 
 function Planning({ project, editable, keep, run, openPlanner, reloadModel }) {
   const draft = useDraft(project, "4D planning", readPlanning);
@@ -93,7 +87,7 @@ function Planning({ project, editable, keep, run, openPlanner, reloadModel }) {
       const selection = (await run("get_state"))?.selection;
       const picked = new Set((selection?.elements ?? selection?.ids ?? (selection?.element !== undefined ? [selection.element] : [])).map(Number));
       if (picked.size === 0) return setNote("Nothing is selected in the model: select the elements of this task on the tab Model first.");
-      const names = (await elementsShown(run)).filter((e) => picked.has(e.id)).map((e) => e.globalId || String(e.id));
+      const names = (await elementsLinked(run)).filter((e) => picked.has(e.id)).map((e) => e.globalId || String(e.id));
       link(no, [...new Set([...String(state.links[no] ?? "").split(/[,;\n]/).map((w) => w.trim()).filter(Boolean), ...names])].join(", "));
     } catch (e) {
       setNote(String(e.message ?? e));
@@ -102,7 +96,7 @@ function Planning({ project, editable, keep, run, openPlanner, reloadModel }) {
   const count = async () => {
     setNote(null);
     try {
-      const elements = await elementsShown(run);
+      const elements = await elementsLinked(run);
       setCounts(Object.fromEntries(state.tasks.map((t) => [t.no, elementsOf(state.links[t.no], elements).length])));
     } catch (e) {
       setNote(String(e.message ?? e));
@@ -393,7 +387,7 @@ function Day({ project, run, ready, editable, keep, reloadModel }) {
     if (busy.current || !days) return;
     busy.current = true;
     try {
-      elements.current ??= await elementsShown(run);
+      elements.current ??= await elementsLinked(run);
       const state = stateOn(addDays(days.from, n), tasks, links, elements.current, kinds, uses);
       await run("show_all_elements");
       // what comes later is not there yet, what was only for a while or was removed not any more

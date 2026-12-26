@@ -5,6 +5,8 @@
 // of columns Open Pile Plan Studio reads: `ID, X, Y, FEd` (mm, kN), `ID, X, Y` (mm) and
 // `CPT ID, pile tip level, pile size, Rc;net;d` (m NAP, mm, kN).
 
+import { elementsShown } from "./elements.js";
+
 export const PILE_PLAN_STUDIO = "https://pile-plan-studio.open-aec.com/";
 
 const csv = (header, rows) => [header, ...rows].map((r) => r.join(",")).join("\r\n") + "\r\n";
@@ -13,15 +15,11 @@ const mm = (m) => Math.round(m * 1000);
 /** The load points: every element of the view that is a pile with a number and a design load. */
 export async function loadPoints(run) {
   const rows = [];
-  for (let offset = 0; offset < 300000; offset += 1000) {
-    const list = (await run("find_elements", { details: true, limit: 1000, offset, shown: true }))?.elements ?? [];
-    for (const e of list) {
-      const p = e.properties ?? {};
-      const [number, load] = [p["openaec::pile::number"], Number(p["openaec::pile::designLoadKn"])];
-      if (number === undefined || !Number.isFinite(load) || !e.bounds?.center) continue;
-      rows.push([String(number), mm(e.bounds.center[0]), mm(e.bounds.center[1]), load]);
-    }
-    if (list.length < 1000) break;
+  for (const e of await elementsShown(run)) {
+    const p = e.properties ?? {};
+    const [number, load] = [p["openaec::pile::number"], Number(p["openaec::pile::designLoadKn"])];
+    if (number === undefined || !Number.isFinite(load) || !e.bounds?.center) continue;
+    rows.push([String(number), mm(e.bounds.center[0]), mm(e.bounds.center[1]), load]);
   }
   rows.sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true }));
   return { count: rows.length, text: csv(["ID", "X", "Y", "FEd"], rows) };

@@ -3,6 +3,7 @@ import React, { useMemo, useRef, useState } from "react";
 import { DraftTools, useDraft } from "../../useDraft.jsx";
 import { readPlatform, withPlatform } from "../../project.js";
 import { CONDITIONS, conditionColour, nextMaintenance, openFaults, overdue, takeOver } from "./fm.js";
+import { elementsShown } from "../../elements.js";
 
 // The extension Open FM Studio: building management on the model, for after the building is
 // handed over. The management objects (spaces and installations) are taken over from the models
@@ -14,17 +15,6 @@ import { CONDITIONS, conditionColour, nextMaintenance, openFaults, overdue, take
 const readFm = (file) => readPlatform(file).fm ?? { assets: [], faults: [] };
 const today = () => new Date().toISOString().slice(0, 10);
 const FAULT_STATES = ["Open", "In progress", "Solved"];
-
-/** Every element of the view, with its properties. */
-async function elementsShown(run) {
-  const all = [];
-  for (let offset = 0; offset < 300000; offset += 1000) {
-    const list = (await run("find_elements", { details: true, limit: 1000, offset, shown: true }))?.elements ?? [];
-    all.push(...list);
-    if (list.length < 1000) break;
-  }
-  return all;
-}
 
 function Management({ project, editable, keep, run }) {
   const draft = useDraft(project, "Open FM Studio", readFm);

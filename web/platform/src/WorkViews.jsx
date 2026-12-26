@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { gradient, numericNames, scaleColour } from "./formula.js";
+import { elementsShown } from "./elements.js";
 
 // The views by kind of work: concrete works, steel structure, masonry and so on. Each shows, of
 // all the models in the view together, only the elements of that work, whoever modelled them: the
@@ -34,20 +35,12 @@ export const WORK_VIEWS = [
 ];
 
 /** Every element in the view, as the views read it: its material, class and name in small letters. */
-async function elementsShown(run) {
-  const all = [];
-  for (let offset = 0; offset < 300000; offset += 1000) {
-    const answer = await run("find_elements", { details: true, limit: 1000, offset, shown: true });
-    const list = answer?.elements ?? [];
-    for (const e of list) {
-      const p = e.properties ?? {};
-      const [material, type, name] = [p.Material ?? p.material ?? "", p.IfcType ?? p.category ?? "", p.Name ?? p.name ?? ""].map((v) => String(v).toLowerCase());
-      all.push({ id: e.id, props: p, model: decodeURIComponent(String(p.SourceModel ?? "")), material, type, name, text: `${material} ${type} ${name} ${String(p.ObjectType ?? p.type ?? p.family ?? "").toLowerCase()}` });
-    }
-    if (list.length < 1000) break;
-  }
-  return all;
-}
+const elementsRead = async (run) =>
+  (await elementsShown(run)).map((e) => {
+    const p = e.properties ?? {};
+    const [material, type, name] = [p.Material ?? p.material ?? "", p.IfcType ?? p.category ?? "", p.Name ?? p.name ?? ""].map((v) => String(v).toLowerCase());
+    return { id: e.id, props: p, model: decodeURIComponent(String(p.SourceModel ?? "")), material, type, name, text: `${material} ${type} ${name} ${String(p.ObjectType ?? p.type ?? p.family ?? "").toLowerCase()}` };
+  });
 
 /** The elements of each work, of `elements`. */
 export const byWork = (elements) => Object.fromEntries(WORK_VIEWS.map((w) => [w.id, elements.filter(w.test).map((e) => e.id)]));
@@ -78,7 +71,7 @@ export default function WorkViews({ onNote = () => {}, run, ready, shown, hit, o
     setOff(NO_FILTERS);
   }, [shown]);
   const load = async () => {
-    if (!read.current) read.current = elementsShown(run).then((elements) => ({ byWork: byWork(elements), elements }));
+    if (!read.current) read.current = elementsRead(run).then((elements) => ({ byWork: byWork(elements), elements }));
     const all = await read.current;
     setWorks(all.byWork);
     setNames(numericNames(all.elements));

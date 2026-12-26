@@ -4,6 +4,7 @@ import { download as handOver } from "../../files.js";
 import { DraftTools, useDraft } from "../../useDraft.jsx";
 import { readPlatform, withPlatform } from "../../project.js";
 import { measured, takeOff, toCsv } from "./takeoff.js";
+import { elementsShown } from "../../elements.js";
 
 // The extension Open Takeoff Studio: quantities taken off the 3D model. The elements of the
 // models in the view are counted by class and type, with their lengths, areas and volumes; a
@@ -13,16 +14,6 @@ import { measured, takeOff, toCsv } from "./takeoff.js";
 
 const readTakeoff = (file) => readPlatform(file).takeoff ?? { own: [] };
 const n = (v, digits = 2) => (v ? v.toLocaleString("en", { minimumFractionDigits: digits, maximumFractionDigits: digits }) : "");
-
-async function elementsShown(run) {
-  const all = [];
-  for (let offset = 0; offset < 300000; offset += 1000) {
-    const list = (await run("find_elements", { details: true, limit: 1000, offset, shown: true }))?.elements ?? [];
-    all.push(...list);
-    if (list.length < 1000) break;
-  }
-  return all;
-}
 
 function Takeoff({ project, editable, keep, run }) {
   const draft = useDraft(project, "Takeoff", readTakeoff);

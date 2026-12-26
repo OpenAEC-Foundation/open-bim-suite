@@ -3,6 +3,7 @@ import React, { useMemo, useRef, useState } from "react";
 import { DraftTools, useDraft } from "../../useDraft.jsx";
 import { pdfText } from "../contractor/piles.js";
 import { linesOf, linesOfElement, modelQuantity, readEstimate, ruleElements, sum, withEstimate } from "./estimate.js";
+import { elementsShown } from "../../elements.js";
 
 // The extension Estimate: the cost estimate of the project over its model. The lines are read
 // from the estimate (a PDF with text, a line of the print per line: chapter, number, description,
@@ -17,17 +18,11 @@ const money = (v) => v.toLocaleString("nl-NL", { minimumFractionDigits: 2, maxim
 const figure = (v) => (v === null || v === undefined ? "" : v.toLocaleString("nl-NL", { maximumFractionDigits: 2 }));
 const element = (id, p) => ({ id, ids: [p.GlobalId, p.Tag, p.Id, id].filter((v) => v !== undefined && v !== "").map((v) => String(v).toLowerCase()), name: String(p.Name ?? p.name ?? "").toLowerCase(), globalId: String(p.GlobalId ?? p.Id ?? ""), properties: p });
 
-/** Every element of the view as the links read it, with its properties for the quantities. */
-async function elementsShown(run) {
-  const all = [];
-  for (let offset = 0; offset < 300000; offset += 1000) {
-    const list = (await run("find_elements", { details: true, limit: 1000, offset, shown: true }))?.elements ?? [];
-    // an opening carries the name of the wall or door it is cut for: it is not an element to pay for
-    for (const e of list) if (!/^IfcOpeningElement$/i.test(e.properties?.IfcType ?? "")) all.push(element(e.id, e.properties ?? {}));
-    if (list.length < 1000) break;
-  }
-  return all;
-}
+/**
+ * Every element of the view as the links read it, with its properties for the quantities. An
+ * opening carries the name of the wall or door it is cut for: it is not an element to pay for.
+ */
+const elementsPaid = async (run) => (await elementsShown(run)).filter((e) => !/^IfcOpeningElement$/i.test(e.properties?.IfcType ?? "")).map((e) => element(e.id, e.properties ?? {}));
 
 function Estimate({ project, editable, keep, run }) {
   const draft = useDraft(project, "Estimate", readEstimate);
@@ -61,7 +56,7 @@ function Estimate({ project, editable, keep, run }) {
     setBusy(true);
     setNote(null);
     try {
-      elements.current = await elementsShown(run);
+      elements.current = await elementsPaid(run);
       const byId = new Map(elements.current.map((e) => [e.id, e]));
       const byGlobal = new Map(elements.current.filter((e) => e.globalId).map((e) => [e.globalId, e]));
       const next = { ...state.elements };
@@ -96,7 +91,7 @@ function Estimate({ project, editable, keep, run }) {
     const selection = (await run("get_state").catch(() => null))?.selection;
     const picked = new Set((selection?.elements ?? selection?.ids ?? (selection?.element !== undefined ? [selection.element] : [])).map(Number));
     if (picked.size === 0) return setNote("Nothing is selected in the model: select the elements of this line on the tab Model first.");
-    elements.current ??= await elementsShown(run);
+    elements.current ??= await elementsPaid(run);
     const linked = state.elements?.[key] ?? [];
     const known = new Set(linked.map((e) => e.globalId));
     const more = elements.current.filter((e) => picked.has(e.id) && e.globalId && !known.has(e.globalId)).map((e) => ({ globalId: e.globalId }));
