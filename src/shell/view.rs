@@ -122,34 +122,16 @@ impl Studio {
         let l = self.l();
         let c = look.color;
         let mut line = iced::widget::Row::new().spacing(2).align_y(iced::Alignment::Center);
-        line = line.push(iced::widget::text("SNAP").size(10).font(fonts::MONO).color(c.statusbar_text));
+        line = line.push(iced::widget::text("SNAP").size(look.text.label).font(fonts::MONO).color(c.statusbar_text));
         // F3: the snaps of objects, all at once
         {
             let on = self.app.modeller.snaps_saved.is_none();
-            let label = iced::widget::text(l.text("Alle (F3)", "All (F3)")).size(11).color(if on { c.accent } else { c.statusbar_text });
-            let master = iced::widget::button(label)
-                .padding([1, 6])
-                .style(move |_, status| iced::widget::button::Style {
-                    background: matches!(status, iced::widget::button::Status::Hovered).then(|| c.frame.into()),
-                    border: iced::Border { radius: 3.0.into(), width: if on { 1.0 } else { 0.0 }, color: c.accent },
-                    ..Default::default()
-                })
-                .on_press(Msg::App(Message::SnapsMaster));
-            let master = openaec_ui::design::a11y::node(master, openaec_ui::design::a11y::Node::new(openaec_ui::design::a11y::Role::CheckBox, l.text("Alle snaps", "All snaps")).checked(on));
+            let master = status_switch(look, l.text("Alle (F3)", "All (F3)"), l.text("Alle snaps", "All snaps"), on, Message::SnapsMaster);
             line = line.push(w::with_tooltip(look, master, l.text("Zet de snaps van objecten (einden, midden, stramien, lijnen, kruisingen) allemaal uit of weer aan", "Puts the snaps of objects (ends, middles, grid, lines, crossings) all off, or back on"), Some("F3")));
         }
         for snap in Snap::ALL {
             let on = self.app.modeller.snaps.is(snap);
-            let label = iced::widget::text(snap.label(l)).size(11).color(if on { c.accent } else { c.statusbar_text });
-            let switch = iced::widget::button(label)
-                .padding([1, 6])
-                .style(move |_, status| iced::widget::button::Style {
-                    background: matches!(status, iced::widget::button::Status::Hovered).then(|| c.frame.into()),
-                    border: iced::Border { radius: 3.0.into(), width: if on { 1.0 } else { 0.0 }, color: c.accent },
-                    ..Default::default()
-                })
-                .on_press(Msg::App(Message::SnapToggle(snap)));
-            let switch = openaec_ui::design::a11y::node(switch, openaec_ui::design::a11y::Node::new(openaec_ui::design::a11y::Role::CheckBox, snap.label(l)).checked(on));
+            let switch = status_switch(look, snap.label(l), snap.label(l), on, Message::SnapToggle(snap));
             let key = match snap {
                 Snap::Ortho => Some("F8"),
                 Snap::Polar => Some("F10"),
@@ -174,43 +156,31 @@ impl Studio {
     /// 15 or a typed one), whether they count from the x axis or from the last segment, and the
     /// switch that puts every snap off for the next click (F3).
     fn angle_controls(&self, look: Look) -> Element<'_, Msg> {
-        use iced::widget::{button, text, text_input};
+        use iced::widget::{text, text_input};
         let l = self.l();
         let c = look.color;
         let settings = self.app.modeller.angles;
-        let chip = move |label: String, on: bool| {
-            button(text(label).size(11).color(if on { c.accent } else { c.statusbar_text }))
-                .padding([1, 6])
-                .style(move |_, status| button::Style {
-                    background: matches!(status, button::Status::Hovered).then(|| c.frame.into()),
-                    border: iced::Border { radius: 3.0.into(), width: if on { 1.0 } else { 0.0 }, color: c.accent },
-                    ..Default::default()
-                })
-        };
         let mut line = iced::widget::Row::new().spacing(2).align_y(iced::Alignment::Center);
-        line = line.push(text(l.text("HOEK", "ANGLE")).size(10).font(fonts::MONO).color(c.statusbar_text));
+        line = line.push(text(l.text("HOEK", "ANGLE")).size(look.text.label).font(fonts::MONO).color(c.statusbar_text));
         for step in crate::app::modeller::snaps::AngleSettings::PRESETS {
             let on = settings.step == step && self.app.modeller.angle_text.is_none();
             let label = format!("{step}°");
-            let button = chip(label.clone(), on).on_press(Msg::App(Message::AngleStep(step)));
-            let button = openaec_ui::design::a11y::node(button, openaec_ui::design::a11y::Node::new(openaec_ui::design::a11y::Role::CheckBox, label).checked(on));
+            let button = status_switch(look, &label, &label, on, Message::AngleStep(step));
             line = line.push(w::with_tooltip(look, button, l.text("Hoekstap voor Ortho en Shift: de lijn blijft op veelvouden hiervan", "Angle step for Ortho and Shift: the line stays on multiples of it"), None));
         }
         let shown = self.app.modeller.angle_text.clone().unwrap_or_else(|| if crate::app::modeller::snaps::AngleSettings::PRESETS.contains(&settings.step) { String::new() } else { format!("{}", settings.step) });
         let field = text_input("°", &shown)
-            .size(11)
+            .size(look.text.label)
             .padding([1, 4])
             .width(44)
             .on_input(|t| Msg::App(Message::AngleStepText(t)));
         let field = openaec_ui::design::a11y::node(field, openaec_ui::design::a11y::Node::new(openaec_ui::design::a11y::Role::TextField, l.text("Eigen hoekstap", "Own angle step")).value(shown.clone()));
         line = line.push(w::with_tooltip(look, field, l.text("Een eigen hoekstap in graden", "A step of your own, in degrees"), None));
-        let from = chip(if settings.from_last { l.text("t.o.v. laatste", "from last").to_string() } else { l.text("t.o.v. x-as", "from x axis").to_string() }, settings.from_last).on_press(Msg::App(Message::AngleFromLast));
         let from_label = if settings.from_last { l.text("t.o.v. laatste", "from last") } else { l.text("t.o.v. x-as", "from x axis") };
-        let from = openaec_ui::design::a11y::node(from, openaec_ui::design::a11y::Node::new(openaec_ui::design::a11y::Role::CheckBox, from_label).checked(settings.from_last));
+        let from = status_switch(look, from_label, from_label, settings.from_last, Message::AngleFromLast);
         line = line.push(w::with_tooltip(look, from, l.text("De hoeken tellen vanaf de x-as of vanaf het laatste lijnstuk", "Angles count from the x axis or from the last segment"), None));
         let off = self.app.modeller.snaps_off_once;
-        let once = chip(l.text("Volgende klik vrij", "Next click free").to_string(), off).on_press(Msg::App(Message::SnapsOffOnce));
-        let once = openaec_ui::design::a11y::node(once, openaec_ui::design::a11y::Node::new(openaec_ui::design::a11y::Role::CheckBox, l.text("Volgende klik zonder snaps", "Next click without snaps")).checked(off));
+        let once = status_switch(look, l.text("Volgende klik vrij", "Next click free"), l.text("Volgende klik zonder snaps", "Next click without snaps"), off, Message::SnapsOffOnce);
         line = line.push(w::with_tooltip(look, once, l.text("Alle snaps uit voor de volgende klik; Shift houdt de lijn op de hoekstap, F8 zet Ortho aan of uit, F10 de polaire volgrichting", "Every snap off for the next click; Shift holds the line on the angle step, F8 switches Ortho on or off, F10 polar tracking"), Some("F4")));
         line.into()
     }
@@ -234,7 +204,7 @@ impl Studio {
             border: iced::Border { radius: 4.0.into(), ..Default::default() },
             ..Default::default()
         });
-        let line = row![dot, iced::widget::text(label).size(11).font(fonts::MONO).color(c.statusbar_text)].spacing(6).align_y(iced::Alignment::Center);
+        let line = row![dot, iced::widget::text(label).size(look.text.label).font(fonts::MONO).color(c.statusbar_text)].spacing(6).align_y(iced::Alignment::Center);
         let cell = column![
             w::divider(look),
             container(line)
@@ -743,13 +713,7 @@ impl Studio {
                     for (i, entry) in self.app.models.iter().enumerate().filter(|_| open) {
                         let (shown, set) = (entry.visible, move |on| Msg::App(Message::ModelVisible(i, on)));
                         let name = entry.model.path.file_name().map_or_else(|| "3D".to_string(), |n| n.to_string_lossy().into_owned());
-                        rows = rows.push(
-                            iced::widget::button(row![w::checkbox(look, "", shown, Some(set)), iced::widget::text(name).size(look.text.body).color(if shown { c.text } else { c.text_secondary })].spacing(4).align_y(iced::Alignment::Center))
-                                .width(Length::Fill)
-                                .padding([4, 8])
-                                .style(move |_, status| palette(look).row_button(status))
-                                .on_press(set(!shown)),
-                        );
+                        rows = rows.push(container(w::checkbox(look, &name, shown, Some(set))).padding([4, 8]).width(Length::Fill));
                     }
                     let menu = container(iced::widget::scrollable(rows)).padding(4).width(320).max_height(420).style(move |_| container::Style {
                         background: Some(c.raised.into()),
@@ -1076,10 +1040,7 @@ impl Studio {
             .style(move |_| container::Style { background: Some(look.color.workspace.into()), ..Default::default() })
             .into()
         } else {
-            let sketch_ribbon = self.ribbon_page() == RibbonPage::Sketch
-                && !(self.compact() && self.ribbon_folded)
-                && self.prefs.ribbon_hidden.is_empty();
-            app.workspace_with_ribbon(p, l, sketch_ribbon).map(Msg::App)
+            app.workspace_view(p, l).map(Msg::App)
         };
         // document tabs once a view, schedule or sheet is open: the model (the 3D view, pinned),
         // the floor plans, the schedules and the sheets
@@ -1194,6 +1155,7 @@ impl Studio {
         let p = palette(look);
         // the GIS and Geo tabs belong to GIC
         let geo = self.product() == Product::Gis;
+        let sketching = self.sketch_on_ribbon();
         // Library: the editor of the picked build-up, or the fields of what is picked of the
         // drawing standard
         if self.product() == Product::Library {
@@ -1205,20 +1167,28 @@ impl Studio {
             return column![
                 container(iced::widget::scrollable(Self::pane(app.cloud_pane(look, l)))).height(Length::FillPortion(3)),
                 iced::widget::rule::horizontal(1),
-                container(Self::pane(app.properties_body_for(p, l, geo))).height(Length::FillPortion(2)),
+                container(Self::pane(app.properties_body_for(p, l, geo, sketching))).height(Length::FillPortion(2)),
             ]
             .into();
         }
         if self.product() != Product::Modeller || (app.active_doc_sheet.is_some() && !app.picked_on_sheet().is_empty()) {
-            return self.kept_pane(move || Self::pane(app.properties_body_for(p, l, geo)));
+            return self.kept_pane(move || Self::pane(app.properties_body_for(p, l, geo, sketching)));
         }
         self.kept_pane(move || column![
             container(w::mono_label(look, l.text("Modelverkenner", "Model explorer"))).padding([4, 8]),
             container(app.model_explorer(p, l).map(Msg::App)).padding([0, 4]).width(Length::Fill).height(Length::FillPortion(2)),
             iced::widget::rule::horizontal(1),
-            container(Self::pane(app.properties_body_for(p, l, geo))).height(Length::FillPortion(3)),
+            container(Self::pane(app.properties_body_for(p, l, geo, sketching))).height(Length::FillPortion(3)),
         ]
         .into())
+    }
+
+    /// Whether the ribbon shows the tools of the open sketch, all of them: its own tab, and for a
+    /// free body the tab that is drawn on. Where it does not, the right pane has them.
+    fn sketch_on_ribbon(&self) -> bool {
+        let page = self.ribbon_page();
+        let body = self.app.modeller.sketch.as_ref().is_some_and(|s| s.body);
+        (page == RibbonPage::Sketch || (body && page == RibbonPage::Free)) && !(self.compact() && self.ribbon_folded) && self.prefs.ribbon_hidden.is_empty()
     }
 
     /// What `make` makes, made again only when something other than the camera changed: a panel
@@ -1276,7 +1246,7 @@ impl Studio {
                             #[cfg(target_arch = "wasm32")]
                             let draws: Option<(String, Option<String>)> = None;
                             draws.map_or(column![], |(name, faster)| {
-                                let row = column![w::property_row(look, l.text("Grafische kaart", "Graphics card"), iced::widget::text(name).size(12).into())].spacing(6);
+                                let row = column![w::property_row(look, l.text("Grafische kaart", "Graphics card"), w::body(look, name).into())].spacing(6);
                                 match faster {
                                     Some(faster) => row.push(w::secondary(look, l.text("Deze computer heeft een snellere: {name}. Die wordt nu niet gebruikt.", "This computer has a faster one: {name}. It is not used now.").replace("{name}", &faster))),
                                     None => row,
@@ -1413,7 +1383,7 @@ impl Studio {
                     .placeholder(l.text("Vertel wat je ervan vindt (minstens 10 tekens)", "Tell us what you think (at least 10 characters)"))
                     .on_action(|a| Msg::Feedback(FeedbackMsg::Message(a)))
                     .height(140)
-                    .size(13)
+                    .size(look.text.panel_heading)
                     .font(fonts::BODY)
                     .style(move |_, status| iced::widget::text_editor::Style {
                         background: c.raised.into(),
@@ -1631,6 +1601,23 @@ impl Studio {
         let cut = line != full;
         (line, cut.then_some(full))
     }
+}
+
+/// A switch in the status bar, such as a snap: on in the accent colour with a line round it.
+/// `name` is what a screen reader and a command read.
+fn status_switch(look: Look, label: &str, name: &str, on: bool, message: Message) -> Element<'static, Msg> {
+    use iced::widget::{button, text};
+    use openaec_ui::design::a11y::{self, Node, Role};
+    let c = look.color;
+    let control = button(text(label.to_string()).size(look.text.label).color(if on { c.accent } else { c.statusbar_text }))
+        .padding([1, 6])
+        .style(move |_, status| button::Style {
+            background: matches!(status, button::Status::Hovered).then(|| c.frame.into()),
+            border: iced::Border { radius: 3.0.into(), width: if on { 1.0 } else { 0.0 }, color: c.accent },
+            ..Default::default()
+        })
+        .on_press(Msg::App(message));
+    a11y::node(control, Node::new(Role::CheckBox, name).checked(on))
 }
 
 /// `text` cut to what fits on one line of the status bar `width` wide (logical pixels).

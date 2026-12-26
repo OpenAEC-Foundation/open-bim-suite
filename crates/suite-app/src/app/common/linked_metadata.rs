@@ -13,8 +13,9 @@ use crate::app::{App, Message, ModelEntry, Status};
 use crate::model::Model;
 use crate::theme::Palette;
 use iced::widget::text::Wrapping;
-use iced::widget::{button, column, row, text, text_input};
+use iced::widget::{column, container, row, text};
 use iced::{Center, Element, Length};
+use openaec_ui::design::widgets as w;
 use openaec_ui::{design::a11y, Language};
 use std::collections::{BTreeMap, HashSet};
 use std::sync::OnceLock;
@@ -184,17 +185,18 @@ impl App {
             return None;
         }
         if fields.is_some() && entry.ambiguous(&key) {
-            return Some(text(twice(l)).size(11).color(p.text_muted).wrapping(Wrapping::WordOrGlyph).into());
+            return Some(w::note(p.look, twice(l)).into());
         }
         let title = l.text("Projectgegevens", "Project data");
+        let look = p.look;
         let small = |label: String, spoken: String, action: Action| {
-            a11y::named(button(text(label).size(11)).padding([2, 6]).style(move |_, status| p.ribbon_button(false, status)).on_press(act(action)), a11y::Role::Button, spoken)
+            w::button_named(look, &label, &spoken, w::ButtonKind::Quiet, w::Density::Compact, None, Some(act(action)))
         };
         let mut rows = column![].spacing(4);
         for (field, said) in fields.into_iter().flatten() {
             let mut line = row![
-                text(field.clone()).size(12).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph).width(Length::FillPortion(2)),
-                a11y::node(text(said.clone()).size(12).wrapping(Wrapping::WordOrGlyph).width(Length::FillPortion(3)), a11y::Node::new(a11y::Role::Label, format!("{title} · {field}")).value(said.clone())),
+                text(field.clone()).size(look.text.body).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph).width(Length::FillPortion(2)),
+                a11y::node(text(said.clone()).size(look.text.body).wrapping(Wrapping::WordOrGlyph).width(Length::FillPortion(3)), a11y::Node::new(a11y::Role::Label, format!("{title} · {field}")).value(said.clone())),
             ]
             .spacing(8)
             .align_y(Center);
@@ -212,35 +214,15 @@ impl App {
             let ready = !name.trim().is_empty() && !value.trim().is_empty();
             let (name_label, value_label) = (l.text("Naam", "Name"), l.text("Waarde", "Value"));
             let apply = l.text("Toepassen", "Apply");
-            let mut add = button(text(apply).size(11)).padding([2, 6]).style(move |_, status| p.ribbon_button(false, status));
-            if ready {
-                add = add.on_press(act(Action::Apply));
-            }
+            let add = w::button_named(look, apply, &format!("{title} · {apply}"), w::ButtonKind::Secondary, w::Density::Compact, None, ready.then(|| act(Action::Apply)));
+            let name_field = w::text_field_named(look, &format!("{title} · {name_label}"), name_label, &name, Some(|typed| act(Action::Name(typed))), None, w::Density::Compact, None);
+            let value_field = w::text_field_named(look, &format!("{title} · {value_label}"), value_label, &value, Some(|typed| act(Action::Value(typed))), Some(act(Action::Apply)), w::Density::Compact, None);
             rows = rows
-                .push(
-                    row![
-                        a11y::node(
-                            text_input(name_label, &name).on_input(|typed| act(Action::Name(typed))).size(12).padding([2, 4]).width(Length::FillPortion(2)),
-                            a11y::Node::new(a11y::Role::TextField, format!("{title} · {name_label}")).value(name.clone()),
-                        ),
-                        a11y::node(
-                            text_input(value_label, &value).on_input(|typed| act(Action::Value(typed))).on_submit(act(Action::Apply)).size(12).padding([2, 4]).width(Length::FillPortion(3)),
-                            a11y::Node::new(a11y::Role::TextField, format!("{title} · {value_label}")).value(value.clone()),
-                        ),
-                        a11y::named(add, a11y::Role::Button, format!("{title} · {apply}")),
-                    ]
-                    .spacing(4)
-                    .align_y(Center),
-                )
-                .push(
-                    text(l.text(
-                        "Bewaard in het project, bij dit object in elke revisie van het bestand.",
-                        "Kept in the project, with this object in every revision of the file.",
-                    ))
-                    .size(11)
-                    .color(p.text_muted)
-                    .wrapping(Wrapping::WordOrGlyph),
-                );
+                .push(row![container(name_field).width(Length::FillPortion(2)), container(value_field).width(Length::FillPortion(3)), add].spacing(4).align_y(Center))
+                .push(w::note(look, l.text(
+                    "Bewaard in het project, bij dit object in elke revisie van het bestand.",
+                    "Kept in the project, with this object in every revision of the file.",
+                )));
         }
         Some(rows.into())
     }

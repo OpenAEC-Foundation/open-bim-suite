@@ -16,7 +16,7 @@ use iced::alignment;
 use iced::keyboard;
 use iced::mouse;
 use iced::widget::canvas::{self, Frame, Path, Stroke};
-use openaec_ui::design::a11y::action::button;
+use openaec_ui::design::widgets as w;
 use iced::widget::{canvas as canvas_widget, container, row, text, Row};
 use iced::{Center, Color, Element, Fill, Point, Rectangle, Size};
 use openaec_ui::Language;
@@ -83,9 +83,8 @@ pub struct Booklet {
     pub shown: bool,
 }
 
-/// A sheet's canvas over the images of its views and its background; with `fit`, the button that
-/// fits the sheet in its tab.
-pub(crate) fn paper_canvas<'a>(drawing: Arc<PaperDrawing>, p: Palette, fit: Option<Language>) -> Element<'a, Message> {
+/// A sheet's canvas over the images of its views and its background.
+pub(crate) fn paper_canvas<'a>(drawing: Arc<PaperDrawing>, p: Palette) -> Element<'a, Message> {
     {
         let mut images: Vec<_> = drawing.placed.iter().enumerate().flat_map(|(i, placed)| {
             let drawing = &drawing;
@@ -94,12 +93,6 @@ pub(crate) fn paper_canvas<'a>(drawing: Arc<PaperDrawing>, p: Palette, fit: Opti
         if drawing.sheet.background.is_some() {
             if let Some(background) = drawing.block.logo.clone() { images.insert(0, background); }
         }
-        let fit_button = || -> Element<'a, Message> {
-            match fit {
-                Some(l) => container(button(text(l.text("Passend", "Fit sheet")).size(11)).padding([3, 7]).on_press(Message::Fit)).padding(8).align_right(Fill).align_top(Fill).into(),
-                None => iced::widget::Space::new().into(),
-            }
-        };
         let paper = drawing.sheet.paper;
         let (zoom, pan) = (drawing.zoom, drawing.pan);
         let typed = title_field(&drawing);
@@ -107,7 +100,7 @@ pub(crate) fn paper_canvas<'a>(drawing: Arc<PaperDrawing>, p: Palette, fit: Opti
         let letters = crate::kept_canvas::moved(PaperLetters(drawing.clone()), None);
         let drawing = PaperTop(drawing);
         if images.is_empty() {
-            return crate::clip::clip(iced::widget::stack![under, canvas_widget(drawing).width(Fill).height(Fill), letters, typed, fit_button()]);
+            return crate::clip::clip(iced::widget::stack![under, canvas_widget(drawing).width(Fill).height(Fill), letters, typed]);
         }
         let background = crate::raster::Backdrop(move |frame: &mut Frame, bounds: Rectangle| {
             let fit = Fit::of(paper, bounds.size()).navigated(bounds.size(), zoom, pan);
@@ -118,7 +111,7 @@ pub(crate) fn paper_canvas<'a>(drawing: Arc<PaperDrawing>, p: Palette, fit: Opti
             frame.fill_rectangle(at, size, if p.dark { Color::from_rgb(0.16, 0.16, 0.18) } else { Color::WHITE });
             for image in &images { image.draw(frame, |q| Some(fit.point(q))); }
         });
-        crate::clip::clip(iced::widget::stack![canvas_widget(background).width(Fill).height(Fill), under, canvas_widget(drawing).width(Fill).height(Fill), letters, typed, fit_button()])
+        crate::clip::clip(iced::widget::stack![canvas_widget(background).width(Fill).height(Fill), under, canvas_widget(drawing).width(Fill).height(Fill), letters, typed])
     }
 }
 
@@ -565,41 +558,21 @@ pub(crate) fn sheets_list<'a>(app: &App, p: Palette, l: Language, mut body: iced
     // (those of an assembly stand with it)
     for sheet in app.document.sheets().iter().filter(|s| app.assembly_of_sheet(&s.path).is_none()) {
         let active = app.active_doc_sheet.as_deref() == Some(sheet.path.as_str());
-        let title = text(format!("{}  {}", sheet.number, sheet.name)).size(12).color(if active { p.accent } else { p.text }).width(Fill);
-        let count = text(sheet.views.len().to_string()).size(11).color(p.text_muted);
-        let open = button(row![title, count].spacing(6).align_y(Center))
-            .padding([3, 6])
-            .width(Fill)
-            .style(move |_, s| if active { p.ribbon_button(true, s) } else { p.row_button(s) })
-            .on_press(Message::OpenDocSheet(Arc::from(sheet.path.as_str())));
-        let close = iced::widget::svg(iced::widget::svg::Handle::from_memory(openaec_ui::icons::Icon::Close.bytes()))
-            .width(12)
-            .height(12)
-            .style(move |_, _| iced::widget::svg::Style { color: Some(p.text_secondary) });
-        let remove = button(close).padding(3).style(move |_, s| p.row_button(s)).on_press(Message::RemoveSheet(Arc::from(sheet.path.as_str())));
+        let title = format!("{}  {}", sheet.number, sheet.name);
+        let path: Arc<str> = Arc::from(sheet.path.as_str());
+        let open = w::entry_row(p.look, &title, Some(sheet.views.len().to_string()), active, Some(Message::OpenDocSheet(path.clone())));
+        let remove = crate::app::remove_button(p, l, &title, Some(Message::RemoveSheet(path)));
         body = body.push(container(row![open, remove].spacing(4).align_y(Center)).padding(iced::Padding { top: 0.0, right: 4.0, bottom: 0.0, left: 8.0 }));
     }
-    let plus = || iced::widget::svg(crate::icons::handle(crate::icons::ADD)).width(12).height(12).style(move |_, _| iced::widget::svg::Style { color: Some(p.accent) });
-    body = body.push(
-        button(row![plus(), text(l.text("Nieuw blad", "New sheet")).size(12).color(p.text).font(FONT_BOLD)].spacing(6).align_y(Center))
-            .padding([4, 8])
-            .width(Fill)
-            .style(move |_, s| p.row_button(s))
-            .on_press(Message::NewSheet(l.text("Tekenblad", "Sheet"))),
-    );
+    let new = l.text("Nieuw blad", "New sheet");
+    body = body.push(crate::app::adding_row(p, new, new, None, Message::NewSheet(l.text("Tekenblad", "Sheet"))));
     // the views on no sheet yet, on new sheets
     let (plans, sections) = app.unplaced_views();
     let loose = plans.len() + sections.len();
     if loose > 0 {
-        let label = text(l.text("Losse weergaven op bladen zetten", "Put loose views on sheets")).size(12).color(p.text).width(Fill);
+        let label = l.text("Losse weergaven op bladen zetten", "Put loose views on sheets");
         let names = [l.text("Plattegronden", "Floor plans"), l.text("Doorsneden en aanzichten", "Sections and elevations")];
-        body = body.push(
-            button(row![plus(), label, text(loose.to_string()).size(11).color(p.text_muted)].spacing(6).align_y(Center))
-                .padding([4, 8])
-                .width(Fill)
-                .style(move |_, s| p.row_button(s))
-                .on_press(Message::FillSheets(names)),
-        );
+        body = body.push(crate::app::adding_row(p, label, label, Some(loose.to_string()), Message::FillSheets(names)));
     }
     body
 }

@@ -10,8 +10,9 @@ use crate::document::LayerSwitches;
 use crate::icons;
 use crate::theme::Palette;
 use iced::widget::text::Wrapping;
-use openaec_ui::design::a11y::action::button;
-use iced::widget::{column, container, row, rule, scrollable, svg, text, text_input, Column, Space};
+use openaec_ui::design::a11y::{Node, Role};
+use openaec_ui::design::widgets as w;
+use iced::widget::{column, container, row, rule, scrollable, text, Column, Space};
 use iced::{Center, Element, Fill, Padding};
 use openaec_ui::Language;
 
@@ -338,7 +339,7 @@ impl App {
     /// layers (those named "Group › Layer" under their group).
     pub fn layers_tab(&self, p: Palette, l: Language) -> Element<'static, Message> {
         let Some(model) = &self.model else {
-            return text(l.text("Geen model geopend", "No model loaded")).size(12).color(p.text_muted).into();
+            return w::empty_note(p.look, l.text("Geen model geopend", "No model loaded"));
         };
         let Some(of) = self.layers_of() else {
             let hint = if self.active_doc_sheet.is_some() {
@@ -346,12 +347,13 @@ impl App {
             } else {
                 l.text("Deze tab heeft geen lagen", "This tab has no layers")
             };
-            return container(text(hint).size(12).color(p.text_muted).wrapping(Wrapping::WordOrGlyph)).padding([4, 8]).into();
+            return w::empty_note(p.look, hint);
         };
         let shown = match &of {
             LayersOf::Viewport => self.visible.clone(),
             LayersOf::Placed(path) => self.view_visibility(path),
         };
+        let look = p.look;
         let is_shown = move |i: usize| shown.get(i).copied().unwrap_or(true);
         let searching = !self.layers_query.trim().is_empty();
         let indent = |content: Element<'static, Message>| -> Element<'static, Message> {
@@ -360,39 +362,20 @@ impl App {
         let mut body = Column::new().spacing(1);
         let mut order = self.layers_found();
         order.sort_by(|&a, &b| model.layers[a].name.to_lowercase().cmp(&model.layers[b].name.to_lowercase()));
-        body = body.push(
-            container(
-                column![
-                    row![
-                        text(self.layers_view_name(&of, l)).size(12).font(FONT_BOLD).width(Fill).wrapping(Wrapping::WordOrGlyph),
-                        text(order.len().to_string()).size(11).color(p.text_secondary),
-                    ]
-                    .spacing(6)
-                    .align_y(Center),
-                    text(l.text("Deze lagen gelden alleen voor deze weergave", "These layers apply to this view only")).size(10).color(p.text_secondary),
-                ]
-                .spacing(2),
-            )
-            .padding([4, 6])
-            .width(Fill)
-            .style(move |_| p.panel_header()),
-        );
-        let small = |label: &'static str, msg: Message| {
-            button(text(label).size(11)).padding([2, 8]).style(move |_, s| p.ribbon_button(false, s)).on_press(msg)
-        };
+        body = body.push(crate::app::list_header(p, &self.layers_view_name(&of, l), order.len(), Some(l.text("Deze lagen gelden alleen voor deze weergave", "These layers apply to this view only")), None));
+        let small = |label: &'static str, msg: Message| w::button(look, label, w::ButtonKind::Secondary, w::Density::Compact, None, Some(msg));
         body = body.push(
             row![small(l.text("Alles tonen", "Show all"), Message::AllLayers(true)), small(l.text("Alles verbergen", "Hide all"), Message::AllLayers(false))]
                 .spacing(4)
                 .padding([4, 0]),
         );
-        let eye_icon = move |visible: bool, partly: bool| {
-            svg(icons::handle(if visible || partly { icons::EYE } else { icons::EYE_OFF }))
-                .width(14)
-                .height(14)
-                .style(move |_, _| svg::Style { color: Some(if visible { p.text_secondary } else { p.text_muted }) })
+        // what is switched off is drawn faint; the eye says it too
+        let ink = move |visible: bool| if visible { p.text } else { look.color.text_disabled };
+        let eye_icon = move |visible: bool| -> Element<'static, Message> {
+            let color = if visible { p.text_secondary } else { look.color.text_disabled };
+            w::glyph(if visible { icons::EYE } else { icons::EYE_OFF }, 14.0, color, color)
         };
         if matches!(of, LayersOf::Viewport) && self.shown_view().is_none() {
-            use openaec_ui::design::a11y::{node, Node, Role};
             let query = self.layers_query.trim().to_lowercase();
             let controls = [
                 (l.text("Stramienen", "Grids"), self.show_grids, Message::ToggleGrids),
@@ -408,13 +391,12 @@ impl App {
                     first = false;
                 }
                 let state = if active { l.text("Aan", "On") } else { l.text("Uit", "Off") };
-                let action = button(row![
-                    eye_icon(active,false),
-                    text(title).size(12).color(if active {p.text} else {p.text_muted}).width(Fill),
-                    text(state).size(11).color(p.text_secondary),
-                ].spacing(6).align_y(Center))
-                    .width(Fill).padding([4,6]).style(move |_,s| p.row_button(s)).on_press(msg);
-                body = body.push(node(action,Node::new(Role::ToggleButton, title).selected(active)));
+                let line = row![
+                    eye_icon(active),
+                    text(title).size(look.text.body).color(ink(active)).width(Fill),
+                    text(state).size(look.text.label).color(p.text_secondary),
+                ].spacing(6).align_y(Center);
+                body = body.push(w::content_row_with(look, Node::new(Role::ToggleButton, title).checked(active), line, Some(msg)));
             }
             if !first { body = body.push(rule::horizontal(1)); }
         }
@@ -423,21 +405,16 @@ impl App {
             let visible = is_shown(i);
             let [r, g, b] = layer.color;
             let swatch = container(Space::new().width(10).height(10)).style(move |_| Palette::swatch(iced::Color::from_rgb(r, g, b)));
-            button(
-                row![
-                    eye_icon(visible, false),
-                    swatch,
-                    text(label).size(12).color(if visible { p.text } else { p.text_muted }).wrapping(Wrapping::WordOrGlyph).width(Fill),
-                    text(format_count(if layer.points { layer.point_count() } else { layer.triangle_count() })).size(10).color(p.text_muted),
-                ]
-                .spacing(6)
-                .align_y(Center),
-            )
-            .padding([3, 6])
-            .width(Fill)
-            .style(move |_, s| p.row_button(s))
-            .on_press(Message::Layer(i, !visible))
-            .into()
+            let count = format_count(if layer.points { layer.point_count() } else { layer.triangle_count() });
+            let line = row![
+                eye_icon(visible),
+                swatch,
+                text(label.clone()).size(look.text.body).color(ink(visible)).wrapping(Wrapping::WordOrGlyph).width(Fill),
+                text(count).size(look.text.label).color(p.text_secondary),
+            ]
+            .spacing(6)
+            .align_y(Center);
+            w::content_row_with(look, Node::new(Role::ToggleButton, label).checked(visible), line, Some(Message::Layer(i, !visible)))
         };
         // Layers named "Group › Layer" (a BTL panel and its member types) sit under their group,
         // which shows or hides them together; the others follow on their own.
@@ -454,26 +431,18 @@ impl App {
             let on = members.iter().filter(|&&i| is_shown(i)).count();
             let (all, some) = (on == members.len(), on > 0);
             let open = searching || self.open_layer_groups.contains(*group);
-            use openaec_ui::icons::Icon;
-            let arrow = svg(svg::Handle::from_memory(if open { Icon::DisclosureExpanded } else { Icon::DisclosureCollapsed }.bytes()))
-                .width(12)
-                .height(12)
-                .style(move |_, _| svg::Style { color: Some(p.text_secondary) });
             let triangles: usize = members.iter().map(|&i| model.layers[i].triangle_count()).sum();
-            let eye = button(eye_icon(some, some && !all)).padding([3, 4]).style(move |_, s| p.row_button(s)).on_press(Message::LayerGroup(group.to_string(), !all));
-            let title = button(
-                row![
-                    arrow,
-                    text(group.to_string()).size(12).font(FONT_BOLD).color(if some { p.text } else { p.text_muted }).wrapping(Wrapping::WordOrGlyph).width(Fill),
-                    text(format_count(triangles)).size(10).color(p.text_muted),
-                ]
-                .spacing(6)
-                .align_y(Center),
-            )
-            .padding([3, 6])
-            .width(Fill)
-            .style(move |_, s| p.row_button(s))
-            .on_press(Message::ToggleLayerGroup(group.to_string()));
+            // the eye of a group shows or hides all of it; its row unfolds it
+            let shows = Node::new(Role::ToggleButton, format!("{} {group}", l.text("Zichtbaarheid", "Visibility"))).checked(some);
+            let eye = w::icon_button_with(look, if some { icons::EYE } else { icons::EYE_OFF }, 24.0, false, shows, Some(Message::LayerGroup(group.to_string(), !all)));
+            let line = row![
+                w::fold_arrow(look, open),
+                text(group.to_string()).size(look.text.body).font(FONT_BOLD).color(ink(some)).wrapping(Wrapping::WordOrGlyph).width(Fill),
+                text(format_count(triangles)).size(look.text.label).color(p.text_secondary),
+            ]
+            .spacing(6)
+            .align_y(Center);
+            let title = w::content_row_with(look, Node::new(Role::Button, *group).expanded(open), line, Some(Message::ToggleLayerGroup(group.to_string())));
             body = body.push(row![eye, title].spacing(0).align_y(Center));
             if open {
                 for &i in members {
@@ -484,7 +453,7 @@ impl App {
         for &i in order.iter().filter(|&&i| layer_group(&model.layers[i].name).0.is_none()) {
             body = body.push(layer_row(i, layer_label(&model.layers[i].name, l)));
         }
-        let search = text_input(l.text("Zoeken in lagen…", "Search layers…"), &self.layers_query).on_input(Message::LayersQuery).size(12).padding([5, 8]);
+        let search = w::text_field(look, l.text("Zoeken in lagen…", "Search layers…"), &self.layers_query, Some(Message::LayersQuery), w::Density::Regular, None);
         let id = iced::widget::Id::new("layers");
         let list = scrollable(body.padding(Padding { top: 0.0, right: 4.0, bottom: 8.0, left: 0.0 })).id(id.clone()).height(Fill).spacing(4);
         // a finger drags the list, also where it starts on a row

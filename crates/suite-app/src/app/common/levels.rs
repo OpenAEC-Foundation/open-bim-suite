@@ -5,12 +5,10 @@
 use crate::app::{App, Message};
 use crate::document::{parse_elevation, Document, LevelError};
 use crate::theme::Palette;
-use iced::widget::text::Wrapping;
-use openaec_ui::design::a11y::action::button;
-use iced::widget::{column, container, row, text, text_input};
-use iced::{Color, Element, Fill};
+use iced::widget::{column, container, row};
+use iced::{Element, Fill};
 use openaec_ui::Language;
-use openaec_ui::design::a11y::{node as named, Node, Role};
+use openaec_ui::design::widgets as w;
 
 /// The tabs of the explorer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -94,12 +92,14 @@ impl App {
 
 /// The fields of a new level, Add and Cancel, and why the last Add was refused.
 pub fn level_form(p: Palette, l: Language, form: &LevelForm) -> Element<'static, Message> {
-    let label = |s: &'static str| text(s).size(11).color(p.text_secondary);
+    let look = p.look;
+    let label = |s: &str| w::note(look, s);
+    let field = |name: &str, hint: &str, value: &str, typed: fn(String) -> Message| w::text_field_named(look, name, hint, value, Some(typed), Some(Message::AddLevel), w::Density::Regular, None);
     let mut fields = column![
         label(l.text("Naam", "Name")),
-        named(text_input("", &form.name).on_input(Message::LevelName).on_submit(Message::AddLevel).size(12).padding([5, 8]), Node::new(Role::TextField, l.text("Naam bouwlaag", "Level name"))),
+        field(l.text("Naam bouwlaag", "Level name"), "", &form.name, Message::LevelName),
         label(l.text("Hoogte (m)", "Elevation (m)")),
-        named(text_input("0.000", &form.elevation).on_input(Message::LevelElevation).on_submit(Message::AddLevel).size(12).padding([5, 8]), Node::new(Role::TextField, l.text("Bouwlaaghoogte", "Level elevation"))),
+        field(l.text("Bouwlaaghoogte", "Level elevation"), "0.000", &form.elevation, Message::LevelElevation),
     ]
     .spacing(4);
     if let Some(error) = form.error {
@@ -108,11 +108,10 @@ pub fn level_form(p: Palette, l: Language, form: &LevelForm) -> Element<'static,
             LevelError::DuplicateName => l.text("Er is al een niveau met deze naam.", "A level with this name exists."),
             LevelError::BadElevation => l.text("De hoogte is geen getal.", "The elevation is not a number."),
         };
-        let red = if p.dark { Color::from_rgb8(0xF8, 0x71, 0x71) } else { Color::from_rgb8(0xDC, 0x26, 0x26) };
-        fields = fields.push(text(why).size(11).color(red).wrapping(Wrapping::WordOrGlyph));
+        fields = fields.push(w::note(look, why).color(look.color.error));
     }
-    let add = button(text(l.text("Toevoegen", "Add")).size(12)).padding([4, 12]).style(move |_, s| p.primary_button(s)).on_press(Message::AddLevel);
-    let cancel = button(text(l.text("Annuleren", "Cancel")).size(12)).padding([4, 12]).style(move |_, s| p.ribbon_button(false, s)).on_press(Message::CancelLevel);
-    fields = fields.push(row![named(add, Node::new(Role::Button, l.text("Bouwlaag toevoegen", "Add level"))), cancel].spacing(6));
+    let add = w::button_named(look, l.text("Toevoegen", "Add"), l.text("Bouwlaag toevoegen", "Add level"), w::ButtonKind::Primary, w::Density::Compact, None, Some(Message::AddLevel));
+    let cancel = w::button(look, l.text("Annuleren", "Cancel"), w::ButtonKind::Secondary, w::Density::Compact, None, Some(Message::CancelLevel));
+    fields = fields.push(row![add, cancel].spacing(6));
     container(fields).padding([6, 8]).width(Fill).into()
 }

@@ -107,6 +107,8 @@ pub enum Message {
     ToggleLayerGroup(String),
     /// Show or hide every layer of a group.
     LayerGroup(String, bool),
+    /// The elements of a class shown or not in the view whose look the right pane has.
+    ClassShown(String, bool),
     LayerFilter(String),
     /// Show a tab of the right pane.
     SideTab(SideTab),

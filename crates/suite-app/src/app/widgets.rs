@@ -81,15 +81,15 @@ pub fn loading_card<'a>(
         None => load_fraction(phase, in_phase.as_secs_f32(), slow),
     };
 
-    let badge = container(text(ext).size(10).font(mono).color(p.accent)).padding([3, 6]).style(move |_| container::Style {
+    let badge = container(text(ext).size(p.look.text.label).font(mono).color(p.accent)).padding([3, 6]).style(move |_| container::Style {
         background: Some(Background::Color(Color { a: 0.12, ..p.accent })),
         border: Border { color: Color { a: 0.35, ..p.accent }, width: 1.0, radius: 4.0.into() },
         ..Default::default()
     });
-    let name = container(text(file).size(13).font(FONT_BOLD).color(p.text).wrapping(text::Wrapping::None))
+    let name = container(text(file).size(p.look.text.panel_heading).font(FONT_BOLD).color(p.text).wrapping(text::Wrapping::None))
         .width(Fill)
         .clip(true);
-    let head = row![badge, name, text(format!("{elapsed:.1} s")).size(11).font(mono).color(p.text_muted)]
+    let head = row![badge, name, text(format!("{elapsed:.1} s")).size(p.look.text.label).font(mono).color(p.text_muted)]
         .spacing(10)
         .align_y(Center);
 
@@ -101,14 +101,14 @@ pub fn loading_card<'a>(
     let current = phase as usize;
     let steps = row(labels.iter().enumerate().map(|(i, label)| {
         let (done, active) = (i < current, i == current);
-        let number = text((i + 1).to_string()).size(9).font(mono).color(if done {
+        let number = text((i + 1).to_string()).size(p.look.text.label).font(mono).color(if done {
             p.accent_text
         } else if active {
             p.accent
         } else {
             p.text_muted
         });
-        let dot = container(number).center(16).style(move |_| container::Style {
+        let dot = container(number).center(18).style(move |_| container::Style {
             background: done.then_some(Background::Color(p.accent)),
             border: Border {
                 color: if done || active { p.accent } else { p.border },
@@ -124,7 +124,7 @@ pub fn loading_card<'a>(
         } else {
             p.text_muted
         };
-        row![dot, text(*label).size(11).font(if active { FONT_BOLD } else { FONT }).color(color).wrapping(text::Wrapping::None)]
+        row![dot, text(*label).size(p.look.text.label).font(if active { FONT_BOLD } else { FONT }).color(color).wrapping(text::Wrapping::None)]
             .spacing(6)
             .align_y(Center)
             .width(Fill)
@@ -163,8 +163,8 @@ pub fn loading_card<'a>(
         loaders::Phase::Scene => l.text("Scène opbouwen…", "Building scene…"),
     };
     let foot = row![
-        text(step).size(11).color(p.text_secondary).width(Fill),
-        text(format!("{:.0}%", fraction * 100.0)).size(11).font(mono).color(p.text),
+        text(step).size(p.look.text.label).color(p.text_secondary).width(Fill),
+        text(format!("{:.0}%", fraction * 100.0)).size(p.look.text.label).font(mono).color(p.text),
     ]
     .align_y(Center);
 
@@ -174,7 +174,7 @@ pub fn loading_card<'a>(
                 "Revit-modellen worden uit de opgeslagen graphics van het bestand opgebouwd; grote projecten duren tot een minuut.",
                 "Revit models are built from the file's saved graphics; large projects take up to a minute.",
             ))
-            .size(11)
+            .size(p.look.text.label)
             .color(p.text_secondary),
         )
         .padding([8, 10])
@@ -210,25 +210,21 @@ pub fn loading_card<'a>(
         .into()
 }
 
+/// A row of the explorer that opens something: a sheet, a schedule, a drawing. `faint`: nothing of
+/// it can be shown, so its name is grey, while it still opens to say so.
+pub fn explorer_entry<'a>(p: Palette, name: &str, active: bool, faint: bool, msg: Message) -> Element<'a, Message> {
+    use openaec_ui::design::widgets as w;
+    let look = p.look;
+    let color = if faint && !active { look.color.text_disabled } else { p.text };
+    let words = text(name.to_string()).size(look.text.body).color(color).wrapping(text::Wrapping::WordOrGlyph).width(Fill);
+    container(w::content_row(look, name, words, active, Some(msg))).padding(iced::Padding { left: 14.0, ..iced::Padding::ZERO }).width(Fill).into()
+}
+
 /// A property: label and value side by side (2 : 3), both wrapping, so long words never overlap;
 /// a long label (a project parameter such as "opdrachtgever_projectmanager") gets its own line
 /// with the value below it, instead of being broken mid-word.
 pub fn prop_row(p: Palette, label: String, value: String) -> Element<'static, Message> {
-    if label.chars().count() > 16 {
-        return column![
-            text(label).size(12).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph),
-            container(text(value).size(12).color(p.text).wrapping(Wrapping::WordOrGlyph))
-                .padding(Padding { top: 0.0, right: 0.0, bottom: 0.0, left: 10.0 }),
-        ]
-        .spacing(1)
-        .into();
-    }
-    row![
-        text(label).size(12).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph).width(Length::FillPortion(2)),
-        text(value).size(12).color(p.text).wrapping(Wrapping::WordOrGlyph).width(Length::FillPortion(3)),
-    ]
-    .spacing(8)
-    .into()
+    openaec_ui::design::widgets::value_row(p.look, &label, &value)
 }
 
 /// A picture of the window. A minimised window has no size, and no picture can be made of it: it
@@ -256,24 +252,40 @@ pub fn layer_group(name: &str) -> (Option<&str>, &str) {
 
 /// The header of an explorer group: open/closed arrow, title, optional tag, count.
 pub fn group_header(p: Palette, title: &str, tag: Option<&'static str>, count: usize, open: bool, msg: Message) -> Element<'static, Message> {
-    use openaec_ui::icons::Icon;
-    let arrow = svg(svg::Handle::from_memory(if open { Icon::DisclosureExpanded } else { Icon::DisclosureCollapsed }.bytes()))
-        .width(12)
-        .height(12)
-        .style(move |_, _| svg::Style { color: Some(p.text_secondary) });
-    button(
-        row![arrow, text(title.to_string()).size(12).font(FONT_BOLD).color(p.text)]
-            .push(tag.map(|t| text(t).size(10).color(p.accent)))
-            .push(Space::new().width(Fill))
-            .push(text(count.to_string()).size(11).color(p.text_muted))
-            .spacing(6)
-            .align_y(Center),
-    )
-    .padding([6, 4])
-    .width(Fill)
-    .style(move |_, s| p.row_button(s))
-    .on_press(msg)
-    .into()
+    openaec_ui::design::widgets::expander(p.look, title, tag, Some(count.to_string()), open, msg)
+}
+
+/// The head of a list in the explorer and the layers: what it lists, how many there are, a remark
+/// under it and a button at its end.
+pub fn list_header(p: Palette, title: &str, count: usize, remark: Option<&str>, action: Option<Element<'static, Message>>) -> Element<'static, Message> {
+    let look = p.look;
+    let line = row![
+        text(title.to_string()).size(look.text.body).font(FONT_BOLD).width(Fill).wrapping(Wrapping::WordOrGlyph),
+        text(count.to_string()).size(look.text.label).color(p.text_secondary),
+    ];
+    let remark = remark.map(|r| openaec_ui::design::widgets::note(look, r));
+    container(column![line.push(action).spacing(6).align_y(Center)].push(remark).spacing(2))
+        .padding([4, 6])
+        .width(Fill)
+        .style(move |_| p.panel_header())
+        .into()
+}
+
+/// A row that adds something to a list: a plus, what it adds, and a word at its end. `name` is
+/// what a screen reader and a command read.
+pub fn adding_row<'a>(p: Palette, label: &str, name: &str, end: Option<String>, msg: Message) -> Element<'a, Message> {
+    use openaec_ui::design::widgets as w;
+    let look = p.look;
+    let line = row![w::glyph(icons::ADD, 14.0, p.accent, p.accent), text(label.to_string()).size(look.text.body).color(p.text).wrapping(Wrapping::WordOrGlyph).width(Fill)]
+        .push(end.map(|end| text(end).size(look.text.label).color(p.text_secondary)))
+        .spacing(6)
+        .align_y(Center);
+    w::content_row(look, name, line, false, Some(msg))
+}
+
+/// The small button at the end of a row that takes what the row shows away.
+pub fn remove_button<'a>(p: Palette, l: Language, what: &str, msg: Option<Message>) -> Element<'a, Message> {
+    openaec_ui::design::widgets::icon_button(p.look, crate::b2::small("ui.close"), 20.0, false, &format!("{} {what}", l.text("Verwijderen", "Remove")), msg)
 }
 
 pub fn big_button<'a>(p: Palette, icon: &'static str, label: &'static str, msg: Message, active: bool) -> Element<'a, Message> {
@@ -286,7 +298,7 @@ pub fn big_button<'a>(p: Palette, icon: &'static str, label: &'static str, msg: 
                 .style(move |_, status| svg::Style {
                     color: Some(if matches!(status, svg::Status::Hovered) { p.accent } else { tint })
                 }),
-            text(label).size(11),
+            text(label).size(p.look.text.label),
         ]
         .spacing(4)
         .align_x(Center),
@@ -301,7 +313,7 @@ pub fn big_button<'a>(p: Palette, icon: &'static str, label: &'static str, msg: 
 pub fn group<'a>(p: Palette, label: &'static str, content: Element<'a, Message>) -> Element<'a, Message> {
     column![
         container(content).height(Fill).align_y(Center),
-        text(label).size(10).color(p.group_label).font(FONT_BOLD),
+        text(label).size(p.look.text.label).color(p.group_label).font(FONT_BOLD),
     ]
     .spacing(2)
     .padding([0, 6])
@@ -323,8 +335,8 @@ pub fn separator<'a>(p: Palette) -> Element<'a, Message> {
 
 pub fn panel_header<'a>(p: Palette, title: &'static str, badge: Option<String>) -> Element<'a, Message> {
     container(
-        row![text(title).size(12).font(FONT_BOLD).color(p.text).width(Fill)]
-            .push(badge.map(|b| text(b).size(11).color(p.text_muted)))
+        row![text(title).size(p.look.text.body).font(FONT_BOLD).color(p.text).width(Fill)]
+            .push(badge.map(|b| text(b).size(p.look.text.label).color(p.text_muted)))
             .align_y(Center),
     )
     .padding([7, 10])

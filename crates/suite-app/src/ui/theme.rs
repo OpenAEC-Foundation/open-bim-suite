@@ -1,7 +1,8 @@
 //! Viewer styles using the canonical OpenAEC Blueprint UI 0.4 colour roles.
 
 use iced::widget::{button, container};
-use iced::{border, Background, Border, Color, Shadow, Theme};
+use iced::{Background, Border, Color, Shadow, Theme};
+use openaec_ui::design::widgets as w;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ThemeKind {
@@ -49,7 +50,7 @@ impl ThemeKind {
         grid_major.a = if theme.high_contrast { 0.36 } else { 0.18 };
         Palette {
             bg: c.frame, surface: c.panel, docbar: c.docbar, border: c.border,
-            text: c.text, text_secondary: c.text_secondary, text_muted: c.text_disabled,
+            text: c.text, text_secondary: c.text_secondary, text_muted: c.text_secondary,
             accent: c.accent, accent_hover: c.accent_hover, accent_text: c.text_on_accent,
             hover: c.hover, active: c.selected, group_label: c.text_secondary,
             status_bg: c.statusbar, status_text: c.statusbar_text,
@@ -84,6 +85,8 @@ pub struct Palette {
     pub border: Color,
     pub text: Color,
     pub text_secondary: Color,
+    /// Of less weight than the text, yet read: never the colour of what is switched off, which is
+    /// `look.color.text_disabled` and too faint to read by.
     pub text_muted: Color,
     pub accent: Color,
     pub accent_hover: Color,
@@ -166,60 +169,27 @@ impl Palette {
     pub fn overlay(&self) -> container::Style {
         container::Style {
             text_color: Some(self.text),
-            background: Some(Background::Color(Color { a: 0.85, ..self.surface })),
+            // with high contrast nothing of the drawing shines through the words
+            background: Some(Background::Color(Color { a: if self.look.high_contrast() { 1.0 } else { 0.85 }, ..self.surface })),
             border: Border { color: self.border, width: 1.0, radius: 6.0.into() },
             shadow: Shadow { color: Color { a: 0.15, ..Color::BLACK }, offset: iced::Vector::new(0.0, 2.0), blur_radius: 8.0 },
             ..Default::default()
         }
     }
 
-    /// Ribbon button; `active` = toggled on.
+    /// The style of a small button that stays on while `active`.
     pub fn ribbon_button(&self, active: bool, status: button::Status) -> button::Style {
-        let (bg, border_color, text) = match (active, status) {
-            (_, button::Status::Disabled) => (Color::TRANSPARENT, Color::TRANSPARENT, self.text_muted),
-            (true, button::Status::Hovered | button::Status::Pressed) => (self.active, self.accent, self.accent),
-            (true, _) => (self.active, Color { a: 0.35, ..self.accent }, self.accent),
-            (false, button::Status::Hovered) => (self.hover, Color { a: 0.25, ..self.accent }, self.accent),
-            (false, button::Status::Pressed) => (self.active, Color { a: 0.35, ..self.accent }, self.accent),
-            (false, button::Status::Active) => (Color::TRANSPARENT, Color::TRANSPARENT, self.text),
-        };
-        button::Style {
-            background: Some(Background::Color(bg)),
-            text_color: text,
-            border: Border { color: border_color, width: 1.0, radius: 4.0.into() },
-            shadow: Shadow::default(),
-            snap: true,
-        }
+        w::chip_style(self.look, active, status)
     }
 
     /// Primary (filled accent) button.
     pub fn primary_button(&self, status: button::Status) -> button::Style {
-        let bg = match status {
-            button::Status::Hovered | button::Status::Pressed => self.accent_hover,
-            _ => self.accent,
-        };
-        button::Style {
-            background: Some(Background::Color(bg)),
-            text_color: self.accent_text,
-            border: border::rounded(4),
-            shadow: Shadow::default(),
-            snap: true,
-        }
+        w::button_style(self.look, w::ButtonKind::Primary, status)
     }
 
     /// Flat list-row / icon button.
     pub fn row_button(&self, status: button::Status) -> button::Style {
-        let bg = match status {
-            button::Status::Hovered | button::Status::Pressed => self.hover,
-            _ => Color::TRANSPARENT,
-        };
-        button::Style {
-            background: Some(Background::Color(bg)),
-            text_color: self.text,
-            border: border::rounded(3),
-            shadow: Shadow::default(),
-            snap: true,
-        }
+        w::row_style(self.look, false, status)
     }
 }
 
