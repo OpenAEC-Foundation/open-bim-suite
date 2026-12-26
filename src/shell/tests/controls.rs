@@ -355,8 +355,11 @@ fn a_length_typed_with_the_wall_tool_shows_in_the_preview_and_enter_places_it_in
     }
     // the chain goes on clean, and one undo takes the wall away
     assert!(studio.app.modeller.length_typed.is_empty());
+    // (with what was typed for the next one, which is not the length of the one begun after it)
+    let _ = studio.update(key(Key::Character("7".into())));
     let _ = studio.update(Msg::App(Message::Undo));
     assert_eq!(studio.app.modeller.model.iter().count(), before);
+    assert!(studio.app.modeller.length_typed.is_empty() && studio.app.modeller.points.is_empty());
 }
 
 /// The tooltip of a command of the Modeller names the letters that give it: its pairs, then its

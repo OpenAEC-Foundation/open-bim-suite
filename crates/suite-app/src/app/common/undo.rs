@@ -607,6 +607,14 @@ impl App {
         self.modeller.points.clear();
         self.modeller.aim = None;
         self.modeller.typing = None;
+        // what was typed for the line under way goes with it, or the next one begun would have it
+        self.modeller.length_typed.clear();
+        self.modeller.axis_hold = None;
+        // and so does a move or a copy of what is no longer there
+        let model = &self.modeller.model;
+        if self.modeller.transform.as_ref().is_some_and(|t| t.elements.iter().any(|id| model.get(*id).is_none())) {
+            self.modeller.transform = None;
+        }
         // (a project with no model, in Library, gets none shown by a step taken back)
         if self.modeller.shown.is_some() || !self.modeller.model.is_empty() {
             self.show_modelled();
