@@ -14,7 +14,7 @@
 //! ([`fit`]), and meshes that are compared by what they hold, without taking them apart
 //! ([`told`]).
 
-use super::ifcx::{graph, timestamp, MeshData, Meshes, MODEL_ELEMENT};
+use super::ifcx::{graph, timestamp, MeshData, Meshes, GRID, MODEL_ELEMENT};
 use crate::document::Document;
 use crate::model::Model;
 use serde::Deserialize;
@@ -27,6 +27,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 const MESH: &str = "usd::usdgeom::mesh";
+const CLOUD: &str = "points::array";
 const PLACE: &str = "usd::xformop";
 const CLASS: &str = "bsi::ifc::class";
 const NAME: &str = "bsi::ifc::prop::Name";
@@ -266,6 +267,9 @@ struct HeldNode {
     children: BTreeMap<String, String>,
     class: Option<String>,
     mesh: bool,
+    cloud: bool,
+    /// The grid line it holds.
+    grid: Option<Value>,
     place: Option<Value>,
     /// The number of the element it holds, where the suite modelled it.
     element: Option<u64>,
@@ -303,6 +307,8 @@ impl Held {
                 match name.as_ref() {
                     CLASS => into.class = read().and_then(|v| v["code"].as_str().map(str::to_string)),
                     MESH => into.mesh = raw.get() != "null",
+                    CLOUD => into.cloud = raw.get() != "null",
+                    GRID => into.grid = read(),
                     PLACE => into.place = read(),
                     MODEL_ELEMENT => into.element = read().as_ref().and_then(element_number),
                     _ => {}
@@ -434,6 +440,8 @@ fn rename(file: &Held, base: &mut Own, ours: &mut Own) {
             }
         }
     }
+    rename_grids(file, base, ours, &mut to);
+    rename_clouds(file, base, &mut to);
     if to.is_empty() {
         return;
     }
@@ -452,6 +460,55 @@ fn rename(file: &Held, base: &mut Own, ours: &mut Own) {
     for own in [base, ours] {
         own.nodes.iter_mut().for_each(|n| put(n, &to));
         own.at = own.nodes.iter().enumerate().map(|(k, n)| (path_of(n).to_string(), k)).collect();
+    }
+}
+
+/// Adds to `to` the paths the file has the grid lines by: a file may name their nodes otherwise
+/// (after their place in the list, as the suite did before). One that got another name stays the
+/// node it was.
+fn rename_grids(file: &Held, base: &Own, ours: &Own, to: &mut HashMap<String, String>) {
+    type Lines<'a> = Vec<(&'a str, &'a Value)>;
+    fn lines(own: &Own) -> Lines<'_> {
+        own.nodes.iter().filter_map(|n| Some((path_of(n), n["attributes"].get(GRID)?))).collect()
+    }
+    let ends = |g: &Value| (g["start"].clone(), g["end"].clone());
+    let (was, now) = (lines(base), lines(ours));
+    let held: Lines = file.nodes.iter().filter_map(|(path, n)| Some((path.as_str(), n.grid.as_ref()?))).collect();
+    let mut taken: HashSet<&str> = was.iter().map(|(path, _)| *path).collect();
+    for (path, grid) in was.iter().filter(|(path, _)| !file.nodes.contains_key(*path)) {
+        let mut named = held.iter().filter(|(there, g)| g["name"] == grid["name"] && !taken.contains(there));
+        let there = match (named.next(), named.next()) {
+            (one, None) => one,
+            // several of one name: the one that lies there
+            _ => held.iter().find(|(there, g)| g["name"] == grid["name"] && ends(g) == ends(grid) && !taken.contains(there)),
+        };
+        if let Some((there, _)) = there {
+            taken.insert(there);
+            to.insert(path.to_string(), there.to_string());
+        }
+    }
+    let left: Lines = was.into_iter().filter(|(path, _)| !ours.at.contains_key(*path)).collect();
+    let mut given: HashSet<&str> = HashSet::new();
+    for (path, grid) in now.into_iter().filter(|(path, _)| !base.at.contains_key(*path)) {
+        if let Some((there, _)) = left.iter().find(|(there, g)| ends(g) == ends(grid) && !given.contains(there)) {
+            given.insert(there);
+            let there = to.get(*there).cloned().unwrap_or_else(|| there.to_string());
+            to.insert(path.to_string(), there);
+        }
+    }
+}
+
+/// Adds to `to` the paths the file has its point clouds by, which the reader names after the
+/// child they are; not of one the file moves or turns, whose points are other ones here.
+fn rename_clouds(file: &Held, base: &Own, to: &mut HashMap<String, String>) {
+    for node in base.nodes.iter().filter(|n| n["attributes"].get(CLOUD).is_some() && !file.nodes.contains_key(path_of(n))) {
+        let Some(name) = node["attributes"][NAME].as_str() else { continue };
+        let mut called = file.nodes.values().filter_map(|n| n.children.get(name)).filter(|there| file.nodes.get(*there).is_some_and(|n| n.cloud));
+        let (Some(there), None) = (called.next(), called.next()) else { continue };
+        let still = file.above(there).into_iter().chain([there.as_str()]).all(|p| file.nodes.get(p).is_none_or(|n| n.place.is_none()));
+        if still && !base.at.contains_key(there) {
+            to.insert(path_of(node).to_string(), there.clone());
+        }
     }
 }
 
@@ -712,6 +769,130 @@ mod tests {
         let again = open(&saved);
         assert_eq!(again.document.levels().len(), opened.document.levels().len() + 1);
         assert_eq!(again.model.triangle_count(), opened.model.triangle_count());
+    }
+
+    #[test]
+    fn a_grid_line_that_got_another_name_is_the_same_node() {
+        // two lines under paths the suite would not give them
+        let grid = |name: &str, x: f64| json!({"path": format!("g{x}"), "attributes": {"other::note": name, GRID: {"name": name, "start": [x, 0.0], "end": [x, 9.0], "z_offsets": [0.0, 0.0]}}}).to_string();
+        let text = FOREIGN.replace("\"children\": { \"House\": \"b\" }", "\"children\": { \"House\": \"b\", \"one\": \"g1\", \"two\": \"g2\" }").replace("\"data\": [", &format!("\"data\": [ {}, {},", grid("1", 1.0), grid("2", 2.0)));
+        let opened = open(&text);
+        let with = |names: &[(&str, f32)]| {
+            let mut model = (*opened.model).clone();
+            model.project.grids = names.iter().map(|(name, x)| crate::model::GridLine { name: name.to_string(), a: [*x, 0.0, 0.0], b: [*x, 9.0, 0.0], rise: 0.0, bare: [false; 2] }).collect();
+            Arc::new(model)
+        };
+        let opened = Opened::new(opened.path.clone(), opened.text.clone(), with(&[("1", 1.0), ("2", 2.0)]), opened.document.clone());
+        assert_eq!(opened.merged(&opened.model, &opened.document, Some(&text)).unwrap().file, text, "nothing changed");
+        // one gets another name, and there comes a third
+        let saved = opened.merged(&with(&[("1", 1.0), ("B", 2.0), ("3", 3.0)]), &opened.document, Some(&text)).unwrap().file;
+        let (was, now) = (nodes(&text), nodes(&saved));
+        assert_eq!(now["g1"], was["g1"]);
+        assert_eq!((&now["g2"]["attributes"][GRID]["name"], &now["g2"]["attributes"]["other::note"]), (&json!("B"), &json!("2")), "with what others said of it");
+        let new: Vec<&Value> = now.iter().filter(|(path, _)| !was.contains_key(*path)).map(|(_, n)| &n["attributes"][GRID]["name"]).collect();
+        assert_eq!(new, [&json!("3")]);
+        // and one that is gone leaves the file
+        let saved = opened.merged(&with(&[("2", 2.0)]), &opened.document, Some(&text)).unwrap().file;
+        assert!(nodes(&saved).get("g1").is_none_or(|n| n["attributes"].get(GRID).is_none_or(Value::is_null)), "{saved}");
+    }
+
+    #[test]
+    fn a_point_cloud_that_is_taken_out_leaves_the_file() {
+        let cloud = r#"{ "path": "scans", "children": { "Scan": "c1" } }, { "path": "c1", "attributes": { "points::array": { "positions": [[1,2,3],[4,5,6]] } } },"#;
+        let text = FOREIGN.replace("\"data\": [", &format!("\"data\": [ {cloud}"));
+        let opened = open(&text);
+        assert_eq!(opened.model.point_count(), 2);
+        assert_eq!(opened.merged(&opened.model, &opened.document, Some(&text)).unwrap().file, text);
+        let mut model = (*opened.model).clone();
+        model.layers.retain(|l| !l.points);
+        let again = open(&opened.merged(&model, &opened.document, Some(&text)).unwrap().file);
+        assert_eq!((again.model.point_count(), again.model.triangle_count()), (0, opened.model.triangle_count()));
+    }
+
+    /// The file the programs that write IFCX check their saving with, with a storey in it: the
+    /// suite opens no file it finds nothing in.
+    fn shared() -> String {
+        let text = include_str!("../../../../openaec/check/shared.ifcx").replace("\r\n", "\n");
+        let with = text.replacen("\"data\": [", "\"data\": [\n    { \"path\": \"storey\", \"attributes\": { \"bsi::ifc::class\": { \"code\": \"IfcBuildingStorey\" }, \"bsi::ifc::prop::Name\": \"Ground\", \"bsi::ifc::prop::Elevation\": 0 } },", 1);
+        assert_ne!(with, text);
+        with
+    }
+
+    /// Everything `before` says, node by node as the format composes them, that `after` does not:
+    /// what `openaec/check/check_ifcx_lossless.py` looks for.
+    fn lost(before: &str, after: &str) -> Vec<String> {
+        type Raw<'a> = BTreeMap<String, &'a RawValue>;
+        /// Every value by its place, as its own text without the space between.
+        fn places(text: &str) -> BTreeMap<String, String> {
+            let plain = |raw: &RawValue| {
+                let (mut out, mut quoted, mut escaped) = (String::new(), false, false);
+                for c in raw.get().chars() {
+                    if quoted || !c.is_whitespace() {
+                        out.push(c);
+                    }
+                    (quoted, escaped) = (quoted ^ (c == '"' && !escaped), quoted && c == '\\' && !escaped);
+                }
+                out
+            };
+            let mut out = BTreeMap::new();
+            let file: Raw = serde_json::from_str(text).unwrap();
+            for (key, raw) in &file {
+                match key.as_str() {
+                    "data" => {
+                        for node in serde_json::from_str::<Vec<Raw>>(raw.get()).unwrap() {
+                            let path = plain(node["path"]);
+                            for (key, raw) in &node {
+                                match key.as_str() {
+                                    "children" | "inherits" | "attributes" => out.extend(serde_json::from_str::<Raw>(raw.get()).unwrap().iter().map(|(name, raw)| (format!("{path}/{key}/{name}"), plain(raw)))),
+                                    _ => drop(out.insert(format!("{path}/{key}"), plain(raw))),
+                                }
+                            }
+                        }
+                    }
+                    "header" | "schemas" => out.extend(serde_json::from_str::<Raw>(raw.get()).unwrap().iter().map(|(name, raw)| (format!("{key}/{name}"), plain(raw)))),
+                    "imports" => out.extend(serde_json::from_str::<Vec<&RawValue>>(raw.get()).unwrap().iter().map(|raw| (format!("imports/{}", plain(raw)), String::new()))),
+                    _ => drop(out.insert(key.clone(), plain(raw))),
+                }
+            }
+            out
+        }
+        let after = places(after);
+        places(before).into_iter().filter(|(place, said)| !["header/timestamp", "header/author"].contains(&place.as_str()) && after.get(place) != Some(said)).map(|(place, said)| format!("{place}: {said}")).collect()
+    }
+
+    #[test]
+    fn the_file_all_programs_check_their_saving_with_loses_nothing() {
+        let text = shared();
+        // (the check itself sees what is lost)
+        assert_eq!(lost(&text, &text), Vec::<String>::new());
+        for (was, now) in [("9007199254740993123", "9007199254740993000"), ("[1, 2.0, 3]", "[1, 2.0]"), ("\"type\": \"wall\"", ""), (", \"integrity\": \"x\"", ""), ("a field of the file", "a field")] {
+            assert!(text.contains(was) && !lost(&text, &text.replacen(was, now, 1)).is_empty(), "{was}");
+        }
+        let opened = open(&text);
+        assert_eq!(opened.merged(&opened.model, &opened.document, Some(&text)).unwrap().file, text, "without a change");
+        // a level, a plan with a dimension and a sheet
+        let mut document = opened.document.clone();
+        document.add_level("First floor", 3.0).unwrap();
+        let plan = document.add_plan(&document.levels()[0].path.clone()).unwrap();
+        assert!(document.add_dimension(&plan, [0.0, 0.0], [4.0, 0.0]));
+        let sheet = document.add_sheet("Plans");
+        document.place_plan(&sheet, &plan);
+        let saved = opened.merged(&opened.model, &document, Some(&text)).unwrap();
+        assert_eq!(lost(&text, &saved.file), Vec::<String>::new());
+        assert!(saved.file.contains("First floor") && saved.file.contains("o3v::sheet"));
+        // and once more, from what was saved
+        let again = open(&saved.file);
+        assert_eq!((again.document.levels().len(), again.document.plans().len(), again.document.sheets().len()), (2, 1, 1));
+        let mut document = again.document.clone();
+        assert!(document.add_note(&plan, [1.0, 1.0], "Text"));
+        let second = again.merged(&again.model, &document, Some(&saved.file)).unwrap().file;
+        assert_eq!(lost(&text, &second), Vec::<String>::new());
+        // someone else saved in the meantime: what they said stays, and so does what we did
+        let meanwhile = text.replacen("goedgekeurd", "afgekeurd", 1).replacen("\"acme\": {", "\"acme2\": 5, \"acme\": {", 1);
+        assert_eq!(lost(&meanwhile, &text).len(), 2);
+        let both = opened.merged(&opened.model, &again.document, Some(&meanwhile)).unwrap().file;
+        assert_eq!(lost(&meanwhile, &both), Vec::<String>::new());
+        assert!(both.contains("First floor"));
     }
 
     #[test]
