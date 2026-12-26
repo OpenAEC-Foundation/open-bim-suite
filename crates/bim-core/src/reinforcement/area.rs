@@ -178,7 +178,6 @@ impl PlateBars<'_> {
             return Err(Refusal::BarsDoNotFit);
         }
         let along = DVec2::from_angle(area.turn.to_radians()).rotate(plate.along()?);
-        let rings = plate.rings();
         let mut bars = Vec::new();
         for (top, net) in nets {
             let Some(net) = net else { continue };
@@ -197,7 +196,7 @@ impl PlateBars<'_> {
                 let inside = start(top) + net.diameter * if cross { 1.5 } else { 0.5 };
                 let depth = if top { inside } else { plate.thickness - inside };
                 for i in 0..count {
-                    let at = first + i as f64 * net.spacing;
+                    let (at, room) = plate.beside(&cover, (u, v), first + i as f64 * net.spacing, net.diameter, net.spacing);
                     // where it lies in the area, run on past its outline
                     let mut own: Vec<(f64, f64)> = Vec::new();
                     for (from, to) in spans_in(&[ring], v * at, u) {
@@ -207,7 +206,8 @@ impl PlateBars<'_> {
                             None => own.push((from, to)),
                         }
                     }
-                    for (from, to) in plate.room(&rings, &cover, v * at, u) {
+                    for (from, to) in room {
+
                         for (a, b) in &own {
                             let (from, to) = (from.max(*a), to.min(*b));
                             if to - from >= SHORTEST {

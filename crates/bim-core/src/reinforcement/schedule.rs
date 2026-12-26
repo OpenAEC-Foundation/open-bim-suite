@@ -701,9 +701,14 @@ impl Reinforcement {
         for (k, lo, hi, diameter, spacing) in stretches {
             let count = ((hi - lo) / spacing + 1e-9).floor() as usize + 1;
             let first = lo + (hi - lo - (count - 1) as f64 * spacing) / 2.0;
-            all.extend((0..count).map(|i| (first + i as f64 * spacing, diameter, Some(k))));
+            // (where stretches overlap or meet, no two in the same place)
+            let free: Vec<f64> = (0..count).map(|i| first + i as f64 * spacing).filter(|s| !all.iter().any(|(o, d, of)| of.is_some() && (s - o).abs() < (d + diameter) / 2.0 - 1e-9)).collect();
+            all.extend(free.into_iter().map(|s| (s, diameter, Some(k))));
         }
+        let drawn: Vec<(f64, f64)> = all.iter().filter(|s| s.2.is_some()).map(|s| (s.0, s.1)).collect();
+        all.retain(|(s, d, of)| of.is_some() || !drawn.iter().any(|(o, thick)| (s - o).abs() < (d + thick) / 2.0 - 1e-9));
         all
+
     }
 
     /// The bars drawn besides the usual ones along a member `length` long with section
@@ -864,11 +869,17 @@ impl Reinforcement {
         let extra_bars = self.extra_bars(profile, length, extras);
         for (k, e) in extras.iter().enumerate() {
             match *e {
-                Extra::Stirrups { diameter, spacing, .. } => {
-                    let count = stirrups.iter().filter(|s| s.2 == Some(k)).count() as u32;
-                    if !positive(diameter) || !positive(spacing) || count == 0 {
+                Extra::Stirrups { from, to, diameter, spacing, .. } => {
+                    let inside = from.max(to).min(length - self.cover) > from.min(to).max(self.cover);
+                    if !positive(diameter) || !positive(spacing) || !inside {
                         return Err(Refusal::NotPositive);
                     }
+                    // (all of them may stand where those of another stretch do already)
+                    let count = stirrups.iter().filter(|s| s.2 == Some(k)).count() as u32;
+                    if count == 0 {
+                        continue;
+                    }
+
                     if blocks.iter().any(|b| !positive((b.1 - b.0).min_element() - 2.0 * self.cover - diameter)) {
                         return Err(Refusal::BarsDoNotFit);
                     }
@@ -1111,27 +1122,17 @@ impl NetBar {
 /// Where the line through `origin` along `u` (a unit way) lies inside `rings` (an outline and
 /// its holes): from and to, as distances along it, between every odd and even crossing.
 pub(crate) fn spans(rings: &[&[glam::DVec2]], origin: glam::DVec2, u: glam::DVec2) -> Vec<(f64, f64)> {
-    spans_between(rings, origin, u).into_iter().map(|(from, to)| (from.0, to.0)).collect()
-}
-
-/// As [`spans`], each end with the place in the outline of the edge it lies on (`None`: on the
-/// edge of a hole).
-fn spans_between(rings: &[&[glam::DVec2]], origin: glam::DVec2, u: glam::DVec2) -> Vec<(End, End)> {
     let v = u.perp();
     let at = origin.dot(v);
-    let mut crossings: Vec<End> = rings
+    let mut crossings: Vec<f64> = rings
         .iter()
-        .enumerate()
-        .flat_map(|(r, ring)| (0..ring.len()).map(move |k| (ring[k], ring[(k + 1) % ring.len()], (r == 0).then_some(k))))
-        .filter(|(p, q, _)| (p.dot(v) <= at) != (q.dot(v) <= at))
-        .map(|(p, q, edge)| (p.dot(u) + (q.dot(u) - p.dot(u)) * (at - p.dot(v)) / (q.dot(v) - p.dot(v)) - origin.dot(u), edge))
+        .flat_map(|ring| (0..ring.len()).map(move |k| (ring[k], ring[(k + 1) % ring.len()])))
+        .filter(|(p, q)| (p.dot(v) <= at) != (q.dot(v) <= at))
+        .map(|(p, q)| p.dot(u) + (q.dot(u) - p.dot(u)) * (at - p.dot(v)) / (q.dot(v) - p.dot(v)) - origin.dot(u))
         .collect();
-    crossings.sort_by(|a, b| a.0.total_cmp(&b.0));
+    crossings.sort_by(f64::total_cmp);
     crossings.chunks_exact(2).map(|pair| (pair[0], pair[1])).collect()
 }
-
-/// An end of a span: how far along the line it lies, and the edge of the outline there.
-type End = (f64, Option<usize>);
 
 /// A slab or a wall as its nets lie in it: its outline (bowed edges in chords, with the side of
 /// the element each is of), its holes and how thick it is.
@@ -1149,18 +1150,54 @@ impl Plate {
         (0..n).map(|i| self.outline[(i + 1) % n] - self.outline[i]).max_by(|a, b| a.length_squared().total_cmp(&b.length_squared())).and_then(|d| d.try_normalize()).ok_or(Refusal::Degenerate)
     }
 
-    /// Where a bar through `origin` along `u` can lie: between its edges, the cover inside each.
-    pub(super) fn room(&self, rings: &[&[glam::DVec2]], cover: &Cover, origin: glam::DVec2, u: glam::DVec2) -> Vec<(f64, f64)> {
-        spans_between(rings, origin, u).into_iter().map(|(from, to)| (from.0 + self.cover_at(cover, from), to.0 - self.cover_at(cover, to))).collect()
+    /// Where a bar `diameter` thick through `origin` along `u` can lie: in the outline and out of
+    /// every hole (which may overlap, or reach past the outline), and nowhere nearer an edge than
+    /// its cover, measured square to that edge: at a sloping one, and beside one it passes.
+    pub(super) fn room(&self, cover: &Cover, origin: glam::DVec2, u: glam::DVec2, diameter: f64) -> Vec<(f64, f64)> {
+        let mut room = spans(&[&self.outline], origin, u);
+        for hole in &self.holes {
+            spans(&[hole], origin, u).into_iter().for_each(|taken| take(&mut room, taken));
+        }
+        for (a, b, cover) in self.edges(cover) {
+            if let Some(near) = near_edge(a - origin, b - origin, u, diameter / 2.0, cover) {
+                take(&mut room, near);
+            }
+        }
+        room
     }
 
-    pub(super) fn rings(&self) -> Vec<&[glam::DVec2]> {
-        std::iter::once(self.outline.as_slice()).chain(self.holes.iter().map(Vec::as_slice)).collect()
+    /// Where a bar of a net lies that is meant at `at` along `v`, square to its way `u`, and the
+    /// room it has there: a bar that passes just beside an edge of a hole or of an inner corner
+    /// is laid aside as far as the cover asks, no further than that and than half the `spacing`,
+    /// where it is longer there than broken off.
+    pub(super) fn beside(&self, cover: &Cover, (u, v): (glam::DVec2, glam::DVec2), at: f64, diameter: f64, spacing: f64) -> (f64, Vec<(f64, f64)>) {
+        let long = |room: &[(f64, f64)]| room.iter().map(|(from, to)| (to - from).max(0.0)).sum::<f64>();
+        let mut best = (at, self.room(cover, v * at, u, diameter));
+        for (a, b, cover_here) in self.edges(cover) {
+            let (s, clear) = (a.dot(v), cover_here + diameter / 2.0);
+            if (b.dot(v) - s).abs() > 1e-6 || (s - at).abs() > clear - 1e-6 {
+                continue;
+            }
+            for other in [s - clear, s + clear] {
+                if (other - at).abs() <= clear.min(spacing / 2.0) + 1e-6 {
+                    let room = self.room(cover, v * other, u, diameter);
+                    if long(&room) > long(&best.1) + 1e-6 {
+                        best = (other, room);
+                    }
+                }
+            }
+        }
+        best
     }
 
-    /// The cover at an end of a span: that of the side it lies on, round a hole that of the sides.
-    fn cover_at(&self, cover: &Cover, end: End) -> f64 {
-        end.1.map_or(cover.side, |k| cover.at_side(self.sides[k]))
+    /// Every edge of the outline and of the holes, with the cover inside it: that of its side,
+    /// round a hole that of the sides.
+    fn edges<'a>(&'a self, cover: &'a Cover) -> impl Iterator<Item = (glam::DVec2, glam::DVec2, f64)> + 'a {
+        fn round(ring: &[glam::DVec2]) -> impl Iterator<Item = (usize, glam::DVec2, glam::DVec2)> + '_ {
+            (0..ring.len()).map(move |k| (k, ring[k], ring[(k + 1) % ring.len()]))
+        }
+        let sides = round(&self.outline).map(move |(k, a, b)| (a, b, cover.at_side(self.sides[k])));
+        sides.chain(self.holes.iter().flat_map(move |hole| round(hole).map(move |(_, a, b)| (a, b, cover.side))))
     }
 
     /// The cover inside the edges that lie furthest along `v`, all of them at `at`: the
@@ -1170,6 +1207,42 @@ impl Plate {
         let there = |p: glam::DVec2| (p.dot(v) - at).abs() < 1e-6;
         (0..n).filter(|&k| there(self.outline[k]) && there(self.outline[(k + 1) % n])).map(|k| cover.at_side(self.sides[k])).reduce(f64::max).unwrap_or(cover.side)
     }
+}
+
+/// Takes `taken` out of the stretches `room`.
+pub(super) fn take(room: &mut Vec<(f64, f64)>, taken: (f64, f64)) {
+    *room = std::mem::take(room)
+        .into_iter()
+        .flat_map(|(from, to)| if taken.1 <= from || taken.0 >= to { [Some((from, to)), None] } else { [(taken.0 > from).then_some((from, taken.0)), (taken.1 < to).then_some((taken.1, to))] })
+        .flatten()
+        .collect();
+}
+
+/// The stretch along `u` of a bar through the origin, `half` to each side of it, that lies
+/// nearer the edge from `a` to `b` than `cover`; none where it keeps that all along.
+fn near_edge(a: glam::DVec2, b: glam::DVec2, u: glam::DVec2, half: f64, cover: f64) -> Option<(f64, f64)> {
+    let v = u.perp();
+    // of a point of the edge: how far along the bar, how far aside
+    let (p, q) = (glam::DVec2::new(a.dot(u), a.dot(v)), glam::DVec2::new(b.dot(u), b.dot(v)));
+    let passes = if p.y * q.y <= 0.0 { 0.0 } else { p.y.abs().min(q.y.abs()) };
+    if passes - half > cover - 1e-6 {
+        return None;
+    }
+    // Round every point of the edge the cover reaches a circle far. The furthest it reaches along
+    // the bar is from an end of the edge, from where the edge passes a side of the bar, or
+    // beside the bar from where the circles run on along the edge.
+    let way = (q - p).normalize_or_zero();
+    let aside = [half, -half, half + cover * way.x.abs(), -half - cover * way.x.abs()];
+    let passed = aside.into_iter().filter(|_| (q.y - p.y).abs() > 1e-12).map(|y| (y - p.y) / (q.y - p.y)).filter(|t| (0.0..=1.0).contains(t));
+    [0.0, 1.0].into_iter().chain(passed).fold(None, |reach: Option<(f64, f64)>, t| {
+        let c = p + (q - p) * t;
+        let off = (c.y.abs() - half).max(0.0);
+        if off > cover {
+            return reach;
+        }
+        let far = (cover * cover - off * off).sqrt();
+        Some(reach.map_or((c.x - far, c.x + far), |(lo, hi)| (lo.min(c.x - far), hi.max(c.x + far))))
+    })
 }
 
 /// The rectangles `openings` take of a wall, along it and up from its base: two that overlap (a
@@ -1221,7 +1294,6 @@ impl Nets {
             return Err(Refusal::Degenerate);
         }
         let along = plate.along()?;
-        let rings = plate.rings();
         let mut bars = Vec::new();
         for (top, net) in nets {
             let Some(net) = net else { continue };
@@ -1239,12 +1311,9 @@ impl Nets {
                 let inside = if top { cover.top } else { cover.bottom } + net.diameter * if cross { 1.5 } else { 0.5 };
                 let depth = if top { inside } else { thickness - inside };
                 for i in 0..count {
-                    let at = first + i as f64 * net.spacing;
-                    let mut room = plate.room(&rings, cover, v * at, u);
+                    let (at, mut room) = plate.beside(cover, (u, v), first + i as f64 * net.spacing, net.diameter, net.spacing);
                     for (_, ring) in cuts.iter().filter(|c| c.0 == top) {
-                        for (a, b) in spans(&[ring], v * at, u) {
-                            room = room.into_iter().flat_map(|(from, to)| if b <= from || a >= to { [Some((from, to)), None] } else { [Some((from, a)), Some((b, to))] }).flatten().collect();
-                        }
+                        spans(&[ring], v * at, u).into_iter().for_each(|taken| take(&mut room, taken));
                     }
                     for (from, to) in room {
                         if to - from >= SHORTEST {
@@ -1318,16 +1387,19 @@ impl Nets {
             if bottom - top < diameter {
                 return Err(Refusal::BarsDoNotFit);
             }
-            // along the line, the cover inside its ends
-            let reach = a.distance(b) - 2.0 * cover.side;
+            // along the line, the outermost bars the cover inside its ends
+            let reach = a.distance(b) - 2.0 * cover.side - diameter;
             if !positive(reach) {
                 return Err(Refusal::ZeroLength);
             }
             let count = (reach / spacing + 1e-9).floor() as usize + 1;
-            let first = cover.side + (reach - (count - 1) as f64 * spacing) / 2.0;
+            let first = cover.side + diameter / 2.0 + (reach - (count - 1) as f64 * spacing) / 2.0;
             // a hairpin's legs point to the side of the line the slab lies on
             let within = |p: glam::DVec2| spans(&rings, p, way).iter().any(|(from, to)| *from <= 0.0 && *to >= 0.0);
             let side = if within((a + b) / 2.0 - way.perp() * 0.05) && !within((a + b) / 2.0 + way.perp() * 0.05) { -way.perp() } else { way.perp() };
+            // (hairpins drawn along a side lie inside the cover of that side: a line further out
+            // than that has none)
+            let widest = cover.sides.iter().map(|s| s.1).fold(cover.side, f64::max);
             let made = bars.len();
             for i in 0..count {
                 let at = a + way * (first + i as f64 * spacing);
@@ -1336,11 +1408,11 @@ impl Nets {
                     LineForm::Top => (-length / 2.0, length / 2.0, top, 0.0),
                     LineForm::Bottom => (-length / 2.0, length / 2.0, bottom, 0.0),
                 };
-                for (lo, hi) in spans_between(&rings, at, side) {
-                    let (near, far) = (plate.cover_at(cover, lo), plate.cover_at(cover, hi));
-                    // hairpins drawn along a side lie inside the cover of that side
-                    let shift = if form == LineForm::Hairpin && lo.0.abs() < 1e-6 { near - cover.side } else { 0.0 };
-                    let (from, to) = ((from + shift).max(lo.0 + near), (to + shift).min(hi.0 - far));
+                for (lo, hi) in plate.room(cover, at, side, diameter) {
+                    // the bar that joins the legs of a hairpin lies across their start
+                    let lo = lo + if form == LineForm::Hairpin { diameter / 2.0 } else { 0.0 };
+                    let shift = if form == LineForm::Hairpin && lo <= widest + diameter / 2.0 + 1e-6 { (lo - from).max(0.0) } else { 0.0 };
+                    let (from, to) = ((from + shift).max(lo), (to + shift).min(hi));
                     if to - from >= SHORTEST {
                         bars.push(NetBar { top: form != LineForm::Bottom, cross: false, a: at + side * from, b: at + side * to, depth, diameter, extra: Some(k), area: None, drop, cage: None });
                     }
@@ -1587,23 +1659,29 @@ impl Nets {
                 }
                 _ => unreachable!("only starters and head hairpins are bent"),
             };
-            // along the wall, the cover inside its ends
-            let reach = length - near - far;
+            // along the wall, the outermost bars the cover inside its ends
+            let reach = length - near - far - diameter;
             if !positive(reach) {
                 return Err(Refusal::ZeroLength);
             }
             let count = (reach / spacing + 1e-9).floor() as usize + 1;
-            let first = near + (reach - (count - 1) as f64 * spacing) / 2.0;
-            let head = matches!(e, Extra::HeadHairpins { .. });
+            let first = near + diameter / 2.0 + (reach - (count - 1) as f64 * spacing) / 2.0;
+            // the openings at the heights the bars reach, no bar nearer them than the cover
+            let (from, to) = match *e {
+                Extra::Starters { up, .. } => (z.max(0.0), (z + up).max(0.0)),
+                _ => (z.max(0.0), height),
+            };
+            let clear = cover.side + diameter / 2.0;
+            let open: Vec<(f64, f64)> = openings.iter().filter(|o| o.sill < to && o.sill + o.height > from).map(|o| (o.along, o.along + o.width)).collect();
+            let stands = |x: f64| !open.iter().any(|(lo, hi)| x > lo - clear + 1e-9 && x < hi + clear - 1e-9);
             let made = bars.len();
             for i in 0..count {
                 let along = first + i as f64 * spacing;
-                // a bar that would stand in an opening at the height it reaches is left out
-                let blocked = openings.iter().any(|o| {
-                    let (from, to) = if head { (z.max(0.0), height) } else { (z.max(0.0), (z + match *e { Extra::Starters { up, .. } => up, _ => 0.0 }).max(0.0)) };
-                    along + diameter / 2.0 > o.along && along - diameter / 2.0 < o.along + o.width && o.sill < to && o.sill + o.height > from
-                });
-                if !blocked {
+                // a bar that would stand in an opening is left out; one just beside it is set aside
+                // as far as the cover asks
+                let aside = open.iter().flat_map(|(lo, hi)| [lo - clear, hi + clear]).filter(|x| (x - along).abs() <= clear.min(spacing / 2.0) && *x >= near + diameter / 2.0 && *x <= length - far - diameter / 2.0 && stands(*x));
+                let set = if stands(along) { Some(along) } else { aside.min_by(|a, b| (a - along).abs().total_cmp(&(b - along).abs())) };
+                if let Some(along) = set {
                     bars.push(BentBar { along, path: make(along), diameter, extra: k });
                 }
             }
