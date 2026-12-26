@@ -57,6 +57,10 @@ pub use crate::app::kinds::remote::base::Answer;
 
 pub use crate::app::kinds::remote::base::RemoteCall;
 
+/// Beside the one modelling command of a call: its work may be shown together with that of the
+/// next ones (see `App::show_waiting`).
+pub const LATER: &str = "_later";
+
 // ---- the socket -------------------------------------------------------------------------------
 
 /// The socket listens (set once it is bound).
@@ -555,7 +559,24 @@ pub impl App {
             }
             _ => {}
         }
+        let mark = self.step_mark();
+        self.remote.shows_later = call.cmd == "model_run" && call.args[LATER] == true;
         let answer = self.command(&call.cmd, &call.args);
+        self.remote.shows_later = false;
+        // one command is one step to take back, also when it did its work in several, and one
+        // that is refused halfway leaves nothing of what it had done
+        match &answer {
+            Err(_) => self.back_to(mark),
+            Ok(_) if self.step_mark().0 > mark.0 => {
+                if self.modeller.touched && !self.moving() {
+                    self.keep_ties();
+                    self.keep_dimensions();
+                }
+                self.keep_model_history();
+                self.one_step_since(mark);
+            }
+            Ok(_) => {}
+        }
         // a remote command shows its end state at once: no camera transition
         self.finish_animation();
         call.answer(answer);

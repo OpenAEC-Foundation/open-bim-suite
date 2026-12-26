@@ -259,7 +259,9 @@ pub impl App {
             }
         }
         let mut out = json!({ "results": results });
-        if !dry {
+        if dry {
+            out["dry"] = json!(true);
+        } else {
             self.modeller.command_names = std::mem::take(&mut run.named);
         }
         if run.changed {
@@ -279,11 +281,14 @@ pub impl App {
                     self.document.set_levels(before.2);
                 }
                 self.modeller.refusal = None;
-                out["dry"] = json!(true);
                 return Ok(out);
             }
             self.modeller.refusal = None;
-            self.show_modelled();
+            if self.remote.shows_later && !self.others_follow() {
+                self.show_modelled_later();
+            } else {
+                self.show_modelled();
+            }
         }
         Ok(out)
     }

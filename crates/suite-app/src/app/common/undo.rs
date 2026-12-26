@@ -352,6 +352,47 @@ impl App {
         }
     }
 
+    /// Where the history of the model is, for [`Self::one_step_since`].
+    pub fn step_mark(&self) -> (usize, usize) {
+        (self.modeller.history.steps(), self.undo_trail.len())
+    }
+
+    /// What went into the history of the model since `mark` is one step to take back, however
+    /// many it was made in.
+    pub fn one_step_since(&mut self, mark: (usize, usize)) {
+        if self.modeller.history.steps() > mark.0 + 1 {
+            if let Some(before) = self.cut_steps(mark) {
+                self.modeller.history.record(before);
+                self.undo_trail.push(true);
+                self.last_typing = None;
+            }
+        }
+    }
+
+    /// Puts the modelled project back as it was at `mark`, as if nothing happened since.
+    pub fn back_to(&mut self, mark: (usize, usize)) {
+        // (what is not in the history yet was changed too)
+        self.keep_model_history();
+        if let Some(before) = self.cut_steps(mark) {
+            self.restore_modelled(before);
+        }
+    }
+
+    /// Takes the steps of the model since `mark` out of the history; gives how it was before them.
+    fn cut_steps(&mut self, (steps, trail): (usize, usize)) -> Option<Step> {
+        let before = self.modeller.history.cut(steps)?;
+        let since = self.undo_trail.split_off(trail.min(self.undo_trail.len()));
+        self.undo_trail.extend(since.into_iter().filter(|modelled| !modelled));
+        Some(before)
+    }
+
+    /// What was made again of the modelled elements to show them (their labels, what a schedule
+    /// lists) belongs to the step that changed them: it is none of its own.
+    pub fn settle_shown(&mut self) {
+        self.modeller.base = self.modelled_step();
+        self.modeller.touched = false;
+    }
+
     /// The model as it is now is what later changes are measured against, with nothing to take
     /// back: after a file gave its elements.
     pub fn settle_modelled(&mut self) {

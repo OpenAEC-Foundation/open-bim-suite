@@ -964,6 +964,8 @@ pub enum Message {
     Remote(crate::app::kinds::remote::base::RemoteCall),
     /// The window captured for a remote `screenshot`.
     RemoteShot(window::Screenshot),
+    /// A moment after a modelling command: its work is shown, unless the next one came already.
+    ShowWaiting,
     /// The agents seen at work.
     Crew(crate::app::common::crew::CrewMessage),
     ClearMeasurements,

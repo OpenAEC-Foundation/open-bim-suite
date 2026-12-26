@@ -20,6 +20,14 @@ pub struct RemoteState {
     /// Size of the last viewport screenshot handed out: screen coordinates in commands are in its
     /// pixels.
     pub shot_image: Option<(u32, u32)>,
+    /// The modelling command under way is one of a row: its work may be shown with that of the
+    /// next ones.
+    pub shows_later: bool,
+    /// Work of modelling commands is in the model and not shown yet: since when, and when the
+    /// last of it came.
+    pub unshown: Option<(web_time::Instant, web_time::Instant)>,
+    /// How often the modelled project was shown anew (the slow part of a change).
+    pub shown_anew: usize,
 }
 
 /// A command from a client and the way back for its answer.

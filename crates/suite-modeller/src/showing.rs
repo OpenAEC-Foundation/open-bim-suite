@@ -170,14 +170,9 @@ pub impl App {
     /// the one shown before, and the scene is put together again without moving the camera.
     fn show_modelled_impl(&mut self) {
         let mut steps = crate::frame_log::steps("a change of the model");
-        // an element added while an option is edited goes into it
-        self.options_take_new();
-        self.modeller.touched = true;
-        self.issue_pile_numbers();
-        // the openings made for a door or a window go with it
-        self.modeller.model.fit_voids();
-        // and the names of the systems with those as they are now
-        self.find_systems();
+        self.follow_change();
+        self.remote.unshown = None;
+        self.remote.shown_anew += 1;
         steps.done("before");
         let levels: Vec<(String, String)> = self.document.levels().iter().map(|l| (l.path.clone(), l.name.clone())).collect();
         let made = viewer_layers_kept(&self.modeller.model, &levels, &self.library, &mut self.modeller.kept);
@@ -233,6 +228,36 @@ pub impl App {
         // (after the schedules: a table on a sheet says what they list)
         self.tag_plans();
         steps.done("tags");
+    }
+
+    /// What follows in the model itself after a change of it, before any of it is shown.
+    fn follow_change(&mut self) {
+        // an element added while an option is edited goes into it
+        self.options_take_new();
+        self.modeller.touched = true;
+        self.issue_pile_numbers();
+        // the openings made for a door or a window go with it
+        self.modeller.model.fit_voids();
+        // and the names of the systems with those as they are now
+        self.find_systems();
+    }
+
+    /// The model is changed as [`App::show_modelled`] leaves it, and shown with what the next
+    /// commands change: showing it costs as much for one element as for a hundred.
+    fn show_modelled_later(&mut self) {
+        self.follow_change();
+        self.sel.clear();
+        self.selected = None;
+        self.selection.clear();
+        let now = web_time::Instant::now();
+        self.remote.unshown = Some((self.remote.unshown.map_or(now, |(first, _)| first), now));
+    }
+
+    /// Whether elements move along when others do (tied faces, dimensions that are kept): their
+    /// change is part of the same step, so it does not wait.
+    fn others_follow(&self) -> bool {
+        let views = self.document.plans().iter().map(|p| &p.path).chain(self.document.sections().iter().map(|s| &s.path));
+        self.modeller.model.iter().any(|e| !e.ties.is_empty()) || views.filter_map(|v| self.document.view_marks(v)).any(|(d, _)| d.iter().any(|d| d.keep().is_some()))
     }
 
     /// Reuse authored meshes when only the geometry in an imported layer changed.

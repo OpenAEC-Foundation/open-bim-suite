@@ -8,6 +8,7 @@ pub impl App {
         if let Message::ModelVisible(i, on) = &message {
             if self.models.get(*i).is_none_or(|entry| entry.visible == *on) { return Task::none(); }
         }
+        self.show_waiting_before(&message);
         let mut steps = crate::frame_log::steps("a message");
         let before = changes_visibility(&message).then(|| self.view_state());
         let shown = before.is_some() || matches!(message, Message::Undo | Message::Redo);
@@ -206,6 +207,7 @@ pub impl App {
             }
             Message::Remote(call) => return self.remote_with_crew(call),
             Message::Crew(message) => return self.crew_update(message),
+            Message::ShowWaiting => return self.show_waiting_soon(),
             Message::RemoteShot(shot) => self.remote_shot(shot),
             Message::ClearMeasurements => self.measurements.clear(),
             Message::NewModel(level) => {

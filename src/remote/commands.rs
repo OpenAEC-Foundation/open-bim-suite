@@ -287,7 +287,7 @@ pub fn carry(id: &str, params: &Value, place: &dyn Fn(&str, &mut Value) -> Resul
             if let Some(name) = name {
                 one["as"] = name;
             }
-            let mut done = call("model_run", &json!({ "commands": [one] }))?;
+            let mut done = call("model_run", &json!({ "commands": [one], LATER: true }))?;
             match done.as_object_mut().and_then(|d| d.remove("results")) {
                 Some(Value::Array(mut each)) if each.len() == 1 => {
                     let mut first = each.remove(0);
