@@ -70,6 +70,7 @@ mod shapefile;
 mod vrml;
 mod amf;
 mod ifcx;
+pub use ifcx::{dutch as ifcx_note_in_dutch, ROW as IFCX_NOTE};
 mod step;
 mod e2k;
 mod ifcfem;

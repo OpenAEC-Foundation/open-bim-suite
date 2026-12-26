@@ -140,7 +140,7 @@ fn polygon_rings(polygon: Node) -> Vec<Vec<[f64; 3]>> {
 
 /// Triangulates a planar polygon with holes in its best-fitting plane; the triangles and the
 /// polygon's unit normal (from the exterior ring's orientation).
-fn triangulate(rings: &[Vec<[f64; 3]>]) -> Option<(Vec<[usize; 3]>, [f64; 3])> {
+pub(super) fn triangulate(rings: &[Vec<[f64; 3]>]) -> Option<(Vec<[usize; 3]>, [f64; 3])> {
     let outer = rings.first().filter(|r| r.len() >= 3)?;
     let anchor = outer[0];
     let local = |p: &[f64; 3]| [p[0] - anchor[0], p[1] - anchor[1], p[2] - anchor[2]];
