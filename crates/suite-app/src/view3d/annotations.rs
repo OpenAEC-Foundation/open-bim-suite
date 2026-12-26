@@ -475,20 +475,20 @@ fn draw_level_head(frame: &mut Frame, at: Point, outward: (f32, f32), name: &str
     }
 }
 
-impl<Message> canvas::Program<Message> for GridOverlay {
-    type State = ();
+impl GridOverlay {
+    /// Everything the drawing follows from, but the size of the canvas. (Every field is named: one
+    /// that is added has to be thought of here.)
+    fn key(&self) -> u64 {
+        let Self { datums, view_proj, fill, ink, picked, edit_ends, selected_ends, locked, accent, seen, dims, dims_seen, levels_seen, areas } = self;
+        let mut numbers = view_proj.to_cols_array().to_vec();
+        for colour in [fill, ink, accent] {
+            numbers.extend([colour.r, colour.g, colour.b, colour.a]);
+        }
+        numbers.push(grid_extension());
+        crate::kept_canvas::key(&numbers, &format!("{:?}", (datums, picked, edit_ends, selected_ends, locked, seen, dims, dims_seen, levels_seen, areas)))
+    }
 
-    fn draw(
-        &self,
-        _state: &(),
-        renderer: &iced::Renderer,
-        _theme: &iced::Theme,
-        bounds: Rectangle,
-        _cursor: mouse::Cursor,
-    ) -> Vec<canvas::Geometry> {
-        let _timed = crate::frame_log::canvas("GridOverlay");
-        let mut frame = Frame::new(renderer, bounds.size());
-        let size = (bounds.width, bounds.height);
+    fn paint(&self, frame: &mut Frame, size: (f32, f32)) {
         // the area of the level picked, lightly
         for corners in &self.areas {
             let shown: Option<Vec<Point>> = corners.iter().map(|c| project(&self.view_proj, size, *c)).collect();
@@ -519,10 +519,10 @@ impl<Message> canvas::Program<Message> for GridOverlay {
             let out = ((b.x - a.x) / len, (b.y - a.y) / len);
             let seen = self.levels_seen.get(k).copied().unwrap_or([true; 2]);
             if seen[0] {
-                draw_level_head(&mut frame, a, (-out.0, -out.1), &datum.line.name, elevation, named, self.ink, self.fill);
+                draw_level_head(frame, a, (-out.0, -out.1), &datum.line.name, elevation, named, self.ink, self.fill);
             }
             if seen[1] {
-                draw_level_head(&mut frame, b, out, &datum.line.name, elevation, named, self.ink, self.fill);
+                draw_level_head(frame, b, out, &datum.line.name, elevation, named, self.ink, self.fill);
             }
         }
         // the dimensions between the grids: a thin line, a filled dot at each end, the distance on it
@@ -618,7 +618,7 @@ impl<Message> canvas::Program<Message> for GridOverlay {
                 if font == 0.0 {
                     continue;
                 }
-                crate::typeface::fill_text(&mut frame, canvas::Text {
+                crate::typeface::fill_text(frame, canvas::Text {
                     content: grid.name.clone(),
                     position: c,
                     align_x: alignment::Horizontal::Center.into(),
@@ -630,14 +630,30 @@ impl<Message> canvas::Program<Message> for GridOverlay {
                 });
                 if locked {
                     // the padlock sits at the bubble's outer shoulder
-                    draw_padlock(&mut frame, Point::new(c.x + radius * 0.55, c.y - radius * 1.15), if picked { PICKED } else { LOCKED }, self.fill, (radius / 10.0).clamp(0.4, 3.0));
+                    draw_padlock(frame, Point::new(c.x + radius * 0.55, c.y - radius * 1.15), if picked { PICKED } else { LOCKED }, self.fill, (radius / 10.0).clamp(0.4, 3.0));
                 }
             }
         }
-        vec![frame.into_geometry()]
+    }
+}
+
+impl<Message> canvas::Program<Message> for GridOverlay {
+    /// The drawing, kept while the camera and all it shows stay as they are.
+    type State = crate::kept_canvas::Kept;
+
+    fn draw(
+        &self,
+        kept: &crate::kept_canvas::Kept,
+        renderer: &iced::Renderer,
+        _theme: &iced::Theme,
+        bounds: Rectangle,
+        _cursor: mouse::Cursor,
+    ) -> Vec<canvas::Geometry> {
+        let _timed = crate::frame_log::canvas("GridOverlay");
+        vec![kept.draw(renderer, bounds.size(), self.key(), |frame| self.paint(frame, (bounds.width, bounds.height)))]
     }
 
-    fn mouse_interaction(&self, _state: &(), _bounds: Rectangle, _cursor: mouse::Cursor) -> mouse::Interaction {
+    fn mouse_interaction(&self, _state: &crate::kept_canvas::Kept, _bounds: Rectangle, _cursor: mouse::Cursor) -> mouse::Interaction {
         // only drawn: the viewport below handles the pointer
         mouse::Interaction::None
     }
@@ -854,6 +870,50 @@ impl<Message> canvas::Program<Message> for RemarkOverlay<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_grids_are_drawn_again_when_anything_of_them_changes_and_not_otherwise() {
+        let overlay = || GridOverlay {
+            datums: vec![Datum { clipped: None, line: GridLine { name: "A".into(), a: [0.0; 3], b: [6.0, 0.0, 0.0], rise: 0.0, bare: [false; 2] }, kind: DatumKind::Grid(0) }],
+            view_proj: Mat4::IDENTITY,
+            fill: Color::WHITE,
+            ink: Color::BLACK,
+            picked: Vec::new(),
+            edit_ends: false,
+            selected_ends: Vec::new(),
+            locked: Vec::new(),
+            accent: Color::BLACK,
+            seen: vec![[true; 2]],
+            dims: vec![Measurement { points: vec![Vec3::ZERO, Vec3::X], label: "1000".into() }],
+            dims_seen: vec![true],
+            levels_seen: Vec::new(),
+            areas: Vec::new(),
+        };
+        let key = overlay().key();
+        assert_eq!(overlay().key(), key, "the same again, made anew");
+        let changes: [fn(&mut GridOverlay); 15] = [
+            |o| o.datums[0].line.name = "B".into(),
+            |o| o.datums[0].line.b[0] = 6.000001,
+            |o| o.datums[0].clipped = Some([true, false]),
+            |o| o.view_proj.w_axis.x = 0.001,
+            |o| o.fill = Color::BLACK,
+            |o| o.ink = Color::WHITE,
+            |o| o.picked = vec![0],
+            |o| o.edit_ends = true,
+            |o| o.selected_ends = vec![(0, 1)],
+            |o| o.locked = vec![0],
+            |o| o.seen = vec![[true, false]],
+            |o| o.dims[0].label = "1001".into(),
+            |o| o.dims_seen = vec![false],
+            |o| o.levels_seen = vec![[false; 2]],
+            |o| o.areas = vec![[Vec3::ZERO; 4]],
+        ];
+        for (k, change) in changes.into_iter().enumerate() {
+            let mut changed = overlay();
+            change(&mut changed);
+            assert_ne!(changed.key(), key, "change {k}");
+        }
+    }
 
     #[test]
     fn the_texts_of_remarks_keep_clear_of_each_other() {
