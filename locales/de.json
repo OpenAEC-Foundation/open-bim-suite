@@ -2,6 +2,9 @@
   "locale": "de",
   "name": "Deutsch",
   "messages": {
+    "Project data": "Projektdaten",
+    "Kept in the project, with this object in every revision of the file.": "Im Projekt gespeichert, bei diesem Objekt in jeder Revision der Datei.",
+    "Several objects in this file have this identity: the project data is not shown.": "Mehrere Objekte in dieser Datei haben diese Identität: Die Projektdaten werden nicht angezeigt.",
     "Other ▾": "Sonstige ▾",
     "Connection ▾": "Verbindung ▾",
     "Building system": "Bausystem",

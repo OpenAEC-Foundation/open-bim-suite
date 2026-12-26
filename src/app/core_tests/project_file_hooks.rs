@@ -17,8 +17,8 @@ pub mod tests {
             fm: Default::default(),
             classes: Default::default(),
             models: vec![
-                Source { path: "models/architect.ifc".into(), visible: true, moved: [0.0; 3], zero: [0.0; 3], turned: 0.0, discipline: String::new(), party: String::new(), pattern: String::new(), base: String::new() },
-                Source { path: "../structure/frame.rvt".into(), visible: false, moved: [12.5, -3.0, 0.25], zero: [1.0, 2.0, 3.0], turned: 12.5, discipline: "Structure".into(), party: "Engineer BV".into(), pattern: "frame*.rvt".into(), base: "site".into() },
+                Source { path: "models/architect.ifc".into(), visible: true, moved: [0.0; 3], zero: [0.0; 3], turned: 0.0, discipline: String::new(), party: String::new(), pattern: String::new(), base: String::new(), metadata: Default::default() },
+                Source { path: "../structure/frame.rvt".into(), visible: false, moved: [12.5, -3.0, 0.25], zero: [1.0, 2.0, 3.0], turned: 12.5, discipline: "Structure".into(), party: "Engineer BV".into(), pattern: "frame*.rvt".into(), base: "site".into(), metadata: Default::default() },
             ],
             camera: Some(View { target: [1.0, 2.0, 3.0], distance: 40.0, yaw: 0.5, pitch: 0.3, fov_y: 0.8, ortho: true }),
             plane: Some(([0.0, 0.0, 1.0], 2.5)),
@@ -149,6 +149,101 @@ pub mod tests {
         assert_eq!((entry.placed.moved, entry.placed.turned), (DVec3::new(21.735, 19.022, 0.0), 1.5), "the correction survives the revision");
         assert_eq!((entry.placed.base.as_str(), entry.placed.pattern.as_str()), ("site", "structure_rev*.ifc"));
         let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// A model of one square for each of `elements`, from a file at `path`: each element with
+    /// its number in the file and the GlobalId it says it has.
+    fn known(path: &Path, elements: &[(u64, &str)]) -> std::sync::Arc<crate::model::Model> {
+        let mut layer = crate::model::Layer { name: "Walls".into(), ..Default::default() };
+        for (k, (id, guid)) in elements.iter().enumerate() {
+            let (x, base) = (2.0 * k as f32, 4 * k as u32);
+            layer.positions.extend([x, 0.0, 0.0, x + 1.0, 0.0, 0.0, x + 1.0, 1.0, 0.0, x, 1.0, 0.0]);
+            layer.indices.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
+            layer.elements.push((*id, 6 * k as u32, 6));
+            layer.props.push((*id, serde_json::json!({ "GlobalId": guid }).to_string()));
+        }
+        std::sync::Arc::new(crate::model::Model::new(path.to_path_buf(), "IFC", vec![layer]))
+    }
+
+    /// Element `source` of model `model`, as the scene numbers it.
+    fn in_scene(app: &App, model: u32, source: u64) -> u64 {
+        app.model.as_ref().unwrap().element_with_key(crate::model::ElementKey { model, source }).expect("the element in the scene")
+    }
+
+    /// Picks element `id` of the scene and does `actions` to what the project says of it.
+    fn say(app: &mut App, id: u64, actions: &[suite_app::app::common::linked_metadata::Action]) {
+        app.selected = Some((0, Some(id)));
+        for action in actions {
+            let _ = app.update_origin(suite_app::app::common::origin::Message::Metadata(action.clone()));
+        }
+    }
+
+    #[test]
+    fn what_a_project_says_of_a_linked_object_follows_it_into_a_new_revision() {
+        use suite_app::app::common::linked_metadata::Action;
+        let folder = std::env::temp_dir().join(format!("o3v-linked-{}", std::process::id()));
+        let (a, b) = (folder.join("architect.ifc"), folder.join("structure.ifc"));
+        let mut app = App::default();
+        app.set_model(known(&a, &[(10, "wall")]));
+        app.add_model(known(&b, &[(10, "beam"), (11, "column")]));
+        let rating = |app: &App, id: u64| app.project_metadata(id).and_then(|fields| fields.get("Fire rating")).cloned();
+        // typed at the engineer's beam: the beam has it, the column and the architect's wall do not
+        let beam = in_scene(&app, 1, 10);
+        say(&mut app, beam, &[Action::Name(" Fire rating ".into()), Action::Value("60 min".into()), Action::Apply]);
+        assert_eq!(rating(&app, beam).as_deref(), Some("60 min"));
+        assert!(app.project_metadata(in_scene(&app, 1, 11)).is_none() && app.project_metadata(in_scene(&app, 0, 10)).is_none());
+        // a name alone is no field
+        let column = in_scene(&app, 1, 11);
+        say(&mut app, column, &[Action::Name("Fire rating".into()), Action::Apply]);
+        assert!(app.project_metadata(column).is_none());
+        // a new revision numbers the beam anew: the field is still the beam's
+        app.replace_model(1, known(&b, &[(77, "beam"), (78, "column")]));
+        assert_eq!(rating(&app, in_scene(&app, 1, 77)).as_deref(), Some("60 min"));
+        assert!(app.project_metadata(in_scene(&app, 1, 78)).is_none());
+        // the project keeps it with the file, and gives it back when it is opened again
+        let project = Project::read(&app.project_now(&folder).write()).expect("reads back");
+        assert_eq!(project.models[1].metadata["GlobalId/beam"]["Fire rating"], "60 min");
+        assert!(project.models[0].metadata.is_empty());
+        let mut again = App::default();
+        again.project_opening = Some(Opening { project, folder: folder.clone(), missing: Vec::new() });
+        again.set_model(known(&a, &[(10, "wall")]));
+        again.add_model(known(&b, &[(77, "beam"), (78, "column")]));
+        again.settle_project();
+        let beam = in_scene(&again, 1, 77);
+        assert_eq!(rating(&again, beam).as_deref(), Some("60 min"));
+        // typed at again, then taken away
+        say(&mut again, beam, &[Action::Edit("Fire rating".into()), Action::Value("90 min".into()), Action::Apply]);
+        assert_eq!(rating(&again, beam).as_deref(), Some("90 min"));
+        say(&mut again, beam, &[Action::Remove("Fire rating".into())]);
+        assert!(again.project_metadata(beam).is_none() && again.models[1].metadata.records.is_empty());
+    }
+
+    #[test]
+    fn an_identity_two_objects_of_a_file_share_gets_no_project_data() {
+        use suite_app::app::common::linked_metadata::Action;
+        let folder = std::env::temp_dir().join(format!("o3v-twins-{}", std::process::id()));
+        let file = folder.join("architect.ifc");
+        // what a project held of it before the file had two of the same
+        let held = |app: &mut App| {
+            app.models[0].metadata.records.insert("GlobalId/twin".into(), [("Fire rating".to_string(), "60 min".to_string())].into());
+        };
+        let mut app = App::default();
+        app.set_model(known(&file, &[(10, "twin"), (11, "twin"), (12, "alone")]));
+        held(&mut app);
+        // not shown, and not changed: nobody can tell whose it is
+        assert!(app.project_metadata(10).is_none() && app.project_metadata(11).is_none());
+        say(&mut app, 10, &[Action::Name("Fire rating".into()), Action::Value("90 min".into()), Action::Apply]);
+        say(&mut app, 11, &[Action::Remove("Fire rating".into())]);
+        assert_eq!(app.models[0].metadata.records["GlobalId/twin"]["Fire rating"], "60 min");
+        assert!(matches!(app.status, crate::app::Status::Error(_)), "{:?}", app.status);
+        // the one that is alone is typed at as any other
+        say(&mut app, 12, &[Action::Name("Fire rating".into()), Action::Value("30 min".into()), Action::Apply]);
+        assert_eq!(app.project_metadata(12).map(|fields| fields["Fire rating"].as_str()), Some("30 min"));
+        // an element its file gives nothing to know it by has no fields
+        let mut bare = App::default();
+        bare.set_model(square(&file));
+        say(&mut bare, 10, &[Action::Name("Fire rating".into()), Action::Value("30 min".into()), Action::Apply]);
+        assert!(bare.project_metadata(10).is_none() && bare.models[0].metadata.records.is_empty());
     }
 
     #[test]

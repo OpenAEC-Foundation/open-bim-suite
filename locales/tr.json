@@ -2,6 +2,9 @@
   "locale": "tr",
   "name": "Türkçe",
   "messages": {
+    "Project data": "Proje verileri",
+    "Kept in the project, with this object in every revision of the file.": "Projede saklanır; dosyanın her revizyonunda bu nesneyle birlikte.",
+    "Several objects in this file have this identity: the project data is not shown.": "Bu dosyadaki birden çok nesne bu kimliğe sahip: proje verileri gösterilmiyor.",
     "Other ▾": "Diğer ▾",
     "Connection ▾": "Bağlantı ▾",
     "Building system": "Yapı sistemi",

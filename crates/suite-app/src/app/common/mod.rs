@@ -14,6 +14,7 @@ pub mod walk;
 pub mod undo;
 pub mod bars;
 pub mod origin;
+pub mod linked_metadata;
 pub(crate) mod origin_map;
 pub mod grids;
 pub mod surface_patterns;

@@ -14,6 +14,8 @@ pub struct ModelEntry {
     /// it was written again since.
     pub written: Option<std::time::SystemTime>,
     pub newer: bool,
+    /// What the project says of its objects (kept in the project).
+    pub metadata: crate::app::common::linked_metadata::State,
 }
 
 /// When the file at `path` was written last.
@@ -26,7 +28,7 @@ impl ModelEntry {
         let layers = first_layer..first_layer + model.layers.len();
         let layer_visibility = model.layers.iter().map(|layer| !layer.hidden).collect();
         let written = written(&model.path);
-        Self { model, visible: true, layers, layer_visibility, placed: origin::Placed::default(), discipline: String::new(), party: String::new(), written, newer: false }
+        Self { model, visible: true, layers, layer_visibility, placed: origin::Placed::default(), discipline: String::new(), party: String::new(), written, newer: false, metadata: Default::default() }
     }
 
     /// Looks whether its file was written again since it was read. (One that is away for a

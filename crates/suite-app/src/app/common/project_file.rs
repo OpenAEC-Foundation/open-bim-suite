@@ -134,6 +134,10 @@ pub struct Source {
     /// kept in `moved`.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub base: String,
+    /// What the project says of the file's objects, each by what it is known by in every
+    /// revision of the file (see [`super::linked_metadata`]).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub metadata: super::linked_metadata::Records,
 }
 
 /// Whether `text` fits `pattern`, where `*` stands for any run of characters and `?` for one;
@@ -284,7 +288,7 @@ impl App {
             .models
             .iter()
             .filter(|entry| entry.model.path.is_absolute())
-            .map(|entry| Source { path: named(folder, &entry.model.path), visible: entry.visible, moved: entry.placed.moved.to_array(), zero: entry.placed.zero.to_array(), turned: entry.placed.turned, discipline: entry.discipline.clone(), party: entry.party.clone(), pattern: entry.placed.pattern.clone(), base: entry.placed.base.clone() })
+            .map(|entry| Source { path: named(folder, &entry.model.path), visible: entry.visible, moved: entry.placed.moved.to_array(), zero: entry.placed.zero.to_array(), turned: entry.placed.turned, discipline: entry.discipline.clone(), party: entry.party.clone(), pattern: entry.placed.pattern.clone(), base: entry.placed.base.clone(), metadata: entry.metadata.records.clone() })
             .collect();
         let mut work_packages = self.work_packages.clone();
         work_packages.map_sources(|path| PathBuf::from(named(folder, path)));
@@ -559,6 +563,7 @@ impl App {
             let Some(at) = at else { continue };
             let entry = &mut self.models[at];
             entry.placed.pattern = source.pattern.clone();
+            entry.metadata.records = source.metadata.clone();
             entry.placed.base = source.base.clone();
             entry.visible = source.visible;
             entry.placed.moved = DVec3::from_array(source.moved);
@@ -701,8 +706,8 @@ mod tests {
             fm: Default::default(),
             classes: Classes { classifications: vec![serde_json::json!({ "name": "Ours", "classes": [] })], matrix: vec![serde_json::json!({ "a": "5*", "b": "2*" })], selection_sets: vec![serde_json::json!({ "name": "Fire walls" })], takeoffs: vec![serde_json::json!({ "name": "Walls" })], views: vec![serde_json::json!({ "name": "Structure" })] },
             models: vec![
-                Source { path: "models/architect.ifc".into(), visible: true, moved: [0.0; 3], zero: [0.0; 3], turned: 0.0, discipline: String::new(), party: String::new(), pattern: String::new(), base: String::new() },
-                Source { path: "../structure/frame.rvt".into(), visible: false, moved: [12.5, -3.0, 0.25], zero: [1.0, 2.0, 3.0], turned: 12.5, discipline: "Structure".into(), party: "Engineer BV".into(), pattern: "frame*.rvt".into(), base: "site".into() },
+                Source { path: "models/architect.ifc".into(), visible: true, moved: [0.0; 3], zero: [0.0; 3], turned: 0.0, discipline: String::new(), party: String::new(), pattern: String::new(), base: String::new(), metadata: Default::default() },
+                Source { path: "../structure/frame.rvt".into(), visible: false, moved: [12.5, -3.0, 0.25], zero: [1.0, 2.0, 3.0], turned: 12.5, discipline: "Structure".into(), party: "Engineer BV".into(), pattern: "frame*.rvt".into(), base: "site".into(), metadata: Default::default() },
             ],
             camera: Some(View { target: [1.0, 2.0, 3.0], distance: 40.0, yaw: 0.5, pitch: 0.3, fov_y: 0.8, ortho: true }),
             plane: Some(([0.0, 0.0, 1.0], 2.5)),
@@ -724,7 +729,7 @@ mod tests {
         // a file written before a field was there, and under the name of before, still reads
         let old = r#"{"data":[{"path":"p","attributes":{"openaec::project":{"version":1,"models":[{"path":"a.ifc"}]}}}]}"#;
         let read = Project::read(old).expect("a project");
-        assert_eq!(read.models, vec![Source { path: "a.ifc".into(), visible: true, moved: [0.0; 3], zero: [0.0; 3], turned: 0.0, discipline: String::new(), party: String::new(), pattern: String::new(), base: String::new() }]);
+        assert_eq!(read.models, vec![Source { path: "a.ifc".into(), visible: true, moved: [0.0; 3], zero: [0.0; 3], turned: 0.0, discipline: String::new(), party: String::new(), pattern: String::new(), base: String::new(), metadata: Default::default() }]);
         assert_eq!((read.camera, read.plane), (None, None));
         assert!(read.classes.is_empty(), "a project from before the classifications has none");
         assert!(!Project { classes: Classes::default(), ..project() }.write().contains("classes"), "nothing is written for no classes");
@@ -756,7 +761,7 @@ mod tests {
         assert_eq!(newest_match(&folder, "structure*.ifc"), Some(folder.join("structure_rev3.ifc")));
         assert_eq!(newest_match(&folder, "services*.ifc"), None);
         // the project names a revision that is gone: the newest that fits opens, a source without a pattern stays missing
-        let named = |path: &str, pattern: &str| Source { path: path.into(), visible: true, moved: [0.0; 3], zero: [0.0; 3], turned: 0.0, discipline: String::new(), party: String::new(), pattern: pattern.into(), base: String::new() };
+        let named = |path: &str, pattern: &str| Source { path: path.into(), visible: true, moved: [0.0; 3], zero: [0.0; 3], turned: 0.0, discipline: String::new(), party: String::new(), pattern: pattern.into(), base: String::new(), metadata: Default::default() };
         let project = Project { version: 1, models: vec![named("structure_rev0.ifc", "structure*.ifc"), named("architect_rev0.ifc", ""), named("structure_rev1.ifc", "")], ..Project::default() };
         let (_, there, missing) = App::files(&folder.join("p.project.ifcx"), &project);
         assert_eq!(there, vec![folder.join("structure_rev3.ifc"), folder.join("structure_rev1.ifc")]);

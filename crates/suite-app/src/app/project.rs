@@ -480,6 +480,8 @@ impl App {
         let mut entry = ModelEntry::new(model, 0);
         entry.discipline = old.discipline.clone();
         entry.party = old.party.clone();
+        // what the project says of its objects goes with them into the new revision
+        entry.metadata.records = old.metadata.records.clone();
         entry.placed = placed;
         entry.visible = visible;
         let now = entry.model.file_name();

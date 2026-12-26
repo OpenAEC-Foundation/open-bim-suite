@@ -2,6 +2,9 @@
   "locale": "es",
   "name": "Español",
   "messages": {
+    "Project data": "Datos del proyecto",
+    "Kept in the project, with this object in every revision of the file.": "Se guarda en el proyecto, con este objeto en cada revisión del archivo.",
+    "Several objects in this file have this identity: the project data is not shown.": "Varios objetos de este archivo tienen esta identidad: los datos del proyecto no se muestran.",
     "Other ▾": "Otros ▾",
     "Connection ▾": "Unión ▾",
     "Building system": "Sistema constructivo",

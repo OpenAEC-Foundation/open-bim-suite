@@ -2,6 +2,9 @@
   "locale": "hu",
   "name": "Magyar",
   "messages": {
+    "Project data": "Projektadatok",
+    "Kept in the project, with this object in every revision of the file.": "A projektben tárolva, ennél az objektumnál a fájl minden revíziójában.",
+    "Several objects in this file have this identity: the project data is not shown.": "A fájl több objektumának ez az azonosítója: a projektadatok nem jelennek meg.",
     "Other ▾": "Egyéb ▾",
     "Connection ▾": "Kapcsolat ▾",
     "Building system": "Épületrendszer",
