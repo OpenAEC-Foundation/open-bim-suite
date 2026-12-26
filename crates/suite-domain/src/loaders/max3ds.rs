@@ -186,7 +186,7 @@ fn add_mesh(layers: &mut BTreeMap<String, Layer>, materials: &HashMap<String, [f
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use std::sync::Arc;
 
@@ -198,7 +198,7 @@ mod tests {
     }
 
     /// A unit square of two triangles: the first in material `Brick` (red), the second without.
-    fn file() -> Vec<u8> {
+    pub(in crate::loaders) fn file() -> Vec<u8> {
         let material = [chunk(MATERIAL_NAME, b"Brick\0"), chunk(DIFFUSE, &chunk(COLOR_U8, &[255, 0, 0]))].concat();
         let mut vertices = 4u16.to_le_bytes().to_vec();
         for v in [[0.0f32, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]] {

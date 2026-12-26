@@ -353,11 +353,11 @@ fn structural_model(a: fem_model::Analysis, format: &str, file: &str) -> Analysi
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use std::sync::Arc;
 
-    const BLOCK: &str = "# vtk DataFile Version 3.0
+    pub(in crate::loaders) const BLOCK: &str = "# vtk DataFile Version 3.0
 a block of two cells
 ASCII
 DATASET UNSTRUCTURED_GRID
@@ -418,7 +418,7 @@ VECTORS force float
         super::super::load_with(&source, &Progress::default()).unwrap_or_else(|e| panic!("{name}: {e}"))
     }
 
-    const PORTAL: &str = "TABLE:  \"PROGRAM CONTROL\"
+    pub(in crate::loaders) const PORTAL: &str = "TABLE:  \"PROGRAM CONTROL\"
    ProgramName=\"Analysis\"   CurrUnits=\"KN, m, C\"
 TABLE:  \"JOINT COORDINATES\"
    Joint=1   XorR=0   Y=0   Z=0

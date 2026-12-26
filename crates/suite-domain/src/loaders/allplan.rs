@@ -2199,4 +2199,4 @@ fn build_project(project: &Project) -> Result<Loaded, String> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

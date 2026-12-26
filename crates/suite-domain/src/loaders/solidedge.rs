@@ -133,7 +133,7 @@ fn layers(meshes: Vec<sedge_read::model::Mesh>, stem: &str) -> Vec<Layer> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::{load_with, Progress, Source};
     use sedge_read::model::{Mesh, IDENTITY};
     use sedge_read::testing::{assembly, moved, part, quad};
@@ -141,7 +141,7 @@ mod tests {
 
     const STYLES: [(u32, &str, [f32; 3], f32); 2] = [(0x8000_003E, "Steel", [0.2, 0.4, 0.6], 1.0), (0x8000_0078, "Glass", [0.4, 0.6, 0.8], 0.5)];
 
-    fn plate() -> Vec<u8> {
+    pub(in crate::loaders) fn plate() -> Vec<u8> {
         part(&[quad(1, [0.0; 3], None), quad(2, [0.0, 0.0, 1.0], Some(0x8000_0078))], &STYLES, 0x8000_003E, &[])
     }
 

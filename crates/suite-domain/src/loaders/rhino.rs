@@ -1152,4 +1152,4 @@ fn convert(file: &File<'_>) -> (Vec<Layer>, Vec<(String, String)>, Option<Sectio
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

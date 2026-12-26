@@ -503,12 +503,12 @@ fn read(text: &str, file_name: &str) -> Result<AnalysisModel, String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     /// A beam of 6 m along y on a fixed and a free node, with the results of one load case and
     /// of one combination.
-    const BEAM: &str = "ISO-10303-21;
+    pub(in crate::loaders) const BEAM: &str = "ISO-10303-21;
 HEADER;
 FILE_DESCRIPTION(('ViewDefinition [StructuralAnalysisView]'),'2;1');
 FILE_NAME('ligger.ifcfemresults','',(''),(''),'Rekenprogramma','Rekenprogramma','');

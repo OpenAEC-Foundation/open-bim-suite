@@ -7,6 +7,8 @@
 //! [`add`] before the app starts.
 
 mod bounds;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod damaged;
 
 mod gltf;
 mod placed;

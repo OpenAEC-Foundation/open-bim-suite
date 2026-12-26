@@ -545,10 +545,10 @@ pub fn read(text: &str, file: &str) -> Result<AnalysisModel, String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
-    const FRAME: &str = r#"$ File saved frame.e2k
+    pub(in crate::loaders) const FRAME: &str = r#"$ File saved frame.e2k
 $ PROGRAM INFORMATION
   PROGRAM  "Analysis"  VERSION "1.0"
 $ CONTROLS
