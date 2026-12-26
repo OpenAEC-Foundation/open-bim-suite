@@ -1138,6 +1138,20 @@ fn source(doc: &rvt_read::Document, sources: &mut HashMap<u64, Arc<Source>>, id:
     read
 }
 
+/// The fields of stairs, their runs and their types that hold a value a label can ask for, with
+/// the built-in parameters it goes by (a component stair has two for its number of risers).
+const STAIR_FIELDS: &[(&str, &[i64])] = &[
+    ("m_actualNumberOfRisers", &[-1007246, -1151111]),
+    ("m_actualRiserHeight", &[-1007206]),
+    ("m_actualTreadDepth", &[-1007250]),
+    ("m_stairsHeight", &[-1151105]),
+    ("m_actualRunWidth", &[-1151309]),
+    ("m_bottomElevation", &[-1151301]),
+    ("m_topElevation", &[-1151302]),
+    ("m_minTreadDepth", &[-1007203]),
+    ("m_maxRiserHeight", &[-1007202]),
+];
+
 fn read_source(o: &ObjectView) -> Source {
     let mut values: HashMap<i64, Stored> = HashMap::new();
     let entries = |set: &'static str| o.get(set).and_then(|v| o.deref(v)).and_then(|s| s.get("m_paramSet")).and_then(FieldValue::as_list).unwrap_or(&[]).iter().filter_map(FieldValue::as_object);
@@ -1151,7 +1165,6 @@ fn read_source(o: &ObjectView) -> Source {
     for (id, v) in entries("m_pParamValueSetAString").filter_map(pair) {
         values.entry(id).or_default().text = v.as_str().map(str::to_string);
     }
-    // a family type: the values of its family's parameters
     // a family type: the values of its family's parameters; a placed family: those of its own
     let params = ["m_pParams", "m_pInstParams"].into_iter().filter_map(|f| o.path(&[f, "m_params"])?.as_list()).flatten();
     for p in params.filter_map(FieldValue::as_object) {
@@ -1163,6 +1176,16 @@ fn read_source(o: &ObjectView) -> Source {
         } else {
             stored.number = p.get("m_value").and_then(FieldValue::as_f64);
             stored.integer = p.get("m_int").and_then(FieldValue::as_i64);
+        }
+    }
+    // what a stair works out itself and its type limits stands in fields of their own
+    for (field, parameters) in STAIR_FIELDS {
+        let Some(v) = o.get(field) else { continue };
+        for id in *parameters {
+            values.entry(*id).or_insert_with(|| match v {
+                FieldValue::Float(n) => Stored { number: Some(*n), ..Stored::default() },
+                v => Stored { integer: v.as_i64(), ..Stored::default() },
+            });
         }
     }
     // its type: the field that names one, whatever the class calls it
@@ -1227,6 +1250,24 @@ fn value(doc: &rvt_read::Document, sources: &mut HashMap<u64, Arc<Source>>, spec
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A stair with 20 risers of 175 mm, on a type with treads of at least 220 mm.
+    #[test]
+    fn the_label_of_a_stair_has_what_the_stair_works_out() {
+        use rvt_model::FieldView;
+        let field = |name: &str, value: FieldValue| FieldView { name: name.into(), ty: String::new(), owner: String::new(), value };
+        let object = |id: u64, fields: Vec<FieldView>| ObjectView { id, class: "Stairs".into(), parents: Vec::new(), category: None, complete: true, error: None, fields, objects: Vec::new(), header: None };
+        let stair = read_source(&object(7, vec![field("m_typeId", FieldValue::Element { element: 8 }), field("m_actualRiserHeight", FieldValue::Float(0.175 / FT)), field("m_actualNumberOfRisers", FieldValue::Int(20))]));
+        let kind = read_source(&object(8, vec![field("m_minTreadDepth", FieldValue::Float(0.22 / FT))]));
+        assert_eq!(stair.kind, Some(8));
+        let millimetres = Unit { per_foot: 304.8, decimals: 0, symbol: "", trim: false };
+        let length = |s: &Source, id: i64| s.values.get(&id).and_then(|v| v.number).map(|n| millimetres.write(n, true));
+        assert_eq!((length(&stair, -1007206), length(&kind, -1007203)), (Some("175".into()), Some("220".into())));
+        // whichever of the two parameters for the number of risers the label asks
+        for id in [-1007246, -1151111] {
+            assert!(stair.values[&id].integer == Some(20) && stair.values[&id].number.is_none());
+        }
+    }
 
     /// A project with tags (`RVT_DRAWINGS`, read-only; skipped when absent).
     #[test]
