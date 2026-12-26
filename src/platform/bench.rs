@@ -953,6 +953,14 @@ mod tests {
             [sent, start.elapsed()].map(|t| t.as_secs_f64() * 1000.0)
         }
 
+        /// Draws `scene` until it need not be drawn any more: how often it was.
+        fn settle(&mut self, scene: &ScenePrimitive) -> usize {
+            (0..10).find(|_| {
+                self.draw(scene);
+                self.pipeline.kept()
+            }).expect("a view at rest is kept")
+        }
+
         fn picture(&self) -> Vec<u8> {
             read_target(&self.device, &self.queue, &self.target, self.size).expect("read back")
         }
@@ -968,6 +976,101 @@ mod tests {
             easel.draw(&easel.scene(camera, units, moving, cutting));
             (easel.picture(), easel.pipeline.drawn_and_hidden())
         }
+    }
+
+    /// `scene` drawn by a pipeline that drew nothing before.
+    fn drawn_afresh(scene: &ScenePrimitive) -> Vec<u8> {
+        let mut easel = Easel::new(scene.model.clone().unwrap(), (800, 600), Default::default());
+        easel.draw(scene);
+        easel.picture()
+    }
+
+    #[test]
+    #[ignore = "needs a GPU"]
+    fn a_view_at_rest_is_drawn_once_and_shown_again_until_something_in_it_changes() {
+        let model = building();
+        let mut easel = Easel::new(model.clone(), (800, 600), Default::default());
+        let mut camera = Camera::default();
+        camera.set_preset(ViewPreset::Front);
+        camera.yaw += 0.4;
+        camera.fit(&model.bounds, 800.0 / 600.0);
+        let plain = Arc::new(unit_state(&[], &[]));
+        let scene = easel.scene(camera, &plain, false, None);
+        // once whole, asking what is hidden, and once without that
+        assert!(easel.settle(&scene) <= 2);
+        let first = easel.picture();
+        assert!(first == drawn_afresh(&scene));
+        // the same again, from values of its own: what the app hands over anew every frame
+        easel.draw(&easel.scene(camera, &plain, false, None));
+        assert!(easel.pipeline.kept() && easel.picture() == first);
+
+        let units = |flag: u8| Arc::new(unit_state(&[], &[0, flag, flag, 0, 0]));
+        let line = Arc::new(vec![([[0.0, -1.0, 0.0], [30.0, -1.0, 20.0]], [200, 0, 0, 255])]);
+        let cut = Cutting { section: Some(SectionBox { max: glam::Vec3::new(20.0, 9.0, 12.0), ..SectionBox::around(&model.bounds) }), plane: None, caps: true };
+        let same = || scene.clone();
+        for (what, changed) in [
+            ("the camera", ScenePrimitive { camera: Camera { yaw: camera.yaw + 0.1, ..camera }, ..same() }),
+            ("a selection", ScenePrimitive { offsets: units(UNIT_SELECTED), ..same() }),
+            ("a hidden element", ScenePrimitive { offsets: units(UNIT_HIDDEN), ..same() }),
+            ("the display style", ScenePrimitive { settings: RenderSettings { mode: RenderMode::HiddenLine, ..scene.settings }, ..same() }),
+            ("ambient shadows", ScenePrimitive { settings: RenderSettings { ambient: true, ..scene.settings }, ..same() }),
+            ("the sun", ScenePrimitive { settings: RenderSettings { sun: Some(glam::Vec3::new(-0.5, -0.6, 0.6).normalize()), ..scene.settings }, ..same() }),
+            ("a section", easel.scene(camera, &plain, false, Some(cut))),
+            ("a line over it", ScenePrimitive { overlay: line, ..same() }),
+            ("a layer switched off", ScenePrimitive { visible: vec![false], ..same() }),
+        ] {
+            easel.draw(&changed);
+            assert!(!easel.pipeline.kept(), "{what} is drawn at once");
+            let now = easel.picture();
+            assert!(now != first, "{what} shows");
+            assert!(now == drawn_afresh(&changed), "{what}: as when drawn afresh");
+            easel.settle(&changed);
+            assert!(easel.picture() == now, "{what}: kept as it was drawn");
+            easel.settle(&scene);
+            assert!(easel.picture() == first, "{what}: and back");
+        }
+        // a view that moves is drawn every frame
+        let moving = ScenePrimitive { moving: true, ..same() };
+        for _ in 0..3 {
+            easel.draw(&moving);
+            assert!(!easel.pipeline.kept());
+        }
+    }
+
+    #[test]
+    #[ignore = "needs a GPU"]
+    fn a_turning_view_asks_little_and_comes_to_rest_as_drawn_afresh() {
+        let model = building();
+        let mut easel = Easel::new(model.clone(), (800, 600), Default::default());
+        let mut camera = Camera::default();
+        camera.set_preset(ViewPreset::Front);
+        camera.fit(&model.bounds, 800.0 / 600.0);
+        let units = Arc::new(unit_state(&[], &[]));
+        easel.settle(&easel.scene(camera, &units, false, None));
+        easel.draw(&easel.scene(camera, &units, true, None));
+        let (_, hidden) = easel.pipeline.drawn_and_hidden();
+        assert!(hidden > 0, "what is known at rest is used when it starts to move");
+        let mut asked = Vec::new();
+        for _ in 0..12 {
+            camera.yaw += 0.01;
+            easel.draw(&easel.scene(camera, &units, true, None));
+            asked.push(easel.pipeline.draws_and_questions().1);
+        }
+        let (drawn, still_hidden) = easel.pipeline.drawn_and_hidden();
+        assert!(still_hidden * 2 > hidden, "a good part stays out while it turns: {drawn} drawn, {still_hidden} hidden");
+        // the hand pauses: everything is asked about, and the frame at rest needs no more
+        easel.draw(&easel.scene(camera, &units, true, None));
+        let all = easel.pipeline.draws_and_questions().1;
+        assert!(asked[4..].iter().all(|n| *n > 0 && n * 2 < all), "{asked:?} of {all}");
+        let rest = easel.scene(camera, &units, false, None);
+        easel.draw(&rest);
+        assert!(easel.pipeline.drawn_and_hidden().1 > 0);
+        assert!(easel.picture() == drawn_afresh(&rest));
+        // a click selects, and hides nothing: what is known stays known
+        let selected = easel.scene(camera, &Arc::new(unit_state(&[], &vec![UNIT_SELECTED; 40])), false, None);
+        easel.draw(&selected);
+        assert!(!easel.pipeline.kept() && easel.pipeline.drawn_and_hidden().1 > 0);
+        assert!(easel.picture() == drawn_afresh(&selected));
     }
 
     /// A building of ten trades, each of ten thousand boxes all over it, behind facades with
