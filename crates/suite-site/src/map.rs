@@ -19,9 +19,8 @@ use bim_gis::pdok::Bounds;
 use bim_gis::{Frame, Rd};
 use glam::DVec3;
 use iced::widget::text::Wrapping;
-use openaec_ui::design::a11y::action::button;
-use iced::widget::{column, row, text, text_input};
-use iced::{Center, Element, Task};
+use iced::widget::column;
+use iced::{Element, Task};
 use openaec_ui::Language;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -208,36 +207,27 @@ pub impl App {
 
     /// The map section of the GIS tab.
     fn map_section(&self, p: Palette, l: Language) -> Element<'static, AppMessage> {
-        let section = |title: &str| openaec_ui::design::widgets::mono_label(p.look, title);
-        let note = |words: String| text(words).size(11).color(p.text_muted).wrapping(Wrapping::WordOrGlyph);
+        use openaec_ui::design::widgets::{self as w, ButtonKind as K, Density as D};
+        let look = p.look;
+        let section = |title: &str| w::mono_label(look, title);
+        let note = |words: String| w::secondary(look, words).wrapping(Wrapping::WordOrGlyph);
         let send = |message: Message| AppMessage::Gis(crate::gis::Message::Map(message));
         let state = &self.gis.map;
         let mut rows = column![section(l.text("Kaart", "Map"))].spacing(6);
         if cfg!(target_arch = "wasm32") {
             return rows.push(note(l.text("De browserversie haalt nog geen kaart op.", "The browser build does not fetch a map yet.").to_string())).into();
         }
-        let mut sources = row![].spacing(4).align_y(Center);
-        for (source, word) in [(Source::Background, l.text("Kaart", "Map")), (Source::Aerial, l.text("Luchtfoto", "Aerial")), (Source::Own, l.text("Eigen WMS", "Own WMS"))] {
-            let chosen = state.source == source;
-            sources = sources.push(button(text(word).size(12)).padding([3, 8]).style(move |_, s| p.ribbon_button(chosen, s)).on_press(send(Message::Source(source))));
-        }
-        rows = rows.push(sources);
+        let sources = [(Source::Background, l.text("Kaart", "Map").to_string()), (Source::Aerial, l.text("Luchtfoto", "Aerial").to_string()), (Source::Own, l.text("Eigen WMS", "Own WMS").to_string())];
+        rows = rows.push(w::choice_bar(look, w::ChoiceWeight::Setting, &sources, &[], 3, state.source, move |source| send(Message::Source(source))));
         if state.source == Source::Own {
-            let field = |hint: &'static str, value: &str, name: &'static str, to: fn(String) -> Message| {
-                openaec_ui::design::a11y::named(text_input(hint, value).on_input(move |typed| AppMessage::Gis(crate::gis::Message::Map(to(typed)))).size(12).padding([3, 6]), openaec_ui::design::a11y::Role::TextField, name)
-            };
+            let field = |hint: &'static str, value: &str, to: fn(String) -> Message| w::text_field(look, hint, value, Some(move |typed| AppMessage::Gis(crate::gis::Message::Map(to(typed)))), D::Compact, None);
             rows = rows
-                .push(field(l.text("Adres van de WMS-dienst (https://…)", "Address of the WMS service (https://…)"), &state.url, l.text("Adres van de kaartdienst", "Address of the map service"), Message::Url))
-                .push(field(l.text("Naam van de laag", "Name of the layer"), &state.layer, l.text("Laag van de kaartdienst", "Layer of the map service"), Message::LayerName));
+                .push(field(l.text("Adres van de WMS-dienst (https://…)", "Address of the WMS service (https://…)"), &state.url, Message::Url))
+                .push(field(l.text("Naam van de laag", "Name of the layer"), &state.layer, Message::LayerName));
         }
         let ready = self.gis_center().is_some() && !state.working;
-        rows = rows.push(openaec_ui::design::a11y::node(
-            button(text(if state.working { l.text("Kaart wordt opgehaald…", "Fetching the map…") } else { l.text("Kaart laden", "Load map") }).size(12))
-                .padding([4, 12])
-                .style(move |_, s| p.primary_button(s))
-                .on_press_maybe(ready.then_some(send(Message::Fetch(l)))),
-            openaec_ui::design::a11y::Node::new(openaec_ui::design::a11y::Role::Button, l.text("Kaart laden", "Load map")).disabled(!ready),
-        ));
+        // loading the surroundings is the main action of the tab this section stands in
+        rows = rows.push(w::button(look, if state.working { l.text("Kaart wordt opgehaald…", "Fetching the map…") } else { l.text("Kaart laden", "Load map") }, K::Secondary, D::Compact, None, ready.then_some(send(Message::Fetch(l)))));
         match &state.note {
             Some(Note::Loaded(pixel)) => rows = rows.push(note(format!("{} {:.2} m", l.text("Geladen; een beeldpunt is", "Loaded; a pixel is"), pixel))),
             Some(Note::Failed(why)) => rows = rows.push(note(why.clone())),

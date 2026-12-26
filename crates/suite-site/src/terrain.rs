@@ -20,9 +20,8 @@ use bim_civil::tin::{self, Input, Tin};
 use bim_gis::{Frame, Rd};
 use glam::DVec3;
 use iced::widget::text::Wrapping;
-use openaec_ui::design::a11y::action::button;
-use iced::widget::{column, row, text};
-use iced::{Center, Element, Task};
+use iced::widget::column;
+use iced::{Element, Task};
 use openaec_ui::Language;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -367,35 +366,25 @@ pub impl App {
 
     /// The terrain section of the GIS tab.
     fn terrain_section(&self, p: Palette, l: Language) -> Element<'static, AppMessage> {
-        let section = |title: &str| openaec_ui::design::widgets::mono_label(p.look, title);
-        let note = |words: String| text(words).size(11).color(p.text_muted).wrapping(Wrapping::WordOrGlyph);
-        let plain = |words: String| text(words).size(12).color(p.text).wrapping(Wrapping::WordOrGlyph);
+        use openaec_ui::design::widgets::{self as w, ButtonKind as K, Density as D};
+        let look = p.look;
+        let section = |title: &str| w::mono_label(look, title);
+        let note = |words: String| w::secondary(look, words).wrapping(Wrapping::WordOrGlyph);
+        let plain = |words: String| w::body(look, words).wrapping(Wrapping::WordOrGlyph);
         let state = &self.gis.terrain;
         let mut rows = column![section(l.text("Terrein", "Terrain"))].spacing(6);
         if cfg!(target_arch = "wasm32") {
             return rows.push(note(l.text("De browserversie haalt nog geen terrein op.", "The browser build does not fetch terrain yet.").to_string())).into();
         }
-        let mut intervals = row![text(l.text("Hoogtelijnen", "Contours")).size(12).color(p.text_secondary)].spacing(4).align_y(Center);
-        for interval in INTERVALS {
-            let chosen = state.interval == interval;
-            intervals = intervals.push(
-                button(text(format!("{interval} m")).size(12)).padding([3, 8]).style(move |_, s| p.ribbon_button(chosen, s)).on_press(AppMessage::Gis(crate::gis::Message::Terrain(Message::Interval(interval)))),
-            );
-        }
-        rows = rows.push(intervals);
+        let intervals: Vec<(f64, String)> = INTERVALS.into_iter().map(|interval| (interval, format!("{interval} m"))).collect();
+        rows = rows.push(w::property_row(look, l.text("Hoogtelijnen", "Contours"), w::choice_bar(look, w::ChoiceWeight::Setting, &intervals, &[], INTERVALS.len(), state.interval, |interval| AppMessage::Gis(crate::gis::Message::Terrain(Message::Interval(interval))))));
         let ready = !state.working;
         let send = |message: Message| AppMessage::Gis(crate::gis::Message::Terrain(message));
         rows = rows.push(
-            button(text(if state.working { l.text("Terrein wordt opgehaald…", "Fetching the terrain…") } else { l.text("Terrein laden", "Load terrain") }).size(12))
-                .padding([4, 12])
-                .style(move |_, s| p.primary_button(s))
-                .on_press_maybe((ready && self.gis_center().is_some()).then(|| send(Message::Fetch(l)))),
+            w::button(look, if state.working { l.text("Terrein wordt opgehaald…", "Fetching the terrain…") } else { l.text("Terrein laden", "Load terrain") }, K::Secondary, D::Compact, None, (ready && self.gis_center().is_some()).then(|| send(Message::Fetch(l)))),
         );
         rows = rows.push(
-            button(text(l.text("Oppervlak uit puntenbestand…", "Surface from a points file…")).size(12))
-                .padding([4, 12])
-                .style(move |_, s| p.ribbon_button(false, s))
-                .on_press_maybe(ready.then(|| send(Message::Pick(l)))),
+            w::button(look, l.text("Oppervlak uit puntenbestand…", "Surface from a points file…"), K::Secondary, D::Compact, None, ready.then(|| send(Message::Pick(l)))),
         );
         match &state.note {
             Some(Note::Loaded(facts)) => {
@@ -411,12 +400,7 @@ pub impl App {
         // what of the surface lies above and below a level
         if self.kept_surface().is_some() {
             rows = rows.push(
-                row![
-                    text(l.text("Grondverzet tegen niveau (m)", "Cut and fill against level (m)")).size(12).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph).width(iced::Length::FillPortion(3)),
-                    openaec_ui::design::a11y::named(iced::widget::text_input("0.00", &state.level).on_input(move |typed| send(Message::Level(typed))).on_submit(send(Message::Measure)).size(12).padding([3, 6]).width(iced::Length::FillPortion(2)), openaec_ui::design::a11y::Role::Label, l.text("Grondverzet tegen niveau (m)", "Cut and fill against level (m)")),
-                ]
-                .spacing(6)
-                .align_y(Center),
+                w::property_row(look, l.text("Grondverzet tegen niveau (m)", "Cut and fill against level (m)"), w::text_field_submit(look, "0.00", &state.level, Some(move |typed| send(Message::Level(typed))), send(Message::Measure), D::Compact)),
             );
             if let Some((level, volume)) = &state.measured {
                 rows = rows.push(plain(format!("{} {level:.2} m: {:.0} m³", l.text("Boven", "Above"), volume.above)));
@@ -426,10 +410,7 @@ pub impl App {
         // where rain runs over it
         if self.kept_surface().is_some() {
             rows = rows.push(
-                button(text(l.text("Waar loopt regenwater heen?", "Where does rain run?")).size(12))
-                    .padding([4, 12])
-                    .style(move |_, s| p.ribbon_button(false, s))
-                    .on_press_maybe(ready.then(|| send(Message::Rain(l)))),
+                w::button(look, l.text("Waar loopt regenwater heen?", "Where does rain run?"), K::Secondary, D::Compact, None, ready.then(|| send(Message::Rain(l)))),
             );
             if let Some((_, rain)) = state.rain.as_ref().filter(|(id, _)| self.models.iter().any(|entry| entry.model.id == *id)) {
                 rows = rows.push(plain(format!("{}: {}", l.text("Waterlopen", "Water courses"), rain.streams)));
