@@ -86,7 +86,9 @@ pub fn surface_model(tin: &Tin, interval: f64, level: f64, source: &str, words: 
     };
     // the contours: each level a curve of its own, a little over the ground
     let mut lines = Layer { name: words.contours.clone(), color: [0.33, 0.27, 0.18], ..Layer::default() };
-    let levels = tin.contours(interval);
+    // round in the heights of the source, as a map has them: 2, 3, 4 m NAP, wherever the project's
+    // zero level lies
+    let levels = tin.contours_from(interval, level);
     for (k, (height, chains)) in levels.iter().enumerate() {
         let element = k as u64 + 2;
         let first = lines.lines.len() as u32;
@@ -322,13 +324,25 @@ pub impl App {
         self.gis.terrain.kept = Some(Kept { model: done.model.id, tin: done.tin.clone(), level: done.level, mapped: done.frame.is_some() });
         self.gis.terrain.measured = None;
         let georeferenced = self.georeferenced();
+        let to_scene = georeferenced.map_or(DVec3::ZERO, |(_, to_scene)| to_scene);
         let id = done.model.id;
-        self.add_model(done.model.clone());
+        // the ground of this place loaded before (with another radius or interval): this one comes
+        // in its stead, and the rain over that surface goes
+        let before = done.frame.and_then(|_| self.models.iter().position(|entry| self.is_map_layer(&entry.model) && entry.model.path == done.model.path));
+        match before {
+            Some(i) => {
+                self.refresh_gis_layer(i, done.model.clone(), to_scene);
+                self.drop_rain();
+            }
+            None => self.add_model(done.model.clone()),
+        }
         if let Some(frame) = done.frame {
             // a map layer: no zero point of its own, and it sets the project's zero where no model does
-            self.gis.fetched.push(id);
-            if let Some(entry) = self.models.last_mut() {
-                entry.placed.moved = georeferenced.map_or(DVec3::ZERO, |(_, to_scene)| to_scene);
+            if before.is_none() {
+                self.gis.fetched.push(id);
+                if let Some(entry) = self.models.last_mut() {
+                    entry.placed.moved = to_scene;
+                }
             }
             if georeferenced.is_none() {
                 self.gis.zero = Some(frame.origin);
@@ -343,16 +357,21 @@ pub impl App {
         self.gis.terrain.note = Some(Note::Loaded(done.facts));
     }
 
-    /// Lays the rain over the surface it was worked out for, in place of that worked out before;
-    /// nothing when that surface was closed in the meantime.
-    fn take_rain(&mut self, ground: u64, model: Arc<Model>, rain: Rain) {
-        let Some(moved) = self.models.iter().find(|entry| entry.model.id == ground).map(|entry| entry.placed.moved) else { return };
-        let before = self.gis.terrain.rain.take().and_then(|(id, _)| self.models.iter().position(|entry| entry.model.id == id));
-        if let Some(i) = before {
+    /// Takes the rain worked out last off the project.
+    fn drop_rain(&mut self) {
+        let at = self.gis.terrain.rain.take().and_then(|(id, _)| self.models.iter().position(|entry| entry.model.id == id));
+        if let Some(i) = at {
             self.models.remove(i);
             self.gis.fetched.retain(|id| self.models.iter().any(|entry| entry.model.id == *id));
             self.reindex_model_layers();
         }
+    }
+
+    /// Lays the rain over the surface it was worked out for, in place of that worked out before;
+    /// nothing when that surface was closed in the meantime.
+    fn take_rain(&mut self, ground: u64, model: Arc<Model>, rain: Rain) {
+        let Some(moved) = self.models.iter().find(|entry| entry.model.id == ground).map(|entry| entry.placed.moved) else { return };
+        self.drop_rain();
         let id = model.id;
         self.add_model(model);
         // it goes with the ground: no zero point of its own
@@ -368,24 +387,24 @@ pub impl App {
     fn terrain_section(&self, p: Palette, l: Language) -> Element<'static, AppMessage> {
         use openaec_ui::design::widgets::{self as w, ButtonKind as K, Density as D};
         let look = p.look;
-        let section = |title: &str| w::mono_label(look, title);
-        let note = |words: String| w::secondary(look, words).wrapping(Wrapping::WordOrGlyph);
-        let plain = |words: String| w::body(look, words).wrapping(Wrapping::WordOrGlyph);
+        use crate::gis::lined;
+        let note = |words: String| lined(w::secondary(look, words).wrapping(Wrapping::WordOrGlyph));
+        let plain = |words: String| lined(w::body(look, words).wrapping(Wrapping::WordOrGlyph));
         let state = &self.gis.terrain;
-        let mut rows = column![section(l.text("Terrein", "Terrain"))].spacing(6);
         if cfg!(target_arch = "wasm32") {
-            return rows.push(note(l.text("De browserversie haalt nog geen terrein op.", "The browser build does not fetch terrain yet.").to_string())).into();
+            return note(l.text("De browserversie haalt nog geen terrein op.", "The browser build does not fetch terrain yet.").to_string());
         }
+        let mut rows = column![].spacing(4);
         let intervals: Vec<(f64, String)> = INTERVALS.into_iter().map(|interval| (interval, format!("{interval} m"))).collect();
         rows = rows.push(w::property_row(look, l.text("Hoogtelijnen", "Contours"), w::choice_bar(look, w::ChoiceWeight::Setting, &intervals, &[], INTERVALS.len(), state.interval, |interval| AppMessage::Gis(crate::gis::Message::Terrain(Message::Interval(interval))))));
         let ready = !state.working;
         let send = |message: Message| AppMessage::Gis(crate::gis::Message::Terrain(message));
-        rows = rows.push(
+        rows = rows.push(lined(
             w::button(look, if state.working { l.text("Terrein wordt opgehaald…", "Fetching the terrain…") } else { l.text("Terrein laden", "Load terrain") }, K::Secondary, D::Compact, None, (ready && self.gis_center().is_some()).then(|| send(Message::Fetch(l)))),
-        );
-        rows = rows.push(
+        ));
+        rows = rows.push(lined(
             w::button(look, l.text("Oppervlak uit puntenbestand…", "Surface from a points file…"), K::Secondary, D::Compact, None, ready.then(|| send(Message::Pick(l)))),
-        );
+        ));
         match &state.note {
             Some(Note::Loaded(facts)) => {
                 rows = rows.push(plain(format!("{}: {:.2} – {:.2} m", l.text("Terrein", "Terrain"), facts.low, facts.high)));
@@ -409,18 +428,15 @@ pub impl App {
         }
         // where rain runs over it
         if self.kept_surface().is_some() {
-            rows = rows.push(
+            rows = rows.push(lined(
                 w::button(look, l.text("Waar loopt regenwater heen?", "Where does rain run?"), K::Secondary, D::Compact, None, ready.then(|| send(Message::Rain(l)))),
-            );
+            ));
             if let Some((_, rain)) = state.rain.as_ref().filter(|(id, _)| self.models.iter().any(|entry| entry.model.id == *id)) {
                 rows = rows.push(plain(format!("{}: {}", l.text("Waterlopen", "Water courses"), rain.streams)));
                 rows = rows.push(plain(format!("{}: {} ({:.1} m³)", l.text("Plassen", "Pools"), rain.pools, rain.volume)));
                 rows = rows.push(note(l.text("Alleen het maaiveld telt: niets zakt weg en er zijn geen kolken of riolen. Plassen vanaf 5 cm diep.", "Only the ground counts: nothing soaks away and there are no gullies or sewers. Pools from 5 cm deep.").to_string()));
             }
         }
-        rows = rows.push(note(
-            l.text("Terrein laden haalt de hoogtes van het maaiveld uit het Actueel Hoogtebestand Nederland (AHN) via PDOK, voor de plek en straal hierboven. Onder gebouwen en water heeft het geen hoogte: daar is het terrein aangevuld vanaf de rand.", "Load terrain fetches the ground heights from the national height model of the Netherlands (AHN) through PDOK, for the place and radius above. Under buildings and water it has no height: there the terrain is filled in from the edge.").to_string(),
-        ));
         rows.into()
     }
 }
@@ -537,6 +553,19 @@ mod tests {
         let mut empty = grid(center);
         empty.heights.iter_mut().for_each(|z| *z = f32::NAN);
         assert!(of_grid(&empty, &Frame::at(center), None, 1.0, &words()).is_err());
+    }
+
+    #[test]
+    fn contours_lie_at_round_heights_of_the_source_whatever_the_zero_level() {
+        // the ground at the place lies at 6.37 m NAP: the contours are those of whole metres NAP
+        let center = Rd::new(154_800.0, 463_200.0);
+        let done = of_grid(&grid(center), &Frame::at(center), Some(6.37), 1.0, &words()).unwrap();
+        let heights: Vec<f64> = done.model.layers[1].props.iter().map(|(_, props)| serde_json::from_str::<serde_json::Value>(props).unwrap()["Height (m)"].as_f64().unwrap()).collect();
+        assert_eq!(heights, (2..12).map(f64::from).collect::<Vec<_>>());
+        // and drawn there: the contour of 3 m NAP 3.37 m under the zero level (and a little over the ground)
+        let (_, first, _) = done.model.layers[1].line_elements[1];
+        let at = done.model.layers[1].lines[first as usize] as usize;
+        assert!((f64::from(done.model.layers[1].positions[3 * at + 2]) - (3.0 - 6.37 + OVER)).abs() < 1e-5);
     }
 
     #[test]

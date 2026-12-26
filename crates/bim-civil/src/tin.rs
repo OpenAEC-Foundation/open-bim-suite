@@ -327,8 +327,11 @@ impl Tin {
         while (high - low) / interval > MOST_LEVELS as f64 {
             interval *= 10.0;
         }
-        let (first, last) = (((low + zero) / interval).ceil() as i64, ((high + zero) / interval).floor() as i64);
+        // (a zero that is no round number leaves a level at the lowest point a hair beside it)
+        const HAIR: f64 = 1e-9;
+        let (first, last) = (((low + zero) / interval - HAIR).ceil() as i64, ((high + zero) / interval + HAIR).floor() as i64);
         let at = |k: i64| k as f64 * interval - zero;
+        let at = |k: i64| if (at(k) - low).abs() < HAIR { low } else { at(k) };
         // the triangles each level can pass, so a level looks at its own and not at all of them
         let mut through: Vec<Vec<u32>> = vec![Vec::new(); usize::try_from(last - first + 1).unwrap_or(0)];
         for (t, triangle) in self.triangles.iter().enumerate() {
@@ -344,7 +347,7 @@ impl Tin {
             .into_iter()
             .zip(first..)
             .map(|(triangles, k)| (at(k), triangles))
-            .filter(|(level, _)| *level < high)
+            .filter(|(level, _)| *level < high - HAIR)
             .map(|(level, triangles)| (level, self.contour_through(level, triangles.iter().map(|t| &self.triangles[*t as usize]))))
             .filter(|(_, lines)| !lines.is_empty())
             .collect()
