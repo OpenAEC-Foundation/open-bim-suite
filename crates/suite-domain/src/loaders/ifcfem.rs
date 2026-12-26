@@ -197,21 +197,10 @@ fn numbers(arg: &str) -> Vec<f64> {
     arg.split(|c: char| c == ',' || c == '(' || c == ')').filter_map(|s| s.trim().parse().ok()).collect()
 }
 
-/// A string without its quotes, with `''` and the `\X2\…\X0\` escapes resolved.
+/// A string without its quotes, with `''` and the escapes of a STEP file resolved.
 pub(super) fn string(arg: &str) -> Option<String> {
     let s = arg.trim().strip_prefix('\'')?.strip_suffix('\'')?.replace("''", "'");
-    let mut out = String::new();
-    let mut rest = s.as_str();
-    while let Some(at) = rest.find("\\X2\\") {
-        out.push_str(&rest[..at]);
-        let after = &rest[at + 4..];
-        let end = after.find("\\X0\\").unwrap_or(after.len());
-        let units: Vec<u16> = after[..end].as_bytes().chunks(4).filter_map(|h| u16::from_str_radix(std::str::from_utf8(h).ok()?, 16).ok()).collect();
-        out.push_str(&String::from_utf16_lossy(&units));
-        rest = after.get(end + 4..).unwrap_or_default();
-    }
-    out.push_str(rest);
-    Some(out)
+    Some(ifc_lite_core::decode_ifc_string(&s).into_owned())
 }
 
 /// The number a name ends in (`3D-knoop 12` → `12`), or the name.
@@ -632,6 +621,13 @@ END-ISO-10303-21;
 
         let second = &model.results[1];
         assert_eq!((&second.for_, second.theory, second.linear, second.available.is_empty()), (&ResultFor::Combination(combination.id), Theory::Second, false, true));
+    }
+
+    #[test]
+    fn a_text_is_read_with_every_escape_of_a_step_file() {
+        assert_eq!(string(r"'Ligger \X2\2014\X0\ caf\X\E9, na\S\ove, ''t dak'").as_deref(), Some("Ligger \u{2014} caf\u{e9}, na\u{ef}ve, 't dak"));
+        assert_eq!(string(r"'C:\\map'").as_deref(), Some(r"C:\map"));
+        assert_eq!(string("$"), None);
     }
 
     #[test]

@@ -537,7 +537,7 @@ DATA;
 #8=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#6,#7);
 #9=IFCPROJECT('0Project00000000000001',$,'House',$,$,$,$,(#8),#4);
 #10=IFCLOCALPLACEMENT($,#6);
-#11=IFCSITE('0Site00000000000000001',$,'Plot 7',$,$,#10,$,$,.ELEMENT.,$,$,$,$,$);
+#11=IFCSITE('0Site00000000000000001',$,'Plot 7',$,$,#10,$,$,.ELEMENT.,(52,9,18,61200),(5,23,13,941600),$,$,$);
 #12=IFCBUILDING('0Building0000000000001',$,'House A',$,$,#10,$,$,.ELEMENT.,$,$,$);
 #13=IFCBUILDINGSTOREY('0Storey000000000000001',$,'Floor',$,$,#10,$,$,.ELEMENT.,0.);
 #14=IFCCARTESIANPOINT((0.,0.,3000.));
@@ -650,6 +650,8 @@ fn an_ifc_file_that_was_read_is_written_as_what_it_was() {
     let s = ifc(&model);
     sound(&s);
     // its project, site, building and storeys, by their own ids and names
+    assert!(only(&s, "IFCSITE").contains(",.ELEMENT.,(52,9,18,61200),(5,23,13,941600),$,"), "{}", only(&s, "IFCSITE"));
+    assert!(!s.contains("Site latitude"), "not as a property besides");
     for own in ["IFCPROJECT('0Project00000000000001',$,'House'", "IFCSITE('0Site00000000000000001',$,'Plot 7'", "IFCBUILDING('0Building0000000000001',$,'House A'", "IFCBUILDINGSTOREY('0Storey000000000000001',$,'Floor'", "IFCBUILDINGSTOREY('0Storey000000000000002',$,'Floor'"] {
         assert!(s.contains(own), "{own}");
     }
@@ -788,9 +790,10 @@ fn a_model_brought_near_the_origin_goes_back_where_it_was() {
     let placement = number(s.lines().find(|l| l.contains(&format!("=IFCLOCALPLACEMENT($,{axes})"))).unwrap()).to_string();
     assert!(only(&s, "IFCSITE").contains(&format!(",{placement},")));
     // with a map conversion that says so, and turned to the map's north
-    model.project.info.extend([("Georeference coordinate system".into(), "EPSG:28992".into()), ("Georeference eastings, northings (m)".into(), "0, 0".into()), ("Georeference rotation (degrees)".into(), "90".into())]);
+    model.project.info.extend([("Georeference latitude, longitude".into(), "52.155017, -5.387206".into()), ("Georeference coordinate system".into(), "EPSG:28992".into()), ("Georeference eastings, northings (m)".into(), "0, 0".into()), ("Georeference rotation (degrees)".into(), "90".into())]);
     let s = ifc(&model);
     assert!(!s.contains("IFCCARTESIANPOINT((155000.5"));
+    assert!(only(&s, "IFCSITE").contains(",.ELEMENT.,(52,9,18,61200),(-5,-23,-13,-941600),$,"), "{}", only(&s, "IFCSITE"));
     assert!(only(&s, "IFCMAPCONVERSION").ends_with(",-463000.25,155000.5,2.,0.,1.,$);"), "{}", only(&s, "IFCMAPCONVERSION"));
     let context = s.lines().find(|l| l.contains("=IFCGEOMETRICREPRESENTATIONCONTEXT(")).unwrap();
     let north = context.trim_end_matches(");").rsplit(',').next().unwrap();

@@ -975,8 +975,10 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
         text(&project_name),
         opt(info("number")),
     ))?;
-    // (what this program noted of a file it read, "IFC schema", is nothing of the project)
-    let project_props: Vec<(String, String)> = model.project.info.iter().filter(|(k, v)| !v.is_empty() && !(model.format == "IFC" && k.starts_with("IFC "))).cloned().collect();
+    // (what the reader noted of an IFC file, its schema and its place on the map, is written as
+    // what it is)
+    let noted = |k: &str| model.format == "IFC" && ["IFC ", "Georeference ", SITE_PLACE, crate::document::SITE_REFERENCE_KEY].iter().any(|n| k.starts_with(n));
+    let project_props: Vec<(String, String)> = model.project.info.iter().filter(|(k, v)| !v.is_empty() && !noted(k)).cloned().collect();
     property_set(&mut f, &ids, "project", "Project information", &project_props, project)?;
 
     // Tekla: as Tekla's own export, site, building and storey are 'Unknown' where the model's
@@ -1002,7 +1004,12 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
     let site_placement = f.add(format!("IFCLOCALPLACEMENT($,#{site_axes})"))?;
     // the site's reference height: where the project's zero lies above NAP
     let site_elevation = document.reference_height().map_or_else(|| "$".to_string(), |h| fixed(units.quantise(h), units.decimals));
-    let site = f.add(format!("IFCSITE({},$,{},$,$,#{site_placement},$,$,.ELEMENT.,$,$,{site_elevation},$,{address})", text(&given(&read_site, "site")), text(&site_name)))?;
+    let [latitude, longitude] = info(SITE_PLACE)
+        .or_else(|| info("Georeference latitude, longitude"))
+        .and_then(|v| v.split_once(','))
+        .and_then(|(lat, lon)| Some([lat.trim().parse::<f64>().ok().filter(|v| v.abs() <= 90.0)?, lon.trim().parse::<f64>().ok().filter(|v| v.abs() <= 360.0)?]))
+        .map_or(["$".to_string(), "$".to_string()], |at| at.map(plane_angle));
+    let site = f.add(format!("IFCSITE({},$,{},$,$,#{site_placement},$,$,.ELEMENT.,{latitude},{longitude},{site_elevation},$,{address})", text(&given(&read_site, "site")), text(&site_name)))?;
     let building_placement = f.add(format!("IFCLOCALPLACEMENT(#{site_placement},#{world})"))?;
     let building = f.add(format!(
         "IFCBUILDING({},$,{},$,$,#{building_placement},$,$,.ELEMENT.,$,$,{address})",
@@ -2455,6 +2462,18 @@ fn extruded_solid(f: &mut Step<impl Write>, e: &super::ifc_modelled::Extrusion, 
 /// A STEP real with up to six decimals.
 fn real(v: f64) -> String {
     fixed((if v.is_finite() { v } else { 0.0 } * 1e6).round() as i64, 6)
+}
+
+/// Under which the reader of an IFC file notes the latitude and longitude of its site.
+const SITE_PLACE: &str = "Site latitude, longitude";
+
+/// Degrees as IFC gives a latitude: whole degrees, minutes, seconds and millionths of a second,
+/// all of one sign.
+fn plane_angle(degrees: f64) -> String {
+    let sign = if degrees < 0.0 { -1 } else { 1 };
+    let all = (degrees.abs() * 3600.0 * 1e6).round() as i64;
+    let (seconds, millionths) = (all / 1_000_000, all % 1_000_000);
+    format!("({},{},{},{})", sign * (seconds / 3600), sign * (seconds / 60 % 60), sign * (seconds % 60), sign * millionths)
 }
 
 /// A part of a direction as a STEP real, to twelve decimals: with fewer, a wall of a hundred
