@@ -171,7 +171,7 @@ pub impl App {
                 // no room for the scene with this file in it: it is left out, as one that does not
                 // read, where the copy would end the program
                 if self.adding_model && self.replacing.is_none() {
-                    if let Some(short) = crate::memory::shortage(self.scene_bytes_with(&model)) {
+                    if let Some(short) = suite_domain::memory::shortage(self.scene_bytes_with(&model)) {
                         let why = loaders::no_room(&model.file_name(), short);
                         return self.handle(Message::Loaded(Err(why)));
                     }
