@@ -291,6 +291,8 @@ pub struct Modeller {
     pub type_select: Option<String>,
     /// The sketch of a floor outline, open (see `sketch`).
     pub sketch: Option<crate::app::kinds::modeller::sketch::Sketch>,
+    /// What was done in the sketch that is open, to take back.
+    pub sketch_steps: crate::app::kinds::modeller::sketch::SketchSteps,
     /// An unfinished floor outline kept while its project is being inspected.
     pub parked_sketch: Option<crate::app::kinds::modeller::sketch::Sketch>,
     /// Where the next click of the tool would place a point (snapped, scene coordinates), while

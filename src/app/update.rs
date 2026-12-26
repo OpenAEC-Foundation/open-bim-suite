@@ -23,10 +23,15 @@ pub impl App {
         self.look_at_setup();
         self.remember_command(&message);
         let (commands, view) = (self.commands_on(), self.active_plan.clone());
+        let sketch_field = self.sketch_field(&message);
         steps.done("before");
         let task = self.handle(message);
         steps.done("the message");
         self.keep_one_command(commands, view.as_deref());
+        // (a sketch put aside while the project is only looked at keeps its steps)
+        if self.modeller.parked_sketch.is_none() {
+            self.modeller.sketch_steps.keep(self.modeller.sketch.as_ref(), sketch_field);
+        }
         if self.modeller.grid_name_edit.is_some() && (!self.selecting() || !self.grid_surface() || self.picked_grid.is_none() || self.modeller.grid_edit.is_some()) {
             self.modeller.grid_name_edit = None;
         }

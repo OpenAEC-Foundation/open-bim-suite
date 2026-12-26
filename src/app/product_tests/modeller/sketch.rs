@@ -1324,3 +1324,68 @@ fn tr_trims_a_profile_without_switching_to_rectangle_and_starts_plan_trim() {
     }
     assert_eq!(studio.app.modeller.pair_edit.as_ref().unwrap().kind, crate::app::drawn_edit::PairKind::Trim);
 }
+
+#[test]
+fn undo_in_a_sketch_takes_back_what_was_drawn_and_leaves_the_model_under_it() {
+    let (mut app, id) = floor();
+    let _ = app.update(Message::EditProfile);
+    let lines = |app: &App| app.modeller.sketch.as_ref().expect("the sketch stays open").segments.clone();
+    let before = lines(&app);
+    assert!(!app.can_undo(), "nothing is drawn in it yet");
+    // Undo with nothing drawn does not take the floor away from under its sketch
+    let _ = app.update(Message::Undo);
+    assert!(app.modeller.model.get(id).is_some() && lines(&app) == before);
+    // a rectangle is one step, and so is a line that goes
+    type_keys(&mut app, "rc");
+    click(&mut app, 1.0, 1.0);
+    click(&mut app, 2.0, 2.0);
+    let drawn = lines(&app);
+    assert_eq!(drawn.len(), 8);
+    let _ = app.update(Message::Escape);
+    click(&mut app, 4.0, 1.5);
+    let _ = app.update(Message::DeletePicked);
+    assert_eq!(lines(&app).len(), 7);
+    let _ = app.update(Message::Undo);
+    assert_eq!(lines(&app), drawn);
+    let sketch = app.modeller.sketch.as_ref().unwrap();
+    assert!(sketch.tool == SketchTool::Pick && sketch.first.is_none() && sketch.chosen().is_empty());
+    let _ = app.update(Message::Undo);
+    assert_eq!(lines(&app), before);
+    assert!(!app.can_undo() && app.can_redo());
+    let _ = app.update(Message::Redo);
+    assert_eq!(lines(&app), drawn);
+    // a move is one step, however it went
+    let _ = app.update(Message::Edit(EditEvent::Press { index: 0, add: false }));
+    let _ = app.update(Message::Edit(EditEvent::Release));
+    for c in "gy-0.58".chars() { let _ = app.update(Message::EditKey(c)); }
+    assert!(!app.can_undo(), "not while it is under way");
+    let _ = app.update(Message::MeasureFinish);
+    assert!(lines(&app) != drawn && !app.can_redo());
+    let _ = app.update(Message::Undo);
+    assert_eq!(lines(&app), drawn);
+    // finished it is one step of the model, as before
+    let _ = app.update(Message::EditMode);
+    assert!(app.modeller.sketch.is_none());
+    assert_eq!(slab_of(&app, id).1.len(), 1);
+    let _ = app.update(Message::Undo);
+    assert_eq!(slab_of(&app, id).1.len(), 0);
+}
+
+#[test]
+fn undo_in_a_chain_of_lines_goes_on_from_the_point_before() {
+    let mut app = new_floor();
+    for (x, y) in [(0.0, 0.0), (6.0, 0.0), (6.0, 2.0)] {
+        click(&mut app, x, y);
+    }
+    let _ = app.update(Message::Undo);
+    let sketch = app.modeller.sketch.as_ref().unwrap();
+    assert!(near(&sketch.segments, &[seg((0.0, 0.0), (6.0, 0.0))]), "{:?}", sketch.segments);
+    assert!(sketch.first.is_some_and(|p| p.distance(DVec2::new(6.0, 0.0)) < 1e-6), "{:?}", sketch.first);
+    click(&mut app, 6.0, 3.0);
+    assert!(near(&app.modeller.sketch.as_ref().unwrap().segments, &[seg((0.0, 0.0), (6.0, 0.0)), seg((6.0, 0.0), (6.0, 3.0))]));
+    // back to nothing: no line is under way from a point that is gone
+    let _ = app.update(Message::Undo);
+    let _ = app.update(Message::Undo);
+    let sketch = app.modeller.sketch.as_ref().unwrap();
+    assert!(sketch.segments.is_empty() && sketch.first.is_none());
+}

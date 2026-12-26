@@ -241,6 +241,18 @@ impl App {
         self.modeller.edit.as_ref().is_some_and(|e| e.grab.is_some()) || self.modeller.grab.is_some() || self.modeller.grid_drag.is_some() || self.modeller.grid_edit.is_some()
     }
 
+    /// The field of the open sketch `message` types into.
+    pub fn sketch_field(&self, message: &Message) -> Option<crate::app::kinds::modeller::sketch::SketchField> {
+        use crate::app::kinds::modeller::sketch::SurfaceAction;
+        let sketch = self.modeller.sketch.as_ref()?;
+        let field = match message {
+            Message::SurfaceEdit(SurfaceAction::Value(field, _)) => *field,
+            Message::SketchSlope(_) => usize::MAX,
+            _ => return None,
+        };
+        Some((field, sketch.picked, sketch.active()))
+    }
+
     /// After any message: when the modelled elements, the library or the drawing standard
     /// changed, the project as it was goes into the history, as one step to take back.
     pub fn keep_model_history(&mut self) {
@@ -445,6 +457,7 @@ impl App {
     }
 
     pub fn can_undo(&self) -> bool {
+        if let Some(sketch) = &self.modeller.sketch { return self.modeller.sketch_steps.can_undo(sketch); }
         let view = self.history.can_undo();
         let model = self.modeller.history.can_undo();
         if self.annotates { return view || model; }
@@ -452,6 +465,7 @@ impl App {
     }
 
     pub fn can_redo(&self) -> bool {
+        if let Some(sketch) = &self.modeller.sketch { return self.modeller.sketch_steps.can_redo(sketch); }
         let view = self.history.can_redo();
         let model = self.modeller.history.can_redo();
         if self.annotates { return view || model; }
@@ -616,6 +630,8 @@ impl App {
 
     /// Takes back the last step.
     pub fn undo_step(&mut self) {
+        // while a sketch is open its own steps are taken back, not those of the model under it
+        if let Some(sketch) = &mut self.modeller.sketch { return self.modeller.sketch_steps.undo(sketch); }
         // a move under way is dropped first: the model is then as its last step left it
         if self.moving() || !self.can_undo() { return; }
         match Self::next_step(&mut self.undo_trail, self.history.can_undo(), self.modeller.history.can_undo()) {
@@ -637,6 +653,7 @@ impl App {
 
     /// Makes the step taken back last again.
     pub fn redo_step(&mut self) {
+        if let Some(sketch) = &mut self.modeller.sketch { return self.modeller.sketch_steps.redo(sketch); }
         if self.moving() || !self.can_redo() { return; }
         match Self::next_step(&mut self.redo_trail, self.history.can_redo(), self.modeller.history.can_redo()) {
             Some(true) => {
