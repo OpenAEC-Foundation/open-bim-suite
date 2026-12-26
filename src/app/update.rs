@@ -686,6 +686,7 @@ pub impl App {
                     self.switch_layers(&layers, v);
                 }
             }
+            Message::ClassShown(class, v) => self.switch_layers(&self.class_layers(&class), v),
             Message::LayerFilter(f) => self.layer_filter = f,
             Message::SideTab(tab) => {
                 self.side_tab = tab;
@@ -1985,6 +1986,7 @@ fn changes_visibility(message: &Message) -> bool {
         Message::Layer(..)
             | Message::AllLayers(_)
             | Message::LayerGroup(..)
+            | Message::ClassShown(..)
             | Message::ModelVisible(..)
             | Message::HideSelection
             | Message::IsolateSelection
