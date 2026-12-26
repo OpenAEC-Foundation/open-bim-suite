@@ -501,7 +501,7 @@ fn mirror_makes_a_copy_across_the_axis_that_keeps_its_sides_and_its_openings() {
 fn a_connector_on_the_end_of_a_channel_stays_at_that_end_when_it_is_mirrored_or_flipped() {
     use bim_core::ProfileDef;
     let (mut app, _) = a_wall();
-    let channel = Shape::Linear(LinearDef { start: DVec3::new(0.0, 0.0, 3.0), end: DVec3::new(6.0, 0.0, 3.0), profile: ProfileDef::steel("UNP 200").unwrap(), roll: 0.0, role: Default::default() });
+    let channel = Shape::Linear(LinearDef { start: DVec3::new(0.0, 0.0, 3.0), end: DVec3::new(6.0, 0.0, 3.0), profile: ProfileDef::steel("UPN 200").unwrap(), roll: 0.0, role: Default::default() });
     let id = app.add_element("Channel", None, channel).unwrap();
     let stiffeners = bim_library::joint::entry("steel.stiffener.one").unwrap().joint;
     app.modeller.model.connect_with(&[id], &stiffeners, "Stiffeners").unwrap();
