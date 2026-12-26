@@ -8,7 +8,7 @@ use crate::selection::Pickable;
 use crate::theme::Palette;
 use bim_core::{Connector, Element, ElementId, Shape};
 use iced::widget::{button, text, Column};
-use openaec_ui::design::{a11y};
+use openaec_ui::design::a11y;
 use openaec_ui::Language;
 
 use super::{vertical_run, ModelTool};
