@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use suite_app::document::{uuid, Document};
 use suite_app::export::IfcSchema;
+use suite_app::loaders::ifc_facts::{Facet, IfcFacts};
 use suite_app::loaders::{load_with, Progress, Source};
 use suite_app::model::Model;
 
@@ -73,8 +74,23 @@ fn props(model: &Model, id: u64) -> BTreeMap<String, String> {
     model.element_props(id).into_iter().collect()
 }
 
-/// The elements of a model that are bodies, by the name that says which each is.
-fn told(model: &Model) -> BTreeMap<String, Told> {
+/// What the file says of record `id` itself: its class and its name.
+fn record(facts: &IfcFacts, id: u64) -> BTreeMap<String, String> {
+    facts.of(id as u32).into_iter().filter(|f| f.facet == Facet::Attributes).flat_map(|f| f.rows).collect()
+}
+
+/// The element that prefab unit `id` of a file is a part of. A framed wall is written as its units:
+/// they have its body, the wall itself (written before them) has none.
+fn whole(facts: &IfcFacts, id: u64) -> u64 {
+    let (class, name) = facts.of(id as u32).into_iter().find(|f| f.facet == Facet::PartOf).and_then(|f| f.rows.into_iter().next()).expect("a unit is part of something");
+    (1..id).rev().find(|k| Some(&*class) == record(facts, *k).get("Class").map(String::as_str) && Some(&*name) == record(facts, *k).get("Name").map(String::as_str)).expect("what it is part of")
+}
+
+/// The elements of a model that are bodies, by the name that says which each is. `wholes`: the
+/// prefab units of a file as the element they make.
+fn told(model: &Model, wholes: bool) -> BTreeMap<String, Told> {
+    let facts = model.project.facts.as_ref();
+    let mut whole_of: BTreeMap<u64, u64> = BTreeMap::new();
     let mut corners: BTreeMap<u64, Vec<[DVec3; 3]>> = BTreeMap::new();
     for layer in &model.layers {
         // (the bars in a beam are beside it, not of its body)
@@ -83,17 +99,20 @@ fn told(model: &Model) -> BTreeMap<String, Told> {
         }
         let at = |i: u32| DVec3::from_array(std::array::from_fn(|k| layer.positions[3 * i as usize + k] as f64));
         for (id, first, count) in &layer.elements {
-            corners.entry(*id).or_default().extend(layer.indices[*first as usize..(first + count) as usize].chunks_exact(3).map(|t| [at(t[0]), at(t[1]), at(t[2])]));
+            let of = *whole_of.entry(*id).or_insert_with(|| match facts {
+                Some(facts) if wholes && props(model, *id).get("IfcType").is_some_and(|c| c == "IfcElementAssembly") => whole(facts, *id),
+                _ => *id,
+            });
+            corners.entry(of).or_default().extend(layer.indices[*first as usize..(first + count) as usize].chunks_exact(3).map(|t| [at(t[0]), at(t[1]), at(t[2])]));
         }
     }
     let anchor = model.origins.first().and_then(|o| o.anchor).unwrap_or_default();
     let mut out = BTreeMap::new();
     let mut numbers: BTreeMap<String, usize> = BTreeMap::new();
     for (id, triangles) in corners {
-        let props = props(model, id);
+        let props = facts.map_or_else(|| props(model, id), |f| record(f, id));
         let get = |k: &str| props.get(k).cloned().unwrap_or_default();
-        let read = model.project.facts.as_ref();
-        let class = if read.is_some() { get("IfcType") } else { get("class") };
+        let class = if facts.is_some() { get("Class") } else { get("class") };
         if class == "IfcOpeningElement" || class == "IfcReinforcingBar" {
             continue;
         }
@@ -104,9 +123,9 @@ fn told(model: &Model) -> BTreeMap<String, Told> {
             hi = hi.max(*corner);
         }
         let volume = triangles.iter().map(|[a, b, c]| (*a - lo).dot((*b - lo).cross(*c - lo))).sum::<f64>() / 6.0;
-        let (of_type, storey) = match read {
+        let (of_type, storey) = match facts {
             Some(facts) => {
-                let ty = facts.of(id as u32).into_iter().find(|f| f.facet == suite_app::loaders::ifc_facts::Facet::Type);
+                let ty = facts.of(id as u32).into_iter().find(|f| f.facet == Facet::Type);
                 (ty.and_then(|t| t.rows.into_iter().find(|(k, _)| k == "Name")).map(|(_, v)| v).unwrap_or_default(), facts.storey_of(id as u32).unwrap_or_default())
             }
             None => {
@@ -151,7 +170,7 @@ fn a_building_of_everything_is_read_back_from_ifc_as_it_was_made() {
     made.project.levels = vec![("Ground floor".into(), 0.0), ("First floor".into(), 3.0)];
     made.project.types = bim_library::ifcx::nodes(&library);
     made.project.authored_paths = kernel.iter().map(|e| (e.id.0, uuid(&format!("node/{}", e.id.0)))).collect();
-    let was = told(&made);
+    let was = told(&made, false);
     assert!(was.len() > 40, "{}", was.len());
 
     let read = |bytes: Vec<u8>| load_with(&Source::Bytes { name: "everything.ifc".into(), data: Arc::new(bytes) }, &Progress::default()).expect("the file is read");
@@ -172,12 +191,12 @@ fn a_building_of_everything_is_read_back_from_ifc_as_it_was_made() {
             assert_eq!(text.matches(&format!(",.{kind}.);")).count(), 1, "{kind}");
         }
         let back = read(bytes.clone());
-        compare(&was, &told(&back), schema.label());
+        compare(&was, &told(&back, true), schema.label());
 
         // written again from what was read it is the same building, by the same ids
         let again = suite_app::export::to_bytes_schema(&back, &Document::from_model(&back), "again.ifc", schema).expect("it is written again");
         let twice = read(again.clone());
-        compare(&told(&back), &told(&twice), "read, written and read again");
+        compare(&told(&back, false), &told(&twice, false), "read, written and read again");
         assert_eq!(global_ids(&back), global_ids(&twice));
         assert!(!String::from_utf8_lossy(&again).contains("=IFCBUILDINGELEMENTPROXY("), "everything has a class");
 
