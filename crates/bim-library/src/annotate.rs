@@ -304,10 +304,11 @@ impl Filter {
 
 impl LabelType {
     /// The text of a label of this type on `element`: its fields that have something to say,
-    /// with the separator between them. A fixed text stands against the field after it.
+    /// with the separator between them. A fixed text stands against the field after it, and says
+    /// nothing when that has nothing to say; a label of fixed texts alone is those.
     pub fn text(&self, element: &Described) -> String {
         let mut out = String::new();
-        let mut glue = false;
+        let mut fixed = String::new();
         for field in &self.fields {
             let value = match field {
                 LabelField::Name => Some(element.name.as_str()).filter(|v| !v.is_empty()).map(str::to_string),
@@ -322,23 +323,21 @@ impl LabelType {
                 LabelField::TopOfSteel => element.prop("TopOfSteel").map(str::to_string),
                 LabelField::Grade => element.prop("Grade").map(str::to_string),
                 LabelField::Property(key) => element.prop(key).map(str::to_string),
-                LabelField::Text(text) => Some(text.clone()),
+                LabelField::Text(text) => {
+                    fixed.push_str(text);
+                    continue;
+                }
             };
+            let before = std::mem::take(&mut fixed);
             let Some(value) = value else { continue };
-            if !out.is_empty() && !glue {
+            if !out.is_empty() {
                 out.push_str(&self.separator);
             }
+            out.push_str(&before);
             out.push_str(&value);
-            glue = matches!(field, LabelField::Text(_));
         }
-        // (a fixed text with nothing after it says nothing)
-        if glue && self.fields.iter().all(|f| matches!(f, LabelField::Text(_))) {
-            return out;
-        }
-        if glue {
-            let fixed = self.fields.iter().rev().find_map(|f| if let LabelField::Text(t) = f { Some(t.len()) } else { None }).unwrap_or(0);
-            out.truncate(out.len() - fixed);
-            return out.trim_end_matches(self.separator.as_str()).to_string();
+        if self.fields.iter().all(|f| matches!(f, LabelField::Text(_))) {
+            return fixed;
         }
         out
     }
@@ -630,7 +629,14 @@ mod tests {
         let slab = set("structural-plan-100").label("slab").unwrap().clone();
         let floor = Described { class: "IfcSlab".into(), type_name: "Kanaalplaat 200".into(), code: "23".into(), props: vec![("Thickness".into(), "0.200 m".into())], ..Described::default() };
         assert_eq!(slab.text(&floor), "Kanaalplaat 200 d=200");
-        assert_eq!(slab.text(&Described { props: Vec::new(), ..floor }), "Kanaalplaat 200");
+        assert_eq!(slab.text(&Described { props: Vec::new(), ..floor.clone() }), "Kanaalplaat 200");
+        // also when a field with something to say comes later: "d=" is not said of the length
+        let text = |t: &str| LabelField::Text(t.into());
+        let more = LabelType { fields: vec![LabelField::Type, text("d="), LabelField::Thickness, text("l="), LabelField::Length], ..slab.clone() };
+        let long = Described { props: vec![("Length".into(), "4.000 m".into())], ..floor.clone() };
+        assert_eq!((more.text(&long).as_str(), more.text(&floor).as_str()), ("Kanaalplaat 200 l=4000", "Kanaalplaat 200 d=200"));
+        // a label of fixed texts alone is those
+        assert_eq!(LabelType { fields: vec![text("see "), text("details")], ..slab }.text(&floor), "see details");
     }
 
     #[test]
