@@ -203,10 +203,11 @@ fn of_definition(e: &Element, body: &[&Part]) -> Result<Option<Vec<(Option<Strin
 
 /// The volume of `e` (m³), `parts` being what it evaluates to: what is round in it measured on
 /// its true curves. The same as [`volume`] of its exact [`parts`], without making a solid of
-/// every bar and of every flat body, whose volume is known.
+/// every bar and of every flat body, whose volume is known. The insulation round a run is no part
+/// of the run and is not counted.
 pub fn volume_of(e: &Element, parts: &[Part]) -> f64 {
     let flat = |of: &[&Part]| of.iter().map(|p| p.solid.volume()).sum::<f64>();
-    let (body, bars): (Vec<&Part>, Vec<&Part>) = parts.iter().partition(|p| p.class != crate::reinforcement::BAR_CLASS);
+    let (body, bars): (Vec<&Part>, Vec<&Part>) = parts.iter().filter(|p| !e.is_insulation(p)).partition(|p| p.class != crate::reinforcement::BAR_CLASS);
     let curved = has_curves(e).then(|| of_definition(e, &body).ok()).flatten().flatten();
     flat(&bars) + curved.map_or_else(|| flat(&body), |breps| breps.iter().map(|(_, b)| springrep::measure::volume(b)).sum::<f64>() / (MM * MM * MM))
 }
@@ -216,7 +217,7 @@ pub fn volume_of(e: &Element, parts: &[Part]) -> f64 {
 pub fn parts(model: &Model, id: ElementId) -> Result<Vec<ExactPart>, Refusal> {
     let e = model.get(id).ok_or(Refusal::Missing)?;
     let planar = model.evaluate(id)?;
-    let (body, rest): (Vec<&Part>, Vec<&Part>) = planar.iter().partition(|p| p.class != crate::reinforcement::BAR_CLASS);
+    let (body, rest): (Vec<&Part>, Vec<&Part>) = planar.iter().partition(|p| p.class != crate::reinforcement::BAR_CLASS && !e.is_insulation(p));
     let sewn = |p: &Part| Ok(ExactPart { class: p.class, material: p.material.clone(), brep: from_solid(&p.solid)?, curved: false });
     let mut out = Vec::new();
     let made = of_definition(e, &body)?;

@@ -801,6 +801,8 @@ pub enum Message {
     /// The service picked for the selected run in its properties: the runs and fittings connected
     /// to it in the same service take it too.
     NetworkService(Option<bim_core::Service>),
+    /// The runs selected get the insulation of this type of the library round them, or none.
+    InsulateRuns(Option<String>),
     /// The selected pile is locked to its zone (it takes the zone's values and follows them), or not.
     PileLock(bool),
     /// The piles selected are assigned to the driving zone selected with them.

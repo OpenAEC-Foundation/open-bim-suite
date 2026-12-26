@@ -22,12 +22,15 @@ mod connectors;
 pub(crate) mod counted;
 mod following;
 mod held;
+mod insulation;
 mod nodes;
 mod places;
 mod ports;
 mod store;
 pub(crate) use places::Kind;
 use places::{Lists, Places};
+pub use insulation::Insulation;
+pub(crate) use ports::meeting;
 pub use ports::{ServicePort, ServicePorts};
 
 /// A door or window stands in a wall when its foot lies within the wall and this far beside it (metres).
@@ -692,43 +695,9 @@ impl Model {
             _ => None,
         });
         let counts = |k: LinearKind| anchor.map_or(k.is_service(), |a| a.runs_with(k));
-        let runs: Vec<(ElementId, LinearDef, LinearKind, Option<crate::element::Service>)> =
-            self.iter().filter_map(|e| Some((e.id, self.member(e.id).ok()?, e.linear_kind().filter(|k| counts(*k))?, e.service))).collect();
-        let is_run = |id: &ElementId| runs.iter().any(|(r, ..)| r == id);
-        // what touches what
-        let mut links: Vec<(ElementId, ElementId)> = Vec::new();
-        for (k, (a, la, ka, sa)) in runs.iter().enumerate() {
-            for (b, lb, kb, sb) in &runs[k + 1..] {
-                let meet = |l: &LinearDef, o: &LinearDef| [l.start, l.end].into_iter().any(|q| join::to_segment(q, o.start, o.end) < TOUCH);
-                if ka.runs_with(*kb) && serves(*sa, *sb) && (meet(la, lb) || meet(lb, la)) {
-                    links.push((*a, *b));
-                }
-            }
-        }
-        for e in self.iter() {
-            match &e.shape {
-                Shape::Connection(c) if is_run(&c.primary) && is_run(&c.secondary) => links.extend(c.members().map(|member| (e.id,member))),
-                Shape::Point(_) if anchor.is_none_or(LinearKind::is_service) => links.extend(self.connectors(e.id).into_iter().filter_map(|(_, run)| Some((e.id, run?)))),
-                _ => {}
-            }
-        }
-        if !links.iter().any(|(a, b)| *a == id || *b == id) {
-            return if is_run(&id) { vec![id] } else { Vec::new() };
-        }
-        let mut found = vec![id];
-        let mut next = 0;
-        while next < found.len() {
-            let at = found[next];
-            next += 1;
-            for (a, b) in &links {
-                let other = if *a == at { *b } else if *b == at { *a } else { continue };
-                if !found.contains(&other) {
-                    found.push(other);
-                }
-            }
-        }
-        found.sort();
-        found
+        let found = self.links(counts, anchor.is_none_or(LinearKind::is_service)).connected(id);
+        let is_run = self.kind_of(id).is_some_and(counts);
+        if found.len() < 2 && !is_run { Vec::new() } else { found }
     }
 
     /// Keeps the joins of linear elements up to date, as a model is drawn and changed:
@@ -1092,7 +1061,9 @@ impl Model {
             }
             // its own parts (plates, bolts), from the frame of tile (0, 0) to its own
             let Ok((_, result)) = made.as_ref() else { return Ok(Vec::new()) };
-            return Ok(self.parts_of_join(element, &result.parts));
+            let mut parts = self.parts_of_join(element, &result.parts);
+            parts.extend(self.insulation_parts(element));
+            return Ok(parts);
         }
         let mut parts = self.body(element)?;
         // the cuts made in it, in id order; a cut that cannot be made leaves it as it is
@@ -1164,6 +1135,7 @@ impl Model {
                 parts.extend(bars.into_iter().map(|(_, solid)| Part { class: crate::reinforcement::BAR_CLASS, tile: element.tile, solid, material: Some(crate::reinforcement::BAR_MATERIAL.into()) }));
             }
         }
+        parts.extend(self.insulation_parts(element));
         if let (Some(nets), Shape::Planar(p)) = (element.plate_bars(), &element.shape) {
             // (those of a floor stop at the openings in it)
             let holed = self.slab_with_voids(element);

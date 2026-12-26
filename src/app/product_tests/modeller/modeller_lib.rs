@@ -656,6 +656,17 @@ fn a_duct_takes_the_smallest_size_of_its_type_for_the_speed_typed() {
     let _ = app.update(Message::SizeRuns);
     let was = state(&app);
     assert!(was.1 <= 1.0, "{was:?}");
+    // what it loses to friction follows from that speed, the wall of its type and air
+    let e = app.modeller.model.get(duct).unwrap().clone();
+    let friction = |e: &bim_core::Element| app.friction_in(e);
+    let by_hand = {
+        let (d, re) = (2.0 * (was.0 / std::f64::consts::PI).sqrt(), was.1 * 2.0 * (was.0 / std::f64::consts::PI).sqrt() / 15.1e-6);
+        // (an explicit approximation of the same friction factor)
+        let factor = 0.25 / (0.15e-3 / (3.7 * d) + 5.74 / re.powf(0.9)).log10().powi(2);
+        factor / d * 1.2 * was.1 * was.1 / 2.0
+    };
+    assert!((friction(&e).unwrap() / by_hand - 1.0).abs() < 0.03, "{:?} {by_hand}", friction(&e));
+    assert_eq!(friction(&bim_core::Element { service_type: None, ..e }), None);
     for (typed, limit) in [("4", 4.0), ("2.5", 2.5)] {
         let _ = app.update(Message::ElementField(ElementField::SpeedLimit, typed.into()));
         let _ = app.update(Message::SizeRuns);

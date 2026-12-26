@@ -74,7 +74,7 @@ pub use element::{Phased, JoinRules, Make, Connector, Fixity, BaseKind, BayPanel
 pub use kind_data::{BarInfo, LinearData, PileInfo};
 pub use joins::{WallFinish, WallJoint, WallJointAt};
 pub use mesh::Mesh;
-pub use model::{is_block, Model, Part, ServicePort, ServicePorts};
+pub use model::{is_block, Insulation, Model, Part, ServicePort, ServicePorts};
 pub use nap::LevelBasis;
 pub use profile::{Profile, ProfileDef};
 pub use solid::{Axes, Plane, Solid};

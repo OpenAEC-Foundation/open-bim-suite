@@ -4,13 +4,22 @@
 use super::*;
 use crate::frame_joints::{self, Section};
 
+impl Element {
+    /// Whether a mirror turns it end for end, to keep what stands out at its left at its left: a
+    /// member that does not stand, with a left and a right side.
+    pub fn ends_swap(&self) -> bool {
+        matches!(&self.shape, Shape::Linear(l) if (l.end - l.start).truncate().length() >= 1e-9 && l.profile.sided())
+    }
+}
+
 impl Model {
     /// Copies the connections whose members were all copied: `copies` are pairs of an element and
     /// its copy, already in the model. A connection keeps its kind, its sizes, its order and its
     /// stiffness, so a frame copied with its plates and bolts has them again and not the plain
-    /// joins of members that meet. Of a `mirrored` copy the fittings of services are left out: one
-    /// may be of one hand, and it is found again where its runs meet. One that cannot be made
-    /// between the copies is left out as well. Pairs of each connection and its copy.
+    /// joins of members that meet, and a run that was capped is not open. Of a `mirrored` copy a
+    /// run may be turned end for end: it is closed at its other end, and a branch leans the other
+    /// way along it. One that cannot be made between the copies is left out. Pairs of each
+    /// connection and its copy.
     pub fn connections_copied(&mut self, copies: &[(ElementId, ElementId)], mirrored: bool) -> Vec<(ElementId, ElementId)> {
         let of: std::collections::HashMap<ElementId, ElementId> = copies.iter().copied().collect();
         let copied: std::collections::HashSet<ElementId> = copies.iter().flat_map(|(from, _)| self.connections_of(*from)).map(|e| e.id).filter(|id| !of.contains_key(id)).collect();
@@ -20,12 +29,17 @@ impl Model {
         for id in copied {
             let Some(e) = self.get(id) else { continue };
             let Shape::Connection(c) = &e.shape else { continue };
-            if mirrored && c.kind.is_fitting() {
-                continue;
-            }
             let Some(members) = c.members().map(|m| of.get(&m).copied()).collect::<Option<Vec<ElementId>>>() else { continue };
+            let mut kind = c.kind.clone();
+            if mirrored && self.get(c.primary).is_some_and(Element::ends_swap) {
+                match &mut kind {
+                    ConnectionKind::Cap(cap) => cap.at_end ^= true,
+                    ConnectionKind::Tee(tee) => tee.turned ^= true,
+                    _ => {}
+                }
+            }
             let mut twin = e.clone();
-            twin.shape = Shape::Connection(ConnectionDef { primary: members[0], secondary: members[1], others: members[2..].to_vec(), ..c.clone() });
+            twin.shape = Shape::Connection(ConnectionDef { kind, primary: members[0], secondary: members[1], others: members[2..].to_vec(), ..c.clone() });
             twin.source = None;
             // on the level of its members where it was on that
             let level = |id: ElementId| self.get(id).and_then(|m| m.level.clone());

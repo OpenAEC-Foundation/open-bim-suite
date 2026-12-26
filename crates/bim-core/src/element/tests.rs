@@ -415,6 +415,34 @@ fn an_element_lives_in_the_tile_of_its_placement() {
 }
 
 #[test]
+fn an_element_moved_keeps_everything_that_is_said_of_it() {
+    let grid = TileGrid::default();
+    let at = |x: f64| Shape::Point(PointDef { at: DVec3::new(x, 0.0, 2.6), rotation: 0.0, size: DVec3::ONE, opening: None, mirrored: false, role: PointRole::AirTerminal });
+    let mut e = Element::in_project(&grid, "Grille", Some("1".into()), at(1.0));
+    e.flow = Some(75.0);
+    e.service = Some(Service::SupplyAir);
+    e.object_type = Some("grille".into());
+    e.mark = Some("G1".into());
+    // all but its shape and its tile is as it was, also far away in another tile
+    let moved = e.reshaped(&grid, at(2500.0));
+    assert_ne!(moved.tile, e.tile);
+    assert_eq!(moved.shape_in_project(&grid), at(2500.0));
+    assert_eq!(Element { tile: e.tile, shape: e.shape.clone(), ..moved }, e);
+}
+
+#[test]
+fn a_mirrored_appliance_has_its_connectors_at_the_other_side() {
+    let radiator = PointDef { at: DVec3::ZERO, rotation: 0.0, size: DVec3::new(1.0, 0.1, 0.6), opening: None, mirrored: true, role: PointRole::Radiator };
+    let c = radiator.connectors();
+    // the supply, at the left of one that is not mirrored
+    assert_eq!(c[0].service, Some(Service::HeatingSupply));
+    assert!((c[0].at - DVec3::new(0.5, 0.0, 0.06)).length() < 1e-9 && (c[0].out - DVec3::X).length() < 1e-9, "{c:?}");
+    // the back stays the back
+    let basin = PointDef { role: PointRole::Sanitary, ..radiator };
+    assert!(basin.connectors().iter().all(|c| (c.out - DVec3::Y).length() < 1e-9));
+}
+
+#[test]
 fn definitions_round_trip_through_json_exactly() {
     let grid = TileGrid::default();
     let shape = Shape::Planar(PlanarDef {

@@ -239,6 +239,65 @@ impl Model {
         Some(Element { shape: Shape::Connection(rest), ..element.clone() })
     }
 
+    /// Makes linear element `id` two: it stops at `before`, and a new one like it, named `name`,
+    /// goes on from `after` to where it ended (both points on its axis). What was joined to it
+    /// past the cut is joined to the new one. Nothing that it meets moves: that is what sets this
+    /// apart from giving it another end. Gives the new one; the model stays as it was when it is
+    /// refused.
+    pub fn part_in_two(&mut self, id: ElementId, before: DVec3, after: DVec3, name: &str) -> Result<ElementId, Refusal> {
+        let e = self.get(id).cloned().ok_or(Refusal::Missing)?;
+        let Shape::Linear(line) = e.shape_in_project(&self.grid) else { return Err(Refusal::NotLinear) };
+        let cut = station(&line, (before + after) / 2.0);
+        let mut next = self.clone();
+        let mut beyond = e.reshaped(&self.grid, Shape::Linear(LinearDef { start: after, ..line.clone() }));
+        (beyond.name, beyond.source) = (name.to_string(), None);
+        beyond.reinforcement_areas.clear();
+        let beyond = next.add(beyond)?;
+        let joints: Vec<ElementId> = next.connections_of(id).map(|j| j.id).collect();
+        for joint in joints {
+            let Some(mut joint) = next.get(joint).cloned() else { continue };
+            // (two runs beside each other share no point: the end nearest to the other)
+            let aside = |c: &ConnectionDef| {
+                let other = next.member(c.members().find(|m| *m != id)?).ok()?;
+                matches!(c.kind, ConnectionKind::Transition(_)).then(|| ends(&line)[branch_end(&other, &line)])
+            };
+            let Shape::Connection(c) = &mut joint.shape else { continue };
+            if !next.join_node(joint.id).or_else(|| aside(c)).is_some_and(|at| station(&line, at) > cut) {
+                continue;
+            }
+            for member in [&mut c.primary, &mut c.secondary].into_iter().chain(c.others.iter_mut()).filter(|m| **m == id) {
+                *member = beyond;
+            }
+            next.insert(joint);
+        }
+        next.insert(e.reshaped(&self.grid, Shape::Linear(LinearDef { end: before, ..line })));
+        // a cut is of the part that is there, or of both when it is made where they meet
+        let cuts: Vec<Element> = next.connections_of(id).filter(|j| matches!(&j.shape, Shape::Connection(c) if c.kind == ConnectionKind::Cut)).cloned().collect();
+        for mut joint in cuts {
+            let Shape::Connection(c) = &mut joint.shape else { continue };
+            let kept = next.check_connection(c).is_ok();
+            for member in [&mut c.primary, &mut c.secondary].into_iter().filter(|m| **m == id) {
+                *member = beyond;
+            }
+            if next.check_connection(c).is_err() {
+                continue;
+            }
+            if kept {
+                joint.name = next.free_name(&joint.name, 2);
+                next.add(joint)?;
+            } else {
+                next.insert(joint);
+            }
+        }
+        for part in [id, beyond] {
+            if next.evaluate(part)?.is_empty() {
+                return Err(Refusal::TooShortForFitting);
+            }
+        }
+        *self = next;
+        Ok(beyond)
+    }
+
     /// The handle, G and Move all address the same node in project space.
     pub fn movable_node(&self, id: ElementId) -> Option<DVec3> {
         let Shape::Connection(c) = &self.get(id)?.shape else {
@@ -258,6 +317,9 @@ impl Model {
             }
         }
         let main = self.member(c.primary).ok()?;
+        if let ConnectionKind::Cap(cap) = &c.kind {
+            return Some(ends(&main)[usize::from(cap.at_end)]);
+        }
         let branch = self.member(c.secondary).ok()?;
         let q = ends(&branch)[branch_end(&main, &branch)];
         Some(main.start.lerp(main.end, station(&main, q)))
@@ -430,7 +492,8 @@ impl Model {
             };
             let mut motion = requested.get(&joint).copied();
             let mut branches = Vec::new();
-            for id in c.members().skip(1) {
+            // (a cap is of its run alone, which has no branch then)
+            for id in c.members().skip(1).filter(|id| *id != c.primary) {
                 let l = self.member(id)?;
                 let k = branch_end(&main, &l);
                 branches.push((id, k));

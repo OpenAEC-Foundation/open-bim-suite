@@ -235,6 +235,14 @@ pub fn transformed(shape: &Shape, map: &Map) -> Option<Shape> {
         Shape::Point(p) => {
             p.at = map.point(p.at);
             p.rotation = map.direction(p.rotation);
+            // what is mirrored keeps its front and its back: its width runs the other way and its
+            // left and its right change places (an opening says itself which side is its left, and
+            // what is cast in lies along its own axis)
+            if map.flips() && p.opening != Some(bim_core::OpeningKind::Void) && p.role != bim_core::PointRole::CastIn {
+                let turned = p.rotation + std::f64::consts::PI;
+                p.rotation = turned.sin().atan2(turned.cos());
+                p.mirrored = !p.mirrored;
+            }
         }
         Shape::Linear(l) => {
             let was = l.clone();
@@ -327,15 +335,9 @@ pub fn transformed(shape: &Shape, map: &Map) -> Option<Shape> {
     Some(shape)
 }
 
-/// Whether a mirror turns `e` end for end (see [`transformed`]): a lying member whose profile has
-/// a left and a right side.
-fn ends_swap(e: &bim_core::Element) -> bool {
-    matches!(&e.shape, Shape::Linear(l) if (l.end - l.start).truncate().length() >= 1e-9 && l.profile.sided())
-}
-
 /// The reinforcement of `e` that is counted from its start, once a mirror turned it end for end.
 fn turn_extras(e: &mut bim_core::Element) {
-    if let (true, Shape::Linear(l)) = (ends_swap(e), &e.shape) {
+    if let (true, Shape::Linear(l)) = (e.ends_swap(), &e.shape) {
         let length = l.start.distance(l.end);
         e.extras.iter_mut().for_each(|x| *x = x.turned_end_for_end(length));
     }
@@ -844,6 +846,11 @@ pub impl App {
             _ => return None,
         }
         let before = self.modeller.model.clone();
+        // (of a linear element what is joined past the cut goes with the second part)
+        let line_cut = match &first {
+            Shape::Linear(a) => Some(a.end),
+            _ => None,
+        };
         let mut kept = e.reshaped(&grid, first);
         kept.id = e.id;
         let mut made = e.reshaped(&grid, second);
@@ -852,7 +859,10 @@ pub impl App {
         made.name = self.modeller.model.free_name(base, number);
         made.source = None;
         made.reinforcement_areas.clear();
-        let result = self.modeller.model.replace(kept).and_then(|()| self.modeller.model.add(made));
+        let result = match line_cut {
+            Some(cut) => self.modeller.model.part_in_two(id, cut, cut, &made.name),
+            None => self.modeller.model.replace(kept).and_then(|()| self.modeller.model.add(made)),
+        };
         match result {
             Ok(new) => {
                 self.show_modelled();
@@ -1228,8 +1238,12 @@ pub impl App {
         }
         // how many there are of each class copied: counted once, not for every copy
         let mut numbers: std::collections::HashMap<&'static str, usize> = Default::default();
+        // the runs of the building services and what they end on go together: one after the
+        // other, the first would take the next along before that has its own turn
+        let mut together = Vec::new();
         for id in elements {
             let Some(e) = self.modeller.model.get(id).cloned() else { continue };
+            let served = e.linear_kind().is_some_and(bim_core::LinearKind::is_service) || !e.connectors().is_empty();
             let mut changed = match *map {
                 Map::Spin { about, axis, angle } if tips => {
                     if matches!(e.shape, Shape::Connection(_)) { continue }
@@ -1266,6 +1280,9 @@ pub impl App {
                 changed.source = None;
                 changed.reinforcement_areas.clear();
                 self.modeller.model.add(changed)
+            } else if served {
+                together.push(changed);
+                Ok(e.id)
             } else {
                 changed.id = e.id;
                 self.modeller.model.replace(changed).map(|()| e.id)
@@ -1284,6 +1301,13 @@ pub impl App {
         }
         if done.is_empty() {
             return done;
+        }
+        if !together.is_empty() {
+            if let Err(refusal) = self.modeller.model.edit_connected(together, &[]) {
+                self.modeller.model = before;
+                self.modeller.refusal = Some(refusal);
+                return Vec::new();
+            }
         }
         if copy {
             // the copy of an opening is made for the copy of its door or window, when that came along
@@ -1306,7 +1330,7 @@ pub impl App {
             self.modeller.model.group_origins_follow(&done, |p| map.point(p));
         }
         if map.flips() {
-            let turned: Vec<ElementId> = done.iter().copied().filter(|id| self.modeller.model.get(*id).is_some_and(ends_swap)).collect();
+            let turned: Vec<ElementId> = done.iter().copied().filter(|id| self.modeller.model.get(*id).is_some_and(bim_core::Element::ends_swap)).collect();
             self.modeller.model.connectors_turned(&turned);
         }
         self.modeller.refusal = None;
@@ -1321,7 +1345,8 @@ pub impl App {
 
     /// The members selected whose left and right side differ: those [`Self::flip_members`] flips.
     fn members_to_flip(&self) -> Vec<ElementId> {
-        self.selected_modelled().into_iter().filter(|id| self.modeller.model.get(*id).is_some_and(ends_swap)).collect()
+        // (a cable tray is the same at its left and its right: turned end for end nothing shows)
+        self.selected_modelled().into_iter().filter(|id| self.modeller.model.get(*id).is_some_and(|e| e.ends_swap() && !e.linear_kind().is_some_and(bim_core::LinearKind::is_service))).collect()
     }
 
     /// Flips each selected member about its own axis: what stood out at its left stands out at
@@ -1365,6 +1390,30 @@ pub impl App {
 mod tests {
     use super::*;
     use bim_core::PlanarDef;
+
+    #[test]
+    fn what_stands_mirrored_keeps_its_front_and_changes_its_left_and_right() {
+        use bim_core::{OpeningKind, PointDef, PointRole};
+        let map = Map::Flip { on: DVec2::new(5.0, 1.0), along: DVec2::from_angle(0.7) };
+        // each connector of a basin and of an air handling unit comes where the mirror has it
+        for role in [PointRole::Sanitary, PointRole::AirHandlingUnit, PointRole::Radiator, PointRole::Outlet] {
+            let was = PointDef { at: DVec3::new(2.0, 1.0, 0.0), rotation: 0.4, size: DVec3::new(0.8, 0.5, 0.6), opening: None, mirrored: false, role };
+            let Some(Shape::Point(now)) = transformed(&Shape::Point(was.clone()), &map) else { panic!() };
+            for (a, b) in was.connectors().iter().zip(now.connectors()) {
+                assert!(map.point(a.at).distance(b.at) < 1e-9, "{role:?}: {a:?} {b:?}");
+                assert!((map.plan(DVec2::ZERO) + b.out.truncate()).distance(map.plan(a.out.truncate())) < 1e-9 && a.out.z == b.out.z, "{role:?}");
+                assert_eq!((a.service, a.role), (b.service, b.role));
+            }
+            // twice mirrored it is as it was
+            let Some(Shape::Point(back)) = transformed(&Shape::Point(now), &map) else { panic!() };
+            assert!(back.at.distance(was.at) < 1e-9 && (back.rotation - was.rotation).abs() < 1e-9 && !back.mirrored);
+        }
+        // a door mirrored across the middle of its wall: hung at the other side, it opens to the
+        // same side of the wall
+        let door = PointDef { at: DVec3::ZERO, rotation: 0.0, size: DVec3::new(0.9, 0.04, 2.1), opening: Some(OpeningKind::Door), mirrored: false, role: PointRole::Object };
+        let Some(Shape::Point(hung)) = transformed(&Shape::Point(door), &Map::Flip { on: DVec2::ZERO, along: DVec2::Y }) else { panic!() };
+        assert!(hung.mirrored && hung.rotation.abs() < 1e-9, "{hung:?}");
+    }
 
     #[test]
     fn a_slab_mirrored_keeps_its_way_round() {

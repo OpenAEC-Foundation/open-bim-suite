@@ -826,3 +826,17 @@ fn family_types_are_types_of_their_class() {
     sound(&s);
     sound(&ifc4x3(&revit_model()));
 }
+
+#[test]
+fn a_modelled_cable_carrier_says_whether_it_is_a_tray_a_ladder_or_a_conduit() {
+    let of = |kind: &str| {
+        let props: Vec<(String, String)> = [("class", "IfcCableCarrierSegment"), ("PredefinedType", kind)].map(|(k, v)| (k.to_string(), v.to_string())).to_vec();
+        let who = identity("Model", &Key::Element(1), "", &props, None);
+        (who.class, who.predefined)
+    };
+    for kind in ["CABLETRAYSEGMENT", "CABLELADDERSEGMENT", "CONDUITSEGMENT"] {
+        assert_eq!(of(kind), ("IFCCABLECARRIERSEGMENT", kind));
+    }
+    // no type of the library, or a word of another class
+    assert_eq!([of("").1, of("ROOF").1], ["NOTDEFINED"; 2]);
+}
