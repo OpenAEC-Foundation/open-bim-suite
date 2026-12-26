@@ -1289,7 +1289,7 @@ fn aspects_detail<'a>(p: Palette, l: Language, library: &Library, path: &str) ->
             }
             _ => {
                 for (name, value) in &aspect.properties {
-                    let value = value.as_str().map_or_else(|| value.to_string(), str::to_string);
+                    let value = crate::model::value_text(value);
                     lines = lines.push(small(format!("{name}: {value}")));
                 }
             }

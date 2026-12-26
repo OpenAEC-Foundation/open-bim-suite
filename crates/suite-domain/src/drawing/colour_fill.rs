@@ -134,7 +134,7 @@ fn value_of(props: &Props, by: &str) -> String {
         let k = k.to_lowercase();
         k == by || k.ends_with(&format!("::{by}")) || k.ends_with(&format!(".{by}"))
     });
-    hit.map(|(_, v)| v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string())).unwrap_or_default().trim().to_string()
+    hit.map(|(_, v)| crate::model::value_text(v)).unwrap_or_default().trim().to_string()
 }
 
 /// The elements `of` names in the model, each with its layer and properties: those whose class

@@ -569,8 +569,7 @@ pub(super) fn delivery_of(e: &Element, linear: Option<&bim_library::LinearType>,
         Shape::Point(_) => e.object_type.as_deref().and_then(|id| library.object_type(id)).map(|o| o.delivery_properties()),
         _ => None,
     };
-    let said = |value: serde_json::Value| value.as_str().map_or_else(|| value.to_string(), str::to_string);
-    asked.unwrap_or_default().into_iter().filter(|(key, _)| *key != "LoadBearing").map(|(key, value)| (key, said(value))).collect()
+    asked.unwrap_or_default().into_iter().filter(|(key, _)| *key != "LoadBearing").map(|(key, value)| (key, crate::model::value_text(&value))).collect()
 }
 
 /// The properties of an element as its pane shows them, from the model as it is now.

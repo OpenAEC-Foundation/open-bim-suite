@@ -25,7 +25,7 @@ use crate::app::ext::*;
 use crate::annotations::Measurement;
 use crate::app::{face_at, pick_triangle, App, Message, Status};
 use crate::explode::ExplodeMode;
-use crate::model::{Bounds, Model, ViewKind};
+use crate::model::{value_text, Bounds, Model, ViewKind};
 use crate::remote_link::{self, Announcement};
 use crate::selection::Pickable;
 use crate::section::{SectionBox, SectionPlane};

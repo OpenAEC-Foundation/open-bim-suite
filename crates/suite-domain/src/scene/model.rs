@@ -4,6 +4,7 @@
 use crate::structural::display::StructuralDisplay;
 use crate::structural::{StructuralIndex, StructuralItem, StructuralPart};
 use glam::DVec3;
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -1634,7 +1635,7 @@ impl Model {
         match serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(json) {
             Ok(map) => map
                 .into_iter()
-                .map(|(k, v)| (k, v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string())))
+                .map(|(k, v)| (k, value_text(&v)))
                 .collect(),
             Err(_) => Vec::new(),
         }
@@ -1924,9 +1925,69 @@ pub fn smooth_normals(positions: &[f32], indices: &[u32]) -> Vec<f32> {
     normals.iter().flat_map(|v| v.normalize_or(glam::Vec3::Z).to_array()).collect()
 }
 
+/// A property's value as text: a text as it is, another value as JSON writes it.
+pub fn value_text(value: &serde_json::Value) -> String {
+    value.as_str().map_or_else(|| value.to_string(), str::to_string)
+}
+
+/// The value of a text property, found in an element's properties as they are kept (one JSON
+/// object, see [`Model::props`]) without reading the others; its escapes are read. None for a
+/// number, a yes or no and what is not there: [`prop_value`] gives those too.
+pub fn prop_text<'a>(props: &'a str, key: &str) -> Option<Cow<'a, str>> {
+    let quoted = serde_json::Value::from(key).to_string();
+    if let Some(at) = props.find(&format!("{quoted}:\"")) {
+        let text = &props[at + quoted.len() + 1..];
+        let bytes = text.as_bytes();
+        let mut end = 1;
+        while *bytes.get(end)? != b'"' {
+            end += if bytes[end] == b'\\' { 2 } else { 1 };
+        }
+        let raw = &text[1..end];
+        return Some(if raw.contains('\\') { serde_json::from_str(&text[..=end]).map_or(Cow::Borrowed(raw), Cow::Owned) } else { Cow::Borrowed(raw) });
+    }
+    match stored_value(props, &quoted, key)? {
+        serde_json::Value::String(text) => Some(Cow::Owned(text)),
+        _ => None,
+    }
+}
+
+/// The value of a property as text, whatever it is, as [`prop_text`] finds it.
+pub fn prop_value<'a>(props: &'a str, key: &str) -> Option<Cow<'a, str>> {
+    prop_text(props, key).or_else(|| stored_value(props, &serde_json::Value::from(key).to_string(), key).filter(|v| !v.is_null()).map(|v| Cow::Owned(value_text(&v))))
+}
+
+/// A property by reading them all, only when its name is among them.
+fn stored_value(props: &str, quoted: &str, key: &str) -> Option<serde_json::Value> {
+    props.contains(quoted).then(|| serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(props).ok()?.remove(key)).flatten()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_property_is_read_with_its_escapes_and_a_number_only_where_any_value_will_do() {
+        let texts = ["Wall", "", "W \"1\"", "C:\\new\\table", "two\nlines\tand a tab", "caf\u{e9} \u{1}", "ends in \\", "\"Name\":\"other\""];
+        for text in texts {
+            for key in ["Name", "a \"quoted\" key"] {
+                let kept = serde_json::json!({ "before": "\"Name\"", key: text, "z": 1 });
+                for props in [kept.to_string(), serde_json::to_string_pretty(&kept).unwrap()] {
+                    assert_eq!(prop_text(&props, key).as_deref(), Some(text), "{props}");
+                    assert_eq!(prop_value(&props, key).as_deref(), Some(text), "{props}");
+                }
+            }
+        }
+        let props = r#"{"LoadBearing":true,"Width":0.2,"Mark":null,"Parts":["a"],"Note":"Width"}"#;
+        for (key, value) in [("LoadBearing", Some("true")), ("Width", Some("0.2")), ("Mark", None), ("Parts", Some(r#"["a"]"#)), ("Gone", None)] {
+            assert_eq!((prop_text(props, key), prop_value(props, key).as_deref()), (None, value), "{key}");
+        }
+        // what is written for a slash and a letter by its number is that letter
+        assert_eq!(prop_text(r#"{"Name":"\u0041\/B"}"#, "Name").as_deref(), Some("A/B"));
+        // properties that break off give nothing, and nothing falls over
+        for props in ["", "{", r#"{"Name":"#, r#"{"Name":""#, r#"{"Name":"a\"#, r#"{"Name":"a\""#] {
+            assert_eq!(prop_value(props, "Name"), None, "{props}");
+        }
+    }
 
     #[test]
     fn the_source_of_an_element_is_written_after_what_it_has() {

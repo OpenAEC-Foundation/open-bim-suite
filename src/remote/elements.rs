@@ -14,7 +14,7 @@ pub impl App {
         let conditions: Vec<(String, String)> = a
             .get("where")
             .and_then(Value::as_object)
-            .map(|o| o.iter().map(|(k, v)| (k.to_lowercase(), v.as_str().map_or_else(|| v.to_string(), str::to_string).to_lowercase())).collect())
+            .map(|o| o.iter().map(|(k, v)| (k.to_lowercase(), value_text(v).to_lowercase())).collect())
             .unwrap_or_default();
         let group_by = a.get("group_by").and_then(Value::as_str);
         // with details every element comes with all its properties and its bounds, a thousand at

@@ -868,7 +868,8 @@ mod tests {
     #[test]
     fn a_field_reads_from_flat_properties() {
         let props = r#"{"IfcType":"IfcWall","Name":"W \"1\"","GlobalId":"0LV8Pid0X3IA3jJLVDPidY"}"#;
-        assert_eq!((field(props, "GlobalId"), field(props, "IfcType"), field(props, "Name"), field(props, "Tag")), (Some("0LV8Pid0X3IA3jJLVDPidY"), Some("IfcWall"), Some(r#"W \"1\""#), None));
+        let field = |key: &str| field(props, key).map(String::from);
+        assert_eq!((field("GlobalId").as_deref(), field("IfcType").as_deref(), field("Name").as_deref(), field("Tag")), (Some("0LV8Pid0X3IA3jJLVDPidY"), Some("IfcWall"), Some("W \"1\""), None));
     }
 
     #[test]

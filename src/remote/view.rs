@@ -335,7 +335,7 @@ pub impl App {
                 if at.iter().any(|v| !v.is_finite()) {
                     return Err(format!("remark {}: at is three numbers", k + 1));
                 }
-                let word = |name: &str| r.get(name).map(|v| v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string())).unwrap_or_default();
+                let word = |name: &str| r.get(name).map(value_text).unwrap_or_default();
                 remarks.push(crate::annotations::Remark {
                     at: Vec3::new(at[0], at[1], at[2]),
                     number: if r.get("number").is_some() { word("number") } else { (k + 1).to_string() },
