@@ -241,7 +241,9 @@ fn products(model: &Model) -> Vec<Product> {
             if first > covered {
                 add(loose.clone(), (li, covered, first - covered), name, false);
             }
-            add(if bars { Key::Bars(id) } else { Key::Element(id) }, (li, first, count), name, false);
+            // (a file that was read has them as elements of their own)
+            let of = if bars && read::class_of(&model.element_props(id)).is_none() { Key::Bars(id) } else { Key::Element(id) };
+            add(of, (li, first, count), name, false);
             // the element's assemblies after it, each with its own part of the element's triangles
             for a in model.project.assemblies_of(li, id).filter(|a| a.first >= first && a.first + a.count <= first + count) {
                 add(Key::Assembly(id, a.number), (li, a.first, a.count), name, false);
