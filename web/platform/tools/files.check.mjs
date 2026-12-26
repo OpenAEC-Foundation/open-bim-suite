@@ -2,9 +2,9 @@
 import assert from "node:assert/strict";
 import { fileName, folderOf, freeName, opensInPdfStudio, pickedFile, putFile } from "../src/files.js";
 
-const project = { file: "/projects/2044%20School.project.ifcx" };
-assert.equal(folderOf(project), "/projects/2044%20School");
-const kept = new Map([["/projects/2044%20School/model.ifc", "theirs"], ["/projects/2044%20School/model%20(2).ifc", "theirs"]]);
+const project = { file: "/projects/School%20North.project.ifcx" };
+assert.equal(folderOf(project), "/projects/School%20North");
+const kept = new Map([["/projects/School%20North/model.ifc", "theirs"], ["/projects/School%20North/model%20(2).ifc", "theirs"]]);
 const asked = [];
 const server = (refuse) => async (url, { method, body, headers }) => {
   asked.push([method, url, headers?.Accept]);
@@ -16,13 +16,13 @@ const server = (refuse) => async (url, { method, body, headers }) => {
 
 // a file that is there is not written over: the new one gets a name of its own
 const put = await putFile(project, "model.ifc", "mine", { ask: server() });
-assert.deepEqual(put, { path: "2044 School/model (3).ifc", url: "/projects/2044%20School/model%20(3).ifc", name: "model (3).ifc" });
-assert.equal(kept.get("/projects/2044%20School/model.ifc"), "theirs");
+assert.deepEqual(put, { path: "School North/model (3).ifc", url: "/projects/School%20North/model%20(3).ifc", name: "model (3).ifc" });
+assert.equal(kept.get("/projects/School%20North/model.ifc"), "theirs");
 // (a server that gives its page for what it does not know is not asked for a page)
 assert.ok(asked.filter(([method]) => method === "HEAD").every(([, , accept]) => accept === "application/octet-stream"));
 // unless that is what is asked
-assert.equal((await putFile(project, "model.ifc", "mine", { replace: true, ask: server() })).path, "2044 School/model.ifc");
-assert.equal(kept.get("/projects/2044%20School/model.ifc"), "mine");
+assert.equal((await putFile(project, "model.ifc", "mine", { replace: true, ask: server() })).path, "School North/model.ifc");
+assert.equal(kept.get("/projects/School%20North/model.ifc"), "mine");
 // what the server says of a refusal is what the user reads
 await assert.rejects(putFile(project, "big.ifc", "", { ask: server(true) }), /too large.*Split the model/);
 // a server that says yes to every name does not keep the page asking

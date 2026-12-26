@@ -50,14 +50,14 @@ await assert.rejects(readZip(cut.buffer), /damaged/);
 // the server: asked by the name of the project's folder; one without checks gives nothing
 const asked = [];
 const ask = (answer) => async (url, options) => { asked.push([options.method ?? "GET", url, options.body]); return answer(); };
-const project = { file: "/projects/2044 School.project.ifcx", models: [{ name: "A", path: "x", versions: [{ version: "B", path: "2044 School/a.ifc" }] }, { name: "S", versions: [{ path: "2044 School/s.skp" }] }, { name: "L", versions: [{ file: "blob:1" }] }] };
-assert.deepEqual(checkable(project), [{ name: "A", version: "B", path: "2044 School/a.ifc" }]);
+const project = { file: "/projects/School North.project.ifcx", models: [{ name: "A", path: "x", versions: [{ version: "B", path: "School North/a.ifc" }] }, { name: "S", versions: [{ path: "School North/s.skp" }] }, { name: "L", versions: [{ file: "blob:1" }] }] };
+assert.deepEqual(checkable(project), [{ name: "A", version: "B", path: "School North/a.ifc" }]);
 assert.equal(serverOf({ file: "sample/x.project.ifcx" }), null);
 assert.deepEqual(await serverOf(project, ask(() => Response.json({ checks: [{ id: "1" }] }))).checks(), [{ id: "1" }]);
 assert.equal(await serverOf(project, ask(() => new Response("", { status: 404 }))).checks(), null);
 assert.equal(await serverOf(project, ask(() => new Response("<html>", { headers: { "content-type": "text/html" } }))).checks(), null);
-await serverOf(project, ask(() => Response.json({ id: "2" }, { status: 202 }))).start("2044 School/a.ifc");
-assert.deepEqual(asked.at(-1), ["POST", "/api/projects/2044%20School/checks", '{"model":"2044 School/a.ifc"}']);
+await serverOf(project, ask(() => Response.json({ id: "2" }, { status: 202 }))).start("School North/a.ifc");
+assert.deepEqual(asked.at(-1), ["POST", "/api/projects/School%20North/checks", '{"model":"School North/a.ifc"}']);
 await assert.rejects(serverOf(project, ask(() => Response.json({ melding: "2 checks are running already", remedie: "Try again later." }, { status: 503 }))).start("a"), /running already Try again later/);
 
 // who is signed in: nobody where the server has no users, or is another kind of server
