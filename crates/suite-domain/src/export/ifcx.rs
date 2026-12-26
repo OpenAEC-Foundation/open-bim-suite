@@ -158,6 +158,9 @@ pub const GRID: &str = "openaec::grid";
 /// materials and types of its `openaec::material`, `openaec::buildup`, `openaec::lineartype` and
 /// `openaec::systemtype` nodes (see `bim_library::ifcx`).
 pub const LIBRARY: &str = "openaec::library";
+/// The phase an element is made in (`made`) and the one it goes in (`demolished`), as the parts of
+/// the library say it: by the name of a phase, or by the work ([`crate::document::phases::CUT_OFF`]).
+pub const LIBRARY_PHASE: &str = "openaec::library::phase";
 
 /// The key the reader gives a file's drawing standard back under, among the project's
 /// definitions: the nodes of its kinds of drawing and their settings (see `bim_library::drawing`).
@@ -537,6 +540,9 @@ pub(super) fn graph(model: &Model, document: &Document, file_name: &str, stable:
             attributes.insert("bsi::ifc::prop::Name".into(), name.clone().into());
             for (key, value) in props.iter().filter(|(k, _)| !OWN_KEYS.contains(&k.as_str()) && k != members::SWEEP) {
                 attributes.insert(format!("bsi::ifc::prop::{key}"), property_value(key, value));
+            }
+            if let Some(said) = model.project.phased.get(&id) {
+                attributes.insert(LIBRARY_PHASE.into(), without_nulls(json!({"made": said.made, "demolished": said.gone})));
             }
             if let Some(wall) = model.project.walls.get(&id) {
                 attributes.insert(SOURCE_WALL.into(), json!(wall));

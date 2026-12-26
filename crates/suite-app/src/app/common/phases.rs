@@ -2,7 +2,8 @@
 //! shows of it, and how that draws the modelled elements (see [`crate::document::phases`]).
 
 use crate::app::App;
-use crate::document::phases::{PhaseLook, PhaseShow, ViewPhase};
+use crate::document::phases::{PhaseLook, PhaseShow, ViewPhase, CUT_OFF};
+use crate::model::Model;
 use crate::model::ElementKey;
 use openaec_ui::Language;
 
@@ -19,6 +20,8 @@ pub enum PhaseMessage {
     /// The phase the view shown stands in; none: it shows everything as it is.
     View(Option<String>),
     Show(PhaseShow),
+    /// The phase the piles are driven in ([`DRIVING`]) or their heads cut off in ([`CUT_OFF`]).
+    Work(&'static str, String),
 }
 
 /// What a view shows of its phase, in words.
@@ -50,6 +53,16 @@ impl App {
         }
     }
 
+    /// The project says in which phases the piles of `model` are driven and their heads cut off,
+    /// where it holds such piles and has not said that yet.
+    pub(crate) fn settle_pile_phases(&mut self, model: &Model) {
+        let cut = model.project.phased.values().any(|said| said.gone.as_deref() == Some(CUT_OFF));
+        if cut && !self.document.cuts_off() {
+            self.settle_phases();
+            self.document.add_pile_phase(crate::app::widgets::generated_language().text("Palen heien", "Pile driving"));
+        }
+    }
+
     /// The modelled elements that view `path` draws otherwise than as they are, by their own ids.
     pub fn phased_elements(&self, path: &str) -> Vec<(bim_core::ElementId, PhaseLook)> {
         let Some(view) = self.document.view_phase(path) else { return Vec::new() };
@@ -58,10 +71,12 @@ impl App {
 
     /// The same by their ids in the scene.
     pub(crate) fn phase_looks(&self, path: &str) -> Vec<(u64, PhaseLook)> {
-        let phased = self.phased_elements(path);
-        let (Some(scene), false) = (&self.model, phased.is_empty()) else { return Vec::new() };
+        let (Some(scene), Some(view)) = (&self.model, self.document.view_phase(path)) else { return Vec::new() };
         let slot = self.models.iter().position(|m| Some(m.model.id) == self.modeller.shown).unwrap_or(0) as u32;
-        phased.into_iter().filter_map(|(id, look)| Some((scene.element_with_key(ElementKey { model: slot, source: id.0 })?, look))).collect()
+        let modelled = self.phased_elements(path).into_iter().filter_map(|(id, look)| Some((scene.element_with_key(ElementKey { model: slot, source: id.0 })?, look)));
+        // and what the elements of a file say of themselves
+        let read = scene.project.phased.iter().map(|(id, said)| (*id, self.document.phase_look(&view, said))).filter(|(_, look)| *look != PhaseLook::Plain);
+        modelled.chain(read).collect()
     }
 
     /// Puts the view shown in a phase, or lets it show everything again.
