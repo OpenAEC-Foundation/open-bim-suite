@@ -560,7 +560,7 @@ mod tests {
         // the ground at the place lies at 6.37 m NAP: the contours are those of whole metres NAP
         let center = Rd::new(154_800.0, 463_200.0);
         let done = of_grid(&grid(center), &Frame::at(center), Some(6.37), 1.0, &words()).unwrap();
-        let heights: Vec<f64> = done.model.layers[1].props.iter().map(|(_, props)| serde_json::from_str::<serde_json::Value>(props).unwrap()["Height (m)"].as_f64().unwrap()).collect();
+        let heights: Vec<f64> = done.model.layers[1].line_elements.iter().map(|(id, ..)| serde_json::from_str::<serde_json::Value>(&done.model.props[id]).unwrap()["Height (m)"].as_f64().unwrap()).collect();
         assert_eq!(heights, (2..12).map(f64::from).collect::<Vec<_>>());
         // and drawn there: the contour of 3 m NAP 3.37 m under the zero level (and a little over the ground)
         let (_, first, _) = done.model.layers[1].line_elements[1];
