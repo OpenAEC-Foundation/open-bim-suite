@@ -26,6 +26,7 @@ impl Studio {
             self.panels_made = self.panels_made.wrapping_add(1);
         }
         if !moving {
+            self.app.sheet_kept.forget();
             *self.commands_kept.get_mut().unwrap_or_else(|e| e.into_inner()) = None;
         }
         // the Viewer only looks at a view: its bar has no tools to dimension, write or cut

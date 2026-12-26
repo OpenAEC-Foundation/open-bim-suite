@@ -1202,6 +1202,76 @@ pub mod tests {
         assert_eq!(under(1.4, &["A"]).0, one.0, "not when the sheet is zoomed");
     }
 
+    /// The stamp of the sheet its tab shows, and where it lies; the drawing is let go again, as
+    /// that of a frame is before the next.
+    fn sheet_now(app: &App) -> (u64, f64, [f64; 2]) {
+        let path = app.active_doc_sheet.clone().unwrap();
+        let drawing = app.sheet_shown(&path, app.theme.palette(), Language::English).unwrap();
+        (drawing.keys.made.0, drawing.zoom, drawing.pan)
+    }
+
+    #[test]
+    fn a_step_of_the_wheel_gathers_nothing_of_a_sheet_again() {
+        let (mut app, _, plan) = sheet_with_two();
+        let (first, ..) = sheet_now(&app);
+        for k in 1..20 {
+            let (zoom, pan) = (1.0 + 0.1 * f64::from(k), [3.0 * f64::from(k), -2.0]);
+            let _ = app.update(Message::NavigateSheet { zoom, pan });
+            assert_eq!(sheet_now(&app), (first, zoom, pan), "the drawing of the frame before, where it lies now");
+        }
+        // anything else and it is gathered anew, whatever comes with it before the next frame
+        let _ = app.update(Message::AddNote(plan.clone(), [5.0, 3.0], "Kitchen".into()));
+        let _ = app.update(Message::NavigateSheet { zoom: 1.0, pan: [0.0; 2] });
+        let (second, ..) = sheet_now(&app);
+        assert_ne!(second, first);
+        let path = app.active_doc_sheet.clone().unwrap();
+        let _ = app.update(Message::NavigateSheet { zoom: 1.1, pan: [0.0; 2] });
+        let shown = app.sheet_shown(&path, app.theme.palette(), Language::English).unwrap();
+        assert!(shown.keys.made.0 == second && shown.placed[0].notes.iter().any(|n| n.text == "Kitchen"));
+        drop(shown);
+        let _ = app.update(Message::NavigateSheet { zoom: 1.2, pan: [0.0; 2] });
+        let _ = app.update(Message::PickOnSheet(Some(SheetPick::View(1))));
+        assert_eq!(app.sheet_shown(&path, app.theme.palette(), Language::English).unwrap().picks, [SheetPick::View(1)]);
+        // a frame without a message, and one in another language
+        let still = sheet_now(&app).0;
+        assert_ne!(sheet_now(&app).0, still);
+        let kept = sheet_now(&app).0;
+        let _ = app.update(Message::NavigateSheet { zoom: 1.0, pan: [0.0; 2] });
+        assert_ne!(app.sheet_shown(&path, app.theme.palette(), Language::Dutch).unwrap().keys.made.0, kept);
+        // and a view that was cut again
+        let kept = sheet_now(&app).0;
+        let _ = app.update(Message::NavigateSheet { zoom: 1.0, pan: [0.0; 2] });
+        let again = Arc::new(crate::drawing::Cut::clone(&app.cuts[&*plan]));
+        app.cuts.insert(plan.to_string(), again);
+        assert_ne!(sheet_now(&app).0, kept);
+    }
+
+    #[test]
+    fn lines_drawn_on_a_view_are_kept_with_the_cuts_of_a_sheet() {
+        use crate::document::{Shape, ShapeKind};
+        let (app, _, _) = sheet_with_two();
+        let under = |zoom: f64, lines: usize, shape: Option<ShapeKind>| {
+            let mut drawing = app.paper_drawing(app.theme.palette(), Language::English).unwrap();
+            drawing.zoom = zoom;
+            // a hexagon round (4, 2), or some of its sides
+            let corner = |k: usize| {
+                let (sin, cos) = (std::f64::consts::TAU * k as f64 / 6.0).sin_cos();
+                [4.0 + cos, 2.0 + sin]
+            };
+            drawing.placed[0].lines = (0..lines).map(|k| [corner(k), corner(k + 1)]).collect();
+            drawing.placed[0].shapes = shape.map(|kind| Shape { kind, first: 0, count: lines }).into_iter().collect();
+            drawing.under_for_tests()
+        };
+        let (none, some, more) = (under(1.0, 0, None), under(1.0, 3, None), under(1.0, 6, None));
+        assert_eq!((some.1 - none.1, more.1 - none.1), (3 * 2, 6 * 2), "two triangles a line");
+        assert!(none.0 != some.0 && some.0 != more.0, "drawn again when they change");
+        assert_eq!(under(1.4, 3, None).0, some.0, "not when the sheet is zoomed");
+        let region = under(1.0, 6, Some(ShapeKind::Region));
+        assert_eq!(region.1 - more.1, 4, "its face under its sides");
+        assert!(region.0 != more.0);
+        assert!(under(1.0, 6, Some(ShapeKind::Circle)).1 > more.1 + 10, "round, not in six sides");
+    }
+
     #[test]
     fn a_view_without_hatch_draws_its_faint_and_covered_lines_too() {
         let (app, _, _) = sheet_with_two();

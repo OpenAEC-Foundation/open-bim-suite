@@ -246,6 +246,8 @@ pub struct App {
     pub active_doc_sheet: Option<String>,
     pub sheet_zoom: f64,
     pub sheet_pan: [f64; 2],
+    /// The sheet as its tab drew it last.
+    pub sheet_kept: paper::KeptSheet,
     /// The cut of every floor plan placed on a sheet, by the plan's path.
     pub cuts: std::collections::HashMap<String, Arc<crate::drawing::Cut>>,
     /// What the colour scheme of each floor plan last coloured, a row to a value.
@@ -676,6 +678,7 @@ impl Default for App {
             active_doc_sheet: None,
             sheet_zoom: 1.0,
             sheet_pan: [0.; 2],
+            sheet_kept: Default::default(),
             cuts: Default::default(),
             scheme_rows: Default::default(),
             scheme_typing: None,
