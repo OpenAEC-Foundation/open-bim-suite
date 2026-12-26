@@ -3,7 +3,6 @@ use crate::app::common::view_props::{field_row, pick_row, Choice};
 use crate::app::App;
 use openaec_ui::design::a11y::{node as named, Node, Role};
 use crate::app::Message;
-use crate::app::FONT;
 use crate::app::FONT_BOLD;
 use crate::icons;
 use crate::theme::Palette;
