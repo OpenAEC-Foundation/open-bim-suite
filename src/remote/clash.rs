@@ -4,8 +4,8 @@
 //! are cut against each other triangle by triangle: where they cross lies a curve, and how far one
 //! reaches into the other is read from that curve and the corners of each inside the other: how
 //! wide those lie, seen the way they lie closest, square to one of the faces that cross. Faces
-//! that lie against each other do not cross. An element wholly inside another has no crossing; it is
-//! found by a ray from one of its points.
+//! that lie against each other do not cross. An element wholly inside another, or in one plane with
+//! it, has no crossing; it is found by a point just behind a face of one that lies in both.
 
 use glam::Vec3;
 use serde_json::{json, Value};
@@ -15,7 +15,7 @@ pub type Triangle = [Vec3; 3];
 /// What two elements do to each other.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Meeting {
-    /// The surfaces cross.
+    /// The surfaces cross, or the two run on in each other with their faces in one plane.
     pub crossing: bool,
     /// One lies wholly inside the other.
     pub inside: bool,
@@ -62,7 +62,12 @@ pub fn crossing(a: &Triangle, b: &Triangle) -> Option<(Vec3, Vec3)> {
 /// Whether `p` lies inside the closed surface of `mesh`: a ray from it passes the surface an odd
 /// number of times. The ray runs a little askew, so that it does not slide along an edge.
 pub fn inside(p: Vec3, mesh: &[Triangle]) -> bool {
-    let dir = Vec3::new(0.577_215_7, 0.301_029_98, 0.757_872_1).normalize();
+    inside_by(p, mesh, Vec3::new(0.577_215_7, 0.301_029_98, 0.757_872_1))
+}
+
+/// As [`inside`], by a ray along `way`.
+fn inside_by(p: Vec3, mesh: &[Triangle], way: Vec3) -> bool {
+    let dir = way.normalize();
     let mut passes = 0;
     for t in mesh {
         let (e1, e2) = (t[1] - t[0], t[2] - t[0]);
@@ -90,6 +95,8 @@ fn bounds(mesh: &[Triangle]) -> Option<(Vec3, Vec3)> {
 
 /// The ways to look at faces that cross, at most: a round thing has a face every way.
 const WAYS: usize = 40;
+/// The faces of each of two elements that do not cross, at most, behind which a point is tried.
+const TRIED: usize = 24;
 
 /// What the elements with triangles `a` and `b` do to each other.
 pub fn meeting(a: &[Triangle], b: &[Triangle]) -> Option<Meeting> {
@@ -146,16 +153,23 @@ pub fn meeting(a: &[Triangle], b: &[Triangle]) -> Option<Meeting> {
         let (c_lo, c_hi) = shared.iter().fold((first, first), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
         return Some(Meeting { crossing: true, inside: false, depth, at: (c_lo + c_hi) * 0.5 });
     }
-    // no crossing: apart, or one wholly inside the other (one that is not within the box of the
-    // other is not: it lies against it, and the point tried may fall just within its face)
-    let within = |inner: &[Triangle], (i_lo, i_hi): (Vec3, Vec3), outer: &[Triangle], (o_lo, o_hi): (Vec3, Vec3)| {
-        let fits = i_lo.cmpge(o_lo - Vec3::splat(1e-4)).all() && i_hi.cmple(o_hi + Vec3::splat(1e-4)).all();
-        (fits && inside((inner[0][0] + inner[0][1] + inner[0][2]) / 3.0, outer)).then(|| {
-            let size = i_hi - i_lo;
-            Meeting { crossing: false, inside: true, depth: size.min_element(), at: (i_lo + i_hi) * 0.5 }
+    // no crossing: apart, or one wholly inside the other, or in one plane with it. A point a
+    // little behind a face of one of them lies in both then (a ray along an edge may miscount:
+    // two that say the same do not)
+    let lies_in = |p: Vec3, mesh: &[Triangle]| inside(p, mesh) && inside_by(p, mesh, Vec3::new(-0.541_196_1, -0.324_919_7, -0.775_990_3));
+    let behind = |near: &[(Triangle, Vec3, Vec3)]| {
+        near.iter().step_by(near.len().div_ceil(TRIED).max(1)).any(|(t, ..)| {
+            let (at, way) = ((t[0] + t[1] + t[2]) / 3.0, (t[1] - t[0]).cross(t[2] - t[0]).normalize_or_zero() * 1e-4);
+            [at - way, at + way].into_iter().any(|p| lies_in(p, a) && lies_in(p, b))
         })
     };
-    within(a, (a_lo, a_hi), b, (b_lo, b_hi)).or_else(|| within(b, (b_lo, b_hi), a, (a_lo, a_hi)))
+    if !behind(&near_a) && !behind(&near_b) {
+        return None;
+    }
+    let fits = |(i_lo, i_hi): (Vec3, Vec3), (o_lo, o_hi): (Vec3, Vec3)| i_lo.cmpge(o_lo - Vec3::splat(1e-4)).all() && i_hi.cmple(o_hi + Vec3::splat(1e-4)).all();
+    let inside = fits((a_lo, a_hi), (b_lo, b_hi)) || fits((b_lo, b_hi), (a_lo, a_hi));
+    let (lo, hi) = (a_lo.max(b_lo), a_hi.min(b_hi));
+    Some(Meeting { crossing: !inside, inside, depth: (hi - lo).min_element(), at: (lo + hi) * 0.5 })
 }
 
 /// The answer for one pair, as the command gives it.
@@ -230,6 +244,17 @@ mod tests {
             assert_eq!(meeting(&first, &second), None);
             assert_eq!(meeting(&second, &first), None);
         }
+    }
+
+    #[test]
+    fn beams_in_line_that_run_a_metre_into_each_other_meet_though_no_face_crosses() {
+        let (first, second) = (block([0.0, 0.0, 0.0], [5.0, 0.4, 0.6]), block([4.0, 0.0, 0.0], [9.0, 0.4, 0.6]));
+        let m = meeting(&first, &second).expect("they meet");
+        assert!(m.crossing && !m.inside && (m.depth - 0.4).abs() < 1e-3, "{m:?}");
+        assert!(m.at.x > 4.0 && m.at.x < 5.0, "{m:?}");
+        // end to end they only touch, and one drawn twice lies in itself
+        assert_eq!(meeting(&first, &block([5.0, 0.0, 0.0], [9.0, 0.4, 0.6])), None);
+        assert!(meeting(&first, &first).is_some_and(|m| m.inside));
     }
 
     #[test]

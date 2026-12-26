@@ -99,7 +99,7 @@ pub impl State {
             IssueOrder::Priority => shown.sort_by_key(|t| urgency(&t.priority)),
             IssueOrder::Assigned => shown.sort_by_key(|t| words(&t.assigned_to)),
             IssueOrder::Due => shown.sort_by_key(|t| words(&t.due_date)),
-            IssueOrder::Changed => shown.sort_by_key(|t| std::cmp::Reverse(t.stamp().to_string())),
+            IssueOrder::Changed => shown.sort_by_key(|t| std::cmp::Reverse(bim_bcf::issues::moment(t.stamp()))),
         }
         // the sorts keep the order of what is equal, so within a group the order chosen stands
         match self.issue_grouping {

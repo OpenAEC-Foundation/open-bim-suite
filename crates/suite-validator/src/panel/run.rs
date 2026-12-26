@@ -47,9 +47,17 @@ struct Item {
     /// The model within its file, by its name: a coordination file or a project package holds
     /// several, each element naming its own. Empty where the file is one model.
     part: String,
+    /// The layer it stands in first, and the others that have parts of it.
     layer: usize,
+    also: Vec<usize>,
     class: String,
     solid: Solid,
+}
+
+impl Item {
+    fn layers(&self) -> impl Iterator<Item = usize> + '_ {
+        std::iter::once(self.layer).chain(self.also.iter().copied())
+    }
 }
 
 /// Whether two elements are of one model: one file, and in it the same model.
@@ -268,6 +276,7 @@ pub(crate) fn shortage_words(short: crate::memory::Shortage, l: Language) -> Str
 /// places `left`.
 fn solid_items(model: &Model, models: &[(String, std::ops::Range<usize>)], left: &[usize]) -> Vec<Item> {
     let mut items: Vec<Item> = Vec::new();
+    let mut place: HashMap<u64, usize> = HashMap::new();
     for (l, layer) in model.layers.iter().enumerate().filter(|(_, layer)| !layer.points) {
         let which = models.iter().position(|(_, range)| range.contains(&l));
         if which.is_some_and(|k| left.contains(&k)) {
@@ -283,8 +292,11 @@ fn solid_items(model: &Model, models: &[(String, std::ops::Range<usize>)], left:
             let triangles = indices.chunks_exact(3).filter_map(|t| Some([point(t[0])?, point(t[1])?, point(t[2])?])).collect();
             let Some(solid) = Solid::new(triangles) else { continue };
             // an element drawn in several layers is one element: its parts join
-            match items.iter_mut().rev().take(8).find(|item| item.id == id) {
+            match place.get(&id).map(|&k| &mut items[k]) {
                 Some(item) => {
+                    if item.layers().all(|of| of != l) {
+                        item.also.push(l);
+                    }
                     item.solid.min = item.solid.min.min(solid.min);
                     item.solid.max = item.solid.max.max(solid.max);
                     Arc::make_mut(&mut item.solid.triangles).extend(solid.triangles.iter().copied());
@@ -293,7 +305,8 @@ fn solid_items(model: &Model, models: &[(String, std::ops::Range<usize>)], left:
                     let props = model.props.get(&id).map(|p| &**p).unwrap_or("");
                     let class = field(props, "IfcType").unwrap_or("").to_string();
                     let part = field(props, "Model").unwrap_or("").trim().to_string();
-                    items.push(Item { id, model: which, part, layer: l, class, solid });
+                    place.insert(id, items.len());
+                    items.push(Item { id, model: which, part, layer: l, also: Vec::new(), class, solid });
                 }
             }
         }
@@ -337,8 +350,8 @@ fn run_tests(model: &Model, models: &[(String, std::ops::Range<usize>)], left: &
         let side = |s: &Selector| -> Vec<usize> {
             let takes = |item: &Item| {
                 // by the name of its file, or of its model within the file
-                (s.takes_element(item.id, &models[item.model.min(models.len().saturating_sub(1))].0, &model.layers[item.layer].name, &item.class)
-                    || !item.part.is_empty() && s.takes_element(item.id, &item.part, &model.layers[item.layer].name, &item.class))
+                let file = &models[item.model.min(models.len().saturating_sub(1))].0;
+                item.layers().map(|l| &model.layers[l].name).any(|layer| s.takes_element(item.id, file, layer, &item.class) || !item.part.is_empty() && s.takes_element(item.id, &item.part, layer, &item.class))
                     && (s.names.is_empty() || s.takes_name(model.props.get(&item.id).and_then(|p| field(p, "Name")).unwrap_or("")))
             };
             // a side that takes what an earlier test found: the elements of its clashes
@@ -359,14 +372,15 @@ fn run_tests(model: &Model, models: &[(String, std::ops::Range<usize>)], left: &
             }
             let props = model.props.get(&item.id);
             let property = |name: &str| props.and_then(|p| field(p, name)).map(str::to_string);
-            let facts = crate::collab::except::Facts {
-                class: &item.class,
-                name: props.and_then(|p| field(p, "Name")).unwrap_or(""),
-                layer: &model.layers[item.layer].name,
-                model: models.get(item.model.min(models.len().saturating_sub(1))).map_or("", |m| m.0.as_str()),
-                property: &property,
-            };
-            except.leaves_out(&facts)
+            item.layers().any(|layer| {
+                except.leaves_out(&crate::collab::except::Facts {
+                    class: &item.class,
+                    name: props.and_then(|p| field(p, "Name")).unwrap_or(""),
+                    layer: &model.layers[layer].name,
+                    model: models.get(item.model.min(models.len().saturating_sub(1))).map_or("", |m| m.0.as_str()),
+                    property: &property,
+                })
+            })
         };
         let in_scope = |k: &usize| {
             let item = &items[*k];
@@ -629,7 +643,8 @@ fn run_tests(model: &Model, models: &[(String, std::ops::Range<usize>)], left: &
         }
         // a test between models leaves the pairs of one model out, when there is more than one
         let apart = rule.between_models && several;
-        let skip = |i: usize, j: usize| apart && one_model(&items[a[i]], &items[b[j]]);
+        // and no element is tested on itself, where both sides take it
+        let skip = |i: usize, j: usize| items[a[i]].id == items[b[j]].id || apart && one_model(&items[a[i]], &items[b[j]]);
         let mut full = false;
         // what the test found, by the places of the elements; answers whether there is room for more
         let mut take = |found: &[clash::Clash]| -> bool {
@@ -1402,7 +1417,32 @@ mod tests {
     /// A triangle that stands at x = `at`, as element `id`.
     fn item(id: u64, at: f32) -> Item {
         let solid = Solid::new(vec![[Vec3::new(at, 0.0, 0.0), Vec3::new(at, 1.0, 0.0), Vec3::new(at, 0.0, 1.0)]]).unwrap();
-        Item { id, model: 0, part: String::new(), layer: 0, class: String::new(), solid }
+        Item { id, model: 0, part: String::new(), layer: 0, also: Vec::new(), class: String::new(), solid }
+    }
+
+    #[test]
+    fn an_element_with_parts_in_two_layers_is_one_element_however_many_stand_between() {
+        // twelve windows: their frames in one layer, their panes, 0.2 m higher, in another
+        let layer = |name: &str, z: f32| {
+            let mut layer = crate::model::Layer { name: name.into(), ..Default::default() };
+            for id in 1..=12u64 {
+                let (first, base) = (layer.indices.len() as u32, layer.positions.len() as u32 / 3);
+                let x = id as f32 * 2.0;
+                layer.positions.extend([x, 0.0, z, x + 1.0, 0.0, z, x, 0.0, z + 1.0]);
+                layer.normals.extend([0.0, -1.0, 0.0].repeat(3));
+                layer.indices.extend([base, base + 1, base + 2]);
+                layer.elements.push((id, first, 3));
+                layer.props.push((id, format!("{{\"IfcType\":\"IfcWindow\",\"Name\":\"W{id}\"}}")));
+            }
+            layer
+        };
+        let model = Model::new(std::path::PathBuf::from("windows.ifc"), "IFC", vec![layer("Frames", 0.0), layer("Glass", 0.2)]);
+        let items = solid_items(&model, &[], &[]);
+        assert_eq!(items.len(), 12);
+        for item in &items {
+            assert_eq!((item.solid.triangles.len(), item.solid.min.z, item.solid.max.z), (2, 0.0, 1.2), "element {}", item.id);
+            assert_eq!(item.layers().count(), 2);
+        }
     }
 
     #[test]

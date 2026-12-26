@@ -15,15 +15,6 @@ use std::path::Path;
 
 pub use crate::app::kinds::validator::share::Synced;
 
-/// When an issue last changed: the latest of its own dates and those of its comments (ISO
-/// dates compare as text).
-fn stamp(t: &Topic) -> &str {
-    let mut latest = t.creation_date.as_str().max(t.modified_date.as_str());
-    for c in &t.comments {
-        latest = latest.max(c.date.as_str()).max(c.modified_date.as_str());
-    }
-    latest
-}
 
 fn file_of(topic: &Topic) -> Result<Vec<u8>, String> {
     let mut one = Issues::new();
@@ -83,23 +74,16 @@ pub fn sync_issues(folder: &Path, issues: &mut Issues, removed: &[String]) -> Re
             }
             Some(mine) => {
                 // the one changed last stands, with the comments of both
-                let lacking = |of: &Topic, from: &Topic| -> Vec<_> { from.comments.iter().filter(|c| !of.comments.iter().any(|d| d.guid == c.guid)).cloned().collect() };
-                let (from_them, from_me) = (lacking(mine, &theirs), lacking(&theirs, mine));
-                let newer_there = stamp(&theirs) > stamp(mine);
-                let newer_here = stamp(&theirs) < stamp(mine);
-                if newer_there {
-                    let own = std::mem::take(&mut mine.comments);
-                    *mine = theirs;
-                    mine.comments.extend(own.into_iter().filter(|c| from_me.iter().any(|d| d.guid == c.guid)));
-                } else {
-                    mine.comments.extend(from_them.iter().cloned());
-                }
-                mine.comments.sort_by(|a, b| a.date.cmp(&b.date));
-                if newer_there || !from_them.is_empty() {
+                let lacks = |of: &Topic, from: &Topic| from.comments.iter().any(|c| !of.comments.iter().any(|d| d.guid == c.guid));
+                let (from_them, from_me) = (lacks(mine, &theirs), lacks(&theirs, mine));
+                let (newer_there, newer_here) = (theirs.newer_than(mine), mine.newer_than(&theirs));
+                let other = if newer_there { std::mem::replace(mine, theirs) } else { theirs };
+                mine.take_comments(other.comments);
+                if newer_there || from_them {
                     done.pulled += 1;
                 }
                 // the folder gets what it lacks
-                if newer_here || !from_me.is_empty() {
+                if newer_here || from_me {
                     put(path, &file_of(mine)?)?;
                     done.pushed += 1;
                 }
@@ -202,6 +186,23 @@ mod tests {
         sync_issues(&dir, &mut an, std::slice::from_ref(&other)).unwrap();
         assert_eq!(sync_issues(&dir, &mut bo, &[]).unwrap().removed, 1);
         assert_eq!((an.topics.len(), bo.topics.len()), (1, 1));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_comment_from_the_folder_is_in_the_file_saved_after_it() {
+        let dir = folder("saved");
+        let mut an = Issues::new();
+        an.topics.push(topic("Leiding door wand", "2026-11-14T09:00:00Z"));
+        // both opened the same file of issues
+        let file = an.write().unwrap();
+        let (mut an, mut bo) = (Issues::read(&file).unwrap(), Issues::read(&file).unwrap());
+        bo.topics[0].comment("Verlegd", "bo", None);
+        bo.topics[0].modified_date = "2026-11-14T09:00:00Z".into();
+        bo.topics[0].comments[0].date = "2026-11-14T09:00:00Z".into();
+        sync_issues(&dir, &mut bo, &[]).unwrap();
+        assert_eq!(sync_issues(&dir, &mut an, &[]).unwrap().pulled, 1);
+        assert_eq!(Issues::read(&an.write().unwrap()).unwrap().topics[0].comments.len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
