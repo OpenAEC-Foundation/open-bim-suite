@@ -788,7 +788,7 @@ pub impl App {
         let chosen = self.document.label_type(&self.label_type);
         let mut made = 0;
         for room in rooms {
-            let ty = chosen.as_ref().filter(|t| !t.text(|f| room.says(f, None)).is_empty()).map_or(LabelType::ROOM, |t| &t.name).to_string();
+            let ty = chosen.as_ref().filter(|t| !t.text(|f| room.says(f, None)).is_empty()).map_or(LabelType::ROOM, |t| t.name.as_str()).to_string();
             let has = self.document.view_labels(view).iter().any(|l| l.ty == ty && l.room.is_some_and(|at| crate::spaces::inside(&room.outline, at.into())));
             if !has && self.document.add_room_label(view, room.middle().to_array(), &ty) {
                 made += 1;
