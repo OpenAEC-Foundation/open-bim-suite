@@ -1692,12 +1692,7 @@ impl Model {
         let offset = self.grid.origin(e.tile);
         let foot = if column.start.z <= column.end.z { column.start } else { column.end };
         let (at, top) = (foot.truncate() - offset.truncate(), top + offset.z);
-        let n = outline.len();
-        let within = (0..n).filter(|&i| {
-            let (a, b) = (outline[i], outline[(i + 1) % n]);
-            (a.y > at.y) != (b.y > at.y) && at.x < a.x + (at.y - a.y) / (b.y - a.y) * (b.x - a.x)
-        }).count() % 2 == 1;
-        if !within || (foot.z - top).abs() > 0.1 {
+        if !crate::predicates::even_odd(outline, at) || (foot.z - top).abs() > 0.1 {
             return Err(Refusal::NotTouching);
         }
         Ok(LinearDef { start: foot.truncate().extend(top - thickness), end: foot.truncate().extend(top), profile: crate::ProfileDef::Rectangle { width: 1.0, height: 1.0 }, roll: 0.0, role: Default::default() })

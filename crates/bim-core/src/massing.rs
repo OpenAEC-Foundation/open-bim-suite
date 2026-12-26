@@ -67,14 +67,6 @@ fn area(ring: &[DVec2]) -> f64 {
     (0..ring.len()).map(|i| ring[i].perp_dot(ring[(i + 1) % ring.len()])).sum::<f64>() / 2.0
 }
 
-fn holds(ring: &[DVec2], p: DVec2) -> bool {
-    let n = ring.len();
-    (0..n).filter(|&i| {
-        let (a, b) = (ring[i], ring[(i + 1) % n]);
-        (a.y > p.y) != (b.y > p.y) && p.x < a.x + (p.y - a.y) / (b.y - a.y) * (b.x - a.x)
-    }).count() % 2 == 1
-}
-
 /// The corners of a face: its outer ring, then its holes.
 fn rings(solid: &Solid, face: &crate::solid::Face) -> Vec<Vec<DVec3>> {
     face.rings.iter().map(|r| r.iter().map(|&i| solid.positions[i as usize]).collect()).collect()
@@ -206,7 +198,7 @@ pub fn floors(solid: &Solid, levels: &[f64], inside: f64) -> Vec<Floor> {
         // (a ring turned over by the inset was too narrow)
         out.extend(sections.iter().zip(&rings).filter(|(s, r)| area(&s.iter().map(|e| e.a).collect::<Vec<_>>()) > 0.0 && area(r) > 0.01).map(|(_, r)| Floor { storey, top, outline: r.clone(), holes: Vec::new() }));
         for hole in rings.iter().filter(|r| area(r) < 0.0) {
-            if let Some(floor) = out[first..].iter_mut().find(|f| holds(&f.outline, hole[0])) {
+            if let Some(floor) = out[first..].iter_mut().find(|f| crate::predicates::even_odd(&f.outline, hole[0])) {
                 floor.holes.push(hole.clone());
             }
         }
@@ -267,7 +259,7 @@ fn under(roofs: &[Roof], p: DVec2, thickness: f64) -> Option<f64> {
         .iter()
         .filter(|r| {
             let n = r.outline.len();
-            holds(&r.outline, p) || (0..n).any(|i| {
+            crate::predicates::even_odd(&r.outline, p) || (0..n).any(|i| {
                 let (a, b) = (r.outline[i], r.outline[(i + 1) % n]);
                 let t = ((p - a).dot(b - a) / (b - a).length_squared()).clamp(0.0, 1.0);
                 p.distance(a.lerp(b, t)) < 1e-3

@@ -950,17 +950,7 @@ fn rank_of(order: &HashMap<u64, usize>, element: u64) -> (u8, u64) {
 
 /// The pieces of a line that the regions lying over it (a higher rank than `own`) leave to see.
 fn uncovered(line: [[f64; 2]; 2], own: (u8, u64), covers: &[Cover]) -> Vec<[[f64; 2]; 2]> {
-    let inside = |loops: &Vec<Vec<[f64; 2]>>, p: [f64; 2]| {
-        let mut odd = false;
-        for outline in loops {
-            for (a, b) in outline.iter().zip(outline.iter().cycle().skip(1)) {
-                if (a[1] > p[1]) != (b[1] > p[1]) && p[0] < a[0] + (p[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0]) {
-                    odd = !odd;
-                }
-            }
-        }
-        odd
-    };
+    let inside = |loops: &Vec<Vec<[f64; 2]>>, p: [f64; 2]| loops.iter().filter(|outline| crate::caps::inside(outline, p)).count() % 2 == 1;
     let mut pieces = vec![line];
     // the regions the line can touch: those whose box meets its own
     let lo = [line[0][0].min(line[1][0]), line[0][1].min(line[1][1])];

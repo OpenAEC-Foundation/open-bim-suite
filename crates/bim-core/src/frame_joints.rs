@@ -329,7 +329,7 @@ pub fn propose(model: &Model) -> Vec<Proposal> {
                     let top = if l.start.z >= l.end.z { l.start } else { l.end };
                     (top - foot).truncate().length() < 0.1 && (top.z - foot.z).abs() < 0.1
                 }
-                Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, top, slope: None, .. }, .. }) => (top - foot.z).abs() < 0.1 && inside(&outline, foot.truncate()),
+                Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, top, slope: None, .. }, .. }) => (top - foot.z).abs() < 0.1 && crate::predicates::even_odd(&outline, foot.truncate()),
                 _ => false,
             }
         });
@@ -341,15 +341,6 @@ pub fn propose(model: &Model) -> Vec<Proposal> {
         proposal.replaces = joint(model, proposal.primary, proposal.secondary).map(|(id, _)| id);
     }
     proposals
-}
-
-/// Whether `q` lies inside `outline` (an even number of its edges to the right of it: outside).
-fn inside(outline: &[DVec2], q: DVec2) -> bool {
-    let n = outline.len();
-    (0..n).filter(|&i| {
-        let (a, b) = (outline[i], outline[(i + 1) % n]);
-        (a.y > q.y) != (b.y > q.y) && q.x < a.x + (q.y - a.y) / (b.y - a.y) * (b.x - a.x)
-    }).count() % 2 == 1
 }
 
 /// What [`Model::connect_frame`] did: the connections it made, each with how its members meet,

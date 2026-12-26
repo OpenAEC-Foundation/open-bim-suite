@@ -114,7 +114,7 @@ pub fn cut_faces_kept(model: &Model, shown: Shown, section: Option<&SectionBox>,
 }
 
 /// Whether `p` lies inside the outline.
-fn inside(outline: &[[f64; 2]], p: [f64; 2]) -> bool {
+pub(crate) fn inside(outline: &[[f64; 2]], p: [f64; 2]) -> bool {
     let mut odd = false;
     for k in 0..outline.len() {
         let (a, b) = (outline[k], outline[(k + 1) % outline.len()]);

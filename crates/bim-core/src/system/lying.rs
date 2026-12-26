@@ -393,14 +393,7 @@ fn lies(r: [f64; 4], ring: &[DVec2]) -> Lies {
         return Lies::Across;
     }
     let c = (lo + hi) / 2.0;
-    let mut inside = false;
-    for i in 0..n {
-        let (a, b) = (ring[i], ring[(i + 1) % n]);
-        if (a.y > c.y) != (b.y > c.y) && c.x < a.x + (c.y - a.y) / (b.y - a.y) * (b.x - a.x) {
-            inside = !inside;
-        }
-    }
-    if inside {
+    if crate::predicates::even_odd(ring, c) {
         Lies::Inside
     } else {
         Lies::Outside

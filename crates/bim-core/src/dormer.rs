@@ -64,10 +64,7 @@ impl Dormer {
         // a point beside the middle of the front, and further into the roof
         let p = |side: f64, deep: f64| at + along * side + into * deep;
         let (half, back, deep) = (s.width / 2.0, s.height / rise, walls_high / rise);
-        let holds = |q: DVec2| (0..n).filter(|&i| {
-            let (a, b) = (plane.outline[i], plane.outline[(i + 1) % n]);
-            (a.y > q.y) != (b.y > q.y) && q.x < a.x + (q.y - a.y) / (b.y - a.y) * (b.x - a.x)
-        }).count() % 2 == 1;
+        let holds = |q: DVec2| crate::predicates::even_odd(&plane.outline, q);
         if ![p(-half, 0.0), p(half, 0.0), p(half, back - 1e-6), p(-half, back - 1e-6)].into_iter().all(holds) {
             return None;
         }

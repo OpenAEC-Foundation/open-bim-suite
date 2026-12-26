@@ -80,6 +80,17 @@ pub fn point_in_ring(p: DVec2, ring: &[DVec2]) -> Inside {
     if winding == 0 { Inside::Outside } else { Inside::Inside }
 }
 
+/// Whether `p` lies inside the polygon `ring` by the even-odd rule: an odd number of its sides lie to
+/// the right of `p`. In plain floating point, for what is measured or shown; a point on a side may
+/// fall either way. A topological decision takes [`point_in_ring`].
+pub fn even_odd(ring: &[DVec2], p: DVec2) -> bool {
+    let n = ring.len();
+    (0..n).filter(|&i| {
+        let (a, b) = (ring[i], ring[(i + 1) % n]);
+        (a.y > p.y) != (b.y > p.y) && p.x < a.x + (p.y - a.y) / (b.y - a.y) * (b.x - a.x)
+    }).count() % 2 == 1
+}
+
 /// The orientation of a simple polygon whose consecutive points are distinct and never three on
 /// one line (see [`crate::profile::Profile::new`]): `Greater` counter-clockwise, `Less`
 /// clockwise, `Equal` for fewer than three points. Exact: decided at its lowest-leftmost point,
@@ -96,6 +107,18 @@ pub fn ring_orientation(ring: &[DVec2]) -> Ordering {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn even_odd_says_what_the_exact_test_says_away_from_the_sides() {
+        // a U, either way round: in its legs, in its bottom, between its legs and beside it
+        let u = [(0.0, 0.0), (6.0, 0.0), (6.0, 4.0), (4.0, 4.0), (4.0, 1.0), (2.0, 1.0), (2.0, 4.0), (0.0, 4.0)].map(DVec2::from);
+        let back: Vec<DVec2> = u.iter().rev().copied().collect();
+        for (at, inside) in [((1.0, 3.0), true), ((5.0, 3.0), true), ((3.0, 0.5), true), ((3.0, 3.0), false), ((7.0, 0.5), false), ((-1.0, 1.0), false)] {
+            let p = DVec2::from(at);
+            assert_eq!((even_odd(&u, p), even_odd(&back, p), point_in_ring(p, &u) == Inside::Inside), (inside, inside, inside), "{at:?}");
+        }
+        assert!(!even_odd(&[], DVec2::ZERO) && !even_odd(&u[..2], DVec2::new(1.0, 0.5)));
+    }
 
     fn v(x: f64, y: f64) -> DVec2 {
         DVec2::new(x, y)

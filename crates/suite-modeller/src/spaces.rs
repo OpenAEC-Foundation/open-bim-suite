@@ -50,18 +50,7 @@ pub struct Space {
 
 pub use crate::app::kinds::modeller::spaces::Room;
 
-/// Whether `p` lies inside `ring`.
-pub fn inside(ring: &[DVec2], p: DVec2) -> bool {
-    let n = ring.len();
-    let mut within = false;
-    for k in 0..n {
-        let (a, b) = (ring[k], ring[(k + 1) % n]);
-        if (a.y > p.y) != (b.y > p.y) && p.x < a.x + (p.y - a.y) / (b.y - a.y) * (b.x - a.x) {
-            within = !within;
-        }
-    }
-    within
-}
+pub use bim_core::predicates::even_odd as inside;
 
 /// A point surely inside `ring`: the middle of one of its ears (its corners' middle may lie
 /// outside an L).
