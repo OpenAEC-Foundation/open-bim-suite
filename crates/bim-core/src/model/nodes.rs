@@ -120,7 +120,9 @@ impl Model {
         let c = ConnectionDef::of(kind, ids).ok_or(Refusal::TwoMembers)?;
         self.check_connection(&c)?;
         let mut remove = Vec::new();
-        for e in self.iter() {
+        // (one that joins two of them, or that has the first of them)
+        let joints: BTreeSet<ElementId> = c.members().flat_map(|m| self.connections_of(m)).map(|e| e.id).collect();
+        for e in joints.into_iter().filter_map(|id| self.get(id)) {
             let Shape::Connection(old) = &e.shape else {
                 continue;
             };
@@ -344,31 +346,31 @@ impl Model {
         }
         let requested: BTreeMap<_, _> = nodes.iter().copied().collect();
         let mut pending: BTreeSet<_> = requested.keys().copied().collect();
-        // Device ports are detected only in the original model and only for
-        // compatible roles and services. Never join a coincident crossing.
-        let mut ports = Vec::new();
-        if !point_moves.is_empty() || moves.keys().any(|i|self.kind_of(*i).is_some_and(LinearKind::is_service))
-            || requested.keys().any(|i|matches!(&self.get(*i).map(|e|&e.shape),Some(Shape::Connection(c)) if c.kind.is_fitting())) {
-            for e in self.iter().filter(|e|matches!(e.shape, Shape::Point(_)) && !affected.contains(&e.id)) {
-                for (port,run) in self.connectors(e.id) {
-                    let Some(run)=run else {continue};
-                    let k=nearest(&self.member(run)?,port.at);
-                    ports.push((e.id,run,k));
-                }
-            }
-        }
         let mut check = BTreeSet::new();
         loop {
-            let mut propagated = false;
-            for &(device, run, k) in &ports {
-                let d = moves.get(&run).map(|d| d[k]).unwrap_or_default();
-                if d.length() > EPS && !point_moves.contains_key(&device) {
-                    point_moves.insert(device, d);
-                    propagated = true;
-                }
-                if let Some(&v) = point_moves.get(&device) {
-                    if set_delta(&mut moves, run, k, v)? {
-                        dirty.insert(run);
+            // A device moves with a run on it, and takes the other runs on it along. Its ports are
+            // detected only in the original model and only for compatible roles and services:
+            // never join a coincident crossing.
+            let mut moved: Vec<ElementId> = dirty.iter().rev().copied().filter(|id| self.kind_of(*id).is_some_and(LinearKind::is_service)).collect();
+            while let Some(run) = moved.pop() {
+                let line = self.member(run)?;
+                let met = ends(&line).into_iter().flat_map(|q| self.near_point(Kind::Port, q, TOUCH));
+                let met: BTreeSet<ElementId> = met.map(|e| e.id).filter(|id| !affected.contains(id)).collect();
+                for device in met {
+                    let ports: Vec<_> = self.connectors(device).into_iter().filter_map(|(port, run)| Some((port, run?))).collect();
+                    let by = moves.get(&run).copied().unwrap_or_default();
+                    let mut mine = ports.iter().filter(|(_, on)| *on == run).map(|(port, _)| by[nearest(&line, port.at)]).peekable();
+                    if mine.peek().is_none() {
+                        continue;
+                    }
+                    if let Some(d) = mine.find(|d| d.length() > EPS) {
+                        point_moves.entry(device).or_insert(d);
+                    }
+                    let Some(&v) = point_moves.get(&device) else { continue };
+                    for (port, on) in ports {
+                        if set_delta(&mut moves, on, nearest(&self.member(on)?, port.at), v)? && dirty.insert(on) {
+                            moved.push(on);
+                        }
                     }
                 }
             }
@@ -379,7 +381,9 @@ impl Model {
                     let line = self.member(id)?;
                     let ds = moves[&id];
                     let direction = (line.end - line.start).normalize_or_zero();
-                    for other in self.iter().filter(|o| o.id!=id && o.linear_kind()==self.kind_of(id)
+                    let met = ends(&line).into_iter().flat_map(|p| self.near_point(Kind::Line, p, TOUCH));
+                    let met: BTreeSet<ElementId> = met.map(|e| e.id).collect();
+                    for other in met.into_iter().filter_map(|o| self.get(o)).filter(|o| o.id!=id && o.linear_kind()==self.kind_of(id)
                         && serves(o.service,self.elements[&id].service)) {
                         let peer = self.member(other.id)?;
                         if direction.cross((peer.end-peer.start).normalize_or_zero()).length()>1e-6
@@ -404,7 +408,7 @@ impl Model {
                 );
             }
             let Some(joint) = pending.pop_first() else {
-                if propagated || !dirty.is_empty() {
+                if !dirty.is_empty() {
                     continue;
                 }
                 break;
@@ -528,6 +532,8 @@ impl Model {
             next.insert(e.reshaped(&self.grid, Shape::Point(pt)));
             affected.insert(id);
         }
+        // (a junction is asked for by itself and by each of its members)
+        let kept = next.keep_joins();
         for id in check {
             next.evaluate(id)?;
             if let Shape::Connection(c) = &next.elements[&id].shape {
@@ -540,6 +546,7 @@ impl Model {
                 return Err(Refusal::TooShortForFitting);
             }
         }
+        drop(kept);
         *self = next;
         affected.append(&mut said);
         Ok(affected.into_iter().collect())

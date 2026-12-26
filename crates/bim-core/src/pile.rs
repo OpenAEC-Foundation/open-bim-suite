@@ -206,7 +206,7 @@ impl Model {
 
     /// The piles that belong to `zone`, each with whether it is locked, in id order.
     pub fn piles_of_zone(&self, zone: ElementId) -> Vec<(ElementId, bool)> {
-        self.iter().filter_map(|e| e.pile_data()?.zone.filter(|l| l.zone == zone).map(|l| (e.id, l.locked))).collect()
+        self.naming(zone).filter_map(|e| e.pile_data()?.zone.filter(|l| l.zone == zone).map(|l| (e.id, l.locked))).collect()
     }
 
     /// Changes the values driving zone `zone` gives; the piles locked to it follow. Returns the

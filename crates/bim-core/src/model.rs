@@ -15,16 +15,22 @@ use crate::boolean::{boolean, difference, BooleanOp};
 use crate::connector;
 use crate::Refusal;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 mod connectors;
+#[cfg(test)]
+pub(crate) mod counted;
 mod held;
 mod nodes;
+mod places;
 mod ports;
+mod store;
+pub(crate) use places::Kind;
+use places::{Lists, Places};
 pub use ports::{ServicePort, ServicePorts};
 
 /// A door or window stands in a wall when its foot lies within the wall and this far beside it (metres).
-const STANDS_IN: f64 = 0.01;
+pub(crate) const STANDS_IN: f64 = 0.01;
 /// Its foot may lie this far under the wall's (metres): a door on the floor, the wall on a bed of
 /// mortar.
 const UNDER: f64 = 0.1;
@@ -52,7 +58,7 @@ pub struct Part {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Model {
     pub grid: TileGrid,
-    elements: BTreeMap<ElementId, held::Held>,
+    elements: store::Elements,
     next: u64,
     /// The grid lines the project is set out on (see [`crate::datum`]).
     #[serde(default)]
@@ -73,20 +79,27 @@ pub struct Model {
 }
 
 /// What evaluating an element looks up among the others, so it does not go through all of them:
-/// a model of twenty thousand walls is not read twenty thousand times over.
-#[derive(Debug, Default, PartialEq)]
+/// a model of twenty thousand walls is not read twenty thousand times over. It is held in pieces
+/// a copy of the model shares (see [`places`]), so a copy has it too.
+#[derive(Debug, Default, Clone, PartialEq)]
 struct Index {
     /// The connections each element is a member of, in id order.
-    joints: std::collections::HashMap<ElementId, Vec<ElementId>>,
-    /// The doors and windows, in id order.
-    openings: Vec<ElementId>,
+    joints: Lists<ElementId>,
+    /// The members connections have and the model has not.
+    lost: std::collections::BTreeSet<ElementId>,
+    /// How many connections there are.
+    connections: usize,
     /// The cast-in items each element holds, in id order.
-    cast_ins: std::collections::HashMap<ElementId, Vec<ElementId>>,
-    /// The walls by the cells of a square grid (in the project's own coordinates) their boxes,
-    /// a little larger than they are, lie in; each cell's in id order.
-    walls: std::collections::HashMap<(i64, i64), Vec<ElementId>>,
-    /// The walls too long for the grid: looked at for every point.
-    long_walls: Vec<ElementId>,
+    cast_ins: Lists<ElementId>,
+    /// What names an element otherwise: the walls under it or on it, what is on a circuit of it,
+    /// the piles in it, the opening made for it; in id order.
+    named_by: Lists<ElementId>,
+    /// The elements by what their name is found by (see [`Model::has_name`]).
+    names: Lists<u64>,
+    /// The opening elements, in id order.
+    voids: std::sync::Arc<Vec<ElementId>>,
+    /// The elements by where they lie, for every [`Kind`].
+    places: [Places; places::KINDS],
     /// See [`Model::volumes`], once asked for.
     volumes: std::sync::OnceLock<(f64, f64)>,
     /// See [`Model::keep_joins`].
@@ -113,6 +126,13 @@ impl KeptJoins {
     }
 }
 
+/// (A copy of the model keeps its own.)
+impl Clone for KeptJoins {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
 /// (No part of what an index says: only what was worked out from it.)
 impl PartialEq for KeptJoins {
     fn eq(&self, _: &Self) -> bool {
@@ -134,81 +154,70 @@ impl Drop for JoinsKept<'_> {
     }
 }
 
-/// The size of the cells walls are found by (metres), and how many cells a wall may lie in.
-const CELL: f64 = 4.0;
-const MOST_CELLS: i64 = 1024;
-
-/// Puts `id` in its place in a list in id order.
-fn put_in(ids: &mut Vec<ElementId>, id: ElementId) {
-    if let Err(at) = ids.binary_search(&id) {
-        ids.insert(at, id);
-    }
-}
-
-/// Takes `id` out of the list of `key`; a list with nothing left in it goes.
-fn take_from<K: std::hash::Hash + Eq>(lists: &mut std::collections::HashMap<K, Vec<ElementId>>, key: K, id: ElementId) {
-    let Some(ids) = lists.get_mut(&key) else { return };
-    if let Ok(at) = ids.binary_search(&id) {
-        ids.remove(at);
-    }
-    if ids.is_empty() {
-        lists.remove(&key);
-    }
-}
-
-/// The cells `e` is found by when it is a wall: those its box in plan lies in, larger by its half
-/// thickness and what counts as touching; `None` for one too long for the grid.
-fn wall_cells(grid: &TileGrid, e: &Element, start: DVec2, end: DVec2, thickness: f64) -> Option<Vec<(i64, i64)>> {
-    let origin = grid.origin(e.tile).truncate();
-    let reach = thickness.abs() / 2.0 + 4.0 * JOIN_TOLERANCE;
-    let (lo, hi) = (start.min(end) + origin - reach, start.max(end) + origin + reach);
-    let cell = |v: f64| (v / CELL).floor() as i64;
-    let (x0, x1, y0, y1) = (cell(lo.x), cell(hi.x), cell(lo.y), cell(hi.y));
-    if !(lo.is_finite() && hi.is_finite()) || (x1 - x0 + 1).saturating_mul(y1 - y0 + 1) > MOST_CELLS {
-        return None;
-    }
-    Some((x0..=x1).flat_map(|x| (y0..=y1).map(move |y| (x, y))).collect())
-}
-
 impl Index {
     /// Puts `e` in, or takes it out: what it costs is what `e` itself is found by, however many
     /// elements there are.
     fn note(&mut self, grid: &TileGrid, e: &Element, there: bool) {
         self.volumes = Default::default();
+        self.names.note(places::name_key(&e.name), e.id, there);
         if let Some(c) = &e.cast_in {
-            if there { put_in(self.cast_ins.entry(c.host).or_default(), e.id) } else { take_from(&mut self.cast_ins, c.host, e.id) }
+            self.cast_ins.note(c.host, e.id, there);
         }
-        match &e.shape {
-            Shape::Connection(c) => {
-                for m in c.members() {
-                    if there { put_in(self.joints.entry(m).or_default(), e.id) } else { take_from(&mut self.joints, m, e.id) }
-                }
+        for named in names_of(e) {
+            self.named_by.note(named, e.id, there);
+        }
+        if let Shape::Connection(c) = &e.shape {
+            self.connections = if there { self.connections + 1 } else { self.connections - 1 };
+            for m in c.members() {
+                self.joints.note(m, e.id, there);
             }
-            Shape::Point(PointDef { opening: Some(_), .. }) => {
-                if there { put_in(&mut self.openings, e.id) } else { self.openings.retain(|id| *id != e.id) }
-            }
-            Shape::Planar(p @ PlanarDef { form: PlanarForm::Wall { start, end, .. }, .. }) => match wall_cells(grid, e, *start, *end, p.total_thickness()) {
-                None if there => put_in(&mut self.long_walls, e.id),
-                None => self.long_walls.retain(|id| *id != e.id),
-                Some(cells) => for cell in cells {
-                    if there { put_in(self.walls.entry(cell).or_default(), e.id) } else { take_from(&mut self.walls, cell, e.id) }
-                },
-            },
-            _ => {}
+        }
+        if e.void_form().is_some() {
+            let voids = std::sync::Arc::make_mut(&mut self.voids);
+            if there { places::put_in(voids, e.id) } else { places::take_from(voids, e.id) }
+        }
+        if let Some((kind, lo, hi)) = places::placed(grid, e) {
+            self.places[kind as usize].note(e.id, (lo, hi), there);
         }
     }
+
+    /// Whether `id` is a member connections have and the model lacks, now that `there` says it is
+    /// in the model or not.
+    fn note_lost(&mut self, id: ElementId, there: bool) {
+        if there || self.joints.get(&id).is_empty() {
+            self.lost.remove(&id);
+        } else {
+            self.lost.insert(id);
+        }
+    }
+}
+
+/// The elements `e` names other than as a member of a connection or as what it is cast into.
+fn names_of(e: &Element) -> impl Iterator<Item = ElementId> {
+    [
+        e.under,
+        e.on,
+        e.electric.as_ref().and_then(|x| x.on).map(|(board, _)| board),
+        e.pile_data().and_then(|p| p.zone).map(|link| link.zone),
+        e.void.and_then(|v| v.around),
+    ]
+    .into_iter()
+    .flatten()
+}
+
+/// The members of `e`, when it is a connection.
+fn members_of(e: &Element) -> impl Iterator<Item = ElementId> + '_ {
+    let c = match &e.shape {
+        Shape::Connection(c) => Some(c),
+        _ => None,
+    };
+    c.into_iter().flat_map(|c| c.members())
 }
 
 /// The index of a model's elements, made when first asked for. It is no part of what the model
-/// is: a copy finds its own, and two models are the same whatever they have found.
-#[derive(Debug, Default)]
+/// is: two models are the same whatever they have found. A copy has what was found already.
+#[derive(Debug, Default, Clone)]
 struct Kept(std::sync::OnceLock<Index>);
-
-impl Clone for Kept {
-    fn clone(&self) -> Self {
-        Self::default()
-    }
-}
 
 impl PartialEq for Kept {
     fn eq(&self, _: &Self) -> bool {
@@ -269,7 +278,7 @@ impl Volumed {
 
 impl Model {
     pub fn new(grid: TileGrid) -> Self {
-        Self { grid, elements: BTreeMap::new(), next: 1, grids: Vec::new(), groups: Vec::new(), numberings: Vec::new(), systems: Vec::new(), index: Kept::default() }
+        Self { grid, elements: Default::default(), next: 1, grids: Vec::new(), groups: Vec::new(), numberings: Vec::new(), systems: Vec::new(), index: Kept::default() }
     }
 
     pub fn len(&self) -> usize {
@@ -288,17 +297,61 @@ impl Model {
     /// has with that name (one of them may have gone, so counting alone gives a name twice).
     pub fn free_name(&self, base: &str, from: usize) -> String {
         let named = |n: usize| format!("{base} {n}");
-        let first = named(from);
-        if !self.iter().any(|e| e.name == first) {
-            return first;
-        }
-        let taken: std::collections::HashSet<&str> = self.iter().map(|e| e.name.as_str()).collect();
-        (from + 1..).map(named).find(|n| !taken.contains(n.as_str())).unwrap_or(first)
+        (from..).map(named).find(|name| !self.has_name(name)).unwrap_or_else(|| named(from))
+    }
+
+    /// Whether an element has this name.
+    pub fn has_name(&self, name: &str) -> bool {
+        self.index().names.get(&places::name_key(name)).iter().any(|id| self.get(*id).is_some_and(|e| e.name == name))
     }
 
     /// The elements in id order.
     pub fn iter(&self) -> impl Iterator<Item = &Element> {
         self.elements.values().map(|e| &**e)
+    }
+
+    /// What differs between this model and `before`: every element that is another, was added or
+    /// was taken out, as it is now and as it was, in id order. What the two share since one was
+    /// copied from the other is not looked at.
+    pub fn differing<'a>(&'a self, before: &'a Model) -> Vec<(Option<&'a Element>, Option<&'a Element>)> {
+        self.elements.differing(&before.elements)
+    }
+
+    /// The elements of `kind` that may reach into the box from `lo` to `hi` in plan (in the
+    /// project's own coordinates), in id order: every one that does is among them.
+    pub(crate) fn near(&self, kind: Kind, lo: DVec2, hi: DVec2) -> Vec<&Element> {
+        match self.index().places[kind as usize].within(lo, hi) {
+            Some(ids) => ids.into_iter().filter_map(|id| self.get(id)).collect(),
+            None => self.iter().filter(|e| places::placed(&self.grid, e).is_some_and(|(of, ..)| of == kind)).collect(),
+        }
+    }
+
+    /// Those of `kind` that may reach within `by` of `e` in plan (`e` itself among them, when it
+    /// is one); none near what is not found by its place.
+    pub(crate) fn near_element(&self, kind: Kind, e: &Element, by: f64) -> Vec<&Element> {
+        self.place_of(e).map_or_else(Vec::new, |(lo, hi)| self.near(kind, lo - by, hi + by))
+    }
+
+    /// The box in plan `e` is found by, in the project's own coordinates (see [`places::placed`]).
+    pub(crate) fn place_of(&self, e: &Element) -> Option<(DVec2, DVec2)> {
+        places::placed(&self.grid, e).map(|(_, lo, hi)| (lo, hi))
+    }
+
+    /// Those of `kind` that may lie at `at` (in the project's own coordinates).
+    fn near_point(&self, kind: Kind, at: DVec3, by: f64) -> Vec<&Element> {
+        self.near(kind, at.truncate() - by, at.truncate() + by)
+    }
+
+    /// The elements that name `id` other than as a member or as what they are cast into, in id
+    /// order: the walls under it or on it, what is on a circuit of it, the piles in it, the
+    /// opening made for it.
+    pub(crate) fn naming(&self, id: ElementId) -> impl Iterator<Item = &Element> {
+        self.index().named_by.get(&id).iter().filter_map(|id| self.get(*id))
+    }
+
+    /// The opening elements, in id order.
+    pub(crate) fn voids(&self) -> std::sync::Arc<Vec<ElementId>> {
+        self.index().voids.clone()
     }
 
     fn index(&self) -> &Index {
@@ -307,6 +360,8 @@ impl Model {
             for e in self.iter() {
                 index.note(&self.grid, e, true);
             }
+            let lost: Vec<ElementId> = index.joints.keys().copied().filter(|id| !self.elements.contains_key(id)).collect();
+            index.lost.extend(lost);
             index
         })
     }
@@ -341,7 +396,12 @@ impl Model {
             if let Some(old) = &old {
                 index.note(&self.grid, old, false);
             }
-            index.note(&self.grid, &self.elements[&id], true);
+            let new = &self.elements[&id];
+            index.note(&self.grid, new, true);
+            index.note_lost(id, true);
+            for m in members_of(new).chain(old.iter().flat_map(|old| members_of(old))) {
+                index.note_lost(m, self.elements.contains_key(&m));
+            }
         }
     }
 
@@ -350,6 +410,9 @@ impl Model {
         let old = self.elements.remove(&id)?;
         if let Some(index) = self.index.0.get_mut() {
             index.note(&self.grid, &old, false);
+            for m in std::iter::once(id).chain(members_of(&old)) {
+                index.note_lost(m, self.elements.contains_key(&m));
+            }
         }
         Some(old.take())
     }
@@ -367,12 +430,12 @@ impl Model {
 
     /// The ids of the cast-in items element `host` holds, in id order.
     pub fn cast_ins_of(&self, host: ElementId) -> Vec<ElementId> {
-        self.index().cast_ins.get(&host).cloned().unwrap_or_default()
+        self.index().cast_ins.get(&host).to_vec()
     }
 
     /// The connections element `id` is a member of, in id order.
     pub fn connections_of(&self, id: ElementId) -> impl Iterator<Item = &Element> {
-        self.index().joints.get(&id).into_iter().flatten().filter_map(|c| self.get(*c))
+        self.index().joints.get(&id).iter().filter_map(|c| self.get(*c))
     }
 
     /// The joints wall `id` makes with other walls, as they are made: at its start and end per
@@ -384,24 +447,9 @@ impl Model {
     }
 
     /// The walls that may reach into the box from `lo` to `hi` in plan (in the project's own
-    /// coordinates), in id order: every wall whose footprint reaches into it is among them. A box
-    /// over too many cells gives all walls.
+    /// coordinates), in id order: every wall whose footprint reaches into it is among them.
     pub(crate) fn walls_in(&self, lo: DVec2, hi: DVec2) -> Vec<&Element> {
-        let cell = |v: f64| (v / CELL).floor() as i64;
-        let (x0, x1, y0, y1) = (cell(lo.x), cell(hi.x), cell(lo.y), cell(hi.y));
-        if !(lo.is_finite() && hi.is_finite()) || (x1 - x0 + 1).saturating_mul(y1 - y0 + 1) > MOST_CELLS {
-            return self.iter().filter(|e| matches!(e.shape, Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. }))).collect();
-        }
-        let index = self.index();
-        let mut ids: Vec<ElementId> = index.long_walls.clone();
-        for x in x0..=x1 {
-            for y in y0..=y1 {
-                ids.extend(index.walls.get(&(x, y)).into_iter().flatten());
-            }
-        }
-        ids.sort_unstable();
-        ids.dedup();
-        ids.into_iter().filter_map(|id| self.get(id)).collect()
+        self.near(Kind::Wall, lo, hi)
     }
 
     /// Adds `element` under a new id, if it evaluates; a refusal leaves the model as it was.
@@ -582,7 +630,7 @@ impl Model {
                 c.at += offset;
                 c.service = c.service.or(e.service);
                 let kind = LinearKind::of_service(c.role);
-                let run = self.iter().find(|r| {
+                let run = self.near_point(Kind::Line, c.at, TOUCH).into_iter().find(|r| {
                     let Ok(l) = self.member(r.id) else { return false };
                     r.linear_kind() == kind && serves(r.service, c.service) && (l.start.distance(c.at) < TOUCH || l.end.distance(c.at) < TOUCH)
                 });
@@ -619,22 +667,16 @@ impl Model {
             let at = if mine == MemberEnd::Start { line.start } else { line.end };
             ends.retain(|pt| *pt != at);
         }
-        for other in self.iter() {
-            if other.id == id { continue; }
-            if ends.is_empty() { break; }
-            if matches!(other.shape, Shape::Point(_)) {
-                for port in other.connectors() {
-                    if LinearKind::of_service(port.role) == Some(kind) && serves(run.service, port.service.or(other.service)) {
-                        let at = port.at + self.grid.origin(other.tile);
-                        ends.retain(|pt| pt.distance(at) >= TOUCH);
-                    }
-                }
-            } else if other.linear_kind() == Some(kind) && serves(run.service, other.service) {
-                if let Ok(next) = self.member(other.id) {
-                    ends.retain(|pt| join::to_segment(*pt, next.start, next.end) >= TOUCH);
-                }
-            }
-        }
+        ends.retain(|pt| {
+            let port = |other: &Element| {
+                let origin = self.grid.origin(other.tile);
+                other.id != id && other.connectors().iter().any(|port| LinearKind::of_service(port.role) == Some(kind) && serves(run.service, port.service.or(other.service)) && pt.distance(port.at + origin) < TOUCH)
+            };
+            let line = |other: &Element| {
+                other.id != id && other.linear_kind() == Some(kind) && serves(run.service, other.service) && self.member(other.id).is_ok_and(|next| join::to_segment(*pt, next.start, next.end) < TOUCH)
+            };
+            !self.near_point(Kind::Line, *pt, TOUCH).into_iter().any(line) && !self.near_point(Kind::Port, *pt, TOUCH).into_iter().any(port)
+        });
         ends
     }
 
@@ -706,10 +748,23 @@ impl Model {
     pub fn update_joins(&mut self, name: &str, changed: Option<&[ElementId]>) -> (Vec<ElementId>, Vec<ElementId>) {
         // a join between elements that did not change is as it was: only those of a changed
         // element, or of one that is gone, are looked at again
-        let of_change: Option<std::collections::HashSet<ElementId>> = changed.map(|ids| ids.iter().copied().collect());
+        let of_change: Option<BTreeSet<ElementId>> = changed.map(|ids| ids.iter().copied().collect());
+        let looked_at: Vec<&Element> = match &of_change {
+            None => self.iter().collect(),
+            Some(ids) => {
+                // (and the caps of the runs whose end something changed may meet now)
+                let met = |id: &ElementId| -> Vec<ElementId> {
+                    let Some(e) = self.get(*id) else { return Vec::new() };
+                    self.near_element(Kind::Line, e, TOUCH).into_iter().map(|run| run.id).chain(members_of(e)).collect()
+                };
+                let around: BTreeSet<ElementId> = ids.iter().chain(&self.index().lost).copied().chain(ids.iter().flat_map(met)).collect();
+                let joints: BTreeSet<ElementId> = around.into_iter().flat_map(|id| self.index().joints.get(&id)).copied().collect();
+                joints.into_iter().filter_map(|id| self.get(id)).collect()
+            }
+        };
         let touched = |c: &ConnectionDef| of_change.as_ref().is_none_or(|ids| c.members().any(|m| ids.contains(&m) || !self.elements.contains_key(&m)));
-        let broken: Vec<ElementId> = self
-            .iter()
+        let broken: Vec<ElementId> = looked_at
+            .into_iter()
             .filter_map(|e| match &e.shape {
                 // a cap goes when something meets the end it closes, whatever changed
                 Shape::Connection(ConnectionDef { kind: ConnectionKind::Cap(cap), primary, .. }) => {
@@ -735,28 +790,26 @@ impl Model {
         if changed.is_some_and(|ids| !ids.iter().any(|id| self.member(*id).is_ok())) {
             return (Vec::new(), broken);
         }
-        // the ends joined already (found for an element when it comes up), and the pairs joined
-        // already
+        // the ends joined already (found for an element when it comes up)
         let mut taken: std::collections::HashSet<(ElementId, MemberEnd)> = Default::default();
         let mut found: std::collections::HashSet<ElementId> = Default::default();
-        let mut paired: std::collections::HashSet<(ElementId, ElementId)> = Default::default();
-        for e in self.iter() {
-            let Shape::Connection(c) = &e.shape else { continue };
-            for a in c.members() {
-                for b in c.members().filter(|b| *b > a) { paired.insert((a,b)); }
+        // an end is joined to a changed element only: what none of them comes near is passed over
+        let linear: Vec<ElementId> = match &of_change {
+            None => self.iter().filter(|e| matches!(e.shape, Shape::Linear(_))).map(|e| e.id).collect(),
+            Some(ids) => {
+                let near = |id: &ElementId| self.get(*id).filter(|e| matches!(e.shape, Shape::Linear(_))).map(|e| self.near_element(Kind::Line, e, JOIN_TOLERANCE)).unwrap_or_default();
+                let near: BTreeSet<ElementId> = ids.iter().flat_map(near).map(|e| e.id).collect();
+                near.into_iter().collect()
             }
-        }
-        let linear: Vec<(ElementId, LinearDef)> = self.iter().filter_map(|e| Some((e.id, self.member(e.id).ok()?))).collect();
-        let radii: Vec<std::cell::OnceCell<f64>> = (0..linear.len()).map(|_| Default::default()).collect();
+        };
         let mut added = Vec::new();
-        // an end is joined to a changed element only: one that none of them comes near is passed
-        // over
-        let round = |k: usize| *radii[k].get_or_init(|| outer_radius(&linear[k].1));
-        let moved: Vec<(ElementId, &LinearDef, f64)> = of_change.iter().flat_map(|ids| linear.iter().enumerate().filter(|(_, (id, _))| ids.contains(id)).map(|(k, (id, def))| (*id, def, round(k)))).collect();
-        for (id, me) in &linear {
+        for id in &linear {
+            let Ok(me) = self.member(*id) else { continue };
+            let me = &me;
             let own = of_change.as_ref().is_none_or(|ids| ids.contains(id));
             for (end, at) in [(MemberEnd::Start, me.start), (MemberEnd::End, me.end)] {
-                if !own && !moved.iter().any(|(_, def, radius)| join::to_segment(at, def.start, def.end) <= radius + JOIN_TOLERANCE) {
+                let comes_near = |e: &Element| of_change.as_ref().is_some_and(|ids| ids.contains(&e.id)) && self.member(e.id).is_ok_and(|def| join::to_segment(at, def.start, def.end) <= outer_radius(&def) + JOIN_TOLERANCE);
+                if !own && !self.near_point(Kind::Line, at, JOIN_TOLERANCE).into_iter().any(comes_near) {
                     continue;
                 }
                 if found.insert(*id) {
@@ -769,11 +822,11 @@ impl Model {
                 if taken.contains(&(*id, end)) {
                     continue;
                 }
-                let Some((other, other_end, def)) = self.partner(*id, at, &linear, &radii, &paired) else {
+                let Some((other, other_end, def)) = self.partner(*id, at, me) else {
                     // a smaller or larger run that goes on from here with one side flush
-                    let next = self.flush_partner(*id, end, me, &linear, &paired).filter(|(other, other_end)| !taken.contains(&(*other, *other_end)) && changed.is_none_or(|c| c.contains(id) || c.contains(other)));
+                    let next = self.flush_partner(*id, end, me).filter(|(other, other_end)| !taken.contains(&(*other, *other_end)) && changed.is_none_or(|c| c.contains(id) || c.contains(other)));
                     let Some(((other, other_end), role)) = next.zip(self.kind_of(*id).map(LinearKind::service_role)) else { continue };
-                    let number = self.iter().filter(|e| e.base() == crate::element::BaseKind::Connection).count() + 1;
+                    let number = self.index().connections + 1;
                     let kind = ConnectionKind::Transition(join::Transition::beside(role, join::Offset::Straight));
                     let of = |id: ElementId| self.get(id);
                     let (level, service) = (of(*id).and_then(|e| e.level.clone()), of(*id).and_then(|e| e.service).or_else(|| of(other).and_then(|e| e.service)));
@@ -781,7 +834,6 @@ impl Model {
                     joint.service = service;
                     if let Ok(joint) = self.add(joint) {
                         added.push(joint);
-                        paired.insert((other.min(*id), other.max(*id)));
                         taken.extend([(*id, end), (other, other_end)]);
                     }
                     continue;
@@ -798,7 +850,7 @@ impl Model {
                     (ConnectionKind::Butt, Some(_)) if profile_area(me) > profile_area(&def) => (*id, other),
                     _ => (other, *id),
                 };
-                let number = self.iter().filter(|e| e.base() == crate::element::BaseKind::Connection).count() + 1;
+                let number = self.index().connections + 1;
                 let level = self.get(*id).and_then(|e| e.level.clone());
                 let mut joint = Element::in_project(&self.grid, format!("{name} {number}"), level, Shape::Connection(ConnectionDef::new(kind, primary, secondary)));
                 // a fitting is of the service of its runs
@@ -816,7 +868,6 @@ impl Model {
                     if !added.contains(&joint) {
                         added.push(joint);
                     }
-                    paired.insert((primary.min(secondary), primary.max(secondary)));
                     taken.insert((*id, end));
                     if let Some(e) = other_end {
                         taken.insert((other, e));
@@ -826,36 +877,49 @@ impl Model {
         }
         // the beams that run into a block or over it: their concrete stops at its sides, their
         // bars run on through it
-        for (block, cap) in linear.iter().filter(|(_, l)| is_block(l)) {
-            let own = of_change.as_ref().is_none_or(|ids| ids.contains(block));
+        let blocks_and_beams: BTreeSet<(ElementId, ElementId)> = linear
+            .iter()
+            .filter(|id| of_change.as_ref().is_none_or(|ids| ids.contains(id)))
+            .flat_map(|id| {
+                let block = self.member(*id).is_ok_and(|l| is_block(&l));
+                let near = self.get(*id).map(|e| self.near_element(Kind::Line, e, JOIN_TOLERANCE)).unwrap_or_default();
+                near.into_iter().filter(|o| o.id != *id).flat_map(move |o| {
+                    let other = matches!(&o.shape, Shape::Linear(l) if is_block(l)).then_some((o.id, *id));
+                    block.then_some((*id, o.id)).into_iter().chain(other)
+                }).collect::<Vec<_>>()
+            })
+            .collect();
+        for (block, beam) in &blocks_and_beams {
+            let (Some(cap), Some(l)) = (self.member(*block).ok(), self.member(*beam).ok()) else { continue };
             let middle = (cap.start + cap.end) / 2.0;
-            let reach = outer_radius(cap) + (cap.end - cap.start).length() / 2.0;
-            for (k, (beam, l)) in linear.iter().enumerate() {
-                let run = l.end - l.start;
-                if !own && of_change.as_ref().is_some_and(|ids| !ids.contains(beam))
-                    || run.z.abs() > run.truncate().length()
-                    || paired.contains(&((*block).min(*beam), (*block).max(*beam)))
-                    || join::to_segment(middle, l.start, l.end) > reach + round(k)
-                    || !is_full(l)
-                    || self.get(*beam).is_none_or(|e| e.service.is_some())
-                {
-                    continue;
-                }
-                let number = self.iter().filter(|e| e.base() == crate::element::BaseKind::Connection).count() + 1;
-                let level = self.get(*beam).and_then(|e| e.level.clone());
-                let joint = Element::in_project(&self.grid, format!("{name} {number}"), level, Shape::Connection(ConnectionDef::new(ConnectionKind::Cut, *block, *beam)));
-                if let Ok(joint) = self.add(joint) {
-                    added.push(joint);
-                    paired.insert(((*block).min(*beam), (*block).max(*beam)));
-                }
+            let reach = outer_radius(&cap) + (cap.end - cap.start).length() / 2.0;
+            let run = l.end - l.start;
+            if run.z.abs() > run.truncate().length()
+                || self.joined_already(*block, *beam)
+                || join::to_segment(middle, l.start, l.end) > reach + outer_radius(&l)
+                || !is_full(&l)
+                || self.get(*beam).is_none_or(|e| e.service.is_some())
+            {
+                continue;
+            }
+            let number = self.index().connections + 1;
+            let level = self.get(*beam).and_then(|e| e.level.clone());
+            let joint = Element::in_project(&self.grid, format!("{name} {number}"), level, Shape::Connection(ConnectionDef::new(ConnectionKind::Cut, *block, *beam)));
+            if let Ok(joint) = self.add(joint) {
+                added.push(joint);
             }
         }
         (added, broken)
     }
 
+    /// Whether a connection has both `a` and `b` among its members.
+    fn joined_already(&self, a: ElementId, b: ElementId) -> bool {
+        self.connections_of(a).any(|e| members_of(e).any(|m| m == b))
+    }
+
     /// The run of a building service that goes on where `id` ends, beside its line and of another
     /// size, so that one side of the two is flush: what an eccentric reducer joins.
-    fn flush_partner(&self, id: ElementId, end: MemberEnd, me: &LinearDef, linear: &[(ElementId, LinearDef)], paired: &std::collections::HashSet<(ElementId, ElementId)>) -> Option<(ElementId, MemberEnd)> {
+    fn flush_partner(&self, id: ElementId, end: MemberEnd, me: &LinearDef) -> Option<(ElementId, MemberEnd)> {
         let kind = self.kind_of(id).filter(|k| k.is_service())?;
         let service = self.get(id)?.service;
         let at = if end == MemberEnd::Start { me.start } else { me.end };
@@ -865,8 +929,10 @@ impl Model {
             let (axes, _) = crate::element::linear_axes(def).ok()?;
             Some(def.profile.profile().ok()?.support(DVec2::new(side.dot(axes.x), side.dot(axes.y))))
         };
-        linear.iter().filter(|(o, def)| *o != id && def.profile != me.profile && !paired.contains(&(id.min(*o), id.max(*o)))).find_map(|(o, def)| {
-            if self.kind_of(*o) != Some(kind) || !serves(service, self.get(*o)?.service) {
+        // (the two lines lie no further apart than the two reach together)
+        self.near_point(Kind::Line, at, outer_radius(me) + JOIN_TOLERANCE).into_iter().filter(|o| o.id != id && !self.joined_already(id, o.id)).find_map(|o| {
+            let (def, o) = (&self.member(o.id).ok()?, &o.id);
+            if def.profile == me.profile || self.kind_of(*o) != Some(kind) || !serves(service, self.get(*o)?.service) {
                 return None;
             }
             let (mine, theirs) = join::offset_ends((me.start, me.end), (def.start, def.end))?;
@@ -885,14 +951,7 @@ impl Model {
     /// yet: one whose end lies there (and which of its ends), else one on whose side it ends. One
     /// that goes on from here in the same line comes last: where both end on the side of a third,
     /// it is the third that each is joined to.
-    fn partner(
-        &self,
-        id: ElementId,
-        at: glam::DVec3,
-        linear: &[(ElementId, LinearDef)],
-        radii: &[std::cell::OnceCell<f64>],
-        paired: &std::collections::HashSet<(ElementId, ElementId)>,
-    ) -> Option<(ElementId, Option<MemberEnd>, LinearDef)> {
+    fn partner(&self, id: ElementId, at: glam::DVec3, me: &LinearDef) -> Option<(ElementId, Option<MemberEnd>, LinearDef)> {
         // two runs of different services are never joined
         let service = |id: ElementId| self.get(id).and_then(|e| e.service);
         let mine = service(id);
@@ -902,10 +961,12 @@ impl Model {
                 my_kind.is_service() && kind.is_service() && !my_kind.runs_with(kind)
             })
         };
-        let others = linear.iter().zip(radii).filter(|((o, _), _)| *o != id && !paired.contains(&(id.min(*o), id.max(*o))) && !apart(*o));
-        let way = linear.iter().find(|(i, _)| *i == id).map_or(DVec3::ZERO, |(_, me)| (me.end - me.start).normalize_or_zero());
+        let others = self.near_point(Kind::Line, at, JOIN_TOLERANCE).into_iter().filter(|o| o.id != id && !apart(o.id) && !self.joined_already(id, o.id));
+        let way = (me.end - me.start).normalize_or_zero();
         let (mut side, mut on) = (None, None);
-        for ((o, def), radius) in others {
+        for o in others {
+            let Ok(def) = self.member(o.id) else { continue };
+            let (o, def) = (&o.id, &def);
             let end = [(MemberEnd::Start, def.start), (MemberEnd::End, def.end)].into_iter().find(|(_, p)| p.distance(at) <= JOIN_TOLERANCE);
             if let Some((end, _)) = end {
                 if (def.end - def.start).normalize_or_zero().cross(way).length() >= 1e-6 {
@@ -920,14 +981,12 @@ impl Model {
             if t * length <= JOIN_TOLERANCE || (1.0 - t) * length <= JOIN_TOLERANCE {
                 continue;
             }
-            let radius = radius.get_or_init(|| outer_radius(def));
             let d = join::to_segment(at, def.start, def.end);
-            if d <= *radius + JOIN_TOLERANCE {
+            if d <= outer_radius(def) + JOIN_TOLERANCE {
                 // A bounding circle is too generous for measured beams. Only
                 // attach to a real face or an intersecting centre line.
                 if self.elements[&id].source.is_some() && self.elements[o].source.is_some() && d > JOIN_TOLERANCE {
-                    let Some(own) = linear.iter().find(|(i,_)| *i == id).map(|p| &p.1) else { continue };
-                    let into = if at == own.start { own.end - at } else { own.start - at };
+                    let into = if at == me.start { me.end - at } else { me.start - at };
                     let Some(n) = (into - axis * (into.dot(axis) / axis.length_squared())).try_normalize() else { continue };
                     let Ok((axes, _)) = crate::element::linear_axes(def) else { continue };
                     let Ok(profile) = def.profile.profile() else { continue };
@@ -981,6 +1040,8 @@ impl Model {
 
     /// The solids of `element` where it is: made as it is defined, and tilted when it is.
     fn evaluate_element(&self, element: &Element) -> Result<Vec<Part>, Refusal> {
+        #[cfg(test)]
+        counted::evaluate();
         let mut parts = self.evaluate_upright(element)?;
         // the plates and bolts of a connection go with the element it is made to
         let tilt = match &element.shape {
@@ -1129,7 +1190,10 @@ impl Model {
     /// The opening of every door, window and opening element standing in `target`, with that
     /// element.
     pub fn hosted_openings(&self, target: &Element) -> Vec<(ElementId,Opening)> {
-        self.index().openings.iter().filter_map(|id| self.get(*id)).filter_map(|e| Some((e.id, self.stands_in(target, e)?))).collect()
+        if !(target.shape.is_wall() || matches!(target.shape, Shape::System(_))) {
+            return Vec::new();
+        }
+        self.near_element(Kind::Opening, target, STANDS_IN).into_iter().filter_map(|e| Some((e.id, self.stands_in(target, e)?))).collect()
     }
 
     /// The opening door, window or opening element `e` makes in `target`, when it stands in it:
@@ -1190,7 +1254,7 @@ impl Model {
         let Shape::Planar(def @ PlanarDef { form: PlanarForm::Wall { start, end, base, height }, .. }) = &wall.shape else { return Vec::new() };
         let Some(along) = (*end - *start).try_normalize() else { return Vec::new() };
         let (mut under, mut beside) = (Vec::new(), Vec::new());
-        for e in self.elements.values().filter(|e| e.id != wall.id) {
+        for e in self.near_element(Kind::Slab, wall, 0.1) {
             let Shape::Planar(p @ PlanarDef { form: PlanarForm::Slab { outline, holes, top, role, slope: None, bulges }, .. }) = &e.shape else { continue };
             if !role.is_floor() || !crate::tilt::same(e.tilt.as_ref(), wall.tilt.as_ref()) {
                 continue;
@@ -1264,6 +1328,14 @@ impl Model {
         Ok(parts)
     }
 
+    /// The slabs and the systems that may lie over or under `wall`, in id order.
+    fn lying_near(&self, wall: &Element) -> Vec<&Element> {
+        let mut near = self.near_element(Kind::Slab, wall, 0.0);
+        near.extend(self.near_element(Kind::System, wall, 0.0));
+        near.sort_by_key(|e| e.id);
+        near
+    }
+
     /// The roof or floor a wall can reach up to: of the slabs whose outline holds the middle of the
     /// wall in plan and whose underside lies above its foot there, the lowest; with the height the
     /// wall needs to reach that underside all along. None for what is not a wall.
@@ -1271,7 +1343,8 @@ impl Model {
         let Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, end, base, .. }, .. }) = &wall.shape else { return None };
         let middle = (*start + *end) / 2.0;
         let z_at = |point: DVec3, normal: DVec3, q: DVec2| point.z - (normal.x * (q.x - point.x) + normal.y * (q.y - point.y)) / normal.z;
-        self.iter()
+        self.lying_near(wall)
+            .into_iter()
             .filter(|e| e.id != wall.id && crate::tilt::same(e.tilt.as_ref(), wall.tilt.as_ref()))
             .filter_map(|e| {
                 let (point, normal, outline) = self.underside(e, wall)?;
@@ -1296,7 +1369,8 @@ impl Model {
         let Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, end, base, height }, .. }) = &wall.shape else { return None };
         let middle = (*start + *end) / 2.0;
         let z_at = |point: DVec3, normal: DVec3, q: DVec2| point.z - (normal.x * (q.x - point.x) + normal.y * (q.y - point.y)) / normal.z;
-        self.iter()
+        self.lying_near(wall)
+            .into_iter()
             .filter(|e| e.id != wall.id && crate::tilt::same(e.tilt.as_ref(), wall.tilt.as_ref()))
             .filter_map(|e| {
                 let (point, normal, outline) = self.topside(e, wall)?;
@@ -1926,5 +2000,7 @@ fn joined_parts(p: &crate::element::PlanarDef, rings: &[Vec<DVec2>], join: &crat
         .collect()
 }
 
+#[cfg(test)]
+mod large_tests;
 #[cfg(test)]
 mod tests;
