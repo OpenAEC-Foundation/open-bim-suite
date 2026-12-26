@@ -43,6 +43,18 @@ fn reach(l: &LinearDef) -> (f64, f64) {
     l.profile.profile().map_or((0.0, 0.0), |p| p.outer().iter().fold((0.0, 0.0), |(x, y): (f64, f64), q| (x.max(q.x.abs()), y.max(q.y))))
 }
 
+/// How far the profile of `l`, as it lies (its roll and its slope with it), reaches from its axis
+/// towards `way`, a unit direction (metres); none for a member the kernel refuses.
+fn reach_towards(l: &LinearDef, way: DVec3) -> Option<f64> {
+    let (axes, _) = bim_core::element::linear_axes(l).ok()?;
+    Some(l.profile.profile().ok()?.support(DVec2::new(axes.x.dot(way), axes.y.dot(way))))
+}
+
+/// Where the head of a pile or a column is: its higher end.
+fn head_of(l: &LinearDef) -> DVec3 {
+    if l.end.z > l.start.z { l.end } else { l.start }
+}
+
 /// The top of steel of `e`: the highest its profile reaches at its higher end, in metres against
 /// the project zero (its coordinates in its tile, whose origin lies at height zero). The profile
 /// is the drawn one: what a connection cuts off or adds is left out. None for what is no steel
@@ -58,9 +70,7 @@ pub fn top_of_steel(e: &bim_core::Element) -> Option<f64> {
     if !of_table && !of_grade {
         return None;
     }
-    let (axes, _) = bim_core::element::linear_axes(l).ok()?;
-    let above = l.profile.profile().ok()?.support(DVec2::new(axes.x.z, axes.y.z));
-    Some(l.start.z.max(l.end.z) + above)
+    Some(l.start.z.max(l.end.z) + reach_towards(l, DVec3::Z)?)
 }
 
 /// The linear elements of `level` (those on no level with them), in project coordinates.
@@ -88,7 +98,7 @@ fn stands_as_pile(l: &LinearDef, elevation: f64, ground: f64) -> bool {
 pub fn piles(model: &Model, level: &str, elevation: f64, ground: f64) -> Vec<Pile> {
     let mut piles: Vec<Pile> = members(model, level)
         .filter(|(e, l)| e.linear_kind().is_some_and(|k| k == bim_core::LinearKind::Pile || (k.is_pile_candidate() && stands_as_pile(l, elevation, ground))))
-        .map(|(e, l)| Pile { id: e.id, number: e.pile_number().unwrap_or(0), at: l.start.truncate(), head: l.start.z.max(l.end.z), tip: l.start.z.min(l.end.z), profile: l.profile.name(), grade: e.grade.clone() })
+        .map(|(e, l)| Pile { id: e.id, number: e.pile_number().unwrap_or(0), at: head_of(&l).truncate(), head: l.start.z.max(l.end.z), tip: l.start.z.min(l.end.z), profile: l.profile.name(), grade: e.grade.clone() })
         .collect();
     // rows by y, within a row by x
     piles.sort_by(|a, b| b.at.y.total_cmp(&a.at.y));
@@ -278,16 +288,18 @@ pub(crate) fn member_tags(model: &Model, laid: impl Fn(&bim_core::Element) -> Ve
                     along = -along;
                 }
                 let middle = ((l.start + l.end) / 2.0).truncate();
-                let top = l.start.z.max(l.end.z) + up - elevation;
+                // its top and its side as it lies, turned about its axis or sloping
+                let top = l.start.z.max(l.end.z) + reach_towards(&l, DVec3::Z).unwrap_or(up) - elevation;
+                let beside = reach_towards(&l, along.perp().extend(0.0)).unwrap_or(side);
                 let what = if sizes_only { what } else { format!("{what} {top_word} {}", to_level(top)) };
-                notes.push(note(middle + along.perp() * (side + gap), what, Align::Center, along.y.atan2(along.x)));
+                notes.push(note(middle + along.perp() * (beside + gap), what, Align::Center, along.y.atan2(along.x)));
             }
             Some(bim_core::LinearKind::Column | bim_core::LinearKind::Pile) => {
                 let at = l.start.truncate() + DVec2::splat(side + gap);
                 match piles.iter().find(|p| p.id == e.id) {
                     // to its lower right, clear of the label of a beam that lies over it
                     Some(_) if !include_piles => {}
-                    Some(pile) => notes.push(note(l.start.truncate() + DVec2::new(side + gap, -(side + gap) - scale * NOTE_HEIGHT), pile.number.to_string(), Align::Left, 0.0)),
+                    Some(pile) => notes.push(note(pile.at + DVec2::new(side + gap, -(side + gap) - scale * NOTE_HEIGHT), pile.number.to_string(), Align::Left, 0.0)),
                     None if sizes_only => {
                         // from its corner, whichever way the column is turned
                         let corner = l.start.truncate() + DVec2::splat(side.min(up.max(side)) * std::f64::consts::FRAC_1_SQRT_2);
@@ -850,7 +862,43 @@ mod tests {
     }
 
     #[test]
+    fn the_label_of_a_turned_or_sloping_beam_says_the_top_it_has() {
+        let grid = TileGrid::default();
+        let label = |end: DVec3, roll: f64| {
+            let mut model = Model::new(grid);
+            let l = LinearDef { start: DVec3::new(0.0, 0.0, 2.8), end, profile: ProfileDef::steel("IPE 300").unwrap(), roll, role: Default::default() };
+            let id = model.add(Element::in_project(&grid, "Beam", Some("ground".into()), Shape::Linear(l))).unwrap();
+            let library = bim_library::Library::starter();
+            let note = tags(&model, &library, "ground", 0.0, 50.0, "b.k.").remove(0);
+            // the plan and the label of the element say the same top
+            assert!(note.text.ends_with(&to_level(top_of_steel(model.get(id).unwrap()).unwrap())), "{}", note.text);
+            note
+        };
+        let level = DVec3::new(6.0, 0.0, 2.8);
+        let upright = label(level, 0.0);
+        assert!(upright.text.ends_with("+2950") && (upright.at[1] - (0.075 + 0.05)).abs() < 1e-9, "{upright:?}");
+        // on its side it is 150 high and 300 wide
+        let lying = label(level, std::f64::consts::FRAC_PI_2);
+        assert!(lying.text.ends_with("+2875") && (lying.at[1] - (0.15 + 0.05)).abs() < 1e-9, "{lying:?}");
+        // sloping at 45 degrees
+        label(DVec3::new(6.0, 0.0, 8.8), 0.0);
+    }
+
+    #[test]
+    fn a_raked_pile_is_placed_by_its_head_whichever_way_it_is_drawn() {
+        let grid = TileGrid::default();
+        let (head, tip) = (DVec3::new(1.0, 2.0, -1.0), DVec3::new(4.0, 2.0, -16.0));
+        for (start, end) in [(head, tip), (tip, head)] {
+            let mut model = Model::new(grid);
+            model.add(Element::in_project(&grid, "Pile", Some("ground".into()), Shape::Linear(LinearDef { start, end, profile: ProfileDef::Circle { diameter: 0.3 }, roll: 0.0, role: Default::default() }))).unwrap();
+            let found = piles(&model, "ground", 0.0, 0.0);
+            assert_eq!((found[0].at, found[0].head, found[0].tip), (head.truncate(), -1.0, -16.0));
+        }
+    }
+
+    #[test]
     fn piles_are_the_columns_under_their_level_numbered_row_by_row() {
+
         let piles = piles(&model(), "ground", 0.0, 0.0);
         let found: Vec<(u64, f64, f64)> = piles.iter().map(|p| (p.number, p.at.x, p.at.y)).collect();
         assert_eq!(found, [(1, 0.0, 5.0), (2, 6.0, 5.02), (3, 0.0, 0.0), (4, 6.0, 0.0)]);
