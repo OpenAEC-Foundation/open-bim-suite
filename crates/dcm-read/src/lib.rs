@@ -247,7 +247,7 @@ mod tests {
         let mut pieces = whole.clone();
         pieces.extend([0xE0, 0x7F, 0x10, 0, b'O', b'B', 0, 0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFE, 0xFF, 0, 0xE0, 4, 0, 0, 0, 9, 9, 9, 9, 0xFE, 0xFF, 0xDD, 0xE0, 0, 0, 0, 0]);
         assert!(lengths(&pieces).is_ok());
-        assert!(lengths(b"").is_ok() && lengths(&whole[..140]).is_ok());
+        assert!(lengths(b"").is_ok() && lengths(&whole[..136]).is_ok());
     }
 
     #[test]
