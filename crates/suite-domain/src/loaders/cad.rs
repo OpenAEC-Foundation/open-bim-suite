@@ -1,23 +1,26 @@
 //! DWG/DXF polygon geometry through Hakan's MPL-2.0 acadrust reader (the codec of the shared
 //! OpenCAD drawing model, which the drawing export writes with too).
 //!
-//! This importer renders the polygon geometry and the lines, arcs and polylines of model space,
-//! not a complete CAD drawing. ACIS solids, texts, hatches and external references are counted as
-//! omitted.
+//! This importer renders the solids, the polygon geometry and the lines, arcs, polylines and
+//! splines of model space, not a complete CAD drawing. Texts, hatches and external references are
+//! counted as omitted.
 //!
 //! The objects of AutoCAD Architecture (walls, doors, windows, slabs, roof slabs, curtain walls,
 //! members) are custom objects the codec hands over undecoded; the autocad-dll library reads
 //! them (see its README for what it reads and what not).
 
+mod solids;
+
 use super::{Loaded, Loader, Phase, Progress, Source, DEFAULT_COLOR};
 use crate::model::{Layer, ProjectData};
 use opencaddocument::acadrust;
-use acadrust::entities::{EntityCommon, ExtendedEntity, ExtendedEntityData};
+use acadrust::entities::{AcisData, EntityCommon, ExtendedEntity, ExtendedEntityData, Wire};
 use acadrust::objects::ObjectType;
 use acadrust::{CadDocument, Color, DwgReader, DxfReader, EntityType, Handle, Vector3};
 use glam::{DMat4, DVec3};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Cursor;
+use std::rc::Rc;
 
 const MAX_ENTITIES: usize = 2_000_000;
 const MAX_TRIANGLES: usize = 2_000_000;
@@ -33,20 +36,66 @@ impl Loader for CadLoader {
     }
     fn load_with(&self, source: &Source, progress: &Progress) -> Result<Loaded, String> {
         progress.set(Phase::Read);
-        let data = source.read()?.into_owned();
-        let document = if source.extension() == "dwg" {
-            // a drawing with a record the reader stumbles over is read again without that record
-            DwgReader::from_stream(Cursor::new(&data[..])).read().or_else(|_| DwgReader::from_stream_with_options(Cursor::new(&data[..]), acadrust::DwgReadOptions::failsafe()).read())
-        } else {
-            // (the reader keeps what it reads from)
-            let data: std::sync::Arc<[u8]> = data.into();
-            DxfReader::from_reader(Cursor::new(data.clone())).and_then(DxfReader::read).or_else(|_| {
-                let tolerant = acadrust::DxfReaderConfiguration { failsafe: true, ..Default::default() };
-                DxfReader::from_reader(Cursor::new(data)).and_then(|reader| reader.with_configuration(tolerant).read())
-            })
-        }.map_err(|error| format!("DWG/DXF: {error}"))?;
+        let document = read(source.read()?.into_owned())?;
         progress.set(Phase::Convert);
         convert(&document)
+    }
+}
+
+/// The versions of a DWG file by the name it begins with. A newer program keeps writing the
+/// newest of these.
+const VERSIONS: [(&str, &str); 9] = [
+    ("AC1009", "R11/R12"), ("AC1012", "R13"), ("AC1014", "R14"), ("AC1015", "2000"), ("AC1018", "2004"),
+    ("AC1021", "2007"), ("AC1024", "2010"), ("AC1027", "2013"), ("AC1032", "2018"),
+];
+
+/// What the bytes of a drawing are, whatever its file is called: a DWG and a DXF are often given
+/// each other's extension.
+enum Form { Dwg, Dxf }
+
+fn form(data: &[u8]) -> Result<Form, String> {
+    let text = data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(data).trim_ascii_start();
+    let version = |head: &[u8]| head.len() >= 6 && (head.starts_with(b"AC") || head.starts_with(b"AD")) && head[2..6].iter().all(u8::is_ascii_digit);
+    let other = [
+        (&b"PK\x03\x04"[..], "a ZIP archive: unpack it and open the drawing inside"),
+        (b"%PDF", "a PDF"), (b"\xd0\xcf\x11\xe0", "another kind of document"), (b"<", "a web page or an XML file, perhaps a download that went wrong"),
+    ];
+    if data.is_empty() {
+        Err("DWG/DXF: the file is empty; when it comes from a cloud folder it may not be on this computer yet".into())
+    } else if version(data) || data.starts_with(b"AC") || data.starts_with(b"MC0.0") {
+        Ok(Form::Dwg)
+    } else if data.iter().take(4096).all(|byte| *byte == 0) {
+        Err("DWG/DXF: the file holds nothing but zeros, so its contents were lost when it was saved or copied; open the backup (.bak) of the drawing instead".into())
+    } else if let Some((_, what)) = other.iter().find(|(head, _)| text.starts_with(head)) {
+        Err(format!("DWG/DXF: this is not a drawing but {what}"))
+    } else {
+        Ok(Form::Dxf)
+    }
+}
+
+fn read(data: Vec<u8>) -> Result<CadDocument, String> {
+    if let Form::Dwg = form(&data)? {
+        // a drawing with a record the reader stumbles over is read again without that record
+        return DwgReader::from_stream(Cursor::new(&data[..])).read()
+            .or_else(|_| DwgReader::from_stream_with_options(Cursor::new(&data[..]), acadrust::DwgReadOptions::failsafe()).read())
+            .map_err(|error| refused(&data, &error.to_string()));
+    }
+    // (the reader keeps what it reads from)
+    let data: std::sync::Arc<[u8]> = data.into();
+    DxfReader::from_reader(Cursor::new(data.clone())).and_then(DxfReader::read).or_else(|_| {
+        let tolerant = acadrust::DxfReaderConfiguration { failsafe: true, ..Default::default() };
+        DxfReader::from_reader(Cursor::new(data)).and_then(|reader| reader.with_configuration(tolerant).read())
+    }).map_err(|error| format!("DXF: the drawing cannot be read ({error}). Open it in the program it was made with and save it again as DXF or DWG"))
+}
+
+/// Why a DWG does not open, with its version in words and what helps.
+fn refused(data: &[u8], error: &str) -> String {
+    let version = String::from_utf8_lossy(&data[..data.len().min(6)]).into_owned();
+    let help = "open it in the program it was made with and save it as a DWG of version 2018 or 2013, or as DXF";
+    match VERSIONS.iter().find(|(name, _)| *name == version) {
+        Some((_, year)) => format!("DWG: this drawing of version {year} cannot be read ({error}). It may be damaged: {help}"),
+        None if version.as_str() > "AC1032" && version.starts_with("AC1") => format!("DWG: this drawing is of a version ({version}) newer than 2018, which is not read yet: {help}"),
+        None => format!("DWG: this drawing is of a version ({version}) that is not read; read are R11 to 2018 and newer programs that save as 2018: {help}"),
     }
 }
 
@@ -59,6 +108,15 @@ struct Builder<'a> {
     visited: usize,
     triangles: usize,
     omitted: BTreeMap<String, usize>,
+    /// The solids by their handle: one in a block is made once, however often it is inserted.
+    solids: BTreeMap<Handle, Rc<solids::Solid>>,
+}
+
+/// A triangle in metres, with a normal for each corner when its face is round.
+struct Facet {
+    corners: [DVec3; 3],
+    normals: Option<[DVec3; 3]>,
+    color: [u8; 4],
 }
 
 struct Placement {
@@ -72,7 +130,7 @@ fn convert(document: &CadDocument) -> Result<Loaded, String> {
     let mut builder = Builder {
         document, layers: BTreeMap::new(), origin: None,
         scale: metres_per_unit(document.header.insertion_units), next_id: 1,
-        visited: 0, triangles: 0, omitted: BTreeMap::new(),
+        visited: 0, triangles: 0, omitted: BTreeMap::new(), solids: BTreeMap::new(),
     };
     for entity in document.model_space_entities() {
         builder.entity_or_omit(entity, &mut BTreeSet::new(), 0, &Placement {
@@ -82,7 +140,13 @@ fn convert(document: &CadDocument) -> Result<Loaded, String> {
     builder.layers.retain(|_, layer| !layer.indices.is_empty() || !layer.lines.is_empty());
     let omitted = builder.omitted.iter().map(|(name, count)| format!("{name}: {count}")).collect::<Vec<_>>().join(", ");
     if builder.layers.is_empty() {
-        return Err(format!("DWG/DXF: nothing to show in model space. Shown are lines, arcs, circles and polylines, 3DFACE, polyface, polygon and MESH faces, and AutoCAD Architecture objects; ACIS solids, texts and hatches are not. Omitted: {}", if omitted.is_empty() { "none" } else { &omitted }));
+        // what stands on the sheets, the frame of a view aside
+        let on_sheets = document.block_records.iter().filter(|block| block.name.to_ascii_uppercase().starts_with("*PAPER_SPACE"))
+            .flat_map(|block| &block.entity_handles)
+            .filter(|handle| document.get_entity(**handle).is_some_and(|entity| !matches!(entity, EntityType::Viewport(_))))
+            .count();
+        let sheets = if on_sheets > 0 { format!(" What the drawing has on its sheets (paper space, {on_sheets} in number) is not shown: move it to model space.") } else { String::new() };
+        return Err(format!("DWG/DXF: nothing to show in model space. Shown are solids, faces and meshes, lines, arcs, circles, polylines and splines, and AutoCAD Architecture objects; texts, hatches and external references are not.{sheets} Omitted: {}", if omitted.is_empty() { "none" } else { &omitted }));
     }
     // a drawing without units that is larger than a kilometre would be in metres is in millimetres,
     // as an underlay is taken
@@ -96,7 +160,7 @@ fn convert(document: &CadDocument) -> Result<Loaded, String> {
     let origin = builder.origin.unwrap_or(DVec3::ZERO);
     let mut project = ProjectData::default();
     project.info = vec![
-        ("CAD import scope".into(), "Model-space lines, arcs, polylines, polygon faces, mesh blocks and AutoCAD Architecture objects; no ACIS solids, texts or hatches".into()),
+        ("CAD import scope".into(), "Model-space solids, faces, meshes, lines, arcs, polylines, splines, blocks and AutoCAD Architecture objects; no texts, hatches or external references".into()),
         ("CAD insertion units".into(), document.header.insertion_units.to_string()),
         ("CAD metres per file unit".into(), builder.scale.to_string()),
         ("CAD world origin (metres)".into(), format!("{}, {}, {}", origin.x, origin.y, origin.z)),
@@ -178,7 +242,8 @@ impl Builder<'_> {
         if let EntityType::Insert(insert) = entity {
             let key = insert.block_name.to_uppercase();
             if depth >= MAX_DEPTH || !stack.insert(key.clone()) {
-                return Err("DWG/DXF: cyclic or excessively nested block reference".into());
+                self.omit("INSERT of a block within itself or too deep");
+                return Ok(());
             }
             // Traverse definitions without EXPLODE: explodability is an editing flag,
             // and decomposing a transformed child INSERT loses shear. Compose full f64
@@ -189,28 +254,50 @@ impl Builder<'_> {
                 stack.remove(&key);
                 return Ok(());
             };
-            if insert.is_minsert() || block.flags.is_xref || block.flags.is_xref_overlay
-                || block.flags.is_external || !block.xref_path.is_empty() {
-                self.omit("INSERT array or external reference");
+            if block.flags.is_xref || block.flags.is_xref_overlay || block.flags.is_external || !block.xref_path.is_empty() {
+                self.omit("external reference");
                 stack.remove(&key);
                 return Ok(());
             }
             let base = document.get_entity(block.block_entity_handle).and_then(|entity| match entity {
                 EntityType::Block(value) => Some(value.base_point), _ => None,
             }).unwrap_or(block.base_point);
-            let local = DMat4::from_cols_array_2d(&insert.get_transform().matrix.m).transpose()
-                * DMat4::from_translation(-DVec3::new(base.x, base.y, base.z));
-            let placement = Placement {
-                transform: parent.transform * local, layer: Some(layer_name.to_owned()), color, hidden,
-            };
             if block.entity_handles.is_empty() { self.omit("empty INSERT block"); }
-            for handle in &block.entity_handles {
-                if let Some(child) = document.get_entity(*handle) {
-                    self.entity_or_omit(child, stack, depth + 1, &placement)?;
-                } else { self.omit("missing block entity"); }
+            // an array places the block in rows and columns along the turned axes of the insert
+            let (sin, cos) = insert.rotation.sin_cos();
+            let cells = (0..insert.row_count.max(1)).flat_map(|row| (0..insert.column_count.max(1)).map(move |column| (row, column)));
+            for (row, column) in cells.take(if block.entity_handles.is_empty() { 0 } else { usize::MAX }) {
+                self.visited += 1;
+                if self.visited > MAX_ENTITIES { return Err("DWG/DXF: expanded entity limit exceeded".into()); }
+                let (along, up) = (f64::from(column) * insert.column_spacing, f64::from(row) * insert.row_spacing);
+                let mut placed = acadrust::entities::Insert::new("", insert.insert_point);
+                placed.set_scale_unchecked(insert.x_scale(), insert.y_scale(), insert.z_scale());
+                (placed.rotation, placed.normal) = (insert.rotation, insert.normal);
+                placed.insert_point.x += along * cos - up * sin;
+                placed.insert_point.y += along * sin + up * cos;
+                let local = DMat4::from_cols_array_2d(&placed.get_transform().matrix.m).transpose()
+                    * DMat4::from_translation(-DVec3::new(base.x, base.y, base.z));
+                let placement = Placement {
+                    transform: parent.transform * local, layer: Some(layer_name.to_owned()), color, hidden,
+                };
+                for handle in &block.entity_handles {
+                    if let Some(child) = document.get_entity(*handle) {
+                        self.entity_or_omit(child, stack, depth + 1, &placement)?;
+                    } else { self.omit("missing block entity"); }
+                }
             }
             stack.remove(&key);
             return Ok(());
+        }
+        let body: Option<(&AcisData, &[Wire])> = match entity {
+            EntityType::Solid3D(solid) => Some((&solid.acis_data, &solid.wires[..])),
+            EntityType::Region(region) => Some((&region.acis_data, &region.wires[..])),
+            EntityType::Body(body) => Some((&body.acis_data, &body.wires[..])),
+            EntityType::Surface(surface) => Some((&surface.acis_data, &surface.wires[..])),
+            _ => None,
+        };
+        if let Some((data, wires)) = body {
+            return self.solid(data, wires, entity, common, layer_name, hidden, color, &parent.transform);
         }
         if let EntityType::Extended(extended) = entity {
             if let Some(object) = aec_object(extended) {
@@ -229,6 +316,21 @@ impl Builder<'_> {
                     points.push(face.fourth_corner);
                 }
                 faces.push((points, color));
+            }
+            // a filled triangle or quadrangle in its own plane, its corners in the order of a
+            // bow tie, that may have a thickness
+            EntityType::Solid(solid) => {
+                let plane = crate::underlay::ocs(&DMat4::IDENTITY, solid.normal);
+                let ring = [solid.first_corner, solid.second_corner, solid.fourth_corner, solid.third_corner];
+                let at = |k: usize, up: f64| {
+                    let p = plane.transform_point3(DVec3::new(ring[k].x, ring[k].y, ring[k].z + up));
+                    Vector3::new(p.x, p.y, p.z)
+                };
+                faces.push(((0..4).map(|k| at(k, solid.thickness)).collect(), color));
+                if solid.thickness != 0.0 {
+                    faces.push(((0..4).rev().map(|k| at(k, 0.0)).collect(), color));
+                    faces.extend((0..4).map(|k| (vec![at(k, 0.0), at((k + 1) % 4, 0.0), at((k + 1) % 4, solid.thickness), at(k, solid.thickness)], color)));
+                }
             }
             EntityType::Mesh(mesh) => {
                 for face in &mesh.faces {
@@ -269,32 +371,86 @@ impl Builder<'_> {
             }
             _ => { self.omit(entity.as_entity().entity_type()); return Ok(()); }
         }
-        let id = self.next_id;
-        self.next_id += 1;
-        let mut positions = Vec::new();
-        let mut normals = Vec::new();
-        let mut colors = Vec::new();
+        let mut facets = Vec::new();
         for (face, color) in faces {
             let points = face.into_iter().map(|p| parent.transform.transform_point3(DVec3::new(p.x, p.y, p.z)) * self.scale).collect::<Vec<_>>();
             if points.iter().any(|p| !p.is_finite()) { return Err("DWG/DXF: non-finite vertex".into()); }
-            for triangle in triangulate(&points)? {
-                let [a, b, c] = triangle;
-                let normal = (b - a).cross(c - a);
-                if normal.length_squared() <= 1e-24 { continue; }
-                self.triangles += 1;
-                if self.triangles > MAX_TRIANGLES { return Err("DWG/DXF: triangle limit exceeded".into()); }
-                let origin = *self.origin.get_or_insert(points[0]);
-                let normal = normal.normalize().as_vec3().to_array();
-                for p in triangle {
-                    let local = (p - origin).as_vec3();
-                    if !local.is_finite() { return Err("DWG/DXF: model extent exceeds supported coordinates".into()); }
-                    positions.extend(local.to_array());
-                    normals.extend(normal);
-                    colors.push(color);
-                }
+            facets.extend(triangulate(&points)?.into_iter().map(|corners| Facet { corners, normals: None, color }));
+        }
+        self.facets(facets, entity, common, layer_name, hidden, &parent.transform, "Polygon geometry")
+    }
+
+    /// The faces of a solid, a region or a surface as an element; the edges the drawing keeps for
+    /// showing it when none of its faces can be made.
+    #[allow(clippy::too_many_arguments)]
+    fn solid(&mut self, data: &AcisData, wires: &[Wire], entity: &EntityType, common: &EntityCommon, layer_name: &str, hidden: bool, color: [u8; 4], transform: &DMat4) -> Result<(), String> {
+        let made = match self.solids.get(&common.handle) {
+            Some(made) if !common.handle.is_null() => made.clone(),
+            _ => {
+                let made = Rc::new(data.parse().map(|document| solids::solid(&document)).unwrap_or_default());
+                self.solids.insert(common.handle, made.clone());
+                made
+            }
+        };
+        if made.triangles.is_empty() {
+            let lines: Vec<[DVec3; 2]> = wires.iter().filter(|wire| !wire.has_transform)
+                .flat_map(|wire| wire.points.windows(2))
+                .map(|pair| [0, 1].map(|k| transform.transform_point3(DVec3::new(pair[k].x, pair[k].y, pair[k].z))))
+                .collect();
+            if !lines.is_empty() {
+                self.omit(&format!("faces of a {} (its edges displayed)", entity.as_entity().entity_type()));
+                return self.lines(lines, entity, common, layer_name, hidden, color);
+            }
+            self.omit(entity.as_entity().entity_type());
+            return Ok(());
+        }
+        if made.missing > 0 {
+            *self.omitted.entry("faces of solids".into()).or_default() += made.missing;
+        }
+        if self.triangles + made.triangles.len() > MAX_TRIANGLES { return Err("DWG/DXF: triangle limit exceeded".into()); }
+        let points: Vec<DVec3> = made.points.iter().map(|p| transform.transform_point3(*p) * self.scale).collect();
+        if points.iter().any(|p| !p.is_finite()) { return Err("DWG/DXF: non-finite vertex".into()); }
+        // (a normal stays square to its face when the block is stretched)
+        let turn = glam::DMat3::from_mat4(*transform).inverse().transpose();
+        let normals: Vec<DVec3> = made.normals.iter().map(|n| (turn * *n).normalize_or_zero()).collect();
+        let facets = made.triangles.iter().map(|t| {
+            let normals = t.map(|k| normals[k as usize]);
+            let sound = normals.iter().all(|n| n.is_finite() && *n != DVec3::ZERO);
+            Facet { corners: t.map(|k| points[k as usize]), normals: sound.then_some(normals), color }
+        }).collect();
+        self.facets(facets, entity, common, layer_name, hidden, transform, "Solid")
+    }
+
+    /// Triangles in its layer, an element of their own. Those of a mirrored block are turned, so
+    /// that they keep looking out.
+    #[allow(clippy::too_many_arguments)]
+    fn facets(&mut self, facets: Vec<Facet>, entity: &EntityType, common: &EntityCommon, layer_name: &str, hidden: bool, transform: &DMat4, import: &str) -> Result<(), String> {
+        let mirrored = transform.determinant() < 0.0;
+        let mut positions = Vec::new();
+        let mut normals = Vec::new();
+        let mut colors = Vec::new();
+        for Facet { mut corners, normals: mut rounded, color } in facets {
+            if mirrored {
+                corners.swap(1, 2);
+                rounded = rounded.map(|[a, b, c]| [a, c, b]);
+            }
+            let [a, b, c] = corners;
+            let normal = (b - a).cross(c - a);
+            if normal.length_squared() <= 1e-24 { continue; }
+            self.triangles += 1;
+            if self.triangles > MAX_TRIANGLES { return Err("DWG/DXF: triangle limit exceeded".into()); }
+            let origin = *self.origin.get_or_insert(a);
+            for (p, normal) in corners.into_iter().zip(rounded.unwrap_or([normal.normalize(); 3])) {
+                let local = (p - origin).as_vec3();
+                if !local.is_finite() { return Err("DWG/DXF: model extent exceeds supported coordinates".into()); }
+                positions.extend(local.to_array());
+                normals.extend(normal.as_vec3().to_array());
+                colors.push(color);
             }
         }
         if positions.is_empty() { self.omit("empty or degenerate polygon entity"); return Ok(()); }
+        let id = self.next_id;
+        self.next_id += 1;
         // A source layer may occur through both visible and hidden block instances. Split
         // hidden instances into a separately toggleable layer instead of hiding both.
         let name = if hidden { format!("{layer_name} [hidden]") } else { layer_name.to_owned() };
@@ -311,7 +467,7 @@ impl Builder<'_> {
         layer.elements.push((id, first, count));
         layer.props.push((id, serde_json::json!({
             "CAD handle": common.handle.to_string(), "CAD entity": entity.as_entity().entity_type(),
-            "Layer": layer_name, "Import": "Polygon geometry"
+            "Layer": layer_name, "Import": import
         }).to_string()));
         Ok(())
     }
@@ -368,6 +524,7 @@ impl Builder<'_> {
         let first_point = object.geometry.corners.first().or_else(|| object.geometry.lines.first().and_then(|line| line.points.first())).map(world);
         let Some(first_point) = first_point.filter(|p| p.is_finite()) else { self.omit(&format!("AEC {label} with non-finite coordinates")); return Ok(()); };
         let origin = *self.origin.get_or_insert(first_point);
+        let mirrored = transform.determinant() < 0.0;
         let triangles = object.geometry.triangle_count();
         self.triangles += triangles;
         if self.triangles > MAX_TRIANGLES { return Err("DWG/DXF: triangle limit exceeded".into()); }
@@ -380,7 +537,8 @@ impl Builder<'_> {
         let limit = |count: usize| u32::try_from(count).map_err(|_| "DWG/DXF: layer index limit exceeded".to_string());
         let first = limit(layer.indices.len())?;
         for (corners, paint) in object.geometry.corners.chunks_exact(3).zip(&object.geometry.paints) {
-            let points = [world(&corners[0]), world(&corners[1]), world(&corners[2])];
+            let mut points = [world(&corners[0]), world(&corners[1]), world(&corners[2])];
+            if mirrored { points.swap(1, 2); }
             let normal = (points[1] - points[0]).cross(points[2] - points[0]);
             if !normal.is_finite() || normal.length_squared() <= 1e-24 { continue; }
             let normal = normal.normalize().as_vec3().to_array();
@@ -592,6 +750,128 @@ mod tests {
         doc.add_entity(EntityType::PolyfaceMesh(polyface)).unwrap();
         let loaded = convert(&doc).unwrap();
         assert_eq!(total(&loaded), 4);
+    }
+
+    /// The volume the triangles hold (positive when they look out) and the size of their box.
+    fn volume(loaded: &Loaded) -> (f32, [f32; 3]) {
+        let (mut volume, mut low, mut high) = (0.0, [f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
+        for layer in &loaded.layers {
+            let at = |k: u32| glam::Vec3::from_slice(&layer.positions[3 * k as usize..]);
+            for t in layer.indices.chunks_exact(3) { volume += at(t[0]).dot(at(t[1]).cross(at(t[2]))) / 6.0; }
+            for p in layer.positions.chunks_exact(3) { for k in 0..3 { low[k] = low[k].min(p[k]); high[k] = high[k].max(p[k]); } }
+        }
+        (volume, [0, 1, 2].map(|k| high[k] - low[k]))
+    }
+
+    fn block(size: [f64; 3]) -> EntityType {
+        let mut solid = acadrust::entities::Solid3D::new();
+        solid.set_sat_document(&acadrust::entities::acis::primitives::build_box([0.0; 3], size[0], size[1], size[2]));
+        EntityType::Solid3D(solid)
+    }
+
+    fn open(name: &str, data: Vec<u8>) -> Result<Loaded, String> {
+        CadLoader.load_with(&Source::Bytes { name: name.into(), data: Arc::new(data) }, &Progress::default())
+    }
+
+    #[test]
+    fn a_drawing_of_solids_opens_from_dwg_and_dxf_and_a_mirrored_one_stays_closed() {
+        let mut doc = CadDocument::new();
+        doc.header.insertion_units = 4;
+        add_block(&mut doc, "beam", block([4000.0, 200.0, 300.0]));
+        let mut mirrored = Insert::new("beam", Vector3::new(0.0, 5000.0, 0.0));
+        mirrored.set_x_scale(-1.0);
+        doc.add_entity(EntityType::Insert(mirrored)).unwrap();
+        let mut dxf = Vec::new();
+        DxfWriter::new(&doc).write_to_writer(&mut dxf).unwrap();
+        for (name, data) in [("beam.dwg", DwgWriter::write_to_vec(&doc).unwrap()), ("beam.dxf", dxf)] {
+            let loaded = open(name, data).unwrap();
+            let (volume, size) = volume(&loaded);
+            assert!((volume - 0.24).abs() < 1e-4, "{name}: {volume}");
+            for (size, expected) in size.into_iter().zip([4.0, 0.2, 0.3]) { assert!((size - expected).abs() < 1e-4, "{name}: {size}"); }
+        }
+    }
+
+    #[test]
+    fn a_drawing_with_the_wrong_extension_opens_and_what_is_no_drawing_says_what_it_is() {
+        let mut doc = CadDocument::new();
+        doc.add_entity(EntityType::Face3D(face(0.0))).unwrap();
+        let dwg = DwgWriter::write_to_vec(&doc).unwrap();
+        let mut dxf = Vec::new();
+        DxfWriter::new(&doc).write_to_writer(&mut dxf).unwrap();
+        assert_eq!(total(&open("a.dxf", dwg.clone()).unwrap()), 2);
+        assert_eq!(total(&open("a.dwg", dxf).unwrap()), 2);
+        let mut newer = dwg.clone();
+        newer[..6].copy_from_slice(b"AC1036");
+        let mut older = dwg;
+        older[..6].copy_from_slice(b"AC1002");
+        for (data, word) in [
+            (newer, "newer than 2018"), (older, "AC1002"), (vec![0; 9000], "zeros"), (Vec::new(), "empty"),
+            (b"PK\x03\x04rest".to_vec(), "ZIP"), (b"%PDF-1.7".to_vec(), "PDF"), (b"<!DOCTYPE html>".to_vec(), "web page"),
+        ] {
+            let why = open("a.dwg", data).err().unwrap();
+            assert!(why.contains(word), "{why}");
+        }
+    }
+
+    #[test]
+    fn a_drawing_with_its_lines_on_a_sheet_only_says_so() {
+        let mut doc = CadDocument::new();
+        let mut line = acadrust::Line::from_coords(0., 0., 0., 100., 0., 0.);
+        line.common.owner_handle = doc.block_records.get("*Paper_Space").unwrap().handle;
+        doc.add_entity(EntityType::Line(line)).unwrap();
+        let why = convert(&doc).err().unwrap();
+        assert!(why.contains("(paper space, 1 in number)"), "{why}");
+    }
+
+    #[test]
+    fn an_array_places_its_block_in_turned_rows_and_columns_and_a_block_in_itself_is_left_out() {
+        let mut doc = CadDocument::new();
+        doc.header.insertion_units = 6;
+        add_block(&mut doc, "tile", EntityType::Face3D(Face3D::new(Vector3::ZERO, Vector3::new(1., 0., 0.), Vector3::new(1., 1., 0.), Vector3::new(0., 1., 0.))));
+        let mut array = Insert::new("tile", Vector3::ZERO).with_array(3, 2, 2.0, 5.0);
+        array.rotation = std::f64::consts::FRAC_PI_2;
+        doc.add_entity(EntityType::Insert(array)).unwrap();
+        add_block(&mut doc, "loop", EntityType::Insert(Insert::new("loop", Vector3::ZERO)));
+        doc.add_entity(EntityType::Insert(Insert::new("loop", Vector3::ZERO))).unwrap();
+        let loaded = convert(&doc).unwrap();
+        assert_eq!(total(&loaded), 12);
+        // three columns 2 apart go up, two rows 5 apart go left
+        let size = volume(&loaded).1;
+        for (size, expected) in size.into_iter().zip([6.0, 5.0, 0.0]) { assert!((size - expected).abs() < 1e-5, "{size} {expected}"); }
+        assert!(loaded.project.info.iter().any(|(k, v)| k == "CAD omitted entities" && v.contains("within itself")));
+    }
+
+    #[test]
+    fn a_filled_quadrangle_with_a_thickness_is_a_prism() {
+        let mut doc = CadDocument::new();
+        doc.header.insertion_units = 6;
+        // its corners in the order of a bow tie
+        let mut solid = acadrust::entities::Solid::new(Vector3::ZERO, Vector3::new(2., 0., 0.), Vector3::new(0., 1., 0.), Vector3::new(2., 1., 0.));
+        solid.thickness = 3.0;
+        doc.add_entity(EntityType::Solid(solid)).unwrap();
+        let (held, size) = volume(&convert(&doc).unwrap());
+        assert!((held - 6.0).abs() < 1e-5, "{held}");
+        assert_eq!(size, [2.0, 1.0, 3.0]);
+    }
+
+    #[test]
+    fn a_spline_and_a_polyline_in_space_are_drawn() {
+        let mut doc = CadDocument::new();
+        doc.header.insertion_units = 6;
+        let mut spline = acadrust::entities::Spline::new();
+        spline.degree = 2;
+        spline.knots = vec![0., 0., 0., 1., 1., 1.];
+        spline.control_points = vec![Vector3::ZERO, Vector3::new(1., 2., 0.), Vector3::new(2., 0., 0.)];
+        doc.add_entity(EntityType::Spline(spline)).unwrap();
+        let mut path = acadrust::entities::Polyline3D::new();
+        path.vertices = [[0., 0., 0.], [0., 0., 3.], [4., 0., 3.]].map(|[x, y, z]| acadrust::entities::Vertex3DPolyline::new(Vector3::new(x, y, z))).to_vec();
+        doc.add_entity(EntityType::Polyline3D(path)).unwrap();
+        let loaded = convert(&doc).unwrap();
+        let layer = &loaded.layers[0];
+        assert_eq!(layer.line_elements.len(), 2);
+        assert_eq!(layer.line_elements[1].2, 4);
+        let highest = layer.positions.chunks_exact(3).map(|p| p[1]).fold(0.0f32, f32::max);
+        assert!((highest - 1.0).abs() < 1e-3, "{highest}");
     }
 
     fn add_block(doc: &mut CadDocument, name: &str, geometry: EntityType) {

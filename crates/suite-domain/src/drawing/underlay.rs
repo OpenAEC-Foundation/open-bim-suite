@@ -156,7 +156,7 @@ fn bulged(p: [f64; 2], q: [f64; 2], bulge: f64, z: f64) -> Vec<[f64; 3]> {
 }
 
 /// The object coordinate system of an entity with `normal`, as a matrix.
-fn ocs(t: &DMat4, normal: opencaddocument::Vector3) -> DMat4 {
+pub(crate) fn ocs(t: &DMat4, normal: opencaddocument::Vector3) -> DMat4 {
     let n = DVec3::new(normal.x, normal.y, normal.z).normalize_or(DVec3::Z);
     if (n - DVec3::Z).length() < 1e-9 {
         return *t;
@@ -167,8 +167,37 @@ fn ocs(t: &DMat4, normal: opencaddocument::Vector3) -> DMat4 {
     *t * DMat4::from_cols(x.extend(0.0), y.extend(0.0), n.extend(0.0), DVec3::ZERO.extend(1.0))
 }
 
-/// The lines of an entity that is made of them (a line, a polyline, an arc, a circle, an ellipse),
-/// through `t`; none for any other kind.
+/// The points along a spline, from its control points or, when it has none, the points it was
+/// drawn through; none for one that is not sound.
+fn spline_points(s: &opencaddocument::entities::Spline) -> Vec<[f64; 3]> {
+    use inventor_read::nurbs::{Closure, Curve};
+    let xyz = |p: &opencaddocument::Vector3| [p.x, p.y, p.z];
+    let n = s.control_points.len();
+    let degree = usize::try_from(s.degree).unwrap_or(0);
+    let weight = |k: usize| if s.weights.len() == n { s.weights[k] } else { 1.0 };
+    let sound = (1..=25).contains(&degree)
+        && n > degree
+        && s.knots.len() == n + degree + 1
+        && s.knots.windows(2).all(|k| k[0] <= k[1])
+        && s.knots[degree] < s.knots[n]
+        && (0..n).all(|k| weight(k) > 0.0);
+    if !sound {
+        return s.fit_points.iter().map(xyz).collect();
+    }
+    let points = s.control_points.iter().enumerate().map(|(k, p)| [p.x, p.y, p.z, weight(k)]).collect();
+    let curve = Curve { degree, closure: Closure::Open, knots: s.knots.clone(), points };
+    let (from, until) = curve.range();
+    let mut stops = vec![from];
+    stops.extend(curve.knots_between(from, until));
+    stops.push(until);
+    let pieces = if degree == 1 { 1 } else { 8 };
+    let mut out: Vec<[f64; 3]> = stops.windows(2).flat_map(|s| (0..pieces).map(move |k| s[0] + (s[1] - s[0]) * f64::from(k) / f64::from(pieces))).map(|at| curve.eval(at)).collect();
+    out.push(curve.eval(until));
+    out
+}
+
+/// The lines of an entity that is made of them (a line, a polyline, an arc, a circle, an ellipse,
+/// a spline), through `t`; none for any other kind.
 pub(crate) fn curves(entity: &EntityType, t: &DMat4) -> Option<Vec<[DVec3; 2]>> {
     Some(match entity {
         EntityType::Line(l) => vec![[at(t, l.start.x, l.start.y, l.start.z), at(t, l.end.x, l.end.y, l.end.z)]],
@@ -205,6 +234,11 @@ pub(crate) fn curves(entity: &EntityType, t: &DMat4) -> Option<Vec<[DVec3; 2]>> 
             let points: Vec<[f64; 3]> = p.vertices.iter().map(|v| [v.location.x, v.location.y, v.location.z]).collect();
             polyline(t, &points, p.is_closed())
         }
+        EntityType::Polyline3D(p) => {
+            let points: Vec<[f64; 3]> = p.vertices.iter().map(|v| [v.position.x, v.position.y, v.position.z]).collect();
+            polyline(t, &points, p.is_closed())
+        }
+        EntityType::Spline(s) => polyline(t, &spline_points(s), false),
         EntityType::Circle(c) => {
             let t = ocs(t, c.normal);
             let points = arc_points([c.center.x, c.center.y], c.radius, 0.0, TAU, c.center.z);
