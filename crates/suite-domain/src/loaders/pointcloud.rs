@@ -205,8 +205,7 @@ pub fn origin_for(p: [f64; 3]) -> [f64; 3] {
     }
 }
 
-/// The world origin of a cloud as a model would have it (for tests).
-#[cfg(test)]
+/// The world origin of a cloud as a model would have it.
 pub fn origin_of(info: &[(String, String)]) -> Option<&str> {
     info.iter().find(|(k, _)| k.contains("origin")).map(|(_, v)| v.as_str())
 }

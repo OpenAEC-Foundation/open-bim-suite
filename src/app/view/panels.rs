@@ -512,7 +512,9 @@ pub impl App {
                 let data = model.project.components.iter().find(|d| d["key"].as_str()==Some(&key))?;
                 Some((data.as_ref(),id))
             });
-            props.retain(|(k, _)| !matches!(k.as_str(), crate::export::ifcx::DEFINITION | crate::export::ifcx::DERIVED |
+            // (an element of an IFCX file has its class under both names)
+            let class_twice = source("IfcType").is_some_and(|class| source("Class") == Some(class));
+            props.retain(|(k, _)| !(class_twice && k == "Class") && !matches!(k.as_str(), crate::export::ifcx::DEFINITION | crate::export::ifcx::DERIVED |
                 crate::scene::members::SWEEP | "SourceDocument" | "SourceFrame"));
             if props.is_empty() {
                 props.push(("category".into(), model.layers[li].name.clone()));
@@ -916,6 +918,7 @@ pub(crate) fn info_label(key: &str, l: Language) -> &str {
         "Georeference height (m)" => "Georeferentie: hoogte (m)",
         "Georeference rotation (degrees)" => "Georeferentie: rotatie (graden)",
         "Georeference latitude, longitude" => "Georeferentie: breedte, lengte",
+        crate::loaders::IFCX_NOTE => "IFCX anders gelezen dan geschreven",
         other => other,
     }
 }
@@ -927,6 +930,9 @@ pub(crate) fn info_value(value: &str, l: Language) -> String {
             "Spaces and spatial zones start hidden; enable their layers to inspect them." => return "Ruimten en zones staan standaard verborgen; zet hun lagen aan om ze te bekijken.".into(),
             "Only spatial volumes found; their layers start visible." => return "Alleen ruimtevolumes gevonden; hun lagen staan zichtbaar.".into(),
             _ => {}
+        }
+        if let Some(said) = crate::loaders::ifcx_note_in_dutch(value) {
+            return said;
         }
     }
     value.to_string()

@@ -74,6 +74,83 @@ pub struct IfcFacts {
     material_of: HashMap<u32, Vec<u32>>,
     /// What an object is part of: how, and the record.
     part_of: HashMap<u32, Vec<Row>>,
+    /// The properties stand by themselves, without the names of the sets IFC has them in.
+    without_sets: bool,
+}
+
+/// How an object is part of another, for [`Given::part_of`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Part {
+    /// Of an assembly, a building or a project.
+    Assembly,
+    /// Standing in a space, on a storey, ...
+    Contained,
+    /// Of a group, a system or a zone.
+    Group,
+}
+
+/// The facts of a file that is no IFC-SPF, given one by one by its reader. The reader numbers the
+/// elements, from below; what is no element (a type, a system) has a number of [`Given::number`].
+pub struct Given {
+    facts: IfcFacts,
+    texts: Texts,
+    last: u32,
+}
+
+impl Default for Given {
+    fn default() -> Self {
+        let mut texts = Texts::default();
+        texts.of("");
+        Given { facts: IfcFacts { without_sets: true, ..IfcFacts::default() }, texts, last: u32::MAX }
+    }
+}
+
+impl Given {
+    /// A number no element has.
+    pub fn number(&mut self) -> u32 {
+        self.last -= 1;
+        self.last
+    }
+
+    /// The attributes of an object: its class first (`Class`), then its `Name` and the rest.
+    pub fn object<'a>(&mut self, id: u32, rows: impl IntoIterator<Item = (&'a str, &'a str)>) {
+        let rows = rows.into_iter().filter(|(_, said)| !said.trim().is_empty()).map(|(key, said)| (self.texts.of(key), self.texts.of(said))).collect();
+        self.facts.attributes.insert(id, rows);
+    }
+
+    pub fn of_type(&mut self, id: u32, kind: u32) {
+        self.facts.type_of.insert(id, kind);
+    }
+
+    /// The `class` of a classification `system` an object has.
+    pub fn class(&mut self, id: u32, system: &str, class: &str) {
+        let row = (self.texts.of(system), self.texts.of(class));
+        let number = self.number();
+        self.facts.classes.insert(number, row);
+        self.facts.classes_of.entry(id).or_default().push(number);
+    }
+
+    pub fn material(&mut self, id: u32, name: &str) {
+        let made = Made::Of(self.texts.of(name));
+        let number = self.number();
+        self.facts.materials.insert(number, made);
+        self.facts.material_of.entry(id).or_default().push(number);
+    }
+
+    pub fn part_of(&mut self, id: u32, how: Part, whole: u32) {
+        let how = self.texts.of(match how {
+            Part::Assembly => "Assembly",
+            Part::Contained => "Contained in",
+            Part::Group => IN_GROUP,
+        });
+        self.facts.part_of.entry(id).or_default().push((how, whole));
+    }
+
+    /// The facts given; none when there are none.
+    pub fn finish(mut self) -> Option<IfcFacts> {
+        self.facts.texts = self.texts.all;
+        (!self.facts.is_empty()).then_some(self.facts)
+    }
 }
 
 /// The texts met so far, each with its number.
@@ -511,7 +588,8 @@ impl IfcFacts {
         let (set, key) = name.split_once('.').map_or((None, name), |(set, key)| (Some(set.trim()), key.trim()));
         let all = self.of(id);
         let find = |set: Option<&str>, key: &str| all.iter().filter(|f| set.is_none_or(|set| f.name.eq_ignore_ascii_case(set))).flat_map(|f| &f.rows).find(|(k, _)| k.eq_ignore_ascii_case(key)).map(|(_, v)| v.clone());
-        find(set, key).or_else(|| find(None, name))
+        // (IFCX has a property by its name alone, whichever set IFC has it in)
+        find(set, key).or_else(|| find(None, name)).or_else(|| if self.without_sets { find(None, key) } else { None })
     }
 
     /// Whether the file says nothing beyond the shapes.
@@ -537,6 +615,32 @@ fn proper(keyword: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn facts_given_one_by_one_answer_as_those_of_a_file() {
+        let mut given = Given::default();
+        let (system, kind) = (given.number(), given.number());
+        given.object(system, [("Class", "IfcSystem"), ("Name", "Supply air")]);
+        given.object(kind, [("Class", "IfcWallType"), ("Name", "Cavity 380")]);
+        given.object(3, [("Class", "IfcBuildingStorey"), ("Name", "Ground")]);
+        given.object(7, [("Class", "IfcWall"), ("Name", "W1"), ("FireRating", "REI 60"), ("Tag", " ")]);
+        given.part_of(7, Part::Contained, 3);
+        given.part_of(7, Part::Group, system);
+        given.of_type(7, kind);
+        given.class(7, "NL-SfB", "21.11");
+        given.material(7, "Brickwork");
+        let facts = given.finish().unwrap();
+        assert_eq!(facts.storey_of(7).as_deref(), Some("Ground"));
+        assert_eq!(facts.groups_of(7), ["Supply air"]);
+        assert_eq!(facts.classes_of(7), [("NL-SfB".to_string(), "21.11".to_string())]);
+        // a property asked for in its set is found, though the file names no sets
+        assert_eq!(facts.property(7, "Pset_WallCommon.FireRating").as_deref(), Some("REI 60"));
+        assert_eq!(facts.property(7, "Tag"), None, "what says nothing is no fact");
+        let of = facts.of(7);
+        assert!(of.iter().any(|f| f.facet == Facet::Type && f.rows.contains(&("Name".into(), "Cavity 380".into()))), "{of:?}");
+        assert!(of.iter().any(|f| f.facet == Facet::Material && f.rows == [("Material".into(), "Brickwork".into())]), "{of:?}");
+        assert!(Given::default().finish().is_none());
+    }
 
     const FILE: &[u8] = b"ISO-10303-21;
 HEADER;
