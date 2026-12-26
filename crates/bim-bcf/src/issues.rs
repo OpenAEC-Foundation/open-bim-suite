@@ -2,8 +2,8 @@
 //! BCF 2.0, 2.1 and 3.0 and written as BCF 2.1 or, when asked, as BCF 3.0.
 //!
 //! A topic that is not changed is written back as it was read, byte for byte (in the version it
-//! was read from); a changed or new one is written from its values. Files of the archive that belong to no topic (the project
-//! file, extensions, documents) are kept as they are.
+//! was read from); a changed or new one is written from its values. Files of the archive that
+//! belong to no topic (the project file, extensions, documents) are kept as they are.
 
 use crate::references::References;
 use crate::{escape, safe_path, xml};
