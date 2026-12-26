@@ -202,6 +202,13 @@ fn fs_lit(in: VertexOut) -> @location(0) vec4<f32> {
     return vec4<f32>(encode(surface(in)), 1.0);
 }
 
+// The same where no section cuts and nothing is seen through: nothing is thrown away, so the depth
+// is tested before the colour is worked out.
+@fragment
+fn fs_whole_lit(in: VertexOut) -> @location(0) vec4<f32> {
+    return vec4<f32>(encode(surface(in)), 1.0);
+}
+
 // Transparent materials after everything opaque, blended, without writing depth; at least a
 // trace of the surface stays visible.
 @fragment
@@ -221,16 +228,16 @@ fn fs_depth(in: VertexOut) {
     }
 }
 
+@fragment
+fn fs_whole_depth(in: VertexOut) {
+}
+
 // The depth of the points of a cloud, for its depth shading (they are cut in `vs_point`).
 @fragment
 fn fs_point_depth(in: VertexOut) {
 }
 
-@fragment
-fn fs_line(in: VertexOut) -> @location(0) vec4<f32> {
-    if (clipped(in.world)) {
-        discard;
-    }
+fn line(in: VertexOut) -> vec4<f32> {
     // the edges of a selected element in the selection colour, so wireframe shows it too
     if ((in.flags & UNIT_SELECTED) != 0u) {
         return vec4<f32>(encode(to_linear(vec3<f32>(0.851, 0.467, 0.024))), 1.0);
@@ -239,6 +246,19 @@ fn fs_line(in: VertexOut) -> @location(0) vec4<f32> {
         return vec4<f32>(encode(faint(unpacked(in.look.y), in.look)), in.color.a);
     }
     return vec4<f32>(encode(faint(to_linear(in.color.rgb) * u.params.y, in.look)), in.color.a);
+}
+
+@fragment
+fn fs_line(in: VertexOut) -> @location(0) vec4<f32> {
+    if (clipped(in.world)) {
+        discard;
+    }
+    return line(in);
+}
+
+@fragment
+fn fs_whole_line(in: VertexOut) -> @location(0) vec4<f32> {
+    return line(in);
 }
 
 // The model's own lines (curves, text, hatches of CAD and NURBS models): unlit in their colours,

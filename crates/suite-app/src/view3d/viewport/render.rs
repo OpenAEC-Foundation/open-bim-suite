@@ -257,6 +257,12 @@ pub struct ScenePipeline {
     format: wgpu::TextureFormat,
     srgb: bool,
     lit: wgpu::RenderPipeline,
+    /// As `lit`, `lines` and `shadow_depth` where no section cuts and nothing is seen through: the
+    /// shader throws no pixel away, so the graphics card skips those that lie behind others
+    /// before it works out their colour.
+    whole_lit: wgpu::RenderPipeline,
+    whole_lines: wgpu::RenderPipeline,
+    whole_depth: wgpu::RenderPipeline,
     glass: wgpu::RenderPipeline,
     stencil_clear: wgpu::RenderPipeline,
     /// Counts the surfaces behind a cut, one layer to a bit of the stencil: eight layers a pass.
@@ -297,6 +303,8 @@ pub struct ScenePipeline {
     looks_written: Option<Arc<Vec<[f32; 4]>>>,
     /// A unit is see-through: the opaque surfaces are drawn in the glass pass too.
     see_through: bool,
+    /// The section box or plane cuts this frame.
+    cuts: bool,
     targets: Option<Targets>,
     model_id: u64,
     uploaded_units: Option<Arc<ExplodeIndex>>,
@@ -502,7 +510,7 @@ impl ScenePipeline {
         };
         let make_pipeline = |label, topology, fs: &str, blend, bias: wgpu::DepthBiasState, depth_write: bool| make_compared(label, topology, fs, blend, bias, depth_write, wgpu::CompareFunction::LessEqual);
         // The depth of the opaque surfaces once more, without multisampling, for the shadows.
-        let shadow_depth = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let [shadow_depth, whole_depth] = ["fs_depth", "fs_whole_depth"].map(|fs| device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("o3v.shadow_depth"),
             layout: Some(&layout),
             vertex: wgpu::VertexState {
@@ -522,13 +530,13 @@ impl ScenePipeline {
             multisample: wgpu::MultisampleState::default(),
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
-                entry_point: Some("fs_depth"),
+                entry_point: Some(fs),
                 targets: &[],
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
             }),
             multiview: None,
             cache: None,
-        });
+        }));
         // The points of the clouds into a depth of their own kind, for their depth shading.
         let points_depth = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("o3v.points_depth"),
@@ -562,14 +570,14 @@ impl ScenePipeline {
             cache: None,
         });
         // Triangles are pushed back a little so edges drawn on top win the depth test.
-        let lit = make_pipeline(
+        let [lit, whole_lit] = ["fs_lit", "fs_whole_lit"].map(|fs| make_pipeline(
             "o3v.lit",
             wgpu::PrimitiveTopology::TriangleList,
-            "fs_lit",
+            fs,
             None,
             wgpu::DepthBiasState { constant: 2, slope_scale: 1.0, clamp: 0.0 },
             true,
-        );
+        ));
         let glass = make_pipeline(
             "o3v.glass",
             wgpu::PrimitiveTopology::TriangleList,
@@ -650,14 +658,14 @@ impl ScenePipeline {
                 wgpu::ColorWrites::ALL,
             )
         });
-        let lines = make_pipeline(
+        let [lines, whole_lines] = ["fs_line", "fs_whole_line"].map(|fs| make_pipeline(
             "o3v.lines",
             wgpu::PrimitiveTopology::LineList,
-            "fs_line",
+            fs,
             Some(wgpu::BlendState::ALPHA_BLENDING),
             wgpu::DepthBiasState::default(),
             true,
-        );
+        ));
         let through_lines = make_compared(
             "o3v.through_lines",
             wgpu::PrimitiveTopology::LineList,
@@ -807,6 +815,9 @@ impl ScenePipeline {
             format,
             srgb: format.is_srgb(),
             lit,
+            whole_lit,
+            whole_lines,
+            whole_depth,
             glass,
             stencil_clear,
             face_count,
@@ -837,6 +848,7 @@ impl ScenePipeline {
             looks,
             looks_written: None,
             see_through: false,
+            cuts: false,
             targets: None,
             model_id: 0,
             uploaded_units: None,
@@ -1434,6 +1446,7 @@ impl ScenePipeline {
         // bars in their concrete show nowhere while that is there, opaque and whole
         // (nor where it is cut: the fill of the cut covers them)
         let cut = (settings.section.is_some() || settings.plane.is_some()).then(|| crate::section::Cut { section: settings.section, plane: settings.plane.map(|p| p[0]), model: settings.model_matrix });
+        self.cuts = cut.is_some();
         let caps = cut.is_some() && settings.caps && settings.mode != RenderMode::Wireframe;
         let whole = !*DISABLED && !self.moved && !self.see_through && (cut.is_none() || caps) && settings.mode != RenderMode::Wireframe;
         let on = |l: usize| primitive.visible.get(l).copied().unwrap_or(true);
@@ -1659,6 +1672,8 @@ impl ScenePipeline {
         } else {
             wgpu::Color { r: bg[0] as f64, g: bg[1] as f64, b: bg[2] as f64, a: 1.0 }
         };
+        let whole = !self.cuts && !self.see_through;
+        let depth_alone = if whole { &self.whole_depth } else { &self.shadow_depth };
         // how far the opaque surfaces lie from the sun
         if self.sun {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -1672,7 +1687,7 @@ impl ScenePipeline {
                 timestamp_writes: None,
                 occlusion_query_set: None,
             });
-            pass.set_pipeline(&self.shadow_depth);
+            pass.set_pipeline(depth_alone);
             pass.set_bind_group(0, &self.sun_group, &[]);
             self.draw_layers(&mut pass, &self.sun_draws);
         }
@@ -1689,7 +1704,7 @@ impl ScenePipeline {
                 timestamp_writes: None,
                 occlusion_query_set: None,
             });
-            pass.set_pipeline(&self.shadow_depth);
+            pass.set_pipeline(depth_alone);
             pass.set_bind_group(0, &self.model_group, &[]);
             self.draw_layers(&mut pass, &self.lit_draws);
         }
@@ -1706,7 +1721,7 @@ impl ScenePipeline {
                 timestamp_writes: None,
                 occlusion_query_set: None,
             });
-            pass.set_pipeline(&self.shadow_depth);
+            pass.set_pipeline(depth_alone);
             pass.set_bind_group(0, &self.model_group, &[]);
             self.draw_layers(&mut pass, &self.lit_draws);
             pass.set_pipeline(&self.points_depth);
@@ -1742,7 +1757,7 @@ impl ScenePipeline {
             let visible = |i: usize| primitive.visible.get(i).copied().unwrap_or(true);
 
             if mode != RenderMode::Wireframe {
-                pass.set_pipeline(&self.lit);
+                pass.set_pipeline(if whole { &self.whole_lit } else { &self.lit });
                 pass.set_bind_group(0, &self.model_group, &[]);
                 self.draw_layers(&mut pass, &self.lit_draws);
             }
@@ -1845,7 +1860,7 @@ impl ScenePipeline {
                 pass.set_bind_group(0, &self.model_group, &[]);
                 self.draw_layers(&mut pass, &self.glass_draws);
             }
-            pass.set_pipeline(&self.lines);
+            pass.set_pipeline(if self.cuts { &self.lines } else { &self.whole_lines });
             if mode != RenderMode::Solid {
                 pass.set_bind_group(0, &self.edge_group, &[]);
                 let mut bound = u32::MAX;
