@@ -76,8 +76,9 @@ export default function Views2d({ returnToModel, frame, formatTarget, filter, pr
     if (sameNodes(views, nodes)) return said && onSaid("The 2D views are in the project file as they are.");
     // what is written now is what the viewer has: read for this session
     read.current = { session, all: true };
-    await keep(withDrawingNodes(project.source, kept(views) > 0 ? views : []));
-    if (said) onSaid(`Saved in the project file: ${kept(views)} ${kept(views) === 1 ? "2D view or sheet" : "2D views and sheets"}, with dimensions, tags and texts.`);
+    // (the viewer has these views: taking them back here would not take them out of it)
+    const saved = await keep(withDrawingNodes(project.source, kept(views) > 0 ? views : []), { undo: false });
+    if (said && saved) onSaid(`Saved in the project file: ${kept(views)} ${kept(views) === 1 ? "2D view or sheet" : "2D views and sheets"}, with dimensions, tags and texts.`);
   };
   // the sheet or view that shows, written by the viewer and handed to the user as a file
   const write = async (format) => {

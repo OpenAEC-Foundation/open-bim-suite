@@ -46,10 +46,13 @@ export default function Remarks({ project, editable, keep, run: send, ready, sel
     setOpen(null);
     setOnly("");
     setLevels(null);
+    // what was being written was for the other project
+    setReply("");
+    setFresh("");
   }, [project.id]);
-  const save = (next) => {
+  const save = (next, label = "a remark") => {
     setIssues(next);
-    keep(withIssues(project.source, next));
+    return keep(withIssues(project.source, next), { label });
   };
   // a document by its path in the project file, any of its versions and revisions
   const documents = useMemo(() => {
@@ -133,7 +136,7 @@ export default function Remarks({ project, editable, keep, run: send, ready, sel
       }
     }
     setBusy(null);
-    if (found > 0) save(next);
+    if (found > 0 && !(await save(next, "the remarks read from documents"))) return;
     onSaid(`${found} new remarks read from ${paths.length} document${paths.length === 1 ? "" : "s"}${failed ? `; ${failed} could not be read` : ""}.`);
   };
   const pdfs = project.links.filter((l) => /[.]pdf$/i.test(l.path));
@@ -216,7 +219,7 @@ export default function Remarks({ project, editable, keep, run: send, ready, sel
                     <>
                       <textarea value={reply} rows={2} placeholder="Reply…" onChange={(e) => setReply(e.target.value)} aria-label="Reply to this remark" />
                       <div className="remark-row">
-                        <button className="add" disabled={!reply.trim()} onClick={() => { save(replied(issues, i.guid, user, reply.trim(), today())); setReply(""); }}>
+                        <button className="add" disabled={!reply.trim()} onClick={() => { save(replied(issues, i.guid, user, reply.trim(), today()), "a reply"); setReply(""); }}>
                           Reply
                         </button>
                         <select value={i.status} onChange={(e) => change(i.guid, { status: e.target.value })} aria-label="Status of this remark">
@@ -241,7 +244,7 @@ export default function Remarks({ project, editable, keep, run: send, ready, sel
                     )}
                     {doc && /[.]pdf$/i.test(doc.url) && <button onClick={() => onPdf({ url: doc.url, label: doc.label })}>Open the drawing</button>}
                     {editable && i.source?.kind !== "pdf-markup" && (
-                      <button className="x" onClick={() => save(issues.filter((o) => o.guid !== i.guid))} title="Removes this remark with its replies">
+                      <button className="x" onClick={() => save(issues.filter((o) => o.guid !== i.guid), "remove a remark")} aria-label="Remove this remark" title="Removes this remark with its replies">
                         ×
                       </button>
                     )}

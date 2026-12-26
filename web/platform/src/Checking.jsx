@@ -1,5 +1,6 @@
 import { Group, Large, PageTools } from "./Ribbon.jsx";
 import React, { useState } from "react";
+import { putFile } from "./files.js";
 import { atLeast } from "./store.js";
 import { withReports } from "./project.js";
 
@@ -84,7 +85,7 @@ export default function Checking({ project, role, checks, setChecks, partyOf, ru
 
   const readModels = async () => {
     const answer = await run("list_models").catch(() => null);
-    const names = (answer?.models ?? []).filter((m) => m.visible !== false).map((m) => m.name ?? m.file).filter(Boolean);
+    const names = (answer?.models ?? []).filter((m) => m.visible !== false).map((m) => m.file ?? m.name).filter(Boolean);
     setModels(names);
     setPick((p) => ({ ...p, a: names.includes(p.a) ? p.a : names[0] ?? "", b: names.includes(p.b) ? p.b : names[1] ?? names[0] ?? "" }));
   };
@@ -128,16 +129,12 @@ export default function Checking({ project, role, checks, setChecks, partyOf, ru
       };
       const how = outcome.exact ? `Of ${outcome.boxes} pairs whose boxes meet, ${outcome.total} run through each other by more than the tolerance, read from the triangles of the elements.` : "Found by the boxes around the elements only: a pair is a possible clash, to be looked at in the model.";
       const html = `<!doctype html><html lang="en"><meta charset="utf-8"><title>Clash check ${escape(project.number)} ${escape(project.name)}</title><style>body{font:13px/1.4 system-ui,sans-serif;margin:24px;color:#222}h1{font-size:20px}h2{font-size:15px;margin-top:24px}table{border-collapse:collapse;width:100%}th,td{border-bottom:1px solid #ddd;padding:4px 8px;text-align:left;vertical-align:top}th{background:#f4f4f4}small{color:#777}</style><h1>Clash check · ${escape(project.number)} ${escape(project.name)}</h1><p>${escape(outcome.a)} (${outcome.counted[0]} elements) against ${escape(outcome.b)} (${outcome.counted[1]} elements), ${outcome.date}. Tolerance ${mm(outcome.tolerance)}.</p><p>${how}</p>${KINDS.map(table).join("")}</html>`;
-      const folder = project.file.replace(/[.]project[.]ifcx$/, "");
-      const name = `Clash check ${outcome.date} ${id().slice(0, 6)}.html`;
-      const answer = await fetch(`${folder}/${encodeURIComponent(name)}`, { method: "PUT", headers: { "Content-Type": "text/html" }, body: html });
-      if (!answer.ok) throw new Error(`this server does not keep files (HTTP ${answer.status})`);
+      const { path } = await putFile(project, `Clash check ${outcome.date}.html`, html, { type: "text/html" });
       const seen = new Set();
       const hard = outcome.pairs.filter((p) => p.kind === KINDS[0]);
       const elements = (hard.length ? hard : outcome.pairs).slice(0, 150).flatMap((p) => [p.a, p.b]).filter((e) => e.globalId && !seen.has(e.globalId) && seen.add(e.globalId)).map((e) => ({ globalId: e.globalId, name: e.name }));
-      const report = { id: id(), title: `Clash check ${outcome.a} × ${outcome.b}`, kind: "Model check", program: "Open BIM Suite", status: "Draft", date: outcome.date, path: `${folder.split("/").pop()}/${name}`, elements };
-      await keep(withReports(project.source, [...project.reports, report]));
-      setNote(`Saved as a report of the project: ${report.title} (${hard.length} hard clashes, ${outcome.total - hard.length} in a wall, floor or roof).`);
+      const report = { id: id(), title: `Clash check ${outcome.a} × ${outcome.b}`, kind: "Model check", program: "Open BIM Suite", status: "Draft", date: outcome.date, path, elements };
+      if (await keep(withReports(project.source, [...project.reports, report]), { label: "the report of a check" })) setNote(`Saved as a report of the project: ${report.title} (${hard.length} hard clashes, ${outcome.total - hard.length} in a wall, floor or roof).`);
     } catch (e) {
       setNote(`The report could not be saved: ${e.message ?? e}`);
     }

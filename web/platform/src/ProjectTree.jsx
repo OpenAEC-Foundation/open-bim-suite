@@ -19,6 +19,9 @@ const paths = {
   documents: "M2 6V4h8l2 3h10v13H2zM2 10h20",
   file: "M5 2h9l5 5v15H5zM13 2v6h6M8 12h8M8 16h6",
   dwg: "M5 2h9l5 5v15H5zM13 2v6h6M8 18l7-7v7z",
+  close: "M6 6l12 12M18 6L6 18",
+  undo: "M8 4L3 9l5 5M3 9h11a6 6 0 0 1 0 12h-4",
+  redo: "M16 4l5 5-5 5M21 9H10a6 6 0 0 0 0 12h4",
   ellipsis: "M5 12h.2M12 12h.2M19 12h.2",
 };
 

@@ -790,3 +790,15 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--theme-accent);
 }
 [data-oa-theme="light"] .ribbon-tab-border { border-color: transparent; }
 [data-oa-theme="light"] .ribbon-tab-gap { background: transparent; }
+
+/* what the page has to say, over whatever tab shows */
+.page-note { position: fixed; left: 50%; bottom: 34px; z-index: 50; width: min(760px, calc(100vw - 32px)); transform: translateX(-50%); pointer-events: none; }
+.page-note .note { position: static; display: flex; align-items: center; gap: 10px; cursor: default; pointer-events: auto; }
+.page-note .note > span { flex: 1; min-width: 0; overflow-wrap: anywhere; user-select: text; }
+.page-note .note > button:not(.x) { flex: none; min-height: 26px; padding: 0 10px; border: 1px solid var(--theme-border); border-radius: 6px; background: var(--theme-bg-lighter); color: var(--theme-text); }
+.page-note .note > .x { flex: none; width: 24px; height: 24px; padding: 4px; }
+.status-item.unsaved { color: var(--oa-warning); gap: 8px; }
+.status-item.unsaved .status-item-label { color: inherit; }
+.status-item.unsaved button { border: 0; padding: 0; background: none; color: var(--theme-accent-tint); font: inherit; text-decoration: underline; cursor: pointer; }
+.titlebar-quick-btn:disabled { opacity: 0.35; }
+.titlebar-quick-btn:not(:disabled) { cursor: pointer; }

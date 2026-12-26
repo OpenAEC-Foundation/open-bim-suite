@@ -1,8 +1,13 @@
 import { Branch, Documents, TreeHeader, TreeIcon, useProjectTree } from "./ProjectTree.jsx";
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { VIEWER, connect, openLink, linkIndices, showLink, shownLinks, listLayers, groupLayers } from "./viewer.js";
 import LayerVisibility from "./LayerVisibility.jsx";
-import { initiallyShown, readProject, readProjects, saveProject, withDocumentParty, withDocumentRevision, withPlacement, withPlatform, withReports } from "./project.js";
+import { initiallyShown, projectOf, readProjects, withDocumentParty, withDocumentRevision, withPlacement, withPlatform, withReports, withSession } from "./project.js";
+import { projectKeeper } from "./keeper.js";
+import { conflictText } from "./merge.js";
+import { newHistory } from "./history.js";
+import { activeDraft, unsavedDrafts, useDrafts } from "./useDraft.jsx";
+import Note from "./Note.jsx";
 import { Extensions, readExtensions, BUILT_IN } from "./extensions.jsx";
 import ProjectInfo from "./ProjectInfo.jsx";
 import { useSupercloud } from "./Supercloud.jsx";
@@ -24,7 +29,8 @@ import PdfStudio, { opensInPdfStudio } from "./PdfStudio.jsx";
 import { useStored, ROLES, PARTIES, DEFAULT_USERS, DEFAULT_CHECKS, STATUS, atLeast } from "./store.js";
 import Admin from "./Admin.jsx";
 import WorkViews, { NO_FILTERS } from "./WorkViews.jsx";
-import { PILE_PLAN_STUDIO, download, loadPoints, subsurface } from "./PilePlan.js";
+import { PILE_PLAN_STUDIO, loadPoints, subsurface } from "./PilePlan.js";
+import { download, freeName, pickedFile } from "./files.js";
 import Checking from "./Checking.jsx";
 import Ifcx from "./Ifcx.jsx";
 import Cpt, { cptOf, layerOf, cptFromModel, CptList, CptViewer } from "./Cpt.jsx";
@@ -195,13 +201,14 @@ export default function App() {
     // each is a project file of the suite (see project.js)
     readProjects("/projects")
       .catch(() => readProjects("sample"))
-      .then((list) => {
+      .then(({ projects: list, broken }) => {
         setProjects(list);
         const route = new URLSearchParams(location.search);
         const requested = list.find((p) => p.id === route.get("project"));
         pickProject(requested ?? list.find((p) => p.id === lastProject()) ?? list[0]);
         if (requested && route.get("tab") === "communication") setPage("communication");
         if (requested?.extensions.includes("options") && route.get("tab") === "options") setPage("ext:options:options");
+        if (broken.length) setNote(`Not every project could be read: ${broken.map((b) => `${b.name} (${b.reason})`).join(", ")}.`);
       })
       .catch((e) => setFailed(String(e.message ?? e)));
   }, []);
@@ -234,6 +241,16 @@ export default function App() {
     setShown(initiallyShown(p.models));
     setVersionOf({});
     setOpen(null);
+    // what was set for the models of the other project is not for these
+    setFilters(NO_FILTERS);
+    setOpacity({});
+    setPlaces({});
+    setToCalc([]);
+    setAnalysis(null);
+    setVisibility(false);
+    setNote(null);
+    // a document of the other project closes; a tool stays, with what is in it that is not saved
+    setReport((r) => (r?.tool ? r : null));
     setRestart((n) => n + 1);
   }
 
@@ -252,28 +269,109 @@ export default function App() {
     if (first && dash > 0 && short.slice(0, dash).toLowerCase().startsWith(first.toLowerCase())) short = short.slice(dash + 3);
     return short.trim() || name;
   };
-  // keeps the project file (where the server keeps files; else it is handed to the user) and shows it
-  const keep = async (file, update) => {
-    if (!project) return;
-    try {
-      await saveProject(project.file, file);
-    } catch {
-      const url = URL.createObjectURL(new Blob([JSON.stringify(file, null, 2)], { type: "application/json" }));
-      Object.assign(document.createElement("a"), { href: url, download: project.file.split("/").pop() }).click();
-      setTimeout(() => URL.revokeObjectURL(url), 500);
-    }
-    setProjects((all) => all.map((p) => (p.id === project.id ? (update ? update(p) : readProject(JSON.stringify(file), p.file)) : p)));
+  // the project files are kept one save after another, with what others changed (see keeper.js)
+  const keeper = useRef(null);
+  keeper.current ??= projectKeeper();
+  // the steps back and forward of the page, per project
+  const histories = useRef({});
+  const historyOf = (id) => (histories.current[id] ??= newHistory());
+  const [, stepped] = useReducer((n) => n + 1, 0);
+  const did = (id, label, undo, redo) => {
+    historyOf(id).did(label, undo, redo);
+    stepped();
   };
-  // the project and how it is kept, as they are now: for what outlives a turn of the page (the
+  const showKept = (address, kept) => setProjects((all) => all.map((p) => (p.file === address ? { ...withSession(projectOf(kept.file, p.file), p), unsaved: !kept.saved } : p)));
+  // writes a change of a project file, made from `base`; what the server refuses stays in the page
+  const write = async (address, base, file) => {
+    const kept = await keeper.current.keep(address, base, file);
+    showKept(address, kept);
+    if (!kept.saved) setNote({ text: `The project file is not saved: ${kept.reason}. The change stays in this page until it is closed, and goes along with the next save.`, action: "Download the project file", run: () => downloadProject(address) });
+    else if (kept.conflicts.length) setNote({ info: `Changed by someone else at the same time: ${conflictText(kept.conflicts, kept.file)}.` });
+    else if (kept.others) said("Someone else changed this project too: both changes are in it now.");
+    return kept.saved;
+  };
+  // the project file as it is in the page, handed to the user
+  const downloadProject = (address) => {
+    const file = keeper.current.head(address) ?? projects.find((p) => p.file === address)?.source;
+    if (file) download(address.split("/").pop(), JSON.stringify(file, null, 2), "application/json");
+  };
+  // how a project is kept: gives whether the server took it; one step to undo, named by `label`
+  const keepOf = (p) => async (file, { label = "the last change", undo = true } = {}) => {
+    if (!p) return false;
+    const base = p.source;
+    if (undo) did(p.id, label, () => write(p.file, file, base), () => write(p.file, base, file));
+    return write(p.file, base, file);
+  };
+  const keep = keepOf(project);
+  // the projects and how they are kept, as they are now: for what outlives a turn of the page (the
   // storage a tool beside the model saves through)
-  const now = useRef({ project: null, keep: null });
-  now.current = { project, keep };
+  const now = useRef({ projects: [], project: null, keepOf: null });
+  now.current = { projects: projects ?? [], project, keepOf };
+  // what others changed shows when one comes back to the page
+  useEffect(() => {
+    let last = Date.now();
+    const look = async () => {
+      const { project: p } = now.current;
+      if (document.visibilityState !== "visible" || !p || Date.now() - last < 15000) return;
+      last = Date.now();
+      const found = await keeper.current.look(p.file, p.source);
+      if (found) showKept(p.file, { file: found.file, saved: !keeper.current.unsaved(p.file) });
+    };
+    window.addEventListener("focus", look);
+    document.addEventListener("visibilitychange", look);
+    return () => {
+      window.removeEventListener("focus", look);
+      document.removeEventListener("visibilitychange", look);
+    };
+  }, []);
+  // leaving the page with something that is not saved is asked first
+  useDrafts();
+  const drafts = unsavedDrafts(projectId ?? "");
+  const unsaved = Boolean(projects?.some((p) => p.unsaved)) || unsavedDrafts().length > 0;
+  useEffect(() => {
+    if (!unsaved) return undefined;
+    const ask = (e) => e.preventDefault();
+    window.addEventListener("beforeunload", ask);
+    return () => window.removeEventListener("beforeunload", ask);
+  }, [unsaved]);
+  // a sheet that is being changed goes first with undo and redo, then what was done on the page
+  const sheet = activeDraft();
+  const next = projectId ? historyOf(projectId).next() : { undo: null, redo: null };
+  const step = async (way) => {
+    const draft = activeDraft();
+    if (draft?.[way]) return draft[way]();
+    const label = projectId ? await historyOf(projectId)[way]() : null;
+    if (label) said(`${way === "undo" ? "Undone" : "Done again"}: ${label}.`);
+    stepped();
+  };
+  const keys = useRef(null);
+  keys.current = (e) => {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+    const key = e.key.toLowerCase();
+    const way = key === "z" ? (e.shiftKey ? "redo" : "undo") : key === "y" ? "redo" : null;
+    if (key === "s" && activeDraft()) {
+      e.preventDefault();
+      activeDraft().save();
+    }
+    // a field that is not of the sheet has the undo of its own text
+    const typing = e.target.closest?.("textarea, input:not([type=checkbox]):not([type=range]):not([type=radio]), [contenteditable]");
+    if (!way || (typing && !(activeDraft()?.[way] && typing.closest(".sheet")))) return;
+    e.preventDefault();
+    step(way);
+  };
+  useEffect(() => {
+    const press = (e) => keys.current(e);
+    window.addEventListener("keydown", press);
+    return () => window.removeEventListener("keydown", press);
+  }, []);
   // Open Planner Studio beside the model, on a planning of the project (or an empty one). It opens
   // and saves through the page; a planning it saves is a document of the project, and its tasks
   // are those of the 4D planning at once, with the links of the tasks that are still there.
   const openPlanner = (fileUrl) => {
     if (!project) return;
     const folder = project.file.replace(/[.]project[.]ifcx$/, "");
+    // the planner stays with the project it was opened for, also when the page goes to another
+    const ofPlanner = () => now.current.projects.find((p) => p.id === project.id);
     const nameOf = (url) => decodeURIComponent(String(url).split("/").pop());
     const planned = project.source.data.find((n) => n.attributes?.["o3v::project"])?.attributes?.["openaec::platform"]?.planning4d ?? { source: "", tasks: [] };
     // a 4D planning that is no file of the planner (a list of tasks of another program) is
@@ -281,7 +379,7 @@ export default function App() {
     const listed = planned.tasks.length > 0 && !/[.]ifc$/i.test(planned.source) ? { id: "4d:tasks", name: `${planned.source.replace(/[.][a-z0-9]+$/i, "") || "Planning"}.csv` } : null;
     const opened = listed ? planned.source : fileUrl ? nameOf(fileUrl) : "";
     const storage = plannerStorage({
-      files: async () => [...(listed ? [listed] : []), ...(now.current.project?.links ?? []).filter((l) => PLANNING_FILE.test(l.url)).map((l) => ({ id: l.url, name: nameOf(l.url) }))],
+      files: async () => [...(listed ? [listed] : []), ...(ofPlanner()?.links ?? []).filter((l) => PLANNING_FILE.test(l.url)).map((l) => ({ id: l.url, name: nameOf(l.url) }))],
       read: async (id) => {
         if (listed && id === listed.id) return new TextEncoder().encode(plannerCsv(planned.tasks));
         const answer = await fetch(id, { cache: "no-store" });
@@ -294,7 +392,7 @@ export default function App() {
         const url = id ?? `${folder}/${encodeURIComponent(clean)}`;
         const answer = await fetch(url, { method: "PUT", body: bytes });
         if (!answer.ok) throw new Error(`The project's folder does not take this file (HTTP ${answer.status}); save the planning as IFC.`);
-        const p = now.current.project;
+        const p = ofPlanner();
         const platform = p.source.data.find((n) => n.attributes?.["o3v::project"])?.attributes?.["openaec::platform"] ?? {};
         const patch = {};
         const path = `${folder.split("/").pop()}/${clean}`;
@@ -306,7 +404,7 @@ export default function App() {
           tasks = tasksOf(clean, new TextDecoder().decode(bytes));
           if (tasks.length > 0) patch.planning4d = { source: clean, tasks, links: Object.fromEntries(Object.entries(planning.links ?? {}).filter(([no]) => tasks.some((t) => t.no === no))) };
         }
-        if (Object.keys(patch).length > 0) await now.current.keep(withPlatform(p.source, patch));
+        if (Object.keys(patch).length > 0 && !(await now.current.keepOf(p)(withPlatform(p.source, patch), { label: `${clean} in the project` }))) return url;
         said(`${clean} saved in the project${patch.planning4d ? `: ${tasks.length} tasks in the 4D planning` : ""}.`);
         return url;
       },
@@ -314,7 +412,7 @@ export default function App() {
     const first = listed?.id ?? fileUrl;
     window.openaecHost = { storage, ...(first ? { initialFileId: first } : {}) };
     setPdf(null);
-    setReport({ label: "Open Planner Studio", url: PLANNER_STUDIO, tool: "planner", key: `${first ?? "new"}/${Date.now()}` });
+    setReport({ label: `Open Planner Studio · ${project.name}`, url: PLANNER_STUDIO, tool: "planner", key: `${first ?? "new"}/${Date.now()}` });
     setPage("model");
   };
   // the page offers its storage only while the planner is open beside the model
@@ -338,9 +436,9 @@ export default function App() {
     }
     if (found.length === 0) return setNote("The selected element has no GlobalId to link a report to.");
     const reports = project.reports.map((r) => (r.id === reportId ? { ...r, elements: [...(r.elements ?? []).filter((x) => !found.some((f) => f.globalId === x.globalId)), ...found] } : r));
-    await keep(withReports(project.source, reports));
+    await keep(withReports(project.source, reports), { label: "link a report" });
   };
-  const unlinkReport = (reportId, globalId) => keep(withReports(project.source, project.reports.map((r) => (r.id === reportId ? { ...r, elements: (r.elements ?? []).filter((x) => x.globalId !== globalId) } : r))));
+  const unlinkReport = (reportId, globalId) => keep(withReports(project.source, project.reports.map((r) => (r.id === reportId ? { ...r, elements: (r.elements ?? []).filter((x) => x.globalId !== globalId) } : r))), { label: "take an element off a report" });
   const showElements = async (report) => {
     const ids = [];
     for (const e of report.elements ?? []) {
@@ -366,6 +464,13 @@ export default function App() {
     return Promise.all(linkIndices(loaded.current, m.id).map((model) =>
       run("place_model", { action: "set", model, moved: placement.moved, turned: placement.turned })
     )).catch((e) => setNote(String(e.message ?? e)));
+  };
+  // a model that is read again is drawn as see-through as it was set
+  const seeThrough = (m) => {
+    for (const [key, layer] of [[m.id, {}], [`ground:${m.id}`, { layer: "/ ifcgeo" }]]) {
+      if (opacity[key] === undefined) continue;
+      for (const model of linkIndices(loaded.current, m.id)) run("model_opacity", { model, opacity: opacity[key], ...layer });
+    }
   };
   const typed = (m) => places[m.id] ?? { x: String(m.placement?.moved?.[0] ?? 0), y: String(m.placement?.moved?.[1] ?? 0), z: String(m.placement?.moved?.[2] ?? 0), turned: String(m.placement?.turned ?? 0) };
   const placementOf = (m) => {
@@ -416,6 +521,7 @@ export default function App() {
       const indices = await openLink(link, `${file}${file.includes("?") ? "&" : "?"}made=${Date.now()}`, loaded.current.length);
       for (const index of indices) loaded.current[index] = m.id;
       await place(m, m.placement);
+      seeThrough(m);
       setShown((ids) => [...new Set([...ids, m.id])]);
       await refresh();
     } catch (e) {
@@ -440,6 +546,7 @@ export default function App() {
             if (viewer.current !== link) return;
             for (const index of indices) loaded.current[index] = m.id;
             await place(m, m.placement);
+            seeThrough(m);
           }
           if (viewer.current !== link) return;
           setShown((now) => on ? [...new Set([...now, m.id])] : now.filter((id) => id !== m.id));
@@ -516,9 +623,16 @@ export default function App() {
   };
 
   // the groups of the project's models, made and filled here
-  const editGroups = (change) => setGroups((all) => ({ ...all, [projectId]: change(all[projectId] ?? []) }));
-  const addGroup = () => editGroups((list) => [...list, { id: `g${Date.now()}`, name: `Group ${list.length + 1}`, models: [] }]);
-  const moveTo = (m, groupId) => editGroups((list) => list.map((g) => ({ ...g, models: g.id === groupId ? [...new Set([...g.models, m.id])] : g.models.filter((id) => id !== m.id) })));
+  // (a step to undo when it has a label)
+  const editGroups = (change, label) => {
+    const [id, before] = [projectId, projectGroups];
+    const after = change(before);
+    const put = (list) => () => setGroups((all) => ({ ...all, [id]: list }));
+    put(after)();
+    if (label) did(id, label, put(before), put(after));
+  };
+  const addGroup = () => editGroups((list) => [...list, { id: `g${Date.now()}`, name: `Group ${list.length + 1}`, models: [] }], "a new group");
+  const moveTo = (m, groupId) => editGroups((list) => list.map((g) => ({ ...g, models: g.id === groupId ? [...new Set([...g.models, m.id])] : g.models.filter((id) => id !== m.id) })), `the group of ${m.name}`);
 
   const properties = selection?.properties ? Object.entries(selection.properties).filter(([, value]) => !/^\s*[\[{]/.test(String(value))) : [];
   const count = selection?.elements?.length ?? 0;
@@ -608,7 +722,13 @@ export default function App() {
   const saveView = async () => {
     const state = await run("get_state").catch(() => null);
     if (!state?.camera) return;
-    setViews((all) => ({ ...all, [projectId]: [...ownViews, { name: `View ${ownViews.length + 1}`, eye: state.camera.eye, target: state.camera.target, by: user.name, filters }] }));
+    editViews([...ownViews, { name: freeName("View", ownViews.map((v) => v.name)), eye: state.camera.eye, target: state.camera.target, by: user.name, filters }], "a saved view");
+  };
+  const editViews = (after, label) => {
+    const [id, before] = [projectId, ownViews];
+    const put = (list) => () => setViews((all) => ({ ...all, [id]: list }));
+    put(after)();
+    did(id, label, put(before), put(after));
   };
   const layerGroups = useMemo(() => groupLayers(inViewer, layers).map(({ model, items }) => {
     const id = loaded.current[model.index];
@@ -718,7 +838,7 @@ export default function App() {
                   const value = Number(e.target.value);
                   setOpacity((o) => ({ ...o, [m.id]: value }));
                   for (const model of linkIndices(loaded.current, m.id)) {
-                    run("model_opacity", { model, opacity: value }).catch(() => {});
+                    run("model_opacity", { model, opacity: value })?.catch((err) => setNote(String(err.message ?? err)));
                   }
                 }}
                 aria-label={`How see-through ${m.name} is`}
@@ -739,7 +859,7 @@ export default function App() {
                     const value = Number(e.target.value);
                     setOpacity((o) => ({ ...o, [`ground:${m.id}`]: value }));
                     for (const model of linkIndices(loaded.current, m.id)) {
-                      run("model_opacity", { model, opacity: value, layer: "/ ifcgeo" }).catch(() => {});
+                      run("model_opacity", { model, opacity: value, layer: "/ ifcgeo" })?.catch((err) => setNote(String(err.message ?? err)));
                     }
                   }}
                   aria-label={`How see-through the ground of ${m.name} is`}
@@ -780,7 +900,7 @@ export default function App() {
                   onClick={async () => {
                     const placement = placementOf(m);
                     await place(m, placement);
-                    await keep(withPlacement(project.source, m.path, placement));
+                    await keep(withPlacement(project.source, m.path, placement), { label: `the place of ${m.name}` });
                     setPlaces((all) => ({ ...all, [m.id]: undefined }));
                   }}
                   title="Keeps this place in the project file"
@@ -792,7 +912,7 @@ export default function App() {
             {contributes && (
               <label className="upload">
                 Link new version…
-                <input type="file" accept={FILES} onChange={(e) => e.target.files[0] && link(m.id, e.target.files[0])} />
+                <input type="file" accept={FILES} onChange={(e) => pickedFile(e, (file) => link(m.id, file))} />
               </label>
             )}
           </div>
@@ -821,16 +941,9 @@ export default function App() {
   // a second tool beside the model (a report, a CPT): the page is split in two, ribbon and all
   const split = Boolean(pdf && project) || (Boolean(report) && page === "model");
   const activeModel = project?.models.find((model) => model.id === open);
-  const saveModelGit = async (git) => {
-    const file = activeModel.path ? withModelGit(project.source, activeModel.path, git) : project.source;
-    // Keep session links and local versions intact when changing model metadata.
-    const update = (p) => ({
-      ...p, source: file,
-      models: p.models.map((m) => m.id === activeModel.id ? { ...m, git } : m),
-    });
-    if (activeModel.path) await keep(file, update);
-    else setProjects((all) => all.map((p) => p.id === project.id ? update(p) : p));
-  };
+  const saveModelGit = (git) => (activeModel.path
+    ? keep(withModelGit(project.source, activeModel.path, git), { label: "the version control of a model" })
+    : setProjects((all) => all.map((p) => (p.id === project.id ? { ...p, models: p.models.map((m) => (m.id === activeModel.id ? { ...m, git } : m)) } : p))));
 
   return (
     <>
@@ -840,6 +953,16 @@ export default function App() {
             <Icon id="project.folder" />
           </span>
           <span className="titlebar-app">Open BIM Platform</span>
+          <div className="titlebar-quick-access">
+            {[["undo", "Undo", "Ctrl+Z"], ["redo", "Redo", "Ctrl+Y"]].map(([way, name, key]) => {
+              const what = sheet?.[way] ? "the last change on this sheet" : next[way];
+              return (
+                <button key={way} className="titlebar-quick-btn" disabled={!what} aria-label={name} title={what ? `${name}: ${what} (${key})` : `Nothing to ${way}`} onClick={() => step(way)}>
+                  <TreeIcon name={way} />
+                </button>
+              );
+            })}
+          </div>
         </div>
         <div className="titlebar-title">{project ? `${project.number} · ${project.name}` : ""}</div>
         <div className="titlebar-right">
@@ -1043,7 +1166,7 @@ export default function App() {
                               )}
                               <span className="n">{members.length}</span>
                               {contributes && (
-                                <button className="x" title="Remove the group (its models stay)" onClick={() => editGroups((list) => list.filter((x) => x.id !== g.id))}>
+                                <button className="x" title="Remove the group (its models stay)" aria-label={`Remove the group ${g.name}`} onClick={() => editGroups((list) => list.filter((x) => x.id !== g.id), `remove the group ${g.name}`)}>
                                   ×
                                 </button>
                               )}
@@ -1071,7 +1194,7 @@ export default function App() {
                       <div className="tree-model-actions">
                         <label className="tree-link">
                           + Link model
-                          <input type="file" aria-label="Link model" accept={FILES} onChange={(e) => e.target.files[0] && link(null, e.target.files[0])} />
+                          <input type="file" aria-label="Link model" accept={FILES} onChange={(e) => pickedFile(e, (file) => link(null, file))} />
                         </label>
                         <button className="bar-action" onClick={addGroup} title="Make a group to put models under">+ Group</button>
                       </div>
@@ -1108,7 +1231,7 @@ export default function App() {
                             {v.name}
                           </button>
                           <span className="by">{v.filters && v.filters.works.length + v.filters.parties.length + (v.filters.colour ? 1 : 0) > 0 ? "filtered · " : ""}{v.by}</span>
-                          <button className="x" title="Remove the view" onClick={() => setViews((all) => ({ ...all, [projectId]: ownViews.filter((_, i) => i !== k) }))}>
+                          <button className="x" title="Remove the view" aria-label={`Remove the view ${v.name}`} onClick={() => editViews(ownViews.filter((_, i) => i !== k), `remove the view ${v.name}`)}>
                             ×
                           </button>
                         </li>
@@ -1160,7 +1283,7 @@ export default function App() {
                 {searching && modelHits + viewHits + sheetHits + reportHits + documents.length === 0 && <p className="hint" role="status">No results in this project.</p>}
                 {documents.length > 0 && (
                   <Documents tree={tree} projectNumber={project.number} items={documents} selected={pdf?.url} onPdf={setPdf}
-                    onParty={contributes ? (path, party) => keep(withDocumentParty(project.source, path, party)) : null} />
+                    onParty={contributes ? (path, party) => keep(withDocumentParty(project.source, path, party), { label: "the party of a document" }) : null} />
                 )}
               </>
             )}
@@ -1217,11 +1340,6 @@ export default function App() {
                     );
                   }} />
               </div>
-            </div>
-          )}
-          {note && (
-            <div className={note.info ? "note info" : "note"} onClick={() => setNote(null)} title="Click to close">
-              {note.info ?? note}
             </div>
           )}
         </main>
@@ -1370,13 +1488,13 @@ export default function App() {
           <ProjectInfo
             project={project}
             editable={atLeast(role, "beheerder")}
-            onSaved={(file) => setProjects((all) => all.map((p) => (p.id === project.id ? readProject(JSON.stringify(file), p.file) : p)))}
+            keep={keep}
           />
         )}
         {page === "communication" && project && <Communication key={project.id} initial={discussion} project={project} sync={sync}
           user={user?.name ?? ""} editable={contributes} keep={keep} openPdf={setPdf} />}
         {extensionTab && project && extensionTab.render({ project, sync, editable: contributes, keep, run, role, discuss, openPdf: setPdf, openPlanner, reloadModel })}
-        {page === "extensions" && <Extensions project={project} extensions={extensions} editable={atLeast(role, "beheerder")} onInstall={(id, on) => keep(withPlatform(project.source, { extensions: on ? [...new Set([...project.extensions, id])] : project.extensions.filter((x) => x !== id) }))} />}
+        {page === "extensions" && <Extensions project={project} extensions={extensions} editable={atLeast(role, "beheerder")} onInstall={(id, on) => keep(withPlatform(project.source, { extensions: on ? [...new Set([...project.extensions, id])] : project.extensions.filter((x) => x !== id) }), { label: on ? "install an extension" : "remove an extension" })} />}
         {page === "reports" && project && <Reports project={project} editable={contributes} keep={keep} onPdf={setPdf} onShow={showElements} />}
         {page === "procedures" && project && <Procedures project={project} editable={contributes} keep={keep} />}
         {project && <Schedules active={page === "schedules"} project={project} editable={contributes} keep={keep} run={run} ready={ready && !busy} shownModels={inViewer.filter((m) => m.visible !== false).map((m) => m.file).join("|")} onShow={() => setPage("model")} />}
@@ -1392,7 +1510,7 @@ export default function App() {
           <div className={dragging ? "pane-resize tool-split on" : "pane-resize tool-split"} onMouseDown={dragSplit} onDoubleClick={() => setSplitAt(50)} title="Drag to give the model or the other tool more of the page; double click for half each" role="separator" aria-orientation="vertical" />
           <div className="tool-b">
             {pdf && project ? (
-              <PdfStudio key={pdf.url + "#" + (pdf.page || "")} file={pdf} files={project.links} editable={contributes} by={user.name} onRevision={(path, revision) => keep(withDocumentRevision(project.source, path, revision))} onClose={() => setPdf(null)} onNote={setNote} onSaid={said} />
+              <PdfStudio key={pdf.url + "#" + (pdf.page || "")} file={pdf} files={project.links} editable={contributes} by={user.name} onRevision={(path, revision) => keep(withDocumentRevision(project.source, path, revision), { label: "a revision of a document" })} onClose={() => setPdf(null)} onNote={setNote} onSaid={said} />
             ) : (
             <>
             <Ribbon tab="tool" onTab={() => {}} tabs={[{ id: "tool", name: report.label }]}>
@@ -1419,6 +1537,7 @@ export default function App() {
       {dragging && <div className="drag-shield" />}
       </div>
 
+      <Note note={note} onClose={() => setNote(null)} />
       <div className="status-bar">
         <div className="status-bar-left">
           <div className="status-item">
@@ -1436,6 +1555,12 @@ export default function App() {
           </div>
         </div>
         <div className="status-bar-right">
+          {(project?.unsaved || drafts.length > 0) && (
+            <div className="status-item unsaved" title={project?.unsaved ? "The server did not take the last changes of the project file: they are in this page until it is closed" : `Changed and not saved yet: ${drafts.join(", ")}`}>
+              <span className="status-item-label">Not saved{drafts.length > 0 ? `: ${drafts.join(", ")}` : ""}</span>
+              {project?.unsaved && <button onClick={() => downloadProject(project.file)}>Download the project file</button>}
+            </div>
+          )}
           <div className="status-item">
             <span className="status-item-label">{contributes && (page === "communication" || page === optionsTab?.page) ? "Project editing" : "View only"}</span>
           </div>

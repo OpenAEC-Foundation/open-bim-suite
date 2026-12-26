@@ -1,7 +1,8 @@
 import { Branch } from "./ProjectTree.jsx";
 import React, { useEffect, useRef, useState } from "react";
 import { useStored } from "./store.js";
-import { PLATFORM, PROJECT, withPlatform } from "./project.js";
+import { readPlatform, withPlatform } from "./project.js";
+import { pickedFile, putFile } from "./files.js";
 import { opensInPdfStudio } from "./PdfStudio.jsx";
 
 // The drawings of the project in the model: a PDF (or DWG, DXF) of the project's documents is laid
@@ -92,14 +93,10 @@ export default function Drawings({ tree, project, run, ready, session, editable,
     onNote(null);
     try {
       const made = await run("convert_drawing", { url: fileOf(d.url), scale: values(d.url).scale });
-      const folder = project.file.replace(/[.]project[.]ifcx$/, "");
-      const name = decodeURIComponent(fileOf(d.url).split("/").pop()).replace(/[.][a-z0-9]+$/i, "") + ".ifccad";
-      const answer = await fetch(`${folder}/${encodeURIComponent(name)}`, { method: "PUT", body: made.text });
-      if (!answer.ok) throw new Error(`this server does not keep files (HTTP ${answer.status})`);
-      const platform = project.source.data.find((n) => n.attributes?.[PROJECT])?.attributes?.[PLATFORM] ?? {};
-      const path = `${folder.split("/").pop()}/${name}`;
-      keep(withPlatform(project.source, { documents: [...(platform.documents ?? []).filter((x) => x.path !== path), { label: `${d.label} (IFCX)`, path, party: d.party ?? "" }] }));
-      (onSaid ?? onNote)(`${name}: ${made.lines} lines as an IFCX drawing${made.left_out ? `, ${made.left_out} things left out (texts, hatches)` : ""}`);
+      // (made anew it takes the place of the one before)
+      const { path, name } = await putFile(project, decodeURIComponent(fileOf(d.url).split("/").pop()).replace(/[.][a-z0-9]+$/i, "") + ".ifccad", made.text, { replace: true });
+      const saved = await keep(withPlatform(project.source, { documents: [...(readPlatform(project.source).documents ?? []).filter((x) => x.path !== path), { label: `${d.label} (IFCX)`, path, party: d.party ?? "" }] }), { label: `an IFCX drawing of ${d.label}` });
+      if (saved) (onSaid ?? onNote)(`${name}: ${made.lines} lines as an IFCX drawing${made.left_out ? `, ${made.left_out} things left out (texts, hatches)` : ""}`);
     } catch (e) {
       onNote(`The drawing could not be made an IFCX drawing: ${e.message ?? e}`);
     }
@@ -147,20 +144,15 @@ export default function Drawings({ tree, project, run, ready, session, editable,
   const save = (url) => {
     const v = values(url);
     const rest = project.drawings.filter((d) => d.file !== url);
-    keep(withPlatform(project.source, { drawings: [...rest, { file: url, level: v.level ?? "", scale: v.scale, offset: v.offset ?? null, turned: v.turned, height: v.height, ...(v.page > 1 ? { page: v.page } : {}) }] }));
+    return keep(withPlatform(project.source, { drawings: [...rest, { file: url, level: v.level ?? "", scale: v.scale, offset: v.offset ?? null, turned: v.turned, height: v.height, ...(v.page > 1 ? { page: v.page } : {}) }] }), { label: "the place of a drawing" });
   };
   // a drawing from this computer: put in the project's folder and named among its documents
   const upload = async (file) => {
-    const folder = project.file.replace(/[.]project[.]ifcx$/, "");
-    const name = file.name.replace(/[\\/:*?"<>|]+/g, "_");
     try {
-      const answer = await fetch(`${folder}/${encodeURIComponent(name)}`, { method: "PUT", body: file });
-      if (!answer.ok) throw new Error(`HTTP ${answer.status}`);
-      const platform = project.source.data.find((n) => n.attributes?.[PROJECT])?.attributes?.[PLATFORM] ?? {};
-      const path = `${folder.split("/").pop()}/${name}`;
-      keep(withPlatform(project.source, { documents: [...(platform.documents ?? []).filter((d) => d.path !== path), { label: name, path }] }));
+      const { path, name } = await putFile(project, file.name, file);
+      await keep(withPlatform(project.source, { documents: [...(readPlatform(project.source).documents ?? []), { label: name, path }] }), { label: `the drawing ${name}` });
     } catch (e) {
-      onNote(`This server does not keep files, so the drawing could not be added (${e.message}).`);
+      onNote(`The drawing could not be added: ${e.message}`);
     }
   };
 
@@ -324,7 +316,7 @@ export default function Drawings({ tree, project, run, ready, session, editable,
       {editable && !folded && !tree.search.trim() && (
         <label className="upload">
           Add drawing (PDF, DXF, DWG)…
-          <input type="file" accept=".pdf,.dxf,.dwg" onChange={(e) => e.target.files[0] && upload(e.target.files[0])} />
+          <input type="file" accept=".pdf,.dxf,.dwg" onChange={(e) => pickedFile(e, upload)} />
         </label>
       )}
     </>

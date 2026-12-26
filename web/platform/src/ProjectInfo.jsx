@@ -1,6 +1,7 @@
 import { Group, Large, PageTools } from "./Ribbon.jsx";
-import React, { useEffect, useState } from "react";
-import { ACTOR_ROLES, saveProject, withDetails } from "./project.js";
+import React from "react";
+import { ACTOR_ROLES, readDetails, withDetails } from "./project.js";
+import { DraftTools, useDraft } from "./useDraft.jsx";
 
 // What the project is and who works on it: its number, its name, its client and its place, and
 // the parties: each an organisation with its role, its address and the people of it, each with
@@ -84,43 +85,25 @@ function Actor({ actor, onChange, onRemove, editable, depth = 0 }) {
   );
 }
 
-export default function ProjectInfo({ project, editable, onSaved }) {
-  const [details, setDetails] = useState(null);
-  const [state, setState] = useState(null);
-  useEffect(() => {
-    setDetails(project ? { number: project.number, name: project.name, client: project.client, location: project.location, description: project.description, parties: project.parties } : null);
-    setState(null);
-  }, [project?.id, project?.source]);
-  if (!project || !details) return <section className="sheet"><p className="lead">Choose a project.</p></section>;
-  const set = (patch) => {
-    setDetails((d) => ({ ...d, ...patch }));
-    setState("changed");
-  };
+export default function ProjectInfo(props) {
+  return props.project ? <Details {...props} /> : <section className="sheet"><p className="lead">Choose a project.</p></section>;
+}
+
+function Details({ project, editable, keep }) {
+  const draft = useDraft(project, "Project", readDetails);
+  const details = draft.value;
+  const set = (patch) => draft.set((d) => ({ ...d, ...patch }));
   const count = (list) => list.reduce((n, a) => n + (a.kind === "person" ? 1 : 0) + count(a.members), 0);
-  const save = async () => {
-    const file = withDetails(project.source, details);
-    setState("saving");
-    try {
-      await saveProject(project.file, file);
-      setState("saved");
-    } catch (e) {
-      // no server that keeps the file: it is handed to the user, and shows until the page is loaded again
-      const url = URL.createObjectURL(new Blob([JSON.stringify(file, null, 2)], { type: "application/json" }));
-      Object.assign(document.createElement("a"), { href: url, download: project.file.split("/").pop() }).click();
-      setTimeout(() => URL.revokeObjectURL(url), 500);
-      setState(`downloaded: ${e.message}`);
-    }
-    onSaved(file);
-  };
+  const save = () => draft.save((value) => keep(withDetails(project.source, value), { label: "the details of the project" }));
   const addParty = () => set({ parties: [...details.parties, organisation()] });
   return (
     <section className="sheet project-info">
       <PageTools>
         <Group name="Details">
           <Large icon="team.add" label="Add party" disabled={!editable} onClick={addParty} />
-          <Large icon="file.save" label="Save" disabled={!editable || state !== "changed"} onClick={save} />
         </Group>
       </PageTools>
+      <DraftTools draft={draft} editable={editable} onSave={save} />
       <h1>Project</h1>
       <p className="lead">What the project is and who works on it. Kept in the project file (IFCX): the parties as actors, each with its people.</p>
       <div className="pi-grid">
@@ -148,15 +131,10 @@ export default function ProjectInfo({ project, editable, onSaved }) {
           <button className="add" onClick={addParty}>
             Add party
           </button>
-          <button className="pi-save" disabled={state !== "changed"} onClick={save}>
+          <button className="pi-save" disabled={!draft.changed} onClick={save}>
             Save in the project file
           </button>
-          <span className="pi-state">
-            {state === "changed" && "Not saved yet"}
-            {state === "saving" && "Saving…"}
-            {state === "saved" && "Saved in the project file"}
-            {state?.startsWith("downloaded") && "This server does not keep files: the project file was downloaded instead"}
-          </span>
+          <span className="pi-state">{draft.changed ? "Not saved yet" : ""}</span>
         </div>
       )}
       {!editable && <p className="lead small">Only an admin changes the project's details.</p>}

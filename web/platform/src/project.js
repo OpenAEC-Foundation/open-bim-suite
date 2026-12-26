@@ -55,6 +55,15 @@ export function withDetails(file, details) {
   return { ...file, data };
 }
 
+/** What the platform's entry of a project file holds. */
+export const readPlatform = (file) => (file.data ?? []).find((n) => n.attributes?.[PROJECT])?.attributes?.[PLATFORM] ?? {};
+
+/** The details of a project file as `withDetails` writes them. */
+export function readDetails(file) {
+  const { number = "", name = "", client = "", location = "", description = "" } = readPlatform(file);
+  return { number, name, client, location, description, parties: readParties(file) };
+}
+
 /** The project file with these fields of the platform's entry set (`extensions`, `git`, ...). */
 export function withPlatform(file, patch) {
   const data = (file.data ?? []).map((n) => (n.attributes?.[PROJECT] ? { ...n, attributes: { ...n.attributes, [PLATFORM]: { ...(n.attributes[PLATFORM] ?? {}), ...patch } } } : n));
@@ -233,15 +242,22 @@ export function withProcedures(file, { procedures, packages }) {
   return { ...file, data };
 }
 
-/** Keeps the project file where it came from; fails where the server keeps no files. */
-export async function saveProject(base, file) {
-  const answer = await fetch(base, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(file, null, 2) });
-  if (!answer.ok) throw new Error(`HTTP ${answer.status}`);
+/** The project of a project file's text, as the page shows it; `base` is the file's address. */
+export const readProject = (text, base) => projectOf(current(JSON.parse(text)), base);
+
+/**
+ * A project read again, with what the page added to it in this session: the models and versions
+ * that were linked from this computer and are not in the project file.
+ */
+export function withSession(project, before) {
+  const linked = (v) => v.file.startsWith("blob:");
+  const known = new Map(before.models.map((m) => [m.id, m]));
+  const models = project.models.map((m) => ({ ...m, versions: [...(known.get(m.id)?.versions ?? []).filter(linked), ...m.versions] }));
+  return { ...project, models: [...models, ...before.models.filter((m) => !m.path)] };
 }
 
-/** The project of a project file's text, as the page shows it; `base` is the file's address. */
-export function readProject(text, base) {
-  const file = current(JSON.parse(text));
+/** The project of a project file, as the page shows it; `base` is the file's address. */
+export function projectOf(file, base) {
   const node = (file.data ?? []).find((n) => n.attributes?.[PROJECT]);
   if (!node) throw new Error("not a project file (o3v::project is missing)");
   const project = node.attributes[PROJECT];
@@ -256,7 +272,7 @@ export function readProject(text, base) {
     return { id: slug(m.path), path: m.path, name, visible: source.visible, discipline: source.discipline ?? "", party: source.party || "Unknown", versions, links: [], placement: m.placement ?? null, git: m.git ?? platform.git ?? null };
   });
   const id = slug(base.split("/").pop().replace(/\.project\.ifcx$/, ""));
-  return { id, file: base, source: file, number: platform.number ?? "", name: platform.name ?? id, client: platform.client ?? "", location: platform.location ?? "", description: platform.description ?? "", parties: readParties(file), reports: readReports(file), drawings: platform.drawings ?? [], extensions: platform.extensions ?? [], git: platform.git ?? { enabled: false, current: "main", branches: [] }, models, links: (platform.documents ?? []).map((d) => ({ label: d.label, url: url(d.path), path: d.path, party: d.party ?? "", revisions: (d.revisions ?? []).map((r) => ({ ...r, url: url(r.path) })), versions: (d.versions ?? []).map((v) => ({ ...v, url: url(v.path) })), number: d.number ?? "", kind: d.kind ?? "" })) };
+  return { id, file: base, source: file, number: platform.number ?? "", name: platform.name || id, client: platform.client ?? "", location: platform.location ?? "", description: platform.description ?? "", parties: readParties(file), reports: readReports(file), drawings: platform.drawings ?? [], extensions: platform.extensions ?? [], git: platform.git ?? { enabled: false, current: "main", branches: [] }, models, links: (platform.documents ?? []).map((d) => ({ label: d.label, url: url(d.path), path: d.path, party: d.party ?? "", revisions: (d.revisions ?? []).map((r) => ({ ...r, url: url(r.path) })), versions: (d.versions ?? []).map((v) => ({ ...v, url: url(v.path) })), number: d.number ?? "", kind: d.kind ?? "" })) };
 }
 
 // A project with no visibility settings predates saved model ticks.
@@ -265,10 +281,25 @@ export function initiallyShown(models) {
   return (saved ? models.filter((m) => m.visible === true) : models.slice(0, 1)).map((m) => m.id);
 }
 
-/** The projects of a folder: its index names the project files. */
+/**
+ * The projects of a folder: its index names the project files. One that cannot be read does not
+ * keep the others back: it is named in `broken`, with the reason.
+ */
 export async function readProjects(folder) {
   const index = await fetch(`${folder}/index.json`).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))));
-  return Promise.all(index.projects.map(async (name) => readProject(await fetch(`${folder}/${name}`).then((r) => r.text()), `${folder}/${name}`)));
+  const broken = [];
+  const projects = (await Promise.all(index.projects.map(async (name) => {
+    try {
+      const answer = await fetch(`${folder}/${name}`);
+      if (!answer.ok) throw new Error(`HTTP ${answer.status}`);
+      return readProject(await answer.text(), `${folder}/${name}`);
+    } catch (e) {
+      broken.push({ name, reason: String(e.message ?? e) });
+      return null;
+    }
+  }))).filter(Boolean);
+  if (index.projects.length === 0) throw new Error("there are no projects");
+  return { projects, broken };
 }
 
 export { PROJECT, PLATFORM };
