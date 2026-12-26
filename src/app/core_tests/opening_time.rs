@@ -150,5 +150,10 @@ pub mod tests {
             app
         });
         println!("the window takes the scene: {ms:.0} ms on its own thread, {most:.0} MB held at most");
+        use crate::view3d::viewport::chunks;
+        let (low, cell) = (glam::Vec3::from(scene.bounds.min), scene.bounds.radius() / 10.0);
+        let (_, alone, ..) = measured(3, || scene.layers.iter().map(|l| chunks::chunked(l, low, cell)).collect::<Vec<_>>());
+        let (_, together, ..) = measured(3, || chunks::chunked_layers(scene.layers.iter().map(|l| (l, &[][..])).collect(), low, cell));
+        println!("its triangles in chunks for the first frame: layer after layer {alone:.0} ms, at the same time {together:.0} ms");
     }
 }
