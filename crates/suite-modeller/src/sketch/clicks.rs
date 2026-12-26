@@ -131,7 +131,7 @@ pub impl App {
         }
         // a new floor lies where the strip of the Slab tool says now
         let (z, storey, _) = self.work_plane();
-        let (floor, stair) = (super::slab_top(z, storey, &self.modeller.placement.of(super::ModelTool::Slab)), z + self.modeller.placement.of(super::ModelTool::Stair).offset);
+        let (floor, stair) = (super::super::slab_top(z, storey, &self.modeller.placement.of(super::super::ModelTool::Slab)), z + self.modeller.placement.of(super::super::ModelTool::Stair).offset);
         if let Some(sketch) = self.modeller.sketch.as_mut().filter(|s| s.new.is_some()) {
             sketch.top = if sketch.stair { stair } else { floor };
         }

@@ -34,7 +34,7 @@ pub impl App {
 
     /// Whether the sketch open is a new roof's: the Slab tool makes a roof.
     fn sketching_roof(&self) -> bool {
-        self.modeller.sketch.as_ref().is_some_and(|s| s.new.is_some() && !s.stair) && self.modeller.placement.of(super::ModelTool::Slab).role == bim_core::SlabRole::Roof
+        self.modeller.sketch.as_ref().is_some_and(|s| s.new.is_some() && !s.stair) && self.modeller.placement.of(super::super::ModelTool::Slab).role == bim_core::SlabRole::Roof
     }
 
     /// The slope of the picked line of a roof's outline: a field for its angle, and a button
@@ -45,7 +45,7 @@ pub impl App {
         let sketch = self.modeller.sketch.as_ref().filter(|_| self.sketching_roof())?;
         let line = sketch.picked.and_then(|k| sketch.segments.get(k))?;
         let own = sketch.slopes.iter().find(|(a, b, _)| same_line(*a, *b, line)).map(|(_, _, degrees)| *degrees);
-        let angle = own.unwrap_or(self.modeller.placement.of(super::ModelTool::Slab).sill);
+        let angle = own.unwrap_or(self.modeller.placement.of(super::super::ModelTool::Slab).sill);
         let field = text_input("", &format!("{angle}")).on_input(Message::SketchSlope).size(12).padding([2, 6]).width(60);
         let none = angle == 0.0;
         let toggle = button(text(l.text("Geen helling (H)", "No slope (H)")).size(12)).padding([3, 10]).style(move |_, s| p.ribbon_button(none, s)).on_press(Message::EditKey('h'));
@@ -92,23 +92,23 @@ pub impl App {
     /// The Roof tool: the Slab tool making a roof, its sketch open; a roof that would be flat
     /// gets the usual pitch.
     fn start_roof_tool(&mut self, name: &'static str) {
-        let mut s = self.modeller.placement.of(super::ModelTool::Slab);
+        let mut s = self.modeller.placement.of(super::super::ModelTool::Slab);
         s.role = bim_core::SlabRole::Roof;
         s.kind = None;
         if s.sill <= 0.0 {
             s.sill = ROOF_PITCH;
         }
-        self.modeller.placement.set_tool(super::ModelTool::Slab, s);
-        if self.modeller.tool.is_some_and(|(t, _)| t == super::ModelTool::Slab) {
+        self.modeller.placement.set_tool(super::super::ModelTool::Slab, s);
+        if self.modeller.tool.is_some_and(|(t, _)| t == super::super::ModelTool::Slab) {
             self.set_model_tool(None);
         }
-        self.start_model_tool(Some((super::ModelTool::Slab, name)));
+        self.start_model_tool(Some((super::super::ModelTool::Slab, name)));
     }
 
     /// What the Slab tool makes becomes a ceiling: of no type yet, and at the usual height above
     /// its level when it lay on the level itself.
     fn ceiling_settings(&mut self) {
-        let mut s = self.modeller.placement.of(super::ModelTool::Slab);
+        let mut s = self.modeller.placement.of(super::super::ModelTool::Slab);
         if s.role != bim_core::SlabRole::Ceiling {
             s.kind = None;
         }
@@ -116,16 +116,16 @@ pub impl App {
         if s.offset.abs() < 1e-9 {
             s.offset = CEILING_HEIGHT;
         }
-        self.modeller.placement.set_tool(super::ModelTool::Slab, s);
+        self.modeller.placement.set_tool(super::super::ModelTool::Slab, s);
     }
 
     /// The Ceiling button: the sketch of a new ceiling, drawn as a floor is.
     fn start_ceiling_tool(&mut self, name: &'static str) {
         self.ceiling_settings();
-        if self.modeller.tool.is_some_and(|(t, _)| t == super::ModelTool::Slab) {
+        if self.modeller.tool.is_some_and(|(t, _)| t == super::super::ModelTool::Slab) {
             self.set_model_tool(None);
         }
-        self.start_model_tool(Some((super::ModelTool::Slab, name)));
+        self.start_model_tool(Some((super::super::ModelTool::Slab, name)));
     }
 
     /// Automatic ceiling on, or off again: with it on a click in a room makes its ceiling.
@@ -158,7 +158,7 @@ pub impl App {
             a.0.cmp(&b.0).then(a.1.total_cmp(&b.1))
         }) else { return true };
         let (lo, hi) = room.outline.iter().fold((DVec2::MAX, DVec2::MIN), |(lo, hi), c| (lo.min(*c), hi.max(*c)));
-        let mut shape = self.shape_for(super::ModelTool::Slab, lo.extend(z), hi.extend(z));
+        let mut shape = self.shape_for(super::super::ModelTool::Slab, lo.extend(z), hi.extend(z));
         match &mut shape {
             Shape::System(s) => s.outline = room.outline.clone(),
             Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, holes, bulges, .. }, .. }) => {
@@ -168,7 +168,7 @@ pub impl App {
             }
             _ => return true,
         }
-        let name = self.placed_name(super::ModelTool::Slab, "Ceiling");
+        let name = self.placed_name(super::super::ModelTool::Slab, "Ceiling");
         match self.add_element(name, level, shape) {
             Ok(made) => {
                 self.keep_model_history();
@@ -215,7 +215,7 @@ pub impl App {
         let along = (b - a) / length;
         let half = along.perp() * (RAMP_WIDTH / 2.0);
         let (z, ..) = self.work_plane();
-        let mut shape = self.shape_for(super::ModelTool::Slab, from, to);
+        let mut shape = self.shape_for(super::super::ModelTool::Slab, from, to);
         let Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, holes, top, bulges, role, slope }, .. }) = &mut shape else { return None };
         // anticlockwise, its last edge the lower end: the slab rises from there
         *outline = vec![a - half, b - half, b + half, a + half];
@@ -242,7 +242,7 @@ pub impl App {
             return true;
         };
         let Some(shape) = self.ramp_shape(from, p) else { return true };
-        let name = self.placed_name(super::ModelTool::Slab, "Ramp");
+        let name = self.placed_name(super::super::ModelTool::Slab, "Ramp");
         match self.add_element(name, level, shape) {
             Ok(made) => {
                 self.keep_model_history();
@@ -354,7 +354,7 @@ pub impl App {
     fn finish_zone_sketch(&mut self, outline: Vec<DVec2>, name: &str, level: Option<String>) {
         let (z, ..) = self.work_plane();
         let form = PlanarForm::Slab { outline, holes: Vec::new(), top: z, bulges: Vec::new(), role: Default::default(), slope: None };
-        let slab = PlanarDef { form, thickness: super::SLAB_THICKNESS, openings: Vec::new(), build_up: None };
+        let slab = PlanarDef { form, thickness: super::super::SLAB_THICKNESS, openings: Vec::new(), build_up: None };
         let id = match self.add_element(name, level, Shape::Planar(slab)) {
             Ok(id) => id,
             Err(refusal) => {
@@ -398,7 +398,7 @@ pub impl App {
             return Some(format!("{label} · {mm:.0} mm · Esc"));
         }
         if let Some(m) = &sketch.moving {
-            use super::edit::Axis;
+            use super::super::edit::Axis;
             let axes = match (sketch.face, m.motion.axis) {
                 (None, Some(Axis::Z)) => l.text("Kies X of Y in dit profiel","Choose X or Y in this profile"),
                 (Some(f), Some(Axis::X)) if f.along.x.abs() < 1e-10 => l.text("Kies Y of Z","Choose Y or Z"),
@@ -457,7 +457,7 @@ pub impl App {
             let role = sketch.element.and_then(|id| self.modeller.model.get(id)).and_then(|e| match &e.shape {
                 Shape::Planar(PlanarDef { form: PlanarForm::Slab { role, .. }, .. }) => Some(*role),
                 _ => None,
-            }).or_else(|| sketch.surface.as_ref().map(|e| e.role)).unwrap_or_else(|| if sketch.new.is_some() { self.modeller.placement.of(super::ModelTool::Slab).role } else { bim_core::SlabRole::Floor });
+            }).or_else(|| sketch.surface.as_ref().map(|e| e.role)).unwrap_or_else(|| if sketch.new.is_some() { self.modeller.placement.of(super::super::ModelTool::Slab).role } else { bim_core::SlabRole::Floor });
             match role {
                 bim_core::SlabRole::Roof => l.text("Dakprofiel bewerken", "Edit roof profile"),
                 bim_core::SlabRole::Ceiling => l.text("Plafondprofiel bewerken", "Edit ceiling profile"),
@@ -469,7 +469,7 @@ pub impl App {
             Some(why) => format!("{name}: {why} · {hint}"),
             None => {
                 // a new floor: which way its slabs go, and whether it shows where it is drawn
-                let slab = super::ModelTool::Slab;
+                let slab = super::super::ModelTool::Slab;
                 let new = sketch.new.is_some() && !sketch.stair && sketch.face.is_none() && self.modeller.tool.is_some_and(|(t, _)| t == slab);
                 let laid = new && sketch.segments.is_empty() && self.floor_type(&self.modeller.placement.of(slab)).is_some();
                 let bears = if laid { l.text(" · de platen rusten op de lijn die je het eerst tekent", " · the slabs bear on the line drawn first") } else { "" };

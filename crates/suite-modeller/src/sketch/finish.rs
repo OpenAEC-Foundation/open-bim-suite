@@ -118,9 +118,9 @@ pub impl App {
             let (lo, hi) = corners.iter().fold((DVec2::MAX, DVec2::MIN), |(lo, hi), c| (lo.min(*c), hi.max(*c)));
             let _ = top;
             let (z, ..) = self.work_plane();
-            let mut shape = self.shape_for(super::ModelTool::Slab, lo.extend(z), hi.extend(z));
+            let mut shape = self.shape_for(super::super::ModelTool::Slab, lo.extend(z), hi.extend(z));
             // a roof: a plane from every line of the outline that slopes, each a roof slab
-            let settings = self.modeller.placement.of(super::ModelTool::Slab);
+            let settings = self.modeller.placement.of(super::super::ModelTool::Slab);
             if settings.role == bim_core::SlabRole::Roof {
                 let ring = bowed(&corners, &bows);
                 let own = self.modeller.sketch.as_ref().map(|s| s.slopes.clone()).unwrap_or_default();
@@ -138,7 +138,7 @@ pub impl App {
                             return;
                         }
                     };
-                    let name = self.placed_name(super::ModelTool::Slab, name);
+                    let name = self.placed_name(super::super::ModelTool::Slab, name);
                     let before = self.modeller.model.clone();
                     let mut made = Vec::new();
                     for (plane, slope) in planes {
@@ -210,7 +210,7 @@ pub impl App {
                 }
                 _ => return,
             }
-            let name = self.placed_name(super::ModelTool::Slab, name);
+            let name = self.placed_name(super::super::ModelTool::Slab, name);
             match self.add_element(name, level, shape) {
                 Ok(made) => {
                     self.leave_sketch();
@@ -430,16 +430,16 @@ pub impl App {
             }
         };
         let (z, ..) = self.work_plane();
-        let mut shape = self.shape_for(super::ModelTool::Stair, foot.extend(z), head.extend(z));
+        let mut shape = self.shape_for(super::super::ModelTool::Stair, foot.extend(z), head.extend(z));
         let Shape::Planar(PlanarDef { form: PlanarForm::Stair { shape: lies, .. }, .. }) = &mut shape else { return };
         *lies = match drawn {
             Some(outline) => outline,
             None => {
-                let s = self.modeller.placement.of(super::ModelTool::Stair);
+                let s = self.modeller.placement.of(super::super::ModelTool::Stair);
                 bim_core::StairShape::Run { path, width: s.width, winders: s.winders }
             }
         };
-        let name = self.placed_name(super::ModelTool::Stair, name);
+        let name = self.placed_name(super::super::ModelTool::Stair, name);
         match self.add_element(name, level, shape) {
             Ok(made) => {
                 self.leave_sketch();

@@ -573,7 +573,7 @@ pub(super) const LEGIBLE: f32 = 2.0;
 /// Whether a text is drawn letter by letter as shapes: one that is turned. The screen's own
 /// letters stand upright, so each letter of it is worked out from its outline; a drawing of a
 /// curved building has hundreds of such texts, and they are kept in a layer of their own
-/// ([`super::paper::PaperLetters`]).
+/// ([`super::super::paper::PaperLetters`]).
 pub(crate) fn is_turned(note: &Note) -> bool {
     note.angle != 0.0 && !note.level && note.face.plain(&note.text)
 }

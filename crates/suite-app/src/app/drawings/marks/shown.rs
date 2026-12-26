@@ -122,7 +122,7 @@ impl App {
         let style = &self.document.view_presentation(view)["drawingStyle"];
         // a view that says itself how its grid lines and levels look draws them as signs, on paper
         // and over the model alike
-        let own = self.own_look().map(|_| super::grid_runs::OwnLook {
+        let own = self.own_look().map(|_| super::super::grid_runs::OwnLook {
             look: self.document.view_presentation(view)["look"].clone(),
             scale: self.document.view_scale(view).unwrap_or(crate::document::SHEET_SCALE),
             runs: crate::signs::runs(&self.document, view, &self.view_datums(view)),

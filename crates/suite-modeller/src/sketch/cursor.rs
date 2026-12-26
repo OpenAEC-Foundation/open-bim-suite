@@ -109,7 +109,7 @@ pub impl App {
         if snaps.line {
             guides.level.extend(self.document.levels().iter().map(|l| (l.elevation - face.origin.z, ALL)));
         }
-        let mut rings = super::snaps::SnapsExt::face_outlines_except(self, except);
+        let mut rings = super::super::snaps::SnapsExt::face_outlines_except(self, except);
         for e in self.modeller.model.iter().filter(|e| e.id != except) {
             if let Shape::Planar(p) = e.shape_in_project(&self.modeller.model.grid) {
                 let thick = p.total_thickness();
@@ -184,7 +184,7 @@ pub impl App {
         let seen = |q: DVec2, heights: [f64; 3]| heights.into_iter().filter_map(|z| self.on_screen(q.extend(z), width, height)).map(|s| (s.0 - x).hypot(s.1 - y)).min_by(f32::total_cmp);
         let mut corners: Vec<(DVec2, f32)> = Vec::new();
         if plan && (self.modeller.snaps.end || self.modeller.snaps.middle) {
-            for (ring, foot, top) in super::snaps::SnapsExt::face_outlines_except(self, except) {
+            for (ring, foot, top) in super::super::snaps::SnapsExt::face_outlines_except(self, except) {
                 for k in 0..ring.len() {
                     let (a, b) = (ring[k], ring[(k + 1) % ring.len()]);
                     let middle = (self.modeller.snaps.middle && a.distance(b) >= 0.3).then_some((a + b) / 2.0);
@@ -212,7 +212,7 @@ pub impl App {
                 return None;
             }
             let lines = self.snap_lines_except(except).into_iter().map(|l| (l.0, l.1, [level; 3]));
-            let faces = super::snaps::SnapsExt::face_lines_except(self, except).into_iter().map(|(a, b, foot, top)| (a, b, [level, foot, top]));
+            let faces = super::super::snaps::SnapsExt::face_lines_except(self, except).into_iter().map(|(a, b, foot, top)| (a, b, [level, foot, top]));
             lines
                 .chain(faces)
                 .flat_map(|(a, b, heights)| {
@@ -225,7 +225,7 @@ pub impl App {
                         }
                         let t = (((x - sa.0) * dx + (y - sa.1) * dy) / long).clamp(0.0, 1.0);
                         let off = (sa.0 + dx * t - x).hypot(sa.1 + dy * t - y);
-                        Some((super::snaps::on_whole_cm(a, b, a + (b - a) * t as f64, self.modeller.snaps.round), off))
+                        Some((super::super::snaps::on_whole_cm(a, b, a + (b - a) * t as f64, self.modeller.snaps.round), off))
                     })
                 })
                 .filter(|(_, off)| *off <= REACH)
@@ -261,9 +261,9 @@ pub impl App {
         let snaps = self.modeller.snaps;
         Some(match from.filter(|_| but.is_none()) {
             Some(from) if self.modifiers.shift() => self.modeller.angles.lock(from, free, None),
-            Some(from) if snaps.square && sketch.face.is_none() => super::snaps::squared(from, free),
+            Some(from) if snaps.square && sketch.face.is_none() => super::super::snaps::squared(from, free),
             Some(from) if snaps.ortho && !pointed => match snaps.track(Some(from), free) {
-                (at, Some(super::snaps::Snap::Ortho)) => {
+                (at, Some(super::super::snaps::Snap::Ortho)) => {
                     let level = (at.y - from.y).abs() < 1e-9;
                     let beside = |q: DVec2| if level { DVec2::new(q.x, at.y) } else { DVec2::new(at.x, q.y) };
                     let here = self.on_screen(sketch.lift(at), width, height);
