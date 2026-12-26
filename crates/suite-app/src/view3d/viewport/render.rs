@@ -250,6 +250,8 @@ struct Targets {
     /// How far the opaque surfaces lie from the sun, and its pixels a side (1 until it is asked for).
     sun_depth: wgpu::TextureView,
     sun_texels: u32,
+    /// `shadow_depth` and `cloud_depth` are there (else a pixel each).
+    depths: bool,
     blit_group: wgpu::BindGroup,
 }
 
@@ -917,11 +919,11 @@ impl ScenePipeline {
     }
 
     /// The textures a frame of `size` is drawn in; `sun`: with one for the shadows of the sun (it
-    /// is kept once it is there).
-    fn ensure_targets(&mut self, device: &wgpu::Device, size: (u32, u32), sun: bool) {
+    /// is kept once it is there); `depths`: with those the shadows and the shading of clouds read.
+    fn ensure_targets(&mut self, device: &wgpu::Device, size: (u32, u32), sun: bool, depths: bool) {
         let had = self.targets.as_ref().map_or(1, |t| t.sun_texels);
         let sun_texels = if sun { SUN_TEXELS.min(device.limits().max_texture_dimension_2d) } else { had };
-        if self.targets.as_ref().is_some_and(|t| t.size == size && t.sun_texels == sun_texels) {
+        if self.targets.as_ref().is_some_and(|t| t.size == size && t.sun_texels == sun_texels && t.depths == depths) {
             return;
         }
         let sized = |size: (u32, u32), label, format, samples, usage| {
@@ -948,8 +950,8 @@ impl ScenePipeline {
             wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
         );
         let depth = texture("o3v.depth", DEPTH_FORMAT, SAMPLES, wgpu::TextureUsages::RENDER_ATTACHMENT);
-        let shadow_depth = texture("o3v.shadow_depth", SHADOW_DEPTH_FORMAT, 1, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING);
-        let cloud_depth = texture("o3v.cloud_depth", SHADOW_DEPTH_FORMAT, 1, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING);
+        let shadow_depth = sized(if depths { size } else { (1, 1) }, "o3v.shadow_depth", SHADOW_DEPTH_FORMAT, 1, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING);
+        let cloud_depth = sized(if depths { size } else { (1, 1) }, "o3v.cloud_depth", SHADOW_DEPTH_FORMAT, 1, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING);
         let pixels = device.create_sampler(&wgpu::SamplerDescriptor { label: Some("o3v.blit.pixels"), ..Default::default() });
         let blit_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("o3v.blit.group"),
@@ -963,7 +965,7 @@ impl ScenePipeline {
                 wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::Sampler(&pixels) },
             ],
         });
-        self.targets = Some(Targets { size, msaa, resolve, depth, shadow_depth, cloud_depth, sun_depth, sun_texels, blit_group });
+        self.targets = Some(Targets { size, msaa, resolve, depth, shadow_depth, cloud_depth, sun_depth, sun_texels, depths, blit_group });
     }
 
     /// Makes room for the offsets of `units` units of the exploded view (all zero) and binds it.
@@ -1320,12 +1322,12 @@ impl ScenePipeline {
         let model_bounds = primitive.settings.bounds.or_else(|| primitive.model.as_ref().map(|m| transform_bounds(&m.bounds, &primitive.settings.model_matrix))).filter(Bounds::is_valid);
         let sun = primitive.settings.sun.filter(|sun| light && sun.z > 0.02 && primitive.settings.mode != RenderMode::Wireframe).zip(model_bounds);
         self.sun = sun.is_some();
-        self.ensure_targets(device, (w, h), self.sun);
+        // the depth shading of the clouds, where the model has one
+        self.dome = primitive.settings.cloud_depth && primitive.model.as_ref().is_some_and(|m| m.layers.iter().any(|l| l.points && l.splats.is_none()));
+        self.ensure_targets(device, (w, h), self.sun, primitive.settings.ambient || primitive.settings.sun.is_some() || self.dome);
         let sun_texels = self.targets.as_ref().map_or(1, |t| t.sun_texels);
         let seen = primitive.camera.view_proj(w as f32 / h as f32);
         let sun = sun.map(|(sun, bounds)| (sun, bounds, suite_domain::view3d::sun::light(sun, &bounds, seen, sun_texels)));
-        // the depth shading of the clouds, where the model has one
-        self.dome = primitive.settings.cloud_depth && primitive.model.as_ref().is_some_and(|m| m.layers.iter().any(|l| l.points && l.splats.is_none()));
         {
             let camera = &primitive.camera;
             let projection = camera.projection(w as f32 / h as f32);
