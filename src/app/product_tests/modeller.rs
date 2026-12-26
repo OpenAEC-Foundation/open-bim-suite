@@ -35,6 +35,7 @@ pub mod temp_dims_more;
 pub mod exchange_more2;
 pub mod grids_more2;
 pub mod services_more2;
+pub mod services_moved;
 pub mod snaps_more2;
 pub mod tops_more2;
 pub mod select_t1;

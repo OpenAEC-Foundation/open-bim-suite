@@ -73,7 +73,8 @@ pub struct PointDef {
     pub opening: Option<OpeningKind>,
     /// A door hung the other way: hinged at the end of its width and not at its start. It opens
     /// to the left of the way its width runs either way, so with its rotation a door has each of
-    /// its four ways of opening.
+    /// its four ways of opening. Of an object or an appliance: its left and its right side have
+    /// changed places, and its connectors with them.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub mirrored: bool,
     /// What it is: an object, or a terminal or an appliance of the installations.
@@ -1274,7 +1275,7 @@ impl Element {
         }
     }
 
-    /// The same element (its id, name, level, top, grade and service) with `shape`, given in project coordinates.
+    /// The same element, with all that is said of it, with `shape`, given in project coordinates.
     pub fn reshaped(&self, grid: &TileGrid, shape: Shape) -> Self {
         // a side with a cover of its own keeps it when its outline gets or loses a corner
         let outline = |shape: &Shape| match shape {
@@ -1303,7 +1304,8 @@ impl Element {
                 }
             }
         }
-        Self { id: self.id, kind_data: self.kind_data.clone(), zone: self.zone.clone(), source: self.source.clone(), studio: self.studio.clone(), surface, fitted: self.fitted.clone(), wall_profile: self.wall_profile.clone(), wall_curves: self.wall_curves.clone(), reinforcement_areas: self.reinforcement_areas.clone(), cast_in: self.cast_in.clone(), void: self.void, mark: self.mark.clone(), facts: self.facts.clone(), phase: self.phase.clone(), electric: self.electric.clone(), ties: self.ties.clone(), paint: self.paint.clone(), tilt: self.tilt, loads: self.loads, top: self.top.clone(), grade: self.grade.clone(), service: self.service, service_type: self.service_type.clone(), object_type: self.object_type.clone(), type_connectors: self.type_connectors.clone(), under: self.under, on: self.on, reinforcement: self.reinforcement, nets: self.nets, bar_areas, cover, extras, ..Self::in_project(grid, self.name.clone(), self.level.clone(), shape) }
+        let Self { tile, shape, .. } = Self::in_project(grid, "", None, shape);
+        Self { tile, shape, surface, bar_areas, cover, extras, ..self.clone() }
     }
 
     /// The reinforcement of a slab or a wall: its nets, its areas and what is drawn besides.
