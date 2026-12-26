@@ -6,6 +6,11 @@
 //! [`registry`]. Additional loaders that live outside this crate are added with
 //! [`add`] before the app starts.
 
+mod bounds;
+mod polygon;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod damaged;
+
 mod gltf;
 mod placed;
 mod svx;
@@ -14,6 +19,8 @@ mod obj;
 mod stl;
 #[cfg(not(target_arch = "wasm32"))]
 mod rvt;
+#[cfg(not(target_arch = "wasm32"))]
+mod rvt_browser;
 #[cfg(not(target_arch = "wasm32"))]
 mod rvt_drawings;
 #[cfg(not(target_arch = "wasm32"))]

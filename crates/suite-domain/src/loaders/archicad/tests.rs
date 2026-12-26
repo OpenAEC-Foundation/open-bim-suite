@@ -509,7 +509,7 @@ const LINKED_TO_OTHER: Guid = guid("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b");
 /// boundary), the level of the story above the top story (7.5 m), a slab, a wall W2 and a wall
 /// W3 (0x84), and two link objects (§8.3). W1's top is linked to the story above the top story,
 /// W2's link object points at something that is not a story, W3 has no link and no height.
-fn synthetic_file() -> Vec<u8> {
+pub(in crate::loaders) fn synthetic_file() -> Vec<u8> {
     let mut story = vec![0u8; 10];
     story.extend(4u32.to_le_bytes());
     story.extend("Hall".encode_utf16().flat_map(u16::to_le_bytes));
@@ -745,7 +745,7 @@ fn section_data(kind: u8, b: f64, d: f64) -> Vec<u8> {
 /// - B1: 0.2 × 0.4 from (1, 6) to (5, 6), s = 0.1, its axis from 0.5 to 1.0 above the story;
 /// - B2: the same section from (1, 8) to (1, 10), no axis: horizontal at zr = 0.8;
 /// - B3: a profile section, B4: no segment.
-fn columns_and_beams_file() -> Vec<u8> {
+pub(in crate::loaders) fn columns_and_beams_file() -> Vec<u8> {
     let id = |k: u8| [k; 16];
     let mut story = vec![0u8; 10];
     story.extend(4u32.to_le_bytes());
@@ -889,7 +889,7 @@ fn rectangle(x0: f64, y0: f64, x1: f64, y1: f64) -> Vec<[f64; 2]> {
 /// - R3: flat, t 0.3, no pivot line;
 /// - R4: 20°, a 4 × 4 plane with a 1 × 1 hole;
 /// - R5: no polygon; R6: its polygon too near the start (p < 300); R7: thickness 0.
-fn roofs_file() -> Vec<u8> {
+pub(in crate::loaders) fn roofs_file() -> Vec<u8> {
     let mut story = vec![0u8; 10];
     story.extend(4u32.to_le_bytes());
     story.extend("Hall".encode_utf16().flat_map(u16::to_le_bytes));
@@ -941,7 +941,7 @@ fn opening_data(id: &str, [middle, width, height, sill]: [f64; 4]) -> Vec<u8> {
 /// - W3 (y 4): a door D2 (1, 0.8, 2.1, 0) and a window N2 (3, 1, 1, 1);
 /// - W4 (y 6): a window N3 (3.8, 1, 1, 1) that reaches 0.3 past the end of the wall, one
 ///   whose width is 0 and one whose record is missing.
-fn openings_file() -> Vec<u8> {
+pub(in crate::loaders) fn openings_file() -> Vec<u8> {
     let mut story = vec![0u8; 10];
     story.extend(4u32.to_le_bytes());
     story.extend("Hall".encode_utf16().flat_map(u16::to_le_bytes));
@@ -1092,7 +1092,7 @@ fn library_data(name: &str) -> Vec<u8> {
 /// - O4 "Chair 26": no cache, no ZZYZX: 1 m high, height unknown;
 /// - O5 "Tree 26": ZZYZX 0: skipped; O6: no story, a 2D symbol: ignored;
 /// - O7: two places for its fields: skipped.
-fn objects_file() -> Vec<u8> {
+pub(in crate::loaders) fn objects_file() -> Vec<u8> {
     let mut story = vec![0u8; 10];
     story.extend(4u32.to_le_bytes());
     story.extend("Hall".encode_utf16().flat_map(u16::to_le_bytes));
@@ -1235,7 +1235,7 @@ fn zone_data(number: &str, name: &str, [bottom, height, floor, top]: [f64; 4], o
 /// - Z1 "01 Hall room  ": 6 × 4 with a 1 × 1 hole, its top linked (7.5 − 0.3);
 /// - Z2 "02 Store": not linked, Cb 0.1, S 0.1, H 2 (its T of 99 out of date);
 /// - Z3 "03 Void": not linked, H 0: skipped.
-fn meshes_and_zones_file() -> Vec<u8> {
+pub(in crate::loaders) fn meshes_and_zones_file() -> Vec<u8> {
     let mut story = vec![0u8; 10];
     story.extend(4u32.to_le_bytes());
     story.extend("Hall".encode_utf16().flat_map(u16::to_le_bytes));
@@ -1328,7 +1328,7 @@ fn profile_data(bbox: [f64; 4], k: u32, fills: &[Vec<u8>]) -> Vec<u8> {
 /// - BB: a header with K 2 and its fills cut off: drawn as the box −0.05..0.05 × 0..0.2, at y 15;
 /// - BX: a profile object whose header does not read: skipped;
 /// - KP: a column with an L-shaped profile around (20, 20), C 0, H 2.
-fn profiles_file() -> Vec<u8> {
+pub(in crate::loaders) fn profiles_file() -> Vec<u8> {
     let mut story = vec![0u8; 10];
     story.extend(4u32.to_le_bytes());
     story.extend("Hall".encode_utf16().flat_map(u16::to_le_bytes));
@@ -1406,7 +1406,7 @@ fn arc_slab_data(points: &[[f64; 2]], arcs: &[(u32, u32, f64)], bbox: [f64; 4]) 
 
 /// Slabs with arcs (§8.16.1): S1, 4 × 2 whose right edge is an arc of +π/2 (bulging out to
 /// x = 3 + √2); S2, the same at x 10 with also its left edge an arc of −π/2 (bulging in).
-fn arcs_file() -> Vec<u8> {
+pub(in crate::loaders) fn arcs_file() -> Vec<u8> {
     let quarter = std::f64::consts::FRAC_PI_2;
     let out = 3.0 + 2f64.sqrt();
     let s1 = arc_slab_data(&[[0.0, 0.0], [4.0, 0.0], [4.0, 2.0], [0.0, 2.0], [0.0, 0.0]], &[(2, 3, quarter)], [0.0, 0.0, out, 2.0]);
@@ -1524,7 +1524,7 @@ fn morph_data(id: &str, m: [f64; 12]) -> Vec<u8> {
 /// turned 90° about z and moved to x 20; C, the block with a hole at x 30; D, an open body (one
 /// square face) at x 40; E, a body that does not read; F, no placement (a matrix that is not a
 /// rotation).
-fn morphs_file() -> Vec<u8> {
+pub(in crate::loaders) fn morphs_file() -> Vec<u8> {
     let mut story = vec![0u8; 10];
     story.extend(4u32.to_le_bytes());
     story.extend("Hall".encode_utf16().flat_map(u16::to_le_bytes));
@@ -1680,7 +1680,7 @@ fn segment_data(a: [f64; 3], b: [f64; 3], h: f64, upper: bool) -> Vec<u8> {
 /// - R1: two segments, (0, 10, 4.5) → (2, 10, 4.5) → (2, 12, 5.0), 1 m high;
 /// - R2: one segment without upper lines, and a bounding box: drawn as the box;
 /// - R3: one segment without upper lines and no box: skipped.
-fn stairs_file() -> Vec<u8> {
+pub(in crate::loaders) fn stairs_file() -> Vec<u8> {
     let mut story = vec![0u8; 10];
     story.extend(4u32.to_le_bytes());
     story.extend("Hall".encode_utf16().flat_map(u16::to_le_bytes));

@@ -116,6 +116,10 @@ fn header(data: &[u8]) -> Result<Header, String> {
             _ => {}
         }
     }
+    // (records of nothing: the count would be the only bound on reading them)
+    if let Some(empty) = elements.iter().find(|e| e.count > 0 && e.properties.is_empty()) {
+        return Err(format!("PLY: {} {} without properties", empty.count, empty.name));
+    }
     Ok(Header { encoding: encoding.ok_or("PLY: missing format line")?, elements, body })
 }
 

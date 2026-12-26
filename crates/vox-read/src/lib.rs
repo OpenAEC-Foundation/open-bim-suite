@@ -33,8 +33,45 @@ pub struct Mesh {
 
 /// Reads a `.vox` file.
 pub fn read(data: &[u8]) -> Result<Vec<Mesh>, String> {
+    if too_deep(data) {
+        return Err("MagicaVoxel: the file is damaged: chunks within chunks without end".into());
+    }
     let vox = dot_vox::load_bytes(data).map_err(|e| format!("MagicaVoxel: {e}"))?;
     Ok(meshes(&vox))
+}
+
+/// Whether the chunks of a file hold each other deeper than any does (the main chunk holds the
+/// others): `dot_vox` reads one within the other until the stack is full.
+fn too_deep(data: &[u8]) -> bool {
+    let number = |at: usize| data.get(at..at + 4).map(|n| u32::from_le_bytes([n[0], n[1], n[2], n[3]]) as usize);
+    // where chunks begin and end, and how deep they are
+    let mut stack = vec![(8, data.len(), 0)];
+    while let Some((at, end, depth)) = stack.pop() {
+        if depth > 8 {
+            return true;
+        }
+        let (Some(content), Some(children)) = (number(at + 4), number(at + 8)) else { continue };
+        let inside = at + 12 + content;
+        let after = inside + children;
+        if after > end {
+            continue;
+        }
+        if depth > 0 && after < end {
+            stack.push((after, end, depth));
+        }
+        if children > 0 {
+            stack.push((inside, after, depth + 1));
+        }
+    }
+    false
+}
+
+/// The turn a frame names, when it is one: the row of the first and of the second axis, which
+/// must differ, in two bits each.
+fn turn(frame: &dot_vox::Frame) -> Option<[[f32; 3]; 3]> {
+    let bits: u8 = frame.attributes.get("_r")?.trim().parse().ok()?;
+    let (first, second) = (bits & 3, bits >> 2 & 3);
+    (first < 3 && second < 3 && first != second).then(|| frame.orientation())?.map(|r| r.to_cols_array_2d())
 }
 
 /// The placed meshes of a parsed file.
@@ -76,7 +113,7 @@ pub fn meshes(vox: &DotVoxData) -> Vec<Mesh> {
             match node {
                 SceneNode::Transform { attributes, frames, child, layer_id } => {
                     let frame = frames.first();
-                    let rotation = frame.and_then(|f| f.orientation()).map(|r| r.to_cols_array_2d()).unwrap_or(IDENTITY);
+                    let rotation = frame.and_then(turn).unwrap_or(IDENTITY);
                     let t = frame.and_then(|f| f.position()).map(|p| [p.x as f32, p.y as f32, p.z as f32]).unwrap_or([0.0; 3]);
                     let pose = pose.then(&Pose { rotation, translation: t });
                     let name = attributes.get("_name").cloned().or(name);
@@ -172,7 +209,9 @@ impl Faces {
 
 /// The visible faces of a model, merged per plane and colour.
 fn greedy(model: &Model) -> Faces {
-    let dims = [model.size.x as usize, model.size.y as usize, model.size.z as usize];
+    // no further than the voxels reach, whatever size the file claims
+    let reach = |of: fn(&dot_vox::Voxel) -> u8| model.voxels.iter().map(|v| of(v) as usize + 1).max().unwrap_or(0);
+    let dims = [reach(|v| v.x).min(model.size.x as usize), reach(|v| v.y).min(model.size.y as usize), reach(|v| v.z).min(model.size.z as usize)];
     let mut grid = vec![0u16; dims[0] * dims[1] * dims[2]];
     let at = |p: [usize; 3]| p[0] + dims[0] * (p[1] + dims[1] * p[2]);
     for v in &model.voxels {
@@ -354,6 +393,32 @@ mod tests {
         assert_eq!(hi[0] - lo[0], 1.0);
         assert_eq!(hi[1] - lo[1], 1.0);
         assert_ne!(lo, bounds(&meshes[0]).0, "the turn moves the column");
+    }
+
+    /// A chunk: its name, content and the chunks it holds.
+    fn chunk(name: &str, content: &[u8], children: &[u8]) -> Vec<u8> {
+        let mut out = name.as_bytes().to_vec();
+        out.extend((content.len() as u32).to_le_bytes());
+        out.extend((children.len() as u32).to_le_bytes());
+        out.extend(content);
+        out.extend(children);
+        out
+    }
+
+    #[test]
+    fn chunks_without_end_a_size_of_billions_and_a_turn_that_is_none_are_no_trouble() {
+        let mut nested = chunk("PACK", &[], &[0; 12]);
+        for _ in 0..2000 {
+            nested = chunk("PACK", &[], &nested);
+        }
+        let file = [b"VOX \x96\0\0\0".to_vec(), chunk("MAIN", &[], &nested)].concat();
+        assert!(read(&file).is_err());
+        let huge = meshes(&data(vec![model([u32::MAX; 3], &[[1, 2, 3, 1]])], Vec::new()));
+        assert_eq!(bounds(&huge[0]), ([1.0, 2.0, 3.0], [2.0, 3.0, 4.0]));
+        // both axes in one row
+        let mut attributes = Dict::new();
+        attributes.insert("_r".into(), "5".into());
+        assert_eq!(turn(&Frame::new(attributes)), None);
     }
 
     #[test]

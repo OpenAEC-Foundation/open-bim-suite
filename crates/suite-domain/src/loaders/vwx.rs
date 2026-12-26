@@ -267,7 +267,9 @@ fn levels(stories: &[vwx_read::model::Story]) -> Vec<(String, f32)> {
 /// place of a database row the rows Vectorworks worked out for it (as the file keeps them: no
 /// formula is worked out again).
 fn schedule(sheet: &vwx_read::model::Worksheet) -> Schedule {
-    let columns = sheet.columns.max(sheet.cells.iter().map(|c| c.column + 1).max().unwrap_or(0));
+    /// The most columns and rows shown: a damaged worksheet may say it has billions.
+    const MOST: [u32; 2] = [1_000, 100_000];
+    let columns = sheet.columns.max(sheet.cells.iter().map(|c| c.column.saturating_add(1)).max().unwrap_or(0)).min(MOST[0]);
     let letter = |k: u32| {
         let (mut k, mut name) = (k + 1, String::new());
         while k > 0 {
@@ -285,14 +287,19 @@ fn schedule(sheet: &vwx_read::model::Worksheet) -> Schedule {
         }
         ScheduleRow { cells: row, images: Vec::new(), elements: Vec::new(), total: false }
     };
-    let last = sheet.rows.max(sheet.cells.iter().map(|c| c.row + 1).max().unwrap_or(0));
+    // (the empty rows after the last one with something in it are not made)
+    let last = sheet.cells.iter().map(|c| c.row).chain(sheet.database_rows.iter().map(|d| d.row)).max().map_or(0, |row| row.saturating_add(1)).min(MOST[1]);
+    let mut cells: std::collections::HashMap<u32, Vec<&vwx_read::model::Cell>> = std::collections::HashMap::new();
+    for cell in &sheet.cells {
+        cells.entry(cell.row).or_default().push(cell);
+    }
     let mut rows = Vec::new();
     for r in 0..last {
         if let Some(db) = sheet.database_rows.iter().find(|d| d.row == r) {
             rows.extend(db.subrows.iter().map(|sub| row_of(&mut sub.iter())));
             continue;
         }
-        rows.push(row_of(&mut sheet.cells.iter().filter(|c| c.row == r)));
+        rows.push(row_of(&mut cells.get(&r).into_iter().flatten().copied()));
     }
     // the empty rows at its end are no part of it
     while rows.last().is_some_and(|r| r.cells.iter().all(Option::is_none)) {

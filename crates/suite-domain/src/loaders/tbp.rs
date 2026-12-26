@@ -14,7 +14,6 @@
 use super::{ifc::IfcLoader, Loaded, Loader, Phase, Progress, Source};
 use crate::model::{GridLine, ProjectData};
 use glam::{DMat3, DVec3};
-use std::io::Read;
 use std::sync::Arc;
 
 pub struct TbpLoader;
@@ -141,13 +140,12 @@ impl Loader for TbpLoader {
         let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&data[..])).map_err(|e| format!("TBP: not a project package: {e}"))?;
         let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
         for k in 0..zip.len() {
-            let mut entry = zip.by_index(k).map_err(|e| format!("TBP: {e}"))?;
+            let entry = zip.by_index(k).map_err(|e| format!("TBP: {e}"))?;
             if entry.is_dir() {
                 continue;
             }
-            let mut bytes = Vec::with_capacity(entry.size() as usize);
-            entry.read_to_end(&mut bytes).map_err(|e| format!("TBP: {e}"))?;
-            entries.push((entry.name().map_err(|e| format!("TBP: {e}"))?.replace('\\', "/"), bytes));
+            let name = entry.name().map_err(|e| format!("TBP: {e}"))?.replace('\\', "/");
+            entries.push((name, super::bounds::unzip(entry, "TBP")?));
         }
         let as_text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
         // the project: the file named as its folder

@@ -1,10 +1,11 @@
 //! COLLADA (.dae), as SketchUp, Rhino, Blender and many CAD tools export it. The visual scene is
 //! flattened to world space, one layer per scene layer (SketchUp tags) or else per material; each
 //! node with geometry is a pickable element with its name. Triangles, polylists and polygons
-//! (fan triangulated, holes left out), also of skinned controllers; diffuse colours of the
+//! (triangulated, holes left out), also of skinned controllers; diffuse colours of the
 //! effects, textures as the default grey. Units and up axis from `<asset>`; converted to metres,
 //! Z up, flat shaded.
 
+use super::bounds::Placed;
 use super::{Loader, DEFAULT_COLOR, Source};
 use crate::model::Layer;
 use glam::{Mat4, Vec3};
@@ -32,7 +33,7 @@ impl Loader for ColladaLoader {
             return Err("COLLADA: no <COLLADA> root element".into());
         }
         let ids: HashMap<&str, Node> = doc.descendants().filter_map(|n| Some((n.attribute("id")?, n))).collect();
-        let scene = Scene { ids: &ids, layers: BTreeMap::new(), next_id: 1 };
+        let scene = Scene { ids: &ids, layers: BTreeMap::new(), next_id: 1, placed: Placed::default() };
         let visual_scene = child(root, "scene")
             .and_then(|s| child(s, "instance_visual_scene"))
             .and_then(|i| scene.resolve(i.attribute("url")))
@@ -42,6 +43,9 @@ impl Loader for ColladaLoader {
         let world = asset_matrix(root);
         for node in visual_scene.children().filter(|n| n.has_tag_name("node")) {
             scene.node(node, world, None, 0);
+        }
+        if scene.placed.too_many() {
+            return Err(Placed::refusal("COLLADA"));
         }
         Ok(scene.layers.into_values().filter(|l| !l.indices.is_empty()).collect())
     }
@@ -90,6 +94,27 @@ fn local_matrix(node: Node) -> Mat4 {
     m
 }
 
+/// How opaque a shader is (0..1): its `<transparent>` colour times its `<transparency>`, read the
+/// way its `opaque` says. What comes out as invisible was written the other way round, as older
+/// exporters do, and is opaque.
+fn opacity(shader: Node) -> f32 {
+    let transparent = child(shader, "transparent");
+    let amount = child(shader, "transparency").and_then(|t| child(t, "float")).and_then(|f| floats(f).first().copied());
+    if transparent.is_none() && amount.is_none() {
+        return 1.0;
+    }
+    let c = transparent.and_then(|t| child(t, "color")).map(floats).unwrap_or_default();
+    let of = |k: usize| c.get(k).copied().unwrap_or(1.0);
+    let (light, amount) = (0.212671 * of(0) + 0.715160 * of(1) + 0.072169 * of(2), amount.unwrap_or(1.0));
+    let opacity = match transparent.and_then(|t| t.attribute("opaque")) {
+        Some("RGB_ZERO") => 1.0 - amount * light,
+        Some("RGB_ONE") => amount * light,
+        Some("A_ZERO") => 1.0 - amount * of(3),
+        _ => amount * of(3),
+    };
+    if opacity > 0.0 { opacity.min(1.0) } else { 1.0 }
+}
+
 /// RGBA8 of a `<color>` element (r g b a, 0..1).
 fn rgba(color: Node) -> Option<[u8; 4]> {
     let v = floats(color);
@@ -101,6 +126,7 @@ struct Scene<'a, 'i> {
     /// Layers by scene layer or material name.
     layers: BTreeMap<String, Layer>,
     next_id: u64,
+    placed: Placed,
 }
 
 impl<'a, 'i> Scene<'a, 'i> {
@@ -111,7 +137,7 @@ impl<'a, 'i> Scene<'a, 'i> {
 
     fn node(&mut self, node: Node<'a, 'i>, parent: Mat4, layer: Option<&str>, depth: usize) {
         // instance_node may refer back to an ancestor in a broken file
-        if depth > 64 {
+        if depth > 64 || !self.placed.part() {
             return;
         }
         let world = parent * local_matrix(node);
@@ -154,13 +180,15 @@ impl<'a, 'i> Scene<'a, 'i> {
         let name = material.attribute("name").or(material.attribute("id")).unwrap_or("Material").to_string();
         let effect = child(material, "instance_effect").and_then(|e| self.resolve(e.attribute("url")));
         // <profile_COMMON><technique><lambert|phong|blinn|constant><diffuse><color>
-        let color = effect
+        let shader = effect
             .and_then(|e| e.descendants().find(|n| n.has_tag_name("technique") && n.parent().is_some_and(|p| p.has_tag_name("profile_COMMON"))))
-            .and_then(|t| t.children().find(Node::is_element))
+            .and_then(|t| t.children().find(|c| matches!(c.tag_name().name(), "lambert" | "phong" | "blinn" | "constant")));
+        let color = shader
             .and_then(|shader| child(shader, "diffuse").or_else(|| child(shader, "emission")))
             .and_then(|d| child(d, "color"))
             .and_then(rgba);
-        (name, color.unwrap_or(default))
+        let [r, g, b, _] = color.unwrap_or(default);
+        (name, [r, g, b, shader.map_or(255, |s| (opacity(s) * 255.0).round() as u8)])
     }
 
     fn mesh(&mut self, mesh: Node, instance: Node, world: Mat4, layer: Option<&str>, name: &str, geometry: &str) {
@@ -178,6 +206,9 @@ impl<'a, 'i> Scene<'a, 'i> {
                 // one <p> per polygon; <ph> polygons with holes are left out
                 _ => primitive.children().filter(|n| n.has_tag_name("p")).map(|n| ints(n).len() / stride).collect(),
             };
+            if !self.placed.triangles(p.len() / stride) {
+                return;
+            }
             let (material, rgba) = self.material(instance, primitive.attribute("material"));
             let key = layer.map(str::to_string).unwrap_or_else(|| material.clone());
             let out = self.layers.entry(key.clone()).or_insert_with(|| Layer {
@@ -194,8 +225,14 @@ impl<'a, 'i> Scene<'a, 'i> {
             };
             let mut start = 0;
             for count in counts {
-                for k in 1..count.saturating_sub(1) {
-                    let Some(mut t) = [start, start + k, start + k + 1].map(corner).into_iter().collect::<Option<Vec<_>>>() else { continue };
+                // (a polygon that claims more corners than are left has none)
+                let count = if count <= (p.len() / stride).saturating_sub(start) { count } else { break };
+                // (a corner that is not there takes the triangles it is in with it)
+                let polygon: Vec<Option<Vec3>> = (start..start + count).map(corner).collect();
+                let whole: Option<Vec<_>> = polygon.iter().map(|p| p.map(|p| p.as_dvec3())).collect();
+                let cut = whole.map_or_else(|| (1..count.saturating_sub(1)).map(|k| [0, k, k + 1]).collect(), |p| super::polygon::triangles(&p));
+                for t in cut {
+                    let Some(mut t) = t.map(|k| polygon[k]).into_iter().collect::<Option<Vec<_>>>() else { continue };
                     if mirrored {
                         t.swap(1, 2);
                     }
@@ -229,7 +266,8 @@ impl<'a, 'i> Scene<'a, 'i> {
     /// The positions of a primitive (xyz), the offset of its vertex index and the stride of `<p>`.
     fn inputs(&self, mesh: Node, primitive: Node) -> Option<(Vec<f32>, usize, usize)> {
         let inputs: Vec<Node> = primitive.children().filter(|n| n.has_tag_name("input")).collect();
-        let offset_of = |n: &Node| n.attribute("offset").and_then(|o| o.parse::<usize>().ok()).unwrap_or(0);
+        // (a corner has a few indices: the vertex, the normal, texture coordinates)
+        let offset_of = |n: &Node| n.attribute("offset").and_then(|o| o.parse::<usize>().ok()).unwrap_or(0).min(1 << 16);
         let stride = inputs.iter().map(|n| offset_of(n) + 1).max()?;
         let vertex = inputs.iter().find(|n| n.attribute("semantic") == Some("VERTEX"))?;
         // VERTEX points to <vertices>, whose POSITION input points to the source
@@ -249,13 +287,13 @@ impl<'a, 'i> Scene<'a, 'i> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use std::sync::Arc;
 
     /// A 1 x 1 inch square (one polylist quad, red material) used twice through a library node,
     /// once on SketchUp tag `Walls`, and a mirrored triangle; Z up, inches.
-    const DAE: &str = r##"<?xml version="1.0" encoding="utf-8"?>
+    pub(in crate::loaders) const DAE: &str = r##"<?xml version="1.0" encoding="utf-8"?>
 <COLLADA xmlns="http://www.collada.org/2005/11/COLLADASchema" version="1.4.1">
   <asset><unit meter="0.0254" name="inch"/><up_axis>Z_UP</up_axis></asset>
   <library_effects>

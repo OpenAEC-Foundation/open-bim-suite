@@ -13,6 +13,7 @@
 //! the polygons are cut into triangles, and on a curved surface the triangles are split until
 //! none spans more than a step of it. Points and normals are the surface's.
 
+use super::Placed;
 use crate::model::Layer;
 use glam::{DMat4, DVec3};
 use std::collections::HashMap;
@@ -44,9 +45,12 @@ fn clip(polygon: &[[f64; 2]], axis: usize, at: f64, beyond: bool) -> Vec<[f64; 2
 /// Triangulates the faces of a shape into `layer`: placed by `place`, millimetres to metres.
 pub(super) fn triangulate(text: &str, place: &DMat4, layer: &mut Layer) {
     let Some(shape) = Brep::parse(text) else { return };
-    let mut faces = Vec::new();
-    shape.faces(shape.root.0, shape.location(shape.root.2), shape.root.1, 0, &mut faces);
+    let (mut faces, mut placed) = (Vec::new(), Placed::default());
+    shape.faces(shape.root.0, shape.location(shape.root.2), shape.root.1, 0, &mut faces, &mut placed);
     for (face, at, reversed) in faces {
+        if !placed.triangles(layer.indices.len() / 3) {
+            break;
+        }
         shape.face(face, &(*place * at), reversed, layer);
     }
 }
@@ -69,6 +73,11 @@ impl<'a> Words<'a> {
 
     fn count(&mut self) -> Option<usize> {
         self.int().and_then(|n| usize::try_from(n).ok()).filter(|n| *n < 50_000_000)
+    }
+
+    /// How many of `n` things there can still be: each takes a word at least.
+    fn room(&self, n: usize) -> usize {
+        n.min(self.0.size_hint().1.unwrap_or(0))
     }
 
     fn vec(&mut self, dim: usize) -> Option<DVec3> {
@@ -99,9 +108,19 @@ impl Basis {
         if poles == 0 || knots.len() < 2 || degree == 0 || degree > 25 {
             return None;
         }
-        if !periodic {
+        if knots.windows(2).any(|w| w[1].0 < w[0].0) {
+            return None;
+        }
+        // (no knot counts more often than there are poles and the degree at both ends)
+        if knots.iter().try_fold(0usize, |sum, (_, m)| sum.checked_add(*m)).is_none_or(|sum| sum > poles + 2 * degree + 2) {
+            return None;
+        }
+        if !periodic && poles > degree {
             let flat = expand(knots);
             return (flat.len() == poles + degree + 1).then_some(Basis { degree, flat, poles });
+        }
+        if !periodic {
+            return None;
         }
         // one period of knots, repeated before and after it
         let base = expand(&knots[..knots.len() - 1]);
@@ -176,8 +195,18 @@ enum Curve {
     Other,
 }
 
+/// How often a curve or surface may be a part of another.
+const DEEPEST: usize = 32;
+
 impl Curve {
     fn read(w: &mut Words, dim: usize) -> Option<Curve> {
+        Curve::read_within(w, dim, 0)
+    }
+
+    fn read_within(w: &mut Words, dim: usize, depth: usize) -> Option<Curve> {
+        if depth > DEEPEST {
+            return None;
+        }
         let kind = w.int()?;
         // a conic's frame: its centre, in space its normal, its two axes
         let frame = |w: &mut Words| -> Option<(DVec3, DVec3, DVec3)> {
@@ -211,7 +240,7 @@ impl Curve {
                 let periodic = kind == 7 && w.int()? != 0;
                 let degree = w.count()?;
                 let (poles_n, knots_n) = if kind == 7 { (w.count()?, w.count()?) } else { (degree + 1, 2) };
-                let mut poles = Vec::with_capacity(poles_n);
+                let mut poles = Vec::with_capacity(w.room(poles_n));
                 let mut weights = Vec::new();
                 for _ in 0..poles_n {
                     poles.push(w.vec(dim)?);
@@ -229,14 +258,14 @@ impl Curve {
             8 => {
                 w.real()?;
                 w.real()?;
-                Curve::read(w, dim)?
+                Curve::read_within(w, dim, depth + 1)?
             }
             9 => {
                 w.real()?;
                 if dim == 3 {
                     w.vec(3)?;
                 }
-                Curve::read(w, dim)?;
+                Curve::read_within(w, dim, depth + 1)?;
                 Curve::Other
             }
             _ => return None,
@@ -297,6 +326,13 @@ enum Surface {
 
 impl Surface {
     fn read(w: &mut Words) -> Option<Surface> {
+        Surface::read_within(w, 0)
+    }
+
+    fn read_within(w: &mut Words, depth: usize) -> Option<Surface> {
+        if depth > DEEPEST {
+            return None;
+        }
         let kind = w.int()?;
         let frame = |w: &mut Words| Some((w.vec(3)?, w.vec(3)?, w.vec(3)?, w.vec(3)?));
         Some(match kind {
@@ -327,9 +363,10 @@ impl Surface {
                 let periodic = if kind == 9 { (w.int()? != 0, w.int()? != 0) } else { (false, false) };
                 let degree = (w.count()?, w.count()?);
                 let (poles_n, knots_n) = if kind == 9 { ((w.count()?, w.count()?), (w.count()?, w.count()?)) } else { ((degree.0 + 1, degree.1 + 1), (2, 2)) };
-                let mut poles = Vec::with_capacity(poles_n.0 * poles_n.1);
+                let count = poles_n.0 * poles_n.1; // (both below 5e7)
+                let mut poles = Vec::with_capacity(w.room(count));
                 let mut weights = Vec::new();
-                for _ in 0..poles_n.0 * poles_n.1 {
+                for _ in 0..count {
                     poles.push(w.vec(3)?);
                     if rational {
                         weights.push(w.real()?);
@@ -349,11 +386,11 @@ impl Surface {
                 for _ in 0..4 {
                     w.real()?;
                 }
-                Surface::read(w)?
+                Surface::read_within(w, depth + 1)?
             }
             11 => {
                 w.real()?;
-                Surface::read(w)?;
+                Surface::read_within(w, depth + 1)?;
                 Surface::Other
             }
             _ => return None,
@@ -449,7 +486,7 @@ impl Brep {
         let version: usize = text.split_once("Topology V")?.1.chars().take_while(char::is_ascii_digit).collect::<String>().parse().ok()?;
         let mut w = Words(text.split_once("Locations")?.1.split_ascii_whitespace());
         let count = w.count()?;
-        let mut locations: Vec<DMat4> = Vec::with_capacity(count);
+        let mut locations: Vec<DMat4> = Vec::with_capacity(w.room(count));
         for _ in 0..count {
             let m = match w.int()? {
                 1 => {
@@ -490,7 +527,7 @@ impl Brep {
             return None;
         }
         let count = w.section("TShapes")?;
-        let mut shapes = Vec::with_capacity(count);
+        let mut shapes = Vec::with_capacity(w.room(count));
         // a part as `+12` or `-3`: counted back from the last shape; `i` and `e` are inside or outside
         let part = |word: &str, location: Option<i64>, count: usize| -> Option<(usize, bool, usize, bool)> {
             let number: usize = word.get(1..)?.parse().ok()?;
@@ -593,14 +630,14 @@ impl Brep {
     }
 
     /// The faces under a shape: each with where it stands and whether it is turned round.
-    fn faces(&self, at: usize, place: DMat4, reversed: bool, depth: usize, out: &mut Vec<(usize, DMat4, bool)>) {
-        let Some(shape) = self.shapes.get(at).filter(|_| depth < 64) else { return };
+    fn faces(&self, at: usize, place: DMat4, reversed: bool, depth: usize, out: &mut Vec<(usize, DMat4, bool)>, placed: &mut Placed) {
+        let Some(shape) = self.shapes.get(at).filter(|_| depth < 64 && placed.part()) else { return };
         if shape.kind == Kind::Face {
             out.push((at, place, reversed));
             return;
         }
         for &(part, turned, location) in &shape.parts {
-            self.faces(part, place * self.location(location), reversed ^ turned, depth + 1, out);
+            self.faces(part, place * self.location(location), reversed ^ turned, depth + 1, out, placed);
         }
     }
 
@@ -694,6 +731,10 @@ impl Brep {
             let (lo, hi) = extent(k);
             // no more than 512 strips, however large the face
             let step = step.max((hi - lo) / 512.0);
+            // (so far from the origin that steps cannot be told apart, there are none)
+            if step.is_nan() || step <= 0.0 || lo.abs().max(hi.abs()) / step > 1e12 {
+                return vec![None];
+            }
             let (first, last) = ((lo / step + 1e-9).floor() as i64, (hi / step - 1e-9).ceil() as i64);
             (first..last.max(first + 1)).map(|i| Some((i as f64 * step, (i + 1) as f64 * step))).collect()
         };
@@ -794,6 +835,26 @@ mod tests {
         let (a, b) = (curve.at(0.0).unwrap(), curve.at(4.0).unwrap());
         assert!((a - b).length() < 1e-12, "{a} {b}");
         assert!((curve.at(1.0).unwrap() - curve.at(3.0).unwrap()).length() > 0.5);
+    }
+
+    #[test]
+    fn a_shape_within_a_shape_twice_over_and_a_surface_within_a_surface_end() {
+        // 60 compounds, each twice in the next, around nothing
+        let mut text = "CASCADE Topology V1\nLocations 0\nCurve2ds 0\nCurves 0\nPolygon3D 0\nPolygonOnTriangulations 0\nSurfaces 0\nTriangulations 0\nTShapes 60\n".to_string();
+        text += "Co\n0101000\n*\n";
+        for k in 1..60 {
+            text += &format!("Co\n0101000\n+{0} 0 +{0} 0 *\n", 60 - k + 1);
+        }
+        text += "+1 0\n";
+        assert!(Brep::parse(&text).is_some_and(|b| b.shapes.len() == 60 && b.shapes[59].parts.len() == 2));
+        triangulate(&text, &DMat4::IDENTITY, &mut Layer::default());
+        let deep = format!("CASCADE Topology V1\nLocations 0\nCurve2ds 0\nCurves 1\n{}", "8 0 1 ".repeat(200_000));
+        assert!(Brep::parse(&deep).is_none());
+        let poles = "CASCADE Topology V1\nLocations 0\nCurve2ds 0\nCurves 0\nPolygon3D 0\nPolygonOnTriangulations 0\nSurfaces 1\n9 0 0 0 0 3 3 40000000 40000000 2 2 ";
+        assert!(Brep::parse(poles).is_none());
+        // fewer poles than the degree asks
+        assert!(Basis::new(3, &[(0.0, 3), (1.0, 3)], 2, false).is_none());
+        assert!(Basis::new(2, &[(0.0, usize::MAX), (1.0, 3)], 3, false).is_none());
     }
 
     #[test]

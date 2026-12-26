@@ -2,7 +2,7 @@
 //! (`.x3dv`) encodings, gzipped too (`.x3dz`, `.x3dvz`). The scene graph is flattened to world
 //! space: `Transform` (with centre and scale orientation), `Group`, `Switch` (the chosen child),
 //! `LOD` (the most detailed level), `Anchor`, `Billboard`, `Collision` and the CAD nodes; `DEF`
-//! and `USE` instances. Geometry: `IndexedFaceSet` (polygons fan triangulated, `ccw`, colours per
+//! and `USE` instances. Geometry: `IndexedFaceSet` (polygons triangulated, `ccw`, colours per
 //! vertex or face), the triangle, fan, strip and quad sets, `ElevationGrid`, and the primitives
 //! `Box`, `Sphere`, `Cylinder` and `Cone` tessellated; `PointSet` as dots. One layer per material
 //! (its `DEF` name, else its colour), in the `Material` diffuse colour; each `Shape` a pickable
@@ -11,11 +11,11 @@
 //! scripts and animation are not read. The parsers are written for this viewer from the public
 //! ISO/IEC 14772 and 19775/19776 specifications.
 
+use super::bounds::{self, Placed};
 use super::{Loader, Source, DEFAULT_COLOR};
 use crate::model::Layer;
 use glam::{Mat4, Quat, Vec3};
 use std::collections::{BTreeMap, HashMap};
-use std::io::Read;
 use std::rc::Rc;
 
 pub struct VrmlLoader;
@@ -49,6 +49,9 @@ impl Loader for VrmlLoader {
         for node in &roots {
             scene.node(node, world, None, 0);
         }
+        if scene.placed.too_many() {
+            return Err(Placed::refusal("VRML"));
+        }
         let layers: Vec<Layer> = scene.layers.into_values().filter(|l| l.vertex_count() > 0).collect();
         if layers.is_empty() {
             return Err(format!("{}: no geometry found (lines, text, Inline files and PROTO instances are not read)", source.name()));
@@ -62,9 +65,7 @@ fn gunzip(data: &[u8]) -> Result<std::borrow::Cow<'_, [u8]>, String> {
     if !data.starts_with(&[0x1f, 0x8b]) {
         return Ok(std::borrow::Cow::Borrowed(data));
     }
-    let mut out = Vec::new();
-    flate2::read::GzDecoder::new(data).read_to_end(&mut out).map_err(|e| format!("VRML: gzip: {e}"))?;
-    Ok(std::borrow::Cow::Owned(out))
+    bounds::unpack(flate2::read::GzDecoder::new(data), data.len() as u64, "VRML").map(std::borrow::Cow::Owned)
 }
 
 /// A field value: numbers (also booleans as 0 and 1), strings or nodes.
@@ -82,9 +83,24 @@ struct Node {
     kind: String,
     def: Option<String>,
     fields: Vec<(String, Value)>,
+    /// How many nodes hold each other under it.
+    height: usize,
 }
 
+/// A node that uses a node that uses a node ..: no deeper than this, since they are walked and
+/// dropped one within the other.
+const DEEPEST: usize = 200;
+
 impl Node {
+    /// Adds a field; nodes that would make this one too deep are left out.
+    fn put(&mut self, name: String, mut value: Value) {
+        if let Value::Nodes(nodes) = &mut value {
+            nodes.retain(|n| n.height < DEEPEST);
+            self.height = nodes.iter().map(|n| n.height + 1).fold(self.height, usize::max);
+        }
+        self.fields.push((name, value));
+    }
+
     fn get(&self, name: &str) -> Option<&Value> {
         self.fields.iter().rev().find(|(n, _)| n == name).map(|(_, v)| v)
     }
@@ -320,8 +336,8 @@ impl<'a> Parser<'a> {
             return None;
         }
         self.depth += 1;
-        let mut node = Node { kind: kind.to_string(), def, fields: Vec::new() };
-        if self.depth > 200 {
+        let mut node = Node { kind: kind.to_string(), def, ..Node::default() };
+        if self.depth > DEEPEST {
             self.skip_block();
             self.depth -= 1;
             return Some(Rc::new(node));
@@ -340,7 +356,7 @@ impl<'a> Parser<'a> {
                         self.at += 1;
                         let name = self.word().unwrap_or("").to_string();
                         let value = self.value();
-                        node.fields.push((name, value));
+                        node.put(name, value);
                         continue;
                     }
                     if matches!(w, "eventIn" | "eventOut" | "inputOnly" | "outputOnly") {
@@ -352,7 +368,7 @@ impl<'a> Parser<'a> {
                         continue;
                     }
                     let value = self.value();
-                    node.fields.push((w.to_string(), value));
+                    node.put(w.to_string(), value);
                 }
                 Some(Token::Open | Token::OpenList) => self.skip_block(),
                 _ => {}
@@ -508,17 +524,17 @@ fn xml_node(e: roxmltree::Node, defs: &mut HashMap<String, Rc<Node>>, depth: usi
     if let Some(name) = e.attribute("USE") {
         return defs.get(name).cloned();
     }
-    if depth > 200 {
+    if depth > DEEPEST {
         return None;
     }
     let kind = e.tag_name().name();
     if matches!(kind, "ProtoDeclare" | "ExternProtoDeclare" | "ProtoInstance" | "ROUTE" | "Script" | "IS") {
         return None;
     }
-    let mut node = Node { kind: kind.to_string(), def: e.attribute("DEF").map(str::to_string), fields: Vec::new() };
+    let mut node = Node { kind: kind.to_string(), def: e.attribute("DEF").map(str::to_string), ..Node::default() };
     for a in e.attributes() {
         if !matches!(a.name(), "DEF" | "USE" | "containerField" | "class" | "id" | "style") {
-            node.fields.push((a.name().to_string(), attribute(a.value())));
+            node.put(a.name().to_string(), attribute(a.value()));
         }
     }
     let mut children: BTreeMap<String, Vec<Rc<Node>>> = BTreeMap::new();
@@ -528,7 +544,9 @@ fn xml_node(e: roxmltree::Node, defs: &mut HashMap<String, Rc<Node>>, depth: usi
             children.entry(field).or_default().push(child);
         }
     }
-    node.fields.extend(children.into_iter().map(|(k, v)| (k, Value::Nodes(v))));
+    for (field, nodes) in children {
+        node.put(field, Value::Nodes(nodes));
+    }
     let node = Rc::new(node);
     if let Some(def) = &node.def {
         defs.insert(def.clone(), node.clone());
@@ -563,6 +581,7 @@ struct Scene {
     /// Layers by material name.
     layers: BTreeMap<String, Layer>,
     next_id: u64,
+    placed: Placed,
 }
 
 /// The material of a shape: layer name and RGBA8 colour.
@@ -632,7 +651,7 @@ impl Mesh {
         }
     }
 
-    /// Fan-triangulated polygons, with colours per vertex (`per_vertex`) or per face.
+    /// Triangulated polygons, with colours per vertex (`per_vertex`) or per face.
     fn polygons(&mut self, coords: &[Vec3], polygons: &[Vec<usize>], colors: &[[u8; 4]], color_index: &[f64], per_vertex: bool, ccw: bool) {
         let use_colors = !colors.is_empty();
         let mut corner = 0;
@@ -648,8 +667,8 @@ impl Mesh {
                 colors.get(i).copied().unwrap_or([255; 4])
             };
             if poly.len() >= 3 && poly.iter().all(|&i| i < coords.len()) {
-                for k in 1..poly.len() - 1 {
-                    let mut ids = [0, k, k + 1];
+                // (whatever its `convex` says: many files leave it out)
+                for mut ids in super::polygon::triangles(&poly.iter().map(|&i| coords[i].as_dvec3()).collect::<Vec<_>>()) {
                     if !ccw {
                         ids.swap(1, 2);
                     }
@@ -694,8 +713,10 @@ fn geometry(g: &Node) -> Mesh {
                 let counts = g.numbers(if g.kind == "TriangleFanSet" { "fanCount" } else { "stripCount" });
                 let mut at = 0;
                 counts.iter().map(|&c| {
-                    let run = (at..at + c as usize).collect();
-                    at += c as usize;
+                    // (no more corners than there are points left)
+                    let end = coords.len().min(at + (c as usize).min(coords.len()));
+                    let run = (at..end).collect();
+                    at = end;
                     run
                 }).collect()
             };
@@ -718,7 +739,7 @@ fn geometry(g: &Node) -> Mesh {
             let (nx, nz) = (g.number("xDimension", 0.0) as usize, g.number("zDimension", 0.0) as usize);
             let (sx, sz) = (g.number("xSpacing", 1.0) as f32, g.number("zSpacing", 1.0) as f32);
             let h = g.numbers("height");
-            if nx >= 2 && nz >= 2 && h.len() >= nx * nz {
+            if nx >= 2 && nz >= 2 && nx.checked_mul(nz).is_some_and(|n| h.len() >= n) {
                 let p = |i: usize, j: usize| Vec3::new(i as f32 * sx, h[j * nx + i] as f32, j as f32 * sz);
                 let coords: Vec<Vec3> = (0..nz).flat_map(|j| (0..nx).map(move |i| (i, j))).map(|(i, j)| p(i, j)).collect();
                 let mut polys = Vec::new();
@@ -801,7 +822,7 @@ fn geometry(g: &Node) -> Mesh {
 
 impl Scene {
     fn node(&mut self, node: &Rc<Node>, parent: Mat4, name: Option<&str>, depth: usize) {
-        if depth > 100 {
+        if depth > 100 || !self.placed.part() {
             return;
         }
         let name = node.def.as_deref().or(name);
@@ -848,7 +869,7 @@ impl Scene {
     fn shape(&mut self, shape: &Node, world: Mat4, name: Option<&str>) {
         let Some(g) = shape.node("geometry") else { return };
         let mesh = geometry(g);
-        if mesh.triangles.is_empty() && mesh.points.is_empty() {
+        if mesh.triangles.is_empty() && mesh.points.is_empty() || !self.placed.triangles(mesh.triangles.len() + mesh.points.len() / 3) {
             return;
         }
         let (material, rgba) = material(shape);
@@ -911,7 +932,7 @@ impl Scene {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::loaders::{load_with, Progress};
     use std::sync::Arc;
@@ -922,7 +943,7 @@ mod tests {
 
     /// A red unit square used twice (DEF/USE), once moved 5 m up (Y), a box of 2 x 4 x 6 m with
     /// a material without a name, and a script and a route that are skipped.
-    const WRL: &str = r#"#VRML V2.0 utf8
+    pub(in crate::loaders) const WRL: &str = r#"#VRML V2.0 utf8
 # a comment
 DEF Root Transform {
   children [

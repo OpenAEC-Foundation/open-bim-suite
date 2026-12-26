@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 /// A drawing file: header, `pages` empty pages, the name, and `stream` from 0xFFFC; then a
 /// page table of arbitrary bytes.
-fn file(pages: u16, name: &str, stream: &[u8]) -> Vec<u8> {
+pub(in crate::loaders) fn file(pages: u16, name: &str, stream: &[u8]) -> Vec<u8> {
     let mut d = vec![0x52, 0x02, 0x02, 0x00, 0xF8, 0x7F, 0x04, 0x00];
     d.extend_from_slice(&(2 * pages).to_le_bytes());
     d.extend_from_slice(&[0x08, 0x08]);
@@ -130,7 +130,7 @@ fn attribute() -> Vec<u8> {
 }
 
 /// The stream of §7.1 plus the other cases.
-fn sample_stream() -> Vec<u8> {
+pub(in crate::loaders) fn sample_stream() -> Vec<u8> {
     let mut s = Vec::new();
     let boxed = prism(0, 0x0301, [0.0; 3], [1000.0, 200.0, 3000.0]);
     assert_eq!(boxed.len(), 432);

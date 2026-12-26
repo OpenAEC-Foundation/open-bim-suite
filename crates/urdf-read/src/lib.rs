@@ -66,6 +66,9 @@ pub fn read(text: &str, base: Option<&Path>) -> Result<Robot, String> {
     Ok(place(&urdf, base))
 }
 
+/// The most joints a visual is told to hang from.
+const MOST_JOINTS: usize = 256;
+
 /// Places the visuals of a parsed robot.
 pub fn place(urdf: &urdf_rs::Robot, base: Option<&Path>) -> Robot {
     let materials: HashMap<&str, &urdf_rs::Material> = urdf.materials.iter().map(|m| (m.name.as_str(), m)).collect();
@@ -75,26 +78,32 @@ pub fn place(urdf: &urdf_rs::Robot, base: Option<&Path>) -> Robot {
         by_parent.entry(joint.parent.link.as_str()).or_default().push(joint);
     }
     // the link poses, from every root (a link that is no joint's child) down
-    let mut poses: HashMap<&str, (Matrix, Vec<String>)> = HashMap::new();
-    let mut stack: Vec<(&str, Matrix, Vec<String>)> = urdf.links.iter().filter(|l| !children.contains(l.name.as_str())).map(|l| (l.name.as_str(), IDENTITY, Vec::new())).collect();
+    let mut poses: HashMap<&str, (Matrix, Option<&urdf_rs::Joint>)> = HashMap::new();
+    let mut stack: Vec<(&str, Matrix, Option<&urdf_rs::Joint>)> = urdf.links.iter().filter(|l| !children.contains(l.name.as_str())).map(|l| (l.name.as_str(), IDENTITY, None)).collect();
     stack.reverse();
-    while let Some((link, pose, joints)) = stack.pop() {
+    while let Some((link, pose, joint)) = stack.pop() {
         if poses.contains_key(link) {
             continue;
         }
-        poses.insert(link, (pose, joints.clone()));
+        poses.insert(link, (pose, joint));
         for joint in by_parent.get(link).into_iter().flatten().rev() {
-            let mut path = joints.clone();
-            path.push(joint.name.clone());
-            stack.push((joint.child.link.as_str(), multiply(&pose, &origin(&joint.origin)), path));
+            stack.push((joint.child.link.as_str(), multiply(&pose, &origin(&joint.origin)), Some(joint)));
         }
     }
+    // the joints from the root to a link; of a chain longer than any robot's the nearest ones
+    let path = |link: &str| {
+        let above = std::iter::successors(poses[link].1, |j| poses[j.parent.link.as_str()].1);
+        let mut names: Vec<String> = above.take(MOST_JOINTS).map(|j| j.name.clone()).collect();
+        names.reverse();
+        names
+    };
     let mut robot = Robot { name: urdf.name.clone(), ..Robot::default() };
     for link in &urdf.links {
-        let Some((pose, joints)) = poses.get(link.name.as_str()) else {
+        let Some((pose, _)) = poses.get(link.name.as_str()) else {
             robot.unreached.push(link.name.clone());
             continue;
         };
+        let joints = path(&link.name);
         for visual in &link.visual {
             let placement = multiply(pose, &origin(&visual.origin));
             let named = visual.material.as_ref().and_then(|m| materials.get(m.name.as_str()).copied());

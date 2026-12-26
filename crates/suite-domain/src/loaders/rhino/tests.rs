@@ -21,7 +21,7 @@ const UP: [[f32; 3]; 4] = [[0.0, 0.0, 1.0]; 4];
 /// A Rhino 7 file in millimetres: layers with a parent and a hidden one, a material, a mesh
 /// with user text, a polysurface with render meshes, an extrusion with a mesh cache, a block
 /// instance, a point cloud, and objects that are left out.
-fn rhino7() -> Vec<u8> {
+pub(in crate::loaders) fn rhino7() -> Vec<u8> {
     let w = W { big: true };
     let layers = w.table(TCODE_LAYER_TABLE, &[
         w.layer(0, "Walls", [200, 0, 0, 0], true, id(1), Uuid::default(), -1),

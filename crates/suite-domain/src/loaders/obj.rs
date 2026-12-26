@@ -66,7 +66,7 @@ impl Loader for ObjLoader {
     }
 
     fn load(&self, source: &Source) -> Result<Vec<Layer>, String> {
-        let options = tobj::LoadOptions { triangulate: true, single_index: true, ..Default::default() };
+        let options = options();
         let (models, materials) = match source.path() {
             // as tobj::load_obj, with the material libraries checked as references
             // (`super::check_reference`): one that may not be read leaves the model grey
@@ -92,13 +92,35 @@ impl Loader for ObjLoader {
 /// An OBJ file's layers from its bytes and those of its material library, when there is one
 /// (an OBJ handed over inside another file, such as a DICOM document).
 pub fn from_bytes(obj: &[u8], mtl: Option<&[u8]>) -> Result<Vec<Layer>, String> {
-    let options = tobj::LoadOptions { triangulate: true, single_index: true, ..Default::default() };
-    let (models, materials) = tobj::load_obj_buf(&mut std::io::Cursor::new(obj), &options, |_| match mtl {
+    let (models, materials) = tobj::load_obj_buf(&mut std::io::Cursor::new(obj), &options(), |_| match mtl {
         Some(mtl) => tobj::load_mtl_buf(&mut std::io::Cursor::new(mtl)),
         None => Err(tobj::LoadError::OpenFileFailed),
     })
     .map_err(|e| format!("OBJ: {e}"))?;
     Ok(layers(models, materials.unwrap_or_default(), true))
+}
+
+/// Faces stay polygons: [`triangulated`] cuts them.
+fn options() -> tobj::LoadOptions {
+    tobj::LoadOptions { single_index: true, ignore_points: true, ignore_lines: true, ..Default::default() }
+}
+
+/// The triangles of a mesh, as indices of its vertices.
+fn triangulated(mesh: &mut tobj::Mesh) -> Vec<u32> {
+    // (no counts: all are triangles)
+    if mesh.face_arities.is_empty() {
+        return std::mem::take(&mut mesh.indices);
+    }
+    let mut out = Vec::with_capacity(mesh.indices.len());
+    let mut at = 0;
+    for &count in &mesh.face_arities {
+        let Some(face) = mesh.indices.get(at..at + count as usize) else { break };
+        at += face.len();
+        let point = |&i: &u32| mesh.positions.get(3 * i as usize..3 * i as usize + 3).map(|p| glam::DVec3::new(p[0] as f64, p[1] as f64, p[2] as f64));
+        let Some(p) = face.iter().map(point).collect::<Option<Vec<_>>>() else { continue };
+        out.extend(super::polygon::triangles(&p).into_iter().flatten().map(|k| face[k]));
+    }
+    out
 }
 
 /// The layers of OBJ models in the colours of their materials, Y up turned to Z up.
@@ -107,12 +129,15 @@ fn layers(models: Vec<tobj::Model>, materials: Vec<tobj::Material>, y_up: bool) 
         models
             .into_iter()
             .map(|m| {
-                let mesh = m.mesh;
+                let mut mesh = m.mesh;
+                mesh.indices = triangulated(&mut mesh);
                 let color = mesh
                     .material_id
                     .and_then(|i| materials.get(i))
                     .and_then(|mat| mat.diffuse)
                     .unwrap_or(DEFAULT_COLOR);
+                // `d`: 1 is opaque
+                let alpha = mesh.material_id.and_then(|i| materials.get(i)).and_then(|mat| mat.dissolve).map_or(255, |d| (d.clamp(0.0, 1.0) * 255.0).round() as u8);
                 let has_normals = mesh.normals.len() == mesh.positions.len();
                 let has_colors = mesh.vertex_color.len() == mesh.positions.len();
                 let (positions, normals, indices, colors) = if has_normals {
@@ -128,6 +153,17 @@ fn layers(models: Vec<tobj::Model>, materials: Vec<tobj::Material>, y_up: bool) 
                     (p, n, i, colors)
                 };
                 let (mut positions, mut normals) = (positions, normals);
+                let colors = match colors {
+                    None if alpha < 255 => {
+                        let [r, g, b] = color.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
+                        Some(vec![[r, g, b, alpha]; positions.len() / 3])
+                    }
+                    Some(mut colors) => {
+                        colors.iter_mut().for_each(|c: &mut [u8; 4]| c[3] = alpha);
+                        Some(colors)
+                    }
+                    none => none,
+                };
                 // OBJ is Y up by convention (Blender, 3ds Max and most exporters)
                 if y_up {
                     y_up_to_z_up(&mut positions);
@@ -197,6 +233,16 @@ mod tests {
             assert_eq!(&layer.positions[6..9], if y_up { &[0., -1., 3.] } else { &[0., 3., 1.] });
             assert!(if y_up { layer.normals[1] < -0.9 } else { layer.normals[2] > 0.9 });
         }
+    }
+
+    #[test]
+    fn the_materials_of_a_library_give_their_colour_and_glass_is_see_through() {
+        let obj = b"mtllib a.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\no pane\nusemtl glass\nf 1 2 3\nusemtl frame\nf 3 2 1\n";
+        let mtl = b"newmtl glass\nKd 0 0 1\nd 0.2\nnewmtl frame\nKd 1 0 0\n";
+        let layers = from_bytes(obj, Some(mtl)).unwrap();
+        assert_eq!(layers.len(), 2);
+        assert_eq!(layers[0].colors.as_ref().unwrap(), &vec![[0, 0, 255, 51]; 3]);
+        assert_eq!((layers[1].color, layers[1].colors.is_none()), ([1.0, 0.0, 0.0], true));
     }
 
     #[test]

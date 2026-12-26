@@ -311,6 +311,11 @@ struct Part {
 
 const BASE: u32 = 0x7e_0000;
 
+/// How deep objects may lie in each other: what fits the stack of a gigabyte the reader has.
+const DEEPEST: u32 = 1_000_000;
+/// How many classes a class may be derived from.
+const LONGEST: usize = 1_000;
+
 pub struct Reader<R: Read> {
     input: R,
     buf: Vec<u8>,
@@ -323,6 +328,8 @@ pub struct Reader<R: Read> {
     models: Vec<u32>,
     /// The last eight raw bytes a class wrote (a date writes its moment so).
     last_block: [u8; 8],
+    /// How many objects and classes the one being read lies in.
+    depth: u32,
     /// Class names (last part) of which the first objects are printed, with how many are left.
     pub watch: HashMap<String, u32>,
     /// Class names (last part) kept whole besides those the reader knows.
@@ -332,7 +339,7 @@ pub struct Reader<R: Read> {
 
 impl<R: Read> Reader<R> {
     pub fn new(input: R) -> Self {
-        Reader { input, buf: vec![0; 1 << 20], at: 0, end: 0, read: 0, handles: Vec::new(), vals: Vec::new(), parts: Vec::new(), models: Vec::new(), last_block: [0; 8], watch: HashMap::new(), keep: Vec::new(), data: Data::default() }
+        Reader { input, buf: vec![0; 1 << 20], at: 0, end: 0, read: 0, handles: Vec::new(), vals: Vec::new(), parts: Vec::new(), models: Vec::new(), last_block: [0; 8], depth: 0, watch: HashMap::new(), keep: Vec::new(), data: Data::default() }
     }
 
     /// Reads the whole stream. A stream that stops inside an object gives what was whole.
@@ -454,7 +461,22 @@ impl<R: Read> Reader<R> {
 
     // ---- the stream ----
 
+    /// One level further into the stream.
+    fn within<T>(&mut self, read: impl FnOnce(&mut Self) -> Res<T>) -> Res<T> {
+        if self.depth >= DEEPEST {
+            return bad("objects lie too deep in each other");
+        }
+        self.depth += 1;
+        let result = read(self);
+        self.depth -= 1;
+        result
+    }
+
     fn class_desc(&mut self) -> Res<Option<u32>> {
+        self.within(Self::class_here)
+    }
+
+    fn class_here(&mut self) -> Res<Option<u32>> {
         match self.u8()? {
             0x70 => Ok(None),
             0x71 => match self.reference()? {
@@ -487,6 +509,9 @@ impl<R: Read> Reader<R> {
                 let parent = self.class_desc()?;
                 let mut chain = parent.map(|p| self.data.classes[p as usize].chain.clone()).unwrap_or_default();
                 chain.push(k);
+                if chain.len() > LONGEST {
+                    return bad("a class derived from too many others");
+                }
                 let own = self.role(k);
                 let role = own.or(parent.map(|p| self.data.classes[p as usize].role)).unwrap_or(Role::Skip);
                 let class = &mut self.data.classes[k as usize];
@@ -541,6 +566,10 @@ impl<R: Read> Reader<R> {
     }
 
     fn content(&mut self) -> Res<V> {
+        self.within(Self::content_here)
+    }
+
+    fn content_here(&mut self) -> Res<V> {
         match self.u8()? {
             0x70 => Ok(V::Null),
             0x71 => self.reference(),
@@ -744,7 +773,8 @@ impl<R: Read> Reader<R> {
         for part in &self.parts[parts_at..] {
             let c = &self.data.classes[part.class as usize];
             if &*c.short == class {
-                return c.fields.iter().position(|f| &*f.name == field).map_or(V::Null, |k| self.vals[part.fields_at + k]);
+                // (a class that writes itself another way has none of its fields here)
+                return c.fields.iter().position(|f| &*f.name == field).and_then(|k| self.vals[part.fields_at..part.extras_at].get(k)).copied().unwrap_or(V::Null);
             }
         }
         V::Null
@@ -823,9 +853,8 @@ impl<R: Read> Reader<R> {
             }
             Role::Matrix => self.extras(parts_at, "TransformationMatrix").iter().find(|v| matches!(v, V::Mat(_))).copied().unwrap_or(V::Null),
             Role::Point => {
-                let n = |v: V| if let V::Num(x) = v { x } else { 0.0 };
-                let part = &self.parts[parts_at];
-                let p = [n(self.vals[part.fields_at]), n(self.vals[part.fields_at + 1]), n(self.vals[part.fields_at + 2])];
+                let own = self.parts[parts_at..].first().map_or(&[][..], |part| &self.vals[part.fields_at..part.extras_at]);
+                let p = [0, 1, 2].map(|k| if let Some(V::Num(x)) = own.get(k) { *x } else { 0.0 });
                 self.data.points.push(p);
                 V::Pt(self.data.points.len() as u32 - 1)
             }

@@ -19,6 +19,7 @@
 //! collections), curves, texts and other objects without a mesh, linked libraries, big-endian
 //! files. Blender units become metres by the scene's unit scale; Blender's Z up is the model's.
 
+use super::bounds::{self, Placed};
 use super::{Loaded, Loader, Phase, Progress, Source, DEFAULT_COLOR};
 use crate::model::{Layer, ProjectData};
 use glam::{Mat4, Quat, Vec3};
@@ -45,7 +46,7 @@ impl Loader for BlendLoader {
         let data = unpack(&data)?;
         let file = File::parse(&data)?;
         progress.set(Phase::Convert);
-        let layers = layers(&file);
+        let layers = layers(&file)?;
         if layers.is_empty() {
             return Err("Blender: the file has no mesh objects".into());
         }
@@ -61,25 +62,24 @@ impl Loader for BlendLoader {
 
 /// The file's bytes, uncompressed.
 fn unpack(data: &[u8]) -> Result<Vec<u8>, String> {
-    use std::io::Read;
     if data.starts_with(b"BLENDER") {
         return Ok(data.to_vec());
     }
-    let mut out = Vec::new();
+    let packed = data.len() as u64;
     if data.starts_with(&[0x1f, 0x8b]) {
-        flate2::read::GzDecoder::new(data).read_to_end(&mut out).map_err(|e| format!("Blender: cannot unpack the file: {e}"))?;
-        return Ok(out);
+        return bounds::unpack(flate2::read::GzDecoder::new(data), packed, "Blender");
     }
+    let mut out = Vec::new();
     // Zstandard: frames one after another, with skippable ones (a seek table) between them
     let mut rest = data;
     while rest.len() >= 8 {
         let magic = u32::from_le_bytes([rest[0], rest[1], rest[2], rest[3]]);
         if magic & 0xffff_fff0 == 0x184d_2a50 {
             let skip = u32::from_le_bytes([rest[4], rest[5], rest[6], rest[7]]) as usize;
-            rest = rest.get(8 + skip..).unwrap_or(&[]);
+            rest = rest[8..].get(skip..).unwrap_or(&[]);
         } else if magic == 0xfd2f_b528 {
-            let mut decoder = ruzstd::decoding::StreamingDecoder::new(&mut rest).map_err(|e| format!("Blender: cannot unpack the file: {e}"))?;
-            decoder.read_to_end(&mut out).map_err(|e| format!("Blender: cannot unpack the file: {e}"))?;
+            let decoder = ruzstd::decoding::StreamingDecoder::new(&mut rest).map_err(|e| format!("Blender: cannot unpack the file: {e}"))?;
+            out.append(&mut bounds::unpack(decoder, packed, "Blender")?);
         } else {
             break;
         }
@@ -257,22 +257,23 @@ fn read_dna(d: &[u8], pointer: usize) -> Option<(Vec<String>, Vec<usize>, Vec<St
     let sizes: Vec<usize> = (0..types.len()).map(|k| u16_at(d, at + 2 * k)).collect::<Option<_>>()?;
     at += 2 * types.len();
     let count = section(&mut at, b"STRC")?;
-    let mut structs = Vec::with_capacity(count);
+    let mut structs = Vec::new();
     for _ in 0..count {
         let (kind, fields) = (u16_at(d, at)?, u16_at(d, at + 2)?);
         at += 4;
         let mut s = Struct { kind, fields: Vec::with_capacity(fields) };
-        let mut offset = 0;
+        let mut offset = 0usize;
         for _ in 0..fields {
             let (kind, name) = (u16_at(d, at)?, names.get(u16_at(d, at + 2)?)?);
             at += 4;
             // `*next`, `mat[4][4]`, `(*bind)()`
             let is_pointer = name.starts_with('*') || name.starts_with("(*");
-            let many: usize = name.split('[').skip(1).filter_map(|n| n.trim_end_matches(']').parse::<usize>().ok()).product();
+            let many = name.split('[').skip(1).filter_map(|n| n.trim_end_matches(']').parse::<usize>().ok()).try_fold(1usize, usize::checked_mul)?;
             let bare: String = name.trim_start_matches(['*', '(']).chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
-            let size = if is_pointer { pointer } else { *sizes.get(kind)? } * many;
+            // (no struct is larger than its size, a number of 16 bits, says)
+            let size = if is_pointer { pointer } else { *sizes.get(kind)? }.checked_mul(many).filter(|s| *s < 1 << 24)?;
             s.fields.push(Field { name: bare, kind, pointer: is_pointer, offset, size });
-            offset += size;
+            offset = offset.checked_add(size)?;
         }
         structs.push(s);
     }
@@ -455,8 +456,11 @@ fn read_mesh(mesh: View) -> Mesh {
     let field_of = |name: &str, field: &str| {
         let k = file.types.iter().position(|t| t == name)?;
         let s = &file.structs[*file.struct_of.get(&k)?];
-        Some((s.fields.iter().find(|f| f.name == field)?.offset, file.sizes[k]))
+        let size = file.sizes.get(k).copied().filter(|s| *s > 0)?;
+        Some((s.fields.iter().find(|f| f.name == field)?.offset, size))
     };
+    // (an array has no more of them than its bytes hold, whatever the mesh says)
+    let held = |raw: &[u8], size: usize, count: usize| 0..count.min(raw.len() / size);
     let array = |names: &[&str]| mesh.pointer(names).and_then(|p| file.bytes(mesh.owner, p));
     let f32_at = |d: &[u8], at: usize| d.get(at..at + 4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]));
     let i32_at = |d: &[u8], at: usize| d.get(at..at + 4).map(|c| i32::from_le_bytes([c[0], c[1], c[2], c[3]]));
@@ -464,14 +468,14 @@ fn read_mesh(mesh: View) -> Mesh {
     // the points: an array of vertices, or the attribute `position`
     let mut points = Vec::new();
     if let (Some(raw), Some((co, size))) = (array(&["mvert"]), field_of("MVert", "co")) {
-        points = (0..points_n).filter_map(|k| Some(Vec3::new(f32_at(raw, k * size + co)?, f32_at(raw, k * size + co + 4)?, f32_at(raw, k * size + co + 8)?))).collect();
+        points = held(raw, size, points_n).filter_map(|k| Some(Vec3::new(f32_at(raw, k * size + co)?, f32_at(raw, k * size + co + 4)?, f32_at(raw, k * size + co + 8)?))).collect();
     } else if let Some(raw) = layer(mesh.part(&["vdata", "vert_data"]), 48, "position").or_else(|| attribute(mesh, "position")) {
         points = raw.chunks_exact(12).take(points_n).filter_map(|c| Some(Vec3::new(f32_at(c, 0)?, f32_at(c, 4)?, f32_at(c, 8)?))).collect();
     }
     // the corners: which point each is
     let mut corners: Vec<u32> = Vec::new();
     if let (Some(raw), Some((v, size))) = (array(&["mloop"]), field_of("MLoop", "v")) {
-        corners = (0..corners_n).filter_map(|k| i32_at(raw, k * size + v).map(|v| v as u32)).collect();
+        corners = held(raw, size, corners_n).filter_map(|k| i32_at(raw, k * size + v).map(|v| v as u32)).collect();
     } else if let Some(raw) = layer(mesh.part(&["ldata", "loop_data", "corner_data"]), 11, ".corner_vert").or_else(|| attribute(mesh, ".corner_vert")) {
         corners = ints(raw).take(corners_n).map(|v| v as u32).collect();
     }
@@ -479,7 +483,7 @@ fn read_mesh(mesh: View) -> Mesh {
     let mut spans: Vec<(usize, usize, usize)> = Vec::new();
     if let (Some(raw), Some((start, size)), Some((total, _))) = (array(&["mpoly"]), field_of("MPoly", "loopstart"), field_of("MPoly", "totloop")) {
         let material = field_of("MPoly", "mat_nr").map(|(at, _)| at);
-        spans = (0..faces_n)
+        spans = held(raw, size, faces_n)
             .filter_map(|k| {
                 let m = material.and_then(|at| raw.get(k * size + at..k * size + at + 2)).map_or(0, |m| i16::from_le_bytes([m[0], m[1]]).max(0) as usize);
                 Some((i32_at(raw, k * size + start)?.max(0) as usize, i32_at(raw, k * size + total)?.max(0) as usize, m))
@@ -490,9 +494,12 @@ fn read_mesh(mesh: View) -> Mesh {
         let materials: Vec<usize> = layer(mesh.part(&["pdata", "poly_data", "face_data"]), 11, "material_index").or_else(|| attribute(mesh, "material_index")).map(|raw| ints(raw).map(|m| m.max(0) as usize).collect()).unwrap_or_default();
         spans = offsets.windows(2).enumerate().map(|(k, w)| (w[0], w[1].saturating_sub(w[0]), materials.get(k).copied().unwrap_or(0))).collect();
     }
+    let mut left = corners.len();
     let faces = spans
         .into_iter()
         .filter_map(|(start, total, material)| {
+            // every corner is of one face
+            left = left.checked_sub(total)?;
             let face = corners.get(start..start.checked_add(total)?)?;
             (face.len() >= 3 && face.iter().all(|v| (*v as usize) < points.len())).then(|| (face.to_vec(), material))
         })
@@ -500,21 +507,10 @@ fn read_mesh(mesh: View) -> Mesh {
     Mesh { points, faces }
 }
 
-/// The triangles of a face: a triangle or a quad as a fan, a larger face cut into ears on its
-/// own plane.
+/// The triangles of a face.
 fn triangles(points: &[Vec3], face: &[u32]) -> Vec<[u32; 3]> {
-    if face.len() <= 4 {
-        return (1..face.len() - 1).map(|k| [face[0], face[k], face[k + 1]]).collect();
-    }
-    let p: Vec<Vec3> = face.iter().map(|v| points[*v as usize]).collect();
-    // Newell's normal, and the two axes it stands on
-    let normal = (0..p.len()).fold(Vec3::ZERO, |n, k| n + p[k].cross(p[(k + 1) % p.len()]));
-    let Some(normal) = normal.try_normalize() else { return Vec::new() };
-    let u = normal.any_orthonormal_vector();
-    let v = normal.cross(u);
-    let flat: Vec<f64> = p.iter().flat_map(|q| [q.dot(u) as f64, q.dot(v) as f64]).collect();
-    let cut = earcutr::earcut(&flat, &[], 2).unwrap_or_default();
-    cut.chunks_exact(3).map(|t| [face[t[0]], face[t[1]], face[t[2]]]).collect()
+    let p: Vec<_> = face.iter().map(|v| points[*v as usize].as_dvec3()).collect();
+    super::polygon::triangles(&p).into_iter().map(|t| t.map(|k| face[k])).collect()
 }
 
 /// The viewport colours of an object's materials: its mesh's, unless a slot is the object's own.
@@ -526,6 +522,7 @@ fn material_colors(object: View, mesh: View) -> Vec<Option<[f32; 3]>> {
         raw.chunks_exact(file.pointer).map(|c| if file.pointer == 8 { u64::from_le_bytes(c.try_into().unwrap_or([0; 8])) } else { u32::from_le_bytes([c[0], c[1], c[2], c[3]]) as u64 }).collect()
     };
     let (of_mesh, of_object) = (pointers(mesh), pointers(object));
+    let slots = slots.min(of_mesh.len().max(of_object.len()));
     let own: &[u8] = object.pointer(&["matbits"]).and_then(|p| file.bytes(object.owner, p)).unwrap_or(&[]);
     (0..slots)
         .map(|k| {
@@ -553,8 +550,8 @@ fn unit_scale(file: &File) -> f32 {
 }
 
 /// The mesh objects of a file as layers, in the order of the file, in metres.
-fn layers(file: &File) -> Vec<Layer> {
-    let mut out = Vec::new();
+fn layers(file: &File) -> Result<Vec<Layer>, String> {
+    let (mut out, mut placed) = (Vec::new(), Placed::default());
     let to_metres = Mat4::from_scale(Vec3::splat(unit_scale(file)));
     // a mesh many objects share is read once
     let mut meshes: HashMap<usize, std::rc::Rc<Mesh>> = HashMap::new();
@@ -568,10 +565,15 @@ fn layers(file: &File) -> Vec<Layer> {
         if mesh.faces.is_empty() {
             continue;
         }
+        if !placed.triangles(mesh.faces.iter().map(|(face, _)| face.len() - 2).sum()) {
+            return Err(Placed::refusal("Blender"));
+        }
         let colors = material_colors(object, data);
         let base = colors.iter().flatten().next().copied().unwrap_or(DEFAULT_COLOR);
         let mixed = colors.iter().flatten().any(|c| *c != base) || (colors.iter().any(Option::is_none) && colors.iter().any(Option::is_some));
         let to_world = to_metres * world(object, 0);
+        // an object that is mirrored would show its inside
+        let mirrored = to_world.determinant() < 0.0;
         let points: Vec<Vec3> = mesh.points.iter().map(|p| to_world.transform_point3(*p)).collect();
         let name = object.name();
         let mut layer = Layer { name: name.clone(), color: base, ..Layer::default() };
@@ -581,6 +583,7 @@ fn layers(file: &File) -> Vec<Layer> {
             let rgba = [(color[0] * 255.0).round() as u8, (color[1] * 255.0).round() as u8, (color[2] * 255.0).round() as u8, 255];
             for t in triangles(&mesh.points, face) {
                 let [a, b, c] = t.map(|v| points[v as usize]);
+                let (b, c) = if mirrored { (c, b) } else { (b, c) };
                 let Some(normal) = (b - a).cross(c - a).try_normalize() else { continue };
                 let first = (layer.positions.len() / 3) as u32;
                 for p in [a, b, c] {
@@ -605,11 +608,11 @@ fn layers(file: &File) -> Vec<Layer> {
         layer.hidden = object.int(&["restrictflag", "visibility_flag"]).is_some_and(|f| f & 1 != 0);
         out.push(layer);
     }
-    out
+    Ok(out)
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     #[test]
@@ -630,9 +633,9 @@ mod tests {
         assert_eq!(triangles(&points, &[0, 1, 2, 3]).len(), 2);
     }
 
-    /// A file of scenes, each with a unit scale and a unit system (0 none, 1 metric, 2 imperial),
-    /// saved in the scene `current` (none: a file that names no scene as the one on screen).
-    fn scenes(scenes: &[(f32, u8)], current: Option<usize>) -> Vec<u8> {
+    /// What a file says of its structs: the names, the types with their sizes, and per struct its
+    /// type, how many fields it has, and of each field the type and the name.
+    fn dna(names: &[&str], types: &[&str], sizes: &[u16], structs: &[&[u16]]) -> Vec<u8> {
         let strings = |tag: &[u8; 4], all: &[&str]| {
             let mut d = tag.to_vec();
             d.extend((all.len() as u32).to_le_bytes());
@@ -644,30 +647,87 @@ mod tests {
             d
         };
         let mut dna = b"SDNA".to_vec();
-        dna.extend(strings(b"NAME", &["scale_length", "system", "_pad[3]", "unit", "*curscene"]));
-        dna.extend(strings(b"TYPE", &["char", "float", "UnitSettings", "Scene", "FileGlobal"]));
+        dna.extend(strings(b"NAME", names));
+        dna.extend(strings(b"TYPE", types));
         dna.extend(b"TLEN");
-        for size in [1u16, 4, 8, 8, 8, 0] {
-            dna.extend(size.to_le_bytes());
-        }
+        dna.extend(sizes.iter().flat_map(|s| s.to_le_bytes()));
+        dna.resize(dna.len().div_ceil(4) * 4, 0);
         dna.extend(b"STRC");
-        dna.extend(3u32.to_le_bytes());
-        // UnitSettings { float scale_length; char system; char _pad[3]; }, Scene { UnitSettings unit; },
-        // FileGlobal { Scene *curscene; }: per struct its type and fields, each a type and a name
-        for fields in [&[2u16, 3, 1, 0, 0, 1, 0, 2][..], &[3, 1, 2, 3], &[4, 1, 3, 4]] {
-            for v in fields {
-                dna.extend(v.to_le_bytes());
-            }
-        }
-        let block = |code: &[u8; 4], kind: u32, old: u64, data: &[u8]| {
-            let mut b = code.to_vec();
-            b.extend((data.len() as u32).to_le_bytes());
-            b.extend(old.to_le_bytes());
-            b.extend(kind.to_le_bytes());
-            b.extend(1u32.to_le_bytes());
-            b.extend(data);
-            b
+        dna.extend((structs.len() as u32).to_le_bytes());
+        dna.extend(structs.iter().copied().flatten().flat_map(|v| v.to_le_bytes()));
+        dna
+    }
+
+    fn block(code: &[u8; 4], kind: u32, old: u64, data: &[u8]) -> Vec<u8> {
+        let mut b = code.to_vec();
+        b.extend((data.len() as u32).to_le_bytes());
+        b.extend(old.to_le_bytes());
+        b.extend(kind.to_le_bytes());
+        b.extend(1u32.to_le_bytes());
+        b.extend(data);
+        b
+    }
+
+    /// An object per scale, all of one mesh: a square of a metre that faces up, in red.
+    pub(in crate::loaders) fn squares(scales: &[[f32; 3]]) -> Vec<u8> {
+        let names = ["name[10]", "id", "type", "_pad[2]", "*data", "size[3]", "totvert", "totloop", "totpoly", "totcol", "*mvert", "*mloop", "*mpoly", "**mat", "co[3]", "v", "loopstart", "mat_nr", "r", "g", "b", "_pad1"];
+        let types = ["char", "short", "int", "float", "ID", "Object", "Mesh", "MVert", "MLoop", "MPoly", "Material"];
+        let sizes = [1, 2, 4, 4, 12, 40, 64, 12, 4, 12, 24];
+        let dna = dna(&names, &types, &sizes, &[
+            &[4, 2, 0, 0, 1, 21],                                                             // ID
+            &[5, 6, 4, 1, 1, 2, 1, 21, 6, 4, 3, 5, 2, 21],                                    // Object
+            &[6, 10, 4, 1, 2, 6, 2, 7, 2, 8, 2, 9, 2, 21, 7, 10, 8, 11, 9, 12, 10, 13],       // Mesh
+            &[7, 1, 3, 14],
+            &[8, 1, 2, 15],
+            &[9, 4, 2, 16, 2, 7, 1, 17, 1, 21],
+            &[10, 4, 4, 1, 3, 18, 3, 19, 3, 20],
+        ]);
+        let named = |name: &[u8]| {
+            let mut id = name.to_vec();
+            id.resize(12, 0);
+            id
         };
+        let bytes = |all: &[f32]| all.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>();
+        let ints = |all: &[i32]| all.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>();
+        let mut file = b"BLENDER-v279".to_vec();
+        for (k, scale) in scales.iter().enumerate() {
+            let object = [named(format!("OBSlab{k}").as_bytes()), vec![1, 0, 0, 0], 0x5000u64.to_le_bytes().to_vec(), bytes(scale), vec![0; 4]].concat();
+            file.extend(block(b"OB\0\0", 1, 0x1000 + k as u64, &object));
+        }
+        let pointers: Vec<u8> = [0x6000u64, 0x6100, 0x6200, 0x6300].iter().flat_map(|p| p.to_le_bytes()).collect();
+        file.extend(block(b"ME\0\0", 2, 0x5000, &[named(b"MESlab"), ints(&[4, 4, 1, 1, 0]), pointers].concat()));
+        file.extend(block(b"DATA", 3, 0x6000, &bytes(&[0., 0., 0., 1., 0., 0., 1., 1., 0., 0., 1., 0.])));
+        file.extend(block(b"DATA", 4, 0x6100, &ints(&[0, 1, 2, 3])));
+        file.extend(block(b"DATA", 5, 0x6200, &ints(&[0, 4, 0])));
+        file.extend(block(b"DATA", 0, 0x6300, &0x7000u64.to_le_bytes()));
+        file.extend(block(b"MA\0\0", 6, 0x7000, &[named(b"MARed"), bytes(&[1.0, 0.0, 0.0])].concat()));
+        file.extend(block(b"DNA1", 0, 0x3000, &dna));
+        file.extend(block(b"ENDB", 0, 0, &[]));
+        file
+    }
+
+    #[test]
+    fn a_mirrored_object_keeps_its_faces_outward() {
+        let source = Source::Bytes { name: "slabs.blend".into(), data: std::sync::Arc::new(squares(&[[1.0; 3], [-2.0, 1.0, 1.0]])) };
+        let model = crate::loaders::load_with(&source, &Progress::default()).expect("blend");
+        let names: Vec<(&str, [f32; 3], usize)> = model.layers.iter().map(|l| (l.name.as_str(), l.color.map(f32::round), l.triangle_count())).collect();
+        assert_eq!(names, [("Slab0", [1.0, 0.0, 0.0], 2), ("Slab1", [1.0, 0.0, 0.0], 2)]);
+        assert_eq!((model.bounds.min, model.bounds.max), ([-2.0, 0.0, 0.0], [1.0, 1.0, 0.0]));
+        for layer in &model.layers {
+            for t in layer.positions.chunks_exact(9) {
+                let p = |k: usize| Vec3::from_slice(&t[3 * k..]);
+                assert!((p(1) - p(0)).cross(p(2) - p(0)).z > 0.0, "{}", layer.name);
+            }
+            assert!(layer.normals.chunks_exact(3).all(|n| n == [0.0, 0.0, 1.0]));
+        }
+    }
+
+    /// A file of scenes, each with a unit scale and a unit system (0 none, 1 metric, 2 imperial),
+    /// saved in the scene `current` (none: a file that names no scene as the one on screen).
+    fn scenes(scenes: &[(f32, u8)], current: Option<usize>) -> Vec<u8> {
+        // UnitSettings { float scale_length; char system; char _pad[3]; }, Scene { UnitSettings unit; },
+        // FileGlobal { Scene *curscene; }
+        let dna = dna(&["scale_length", "system", "_pad[3]", "unit", "*curscene"], &["char", "float", "UnitSettings", "Scene", "FileGlobal"], &[1, 4, 8, 8, 8], &[&[2, 3, 1, 0, 0, 1, 0, 2], &[3, 1, 2, 3], &[4, 1, 3, 4]]);
         let address = |k: usize| 0x2000 + 0x100 * k as u64;
         let mut file = b"BLENDER-v405".to_vec();
         if let Some(k) = current {
@@ -723,7 +783,7 @@ mod tests {
             }
             let data = unpack(&std::fs::read(&path).unwrap()).unwrap_or_else(|e| panic!("{path:?}: {e}"));
             let file = File::parse(&data).unwrap_or_else(|e| panic!("{path:?}: {e}"));
-            let layers = layers(&file);
+            let layers = layers(&file).unwrap();
             eprintln!("{:?}: {} blocks, {} mesh objects", path.file_name().unwrap(), file.blocks.len(), layers.len());
             for l in &layers {
                 let (mut lo, mut hi) = (Vec3::INFINITY, Vec3::NEG_INFINITY);

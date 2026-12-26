@@ -1278,4 +1278,4 @@ fn push_solid(layer: &mut Layer, footprint: &[Vec<[f64; 2]>], bottom: &dyn Fn([f
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

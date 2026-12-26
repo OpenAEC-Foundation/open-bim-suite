@@ -15,11 +15,11 @@
 //! sketches, dimensions and drawings (TechDraw), textures, linked documents. Millimetres to
 //! metres; FreeCAD's Z up is the model's.
 
+use super::bounds::{self, Placed};
 use super::{Loader, Source, DEFAULT_COLOR};
 use crate::model::Layer;
 use glam::{DMat4, DQuat, DVec3};
 use std::collections::HashMap;
-use std::io::Read;
 
 #[path = "fcstd/brep.rs"]
 mod brep;
@@ -81,11 +81,7 @@ impl Loader for FcstdLoader {
 
 /// A file of the document.
 fn entry(zip: &mut zip::ZipArchive<std::io::Cursor<&[u8]>>, name: &str) -> Option<Vec<u8>> {
-    let mut file = zip.by_name(name).ok()?;
-    let mut out = Vec::new();
-    // a shape of a hundred megabytes is no shape
-    file.by_ref().take(1 << 30).read_to_end(&mut out).ok()?;
-    Some(out)
+    bounds::unzip(zip.by_name(name).ok()?, "FreeCAD").ok()
 }
 
 /// An object of the document.
@@ -199,7 +195,7 @@ fn mesh(raw: &[u8], place: &DMat4, layer: &mut Layer) {
     let (Some(points), Some(facets)) = (u32_at(264), u32_at(268)) else { return };
     let point = |k: usize| Some(place.transform_point3(DVec3::new(f32_at(272 + k * 12)?, f32_at(276 + k * 12)?, f32_at(280 + k * 12)?)) * 0.001);
     let first = 272 + points * 12;
-    for f in 0..facets {
+    for f in 0..facets.min(raw.len() / 24) {
         let corner = |k: usize| u32_at(first + f * 24 + k * 4).filter(|v| *v < points).and_then(point);
         let (Some(a), Some(b), Some(c)) = (corner(0), corner(1), corner(2)) else { continue };
         let Some(normal) = (b - a).cross(c - a).try_normalize() else { continue };

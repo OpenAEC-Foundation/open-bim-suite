@@ -222,19 +222,20 @@ pub fn read(text: &str, file: &str) -> Result<AnalysisModel, String> {
     let points: HashMap<String, (f64, f64, f64)> = lines("POINT COORDINATES")
         .filter_map(|l| Some((l.name("POINT")?.to_string(), (l.0.get(2)?.number()? * length, l.0.get(3)?.number()? * length, l.0.get(4).and_then(Word::number).unwrap_or(0.0) * length))))
         .collect();
-    // a node is a point on a storey
-    let mut nodes: HashMap<(String, usize), Id> = HashMap::new();
-    let mut node = |model: &mut AnalysisModel, point: &str, storey: i64| -> Option<Id> {
+    // a node is a point on a storey: its place among the nodes
+    let mut nodes: HashMap<(String, usize), usize> = HashMap::new();
+    let mut node = |model: &mut AnalysisModel, point: &str, storey: i64| -> Option<usize> {
         let storey = usize::try_from(storey).ok().filter(|s| *s < levels.len())?;
         let &(x, y, below) = points.get(point)?;
         let key = (point.to_string(), storey);
-        if let Some(&id) = nodes.get(&key) {
-            return Some(id);
+        if let Some(&at) = nodes.get(&key) {
+            return Some(at);
         }
-        let id = sam_id(IdKind::Node, nodes.len() as u64 + 1);
-        nodes.insert(key, id);
+        let at = model.nodes.len();
+        let id = sam_id(IdKind::Node, at as u64 + 1);
+        nodes.insert(key, at);
         model.nodes.push(Node { id, number: format!("{point} · {}", levels[storey].0), p: DVec3::new(x, y, levels[storey].1 - below), frame: None, support: None, origin: NodeOrigin::Analytical });
-        Some(id)
+        Some(at)
     };
 
     // materials: a weight per volume is a density
@@ -307,22 +308,25 @@ pub fn read(text: &str, file: &str) -> Result<AnalysisModel, String> {
     for l in lines("LINE ASSIGNS") {
         let (Some(name), Some(storey)) = (l.at(1), l.at(2).and_then(|s| storey_at.get(s).copied())) else { continue };
         let Some(bar) = bars.get(name) else { continue };
-        let (Some(a), Some(b)) = (node(&mut model, &bar.points[0], storey as i64 - bar.below), node(&mut model, &bar.points[1], storey as i64)) else {
+        // (said again: the same member)
+        if members.contains_key(&(name.to_string(), storey)) {
+            continue;
+        }
+        let (Some(a), Some(b)) = (node(&mut model, &bar.points[0], (storey as i64).saturating_sub(bar.below)), node(&mut model, &bar.points[1], storey as i64)) else {
             model.diagnostics.push(Diagnostic { object: None, code: "member_without_ends".into(), message: format!("line {name} on {} has an end that is not there", levels[storey].0) });
             continue;
         };
         let id = sam_id(IdKind::Member, members.len() as u64 + 1);
         members.insert((name.to_string(), storey), id);
-        let (pa, pb) = (model.nodes.iter().find(|n| n.id == a).map(|n| n.p), model.nodes.iter().find(|n| n.id == b).map(|n| n.p));
-        let axis = pb.zip(pa).map_or(DVec3::X, |(pb, pa)| pb - pa);
+        let [a, b] = [a, b].map(|at| (model.nodes[at].id, model.nodes[at].p));
+        let axis = b.1 - a.1;
         lengths.insert(id, axis.length());
         // end releases: a bending or twisting moment let go at the start (I) or the end (J)
         let mut releases: [Option<Hinge>; 2] = [None, None];
         for word in l.name("RELEASE").unwrap_or_default().split_whitespace() {
-            let (what, end) = word.split_at(word.len().saturating_sub(1));
-            let end = match end {
-                "I" => 0,
-                "J" => 1,
+            let (what, end) = match (word.strip_suffix('I'), word.strip_suffix('J')) {
+                (Some(what), _) => (what, 0),
+                (_, Some(what)) => (what, 1),
                 _ => continue,
             };
             let dof = match what {
@@ -340,7 +344,7 @@ pub fn read(text: &str, file: &str) -> Result<AnalysisModel, String> {
             id,
             number: if levels.len() > 2 { format!("{name} · {}", levels[storey].0) } else { name.to_string() },
             kind: MemberKind::Beam,
-            nodes: vec![a, b],
+            nodes: vec![a.0, b.0],
             geometry: Curve::Line,
             z_ref: frame::default_z_ref(axis),
             orientation: Orientation::Default,
@@ -367,7 +371,7 @@ pub fn read(text: &str, file: &str) -> Result<AnalysisModel, String> {
     }
     let panels: HashMap<String, Panel> = lines("AREA CONNECTIVITIES")
         .filter_map(|l| {
-            let n = l.0.get(3)?.number()? as usize;
+            let n = Some(l.0.get(3)?.number()? as usize).filter(|n| *n <= l.0.len())?;
             let corners: Vec<(String, i64)> = (0..n).filter_map(|k| Some((l.at(4 + k)?.to_string(), l.0.get(4 + n + k).and_then(Word::number).unwrap_or(0.0) as i64))).collect();
             (corners.len() == n && n >= 3).then(|| (l.at(1).unwrap_or_default().to_string(), Panel { kind: l.at(2).unwrap_or_default().to_ascii_uppercase(), corners }))
         })
@@ -375,8 +379,8 @@ pub fn read(text: &str, file: &str) -> Result<AnalysisModel, String> {
     let mut surfaces: HashMap<(String, usize), Id> = HashMap::new();
     for l in lines("AREA ASSIGNS") {
         let (Some(name), Some(storey)) = (l.at(1), l.at(2).and_then(|s| storey_at.get(s).copied())) else { continue };
-        let Some(panel) = panels.get(name) else { continue };
-        let boundary: Vec<Id> = panel.corners.iter().filter_map(|(point, below)| node(&mut model, point, storey as i64 - below)).collect();
+        let Some(panel) = panels.get(name).filter(|_| !surfaces.contains_key(&(name.to_string(), storey))) else { continue };
+        let boundary: Vec<Id> = panel.corners.iter().filter_map(|(point, below)| node(&mut model, point, (storey as i64).saturating_sub(*below)).map(|at| model.nodes[at].id)).collect();
         if boundary.len() != panel.corners.len() {
             continue;
         }
@@ -400,7 +404,7 @@ pub fn read(text: &str, file: &str) -> Result<AnalysisModel, String> {
     // restraints of a point on a storey
     for l in lines("POINT ASSIGNS") {
         let (Some(point), Some(storey), Some(held)) = (l.at(1), l.at(2).and_then(|s| storey_at.get(s).copied()), l.name("RESTRAINT")) else { continue };
-        let Some(id) = node(&mut model, point, storey as i64) else { continue };
+        let Some(at) = node(&mut model, point, storey as i64) else { continue };
         let mut dofs = dofs_all(Dof::Free);
         for (k, key) in ["UX", "UY", "UZ", "RX", "RY", "RZ"].iter().enumerate() {
             if held.split_whitespace().any(|w| w.eq_ignore_ascii_case(key)) {
@@ -411,9 +415,7 @@ pub fn read(text: &str, file: &str) -> Result<AnalysisModel, String> {
             continue;
         }
         let preset = support::classify(&dofs, Dimension::Space3d);
-        if let Some(n) = model.nodes.iter_mut().find(|n| n.id == id) {
-            n.support = Some(Support { dofs, frame: DofFrame::Global, named: None, preset });
-        }
+        model.nodes[at].support = Some(Support { dofs, frame: DofFrame::Global, named: None, preset });
     }
 
     // load patterns are the load cases here; a case of the file that runs one pattern goes by
@@ -421,6 +423,9 @@ pub fn read(text: &str, file: &str) -> Result<AnalysisModel, String> {
     for l in lines("LOAD PATTERNS") {
         let Some(name) = l.name("LOADPATTERN") else { continue };
         let id = names.id(IdKind::LoadCase, &format!("pattern {name}"));
+        if model.load_cases.iter().any(|c| c.id == id) {
+            continue;
+        }
         let kind = l.name("TYPE").unwrap_or_default().to_string();
         let own = l.number("SELFWEIGHT").filter(|f| *f != 0.0);
         model.load_cases.push(LoadCase {
@@ -471,7 +476,7 @@ pub fn read(text: &str, file: &str) -> Result<AnalysisModel, String> {
     };
     for l in lines("POINT OBJECT LOADS") {
         let (Some(point), Some(storey), Some(case)) = (l.at(1), l.at(2).and_then(|s| storey_at.get(s).copied()), l.name("LC").and_then(|c| case_of(&names, c))) else { continue };
-        let Some(at) = node(&mut model, point, storey as i64) else { continue };
+        let Some(at) = node(&mut model, point, storey as i64).map(|at| model.nodes[at].id) else { continue };
         let v = |a: &str, b: &str, c: &str, unit: f64| DVec3::new(l.number(a).unwrap_or(0.0), l.number(b).unwrap_or(0.0), l.number(c).unwrap_or(0.0)) * unit;
         act(&mut model, case, Target::Node(at), LoadFrame::Global, Load::NodalForce { f: v("FX", "FY", "FZ", force), m: v("MX", "MY", "MZ", force * length) });
     }
@@ -545,10 +550,10 @@ pub fn read(text: &str, file: &str) -> Result<AnalysisModel, String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
-    const FRAME: &str = r#"$ File saved frame.e2k
+    pub(in crate::loaders) const FRAME: &str = r#"$ File saved frame.e2k
 $ PROGRAM INFORMATION
   PROGRAM  "Analysis"  VERSION "1.0"
 $ CONTROLS
@@ -635,6 +640,17 @@ $ END OF MODEL FILE
         let uls = &m.combinations[0];
         assert_eq!((uls.name.as_str(), uls.terms.iter().map(|t| t.1).collect::<Vec<_>>()), ("ULS", vec![1.2, 1.5]));
         assert!(matches!(m.combinations[1].terms[..], [(LoadRef::Combination(id), 1.0)] if id == uls.id));
+    }
+
+    #[test]
+    fn a_member_said_twice_is_one_and_odd_releases_are_passed_over() {
+        let twice = FRAME.replace("$ LOAD PATTERNS", "$ LINE ASSIGNS\n  LINEASSIGN  \"C1\"  \"Floor\"  SECTION \"Col\"\n  LINEASSIGN  \"B1\"  \"Roof\"  RELEASE \"M3é é M3J\"\n$ LOAD PATTERNS");
+        let m = read(&twice, "frame.e2k").unwrap();
+        assert_eq!(m.members.len(), 5);
+        let mut ids: Vec<Id> = m.members.iter().map(|x| x.id).collect();
+        ids.dedup();
+        assert_eq!(ids.len(), 5);
+        assert!(m.members[4].releases[0].is_none() && m.members[4].releases[1].as_ref().is_some_and(|h| h.dofs[4] == Dof::Free));
     }
 
     #[test]

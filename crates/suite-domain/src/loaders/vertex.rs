@@ -165,13 +165,13 @@ fn decode(buf: &[u8]) -> Result<Loaded, String> {
         let vertices = l["vertices"].as_u64().ok_or_else(bad)? as usize;
         let indices = l["indices"].as_u64().ok_or_else(bad)? as usize;
         let color = l["color"].as_array().map(|c| [0, 1, 2].map(|i| c.get(i).and_then(|v| v.as_f64()).unwrap_or(0.7) as f32)).unwrap_or(super::DEFAULT_COLOR);
-        let positions = floats(take(vertices * 12)?);
-        let normals = floats(take(vertices * 12)?);
+        let positions = floats(take(vertices.saturating_mul(12))?);
+        let normals = floats(take(vertices.saturating_mul(12))?);
         let colors = match l["colors"].as_bool() {
             Some(true) => Some(take(vertices * 4)?.chunks_exact(4).map(|c| [c[0], c[1], c[2], c[3]]).collect()),
             _ => None,
         };
-        let indices: Vec<u32> = take(indices * 4)?.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+        let indices: Vec<u32> = take(indices.saturating_mul(4))?.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
         if indices.iter().any(|&i| i as usize >= vertices) {
             return Err(bad());
         }

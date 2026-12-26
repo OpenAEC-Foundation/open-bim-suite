@@ -14,6 +14,7 @@
 //! IFC files are STEP files too: the IFC loader keeps `.ifc`; a `.stp` whose `FILE_SCHEMA` names
 //! IFC is refused with a hint.
 
+use super::bounds::{self, Placed};
 use super::{Loaded, Loader, Phase, Progress, Source, DEFAULT_COLOR};
 use crate::model::{Layer, ProjectData};
 use cadmpeg_codec_step::StepCodec;
@@ -22,7 +23,6 @@ use cadmpeg_ir::{CadIr, Codec, DecodeOptions};
 use cadmpeg_tessellate::{Options, Tessellator};
 use glam::{DMat3, DMat4, DVec3};
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::io::Read as _;
 
 pub struct StepLoader;
 
@@ -43,9 +43,7 @@ impl Loader for StepLoader {
         progress.set(Phase::Read);
         let data = source.read()?;
         let data = if data.starts_with(&[0x1f, 0x8b]) {
-            let mut out = Vec::new();
-            flate2::read::MultiGzDecoder::new(&data[..]).read_to_end(&mut out).map_err(|e| format!("STEP: cannot unpack the gzip file: {e}"))?;
-            std::borrow::Cow::Owned(out)
+            std::borrow::Cow::Owned(bounds::unpack(flate2::read::MultiGzDecoder::new(&data[..]), data.len() as u64, "STEP")?)
         } else {
             data
         };
@@ -136,10 +134,12 @@ fn matrix(t: &cadmpeg_ir::transform::Transform) -> DMat4 {
 }
 
 struct Scene<'ir> {
-    ir: &'ir CadIr,
     tessellator: Tessellator<'ir>,
     /// The faces of each body.
     faces: HashMap<&'ir BodyId, Vec<&'ir cadmpeg_ir::topology::Face>>,
+    /// The tessellations of each body.
+    tessellations: HashMap<&'ir BodyId, Vec<&'ir cadmpeg_ir::tessellation::Tessellation>>,
+    placed: Placed,
     face_colors: HashMap<&'ir FaceId, [u8; 4]>,
     body_colors: HashMap<&'ir BodyId, [u8; 4]>,
     body_layers: HashMap<&'ir BodyId, &'ir str>,
@@ -175,7 +175,7 @@ impl<'ir> Scene<'ir> {
             }
         }
         if mesh.indices.is_empty() {
-            for tessellation in self.ir.model.tessellations.iter().filter(|t| t.body.as_ref() == Some(body)) {
+            for tessellation in self.tessellations.get(body).into_iter().flatten() {
                 push_tessellation(&mut mesh, tessellation, base);
             }
         }
@@ -186,7 +186,7 @@ impl<'ir> Scene<'ir> {
 
     /// Adds a mesh placed by `world` (millimetres) to the layer as part of element `id`.
     fn emit(&mut self, layer_name: &str, mesh: &Mesh, world: DMat4, id: u64, props: &str) {
-        if mesh.indices.is_empty() {
+        if mesh.indices.is_empty() || !self.placed.triangles(mesh.indices.len() / 3) {
             return;
         }
         let layer = self.layers.entry(layer_name.to_string()).or_insert_with(|| Layer {
@@ -290,8 +290,16 @@ fn convert(ir: &CadIr, header: &Header) -> Result<Loaded, String> {
     // A face whose normals jump (a degree-1 NURBS) never meets the angle limit and refines up to
     // the vertex cap: a low cap keeps such faces from taking seconds each.
     let options = Options { chord: (size * 1e-3).clamp(0.01, 10.0), angle: 0.35, max_vertices: 10_000, ..Options::default() };
+    let mut tessellations: HashMap<&BodyId, Vec<_>> = HashMap::new();
+    for t in &model.tessellations {
+        if let Some(body) = &t.body {
+            tessellations.entry(body).or_default().push(t);
+        }
+    }
+    let bodies: HashMap<&BodyId, _> = model.bodies.iter().map(|b| (&b.id, b)).collect();
     let mut scene = Scene {
-        ir,
+        tessellations,
+        placed: Placed::default(),
         tessellator: Tessellator::new(ir, options),
         faces,
         face_colors,
@@ -352,7 +360,7 @@ fn convert(ir: &CadIr, header: &Header) -> Result<Loaded, String> {
             props.insert("Assembly path".into(), here.clone().into());
             for body_id in &definition.bodies {
                 placed_bodies.insert(body_id);
-                let Some(body) = model.bodies.iter().find(|b| &b.id == body_id) else { continue };
+                let Some(body) = bodies.get(body_id) else { continue };
                 if body.visible == Some(false) {
                     continue;
                 }
@@ -397,6 +405,9 @@ fn convert(ir: &CadIr, header: &Header) -> Result<Loaded, String> {
         scene.emit("Tessellations", &mesh, DMat4::IDENTITY, id, &props);
     }
 
+    if scene.placed.too_many() {
+        return Err(Placed::refusal("STEP"));
+    }
     let mut layers: Vec<Layer> = scene.layers.into_values().collect();
     for layer in &mut layers {
         // one colour for the whole layer: no vertex colours
@@ -423,7 +434,7 @@ fn convert(ir: &CadIr, header: &Header) -> Result<Loaded, String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use std::sync::Arc;
 
@@ -627,7 +638,7 @@ mod tests {
 
     const AP214: &str = "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }";
 
-    fn block() -> String {
+    pub(in crate::loaders) fn block() -> String {
         let mut s = Step::new();
         let solid = s.block([100.0, 50.0, 20.0]);
         s.part("Block", &[solid], "ADVANCED_BREP_SHAPE_REPRESENTATION");

@@ -1,6 +1,6 @@
 //! Object File Format (.off), as Geomview, CGAL, MeshLab and the shape benchmarks write it: ASCII
 //! `OFF` with its variants `COFF` (vertex colours), `NOFF` (normals), `STOFF` (texture
-//! coordinates) and per-face colours. One layer, flat shaded, polygons fan triangulated; kept
+//! coordinates) and per-face colours. One layer, flat shaded, polygons triangulated; kept
 //! as it is (no axis or unit change). Binary OFF and the 4D variants are not read.
 
 use super::{Loader, Source, DEFAULT_COLOR};
@@ -57,7 +57,8 @@ fn read(text: &str) -> Result<Layer, String> {
     // vertex line: x y z [nx ny nz] [r g b a] [s t]
     let normal_values = if prefix.contains('N') { 3 } else { 0 };
     let vertex_colors = prefix.contains('C');
-    let mut points = Vec::with_capacity(vertex_count.min(1 << 24));
+    // (a vertex takes a line: the count a file claims is no promise)
+    let mut points = Vec::with_capacity(vertex_count.min(text.len() / 6));
     let mut point_colors = Vec::new();
     for _ in 0..vertex_count {
         let v: Vec<&str> = lines.next().ok_or("OFF: fewer vertices than its count")?.split_whitespace().collect();
@@ -80,7 +81,7 @@ fn read(text: &str) -> Result<Layer, String> {
         let Some(line) = lines.next() else { break };
         let f: Vec<&str> = line.split_whitespace().collect();
         let n = f.first().and_then(|n| n.parse::<usize>().ok()).ok_or("OFF: bad face line")?;
-        let Some(corners) = f.get(1..1 + n).map(|c| c.iter().filter_map(|i| i.parse::<usize>().ok()).collect::<Vec<_>>()) else { continue };
+        let Some(corners) = f[1..].get(..n).map(|c| c.iter().filter_map(|i| i.parse::<usize>().ok()).collect::<Vec<_>>()) else { continue };
         if corners.len() < 3 || corners.iter().any(|&i| i >= points.len()) {
             continue;
         }
@@ -93,8 +94,8 @@ fn read(text: &str) -> Result<Layer, String> {
             normal += Vec3::new((a.y - b.y) * (a.z + b.z), (a.z - b.z) * (a.x + b.x), (a.x - b.x) * (a.y + b.y));
         }
         let normal = normal.normalize_or_zero();
-        for k in 1..p.len() - 1 {
-            for i in [0, k, k + 1] {
+        for t in super::polygon::triangles(&p.iter().map(|p| p.as_dvec3()).collect::<Vec<_>>()) {
+            for i in t {
                 let c = face_color.or_else(|| point_colors.get(corners[i]).copied().flatten());
                 any_color |= c.is_some();
                 colors.push(c.unwrap_or(default));

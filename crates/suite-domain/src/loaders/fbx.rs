@@ -4,15 +4,15 @@
 //! model with a mesh is a pickable element with its name and user properties, placed with its
 //! parents and its full transform (Lcl translation/rotation/scaling with the rotation order,
 //! pre/post rotation, pivots and offsets, geometric transform); one layer per material, in its
-//! diffuse colour. Polygons are fan triangulated; normals of the file are kept, else flat
+//! diffuse colour. Polygons are triangulated; normals of the file are kept, else flat
 //! shaded. Units and axes from `GlobalSettings`; converted to metres, Z up. Textures, NURBS,
 //! lines, cameras, lights, animations, skinning and blend shapes are not read.
 
+use super::bounds::{self, Placed};
 use super::{Loader, Source, DEFAULT_COLOR};
 use crate::model::Layer;
 use glam::{DMat3, DMat4, DVec3};
 use std::collections::{BTreeMap, HashMap};
-use std::io::Read;
 
 pub struct FbxLoader;
 
@@ -28,8 +28,7 @@ impl Loader for FbxLoader {
     fn load(&self, source: &Source) -> Result<Vec<Layer>, String> {
         let data = source.read()?;
         let nodes = if data.starts_with(b"Kaydara FBX Binary") { parse_binary(&data)? } else { parse_ascii(&data)? };
-        let scene = Scene::new(&nodes)?;
-        Ok(scene.layers())
+        Scene::new(&nodes)?.layers()
     }
 }
 
@@ -95,6 +94,15 @@ impl Node {
             }
         }
         out
+    }
+
+    /// How many numbers the node has.
+    fn count(&self) -> usize {
+        self.props.iter().map(|p| match p {
+            Prop::Floats(v) => v.len(),
+            Prop::Ints(v) => v.len(),
+            _ => 1,
+        }).sum()
     }
 
     fn ints(&self) -> Vec<i64> {
@@ -186,7 +194,7 @@ impl Reader<'_> {
     /// A record header field: u32, or u64 in 7.5 and later.
     fn offset(&mut self) -> Result<usize, String> {
         if self.wide {
-            Ok(u64::from_le_bytes(self.bytes(8)?.try_into().unwrap()) as usize)
+            usize::try_from(u64::from_le_bytes(self.bytes(8)?.try_into().unwrap())).map_err(|_| "FBX: broken node record".to_string())
         } else {
             Ok(self.u32()? as usize)
         }
@@ -208,7 +216,8 @@ impl Reader<'_> {
             if record_end == 0 {
                 break;
             }
-            if record_end <= start || record_end > self.data.len() {
+            // (a record that ran on past its list would have what follows read again and again)
+            if record_end <= start || record_end > end {
                 return Err(format!("FBX: broken node record at byte {start}"));
             }
             let name = String::from_utf8_lossy(self.bytes(name_length)?).into_owned();
@@ -257,9 +266,7 @@ impl Reader<'_> {
                 };
                 let wanted = count.checked_mul(size).ok_or("FBX: array too large")?;
                 let raw: std::borrow::Cow<[u8]> = if encoding == 1 {
-                    let mut out = Vec::with_capacity(wanted.min(1 << 30));
-                    flate2::read::ZlibDecoder::new(packed).take(wanted as u64).read_to_end(&mut out).map_err(|e| format!("FBX: compressed array: {e}"))?;
-                    out.into()
+                    bounds::unpack_at_most(flate2::read::ZlibDecoder::new(packed), packed.len() as u64, wanted as u64, "FBX: compressed array")?.into()
                 } else {
                     packed.into()
                 };
@@ -489,9 +496,10 @@ impl<'a> Scene<'a> {
         m
     }
 
-    fn layers(&self) -> Vec<Layer> {
+    fn layers(&self) -> Result<Vec<Layer>, String> {
         let mut out = Output::default();
         let mut memo = HashMap::new();
+        let mut placed = Placed::default();
         let mut next_id = 1;
         for id in &self.order {
             let object = &self.objects[id];
@@ -506,7 +514,7 @@ impl<'a> Scene<'a> {
             if meshes.is_empty() {
                 continue;
             }
-            let materials: Vec<(String, [f32; 3])> = self.connected(id, "Material").map(|(_, m)| (m.name.clone(), diffuse(m.node))).collect();
+            let materials: Vec<(String, [f32; 3], f32)> = self.connected(id, "Material").map(|(_, m)| (m.name.clone(), diffuse(m.node), opacity(m.node))).collect();
             let world = self.world(id, &mut memo, 0) * geometric_transform(object.node);
             let element = next_id;
             next_id += 1;
@@ -519,10 +527,14 @@ impl<'a> Scene<'a> {
             let props = serde_json::Value::Object(props).to_string();
             let mut written = false;
             for mesh in meshes {
+                // (models may share a mesh)
+                if !placed.triangles(mesh.child("PolygonVertexIndex").map_or(0, Node::count)) {
+                    return Err(Placed::refusal("FBX"));
+                }
                 written |= out.mesh(mesh, world, &materials, element, (!written).then_some(&props));
             }
         }
-        out.layers.into_values().collect()
+        Ok(out.layers.into_values().collect())
     }
 }
 
@@ -596,6 +608,15 @@ fn diffuse(material: &Node) -> [f32; 3] {
         .unwrap_or(DEFAULT_COLOR)
 }
 
+/// How opaque a material is (0..1): `TransparencyFactor` says how much it lets through; a factor
+/// of nothing or everything says nothing (it goes with a colour some programs leave out), and
+/// `Opacity` does.
+fn opacity(material: &Node) -> f32 {
+    let between = |v: f64| Some(v).filter(|v| *v > 0.0 && *v < 1.0);
+    let factor = material.property_f64("TransparencyFactor").and_then(|f| between(1.0 - f));
+    factor.or_else(|| material.property_f64("Opacity").and_then(between)).unwrap_or(1.0) as f32
+}
+
 /// User-defined properties of a model (flag `U`), as text.
 fn user_properties(node: &Node) -> Vec<(String, serde_json::Value)> {
     let Some(block) = node.child("Properties70") else { return Vec::new() };
@@ -650,6 +671,12 @@ impl LayerElement {
     }
 }
 
+/// The three numbers at place `k` of a list of triples.
+fn triple(values: &[f64], k: usize) -> Option<&[f64]> {
+    let at = k.checked_mul(3)?;
+    values.get(at..at.checked_add(3)?)
+}
+
 #[derive(Default)]
 struct Output {
     /// Layers by material name.
@@ -658,7 +685,7 @@ struct Output {
 
 impl Output {
     /// Adds the polygons of a mesh, grouped by material; true when anything was drawn.
-    fn mesh(&mut self, mesh: &Node, world: DMat4, materials: &[(String, [f32; 3])], id: u64, props: Option<&String>) -> bool {
+    fn mesh(&mut self, mesh: &Node, world: DMat4, materials: &[(String, [f32; 3], f32)], id: u64, props: Option<&String>) -> bool {
         let vertices = mesh.child("Vertices").map(Node::floats).unwrap_or_default();
         let corners = mesh.child("PolygonVertexIndex").map(Node::ints).unwrap_or_default();
         let normals = LayerElement::read(mesh, "LayerElementNormal", "Normals", "NormalsIndex")
@@ -668,10 +695,11 @@ impl Output {
         let mirrored = world.determinant() < 0.0;
         // polygons (first corner, corner count) per material index
         let mut polygons: BTreeMap<usize, Vec<(usize, usize, usize)>> = BTreeMap::new();
-        let mut start = 0;
+        let (mut start, mut count) = (0, 0);
         for (k, &c) in corners.iter().enumerate() {
             if c < 0 {
-                let polygon = polygons.values().map(Vec::len).sum::<usize>();
+                let polygon = count;
+                count += 1;
                 let m = match &material {
                     Some((mapping, values)) if mapping == "ByPolygon" => values.get(polygon).copied().unwrap_or(0),
                     Some((_, values)) => values.first().copied().unwrap_or(0),
@@ -682,13 +710,13 @@ impl Output {
             }
         }
         let point = |c: i64| -> Option<DVec3> {
-            let v = if c < 0 { !c } else { c } as usize;
-            Some(DVec3::new(*vertices.get(3 * v)?, *vertices.get(3 * v + 1)?, *vertices.get(3 * v + 2)?))
+            let v = triple(&vertices, if c < 0 { !c } else { c } as usize)?;
+            Some(DVec3::from_slice(v))
         };
         let mut drawn = false;
         let mut props = props;
         for (m, list) in polygons {
-            let (name, color) = materials.get(m).cloned().unwrap_or_else(|| ("Default".into(), DEFAULT_COLOR));
+            let (name, color, opacity) = materials.get(m).cloned().unwrap_or_else(|| ("Default".into(), DEFAULT_COLOR, 1.0));
             let layer = self.layers.entry(name.clone()).or_insert_with(|| Layer { name, color, ..Layer::default() });
             let first = layer.indices.len() as u32;
             for (polygon, start, count) in list {
@@ -709,18 +737,21 @@ impl Output {
                     let vertex = if corners[k] < 0 { !corners[k] } else { corners[k] } as usize;
                     let n = normals
                         .as_ref()
-                        .and_then(|e| e.slot(k, polygon, vertex))
-                        .and_then(|s| Some(DVec3::new(*normals.as_ref()?.values.get(3 * s)?, *normals.as_ref()?.values.get(3 * s + 1)?, *normals.as_ref()?.values.get(3 * s + 2)?)))
-                        .map(|n| (normal_matrix * n).normalize_or_zero())
+                        .and_then(|e| triple(&e.values, e.slot(k, polygon, vertex)?))
+                        .map(|n| (normal_matrix * DVec3::from_slice(n)).normalize_or_zero())
                         .filter(|n| *n != DVec3::ZERO)
                         .unwrap_or(flat);
                     layer.positions.extend(p.to_array().map(|v| v as f32));
                     layer.normals.extend(n.to_array().map(|v| v as f32));
                 }
-                for i in 1..count as u32 - 1 {
-                    let (b, c) = if mirrored { (i + 1, i) } else { (i, i + 1) };
-                    layer.indices.extend([base, base + b, base + c]);
+                for [a, b, c] in super::polygon::triangles(&points) {
+                    let (b, c) = if mirrored { (c, b) } else { (b, c) };
+                    layer.indices.extend([a, b, c].map(|k| base + k as u32));
                 }
+            }
+            if opacity < 1.0 || layer.colors.is_some() {
+                let [r, g, b, a] = [color[0], color[1], color[2], opacity].map(|v| (v * 255.0).round() as u8);
+                layer.colors.get_or_insert_default().resize(layer.positions.len() / 3, [r, g, b, a]);
             }
             let count = layer.indices.len() as u32 - first;
             if count > 0 {
@@ -736,14 +767,14 @@ impl Output {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use std::io::Write;
     use std::sync::Arc;
 
     /// A unit quad (cm, Y up) in a model moved 100 cm along x, under a parent rotated 90° about
     /// y; one red material; a second model instances the same geometry, without material.
-    const ASCII: &str = r#"; FBX 7.4.0 project file
+    pub(in crate::loaders) const ASCII: &str = r#"; FBX 7.4.0 project file
 FBXHeaderExtension:  {
 	FBXHeaderVersion: 1003
 }
