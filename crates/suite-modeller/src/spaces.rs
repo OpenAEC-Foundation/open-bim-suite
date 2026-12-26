@@ -14,6 +14,7 @@
 //!   between the ends of two walls closes the gap between them. A room open on one side is none.
 
 use crate::app::App;
+use crate::document::LabelField;
 use crate::labels::LabelsExt;
 use crate::structure::StructureExt2;
 use bim_core::element::PlanarForm;
@@ -46,6 +47,40 @@ pub struct Space {
     pub area: f64,
     /// The height of its floor (scene coordinates).
     pub z: f64,
+}
+
+impl Space {
+    /// The middle of its corners; of a room with a corner in it that lies outside, a point inside.
+    pub fn middle(&self) -> DVec2 {
+        let mean = self.outline.iter().sum::<DVec2>() / self.outline.len().max(1) as f64;
+        if inside(&self.outline, mean) { mean } else { within(&self.outline) }
+    }
+
+    /// Whether it stands on the level at path `level`.
+    pub fn on(&self, level: &str) -> bool {
+        self.level.as_deref().is_none_or(|l| l == level)
+    }
+
+    /// What `field` says of it (`level`: the name of its level).
+    pub fn says(&self, field: LabelField, level: Option<&str>) -> Option<String> {
+        match field {
+            LabelField::Name => Some(self.name.clone()),
+            LabelField::Area => Some(format!("{:.2} m²", self.area)),
+            LabelField::Class => Some("IfcSpace".into()),
+            LabelField::Level => level.map(str::to_string),
+            LabelField::Text(text) => Some(text),
+            _ => None,
+        }
+    }
+}
+
+/// What a plan calls the text of each of its `spaces` to keep where that was dragged: its name,
+/// and of the rooms that share one the second and those after it a number too.
+fn tag_keys(spaces: &[&Space]) -> Vec<String> {
+    spaces.iter().enumerate().map(|(k, s)| match spaces[..k].iter().filter(|o| o.name == s.name).count() {
+        0 => format!("space.{}", s.name),
+        n => format!("space.{}#{}", s.name, n + 1),
+    }).collect()
 }
 
 pub use crate::app::kinds::modeller::spaces::Room;
@@ -491,13 +526,20 @@ pub impl App {
 
     /// Gives space `k` a name of its own; an empty one gives it its number back.
     fn name_space(&mut self, k: usize, name: &str) {
-        let Some(space) = self.spaces().into_iter().nth(k) else { return };
+        let before = self.spaces();
+        let Some(space) = before.get(k) else { return };
         let name = name.trim();
         let rooms = &mut self.modeller.rooms;
         rooms.retain(|r| !(r.level == space.level && inside(&space.outline, DVec2::from_array(r.at))));
         if !name.is_empty() {
             rooms.push(Room { level: space.level.clone(), at: within(&space.outline).to_array(), name: name.to_string() });
         }
+        // where its text was dragged on a plan goes with the name
+        let after = self.spaces();
+        self.document.rename_plan_tags(|plan| {
+            let keys = |all: &[Space]| tag_keys(&all.iter().filter(|s| s.on(&plan.level)).collect::<Vec<_>>());
+            keys(&before).into_iter().zip(keys(&after)).collect()
+        });
         self.show_modelled();
     }
 
@@ -807,12 +849,17 @@ pub impl App {
             let mut notes = Vec::new();
             // (a plan with the spaces off says no names of them either)
             let named = plan.layers.get("IfcSpace") != Some(&false);
-            for s in spaces.iter().filter(|s| named && on(&s.level)) {
-                let middle = s.outline.iter().sum::<DVec2>() / s.outline.len() as f64;
+            let here: Vec<&Space> = spaces.iter().filter(|s| s.on(&own_level)).collect();
+            for (s, key) in here.iter().zip(tag_keys(&here)).filter(|_| named) {
+                // (one with a label of its own here says itself by that)
+                if plan.labels.iter().any(|l| l.room.is_some_and(|at| inside(&s.outline, at.into()))) {
+                    continue;
+                }
+                let middle = s.middle();
                 let note = |text: String, down: f64| Note { at: [middle.x, middle.y - down], text, size: NOTE_HEIGHT, align: Align::Center, angle: 0.0, face: crate::typeface::Face::default(), level: false, ty: None, rule: None };
                 // (dragged on this plan: the two keep together)
                 for mut said in [note(s.name.clone(), 0.0), note(format!("{:.2} m²", s.area), line)] {
-                    super::pile_symbols::bind_offset(plan, &mut said, notes.len(), format!("space.{}", s.name));
+                    super::pile_symbols::bind_offset(plan, &mut said, notes.len(), key.clone());
                     notes.push(said);
                 }
             }
@@ -860,8 +907,7 @@ pub impl App {
             .into_iter()
             .filter(|s| s.level.is_none() || s.level == level)
             .map(|s| {
-                let middle = s.outline.iter().sum::<DVec2>() / s.outline.len() as f64;
-                (middle.extend(s.z).as_vec3(), format!("{}\n{:.2} m²", s.name, s.area))
+                (s.middle().extend(s.z).as_vec3(), format!("{}\n{:.2} m²", s.name, s.area))
             })
             .collect();
         (!labels.is_empty()).then(|| SpaceLabels { labels, view_proj: self.camera.view_proj(self.aspect()) * self.model_matrix(), ink })
