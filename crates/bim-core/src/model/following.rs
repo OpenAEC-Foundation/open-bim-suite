@@ -49,7 +49,6 @@ impl Model {
             let Some(link) = self.get(*copy).and_then(|e| e.pile_data()?.zone) else { continue };
             let Some((_, zone)) = copies.iter().find(|(from, _)| *from == link.zone) else { continue };
             let Some(mut pile) = self.get(*copy).cloned() else { continue };
-
             if let Some(link) = pile.kind_data.existing_pile_data_mut().and_then(|d| d.zone.as_mut()) {
                 link.zone = *zone;
             }

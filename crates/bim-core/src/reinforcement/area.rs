@@ -207,7 +207,6 @@ impl PlateBars<'_> {
                         }
                     }
                     for (from, to) in room {
-
                         for (a, b) in &own {
                             let (from, to) = (from.max(*a), to.min(*b));
                             if to - from >= SHORTEST {

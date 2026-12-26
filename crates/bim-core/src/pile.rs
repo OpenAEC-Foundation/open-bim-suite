@@ -401,7 +401,6 @@ mod tests {
 
     #[test]
     fn a_zone_is_a_slab_with_the_class_of_a_spatial_zone() {
-
         let mut m = Model::new(TileGrid::default());
         let z = zone(&mut m, DrivingZone { driving_level: Some(-0.5), tip_level: Some(-16.0), cone_resistance: Some("CPT-01".into()) });
         let e = m.get(z).unwrap();

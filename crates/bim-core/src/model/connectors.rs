@@ -55,7 +55,6 @@ impl Model {
     }
 
     /// What the connectors between precast slabs and walls take out of element `id`, a planar
-
     /// one or a system, in its tile's frame.
     pub(super) fn recesses(&self, element: &Element) -> Vec<Solid> {
         let offset = self.grid.offset(TileKey::default(), element.tile);

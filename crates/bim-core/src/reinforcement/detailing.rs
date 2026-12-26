@@ -536,7 +536,6 @@ impl BarRow {
             BarShape::Hoop(_) => Bent::straight(self.length, d),
             // (its legs run to the centre line of the other)
             BarShape::Hairpin(leg, apart) => Bent::u(leg + d / 2.0, apart + d, leg + d / 2.0, d),
-
             BarShape::Starter(up, into) => Bent::l(up + d / 2.0, into + d / 2.0, d),
         }
     }
@@ -560,7 +559,6 @@ impl BarRow {
     pub fn made_weight(&self, rules: &Detailing) -> f64 {
         self.pieces(rules).iter().map(|(piece, count)| piece.weight() * f64::from(*count)).sum()
     }
-
 }
 
 /// Straight runs of bars (each: how long, and how many beside each other) as the bars a schedule
@@ -718,7 +716,6 @@ mod tests {
 
     #[test]
     fn a_run_longer_than_the_stock_is_made_of_pieces_that_lap() {
-
         assert_eq!(pieces(8.0, 12.0, 0.6), [8.0]);
         // 30 m with laps of 0.6: 12 + 12 + 7.2, and laid they cover the 30 m
         let made = pieces(30.0, 12.0, 0.6);
@@ -770,7 +767,6 @@ mod tests {
 
     #[test]
     fn a_stirrup_is_a_round_rod_with_bent_corners() {
-
         // Ø8, 232 by 432 on its centre line, two chords a corner: twelve points round
         let line = stirrup_loop(0.232, 0.432, 0.008, 2).expect("a loop");
         assert_eq!(line.len(), 12);

@@ -907,13 +907,11 @@ mod tests {
             assert_eq!((found[0].at, found[0].head, found[0].tip), (head.truncate(), -1.0, -16.0));
             // three aside over fifteen down
             assert!((found[0].length - 234f64.sqrt()).abs() < 1e-9);
-
         }
     }
 
     #[test]
     fn piles_are_the_columns_under_their_level_numbered_row_by_row() {
-
         let piles = piles(&model(), "ground", 0.0, 0.0);
         let found: Vec<(u64, f64, f64)> = piles.iter().map(|p| (p.number, p.at.x, p.at.y)).collect();
         assert_eq!(found, [(1, 0.0, 5.0), (2, 6.0, 5.02), (3, 0.0, 0.0), (4, 6.0, 0.0)]);

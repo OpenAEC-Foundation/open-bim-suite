@@ -699,7 +699,6 @@ fn a_beam_that_gets_a_smaller_profile_keeps_a_connection_with_bolts_that_fit() {
 
 #[test]
 fn an_end_plate_goes_against_the_web_of_an_i_section_when_asked() {
-
     let (mut app, column, beam) = i_column_and_beam();
     app.select_modelled_all(&[column, beam]);
     let _ = app.update(Message::Connect(ConnectionKind::EndPlate(bim_core::join::EndPlate::default()), "End plate"));

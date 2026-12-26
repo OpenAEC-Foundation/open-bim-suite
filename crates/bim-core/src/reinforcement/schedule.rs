@@ -708,7 +708,6 @@ impl Reinforcement {
         let drawn: Vec<(f64, f64)> = all.iter().filter(|s| s.2.is_some()).map(|s| (s.0, s.1)).collect();
         all.retain(|(s, d, of)| of.is_some() || !drawn.iter().any(|(o, thick)| (s - o).abs() < (d + thick) / 2.0 - 1e-9));
         all
-
     }
 
     /// The bars drawn besides the usual ones along a member `length` long with section
@@ -879,7 +878,6 @@ impl Reinforcement {
                     if count == 0 {
                         continue;
                     }
-
                     if blocks.iter().any(|b| !positive((b.1 - b.0).min_element() - 2.0 * self.cover - diameter)) {
                         return Err(Refusal::BarsDoNotFit);
                     }

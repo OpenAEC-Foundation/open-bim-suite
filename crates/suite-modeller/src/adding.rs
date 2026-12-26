@@ -495,7 +495,6 @@ pub impl App {
         let word = if self.modeller.join_word.is_empty() { "Connection" } else { self.modeller.join_word };
         self.modeller.model.refit_connections(changed);
         let (added, _) = self.modeller.model.update_joins(word, Some(changed));
-
         for id in &added {
             self.fit_to_type(*id);
         }
