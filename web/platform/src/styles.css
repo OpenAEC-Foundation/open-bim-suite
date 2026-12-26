@@ -11,6 +11,7 @@ h3 { font-size: var(--oa-size-label); color: var(--theme-text-secondary); font-w
 /* the title bar: the app, the project, and who looks */
 .titlebar-app { font-weight: 600; color: var(--theme-accent-tint); }
 .titlebar-right { display: flex; align-items: center; gap: 6px; height: 100%; padding-right: 8px; z-index: 1; }
+.who button { margin-left: 8px; height: 22px; padding: 0 10px; border: 1px solid currentColor; border-radius: 999px; background: none; color: inherit; font: inherit; }
 .who select { height: 22px; padding: 0 4px; border: 1px solid var(--theme-border); border-radius: 3px; background: var(--theme-bg); color: var(--theme-text); }
 
 /* a switch with a tick in the ribbon */

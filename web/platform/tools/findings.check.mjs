@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readZip, writeBcf } from "../src/bcf.js";
 import { ofCheck, ofClashes } from "../src/findings.js";
 import { broughtIn, fromBcf, readIssues, replied, withIssues } from "../src/remarks.js";
-import { checkable, serverOf } from "../src/server.js";
+import { checkable, peopleOf, serverOf } from "../src/server.js";
 
 const today = "2026-12-26";
 const element = (id, globalId, name) => ({ id, globalId, name, type: "IfcBeam", min: [0, 0, 0], max: [2, 1, 1] });
@@ -59,4 +59,18 @@ assert.equal(await serverOf(project, ask(() => new Response("<html>", { headers:
 await serverOf(project, ask(() => Response.json({ id: "2" }, { status: 202 }))).start("2044 School/a.ifc");
 assert.deepEqual(asked.at(-1), ["POST", "/api/projects/2044%20School/checks", '{"model":"2044 School/a.ifc"}']);
 await assert.rejects(serverOf(project, ask(() => Response.json({ melding: "2 checks are running already", remedie: "Try again later." }, { status: 503 }))).start("a"), /running already Try again later/);
+
+// who is signed in: nobody where the server has no users, or is another kind of server
+const me = (answer) => peopleOf(async () => answer).me();
+assert.deepEqual(await me(Response.json({ name: "Ann", role: "link", rights: true })), { id: "me", name: "Ann", role: "bijdrager" });
+assert.equal(await me(Response.json({ name: "Me", role: "admin", rights: false })), null);
+assert.equal(await me(new Response("<html>", { headers: { "content-type": "text/html" } })), null);
+assert.equal(await me(new Response("", { status: 404 })), null);
+const sent = [];
+const people = peopleOf(async (url, o) => { sent.push([o.method, url, o.body]); return o.method === "DELETE" ? new Response(null, { status: 204 }) : Response.json({ key: "k", users: [{ name: "Ann", role: "view" }] }); });
+assert.equal(await people.add("Bo", "beheerder"), "k");
+await people.change("A/n", "kijker");
+await people.remove("Ann");
+assert.deepEqual(await people.list(), [{ id: "Ann", name: "Ann", role: "kijker" }]);
+assert.deepEqual(sent.slice(0, 3), [["POST", "/api/users", '{"name":"Bo","role":"admin"}'], ["PUT", "/api/users/A%2Fn", '{"role":"view"}'], ["DELETE", "/api/users/Ann", undefined]]);
 console.log("findings: ok");

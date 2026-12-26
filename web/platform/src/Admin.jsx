@@ -57,7 +57,7 @@ export default function Admin({ users, setUsers, current, onNote }) {
       <button className="add" onClick={() => setUsers((all) => [...all, { id: `u${Date.now()}`, name: "New user", role: "kijker" }])}>
         Add user
       </button>
-      <p className="lead small">Proof: the users are kept in this browser only. The link with the sign-in and the groups of the environment is not there yet.</p>
+      <p className="lead small">These users are a trial, kept in this browser only: this server has no users of its own, so the levels protect nothing.</p>
     </section>
   );
 }

@@ -7,7 +7,8 @@ import { projectKeeper } from "./keeper.js";
 import { conflictText } from "./merge.js";
 import { newHistory } from "./history.js";
 import { activeDraft, unsavedDrafts, useDrafts } from "./useDraft.jsx";
-import { serverOf } from "./server.js";
+import { peopleOf, serverOf } from "./server.js";
+import { werkplek } from "./werkplek.js";
 import Compare from "./Compare.jsx";
 import { apart, sideBySide } from "./compare.js";
 import Note from "./Note.jsx";
@@ -44,6 +45,7 @@ const Schedules = later("Schedules", () => import("./Schedules.jsx"));
 const Checking = later("Checks", () => import("./Checking.jsx"));
 const Ifcx = later("IFCX", () => import("./Ifcx.jsx"));
 const Admin = later("Admin", () => import("./Admin.jsx"));
+const ServerUsers = later("Admin", () => import("./ServerUsers.jsx"));
 const Extensions = later("Extensions", () => import("./extensions.jsx").then((m) => ({ default: m.Extensions })));
 const PdfStudio = later("Open PDF Studio", () => import("./PdfStudio.jsx"));
 const Analysis = later("Analysis", () => import("./Analysis.jsx"));
@@ -91,6 +93,12 @@ export default function App() {
   };
   const [users, setUsers] = useStored("obp.users.en", DEFAULT_USERS);
   const [userId, setUserId] = useStored("obp.user", DEFAULT_USERS[0].id);
+  // who is signed in, where the platform's server has users; the levels above are a trial then
+  const [me, setMe] = useState(null);
+  useEffect(() => {
+    if (!werkplek) peopleOf().me().then(setMe).catch(() => {});
+  }, []);
+  const signOut = () => leaving(() => peopleOf().signOut().then(() => window.location.reload()).catch((e) => setNote(`You could not be signed out: ${e.message ?? e}`)));
   const [parties, setParties] = useStored("obp.parties.en", {});
   const [views, setViews] = useStored("obp.views", {});
   const [groups, setGroups] = useStored("obp.groups", {});
@@ -106,7 +114,7 @@ export default function App() {
     // the 3D view takes the background of the theme
     viewer.current?.run("set_display", { theme }).catch(() => {});
   }, [theme]);
-  const user = users.find((u) => u.id === userId) ?? users[0];
+  const user = me ?? users.find((u) => u.id === userId) ?? users[0];
   const role = user?.role ?? "kijker";
   const contributes = atLeast(role, "bijdrager");
 
@@ -1119,15 +1127,22 @@ export default function App() {
               ))}
             </select>
           </label>
-          <label className="who" title={`${ROLES.find((r) => r.id === role)?.name}: the user of this proof`}>
-            <select value={user?.id} onChange={(e) => setUserId(e.target.value)} aria-label="User (proof)">
-              {users.map((u) => (
-                <option key={u.id} value={u.id}>
-                  {u.name}
-                </option>
-              ))}
-            </select>
-          </label>
+          {me ? (
+            <span className="who" title={ROLES.find((r) => r.id === role)?.may}>
+              {me.name} · {ROLES.find((r) => r.id === role)?.name}
+              <button onClick={signOut}>Sign out</button>
+            </span>
+          ) : (
+            <label className="who" title={`${ROLES.find((r) => r.id === role)?.name}: the user of this proof`}>
+              <select value={user?.id} onChange={(e) => setUserId(e.target.value)} aria-label="User (proof)">
+                {users.map((u) => (
+                  <option key={u.id} value={u.id}>
+                    {u.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
         </div>
       </div>
       <div className="workspace" ref={workspace}>
@@ -1232,7 +1247,7 @@ export default function App() {
             <Large icon="ifc.compare-files" label="Checks" title="The checks of the models: clashes and rules" on={page === "checking"} onClick={() => setPage("checking")} />
           </Group>
         )}
-        {page === "admin" && atLeast(role, "beheerder") && (
+        {page === "admin" && !me && atLeast(role, "beheerder") && (
           <Group name="Users">
             <Large icon="team.add" label="Add user" onClick={() => setUsers((all) => [...all, { id: `u${Date.now()}`, name: "New user", role: "kijker" }])} />
           </Group>
@@ -1650,7 +1665,8 @@ export default function App() {
         {project && schedulesOpened && <Schedules active={page === "schedules"} project={project} editable={contributes} keep={keep} run={run} ready={ready && !busy} shownModels={inViewer.filter((m) => m.visible !== false).map((m) => m.file).join("|")} onShow={() => setPage("model")} />}
         {page === "ifcx" && <Ifcx key={project?.id} project={project} versionShown={versionShown} shortName={shortName} />}
         {page === "checking" && <Checking project={project} role={role} checks={checks} setChecks={setChecks} partyOf={partyOf} run={run} ready={ready && !busy} keep={keep} user={user?.name ?? ""} showElements={showElements} onShow={() => setPage("model")} />}
-        {page === "admin" && atLeast(role, "beheerder") && <Admin users={users} setUsers={setUsers} current={user} onNote={setNote} />}
+        {page === "admin" && me && atLeast(role, "beheerder") && <ServerUsers me={me} onNote={setNote} />}
+        {page === "admin" && !me && atLeast(role, "beheerder") && <Admin users={users} setUsers={setUsers} current={user} onNote={setNote} />}
       </div>
       </RibbonTarget.Provider>
 
