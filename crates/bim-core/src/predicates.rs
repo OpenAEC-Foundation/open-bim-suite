@@ -116,6 +116,12 @@ impl Place for [f64; 2] {
     }
 }
 
+impl Place for (f32, f32) {
+    fn place(self) -> DVec3 {
+        DVec3::new(f64::from(self.0), f64::from(self.1), 0.0)
+    }
+}
+
 impl Place for [f32; 2] {
     fn place(self) -> DVec3 {
         DVec3::new(f64::from(self[0]), f64::from(self[1]), 0.0)

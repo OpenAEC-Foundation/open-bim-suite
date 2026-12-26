@@ -2,6 +2,7 @@
 //! drawing in the workspace: its lines, texts and dimensions at its scale. The wheel zooms, a
 //! drag pans, and a click picks what is under it: all that the same element of the file drew.
 
+use super::marks::near;
 use crate::app::{group_header, App, Message};
 use crate::document::Tick;
 use crate::model::{Draft, DraftKind};
@@ -151,13 +152,6 @@ impl Fit {
     fn point(&self, p: [f32; 2]) -> Point {
         Point::new(self.at.x + (p[0] - self.centre[0]) * self.scale, self.at.y - (p[1] - self.centre[1]) * self.scale)
     }
-}
-
-/// How far `pointer` is from the segment `a`–`b`.
-fn near(a: Point, b: Point, pointer: Point) -> f32 {
-    let (ab, ap) = (b - a, pointer - a);
-    let t = ((ap.x * ab.x + ap.y * ab.y) / (ab.x * ab.x + ab.y * ab.y).max(1e-6)).clamp(0.0, 1.0);
-    (a + ab * t).distance(pointer)
 }
 
 impl DraftDrawing {

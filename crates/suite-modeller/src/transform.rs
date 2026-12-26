@@ -1113,10 +1113,9 @@ pub impl App {
         self.align_lines()
             .into_iter()
             .filter_map(|(a, b)| {
-                let d = b - a;
-                let c = a + d * ((p.truncate() - a).dot(d) / d.length_squared()).clamp(0.0, 1.0);
+                let c = a + (b - a) * bim_core::predicates::along_segment(p.truncate(), a, b);
                 let s = self.on_screen(c.extend(p.z), width, height)?;
-                Some((a, d.try_normalize()?, (s.0 - x).hypot(s.1 - y)))
+                Some((a, (b - a).try_normalize()?, (s.0 - x).hypot(s.1 - y)))
             })
             .filter(|(_, _, off)| *off <= crate::SNAP_PIXELS)
             .min_by(|a, b| a.2.total_cmp(&b.2))

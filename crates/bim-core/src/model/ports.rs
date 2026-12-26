@@ -74,7 +74,7 @@ impl Model {
                 }
                 // one that runs on through the fitting, or ends in the middle of it
                 let Some((line, ends)) = runs.get(id) else { continue };
-                let at = line.start.lerp(line.end, crate::predicates::along_segment(node, line.start, line.end));
+                let at = line.start + (line.end - line.start) * crate::predicates::along_segment(node, line.start, line.end);
                 let of_run = ServicePort { at, ..all.ports[ends[0]] };
                 let end = [(line.start, ends[0]), (line.end, ends[1])].into_iter().find(|(p, port)| p.distance(at) < TOUCH && !taken.contains(port));
                 let run_port = end.map_or_else(|| all.port(of_run), |(_, port)| port);

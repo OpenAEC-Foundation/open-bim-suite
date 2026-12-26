@@ -193,8 +193,7 @@ pub impl Segment {
     /// How far along it (0 to 1) its point nearest `p` lies.
     fn along(&self, p: DVec2) -> f64 {
         let Some((centre, _, start, turn)) = arc_of(self.a, self.b, self.bulge) else {
-            let r = self.b - self.a;
-            return ((p - self.a).dot(r) / r.length_squared().max(1e-300)).clamp(0.0, 1.0);
+            return bim_core::predicates::along_segment(p, self.a, self.b);
         };
         let q = p - centre;
         let angle = q.y.atan2(q.x);

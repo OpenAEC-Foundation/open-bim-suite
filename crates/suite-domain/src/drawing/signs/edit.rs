@@ -3,6 +3,7 @@
 //! presentation: the model and the other views stay as they are.
 
 use super::*;
+use bim_core::predicates::{even_odd, to_segment};
 
 /// Something of a sign that is typed in the right pane.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -126,21 +127,16 @@ pub fn reshaped(sign: &Value, k: usize, by: [f64; 2]) -> Value {
 /// over the area goes before it.
 pub fn distance(ops: &[Op], q: [f64; 2], reach: f64) -> Option<f64> {
     let q = DVec2::from(q);
-    let to_line = |a: DVec2, b: DVec2| {
-        let ab = b - a;
-        let t = ((q - a).dot(ab) / ab.length_squared().max(1e-18)).clamp(0.0, 1.0);
-        q.distance(a + ab * t)
-    };
     ops.iter()
         .filter_map(|op| match op {
-            Op::Line(a, b, ..) => Some(to_line(DVec2::from(*a), DVec2::from(*b))),
+            Op::Line(a, b, ..) => Some(to_segment(q, *a, *b)),
             Op::Area(points, _) => {
                 let round: Vec<DVec2> = points.iter().map(|p| DVec2::from(*p)).collect();
                 let (lo, hi) = round.iter().fold((DVec2::MAX, DVec2::MIN), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
-                if bim_core::predicates::even_odd(points, q) {
+                if even_odd(points, q) {
                     return Some(if (hi - lo).max_element() <= 6.0 * reach { 0.0 } else { reach });
                 }
-                round.iter().zip(round.iter().cycle().skip(1)).map(|(a, b)| to_line(*a, *b)).min_by(f64::total_cmp)
+                round.iter().zip(round.iter().cycle().skip(1)).map(|(a, b)| to_segment(q, *a, *b)).min_by(f64::total_cmp)
             }
             Op::Text(t) => {
                 let wide = em_width(&t.text, t.family.as_deref().unwrap_or(FAMILY), t.bold, t.italic) * t.height;

@@ -101,13 +101,6 @@ impl SnapKind {
     }
 }
 
-fn distance_to_segment(p: Vec2, a: Vec2, b: Vec2) -> f32 {
-    let d = b - a;
-    let len2 = d.length_squared();
-    let t = if len2 < 1e-12 { 0.0 } else { ((p - a).dot(d) / len2).clamp(0.0, 1.0) };
-    p.distance(a + d * t)
-}
-
 /// The point of segment a–b nearest to the ray `origin + t·dir`.
 fn nearest_to_ray(a: Vec3, b: Vec3, origin: Vec3, dir: Vec3) -> Vec3 {
     let (u, v, w) = ((b - a).as_dvec3(), dir.as_dvec3(), (a - origin).as_dvec3());
@@ -161,7 +154,7 @@ pub fn snap(
     for &(a, b) in near.flat_map(|(i, _)| &lines[i * LINE_BLOCK..((i + 1) * LINE_BLOCK).min(lines.len())]) {
         let (a, b) = (mm.transform_point3(a), mm.transform_point3(b));
         let Some((sa, sb)) = screen.segment(a, b) else { continue };
-        let d = distance_to_segment(cursor, sa, sb);
+        let d = bim_core::predicates::to_segment(cursor, sa, sb) as f32;
         if d > tolerance {
             continue;
         }

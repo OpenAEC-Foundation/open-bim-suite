@@ -107,11 +107,11 @@ pub impl App {
                 if range.is_some_and(|(low, high)| a.z.min(b.z) > high || top < low) {
                     return None;
                 }
-                let run = (*b - *a).truncate();
-                let t = (p - a.truncate()).dot(run) / run.length_squared();
-                let away = p.distance(a.truncate() + run * t.clamp(0.0, 1.0));
+                let (a, b) = (a.truncate(), b.truncate());
+                let away = bim_core::predicates::to_segment(p, a, b);
                 let half = half_width(&shape).unwrap_or(0.1);
-                (t.is_finite() && away <= half + reach).then_some((e.id, away))
+                // (one that stands upright has no line in a plan to trim to)
+                (a != b && away <= half + reach).then_some((e.id, away))
             })
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(id, _)| id)

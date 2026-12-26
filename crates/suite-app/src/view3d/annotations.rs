@@ -253,17 +253,14 @@ pub(crate) fn draw_padlock(frame: &mut Frame, at: Point, ink: Color, fill: Color
 /// clip depths `za` and `zb`; `wa` and `wb` in the world), when within [`PICK`] and `seen` keeps the
 /// world point of the line there.
 #[allow(clippy::too_many_arguments)]
-#[allow(clippy::too_many_arguments)]
 fn near_line(reach: f32, a: Point, za: f32, b: Point, zb: f32, wa: Vec3, wb: Vec3, cursor: Point, seen: &impl Fn(Vec3) -> bool) -> Option<f32> {
     // the nearest point of the line on screen, and that point on the line in the world (1/w goes
     // linearly over the screen)
-    let (dx, dy) = (b.x - a.x, b.y - a.y);
-    let length2 = dx * dx + dy * dy;
-    if length2 < 1.0 {
+    if a.distance(b) < 1.0 {
         return None;
     }
-    let s = (((cursor.x - a.x) * dx + (cursor.y - a.y) * dy) / length2).clamp(0.0, 1.0);
-    let d = Point::new(a.x + s * dx, a.y + s * dy).distance(cursor);
+    let s = bim_core::predicates::along_segment([cursor.x, cursor.y], [a.x, a.y], [b.x, b.y]) as f32;
+    let d = (a + (b - a) * s).distance(cursor);
     let t = (s / zb) / ((1.0 - s) / za + s / zb);
     (d <= reach && seen(wa.lerp(wb, t))).then_some(d)
 }

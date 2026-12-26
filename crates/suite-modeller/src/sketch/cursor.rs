@@ -218,14 +218,8 @@ pub impl App {
                 .flat_map(|(a, b, heights)| {
                     heights.into_iter().filter_map(move |z| {
                         let (sa, sb) = (self.on_screen(a.extend(z), width, height)?, self.on_screen(b.extend(z), width, height)?);
-                        let (dx, dy) = (sb.0 - sa.0, sb.1 - sa.1);
-                        let long = dx * dx + dy * dy;
-                        if long < 1e-6 {
-                            return None;
-                        }
-                        let t = (((x - sa.0) * dx + (y - sa.1) * dy) / long).clamp(0.0, 1.0);
-                        let off = (sa.0 + dx * t - x).hypot(sa.1 + dy * t - y);
-                        Some((super::super::snaps::on_whole_cm(a, b, a + (b - a) * t as f64, self.modeller.snaps.round), off))
+                        let (t, off) = super::super::snaps::along_on_screen((x, y), sa, sb)?;
+                        Some((super::super::snaps::on_whole_cm(a, b, a + (b - a) * t, self.modeller.snaps.round), off))
                     })
                 })
                 .filter(|(_, off)| *off <= REACH)
