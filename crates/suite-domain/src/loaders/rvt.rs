@@ -55,6 +55,11 @@ impl Loader for RvtLoader {
         }
         // the ways the file's browser orders its views, each view in the folders of the one shown
         let (orders, shown) = rvt_export::browser::organizations(&doc, &infos);
+        // the one the file is left in, when it says so (one without folders is not among them)
+        let shown = match super::rvt_browser::shown(&doc, path) {
+            Some(name) => orders.iter().position(|o| o.name == name),
+            None => shown,
+        };
         let mut orders: Vec<crate::model::ViewOrder> = orders.into_iter().map(|o| crate::model::ViewOrder { name: o.name, folders: o.folders }).collect();
         let (view_ids, mut views): (Vec<u64>, Vec<SavedView>) = saved_views(&infos).into_iter().unzip();
         let at: HashMap<u64, usize> = infos.iter().enumerate().map(|(k, v)| (v.id, k)).collect();
