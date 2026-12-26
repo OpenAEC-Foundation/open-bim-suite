@@ -18,3 +18,7 @@ pub struct Room {
     pub at: [f64; 2],
     pub name: String,
 }
+
+/// The regions the walls of a level close in: the level (none for the walls on no level), the
+/// height the first of its walls stands at, and the outlines.
+pub type Regions = (Option<String>, f64, Vec<Vec<DVec2>>);

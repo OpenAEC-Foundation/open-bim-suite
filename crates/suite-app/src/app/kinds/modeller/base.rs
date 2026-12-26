@@ -84,6 +84,9 @@ pub struct Modeller {
     /// The regions the walls of each level close in, as last found: the walls they were found
     /// for and the regions (see `spaces`).
     pub regions: std::cell::RefCell<Vec<(Vec<crate::app::kinds::modeller::spaces::Bound>, Vec<Vec<DVec2>>)>>,
+    /// Those of every level with the model they are of: while what closes a room in stays as it
+    /// is, they do too.
+    pub closed_in: std::cell::RefCell<Option<(bim_core::Model, Vec<crate::app::kinds::modeller::spaces::Regions>)>>,
     /// What was shown of the model the last time: a change makes only what it touches again.
     pub kept: Kept,
     /// The systems of the building services as they are now (see `Model::service_systems`):

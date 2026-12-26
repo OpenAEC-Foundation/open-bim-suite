@@ -48,7 +48,7 @@ pub struct Space {
     pub z: f64,
 }
 
-pub use crate::app::kinds::modeller::spaces::Room;
+pub use crate::app::kinds::modeller::spaces::{Regions, Room};
 
 pub use bim_core::predicates::even_odd as inside;
 
@@ -408,42 +408,62 @@ pub fn regions(bounds: &[Bound]) -> Vec<Vec<DVec2>> {
         .collect()
 }
 
+/// `e` as it closes a room in, in project coordinates, with the height of its foot: a wall, a
+/// standing system, a door or a window.
+fn bound(grid: &bim_core::TileGrid, e: &bim_core::Element) -> Option<(Bound, f64)> {
+    let mut reach = 0.0_f64;
+    let (a, b, base, half) = match &e.shape {
+        Shape::Planar(p @ PlanarDef { form: PlanarForm::Wall { start, end, base, .. }, .. }) => (*start, *end, *base, p.total_thickness() / 2.0),
+        Shape::System(s) if !s.lies() => {
+            let layers = s.system_type.iter().flat_map(|t| &t.layers);
+            reach = layers.map(|l| l.offset.abs() + l.depth() / 2.0).fold(0.0, f64::max);
+            (s.start, s.end, s.base, s.member.max_element() / 2.0)
+        }
+        // a door or a window closes the gap it stands in as a wall does: one placed
+        // between the ends of two walls (and not in a wall) does not leave the room open
+        Shape::Point(bim_core::PointDef { at, rotation, size, opening: Some(_), .. }) => {
+            let along = DVec2::from_angle(*rotation) * (size.x / 2.0);
+            (at.truncate() - along, at.truncate() + along, at.z, size.y / 2.0)
+        }
+        _ => return None,
+    };
+    let origin = grid.origin(e.tile);
+    Some((Bound { a: a + origin.truncate(), b: b + origin.truncate(), half, reach: reach.max(half) }, base + origin.z))
+}
+
 #[easy_ext::ext(SpacesExt)]
 pub impl App {
-    /// The spaces the modelled walls close in, level by level, each level's numbered from the
-    /// south-west.
-    fn spaces(&self) -> Vec<Space> {
+    /// The regions the modelled walls close in, level by level, each level's from the south-west.
+    fn closed_in(&self) -> std::cell::Ref<'_, [Regions]> {
+        let model = &self.modeller.model;
+        let grid = model.grid;
+        let same = self.modeller.closed_in.borrow().as_ref().is_some_and(|(before, _)| {
+            before.grid == grid && !model.differing(before).into_iter().any(|(now, was)| now.into_iter().chain(was).any(|e| bound(&grid, e).is_some()))
+        });
+        let mut closed = self.modeller.closed_in.borrow_mut();
+        match closed.as_mut().filter(|_| same) {
+            Some((of, _)) => *of = model.clone(),
+            None => *closed = Some((model.clone(), self.regions_by_level())),
+        }
+        drop(closed);
+        std::cell::Ref::map(self.modeller.closed_in.borrow(), |closed| closed.as_ref().map_or(&[][..], |(_, regions)| &regions[..]))
+    }
+
+    fn regions_by_level(&self) -> Vec<Regions> {
         let grid = self.modeller.model.grid;
         // the walls of each level (those on none together), with the height they stand at
         let mut by_level: Vec<(Option<String>, f64, Vec<Bound>)> = Vec::new();
         for e in self.modeller.model.iter() {
-            let mut reach = 0.0_f64;
-            let (a, b, base, half) = match e.shape_in_project(&grid) {
-                Shape::Planar(p @ PlanarDef { form: PlanarForm::Wall { start, end, base, .. }, .. }) => (start, end, base, p.total_thickness() / 2.0),
-                Shape::System(s) if !s.lies() => {
-                    let layers = s.system_type.iter().flat_map(|t| &t.layers);
-                    reach = layers.map(|l| l.offset.abs() + l.depth() / 2.0).fold(0.0, f64::max);
-                    (s.start, s.end, s.base, s.member.max_element() / 2.0)
-                }
-                // a door or a window closes the gap it stands in as a wall does: one placed
-                // between the ends of two walls (and not in a wall) does not leave the room open
-                Shape::Point(bim_core::PointDef { at, rotation, size, opening: Some(_), .. }) => {
-                    let along = DVec2::from_angle(rotation) * (size.x / 2.0);
-                    (at.truncate() - along, at.truncate() + along, at.z, size.y / 2.0)
-                }
-                _ => continue,
-            };
-            let bound = Bound { a, b, half, reach: reach.max(half) };
+            let Some((bound, base)) = bound(&grid, e) else { continue };
             match by_level.iter_mut().find(|(level, ..)| *level == e.level) {
                 Some((_, _, walls)) => walls.push(bound),
                 None => by_level.push((e.level.clone(), base, vec![bound])),
             }
         }
-        let mut out = Vec::new();
-        // the regions of a level are kept while its walls stay as they are: the labels over the
-        // view ask for the spaces with every frame
+        // the regions of a level are kept while its walls stay as they are
         let mut kept = self.modeller.regions.borrow_mut();
         kept.retain(|(walls, _)| by_level.iter().any(|(_, _, w)| w == walls));
+        let mut out = Vec::new();
         for (level, z, walls) in by_level {
             let mut found = match kept.iter().find(|(w, _)| *w == walls) {
                 Some((_, found)) => found.clone(),
@@ -458,12 +478,22 @@ pub impl App {
                 let (p, q) = (middle(a), middle(b));
                 p.y.total_cmp(&q.y).then(p.x.total_cmp(&q.x))
             });
-            for (k, outline) in found.into_iter().enumerate() {
-                let area = signed_area(&outline);
+            out.push((level, z, found));
+        }
+        out
+    }
+
+    /// The spaces the modelled walls close in, level by level, each level's numbered from the
+    /// south-west.
+    fn spaces(&self) -> Vec<Space> {
+        let mut out = Vec::new();
+        for (level, z, found) in self.closed_in().iter() {
+            for (k, outline) in found.iter().enumerate() {
+                let area = signed_area(outline);
                 // the name given to it, else what a space is called and its number
-                let given = self.modeller.rooms.iter().find(|r| r.level == level && inside(&outline, DVec2::from_array(r.at))).map(|r| r.name.clone());
+                let given = self.modeller.rooms.iter().find(|r| r.level == *level && inside(outline, DVec2::from_array(r.at))).map(|r| r.name.clone());
                 let name = given.unwrap_or_else(|| format!("{} {}", if self.modeller.space_word.is_empty() { "Space" } else { self.modeller.space_word }, k + 1));
-                out.push(Space { name, level: level.clone(), outline, area, z });
+                out.push(Space { name, level: level.clone(), outline: outline.clone(), area, z: *z });
             }
         }
         out
@@ -546,6 +576,7 @@ pub impl App {
             .modeller
             .model
             .iter()
+            .filter(|e| matches!(&e.shape, Shape::Point(p) if p.opening.is_some()))
             .filter_map(|e| match e.shape_in_project(&grid) {
                 Shape::Point(p) if matches!(p.opening, Some(bim_core::OpeningKind::Door | bim_core::OpeningKind::Window)) => Some((e.level.clone(), p.at, DVec2::from_angle(p.rotation), p.size, p.opening == Some(bim_core::OpeningKind::Door), p.mirrored)),
                 _ => None,
