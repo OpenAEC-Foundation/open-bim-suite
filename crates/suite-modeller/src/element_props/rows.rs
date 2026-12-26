@@ -1,6 +1,7 @@
 //! The rows of the properties pane for a modelled element: its definition, field by field.
 
 use super::*;
+use iced::widget::column;
 
 #[easy_ext::ext(ElementRowsExt)]
 pub impl App {

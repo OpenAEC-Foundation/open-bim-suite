@@ -68,7 +68,7 @@ pub impl App {
         if let Some(nets) = free.nets.as_mut().filter(|_| e.cover.is_some()) {
             nets.cover = None;
         }
-        crate::element_props::ElementPropsExt::change_cover(self, &free, |c| {
+        crate::element_props::ElementRebarExt::change_cover(self, &free, |c| {
             for (face, _, asked, _) in &found {
                 c.set(*face, asked.nominal / 1000.0);
             }

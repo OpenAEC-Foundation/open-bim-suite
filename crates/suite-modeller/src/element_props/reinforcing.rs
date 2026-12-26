@@ -2,6 +2,7 @@
 //! extra bars and their sorts, and the rows that set them.
 
 use super::*;
+use iced::widget::column;
 
 #[easy_ext::ext(ElementRebarExt)]
 pub impl App {

@@ -202,7 +202,7 @@ pub impl App {
             let cursor = self.modeller.cursor?;
             let grid = self.modeller.model.grid;
             let mut faces = Vec::new();
-            if let Some(shape) = first.and_then(|from| crate::sketch::SketchExt::ramp_shape(self, from, cursor)) {
+            if let Some(shape) = first.and_then(|from| crate::sketch::SketchByKindExt::ramp_shape(self, from, cursor)) {
                 let mut alone = bim_core::Model::new(grid);
                 if let Ok(parts) = alone.add(Element::in_project(&grid, "", None, shape)).and_then(|id| alone.evaluate(id)) {
                     for part in &parts {

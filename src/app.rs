@@ -173,7 +173,7 @@ pub mod ext {
         pub use crate::app::dispatch::DispatchExt;
         pub use crate::app::view::{ComposedExt, ViewExt, PanelsExt, RibbonExt, StatusExt, ViewportExt};
         pub use crate::app::viewer::{MessageViewerExt, ViewerExt};
-        pub use crate::remote::RemoteExt;
+        pub use crate::remote::{RemoteElementsExt, RemoteExt, RemoteFilesExt, RemotePointerExt, RemoteStateExt, RemoteViewExt};
     }
     pub mod library {
         pub use crate::app::library::{BuildupsExt, CodesExt, ConnectionsExt, DrawingSetsExt, ExplorerTabExt, HouseExt, MaterialsExt, LibraryExt, ObjectsExt, OnlineExt, PricesExt, ProfilesExt, LibraryServicesExt, SolidViewExt, StandardsExt, SystemsExt, ViewTemplatesExt};
