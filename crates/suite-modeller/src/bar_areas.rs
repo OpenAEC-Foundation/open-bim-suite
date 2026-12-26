@@ -302,7 +302,8 @@ pub impl App {
         let press = |label: String, on: bool, message: AreaMessage| a11y::named(button(text(label.clone()).size(12)).padding([3, 10]).style(move |_, s| if on { p.primary_button(s) } else { p.row_button(s) }).on_press(Message::Area(message, l)), a11y::Role::Button, label);
         let bars = bars_of(&self.modeller.model, e).and_then(Result::ok).unwrap_or_default();
         let own: Vec<_> = bars.iter().filter(|b| b.area == Some(k)).collect();
-        let weight: f64 = own.iter().map(|b| b.weight()).sum();
+        let rules = self.document.bar_rules().in_concrete(e.grade.as_deref());
+        let weight: f64 = own.iter().map(|b| b.made_weight(&rules)).sum();
         let count: u32 = own.iter().map(|b| b.count).sum();
         let mut rows = column![
             text(l.text("Vlakwapening", "Area reinforcement")).size(13),

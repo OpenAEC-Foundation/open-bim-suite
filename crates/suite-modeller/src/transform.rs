@@ -1294,12 +1294,20 @@ pub impl App {
                 form.around = form.around.and_then(|f| copy_of.get(&f).copied());
                 let _ = self.modeller.model.replace(e);
             }
+            // so are the connections between members copied together, and the piles of a zone
+            let joints = self.modeller.model.connections_copied(&pairs, map.flips());
+            pairs.extend(joints);
+            self.modeller.model.zones_copied(&pairs);
             for id in self.modeller.model.groups_copied(&pairs) {
                 let origin = self.modeller.model.group(id).and_then(|g| g.origin).map(|o| map.point(o));
                 let _ = self.modeller.model.set_group_origin(id, origin);
             }
         } else {
             self.modeller.model.group_origins_follow(&done, |p| map.point(p));
+        }
+        if map.flips() {
+            let turned: Vec<ElementId> = done.iter().copied().filter(|id| self.modeller.model.get(*id).is_some_and(ends_swap)).collect();
+            self.modeller.model.connectors_turned(&turned);
         }
         self.modeller.refusal = None;
         self.joins_follow(&done);
@@ -1338,6 +1346,7 @@ pub impl App {
             }
         }
         if ids.is_empty() { return }
+        self.modeller.model.connectors_turned(&ids);
         self.modeller.refusal = None;
         self.joins_follow(&ids);
         self.show_modelled();

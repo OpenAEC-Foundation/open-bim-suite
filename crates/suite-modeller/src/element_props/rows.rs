@@ -313,7 +313,8 @@ pub impl App {
             let label = if e.reinforcement.is_some() { l.text("Wapening verwijderen", "Remove reinforcement") } else { l.text("Wapening", "Reinforcement") };
             rows = rows.push(a11y::named(button(text(label).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::Reinforce(e.reinforcement.is_none())), a11y::Role::Button, label));
             if let (Some(r), Some(Ok(bars))) = (&e.reinforcement, bars_of(&self.modeller.model, e)) {
-                let weight: f64 = bars.iter().map(|b| b.weight()).sum();
+                let rules = self.document.bar_rules().in_concrete(e.grade.as_deref());
+                let weight: f64 = bars.iter().map(|b| b.made_weight(&rules)).sum();
                 rows = rows
                     .push(prop_row(p, l.text("Wapening", "Reinforcement").to_string(), format!("{} · {weight:.0} kg", bars_text(r))))
                     .push(field(l.text("Dekking (m)", "Cover (m)"), F::Cover));
@@ -380,7 +381,8 @@ pub impl App {
             rows = rows.push(a11y::named(button(text(label).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::Reinforce(e.nets.is_none())), a11y::Role::Button, label));
             rows = rows.push(self.area_list(e, p, l));
             if let (Some(n), Some(Ok(bars))) = (&e.nets, bars_of(&self.modeller.model, e)) {
-                let weight: f64 = bars.iter().map(|b| b.weight()).sum();
+                let rules = self.document.bar_rules().in_concrete(e.grade.as_deref());
+                let weight: f64 = bars.iter().map(|b| b.made_weight(&rules)).sum();
                 let holed = wall_of(e).is_some() && !self.modeller.model.openings_of(e.id).is_empty();
                 let press = |label: String, message: Message| a11y::named(button(text(label.clone()).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(message), a11y::Role::Button, label);
                 let equal = self.equal_walls(e).len();

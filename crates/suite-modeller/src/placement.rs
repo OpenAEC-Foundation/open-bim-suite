@@ -40,9 +40,12 @@ pub use crate::app::kinds::modeller::placement::{LevelOn, LocationLine};
 
 pub use crate::app::kinds::modeller::placement::Settings;
 
-/// The strength classes the strip offers a column or a beam: structural steel (EN 10025),
-/// concrete (EN 206) and timber (EN 338, EN 14080).
-pub const GRADES: [&str; 12] = ["S235", "S275", "S355", "S460", "C20/25", "C25/30", "C30/37", "C35/45", "C18", "C24", "GL24h", "GL28h"];
+/// The strength classes the strip offers a column, a beam or a pile: every one the library has
+/// the values of, for structural steel, concrete and timber.
+pub fn grades() -> impl Iterator<Item = &'static str> {
+    use bim_library::class::{classes, Family};
+    [Family::Steel, Family::Concrete, Family::Timber].into_iter().flat_map(|of| classes().iter().filter(move |c| c.family == of).map(|c| c.name.as_str()))
+}
 
 pub use crate::app::kinds::modeller::placement::PlaceField;
 
@@ -1096,7 +1099,8 @@ pub impl App {
         }
         if tool.linear_kind().is_some_and(bim_core::LinearKind::takes_grade) {
             let none = Choice { id: None, name: "-".to_string() };
-            let choices: Vec<Choice> = std::iter::once(none).chain(GRADES.iter().map(|g| Choice { id: Some(g.to_string()), name: g.to_string() })).collect();
+            let choices: Vec<Choice> = std::iter::once(none).chain(grades().map(|g| Choice { id: Some(g.to_string()), name: g.to_string() }))
+.collect();
             let picked = choices.iter().find(|c| c.id == s.grade).cloned();
             let pick = pick_list(choices, picked, |c: Choice| Message::Place(PlaceMessage::Grade(c.id))).text_size(12).padding([2, 6]).width(150);
             bar = bar.push(pair(label(l.text("Sterkteklasse", "Grade")), pick));
@@ -1251,5 +1255,19 @@ pub impl App {
             ModelTool::CastIn | ModelTool::Recess | ModelTool::Stair | ModelTool::Door | ModelTool::Window | ModelTool::Void => return None,
         }
         Some(choices)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn every_strength_class_of_the_library_can_be_picked() {
+        let offered: Vec<&str> = super::grades().collect();
+        // the usual ones, and the higher classes of precast concrete and piles
+        for grade in ["S235", "S275", "S355", "S420", "S460", "C20/25", "C35/45", "C45/55", "C50/60", "C18", "C24", "D30", "GL24h", "GL28h"] {
+            assert_eq!(offered.iter().filter(|g| **g == grade).count(), 1, "{grade}");
+        }
+        // no class of a bolt or of reinforcement for a member
+        assert!(!offered.contains(&"8.8") && !offered.contains(&"B500B"));
     }
 }

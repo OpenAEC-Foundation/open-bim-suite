@@ -497,6 +497,80 @@ fn mirror_makes_a_copy_across_the_axis_that_keeps_its_sides_and_its_openings() {
     assert!((p.openings[0].along - 2.6).abs() < 1e-9, "{:?}", p.openings);
 }
 
+#[test]
+fn a_connector_on_the_end_of_a_channel_stays_at_that_end_when_it_is_mirrored_or_flipped() {
+    use bim_core::ProfileDef;
+    let (mut app, _) = a_wall();
+    let channel = Shape::Linear(LinearDef { start: DVec3::new(0.0, 0.0, 3.0), end: DVec3::new(6.0, 0.0, 3.0), profile: ProfileDef::steel("UPN 200").unwrap(), roll: 0.0, role: Default::default() });
+    let id = app.add_element("Channel", None, channel).unwrap();
+    let stiffeners = bim_library::joint::entry("steel.stiffener.one").unwrap().joint;
+    app.modeller.model.connect_with(&[id], &stiffeners, "Stiffeners").unwrap();
+    app.show_modelled();
+    // where the stiffeners of a channel stand along x
+    let stand = |app: &App, id: ElementId| {
+        let model = &app.modeller.model;
+        let joint = model.connections_of(id).next().expect("its stiffeners");
+        let (lo, hi) = model.evaluate(joint.id).unwrap()[0].solid.bounds();
+        model.grid.origin(joint.tile).x + (lo.x + hi.x) / 2.0
+    };
+    let was = stand(&app, id);
+    assert!(was > 3.0, "at its end: {was}");
+    app.select_modelled(id);
+    let _ = app.update(Message::Transform(TransformKind::Mirror));
+    // across x = 10
+    click(&mut app, 10.0, -3.0);
+    click(&mut app, 10.0, 3.0);
+    let image = app.selected_modelled()[0];
+    assert_ne!(image, id);
+    assert!((stand(&app, image) - (20.0 - was)).abs() < 0.02, "{} mirrors {was}", stand(&app, image));
+    assert!((stand(&app, id) - was).abs() < 1e-9);
+    // flipped about its own axis: still at the same end
+    app.modeller.transform = None;
+    app.select_modelled(id);
+    let _ = app.update(Message::FlipMembers);
+    assert!((stand(&app, id) - was).abs() < 0.02, "{} was {was}", stand(&app, id));
+}
+
+#[test]
+fn a_frame_copied_or_mirrored_keeps_its_plates_and_bolts() {
+    use bim_core::{ConnectionKind, ProfileDef};
+    let (mut app, wall) = a_wall();
+    app.modeller.model.remove(wall);
+    let steel = |start: [f64; 3], end: [f64; 3], profile: &str, roll: f64| Shape::Linear(LinearDef { start: DVec3::from(start), end: DVec3::from(end), profile: ProfileDef::steel(profile).unwrap(), roll, role: Default::default() });
+    let column = app.add_element("Column", None, steel([0.0, 0.0, 0.0], [0.0, 0.0, 4.0], "HEA 200", std::f64::consts::FRAC_PI_2)).unwrap();
+    let beam = app.add_element("Beam", None, steel([0.0, 0.0, 3.0], [4.0, 0.0, 3.0], "IPE 300", 0.0)).unwrap();
+    let _ = app.update(Message::ConnectFrame);
+    // a plate thicker than the one a frame gets by itself
+    let joints = |app: &App| -> Vec<(ElementId, bim_core::ConnectionDef)> { app.modeller.model.iter().filter_map(|e| match &e.shape { Shape::Connection(c) => Some((e.id, c.clone())), _ => None }).collect() };
+    let (joint, mut def) = joints(&app).remove(0);
+    let ConnectionKind::EndPlate(plate) = &mut def.kind else { panic!("{def:?}") };
+    plate.thickness = 0.03;
+    let mut e = app.modeller.model.get(joint).unwrap().clone();
+    e.shape = Shape::Connection(def.clone());
+    app.modeller.model.replace(e).unwrap();
+    app.show_modelled();
+    app.keep_model_history();
+    for (kind, clicks) in [(TransformKind::Copy, [(0.0, 0.0), (0.0, 8.0)]), (TransformKind::Mirror, [(-6.0, -3.0), (-6.0, 3.0)])] {
+        app.select_modelled_all(&[column, beam]);
+        let _ = app.update(Message::Transform(kind));
+        for (x, y) in clicks {
+            click(&mut app, x, y);
+        }
+        assert!(app.modeller.refusal.is_none(), "{kind:?}: {:?}", app.modeller.refusal);
+        let now = joints(&app);
+        assert_eq!(now.len(), 2, "{kind:?}: one connection more, and no plain join beside it: {now:?}");
+        let (copy, of) = now.iter().find(|(id, _)| *id != joint).unwrap();
+        assert_eq!(of.kind, def.kind, "{kind:?}: with the sizes it had");
+        assert!(!of.joins(column) && !of.joins(beam));
+        let parts = |id: ElementId| app.modeller.model.evaluate(id).unwrap().len();
+        assert_eq!(parts(*copy), parts(joint), "{kind:?}");
+        let _ = app.update(Message::Undo);
+        assert_eq!(joints(&app).len(), 1, "{kind:?}: one step back takes the copy with its connection");
+        assert_eq!(app.modeller.model.len(), 3);
+        app.modeller.transform = None;
+    }
+}
+
 /// A ledge beam from (`x`, 0) to (`x` + 6, 0), its nib to the south, with closer stirrups over
 /// its first metre.
 fn a_ledge_beam(app: &mut App, x: f64) -> ElementId {

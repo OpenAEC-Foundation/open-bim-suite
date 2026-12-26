@@ -457,3 +457,128 @@ fn hairpins_over_the_head_of_a_wall_have_a_leg_down_each_face() {
     let slab = crate::element::PlanarDef { form: crate::element::PlanarForm::Slab { outline: vec![glam::DVec2::ZERO, glam::DVec2::X, glam::DVec2::ONE], holes: Vec::new(), top: 0.0, bulges: Vec::new(), role: Default::default(), slope: None }, thickness: 0.2, openings: Vec::new(), build_up: None };
     assert_eq!(nets.bent(&slab, &[], &[hairpins], &[], &Cover::default()), Ok(Vec::new()));
 }
+
+/// Whether `bars` lie in `outline` and out of `holes` with both their sides, no nearer an edge
+/// than `cover`: looked at every 5 mm along them.
+fn keep_clear(bars: &[NetBar], outline: &[glam::DVec2], holes: &[Vec<glam::DVec2>], cover: f64) -> Result<(), String> {
+    use glam::DVec2;
+    let off = |p: DVec2, ring: &[DVec2]| {
+        (0..ring.len()).map(|k| (ring[k], ring[(k + 1) % ring.len()])).map(|(a, b)| (a + (b - a) * ((p - a).dot(b - a) / (b - a).length_squared()).clamp(0.0, 1.0)).distance(p)).fold(f64::INFINITY, f64::min)
+    };
+    for bar in bars {
+        let way = (bar.b - bar.a).normalize();
+        let steps = (bar.a.distance(bar.b) / 0.005).ceil();
+        for k in 0..=steps as usize {
+            for side in [-1.0, 1.0] {
+                let p = bar.a.lerp(bar.b, k as f64 / steps) + way.perp() * (side * bar.diameter / 2.0);
+                if !crate::predicates::even_odd(outline, p) || holes.iter().any(|h| crate::predicates::even_odd(h, p)) {
+                    return Err(format!("{p} of {bar:?} lies outside the concrete"));
+                }
+                let nearest = holes.iter().map(|h| off(p, h)).fold(off(p, outline), f64::min);
+                if nearest < cover - 1e-6 {
+                    return Err(format!("{p} of {bar:?} is {nearest} from an edge"));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn the_cover_is_kept_square_to_a_sloping_and_a_round_edge() {
+    use crate::element::{PlanarDef, PlanarForm};
+    use glam::DVec2;
+    let p = DVec2::new;
+    // a side at 45 degrees: 30 along the bar would be 21 to the edge
+    let outline = vec![p(0.0, 0.0), p(8.0, 0.0), p(5.0, 3.0), p(0.0, 3.0)];
+    let bars = Nets::default().bars(&outline, &[], 0.25, &Cover::default()).unwrap();
+    keep_clear(&bars, &outline, &[], 0.03).unwrap();
+    // no more than the cover asks: Ø10 ends where its nearer corner is 30 from the edge
+    let long = bars.iter().filter(|b| !b.top && !b.cross).min_by(|a, b| a.a.y.total_cmp(&b.a.y)).unwrap();
+    let end = 8.0 - long.a.y - 0.03 * std::f64::consts::SQRT_2 - 0.005;
+    assert!((long.a.x.max(long.b.x) - end).abs() < 1e-9, "{long:?} to {end}");
+    // a side bowed out 375 mm, and one bowed in
+    for bow in [0.25, -0.25] {
+        let round = PlanarForm::Slab { outline: vec![p(0.0, 0.0), p(4.0, 0.0), p(4.0, 3.0), p(0.0, 3.0)], holes: Vec::new(), top: 0.0, bulges: vec![0.0, bow, 0.0, 0.0], role: Default::default(), slope: None };
+        let slab = PlanarDef { form: round, thickness: 0.25, openings: Vec::new(), build_up: None };
+        let bars = Nets::default().laid(&slab, &[], &[], &Cover::default()).unwrap();
+        let edge = Nets::plate(&slab, &[]).unwrap().outline;
+        assert!(edge.len() > 8 && !bars.is_empty());
+        keep_clear(&bars, &edge, &[], 0.03).unwrap();
+    }
+}
+
+#[test]
+fn a_bar_that_passes_beside_an_opening_is_laid_aside_and_not_broken() {
+    use glam::DVec2;
+    let p = DVec2::new;
+    let nets = Nets { top: None, ..Default::default() };
+    let outline = vec![p(0.0, 0.0), p(6.0, 0.0), p(6.0, 4.0), p(0.0, 4.0)];
+    let whole = nets.bars(&outline, &[], 0.25, &Cover::default()).unwrap();
+    // an opening whose side lies 10 mm beside one of the bars
+    let beside = whole.iter().filter(|b| !b.cross).nth(12).unwrap().a.y;
+    let hole = vec![p(2.0, beside + 0.01), p(3.0, beside + 0.01), p(3.0, beside + 0.8), p(2.0, beside + 0.8)];
+    let bars = nets.bars(&outline, std::slice::from_ref(&hole), 0.25, &Cover::default()).unwrap();
+    keep_clear(&bars, &outline, std::slice::from_ref(&hole), 0.03).unwrap();
+    // it is whole, 30 clear of the opening
+    let moved = bars.iter().filter(|b| !b.cross).find(|b| (b.a.y - (beside + 0.01 - 0.035)).abs() < 1e-9).expect("the bar set aside");
+    assert!((moved.length() - 5.94).abs() < 1e-9, "{moved:?}");
+    // and no other bar was moved
+    assert!(bars.iter().filter(|b| !b.cross && b.a.y < beside - 0.05).all(|b| whole.iter().any(|w| w.a == b.a && w.b == b.b)));
+    // along the inner edge of an L the same
+    let l = vec![p(0.0, 0.0), p(6.0, 0.0), p(6.0, beside + 0.01), p(3.0, beside + 0.01), p(3.0, 4.0), p(0.0, 4.0)];
+    let bars = nets.bars(&l, &[], 0.25, &Cover::default()).unwrap();
+    keep_clear(&bars, &l, &[], 0.03).unwrap();
+    assert_eq!(bars.iter().filter(|b| !b.cross && (b.length() - 5.94).abs() < 1e-9).count(), 13);
+}
+
+#[test]
+fn no_bar_leaves_the_concrete_where_openings_overlap_or_reach_past_it() {
+    use crate::element::{Opening, PlanarDef, PlanarForm};
+    use glam::DVec2;
+    let p = DVec2::new;
+    let rectangle = |a: DVec2, b: DVec2| vec![a, p(b.x, a.y), b, p(a.x, b.y)];
+    // two holes that lie over each other: what is in both is open too
+    let outline = rectangle(p(0.0, 0.0), p(6.0, 4.0));
+    let holes = [rectangle(p(1.0, 1.0), p(3.0, 3.0)), rectangle(p(2.0, 0.8), p(4.0, 2.0))];
+    let bars = Nets::default().bars(&outline, &holes, 0.25, &Cover::default()).unwrap();
+    keep_clear(&bars, &outline, &holes, 0.03).unwrap();
+    // an opening drawn higher than its wall, and one past its end
+    let wall = PlanarDef { form: PlanarForm::Wall { start: DVec2::ZERO, end: p(5.0, 0.0), base: 0.0, height: 3.0 }, thickness: 0.2, openings: Vec::new(), build_up: None };
+    let opening = |along: f64, sill: f64| Opening { along, sill, width: 1.0, height: 2.1, framing: None };
+    let openings = [opening(1.0, 1.5), opening(4.5, 0.4)];
+    let bars = Nets::default().laid(&wall, &openings, &[], &Cover::default()).unwrap();
+    let holes: Vec<_> = openings.iter().map(|o| rectangle(p(o.along, o.sill), p(o.along + o.width, o.sill + o.height))).collect();
+    keep_clear(&bars, &rectangle(DVec2::ZERO, p(5.0, 3.0)), &holes, 0.03).unwrap();
+}
+
+#[test]
+fn starters_keep_the_cover_beside_a_door() {
+    let (wall, footing) = wall_on_a_slab();
+    let starters = Extra::Starters { diameter: 0.008, spacing: 0.1, up: 0.9, into: 0.8, left: true, floor: 0, sort: None };
+    // the bars stand at 50, 150 and so on: a door from 1960 to 2960 has one 10 mm beside it
+    let door = crate::element::Opening { along: 1.96, sill: 0.0, width: 1.0, height: 2.1, framing: None };
+    let bars = Nets::default().bent(&wall, &[door], &[starters], &[footing], &Cover::default()).unwrap();
+    assert!(bars.iter().all(|b| b.along + 0.004 <= 1.96 - 0.03 + 1e-9 || b.along - 0.004 >= 2.96 + 0.03 - 1e-9), "{:?}", bars.iter().map(|b| b.along).collect::<Vec<_>>());
+    // it is set aside, not left out
+    assert_eq!(bars.len(), 40);
+    assert!(bars.iter().any(|b| (b.along - 1.926).abs() < 1e-9));
+}
+
+#[test]
+fn stretches_of_stirrups_that_overlap_have_no_two_in_one_place() {
+    let r = Reinforcement::default();
+    let section = Profile::rectangle(0.3, 0.5).unwrap();
+    let stretch = |from: f64, to: f64| Extra::Stirrups { from, to, diameter: 0.01, spacing: 0.1, sort: None };
+    // from 1 to 2 and from 1.5 to 2.5, both every 100: six places are in both
+    let extras = [stretch(1.0, 2.0), stretch(1.5, 2.5)];
+    let mut at: Vec<f64> = r.stirrups_in(6.0, &extras).iter().map(|s| s.0).collect();
+    at.sort_by(f64::total_cmp);
+    assert!(at.windows(2).all(|w| w[1] - w[0] > 0.009), "{at:?}");
+    let rows = r.rows(&section, 6.0, &extras).unwrap();
+    assert_eq!(rows.iter().filter(|r| r.kind == BarKind::Stirrup && r.extra.is_some()).map(|r| r.count).collect::<Vec<_>>(), [11, 5]);
+    // the same stretch drawn twice still opens, and counts once
+    let twice = [stretch(1.0, 2.0), stretch(1.0, 2.0)];
+    let rows = r.rows(&section, 6.0, &twice).unwrap();
+    assert_eq!(rows.iter().filter(|r| r.kind == BarKind::Stirrup && r.extra.is_some()).map(|r| r.count).collect::<Vec<_>>(), [11]);
+}

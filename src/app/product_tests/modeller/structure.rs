@@ -144,6 +144,19 @@ fn the_pile_schedule_follows_the_model() {
     let plan = app.document.plans()[0].path.clone();
     let tags: Vec<&str> = app.document.view_tags(&plan).iter().map(|n| n.text.as_str()).collect();
     assert_eq!(tags, ["1", "2"]);
+    // in a driving zone, which the schedule then says of each pile
+    let zone = bim_core::pile::DrivingZone { tip_level: Some(-20.0), ..Default::default() };
+    let outline = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(x, y)| glam::DVec2::new(x, y)).to_vec();
+    let zone = app.modeller.model.add(zone.element(&app.modeller.model.grid.clone(), "Zone A", None, outline, 0.1)).unwrap();
+    app.modeller.model.assign_to_zone(ElementId(2), zone, true).unwrap();
+    app.show_modelled();
+    let schedule = app.schedules.iter().find(|s| s.name == "Pile schedule").unwrap();
+    assert_eq!(schedule.columns.last().map(String::as_str), Some("Driving zone"));
+    let cells = |row: usize| schedule.rows[row].cells.iter().map(|c| c.clone().unwrap_or_default()).collect::<Vec<_>>();
+    assert_eq!(cells(0)[7..], ["-18930", "18000", ""]);
+    assert_eq!(cells(1)[7..], ["-20000", "19070", "Zone A"]);
+    app.modeller.model.remove(zone);
+    app.show_modelled();
     // the piles gone: the schedule stays, empty
     for id in [1, 2] {
         app.select_modelled(ElementId(id));
@@ -192,6 +205,10 @@ fn a_reinforced_beam_lists_its_bars_and_loses_them_again() {
     // top bars Ø12, held poorly: a lap of 1.5 × 613 mm, in whole centimetres 920
     assert_eq!(of_long[..2], [["4a", "top", "12", "2", "12000"], ["4b", "top", "12", "2", "8860"]], "{of_long:?}");
     assert!(of_long[2][0] == "5a" && of_long[4][..2] == ["6", "stirrup"], "{of_long:?}");
+    // its properties say the weight the schedule adds up to: with the laps and the hooks
+    let listed: f64 = listed.rows.iter().filter(|r| r.elements == vec![long.0]).filter_map(|r| r.cells[9].as_ref()?.parse::<f64>().ok()).sum();
+    let said = format!("{} · {listed:.0} kg", crate::app::common::bars::bars_text(app.modeller.model.get(long).unwrap().reinforcement.as_ref().unwrap()));
+    assert!(crate::app::test_ui(&app, iced::Size::new(1400.0, 1600.0)).find(said.as_str()).is_ok(), "{said}");
     // the rules of the project: bars delivered 16 m long, a quarter of them lapped at one place
     let rules = app.document.bar_rules();
     let _ = app.update(Message::BarRules(bim_core::reinforcement::detailing::Detailing { stock: 16.0, lapped: 0.25, ..rules }));

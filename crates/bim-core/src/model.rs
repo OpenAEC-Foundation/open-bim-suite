@@ -20,6 +20,7 @@ use std::collections::{BTreeMap, BTreeSet};
 mod connectors;
 #[cfg(test)]
 pub(crate) mod counted;
+mod following;
 mod held;
 mod nodes;
 mod places;
