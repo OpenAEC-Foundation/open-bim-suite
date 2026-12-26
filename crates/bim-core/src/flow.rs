@@ -23,6 +23,66 @@ pub struct Flow {
     pub speed: Option<f64>,
 }
 
+/// What flows through a run, as far as the friction in it goes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Fluid {
+    /// Kilograms a cubic metre.
+    pub density: f64,
+    /// The kinematic viscosity (square metres a second).
+    pub viscosity: f64,
+}
+
+impl Fluid {
+    /// Air at 20 °C.
+    pub const AIR: Fluid = Fluid { density: 1.2, viscosity: 15.1e-6 };
+    /// Water at 10 °C, as it comes from the main.
+    pub const COLD_WATER: Fluid = Fluid { density: 999.7, viscosity: 1.307e-6 };
+    /// Water at 60 °C.
+    pub const HOT_WATER: Fluid = Fluid { density: 983.2, viscosity: 0.474e-6 };
+}
+
+impl Service {
+    /// What fills its runs. None where a run is not filled (a waste pipe, a rain pipe), carries
+    /// no air or water, or what it carries has to be told first (gas).
+    pub fn fluid(self) -> Option<Fluid> {
+        match self {
+            Service::SupplyAir | Service::ReturnAir | Service::ExhaustAir => Some(Fluid::AIR),
+            Service::ColdWater | Service::FireWater => Some(Fluid::COLD_WATER),
+            Service::HotWater | Service::HeatingSupply | Service::HeatingReturn => Some(Fluid::HOT_WATER),
+            Service::Waste | Service::RainWater | Service::Gas | Service::Power | Service::Data => None,
+        }
+    }
+}
+
+/// Below this Reynolds number what flows does so in layers.
+const LAMINAR: f64 = 2300.0;
+
+/// The pressure lost to friction in a straight run of `profile` through which `hourly` cubic
+/// metres an hour of `fluid` flow, in pascals a metre; `roughness`: that of the inside of its wall
+/// (metres). By Darcy and Weisbach over the hydraulic diameter, four times the clear area by its
+/// outline; the friction factor is 64/Re in layered flow and else that of Colebrook and White,
+/// also just above the limit, which is on the safe side. None where the run has no size or
+/// nothing flows. Fittings and parts are not in it.
+pub fn friction(profile: &crate::ProfileDef, hourly: f64, fluid: Fluid, roughness: f64) -> Option<f64> {
+    let area = clear_area(profile);
+    let profile = profile.profile().ok()?;
+    let round = |ring: &[glam::DVec2]| (0..ring.len()).map(|k| ring[k].distance(ring[(k + 1) % ring.len()])).sum::<f64>();
+    let wet = profile.holes().iter().map(|h| round(h)).reduce(f64::max).unwrap_or_else(|| round(profile.outer()));
+    if !(area > 1e-9 && wet > 0.0 && hourly > 0.0 && roughness >= 0.0) {
+        return None;
+    }
+    let (across, speed) = (4.0 * area / wet, hourly / 3600.0 / area);
+    let reynolds = speed * across / fluid.viscosity;
+    let factor = if reynolds < LAMINAR {
+        64.0 / reynolds
+    } else {
+        // (what it asks for is the inverse of the root; a few rounds settle it)
+        let next = |root: f64| -2.0 * (roughness / (3.71 * across) + 2.51 * root / reynolds).log10();
+        (0..30).fold(7.0, |root, _| next(root)).powi(-2)
+    };
+    Some(factor / across * fluid.density * speed * speed / 2.0)
+}
+
 impl PointRole {
     /// The runs it stands in, when it is a part of a run: they stop at either side of it.
     pub fn in_line(self) -> Option<LinearRole> {
@@ -289,6 +349,27 @@ impl Model {
 mod tests {
     use super::*;
     use crate::ProfileDef;
+
+    #[test]
+    fn friction_in_a_straight_run_is_that_worked_out_by_hand() {
+        let near = |found: Option<f64>, by_hand: f64| assert!((found.unwrap() / by_hand - 1.0).abs() < 0.005, "{found:?} {by_hand}");
+        // A square duct of 0.3 m: its hydraulic diameter is 4 × 0.09 / 1.2 = 0.3 m. Air at 4 m/s
+        // is 0.36 m³/s, 1296 m³/h. Re = 4 × 0.3 / 15.1e-6 = 79 470. With a wall 0.15 mm rough:
+        // λ = 0.02097, for 1/√λ = 6.905 and -2 log(0.00015/(3.71 × 0.3) + 2.51 × 6.905/79470) =
+        // -2 log(0.0001348 + 0.0002181) = 6.905. So 0.02097 / 0.3 × 1.2 × 4² / 2 = 0.671 Pa/m.
+        near(friction(&ProfileDef::Rectangle { width: 0.3, height: 0.3 }, 1296.0, Fluid::AIR, 0.00015), 0.671);
+        // A duct of 0.4 by 0.2 at the same speed: 4 × 0.08 / 1.2 = 0.2667 m, 1152 m³/h.
+        // Re = 70 640, λ = 0.02155, 0.02155 / 0.2667 × 9.6 = 0.776 Pa/m.
+        near(friction(&ProfileDef::Rectangle { width: 0.4, height: 0.2 }, 1152.0, Fluid::AIR, 0.00015), 0.776);
+        // Water of 60 °C through a clear 13 by 13 mm at 0.05 m/s: 0.03042 m³/h. Re = 0.05 × 0.013
+        // / 0.474e-6 = 1371, in layers: λ = 64 / 1371 = 0.04667, 0.04667 / 0.013 × 983.2 × 0.05² /
+        // 2 = 4.41 Pa/m, whatever the wall is like.
+        for rough in [0.0, 0.0001] {
+            near(friction(&ProfileDef::Rectangle { width: 0.013, height: 0.013 }, 0.03042, Fluid::HOT_WATER, rough), 4.41);
+        }
+        assert_eq!(friction(&ProfileDef::Rectangle { width: 0.3, height: 0.3 }, 0.0, Fluid::AIR, 0.00015), None);
+        assert!(Service::Waste.fluid().is_none() && Service::Gas.fluid().is_none());
+    }
 
     fn run(m: &mut Model, role: LinearRole, service: Service, from: [f64; 3], to: [f64; 3], profile: ProfileDef) -> ElementId {
         let line = LinearDef { start: from.into(), end: to.into(), profile, roll: 0.0, role };

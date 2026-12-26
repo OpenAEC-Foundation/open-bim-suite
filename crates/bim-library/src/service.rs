@@ -323,6 +323,18 @@ impl ServiceType {
         self.names.get(lang)
     }
 
+    /// How rough the inside of its wall is when new (metres), by what it is made of; none for a
+    /// material whose roughness is not known here.
+    pub fn roughness(&self) -> Option<f64> {
+        Some(match self.material.as_str() {
+            "galvanised-steel" => 0.15e-3,
+            "steel" | "stainless-steel" => 0.045e-3,
+            "copper" => 0.0015e-3,
+            "pvc" | "polyethylene" => 0.007e-3,
+            _ => return None,
+        })
+    }
+
     /// Its NL-SfB code: its own, else its carrier's.
     pub fn nlsfb(&self) -> String {
         self.code.clone().unwrap_or_else(|| self.carrier.code().to_string())
@@ -809,6 +821,8 @@ mod tests {
         assert!((of("pipe.pvc-sewer").size("160").unwrap().inside().0 - 0.1506).abs() < 1e-9);
         assert!((of("pipe.steel-press").size("22").unwrap().inside().0 - 0.019).abs() < 1e-9);
         assert_eq!(of("tray.cable-ladder-60").sizes.len(), of("tray.cable-ladder-100").sizes.len());
+        // of whatever air or water flows through, it is known how rough it is
+        assert!(types.iter().filter(|t| t.carrier.role() != LinearRole::CableTray).all(|t| t.roughness().is_some()));
         // its fittings: a drain branches under 45 degrees and is glued; a ladder is coupled
         let drain = of("pipe.pvc-drain").fittings;
         assert_eq!((drain.tee, drain.joint, drain.transition), (TeeStyle::Wye, Joint::Glue, TransitionStyle::Eccentric));

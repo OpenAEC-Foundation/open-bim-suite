@@ -628,6 +628,15 @@ pub impl App {
         self.modeller.speed_limit.unwrap_or(if e.linear_kind() == Some(bim_core::LinearKind::Duct) { DUCT_SPEED } else { PIPE_SPEED })
     }
 
+    /// The pressure lost to friction in run `e` by what flows through it (pascals a metre); none
+    /// where it is of no type, whose wall is not known, or of a service that says no fluid.
+    fn friction_in(&self, e: &Element) -> Option<f64> {
+        let Shape::Linear(l) = &e.shape else { return None };
+        let hourly = self.modeller.flows.get(&e.id)?.hourly;
+        let roughness = self.library.service_type(e.service_type.as_deref()?)?.roughness()?;
+        bim_core::flow::friction(&l.profile, hourly, e.service?.fluid()?, roughness)
+    }
+
     /// Run `e` in the smallest size of its type in which what it carries flows no faster than the
     /// limit, or in the largest there is; none when it carries nothing or is of no type.
     fn sized_by_flow(&self, e: &Element) -> Option<Element> {
@@ -772,6 +781,9 @@ pub impl App {
             rows = rows.push(prop_row(p, l.text("Volumestroom", "Flow").to_string(), format!("{} m³/h", (flow.hourly * 100.0).round() / 100.0)));
             if let Some(speed) = flow.speed {
                 rows = rows.push(prop_row(p, l.text("Snelheid", "Speed").to_string(), format!("{speed:.2} m/s")));
+            }
+            if let Some(friction) = self.friction_in(e) {
+                rows = rows.push(prop_row(p, l.text("Wrijving", "Friction").to_string(), format!("{friction:.2} Pa/m")));
             }
             // the size it asks for, of the type the run is of
             if self.sized_by_flow(e).is_some() {
