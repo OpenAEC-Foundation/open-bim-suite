@@ -17,8 +17,8 @@
 //! drawn as points. Metres, Z up. Curves (`usd::usdgeom::basiscurves`), `pcd::base64` clouds,
 //! textures, georeferencing and imports from the web (the schema files on ifcx.dev) are not read.
 //!
-//! A file is parsed into the document model of `ifcx-core` (ifcx-rs), shared with IFCX Explorer;
-//! the composition and the scene, storeys and `o3v::` views are this viewer's own.
+//! A file is parsed into the document model of `ifcx-core` from `OpenAEC-Foundation/ifcx`, shared with IFCX Explorer.
+//! The composition and the scene, storeys and `o3v::` views are this viewer's own.
 
 use super::{Loaded, Loader, Phase, Progress, Source, DEFAULT_COLOR};
 use crate::model::{Layer, ProjectData};
