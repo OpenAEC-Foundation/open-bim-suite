@@ -64,14 +64,14 @@ pub impl App {
     /// Shows what modelling commands made and is not shown yet: the slow part of a change once,
     /// however many commands there were. It belongs to their steps and is none of its own.
     fn show_waiting(&mut self) {
-        if self.remote.unshown.is_none() {
-            return;
+        if self.remote.unshown.is_some() {
+            let settled = !self.modeller.touched;
+            self.show_modelled();
+            if settled {
+                self.settle_shown();
+            }
         }
-        let settled = !self.modeller.touched;
-        self.show_modelled();
-        if settled {
-            self.settle_shown();
-        }
+        // (also when something else showed the project meanwhile)
         if let Some(before) = self.crew.before.take() {
             self.crew_take(&before, None);
         }
