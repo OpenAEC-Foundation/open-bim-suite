@@ -1127,33 +1127,25 @@ pub impl App {
     /// made there under the next number of its name. When the kernel refuses one, none changes
     /// and the banner says why. The joins follow, and what was moved or made is selected.
     fn transform_elements(&mut self, elements: &[ElementId], map: &Map, copy: bool) -> Vec<ElementId> {
-        let done = self.transform_elements_alone(elements, map, copy);
-        if !copy && !done.is_empty() {
-            if self.cast_ins_follow(elements, map) {
-                // (shown anew, nothing is selected any more)
-                self.select_modelled_all(&done);
-            }
-        }
-        done
+        self.transform_shown(elements, map, copy, elements)
     }
 
     /// What is cast into `hosts` (put through `map`) goes with them, and its axis turns or
     /// mirrors with them; an item that was among `hosts` itself has been put through already
     /// and only its axis is set.
-    fn cast_ins_follow(&mut self, hosts: &[ElementId], map: &Map) -> bool {
+    fn cast_ins_follow(&mut self, hosts: &[ElementId], map: &Map) {
         let grid = self.modeller.model.grid;
-        let mut changed = false;
         let held: Vec<ElementId> = hosts.iter().flat_map(|h| self.modeller.model.cast_ins_of(*h)).chain(hosts.iter().copied()).collect();
-        let mut seen = Vec::new();
+        let hosts: std::collections::HashSet<ElementId> = hosts.iter().copied().collect();
+        let mut seen = std::collections::HashSet::new();
         for id in held {
-            if seen.contains(&id) { continue }
-            seen.push(id);
+            if !seen.insert(id) { continue }
             let Some(e) = self.modeller.model.get(id).cloned() else { continue };
             let Some(cast) = e.cast_in.as_ref() else { continue };
             let own = hosts.contains(&id);
             // turned over, an item is tilted with what holds it: its axis stays as defined
             if let Map::Spin { about, axis, angle } = *map {
-                if !own { changed |= self.modeller.model.replace(tipped(&e, &grid, about, axis, angle)).is_ok(); }
+                if !own { let _ = self.modeller.model.replace(tipped(&e, &grid, about, axis, angle)); }
                 continue;
             }
             let now = e.shape_in_project(&grid);
@@ -1173,13 +1165,18 @@ pub impl App {
             let mut item = e.reshaped(&grid, shape);
             if !own { item.tilt = carried(&e, map); }
             if let Some(c) = &mut item.cast_in { c.axis = axis; }
-            changed |= self.modeller.model.replace(item).is_ok();
+            let _ = self.modeller.model.replace(item);
         }
-        if changed { self.show_modelled(); }
-        changed
     }
 
+    /// As `transform_elements`, what is cast into them left where it is.
     fn transform_elements_alone(&mut self, elements: &[ElementId], map: &Map, copy: bool) -> Vec<ElementId> {
+        self.transform_shown(elements, map, copy, &[])
+    }
+
+    /// Puts `elements` through `map` with what is cast into `hosts` among them, and shows it: once,
+    /// however many there are.
+    fn transform_shown(&mut self, elements: &[ElementId], map: &Map, copy: bool, hosts: &[ElementId]) -> Vec<ElementId> {
         let before = self.modeller.model.clone();
         let grid = self.modeller.model.grid;
         if let (false, Map::Shift(by)) = (copy,map) {
@@ -1203,6 +1200,7 @@ pub impl App {
                     self.modeller.refusal = None;
                     self.modeller.model.group_origins_follow(&picked, |p| map.point(p));
                     self.joins_follow(&moved);
+                    self.cast_ins_follow(hosts, map);
                     self.show_modelled();
                     self.select_modelled_all(&picked);
                     return picked;
@@ -1223,12 +1221,13 @@ pub impl App {
         // the doors and windows in a wall turned over go with it
         let mut elements = elements.to_vec();
         if tips && !copy {
+            let mut there: std::collections::HashSet<ElementId> = elements.iter().copied().collect();
             for id in elements.clone() {
-                for door in before.standing_in(id) {
-                    if !elements.contains(&door) { elements.push(door); }
-                }
+                elements.extend(before.standing_in(id).into_iter().filter(|door| there.insert(*door)));
             }
         }
+        // how many there are of each class copied: counted once, not for every copy
+        let mut numbers: std::collections::HashMap<&'static str, usize> = Default::default();
         for id in elements {
             let Some(e) = self.modeller.model.get(id).cloned() else { continue };
             let mut changed = match *map {
@@ -1260,8 +1259,9 @@ pub impl App {
             let result = if copy {
                 // the next number of its name: Wall 3 copied is Wall 4 when there are three
                 let base = e.name.rsplit_once(' ').filter(|(_, n)| n.parse::<u32>().is_ok()).map_or(e.name.as_str(), |(base, _)| base);
-                let number = self.modeller.model.iter().filter(|o| o.class() == changed.class()).count() + 1;
-                changed.name = self.modeller.model.free_name(base, number);
+                let number = numbers.entry(changed.class()).or_insert_with(|| before.iter().filter(|o| o.class() == changed.class()).count());
+                *number += 1;
+                changed.name = self.modeller.model.free_name(base, *number);
                 // Region members belong to the source wall. A wall copied alone owns none.
                 changed.source = None;
                 changed.reinforcement_areas.clear();
@@ -1287,10 +1287,11 @@ pub impl App {
         }
         if copy {
             // the copy of an opening is made for the copy of its door or window, when that came along
+            let copy_of: std::collections::HashMap<ElementId, ElementId> = pairs.iter().copied().collect();
             for (_, made) in &pairs {
-                let Some(mut e) = self.modeller.model.get(*made).cloned() else { continue };
+                let Some(mut e) = self.modeller.model.get(*made).filter(|e| e.void.is_some()).cloned() else { continue };
                 let Some(form) = &mut e.void else { continue };
-                form.around = form.around.and_then(|f| pairs.iter().find(|(was, _)| *was == f)).map(|(_, new)| *new);
+                form.around = form.around.and_then(|f| copy_of.get(&f).copied());
                 let _ = self.modeller.model.replace(e);
             }
             for id in self.modeller.model.groups_copied(&pairs) {
@@ -1302,6 +1303,9 @@ pub impl App {
         }
         self.modeller.refusal = None;
         self.joins_follow(&done);
+        if !copy {
+            self.cast_ins_follow(hosts, map);
+        }
         self.show_modelled();
         self.select_modelled_all(&done);
         done
@@ -1344,13 +1348,7 @@ pub impl App {
     fn select_modelled_all(&mut self, ids: &[ElementId]) {
         let Some(scene) = self.model.clone() else { return };
         let entry = if self.models.len() == 1 { 0 } else { self.models.iter().position(|e| Some(e.model.id) == self.modeller.shown).unwrap_or(0) as u32 };
-        let mut first = true;
-        for id in ids {
-            if let Some(shown) = scene.element_with_key(crate::model::ElementKey { model: entry, source: id.0 }) {
-                self.click(Some(Pickable::Element(shown)), !first);
-                first = false;
-            }
-        }
+        self.select_all(ids.iter().filter_map(|id| scene.element_with_key(crate::model::ElementKey { model: entry, source: id.0 })).map(Pickable::Element));
     }
 }
 
