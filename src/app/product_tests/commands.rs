@@ -124,6 +124,8 @@ fn a_list_is_shown_once_however_long_it_is() {
 #[test]
 fn a_command_of_several_steps_is_one_and_a_refused_one_leaves_nothing() {
     let mut app = ready();
+    let level = app.document.levels()[0].path.clone();
+    app.document.add_plan_of(&level, crate::document::PlanKind::Floor, "plan").unwrap();
     let plan = app.document.plans()[0].name.clone();
     ask(&mut app, "drawings", json!({ "action": "new_sheet", "name": "Plans" })).unwrap();
     ask(&mut app, "place_view", json!({ "sheet": "Plans", "view": plan })).unwrap();
@@ -181,7 +183,7 @@ fn a_parameter_that_would_be_left_out_in_silence_is_refused() {
         assert!(why.contains(said) && why.contains("Nothing was changed"), "{command} {params}: {why}");
         assert!(app.modeller.model == was.0 && app.document.levels().len() == was.1);
     }
-    assert!(send(&mut app, json!([{ "id": "model.add", "as": 5, "params": { "kind": "wall", "at": [0, 0, 5, 0] } }])).unwrap_err().contains("as: a name"));
+    assert!(send(&mut app, json!([{ "id": "model.add", "as": 5, "params": { "kind": "wall", "at": [0, 0, 5, 0] } }])).unwrap_err().contains("as is a string"));
     // and so is a value of another kind in the commands that are not of the list
     for (command, args) in [
         ("openings", json!({ "action": "around", "elements": ["door"] })),
