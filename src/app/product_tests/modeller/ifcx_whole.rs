@@ -38,20 +38,11 @@ fn everything() -> App {
     add(&mut app, "Floor", floor);
     // steel with a connection between, a timber beam, and a system of the library
     let steel = |name: &str| ProfileDef::steel(name).unwrap_or_else(|| panic!("{name} is in the catalogue"));
-    let column = add(&mut app, "Column", linear([10.0, 0.0, 0.0], [10.0, 0.0, 3.0], steel("HEA200")));
-    let beam = add(&mut app, "Beam", linear([10.0, 0.0, 2.4], [13.6, 0.0, 2.4], steel("IPE200")));
-    let joint = app.modeller.model.connections_of(column).map(|c| c.id).next();
-    let plate = Shape::Connection(ConnectionDef::new(ConnectionKind::EndPlate(Default::default()), column, beam));
-    match joint {
-        // (one that came by itself between the two)
-        Some(id) => {
-            let mut joint = app.modeller.model.get(id).unwrap().clone();
-            joint.shape = plate;
-            app.modeller.model.replace(joint).unwrap();
-        }
-        None => {
-            add(&mut app, "End plate", plate);
-        }
+    let column = add(&mut app, "Column", linear([10.0, 0.0, 0.0], [10.0, 0.0, 3.0], steel("HEA 200")));
+    let beam = add(&mut app, "Beam", linear([10.0, 0.0, 2.4], [13.6, 0.0, 2.4], steel("IPE 200")));
+    // (one comes by itself where a beam meets a column; else it is put there)
+    if app.modeller.model.connections_of(column).next().is_none() {
+        add(&mut app, "End plate", Shape::Connection(ConnectionDef::new(ConnectionKind::EndPlate(Default::default()), column, beam)));
     }
     add(&mut app, "Beam", linear([10.0, 5.0, 2.4], [13.6, 5.0, 2.4], ProfileDef::Rectangle { width: 0.07, height: 0.2 }));
     let frame = library.system_types_of(bim_library::SystemGroup::TimberFrame).next().expect("a timber frame in the library").id.clone();
