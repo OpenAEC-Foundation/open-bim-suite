@@ -267,6 +267,7 @@ fn faces_given_twice_draw_as_once() {
         let (one, two) = (once.plan(-0.5, 1.2), Model::of(&twice).plan(-0.5, 1.2));
         same_lines(&format!("{what}, beyond"), &two.below, &one.below, NEAR);
         same_lines(&format!("{what}, cut"), &two.segments, &one.segments, 1e-3);
+        assert!((area(&two) - area(&one)).abs() < 1e-3, "{what}: {} of {} m²", area(&two), area(&one));
     }
 }
 

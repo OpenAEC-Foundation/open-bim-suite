@@ -1734,38 +1734,86 @@ impl Faces {
     }
 }
 
-/// The closed outlines the segments make end to end; segments that close nothing are left out.
+/// The closed outlines the segments make end to end, each going over a point once; segments that
+/// close nothing are left out.
 fn outlines(segments: &[Segment]) -> Vec<Vec<[f32; 2]>> {
-    let key = |p: [f32; 2]| ((p[0] / WELD).round() as i64, (p[1] / WELD).round() as i64);
-    let mut at: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
-    for (i, s) in segments.iter().enumerate() {
-        at.entry(key(s[0])).or_default().push(i);
-        at.entry(key(s[1])).or_default().push(i);
+    // the ends as points, those that are one point under one number
+    let mut points: HashMap<(i64, i64), (usize, [f32; 2])> = HashMap::new();
+    let mut count = 0;
+    let mut number = |p: [f32; 2]| {
+        let (x, y) = ((p[0] / WELD).round() as i64, (p[1] / WELD).round() as i64);
+        if let Some((n, _)) = points.get(&(x, y)) {
+            return *n;
+        }
+        // rounding may part two points a hair from each other: a point beside it is it as well
+        let beside = (0..9).filter(|k| *k != 4).filter_map(|k| points.get(&(x + k % 3 - 1, y + k / 3 - 1)));
+        let same = beside.filter(|(_, q)| (p[0] - q[0]).hypot(p[1] - q[1]) <= WELD).map(|(n, _)| *n).min();
+        let n = same.unwrap_or_else(|| {
+            count += 1;
+            count - 1
+        });
+        points.insert((x, y), (n, p));
+        n
+    };
+    let ends: Vec<[usize; 2]> = segments.iter().map(|s| s.map(&mut number)).collect();
+    // the segments at each point, and how many of those have been looked at
+    let mut at: Vec<(Vec<usize>, usize)> = vec![Default::default(); count];
+    for (i, [a, b]) in ends.iter().enumerate().filter(|(_, [a, b])| a != b) {
+        at[*a].0.push(i);
+        at[*b].0.push(i);
     }
     let mut used = vec![false; segments.len()];
+    // a body whose every face is given twice (to be seen from both sides) has one outline, not
+    // two that would make a hole of each other; a side two bodies share is there twice as well,
+    // but then not all of them are
+    let mut times: HashMap<[usize; 2], u32> = HashMap::new();
+    let pair = |[a, b]: [usize; 2]| [a.min(b), a.max(b)];
+    ends.iter().for_each(|e| *times.entry(pair(*e)).or_default() += 1);
+    if times.values().all(|n| n % 2 == 0) {
+        for (i, e) in ends.iter().enumerate() {
+            used[i] = times.remove(&pair(*e)).is_none();
+        }
+    }
     let mut loops = Vec::new();
+    // the points walked over that no outline has taken yet, and where each of them is among those
+    let mut path: Vec<(usize, [f32; 2])> = Vec::new();
+    let mut place: Vec<Option<usize>> = vec![None; count];
     for first in 0..segments.len() {
-        if used[first] {
+        if used[first] || ends[first][0] == ends[first][1] {
             continue;
         }
-        used[first] = true;
-        let (start, mut end) = (key(segments[first][0]), segments[first][1]);
-        let mut points = vec![segments[first][0]];
-        let closed = loop {
-            if key(end) == start {
-                break true;
+        path.push((ends[first][0], segments[first][0]));
+        place[ends[first][0]] = Some(0);
+        while let Some(&(here, _)) = path.last() {
+            let (of, looked) = &mut at[here];
+            while of.get(*looked).is_some_and(|i| used[*i]) {
+                *looked += 1;
             }
-            points.push(end);
-            let Some(next) = at.get(&key(end)).and_then(|l| l.iter().copied().find(|&i| !used[i])) else { break false };
+            let Some(&next) = of.get(*looked) else {
+                // nothing goes on from here: the way to it is of no outline (a loose sheet on a
+                // body), and the walk goes on where it left one
+                place[here] = None;
+                path.pop();
+                continue;
+            };
             used[next] = true;
-            end = if key(segments[next][0]) == key(end) { segments[next][1] } else { segments[next][0] };
-        };
-        let area: f32 = (0..points.len()).map(|k| {
-            let (a, b) = (points[k], points[(k + 1) % points.len()]);
-            a[0] * b[1] - b[0] * a[1]
-        }).sum();
-        if closed && points.len() >= 3 && area.abs() / 2.0 > SLIVER {
-            loops.push(points);
+            let to = usize::from(ends[next][0] == here);
+            let (there, point) = (ends[next][to], segments[next][to]);
+            let Some(start) = place[there] else {
+                place[there] = Some(path.len());
+                path.push((there, point));
+                continue;
+            };
+            // back at a point walked over: what lies between is an outline
+            let ring: Vec<[f32; 2]> = path[start..].iter().map(|p| p.1).collect();
+            path.drain(start + 1..).for_each(|(n, _)| place[n] = None);
+            // (measured from its first corner: far from the origin the products are too large to
+            // tell a small face from none)
+            let from = |p: [f32; 2]| [p[0] - ring[0][0], p[1] - ring[0][1]];
+            let area: f32 = ring.iter().zip(ring.iter().cycle().skip(1)).map(|(a, b)| (from(*a), from(*b))).map(|(a, b)| a[0] * b[1] - b[0] * a[1]).sum();
+            if ring.len() >= 3 && area.abs() / 2.0 > SLIVER {
+                loops.push(ring);
+            }
         }
     }
     loops
