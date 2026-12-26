@@ -959,6 +959,8 @@ pub impl App {
                 Ok(out)
             }
             #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+            "collab_issue" if a.get("action").is_none_or(|action| action == "list") => Ok(paged_in(self.collab_command(cmd, a)?, "issues", a)),
+            #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
             cmd if cmd.starts_with("collab_") => self.collab_command(cmd, a),
             "cancel" => {
                 let _ = self.update(Message::Escape);

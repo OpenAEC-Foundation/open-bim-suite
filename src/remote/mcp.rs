@@ -382,9 +382,16 @@ fn run_commands(call: &mut Call, args: &Value) -> (Vec<Value>, bool) {
 /// Runs the commands of `args` until the first that fails: `results`, one per command, with
 /// `error` and `not_run` when one failed. A picture is in its result as `png_base64`.
 pub fn run_list(call: &mut Call, args: &Value) -> Value {
-    let Some(list) = args["commands"].as_array().filter(|l| !l.is_empty()) else {
+    let Some(mut list) = args["commands"].as_array().filter(|l| !l.is_empty()).cloned() else {
         return json!({ "error": "commands: [{\"id\": \"model.add\", \"params\": {...}}, ...]" });
     };
+    // the other OpenAEC tools call the name of a command `command`: an assistant that knows them
+    // is understood here too
+    for one in list.iter_mut().filter_map(Value::as_object_mut).filter(|one| !one.contains_key("id")) {
+        if let Some(name) = one.remove("command") {
+            one.insert("id".into(), name);
+        }
+    }
     let id = |c: &Value| c["id"].as_str().unwrap_or_default().to_string();
     let models = |c: &Value| c["id"].as_str().is_some_and(models);
     // a name that is none is found before anything runs
@@ -867,7 +874,9 @@ pub fn tools() -> Vec<Value> {
                 "due_date": { "type": "string", "description": "YYYY-MM-DD" },
                 "labels": { "type": "array", "items": { "type": "string" } },
                 "text": { "type": "string", "description": "comment: its text" },
-                "viewpoint": { "type": "integer", "description": "show: which viewpoint (from 0)" }
+                "viewpoint": { "type": "integer", "description": "show: which viewpoint (from 0)" },
+                "offset": { "type": "integer", "description": "list: skip this many (default 0)" },
+                "limit": { "type": "integer", "description": "list: at most this many (default 200, at most 1000)" }
             }), &["action"], false),
         tool("collab_bcf", "BCF files to and from the other parties. open takes in a .bcfzip / .bcf (BCF 2.0, 2.1 or 3.0): with no issues yet it is the project's issues, else its issues are merged in (new ones added; of one both have the later change stands, with the comments of both) and the answer says how many were new and updated. save writes all issues as BCF 2.1 (or 3.0 with version). send writes the issues for a party (open ones only unless open_only is false) and notes it in the list of exchanges. With guids, save and send write those issues alone, with their viewpoints.",
             json!({ "guids": { "type": "array", "items": { "type": "string" }, "description": "save, send: only these issues" }, "action": { "type": "string", "enum": ["open", "save", "send"] }, "path": { "type": "string" }, "version": { "type": "string", "enum": ["2.1", "3.0"] }, "party": { "type": "string", "description": "send: whom it goes to; open: whom it comes from" }, "open_only": { "type": "boolean" } }), &["action", "path"], false),
@@ -1639,6 +1648,9 @@ mod tests {
         // a command of the group that is none of the list goes by itself
         let own = handle(&ask(json!([{ "id": "model.reinforce", "params": { "elements": [1] } }])), Names::Commands, &mut |cmd: &str, _: &Value, _: Duration| Ok(json!({ "ran": cmd }))).unwrap();
         assert!(own["result"]["content"][0]["text"].as_str().unwrap().contains("\"ran\":\"reinforce\""), "{own}");
+        // named as the other OpenAEC tools name them it runs too
+        let other = handle(&ask(json!([{ "command": "document.inspect", "params": {} }])), Names::Commands, &mut |cmd: &str, _: &Value, _: Duration| Ok(json!({ "ran": cmd }))).unwrap();
+        assert!(other["result"]["content"][0]["text"].as_str().unwrap().contains("\"ran\":\"get_state\""), "{other}");
         // a wrong name stops the list before anything runs
         let wrong = handle(&ask(json!([{ "id": "model.add" }, { "id": "nope" }])), Names::Commands, &mut call).unwrap();
         assert_eq!(wrong["result"]["isError"], true);
