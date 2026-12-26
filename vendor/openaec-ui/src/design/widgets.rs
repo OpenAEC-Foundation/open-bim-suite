@@ -801,26 +801,58 @@ pub fn tree_row<'a, M: Clone + 'a>(
     selectable(look, content, selected, 24.0)
 }
 
-/// A row of a list that a click picks: its words, over more lines when they are long, on the
-/// fill of what is selected. For a row of a tree, see [`tree_row`].
-pub fn list_row<'a, M: Clone + 'a>(look: Look, label: &str, selected: bool, on_press: Option<M>) -> Element<'a, M> {
+/// The style of a row that a click picks and that holds more than words: the fill of what is
+/// selected, a lighter one under the pointer. With High contrast an edge says the same.
+pub fn row_style(look: Look, selected: bool, status: iced_button::Status) -> iced_button::Style {
     let c = look.color;
     let hc = look.high_contrast();
-    let enabled = on_press.is_some();
-    let words = text(label.to_string()).size(look.text.body).font(if selected { fonts::STRONG } else { fonts::BODY }).color(c.text).wrapping(text::Wrapping::WordOrGlyph);
-    let content = iced_button(words).padding(Padding::from([4.0, 8.0])).width(Length::Fill).on_press_maybe(on_press).style(move |_, status| iced_button::Style {
+    let over = matches!(status, iced_button::Status::Hovered | iced_button::Status::Pressed);
+    iced_button::Style {
         snap: false,
         background: if selected && !hc {
             fill(c.selected)
-        } else if status == iced_button::Status::Hovered && !hc {
+        } else if over && !hc {
             fill(c.hover)
         } else {
             None
         },
-        text_color: c.text,
-        border: if (selected || status == iced_button::Status::Hovered) && hc { border(c.accent, if selected { 2.0 } else { 1.0 }, 0.0) } else { Border::default() },
+        text_color: if status == iced_button::Status::Disabled { c.text_disabled } else { c.text },
+        border: if (selected || over) && hc { border(c.accent, if selected { 2.0 } else { 1.0 }, radius::SMALL) } else { border(Color::TRANSPARENT, 0.0, radius::SMALL) },
         shadow: Shadow::default(),
-    });
+    }
+}
+
+/// The style of a small button that stays on, such as a filter: tinted and edged while it is on.
+pub fn chip_style(look: Look, on: bool, status: iced_button::Status) -> iced_button::Style {
+    let c = look.color;
+    let hc = look.high_contrast();
+    let over = matches!(status, iced_button::Status::Hovered | iced_button::Status::Pressed);
+    iced_button::Style {
+        snap: false,
+        background: if on && !hc {
+            fill(c.selected)
+        } else if over && !hc {
+            fill(c.hover)
+        } else {
+            None
+        },
+        text_color: match status {
+            iced_button::Status::Disabled => c.text_disabled,
+            _ if on => c.accent_text,
+            _ => c.text,
+        },
+        border: border(if on || (over && hc) { c.accent } else { Color::TRANSPARENT }, if on && hc { 2.0 } else { 1.0 }, radius::MEDIUM),
+        shadow: Shadow::default(),
+    }
+}
+
+/// A row of a list that a click picks: its words, over more lines when they are long, on the
+/// fill of what is selected. For a row of a tree, see [`tree_row`].
+pub fn list_row<'a, M: Clone + 'a>(look: Look, label: &str, selected: bool, on_press: Option<M>) -> Element<'a, M> {
+    let c = look.color;
+    let enabled = on_press.is_some();
+    let words = text(label.to_string()).size(look.text.body).font(if selected { fonts::STRONG } else { fonts::BODY }).color(c.text).wrapping(text::Wrapping::WordOrGlyph);
+    let content = iced_button(words).padding(Padding::from([4.0, 8.0])).width(Length::Fill).on_press_maybe(on_press).style(move |_, status| row_style(look, selected, status));
     a11y::node(focusable(look, content, enabled, 0.0), Node::new(Role::Row, label).selected(selected))
 }
 

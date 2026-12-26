@@ -312,7 +312,6 @@ pub impl App {
     /// open, a field for each thing it asks, the ones most tests need first.
     fn clash_test<'a>(&'a self, look: Look, l: Language, k: usize, rule: &'a ClashRule) -> Element<'a, Message> {
         let state = &self.collab;
-        let p = self.theme.palette();
         let c = look.color;
         let open = state.clash_rule_open == Some(k);
         let card = move |content: Element<'a, Message>| -> Element<'a, Message> {
@@ -334,7 +333,7 @@ pub impl App {
         let head = row![
             container(named(w::checkbox(look, "", rule.on, Some(move |on| go(Event::ClashOn(k, on)))), Node::new(Role::CheckBox, rule.name.clone()).checked(rule.on))).padding(iced::Padding { left: 6.0, ..iced::Padding::ZERO }),
             named(
-                button(line).width(Length::Fill).padding([4, 6]).style(move |_, st| p.row_button(st)).on_press(go(Event::ClashRuleOpen((!open).then_some(k)))),
+                button(line).width(Length::Fill).padding([4, 6]).style(move |_, st| w::row_style(look, false, st)).on_press(go(Event::ClashRuleOpen((!open).then_some(k)))),
                 Node::new(Role::Row, format!("{}: {}", l.text("Test", "Test"), rule.name)).expanded(open),
             ),
         ]
@@ -531,7 +530,6 @@ pub impl App {
     /// to make of it, under that a card for each test.
     fn clash_results<'a>(&'a self, look: Look, l: Language) -> Element<'a, Message> {
         let state = &self.collab;
-        let p = self.theme.palette();
         let c = look.color;
         let full = state.results_full;
         let grow_words = if full { l.text("Resultaten verkleinen", "Shrink the results") } else { l.text("Resultaten over het hele paneel", "Results over the whole panel") };
@@ -566,7 +564,7 @@ pub impl App {
             // what to make of them: issues, and the reports in one list of formats
             let mut items = column![].spacing(2);
             for (words, report) in [("PDF", Report::Pdf), ("Excel", Report::Xlsx), ("CSV", Report::ClashesCsv)] {
-                items = items.push(button(text(words).size(look.text.body).color(c.text)).width(Length::Fill).padding([4, 8]).style(move |_, s| p.row_button(s)).on_press(go(Event::Export(report))));
+                items = items.push(button(text(words).size(look.text.body).color(c.text)).width(Length::Fill).padding([4, 8]).style(move |_, s| w::row_style(look, false, s)).on_press(go(Event::Export(report))));
             }
             let open = state.export_open;
             let (make_words, export_words) = (l.text("Issues maken", "Make issues"), if open { l.text("Exporteren ▴", "Export ▴") } else { l.text("Exporteren ▾", "Export ▾") });
@@ -658,7 +656,7 @@ pub impl App {
                     .spacing(2);
                 // a test opens only when there is something to show
                 let press = (!groups.is_empty()).then(|| go(Event::OpenTest((!open).then(|| test.clone()))));
-                let rule = named(button(line).width(Length::Fill).padding([4, 6]).style(move |_, st| p.row_button(st)).on_press_maybe(press), Node::new(Role::Row, format!("{}: {test}", l.text("Test", "Test"))).expanded(open).value(words));
+                let rule = named(button(line).width(Length::Fill).padding([4, 6]).style(move |_, st| w::row_style(look, false, st)).on_press_maybe(press), Node::new(Role::Row, format!("{}: {test}", l.text("Test", "Test"))).expanded(open).value(words));
                 let inside: Element<'a, Message> = if open {
                     column![rule, w::divider(look), self.clash_groups(look, l, groups)].spacing(4).into()
                 } else {
@@ -702,9 +700,8 @@ pub impl App {
 
     /// A heading that folds what is under it away, with a count at its right.
     fn clash_fold<'a>(&'a self, look: Look, title: &str, open: bool, count: Option<Element<'a, Message>>, event: Event) -> Element<'a, Message> {
-        let p = self.theme.palette();
         let line = row![text(if open { "▾" } else { "▸" }).size(20).line_height(1.0).color(look.color.text).width(18), w::heading(look, title.to_string(), 13.0).wrapping(ANYWHERE).width(Length::Fill)].push(count).spacing(6).align_y(Alignment::Center);
-        named(button(line).width(Length::Fill).padding([4, 2]).style(move |_, st| p.row_button(st)).on_press(go(event)), Node::new(Role::Row, title.to_string()).expanded(open))
+        named(button(line).width(Length::Fill).padding([4, 2]).style(move |_, st| w::row_style(look, false, st)).on_press(go(event)), Node::new(Role::Row, title.to_string()).expanded(open))
     }
 
     /// The groups of the test opened, a page of them: a line for each, with how bad the worst of
@@ -712,7 +709,6 @@ pub impl App {
     /// its own has the same line, that opens into that clash.
     fn clash_groups<'a>(&'a self, look: Look, l: Language, groups: &[Vec<usize>]) -> Element<'a, Message> {
         let state = &self.collab;
-        let p = self.theme.palette();
         let c = look.color;
         let page = state.clash_page.min((groups.len().max(1) - 1) / CLASH_PAGE);
         let mut out = column![].spacing(2);
@@ -760,7 +756,7 @@ pub impl App {
                 _ => Event::PickGroup(g),
             };
             let head = named(
-                button(line).width(Length::Fill).padding([4, 6]).style(move |_, st| p.row_button(st)).on_press(go(press)),
+                button(line).width(Length::Fill).padding([4, 6]).style(move |_, st| w::row_style(look, false, st)).on_press(go(press)),
                 Node::new(Role::Row, format!("{} {title}: {} {}", l.text("Groep", "Group"), rows.len(), l.text("clashes", "clashes"))).value(said).selected(open).expanded(open),
             );
             if !open {
@@ -832,7 +828,6 @@ pub impl App {
     /// shows both, what is thought of it, whom it is for and what is said of it.
     fn clash_box<'a>(&'a self, look: Look, l: Language, k: usize, shared: Option<&str>) -> Element<'a, Message> {
         let state = &self.collab;
-        let p = self.theme.palette();
         let c = look.color;
         let clash = &state.clashes[k];
         let picked = state.clash == Some(k) || shared.is_none();
@@ -858,7 +853,7 @@ pub impl App {
             };
             let line = row![names, text(short(clash, l)).size(look.text.label).font(SEMIBOLD).color(tone_ink(tone, look))].spacing(8).align_y(Alignment::Center);
             let line = button(line).width(Length::Fill).padding([5, 8]).on_press(go(Event::PickClash(k))).style(move |_, st| {
-                let mut style = p.row_button(st);
+                let mut style = w::row_style(look, false, st);
                 let hovered = matches!(st, iced::widget::button::Status::Hovered | iced::widget::button::Status::Pressed);
                 if !hovered {
                     style.background = Some(iced::Background::Color(c.panel));
@@ -873,7 +868,7 @@ pub impl App {
         let names = column![element([214, 40, 40], &clash.a_name)].push((!alone).then(|| element([30, 100, 220], &clash.b_name))).spacing(4).width(Length::Fill);
         // a press on it goes to it again
         let said = text(what).size(look.text.label).font(SEMIBOLD).color(tone_ink(tone, look));
-        let head = named(button(column![names, said].spacing(4)).width(Length::Fill).padding([3, 0]).style(move |_, st| p.row_button(st)).on_press(go(Event::PickClash(k))), node);
+        let head = named(button(column![names, said].spacing(4)).width(Length::Fill).padding([3, 0]).style(move |_, st| w::row_style(look, false, st)).on_press(go(Event::PickClash(k))), node);
         let decide = |label: &'static str, d: Decision| {
             let active = clash.decision == d;
             named(w::button(look, label, if active { K::Primary } else { K::Secondary }, D::Compact, None, Some(go(Event::Decide(k, if active { Decision::Open } else { d })))), Node::new(Role::ToggleButton, label).selected(active))
@@ -911,7 +906,6 @@ pub impl App {
     /// The runs so far of the rule sets shown: the last one with its models, how many clashes
     /// were open in the last twelve, and per test then and now. None before the first.
     fn clash_runs<'a>(&'a self, look: Look, l: Language) -> Option<Element<'a, Message>> {
-        let p = self.theme.palette();
         let runs = self.collab.clash_history();
         let run = runs.last()?;
         let mut out = column![w::secondary(look, format!("{} {}", l.text("Run van", "Run of"), run.date))].spacing(2);
@@ -931,7 +925,7 @@ pub impl App {
         let mut bars = row![].spacing(3).align_y(Alignment::End).height(36);
         for (k, r) in last.iter().enumerate() {
             let h = (r.open as f32 / most * 30.0).max(2.0);
-            let fill = if k + 1 == last.len() { p.accent } else { p.text_muted };
+            let fill = if k + 1 == last.len() { look.color.accent } else { look.color.text_secondary };
             bars = bars.push(named(
                 container(Space::new().width(10).height(h)).style(move |_| container::Style { background: Some(iced::Background::Color(fill)), ..Default::default() }),
                 Node::new(Role::Label, format!("{}: {} {}", r.date, r.open, l.text("open", "open"))),

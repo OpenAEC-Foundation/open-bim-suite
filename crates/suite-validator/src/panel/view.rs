@@ -267,7 +267,6 @@ pub impl App {
 
     fn collab_issues<'a>(&'a self, look: Look, l: Language) -> Element<'a, Message> {
         let state = &self.collab;
-        let p = self.theme.palette();
         // the commands on issues are on the BCF tab of the ribbon; here the party a file goes to
         // and what went between this project and the others
         let mut list = column![container(w::text_field(look, l.text("Partij", "Party"), &state.party, Some(|t| go(Event::Party(t))), D::Compact, None)).width(Length::Fill)].spacing(6);
@@ -285,9 +284,9 @@ pub impl App {
             list = list.push(self.collab_overview(look, l, seen));
         }
         list = list.push(named(
-            button(row![text(if state.setup_open { "▾" } else { "▸" }).size(12).color(p.text_secondary), w::secondary(look, l.text("Delen en huisstijl", "Sharing and house style"))].spacing(6).align_y(Alignment::Center))
+            button(row![text(if state.setup_open { "▾" } else { "▸" }).size(12).color(look.color.text_secondary), w::secondary(look, l.text("Delen en huisstijl", "Sharing and house style"))].spacing(6).align_y(Alignment::Center))
                 .padding([2, 0])
-                .style(move |_, st| p.ribbon_button(false, st))
+                .style(move |_, st| w::button_style(look, K::Quiet, st))
                 .on_press(go(Event::Setup(!state.setup_open))),
             Node::new(Role::Button, l.text("Delen en huisstijl", "Sharing and house style")).expanded(state.setup_open),
         ));
@@ -454,7 +453,7 @@ pub impl App {
             list = list.push(
                 row![
                     named(w::checkbox(look, "", ticked, Some(move |on| go(Event::TickIssue(guid.clone(), on)))), Node::new(Role::CheckBox, format!("{}: {}", l.text("Aanvinken", "Tick"), topic.title)).checked(ticked)),
-                    named(button(line.push(words)).width(Length::Fill).padding([5, 6]).style(move |_, s| p.ribbon_button(picked, s)).on_press(go(Event::Topic((!picked).then(|| topic.guid.clone())))), Node::new(Role::Row, format!("{}: {}", l.text("Issue", "Issue"), topic.title)).selected(picked).value(topic.status.clone())),
+                    named(button(line.push(words)).width(Length::Fill).padding([5, 6]).style(move |_, s| w::chip_style(look, picked, s)).on_press(go(Event::Topic((!picked).then(|| topic.guid.clone())))), Node::new(Role::Row, format!("{}: {}", l.text("Issue", "Issue"), topic.title)).selected(picked).value(topic.status.clone())),
                 ]
                 .align_y(Alignment::Center),
             );
@@ -472,9 +471,8 @@ pub impl App {
     /// gone, those still here to pick from the list.
     fn collab_overview<'a>(&'a self, look: Look, l: Language, seen: &'a Overview) -> Element<'a, Message> {
         let state = &self.collab;
-        let p = self.theme.palette();
         let title = format!("{}: {}", l.text("Veranderd sinds de vorige uitwisseling", "Changes since the last exchange"), seen.from);
-        let close = named(button(text("×").size(14)).padding([0, 6]).style(move |_, s| p.ribbon_button(false, s)).on_press(go(Event::ChangesClose)), Node::new(Role::Button, l.text("Overzicht sluiten", "Close the overview")));
+        let close = named(button(text("×").size(14)).padding([0, 6]).style(move |_, s| w::button_style(look, K::Quiet, s)).on_press(go(Event::ChangesClose)), Node::new(Role::Button, l.text("Overzicht sluiten", "Close the overview")));
         let mut body = column![row![w::heading(look, title.clone(), 12.0).width(Length::Fill), close].align_y(Alignment::Center)].spacing(3);
         if seen.total() == 0 {
             body = body.push(w::secondary(look, l.text("Er is niets veranderd.", "Nothing changed.")));
@@ -497,7 +495,7 @@ pub impl App {
                 let node = Node::new(if here { Role::Button } else { Role::Row }, format!("{label}: {name}"));
                 body = body.push(if here {
                     let picked = state.topic.as_deref() == Some(guid.as_str());
-                    named(button(text(name).size(12)).width(Length::Fill).padding([2, 6]).style(move |_, s| p.ribbon_button(picked, s)).on_press(go(Event::Topic((!picked).then(|| guid.clone())))), node)
+                    named(button(text(name).size(12)).width(Length::Fill).padding([2, 6]).style(move |_, s| w::chip_style(look, picked, s)).on_press(go(Event::Topic((!picked).then(|| guid.clone())))), node)
                 } else {
                     named(container(w::secondary(look, name)).padding([2, 6]).width(Length::Fill), node)
                 });
@@ -516,7 +514,6 @@ pub impl App {
     /// An issue in full: what it says, how it stands, its viewpoints and its comments.
     fn collab_topic<'a>(&'a self, look: Look, l: Language, topic: &'a Topic) -> Element<'a, Message> {
         let state = &self.collab;
-        let p = self.theme.palette();
         let status = state.statuses.iter().find(|s| topic.status.eq_ignore_ascii_case(s.0)).cloned();
         let priority = state.priorities.iter().find(|s| topic.priority.eq_ignore_ascii_case(s.0)).cloned();
         let mut detail = column![
@@ -540,8 +537,7 @@ pub impl App {
             .spacing(4),
             row(KINDS.iter().map(|&k| {
                 let active = topic.kind.eq_ignore_ascii_case(k);
-                let p = self.theme.palette();
-                named(button(text(kind_label(k, l)).size(12)).padding([3, 8]).style(move |_, s| p.ribbon_button(active, s)).on_press(go(Event::KindOf(k))), Node::new(Role::ToggleButton, format!("{}: {}", l.text("Soort", "Type"), kind_label(k, l))).selected(active))
+                named(button(text(kind_label(k, l)).size(12)).padding([3, 8]).style(move |_, s| w::chip_style(look, active, s)).on_press(go(Event::KindOf(k))), Node::new(Role::ToggleButton, format!("{}: {}", l.text("Soort", "Type"), kind_label(k, l))).selected(active))
             }))
             .spacing(4)
             .wrap(),
@@ -551,11 +547,11 @@ pub impl App {
             let mut views = row![].spacing(4).align_y(Alignment::Center);
             for k in 0..topic.viewpoints.len() {
                 let label = format!("{} {}", l.text("Standpunt", "Viewpoint"), k + 1);
-                views = views.push(named(button(text(label.clone()).size(12)).padding([3, 8]).style(move |_, s| p.ribbon_button(true, s)).on_press(go(Event::Viewpoint(topic.guid.clone(), k))), Node::new(Role::Button, label)));
+                views = views.push(named(button(text(label.clone()).size(12)).padding([3, 8]).style(move |_, s| w::chip_style(look, true, s)).on_press(go(Event::Viewpoint(topic.guid.clone(), k))), Node::new(Role::Button, label)));
             }
             if self.collab.markup {
                 let label = l.text("Markeringen wissen", "Clear markups");
-                views = views.push(named(button(text(label).size(12)).padding([3, 8]).style(move |_, s| p.ribbon_button(false, s)).on_press(go(Event::ClearMarkup)), Node::new(Role::Button, label)));
+                views = views.push(named(button(text(label).size(12)).padding([3, 8]).style(move |_, s| w::button_style(look, K::Quiet, s)).on_press(go(Event::ClearMarkup)), Node::new(Role::Button, label)));
             }
             detail = detail.push(views.wrap());
             let mut facts = vec![format!("{} {}", first.selection.len(), l.text("geselecteerd", "selected"))];
@@ -667,8 +663,7 @@ pub impl App {
             Some(height) => scrollable(container(rows).padding(iced::Padding { right: 10.0, ..iced::Padding::ZERO })).height(height).into(),
             None => rows.into(),
         };
-        let p = self.theme.palette();
-        let grip = iced::widget::canvas(super::grip::ListEdge { height: height.unwrap_or(shown), line: p.border }).width(Length::Fill).height(9);
+        let grip = iced::widget::canvas(super::grip::ListEdge { height: height.unwrap_or(shown), line: look.color.border }).width(Length::Fill).height(9);
         let says = l.text("Slepen: meer of minder modellen in beeld. Dubbelklik: weer zoals het was.", "Drag: more or fewer models in view. Double click: back as it was.");
         let edge = w::with_tooltip(look, named(grip, Node::new(Role::Label, l.text("Rand van de lijst met modellen", "Edge of the list of models"))), says, None);
         Some(column![w::mono_label(look, l.text("Modellen", "Models")), rows, edge].spacing(4).into())
@@ -710,7 +705,6 @@ pub impl App {
     /// A field that says what is ticked (`names`) and opens into `sets`, the list to tick in,
     /// under its heading `label`; `hint` while nothing is ticked.
     fn set_picker<'a>(&'a self, look: Look, label: &'a str, hint: &str, names: String, open: bool, event: fn(bool) -> Event, sets: iced::widget::Column<'a, Message>) -> Element<'a, Message> {
-        let p = self.theme.palette();
         let c = look.color;
         let shown = row![
             text(if names.is_empty() { hint.to_string() } else { names.clone() }).size(look.text.body).color(c.text).width(Length::Fill),
@@ -719,7 +713,7 @@ pub impl App {
         .spacing(6)
         .align_y(Alignment::Center);
         let field = button(shown).width(Length::Fill).padding([5, 8]).on_press(go(event(!open))).style(move |_, s| {
-            let mut style = p.row_button(s);
+            let mut style = w::row_style(look, false, s);
             style.background = style.background.or(Some(iced::Background::Color(c.field)));
             style.border = iced::Border { color: if open { c.accent } else { c.border_strong }, width: 1.0, radius: 4.0.into() };
             style
@@ -737,10 +731,9 @@ pub impl App {
     /// The notice of the panel, in a box of its own: what it says can take several lines in a
     /// narrow panel.
     fn collab_notice<'a>(&'a self, look: Look, l: Language) -> Option<Element<'a, Message>> {
-        let p = self.theme.palette();
         let (tone, message) = self.collab.notice.as_ref()?;
         let (edge, fill) = (tone.color(look), tone.tint(look));
-        let close = named(button(text("×").size(14)).padding([0, 6]).style(move |_, s| p.ribbon_button(false, s)).on_press(go(Event::Dismiss)), Node::new(Role::Button, l.text("Melding sluiten", "Close the notice")));
+        let close = named(button(text("×").size(14)).padding([0, 6]).style(move |_, s| w::button_style(look, K::Quiet, s)).on_press(go(Event::Dismiss)), Node::new(Role::Button, l.text("Melding sluiten", "Close the notice")));
         Some(
             container(row![w::body(look, message.clone()).width(Length::Fill), close].spacing(6).align_y(Alignment::Start))
                 .padding([6, 8])
@@ -1051,7 +1044,6 @@ pub impl App {
     /// The field of a picker of an own rule: what is chosen, else what to do; a press opens or
     /// closes its list.
     fn info_picker_field<'a>(&'a self, look: Look, chosen: &str, hint: &str, open: bool, pick: (usize, u8)) -> Element<'a, Message> {
-        let p = self.theme.palette();
         let c = look.color;
         let empty = chosen.trim().is_empty();
         let shown = row![
@@ -1065,7 +1057,7 @@ pub impl App {
             .padding([5, 8])
             .on_press(go(Event::InfoPick((!open).then_some(pick))))
             .style(move |_, s| {
-                let mut style = p.row_button(s);
+                let mut style = w::row_style(look, false, s);
                 style.background = style.background.or(Some(iced::Background::Color(c.field)));
                 style.border = iced::Border { color: if open { c.accent } else { c.border_strong }, width: 1.0, radius: 4.0.into() };
                 style
@@ -1121,7 +1113,6 @@ pub impl App {
     /// A row of a picker's list to pick: its text, at the right a little more (a count), the
     /// one chosen in the accent's colour.
     fn info_picker_row<'a>(&'a self, look: Look, main: String, side: String, chosen: bool, on_press: Message) -> Element<'a, Message> {
-        let p = self.theme.palette();
         let c = look.color;
         let line = row![
             text(main).size(look.text.body).color(if chosen { c.accent_text } else { c.text }).width(Length::Fill),
@@ -1129,7 +1120,7 @@ pub impl App {
         ]
         .spacing(6)
         .align_y(Alignment::Center);
-        button(line).width(Length::Fill).padding([3, 6]).on_press(on_press).style(move |_, s| p.row_button(s)).into()
+        button(line).width(Length::Fill).padding([3, 6]).on_press(on_press).style(move |_, s| w::row_style(look, false, s)).into()
     }
 
     /// What the checks found, under a heading as the panel's other parts: on top how it came out
@@ -1138,7 +1129,6 @@ pub impl App {
         // a group's class stands out from its storey
         const SEMIBOLD: iced::Font = iced::Font { weight: iced::font::Weight::Semibold, ..openaec_ui::fonts::BODY };
         let state = &self.collab;
-        let p = self.theme.palette();
         let c = look.color;
         // the button that gives the results the whole panel (or takes it back)
         let full = state.results_full;
@@ -1182,7 +1172,7 @@ pub impl App {
         let formats: [(&str, Report); 6] = [("PDF", Report::Pdf), ("Excel", Report::Xlsx), ("HTML", Report::Html), ("CSV", Report::Csv), ("JSON", Report::Json), (l.text("Samenvatting", "Summary"), Report::Summary)];
         let mut items = column![].spacing(2);
         for (label, report) in formats {
-            items = items.push(button(text(label).size(look.text.body).color(c.text)).width(Length::Fill).padding([4, 8]).style(move |_, s| p.row_button(s)).on_press(go(Event::Export(report))));
+            items = items.push(button(text(label).size(look.text.body).color(c.text)).width(Length::Fill).padding([4, 8]).style(move |_, s| w::row_style(look, false, s)).on_press(go(Event::Export(report))));
         }
         let menu = container(items).padding(4).width(Length::Fill).style(move |_| container::Style {
             background: Some(iced::Background::Color(c.raised)),
@@ -1238,7 +1228,7 @@ pub impl App {
             .push((bad > 0).then(|| pill(look, bad, Some(worst))))
             .spacing(6)
             .align_y(Alignment::Center);
-            list = list.push(named(button(line).width(Length::Fill).padding([4, 2]).style(move |_, st| p.row_button(st)).on_press(go(Event::ResultsModel(place, folded))), Node::new(Role::Row, checked.name.clone()).expanded(!folded)));
+            list = list.push(named(button(line).width(Length::Fill).padding([4, 2]).style(move |_, st| w::row_style(look, false, st)).on_press(go(Event::ResultsModel(place, folded))), Node::new(Role::Row, checked.name.clone()).expanded(!folded)));
             if folded {
                 continue;
             }
@@ -1301,7 +1291,7 @@ pub impl App {
                     .align_y(Alignment::Center),
                 ]
                 .spacing(2);
-                let rule = named(button(line).width(Length::Fill).padding([4, 6]).style(move |_, st| p.row_button(st)).on_press_maybe(more.then(|| go(Event::Spec((!open).then_some((c, s)))))), Node::new(Role::Row, format!("{}: {}", l.text("Regel", "Rule"), spec.identifier.clone().unwrap_or_else(|| spec.name.clone()))).expanded(open).value(spec_text(spec, l)));
+                let rule = named(button(line).width(Length::Fill).padding([4, 6]).style(move |_, st| w::row_style(look, false, st)).on_press_maybe(more.then(|| go(Event::Spec((!open).then_some((c, s)))))), Node::new(Role::Row, format!("{}: {}", l.text("Regel", "Rule"), spec.identifier.clone().unwrap_or_else(|| spec.name.clone()))).expanded(open).value(spec_text(spec, l)));
                 if !open {
                     list = list.push(card(rule, false));
                 } else {
@@ -1341,7 +1331,7 @@ pub impl App {
                             ]
                             .spacing(6)
                             .align_y(Alignment::Center);
-                            tree = tree.push(named(button(line).width(Length::Fill).padding([4, 6]).style(move |_, st| p.row_button(st))
+                            tree = tree.push(named(button(line).width(Length::Fill).padding([4, 6]).style(move |_, st| w::row_style(look, false, st))
                                 .on_press(go(Event::FindingGroup((!selected).then_some(group)))), Node::new(Role::Row, name).expanded(selected)));
                             if !selected { continue; }
                         }
@@ -1364,7 +1354,7 @@ pub impl App {
                             // each in a box of its own, so where one ends shows without the pointer
                             let under = shared.is_none().then(|| small(reason.clone()));
                             items = items.push(named(button(column![top].push(under).spacing(2)).width(Length::Fill).padding([5, 8]).style(move |_, st| {
-                                let mut style = p.row_button(st);
+                                let mut style = w::row_style(look, false, st);
                                 let hovered = matches!(st, iced::widget::button::Status::Hovered | iced::widget::button::Status::Pressed);
                                 if !hovered {
                                     style.background = Some(iced::Background::Color(lc.panel));
@@ -1407,7 +1397,6 @@ pub impl App {
     /// Two versions of a model compared: which, and what was added, removed and changed.
     fn collab_compare<'a>(&'a self, look: Look, l: Language) -> Element<'a, Message> {
         let state = &self.collab;
-        let p = self.theme.palette();
         let mut list = column![w::secondary(
             look,
             l.text(
@@ -1442,7 +1431,7 @@ pub impl App {
                 if !why.is_empty() {
                     line = line.push(w::secondary(look, why.clone()));
                 }
-                list = list.push(named(button(line).width(Length::Fill).padding([3, 6]).style(move |_, s| p.ribbon_button(false, s)).on_press(go(Event::ComparePick(kind, k))), Node::new(Role::Row, format!("{}: {name}", l.text("Element", "Element")))));
+                list = list.push(named(button(line).width(Length::Fill).padding([3, 6]).style(move |_, s| w::button_style(look, K::Quiet, s)).on_press(go(Event::ComparePick(kind, k))), Node::new(Role::Row, format!("{}: {name}", l.text("Element", "Element")))));
             }
             if rows.len() > SHOWN {
                 list = list.push(w::secondary(look, format!("+ {}", rows.len() - SHOWN)));
@@ -1488,13 +1477,12 @@ pub impl App {
         if self.models.len() < 2 {
             return None;
         }
-        let p = self.theme.palette();
         let mut rows = column![].spacing(2);
         for (i, entry) in self.models.iter().enumerate() {
             let name = entry.model.path.file_name().and_then(|n| n.to_str()).unwrap_or("3D").to_string();
             let picked = self.picked_model == Some(i);
             let pick = named(
-                button(text(name.clone()).size(12)).padding([1, 4]).width(Length::Fill).style(move |_, s| p.ribbon_button(picked, s)).on_press(Message::PickModel(i)),
+                button(text(name.clone()).size(12)).padding([1, 4]).width(Length::Fill).style(move |_, s| w::chip_style(look, picked, s)).on_press(Message::PickModel(i)),
                 Node::new(Role::Button, format!("{} {name}", l.text("Kies model", "Pick model"))).selected(picked),
             );
             let placed = match (entry.placed.moved != glam::DVec3::ZERO, entry.placed.turned != 0.0) {
@@ -1522,10 +1510,9 @@ pub impl App {
     /// has them.
     fn collab_status<'a>(&'a self, look: Look, l: Language, mut body: iced::widget::Column<'a, Message>) -> iced::widget::Column<'a, Message> {
         let state = &self.collab;
-        let p = self.theme.palette();
         if let Some((tone, message)) = &state.notice {
             let (edge, fill) = (tone.color(look), tone.tint(look));
-            let close = named(button(text("×").size(14)).padding([0, 6]).style(move |_, s| p.ribbon_button(false, s)).on_press(go(Event::Dismiss)), Node::new(Role::Button, l.text("Melding sluiten", "Close the notice")));
+            let close = named(button(text("×").size(14)).padding([0, 6]).style(move |_, s| w::button_style(look, K::Quiet, s)).on_press(go(Event::Dismiss)), Node::new(Role::Button, l.text("Melding sluiten", "Close the notice")));
             body = body.push(
                 container(row![w::body(look, message.clone()).width(Length::Fill), close].spacing(6).align_y(Alignment::Start))
                     .padding([6, 8])

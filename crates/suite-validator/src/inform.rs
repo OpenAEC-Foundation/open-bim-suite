@@ -779,7 +779,6 @@ pub impl App {
     /// rule set, each to select, show alone or hide.
     fn inform_colours<'a>(&'a self, look: Look, l: Language, sides: &'a [Side]) -> Element<'a, Message> {
         let state = &self.collab.inform;
-        let p = self.theme.palette();
         let go = |e: Event| Message::Collab(crate::panel::Event::Inform(e));
         let picked = state.keys.iter().find(|k| k.key == state.colour_by).cloned();
         let mut out = column![
@@ -802,13 +801,13 @@ pub impl App {
             let [r, g, b] = row.color;
             let swatch = container(Space::new().width(14).height(14)).style(move |_| container::Style {
                 background: Some(iced::Background::Color(iced::Color::from_rgb8(r, g, b))),
-                border: iced::Border { color: p.border, width: 1.0, radius: 2.0.into() },
+                border: iced::Border { color: look.color.border, width: 1.0, radius: 2.0.into() },
                 ..Default::default()
             });
             let line = row![swatch, w::body(look, row.value.clone()).width(Length::Fill), w::secondary(look, row.ids.len().to_string())].spacing(6).align_y(Alignment::Center);
             out = out.push(
                 row![
-                    named(button(line).width(Length::Fill).padding([3, 6]).style(move |_, s| p.row_button(s)).on_press(go(Event::LegendPick(k))), Node::new(Role::Row, format!("{}: {}", row.value, row.ids.len()))),
+                    named(button(line).width(Length::Fill).padding([3, 6]).style(move |_, s| w::row_style(look, false, s)).on_press(go(Event::LegendPick(k))), Node::new(Role::Row, format!("{}: {}", row.value, row.ids.len()))),
                     w::button(look, l.text("Als set", "As set"), K::Quiet, D::Compact, None, Some(go(Event::LegendSet(k)))),
                 ]
                 .spacing(2)
@@ -959,7 +958,6 @@ pub impl App {
         };
         let mut out = column![w::divider(look), head].spacing(4);
         let accent = look.color.accent;
-        let p = self.theme.palette();
         for (k, name, said, amount) in bars.iter().take(MOST_BARS).cloned() {
             let share = ((amount / most) * 1000.0).round().clamp(1.0, 1000.0) as u16;
             let mut bar = row![container(Space::new()).width(Length::FillPortion(share)).height(10).style(move |_| container::Style { background: Some(accent.into()), border: iced::border::rounded(2), ..Default::default() })];
@@ -971,7 +969,7 @@ pub impl App {
                 bar.width(Length::Fill),
             ]
             .spacing(2);
-            out = out.push(named(button(line).width(Length::Fill).padding([3, 6]).style(move |_, s| p.row_button(s)).on_press(Message::ScheduleRow(index, k)), Node::new(Role::Row, format!("{name}: {said}"))));
+            out = out.push(named(button(line).width(Length::Fill).padding([3, 6]).style(move |_, s| w::row_style(look, false, s)).on_press(Message::ScheduleRow(index, k)), Node::new(Role::Row, format!("{name}: {said}"))));
         }
         if bars.len() > MOST_BARS {
             out = out.push(w::secondary(look, format!("+ {} {}", bars.len() - MOST_BARS, l.text("rijen in de tabel", "rows in the table"))));

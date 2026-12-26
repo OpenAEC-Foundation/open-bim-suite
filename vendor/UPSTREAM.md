@@ -23,7 +23,8 @@ and value (it does not borrow them, so a pane kept between draws can use it). Th
 and the suite smoke test depend on these adapters. Added here and meant for Blueprint too: the bar of
 choices with a sliding thumb (`src/design/choice.rs`, `choice_bar` in `widgets.rs`: the tabs of a
 side panel and a choice among a few settings), the title over a group of rows (`section_title`) and
-a slider that says what it sets (`slider_named`), a row of a list that a click picks (`list_row`), a text
+a slider that says what it sets (`slider_named`), a row of a list that a click picks (`list_row`, and `row_style` for a row that holds more than words), the
+style of a small button that stays on (`chip_style`), a text
 field that sends at Enter (`text_field_submit`), and a button that copies its label as the text field
 does.
 Licenses: see `openaec-ui/LICENSE.md` and `openaec-ui/NOTICE.md`.

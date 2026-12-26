@@ -600,7 +600,6 @@ pub impl App {
     /// and what no class takes.
     fn classify_panel<'a>(&'a self, look: Look, l: Language, sides: &'a [Side]) -> Element<'a, Message> {
         let state = &self.collab.classify;
-        let p = self.theme.palette();
         let go = |e: Event| Message::Collab(crate::panel::Event::Classes(e));
         let all = self.collab.rules().map(|r| r.classifications.as_slice()).unwrap_or(&[]);
         let mut out = column![w::heading(look, l.text("Classificatie op regels", "Classification by rules"), 13.0)].spacing(4);
@@ -624,7 +623,7 @@ pub impl App {
         let mut picks = row![].spacing(4);
         for (k, c) in all.iter().enumerate() {
             let on = k == state.picked;
-            picks = picks.push(named(button(iced::widget::text(c.name.clone()).size(12)).padding([3, 8]).style(move |_, s| p.ribbon_button(on, s)).on_press(go(Event::Pick(k))), Node::new(Role::Tab, c.name.clone()).selected(on)));
+            picks = picks.push(named(button(iced::widget::text(c.name.clone()).size(12)).padding([3, 8]).style(move |_, s| w::chip_style(look, on, s)).on_press(go(Event::Pick(k))), Node::new(Role::Tab, c.name.clone()).selected(on)));
         }
         out = out
             .push(row![picks.wrap(), Space::new().width(Length::Fill), w::button(look, l.text("Weg", "Remove"), K::Danger, D::Compact, None, Some(go(Event::Remove)))].spacing(4).align_y(Alignment::Center))
@@ -678,13 +677,13 @@ pub impl App {
             let [r, g, b] = class.colour.unwrap_or(crate::inform::colour(c));
             let swatch = container(Space::new().width(14).height(14)).style(move |_| container::Style {
                 background: Some(iced::Background::Color(iced::Color::from_rgb8(r, g, b))),
-                border: iced::Border { color: p.border, width: 1.0, radius: 2.0.into() },
+                border: iced::Border { color: look.color.border, width: 1.0, radius: 2.0.into() },
                 ..Default::default()
             });
             let line = row![swatch, w::body(look, class.label()).width(Length::Fill), w::secondary(look, counts[c].to_string())].spacing(6).align_y(Alignment::Center);
             out = out.push(
                 row![
-                    named(button(line).width(Length::Fill).padding([3, 6]).style(move |_, s| p.ribbon_button(open, s)).on_press(go(Event::Open((!open).then_some(c)))), Node::new(Role::Row, format!("{}: {}", class.label(), counts[c])).selected(open)),
+                    named(button(line).width(Length::Fill).padding([3, 6]).style(move |_, s| w::chip_style(look, open, s)).on_press(go(Event::Open((!open).then_some(c)))), Node::new(Role::Row, format!("{}: {}", class.label(), counts[c])).selected(open)),
                     w::button(look, l.text("Selecteren", "Select"), K::Quiet, D::Compact, None, (counts[c] > 0).then(|| go(Event::Select(Some(c))))),
                 ]
                 .spacing(2)

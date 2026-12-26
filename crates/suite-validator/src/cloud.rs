@@ -241,7 +241,6 @@ pub impl App {
     /// The part of the Compare tab that sets a cloud against the model.
     fn cloud_view<'a>(&'a self, look: Look, l: Language) -> Element<'a, Message> {
         let state = &self.collab.cloud;
-        let p = self.theme.palette();
         let mut out = column![
             w::heading(look, l.text("Puntenwolk tegen model", "Point cloud against model"), 13.0),
             w::secondary(look, l.text("Open de scan en het model samen: elk punt krijgt de kleur van zijn afstand tot het model.", "Open the scan and the model together: each point takes the colour of its distance to the model.")),
@@ -301,7 +300,7 @@ pub impl App {
             .spacing(6)
             .align_y(Alignment::Center);
             out = out.push(named(
-                button(line).width(Length::Fill).padding([3, 6]).style(move |_, st| p.row_button(st)).on_press(go(Event::Pick(k))),
+                button(line).width(Length::Fill).padding([3, 6]).style(move |_, st| w::row_style(look, false, st)).on_press(go(Event::Pick(k))),
                 Node::new(Role::Row, format!("{} {}: {:.0} mm", l.text("Plek", "Place"), k + 1, spot.worst * 1000.0)),
             ));
         }
