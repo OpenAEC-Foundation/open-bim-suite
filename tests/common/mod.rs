@@ -87,7 +87,9 @@ pub fn harm(data: &[u8], k: usize) -> (String, Vec<u8>) {
         return (format!("cut off at {cut}"), data[..cut.min(len)].to_vec());
     }
     let mut rng = Rng(0x9E37_79B9_7F4A_7C15 ^ (k as u64).wrapping_mul(0x2545_F491_4F6C_DD1D));
-    (0..4).for_each(|_| drop(rng.next()));
+    for _ in 0..4 {
+        rng.next();
+    }
     let mut out = data.to_vec();
     let text = !data[..len.min(1024)].contains(&0);
     // sizes and counts are usually near the beginning
