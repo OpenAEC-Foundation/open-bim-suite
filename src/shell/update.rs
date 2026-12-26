@@ -1,6 +1,11 @@
 use crate::app::ext::*;
 use super::*;
 
+mod page;
+mod frame;
+mod keys;
+mod window;
+
 /// What an event of the window means for the splitter that is being pulled.
 pub(super) fn splitter_pulled(event: &iced::Event) -> Option<Msg> {
     match event {
@@ -128,171 +133,7 @@ impl Studio {
                 // A short chord, including overlapping W then A, is typed in press order.
                 return self.flush_taps();
             }
-            Msg::App(message) => {
-                #[cfg(windows)]
-                if matches!(&message, Message::Remote(call) if call.cmd == "screenshot")
-                    || (matches!(message, Message::Tick) && crate::frame_log::spin())
-                {
-                    if let Some(raw) = self.native_window.filter(|_| std::env::var_os("O3V_MCP_BACKGROUND").is_some()) {
-                        // A hidden surface has no compositor clock. A screenshot starts a
-                        // bounded sample when the frame profiler is explicitly enabled.
-                        thread_local! { static SAMPLE: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) }; }
-                        if !matches!(message, Message::Tick) {
-                            SAMPLE.set(Some(std::time::Instant::now()));
-                            crate::dpi_drag::paint_background_frame(raw);
-                        } else if SAMPLE.get().is_some_and(|start| start.elapsed().as_secs() < 7) {
-                            crate::dpi_drag::paint_background_frame(raw);
-                        }
-                    }
-                }
-                if matches!(message, Message::WalkStop) { self.movement_keys.clear(); }
-                // exporting the sheets picked closes their dialog; the save dialog follows
-                if matches!(message, Message::SheetExport(crate::app::sheet_export::Event::Go)) {
-                    self.dialog = None;
-                }
-                let thin = self.app.thin_lines ^ matches!(message, Message::ToggleThinLines);
-                if thin != self.prefs.thin_lines {
-                    self.prefs.thin_lines = thin;
-                    self.save_prefs();
-                }
-                // how the 3D view draws its grids and levels is kept between sessions
-                let kept = (self.app.grid_heads_hidden, self.app.grid_dims, self.app.levels_3d, self.app.ambient, self.app.front_cut);
-                if kept != (self.prefs.grid_heads_hidden, self.prefs.grid_dims, self.prefs.levels_3d, self.prefs.ambient, self.prefs.front_cut) {
-                    (self.prefs.grid_heads_hidden, self.prefs.grid_dims, self.prefs.levels_3d, self.prefs.ambient, self.prefs.front_cut) = kept;
-                    self.save_prefs();
-                }
-                if self.app.sun != self.prefs.sun {
-                    self.prefs.sun = self.app.sun;
-                    self.save_prefs();
-                }
-                // the snaps and the angles; all snaps off (F3) is for now, not for the next time
-                let snaps = self.app.modeller.snaps_saved.unwrap_or(self.app.modeller.snaps);
-                if (snaps, self.app.modeller.angles) != (self.prefs.snaps, self.prefs.angles) {
-                    (self.prefs.snaps, self.prefs.angles) = (snaps, self.app.modeller.angles);
-                    self.save_prefs();
-                }
-                // and which parts of the gizmo show
-                if self.app.gizmo_parts != self.prefs.gizmo {
-                    self.prefs.gizmo = self.app.gizmo_parts;
-                    self.save_prefs();
-                }
-                // and what the mouse buttons do
-                if self.app.mouse_buttons != self.prefs.mouse_buttons || self.app.key_navigation != self.prefs.key_navigation {
-                    self.prefs.mouse_buttons = self.app.mouse_buttons;
-                    self.prefs.key_navigation = self.app.key_navigation;
-                    self.save_prefs();
-                }
-                // Commands with feedback in the explorer also work when it was hidden.
-                let show_explorer = matches!(message, Message::NewLevel(_) | Message::PickLevelFor(Some(_)) | Message::ExplorerTab(_));
-                #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-                let show_explorer = show_explorer || (self.product().of_the_validator() && matches!(
-                    message,
-                    Message::Collab(crate::app::collab::Event::Check | crate::app::collab::Event::Clash
-                        | crate::app::collab::Event::Opened(..) | crate::app::collab::Event::Export(_))
-                ));
-                if show_explorer && !self.prefs.left {
-                    self.prefs.left = true;
-                    self.save_prefs();
-                }
-                // joins made automatically are named in the interface language
-                self.app.modeller.join_word = self.l().text("Verbinding", "Connection");
-                self.app.modeller.fitting_words = [self.l().text("Bocht", "Bend"), self.l().text("T-stuk", "Tee"), self.l().text("Verloop", "Transition"), self.l().text("Eindkap", "Cap")];
-                self.app.modeller.cross_word = self.l().text("Kruisstuk", "Cross");
-                self.app.modeller.space_word = self.l().text("Ruimte", "Space");
-                self.app.modeller.top_word = self.l().text("b.k.", "top");
-                self.app.modeller.pile_words = [
-                    self.l().text("Palenstaat", "Pile schedule"),
-                    self.l().text("Peil", "Level"),
-                    self.l().text("Nr.", "No."),
-                    "X (mm)",
-                    "Y (mm)",
-                    self.l().text("Paal", "Pile"),
-                    self.l().text("Sterkteklasse", "Grade"),
-                    self.l().text("Afhakhoogte", "Cut-off level"),
-                    self.l().text("Paalpunt", "Pile tip"),
-                    self.l().text("Lengte (mm)", "Length (mm)"),
-                ];
-                self.app.modeller.bar_words = [
-                    self.l().text("Buigstaat", "Bar schedule"),
-                    self.l().text("Element", "Element"),
-                    self.l().text("Merk", "Mark"),
-                    self.l().text("Staaf", "Bar"),
-                    "Ø (mm)",
-                    self.l().text("Aantal", "Number"),
-                    self.l().text("Vorm", "Shape"),
-                    "a (mm)",
-                    "b (mm)",
-                    self.l().text("Lengte (mm)", "Length (mm)"),
-                    self.l().text("Gewicht (kg)", "Weight (kg)"),
-                    self.l().text("boven", "top"),
-                    self.l().text("onder", "bottom"),
-                    self.l().text("beugel", "stirrup"),
-                    self.l().text("ondernet", "bottom net"),
-                    self.l().text("bovennet", "top net"),
-                    self.l().text("recht", "straight"),
-                    self.l().text("bijleg", "extra"),
-                    self.l().text("haarspeld", "hairpin"),
-                    self.l().text("stek", "starter"),
-                    self.l().text("liggend", "lying"),
-                    self.l().text("staand", "upright"),
-                ];
-                self.app.modeller.plank_words = [
-                    self.l().text("Elementenstaat prefab", "Precast schedule"),
-                    self.l().text("Peil", "Level"),
-                    self.l().text("Merk", "Mark"),
-                    self.l().text("Type", "Type"),
-                    self.l().text("Lengte (mm)", "Length (mm)"),
-                    self.l().text("Breedte (mm)", "Width (mm)"),
-                    self.l().text("Dikte (mm)", "Thickness (mm)"),
-                    self.l().text("Aantal", "Number"),
-                ];
-                self.app.modeller.snap_words = crate::app::modeller::snaps::Snap::ALL.map(|s| s.label(self.l()));
-                // a project dropped on the window opens as a project does, in a tab of its own
-                // beside a model; another file dropped is added to the model shown
-                #[cfg(not(target_arch = "wasm32"))]
-                let message = match message {
-                    Message::Dropped(path) if crate::app::project_file::Project::peek(&path).is_some() => Message::Open(path),
-                    message => message,
-                };
-                let opened = match &message {
-                    Message::Open(path) | Message::Dropped(path) => Some(path.clone()),
-                    _ => None,
-                };
-                if opened.is_some() || matches!(message, Message::NewModel(_) | Message::OpenDialog | Message::Save | Message::SaveDialog | Message::SaveProjectDialog | Message::SaveIfcDialog(_) | Message::BlenderRender) {
-                    self.backstage = false;
-                }
-                if let Some(path) = opened {
-                    self.remember(path);
-                }
-                // a format only the desktop app opens: say where to get it, with a working link,
-                // which the status bar has no room for on a phone
-                let desktop_only = match &message {
-                    Message::Loaded(Err(e)) => crate::loaders::desktop_only_error(e),
-                    _ => None,
-                };
-                // another file beside a model (or one loading) opens in a tab of its own, and
-                // loads at the same time
-                // and so does one in place of work not saved: that stays in its own tab
-                if matches!(message, Message::Open(_) | Message::Picked(Some(_)) | Message::NewModel(_)) && (self.app.busy() || self.app.unsaved()) {
-                    self.new_project();
-                }
-                // what the project's tasks return goes back to it, even when another is shown
-                let id = self.project;
-                let started = self.dev_opens(id, &message);
-                let task = self.app.update(message).map(move |m| Msg::Project(id, m));
-                // a model changed and the rule set asks for it: the clash tests run again
-                #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-                let task = if self.app.collab.rerun_due() { Task::batch([task, Task::done(Msg::Project(id, Message::Collab(crate::app::collab::Event::Clash)))]) } else { task };
-                if started {
-                    if let Some(&shown) = self.dev.as_mut().and_then(|d| d.tab.take()).and_then(|t| self.tabs.get(t)) {
-                        self.show_project(shown);
-                    }
-                }
-                if let Some(format) = desktop_only {
-                    return Task::batch([task, self.update(Msg::Dialog(Some(Dialog::DesktopOnly(format))))]);
-                }
-                return task;
-            }
+            Msg::App(message) => return self.on_app(message),
             Msg::Project(id, message) if id == self.project => return self.update(Msg::App(message)),
             Msg::Project(id, message) => {
                 // a project in the background; a closed one is gone
@@ -306,17 +147,7 @@ impl Studio {
                 }
             }
             Msg::CloseProject(i) => self.close_project(i),
-            Msg::Product(product) => {
-                // a choice closes the menu of the switch
-                self.product_menu = false;
-                self.tool_menu = false;
-                self.set_product(product);
-                // Geotechniek Studio's page is its web version on this computer: it is started
-                // from its repository when it does not run yet
-                if self.product() == product {
-                    return Self::start(product);
-                }
-            }
+            Msg::Product(product) => return self.on_product(product),
             Msg::ServiceRun(service) => {
                 if self.product()==Product::Modeller && !self.app.refuse_view_only() && self.app.annotates {
                     let l=self.l();
@@ -346,47 +177,13 @@ impl Studio {
                 self.ribbon_tab = tab;
                 self.backstage = false;
             }
-            Msg::Backstage(open) => {
-                self.backstage = open;
-                // (beside the interface: a file may lie on a slow drive)
-                #[cfg(not(target_arch = "wasm32"))]
-                if open && !self.prefs.recent.is_empty() {
-                    let (files, (tx, rx)) = (self.prefs.recent.clone(), iced::futures::channel::oneshot::channel());
-                    std::thread::spawn(move || {
-                        let _ = tx.send(files.into_iter().filter_map(|file| bim_library::schema::release_of_file(&file).map(|release| (file, release))).collect());
-                    });
-                    return Task::perform(async move { rx.await.unwrap_or_default() }, Msg::RecentSchemas);
-                }
-            }
+            Msg::Backstage(open) => return self.on_backstage(open),
             Msg::RecentSchemas(found) => {
                 let word = self.l().text("IFCX-schema", "IFCX schema");
                 self.recent_schemas = found.into_iter().map(|(file, release)| (file, format!("{word} {release}"))).collect();
             }
             Msg::OpenRecent(path) => return self.update(Msg::App(Message::Open(path))),
-            Msg::Dialog(dialog) => {
-                let opening = dialog.is_some() && self.dialog.is_none();
-                if dialog.is_none() && self.dialog == Some(Dialog::Numbering) {
-                    self.app.modeller.numbering = None;
-                }
-                self.dialog = dialog;
-                // the card of a cloud reads what its file holds when it opens
-                #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
-                let read = match dialog {
-                    Some(Dialog::Cloud) => self.update(Msg::App(Message::Pointcloud(crate::app::pointcloud::Event::Inspect))),
-                    _ => Task::none(),
-                };
-                #[cfg(not(all(feature = "pointcloud", not(target_arch = "wasm32"))))]
-                let read: Task<Msg> = Task::none();
-                if dialog.is_none() {
-                    self.shortcuts = Default::default();
-                } else {
-                    self.backstage = false;
-                }
-                if opening {
-                    return Task::batch([read, openaec_ui::keyboard::navigate(Navigation::Next)]);
-                }
-                return read;
-            }
+            Msg::Dialog(dialog) => return self.on_dialog(dialog),
             Msg::SettingsPage(page) => {
                 self.settings_page = page;
                 #[cfg(not(target_arch = "wasm32"))]
@@ -435,39 +232,8 @@ impl Studio {
                 self.prefs.ribbon_order.insert(format!("{page:?}"), reordered(&all, &shown, from, to));
                 self.save_prefs();
             }
-            Msg::RibbonTabMove(from, to) => {
-                let page = self.ribbon_page();
-                let key = |p: &RibbonPage| format!("{p:?}");
-                let product = self.product();
-                let name = format!("tabs:{}", product.key());
-                let all: Vec<String> = in_order(product.pages().to_vec(), key, self.prefs.ribbon_order.get(&name).map_or(&[], |o| &o[..])).iter().map(key).collect();
-                let shown: Vec<String> = self.ribbon_pages().iter().map(key).collect();
-                // (the tab of an open sketch comes and goes: it has no place of its own)
-                if shown.get(from).is_some_and(|k| all.contains(k)) {
-                    self.prefs.ribbon_order.insert(name, reordered(&all, &shown, from, to));
-                    self.show_ribbon_page(page);
-                    self.save_prefs();
-                }
-            }
-            Msg::Discipline(which, on) => {
-                let page = self.ribbon_page();
-                let off = &mut self.prefs.disciplines_off;
-                match which {
-                    Some(d) => {
-                        off.retain(|k| k != d.key());
-                        if !on {
-                            off.push(d.key().to_string());
-                        }
-                    }
-                    None => off.clear(),
-                }
-                // the last one off leaves no ribbon: then all are on again
-                if Discipline::ALL.iter().all(|d| off.iter().any(|k| k == d.key())) {
-                    off.clear();
-                }
-                self.show_ribbon_page(page);
-                self.save_prefs();
-            }
+            Msg::RibbonTabMove(from, to) => return self.on_ribbon_tab_move(from, to),
+            Msg::Discipline(which, on) => return self.on_discipline(which, on),
             Msg::CountryExtension(country, on) => {
                 let key = format!("country.{country}");
                 self.prefs.extensions_off.retain(|k| *k != key);
@@ -510,18 +276,7 @@ impl Studio {
                 self.prefs.left = !self.prefs.left;
                 self.save_prefs();
             }
-            // the pane at the right with nothing picked: what the view itself shows and how
-            Msg::ViewLooks => {
-                if self.compact() {
-                    self.compact_panel = Some(Side::Right);
-                } else if !self.prefs.right {
-                    self.prefs.right = true;
-                    self.save_prefs();
-                }
-                let dropped = self.update(Msg::App(Message::DropSelection));
-                let show = iced::advanced::widget::operate(crate::app::drawings::view_looks::ToLooks::default());
-                return Task::batch([dropped, show]);
-            }
+            Msg::ViewLooks => return self.on_view_looks(),
             Msg::ToggleRight => {
                 self.prefs.right = !self.prefs.right;
                 self.save_prefs();
@@ -553,20 +308,7 @@ impl Studio {
                 };
                 self.drag = Some((side, None, width));
             }
-            Msg::SplitterMove(at) => {
-                if let Some((side, start, width)) = &mut self.drag {
-                    let from = *start.get_or_insert(at.x);
-                    let new = match side {
-                        Side::Left => *width + (at.x - from),
-                        Side::Right => *width - (at.x - from),
-                    }
-                    .clamp(PANEL_MIN, PANEL_MAX);
-                    match side {
-                        Side::Left => self.prefs.left_width = new,
-                        Side::Right => self.prefs.right_width = new,
-                    }
-                }
-            }
+            Msg::SplitterMove(at) => return self.on_splitter_move(at),
             Msg::SplitterRelease => {
                 if self.drag.take().is_some() {
                     self.save_prefs();
@@ -593,185 +335,7 @@ impl Studio {
                 self.start_movement(now);
                 self.expire_keys(now);
             }
-            Msg::Key(press) => {
-                use iced::keyboard::{key::Named, Key};
-                if press.key == Key::Named(Named::Escape) {
-                    if let Some(first) = self.keys.pending() {
-                        self.keys.clear();
-                        // These commands have already started while their second
-                        // letter is still possible. One Escape must cancel them.
-                        let trim = first == 't' && self.app.modeller.sketch.is_some();
-                        let grab = self.keys.is_alone(first, crate::app::modeller::keys::ModelKey::Grab) && (self.app.modeller.grab.is_some() || self.app.edit_follows_cursor()
-                            || self.app.modeller.grid_edit.as_ref().is_some_and(|e| e.moving.is_some()));
-                        if !trim && !grab { return Task::none(); }
-                    }
-                    if self.dialog.is_some() {
-                        return self.update(Msg::Dialog(None));
-                    }
-                    if self.backstage {
-                        self.backstage = false;
-                        return Task::none();
-                    }
-                    return self.update(Msg::App(Message::Escape));
-                }
-                // in the Modeller the functions that are no command of the ribbon and have a named key
-                // (F3 the snaps of objects, F8 Ortho, F10 Polar tracking, PageUp and PageDown the
-                // levels); the space bar runs the last command again once none is running
-                if self.dialog.is_none() && !self.backstage && self.product() == Product::Modeller && !press.modifiers.control() && !press.modifiers.alt() {
-                    match &press.key {
-                        Key::Named(Named::Space) if self.app.modeller.edit.is_none() && self.app.modeller.sketch.is_none() => {
-                            self.keys.clear();
-                            return self.update(Msg::App(Message::RepeatCommand));
-                        }
-                        _ => {}
-                    }
-                }
-                if self.dialog.is_none() && !self.backstage && self.product() == Product::Modeller && matches!(press.key, Key::Named(_)) {
-                    let busy = self.app.modeller.edit.is_some() || self.app.modeller.sketch.is_some() || self.app.modeller.grab.is_some() || self.app.moving_imported();
-                    // (the level worked on stays while something is being edited)
-                    if let Some(id) = self.own_key(&press).filter(|id| !busy || !id.starts_with("key.level")) {
-                        return self.run_key(id);
-                    }
-                }
-                // W, A, S and D walk through the model in the 3D view, Q and E go down and up,
-                // running with Shift (`app::walk`): outside the Modeller whenever the 3D view
-                // shows, and in the Modeller, whose letters are its tools, while the right button
-                // looks around
-                if self.dialog.is_none() && !self.backstage && !press.modifiers.control() && !press.modifiers.alt() {
-                    if let Key::Character(c) = &press.key {
-                        let walks = self.app.can_walk() && self.app.key_navigation != KeyNavigation::Off && (self.app.looking() || !matches!(self.product(), Product::Modeller | Product::Docs | Product::Library | Product::Planner | Product::Geotechnics | Product::Calc | Product::Fem | Product::CalcSheet | Product::Energy | Product::PilePlan | Product::Pdf));
-                        if let Some(walk) = c.chars().next().filter(|_| walks).and_then(|c| Message::walk(c, true, press.modifiers.shift())) {
-                            self.keys.clear();
-                            return self.update(Msg::App(walk));
-                        }
-                    }
-                }
-                // in edit mode G, X, Y, Z and A are its own keys
-                // while elements are grabbed (G), X, Y and Z hold the move and digits type its distance
-                let grabbing = self.app.modeller.grab.is_some() || self.app.moving_imported();
-                if self.dialog.is_none() && grabbing && !press.modifiers.control() && !press.modifiers.alt() {
-                    // the second letter of a pair right after the G that grabbed (GR, the grid tool): what
-                    // was grabbed goes back where it was
-                    if let Key::Character(c) = &press.key {
-                        if let Some(c) = c.chars().next().filter(|c| self.keys.completes(*c)) {
-                            if let [step] = self.keys.steps(c, Instant::now())[..] {
-                                if self.app.modeller.grab.is_some() {
-                                    self.app.drop_grab();
-                                }
-                                return self.key_step(step);
-                            }
-                        }
-                    }
-                    if let Key::Character(c) = &press.key {
-                        if let Some(c) = c.chars().next().filter(|c| "xyzXYZ".contains(*c) || crate::app::modeller::typed_move::DIGITS.contains(*c)) {
-                            self.keys.clear();
-                            return self.update(Msg::App(Message::EditKey(c)));
-                        }
-                    }
-                }
-                if self.dialog.is_none() && !press.modifiers.control() && !press.modifiers.alt()
-                    && (self.app.profile_moving() || self.app.modeller.grid_edit.as_ref().is_some_and(|e| e.moving.is_some())) {
-                    if let Key::Character(c) = &press.key {
-                        self.keys.clear();
-                        if let Some(c) = c.chars().next() { return self.update(Msg::App(Message::EditKey(c))); }
-                    }
-                }
-                // and in a sketch its tools are two letters (LI, TR ...): the first waits in the sketch
-                // for the second, and H alone is the slope of a roof's line
-                let sketching = self.app.modeller.sketch.is_some();
-                if self.dialog.is_none() && sketching && !press.modifiers.control() && !press.modifiers.alt() {
-                    self.keys.clear();
-                    if let Key::Character(c) = &press.key {
-                        let waiting = self.app.modeller.sketch.as_ref().is_some_and(|s| s.pending.is_some());
-                        if let Some(c) = c.chars().next().filter(|c| c.is_ascii_alphabetic() && (waiting || self.app.sketch_pairs().iter().any(|(p, _)| p.starts_with(c.to_ascii_lowercase())) || c.eq_ignore_ascii_case(&'h') || c.eq_ignore_ascii_case(&'g'))) {
-                            return self.update(Msg::App(Message::EditKey(c)));
-                        }
-                    }
-                }
-                if self.dialog.is_none() && self.app.modeller.edit.is_some() && !press.modifiers.control() && !press.modifiers.alt() {
-                    if let Key::Character(c) = &press.key {
-                        // and while a point is grabbed, the digits of a typed distance
-                        let grabbed = self.app.modeller.edit.as_ref().is_some_and(|e| e.grab.is_some());
-                        let mesh = self.app.editing_mesh();
-                        if (mesh || self.app.points_picked()) && !grabbed {
-                            use crate::app::modeller::keys::ModelKey;
-                            if c.eq_ignore_ascii_case("m") {
-                                self.keys.clear();
-                                self.keys.steps('m', Instant::now());
-                                return Task::none();
-                            }
-                            if c.eq_ignore_ascii_case("v") && self.keys.pending() == Some('m')
-                                && self.keys.press('v', Instant::now()).contains(&ModelKey::Move) {
-                                return self.update(Msg::App(Message::ModelKey(ModelKey::Move, self.l())));
-                            }
-                            self.keys.clear();
-                        }
-                        if let Some(c) = c.chars().next().filter(|c| (mesh && "123".contains(*c)) || "gxyzaGXYZA".contains(*c) || (grabbed && crate::app::modeller::typed_move::DIGITS.contains(*c))) {
-                            return self.update(Msg::App(Message::EditKey(c)));
-                        }
-                    }
-                }
-                // in the Modeller a plain letter is a key of its own (see `app::modeller::keys`),
-                // and PageUp / PageDown step through the levels
-                // (not in edit mode, whose own keys came before; its other letters stay the app's)
-                if self.dialog.is_none() && !self.backstage && self.product() == Product::Modeller && self.app.modeller.edit.is_none() && !sketching && !grabbing && !press.modifiers.control() && !press.modifiers.alt() {
-                    use crate::app::modeller::keys::Step;
-                    // while a tool draws, digits type the length of what it draws
-                    if let Key::Character(c) = &press.key {
-                        if let Some(c) = c.chars().next().filter(|c| !c.is_ascii_alphabetic() && self.app.tool_drawing()) {
-                            if !press.modifiers.shift() || "*+()<".contains(c) {
-                                return self.update(Msg::App(Message::ToolDigit(c)));
-                            }
-                        }
-                    }
-                    // X, Y and Z are the axis something is turned about
-                    if let Key::Character(c) = &press.key {
-                        if !press.modifiers.shift() && ["x", "y", "z"].contains(&c.to_ascii_lowercase().as_str()) && self.app.turns_in_3d() {
-                            return self.update(Msg::App(Message::ToolAxis(c.chars().next().unwrap())));
-                        }
-                    }
-                    // X and Y hold the line being drawn to an axis, as in the grab
-                    if let Key::Character(c) = &press.key {
-                        if !press.modifiers.shift() && (c.eq_ignore_ascii_case("x") || c.eq_ignore_ascii_case("y")) && self.app.tool_drawing() {
-                            return self.update(Msg::App(Message::ToolAxis(c.chars().next().unwrap())));
-                        }
-                    }
-                    // a letter with Shift has functions of its own (Shift+C takes the 3D cursor home,
-                    // Shift+H shows everything again); without one it is the letter
-                    if press.modifiers.shift() && matches!(press.key, Key::Character(_)) {
-                        if let Some(id) = self.own_key(&press) {
-                            return self.run_key(id);
-                        }
-                        if let Some(message) = self.find_key(&press.key, press.modifiers) {
-                            return self.update(message);
-                        }
-                    }
-                    let steps: Option<Vec<Step>> = match &press.key {
-                        Key::Character(c) => c.chars().next().filter(|c| c.is_ascii_alphabetic()).map(|c| self.keys.steps(c, Instant::now())),
-                        _ => None,
-                    };
-                    if let Some(steps) = steps {
-                        let tasks: Vec<Task<Msg>> = steps.into_iter().map(|step| self.key_step(step)).collect();
-                        return Task::batch(tasks);
-                    }
-                }
-                // outside the Modeller two letters count when the user made a pair
-                if self.dialog.is_none() && !self.backstage && self.product() != Product::Modeller && press.modifiers.is_empty() && self.has_app_pairs() {
-                    if let Some(c) = matches!(&press.key, Key::Character(_)).then(|| match &press.key { Key::Character(c) => c.chars().next(), _ => None }).flatten().filter(char::is_ascii_alphabetic) {
-                        let tasks: Vec<Task<Msg>> = self.keys.steps(c, Instant::now()).into_iter().map(|step| self.key_step(step)).collect();
-                        return Task::batch(tasks);
-                    }
-                }
-                if self.dialog.is_none() {
-                    // the functions of the Modeller without a command, with Ctrl or Alt
-                    if let Some(id) = Some(self.product()).filter(|p| *p == Product::Modeller && !self.backstage).and_then(|_| self.own_key(&press)).filter(|id| !id.starts_with("key.level")) {
-                        return self.run_key(id);
-                    }
-                    if let Some(message) = self.find_key(&press.key, press.modifiers) {
-                        return self.update(message);
-                    }
-                }
-            }
+            Msg::Key(press) => return self.on_key(press),
             // Tab while a tool draws: from the distance typed on to the angle
             Msg::Navigate(openaec_ui::keyboard::Navigation::Next) if self.dialog.is_none() && !self.backstage && self.product() == Product::Modeller && self.app.tool_drawing() => {
                 self.keys.clear();
@@ -796,21 +360,7 @@ impl Studio {
             Msg::Navigate(step) => return openaec_ui::keyboard::navigate(step),
             Msg::TitlePress | Msg::ResizeEdge(_) | Msg::Maximize | Msg::Minimize
                 if std::env::var_os("O3V_MCP_BACKGROUND").is_some() => return Task::none(),
-            Msg::TitlePress => {
-                let now = Instant::now();
-                let double = self.last_title_press.is_some_and(|t| now.duration_since(t) < Duration::from_millis(400));
-                self.last_title_press = Some(now);
-                if double {
-                    self.last_title_press = None;
-                    return self.update(Msg::Maximize);
-                }
-                #[cfg(windows)]
-                if let Some(maximized) = self.native_window.and_then(crate::dpi_drag::drag_caption) {
-                    self.maximized = maximized;
-                    return Task::none();
-                }
-                return iced::window::latest().and_then(iced::window::drag);
-            }
+            Msg::TitlePress => return self.on_title_press(),
             Msg::Minimize => return iced::window::latest().and_then(|id| iced::window::minimize(id, true)),
             Msg::Maximize => {
                 self.maximized = !self.maximized;
@@ -829,18 +379,7 @@ impl Studio {
                     crate::dpi_drag::install(_raw);
                 }
             }
-            // the viewer changes no files, so closing needs no questions
-            Msg::CloseWindow => {
-                // work not saved is asked about first
-                if !self.unsaved_projects().is_empty() {
-                    self.dialog = Some(Dialog::Unsaved(None));
-                    self.backstage = false;
-                    return Task::none();
-                }
-                #[cfg(not(target_arch = "wasm32"))]
-                self.clear_recovery();
-                return iced::exit();
-            }
+            Msg::CloseWindow => return self.on_close_window(),
             Msg::CloseAnyway(None) => {
                 #[cfg(not(target_arch = "wasm32"))]
                 self.clear_recovery();
@@ -869,57 +408,9 @@ impl Studio {
                     }
                 }
             }
-            Msg::Feedback(step) => {
-                let form = &mut self.feedback;
-                match step {
-                    FeedbackMsg::Email(e) => form.email = e,
-                    FeedbackMsg::Name(n) => form.name = n,
-                    FeedbackMsg::Kind(k) => form.kind = k,
-                    FeedbackMsg::Message(action) => form.message.perform(action),
-                    FeedbackMsg::Mood(m) => form.mood = if form.mood == Some(m) { None } else { Some(m) },
-                    // another one: who writes stays filled in
-                    FeedbackMsg::Again => *form = Feedback { email: std::mem::take(&mut form.email), name: std::mem::take(&mut form.name), ..Feedback::default() },
-                    FeedbackMsg::Done(result) => {
-                        form.state = match result {
-                            Ok(()) => FeedbackState::Sent,
-                            Err(e) => FeedbackState::Failed(e),
-                        }
-                    }
-                    FeedbackMsg::Send if form.ready() => {
-                        form.state = FeedbackState::Sending;
-                        #[cfg(not(target_arch = "wasm32"))]
-                        {
-                            let payload = form.payload();
-                            let (tx, rx) = iced::futures::channel::oneshot::channel();
-                            std::thread::spawn(move || {
-                                let _ = tx.send(send_feedback(payload));
-                            });
-                            return Task::perform(async move { rx.await.unwrap_or_else(|_| Err("not sent".to_string())) }, |r| Msg::Feedback(FeedbackMsg::Done(r)));
-                        }
-                    }
-                    FeedbackMsg::Send => {}
-                }
-            }
-            Msg::PlannerReload => {
-                // a frame that could not be made is tried again: `update_with_frame` lays it
-                if self.planner_failed.take().is_some() {
-                    self.planner_shown = None;
-                    self.app.status = Status::Ready;
-                    return Task::none();
-                }
-                #[cfg(all(feature = "planner", windows))]
-                return iced::window::latest().and_then(|id| iced::window::run(id, |_| crate::planner_frame::reload())).map(Msg::PlannerDone);
-            }
-            Msg::PageAsked(asked) => {
-                // a page of the house asks for another tool: beside it, or in its place
-                let asked: serde_json::Value = serde_json::from_str(&asked).unwrap_or_default();
-                if asked["o3v"] == "tool" {
-                    if let Some(tool) = asked["tool"].as_str().and_then(Product::parse).filter(|p| self.products.contains(p) && Self::url_of(*p).is_some()) {
-                        let beside = asked["beside"].as_bool().unwrap_or(false) && tool != self.product();
-                        return self.update(if beside { Msg::Beside(Some(tool)) } else { Msg::Product(tool) });
-                    }
-                }
-            }
+            Msg::Feedback(step) => return self.on_feedback(step),
+            Msg::PlannerReload => return self.on_planner_reload(),
+            Msg::PageAsked(asked) => return self.on_page_asked(asked),
             Msg::ToolStarted(Ok(true)) => return self.update(Msg::PlannerReload),
             Msg::ToolStarted(Ok(false)) => {}
             Msg::ToolStarted(Err(e)) => self.app.status = Status::Error(e),
