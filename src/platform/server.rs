@@ -116,7 +116,17 @@ impl Line {
         let (call, answer) = RemoteCall::new(cmd, args.clone());
         events.unbounded_send(Event::Call(call)).map_err(|_| "the program is closing".to_string())?;
         answer.recv_timeout(timeout).unwrap_or_else(|e| match e {
-            mpsc::RecvTimeoutError::Timeout => Err(format!("{TOO_LONG} {} s", timeout.as_secs())),
+            mpsc::RecvTimeoutError::Timeout => {
+                // the app is still at it: its place stays taken until it is done, else those who
+                // ask after this one would wait behind it in a longer and longer row
+                self.busy.fetch_add(1, Ordering::AcqRel);
+                let place = Place(self.busy.clone());
+                std::thread::spawn(move || {
+                    let _ = answer.recv();
+                    drop(place);
+                });
+                Err(format!("{TOO_LONG} {} s", timeout.as_secs()))
+            }
             mpsc::RecvTimeoutError::Disconnected => Err("the command was dropped".to_string()),
         })
     }
@@ -440,8 +450,12 @@ fn answer(line: &Line, method: &str, target: &str, body: &[u8]) -> Reply {
         (_, p) if p == "/files" || p.starts_with("/files/") => {
             let name = p.strip_prefix("/files").unwrap_or_default().trim_start_matches('/');
             let overwrite = query.split('&').any(|q| q == "overwrite=true");
+            // (on Windows a name with a colon is a hidden part of a file, or another disk)
+            if name.contains(':') {
+                return error(400, "a name in the work folder has no colon");
+            }
             match crate::managed::confine(Path::new(if name.is_empty() { "." } else { name })) {
-                Err(why) => error(403, why),
+                Err(why) => error(403, without_folder(&why, crate::managed::work_folder().as_deref())),
                 Ok(file) => files(method, name, &file, body, overwrite),
             }
         }
@@ -449,6 +463,11 @@ fn answer(line: &Line, method: &str, target: &str, body: &[u8]) -> Reply {
         (_, p) if p.starts_with("/api/") => error(405, "only POST"),
         _ => error(404, "there is /v1/tools, /v1/tools/<command>, /v1/openapi.json, /v1/health, /api, /api/<command>, /api/run, /files/<path>, /openapi.json, /mcp and /health"),
     }
+}
+
+/// Why a file is not reached, without where the work folder is on this computer.
+fn without_folder(why: &str, work: Option<&Path>) -> String {
+    work.map_or_else(|| why.to_string(), |work| why.replace(&format!(" {}", work.display()), ""))
 }
 
 /// The work folder over HTTP: a listing, a file out, a file in.
@@ -477,6 +496,8 @@ fn files(method: &str, name: &str, file: &Path, body: &[u8], overwrite: bool) ->
         "PUT" if file.exists() && !overwrite => error(409, format!("{name} exists; ?overwrite=true replaces it")),
         "PUT" => match crate::export::write_file(file, overwrite, |out| std::io::Write::write_all(out, body)) {
             Ok(_) => Reply::json(200, &json!({ "file": name, "size": body.len() })),
+            // (made by another while this one came in; the reason names the whole path)
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => error(409, format!("{name} exists; ?overwrite=true replaces it")),
             Err(e) => error(500, format!("{name}: {e}")),
         },
         _ => error(405, "GET or PUT"),
@@ -807,6 +828,33 @@ mod tests {
         assert_eq!(post(&line, "/api/model.list", json!({})).0, 200, "the older addresses wait as before");
         drop(one);
         assert_eq!(post(&line, "/v1/tools/model.list", json!({})).0, 200);
+    }
+
+    #[test]
+    fn a_command_that_takes_too_long_keeps_its_place_until_it_is_done() {
+        let (to, mut events) = stream::unbounded();
+        let line = Line { to, busy: Arc::default() };
+        assert!(line.call("slow", &json!({}), Duration::from_millis(1)).unwrap_err().contains(TOO_LONG));
+        let _one = line.place().unwrap();
+        assert!(line.place().is_none(), "the slow one and this one");
+        // the app is done with it
+        match events.try_recv() {
+            Ok(Event::Call(call)) => call.answer(Ok(json!({}))),
+            _ => panic!("the command did not come in"),
+        }
+        assert!((0..500).any(|_| {
+            std::thread::sleep(Duration::from_millis(10));
+            line.place().is_some()
+        }));
+    }
+
+    #[test]
+    fn a_refused_path_does_not_say_where_the_work_folder_is() {
+        let work: PathBuf = std::env::temp_dir().components().collect();
+        let why = crate::managed::confine_to(Path::new("../x"), Some(&work)).unwrap_err();
+        assert!(why.contains(&*work.display().to_string()), "{why}");
+        assert_eq!(without_folder(&why, Some(&work)), "../x lies outside the work folder; give a path in it");
+        assert_eq!(answer(&started(), "GET", "/files/a.txt:hidden", b"").status, 400);
     }
 
     #[test]
