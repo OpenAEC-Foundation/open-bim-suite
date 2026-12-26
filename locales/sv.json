@@ -4098,6 +4098,11 @@
     "Left net spacing (m)": "Vänster nät avstånd (m)",
     "Right net Ø (m)": "Höger nät Ø (m)",
     "Right net spacing (m)": "Höger nät avstånd (m)",
-    "Title block with frame": "Ritningsstämpel med ram"
+    "Title block with frame": "Ritningsstämpel med ram",
+    "An issue per rule": "Ett ärende per regel",
+    "An issue per element": "Ett ärende per element",
+    "An issue per rule and storey": "Ett ärende per regel och våning",
+    "What an issue holds": "Vad ett ärende innehåller",
+    "no storey": "ingen våning"
   }
 }

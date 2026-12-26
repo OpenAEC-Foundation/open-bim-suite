@@ -4098,6 +4098,11 @@
     "Left net spacing (m)": "Sol hasır aralığı (m)",
     "Right net Ø (m)": "Sağ hasır Ø (m)",
     "Right net spacing (m)": "Sağ hasır aralığı (m)",
-    "Title block with frame": "Çerçeveli antet"
+    "Title block with frame": "Çerçeveli antet",
+    "An issue per rule": "Kural başına bir konu",
+    "An issue per element": "Eleman başına bir konu",
+    "An issue per rule and storey": "Kural ve kat başına bir konu",
+    "What an issue holds": "Bir konunun içeriği",
+    "no storey": "kat yok"
   }
 }

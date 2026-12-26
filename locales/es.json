@@ -4098,6 +4098,11 @@
     "Left net spacing (m)": "Malla izquierda separación (m)",
     "Right net Ø (m)": "Malla derecha Ø (m)",
     "Right net spacing (m)": "Malla derecha separación (m)",
-    "Title block with frame": "Cajetín con marco"
+    "Title block with frame": "Cajetín con marco",
+    "An issue per rule": "Una incidencia por regla",
+    "An issue per element": "Una incidencia por elemento",
+    "An issue per rule and storey": "Una incidencia por regla y planta",
+    "What an issue holds": "Qué contiene una incidencia",
+    "no storey": "sin planta"
   }
 }

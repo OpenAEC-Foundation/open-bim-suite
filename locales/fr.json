@@ -4098,6 +4098,11 @@
     "Left net spacing (m)": "Nappe gauche espacement (m)",
     "Right net Ø (m)": "Nappe droite Ø (m)",
     "Right net spacing (m)": "Nappe droite espacement (m)",
-    "Title block with frame": "Cartouche avec cadre"
+    "Title block with frame": "Cartouche avec cadre",
+    "An issue per rule": "Un sujet par règle",
+    "An issue per element": "Un sujet par élément",
+    "An issue per rule and storey": "Un sujet par règle et par niveau",
+    "What an issue holds": "Ce que contient un sujet",
+    "no storey": "aucun niveau"
   }
 }

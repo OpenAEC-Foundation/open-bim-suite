@@ -4098,6 +4098,11 @@
     "Left net spacing (m)": "Rete sinistra passo (m)",
     "Right net Ø (m)": "Rete destra Ø (m)",
     "Right net spacing (m)": "Rete destra passo (m)",
-    "Title block with frame": "Cartiglio con cornice"
+    "Title block with frame": "Cartiglio con cornice",
+    "An issue per rule": "Una segnalazione per regola",
+    "An issue per element": "Una segnalazione per elemento",
+    "An issue per rule and storey": "Una segnalazione per regola e piano",
+    "What an issue holds": "Cosa contiene una segnalazione",
+    "no storey": "nessun piano"
   }
 }

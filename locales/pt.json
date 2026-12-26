@@ -4098,6 +4098,11 @@
     "Left net spacing (m)": "Malha esquerda espaçamento (m)",
     "Right net Ø (m)": "Malha direita Ø (m)",
     "Right net spacing (m)": "Malha direita espaçamento (m)",
-    "Title block with frame": "Legenda com moldura"
+    "Title block with frame": "Legenda com moldura",
+    "An issue per rule": "Uma questão por regra",
+    "An issue per element": "Uma questão por elemento",
+    "An issue per rule and storey": "Uma questão por regra e piso",
+    "What an issue holds": "O que uma questão contém",
+    "no storey": "sem piso"
   }
 }

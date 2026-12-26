@@ -4098,6 +4098,11 @@
     "Left net spacing (m)": "Siatka lewa rozstaw (m)",
     "Right net Ø (m)": "Siatka prawa Ø (m)",
     "Right net spacing (m)": "Siatka prawa rozstaw (m)",
-    "Title block with frame": "Tabelka z ramką"
+    "Title block with frame": "Tabelka z ramką",
+    "An issue per rule": "Jedno zgłoszenie na regułę",
+    "An issue per element": "Jedno zgłoszenie na element",
+    "An issue per rule and storey": "Jedno zgłoszenie na regułę i kondygnację",
+    "What an issue holds": "Co zawiera zgłoszenie",
+    "no storey": "brak kondygnacji"
   }
 }

@@ -4098,6 +4098,11 @@
     "Left net spacing (m)": "Bal oldali háló kiosztása (m)",
     "Right net Ø (m)": "Jobb oldali háló Ø (m)",
     "Right net spacing (m)": "Jobb oldali háló kiosztása (m)",
-    "Title block with frame": "Szövegmező kerettel"
+    "Title block with frame": "Szövegmező kerettel",
+    "An issue per rule": "Szabályonként egy észrevétel",
+    "An issue per element": "Elemenként egy észrevétel",
+    "An issue per rule and storey": "Szabályonként és szintenként egy észrevétel",
+    "What an issue holds": "Mit tartalmaz egy észrevétel",
+    "no storey": "nincs szint"
   }
 }
