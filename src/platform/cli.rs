@@ -139,6 +139,14 @@ mod tests {
         assert!(suite.execute("file.save", &json!({ "path": text(&first) })).is_err());
         suite.execute("file.save", &json!({ "path": text(&first), "overwrite": true })).unwrap();
         suite.execute("file.save", &json!({ "path": text(&second) })).unwrap();
+        // a button that writes a file is done when the file is there: the next command can go on
+        let ifc = dir.join("a.ifc");
+        let exported = suite.execute("file.exportIfc4x3", &json!({ "file_path": text(&ifc) })).unwrap();
+        assert!(ifc.is_file() && std::fs::read_to_string(&ifc).unwrap().contains("IFCWALL"), "{exported}");
+        suite.execute("file.save", &json!({ "path": text(&dir.join("c.ifcx")) })).unwrap();
+        // and a saved file opens again, with what was made in it
+        suite.execute("file.open", &json!({ "path": text(&second) })).unwrap();
+        assert!(suite.execute("model.list", &json!({})).unwrap().to_string().to_lowercase().contains("window"));
         assert!(suite.execute("file.open", &json!({ "path": text(&dir.join("none.ifcx")) })).is_err());
         assert!(suite.execute("no.such", &json!({})).is_err());
         // a picture is one for an assistant

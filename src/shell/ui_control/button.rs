@@ -124,9 +124,18 @@ impl Studio {
                 Task::none()
             }
             Ok(messages) => {
+                let file = args.get("file_path").is_some();
                 let tasks: Vec<Task<Msg>> = messages.into_iter().map(|m| self.update(m)).collect();
-                let now = self.commands().into_iter().find(|c| c.id == id).map(|c| told(&c));
-                call.answer(Ok(json!({ "pressed": now })));
+                // a button that writes or reads the file it was given answers once that is done,
+                // with what was written or read: the next command finds the file there
+                match self.app.status {
+                    crate::app::Status::Saving { .. } if file => self.app.remote.pending_save.push(call),
+                    crate::app::Status::Loading { .. } if file => self.app.remote.pending_load.push(call),
+                    _ => {
+                        let now = self.commands().into_iter().find(|c| c.id == id).map(|c| told(&c));
+                        call.answer(Ok(json!({ "pressed": now })));
+                    }
+                }
                 Task::batch(tasks)
             }
         }
