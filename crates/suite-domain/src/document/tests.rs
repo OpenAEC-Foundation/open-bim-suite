@@ -101,6 +101,12 @@ fn suggests_the_next_free_name_three_metres_above_the_highest_level() {
 }
 
 #[test]
+fn a_short_number_has_no_zeros_it_does_not_need() {
+    let said = [(2.5, 3), (1200.0, 2), (0.126, 2), (-0.0004, 3), (100.0, 0), (-3.10, 2)].map(|(v, decimals)| short_number(v, decimals));
+    assert_eq!(said, ["2.5", "1200", "0.13", "0", "100", "-3.1"]);
+}
+
+#[test]
 fn a_typed_number_has_a_comma_or_a_point_and_an_end() {
     assert_eq!((typed_number(" 2,5 "), typed_number("-0.75"), typed_number("1e3")), (Some(2.5), Some(-0.75), Some(1000.0)));
     for none in ["", " ", "1,2,3", "1 000", "2 mm", "inf", "NaN"] {

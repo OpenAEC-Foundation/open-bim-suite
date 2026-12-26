@@ -656,9 +656,7 @@ fn metres(v: f64) -> String {
 }
 
 fn trimmed(v: f64) -> String {
-    let s = format!("{v:.6}");
-    let s = s.trim_end_matches('0').trim_end_matches('.');
-    if s == "-0" { "0".into() } else { s.to_string() }
+    crate::document::short_number(v, 6)
 }
 
 fn vector(v: DVec3) -> String {

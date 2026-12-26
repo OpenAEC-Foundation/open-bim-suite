@@ -175,6 +175,13 @@ pub fn typed_number(text: &str) -> Option<f64> {
     text.trim().replace(',', ".").parse::<f64>().ok().filter(|v| v.is_finite())
 }
 
+/// A number with at most `decimals` decimals and no trailing zeros; never `-0`.
+pub fn short_number(v: f64, decimals: usize) -> String {
+    let s = format!("{v:.decimals$}");
+    let s = if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.') } else { &s };
+    if s == "-0" { "0".to_string() } else { s.to_string() }
+}
+
 /// An elevation as the user types it: metres, a comma or a point, an optional `m`; or
 /// millimetres with `mm` behind them.
 pub fn parse_elevation(text: &str) -> Option<f64> {

@@ -11,8 +11,7 @@ const OFF: f64 = 0.8;
 
 /// A length in millimetres, or an angle in degrees: without decimals it does not need.
 fn short(v: f64, decimals: usize) -> String {
-    let said = format!("{v:.decimals$}");
-    if said.contains('.') { said.trim_end_matches('0').trim_end_matches('.').to_string() } else { said }
+    crate::document::short_number(v, decimals)
 }
 
 struct Look<'a> {

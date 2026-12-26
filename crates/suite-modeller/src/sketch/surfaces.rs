@@ -309,10 +309,7 @@ pub(super) fn options(
         .enumerate()
     {
         let value = page.input[i].clone().unwrap_or_else(|| {
-            format!("{value:.6}")
-                .trim_end_matches('0')
-                .trim_end_matches('.')
-                .to_string()
+            crate::document::short_number(value, 6)
         });
         // the first two are lengths, the others slopes
         let length = i < 2;

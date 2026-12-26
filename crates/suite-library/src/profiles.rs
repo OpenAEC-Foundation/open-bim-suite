@@ -39,14 +39,8 @@ fn angle(attribute: &str) -> bool {
 
 /// A number with at most two decimals, as the language writes it.
 fn decimal(value: f64, lang: Lang) -> String {
-    let text = format!("{value:.2}");
-    let text = text.trim_end_matches('0').trim_end_matches('.');
-    let text = if text == "-0" { "0" } else { text };
-    if lang.decimal_comma() {
-        text.replace('.', ",")
-    } else {
-        text.to_string()
-    }
+    let text = crate::document::short_number(value, 2);
+    if lang.decimal_comma() { text.replace('.', ",") } else { text }
 }
 
 /// An attribute's value as it is typed: millimetres, or degrees.

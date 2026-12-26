@@ -55,7 +55,7 @@ impl App {
     pub fn analysis_scale_text(&self) -> String {
         self.analysis_scale.clone().unwrap_or_else(|| {
             let scale = if self.analysis.scale > 0.0 { self.analysis.scale } else { 1.0 };
-            format!("{scale:.2}").trim_end_matches('0').trim_end_matches('.').to_string()
+            crate::document::short_number(f64::from(scale), 2)
         })
     }
 

@@ -760,7 +760,7 @@ impl App {
         }
         let lengths: Vec<f64> = self.picked_modelled_grids().iter().filter_map(|&i| self.modeller.model.grids().get(i)).map(|g| g.course().length()).collect();
         match lengths.first() {
-            Some(first) if lengths.iter().all(|l| (l - first).abs() < 0.0005) => format!("{:.3}", first * 1000.).trim_end_matches('0').trim_end_matches('.').to_owned(),
+            Some(first) if lengths.iter().all(|l| (l - first).abs() < 0.0005) => crate::document::short_number(first * 1000., 3),
             _ => String::new(),
         }
     }
@@ -773,10 +773,7 @@ impl App {
         }
         let rises: Vec<f64> = self.picked_modelled_grids().iter().filter_map(|&i| self.modeller.model.grids().get(i)).map(|g| g.rise).collect();
         match rises.first() {
-            Some(first) if rises.iter().all(|r| (r - first).abs() < 0.0005) => {
-                let text = format!("{:.3}", first * 1000.);
-                text.trim_end_matches('0').trim_end_matches('.').to_owned()
-            }
+            Some(first) if rises.iter().all(|r| (r - first).abs() < 0.0005) => crate::document::short_number(first * 1000., 3),
             _ => String::new(),
         }
     }

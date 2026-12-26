@@ -25,8 +25,7 @@ fn number(typed: &str) -> Option<f64> {
 }
 
 fn shown(v: f64) -> String {
-    let s = format!("{v:.3}");
-    s.trim_end_matches('0').trim_end_matches('.').to_string()
+    crate::document::short_number(v, 3)
 }
 
 fn name_field(l: Language, id: &str) -> TypeField {

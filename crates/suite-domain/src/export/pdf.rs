@@ -10,12 +10,7 @@ const POINTS: f64 = 72.0 / 25.4;
 /// Helvetica's capitals per em.
 const CAPITALS: f64 = 0.718;
 
-/// A number with at most `decimals` decimals and no trailing zeros.
-pub fn num_to(v: f64, decimals: usize) -> String {
-    let s = format!("{v:.decimals$}");
-    let s = if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.') } else { &s };
-    if s == "-0" { "0".to_string() } else { s.to_string() }
-}
+pub use crate::document::short_number as num_to;
 
 fn num(v: f64) -> String {
     num_to(v, 3)

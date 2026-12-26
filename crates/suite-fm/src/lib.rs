@@ -467,8 +467,7 @@ pub impl App {
 
 /// A number as short as it says it: no trailing zeros.
 fn trim_number(v: f64) -> String {
-    let s = format!("{v:.2}");
-    s.trim_end_matches('0').trim_end_matches('.').to_string()
+    crate::document::short_number(v, 2)
 }
 
 fn text_of<'a>(look: Look, s: String) -> iced::widget::Text<'a> {

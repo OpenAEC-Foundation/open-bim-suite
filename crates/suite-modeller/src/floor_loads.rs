@@ -24,9 +24,8 @@ fn label(of: FloorLoad, l: Language) -> &'static str {
 
 /// `value` with no more decimals than it has, two at most, and a comma in Dutch.
 fn figure(value: f64, dutch: bool) -> String {
-    let text = format!("{value:.2}");
-    let text = text.trim_end_matches('0').trim_end_matches('.');
-    if dutch { text.replace('.', ",") } else { text.to_string() }
+    let text = crate::document::short_number(value, 2);
+    if dutch { text.replace('.', ",") } else { text }
 }
 
 /// The lines a structural plan says of the loads of floor `e`: none of a load it has not.

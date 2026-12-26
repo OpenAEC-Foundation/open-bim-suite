@@ -510,9 +510,7 @@ fn number(typed: &str) -> Option<f64> {
 
 /// A coordinate as shown: millimetres kept, no trailing zeros.
 fn shown(v: f64) -> String {
-    let s = format!("{v:.3}");
-    let s = s.trim_end_matches('0').trim_end_matches('.');
-    if s == "-0" { "0".into() } else { s.into() }
+    crate::document::short_number(v, 3)
 }
 
 impl App {
