@@ -225,3 +225,74 @@ fn a_building_of_everything_is_read_back_from_ifc_as_it_was_made() {
         assert!(!String::from_utf8_lossy(&again).contains("=IFCBUILDINGELEMENTPROXY("), "everything has a class");
     }
 }
+
+#[test]
+fn the_bolts_plates_and_welds_of_a_connection_are_elements_of_the_file_and_parts_of_it() {
+    let library = Library::starter();
+    let mut kernel = bim_core::Model::default();
+    let grid = kernel.grid;
+    let mut put = |name: &str, shape: Shape| kernel.add(Element::in_project(&grid, name, Some("ground".into()), shape)).unwrap();
+    let member = |a: DVec3, b: DVec3, profile: &str, roll: f64| Shape::Linear(LinearDef { start: a, end: b, profile: ProfileDef::steel(profile).unwrap(), roll, role: LinearRole::Member });
+    let outline = [(-1.0, -1.0), (6.0, -1.0), (6.0, 1.0), (-1.0, 1.0)].map(|(x, y)| DVec2::new(x, y)).to_vec();
+    put("Slab", Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, holes: Vec::new(), top: 0.0, bulges: Vec::new(), role: SlabRole::Floor, slope: None }, thickness: 0.3, openings: Vec::new(), build_up: None }));
+    // a beam on the flange of a column that stands on the slab
+    put("Column", member(DVec3::ZERO, DVec3::new(0.0, 0.0, 4.0), "HEA 200", std::f64::consts::FRAC_PI_2));
+    put("Beam", member(DVec3::new(0.0, 0.0, 3.0), DVec3::new(5.0, 0.0, 3.0), "IPE 240", 0.0));
+    let joints: Vec<ElementId> = kernel.connect_frame().made.into_iter().map(|(id, _)| id).collect();
+    assert_eq!(joints.len(), 2, "an end plate and a base plate");
+    let parts: Vec<Vec<bim_core::Part>> = joints.iter().map(|id| kernel.evaluate(*id).unwrap()).collect();
+    let bolts: Vec<bim_library::bolt::Bolt> = joints.iter().flat_map(|id| kernel.bolts(*id)).collect();
+    assert_eq!(bolts.len(), 8, "four bolts and four anchors");
+
+    let mut made = crate::viewer_model(&kernel, &[("ground".into(), "Ground floor".into())], &library);
+    made.project.levels = vec![("Ground floor".into(), 0.0)];
+    made.project.types = bim_library::ifcx::nodes(&library);
+    for schema in [IfcSchema::Ifc4, IfcSchema::Ifc4x3] {
+        let bytes = suite_app::export::to_bytes_schema(&made, &Document::from_model(&made), "joints.ifc", schema).expect("it is written");
+        let text = String::from_utf8_lossy(&bytes).into_owned();
+        let of = |class: &str| text.lines().filter(|l| l.contains(&format!("={class}("))).collect::<Vec<_>>();
+        let number = |l: &str| l.split('=').next().unwrap().to_string();
+        // every bolt with its size and what it is, those of one size of one type
+        let said = |v: f64| format!("{}", (v * 1e6).round() / 1e6);
+        let written = of("IFCMECHANICALFASTENER");
+        assert_eq!(written.len(), 8);
+        for b in &bolts {
+            let kind = if b.kind == bim_library::bolt::Kind::Anchor { "ANCHORBOLT" } else { "BOLT" };
+            let end = format!(",{},{},.{kind}.);", said(b.d), said(b.length));
+            assert_eq!(written.iter().filter(|l| l.ends_with(&end)).count(), 4, "{end} {written:?}");
+        }
+        assert_eq!(of("IFCMECHANICALFASTENERTYPE").len(), 2);
+        // each connection is an assembly without a shape, and all its parts are parts of it
+        let assemblies = of("IFCELEMENTASSEMBLY");
+        assert_eq!(assemblies.len(), 2);
+        let mut taken = Vec::new();
+        for assembly in &assemblies {
+            assert!(joints.iter().any(|id| assembly.contains(&format!(",$,'{}',.FACTORY.", id.0))), "no shape: {assembly}");
+            let relation = of("IFCRELAGGREGATES").into_iter().find(|l| l.contains(&format!(",{},(", number(assembly)))).expect("it has parts");
+            let list = relation.rsplit_once('(').unwrap().1.trim_end_matches("));");
+            taken.push(list.split(',').map(str::to_string).collect::<Vec<_>>());
+        }
+        let mut counts = [taken.iter().map(Vec::len).collect::<Vec<_>>(), parts.iter().map(Vec::len).collect()];
+        counts.iter_mut().for_each(|c| c.sort());
+        assert_eq!(counts[0], counts[1]);
+        let taken = taken.concat();
+        for class in ["IFCMECHANICALFASTENER", "IFCPLATE", "IFCFASTENER", "IFCBUILDINGELEMENTPART"] {
+            assert!(!of(class).is_empty() && of(class).iter().all(|l| taken.contains(&number(l))), "{class}");
+        }
+        // the storey has the connection, not its parts beside it
+        let contained = of("IFCRELCONTAINEDINSPATIALSTRUCTURE").concat();
+        let list: Vec<&str> = contained.rsplit_once(",(").unwrap().1.split(')').next().unwrap().split(',').collect();
+        assert!(assemblies.iter().all(|a| list.contains(&&*number(a))) && taken.iter().all(|t| !list.contains(&&**t)), "{contained}");
+
+        // and read back each is there, as large as it was made
+        let back = load_with(&Source::Bytes { name: "joints.ifc".into(), data: Arc::new(bytes) }, &Progress::default()).expect("the file is read");
+        let told = told(&back, false);
+        for (class, own) in [("IfcMechanicalFastener", bim_core::bolt::CLASS), ("IfcPlate", "IfcPlate"), ("IfcFastener", "IfcFastener")] {
+            let read: Vec<&Told> = told.values().filter(|t| t.class == class).collect();
+            let was: Vec<f64> = parts.iter().flatten().filter(|p| p.class == own).map(|p| p.solid.volume()).collect();
+            assert_eq!(read.len(), was.len(), "{class}");
+            let (is, was) = (read.iter().map(|t| t.volume).sum::<f64>(), was.iter().sum::<f64>());
+            assert!((is / was - 1.0).abs() < 0.01, "{class}: {is} m³ of {was}");
+        }
+    }
+}

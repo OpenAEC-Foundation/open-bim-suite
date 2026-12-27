@@ -91,6 +91,59 @@ impl Extrusion {
     }
 }
 
+/// A part of a connection, an element of its own in the file: a plate, a bolt, a weld.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Piece {
+    /// Its IFC class and its predefined type.
+    pub class: &'static str,
+    pub kind: &'static str,
+    pub name: String,
+    /// The key of its material in the project's library.
+    pub material: Option<String>,
+    /// How many corners its triangles have, and how far it reaches each way.
+    pub count: u32,
+    pub size: DVec3,
+    /// The bolt or the anchor it is.
+    pub bolt: Option<bim_library::bolt::Bolt>,
+}
+
+impl Piece {
+    fn of(part: &bim_core::Part, bolt: Option<bim_library::bolt::Bolt>) -> Option<Piece> {
+        use bim_library::bolt::Kind;
+        let mesh = bim_core::Mesh::of(&part.solid).ok()?;
+        let (lo, hi) = mesh.positions.iter().fold((DVec3::INFINITY, DVec3::NEG_INFINITY), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
+        let steel = part.material.as_deref() == Some("steel");
+        let (class, kind, name) = match (part.class, bolt) {
+            (bim_core::bolt::CLASS, Some(b)) => ("IFCMECHANICALFASTENER", if b.kind == Kind::Anchor { "ANCHORBOLT" } else { "BOLT" }, format!("{} {}", b.name(), b.grade.name())),
+            // a peg or a bar in timber; of steel it may be a screw, a nail or a rod
+            (bim_core::bolt::CLASS, None) if !steel => ("IFCMECHANICALFASTENER", "DOWEL", "Dowel".to_string()),
+            (bim_core::bolt::CLASS, None) => ("IFCMECHANICALFASTENER", "NOTDEFINED", "Fastener".to_string()),
+            ("IfcFastener", _) if steel => ("IFCFASTENER", "WELD", "Weld".to_string()),
+            ("IfcFastener", _) => ("IFCFASTENER", "NOTDEFINED", "Fastener".to_string()),
+            ("IfcPlate", _) => ("IFCPLATE", "NOTDEFINED", "Plate".to_string()),
+            _ => ("IFCBUILDINGELEMENTPART", "NOTDEFINED", "Part".to_string()),
+        };
+        Some(Piece { class, kind, name, material: part.material.clone(), count: mesh.indices.len() as u32, size: hi - lo, bolt })
+    }
+
+    /// Its diameter and its length, of a bolt or an anchor.
+    pub fn bolt_size(&self) -> Option<[f64; 2]> {
+        self.bolt.map(|b| [b.d, b.length])
+    }
+
+    /// What it says of itself beside its name: of a bolt its class, its standard and what goes
+    /// with it.
+    pub fn properties(&self) -> Vec<(String, String)> {
+        let Some(b) = self.bolt else { return Vec::new() };
+        let with = |count: usize, standard: &str| if count == 0 { String::new() } else { format!("{count} × {standard}") };
+        [("Grade", b.grade.name().to_string()), ("Standard", b.standard().to_string()), ("Nuts", with(b.nuts(), b.nut_standard())), ("Washers", with(b.washer_count(), b.washer_standard())), ("Weight", format!("{:.3} kg", b.weight()))]
+            .into_iter()
+            .filter(|(_, v)| !v.is_empty())
+            .map(|(k, v)| (k.to_string(), v))
+            .collect()
+    }
+}
+
 /// What the building services of a model are in IFC: the ports of its elements, which of them are
 /// connected, and the systems. The elements are those of the model shown.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -269,6 +322,36 @@ impl Modelled {
             services.systems.push(DistributionSystem { name, kind: service.ifc_system(), members });
         }
         services
+    }
+
+    /// The parts of element `id` of the model shown in the order it is drawn, when it is a
+    /// connection made of several (an assembly of plates, bolts and welds); none for any other.
+    /// The bars it puts in the concrete are drawn apart, and are not among them.
+    pub fn pieces(&self, id: u64) -> Vec<Piece> {
+        let Some(element) = self.of_shown.get(&id).and_then(|id| self.model.get(*id)) else { return Vec::new() };
+        if !matches!(element.shape, Shape::Connection(_)) || element.class() != "IfcElementAssembly" {
+            return Vec::new();
+        }
+        let mut parts = self.model.evaluate(element.id).unwrap_or_default();
+        parts.retain(|p| p.class != bim_core::reinforcement::BAR_CLASS);
+        let fasteners: Vec<&bim_core::Solid> = parts.iter().filter(|p| p.class == bim_core::bolt::CLASS).map(|p| &p.solid).collect();
+        let mut bolts = bim_core::bolt::matched(&fasteners, &self.model.bolts(element.id)).into_iter();
+        let pieces: Vec<Piece> = parts.iter().filter_map(|p| Piece::of(p, if p.class == bim_core::bolt::CLASS { bolts.next().flatten() } else { None })).collect();
+        if pieces.len() > 1 { pieces } else { Vec::new() }
+    }
+
+    /// The driving zones that have piles, each with those: elements of the model shown.
+    pub fn zones(&self) -> Vec<(u64, Vec<u64>)> {
+        let shown = |id: ElementId| self.shown.get(&id).copied();
+        let mut all: Vec<(u64, Vec<u64>)> = self
+            .model
+            .iter()
+            .filter(|e| e.is_zone())
+            .filter_map(|e| Some((shown(e.id)?, self.model.piles_of_zone(e.id).into_iter().filter_map(|(pile, _)| shown(pile)).collect())))
+            .filter(|(_, piles): &(u64, Vec<u64>)| !piles.is_empty())
+            .collect();
+        all.sort_unstable();
+        all
     }
 
     /// What opening element `e` in `wall` is besides a hole.

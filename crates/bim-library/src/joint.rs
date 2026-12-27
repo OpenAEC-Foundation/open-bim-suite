@@ -48,6 +48,8 @@ macro_rules! words {
     };
 }
 
+pub mod fit;
+
 words! {
     /// What a connector is.
     Form {

@@ -177,6 +177,8 @@ enum Key {
     Assembly(u64, u32),
     /// The reinforcing bars in the concrete of an element, drawn on a layer of their own.
     Bars(u64),
+    /// A part of a connection (a plate, a bolt, a weld): the connection and its place in it.
+    Piece(u64, usize),
 }
 
 /// An element to write: its key and where it is drawn (layer, first index, index count).
@@ -261,6 +263,42 @@ fn products(model: &Model) -> Vec<Product> {
     // the openings of a file after what they are in, and what stands in them
     out.sort_by_cached_key(|p| matches!(p.key, Key::Element(id) if read::is_opening(&model.element_props(id))));
     out
+}
+
+/// The parts of the connection `product` is, each with the triangles of it that are the part's;
+/// none for what is no connection of several parts, or when its definition is not what is shown.
+fn taken_apart(model: &Model, product: &Product, modelled: &super::ifc_modelled::Modelled) -> Vec<(super::ifc_modelled::Piece, (usize, u32, u32))> {
+    // in a file it is a millimetre or so off, by the single precision of what is drawn
+    const NEAR: f64 = 0.002;
+    let (Key::Element(id), &[(li, first, count)], true) = (&product.key, &product.ranges[..], product.lines.is_empty()) else { return Vec::new() };
+    let pieces = modelled.pieces(*id);
+    if pieces.iter().map(|p| p.count).sum::<u32>() != count {
+        return Vec::new();
+    }
+    let layer = &model.layers[li];
+    let mut at = first;
+    let mut out = Vec::with_capacity(pieces.len());
+    for piece in pieces {
+        let corners = layer.indices.get(at as usize..(at + piece.count) as usize).unwrap_or_default().iter().filter_map(|i| layer.positions.get(3 * *i as usize..3 * *i as usize + 3));
+        let (lo, hi) = corners.map(|p| glam::DVec3::new(p[0] as f64, p[1] as f64, p[2] as f64)).fold((glam::DVec3::INFINITY, glam::DVec3::NEG_INFINITY), |(lo, hi), p| (lo.min(p), hi.max(p)));
+        if !(hi - lo).abs_diff_eq(piece.size, NEAR) {
+            return Vec::new();
+        }
+        let count = piece.count;
+        out.push((piece, (li, at, count)));
+        at += count;
+    }
+    out
+}
+
+/// The name of the material with this `key` in the library of the project; the key as words for
+/// one it lacks.
+fn material_name(model: &Model, key: &str) -> String {
+    let own = model.project.types.iter().map(|node| &node["attributes"]).find(|a| a[bim_library::ifcx::MATERIAL]["key"] == key).and_then(|a| a["bsi::ifc::prop::Name"].as_str());
+    own.map_or_else(|| {
+        let words = key.replace('-', " ");
+        words.chars().next().map_or(String::new(), |c| c.to_uppercase().chain(words.chars().skip(1)).collect())
+    }, str::to_string)
 }
 
 /// Where an element is placed: a point (metres, world), and which way in plan its x axis runs.
@@ -1108,13 +1146,38 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
     // each element of the model shown that was written
     let mut written: HashMap<u64, Placed> = HashMap::new();
     let scale = 10f64.powi(units.decimals as i32);
+    // a connection is an assembly of its parts, each an element of its own after it
+    let mut pieces: HashMap<u64, Vec<super::ifc_modelled::Piece>> = HashMap::new();
+    let mut all = Vec::new();
     for product in products(model) {
+        let parts = modelled.as_ref().map_or_else(Vec::new, |m| taken_apart(model, &product, m));
+        let of = match product.key { Key::Element(id) => id, _ => 0 };
+        let made: Vec<Product> = parts.iter().enumerate().map(|(k, (_, range))| Product { key: Key::Piece(of, k), ranges: vec![*range], lines: Vec::new(), layer: product.layer.clone() }).collect();
+        if !made.is_empty() {
+            pieces.insert(of, parts.into_iter().map(|(piece, _)| piece).collect());
+        }
+        all.push(product);
+        all.extend(made);
+    }
+    for product in all {
+        let piece = match &product.key {
+            Key::Piece(id, k) => pieces.get(id).and_then(|all| all.get(*k)),
+            _ => None,
+        };
         let unit = match product.key {
             Key::Assembly(id, number) => product.ranges.first().and_then(|r| model.project.assemblies_of(r.0, id).find(|a| a.number == number)),
             _ => None,
         };
         let props = match (&product.key, unit) {
-            (Key::Element(id), _) => model.element_props(*id),
+            (Key::Element(id), _) => {
+                let mut props = model.element_props(*id);
+                // the levels of a pile or a zone against NAP too, where the project says its zero lies
+                if let Some(zero) = document.reference_height() {
+                    let nap: Vec<_> = bim_core::pile::nap_properties(&props, zero).into_iter().filter(|(key, _)| props.iter().all(|(k, _)| k != key)).collect();
+                    props.extend(nap);
+                }
+                props
+            }
             // an assembly: on its element's level, with what it is of that element
             (Key::Assembly(id, _), Some(a)) => {
                 let mut props: Vec<(String, String)> = model.element_props(*id).into_iter().filter(|(k, _)| k == "level").collect();
@@ -1127,6 +1190,25 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
                 let mut props = vec![("Name".to_string(), format!("Reinforcement of {}", said("Name").unwrap_or_default())), ("class".to_string(), "IfcReinforcingBar".to_string())];
                 props.extend(said("level").map(|level| ("level".to_string(), level)));
                 props.extend(said("Reinforcement").map(|bars| ("Reinforcement".to_string(), bars)));
+                props
+            }
+            // on the level of its connection
+            (Key::Piece(id, _), _) => {
+                let mut props: Vec<(String, String)> = model.element_props(*id).into_iter().filter(|(k, _)| k == "level").collect();
+                if let Some(piece) = piece {
+                    props.push(("Name".to_string(), piece.name.clone()));
+                    // (a bolt is of the steel its class names)
+                    let steel = piece.bolt.map(|b| b.grade.name());
+                    let key = steel.map(|grade| format!("steel-{}", grade.split(' ').next().unwrap_or(grade).replace('.', "-")));
+                    let known = key.filter(|key| model.project.types.iter().any(|node| node["attributes"][bim_library::ifcx::MATERIAL]["key"] == key.as_str()));
+                    let of = match (known, steel) {
+                        (Some(key), _) => Some(material_name(model, &key)),
+                        (None, Some(grade)) => Some(format!("Steel {grade}")),
+                        (None, None) => piece.material.as_deref().map(|key| material_name(model, key)),
+                    };
+                    props.extend(of.map(|of| ("Material".to_string(), of)));
+                    props.extend(piece.properties());
+                }
                 props
             }
             _ => Vec::new(),
@@ -1160,6 +1242,7 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
             Key::Layer(name) => format!("layer/{name}"),
             Key::Assembly(id, number) => format!("{}/assembly/{number}", of_element(*id)),
             Key::Bars(id) => format!("{}/bars", of_element(*id)),
+            Key::Piece(id, k) => format!("{}/part/{}", of_element(*id), k + 1),
         };
         let told = record.map_or_else(Vec::new, |(f, id)| read::attributes(f, id));
         let mut who = identity(&model.format, &product.key, &product.layer, &props, if tekla { run(&body) } else { None }, &told, x3);
@@ -1171,8 +1254,11 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
         if unit.is_some() {
             (who.class, who.predefined) = ("IFCELEMENTASSEMBLY", "NOTDEFINED");
         }
-        // an element written as its assemblies has no body of its own: they have it
-        let whole = matches!(product.key, Key::Element(id) if product.ranges.iter().any(|r| model.project.assemblies_of(r.0, id).next().is_some()));
+        if let Some(piece) = piece {
+            (who.class, who.predefined) = (piece.class, piece.kind);
+        }
+        // an element written as its assemblies or its parts has no body of its own: they have it
+        let whole = matches!(product.key, Key::Element(id) if pieces.contains_key(&id) || product.ranges.iter().any(|r| model.project.assemblies_of(r.0, id).next().is_some()));
         // Tekla: its material as Tekla's export names it, with its category
         let tekla_material = if tekla { tekla_material(&props) } else { None };
         if let Some((name, category)) = &tekla_material {
@@ -1355,7 +1441,7 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
             // how big it is, where its class has room for that: as its definition or its file says
             let metres = |k: &str| prop(k).and_then(|v| v.parse::<f64>().ok()).filter(|v| v.is_finite() && *v > 0.0);
             let overall = made.as_ref().and_then(types::overall).or_else(|| Some([metres("Overall height (m)")?, metres("Overall width (m)")?]));
-            let sizes = Sizes { overall, bar: made.as_ref().and_then(types::bar), grade: prop("Grade").map(str::to_string) };
+            let sizes = Sizes { overall, bar: made.as_ref().and_then(types::bar), grade: prop("Grade").map(str::to_string), bolt: piece.and_then(|p| p.bolt_size()) };
             format!("{head}{})", after_tag(who.class, who.predefined, x3, &sizes, &in_units))
         })?;
         if let Some(said) = read::class_of(&props) {
@@ -1381,7 +1467,7 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
         }
 
         // a space is part of its storey (IfcRelAggregates), not contained in it
-        if let Key::Assembly(id, _) = product.key {
+        if let Key::Assembly(id, _) | Key::Piece(id, _) = product.key {
             // part of its element, which is in the storey
             if let Some((_, _, units)) = assembled.iter_mut().find(|(of, _, _)| *of == id) {
                 units.push(element);
@@ -1431,14 +1517,16 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
             u32::try_from(id).ok().and_then(|id| facts.type_of(id)).map(|of| {
                 let said = |k: &str| told.iter().find(|(key, _)| key.strip_prefix("Type.") == Some(k)).map(|(_, v)| v.clone());
                 let kind = said("PredefinedType").and_then(|k| classes::class(who.class, x3)?.kind(&k)).unwrap_or("NOTDEFINED");
-                types::Type { class: who.class, name: said("Name").unwrap_or_default(), kind, record: Some(of), made: of_what }
+                types::Type { class: who.class, name: said("Name").unwrap_or_default(), kind, record: Some(of), made: of_what, bolt: None }
             })
         } else {
             let name = match &made {
                 Some(e) => types::type_name(e, &props, object),
+                // (the bolts of one size and class are of one type)
+                None if piece.is_some_and(|p| p.bolt.is_some()) => Some(who.name.clone()),
                 None => prop("family").zip(prop("type")).map(|(family, ty)| format!("{family}:{ty}")),
             };
-            name.map(|name| types::Type { class: who.class, name, kind: who.predefined, record: None, made: of_what })
+            name.map(|name| types::Type { class: who.class, name, kind: who.predefined, record: None, made: of_what, bolt: piece.and_then(|p| p.bolt_size()) })
         };
         if let Some(ty) = of_type {
             match by_type.iter_mut().find(|(t, _)| *t == ty) {
@@ -1593,6 +1681,14 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
         }
         let entity = f.add(format!("IFCDISTRIBUTIONSYSTEM({},$,{},$,$,$,.{}.)", text(&ids.get(&format!("system/{}", system.name))), text(&system.name), system.kind))?;
         f.add(format!("IFCRELASSIGNSTOGROUP({},$,$,$,{},$,#{entity})", text(&ids.get(&format!("system/{}/members", system.name))), refs(&members)))?;
+    }
+    // the piles of a driving zone: in their storey, and referenced in the zone they belong to
+    for (zone, piles) in modelled.as_ref().map(|m| m.zones()).unwrap_or_default() {
+        let Some(&Placed { entity: zone, ref key, .. }) = written.get(&zone) else { continue };
+        let piles: Vec<u64> = piles.iter().filter_map(|id| written.get(id)).map(|p| p.entity).collect();
+        if !piles.is_empty() {
+            f.add(format!("IFCRELREFERENCEDINSPATIALSTRUCTURE({},$,$,$,{},#{zone})", text(&ids.get(&format!("piles/{key}"))), refs(&piles)))?;
+        }
     }
     // the labels of the plans and sections: an IfcAnnotation each, assigned to the element it labels
     for (view, label) in document.all_labels() {
@@ -1976,6 +2072,8 @@ struct Sizes {
     bar: Option<[f64; 2]>,
     /// The grade of the steel of a bar.
     grade: Option<String>,
+    /// Diameter and length of a bolt (metres).
+    bolt: Option<[f64; 2]>,
 }
 
 /// The attributes of an element of `class` after its tag, each after a comma.
@@ -1995,8 +2093,10 @@ fn after_tag(class: &str, predefined: &str, x3: bool, sizes: &Sizes, in_units: &
             None => format!(",{grade},$,$,$,{kind},$"),
         },
         "IFCREINFORCINGMESH" => format!(",{grade},$,$,$,$,$,$,$,$,{kind}"),
-        // nominal diameter and length unknown here
-        "IFCMECHANICALFASTENER" => format!(",$,$,{kind}"),
+        "IFCMECHANICALFASTENER" => {
+            let [diameter, length] = sizes.bolt.map_or(["$".to_string(), "$".to_string()], |size| size.map(in_units));
+            format!(",{diameter},{length},{kind}")
+        }
         // the tag is the long name; an element of its storey, not a composite
         "IFCSPACE" => format!(",.ELEMENT.,{kind},$"),
         // (its construction type, which both schemas keep though they advise against it)

@@ -18,6 +18,8 @@ pub(super) struct Type {
     pub record: Option<u32>,
     /// Which of the materials (the build-ups, the profiles) it is made of.
     pub made: Option<Made>,
+    /// The diameter and the length of a bolt (metres).
+    pub bolt: Option<[f64; 2]>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -45,7 +47,10 @@ impl Type {
         let after = match self.class {
             "IFCDOOR" | "IFCWINDOW" => format!("{kind},.NOTDEFINED.,$,$"),
             "IFCFURNITURE" => format!(".NOTDEFINED.,{kind}"),
-            "IFCMECHANICALFASTENER" => format!("{kind},$,$"),
+            "IFCMECHANICALFASTENER" => match self.bolt {
+                Some([diameter, length]) => format!("{kind},{},{}", real(diameter), real(length)),
+                None => format!("{kind},$,$"),
+            },
             "IFCREINFORCINGBAR" => format!("{kind},$,$,$,$,$,$"),
             _ => kind,
         };
