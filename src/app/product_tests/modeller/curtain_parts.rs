@@ -100,8 +100,10 @@ fn a_picked_line_is_dragged_between_its_neighbours_in_one_step_and_typed_by_its_
     let _ = app.update(Message::Undo);
     assert_eq!(system(&app, id).grid, None, "one step back");
     let _ = app.update(Message::Redo);
-    app.select_modelled(id);
+    // (in the glass first: the line would be picked still)
+    face_click(&mut app, 0.75, 0.75, false);
     face_click(&mut app, 2.0, 0.7, false);
+    assert_eq!(part(&app), Some(CurtainPart::Line { upright: true, index: 0 }));
     // typed from the next line
     assert!(app.set_temp_dim(1, 1.25));
     assert!(close(&along(&app, id), &[1.75, 3.0, 4.5]), "{:?}", along(&app, id));
@@ -221,6 +223,7 @@ fn a_mullion_let_go_goes_along_with_its_line_while_it_stands_in_it() {
     app.modeller.curtain_part = Some(PickedPart { element: id, part: CurtainPart::Line { upright: true, index: 1 }, moving: None });
     assert!(app.set_temp_dim(0, 1.0));
     assert!(close(&along(&app, id), &[1.5, 2.5, 4.5]) && (line(&app, loose).start.x - 2.5).abs() < 1e-6);
+    app.keep_model_history();
     let _ = app.update(Message::Undo);
     assert!(close(&along(&app, id), &[1.5, 3.0, 4.5]) && (line(&app, loose).start.x - 3.0).abs() < 1e-6, "one step for both");
     // moved off its line it stays where it was put
@@ -285,6 +288,8 @@ fn the_top_the_foot_and_the_ends_of_a_curtain_wall_with_a_drawn_head_are_dragged
     use suite_modeller::edit::EditEvent;
     use suite_modeller::shape_handles::{BASE_GRIP, TOP_GRIP};
     let (mut app, id) = front();
+    // (near by: an end a metre further is no longer within reach of what it would snap to)
+    app.camera.distance = 10.0 / (app.camera.fov_y * 0.5).tan();
     sloped(&mut app, id);
     let overlay = app.grip_overlay(Color::BLACK, Color::WHITE).unwrap();
     assert_eq!((overlay.points.len(), overlay.arrows.len()), (5, 4), "arrows at both ends, the top and the foot");
@@ -317,7 +322,7 @@ fn the_top_the_foot_and_the_ends_of_a_curtain_wall_with_a_drawn_head_are_dragged
     grip(&mut app, 1, 7.0, 0.0);
     assert!((system(&app, id).end.x - 7.0).abs() < 1e-6 && corners(&app)[2] == [700.0, 180.0] && close(&along(&app, id), &[1.0, 2.5, 4.0]));
     grip(&mut app, 0, -1.0, 0.0);
-    assert!((system(&app, id).start.x + 1.0).abs() < 1e-6 && close(&along(&app, id), &[2.0, 3.5, 5.0]), "{:?}", along(&app, id));
+    assert!((system(&app, id).start.x + 1.0).abs() < 1e-6 && close(&along(&app, id), &[2.0, 3.5, 5.0]), "{:?} {:?}", system(&app, id).start, along(&app, id));
     // its height typed in the properties does the same
     let _ = app.update(Message::ElementField(suite_modeller::element_props::ElementField::Height, "4".into()));
     assert!((system(&app, id).height - 4.0).abs() < 1e-9 && corners(&app)[3] == [0.0, 400.0], "{:?}", corners(&app));

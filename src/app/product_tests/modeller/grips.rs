@@ -354,6 +354,7 @@ fn a_window_stays_where_it_stands_when_the_foot_or_an_end_moves_and_goes_along_w
     use bim_core::{Opening, PlanarDef, Shape};
     use suite_modeller::shape_handles::BASE_GRIP;
     let mut app = modelling();
+    app.camera.distance = 10.0 / (app.camera.fov_y * 0.5).tan();
     let form = PlanarForm::Wall { start: DVec2::ZERO, end: DVec2::new(6.0, 0.0), base: 0.0, height: 3.0 };
     let openings = vec![Opening { along: 1.0, sill: 0.0, width: 1.0, height: 2.1, framing: None }, Opening { along: 3.0, sill: 1.0, width: 1.0, height: 1.2, framing: None }];
     let id = app.add_element("Wall", None, Shape::Planar(PlanarDef { form, thickness: 0.2, openings, build_up: None })).unwrap();
@@ -373,6 +374,7 @@ fn a_window_stays_where_it_stands_when_the_foot_or_an_end_moves_and_goes_along_w
     assert_eq!(stand(&app), [[1000.0, 250.0, 2100.0], [3000.0, 1000.0, 2200.0]]);
     app.camera.set_preset(crate::viewport::camera::ViewPreset::Top);
     drag(&mut app, 0, 0.5, 0.0);
+    assert_eq!(ends(&app, id.0).0, DVec2::new(0.5, 0.0));
     assert_eq!(stand(&app).iter().map(|o| o[0]).collect::<Vec<_>>(), [1000.0, 3000.0]);
     app.select_modelled(id);
     // by its middle, a metre along itself: the wall goes with all that is in it

@@ -33,7 +33,7 @@ struct RenderedOut {
 
 @vertex
 fn vs_rendered(v: VertexIn) -> RenderedOut {
-    let plain = vs_main(v);
+    let plain = surface_vertex(v);
     var out: RenderedOut;
     out.clip = plain.clip;
     out.world = plain.world;

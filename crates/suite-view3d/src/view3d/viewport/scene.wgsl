@@ -84,8 +84,8 @@ fn place(v: VertexIn) -> vec4<f32> {
     return u.model * vec4<f32>(v.position, 1.0) + vec4<f32>(unit_state(v).xyz, 0.0);
 }
 
-@vertex
-fn vs_main(v: VertexIn) -> VertexOut {
+// What the fragment shaders of a surface get of vertex `v`.
+fn surface_vertex(v: VertexIn) -> VertexOut {
     var out: VertexOut;
     let world = place(v);
     let flags = unit_flags(unit_state(v));
@@ -101,6 +101,11 @@ fn vs_main(v: VertexIn) -> VertexOut {
         out.clip = NOWHERE;
     }
     return out;
+}
+
+@vertex
+fn vs_main(v: VertexIn) -> VertexOut {
+    return surface_vertex(v);
 }
 
 // A world point in the frame of the section box (turned back about the vertical through the
