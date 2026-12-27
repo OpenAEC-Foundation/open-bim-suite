@@ -34,6 +34,57 @@ pub(super) fn triangles(p: &[DVec3]) -> Vec<[usize; 3]> {
         .collect()
 }
 
+/// A region of a plane: the corners of its outlines and the triangles that fill it, turned
+/// counter-clockwise. An outline within another is a hole in it, one within that is filled again.
+pub(super) fn region(outlines: &[Vec<[f64; 2]>]) -> (Vec<[f64; 2]>, Vec<[u32; 3]>) {
+    struct Outline { points: Vec<[f64; 2]>, area: f64, low: [f64; 2], high: [f64; 2] }
+    let Some(from) = outlines.iter().flatten().find(|p| p[0].is_finite() && p[1].is_finite()).copied() else { return Default::default() };
+    // measured from its first corner: exact enough far from the origin
+    let mut parts: Vec<Outline> = outlines.iter().filter(|o| o.iter().flatten().all(|v| v.is_finite())).filter_map(|outline| {
+        let mut points: Vec<[f64; 2]> = outline.iter().map(|p| [p[0] - from[0], p[1] - from[1]]).collect();
+        points.dedup();
+        while points.len() > 1 && points.first() == points.last() { points.pop(); }
+        let turned: f64 = (0..points.len()).map(|k| (points[k], points[(k + 1) % points.len()])).map(|(a, b)| a[0] * b[1] - a[1] * b[0]).sum();
+        let of = |k: usize, pick: fn(f64, f64) -> f64, start: f64| points.iter().map(|p| p[k]).fold(start, pick);
+        let (low, high) = ([0, 1].map(|k| of(k, f64::min, f64::INFINITY)), [0, 1].map(|k| of(k, f64::max, f64::NEG_INFINITY)));
+        (points.len() > 2 && turned != 0.0).then(|| Outline { area: turned.abs(), low, high, points })
+    }).collect();
+    parts.sort_by(|a, b| b.area.total_cmp(&a.area));
+    // an outline lies in a larger one when most of its corners do (one may lie on it)
+    let within = |inner: &Outline, outer: &Outline| {
+        (0..2).all(|k| inner.low[k] >= outer.low[k] && inner.high[k] <= outer.high[k]) && {
+            let step = (inner.points.len() / 5).max(1);
+            let seen: Vec<bool> = inner.points.iter().step_by(step).map(|p| {
+                (0..outer.points.len()).map(|k| (outer.points[k], outer.points[(k + 1) % outer.points.len()]))
+                    .filter(|(a, b)| (a[1] > p[1]) != (b[1] > p[1]) && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]).count() % 2 == 1
+            }).collect();
+            2 * seen.iter().filter(|inside| **inside).count() > seen.len()
+        }
+    };
+    let holders: Vec<Vec<usize>> = (0..parts.len()).map(|i| (0..i).filter(|&k| within(&parts[i], &parts[k])).collect()).collect();
+    let (mut points, mut triangles) = (Vec::new(), Vec::new());
+    for (i, outer) in parts.iter().enumerate().filter(|(i, _)| holders[*i].len() % 2 == 0) {
+        let mut flat = outer.points.clone();
+        let mut holes = Vec::new();
+        for (k, hole) in parts.iter().enumerate().skip(i + 1) {
+            if holders[k].len() == holders[i].len() + 1 && holders[k].contains(&i) {
+                holes.push(flat.len());
+                flat.extend(&hole.points);
+            }
+        }
+        let first = points.len() as u32;
+        for t in earcutr::earcut(flat.as_flattened(), &holes, 2).unwrap_or_default().chunks_exact(3) {
+            let [a, b, c] = [t[0], t[1], t[2]].map(|k| flat[k]);
+            let turned = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+            if turned != 0.0 {
+                triangles.push(if turned > 0.0 { [t[0], t[1], t[2]] } else { [t[0], t[2], t[1]] }.map(|k| first + k as u32));
+            }
+        }
+        points.extend(flat.into_iter().map(|p| [p[0] + from[0], p[1] + from[1]]));
+    }
+    (points, triangles)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -124,6 +175,19 @@ mod tests {
             let turned: Vec<DVec3> = (0..4).map(|k| dart[(k + first) % 4]).collect();
             assert!((areas(&turned).0 - 4.0).abs() < 1e-9);
         }
+    }
+
+    #[test]
+    fn a_region_has_holes_and_what_lies_in_a_hole_is_filled_again() {
+        let square = |from: f64, size: f64| vec![[155_000.0 + from, 463_000.0 + from], [155_000.0 + from + size, 463_000.0 + from], [155_000.0 + from + size, 463_000.0 + from + size], [155_000.0 + from, 463_000.0 + from + size]];
+        // a square of 10 with a hole of 6 with an island of 2, whatever their order and turn, and
+        // one of 1 beside it
+        let mut turned = square(2.0, 6.0);
+        turned.reverse();
+        let (points, triangles) = region(&[square(4.0, 2.0), turned, square(20.0, 1.0), square(0.0, 10.0)]);
+        let area: f64 = triangles.iter().map(|t| t.map(|k| points[k as usize])).map(|[a, b, c]| ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) / 2.0).inspect(|a| assert!(*a > 0.0)).sum();
+        assert!((area - (100.0 - 36.0 + 4.0 + 1.0)).abs() < 1e-6, "{area}");
+        assert_eq!(region(&[vec![[0.0, 0.0], [1.0, 0.0]], vec![[f64::NAN, 0.0]; 3]]).1.len(), 0);
     }
 
     #[test]

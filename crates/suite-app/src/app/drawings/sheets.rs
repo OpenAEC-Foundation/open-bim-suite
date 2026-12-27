@@ -159,11 +159,7 @@ impl App {
                 // one: the viewport's box, measured from the point of the drawing at its position
                 (None, None) => match v.view.and_then(|i| self.cuts.get(&view3d_key(i))) {
                     Some(cut) => {
-                        let crop = v.anchor.filter(|_| !v.estimated && v.ratio > 0.0).map(|at| {
-                            let on = |p: [f32; 2]| [0, 1].map(|k| at[k] + f64::from((p[k] - v.origin[k]) / v.ratio));
-                            (on(v.rect.min), on(v.rect.max))
-                        });
-                        Placed::View { cut: Some(cut.clone()), crop, dimensions: Vec::new(), notes: Vec::new(), lines: Vec::new(), fills: Vec::new() }
+                        Placed::View { cut: Some(cut.clone()), crop: box_crop(v), dimensions: Vec::new(), notes: Vec::new(), lines: Vec::new(), fills: Vec::new() }
                     }
                     None => Placed::Frame,
                 },
@@ -490,6 +486,19 @@ fn pieces(v: &crate::model::SheetViewport, crop: Option<([f64; 2], [f64; 2])>) -
             .collect(),
         _ => vec![(crop, [0.0, 0.0], false)],
     }
+}
+
+/// What the box of a viewport shows of its view's own drawing, measured from the point of the
+/// drawing at its position; for a view that is turned on the sheet the box round that.
+fn box_crop(v: &crate::model::SheetViewport) -> Option<([f64; 2], [f64; 2])> {
+    let at = v.anchor.filter(|_| !v.estimated && v.ratio > 0.0)?;
+    let [cx, cy] = v.turn;
+    let corners = [[v.rect.min[0], v.rect.min[1]], [v.rect.max[0], v.rect.min[1]], v.rect.max, [v.rect.min[0], v.rect.max[1]]].map(|p| {
+        let [x, y] = [0, 1].map(|k| f64::from((p[k] - v.origin[k]) / v.ratio));
+        [at[0] + x * cx - y * cy, at[1] + x * cy + y * cx]
+    });
+    let of = |pick: fn(f64, f64) -> f64| [0, 1].map(|k| corners.iter().map(|c| c[k]).reduce(pick).unwrap_or_default());
+    Some((of(f64::min), of(f64::max)))
 }
 
 /// Where a placed view's drawing lies on the canvas: its own origin where the viewport has it,
@@ -953,6 +962,25 @@ mod tests {
         assert_eq!(cut.len(), 4);
         assert!(xs.iter().all(|x| (0.5..=1.0).contains(x)), "{cut:?}");
         assert!(super::clip_outline(&[[2.0, 2.0], [3.0, 2.0], [3.0, 3.0]], [0.0, 0.0], [1.0, 1.0]).is_empty());
+    }
+
+    #[test]
+    fn the_crop_of_a_view_turned_on_its_sheet_is_turned_back() {
+        use crate::model::{SheetRect, SheetViewport};
+        let mut v = SheetViewport {
+            title: String::new(), view: Some(0), rect: SheetRect::around([0.5, 0.5], [0.2, 0.1]), estimated: false, scale: String::new(), detail: None, label: None,
+            origin: [0.5, 0.5], ratio: 0.01, drawing: None, anchor: Some([100.0, 50.0]), turn: [1.0, 0.0], draft: None, written: None, face: Default::default(), split: None,
+        };
+        let near = |crop: Option<([f64; 2], [f64; 2])>, low: [f64; 2], high: [f64; 2]| {
+            let (a, b) = crop.unwrap();
+            assert!((0..2).all(|k| (a[k] - low[k]).abs() < 1e-3 && (b[k] - high[k]).abs() < 1e-3), "{a:?} {b:?}");
+        };
+        near(super::box_crop(&v), [90.0, 45.0], [110.0, 55.0]);
+        // a quarter turned: what is wide on the paper is high in the drawing
+        v.turn = [0.0, -1.0];
+        near(super::box_crop(&v), [95.0, 40.0], [105.0, 60.0]);
+        v.anchor = None;
+        assert!(super::box_crop(&v).is_none());
     }
 
 }

@@ -329,6 +329,11 @@ impl App {
         self.update_explode();
         self.camera.set_preset(self.initial_view.take().unwrap_or(ViewPreset::Iso));
         self.fit();
+        // a drawing with nothing but sheets shows its first (there is nothing in 3D to look at)
+        if self.model.as_ref().is_some_and(|m| m.layers.is_empty() && !m.project.sheets.is_empty()) {
+            self.open_sheets.push(0);
+            self.active_sheet = Some(0);
+        }
     }
 
     /// For `--window-screenshot --drawing NAME`: the drawing is opened once the model is in.
