@@ -1169,7 +1169,15 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
             _ => None,
         };
         let props = match (&product.key, unit) {
-            (Key::Element(id), _) => model.element_props(*id),
+            (Key::Element(id), _) => {
+                let mut props = model.element_props(*id);
+                // the levels of a pile or a zone against NAP too, where the project says its zero lies
+                if let Some(zero) = document.reference_height() {
+                    let nap: Vec<_> = bim_core::pile::nap_properties(&props, zero).into_iter().filter(|(key, _)| props.iter().all(|(k, _)| k != key)).collect();
+                    props.extend(nap);
+                }
+                props
+            }
             // an assembly: on its element's level, with what it is of that element
             (Key::Assembly(id, _), Some(a)) => {
                 let mut props: Vec<(String, String)> = model.element_props(*id).into_iter().filter(|(k, _)| k == "level").collect();
@@ -1673,6 +1681,14 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
         }
         let entity = f.add(format!("IFCDISTRIBUTIONSYSTEM({},$,{},$,$,$,.{}.)", text(&ids.get(&format!("system/{}", system.name))), text(&system.name), system.kind))?;
         f.add(format!("IFCRELASSIGNSTOGROUP({},$,$,$,{},$,#{entity})", text(&ids.get(&format!("system/{}/members", system.name))), refs(&members)))?;
+    }
+    // the piles of a driving zone: in their storey, and referenced in the zone they belong to
+    for (zone, piles) in modelled.as_ref().map(|m| m.zones()).unwrap_or_default() {
+        let Some(&Placed { entity: zone, ref key, .. }) = written.get(&zone) else { continue };
+        let piles: Vec<u64> = piles.iter().filter_map(|id| written.get(id)).map(|p| p.entity).collect();
+        if !piles.is_empty() {
+            f.add(format!("IFCRELREFERENCEDINSPATIALSTRUCTURE({},$,$,$,{},#{zone})", text(&ids.get(&format!("piles/{key}"))), refs(&piles)))?;
+        }
     }
     // the labels of the plans and sections: an IfcAnnotation each, assigned to the element it labels
     for (view, label) in document.all_labels() {

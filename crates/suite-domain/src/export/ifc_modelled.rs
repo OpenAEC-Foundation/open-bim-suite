@@ -340,6 +340,20 @@ impl Modelled {
         if pieces.len() > 1 { pieces } else { Vec::new() }
     }
 
+    /// The driving zones that have piles, each with those: elements of the model shown.
+    pub fn zones(&self) -> Vec<(u64, Vec<u64>)> {
+        let shown = |id: ElementId| self.shown.get(&id).copied();
+        let mut all: Vec<(u64, Vec<u64>)> = self
+            .model
+            .iter()
+            .filter(|e| e.is_zone())
+            .filter_map(|e| Some((shown(e.id)?, self.model.piles_of_zone(e.id).into_iter().filter_map(|(pile, _)| shown(pile)).collect())))
+            .filter(|(_, piles): &(u64, Vec<u64>)| !piles.is_empty())
+            .collect();
+        all.sort_unstable();
+        all
+    }
+
     /// What opening element `e` in `wall` is besides a hole.
     fn own_void(&self, e: &Element, wall: &Element, thickness: f64) -> Option<OwnVoid> {
         let form = e.void_form()?;

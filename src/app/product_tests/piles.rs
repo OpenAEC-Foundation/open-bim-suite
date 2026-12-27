@@ -63,6 +63,48 @@ fn a_zone_with_locked_and_unlocked_piles_is_saved_and_read_back() {
 }
 
 #[test]
+fn an_ifc_file_says_which_piles_belong_to_a_zone_and_their_levels_against_nap() {
+    let mut app = App::default();
+    app.new_model("Ground");
+    let level = app.document.levels()[0].path.clone();
+    let outline = vec![DVec2::new(-1.0, -1.0), DVec2::new(6.0, -1.0), DVec2::new(6.0, 2.0), DVec2::new(-1.0, 2.0)];
+    let mut zone = |tip: f64, name: &str| {
+        let zone = DrivingZone { driving_level: Some(-0.5), tip_level: Some(tip), cone_resistance: None }.element(&app.modeller.model.grid, name, Some(level.clone()), outline.clone(), 0.1);
+        app.modeller.model.add(zone).unwrap()
+    };
+    let (zone, _empty) = (zone(-16.0, "Zone A"), zone(-14.0, "Zone B"));
+    let (a, b, _alone) = (pile(&mut app, &level, 0.0), pile(&mut app, &level, 2.0), pile(&mut app, &level, 4.0));
+    app.modeller.model.assign_to_zone(a, zone, true).unwrap();
+    app.modeller.model.assign_to_zone(b, zone, false).unwrap();
+    app.document.set_reference_height(Some(1.25)).unwrap();
+    app.show_modelled();
+    for schema in [crate::export::IfcSchema::Ifc4, crate::export::IfcSchema::Ifc4x3] {
+        let bytes = crate::export::to_bytes_schema(app.model.as_ref().unwrap(), &app.document_now(), "zone.ifc", schema).unwrap();
+        let text = String::from_utf8_lossy(&bytes).into_owned();
+        // one relation: the locked pile and the other in Zone A, none for the empty zone
+        let relations: Vec<&str> = text.lines().filter(|l| l.contains("=IFCRELREFERENCEDINSPATIALSTRUCTURE(")).collect();
+        assert_eq!(relations.len(), 1, "{relations:?}");
+        let zone = text.lines().find(|l| l.contains("=IFCSPATIALZONE(") && l.contains("'Zone A'")).unwrap().split('=').next().unwrap();
+        assert!(relations[0].ends_with(&format!(",{zone});")), "{}", relations[0]);
+        let piles = relations[0].rsplit_once("),#").unwrap().0.rsplit_once('(').unwrap().1;
+        let of: Vec<&str> = piles.split(',').collect();
+        assert_eq!(of.len(), 2);
+        assert!(of.iter().all(|id| text.lines().any(|l| l.starts_with(&format!("{id}=IFCPILE(")))));
+        // the tips against NAP: the locked one at the zone's, the other its own
+        assert!(text.contains("'Tip level NAP'") && text.contains("'-14.750'") && text.contains("'-17.680'"));
+        // read back the piles are in the zone, locked or not
+        let source = Source::Bytes { name: "zone.ifc".into(), data: Arc::new(bytes) };
+        let mut back = App::default();
+        back.set_model(Arc::new(load_with(&source, &Progress::default()).unwrap()));
+        let model = &back.modeller.model;
+        let zone = model.iter().find(|e| e.is_zone() && e.name == "Zone A").expect("the zone is read as one").id;
+        let mut locks: Vec<bool> = model.piles_of_zone(zone).into_iter().map(|(_, locked)| locked).collect();
+        locks.sort_unstable();
+        assert_eq!(locks, [false, true]);
+    }
+}
+
+#[test]
 fn a_pile_and_a_zone_are_written_as_ifc_classes() {
     let mut app = App::default();
     app.new_model("Ground");
