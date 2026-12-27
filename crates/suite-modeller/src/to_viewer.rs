@@ -604,7 +604,7 @@ fn own_sets_of(e: &Element, linear: Option<&bim_library::LinearType>, library: &
         Shape::Linear(_) => linear.map(|t| LinkKind::Linear.path(&t.id)),
         Shape::System(s) => s.system_type.as_ref().map(|t| LinkKind::System.path(&t.id)),
         Shape::Point(_) => e.object_type.as_deref().map(|id| LinkKind::Object.path(id)),
-        _ => None,
+        Shape::Connection(c) => c.type_id.as_deref().map(|id| LinkKind::Connection.path(id)),
     };
     let service = e.service_type.as_deref().map(|id| LinkKind::Service.path(id));
     service.into_iter().chain(made).flat_map(|item| library.own_properties(&item)).collect()

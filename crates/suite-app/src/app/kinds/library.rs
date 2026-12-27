@@ -937,6 +937,8 @@ pub fn keep_recent(recent: &[String]) {
 
 #[derive(Debug, Clone)]
 pub enum ConnectionMessage {
+    /// The joins of the picked type that are not as it is now are made so.
+    Follow,
     /// Show this type of the source shown.
     Pick(String),
     /// Take this type of another library into the project's.

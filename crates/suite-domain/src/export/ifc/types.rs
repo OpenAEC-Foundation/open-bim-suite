@@ -82,7 +82,7 @@ pub(super) fn with_sets(element: &Element, sets: &std::collections::BTreeMap<Str
         Shape::System(s) => s.system_type.as_ref().map(|t| LinkKind::System.path(&t.id)),
         Shape::Point(_) => element.object_type.as_deref().map(|id| LinkKind::Object.path(id)),
         Shape::Linear(l) => linear.get(&l.profile.name()).cloned(),
-        _ => None,
+        Shape::Connection(c) => c.type_id.as_deref().map(|id| LinkKind::Connection.path(id)),
     };
     element.service_type.as_deref().map(|id| LinkKind::Service.path(id)).into_iter().chain(made).filter(|item| sets.contains_key(item)).collect()
 }

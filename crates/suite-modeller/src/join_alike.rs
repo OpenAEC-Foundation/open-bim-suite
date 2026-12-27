@@ -73,7 +73,7 @@ pub impl App {
             let Some(mut other) = model.get(*id).cloned() else { continue };
             let Shape::Connection(o) = &mut other.shape else { continue };
             let members: Vec<ElementId> = o.members().collect();
-            *o = ConnectionDef { kind: c.kind, line: c.line, stiffness: c.stiffness, ..o.clone() };
+            *o = ConnectionDef { kind: c.kind, line: c.line, stiffness: c.stiffness, type_id: c.type_id.clone(), ..o.clone() };
             let before = model.get(*id).cloned();
             let made = model.replace(other).is_ok() && members.iter().all(|m| model.evaluate(*m).is_ok_and(|parts| !parts.is_empty()));
             if !made {

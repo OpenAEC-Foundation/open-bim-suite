@@ -10,6 +10,7 @@
 //! the type's English name, kept as its profile's designation, as a profile of the steel table
 //! is held by its designation: when a linear type's name changes (with its profile, its
 //! material or a name typed for it) its elements take the new name with the new profile.
+//! A join holds the connection type it was given by the type's id (see `joined`).
 //!
 //! The change of a type and of its elements is one step of the history: taken back, the type
 //! and its elements are as they were (see `undo`). Elements can still be behind their type, in
@@ -103,9 +104,14 @@ pub fn users(model: &Model, library: &Library, of: TypeRef) -> Use {
     let links = if matches!(of, TypeRef::Linear(_)) { linear_links(library) } else { Vec::new() };
     let mut used = Use::default();
     for e in model.iter() {
-        if let Some(now) = due(e, library, &links, of) {
+        // (whether it is of the type, and is not as the type is now)
+        let stale = match of {
+            TypeRef::Connection(id) => super::joined::due(e, model, library, id).map(|now| now.is_some()),
+            _ => due(e, library, &links, of).map(|now| now.is_some()),
+        };
+        if let Some(stale) = stale {
             used.elements.push(e.id);
-            if now.is_some() {
+            if stale {
                 used.stale.push(e.id);
             }
         }
@@ -141,8 +147,35 @@ pub fn replace_elements(model: &mut Model, elements: Vec<Element>) -> Followed {
     done
 }
 
+/// Puts each of `joins` in the place of the one it is made from, as far as what they join can be
+/// made with it: a plate can be too large for a beam it was not made for.
+fn replace_joins(model: &mut Model, joins: Vec<Element>) -> Followed {
+    let mut done = Followed::default();
+    if joins.is_empty() {
+        return done;
+    }
+    let ids: Vec<ElementId> = joins.iter().map(|e| e.id).collect();
+    if model.edit_connected(joins.clone(), &[]).is_ok() {
+        done.changed = ids;
+        return done;
+    }
+    // not all of them can be: each by itself, so one that cannot does not keep the others back
+    for join in joins {
+        let id = join.id;
+        match model.edit_connected(vec![join], &[]) {
+            Ok(_) => done.changed.push(id),
+            Err(refusal) => done.refused.push((id, refusal)),
+        }
+    }
+    done
+}
+
 /// Makes the elements of `model` made of type `of` as the type is now.
 pub fn follow(model: &mut Model, library: &Library, of: TypeRef) -> Followed {
+    if let TypeRef::Connection(id) = of {
+        let joins = model.iter().filter_map(|e| super::joined::due(e, model, library, id)?).collect();
+        return replace_joins(model, joins);
+    }
     let links = if matches!(of, TypeRef::Linear(_)) { linear_links(library) } else { Vec::new() };
     let shapes = model.iter().filter_map(|e| Some((e.id, due(e, library, &links, of)??))).collect();
     replace_all(model, shapes)
