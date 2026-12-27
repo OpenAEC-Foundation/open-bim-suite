@@ -440,6 +440,8 @@ pub struct App {
     /// The material edited on the Library page, and what is being typed of it.
     pub material_view: crate::app::kinds::library::materials::MaterialView,
     pub price_view: crate::app::kinds::library::prices::PriceView,
+    /// What is being typed of the property sets of a type or a material of the project.
+    pub sets_view: crate::app::kinds::library::sets::SetsView,
     pub code_view: crate::app::kinds::library::codes::CodeView,
     pub object_view: crate::app::kinds::library::objects::ObjectView,
     pub connection_view: crate::app::kinds::library::connections::ConnectionView,
@@ -779,6 +781,7 @@ impl Default for App {
             buildup_view: crate::app::kinds::library::buildups::BuildUpView::default(),
             material_view: crate::app::kinds::library::materials::MaterialView::default(),
             price_view: crate::app::kinds::library::prices::PriceView::default(),
+            sets_view: Default::default(),
             code_view: crate::app::kinds::library::codes::CodeView::default(),
             object_view: crate::app::kinds::library::objects::ObjectView::default(),
             connection_view: crate::app::kinds::library::connections::ConnectionView { recent: crate::app::kinds::library::connections::kept_recent(), ..Default::default() },

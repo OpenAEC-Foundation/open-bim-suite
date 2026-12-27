@@ -197,6 +197,44 @@ fn an_element_says_what_its_type_says_for_a_delivery_and_the_file_has_it_in_ifcs
 }
 
 #[test]
+fn an_element_says_the_property_sets_of_its_type_and_an_ifc_file_has_them_on_the_type() {
+    use bim_library::link::LinkKind;
+    use suite_library::sets::{Field, SetsMessage};
+    let mut app = project();
+    let id = "wall.cavity-pir-360";
+    let (a, b) = (app.add_element("Wall", None, wall(&app, 0.0, id)).unwrap(), app.add_element("Wall", None, wall(&app, 6.0, id)).unwrap());
+    let post = app.library.linear_types_of(LinearRole::Column).next().expect("a column type").id.clone();
+    let c = app.add_element("Column", None, column(&app, 12.0, &post)).unwrap();
+    for (item, set, rows) in [(LinkKind::BuildUp.path(id), "Office", [("Number", "W-12"), ("Reusable", "true")]), (LinkKind::Linear.path(&post), "Office", [("Number", "C-3"), ("", "")])] {
+        let _ = app.update(Message::Sets(SetsMessage::AddSet(item.clone())));
+        let _ = app.update(Message::Sets(SetsMessage::AddProperty(item.clone(), 0)));
+        let _ = app.update(Message::Sets(SetsMessage::Typed(item.clone(), Field::Set(0), set.into())));
+        for (k, (name, value)) in rows.into_iter().enumerate() {
+            let _ = app.update(Message::Sets(SetsMessage::Typed(item.clone(), Field::Property(0, k), name.into())));
+            let _ = app.update(Message::Sets(SetsMessage::Typed(item.clone(), Field::Value(0, k), value.into())));
+        }
+    }
+    let shown = app.modeller.shown.and_then(|at| app.models.iter().find(|e| e.model.id == at)).expect("the model shows").model.clone();
+    let said = |e: ElementId, key: &str| shown.element_props(e.0).into_iter().find(|(k, _)| k == key).map(|(_, v)| v);
+    assert_eq!((said(a, "Office.Number").as_deref(), said(b, "Office.Reusable").as_deref(), said(c, "Office.Number").as_deref(), said(c, "Office.Reusable")), (Some("W-12"), Some("true"), Some("C-3"), None));
+    let mut out = Vec::new();
+    crate::export::ifc::write(&shown, &app.document, "sets.ifc", &mut out).unwrap();
+    let step = String::from_utf8(out).unwrap();
+    // a set per type, whatever the elements of it, and none of it on the elements themselves
+    let sets: Vec<&str> = step.lines().filter(|line| line.contains("=IFCPROPERTYSET(") && line.contains(",'Office',")).collect();
+    assert_eq!(sets.len(), 2, "{sets:?}");
+    for class in ["=IFCWALLTYPE(", "=IFCCOLUMNTYPE("] {
+        let types: Vec<&str> = step.lines().filter(|line| line.contains(class)).collect();
+        assert_eq!(types.len(), 1, "{types:?}");
+        assert!(sets.iter().any(|set| types[0].contains(&format!("({})", set.split('=').next().unwrap()))), "{} has one of {sets:?}", types[0]);
+    }
+    for entity in sets.iter().map(|set| set.split('=').next().unwrap()) {
+        assert!(!step.lines().any(|line| line.contains("=IFCRELDEFINESBYPROPERTIES(") && line.ends_with(&format!(",{entity});"))), "{entity} is of no element");
+    }
+    assert!(step.contains("'Reusable',$,IFCBOOLEAN(.T.),$") && step.contains("'Number',$,IFCLABEL('W-12'),$") && !step.contains("'Office.Number'"));
+}
+
+#[test]
 fn systems_follow_their_type() {
     let mut app = project();
     let line = |y: f64| SystemDef { start: DVec2::new(0.0, y), end: DVec2::new(6.0, y), base: 0.0, height: 2.7, spacing: DVec2::splat(1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None, pitch: 0.0 };

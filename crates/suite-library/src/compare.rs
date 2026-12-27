@@ -4,6 +4,7 @@
 
 use crate::app::{App, Message, FONT_BOLD};
 use crate::prices::PricesExt;
+use crate::sets::SetsExt;
 use crate::theme::Palette;
 use bim_library::compare::Kind;
 use iced::widget::text::Wrapping;
@@ -81,8 +82,8 @@ pub impl App {
         container(pane).padding(8).into()
     }
 
-    /// `pane` with the prices and the comparison under it.
+    /// `pane` with the price, the property sets and the comparison under it.
     fn with_more<'a>(&'a self, p: Palette, l: Language, pane: Element<'a, Message>) -> Element<'a, Message> {
-        column![pane, self.price_pane(p, l), self.compare_pane(p, l)].into()
+        column![pane, self.price_pane(p, l), self.sets_pane(p, l, self.edited_item()), self.compare_pane(p, l)].into()
     }
 }

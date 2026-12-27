@@ -595,6 +595,21 @@ pub(super) fn delivery_of(e: &Element, linear: Option<&bim_library::LinearType>,
     asked.unwrap_or_default().into_iter().filter(|(key, _)| *key != "LoadBearing").map(|(key, value)| (key, crate::model::value_text(&value))).collect()
 }
 
+/// The properties of the sets of their own that the types of an element have in the library: its
+/// service's, and its build-up's, linear type's, system type's or object type's.
+fn own_sets_of(e: &Element, linear: Option<&bim_library::LinearType>, library: &bim_library::Library) -> Vec<(String, String)> {
+    use bim_library::link::LinkKind;
+    let made = match &e.shape {
+        Shape::Planar(p) => p.build_up.as_ref().map(|b| LinkKind::BuildUp.path(&b.id)),
+        Shape::Linear(_) => linear.map(|t| LinkKind::Linear.path(&t.id)),
+        Shape::System(s) => s.system_type.as_ref().map(|t| LinkKind::System.path(&t.id)),
+        Shape::Point(_) => e.object_type.as_deref().map(|id| LinkKind::Object.path(id)),
+        _ => None,
+    };
+    let service = e.service_type.as_deref().map(|id| LinkKind::Service.path(id));
+    service.into_iter().chain(made).flat_map(|item| library.own_properties(&item)).collect()
+}
+
 /// The properties of an element as its pane shows them, from the model as it is now.
 pub(crate) fn told(model: &bim_core::Model, e: &Element, level: Option<&str>, library: &bim_library::Library) -> Vec<(String, String)> {
     let parts = model.evaluate(e.id).unwrap_or_default();
@@ -667,6 +682,8 @@ pub(super) fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core
     for (key, value) in circuits::properties(model, e).into_iter().chain(falls::properties(e)).chain(massing::properties(model, e)).chain(paint::properties(e, parts, library)) { put(key, value); }
     if let Some(phase) = &e.phase.made { put("PhaseMade", phase.clone()); }
     if let Some(phase) = &e.phase.gone { put("PhaseDemolished", phase.clone()); }
+    // what the office says of its type, by the set and the name
+    for (key, value) in own_sets_of(e, linear, library) { put(&key, value); }
     // (first: what the element says by itself goes over a property of that name)
     for (key, value) in e.facts.iter().filter(|(key, value)| !key.trim().is_empty() && !value.trim().is_empty()) { put(key.trim(), value.clone()); }
     if !bolts.is_empty() {

@@ -59,6 +59,7 @@ pub mod remote;
 pub mod schema;
 pub mod search;
 pub mod service;
+pub mod sets;
 pub mod standard;
 pub mod system;
 pub mod template;

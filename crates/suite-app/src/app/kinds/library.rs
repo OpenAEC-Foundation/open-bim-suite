@@ -1042,6 +1042,8 @@ pub enum Field {
     Radius,
     /// The thickness of the picked cover type.
     Cover,
+    /// The name of its own of the picked cover type (empty: the rule's again).
+    CoverName,
 }
 }
 
@@ -1381,6 +1383,39 @@ pub enum Typed {
     SheetHeight,
     /// A margin of it: left, top, right or bottom.
     SheetMargin(usize),
+}
+}
+
+pub mod sets {
+/// What is typed of the property sets of an item (the path of its node) and does not hold together
+/// yet, and why the last change was refused.
+#[derive(Debug, Clone, Default)]
+pub struct SetsView {
+    pub draft: Option<(String, Field, String)>,
+    pub refused: Option<String>,
+}
+
+/// A change of the property sets of an item of the project's library, by the path of its node.
+#[derive(Debug, Clone)]
+pub enum SetsMessage {
+    Typed(String, Field, String),
+    /// A set more, of one blank property.
+    AddSet(String),
+    RemoveSet(String, usize),
+    /// A blank property more in the set at this place.
+    AddProperty(String, usize),
+    RemoveProperty(String, usize, usize),
+}
+
+/// What is typed into: of the set at the first place, the property at the second.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Field {
+    /// The name of the set.
+    Set(usize),
+    /// The name of its property.
+    Property(usize, usize),
+    /// The value of its property.
+    Value(usize, usize),
 }
 }
 

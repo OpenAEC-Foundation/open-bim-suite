@@ -65,6 +65,8 @@ pub mod profiles;
 pub use profiles::ProfilesExt;
 pub mod services;
 pub use services::LibraryServicesExt;
+pub mod sets;
+pub use sets::SetsExt;
 pub mod standards;
 pub use standards::StandardsExt;
 pub mod systems;
@@ -83,6 +85,7 @@ use crate::systems::SystemMessage;
 use crate::app::{App, Message, FONT, FONT_BOLD};
 use crate::theme::Palette;
 use bim_library::hatch::{self, Hatch};
+use bim_library::link::LinkKind;
 use bim_library::profile::steel_profiles;
 use bim_library::{DrawingStandard, HatchKind, HatchPattern, HatchSet, Library, LinearRole, Role, SystemGroup};
 use iced::mouse;
@@ -398,6 +401,7 @@ pub impl App {
         (material.price, material.price_refused) = (None, None);
         (material.maker, material.maker_refused) = (None, None);
         self.price_view = Default::default();
+        self.sets_view = Default::default();
         material.picked = material.picked.take().filter(|key| library.material(key).is_some());
         let buildup = &mut self.buildup_view;
         (buildup.draft, buildup.refused) = (None, None);
@@ -758,17 +762,17 @@ pub impl App {
         }
         if matches!(self.category(), Category::Objects(_)) && view.query.trim().chars().count() < 2 {
             if let Some(shelf) = self.shown_shelf() {
-                return scrolled(self.object_pane(p, l, self.shelf(shelf), shelf));
+                return scrolled(self.with_sets(p, l, LinkKind::Object, self.object_view.picked.as_deref(), self.object_pane(p, l, self.shelf(shelf), shelf)));
             }
         }
         if let (Category::Connections(_), true, Some(shelf)) = (self.category(), view.query.trim().chars().count() < 2, self.shown_shelf()) {
-            return scrolled(self.connection_pane(p, l, self.shelf(shelf), shelf));
+            return scrolled(self.with_sets(p, l, LinkKind::Connection, self.connection_view.picked.as_deref(), self.connection_pane(p, l, self.shelf(shelf), shelf)));
         }
         if let (Category::Services(_), true, Some(shelf)) = (self.category(), view.query.trim().chars().count() < 2, self.shown_shelf()) {
-            return scrolled(self.service_pane(p, l, self.shelf(shelf), shelf));
+            return scrolled(self.with_sets(p, l, LinkKind::Service, self.service_view.picked.as_deref(), self.service_pane(p, l, self.shelf(shelf), shelf)));
         }
         if let (Category::Covers, true, Some(shelf)) = (self.category(), view.query.trim().chars().count() < 2, self.shown_shelf()) {
-            return scrolled(self.cover_pane(p, l, self.shelf(shelf), shelf));
+            return scrolled(self.with_sets(p, l, LinkKind::Cover, self.service_view.cover.as_deref(), self.cover_pane(p, l, self.shelf(shelf), shelf)));
         }
         if self.category() == Category::ViewTemplates && view.query.trim().chars().count() < 2 {
             if let Some(library) = self.shown_shelf().map(|shelf| self.shelf(shelf)) {
@@ -838,6 +842,8 @@ pub impl App {
         let node = match item {
             Item::Material(shelf, key) => Some((self.shelf(*shelf), bim_library::ifcx::material_path(key))),
             Item::BuildUp(shelf, id) => Some((self.shelf(*shelf), bim_library::ifcx::buildup_path(id))),
+            Item::Linear(shelf, id) => Some((self.shelf(*shelf), bim_library::ifcx::linear_type_path(id))),
+            Item::System(shelf, id) => Some((self.shelf(*shelf), bim_library::ifcx::system_type_path(id))),
             _ => None,
         };
         if let Some((library, path)) = node {
@@ -1340,6 +1346,15 @@ fn aspects_detail<'a>(p: Palette, l: Language, library: &Library, path: &str) ->
                     lines = lines.push(small(l.text("Niet gecontroleerd: een richtprijs.", "Not verified: a reference price.").to_string()));
                 }
             }
+            (Kind::Sets, _) => {
+                for set in bim_library::sets::of(aspect) {
+                    let Some((name, rows)) = set.told() else { continue };
+                    lines = lines.push(small(name.to_string()));
+                    for (name, value) in rows {
+                        lines = lines.push(small(format!("{name}: {value}")));
+                    }
+                }
+            }
             _ => {
                 for (name, value) in &aspect.properties {
                     let value = crate::model::value_text(value);
@@ -1348,7 +1363,10 @@ fn aspects_detail<'a>(p: Palette, l: Language, library: &Library, path: &str) ->
             }
         }
         let origin = &aspect.origin;
-        lines = lines.push(small([Some(origin.source.as_str()), Some(origin.date.as_str()), origin.region.as_deref()].into_iter().flatten().collect::<Vec<_>>().join(" · ")));
+        let from = [origin.source.as_str(), origin.date.as_str(), origin.region.as_deref().unwrap_or_default()].into_iter().filter(|said| !said.is_empty()).collect::<Vec<_>>().join(" · ");
+        if !from.is_empty() {
+            lines = lines.push(small(from));
+        }
         out.push(lines.into());
     }
     out

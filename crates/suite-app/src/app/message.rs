@@ -171,6 +171,8 @@ pub enum Message {
     Material(crate::app::kinds::library::materials::MaterialMessage),
     /// The price of the type picked in the project, and the catalogue of prices.
     Price(crate::app::kinds::library::prices::PriceMessage),
+    /// The property sets of a type or a material of the project's library.
+    Sets(crate::app::kinds::library::sets::SetsMessage),
     Code(crate::app::kinds::library::codes::CodeMessage),
     Object(crate::app::kinds::library::objects::ObjectMessage),
     Connection(crate::app::kinds::library::connections::ConnectionMessage),

@@ -18,6 +18,8 @@ pub(super) struct Type {
     pub record: Option<u32>,
     /// Which of the materials (the build-ups, the profiles) it is made of.
     pub made: Option<Made>,
+    /// The items of the library whose property sets it has (the paths of their nodes).
+    pub sets_of: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -65,6 +67,24 @@ pub(super) fn type_name(element: &Element, props: &[(String, String)], object: O
         Shape::Point(_) => object.map(|o| o.names.get(bim_library::Lang::En).to_string()),
         _ => None,
     }
+}
+
+/// The items of the library a modelled element is of (the paths of their nodes) that have property
+/// sets of their own: its service type, and its build-up, system type, object type, or the linear
+/// type of its profile's name (`linear`, by their names).
+pub(super) fn with_sets(element: &Element, sets: &std::collections::BTreeMap<String, Vec<bim_library::sets::PropertySet>>, linear: &std::collections::HashMap<String, String>) -> Vec<String> {
+    use bim_library::link::LinkKind;
+    if sets.is_empty() {
+        return Vec::new();
+    }
+    let made = match &element.shape {
+        Shape::Planar(p) => p.build_up.as_ref().map(|b| LinkKind::BuildUp.path(&b.id)),
+        Shape::System(s) => s.system_type.as_ref().map(|t| LinkKind::System.path(&t.id)),
+        Shape::Point(_) => element.object_type.as_deref().map(|id| LinkKind::Object.path(id)),
+        Shape::Linear(l) => linear.get(&l.profile.name()).cloned(),
+        _ => None,
+    };
+    element.service_type.as_deref().map(|id| LinkKind::Service.path(id)).into_iter().chain(made).filter(|item| sets.contains_key(item)).collect()
 }
 
 /// The predefined type of a modelled stair by how it runs: straight, or turning by quarters.

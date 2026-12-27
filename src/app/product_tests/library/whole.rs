@@ -184,6 +184,85 @@ fn a_copy_has_a_name_of_its_own_and_what_is_known_of_its_original() {
 }
 
 #[test]
+fn every_kind_of_type_has_property_sets_of_its_own_in_its_pane() {
+    use suite_library::sets::{Field, SetsMessage};
+    let mut app = App::default();
+    let l = Language::English;
+    let library = app.library.clone();
+    let (buildup, linear, system) = (library.buildups[0].id.clone(), library.linear_types[0].id.clone(), library.system_types[0].id.clone());
+    let (object, connection, service, cover) = (library.object_types[0].clone(), library.connection_types[0].clone(), library.service_types[0].clone(), library.cover_types[0].id.clone());
+    let picks = [
+        (material_path("brick"), Category::Materials, Message::Material(MaterialMessage::Pick("brick".into()))),
+        (LinkKind::BuildUp.path(&buildup), Category::Planar(library.buildups[0].role), Message::BuildUp(BuildUpMessage::Pick(buildup))),
+        (LinkKind::Linear.path(&linear), Category::Linear(library.linear_types[0].role), Message::Profile(ProfileMessage::Pick(linear))),
+        (LinkKind::System.path(&system), Category::Systems(library.system_types[0].group), Message::SystemType(SystemMessage::Pick(system))),
+        (LinkKind::Object.path(&object.id), Category::Objects(object.group), Message::Object(ObjectMessage::Pick(object.id.clone()))),
+        (LinkKind::Connection.path(&connection.id), Category::Connections(connection.family), Message::Connection(ConnectionMessage::Pick(connection.id.clone()))),
+        (LinkKind::Service.path(&service.id), Category::Services(service.carrier), Message::Service(ServiceMessage::Pick(service.id.clone()))),
+        (LinkKind::Cover.path(&cover), Category::Covers, Message::Service(ServiceMessage::PickCover(cover))),
+    ];
+    for (n, (item, category, pick)) in picks.into_iter().enumerate() {
+        app.show_in_project(category);
+        let _ = app.update(pick);
+        let shows = |app: &App, words: &str| crate::app::test_ui_of(iced::Size::new(360.0, 4000.0), app.library_side(app.theme.palette(), l)).find(words).is_ok();
+        assert!(shows(&app, "+ Property set") && !shows(&app, "Not taken."), "{category:?}");
+        let _ = app.update(Message::Sets(SetsMessage::AddSet(item.clone())));
+        for (field, typed) in [(Field::Set(0), "Office"), (Field::Property(0, 0), "Number"), (Field::Value(0, 0), "12")] {
+            let _ = app.update(Message::Sets(SetsMessage::Typed(item.clone(), field, typed.into())));
+        }
+        assert!(shows(&app, "+ Property"), "{category:?}");
+        assert_eq!(app.library.own_properties(&item), [("Office.Number".to_string(), "12".to_string())], "{category:?}");
+        assert_eq!(app.library.aspects.len(), n + 1, "each on its own item");
+    }
+}
+
+#[test]
+fn a_change_of_a_property_set_is_a_step_and_what_does_not_hold_together_is_not_taken() {
+    use suite_library::sets::{Field, SetsMessage};
+    let mut app = App::default();
+    let item = material_path("brick");
+    let change = |app: &mut App, message: SetsMessage| {
+        let _ = app.update(Message::Sets(message));
+    };
+    let typed = |app: &mut App, field: Field, typed: &str| {
+        let _ = app.update(Message::Sets(SetsMessage::Typed(material_path("brick"), field, typed.into())));
+    };
+    change(&mut app, SetsMessage::AddSet(item.clone()));
+    for word in ["O", "Of", "Office"] {
+        typed(&mut app, Field::Set(0), word);
+    }
+    typed(&mut app, Field::Property(0, 0), "Number");
+    typed(&mut app, Field::Value(0, 0), "12");
+    // typing on in one field is one step; another field is another
+    let _ = app.update(Message::Undo);
+    let _ = app.update(Message::Undo);
+    assert_eq!((app.library.property_sets(&item)[0].name.as_str(), app.library.property_sets(&item)[0].properties[0].name.as_str()), ("Office", ""));
+    let _ = app.update(Message::Undo);
+    assert_eq!(app.library.property_sets(&item)[0].name, "");
+    let _ = app.update(Message::Undo);
+    assert!(app.library.property_sets(&item).is_empty());
+    for _ in 0..4 {
+        let _ = app.update(Message::Redo);
+    }
+    assert_eq!(app.library.own_properties(&item), [("Office.Number".to_string(), "12".to_string())]);
+    // a second set of the same name stays in its field, with why, until it has one of its own
+    change(&mut app, SetsMessage::AddSet(item.clone()));
+    typed(&mut app, Field::Set(1), "Office");
+    assert_eq!((app.library.property_sets(&item)[1].name.as_str(), app.sets_view.draft.clone(), app.sets_view.refused.is_some()), ("", Some((item.clone(), Field::Set(1), "Office".to_string())), true));
+    typed(&mut app, Field::Set(1), "Office 2");
+    assert_eq!((app.library.property_sets(&item)[1].name.as_str(), app.sets_view.draft.clone(), app.sets_view.refused.clone()), ("Office 2", None, None));
+    // a row and a set less; a place that is not there changes nothing
+    change(&mut app, SetsMessage::AddProperty(item.clone(), 0));
+    change(&mut app, SetsMessage::RemoveProperty(item.clone(), 0, 0));
+    change(&mut app, SetsMessage::RemoveProperty(item.clone(), 0, 7));
+    change(&mut app, SetsMessage::RemoveSet(item.clone(), 7));
+    assert_eq!(app.library.property_sets(&item).iter().map(|s| s.properties.len()).collect::<Vec<_>>(), [1, 1]);
+    change(&mut app, SetsMessage::RemoveSet(item.clone(), 1));
+    change(&mut app, SetsMessage::RemoveSet(item.clone(), 0));
+    assert!(app.library.aspects.is_empty());
+}
+
+#[test]
 fn a_material_only_a_pipe_is_made_of_is_not_removed() {
     let mut app = App::default();
     let _ = suite_library::materials::add(&mut app.library);

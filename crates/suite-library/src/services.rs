@@ -14,7 +14,8 @@
 //! as the type holds together, and until then stays in the field.
 //!
 //! **Cover types** (insulation and lining) are a category of their own: a tile each, and the
-//! thickness of one of the project typed.
+//! name and the thickness of one of the project typed. Without a name of its own a cover is named
+//! by what it is of and how thick.
 //!
 //! Not yet: the MEP tools of the Modeller taking a type and its fittings, and changing a type's
 //! section, material or standard.
@@ -135,7 +136,7 @@ fn put(service: &mut ServiceType, field: Field, typed: &str) -> bool {
         Field::Height(at) => !round && size(&mut service.sizes, at, &|size, value| size.height = value),
         Field::Wall(at) => size(&mut service.sizes, at, &|size, value| size.wall = value),
         Field::Radius => crate::document::typed_number(typed).map(|value| service.fittings.radius = value).is_some(),
-        Field::Cover => false,
+        Field::Cover | Field::CoverName => false,
     }
 }
 
@@ -150,7 +151,7 @@ fn shown(service: &ServiceType, field: Field) -> String {
         Field::Height(at) => of(at, &|size| mm(size.height)),
         Field::Wall(at) => of(at, &|size| mm(size.wall)),
         Field::Radius => format!("{}", service.fittings.radius),
-        Field::Cover => String::new(),
+        Field::Cover | Field::CoverName => String::new(),
     }
 }
 
@@ -250,6 +251,14 @@ pub impl App {
                 } else {
                     self.service_view.draft = Some((Field::Cover, typed));
                 }
+            }
+            ServiceMessage::Typed(Field::CoverName, typed) => {
+                let Some(cover) = self.service_view.cover.as_deref().and_then(|id| self.library.cover_types.iter_mut().find(|c| c.id == id)) else { return };
+                // one name in every language, as the user types one; none: the rule's again
+                cover.names = Some(typed.trim()).filter(|name| !name.is_empty()).map(bim_library::Names::same);
+                self.service_view.refused = None;
+                // (a space typed at an end is not kept: it stays in the field)
+                self.service_view.draft = (typed.trim() != typed).then_some((Field::CoverName, typed));
             }
             ServiceMessage::Typed(field, typed) => {
                 let Some(at) = self.service_at() else { return };
@@ -464,6 +473,12 @@ pub impl App {
         ]
         .spacing(4);
         if shelf == Shelf::Project {
+            let name = l.text("Eigen naam", "Name of its own");
+            let named = view.draft.as_ref().filter(|(field, _)| *field == Field::CoverName).map_or_else(|| cover.names.as_ref().map(|names| names.get(lang).to_string()).unwrap_or_default(), |(_, typed)| typed.clone());
+            // (left empty, the name the rule makes of its material and its thickness)
+            let by_rule = bim_library::service::CoverType { names: None, ..cover.clone() }.name(&library.materials, lang);
+            let naming = a11y::named(text_input(&by_rule, &named).on_input(|typed| ServiceMessage::Typed(Field::CoverName, typed)).size(12).padding([2, 6]), Aria::TextField, name);
+            pane = pane.push(row![label(name.to_string()), container(naming).width(Length::FillPortion(3))].spacing(8).align_y(Center));
             let value = view.draft.as_ref().filter(|(field, _)| *field == Field::Cover).map_or_else(|| bim_library::millimetres(cover.thickness, Lang::En), |(_, typed)| typed.clone());
             let input = a11y::named(text_input("", &value).on_input(|typed| ServiceMessage::Typed(Field::Cover, typed)).size(12).padding([2, 6]), Aria::TextField, thickness);
             pane = pane.push(row![label(thickness.to_string()), container(input).width(Length::FillPortion(3))].spacing(8).align_y(Center));
