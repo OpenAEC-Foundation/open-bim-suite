@@ -320,6 +320,8 @@ pub struct Drawn {
     pub branches: BTreeMap<String, LevelBranch>,
     pub containment: HashMap<String, String>,
     pub authored_paths: HashMap<u64, String>,
+    /// The path of the node each element was made of, as often as it is drawn.
+    pub nodes: Vec<(Rc<str>, u64)>,
     pub phased: HashMap<u64, bim_core::Phased>,
     pub walls: HashMap<u64, crate::model::SourceWall>,
     /// The definitions of elements this viewer modelled (`openaec::obs::modelElement`, or the
@@ -588,6 +590,7 @@ impl<'a> Scene<'a> {
     fn element(&mut self, node: &'a Composed, name: &str, class: &str, tree: &str, whole: Option<&Element>) -> Rc<Element> {
         self.next_id += 1;
         let id = self.next_id;
+        self.out.nodes.extend(node.source.clone().map(|path| (path, id)));
         let layer = node.attribute("o3v::layer").and_then(|value| {
             let name = value.get("name")?.as_str()?.trim();
             (!name.is_empty()).then(|| (value["hidden"].as_bool().unwrap_or(false), name.to_string()))

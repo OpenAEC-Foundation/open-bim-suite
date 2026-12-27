@@ -225,7 +225,7 @@ pub fn kind_in(text: &str) -> Option<HatchKind> {
 /// A hatch as it is drawn: what lies behind its lines, their colour, and the lines themselves as
 /// grids of parallel rows. Open BIM Studio's hatches and the cut patterns of a Revit material
 /// both come to this.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub struct Pattern {
     /// The colour behind the lines; paper white without one.
     pub fill: Option<[u8; 3]>,
@@ -245,7 +245,7 @@ pub struct Pattern {
 /// Parallel rows of a hatch: lines at `angle` (radians, anticlockwise from x), the first through
 /// `origin`, each next one `offset` across and `shift` along; `dashes` are the lengths drawn and
 /// left open in turn from the row's start (none: a full line). Metres.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub struct Grid {
     pub angle: f64,
     pub origin: [f64; 2],

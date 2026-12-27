@@ -302,7 +302,7 @@ fn mesh_of(layer: &crate::model::Layer, indices: &[u32]) -> (Vec<[f32; 3]>, Vec<
 }
 
 /// Whether element `id` is one the Modeller made: its definition is in its properties.
-fn made_here(model: &Model, id: u64) -> bool {
+pub(super) fn made_here(model: &Model, id: u64) -> bool {
     model.props.get(&id).is_some_and(|json| json.contains(DEFINITION))
 }
 
@@ -962,6 +962,7 @@ pub(super) fn graph(model: &Model, document: &Document, file_name: &str, stable:
             data.push(json!({"path": uuid(&format!("components/{key}")), "attributes": {COMPONENTS: components.as_ref()}}));
         }
     }
+    data.extend(super::ifcx_beside::nodes(model, document, file_name, &|layer, id| node_path(&paths, file_name, layer, id, stable)));
     // a material a layer set names that the library does not hold: a node with its key for a name,
     // so the set's reference leads somewhere
     let held: std::collections::HashSet<&str> = data.iter().filter_map(|n| n["path"].as_str()).collect();

@@ -533,6 +533,9 @@ pub struct ProjectData {
     pub walls: HashMap<u64, SourceWall>,
     /// Schedules: computed after the model shows, as they take seconds on a large project.
     pub schedules: Later<Vec<Schedule>>,
+    /// Where in the world the zero of each analysis model of the file lies that is drawn, for a
+    /// file that says it of each; else they are all at the file's own.
+    pub structural_zeros: Vec<DVec3>,
     /// The drawings of the file (Revit), read after the model shows: on a large project they
     /// take far longer than the model itself. [`ProjectData::take_over`] puts them in.
     pub later: Later<Drawings>,
@@ -791,7 +794,7 @@ impl GridLine {
 }
 
 /// A room: number, name, level and the values of the project's own room parameters.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Room {
     pub number: String,
     pub name: String,
@@ -854,7 +857,7 @@ pub struct Sheet {
 }
 
 /// A label on a point of the model (see [`ProjectData::dots`]).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ModelDot {
     pub at: [f32; 3],
     pub text: String,
@@ -1159,7 +1162,7 @@ pub struct DraftDimension {
 
 /// The kind of a saved view.
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ViewKind {
     ThreeD,
     Plan,
@@ -1169,7 +1172,7 @@ pub enum ViewKind {
 }
 
 /// Where a saved view looks from (world, Z up, metres).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ViewCamera {
     pub eye: [f32; 3],
     /// Unit view direction, from the eye into the model.
@@ -1181,7 +1184,7 @@ pub struct ViewCamera {
 
 /// The heights a plan shows: from `low` up to the cut plane `high` (a ceiling plan looks up from
 /// its cut plane: `from_below`).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PlanRange {
     pub low: f32,
     pub high: f32,
@@ -1189,7 +1192,7 @@ pub struct PlanRange {
 }
 
 /// A view saved in the file, as the viewer can show it.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SavedView {
     pub name: String,
     pub kind: ViewKind,
@@ -1209,14 +1212,14 @@ pub struct SavedView {
 
 /// A way the browser of a file orders its views: its name and, for each view of the file in
 /// order, the folders it lies in (outer first), or none where the organization leaves it out.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ViewOrder {
     pub name: String,
     pub folders: Vec<Option<Vec<String>>>,
 }
 
 /// How a saved view draws the model.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ViewStyle {
     Wireframe,
     /// White surfaces that hide what lies behind them, and their edges.

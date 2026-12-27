@@ -1039,6 +1039,19 @@ mod tests {
     }
 
     #[test]
+    fn what_a_file_has_beside_its_elements_stays_when_it_is_saved_again() {
+        let text = String::from_utf8(crate::export::to_bytes(&super::super::ifcx_beside::tests::full(), &Document::default(), "own.ifcx").unwrap()).unwrap();
+        let opened = open(&text);
+        assert_eq!(opened.merged(&opened.model, &opened.document, Some(&text)).unwrap().file, text);
+        let mut document = opened.document.clone();
+        document.add_level("First floor", 3.0).unwrap();
+        let saved = opened.merged(&opened.model, &document, Some(&text)).unwrap().file;
+        let beside = |text: &str| nodes(text).into_values().find(|n| n["attributes"].get(super::super::ifcx_beside::SCHEDULES).is_some()).expect("the node");
+        assert_eq!(beside(&saved), beside(&text));
+        assert!(saved.contains("First floor"));
+    }
+
+    #[test]
     fn what_someone_else_saved_meanwhile_stays_and_a_clash_is_named() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("house.ifcx");
