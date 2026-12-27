@@ -618,7 +618,7 @@ export default function App() {
       if (viewer.current === link) await refresh();
     } finally {
       if (viewer.current === link) {
-        if (errors.length) setNote(errors.join(" · "));
+        if (errors.length) setNote(errors);
         setBusy(false);
       }
     }

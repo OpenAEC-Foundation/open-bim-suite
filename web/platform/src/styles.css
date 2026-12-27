@@ -436,6 +436,11 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--theme-accent);
 /* the ribbon is the Blueprint's own: its tabs with the frame around the one shown, its groups
    with their names and its large and small buttons; a ribbon wider than the page scrolls */
 .ribbon-content-panel { overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
+.ribbon-content-wrapper { height: 96px; }
+/* where it scrolls the bar gets room of its own, under the names of the groups */
+@media (max-width: 1500px) {
+  .ribbon-content-wrapper { height: 107px; }
+}
 .drawings .drawing-group { height: auto; padding: 0; }
 .drawings .drawing-group.kind .doc-party { padding-left: 22px; background: none; }
 .p4-source { display: flex; gap: 16px; align-items: end; flex-wrap: wrap; margin-bottom: 8px; }
@@ -799,6 +804,8 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--theme-accent);
 /* what the page has to say, over whatever tab shows */
 .page-note { position: fixed; left: 50%; bottom: 34px; z-index: 50; width: min(760px, calc(100vw - 32px)); transform: translateX(-50%); pointer-events: none; }
 .page-note .note { position: static; display: flex; align-items: center; gap: 10px; cursor: default; pointer-events: auto; }
+.page-note .note > ul { flex: 1; min-width: 0; max-height: 40vh; margin: 0; padding: 0; overflow-y: auto; list-style: none; overflow-wrap: anywhere; user-select: text; }
+.page-note .note li + li { margin-top: 4px; }
 .page-note .note > span { flex: 1; min-width: 0; overflow-wrap: anywhere; user-select: text; }
 .page-note .note > button:not(.x) { flex: none; min-height: 26px; padding: 0 10px; border: 1px solid var(--theme-border); border-radius: 6px; background: var(--theme-bg-lighter); color: var(--theme-text); }
 .page-note .note > .x { flex: none; width: 24px; height: 24px; padding: 4px; }
