@@ -844,7 +844,7 @@ mod tests {
 
     #[test]
     fn the_starter_types_hold_together_and_their_sizes_run_up() {
-        let materials = crate::material::starter();
+        let materials = Library::starter().materials;
         let types = starter();
         assert_eq!(types.iter().map(|t| t.id.as_str()).collect::<HashSet<_>>().len(), types.len(), "keys are unique");
         for t in &types {
