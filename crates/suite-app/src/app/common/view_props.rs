@@ -1,8 +1,9 @@
 //! The View section of the right pane's Properties tab: the view whose layers the pane shows (the
 //! view in the viewport, or the view picked on a sheet), with its name, a floor plan's cut height
-//! and view depth and a section's depth typed in. A value is used as soon as it is valid: the
-//! view's drawing is cut again and its tab's section box follows. Until then the field keeps what
-//! was typed; Enter shows the value in use again.
+//! and view depth and a section's depth typed in. A height, a depth or a scale typed is used when
+//! its field is done (Enter) or left (Tab, a click elsewhere): the view's drawing is cut again and
+//! its tab's section box follows. What is not valid is not used, and Escape drops what was typed.
+//! A name follows its letters.
 
 use crate::app::layers::LayersOf;
 use crate::app::{App, Message};
@@ -44,6 +45,14 @@ pub enum ViewField {
     /// How high a table may be (millimetres on paper); its other rows stand beside it (empty: all
     /// under each other).
     TableHigh,
+}
+
+impl ViewField {
+    /// Whether what is typed in the field waits until it is done: every number does, or a scale
+    /// of 100 would first be 1. A name follows its letters.
+    pub fn waits(self) -> bool {
+        matches!(self, ViewField::Cut | ViewField::Depth | ViewField::Scale | ViewField::TableHigh)
+    }
 }
 
 impl App {
@@ -88,9 +97,53 @@ impl App {
         }
     }
 
-    /// Takes what is typed in a field of the View section, and uses it when it is valid.
+    /// Takes what is typed in a field of the View section: a number waits until the field is done
+    /// or left; what does not wait is used as it is typed.
+    pub fn hold_view_field(&mut self, field: ViewField, typed: String) {
+        if !field.waits() {
+            self.view_typing_waits = false;
+            return self.type_view_field(field, typed);
+        }
+        let Some(path) = self.properties_view() else { return };
+        self.view_typing = Some((path, field, typed));
+        self.view_typing_waits = true;
+    }
+
+    /// Escape in a field of the View section: what is typed there is dropped.
+    pub fn drop_view_field(&mut self) {
+        self.view_typing_waits = false;
+        self.view_typing = None;
+    }
+
+    /// Enter in a field of the View section, or it is left: what waits in it is used, as one step,
+    /// on the view it was typed for, and the field shows the value in use.
+    pub fn finish_view_field(&mut self) {
+        if std::mem::take(&mut self.view_typing_waits) {
+            if let Some((path, field, typed)) = self.view_typing.take() {
+                self.use_view_field(path, field, typed);
+            }
+        }
+        self.view_typing = None;
+        self.end_typing();
+    }
+
+    /// Whether `message` comes from doing something else than typing on in the field of the View
+    /// section whose value waits.
+    pub fn leaves_view_field(&self, message: &Message) -> bool {
+        match message {
+            Message::ViewTyping(field, _) => !self.view_typing.as_ref().is_some_and(|(_, f, _)| f == field),
+            Message::ViewFieldDone | Message::ViewFieldDrop | Message::ViewFieldTab(_) => false,
+            _ => crate::app::common::leaving::leaves_a_field(message),
+        }
+    }
+
+    /// Takes a value for a field of the View section, and uses it when it is valid.
     pub fn type_view_field(&mut self, field: ViewField, typed: String) {
         let Some(path) = self.properties_view() else { return };
+        self.use_view_field(path, field, typed);
+    }
+
+    fn use_view_field(&mut self, path: String, field: ViewField, typed: String) {
         // picked from a list, not typed: used at once
         match field {
             ViewField::ColourScheme => return self.set_view_colour_by(&path, &typed),
@@ -229,6 +282,7 @@ pub fn field_row(p: Palette, label: &str, value: String, field: ViewField) -> El
     let metres = label.contains("(m)");
     let label = &*label.replace("(m)", "(mm)");
     let value = if metres { shown_mm(&value) } else { value };
-    let typed = move |typed: String| Message::ViewField(field, if metres { typed_mm(&typed) } else { typed });
-    w::text_row(p.look, label, "", &value, typed, Some(Message::ViewFieldDone))
+    let typed = move |typed: String| Message::ViewTyping(field, if metres { typed_mm(&typed) } else { typed });
+    let input = w::text_field_named(p.look, label, "", &value, Some(typed), Some(Message::ViewFieldDone), w::Density::Compact, None);
+    w::control_row(p.look, label, crate::app::common::leaving::leaving(input, Message::ViewFieldDone, Message::ViewFieldDrop, Message::ViewFieldTab))
 }

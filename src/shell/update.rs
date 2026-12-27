@@ -34,10 +34,15 @@ impl Studio {
             Message::Tick | Message::NavigateSheet { .. } | Message::Navigate(Navigate::Orbit { .. } | Navigate::Pan { .. } | Navigate::Zoom { .. } | Navigate::Look { .. })
         ));
         self.tell_keys();
-        // what is typed for an element is used before a key or the shell does something else
-        // (the messages of the app see to it themselves; Escape drops it)
-        if self.app.modeller.typing_waits && leaves_field(&message) {
-            let used = self.update(Msg::App(Message::ElementFieldDone));
+        // what is typed for an element or a view is used before a key or the shell does something
+        // else (the messages of the app see to it themselves; Escape drops it)
+        let waits = match (self.app.modeller.typing_waits, self.app.view_typing_waits) {
+            (true, _) => Some(Message::ElementFieldDone),
+            (_, true) => Some(Message::ViewFieldDone),
+            _ => None,
+        };
+        if let Some(done) = waits.filter(|_| self.app.annotates && leaves_field(&message)) {
+            let used = self.update(Msg::App(done));
             // Tab goes on to the next field, and does not edit the element
             return Task::batch([used, match message {
                 Msg::Navigate(step) => openaec_ui::keyboard::navigate(step),

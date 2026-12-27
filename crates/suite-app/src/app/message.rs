@@ -114,13 +114,21 @@ pub enum Message {
     SideTab(SideTab),
     /// What the Layers tab's search field holds.
     LayersQuery(String),
-    /// Typed in a field of the right pane's View section.
+    /// A value given in the right pane's View section: used at once.
     ViewField(ViewField, String),
+    /// Typed in a field there: a scale, a height or a depth waits until the field is done or left.
+    ViewTyping(ViewField, String),
     /// The colour typed for a value of the colour scheme of a floor plan (its path).
     SchemeColour(Arc<str>, String, String),
     PileLegendField(Arc<str>, crate::document::PileLegendField, String),
-    /// Enter in a field of the View section: it shows the value in use again.
+    /// Enter in a field of the View section, or it is left: what waits is used, and the field
+    /// shows the value in use again.
     ViewFieldDone,
+    /// Escape in such a field: what waits is dropped.
+    ViewFieldDrop,
+    /// Tab in such a field (`true`: with Shift): what waits is used, and the focus goes on to the
+    /// next field, or back.
+    ViewFieldTab(bool),
     /// The kind of drawing picked for the view the right pane shows: a key of the drawing
     /// standard.
     ViewKind(String),

@@ -21,8 +21,13 @@ pub impl App {
             if self.models.get(*i).is_none_or(|entry| entry.visible == *on) { return Task::none(); }
         }
         // a size typed is used before anything else is done, as a step of its own
-        if self.modeller.typing_waits && self.leaves_element_field(&message) {
+        // (a project only looked at uses nothing: it stays with what was typed)
+        if self.annotates && self.modeller.typing_waits && self.leaves_element_field(&message) {
             let used = self.run_update(Message::ElementFieldDone);
+            return Task::batch([used, self.run_update(message)]);
+        }
+        if self.annotates && self.view_typing_waits && self.leaves_view_field(&message) {
+            let used = self.run_update(Message::ViewFieldDone);
             return Task::batch([used, self.run_update(message)]);
         }
         self.show_waiting_before(&message);
@@ -610,13 +615,17 @@ pub impl App {
             }
             Message::LayersQuery(q) => self.layers_query = q,
             Message::ViewField(field, typed) => self.type_view_field(field, typed),
+            Message::ViewTyping(field, typed) => self.hold_view_field(field, typed),
             Message::SchemeColour(path, value, typed) => self.type_scheme_colour(&path, &value, typed),
             Message::PileLegendField(path, field, value) => {
                 if self.document.set_pile_legend_field(&path, &field, value) { self.tag_plans(); }
             }
-            Message::ViewFieldDone => {
-                self.view_typing = None;
-                self.end_typing();
+            Message::ViewFieldDone => self.finish_view_field(),
+            Message::ViewFieldDrop => self.drop_view_field(),
+            Message::ViewFieldTab(back) => {
+                use openaec_ui::keyboard::{navigate, Navigation};
+                self.finish_view_field();
+                return navigate(if back { Navigation::Previous } else { Navigation::Next });
             }
             Message::ViewDiscipline(value) => {
                 if let Some(path) = self.properties_view() {
@@ -1303,6 +1312,7 @@ pub impl App {
             Message::ToggleRevealHidden => self.toggle_reveal_hidden(),
             Message::UnhideSelection => self.unhide_selection(),
             Message::Escape if self.modeller.typing_waits => self.drop_element_field(),
+            Message::Escape if self.view_typing_waits => self.drop_view_field(),
             Message::Escape if self.reference_target.is_some() => self.reference_target = None,
             Message::Escape if self.plane_picking => self.plane_picking = false,
             Message::Escape if self.moving_model.is_some() => {

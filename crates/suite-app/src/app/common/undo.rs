@@ -158,7 +158,7 @@ impl App {
             Message::SystemType(crate::app::kinds::library::systems::SystemMessage::FireRating(_)) => Some(Typing::SystemRating(self.system_view.picked.clone()?)),
             Message::Profile(ProfileMessage::FireRating(_)) => Some(Typing::ProfileRating(self.profile_view.picked.clone()?)),
             Message::Profile(ProfileMessage::Named(_)) => Some(Typing::ProfileName(self.profile_view.picked.clone()?)),
-            Message::ViewField(field @ (ViewField::Scale | ViewField::Cut | ViewField::Depth), _) => Some(Typing::View(self.properties_view()?, *field)),
+            Message::ViewField(field @ (ViewField::Name | ViewField::Scale | ViewField::Cut | ViewField::Depth), _) | Message::ViewTyping(field, _) => Some(Typing::View(self.properties_view()?, *field)),
             Message::ViewLook(view, field, _) => Some(Typing::Look(view.to_string(), field.clone())),
             Message::EditLabelType(name, crate::app::drawings::label_types::LabelTypeChange::Typed(what, _)) => {
                 Some(Typing::LabelType((*what != crate::app::drawings::label_types::LabelTypeText::Name).then(|| name.clone()), *what))

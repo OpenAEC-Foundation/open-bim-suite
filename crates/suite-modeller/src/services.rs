@@ -811,11 +811,11 @@ pub impl App {
                 let usual = own.map_or(String::new(), |k| self.system_label(k, l));
                 for (label, field, hint) in [(l.text("Naam systeem", "Name of the system"), ElementField::SystemName, usual.as_str()), (l.text("Kleur systeem", "Colour of the system"), ElementField::SystemColour, "#rrggbb")] {
                     let shown = self.element_field_text(e, field);
-                    let input = iced::widget::text_input(hint, &shown).on_input(move |t| Message::ElementField(field, t)).size(12).padding([3, 6]);
+                    let input = crate::element_props::waiting_field(iced::widget::text_input(hint, &shown).size(12).padding([3, 6]), field, label, &shown);
                     rows = rows.push(
                         iced::widget::row![
                             text(label).size(12).color(p.text_secondary).width(iced::Length::FillPortion(2)),
-                            iced::widget::container(crate::app::common::view_props::said_field(input, label, &shown)).width(iced::Length::FillPortion(3)),
+                            iced::widget::container(input).width(iced::Length::FillPortion(3)),
                         ]
                         .spacing(8)
                         .align_y(iced::Center),
