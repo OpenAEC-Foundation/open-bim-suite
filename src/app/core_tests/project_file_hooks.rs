@@ -20,6 +20,7 @@ pub mod tests {
                 Source { path: "models/architect.ifc".into(), visible: true, moved: [0.0; 3], zero: [0.0; 3], turned: 0.0, discipline: String::new(), party: String::new(), pattern: String::new(), base: String::new(), metadata: Default::default() },
                 Source { path: "../structure/frame.rvt".into(), visible: false, moved: [12.5, -3.0, 0.25], zero: [1.0, 2.0, 3.0], turned: 12.5, discipline: "Structure".into(), party: "Engineer BV".into(), pattern: "frame*.rvt".into(), base: "site".into(), metadata: Default::default() },
             ],
+            base: "world".into(),
             camera: Some(View { target: [1.0, 2.0, 3.0], distance: 40.0, yaw: 0.5, pitch: 0.3, fov_y: 0.8, ortho: true }),
             plane: Some(([0.0, 0.0, 1.0], 2.5)),
             cards: Vec::new(),

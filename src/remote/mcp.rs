@@ -706,6 +706,7 @@ pub fn tools() -> Vec<Value> {
                 "placed": { "type": "array", "description": "next: where the models added after this stand, { moved, turned } or null each" },
                 "hidden": { "type": "array", "items": { "type": "boolean" }, "description": "next: which of those start switched off" },
                 "base": { "type": "string", "enum": ["loaded", "internal", "world", "site", "map"] },
+                "all": { "type": "boolean", "description": "base: place every model by it, and those added later" },
                 "pattern": { "type": "string" },
                 "model": { "type": ["integer", "string"], "description": "Index from list, or file name" },
                 "moved": { "type": "array", "items": { "type": "number" } },

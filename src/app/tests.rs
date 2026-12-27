@@ -570,6 +570,150 @@ fn a_coordinate_base_places_each_model_by_its_internal_origin_site_or_map_point(
 }
 
 #[test]
+fn each_placing_of_a_model_is_one_step_to_take_back() {
+    use glam::DVec3;
+    use origin::{Message as Origin, Moves};
+    let mut app = App::default();
+    app.set_model(square_in_the_world("architect", 7, DVec3::ZERO, &[]));
+    app.add_model(square_in_the_world("structure", 8, DVec3::new(10.0, 5.0, 0.0), &[]));
+    let _ = app.update(Message::PickModel(1));
+    assert!(!app.can_undo(), "a model that is added is no step");
+    let stands = |app: &App| {
+        let e = &app.models[1];
+        (e.placed.moved, e.placed.turned, e.placed.zero, e.placed.base.clone(), e.discipline.clone())
+    };
+    let line = |a: Vec3, b: Vec3| crate::measure::Measurement::Mark { kind: crate::measure::MarkKind::Line, points: vec![a, b] };
+    let typed = |app: &mut App, moves, text: &str| {
+        let _ = app.update(Message::Origin(Origin::Typed(moves, 0, text.into())));
+        let _ = app.update(Message::Origin(Origin::Done(moves)));
+    };
+    let ways: [(&str, &dyn Fn(&mut App)); 8] = [
+        ("a move typed", &|app| typed(app, Moves::Model, "3")),
+        ("the zero point typed", &|app| typed(app, Moves::Zero, "2")),
+        ("a turn typed", &|app| {
+            let _ = app.update(Message::Origin(Origin::Turn("30".into())));
+            let _ = app.update(Message::Origin(Origin::Turned));
+        }),
+        ("a base", &|app| { let _ = app.update(Message::Origin(Origin::Base(origin::Base::World))); }),
+        ("who made it", &|app| {
+            let _ = app.update(Message::Origin(Origin::Label(0, "Structure".into())));
+            let _ = app.update(Message::Origin(Origin::Labelled(0)));
+        }),
+        ("two points", &|app| {
+            let _ = app.update(Message::MoveModelByPoints);
+            app.measure.results.push(line(Vec3::ZERO, Vec3::new(0.0, 4.0, 0.0)));
+            app.move_model_by_line();
+            app.keep_model_history();
+        }),
+        ("two pairs", &|app| {
+            let _ = app.update(Message::AlignModelByPairs);
+            app.measure.results.push(line(Vec3::ZERO, Vec3::new(1.0, 1.0, 0.0)));
+            app.measure.results.push(line(Vec3::X, Vec3::new(1.0, 2.0, 0.0)));
+            app.move_model_by_line();
+            app.keep_model_history();
+        }),
+        ("a base for all", &|app| { let _ = app.update(Message::Origin(Origin::ProjectBase(origin::Base::Internal))); }),
+    ];
+    let mut stood = vec![(stands(&app), app.model.as_ref().unwrap().origins[1].shift)];
+    for (how, place) in &ways {
+        let mark = app.step_mark();
+        place(&mut app);
+        assert_eq!(app.step_mark().0, mark.0 + 1, "{how} is one step");
+        stood.push((stands(&app), app.model.as_ref().unwrap().origins[1].shift));
+        assert_ne!(stood[stood.len() - 1].0, stood[stood.len() - 2].0, "{how} changes something");
+    }
+    // back to how it was opened, one at a time, the scene with it; and all of it again
+    for (k, (how, _)) in ways.iter().enumerate().rev() {
+        let _ = app.update(Message::Undo);
+        assert_eq!((stands(&app), app.model.as_ref().unwrap().origins[1].shift), stood[k], "{how} taken back");
+    }
+    assert!(!app.can_undo() && app.models_base.is_empty());
+    for (k, (how, _)) in ways.iter().enumerate() {
+        let _ = app.update(Message::Redo);
+        assert_eq!((stands(&app), app.model.as_ref().unwrap().origins[1].shift), stood[k + 1], "{how} made again");
+    }
+    assert_eq!(app.models_base, "internal");
+    // the same place typed again is no step, and neither is a model added after it
+    let mark = app.step_mark();
+    let _ = app.update(Message::Origin(Origin::Base(origin::Base::Internal)));
+    app.add_model(named_square("other", 9, 40.0));
+    app.keep_model_history();
+    assert_eq!(app.step_mark(), mark);
+}
+
+#[test]
+fn the_base_of_the_project_places_every_model_and_those_added_later() {
+    use glam::DVec3;
+    use serde_json::json;
+    let world = |name: &str, id: u64, x: f64| square_in_the_world(name, id, DVec3::new(100.0 + x, 200.0, 0.0), &[]);
+    let mut app = App::default();
+    app.set_model(world("architect", 7, 0.0));
+    app.add_model(world("structure", 8, 10.0));
+    assert_eq!(app.models[1].placed.moved, DVec3::ZERO);
+    let set = app.place_model_command(&json!({ "action": "base", "all": true, "base": "world" })).unwrap();
+    assert_eq!((set["models"][0]["moved"].clone(), set["models"][1]["moved"].clone()), (json!([0.0, 0.0, 0.0]), json!([10.0, 0.0, 0.0])));
+    // the pane of a model says so
+    let _ = app.update(Message::PickModel(1));
+    assert!(test_ui(&app, iced::Size::new(1400.0, 1400.0)).find("All models, new ones too").is_ok());
+    // one that is added takes it, in the scene too
+    app.add_model(world("services", 9, 25.0));
+    assert_eq!((app.models[2].placed.moved, app.models[2].placed.base.as_str()), (DVec3::new(25.0, 0.0, 0.0), "world"));
+    assert_eq!(app.model.as_ref().unwrap().origins[2].shift, DVec3::new(25.0, 0.0, 0.0));
+    // one without a world origin stays as it was loaded, and that is said
+    app.add_model(named_square("sketch", 10, 3.0));
+    assert_eq!(app.models[3].placed.moved, DVec3::ZERO);
+    let Status::Loaded(said) = &app.status else { panic!("{:?}", app.status) };
+    assert!(said.contains("sketch.rvt: The file holds no world origin"), "{said}");
+    // the project keeps it, and a file added to the project opened again is placed by it; one the
+    // project holds stands where it was put by hand
+    app.models[2].placed.moved = DVec3::new(7.0, 0.0, 0.0);
+    let folder = std::env::temp_dir();
+    let mut project = app.project_now(&folder);
+    assert_eq!(project.base, "world");
+    let place = |name: &str, moved: [f64; 3]| crate::app::project_file::Source { path: format!("{name}.rvt"), visible: true, moved, zero: [0.0; 3], turned: 0.0, discipline: String::new(), party: String::new(), pattern: String::new(), base: String::new(), metadata: Default::default() };
+    project.models = vec![place("architect", [0.0; 3]), place("structure", [7.0, 0.0, 0.0])];
+    let mut again = App::default();
+    again.project_opening = Some(crate::app::project_file::Opening { project, folder: PathBuf::new(), missing: Vec::new() });
+    again.set_model(world("architect", 7, 0.0));
+    again.add_model(world("structure", 8, 10.0));
+    again.settle_project();
+    assert_eq!(again.models[1].placed.moved, DVec3::new(7.0, 0.0, 0.0));
+    again.add_model(world("services", 9, 25.0));
+    assert_eq!(again.models[2].placed.moved, DVec3::new(25.0, 0.0, 0.0));
+    // another project has no base of its own yet
+    again.set_model(world("architect", 7, 0.0));
+    assert!(again.models_base.is_empty());
+}
+
+#[test]
+fn a_model_moved_in_a_project_is_a_change_to_save() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut app = App::default();
+    for (name, id) in [("architect", 7), ("structure", 8)] {
+        let mut model = Arc::try_unwrap(named_square(name, id, 0.0)).ok().unwrap();
+        model.path = folder.path().join(format!("{name}.ifc"));
+        app.add_model(Arc::new(model));
+    }
+    let _ = app.update(Message::PickModel(1));
+    let step = |app: &mut App, x: &str| {
+        let _ = app.update(Message::Origin(origin::Message::Typed(origin::Moves::Model, 0, x.into())));
+        let _ = app.update(Message::Origin(origin::Message::Done(origin::Moves::Model)));
+    };
+    // with no project there is nothing that would keep it
+    step(&mut app, "1");
+    assert!(!app.unsaved());
+    app.write_project(&folder.path().join("site.project.ifcx"), true).unwrap();
+    assert!(!app.unsaved());
+    step(&mut app, "2");
+    assert!(app.unsaved());
+    let _ = app.update(Message::Undo);
+    assert!(!app.unsaved(), "back as it was saved");
+    let _ = app.update(Message::Redo);
+    app.write_project(&folder.path().join("site.project.ifcx"), true).unwrap();
+    assert!(!app.unsaved());
+}
+
+#[test]
 fn a_new_revision_takes_the_place_and_turn_of_the_model_it_replaces() {
     let mut app = App::default();
     app.set_model(named_square("architect", 7, 0.0));

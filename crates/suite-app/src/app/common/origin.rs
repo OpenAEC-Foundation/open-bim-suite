@@ -4,8 +4,9 @@
 //!
 //! Moving a model moves all of it, its zero point along: the models are combined again with the
 //! move added to the model's place ([`Model::combine_moved`]), so world coordinates stay those of
-//! the file. Moving the zero point leaves the model where it is: only the mark moves, and the
-//! place is kept with the model while it is open. Neither is written to a file yet.
+//! the file. Moving the zero point leaves the model where it is: only the mark moves. Both are
+//! kept in the project file (see [`super::project_file`]), never in the model's own file, and
+//! each change of them is a step to take back ([`Places`]).
 
 use crate::app::{App, Message as AppMessage, ModelEntry};
 use crate::model::Model;
@@ -44,6 +45,8 @@ pub enum Message {
     Labelled(usize),
     /// Place the picked model by a coordinate base.
     Base(Base),
+    /// Place every model by a coordinate base, also those added later.
+    ProjectBase(Base),
     Remove(usize),
     /// The map of a model (by its id) came, as RGBA rows, or why not.
     Map(u64, Result<Arc<Vec<u8>>, String>),
@@ -80,6 +83,41 @@ pub struct Placed {
     /// The coordinate base the model was last placed by (see [`Base`]); empty when none was chosen.
     pub base: String,
     pub map: Map,
+    /// By what a step of the history knows the model, also after a new revision of its file; 0
+    /// until it was placed.
+    key: u64,
+    /// It was just added and is still to be placed by the base of the project.
+    pub(crate) by_project: bool,
+}
+
+/// Where a model stands and who made it, as a step of the history keeps it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Place {
+    key: u64,
+    moved: DVec3,
+    turned: f64,
+    zero: DVec3,
+    base: String,
+    pattern: String,
+    discipline: String,
+    party: String,
+}
+
+/// Where the open models stand and the base new ones are placed by.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Places {
+    base: String,
+    models: Vec<Place>,
+}
+
+/// A base of the list that places every model, with its wording.
+#[derive(Debug, Clone, PartialEq)]
+struct BaseChoice(Base, String);
+
+impl std::fmt::Display for BaseChoice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.1)
+    }
 }
 
 /// Which point of a model's file lies at the common zero of the project.
@@ -116,6 +154,11 @@ impl Base {
 
     pub fn parse(key: &str) -> Option<Base> {
         Self::ALL.into_iter().find(|b| b.key().eq_ignore_ascii_case(key.trim()))
+    }
+
+    /// The name as it is kept: nothing for a model as it was loaded.
+    fn kept(self) -> String {
+        if self == Base::Loaded { String::new() } else { self.key().to_string() }
     }
 }
 
@@ -243,10 +286,63 @@ impl App {
         self.gis.fetched.contains(&model.id)
     }
 
-    /// Places model `i` by a coordinate base: its move becomes the one that puts that point of its
-    /// file at the common zero (see [`base_move`]); says what it did.
-    pub fn set_base(&mut self, i: usize, base: Base) -> Result<String, String> {
-        let scene = self.model.clone().ok_or("No model is open")?;
+    /// Where the open models stand now, those that a step can speak of.
+    pub(crate) fn places(&self) -> Places {
+        Places {
+            base: self.models_base.clone(),
+            models: self
+                .models
+                .iter()
+                .filter(|e| e.placed.key != 0)
+                .map(|e| Place { key: e.placed.key, moved: e.placed.moved, turned: e.placed.turned, zero: e.placed.zero, base: e.placed.base.clone(), pattern: e.placed.pattern.clone(), discipline: e.discipline.clone(), party: e.party.clone() })
+                .collect(),
+        }
+    }
+
+    /// Before the person places a model or says who made it: the step that follows goes back to
+    /// how the models stand now. (A model that is added or laid on its grids is no step, so the
+    /// history does not look at the places by itself.)
+    pub(crate) fn note_placing(&mut self) {
+        // the Viewer takes no step of the project back
+        if self.placing || !self.annotates {
+            return;
+        }
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        for entry in self.models.iter_mut().filter(|e| e.placed.key == 0) {
+            entry.placed.key = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        let now = Some(Arc::new(self.places()));
+        let before = std::mem::replace(&mut self.modeller.base.places, now.clone());
+        // (saved with the models as they stood then: they still do)
+        if let Some(saved) = self.modeller.saved.as_mut().filter(|saved| saved.places == before) {
+            saved.places = now;
+        }
+        self.placing = true;
+    }
+
+    /// Puts the models back where `then` has them; whether the scene has to be built for it.
+    pub(crate) fn take_places(&mut self, then: &Places) -> bool {
+        self.models_base = then.base.clone();
+        let mut scene = false;
+        for place in &then.models {
+            let Some(entry) = self.models.iter_mut().find(|e| e.placed.key == place.key) else { continue };
+            scene |= (entry.placed.moved, entry.placed.turned) != (place.moved, place.turned) || (&entry.discipline, &entry.party) != (&place.discipline, &place.party);
+            (entry.placed.moved, entry.placed.turned, entry.placed.zero) = (place.moved, place.turned, place.zero);
+            entry.placed.base = place.base.clone();
+            entry.placed.pattern = place.pattern.clone();
+            entry.discipline = place.discipline.clone();
+            entry.party = place.party.clone();
+            // what was typed and not used goes with it
+            entry.placed.typed = Default::default();
+            entry.placed.typed_turn = None;
+            entry.placed.typed_label = Default::default();
+        }
+        scene
+    }
+
+    /// The move and the turn that place model `i` by `base`; `scene` is the one the models were
+    /// put together in as they stand now.
+    fn placed_by(&self, scene: &Model, i: usize, base: Base) -> Result<(DVec3, f64), String> {
         let entry = self.models.get(i).ok_or_else(|| format!("no model {i}"))?;
         // where the model's internal origin lies in the scene without its move
         let first_origin: usize = self.models[..i].iter().map(|e| e.model.origins.len().max(1)).sum();
@@ -256,11 +352,70 @@ impl App {
         let anchors = anchor(entry).zip(self.models.iter().find_map(anchor));
         let info = &entry.model.project.info;
         let turned = base_turn(base, Base::parse(&entry.placed.base), entry.placed.turned, info, reference);
-        let moved = base_move(base, shift, turned, info, reference, anchors)?;
+        Ok((base_move(base, shift, turned, info, reference, anchors)?, turned))
+    }
+
+    /// Places each of the models `which` by `base`; gives those whose file has not what it needs,
+    /// with the reason: they stay where they are. The elements modelled here lie in the project's
+    /// own coordinates and a map layer on the project's map: neither has a base.
+    fn place_by(&mut self, scene: &Model, which: impl Fn(&ModelEntry) -> bool, base: Base) -> Vec<String> {
+        let own = |app: &App, e: &ModelEntry| app.modeller.shown == Some(e.model.id) || app.is_map_layer(&e.model);
+        let found: Vec<_> = (0..self.models.len()).filter(|&i| which(&self.models[i]) && !own(self, &self.models[i])).map(|i| (i, self.placed_by(scene, i, base))).collect();
+        let mut without = Vec::new();
+        for (i, placed) in found {
+            let entry = &mut self.models[i];
+            match placed {
+                Ok((moved, turned)) => {
+                    (entry.placed.moved, entry.placed.turned) = (moved, turned);
+                    entry.placed.base = base.kept();
+                }
+                Err(why) => without.push(format!("{}: {why}", entry.model.file_name())),
+            }
+        }
+        without
+    }
+
+    /// Places every open model by `base`, and from here on those that are added to them; says
+    /// what it did.
+    pub fn set_models_base(&mut self, base: Base) -> Result<String, String> {
+        let scene = self.model.clone().ok_or("No model is open")?;
+        self.note_placing();
+        self.models_base = base.kept();
+        let without = self.place_by(&scene, |_| true, base);
+        self.replace_models();
+        let mut said = format!("The models are placed by {}", base.key());
+        for why in without {
+            said.push_str(" · ");
+            said.push_str(&why);
+        }
+        Ok(said)
+    }
+
+    /// The models just added that the base of the project places, in the `scene` they were put
+    /// together in; whether one stands elsewhere now.
+    pub(crate) fn place_new(&mut self, scene: &Model) -> bool {
+        if !self.models.iter().any(|e| e.placed.by_project) {
+            return false;
+        }
+        let stood: Vec<_> = self.models.iter().map(|e| (e.placed.moved, e.placed.turned)).collect();
+        if let Some(base) = Base::parse(&self.models_base) {
+            let without = self.place_by(scene, |e| e.placed.by_project, base);
+            self.aligned.extend(without);
+        }
+        self.models.iter_mut().for_each(|e| e.placed.by_project = false);
+        self.models.iter().map(|e| (e.placed.moved, e.placed.turned)).ne(stood)
+    }
+
+    /// Places model `i` by a coordinate base: its move becomes the one that puts that point of its
+    /// file at the common zero (see [`base_move`]); says what it did.
+    pub fn set_base(&mut self, i: usize, base: Base) -> Result<String, String> {
+        let scene = self.model.clone().ok_or("No model is open")?;
+        let (moved, turned) = self.placed_by(&scene, i, base)?;
+        self.note_placing();
         let entry = &mut self.models[i];
         entry.placed.moved = moved;
         entry.placed.turned = turned;
-        entry.placed.base = if base == Base::Loaded { String::new() } else { base.key().to_string() };
+        entry.placed.base = base.kept();
         let name = entry.model.file_name();
         self.replace_models();
         let turn = if turned == 0.0 { String::new() } else { format!(", turned {turned:.3}°") };
@@ -412,7 +567,7 @@ impl App {
         };
         let action = a.get("action").and_then(|v| v.as_str()).unwrap_or("list");
         if action == "list" {
-            return Ok(json!({ "models": list(self) }));
+            return Ok(json!({ "models": list(self), "base": Base::parse(&self.models_base).unwrap_or(Base::Loaded).key() }));
         }
         let point = |v: Option<&serde_json::Value>| -> Option<DVec3> {
             let p: Vec<f64> = v?.as_array()?.iter().filter_map(|x| x.as_f64()).collect();
@@ -438,6 +593,15 @@ impl App {
                 self.models.push(ModelEntry::new(shown, 0));
             }
         }
+        let base = |a: &serde_json::Value| -> Result<Base, String> {
+            let key = a.get("base").and_then(|v| v.as_str()).ok_or("give the base: loaded, internal, world, site or map")?;
+            Base::parse(key).ok_or_else(|| format!("unknown base {key} (loaded, internal, world, site, map)"))
+        };
+        // every model, and those that are added later
+        if action == "base" && a.get("all").and_then(|v| v.as_bool()) == Some(true) {
+            let said = self.set_models_base(base(a)?)?;
+            return Ok(json!({ "said": said, "models": list(self) }));
+        }
         let i = match a.get("model") {
             Some(serde_json::Value::Number(n)) => n.as_u64().map(|n| n as usize).filter(|&n| n < self.models.len()).ok_or_else(|| format!("no model {n}; there are {}", self.models.len()))?,
             Some(serde_json::Value::String(name)) => self.models.iter().position(|e| e.model.file_name().eq_ignore_ascii_case(name) || e.model.path.to_string_lossy().eq_ignore_ascii_case(name)).ok_or_else(|| format!("no model named {name}"))?,
@@ -447,6 +611,7 @@ impl App {
         let said = match action {
             "remove" => self.remove_session_model(i)?,
             "set" => {
+                self.note_placing();
                 let entry = &mut self.models[i];
                 let before = (entry.placed.moved, entry.placed.turned, entry.placed.zero);
                 if let Some(moved) = point(a.get("moved")) {
@@ -472,11 +637,7 @@ impl App {
                 }
                 format!("{name} placed")
             }
-            "base" => {
-                let key = a.get("base").and_then(|v| v.as_str()).ok_or("give the base: loaded, internal, world, site or map")?;
-                let base = Base::parse(key).ok_or_else(|| format!("unknown base {key} (loaded, internal, world, site, map)"))?;
-                self.set_base(i, base)?
-            }
+            "base" => self.set_base(i, base(a)?)?,
             "align" => {
                 let pairs = a.get("pairs").and_then(|v| v.as_array()).filter(|p| p.len() == 2).ok_or("give two pairs: [{from: [x,y,z], to: [x,y,z]}, {from, to}]")?;
                 let pair = |p: &serde_json::Value| -> Result<(Vec3, Vec3), String> {
@@ -542,6 +703,13 @@ impl App {
             }
             return Task::none();
         }
+        if let Message::ProjectBase(base) = message {
+            self.status = match self.set_models_base(base) {
+                Ok(said) => crate::app::Status::Loaded(said),
+                Err(e) => crate::app::Status::Error(e),
+            };
+            return Task::none();
+        }
         self.typed_origin(message);
         Task::none()
     }
@@ -564,9 +732,12 @@ impl App {
     }
 
     fn typed_origin(&mut self, message: Message) {
+        if matches!(message, Message::Labelled(_) | Message::Turned | Message::Done(_)) {
+            self.note_placing();
+        }
         let Some(entry) = self.picked_model.and_then(|i| self.models.get_mut(i)) else { return };
         match message {
-            Message::Metadata(..) | Message::Map(..) | Message::Base(..) | Message::Remove(..) => {}
+            Message::Metadata(..) | Message::Map(..) | Message::Base(..) | Message::ProjectBase(..) | Message::Remove(..) => {}
             Message::Turn(typed) => entry.placed.typed_turn = Some(typed),
             Message::Label(which, typed) => entry.placed.typed_label[which.min(2)] = Some(typed),
             Message::Labelled(which) => {
@@ -738,6 +909,11 @@ impl App {
         };
         rows = rows.push(w::secondary(look, l.text("Coördinatenbasis", "Coordinate base")));
         rows = rows.push(row(Base::ALL.map(|b| chip(base_label(b), b == chosen, AppMessage::Origin(Message::Base(b))))).spacing(4).wrap());
+        // every model by one base, also those that are still to come
+        let all: Vec<BaseChoice> = Base::ALL.map(|b| BaseChoice(b, base_label(b).to_string())).to_vec();
+        let now = all.iter().find(|c| Some(c.0) == Base::parse(&self.models_base)).or(all.first()).cloned();
+        let name = l.text("Alle modellen, ook nieuwe", "All models, new ones too");
+        rows = rows.push(w::control_row(look, name, w::select_of(look, name, None, all, now, |c: BaseChoice| AppMessage::Origin(Message::ProjectBase(c.0)), w::Density::Compact)));
         let info = &entry.model.project.info;
         let mut holds = Vec::new();
         if let Some(s) = site_point(info) {
