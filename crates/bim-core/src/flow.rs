@@ -110,7 +110,7 @@ impl PointRole {
 
     /// Whether it says how much flows: a terminal, where a run ends in a room.
     pub fn takes_flow(self) -> bool {
-        matches!(self, PointRole::AirTerminal | PointRole::Sanitary | PointRole::Radiator | PointRole::Sprinkler)
+        matches!(self, PointRole::AirTerminal | PointRole::Sanitary | PointRole::Radiator | PointRole::Sprinkler | PointRole::FloorDrain)
     }
 }
 
@@ -479,6 +479,26 @@ mod tests {
             assert_eq!(flows[&id].hourly, 36.0);
             assert!((flows[&id].speed.unwrap() - 25.0).abs() < 1e-6, "{:?}", flows[&id]);
         }
+    }
+
+    #[test]
+    fn a_heat_pump_feeds_the_heating_and_a_floor_drain_gives_to_the_waste() {
+        let mut m = Model::default();
+        let pump = point(&mut m, PointRole::HeatPump, [0.0, 0.0, 0.0], [1.1, 0.45, 0.9], None);
+        let drain = point(&mut m, PointRole::FloorDrain, [5.0, 0.0, -0.1], [0.15, 0.15, 0.1], Some(2.0));
+        let radiator = point(&mut m, PointRole::Radiator, [0.0, 4.0, 0.1], [1.0, 0.1, 0.6], Some(0.2));
+        let end = |m: &Model, id: ElementId, service: Service| m.get(id).unwrap().connectors().into_iter().find(|c| c.service == Some(service)).unwrap().at;
+        let tube = ProfileDef::Circle { diameter: 0.022 };
+        let [there, back] = [Service::HeatingSupply, Service::HeatingReturn].map(|service| {
+            let (a, b) = (end(&m, pump, service), end(&m, radiator, service));
+            run(&mut m, LinearRole::Pipe, service, a.to_array(), b.to_array(), tube.clone())
+        });
+        let under = end(&m, drain, Service::Waste);
+        assert!((under - DVec3::new(5.0, 0.0, -0.1)).length() < 1e-9, "its pipe goes down from it: {under}");
+        let waste = run(&mut m, LinearRole::Pipe, Service::Waste, under.to_array(), (under - DVec3::Z).to_array(), ProfileDef::Circle { diameter: 0.075 });
+        let flows = m.flows();
+        assert_eq!([there, back, waste].map(|id| flows[&id].hourly), [0.2, 0.2, 2.0]);
+        assert!(m.connectors(pump).iter().all(|(_, run)| run.is_some()));
     }
 
     #[test]

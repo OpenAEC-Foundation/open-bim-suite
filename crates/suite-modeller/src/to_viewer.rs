@@ -48,8 +48,8 @@ pub(super) fn class_colour(class: &str) -> [f32; 3] {
         "IfcSpaceHeater" | "IfcSanitaryTerminal" => [0.94, 0.94, 0.95],
         // steel cast into concrete
         "IfcDiscreteAccessory" => [0.52, 0.55, 0.60],
-        "IfcBoiler" | "IfcPump" | "IfcFan" | "IfcUnitaryEquipment" | "IfcTank" | "IfcValve" | "IfcFlowMeter" | "IfcFireSuppressionTerminal" | "IfcDamper" | "IfcDuctSilencer" | "IfcElectricDistributionBoard" => [0.72, 0.74, 0.78],
-        "IfcAirTerminal" | "IfcOutlet" | "IfcLightFixture" => [0.90, 0.90, 0.86],
+        "IfcBoiler" | "IfcPump" | "IfcFan" | "IfcUnitaryEquipment" | "IfcTank" | "IfcValve" | "IfcFlowMeter" | "IfcFireSuppressionTerminal" | "IfcDamper" | "IfcDuctSilencer" | "IfcElectricDistributionBoard" | "IfcEnergyConversionDevice" | "IfcWasteTerminal" => [0.72, 0.74, 0.78],
+        "IfcAirTerminal" | "IfcOutlet" | "IfcSwitchingDevice" | "IfcLightFixture" => [0.90, 0.90, 0.86],
         _ => [0.90, 0.60, 0.30],
     }
 }
@@ -664,6 +664,9 @@ pub(super) fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core
     if let Some(key) = &e.service_type { put("Service type", key.clone()); }
     // (one class in IFC is a tray, a ladder and a conduit: the type says which)
     if let Some(series) = e.service_type.as_deref().and_then(|id| library.service_type(id)).filter(|_| e.class() == "IfcCableCarrierSegment") { put("PredefinedType", series.carrier.ifc().1.into()); }
+    if let Shape::Point(PointDef { opening: None, role, .. }) = &e.shape {
+        if let Some(kind) = role.predefined() { put("PredefinedType", kind.into()); }
+    }
     if let Some(key) = &e.object_type { put("Object type", key.clone()); }
     if let Some(service) = e.service {
         put("Service", service.name().into());

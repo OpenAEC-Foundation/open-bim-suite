@@ -534,7 +534,7 @@ pub fn starter() -> Vec<DrawingSet> {
             labels: vec![run(), terminal(), room()],
             rules: vec![
                 rule("runs", "kanalen, leidingen en goten", "ducts, pipes and trays", "Kanäle, Rohre und Trassen", "conduits, tuyaux et chemins de câbles", filter(&["IfcDuctSegment", "IfcPipeSegment", "IfcCableCarrierSegment"], &[]), labelled("run")),
-                rule("terminals", "eindapparaten", "terminals", "Endgeräte", "terminaux", filter(&["IfcAirTerminal", "IfcSanitaryTerminal", "IfcSpaceHeater", "IfcOutlet", "IfcLightFixture"], &[]), labelled("terminal")),
+                rule("terminals", "eindapparaten", "terminals", "Endgeräte", "terminaux", filter(&["IfcAirTerminal", "IfcSanitaryTerminal", "IfcSpaceHeater", "IfcOutlet", "IfcLightFixture", "IfcWasteTerminal", "IfcSwitchingDevice"], &[]), labelled("terminal")),
                 rooms(),
                 rule("run-lengths", "lengten van tracés", "lengths of runs", "Längen der Trassen", "longueurs des tracés", filter(&["IfcDuctSegment", "IfcPipeSegment", "IfcCableCarrierSegment"], &[]), measured(Measure::Length, false)),
             ],

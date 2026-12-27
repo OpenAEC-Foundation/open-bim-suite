@@ -711,6 +711,9 @@ fn modelled_class(class: &str) -> &'static str {
         "IfcOutlet" => "IFCOUTLET",
         "IfcLightFixture" => "IFCLIGHTFIXTURE",
         "IfcElectricDistributionBoard" => "IFCELECTRICDISTRIBUTIONBOARD",
+        "IfcEnergyConversionDevice" => "IFCENERGYCONVERSIONDEVICE",
+        "IfcWasteTerminal" => "IFCWASTETERMINAL",
+        "IfcSwitchingDevice" => "IFCSWITCHINGDEVICE",
         _ => "IFCBUILDINGELEMENTPROXY",
     }
 }

@@ -112,6 +112,12 @@ pub enum PointRole {
     Light,
     /// A distribution board: its circuits feed the other appliances (see [`crate::electric`]).
     Board,
+    /// A heat pump: it feeds the heating as a boiler does, without gas or a flue.
+    HeatPump,
+    /// A drain in a floor, over the waste pipe it ends on.
+    FloorDrain,
+    /// A switch of the light on a wall.
+    Switch,
     /// Something cast into a concrete element: see [`crate::cast_in`]. Its [`Element::cast_in`]
     /// says which and where; its class is that of the kind.
     CastIn,
@@ -119,7 +125,7 @@ pub enum PointRole {
 
 impl PointRole {
     /// The roles of the installations: terminals and appliances.
-    pub const APPLIANCES: [PointRole; 17] = [
+    pub const APPLIANCES: [PointRole; 20] = [
         PointRole::Radiator,
         PointRole::Boiler,
         PointRole::Pump,
@@ -137,6 +143,9 @@ impl PointRole {
         PointRole::Outlet,
         PointRole::Light,
         PointRole::Board,
+        PointRole::HeatPump,
+        PointRole::FloorDrain,
+        PointRole::Switch,
     ];
 
     pub fn is_object(&self) -> bool {
@@ -163,7 +172,21 @@ impl PointRole {
             PointRole::Outlet => "IfcOutlet",
             PointRole::Light => "IfcLightFixture",
             PointRole::Board => "IfcElectricDistributionBoard",
+            // (IFC has no class for a heat pump: it is of the one a boiler and a chiller are kinds of)
+            PointRole::HeatPump => "IfcEnergyConversionDevice",
+            PointRole::FloorDrain => "IfcWasteTerminal",
+            PointRole::Switch => "IfcSwitchingDevice",
             PointRole::CastIn => "IfcDiscreteAccessory",
+        }
+    }
+
+    /// What it is among those of its IFC class (the predefined type), where its role says so.
+    pub fn predefined(self) -> Option<&'static str> {
+        match self {
+            PointRole::FireDamper => Some("FIREDAMPER"),
+            PointRole::FloorDrain => Some("FLOORWASTE"),
+            PointRole::Switch => Some("TOGGLESWITCH"),
+            _ => None,
         }
     }
 
@@ -188,6 +211,10 @@ impl PointRole {
             PointRole::Outlet => (DVec3::new(0.08, 0.04, 0.08), 0.3),
             PointRole::Light => (DVec3::new(0.3, 0.3, 0.1), 2.5),
             PointRole::Board => (DVec3::new(0.6, 0.2, 0.8), 1.2),
+            PointRole::HeatPump => (DVec3::new(1.1, 0.45, 0.9), 0.0),
+            // (its grating is level with the floor)
+            PointRole::FloorDrain => (DVec3::new(0.15, 0.15, 0.1), -0.1),
+            PointRole::Switch => (DVec3::new(0.08, 0.04, 0.08), 1.05),
             PointRole::CastIn => (DVec3::new(0.15, 0.15, 0.01), 0.0),
         }
     }

@@ -306,6 +306,9 @@ pub fn appliance_label(role: bim_core::PointRole, l: Language) -> &'static str {
         R::Outlet => l.text("Wandcontactdoos", "Socket outlet"),
         R::Light => l.text("Armatuur", "Light fixture"),
         R::Board => l.text("Groepenkast", "Distribution board"),
+        R::HeatPump => l.text("Warmtepomp", "Heat pump"),
+        R::FloorDrain => l.text("Vloerput", "Floor drain"),
+        R::Switch => l.text("Schakelaar", "Switch"),
         R::CastIn => l.text("Instortvoorziening", "Cast-in item"),
     }
 }
@@ -328,12 +331,14 @@ pub(crate) fn takes_object(role: bim_core::PointRole, t: &bim_library::object::O
         R::Object => return !matches!(t.group, G::Door | G::Window | G::Stair),
         R::CastIn => return false,
         R::Radiator => Some(G::HeatEmitter),
-        R::Boiler => Some(G::HeatSource),
+        R::Boiler | R::HeatPump => Some(G::HeatSource),
+        R::FloorDrain => Some(G::Drain),
         R::AirHandlingUnit => Some(G::VentilationUnit),
         R::AirTerminal => Some(G::AirTerminal),
         R::Sanitary => Some(G::Sanitary),
         R::Valve => Some(G::WaterFitting),
-        R::Outlet => Some(G::Outlet),
+        // (a socket and a switch are of one group in the library)
+        R::Outlet | R::Switch => Some(G::Outlet),
         R::Light => Some(G::Luminaire),
         R::Board => Some(G::ElectricalEquipment),
         // (no group of their own: by the class the type says)
