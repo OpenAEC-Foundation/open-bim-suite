@@ -252,9 +252,10 @@ fn read(data: &[u8], stem: &str, max: usize) -> Result<(Vec<Layer>, Vec<(String,
         range = Some(if lo.is_finite() { intensity_range(lo, hi) } else { (0.0, 1.0) });
     };
     let mut kept_any = false;
-    let mut point = |cloud: &mut Cloud, p: [f64; 3], color: [u8; 3]| {
+    // what a point reflected is kept beside its colour, so that the cloud can be coloured by it
+    let mut point = |cloud: &mut Cloud, p: [f64; 3], color: [u8; 3], lit: u8| {
         kept_any = true;
-        cloud.push(layer, p, color);
+        cloud.push_lit(layer, p, color, lit);
     };
     let colored = packed.is_some() || split.is_some() || intensity.is_some();
     match h.data {
@@ -272,16 +273,15 @@ fn read(data: &[u8], stem: &str, max: usize) -> Result<(Vec<Layer>, Vec<(String,
                 line.clear();
                 line.extend(row.split_ascii_whitespace().map(|v| v.parse::<f64>().unwrap_or(f64::NAN)));
                 let p = [fx.column, fy.column, fz.column].map(|c| line.get(c).copied().unwrap_or(f64::NAN));
+                let reflected = intensity.as_ref().zip(range).map(|(f, r)| grey(line.get(f.column).copied().unwrap_or(0.0), r));
                 let color = if let Some(f) = &packed {
                     unpack(f, 0, &line, row.split_ascii_whitespace().nth(f.column))
                 } else if let Some(c) = &split {
                     c.clone().map(|f| channel(&f, line.get(f.column).copied().unwrap_or(0.0)))
-                } else if let (Some(f), Some(r)) = (&intensity, range) {
-                    grey(line.get(f.column).copied().unwrap_or(0.0), r)
                 } else {
-                    [0; 3]
+                    reflected.unwrap_or_default()
                 };
-                point(&mut cloud, p, color);
+                point(&mut cloud, p, color, reflected.map_or(255, |c| c[0]));
             }
         }
         _ => {
@@ -296,16 +296,15 @@ fn read(data: &[u8], stem: &str, max: usize) -> Result<(Vec<Layer>, Vec<(String,
                     continue;
                 }
                 let p = [value(&fx, i, &[]), value(&fy, i, &[]), value(&fz, i, &[])];
+                let reflected = intensity.as_ref().zip(range).map(|(f, r)| grey(value(f, i, &[]), r));
                 let color = if let Some(f) = &packed {
                     unpack(f, i, &[], None)
                 } else if let Some(c) = &split {
                     c.clone().map(|f| channel(&f, value(&f, i, &[])))
-                } else if let (Some(f), Some(r)) = (&intensity, range) {
-                    grey(value(f, i, &[]), r)
                 } else {
-                    [0; 3]
+                    reflected.unwrap_or_default()
                 };
-                point(&mut cloud, p, color);
+                point(&mut cloud, p, color, reflected.map_or(255, |c| c[0]));
             }
         }
     }
@@ -478,7 +477,11 @@ mod tests {
     fn intensity_as_grey_and_height_colours_without() {
         let text = "VERSION .7\nFIELDS x y z intensity\nSIZE 4 4 4 4\nTYPE F F F F\nCOUNT 1 1 1 1\nWIDTH 2\nHEIGHT 1\nPOINTS 2\nDATA ascii\n0 0 0 0\n1 1 1 1\n";
         let model = load(text.as_bytes().to_vec());
-        assert_eq!(model.layers[0].colors.as_ref().unwrap(), &[[0, 0, 0, 255], [255, 255, 255, 255]]);
+        // the fourth byte is the intensity, also beside a colour
+        assert_eq!(model.layers[0].colors.as_ref().unwrap(), &[[0, 0, 0, 0], [255, 255, 255, 255]]);
+        let text = "VERSION .7\nFIELDS x y z r g b intensity\nSIZE 4 4 4 1 1 1 4\nTYPE F F F U U U F\nCOUNT 1 1 1 1 1 1 1\nWIDTH 2\nHEIGHT 1\nPOINTS 2\nDATA ascii\n0 0 0 9 8 7 0\n1 1 1 6 5 4 1\n";
+        let model = load(text.as_bytes().to_vec());
+        assert_eq!(model.layers[0].colors.as_ref().unwrap(), &[[9, 8, 7, 0], [6, 5, 4, 255]]);
         let text = "VERSION .7\nFIELDS x y z\nSIZE 8 8 8\nTYPE F F F\nCOUNT 1 1 1\nWIDTH 2\nHEIGHT 1\nPOINTS 2\nDATA ascii\n0 0 0\n1 1 1\n";
         let model = load(text.as_bytes().to_vec());
         let colors = model.layers[0].colors.as_ref().unwrap();
