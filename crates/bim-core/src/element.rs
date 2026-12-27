@@ -1168,6 +1168,10 @@ pub struct Element {
     /// said: what the runs to it carry follows (see [`crate::Model::flows`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flow: Option<f64>,
+    /// What is said of a fitting or an appliance of an installation: what it loses of the
+    /// pressure, and the number it is ordered by.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fitting: Option<Box<crate::flow::loss::FittingData>>,
     /// The object type of the library (by its id) a door, a window, an object or a stair is of,
     /// when it is of one: its size is then the type's. An earlier file has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1306,7 +1310,7 @@ impl Element {
     pub fn in_project(grid: &TileGrid, name: impl Into<String>, level: Option<String>, mut shape: Shape) -> Self {
         let tile = shape.placement().map_or(TileKey::default(), |p| grid.tile_of(p));
         shape.translate(-grid.origin(tile));
-        Self { id: ElementId(0), name: name.into(), tile, level, top: None, grade: None, service: None, service_type: None, insulation: None, flow: None, object_type: None, type_connectors: Vec::new(), under: None, on: None, reinforcement: None, nets: None, bar_areas: Vec::new(), cover: None, extras: Vec::new(), kind_data: Default::default(), zone: None, source: None, studio: None, surface: None, fitted: None, wall_profile: Vec::new(), wall_curves: Vec::new(), reinforcement_areas: Vec::new(), cast_in: None, void: None, mark: None, facts: Vec::new(), phase: Phased::default(), electric: None, ties: Vec::new(), paint: Vec::new(), tilt: None, loads: None, shape }
+        Self { id: ElementId(0), name: name.into(), tile, level, top: None, grade: None, service: None, service_type: None, insulation: None, flow: None, fitting: None, object_type: None, type_connectors: Vec::new(), under: None, on: None, reinforcement: None, nets: None, bar_areas: Vec::new(), cover: None, extras: Vec::new(), kind_data: Default::default(), zone: None, source: None, studio: None, surface: None, fitted: None, wall_profile: Vec::new(), wall_curves: Vec::new(), reinforcement_areas: Vec::new(), cast_in: None, void: None, mark: None, facts: Vec::new(), phase: Phased::default(), electric: None, ties: Vec::new(), paint: Vec::new(), tilt: None, loads: None, shape }
     }
 
     /// Where the runs of the building services connect to it, in the frame of its tile: the
