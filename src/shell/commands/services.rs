@@ -40,7 +40,7 @@ impl Studio {
             for by in suite_app::app::kinds::modeller::pressure::RunColour::ALL {
                 let on=app.modeller.run_colours.by==Some(by);
                 list.push(Command::new(by.command(),by.label(l),go(Message::ColourRuns((!on).then_some(by))))
-                    .icon(small("draw.region"),large("draw.region")).mode(on).enabled(loaded));
+                    .icon(small("draw.filled-area"),large("draw.filled-area")).mode(on).enabled(loaded));
             }
         }
     }

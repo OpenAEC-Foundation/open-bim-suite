@@ -22,7 +22,7 @@ fn the_library_shows_its_service_types_by_what_they_carry_and_the_pane_the_picke
     let p = app.theme.palette();
     let l = Language::English;
     let per: Vec<usize> = Carrier::ALL.iter().map(|carrier| app.service_tiles(p, l, &app.library, *carrier).len()).collect();
-    assert_eq!(per, [3, 8, 2, 2, 1]);
+    assert_eq!(per, [3, 11, 2, 2, 2]);
     assert_eq!(app.cover_tiles(p, l, &app.library).len(), app.library.cover_types.len());
     let starter = Library::starter();
     let of = |id: &str| starter.service_type(id).cloned().expect("the type");

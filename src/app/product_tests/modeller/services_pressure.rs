@@ -137,12 +137,12 @@ fn the_way_that_loses_most_is_selected_and_the_runs_show_their_speed() {
     app.select_modelled(n.main);
     let _ = app.update(Message::SelectRoute);
     assert_eq!(selected(&app), near_way);
-    app.select_modelled_all(&[]);
+    app.sel.set(None);
     assert!(app.selected_modelled().is_empty());
     let _ = app.update(Message::SelectRoute);
     assert_eq!(selected(&app), near_way);
 
-    app.select_modelled_all(&[]);
+    app.sel.set(None);
     let look = |app: &App, id: ElementId| {
         let unit = app.explode_index.as_ref().unwrap().element_unit(app.shown_modelled(id).unwrap()).unwrap();
         app.unit_looks.get(unit).copied().unwrap_or([0.0; 4])
