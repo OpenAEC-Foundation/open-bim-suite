@@ -102,13 +102,15 @@ impl TransformKind {
     /// What to click next, `placed` points in.
     pub fn hint(self, l: Language, placed: usize) -> &'static str {
         match (self, placed) {
-            (TransformKind::Copy, 0) => l.text("Kies het basispunt van de kopie", "Pick the base point for the copy"),
+            (TransformKind::Move, 0) => l.text("Klik het beginpunt, of typ de afstand en Enter · X of Y: langs die as · Esc: stoppen", "Click the start point, or type the distance and Enter · X or Y: along that axis · Esc: stop"),
+            (TransformKind::Copy, 0) => l.text("Kies het basispunt van de kopie, of typ de afstand en Enter · X of Y: langs die as", "Pick the base point for the copy, or type the distance and Enter · X or Y: along that axis"),
             (TransformKind::Copy, _) => l.text("Kies het doelpunt van de kopie", "Pick the destination for the copy"),
             (TransformKind::Array, 2..) | (TransformKind::ArrayRadial, 3..) => l.text("Typ het aantal · Tab: tot de tweede of de laatste · Enter of klik: maken · Esc: opnieuw", "Type the number · Tab: to the second or the last · Enter or click: make · Esc: start again"),
-            (TransformKind::Rotate | TransformKind::ArrayRadial, 0) => l.text("Klik het draaipunt · Esc: stoppen", "Click the centre to turn about · Esc: stop"),
+            (TransformKind::Rotate, 0) => l.text("Klik het draaipunt, of typ de hoek om het midden en Enter · Esc: stoppen", "Click the centre to turn about, or type the angle about the middle and Enter · Esc: stop"),
+            (TransformKind::ArrayRadial, 0) => l.text("Klik het draaipunt · Esc: stoppen", "Click the centre to turn about · Esc: stop"),
             (TransformKind::Rotate | TransformKind::ArrayRadial, 1) => l.text("Klik een punt om vanaf te draaien · Esc: opnieuw", "Click a point to turn from · Esc: start again"),
             (TransformKind::Rotate | TransformKind::ArrayRadial, _) => l.text("Klik waar dat punt heen draait · Esc: opnieuw", "Click where that point turns to · Esc: start again"),
-            (TransformKind::Scale, 0) => l.text("Klik het basispunt van de schaling · Esc: stoppen", "Click the base point to scale about · Esc: stop"),
+            (TransformKind::Scale, 0) => l.text("Klik het basispunt van de schaling, of typ de factor om het midden en Enter · X of Y: langs die as · Esc: stoppen", "Click the base point to scale about, or type the factor about the middle and Enter · X or Y: along that axis · Esc: stop"),
             (TransformKind::Scale, 1) => l.text("Klik een punt voor de lengte, of typ de factor en Enter · Esc: opnieuw", "Click a point for the length, or type the factor and Enter · Esc: start again"),
             (TransformKind::Scale, _) => l.text("Klik wat die lengte wordt, of typ de factor en Enter · Esc: opnieuw", "Click what that length becomes, or type the factor and Enter · Esc: start again"),
             (TransformKind::Mirror, 0) => l.text("Klik een punt van de spiegelas · Esc: stoppen", "Click a point of the mirror axis · Esc: stop"),
@@ -147,6 +149,8 @@ pub struct Transform {
     /// The axis a turn is about when that is not the vertical: square to the section shown, or
     /// that of the ring of the gizmo taken.
     pub upright: Option<DVec3>,
+    /// The one axis (a unit vector in plan) a scaling goes along; none for the whole plan.
+    pub along: Option<DVec2>,
     /// It turns the imported object picked.
     pub imported: bool,
     /// It moves the origin of this group, and nothing else.

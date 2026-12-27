@@ -84,7 +84,11 @@ impl KeySet {
             }
             KeySet::Single => {
                 // no pair starts with a letter that has to work at once
-                own(&mut map, &|l| l.len() == 1 && l != "s" || l.len() == 2 && !l.starts_with(['g', 'r', 's', 'x']));
+                let waits = |l: &str| l.len() == 2 && l.starts_with(['g', 'r', 's', 'x']);
+                own(&mut map, &|l| l != "s" && !waits(l));
+                for e in entries.iter().filter(|e| e.place == Place::App) {
+                    map.set(e, e.keys.iter().filter(|k| !matches!(k, Keys::Letters(l) if waits(l))).cloned().collect());
+                }
                 give(&mut map, "model.rotate", vec![letters("r")]);
                 give(&mut map, "model.scale", vec![letters("s")]);
                 give(&mut map, "model.delete", vec![letters("x"), letters("de")]);
@@ -829,8 +833,9 @@ impl Studio {
         };
         let filter = |k: u8, this: Filter, label: &'static str| w::button(look, label, if editor.filter == this { K::Secondary } else { K::Quiet }, D::Compact, None, Some(send(ShortcutsMsg::Show(k))));
         let changed = self.keymap.changed.len();
+        let chosen = KeySet::ALL.into_iter().find(|set| self.keymap == set.keymap(&entries));
         let sets = KeySet::ALL.into_iter().fold(row![w::body(look, l.text("Toetsenset", "Key set"))].spacing(6).align_y(iced::Alignment::Center), |row, set| {
-            let on = self.keymap == set.keymap(&entries);
+            let on = chosen == Some(set);
             row.push(w::button(look, set.label(l), if on { K::Secondary } else { K::Quiet }, D::Compact, None, Some(send(ShortcutsMsg::Set(set)))))
         });
         let mut page = column![
@@ -863,8 +868,11 @@ impl Studio {
                 .align_y(iced::Alignment::Center),
             );
         }
+        // what was just done, else what the set chosen is
         if let Some(notice) = &editor.notice {
             page = page.push(w::body(look, notice.as_str()));
+        } else if let Some(set) = chosen {
+            page = page.push(w::body(look, set.told(l)));
         }
         let mut list = column![].spacing(2);
         let mut shown = 0;

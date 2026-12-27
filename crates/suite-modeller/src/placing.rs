@@ -187,7 +187,11 @@ pub impl App {
             points.push(cursor);
             let map = match crate::typed_length::evaluate(&self.modeller.length_typed).filter(|_| t.kind == crate::transform::TransformKind::Rotate) {
                 Some(degrees) => Some(crate::transform::turn_map(t.upright, base, degrees.to_radians())),
-                None => crate::transform::map_of(t, &points),
+                // a factor typed scales it that much
+                None => match self.scale_typed().filter(|_| t.kind == crate::transform::TransformKind::Scale) {
+                    Some(factor) => Some(crate::transform::Map::Scale { about: base.truncate(), factor, along: t.along }),
+                    None => crate::transform::map_of(t, &points),
+                },
             };
             // (an origin moves alone: the group stays where it is)
             let mut faces: Faces = map.filter(|_| t.origin.is_none()).map(|map| self.grids_slide(t, &map)).map(|map| {

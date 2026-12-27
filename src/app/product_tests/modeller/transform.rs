@@ -239,6 +239,96 @@ fn scale_makes_a_wall_longer_about_its_base_point_by_clicks_or_a_typed_factor() 
 }
 
 #[test]
+fn a_scaling_goes_along_one_axis_and_keeps_its_openings_with_the_wall() {
+    let (mut app, id) = a_wall();
+    let wall = |a: DVec2, b: DVec2| Shape::Planar(PlanarDef { form: PlanarForm::Wall { start: a, end: b, base: 0.0, height: 2.6 }, thickness: 0.1, openings: vec![Opening { along: 2.0, width: 1.0, sill: 0.0, height: 2.0, framing: None }], build_up: None });
+    let map = |along| Map::Scale { about: DVec2::ZERO, factor: 2.0, along };
+    let opening = |shape: &Shape, map: Map| match transformed(shape, &map) {
+        Some(Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, end, .. }, openings, .. })) => (start, end, openings[0].along, openings[0].width),
+        _ => panic!("a wall"),
+    };
+    // a wall along x is twice as long; one square to that axis only goes along with its place
+    let (a, b, at, width) = opening(&wall(DVec2::new(1.0, 1.0), DVec2::new(5.0, 1.0)), map(Some(DVec2::X)));
+    assert!(near(a, [2.0, 1.0]) && near(b, [10.0, 1.0]) && (at - 4.5).abs() < 1e-9 && width == 1.0, "{a} {b} {at}");
+    let (a, b, at, _) = opening(&wall(DVec2::new(1.0, 1.0), DVec2::new(1.0, 5.0)), map(Some(DVec2::X)));
+    assert!(near(a, [2.0, 1.0]) && near(b, [2.0, 5.0]) && (at - 2.0).abs() < 1e-9, "{a} {b} {at}");
+    // the section of a column stands as it did
+    let column = Shape::Linear(LinearDef { start: DVec3::new(1.0, 1.0, 0.0), end: DVec3::new(1.0, 1.0, 3.0), profile: bim_core::ProfileDef::Rectangle { width: 0.3, height: 0.2 }, roll: 0.5, role: bim_core::LinearRole::Column });
+    let Some(Shape::Linear(l)) = transformed(&column, &map(Some(DVec2::X))) else { panic!("a column") };
+    assert!(l.roll == 0.5 && (l.start - DVec3::new(2.0, 1.0, 0.0)).length() < 1e-9);
+    // by clicks: with X typed only how far they are along x counts; the same key lets it go
+    let _ = app.update(Message::Transform(TransformKind::Scale));
+    for (key, along) in [('y', Some(DVec2::Y)), ('y', None), ('x', Some(DVec2::X))] {
+        let _ = app.update(Message::ToolAxis(key));
+        assert_eq!(app.modeller.transform.as_ref().unwrap().along, along);
+    }
+    click(&mut app, 0.0, 0.0);
+    click(&mut app, 10.0, 5.0);
+    click(&mut app, 15.0, 20.0);
+    assert!(near(ends(&app, id).0, [0.0, 0.0]) && near(ends(&app, id).1, [6.0, 0.0]), "{}", ends(&app, id).1);
+}
+
+#[test]
+fn a_number_typed_before_the_base_point_counts_from_the_middle_of_what_is_selected() {
+    let (mut app, id) = a_wall();
+    let lies = |app: &App, a: [f64; 2], b: [f64; 2], what: &str| {
+        let now = ends(app, id);
+        assert!(near(now.0, a) && near(now.1, b), "{what}: {} {}", now.0, now.1);
+    };
+    let begin = |app: &mut App, kind: TransformKind| {
+        let _ = app.update(Message::Escape);
+        let _ = app.update(Message::Escape);
+        app.select_modelled(id);
+        let _ = app.update(Message::Transform(kind));
+        assert!(app.tool_drawing() && app.modeller.transform.as_ref().is_some_and(|t| t.points.is_empty()));
+    };
+    let axis = |app: &mut App, c: char| { let _ = app.update(Message::ToolAxis(c)); };
+    // a quarter turn about its middle, in one step
+    begin(&mut app, TransformKind::Rotate);
+    enter(&mut app, "90");
+    lies(&app, [2.0, -2.0], [2.0, 2.0], "turned");
+    let _ = app.update(Message::Undo);
+    lies(&app, [0.0, 0.0], [4.0, 0.0], "one step back");
+    // twice as long about its middle; along y it stays as long as it is
+    begin(&mut app, TransformKind::Scale);
+    axis(&mut app, 'x');
+    enter(&mut app, "2");
+    lies(&app, [-2.0, 0.0], [6.0, 0.0], "scaled");
+    let _ = app.update(Message::Undo);
+    begin(&mut app, TransformKind::Scale);
+    axis(&mut app, 'y');
+    enter(&mut app, "2");
+    lies(&app, [0.0, 0.0], [4.0, 0.0], "scaled along y");
+    // a click makes what is typed too, wherever it is
+    begin(&mut app, TransformKind::Scale);
+    let _ = app.update(Message::ToolDigit('3'));
+    assert_eq!(app.tool_readout().as_deref(), Some("× 3"));
+    click(&mut app, 9.0, 9.0);
+    assert!(app.modeller.transform.is_none());
+    lies(&app, [-4.0, 0.0], [8.0, 0.0], "scaled by a click");
+    let _ = app.update(Message::Undo);
+    // half a metre up: the axis typed says the way, a minus the other way
+    begin(&mut app, TransformKind::Move);
+    axis(&mut app, 'y');
+    enter(&mut app, "500");
+    lies(&app, [0.0, 0.5], [4.0, 0.5], "moved");
+    begin(&mut app, TransformKind::Move);
+    axis(&mut app, 'y');
+    enter(&mut app, "-500");
+    lies(&app, [0.0, 0.0], [4.0, 0.0], "and back");
+    // a copy three metres on
+    begin(&mut app, TransformKind::Copy);
+    axis(&mut app, 'y');
+    enter(&mut app, "3000");
+    let walls = walls_of(&app);
+    assert!(walls.len() == 2 && near(walls[1].0, [0.0, 3.0]) && near(walls[1].1, [4.0, 3.0]), "{walls:?}");
+    // what says nothing of a number leaves the base point to be clicked
+    begin(&mut app, TransformKind::Scale);
+    assert!(!app.tool_digit('-') && !app.tool_digit('<') && !app.tool_tab());
+    assert!(app.modeller.transform.as_ref().is_some_and(|t| t.points.is_empty()) && app.modeller.length_typed.is_empty());
+}
+
+#[test]
 fn split_cuts_a_wall_in_two_where_it_is_clicked_and_a_drawn_line_too() {
     let (mut app, id) = a_wall();
     let _ = app.update(Message::SplitTool);

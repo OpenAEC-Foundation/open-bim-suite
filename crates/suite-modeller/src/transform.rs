@@ -30,8 +30,8 @@ pub enum Map {
     Turn { about: DVec2, angle: f64 },
     /// Mirrored in the line through `on` along the unit vector `along`.
     Flip { on: DVec2, along: DVec2 },
-    /// `factor` times as far from `about`.
-    Scale { about: DVec2, factor: f64 },
+    /// `factor` times as far from `about`: every way, or only along the unit vector `along`.
+    Scale { about: DVec2, factor: f64, along: Option<DVec2> },
     /// Turned `angle` radians about the line through `about` along the unit vector `axis`, which
     /// is not the vertical. A linear element runs that way then, any other is tilted: see
     /// [`tipped`].
@@ -55,6 +55,11 @@ pub(crate) fn plane_of(axis: DVec3) -> (DVec3, DVec3) {
 
 /// The map the points of `t` make, `points` clicked (see [`Map::of`]).
 pub(crate) fn map_of(t: &Transform, points: &[DVec3]) -> Option<Map> {
+    if let (Some(along), TransformKind::Scale, [about, from, to]) = (t.along, t.kind, points) {
+        // only how far the points are along the axis counts
+        let far = |p: &DVec3| (*p - *about).truncate().dot(along).abs();
+        return (far(from) > 1e-9 && far(to) > 1e-9).then(|| Map::Scale { about: about.truncate(), factor: far(to) / far(from), along: Some(along) });
+    }
     let (Some(axis), TransformKind::Rotate) = (t.upright, t.kind) else { return Map::of(t.kind, points) };
     let [about, from, to] = points else { return None };
     let (u, v) = plane_of(axis);
@@ -80,7 +85,7 @@ impl Map {
             }
             (TransformKind::Scale, [about, from, to]) => {
                 let (was, becomes) = (from.truncate().distance(about.truncate()), to.truncate().distance(about.truncate()));
-                (was > 1e-9 && becomes > 1e-9).then(|| Map::Scale { about: about.truncate(), factor: becomes / was })
+                (was > 1e-9 && becomes > 1e-9).then(|| Map::Scale { about: about.truncate(), factor: becomes / was, along: None })
             }
             (TransformKind::Mirror, [a, b]) => (b.truncate() - a.truncate()).try_normalize().map(|along| Map::Flip { on: a.truncate(), along }),
             _ => None,
@@ -109,7 +114,8 @@ impl Map {
                 let v = p - on;
                 on + along * (2.0 * v.dot(along)) - v
             }
-            Map::Scale { about, factor } => about + (p - about) * factor,
+            Map::Scale { about, factor, along: None } => about + (p - about) * factor,
+            Map::Scale { about, factor, along: Some(along) } => p + along * ((p - about).dot(along) * (factor - 1.0)),
             // (what lies in plan is not turned out of it: see [`transformed`])
             Map::Spin { .. } => p,
         }
@@ -150,10 +156,12 @@ impl Map {
 /// counted from the other end.
 fn run(map: &Map, start: DVec2, end: DVec2, openings: &mut [Opening]) -> (DVec2, DVec2) {
     let (a, b) = (map.plan(start), map.plan(end));
-    // scaled, an opening keeps its width and its middle goes along with the wall
-    if let Map::Scale { factor, .. } = map {
+    // scaled, an opening keeps its width and its middle goes along with the wall (which grows
+    // less than the factor when it runs askew to the one axis it is scaled along)
+    if let (Map::Scale { .. }, true) = (map, start.distance(end) > 1e-9) {
+        let longer = a.distance(b) / start.distance(end);
         for o in openings.iter_mut() {
-            o.along = ((o.along + o.width / 2.0) * factor - o.width / 2.0).max(0.0);
+            o.along = ((o.along + o.width / 2.0) * longer - o.width / 2.0).max(0.0);
         }
     }
     if !map.flips() {
@@ -256,7 +264,8 @@ pub fn transformed(shape: &Shape, map: &Map) -> Option<Shape> {
                 std::mem::swap(&mut l.start, &mut l.end);
             } else if map.flips() && !upright {
                 l.roll = -l.roll;
-            } else if !matches!(map, Map::Shift(_)) {
+            } else if !matches!(map, Map::Shift(_) | Map::Scale { .. }) {
+                // (scaled, its section stays and stands about its axis as it did)
                 l.roll = rolled(&was, l, map).map_or(was.roll, |r| if (r - was.roll).abs() < 1e-12 { was.roll } else { r });
             }
         }
@@ -459,7 +468,7 @@ pub impl App {
         } else {
             Vec::new()
         };
-        self.modeller.transform = Some(Transform { kind, elements, grids, line: None, plane: None, points: Vec::new(), drawn, copy_component, copy_faces, mark, upright, imported, origin: None });
+        self.modeller.transform = Some(Transform { kind, elements, grids, line: None, plane: None, points: Vec::new(), drawn, copy_component, copy_faces, mark, upright, along: None, imported, origin: None });
     }
 
     /// The line or shape picked on the floor plan shown, to move, copy, turn or mirror: the plan
@@ -642,8 +651,11 @@ pub impl App {
             self.snapped(p, x, y, width, height)
         };
         // F3 switched every snap off for this click only, and X or Y held it to an axis until it
+        // (typed before the base point it holds what goes from there)
         self.modeller.snaps_off_once = false;
-        self.modeller.axis_hold = None;
+        if self.modeller.transform.as_ref().is_none_or(|t| !t.points.is_empty()) {
+            self.modeller.axis_hold = None;
+        }
         if self.modeller.transform.as_ref().is_some_and(|t| t.kind == TransformKind::Align) {
             return self.align_click(p, x, y, width, height);
         }
@@ -663,7 +675,10 @@ pub impl App {
                 t.copy_faces = copy_faces;
             }
         }
-        // a distance or an angle typed is what the preview shows, and what a click makes
+        // a distance, an angle or a factor typed is what the preview shows, and what a click makes
+        if self.scale_typing() && self.scale_typed().is_some() {
+            return self.scale_by_typed();
+        }
         if !self.modeller.length_typed.is_empty() && self.transform_typing().is_some() {
             self.modeller.cursor = Some(p);
             if self.transform_typed() && self.modeller.length_typed.is_empty() {
@@ -773,6 +788,43 @@ pub impl App {
         self.modeller.transform.as_ref().is_some_and(|t| t.kind.arrays() && t.points.len() >= t.kind.clicks())
     }
 
+    /// Whether what is typed now goes about or from the middle of what a move, a copy, a rotation
+    /// or a scaling takes: its first point is not clicked.
+    fn types_from_middle(&self) -> bool {
+        use TransformKind::*;
+        self.modeller.transform.as_ref().is_some_and(|t| t.points.is_empty() && matches!(t.kind, Move | Copy | Rotate | Scale) && !t.copy_faces.is_empty()) && !self.grid_copying()
+    }
+
+    /// The first character of a distance, an angle or a factor typed before the first point is
+    /// clicked: the middle of what is taken is that point (the origin of the group selected, when
+    /// it has one).
+    fn type_from_middle(&mut self) {
+        if !self.types_from_middle() {
+            return;
+        }
+        let Some(t) = self.modeller.transform.as_ref() else { return };
+        let model = &self.modeller.model;
+        let own = self.selected_group().and_then(|id| model.group(id)).and_then(|g| g.origin);
+        let (mut lo, mut hi) = (DVec3::MAX, DVec3::MIN);
+        let mut reach = |p: DVec3| (lo, hi) = (lo.min(p), hi.max(p));
+        for id in &t.elements {
+            for part in model.evaluate(*id).unwrap_or_default() {
+                let origin = model.grid.origin(part.tile);
+                part.solid.positions.iter().for_each(|p| reach(origin + *p));
+            }
+        }
+        // what is no modelled element, by the lines it is shown with
+        if t.elements.is_empty() {
+            t.copy_faces.iter().flatten().flatten().for_each(|p| reach(p.as_dvec3()));
+        }
+        // (to a micrometre: a middle is not a hair off)
+        let Some(at) = own.or_else(|| (lo.x <= hi.x).then(|| ((lo + hi) / 2.0 * 1e6).round() / 1e6)) else { return };
+        if let Some(t) = self.modeller.transform.as_mut() {
+            t.points.push(at);
+        }
+        self.modeller.cursor.get_or_insert(at);
+    }
+
     /// A scaling with its base point in: a factor can be typed for it in place of its two other
     /// points.
     fn scale_typing(&self) -> bool {
@@ -794,7 +846,7 @@ pub impl App {
         let Some(about) = done.points.first().map(|p| p.truncate()) else { return };
         self.modeller.cursor = None;
         self.modeller.snap_mark = None;
-        let map = Map::Scale { about, factor };
+        let map = Map::Scale { about, factor, along: done.along };
         if let Some((view, run)) = done.drawn.clone() {
             self.map_drawn(&view, run, false, &map);
         } else {
