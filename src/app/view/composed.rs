@@ -385,7 +385,7 @@ pub impl App {
             }
             // its rooms or areas filled by a parameter, with a legend
             let scheme = self.document.colour_scheme(&path);
-            let of = scheme.as_ref().map_or(crate::drawing::colour_fill::Of::Rooms, |s| s.of);
+            let of = self.colours_what(&path);
             let keys = self.colour_scheme_keys(of);
             if scheme.is_some() || !keys.is_empty() {
                 let mut by: Vec<Choice> = vec![Choice { key: String::new(), label: l.text("Geen", "None").to_string() }];

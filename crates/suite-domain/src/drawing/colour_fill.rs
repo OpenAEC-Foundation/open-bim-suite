@@ -201,17 +201,22 @@ pub fn colour(model: &Model, scheme: &Scheme, z: f32) -> Coloured {
     values.dedup();
     let color_of = |value: &str| scheme.colours.get(value).copied().unwrap_or(PALETTE[values.iter().position(|v| v == value).unwrap_or(0) % PALETTE.len()]);
     let mut rows: Vec<Row> = values.iter().map(|v| Row { value: v.clone(), color: color_of(v), area: 0.0, count: 0 }).collect();
-    let mut fills = Vec::new();
+    let mut fills: Vec<(f64, Fill)> = Vec::new();
     for face in faces {
         let Some(id) = face.element.filter(|id| ids.contains(id)) else { continue };
         let value = &value_of_id[&id];
+        let size = area(&face.loops);
         if let Some(row) = rows.iter_mut().find(|r| &r.value == value) {
-            row.area += area(&face.loops);
+            row.area += size;
             row.count += 1;
         }
         let loops = face.loops.iter().map(|l| l.iter().map(|p| [f64::from(p[0]), f64::from(p[1])]).collect()).collect();
-        fills.push(Fill { loops, color: color_of(value) });
+        fills.push((size, Fill { loops, color: color_of(value) }));
     }
+    // an area lies in a larger one (the rentable in the gross): the larger is filled first, or it
+    // would cover the other
+    fills.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let fills = fills.into_iter().map(|(_, fill)| fill).collect();
     // a value no element has at this height is no row
     rows.retain(|r| r.count > 0);
     Coloured { fills, rows }
@@ -309,6 +314,15 @@ mod tests {
         assert!((areas.rows[0].area - 30.0).abs() < 1e-3);
         assert_eq!(colour(&model, &by("Name"), 1.2).rows[0].value, "Kitchen");
         assert_eq!(keys(&model, Of::Rooms), ["Department", "Name"]);
+    }
+
+    #[test]
+    fn an_area_within_another_is_filled_over_it() {
+        let zones = layer("Spaces: Zones", "IfcSpatialZone", &[(7, [1.0, 1.0, 0.0], [3.0, 3.0, 2.6], "Rentable"), (8, [0.0, 0.0, 0.0], [6.0, 5.0, 2.6], "Gross")]);
+        let model = Model::new(PathBuf::from("zones.ifc"), "IFC", vec![zones]);
+        let coloured = colour(&model, &Scheme::new(Of::Areas, "Name"), 1.2);
+        let colour_of = |value: &str| coloured.rows.iter().find(|r| r.value == value).unwrap().color;
+        assert_eq!(coloured.fills.iter().map(|f| f.color).collect::<Vec<_>>(), [colour_of("Gross"), colour_of("Rentable")], "the larger first");
     }
 
     #[test]

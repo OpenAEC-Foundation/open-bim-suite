@@ -127,6 +127,11 @@ pub mod tests {
     /// The room of the layers tests with three spaces (a hall and two kitchens, 2.6 m high) on a
     /// layer of their own, and a spatial zone over all of it.
     fn model_with_spaces() -> Arc<crate::model::Model> {
+        model_with(true)
+    }
+
+    /// The same, with the three rooms or with the zone alone.
+    fn model_with(rooms: bool) -> Arc<crate::model::Model> {
         use crate::model::{Layer, Model};
         let mut layers = crate::app::core_tests::layers::tests::room().layers.clone();
         let boxes = |name: &str, class: &str, boxes: &[(u64, [f32; 3], [f32; 3], &str)]| {
@@ -147,7 +152,9 @@ pub mod tests {
             }
             layer
         };
-        layers.push(boxes("Spaces: 00", "IfcSpace", &[(31, [0.0, 0.0, 0.0], [5.0, 5.0, 2.6], "Kitchen"), (32, [5.0, 0.0, 0.0], [8.0, 2.5, 2.6], "Hall"), (33, [5.0, 2.5, 0.0], [8.0, 5.0, 2.6], "Kitchen")]));
+        if rooms {
+            layers.push(boxes("Spaces: 00", "IfcSpace", &[(31, [0.0, 0.0, 0.0], [5.0, 5.0, 2.6], "Kitchen"), (32, [5.0, 0.0, 0.0], [8.0, 2.5, 2.6], "Hall"), (33, [5.0, 2.5, 0.0], [8.0, 5.0, 2.6], "Kitchen")]));
+        }
         layers.push(boxes("Spaces: zones", "IfcSpatialZone", &[(41, [0.0, 0.0, 0.0], [8.0, 5.0, 2.6], "Gross")]));
         let mut model = Model::new(std::path::PathBuf::from("rooms.ifc"), "IFC", layers.iter().cloned().collect());
         model.project.levels = vec![("00".into(), 0.0), ("01".into(), 3.0)];
@@ -194,6 +201,24 @@ pub mod tests {
         type_in(&mut app, ViewField::ColourScheme, "");
         assert!(app.document.view_fills(&plan).next().is_none() && app.document.view_tags(&plan).is_empty());
         assert!(!serde_json::to_string(&app.document.ifcx_drawing_nodes()).unwrap().contains("colourScheme"));
+    }
+
+    #[test]
+    fn a_model_with_areas_and_no_rooms_has_its_area_plan_coloured() {
+        let mut app = App::default();
+        app.set_model(model_with(false));
+        let level = Arc::<str>::from(app.document.levels()[0].path.as_str());
+        let _ = app.update(Message::NewPlan(level));
+        let plan = app.document.plans()[0].path.clone();
+        app.cut_view(&plan);
+        assert!(shows(&app, "Colour scheme"), "the parameters of the areas are offered");
+        type_in(&mut app, ViewField::ColourScheme, "Name");
+        assert_eq!(app.view_field_text(&plan, ViewField::ColourSchemeOf), "areas");
+        assert_eq!(app.document.view_fills(&plan).count(), 1 + 1, "the area and its swatch");
+        assert!(app.document.view_tags(&plan).iter().any(|n| n.text.starts_with("Gross")));
+        // one step back, no colours
+        let _ = app.update(Message::Undo);
+        assert!(app.document.colour_scheme(&plan).is_none() && app.document.view_fills(&plan).next().is_none());
     }
 
     #[test]
