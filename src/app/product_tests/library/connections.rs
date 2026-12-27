@@ -157,10 +157,11 @@ fn a_join_takes_its_type_from_the_library() {
 fn the_joins_of_a_type_follow_it_in_one_step_and_one_with_sizes_of_its_own_does_not() {
     let mut app = App::default();
     app.new_model("Level 0");
-    let steel = |a: DVec3, b: DVec3| Shape::Linear(LinearDef { role: Default::default(), start: a, end: b, profile: ProfileDef::steel("HEA 300").expect("a profile of the library"), roll: 0.0 });
-    let column = app.add_element("Column", None, steel(DVec3::ZERO, DVec3::new(0.0, 0.0, 9.0))).unwrap();
+    // (high enough for the three bolts of the type)
+    let member = |a: DVec3, b: DVec3| Shape::Linear(LinearDef { role: Default::default(), start: a, end: b, profile: ProfileDef::Rectangle { width: 0.3, height: 0.3 }, roll: 0.0 });
+    let column = app.add_element("Column", None, member(DVec3::ZERO, DVec3::new(0.0, 0.0, 9.0))).unwrap();
     let joints = [2.0, 5.0, 8.0].map(|z| {
-        let beam = app.add_element("Beam", None, steel(DVec3::new(0.0, 0.0, z), DVec3::new(0.0, 4.0, z))).unwrap();
+        let beam = app.add_element("Beam", None, member(DVec3::new(0.0, 0.0, z), DVec3::new(4.0, 0.0, z))).unwrap();
         let made = app.modeller.model.connections_of(beam).map(|e| e.id).next();
         made.unwrap_or_else(|| app.add_element("Joint", None, Shape::Connection(ConnectionDef::new(ConnectionKind::Butt, column, beam))).unwrap())
     });

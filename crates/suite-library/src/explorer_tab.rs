@@ -447,7 +447,7 @@ pub(crate) fn object_levels<'a>(p: Palette, l: Language, lib: &Library, o: &bim_
             canvas_widget(Elevation { rects, size, line: p.text }).width(Fill).height(110).into()
         };
         let about = format!("{} {}", o.data_at(detail, &lib.materials, lang(l)).len(), l.text("gegevens", "data"));
-        levels = levels.push(column![text(detail.name()).size(11).color(p.text), look, small(about, p)].spacing(2).width(Fill));
+        levels = levels.push(column![text(detail.name()).size(p.look.text.label).color(p.text), look, small(about, p)].spacing(2).width(Fill));
     }
     column![small(l.text("Detailniveaus", "Levels of detail").to_string(), p), levels, data_per_level(p, l, o.data(&lib.materials, lang(l)))].spacing(3).into()
 }

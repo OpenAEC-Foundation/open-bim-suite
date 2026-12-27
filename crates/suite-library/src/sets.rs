@@ -104,7 +104,7 @@ pub impl App {
         }
         pane = pane.push(act(l.text("+ Eigenschappenset", "+ Property set"), SetsMessage::AddSet(item.clone())));
         if let Some(why) = &view.refused {
-            pane = pane.push(text(format!("{} ({why})", l.text("Niet overgenomen.", "Not taken."))).size(11).color(p.accent).wrapping(Wrapping::Word));
+            pane = pane.push(text(format!("{} ({why})", l.text("Niet overgenomen.", "Not taken."))).size(look.text.label).color(p.accent).wrapping(Wrapping::Word));
         }
         container(pane).padding(8).into()
     }

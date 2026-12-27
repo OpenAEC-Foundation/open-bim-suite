@@ -477,7 +477,7 @@ pub impl App {
             let named = view.draft.as_ref().filter(|(field, _)| *field == Field::CoverName).map_or_else(|| cover.names.as_ref().map(|names| names.get(lang).to_string()).unwrap_or_default(), |(_, typed)| typed.clone());
             // (left empty, the name the rule makes of its material and its thickness)
             let by_rule = bim_library::service::CoverType { names: None, ..cover.clone() }.name(&library.materials, lang);
-            let naming = a11y::named(text_input(&by_rule, &named).on_input(|typed| ServiceMessage::Typed(Field::CoverName, typed)).size(12).padding([2, 6]), Aria::TextField, name);
+            let naming = openaec_ui::design::widgets::text_field_named(p.look, name, &by_rule, &named, Some(|typed| ServiceMessage::Typed(Field::CoverName, typed)), None, openaec_ui::design::widgets::Density::Compact, None);
             pane = pane.push(row![label(name.to_string()), container(naming).width(Length::FillPortion(3))].spacing(8).align_y(Center));
             let value = view.draft.as_ref().filter(|(field, _)| *field == Field::Cover).map_or_else(|| bim_library::millimetres(cover.thickness, Lang::En), |(_, typed)| typed.clone());
             let input = a11y::named(text_input("", &value).on_input(|typed| ServiceMessage::Typed(Field::Cover, typed)).size(12).padding([2, 6]), Aria::TextField, thickness);
