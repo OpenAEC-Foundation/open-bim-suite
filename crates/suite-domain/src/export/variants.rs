@@ -41,6 +41,7 @@ fn header(id: &str) -> Value {
         "id": id,
         "ifcxVersion": "ifcx_alpha",
         "dataVersion": "1.0.0",
+        "openaecSchema": bim_library::schema::RELEASE,
         "author": format!("Open BIM Suite {}", env!("CARGO_PKG_VERSION")),
         "timestamp": super::ifcx::timestamp(),
     })

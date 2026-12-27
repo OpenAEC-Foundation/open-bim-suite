@@ -206,7 +206,7 @@ impl Project {
         let project = serde_json::to_value(self).unwrap_or_default();
         let file = serde_json::json!({
             "data": [{ "path": crate::document::uuid("openaec/project"), "attributes": { MARK: project } }],
-            "header": { "id": "", "ifcxVersion": "ifcx_alpha", "dataVersion": "1.0.0", "author": "Open BIM Suite", "timestamp": "" },
+            "header": { "id": "", "ifcxVersion": "ifcx_alpha", "dataVersion": "1.0.0", "openaecSchema": bim_library::schema::RELEASE, "author": "Open BIM Suite", "timestamp": "" },
             "imports": [bim_library::schema::import()],
             "schemas": {},
         });

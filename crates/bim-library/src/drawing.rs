@@ -584,7 +584,7 @@ pub fn nodes(standard: &Standard) -> Vec<Value> {
 /// A file of drawing standards alone, as [`crate::ifcx::file`] is of a library.
 pub fn file(standards: &[Standard], id: &str, author: &str, timestamp: &str) -> Value {
     json!({
-        "header": {"id": id, "ifcxVersion": "ifcx_alpha", "dataVersion": "1.0.0", "author": author, "timestamp": timestamp},
+        "header": {"id": id, "ifcxVersion": "ifcx_alpha", "dataVersion": "1.0.0", "openaecSchema": crate::schema::RELEASE, "author": author, "timestamp": timestamp},
         "imports": [crate::schema::import()],
         "schemas": {},
         "data": standards.iter().flat_map(nodes).collect::<Vec<_>>(),

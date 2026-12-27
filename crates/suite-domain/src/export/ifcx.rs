@@ -1083,6 +1083,8 @@ pub(super) fn graph(model: &Model, document: &Document, file_name: &str, stable:
             "profile": "openaec.studio/1",
             "ifcxVersion": "ifcx_alpha",
             "dataVersion": "1.0.0",
+            // (some programs look for it in the header alone, others among the imports)
+            "openaecSchema": bim_library::schema::RELEASE,
             "author": format!("Open BIM Suite {}", env!("CARGO_PKG_VERSION")),
             "timestamp": timestamp(),
         },
@@ -1711,6 +1713,16 @@ mod tests {
         let hidden = hidden_in(&back, &json!({"hidden": [path]}));
         assert_eq!(hidden.len(), 1);
         assert!(hidden.contains(&UnitKey::Element(back.element_key(a))));
+    }
+
+    #[test]
+    fn a_file_names_the_release_of_the_schema_in_its_header_too() {
+        let model = house();
+        let file = write_value(&model, &Document::from_model(&model), "house.ifcx", false);
+        assert_eq!(file["header"]["openaecSchema"], bim_library::schema::RELEASE);
+        assert_eq!(super::super::variants::variant_layer("house.ifcx", "B", &[])["header"]["openaecSchema"], bim_library::schema::RELEASE);
+        // both say the same, so there is nothing to note
+        assert!(!reopen(serde_json::to_vec(&file).unwrap()).project.info.iter().any(|(key, _)| key == crate::loaders::ifcx::ROW));
     }
 
     #[test]
