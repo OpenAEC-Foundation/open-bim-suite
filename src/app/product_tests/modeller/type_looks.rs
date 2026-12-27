@@ -217,7 +217,8 @@ fn the_piles_of_a_structural_plan_are_marks_or_what_they_are() {
     app.settle_modelled();
     let cut = |app: &mut App| {
         let job = app.cut_job(&plan).unwrap();
-        job.model.layers.iter().zip(&job.layers).any(|(layer, on)| layer.name == "IfcPile" && *on)
+        let there = job.model.layers.iter().zip(&job.layers).any(|(layer, on)| layer.name == "IfcPile" && *on);
+        there
     };
     let marks = app.document.view_symbols(&plan).len();
     assert!(marks > 0 && !cut(&mut app), "marks, and not the piles themselves");
