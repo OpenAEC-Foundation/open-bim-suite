@@ -102,7 +102,7 @@ impl TransformKind {
     /// What to click next, `placed` points in.
     pub fn hint(self, l: Language, placed: usize) -> &'static str {
         match (self, placed) {
-            (TransformKind::Move, 0) => l.text("Klik het beginpunt, of typ de afstand en Enter · X of Y: langs die as · Esc: stoppen", "Click the start point, or type the distance and Enter · X or Y: along that axis · Esc: stop"),
+            (TransformKind::Move, 0) => l.text("Klik het beginpunt · X of Y: langs die as · Esc: stoppen", "Click the start point · X or Y: along that axis · Esc: stop"),
             (TransformKind::Copy, 0) => l.text("Kies het basispunt van de kopie, of typ de afstand en Enter · X of Y: langs die as", "Pick the base point for the copy, or type the distance and Enter · X or Y: along that axis"),
             (TransformKind::Copy, _) => l.text("Kies het doelpunt van de kopie", "Pick the destination for the copy"),
             (TransformKind::Array, 2..) | (TransformKind::ArrayRadial, 3..) => l.text("Typ het aantal · Tab: tot de tweede of de laatste · Enter of klik: maken · Esc: opnieuw", "Type the number · Tab: to the second or the last · Enter or click: make · Esc: start again"),

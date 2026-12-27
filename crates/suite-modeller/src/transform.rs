@@ -788,8 +788,9 @@ pub impl App {
         self.modeller.transform.as_ref().is_some_and(|t| t.kind.arrays() && t.points.len() >= t.kind.clicks())
     }
 
-    /// Whether what is typed now goes about or from the middle of what a move, a copy, a rotation
-    /// or a scaling takes: its first point is not clicked.
+    /// Whether a move, a copy, a rotation or a scaling of something selected still wants its first
+    /// point: the axis can be typed already, and but for a move the number too, which goes about or
+    /// from the middle of what is selected.
     fn types_from_middle(&self) -> bool {
         use TransformKind::*;
         self.modeller.transform.as_ref().is_some_and(|t| t.points.is_empty() && matches!(t.kind, Move | Copy | Rotate | Scale) && !t.copy_faces.is_empty()) && !self.grid_copying()
