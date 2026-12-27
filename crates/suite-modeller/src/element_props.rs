@@ -939,8 +939,12 @@ pub impl App {
         }
     }
 
-    fn change_element(&mut self, changed: Element) {
+    fn change_element(&mut self, mut changed: Element) {
         let id = changed.id;
+        // a join that gets sizes of its own is no longer of the type it was given
+        if let (Shape::Connection(now), Some(Shape::Connection(before))) = (&mut changed.shape, self.modeller.model.get(id).map(|e| &e.shape)) {
+            crate::app::joined::let_go(&self.library, &self.modeller.model, before, now);
+        }
         match self.modeller.model.edit_connected(vec![changed], &[]) {
             Ok(ids) => {
                 self.joins_follow(&ids);

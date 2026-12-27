@@ -9,23 +9,25 @@ small utility building still misses. Written for issue 307. The numbers are coun
 
 | | General library | Dutch library |
 |---|---|---|
-| Materials | 93 | 132 |
+| Materials | 93 | 139 |
 | Wall build-ups | 21 | 63 |
 | Floor build-ups | 13 | 48 |
-| Roof build-ups | 4 | 7 |
-| Ceiling build-ups | 2 | 0 |
+| Roof build-ups | 4 | 12 |
+| Ceiling build-ups | 2 | 6 |
 | Columns | 11 | 24 |
 | Beams | 12 | 42 |
 | Piles | 0 | 2 |
 | Members, mullions, skirting boards | 2 | 0 |
 | System types (frames, stud walls, curtain walls, ceilings) | 38 | 0 |
-| Object types (doors, windows, fittings, terminals) | 21 | 0 |
-| Connection types | 25 | 0 |
+| Object types (doors, windows, stairs, fittings, terminals) | 21 | 35 |
+| Connection types | 62 | 0 |
 | Service types and their covers | 10 and 12 | 0 |
 | 2D components of Ocondat | 0 | 1,307 (1,178 with their drawing) |
 
-The Dutch library is the INB template's types, the types of Project Ocondat and the usual
-layered build-ups, with their own names. The general library is the suite's own start.
+The Dutch library is the INB template's types, the types of Project Ocondat, and the usual
+layered build-ups, doors, windows and stairs (`bim_library::dutch`). These last are the suite's own
+examples in sizes that are commonly made, of no maker: a start to change, not a specification. The
+general library is the suite's own start.
 
 ## What a delivery still lacks (BIM basis ILS)
 
@@ -47,13 +49,13 @@ door, a window, a stair and a railing takes whether it is external and its fire 
 
 ## What a Dutch house and a small utility building still miss
 
-- **Ceilings** in the Dutch library: none (the general library has two).
-- **Roofs**: seven build-ups (warm flat roofs and one pitched roof); the tiles and battens of a
-  pitched roof are not among their layers, and there is no green roof.
-- **Doors, windows and frames**: the general library has object types and frame systems; the
-  Dutch library has none of its own (no usual Dutch door heights and frame sections).
-- **Stairs**: object types have a group for them in the general library; the Dutch library has
-  none of its own, and a stair is an object of a size, not a stair worked out to its steps.
+- **Ceilings**: a suspended ceiling of tiles in a grid is a system type of the general library;
+  the Dutch library has boards on battens and between profiles.
+- **Roofs**: the battens of a tiled roof are the room they take, not battens with their distances.
+- **Doors, windows and frames**: a door and a window are of a size over their frame; a frame of
+  several parts with sections of its own is a frame system of the general library.
+- **Stairs**: a type gives the width of a stair and says its risers; the stair in the model has its
+  own number of them.
 - **Timber profiles**: the usual Dutch sawn sizes are among the linear types of Ocondat; rafters,
   purlins and battens as members with their roles are not.
 - **Codes of four digits and fire ratings**: on nothing yet. They are an office's to give; a rule

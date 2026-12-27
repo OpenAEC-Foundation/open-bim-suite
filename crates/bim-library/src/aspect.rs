@@ -2,7 +2,8 @@
 //! source and a date.
 //!
 //! An aspect ([`Aspect`]) belongs to one item, named by the path of its node, and is of one
-//! kind ([`Kind`]): costs, environmental data, physics, planning, maintenance, the maker's data.
+//! kind ([`Kind`]): costs, environmental data, physics, planning, maintenance, the maker's data,
+//! property sets of its own.
 //! An item has at most one aspect of a kind. Its properties are free (a name and a JSON value),
 //! so a kind can be filled in without the library changing its shape; a kind with a shape of
 //! its own reads them as that ([`crate::cost::Cost`]).
@@ -37,10 +38,13 @@ pub enum Kind {
     Maintenance,
     /// The maker's data: an article number, a GTIN, a link.
     Maker,
+    /// Property sets of its own ([`crate::sets`]).
+    #[serde(rename = "propertysets")]
+    Sets,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 6] = [Kind::Cost, Kind::Environment, Kind::Physics, Kind::Planning, Kind::Maintenance, Kind::Maker];
+    pub const ALL: [Kind; 7] = [Kind::Cost, Kind::Environment, Kind::Physics, Kind::Planning, Kind::Maintenance, Kind::Maker, Kind::Sets];
 
     /// Its key, as in its attribute: "cost".
     pub fn key(self) -> &'static str {
@@ -51,6 +55,7 @@ impl Kind {
             Kind::Planning => "planning",
             Kind::Maintenance => "maintenance",
             Kind::Maker => "maker",
+            Kind::Sets => "propertysets",
         }
     }
 
@@ -63,6 +68,7 @@ impl Kind {
             Kind::Planning => ("Planning", "Planning"),
             Kind::Maintenance => ("Onderhoud", "Maintenance"),
             Kind::Maker => ("Fabrikant", "Maker"),
+            Kind::Sets => ("Eigenschappensets", "Property sets"),
         }
     }
 
@@ -82,8 +88,10 @@ impl Kind {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Origin {
     /// Who or what says so ("an offer of 12 March", a price book, an EPD's number).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub source: String,
     /// The day it held, `YYYY-MM-DD`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub date: String,
     /// Where it holds ("NL", "NL-ZH"); none: anywhere.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -109,10 +117,14 @@ pub fn is_day(date: &str) -> bool {
 }
 
 impl Aspect {
-    /// Refused without an item, a source or a day.
+    /// Refused without an item, a source or a day. (Property sets of the item's own need no
+    /// source and no day: see [`crate::sets`].)
     pub fn check(&self) -> Result<(), LibraryError> {
         if self.item.trim().is_empty() {
             return Err(LibraryError::NoKey);
+        }
+        if self.kind == Kind::Sets {
+            return crate::sets::check(&crate::sets::of(self));
         }
         if self.origin.source.trim().is_empty() {
             return Err(LibraryError::BadAspect("a source".into()));
@@ -168,7 +180,7 @@ mod tests {
 
     #[test]
     fn a_kind_has_its_attribute() {
-        assert_eq!(Kind::ALL.map(Kind::key), ["cost", "environment", "physics", "planning", "maintenance", "maker"]);
+        assert_eq!(Kind::ALL.map(Kind::key), ["cost", "environment", "physics", "planning", "maintenance", "maker", "propertysets"]);
         assert_eq!(Kind::Cost.attribute(), "openaec::aspect::cost");
         for kind in Kind::ALL {
             assert_eq!(Kind::of_attribute(&kind.attribute()), Some(kind));

@@ -17,7 +17,7 @@
 //! elements are not as the type is now, with a button that makes them so.
 
 use crate::ext::modeller::*;
-use crate::app::App;
+use crate::app::{joined, App};
 use crate::type_select::{object_retyped, service_retyped};
 
 pub use suite_app::app::type_follow::*;
@@ -95,7 +95,9 @@ pub impl App {
     /// elements made of them as the types are now. How many types changed.
     fn sync_library_links(&mut self) -> usize {
         let before = linear_links(&self.library);
+        let joins = joined::untold(&self.modeller.model, &self.library);
         let changed = self.library.sync(&|key| bim_library::link::source(key));
+        changed.iter().for_each(|id| joined::tell(&mut self.modeller.model, &joins, id));
         self.follow_changed_types(&changed, &before);
         changed.len()
     }
@@ -114,6 +116,7 @@ pub impl App {
                 Some(LinkKind::System) => drop(self.follow_type_impl(TypeRef::System(id))),
                 Some(LinkKind::Object) => drop(self.follow_type_impl(TypeRef::Object(id))),
                 Some(LinkKind::Service) => drop(self.follow_type_impl(TypeRef::Service(id))),
+                Some(LinkKind::Connection) => drop(self.follow_type_impl(TypeRef::Connection(id))),
                 Some(LinkKind::Linear) => linear = true,
                 _ => {}
             }
@@ -131,7 +134,9 @@ pub impl App {
     /// follow.
     fn restore_type_link(&mut self, id: &str) {
         let before = linear_links(&self.library);
+        let joins = joined::untold(&self.modeller.model, &self.library);
         if self.library.restore_link(id, &|key| bim_library::link::source(key)) {
+            joined::tell(&mut self.modeller.model, &joins, id);
             self.follow_changed_types(&[id.to_string()], &before);
         }
     }

@@ -43,6 +43,8 @@ pub enum Typing {
     MaterialPrice(String),
     /// The price typed for a type (the path of its node).
     TypePrice(String),
+    /// A field of the property sets of a type or a material (the path of its node).
+    PropertySet(String, crate::app::kinds::library::sets::Field),
     /// The physics typed for a material (its key).
     MaterialProperty(String),
     /// The maker's data typed for a material (its key).
@@ -139,6 +141,7 @@ impl App {
             Message::Material(MaterialMessage::MakerData(..)) => Some(Typing::MaterialMaker(self.material_view.picked.clone()?)),
             Message::Material(MaterialMessage::Priced(..)) => Some(Typing::MaterialPrice(self.material_view.picked.clone()?)),
             Message::Price(crate::app::kinds::library::prices::PriceMessage::Typed(..)) => Some(Typing::TypePrice(self.priced_type()?)),
+            Message::Sets(crate::app::kinds::library::sets::SetsMessage::Typed(item, field, _)) => Some(Typing::PropertySet(item.clone(), *field)),
             Message::Material(MaterialMessage::Graded(_)) => Some(Typing::MaterialGrade(self.material_view.picked.clone()?)),
             Message::Material(MaterialMessage::From(_)) => Some(Typing::MaterialScale(self.material_view.picked.clone()?)),
             Message::Material(MaterialMessage::StandardNamed(_)) => Some(Typing::HatchStandard(self.library.hatch_standard()?.key.clone())),
@@ -149,7 +152,7 @@ impl App {
             Message::ViewTemplate(crate::app::kinds::library::view_templates::ViewTemplateMessage::Colour(rule, _)) => Some(Typing::ViewTemplateColour(self.view_template_view.picked.clone()?, rule.clone())),
             Message::ViewTemplate(crate::app::kinds::library::view_templates::ViewTemplateMessage::Typed(field, _)) => Some(Typing::ViewTemplate(self.view_template_view.picked.clone()?, *field)),
             Message::DrawingSet(crate::app::kinds::library::drawing_sets::DrawingSetMessage::Typed(field, _)) => Some(Typing::DrawingSet(self.drawing_set_view.picked.clone()?, field.clone())),
-            Message::Service(crate::app::kinds::library::services::ServiceMessage::Typed(crate::app::kinds::library::services::Field::Cover, _)) => Some(Typing::Service(self.service_view.cover.clone()?, crate::app::kinds::library::services::Field::Cover)),
+            Message::Service(crate::app::kinds::library::services::ServiceMessage::Typed(field @ (crate::app::kinds::library::services::Field::Cover | crate::app::kinds::library::services::Field::CoverName), _)) => Some(Typing::Service(self.service_view.cover.clone()?, *field)),
             Message::Service(crate::app::kinds::library::services::ServiceMessage::Typed(field, _)) => Some(Typing::Service(self.service_view.picked.clone()?, *field)),
             Message::Object(crate::app::kinds::library::objects::ObjectMessage::FireRating(_)) => Some(Typing::ObjectRating(self.object_view.picked.clone()?)),
             Message::Object(crate::app::kinds::library::objects::ObjectMessage::Typed(field, _)) => Some(Typing::Object(self.object_view.picked.clone()?, *field)),

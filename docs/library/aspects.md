@@ -10,7 +10,8 @@ issue 314.
   service or cover type), named by the path of its node, and is of one kind. An item has at most
   one aspect of a kind.
 - Every aspect has a **source**, a **date** (`YYYY-MM-DD`) and, where it holds in one place
-  only, a **region**. Without a source and a date it is refused.
+  only, a **region**. Without a source and a date it is refused. (Property sets an office gives a
+  type of its own ask neither.)
 - Its properties are free: a name and a JSON value. A kind is filled in without the library
   changing its shape. A kind with a shape of its own reads its properties as that (costs:
   `bim_library::cost::Cost`).
@@ -35,6 +36,7 @@ issue 314.
 | Physics | `openaec::aspect::physics` | Density, thermal conductivity, specific heat, vapour resistance factor, reaction to fire class (`bim_library::physics::Physics`) | Makers' declarations; design values of standards (to be computed or cited, not copied) | **Built** (the shape and an editor on a material; no values). Not yet: sound |
 | Planning | `openaec::aspect::planning` | Production rates: hours per unit, crew | An office's own norms; Open Planner Studio | Frame only |
 | Maintenance | `openaec::aspect::maintenance` | Life span, cycle of upkeep | An office's own data; standards for condition (to be cited) | Frame only |
+| Property sets of its own | `openaec::aspect::propertysets` | Named sets of a name and a value each, free to choose | The office itself | **Built** (`bim_library::sets`; an editor under every type and material of the project). Needs no source and no day. The elements of the type tell them, and an IFC file has them on the type (`IfcTypeObject.HasPropertySets`). Not yet: units, and lists of values to pick from |
 | Maker | `openaec::aspect::maker` | Article number, GTIN, a link | The maker | **Built** (`bim_library::maker`: name, article number, GTIN with its check digit, link; an editor on a material; no values) |
 
 Costs and the strength classes are the first two, as the issue asks. The order of the others is

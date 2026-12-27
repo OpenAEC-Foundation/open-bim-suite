@@ -11,6 +11,8 @@ pub enum TypeRef<'a> {
     Object(&'a str),
     /// A service type: a run of a duct, a pipe or a cable tray; it gives the size.
     Service(&'a str),
+    /// A connection type: what is done where elements meet, with its sizes.
+    Connection(&'a str),
 }
 
 /// How the elements of a model stand to a type: those made of it, and those of them that are

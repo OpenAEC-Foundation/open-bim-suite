@@ -116,6 +116,38 @@ fn a_type_is_made_from_an_existing_one_and_its_sizes_and_fittings_changed() {
 }
 
 #[test]
+fn an_insulation_has_a_name_of_its_own_until_the_field_is_empty() {
+    let mut app = App::default();
+    show(&mut app, Category::Covers);
+    let id = "insulation.mineral-wool-30";
+    let _ = app.update(Message::Service(ServiceMessage::PickCover(id.into())));
+    let name = |app: &App, lang: Lang| app.library.cover_type(id).unwrap().name(&app.library.materials, lang);
+    let by_rule = name(&app, Lang::Nl);
+    let mut pane = crate::app::test_ui_of(iced::Size::new(360.0, 400.0), app.cover_pane(app.theme.palette(), Language::Dutch, &app.library, Shelf::Project));
+    assert!(pane.find("Eigen naam").is_ok());
+    drop(pane);
+    for typed in ["Leiding", "Leidingschaal "] {
+        let _ = app.update(Message::Service(ServiceMessage::Typed(Field::CoverName, typed.into())));
+    }
+    // (the space stays in the field, the type has the name without it)
+    assert_eq!((name(&app, Lang::Nl).as_str(), name(&app, Lang::En).as_str(), app.service_view.draft.clone()), ("Leidingschaal", "Leidingschaal", Some((Field::CoverName, "Leidingschaal ".to_string()))));
+    assert!(app.library.cover_type(id).unwrap().check(&app.library.materials).is_ok());
+    // its name is kept with its thickness changed, and through a file
+    let _ = app.update(Message::Service(ServiceMessage::Typed(Field::Cover, "35".into())));
+    assert_eq!(name(&app, Lang::Nl), "Leidingschaal");
+    let read = bim_library::ifcx::read(&bim_library::ifcx::file(&app.library, "test", "test", "2026-12-27T00:00:00Z")).expect("the library reads");
+    assert_eq!(read.cover_type(id), app.library.cover_type(id));
+    // typed in one go it is one step to take back; emptied, the rule names it again
+    let _ = app.update(Message::Undo);
+    let _ = app.update(Message::Undo);
+    assert_eq!(name(&app, Lang::Nl), by_rule);
+    let _ = app.update(Message::Redo);
+    assert_eq!(name(&app, Lang::Nl), "Leidingschaal");
+    let _ = app.update(Message::Service(ServiceMessage::Typed(Field::CoverName, String::new())));
+    assert_eq!((name(&app, Lang::Nl), app.library.cover_type(id).unwrap().names.clone()), (by_rule, None));
+}
+
+#[test]
 fn a_size_goes_into_the_project_as_a_linear_type_and_types_are_taken_once() {
     let mut app = App::default();
     let pipes = app.library.linear_types_of(LinearRole::Pipe).count();

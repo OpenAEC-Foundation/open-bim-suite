@@ -2,6 +2,7 @@
 //! join of walls and members, and breaks.
 
 use super::*;
+use crate::app::joined;
 
 #[easy_ext::ext(ElementJoinExt)]
 pub impl App {
@@ -114,30 +115,14 @@ pub impl App {
         self.change_element(changed);
     }
 
-    /// Gives the selected join the recipe of a type of the library, sizes and all (a cut stays a
-    /// cut, and a join of members takes no cut). One with an edge finish is for a join of two
+    /// Gives the selected join the recipe of type `id` of the library, sizes and all, whose changes
+    /// it follows from then on (a cut stays a cut, and a join of members takes no cut). One with an edge finish is for a join of two
     /// planar elements, and only for that: it keeps the gap the join has unless it says one.
-    fn set_join_recipe_impl(&mut self, kind: ConnectionKind, line: bim_core::LineJoin, stiffness: Option<f64>) {
+    fn set_join_recipe_impl(&mut self, id: &str, kind: ConnectionKind, line: bim_core::LineJoin, stiffness: Option<f64>) {
         let Some(e) = self.defined().cloned() else { return };
         let Shape::Connection(c) = &e.shape else { return };
-        let planars = c.members().all(|id| self.modeller.model.get(id).is_some_and(|e| e.base() == bim_core::BaseKind::Planar));
-        if c.kind == ConnectionKind::Cut || kind == ConnectionKind::Cut || planars != line.finish.is_some() {
-            return;
-        }
-        let line = if planars { bim_core::LineJoin { finish: line.finish, bevel: line.bevel, gap: line.gap.or(c.line.gap), ..c.line } } else { c.line };
-        // a cap stays on the end it is on, which its type does not say; no other join becomes one
-        let kind = match (kind, c.kind) {
-            (ConnectionKind::Cap(cap), ConnectionKind::Cap(on)) => ConnectionKind::Cap(bim_core::join::Cap { at_end: on.at_end, ..cap }),
-            (ConnectionKind::Cap(_), _) | (_, ConnectionKind::Cap(_)) => return,
-            // (nor does one of a bend say how it is made)
-            (ConnectionKind::Bend(bend), ConnectionKind::Bend(now)) => ConnectionKind::Bend(bim_core::join::Bend { make: now.make, ..bend }),
-            // (nor one of a tee how its branch leaves the run)
-            (ConnectionKind::Tee(tee), ConnectionKind::Tee(now)) => ConnectionKind::Tee(bim_core::join::Tee { make: now.make, turned: now.turned, ..tee }),
-            // (nor one of a transition that it lies between two lines)
-            (ConnectionKind::Transition(made), ConnectionKind::Transition(now)) => ConnectionKind::Transition(bim_core::join::Transition { offset: now.offset, ..made }),
-            (kind, _) => kind,
-        };
-        let made = ConnectionDef { kind, line, stiffness, ..c.clone() };
+        let Some(mut made) = joined::retyped(c, joined::of_planars(&self.modeller.model, c), kind, line, stiffness) else { return };
+        made.type_id = Some(id.to_string());
         if made == *c {
             return;
         }
@@ -228,7 +213,7 @@ pub impl App {
         let members: Vec<_> = std::iter::once(id).chain(c.members().filter(|m| *m != id)).collect();
         let Some(turned) = ConnectionDef::of(c.kind, &members) else { return };
         let mut changed = e.clone();
-        changed.shape = Shape::Connection(ConnectionDef { line: c.line, stiffness: c.stiffness, ..turned });
+        changed.shape = Shape::Connection(ConnectionDef { line: c.line, stiffness: c.stiffness, type_id: c.type_id.clone(), ..turned });
         self.modeller.refusal = None;
         self.change_element(changed);
     }

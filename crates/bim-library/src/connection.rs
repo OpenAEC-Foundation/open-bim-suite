@@ -7,8 +7,9 @@
 //! its sizes. The recipes are the ones the kernel makes today (`bim_core::ConnectionKind`): a
 //! butt, a mitre, a cut-out, a steel end plate, fin plate, splice and base plate, the fittings of
 //! services (a bend, a tee, a transition), and the line join of two planar elements with its
-//! edge finish. The families the kernel has no recipe for yet (timber joints, masonry, precast)
-//! are named, and empty.
+//! edge finish. The joints of a timber frame, of masonry and of finishes are line joins with the
+//! joint they leave open, and butts and mitres of members. The joints of timber and precast
+//! members (tenons, dovetails, brackets) are a catalogue of their own ([`crate::joint`]).
 //!
 //! A type is named by rule from its recipe ("Fin plate 10 mm, 3 × M20"), in Dutch, English,
 //! German and French, unless it has names of its own.
@@ -547,7 +548,6 @@ pub fn node(connection: &ConnectionType) -> Value {
     json!({"path": path(&connection.id), "attributes": attributes})
 }
 
-/// The connection types a library starts with: the recipes the kernel makes, for steel and
 /// The order a picker lists types in: the favourites first, then those used last (the latest
 /// first), then the others; within each as the library has them.
 pub fn pick_order<'a>(types: impl Iterator<Item = &'a ConnectionType>, recent: &[String]) -> Vec<&'a ConnectionType> {
@@ -564,7 +564,42 @@ pub fn found(connection: &ConnectionType, typed: &str, lang: Lang) -> bool {
     crate::search::Query::new(typed).hit(&[&connection.name(lang), &connection.id, connection.family.name(lang)], &[]).is_some()
 }
 
-/// timber members and for what goes through a wall or a floor, with the usual plate sizes.
+/// The joints of a timber frame, of masonry and of finishes: how prefabricated elements are kept
+/// apart to set them, the mortar, glue and movement joints of walls, and the corners of skirtings
+/// and boards. The widths are the usual ones to start from; what a joint must take up in a building
+/// is to be worked out for it.
+fn joints() -> Vec<ConnectionType> {
+    use Between::{Members, Planars};
+    use EdgeFinish::{Mitre, Square};
+    let of = |id: &str, family: Family, between: Between, recipe: Recipe, names: [&str; 4]| {
+        let [nl, en, de, fr] = names;
+        ConnectionType { names: Some(Names::new(nl, en, de, fr)), ..ConnectionType::new(id, family, between, recipe) }
+    };
+    let line = |finish: EdgeFinish, gap: Option<f64>| Recipe::LineJoin { finish, bevel: None, gap };
+    vec![
+        of("timber-frame.butt", Family::TimberFrame, Members, Recipe::Butt, ["Stijl op regel, stomp", "Stud on plate, butted", "Ständer auf Schwelle, stumpf", "Montant sur lisse, en bout"]),
+        of("timber-frame.corner", Family::TimberFrame, Planars, line(Square, Some(0.01)), ["Hoek van wandelementen, 10 mm stelruimte", "Corner of wall panels, 10 mm to set", "Ecke von Wandelementen, 10 mm Montagefuge", "Angle de panneaux de mur, jeu de 10 mm"]),
+        of("timber-frame.tee", Family::TimberFrame, Planars, line(Square, Some(0.005)), ["Binnenwandelement tegen wand, 5 mm stelruimte", "Partition panel against wall, 5 mm to set", "Innenwandelement an Wand, 5 mm Montagefuge", "Panneau de cloison contre mur, jeu de 5 mm"]),
+        of("timber-frame.on-floor", Family::TimberFrame, Planars, line(Square, Some(0.02)), ["Wandelement op vloer, 20 mm stelruimte", "Wall panel on floor, 20 mm to set", "Wandelement auf Decke, 20 mm Montagefuge", "Panneau de mur sur plancher, jeu de 20 mm"]),
+        of("timber-frame.ridge", Family::TimberFrame, Planars, line(Mitre, Some(0.02)), ["Dakelementen in de nok, 20 mm stelruimte", "Roof panels at the ridge, 20 mm to set", "Dachelemente am First, 20 mm Montagefuge", "Panneaux de toit au faîtage, jeu de 20 mm"]),
+        // (the bond itself is not drawn: both faces run round the corner)
+        of("masonry.bonded-corner", Family::Masonry, Planars, line(Mitre, None), ["Hoek in verband gemetseld", "Bonded corner", "Ecke im Verband gemauert", "Angle harpé"]),
+        of("masonry.mortar-joint", Family::Masonry, Planars, line(Square, Some(0.01)), ["Stomp met mortelvoeg, 10 mm", "Butted with mortar joint, 10 mm", "Stumpfstoß mit Mörtelfuge, 10 mm", "Bout à bout au mortier, 10 mm"]),
+        of("masonry.glued-joint", Family::Masonry, Planars, line(Square, Some(0.003)), ["Stomp gelijmd, 3 mm", "Butted with thin joint, 3 mm", "Stumpfstoß mit Dünnbettfuge, 3 mm", "Bout à bout à joint mince, 3 mm"]),
+        of("masonry.movement-joint", Family::Masonry, Planars, line(Square, Some(0.012)), ["Dilatatievoeg, 12 mm", "Movement joint, 12 mm", "Dehnungsfuge, 12 mm", "Joint de dilatation, 12 mm"]),
+        of("masonry.under-floor", Family::Masonry, Planars, line(Square, Some(0.02)), ["Wand onder vloer, 20 mm voeg", "Wall under floor, 20 mm joint", "Wand unter Decke, 20 mm Fuge", "Mur sous plancher, joint de 20 mm"]),
+        of("finish.mitre", Family::Finish, Members, Recipe::Mitre, ["Plint of lijst in verstek", "Skirting or moulding, mitred", "Sockel- oder Zierleiste, Gehrung", "Plinthe ou moulure, à onglet"]),
+        of("finish.butt", Family::Finish, Members, Recipe::Butt, ["Plint of lijst, stomp", "Skirting or moulding, butted", "Sockel- oder Zierleiste, stumpf", "Plinthe ou moulure, à bout droit"]),
+        of("finish.board-mitre", Family::Finish, Planars, line(Mitre, None), ["Plaat in verstek", "Boards, mitred", "Platten auf Gehrung", "Panneaux à onglet"]),
+        of("finish.sealant", Family::Finish, Planars, line(Square, Some(0.005)), ["Kitvoeg, 5 mm", "Sealant joint, 5 mm", "Dichtstofffuge, 5 mm", "Joint de mastic, 5 mm"]),
+        of("finish.tile-joint", Family::Finish, Planars, line(Square, Some(0.003)), ["Tegelvoeg, 3 mm", "Tile joint, 3 mm", "Fliesenfuge, 3 mm", "Joint de carrelage, 3 mm"]),
+        of("finish.shadow-gap", Family::Finish, Planars, line(Square, Some(0.01)), ["Schaduwvoeg, 10 mm", "Shadow gap, 10 mm", "Schattenfuge, 10 mm", "Joint creux, 10 mm"]),
+    ]
+}
+
+/// The connection types a library starts with: the recipes the kernel makes, for steel and
+/// timber members and for what goes through a wall or a floor, with the usual plate sizes, and the
+/// joints of planar elements.
 pub fn starter() -> Vec<ConnectionType> {
     let steel = |key: &str, recipe: Recipe| ConnectionType { material: recipe.has_parts().then(|| "steel".to_string()), ..ConnectionType::new(&format!("steel.{key}"), Family::Steel, Between::Members, recipe) };
     let fin = |bolt: u32, rows: u32, thickness: f64| {
@@ -617,6 +652,7 @@ pub fn starter() -> Vec<ConnectionType> {
     for (key, finish) in [("square", EdgeFinish::Square), ("mitre", EdgeFinish::Mitre), ("bevel", EdgeFinish::Bevel), ("lap", EdgeFinish::Lap)] {
         types.push(of(&format!("planar.{key}"), Family::Planar, Between::Planars, Recipe::LineJoin { finish, bevel: None, gap: None }));
     }
+    types.extend(joints());
     types
 }
 
@@ -628,8 +664,8 @@ mod tests {
     #[test]
     fn the_starter_types_hold_together_under_stable_keys() {
         let types = starter();
-        assert_eq!(types.len(), 46);
-        assert_eq!(types.iter().filter(|t| t.between == Between::Planars).map(|t| t.id.as_str()).collect::<Vec<_>>(), ["planar.square", "planar.mitre", "planar.bevel", "planar.lap"]);
+        assert_eq!(types.len(), 62);
+        assert_eq!(types.iter().filter(|t| t.family == Family::Planar).map(|t| t.id.as_str()).collect::<Vec<_>>(), ["planar.square", "planar.mitre", "planar.bevel", "planar.lap"]);
         let keys: HashSet<&str> = types.iter().map(|t| t.id.as_str()).collect();
         assert_eq!(keys.len(), types.len(), "every key once");
         for t in &types {
@@ -663,6 +699,23 @@ mod tests {
     }
 
     #[test]
+    fn a_joint_is_named_with_the_width_it_leaves_open() {
+        // a name of its own does not follow the recipe, so the two are held to each other here
+        for t in joints() {
+            let Recipe::LineJoin { gap: Some(gap), .. } = t.recipe else { continue };
+            let width = format!("{} mm", (gap * 1000.0).round());
+            for lang in Lang::ALL {
+                assert!(t.name(lang).contains(&width), "{}: {}", t.id, t.name(lang));
+            }
+        }
+        // it is found by what people call it
+        let library = crate::Library::starter();
+        let hits = |typed: &str, lang| library.connection_types.iter().filter(|t| found(t, typed, lang)).map(|t| t.id.as_str()).collect::<Vec<_>>();
+        assert_eq!(hits("dilatatie", Lang::Nl), ["masonry.movement-joint"]);
+        assert!(hits("timber frame", Lang::En).contains(&"timber-frame.corner"));
+    }
+
+    #[test]
     fn a_connection_is_found_by_its_key_after_a_save_and_a_reload() {
         let mut library = crate::Library::starter();
         // an office's own fin plate beside the catalogue's, with a code and names of its own
@@ -687,7 +740,8 @@ mod tests {
         assert_eq!(read.connection_type("steel.fin-plate.m20-3"), library.connection_type("steel.fin-plate.m20-3"));
         assert_eq!(read.connection_type("office.fin-plate.m20-3-12"), Some(&own));
         assert_eq!(read.connection_types_of(Family::Steel).count(), 27);
-        assert!(read.connection_types_of(Family::Masonry).next().is_none() && read.connection_type("steel.fin-plate").is_none());
+        assert!(read.connection_type("steel.fin-plate").is_none());
+        assert_eq!([Family::TimberFrame, Family::Masonry, Family::Finish].map(|f| read.connection_types_of(f).count()), [5, 5, 6]);
         // the code's types count it; a library that has a key does not take it again
         assert_eq!(read.coded("28.1", false), ["office.fin-plate.m20-3-12"]);
         let mut other = crate::Library::starter();

@@ -87,6 +87,7 @@ pub mod selecting;
 pub mod state;
 pub mod tasks;
 pub mod hooks;
+pub mod joined;
 pub mod type_follow;
 pub mod widgets;
 

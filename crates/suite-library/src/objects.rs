@@ -473,7 +473,8 @@ pub impl App {
         .push(refused)
         .push(use_note(p, l, &self.type_use(TypeRef::Object(&object.id)), &self.follow_refused, ObjectMessage::Follow))
         .spacing(8);
-        container(Element::from(pane).map(Message::Object)).padding(8).into()
+        let levels = crate::explorer_tab::object_levels(p, l, library, object);
+        container(column![Element::from(pane).map(Message::Object), levels].spacing(8)).padding(8).into()
     }
 
     /// The objects of `group` of the source shown as tiles: an object's size as its look, its
@@ -539,7 +540,7 @@ pub impl App {
         let act = |label: &'static str, message: ObjectMessage| button(text(label).size(12).color(p.text_secondary)).padding([3, 8]).style(move |_, s| p.row_button(s)).on_press(Message::Object(message));
         pane = pane.push(row![act(l.text("Naar het project", "Take into the project"), ObjectMessage::Take(shelf, object.id.clone())), Space::new().width(Fill)]);
         let refused = self.object_view.refused.as_ref().map(|why| text(format!("{} ({why})", l.text("Niet overgenomen.", "Not taken."))).size(11).color(p.accent).wrapping(Wrapping::Word));
-        container(pane.push(refused)).padding(8).into()
+        container(pane.push(refused).push(crate::explorer_tab::object_levels(p, l, library, object))).padding(8).into()
     }
 }
 

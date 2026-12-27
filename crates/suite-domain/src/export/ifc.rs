@@ -1160,6 +1160,15 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
     // the object types of the project's library, by their ids
     let objects: HashMap<String, bim_library::object::ObjectType> =
         model.project.types.iter().filter_map(|node| serde_json::from_value::<bim_library::object::ObjectType>(node["attributes"].get(bim_library::object::OBJECT_TYPE)?.clone()).ok()).map(|o| (o.id.clone(), o)).collect();
+    // the property sets of its own of the types of that library, and its linear types by the name
+    // an element has them by (as the pane of an element finds them: the first of a name)
+    let own_sets = bim_library::sets::in_nodes(&model.project.types);
+    let mut linear_types: HashMap<String, String> = HashMap::new();
+    for node in model.project.types.iter().filter(|node| !own_sets.is_empty() && node["attributes"].get(bim_library::ifcx::LINEAR_TYPE).is_some()) {
+        if let (Some(name), Some(path)) = (node["attributes"]["bsi::ifc::prop::Name"].as_str(), node["path"].as_str()) {
+            linear_types.entry(name.to_string()).or_insert_with(|| path.to_string());
+        }
+    }
     // each element of the model shown that was written
     let mut written: HashMap<u64, Placed> = HashMap::new();
     // for the labels: the modelled elements by the ids their own project gives them (among other
@@ -1466,6 +1475,10 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
             let sizes = Sizes { overall, bar: made.as_ref().and_then(types::bar), grade: prop("Grade").map(str::to_string), bolt: piece.and_then(|p| p.bolt_size()) };
             format!("{head}{})", after_tag(who.class, who.predefined, x3, &sizes, &in_units))
         })?;
+        // a modelled element's type, by its name, and what of the library has property sets for it
+        let bare = annotation || matches!(who.class, "IFCSPACE" | "IFCSPATIALZONE" | "IFCVIRTUALELEMENT");
+        let made_type = made.as_ref().filter(|_| !bare && !tekla && record.is_none() && types::has_type(who.class, x3)).and_then(|e| types::type_name(e, &props, object));
+        let (sets_of, typed) = (made.as_ref().map(|e| types::with_sets(e, &own_sets, &linear_types)).unwrap_or_default(), made_type.is_some());
         if let Some(said) = read::class_of(&props) {
             // the sets of its file, as they are there; else its properties by the sets they name
             // (those of a site are with the site)
@@ -1477,7 +1490,19 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
             }
         } else {
             // what IFC has a property set of its own for goes there, the rest in the model's
-            let (common, props_own) = common_properties(who.class, &props);
+            let (common, mut props_own) = common_properties(who.class, &props);
+            // the property sets of its type's own stand on its type; on itself when IFC has no
+            // type for it
+            for set in sets_of.iter().flat_map(|item| &own_sets[item]) {
+                let Some((name, rows)) = set.told() else { continue };
+                let named = |key: &str| key.strip_prefix(name).and_then(|k| k.strip_prefix('.')).is_some_and(|k| rows.iter().any(|(row, _)| *row == k));
+                let (told, rest): (Vec<_>, Vec<_>) = props_own.into_iter().partition(|(k, _)| named(k));
+                props_own = rest;
+                if !typed {
+                    let rows: Vec<(String, String)> = told.into_iter().map(|(k, v)| (k[name.len() + 1..].to_string(), v)).collect();
+                    related_set(&mut f, &ids, &format!("{key}/{name}"), name, &rows, element)?;
+                }
+            }
             common_set(&mut f, &ids, &key, who.class, &common, element)?;
             property_set(&mut f, &ids, &key, &model.format, &props_own, element)?;
         }
@@ -1501,7 +1526,6 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
         }
         // a build-up is a layer set, a modelled member a profile of its material; else the
         // materials the properties name (a space is made of nothing)
-        let bare = annotation || matches!(who.class, "IFCSPACE" | "IFCSPATIALZONE" | "IFCVIRTUALELEMENT");
         let build_up = if bare { None } else { made.as_ref().map_or_else(|| read::class_of(&props).and_then(|_| read_layers(&props)), |e| layered(e, &props)) };
         let profile = made.as_ref().filter(|_| matches!(who.class, "IFCBEAM" | "IFCCOLUMN" | "IFCMEMBER" | "IFCPILE")).and_then(|_| Some((prop("Profile")?.to_string(), prop("Material").or(prop("Grade"))?.to_string())));
         let mats = if build_up.is_some() || profile.is_some() || bare {
@@ -1539,16 +1563,16 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
             u32::try_from(id).ok().and_then(|id| facts.type_of(id)).map(|of| {
                 let said = |k: &str| told.iter().find(|(key, _)| key.strip_prefix("Type.") == Some(k)).map(|(_, v)| v.clone());
                 let kind = said("PredefinedType").and_then(|k| classes::class(who.class, x3)?.kind(&k)).unwrap_or("NOTDEFINED");
-                types::Type { class: who.class, name: said("Name").unwrap_or_default(), kind, record: Some(of), made: of_what, bolt: None }
+                types::Type { class: who.class, name: said("Name").unwrap_or_default(), kind, record: Some(of), made: of_what, bolt: None, sets_of: Vec::new() }
             })
         } else {
             let name = match &made {
-                Some(e) => types::type_name(e, &props, object),
+                Some(_) => made_type,
                 // (the bolts of one size and class are of one type)
                 None if piece.is_some_and(|p| p.bolt.is_some()) => Some(who.name.clone()),
                 None => prop("family").zip(prop("type")).map(|(family, ty)| format!("{family}:{ty}")),
             };
-            name.map(|name| types::Type { class: who.class, name, kind: who.predefined, record: None, made: of_what, bolt: piece.and_then(|p| p.bolt_size()) })
+            name.map(|name| types::Type { class: who.class, name, kind: who.predefined, record: None, made: of_what, bolt: piece.and_then(|p| p.bolt_size()), sets_of })
         };
         if let Some(ty) = of_type {
             match by_type.iter_mut().find(|(t, _)| *t == ty) {
@@ -1900,9 +1924,19 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
     for (ty, elements) in &by_type {
         let sets = match (facts, ty.record) {
             (Some(facts), Some(record)) => read_sets.of_type(&mut f, &ids, facts, record)?,
-            _ => Vec::new(),
+            _ => {
+                let mut sets = Vec::new();
+                for (item, set) in ty.sets_of.iter().flat_map(|item| own_sets[item].iter().map(move |set| (item, set))) {
+                    let Some((name, rows)) = set.told() else { continue };
+                    let rows: Vec<(String, String)> = rows.into_iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+                    let key = format!("type/{}/{}/{}/{item}/{name}", ty.class, ty.kind, ty.name);
+                    sets.extend(value_set(&mut f, &ids, &key, name, &rows)?);
+                }
+                sets
+            }
         };
-        let key = format!("type/{}/{}/{}/{}", ty.class, ty.kind, ty.name, ty.record.map(|r| r.to_string()).unwrap_or_default());
+        let of_library: String = ty.sets_of.iter().map(|item| format!("/{item}")).collect();
+        let key = format!("type/{}/{}/{}/{}{of_library}", ty.class, ty.kind, ty.name, ty.record.map(|r| r.to_string()).unwrap_or_default());
         let entity = ty.write(&mut f, &ids.get(&key), &sets)?;
         f.add(format!("IFCRELDEFINESBYTYPE({},$,$,$,{},#{entity})", text(&ids.get(&format!("{key}/of"))), refs(elements)))?;
         if let Some(made) = ty.made {
@@ -2323,6 +2357,21 @@ fn read_set(f: &mut Step<impl Write>, ids: &Guids, key: &str, set: &str, rows: &
     if !set.starts_with("Pset_") {
         return property_set(f, ids, key, set, rows, object);
     }
+    related_set(f, ids, key, set, rows, object)
+}
+
+/// A property set named `set` for one object, with yes and no as such (none when there are no
+/// values).
+fn related_set(f: &mut Step<impl Write>, ids: &Guids, key: &str, set: &str, rows: &[(String, String)], object: u64) -> io::Result<()> {
+    if let Some(entity) = value_set(f, ids, key, set, rows)? {
+        f.add(format!("IFCRELDEFINESBYPROPERTIES({},$,$,$,(#{object}),#{entity})", text(&ids.get(&format!("defines/{key}")))))?;
+    }
+    Ok(())
+}
+
+/// A property set named `set` by itself, for the types that have it: the yes and no in it as such,
+/// any other value as text. None when there are no values.
+fn value_set(f: &mut Step<impl Write>, ids: &Guids, key: &str, set: &str, rows: &[(String, String)]) -> io::Result<Option<u64>> {
     let mut values = Vec::new();
     for (k, v) in rows.iter().filter(|(k, v)| !k.is_empty() && !v.is_empty()) {
         let value = match v.trim().to_ascii_lowercase().as_str() {
@@ -2334,11 +2383,9 @@ fn read_set(f: &mut Step<impl Write>, ids: &Guids, key: &str, set: &str, rows: &
         values.push(f.add(format!("IFCPROPERTYSINGLEVALUE({},$,{value},$)", text(k)))?);
     }
     if values.is_empty() {
-        return Ok(());
+        return Ok(None);
     }
-    let entity = f.add(format!("IFCPROPERTYSET({},$,{},$,{})", text(&ids.get(&format!("pset/{key}"))), text(set), refs(&values)))?;
-    f.add(format!("IFCRELDEFINESBYPROPERTIES({},$,$,$,(#{object}),#{entity})", text(&ids.get(&format!("defines/{key}")))))?;
-    Ok(())
+    f.add(format!("IFCPROPERTYSET({},$,{},$,{})", text(&ids.get(&format!("pset/{key}"))), text(set), refs(&values))).map(Some)
 }
 
 /// A property set of text values for one object (none when there are no values).

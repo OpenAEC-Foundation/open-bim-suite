@@ -208,12 +208,16 @@ pub struct ConnectionDef {
     /// typed, never worked out here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stiffness: Option<f64>,
+    /// The key of the connection type it was given from the project's library, whose changes it
+    /// follows; none for one with sizes of its own, and for one no type was picked for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub type_id: Option<String>,
 }
 
 impl ConnectionDef {
     /// A connection of `kind` between `primary` and `secondary`, with plain properties.
     pub fn new(kind: ConnectionKind, primary: ElementId, secondary: ElementId) -> Self {
-        Self { kind, primary, secondary, others: Vec::new(), line: LineJoin::default(), stiffness: None }
+        Self { kind, primary, secondary, others: Vec::new(), line: LineJoin::default(), stiffness: None, type_id: None }
     }
 
     /// Refuses a stiffness that is none: not above zero, or no number.

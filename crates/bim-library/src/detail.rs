@@ -11,21 +11,22 @@
 //! A lower level is made from a higher one where that can be done: a build-up at 200 is one band
 //! as thick as its layers together ([`BuildUp::at`]); a linear type at 200 is the box its
 //! profile fits in ([`LinearType::at`]); a system type at 200 is one band as deep as it reaches
-//! across its face ([`SystemType::at`]). A material has, per level, what is drawn of it
-//! ([`Detail::material`]). A material, a linear type and a system type each say which of their
-//! data is filled in at a level (`data_at`).
+//! across its face ([`SystemType::at`]); an object at 200 is the outline of its size
+//! ([`ObjectType::at`]). A material has, per level, what is drawn of it ([`Detail::material`]). A
+//! material, a linear type, a system type and an object type each say which of their data is filled
+//! in at a level (`data_at`).
 //!
 //! The definitions are in `docs/library/levels-of-detail.md`.
 //!
 //! A library says the level its drawings show at ([`crate::Library::detail`]): at 200 what is cut
 //! through one of its materials is an outline alone, without a hatch.
 //!
-//! Not yet: a phase does not choose a level of its own; objects are the same at every level;
-//! views per level drawn by hand.
+//! Not yet: a phase does not choose a level of its own; views per level drawn by hand.
 
 use crate::buildup::BuildUp;
 use crate::lod::Lod;
 use crate::material::Material;
+use crate::object::{ObjectGroup, ObjectType};
 use crate::profile::{LinearType, ProfileShape};
 use crate::system::SystemType;
 use crate::Lang;
@@ -287,10 +288,208 @@ impl SystemType {
     }
 }
 
+/// One part of an object as a level shows it: a rectangle in its face ([`ObjectType::face`]), from
+/// the lower left corner of that, and of a material where the level shows materials.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Piece<'a> {
+    /// What it is, in Dutch and in English.
+    pub name: (&'static str, &'static str),
+    pub from: [f64; 2],
+    pub size: [f64; 2],
+    pub material: Option<&'a str>,
+}
+
+/// How wide the members of the frame of a door or a window are drawn: as the kernel makes them in
+/// the model (`bim_core::element::FRAME_WIDTH`).
+pub const FRAME_WIDTH: f64 = 0.06;
+
+impl ObjectType {
+    /// The face its levels are shown in, how wide and how high it is: its front, and of a stair its
+    /// side, where its steps are seen.
+    pub fn face(&self) -> [f64; 2] {
+        let [width, depth, height] = self.size;
+        [if self.group == ObjectGroup::Stair { depth } else { width }, height]
+    }
+
+    /// The count or the size in millimetres its property `name` says.
+    fn said(&self, name: &str) -> Option<f64> {
+        let (_, value) = self.properties.iter().find(|(key, _)| key == name)?;
+        value.trim().trim_end_matches("mm").trim().parse::<f64>().ok().filter(|v| v.is_finite() && *v > 0.0)
+    }
+
+    /// The parts its face shows at `detail`: at 200 the outline of its size, of no material; above
+    /// that the frame of a door with its leaves, the frame of a window with its glass, the steps of
+    /// a straight stair, and of any other object its body with its connectors. An object that is
+    /// not worked out further than LOD 200 is its outline at every level: what is not known of it
+    /// is not made up.
+    pub fn at(&self, detail: Detail) -> Vec<Piece<'_>> {
+        let [width, height] = self.face();
+        if detail.min(Detail::up_to(self.lod)) == Detail::D200 {
+            return vec![Piece { name: ("Omtrek", "Outline"), from: [0.0, 0.0], size: [width, height], material: None }];
+        }
+        let own = self.material.as_deref();
+        let piece = |name, from: [f64; 2], size: [f64; 2], material| Piece { name, from, size, material };
+        let f = FRAME_WIDTH;
+        let framed = width > 3.0 * f && height > 3.0 * f;
+        let frame = |foot: f64| {
+            let side = [f, height - foot - f];
+            vec![piece(("Kozijn", "Frame"), [0.0, height - f], [width, f], own), piece(("Kozijn", "Frame"), [0.0, foot], side, own), piece(("Kozijn", "Frame"), [width - f, foot], side, own)]
+        };
+        let mut pieces = match self.group {
+            ObjectGroup::Window if framed => {
+                let mut pieces = frame(f);
+                pieces.push(piece(("Kozijn", "Frame"), [0.0, 0.0], [width, f], own));
+                pieces.push(piece(("Glas", "Glass"), [f, f], [width - 2.0 * f, height - 2.0 * f], Some("glass")));
+                pieces
+            }
+            ObjectGroup::Door if framed => {
+                let mut pieces = frame(0.0);
+                let (inner, tall) = (width - 2.0 * f, height - f);
+                let leaves = self.said("NumberOfLeaves").map_or(1.0, |n| n.round().clamp(1.0, 8.0));
+                let leaf = self.said("LeafWidth").map_or(inner / leaves, |mm| (mm / 1000.0).min(inner / leaves));
+                for k in 0..leaves as usize {
+                    pieces.push(piece(("Deurblad", "Leaf"), [f + k as f64 * leaf, 0.0], [leaf, tall], own));
+                }
+                // what the frame holds beside its leaves: a side light, past a member of its own
+                let (past, rest) = (f + leaves * leaf, inner - leaves * leaf);
+                if rest > 3.0 * f {
+                    pieces.push(piece(("Kozijn", "Frame"), [past, 0.0], [f, tall], own));
+                    pieces.push(piece(("Glas", "Glass"), [past + f, 0.0], [rest - f, tall], Some("glass")));
+                }
+                pieces
+            }
+            // (how a stair that turns runs its type does not say)
+            ObjectGroup::Stair if self.ifc().2.starts_with("STRAIGHT_RUN") && self.said("NumberOfRiser").is_some_and(|n| (2.0..=100.0).contains(&n)) => {
+                let risers = self.said("NumberOfRiser").unwrap_or(2.0).round();
+                let (going, riser) = (width / (risers - 1.0), height / risers);
+                (0..risers as usize - 1).map(|k| piece(("Trede", "Step"), [k as f64 * going, k as f64 * riser], [going, riser], own)).collect()
+            }
+            _ => vec![piece(("Object", "Object"), [0.0, 0.0], [width, height], own)],
+        };
+        for c in &self.connectors {
+            let ([x, _, z], across) = (c.placed(self.size).0, c.size.min(width).min(height));
+            let within = |at: f64, size: f64| (at - across / 2.0).clamp(0.0, size - across);
+            pieces.push(piece(("Aansluiting", "Connector"), [within(x + width / 2.0, width), within(z, height)], [across, across], None));
+        }
+        pieces
+    }
+
+    /// Everything known of it, each with the lowest level it is filled in at: its name, its group
+    /// and its size at 200; its material, how high it hangs, its code, how many connectors it has
+    /// and, of a door, a window, a stair or a railing, whether it is external and its fire rating at
+    /// 350; its key, its IFC class and each of its properties at 500.
+    pub fn data(&self, materials: &[Material], lang: Lang) -> Vec<Datum> {
+        let mm = |v: f64| crate::millimetres(v, lang);
+        let nl = lang == Lang::Nl;
+        let [width, depth, height] = self.size;
+        let mut data = vec![
+            datum("Naam", "Name", self.name(lang).to_string(), Detail::D200),
+            datum("Groep", "Group", self.group.name(lang).to_string(), Detail::D200),
+            datum("Maat", "Size", format!("{} × {} × {} mm", mm(width), mm(depth), mm(height)), Detail::D200),
+        ];
+        if let Some(key) = &self.material {
+            let name = materials.iter().find(|m| m.key == *key).map_or(key.as_str(), |m| m.name(lang));
+            data.push(datum("Materiaal", "Material", name.to_string(), Detail::D350));
+        }
+        if self.base != 0.0 {
+            data.push(datum("Onderkant", "Underside", format!("{} mm", mm(self.base)), Detail::D350));
+        }
+        data.push(datum("NL-SfB", "NL-SfB", self.nlsfb(), Detail::D350));
+        if !self.connectors.is_empty() {
+            data.push(datum("Aansluitingen", "Connectors", self.connectors.len().to_string(), Detail::D350));
+        }
+        for (name, value) in self.delivery_properties() {
+            data.push(match (name, value.as_str()) {
+                ("FireRating", Some(rating)) => datum("Brandwerendheid", "Fire rating", rating.to_string(), Detail::D350),
+                ("IsExternal", _) => {
+                    let external = value.as_bool().unwrap_or_default();
+                    let said = match (external, nl) {
+                        (true, true) => "ja",
+                        (false, true) => "nee",
+                        (true, false) => "yes",
+                        (false, false) => "no",
+                    };
+                    datum("Buiten", "External", said.to_string(), Detail::D350)
+                }
+                _ => continue,
+            });
+        }
+        let (class, _, predefined) = self.ifc();
+        data.push(datum("Sleutel", "Key", self.id.clone(), Detail::D500));
+        data.push(datum("IFC", "IFC", format!("{class} · {predefined}"), Detail::D500));
+        for (name, value) in self.properties.iter().filter(|(name, value)| !name.trim().is_empty() && !value.trim().is_empty()) {
+            data.push(datum("Eigenschap", "Property", format!("{name}: {value}"), Detail::D500));
+        }
+        data
+    }
+
+    /// What of its data is filled in at `detail`.
+    pub fn data_at(&self, detail: Detail, materials: &[Material], lang: Lang) -> Vec<Datum> {
+        self.data(materials, lang).into_iter().filter(|d| d.from <= detail).collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::Library;
+
+    #[test]
+    fn an_object_at_200_is_its_outline_and_above_that_its_parts() {
+        let dutch = crate::dutch::library();
+        let of = |id: &str| dutch.object_type(id).unwrap_or_else(|| panic!("{id}"));
+        let names = |o: &ObjectType, d| o.at(d).into_iter().map(|p| p.name.1).collect::<Vec<_>>();
+        let door = of("nl.door.inner-880x2315");
+        assert_eq!(names(door, Detail::D200), ["Outline"]);
+        assert_eq!((door.at(Detail::D200)[0].size, door.at(Detail::D200)[0].material), ([0.98, 2.365], None));
+        assert_eq!(names(door, Detail::D350), ["Frame", "Frame", "Frame", "Leaf"]);
+        // two leaves, and a side light past a member of its own
+        assert_eq!(names(of("nl.door.garden-830x2315"), Detail::D350).iter().filter(|n| **n == "Leaf").count(), 2);
+        let light = names(of("nl.door.front-side-light-930x2315"), Detail::D350);
+        assert_eq!((light.iter().filter(|n| **n == "Glass").count(), light.iter().filter(|n| **n == "Frame").count()), (1, 4));
+        assert_eq!(names(of("nl.window.fixed-980x1465"), Detail::D350), ["Frame", "Frame", "Frame", "Frame", "Glass"]);
+        // a straight stair shows a step for each of its treads, seen from its side; one that turns
+        // does not say how
+        let stair = of("nl.stair.straight-16");
+        let steps = stair.at(Detail::D350);
+        assert_eq!((stair.face(), steps.len()), ([3.3, 2.96], 15));
+        assert!((steps[14].from[0] + steps[14].size[0] - 3.3).abs() < 1e-9 && (steps[1].size[1] - 0.185).abs() < 1e-9);
+        assert_eq!(names(of("nl.stair.quarter-turn-16"), Detail::D350), ["Object"]);
+
+        for library in [&dutch, &Library::starter()] {
+            for o in &library.object_types {
+                let [width, height] = o.face();
+                for d in Detail::ALL {
+                    // every level is within the size of the object, and together as large
+                    let pieces = o.at(d);
+                    assert!(pieces.iter().all(|p| (0..2).all(|k| p.size[k] > 0.0 && p.from[k] >= -1e-9 && p.from[k] + p.size[k] <= [width, height][k] + 1e-9)), "{} {d:?}", o.id);
+                    let far = |k: usize| pieces.iter().map(|p| p.from[k] + p.size[k]).fold(0.0, f64::max);
+                    let straight = o.group == ObjectGroup::Stair && pieces.len() > 1;
+                    assert!((far(0) - width).abs() < 1e-9 && (straight || (far(1) - height).abs() < 1e-9), "{} {d:?}", o.id);
+                    // (what is generic stays its outline: nothing is made up of it)
+                    assert_eq!(pieces.iter().any(|p| p.material.is_some()), d > Detail::D200 && o.lod > Lod::L200, "{} {d:?}", o.id);
+                }
+                let counts = Detail::ALL.map(|d| o.data_at(d, &library.materials, Lang::En).len());
+                assert!(counts[0] == 3 && counts[0] < counts[1] && counts[1] < counts[2], "{}: {counts:?}", o.id);
+            }
+        }
+        let known = door.data(&dutch.materials, Lang::Nl);
+        let value = |nl: &str| known.iter().find(|d| d.nl == nl).map(|d| d.value.as_str());
+        assert_eq!((value("Maat"), value("Buiten"), value("NL-SfB"), value("Eigenschap")), (Some("980 × 90 × 2365 mm"), Some("nee"), Some("32.31"), Some("LeafWidth: 880 mm")));
+    }
+
+    #[test]
+    fn the_connectors_of_an_object_show_from_350_on() {
+        use crate::object::{Side, TypeConnector};
+        let mut unit = ObjectType::new("unit", ObjectGroup::HeatEmitter, crate::Names::same("unit"), [1.0, 0.2, 0.6]);
+        unit.lod = Lod::L300;
+        unit.connectors = vec![TypeConnector { side: Side::Right, at: [0.05, 0.4], role: crate::LinearRole::Pipe, service: None, size: 0.02 }];
+        assert_eq!(unit.at(Detail::D200).len(), 1);
+        let shown = unit.at(Detail::D350);
+        // at the height it is, against the side it is on
+        assert_eq!((shown.len(), shown[1].name.1), (2, "Connector"));
+        assert!((shown[1].from[0] - 0.98).abs() < 1e-9 && (shown[1].from[1] - 0.39).abs() < 1e-9);
+    }
 
     #[test]
     fn a_linear_type_at_200_is_the_box_of_its_profile() {
