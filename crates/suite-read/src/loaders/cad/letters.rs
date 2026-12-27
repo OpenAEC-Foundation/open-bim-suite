@@ -253,10 +253,10 @@ impl Block<'_> {
         let mut lines: Vec<Line> = Vec::new();
         for paragraph in &written.paragraphs {
             let align = match paragraph.properties.alignment {
-                MTextParagraphAlignment::Default => self.across,
-                MTextParagraphAlignment::Right => 2,
-                MTextParagraphAlignment::Center => 1,
-                _ => 0,
+                None | Some(MTextParagraphAlignment::Default) => self.across,
+                Some(MTextParagraphAlignment::Right) => 2,
+                Some(MTextParagraphAlignment::Center) => 1,
+                Some(_) => 0,
             };
             let fresh = || Line { pieces: Vec::new(), run: 0.0, align, em: 0.0 };
             let mut line = fresh();
