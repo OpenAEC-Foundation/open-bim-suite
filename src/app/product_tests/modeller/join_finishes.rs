@@ -275,7 +275,7 @@ fn the_list_offers_the_connectors_that_suit_the_elements_and_says_what_the_other
     let _ = app.update(Message::Connector(ConnectorMessage::Misfits(true)));
     assert!(said(&app, reason));
     // with nothing selected all of them are there
-    app.select_modelled_all(&[]);
+    app.sel.set(None);
     assert!(app.connectors_fitting(app.connectors_listed().2).1.is_empty());
 }
 
@@ -287,6 +287,7 @@ fn a_connection_shows_what_each_member_does_and_another_of_three_runs_through_in
     let ids = [add("Post", [0.0; 3], [0.0, 0.0, 3.0]), add("East", [0.0; 3], [3.0, 0.0, 0.0]), add("North", [0.0; 3], [0.0, 3.0, 0.0])];
     let made = ConnectionDef::of(ConnectionKind::Butt, &ids).unwrap();
     let joint = app.add_element("Connection", None, Shape::Connection(made)).unwrap();
+    app.keep_model_history();
     app.select_modelled(joint);
     let first = |app: &App| match &app.modeller.model.get(joint).unwrap().shape {
         Shape::Connection(c) => c.primary,

@@ -8,6 +8,13 @@ use crate::EdgeFinish;
 /// How wide a lying member is at the least to count as a slab: over 600 mm, and twice its depth.
 const SLAB_WIDTH: f64 = 0.6;
 
+/// The width and depth of the block round an outline: a hollow slab is drawn as one.
+fn block(mut outline: impl Iterator<Item = DVec2>) -> Option<(f64, f64)> {
+    let first = outline.next()?;
+    let (lo, hi) = outline.fold((first, first), |(lo, hi), q| (lo.min(q), hi.max(q)));
+    Some(((hi - lo).x, (hi - lo).y))
+}
+
 /// The section of `profile`, and its width and depth where it is a block.
 fn section(profile: &crate::ProfileDef) -> (Section, Option<(f64, f64)>) {
     use crate::ProfileDef as P;
@@ -15,16 +22,13 @@ fn section(profile: &crate::ProfileDef) -> (Section, Option<(f64, f64)>) {
         P::ISection { .. } => (Section::Web, None),
         P::Rectangle { width, height } => (Section::Other, Some((*width, *height))),
         P::Circle { .. } => (Section::Other, None),
-        P::Polygon { .. } => (Section::Unknown, None),
+        P::Polygon { outer, .. } => (Section::Unknown, block(outer.iter().copied())),
         P::Catalogue { shape, .. } => match shape {
             ProfileShape::I { .. } | ProfileShape::U { .. } | ProfileShape::T { .. } => (Section::Web, None),
             ProfileShape::Chs { .. } => (Section::RoundTube, None),
             ProfileShape::Rhs { .. } => (Section::Tube, None),
             ProfileShape::Rectangle { width, depth } => (Section::Other, Some((*width, *depth))),
-            ProfileShape::Polygon { outer, .. } => {
-                let (lo, hi) = outer.iter().fold((DVec2::INFINITY, DVec2::NEG_INFINITY), |(lo, hi), p| (lo.min((*p).into()), hi.max((*p).into())));
-                (Section::Unknown, Some(((hi - lo).x, (hi - lo).y)))
-            }
+            ProfileShape::Polygon { outer, .. } => (Section::Unknown, block(outer.iter().map(|q| (*q).into()))),
             _ => (Section::Other, None),
         },
     }
