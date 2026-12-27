@@ -668,7 +668,7 @@ fn screenshot(args: &Args, out: &std::path::Path) -> Result<(), String> {
         if let Some(name) = &args.schedule {
             // the window computes the schedules after the model shows; here, before the frame
             let model = app.model.clone().ok_or("no model")?;
-            let schedules = model.project.schedules.take().map(|work| work()).unwrap_or_default();
+            let schedules = model.project.schedules.take_kept().map(|work| work()).unwrap_or_default();
             let _ = app.update(Message::Schedules(model.id, schedules));
             let i = app.schedules.iter().position(|s| &s.name == name).ok_or(format!("no schedule {name} in the file"))?;
             let _ = app.update(Message::OpenSchedule(i));
