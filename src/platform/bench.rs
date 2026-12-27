@@ -1183,6 +1183,41 @@ mod tests {
     /// What a frame costs, printed: the time of the processor and of the whole frame (medians),
     /// the draw calls and the parts asked about.
     #[test]
+    #[ignore = "needs a GPU"]
+    fn a_soft_shadow_lies_in_a_corner_and_not_behind_what_stands_in_front() {
+        // a wall seen square on, with a ledge on it to the left and a panel 10 m before it to the right
+        let mut layer = Layer { name: "Walls".into(), ..Layer::default() };
+        block(&mut layer, [-6.0, 10.0, 0.0], [6.0, 10.2, 6.0], 1);
+        block(&mut layer, [-4.0, 9.7, 2.0], [-2.0, 10.0, 4.0], 2);
+        block(&mut layer, [2.0, 0.0, 2.0], [4.0, 0.1, 4.0], 3);
+        let model = Arc::new(Model::new("walls".into(), "Test", vec![layer]));
+        let mut easel = Easel::new(model.clone(), (800, 600), Default::default());
+        let mut camera = Camera::default();
+        camera.set_preset(ViewPreset::Front);
+        camera.ortho = true;
+        camera.fit(&model.bounds, 800.0 / 600.0);
+        let mut scene = easel.scene(camera, &Arc::new(unit_state(&[], &[0, 0, 0, 0])), false, None);
+        scene.settings.mode = RenderMode::Solid;
+        easel.settle(&scene);
+        let bare = easel.picture();
+        scene.settings.ambient = true;
+        easel.settle(&scene);
+        let soft = easel.picture();
+        // how much darker each column became, over the rows in the middle (steps of 255)
+        let darker: Vec<f32> = (0..800).map(|x| (290..310).map(|y| {
+            let k = (y * 800 + x) * 4;
+            f32::from(bare[k]) - f32::from(soft[k])
+        }).sum::<f32>() / 20.0).collect();
+        let (left, right) = darker.split_at(400);
+        let most = |part: &[f32]| part.iter().copied().fold(0.0, f32::max);
+        assert!(most(left) > 15.0, "a shadow beside the ledge: {}", most(left));
+        assert!(most(&right[20..380]) < 1.0, "none beside the panel: {}", most(&right[20..380]));
+        // it fades: outside the ledge there is one step into it, at its edge, and no more
+        let steps = left.windows(2).filter(|w| (w[1] - w[0]).abs() > 8.0).count();
+        assert!(steps <= 4, "{steps} steps: {left:?}");
+    }
+
+    #[test]
     #[ignore = "needs a GPU; prints what a frame costs"]
     fn the_cost_of_a_frame() {
         let model = trades();

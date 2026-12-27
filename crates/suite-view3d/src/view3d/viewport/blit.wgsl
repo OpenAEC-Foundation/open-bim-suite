@@ -66,9 +66,14 @@ fn distance_of(d: f32) -> f32 {
     return blit.ambient.z * blit.ambient.w / (blit.ambient.w - d * (blit.ambient.w - blit.ambient.z));
 }
 
-// How much darker a surface is where it lies deeper than what is around it: in corners, under
-// overhangs and behind what stands in front. Opposite points are taken in pairs, so a flat
-// surface seen at a slant stays as it is.
+// A number between 0 and 1 of its own for each pixel, spread evenly over the pixels beside each other.
+fn spread(p: vec2<i32>) -> f32 {
+    return fract(52.9829189 * fract(dot(vec2<f32>(p), vec2<f32>(0.06711056, 0.00583715))));
+}
+
+// How much darker a surface is where it lies deeper than what is around it: in corners and under
+// overhangs. Opposite points are taken in pairs, so a flat surface seen at a slant stays as it is.
+// What stands further in front than a shadow reaches throws none: its pair says nothing.
 fn shadow(p: vec2<i32>) -> f32 {
     let d = depth_at(p);
     if (d >= 1.0) {
@@ -81,19 +86,24 @@ fn shadow(p: vec2<i32>) -> f32 {
     }
     radius = clamp(radius, 2.0, 48.0);
     let last = vec2<i32>(textureDimensions(depth)) - vec2<i32>(1, 1);
+    // directions over half a turn, at distances spread over the reach and turned a little from one
+    // pixel to the next, so the edge of a shadow fades instead of coming in steps; what is near
+    // counts for more
+    let own = spread(p);
     var sum = 0.0;
-    for (var k = 0; k < 8; k = k + 1) {
-        // eight directions over half a turn, at two distances in turn
-        let angle = (f32(k) + 0.5) * 0.3926991;
-        let r = radius * select(1.0, 0.5, (k & 1) == 1);
-        let step = vec2<f32>(cos(angle), sin(angle)) * r;
-        for (var side = -1; side <= 1; side = side + 2) {
-            let q = clamp(p + vec2<i32>(step * f32(side)), vec2<i32>(0, 0), last);
-            let other = distance_of(depth_at(q));
-            sum = sum + clamp((z - other) / blit.reach.y, -1.0, 1.0);
-        }
+    var whole = 0.0;
+    for (var k = 0; k < 24; k = k + 1) {
+        let angle = (f32(k) + own) * 0.1308997;
+        let t = 0.06 + 0.94 * fract((f32(k) + 0.5) * 0.6180340 + own);
+        let step = round(vec2<f32>(cos(angle), sin(angle)) * radius * t);
+        let a = (z - distance_of(depth_at(clamp(p + vec2<i32>(step), vec2<i32>(0, 0), last)))) / blit.reach.y;
+        let b = (z - distance_of(depth_at(clamp(p - vec2<i32>(step), vec2<i32>(0, 0), last)))) / blit.reach.y;
+        let counts = 1.15 - t;
+        let says = 1.0 - smoothstep(1.0, 2.0, max(a, b));
+        sum = sum + (clamp(a, -1.0, 1.0) + clamp(b, -1.0, 1.0)) * 0.5 * says * counts;
+        whole = whole + counts;
     }
-    return clamp((sum / 16.0 - 0.02) * blit.reach.z, 0.0, blit.reach.w);
+    return clamp((sum / whole - 0.02) * blit.reach.z, 0.0, blit.reach.w);
 }
 
 // How much darker a point of a cloud is where it lies behind the points around it (eye-dome
