@@ -286,6 +286,12 @@ impl App {
                 }
             }
         }
+        // and those of a type it leaves out
+        for id in self.active_plan.as_deref().map(|path| self.types_out(path)).unwrap_or_default() {
+            if let Some(flag) = index.element_unit(id).and_then(|unit| flags.get_mut(unit)) {
+                *flag |= UNIT_HIDDEN;
+            }
+        }
         // the view of the file shown in the 3D view: what it leaves out (a Revit 3D view's
         // categories, filters, phase and discipline; a Tekla view's filter, plans too), and how it
         // draws the rest (colours, halftone, transparency)

@@ -264,7 +264,9 @@ impl App {
 
     /// Cuts a view again that was cut, through its layers as they are now.
     pub(crate) fn cut_again(&mut self, path: &str) {
-        if self.document.plan(path).is_some_and(|p| p.kind.structural()) { self.tag_plans(); }
+        // (and a floor plan the symbols of its doors and windows, which go with them)
+        let symbols = |app: &Self| app.modeller.model.iter().any(|e| matches!(&e.shape, bim_core::Shape::Point(p) if p.opening.is_some()));
+        if self.document.plan(path).is_some_and(|p| p.kind.structural() || symbols(self)) { self.tag_plans(); }
         // (what is being cut of the other views stays good)
         if self.cutting.contains(path) {
             self.cut_stale.insert(path.to_string());

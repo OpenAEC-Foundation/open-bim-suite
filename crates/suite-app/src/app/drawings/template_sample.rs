@@ -97,6 +97,8 @@ impl App {
                     index: Some(index.clone()),
                     kind,
                     axes: Vec::new(),
+                    members: Vec::new(),
+                    as_built: Vec::new(),
                     scale,
                     joints: true,
                     solid: None,

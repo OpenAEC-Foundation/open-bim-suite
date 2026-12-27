@@ -205,7 +205,7 @@ pub(crate) fn project_symbols(
         };
         symbols
     } else {
-        if !plan.kind.looks_up() || plan.pile_symbols || plan.presentation.get("origin").is_none() {
+        if !plan.kind.looks_up() || plan.marks_piles() || plan.presentation.get("origin").is_none() {
             return;
         }
         let Some(symbols) = recover(plan, heads) else {

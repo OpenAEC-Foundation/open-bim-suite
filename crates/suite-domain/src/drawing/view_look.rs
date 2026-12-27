@@ -52,9 +52,11 @@ pub enum Field {
     Shade,
     /// How it draws the elements of an IFC class, over what its template says of them.
     Class(String, ClassPart),
+    /// And those of one type of that class, over what it says of the class.
+    Type(String, String, ClassPart),
 }
 
-/// Something of how a view draws the elements of one class.
+/// Something of how a view draws the elements of one class or type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClassPart {
     /// The width of its lines cut and of those seen beyond (millimetres of paper).
@@ -66,6 +68,28 @@ pub enum ClassPart {
     Faint,
     /// How much a cut through them shows.
     Detail,
+    /// Left out of the view: said `on`. Of a type; a class has its layers for that.
+    Hidden,
+    /// By a symbol or by their geometry ([`Drawn`]). Of a class.
+    Drawn,
+}
+
+/// What stands on a view for the elements of a class.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Drawn {
+    /// A sign: the swing of a door, the pane of a window, the mark of a pile, a beam or a pipe as
+    /// one line along its axis.
+    Symbol,
+    /// What a cut through them and a look at them gives.
+    Geometry,
+}
+
+impl Drawn {
+    /// What a view with presentation `shown` says itself of a class.
+    pub fn of(shown: &Value, class: &str) -> Option<Drawn> {
+        serde_json::from_value(shown[CLASSES][class][ClassPart::Drawn.key()].clone()).ok()
+    }
 }
 
 /// How much of an element a view with presentation `shown` says it shows itself.
@@ -90,12 +114,24 @@ impl ClassPart {
             ClassPart::Hatched => "hatched",
             ClassPart::Faint => "faint",
             ClassPart::Detail => "detail",
+            ClassPart::Hidden => "hidden",
+            ClassPart::Drawn => "drawn",
         }
     }
 }
 
 /// Where a view keeps how it draws the elements of a class.
 pub const CLASSES: &str = "class_looks";
+
+/// Where it keeps, with a class, how it draws the types of it, by their names.
+const TYPES: &str = "types";
+
+/// The name of the type an element with these properties is of: what a view tells the elements of
+/// a class apart by.
+pub fn type_name(props: &[(String, String)]) -> Option<&str> {
+    let of = |key: &str| props.iter().find(|(k, v)| k.eq_ignore_ascii_case(key) && !v.trim().is_empty()).map(|(_, v)| v.as_str());
+    ["Type", "ObjectType", "Object type", "Service type", "Profile"].into_iter().find_map(of)
+}
 
 /// How a view draws the elements of one class: what is none is as its template or its kind of
 /// drawing has it.
@@ -107,14 +143,29 @@ pub struct ClassLook {
     pub hatched: Option<bool>,
     pub faint: Option<bool>,
     pub detail: Option<bim_library::template::Detail>,
+    /// Left out of the view (of a type).
+    pub hidden: bool,
 }
 
 impl ClassLook {
+    fn read(v: &Value) -> ClassLook {
+        let width = |v: &Value| v.as_f64().filter(|mm| (0.01..=5.0).contains(mm)).map(|mm| mm as f32);
+        ClassLook { cut: width(&v["cut_mm"]), beyond: width(&v["beyond_mm"]), colour: serde_json::from_value(v["colour"].clone()).ok(), hatched: v["hatched"].as_bool(), faint: v["faint"].as_bool(), detail: serde_json::from_value(v["detail"].clone()).ok(), hidden: v["hidden"] == true }
+    }
+
+    /// Those that say something, of an object with one by name.
+    fn named(all: &Value) -> std::collections::BTreeMap<String, ClassLook> {
+        all.as_object().into_iter().flatten().map(|(name, v)| (name.clone(), Self::read(v))).filter(|(_, look)| *look != ClassLook::default()).collect()
+    }
+
     /// Those of a view with presentation `shown`, by class.
     pub fn all(shown: &Value) -> std::collections::BTreeMap<String, ClassLook> {
-        let width = |v: &Value| v.as_f64().filter(|mm| (0.01..=5.0).contains(mm)).map(|mm| mm as f32);
-        let read = |v: &Value| ClassLook { cut: width(&v["cut_mm"]), beyond: width(&v["beyond_mm"]), colour: serde_json::from_value(v["colour"].clone()).ok(), hatched: v["hatched"].as_bool(), faint: v["faint"].as_bool(), detail: serde_json::from_value(v["detail"].clone()).ok() };
-        shown[CLASSES].as_object().into_iter().flatten().map(|(class, v)| (class.clone(), read(v))).filter(|(_, look)| *look != ClassLook::default()).collect()
+        Self::named(&shown[CLASSES])
+    }
+
+    /// Those it has for the types of a class, by class and the name of the type.
+    pub fn types(shown: &Value) -> std::collections::BTreeMap<String, std::collections::BTreeMap<String, ClassLook>> {
+        shown[CLASSES].as_object().into_iter().flatten().map(|(class, v)| (class.clone(), Self::named(&v[TYPES]))).filter(|(_, types)| !types.is_empty()).collect()
     }
 
     /// Draws an element that way, over how `look` has it.
@@ -187,12 +238,17 @@ pub fn typed(shown: &Value, field: &Field) -> String {
         Field::CaptionItalic => flag(caption["italic"] == true),
         Field::CaptionBold => flag(caption["bold"] == true),
         Field::Shade => flag(shown["shade"].is_object() || shown["shade"] == true),
-        Field::Class(class, part) => {
-            let v = &shown[CLASSES][class][part.key()];
+        Field::Class(_, part) | Field::Type(_, _, part) => {
+            let v = match field {
+                Field::Type(class, ty, _) => &shown[CLASSES][class][TYPES][ty][part.key()],
+                Field::Class(class, _) => &shown[CLASSES][class][part.key()],
+                _ => &Value::Null,
+            };
             match part {
                 ClassPart::Cut | ClassPart::Beyond => plain(v),
                 ClassPart::Colour => hex(v),
-                ClassPart::Detail => v.as_str().unwrap_or("").to_string(),
+                ClassPart::Detail | ClassPart::Drawn => v.as_str().unwrap_or("").to_string(),
+                ClassPart::Hidden => flag(*v == true),
                 ClassPart::Hatched | ClassPart::Faint => v.as_bool().map_or("", |on| if on { "on" } else { "off" }).to_string(),
             }
         }
@@ -269,11 +325,14 @@ pub fn retyped(shown: &Value, field: &Field, text: &str, all: &[String]) -> Opti
         Field::Separator => (&["caption", "separator"], text.into()),
         Field::CaptionItalic => (&["caption", "italic"], on.into()),
         Field::CaptionBold => (&["caption", "bold"], on.into()),
-        Field::Class(class, part) => {
+        Field::Class(_, ClassPart::Hidden) | Field::Type(_, _, ClassPart::Drawn) => return None,
+        Field::Class(_, part) | Field::Type(_, _, part) => {
             let v = match part {
                 ClassPart::Cut | ClassPart::Beyond => width()?,
                 ClassPart::Colour => colour()?,
                 ClassPart::Detail => detail_typed(text)?,
+                ClassPart::Hidden => if on { true.into() } else { Value::Null },
+                ClassPart::Drawn => if text.is_empty() { Value::Null } else { serde_json::from_value::<Drawn>(text.into()).ok().map(|_| text.into())? },
                 ClassPart::Hatched | ClassPart::Faint => match text {
                     "" => Value::Null,
                     "on" => true.into(),
@@ -282,13 +341,17 @@ pub fn retyped(shown: &Value, field: &Field, text: &str, all: &[String]) -> Opti
                 },
             };
             let mut out = shown.clone();
-            set(&mut out, &[CLASSES, class, part.key()], v);
-            // a class of which nothing is said is not kept
-            if out[CLASSES][class].as_object().is_some_and(|o| o.is_empty()) {
-                set(&mut out, &[CLASSES, class], Value::Null);
-            }
-            if out[CLASSES].as_object().is_some_and(|o| o.is_empty()) {
-                set(&mut out, &[CLASSES], Value::Null);
+            let path: Vec<&str> = match field {
+                Field::Type(class, ty, _) => vec![CLASSES, class.as_str(), TYPES, ty.as_str(), part.key()],
+                Field::Class(class, _) => vec![CLASSES, class.as_str(), part.key()],
+                _ => return None,
+            };
+            set(&mut out, &path, v);
+            // a class or a type of which nothing is said is not kept
+            for k in (1..path.len()).rev() {
+                if path[..k].iter().fold(&out, |v, key| &v[*key]).as_object().is_some_and(|o| o.is_empty()) {
+                    set(&mut out, &path[..k], Value::Null);
+                }
             }
             return Some(out);
         }
@@ -316,6 +379,14 @@ fn set(into: &mut Value, path: &[&str], v: Value) {
         }
     } else if !v.is_null() || into[*key].is_object() {
         set(&mut into[*key], rest, v);
+    }
+}
+
+impl crate::document::PlanView {
+    /// Whether the piles on it are drawn by their marks: as its own look says of them, else as it
+    /// was made.
+    pub fn marks_piles(&self) -> bool {
+        Drawn::of(&self.presentation, "IfcPile").map_or(self.pile_symbols, |drawn| drawn == Drawn::Symbol)
     }
 }
 
@@ -363,7 +434,7 @@ mod tests {
         let looks = ClassLook::all(&shown);
         assert_eq!(looks.len(), 1);
         let look = looks["IfcWall"];
-        assert_eq!(look, ClassLook { cut: Some(0.7), beyond: Some(0.13), colour: Some([255, 0, 0]), hatched: Some(false), faint: Some(true), detail: Some(bim_library::template::Detail::Outline) });
+        assert_eq!(look, ClassLook { cut: Some(0.7), beyond: Some(0.13), colour: Some([255, 0, 0]), hatched: Some(false), faint: Some(true), detail: Some(bim_library::template::Detail::Outline), hidden: false });
         // it stands over what a template or a filter says, and leaves the rest
         let mut drawn = crate::drawing::hatching::Look { halftone: true, transparency: 30, ..Default::default() };
         ClassLook { faint: Some(false), cut: Some(0.7), ..ClassLook::default() }.put(&mut drawn);
@@ -373,6 +444,40 @@ mod tests {
             shown = retyped(&shown, &wall(part), "", &[]).unwrap();
         }
         assert_eq!(shown, json!({"grids": false}));
+    }
+
+    #[test]
+    fn a_type_of_a_class_has_a_look_of_its_own_beside_that_of_the_class() {
+        let (inner, outer) = ("Inner wall 100", "Outer / 350.5");
+        let of = |ty: &str, part| Field::Type("IfcWall".into(), ty.into(), part);
+        let mut shown = json!({"grids": false});
+        for (field, text) in [(of(inner, ClassPart::Hidden), "on"), (of(outer, ClassPart::Colour), "#00ff00"), (of(outer, ClassPart::Cut), "0.5"), (Field::Class("IfcWall".into(), ClassPart::Drawn), "symbol")] {
+            shown = retyped(&shown, &field, text, &[]).unwrap_or_else(|| panic!("{field:?}"));
+            assert_eq!(typed(&shown, &field), text, "{field:?}");
+        }
+        let types = ClassLook::types(&shown);
+        assert_eq!(types["IfcWall"][inner], ClassLook { hidden: true, ..ClassLook::default() });
+        assert_eq!(types["IfcWall"][outer], ClassLook { cut: Some(0.5), colour: Some([0, 255, 0]), ..ClassLook::default() });
+        // the class itself has no look for that, and is said to be drawn as a symbol
+        assert!(ClassLook::all(&shown).is_empty());
+        assert_eq!((Drawn::of(&shown, "IfcWall"), Drawn::of(&shown, "IfcDoor")), (Some(Drawn::Symbol), None));
+        // a class is left out by its layers, a type is drawn as its class is
+        assert_eq!(retyped(&shown, &Field::Class("IfcWall".into(), ClassPart::Hidden), "on", &[]), None);
+        assert_eq!(retyped(&shown, &of(inner, ClassPart::Drawn), "symbol", &[]), None);
+        assert_eq!(retyped(&shown, &Field::Class("IfcWall".into(), ClassPart::Drawn), "photo", &[]), None);
+        // emptied, nothing of it is kept
+        for field in [of(inner, ClassPart::Hidden), of(outer, ClassPart::Colour), of(outer, ClassPart::Cut), Field::Class("IfcWall".into(), ClassPart::Drawn)] {
+            shown = retyped(&shown, &field, "", &[]).unwrap();
+        }
+        assert_eq!(shown, json!({"grids": false}));
+    }
+
+    #[test]
+    fn the_type_of_an_element_is_the_first_of_its_properties_that_says_it() {
+        let props = |all: &[(&str, &str)]| all.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<Vec<_>>();
+        assert_eq!(type_name(&props(&[("Profile", "HEA 200"), ("type", "Beam A")])), Some("Beam A"));
+        assert_eq!(type_name(&props(&[("Type", " "), ("Profile", "HEA 200")])), Some("HEA 200"));
+        assert_eq!(type_name(&props(&[("Name", "Wall")])), None);
     }
 
     #[test]

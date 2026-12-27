@@ -6,7 +6,7 @@
 use crate::app::common::view_props::Choice;
 use crate::app::{App, Message};
 use crate::document::DimensionStyle;
-use crate::drawing::view_look::{self, ClassLook, ClassPart, Field};
+use crate::drawing::view_look::{self, ClassLook, ClassPart, Drawn, Field};
 use crate::theme::Palette;
 use iced::widget::{Column, Row};
 use iced::Element;
@@ -165,6 +165,11 @@ impl App {
     pub fn set_view_look(&mut self, path: &str, field: Field, typed: String) {
         let names = self.datum_names(path);
         if self.document.set_view_look(path, &field, &typed, &names) {
+            if matches!(field, Field::Class(_, ClassPart::Drawn) | Field::Type(_, _, ClassPart::Hidden)) {
+                // its symbols and labels come or go with it
+                self.tag_plans();
+                self.update_units();
+            }
             // what is cut may be filled or joined otherwise
             self.cut_again(path);
         }
@@ -282,30 +287,111 @@ impl App {
         layers.filter(|(_, layer)| crate::app::drawings::templates::class_of(&layer.name) == class).map(|(i, _)| i).collect()
     }
 
-    /// How view `path` draws the elements of one class, over its template: the class to pick, and
-    /// whether it is there at all, its pens, colour, hatch and halftone. A class that has a look of
-    /// its own has a dot.
-    fn class_look_rows(&self, path: &str, p: Palette, l: Language) -> Element<'static, Message> {
+    /// The names of the types the elements of a class are of, in the order of the alphabet.
+    fn types_of_class(&self, class: &str) -> Vec<String> {
+        let Some(model) = self.model.as_deref() else { return Vec::new() };
+        let mut kept = self.modeller.class_types.borrow_mut();
+        if let Some((_, _, types)) = kept.as_ref().filter(|(of, named, _)| *of == model.id && named == class) {
+            return types.clone();
+        }
+        let ids = model.layers.iter().filter(|layer| !layer.points && crate::app::drawings::templates::class_of(&layer.name) == class).flat_map(|layer| layer.elements.iter().map(|e| e.0));
+        let all: std::collections::BTreeSet<String> = ids.filter_map(|id| view_look::type_name(&model.element_props(id)).map(str::to_string)).collect();
+        let types: Vec<String> = all.into_iter().collect();
+        *kept = Some((model.id, class.to_string(), types.clone()));
+        types
+    }
+
+    /// What view `path` says itself of the elements of a type, by element.
+    pub(crate) fn type_looks(&self, path: &str) -> Vec<(u64, ClassLook)> {
+        let own = ClassLook::types(self.document.view_presentation(path));
+        let Some(model) = self.model.as_deref().filter(|_| !own.is_empty()) else { return Vec::new() };
+        let mut out = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for layer in &model.layers {
+            let types = own.get(crate::app::drawings::templates::class_of(&layer.name));
+            for &(id, _, _) in &layer.elements {
+                // (an element on two layers is drawn as on its own one, the first)
+                if !seen.insert(id) {
+                    continue;
+                }
+                let Some(types) = types else { continue };
+                if let Some(look) = view_look::type_name(&model.element_props(id)).and_then(|ty| types.get(ty)) {
+                    out.push((id, *look));
+                }
+            }
+        }
+        out
+    }
+
+    /// The elements view `path` leaves out by their type.
+    pub fn types_out(&self, path: &str) -> Vec<u64> {
+        if !ClassLook::types(self.document.view_presentation(path)).values().flat_map(|types| types.values()).any(|look| look.hidden) {
+            return Vec::new();
+        }
+        self.type_looks(path).into_iter().filter(|(_, look)| look.hidden).map(|(id, _)| id).collect()
+    }
+
+    /// Whether view `path` can draw the elements of a class by a symbol as well as by their
+    /// geometry, and which of the two it does by itself; `None` when there is nothing to choose.
+    /// A floor plan has the swing of a door and the pane of a window, a structural plan the marks
+    /// of its piles; what runs along a line is one line. Only what is modelled here has these.
+    pub fn usually_drawn(&self, path: &str, class: &str) -> Option<Drawn> {
+        let is = |kind: Option<bim_core::LinearKind>| kind.is_some_and(|k| k != bim_core::LinearKind::Pile);
+        match (class, self.document.plan(path)) {
+            ("IfcDoor" | "IfcWindow", Some(plan)) if !plan.kind.structural() => {
+                let model = self.model.as_deref()?;
+                let layer = |k: usize| model.layers.get(k).is_some_and(|layer| crate::app::drawings::templates::class_of(&layer.name) == class);
+                model.project.symbolised.iter().any(|s| layer(s.0)).then_some(Drawn::Symbol)
+            }
+            ("IfcPile", Some(plan)) if plan.kind.structural() => Some(if plan.pile_symbols { Drawn::Symbol } else { Drawn::Geometry }),
+            _ => self.modeller.model.iter().any(|e| e.class() == class && is(e.linear_kind())).then_some(Drawn::Geometry),
+        }
+    }
+
+    /// The pens, the colour, the detail, the hatch and the halftone of a class or a type, each
+    /// typed or picked for the field `of` gives; `as_is`: how one left empty is drawn.
+    fn look_part_rows(&self, path: &str, of: impl Fn(ClassPart) -> Field, as_is: &'static str, p: Palette, l: Language) -> Vec<Element<'static, Message>> {
         let key: Arc<str> = Arc::from(path);
-        let own = ClassLook::all(self.document.view_presentation(path));
+        let mut rows = Vec::new();
+        for (label, part) in [(l.text("Snijlijn (mm)", "Cut line (mm)"), ClassPart::Cut), (l.text("Aanzichtlijn (mm)", "Line beyond (mm)"), ClassPart::Beyond), (l.text("Kleur", "Colour"), ClassPart::Colour)] {
+            let field = of(part);
+            let (key, shown) = (key.clone(), self.look_shown(path, &field));
+            rows.push(typed_row(p, label, &shown, move |t| Message::ViewLook(key.clone(), field.clone(), t)));
+        }
+        let (at, field) = (key.clone(), of(ClassPart::Detail));
+        rows.push(detail_row(p, l, as_is, &self.look_shown(path, &field), move |t| Message::ViewLook(at.clone(), field.clone(), t)));
+        for (label, part) in [(l.text("Arcering", "Hatch"), ClassPart::Hatched), (l.text("Grijs", "Faint"), ClassPart::Faint)] {
+            rows.push(self.said_row(path, label, of(part), [("", as_is), ("on", l.text("Aan", "On")), ("off", l.text("Uit", "Off"))], p));
+        }
+        rows
+    }
+
+    /// A list of what can be said in `field` of view `path`, with what is said now.
+    fn said_row(&self, path: &str, label: &str, field: Field, all: [(&'static str, &'static str); 3], p: Palette) -> Element<'static, Message> {
+        let key: Arc<str> = Arc::from(path);
+        let said = all.map(|(key, label)| Choice { key: key.into(), label: label.to_string() }).to_vec();
+        let shown = self.look_shown(path, &field);
+        let now = said.iter().find(|c| c.key == shown).cloned();
+        w::select_row(p.look, label, said, now, move |c: Choice| Message::ViewLook(key.clone(), field.clone(), c.key))
+    }
+
+    /// How view `path` draws the elements of one class, over its template: the class to pick, and
+    /// whether it is there at all, its pens, colour, hatch and halftone; then a type of it to pick,
+    /// with the same. A class or a type that has a look of its own has a dot.
+    fn class_look_rows(&self, path: &str, p: Palette, l: Language) -> Element<'static, Message> {
+        let shown = self.document.view_presentation(path);
+        let mut own: std::collections::BTreeSet<String> = ClassLook::all(shown).into_keys().chain(ClassLook::types(shown).into_keys()).collect();
         let mut classes = self.look_classes();
-        classes.extend(own.keys().filter(|class| !classes.contains(class)).cloned().collect::<Vec<_>>());
+        own.extend(classes.iter().filter(|class| Drawn::of(shown, class).is_some()).cloned().collect::<Vec<_>>());
+        classes.extend(own.iter().filter(|class| !classes.contains(class)).cloned().collect::<Vec<_>>());
         let mut rows = Column::new().spacing(5).push(w::note(p.look, l.text("Opmaak per soort element", "Look per kind of element")));
         let mut choices = vec![Choice { key: String::new(), label: l.text("Kies een soort", "Pick a kind").to_string() }];
-        choices.extend(classes.into_iter().map(|class| Choice { label: if own.contains_key(&class) { format!("{class} •") } else { class.clone() }, key: class }));
+        choices.extend(classes.into_iter().map(|class| Choice { label: if own.contains(&class) { format!("{class} •") } else { class.clone() }, key: class }));
         let picked = self.modeller.look_class.clone().filter(|class| choices.iter().any(|c| c.key == *class));
         let now = choices.iter().find(|c| c.key == picked.as_deref().unwrap_or("")).cloned();
         rows = rows.push(w::select_row(p.look, l.text("Soort", "Kind"), choices, now, |c: Choice| Message::ViewLookClass(c.key)));
         let Some(class) = picked else { return rows.into() };
-        // something said, or left as the view has it
-        let said = |label: &str, part: ClassPart| {
-            let field = Field::Class(class.clone(), part);
-            let said = [("", l.text("Zoals de weergave", "As the view")), ("on", l.text("Aan", "On")), ("off", l.text("Uit", "Off"))].map(|(key, label)| Choice { key: key.into(), label: label.to_string() }).to_vec();
-            let shown = self.look_shown(path, &field);
-            let now = said.iter().find(|c| c.key == shown).cloned();
-            let key = key.clone();
-            w::select_row(p.look, label, said, now, move |c: Choice| Message::ViewLook(key.clone(), field.clone(), c.key))
-        };
+
         // the switch of its layers in this view, the one of the Layers tab
         let layers = self.class_layers(&class);
         let switches = self.view_visibility(path);
@@ -313,15 +399,38 @@ impl App {
         let of = class.clone();
         let switch = (!layers.is_empty()).then_some(move |on| Message::ClassShown(of.clone(), on));
         rows = rows.push(w::checkbox(p.look, l.text("Zichtbaar", "Visible"), shown, switch));
-        for (label, part) in [(l.text("Snijlijn (mm)", "Cut line (mm)"), ClassPart::Cut), (l.text("Aanzichtlijn (mm)", "Line beyond (mm)"), ClassPart::Beyond), (l.text("Kleur", "Colour"), ClassPart::Colour)] {
-            let field = Field::Class(class.clone(), part);
-            let (key, shown) = (key.clone(), self.look_shown(path, &field));
-            rows = rows.push(typed_row(p, label, &shown, move |t| Message::ViewLook(key.clone(), field.clone(), t)));
+        let (symbol, geometry) = (l.text("Symbool", "Symbol"), l.text("Geometrie", "Geometry"));
+        if let Some(usual) = self.usually_drawn(path, &class) {
+            let usual = if usual == Drawn::Symbol { l.text("Zoals gewoonlijk (symbool)", "As usual (symbol)") } else { l.text("Zoals gewoonlijk (geometrie)", "As usual (geometry)") };
+            rows = rows.push(self.said_row(path, l.text("Getekend als", "Drawn as"), Field::Class(class.clone(), ClassPart::Drawn), [("", usual), ("symbol", symbol), ("geometry", geometry)], p));
         }
-        let (of, field) = (key.clone(), Field::Class(class.clone(), ClassPart::Detail));
-        rows = rows.push(detail_row(p, l, l.text("Zoals de weergave", "As the view"), &self.look_shown(path, &field), move |t| Message::ViewLook(of.clone(), field.clone(), t)));
-        for (label, part) in [(l.text("Arcering", "Hatch"), ClassPart::Hatched), (l.text("Grijs", "Faint"), ClassPart::Faint)] {
-            rows = rows.push(said(label, part));
+        for row in self.look_part_rows(path, |part| Field::Class(class.clone(), part), l.text("Zoals de weergave", "As the view"), p, l) {
+            rows = rows.push(row);
+        }
+        // and one of its types, over what is said of the class
+        let own = ClassLook::types(self.document.view_presentation(path)).remove(&class).unwrap_or_default();
+        let mut types = self.types_of_class(&class);
+        types.extend(own.keys().filter(|ty| !types.contains(ty)).cloned().collect::<Vec<_>>());
+        if types.is_empty() {
+            return rows.into();
+        }
+        let mut choices = vec![Choice { key: String::new(), label: l.text("Alle typen", "All types").to_string() }];
+        choices.extend(types.into_iter().map(|ty| {
+            // (a type of the library is known by its key: it is listed by its name)
+            let lang = crate::app::kinds::library::lang(l);
+            let name = self.library.object_type(&ty).map(|o| o.name(lang)).or_else(|| self.library.service_type(&ty).map(|s| s.name(lang))).unwrap_or(&ty);
+            Choice { label: if own.contains_key(&ty) { format!("{name} •") } else { name.to_string() }, key: ty }
+        }));
+        let picked = self.modeller.look_type.clone().filter(|ty| choices.iter().any(|c| c.key == *ty));
+        let now = choices.iter().find(|c| c.key == picked.as_deref().unwrap_or("")).cloned();
+        rows = rows.push(w::select_row(p.look, l.text("Type", "Type"), choices, now, |c: Choice| Message::ViewLookType(c.key)));
+        let Some(ty) = picked else { return rows.into() };
+        let hidden = Field::Type(class.clone(), ty.clone(), ClassPart::Hidden);
+        let there = self.look_shown(path, &hidden) != "on";
+        let key: Arc<str> = Arc::from(path);
+        rows = rows.push(w::checkbox(p.look, l.text("Type zichtbaar", "Type visible"), there, Some(move |on: bool| Message::ViewLook(key.clone(), hidden.clone(), if on { "" } else { "on" }.to_string()))));
+        for row in self.look_part_rows(path, |part| Field::Type(class.clone(), ty.clone(), part), l.text("Zoals de soort", "As the kind"), p, l) {
+            rows = rows.push(row);
         }
         rows.into()
     }

@@ -569,13 +569,13 @@ pub impl App {
         let grid = self.modeller.model.grid;
         // each door and window: its level, the middle of its foot, the way its width runs, its
         // width, how thick its leaf or pane is, and (a window) how high it stands and reaches
-        let openings: Vec<(Option<String>, glam::DVec3, DVec2, glam::DVec3, bool, bool)> = self
+        let openings: Vec<(bim_core::ElementId, Option<String>, glam::DVec3, DVec2, glam::DVec3, bool, bool)> = self
             .modeller
             .model
             .iter()
             .filter(|e| matches!(&e.shape, Shape::Point(p) if p.opening.is_some()))
             .filter_map(|e| match e.shape_in_project(&grid) {
-                Shape::Point(p) if matches!(p.opening, Some(bim_core::OpeningKind::Door | bim_core::OpeningKind::Window)) => Some((e.level.clone(), p.at, DVec2::from_angle(p.rotation), p.size, p.opening == Some(bim_core::OpeningKind::Door), p.mirrored)),
+                Shape::Point(p) if matches!(p.opening, Some(bim_core::OpeningKind::Door | bim_core::OpeningKind::Window)) => Some((e.id, e.level.clone(), p.at, DVec2::from_angle(p.rotation), p.size, p.opening == Some(bim_core::OpeningKind::Door), p.mirrored)),
                 _ => None,
             })
             .collect();
@@ -593,14 +593,19 @@ pub impl App {
                 Some((p.path.clone(), table.title.clone(), std::iter::once(table.columns.clone()).chain(table.rows.iter().map(said)).collect(), figures.collect()))
             })
             .collect();
-        // what a view leaves out by the phase it stands in has no label on it either
+        let model = &self.modeller.model;
+        let source = self.models.iter().position(|m| Some(m.model.id) == self.modeller.shown && m.visible).map(|i| i as u32);
+        // what a view leaves out by the phase it stands in, or by its type, has no label or symbol
+        // on it either
+        let of_types = |path: &str| -> Vec<bim_core::ElementId> {
+            let Some(scene) = self.model.as_deref() else { return Vec::new() };
+            self.types_out(path).into_iter().map(|id| scene.element_key(id)).filter(|key| Some(key.model) == source).map(|key| bim_core::ElementId(key.source)).collect()
+        };
         let out: std::collections::HashMap<String, std::collections::HashSet<bim_core::ElementId>> = (self.document.plans().iter())
-            .map(|p| (p.path.clone(), self.phased_elements(&p.path).into_iter().filter(|(_, look)| *look == crate::document::phases::PhaseLook::Hidden).map(|(id, _)| id).collect::<std::collections::HashSet<_>>()))
+            .map(|p| (p.path.clone(), self.phased_elements(&p.path).into_iter().filter(|(_, look)| *look == crate::document::phases::PhaseLook::Hidden).map(|(id, _)| id).chain(of_types(&p.path)).collect::<std::collections::HashSet<_>>()))
             .filter(|(_, ids)| !ids.is_empty())
             .collect();
         let top_word = if self.modeller.top_word.is_empty() { "top" } else { self.modeller.top_word };
-        let model = &self.modeller.model;
-        let source = self.models.iter().position(|m| Some(m.model.id) == self.modeller.shown && m.visible).map(|i| i as u32);
         let office_style = self.house.key.eq_ignore_ascii_case("3bm");
         let pile_types: Vec<_> = self.document.plans().iter().filter(|p| super::structure::is_pile_legend(p))
             .flat_map(|p| {
@@ -731,20 +736,23 @@ pub impl App {
                 plan.symbol_pens = marks.pens;
                 return (marks.notes, marks.lines);
             }
-            if office_style && !registered.is_empty() && !plan.pile_symbols && plan.kind.looks_up() && plan.drawing.as_deref() == Some("pile-plan") {
+            if office_style && !registered.is_empty() && !plan.marks_piles() && plan.kind.looks_up() && plan.drawing.as_deref() == Some("pile-plan") {
                 super::pile_symbols::adopt_registered_symbols(model, &registered, plan);
             }
             if super::structure::is_pile_legend(plan) {
                 return super::structure::schedule_table(model, library, plan, &self.house, &pile_types);
             }
+            let out = out.get(&plan.path);
+            // (by what the plan has switched off, taken along: what is drawn on it is written on it)
+            let (layers, hidden) = (plan.layers.clone(), plan.hidden.clone());
+            let shown = |id: bim_core::ElementId, class: &str| {
+                !out.is_some_and(|out| out.contains(&id)) && layers.get(class) != Some(&false) && !source.is_some_and(|model| {
+                    hidden.contains(&crate::units::UnitKey::Element(crate::model::ElementKey { model, source: id.0 }))
+                })
+            };
             if plan.kind.structural() {
                 let elevation = levels.iter().find(|(path, _)| *path == plan.level).map_or(0.0, |(_, e)| *e);
-                let out = out.get(&plan.path);
-                let visible = |e: &bim_core::Element| {
-                    !out.is_some_and(|out| out.contains(&e.id)) && plan.layers.get(e.class()) != Some(&false) && !source.is_some_and(|model| {
-                        plan.hidden.contains(&crate::units::UnitKey::Element(crate::model::ElementKey { model, source: e.id.0 }))
-                    })
-                };
+                let visible = |e: &bim_core::Element| shown(e.id, e.class());
                 // An authored drawing already has its own annotation layout, including
                 // which members were left unlabelled. Keep explicit drawing-set labels.
                 let authored = plan.presentation.get("origin").is_some() || !plan.lines.is_empty() || !plan.notes.is_empty();
@@ -763,7 +771,7 @@ pub impl App {
                 // its floors by their planks, or by the way each field spans
                 let spans = plan.kind == crate::document::PlanKind::Structural && plan.presentation["floor_names"] == "span";
                 let sizes_only = plan.kind == crate::document::PlanKind::Structural && plan.presentation["member_names"] == "size";
-                let (mut tags, leaders) = super::structure::member_tags(model, |e| if spans { Vec::new() } else { super::structure::kept_planks(kept, model, library, e) }, &plan.level, [elevation, super::structure::lowest(levels.iter().map(|(_, e)| *e))], plan.scale, top_word, !plan.pile_symbols, sizes_only.then_some(elevation + plan.cut),
+                let (mut tags, leaders) = super::structure::member_tags(model, |e| if spans { Vec::new() } else { super::structure::kept_planks(kept, model, library, e) }, &plan.level, [elevation, super::structure::lowest(levels.iter().map(|(_, e)| *e))], plan.scale, top_word, !plan.marks_piles(), sizes_only.then_some(elevation + plan.cut),
                     |e| visible(e) && !unnamed.contains(&e.id) && !(e.source.is_some() && (authored || e.level.is_none())) ,
                     |k, id| bindings.push((k, format!("member.{}", id.0))));
                 let mut span_lines = Vec::new();
@@ -813,8 +821,8 @@ pub impl App {
                 span_lines.extend(leaders.into_iter().filter_map(|(k, to)| Some([to.to_array(), tags.get(k)?.at])));
                 super::pile_symbols::member_labels(plan,model,source,&mut tags);
                 let mut symbols = span_lines;
-                if let Some(source) = source.filter(|_| plan.pile_symbols && plan.layers.get("IfcPile") != Some(&false)) {
-                    super::pile_symbols::draw(model, library, plan, elevation, levels.iter().map(|(_, e)| *e).filter(|e| *e < elevation - 1e-6).fold(f64::NEG_INFINITY, f64::max), source, office_style, &mut tags, &mut symbols);
+                if let Some(source) = source.filter(|_| plan.marks_piles() && plan.layers.get("IfcPile") != Some(&false)) {
+                    super::pile_symbols::draw(model, library, plan, elevation, levels.iter().map(|(_, e)| *e).filter(|e| *e < elevation - 1e-6).fold(f64::NEG_INFINITY, f64::max), source, office_style, &|id| out.is_some_and(|out| out.contains(&id)), &mut tags, &mut symbols);
                     if let Some(scene) = self.model.as_deref() {
                         plan.symbol_hits.retain_mut(|hit| {
                             let key = crate::model::ElementKey { model: source, source: hit.element };
@@ -851,7 +859,9 @@ pub impl App {
             }
             let mut lines = Vec::new();
             let elevation = levels.iter().find(|(path, _)| *path == plan.level).map_or(0.0, |(_, e)| *e);
-            for (_, at, along, size, door, mirrored) in openings.iter().filter(|d| on(&d.0)) {
+            // (one that is not on the plan has no symbol there, nor one the plan draws as it stands)
+            let by_symbol = ["IfcWindow", "IfcDoor"].map(|class| crate::drawing::view_look::Drawn::of(&plan.presentation, class) != Some(crate::drawing::view_look::Drawn::Geometry));
+            for (_, _, at, along, size, door, mirrored) in openings.iter().filter(|d| on(&d.1) && by_symbol[usize::from(d.5)] && shown(d.0, if d.5 { "IfcDoor" } else { "IfcWindow" })) {
                 // between its jambs; one too small for a frame is a block, cut as it stands
                 let frame = bim_core::element::FRAME_WIDTH;
                 if size.x <= 3.0 * frame || size.z <= 3.0 * frame {
