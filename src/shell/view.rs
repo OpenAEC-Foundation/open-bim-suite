@@ -481,6 +481,7 @@ impl Studio {
                 (l.text("Elektra", "Electrical"), vec![large("mep.cable-tray"), smalls(&["mep.power","mep.data"])]),
                 (l.text("Toestellen", "Equipment"), vec![large("mep.appliance")]),
                 (l.text("Netwerk","Network"), vec![smalls(&["mep.network","mep.open","mep.beside","mep.offset","mep.cap","mep.sleeve"])]),
+                (l.text("Berekening","Calculation"), vec![smalls(&["mep.route","mep.colour-flow","mep.colour-speed","mep.colour-friction"])]),
                 connection(),
                 modify(true),
             ],

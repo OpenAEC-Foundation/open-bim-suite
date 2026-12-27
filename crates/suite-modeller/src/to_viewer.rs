@@ -257,7 +257,8 @@ pub(super) fn viewer_layers_kept(model: &bim_core::Model, levels: &[(String, Str
             };
             on.push((element.id, pieces.clone(), i));
             if !piece.props.is_empty() {
-                props.insert(element.id.0, kept.said.get(&element.id).unwrap_or(&piece.props).clone());
+                let own = kept.said.get(&element.id).unwrap_or(&piece.props);
+                props.insert(element.id.0, kept.told.get(&element.id).map_or_else(|| own.clone(), |told| with_told(own, told)));
             }
         }
     }
@@ -297,6 +298,14 @@ pub(super) fn viewer_layers_kept(model: &bim_core::Model, levels: &[(String, Str
     made.bars.sort_unstable();
     made.symbolised.sort_unstable();
     made
+}
+
+/// The properties `own` with those `told` before them: one the element has itself goes over one that
+/// was worked out.
+fn with_told(own: &str, told: &[(&'static str, String)]) -> String {
+    let Some(rest) = own.strip_prefix('{') else { return own.to_string() };
+    let quoted = |text: &str| serde_json::Value::from(text).to_string();
+    told.iter().map(|(key, value)| format!("{}:{},", quoted(key), quoted(value))).fold(String::from("{"), |all, one| all + &one) + rest
 }
 
 /// What each of `work` gives, in its order: each on a thread of its own where there are several
@@ -661,6 +670,11 @@ pub(super) fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core
         put("System type", service.ifc_system().into());
     }
     if let Some(flow) = e.flow { put("Flow", format!("{flow} m³/h")); }
+    if let Some(said) = &e.fitting {
+        if let Some(factor) = said.factor { put("Loss factor", factor.to_string()); }
+        if let Some(pascals) = said.pressure { put("Pressure loss", format!("{pascals} Pa")); }
+        if !said.article.is_empty() { put("Article number", said.article.clone()); }
+    }
     put(crate::export::ifcx::DEFINITION, definitions(model, e));
     for (key, value) in bim_core::pile::properties(model, e) { put(key, value); }
     if let Some(mark) = &e.mark { put("Mark", mark.clone()); }

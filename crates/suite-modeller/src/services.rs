@@ -521,10 +521,15 @@ pub impl App {
             Some(before) => model.differing(before).into_iter().any(|(now, was)| now.into_iter().chain(was).any(of_services)),
             None => true,
         };
+        // (how rough a run is inside is said by its type)
+        let retyped = !changed && !self.modeller.flows.is_empty() && self.modeller.kept.library.as_ref() != Some(&self.library);
         if changed {
             self.modeller.systems = model.service_systems();
             self.modeller.flows = model.flows();
             self.modeller.model.follow_systems(&self.modeller.systems);
+        }
+        if changed || retyped {
+            self.follow_flows();
         }
     }
 
@@ -631,8 +636,7 @@ pub impl App {
     fn friction_in(&self, e: &Element) -> Option<f64> {
         let Shape::Linear(l) = &e.shape else { return None };
         let hourly = self.modeller.flows.get(&e.id)?.hourly;
-        let roughness = self.library.service_type(e.service_type.as_deref()?)?.roughness()?;
-        bim_core::flow::friction(&l.profile, hourly, e.service?.fluid()?, roughness)
+        bim_core::flow::friction(&l.profile, hourly, e.service?.fluid()?, self.roughness_of(e)?)
     }
 
     /// Run `e` in the smallest size of its type in which what it carries flows no faster than the
@@ -775,6 +779,7 @@ pub impl App {
             rows = rows.push(prop_row(p, format!("{} {}", l.text("Aansluiting", "Connector"), what.to_lowercase()), state));
         }
         rows = rows.push(self.flow_row(p, l));
+        rows = self.fitting_fields(p, l).into_iter().fold(rows, Column::push);
         if let Some(flow) = self.modeller.flows.get(&e.id) {
             rows = rows.push(prop_row(p, l.text("Volumestroom", "Flow").to_string(), format!("{} m³/h", (flow.hourly * 100.0).round() / 100.0)));
             if let Some(speed) = flow.speed {
@@ -792,6 +797,7 @@ pub impl App {
                     .push(a11y::named(button(text(make).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::SizeRuns), a11y::Role::Button, make));
             }
         }
+        rows = self.route_rows(e, rows, p, l);
         if let (true, Shape::Linear(run)) = (e.linear_kind().is_some_and(bim_core::LinearKind::is_service), e.shape_in_project(&model.grid)) {
             let label = l.text("Systeem", "System");
             let options = crate::placement::served(Some(run.role), l);

@@ -88,6 +88,7 @@ pub impl App {
                 let mut rows: Vec<Widget<'static, Message>> = self.flip_row(p, l).into_iter().collect();
                 rows.extend(self.grades_row(p, l));
                 rows.extend(self.flow_row(p, l));
+                rows.extend(self.fitting_fields(p, l));
                 rows.extend(self.pile_switches(&self.selected_modelled(), l));
                 rows.extend(self.mark_sheets_row(p, l));
                 return (!rows.is_empty()).then(|| iced::widget::Column::with_children(rows).spacing(5).into());

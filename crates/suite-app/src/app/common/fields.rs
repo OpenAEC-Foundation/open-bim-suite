@@ -52,6 +52,17 @@ impl std::fmt::Display for Choice {
 /// How many swatches the legend's bar has.
 pub(crate) const SWATCHES: usize = 24;
 
+/// The colours of a legend, from the least to the most.
+pub fn ramp_bar() -> Element<'static, Message> {
+    let mut bar = row![].spacing(0);
+    for k in 0..SWATCHES {
+        let [r, g, b] = crate::cloud_color::ramp(k as f32 / (SWATCHES - 1) as f32);
+        let fill = iced::Color::from_rgb8(r, g, b);
+        bar = bar.push(container(Space::new().width(Length::Fill).height(12)).width(Length::FillPortion(1)).style(move |_| container::Style { background: Some(iced::Background::Color(fill)), ..Default::default() }));
+    }
+    bar.into()
+}
+
 impl App {
     /// The fields of the open models: of the first that has them.
     pub fn shown_fields(&self) -> Option<Arc<Fields>> {
@@ -132,12 +143,6 @@ impl App {
             section = section.push(pick(l.text("Tijdstap", "Time step"), steps, picked));
         }
         if let Some(channel) = self.field.channel.and_then(|c| fields.channels.get(c)) {
-            let mut bar = row![].spacing(0);
-            for k in 0..SWATCHES {
-                let [r, g, b] = crate::cloud_color::ramp(k as f32 / (SWATCHES - 1) as f32);
-                let fill = iced::Color::from_rgb8(r, g, b);
-                bar = bar.push(container(Space::new().width(Length::Fill).height(12)).width(Length::FillPortion(1)).style(move |_| container::Style { background: Some(iced::Background::Color(fill)), ..Default::default() }));
-            }
             let (low, high) = channel.range;
             let middle = (low as f64 + high as f64) / 2.0;
             let value = |x: f64| text(number(x)).size(p.look.text.label).color(p.text_secondary);
@@ -147,7 +152,7 @@ impl App {
             };
             section = section
                 .push(text(format!("{} ({where_})", channel.label)).size(p.look.text.body).color(p.text).wrapping(Wrapping::WordOrGlyph))
-                .push(bar)
+                .push(ramp_bar())
                 .push(row![value(low as f64), Space::new().width(Length::Fill), value(middle), Space::new().width(Length::Fill), value(high as f64)].align_y(Center));
         }
         Some(section.into())

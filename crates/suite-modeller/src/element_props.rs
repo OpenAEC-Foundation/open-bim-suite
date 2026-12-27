@@ -736,6 +736,9 @@ pub impl App {
             if field == ElementField::Flow {
                 return self.give_flow(&typed);
             }
+            if crate::pressure::is_field(field) {
+                return self.give_fitting(field, &typed);
+            }
             if several.first() == Some(&id) {
                 return self.give_grade(&several, &typed);
             }
@@ -792,6 +795,13 @@ pub impl App {
         }
         if field == ElementField::Flow {
             if let Some(first) = self.selected_terminals().first().copied() {
+                self.modeller.refusal = None;
+                self.modeller.typing = Some((first, field, typed));
+            }
+            return;
+        }
+        if crate::pressure::is_field(field) {
+            if let Some(first) = self.selected_with(field).first().copied() {
                 self.modeller.refusal = None;
                 self.modeller.typing = Some((first, field, typed));
             }

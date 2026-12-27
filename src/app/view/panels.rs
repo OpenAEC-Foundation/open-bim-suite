@@ -423,6 +423,10 @@ pub impl App {
         if let Some(rows) = self.circuit_rows(p, l) {
             content = content.push(section(l.text("Elektra", "Electrical"))).push(rows).push(rule::horizontal(1));
         }
+        // what the colours of the ducts and the pipes stand for
+        if let Some(rows) = self.run_colour_rows(p, l) {
+            content = content.push(section(l.text("Kleuren installatie", "Colours of the services"))).push(container(rows).padding([2, 8])).push(rule::horizontal(1));
+        }
         // the phase they are made in and the one they go in
         if let Some(rows) = self.phase_rows(p, l) {
             content = content.push(section(l.text("Bouwfase", "Building phase"))).push(rows).push(rule::horizontal(1));
@@ -887,6 +891,15 @@ pub(crate) fn property_label(key: &str, l: Language) -> String {
         "Insulation" => "Isolatie",
         "InsulationVolume" => "Isolatievolume",
         "System type" => "Systeemtype",
+        "Flow" => "Volumestroom",
+        "Speed" => "Snelheid",
+        "Friction" => "Wrijving",
+        "Loss factor" => "Weerstandsgetal",
+        "Pressure loss" => "Drukverlies",
+        "Route loss" => "Verlies route",
+        "To throttle" => "Af te regelen",
+        "Without figures" => "Zonder gegevens",
+        "Article number" => "Artikelnummer",
         "Material" => "Materiaal",
         "Parts" => "Delen",
         "Risers" => "Optreden",

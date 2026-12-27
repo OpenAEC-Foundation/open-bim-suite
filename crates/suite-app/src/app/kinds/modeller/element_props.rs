@@ -30,6 +30,12 @@ pub enum ElementField {
     SpeedLimit,
     /// How much a terminal of an installation takes or gives (m³/h); empty: not given.
     Flow,
+    /// The loss factor of a fitting, and what an appliance loses of the pressure (Pa); empty: not
+    /// given.
+    LossFactor,
+    PressureLoss,
+    /// The number a fitting or an appliance is ordered by.
+    Article,
     AxisLength,
     PileMark,
     /// A pile's type (the key of a pile type), and the cone resistance profile (a sounding's

@@ -783,6 +783,11 @@ pub enum Message {
     /// Gives the runs selected the smallest size of their type in which it flows no faster than
     /// the speed typed.
     SizeRuns,
+    /// Selects everything on the way from the unit to a terminal through the element selected; the
+    /// way that loses most of the pressure when there are more.
+    SelectRoute,
+    /// Colours the ducts and the pipes by what flows through them; none: by their services.
+    ColourRuns(Option<crate::app::kinds::modeller::pressure::RunColour>),
     /// Joins the two runs selected, which lie beside each other, by one fitting.
     OffsetRuns,
     /// The Roof tool, named as its roofs are: the Slab tool making a roof, its sketch open.

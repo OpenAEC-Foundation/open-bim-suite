@@ -174,7 +174,8 @@ pub impl App {
         steps.done("layers");
         // what is kept of the unchanged elements is what making them all again gives
         if suite_app::testing::compares() {
-            let whole = viewer_layers(&self.modeller.model, &levels, &self.library);
+            let told = self.modeller.kept.told.clone();
+            let whole = viewer_layers_kept(&self.modeller.model, &levels, &self.library, &mut Kept { told, ..Default::default() });
             let same = |a: &Layer, b: &Layer| a.name == b.name && a.hidden == b.hidden && a.color == b.color && a.positions == b.positions && a.normals == b.normals && a.colors == b.colors && a.indices == b.indices && a.elements == b.elements;
             let layers = |of: &ViewerLayers| of.layers.iter().flat_map(|l| l.layers().cloned()).collect::<Vec<_>>();
             let (a, b) = (layers(&whole), layers(&made));
