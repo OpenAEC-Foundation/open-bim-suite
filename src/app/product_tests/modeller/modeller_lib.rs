@@ -547,6 +547,28 @@ fn an_object_type_has_connectors_of_its_own_and_its_elements_follow_them() {
 }
 
 #[test]
+fn a_heat_pump_a_floor_drain_and_a_switch_are_placed_as_what_they_are_and_take_the_types_of_their_kind() {
+    use bim_core::PointRole;
+    use suite_modeller::placement::PlaceMessage;
+    let mut app = modelling();
+    app.set_model_tool(Some((ModelTool::Appliance, "Appliance")));
+    for (k, (role, class, kind, z)) in [(PointRole::HeatPump, "IfcEnergyConversionDevice", "object.heat-source", 0.0), (PointRole::FloorDrain, "IfcWasteTerminal", "object.floor-gully", -0.1), (PointRole::Switch, "IfcSwitchingDevice", "object.socket", 1.05)].into_iter().enumerate() {
+        app.place_message(PlaceMessage::Appliance(role));
+        let offered: Vec<String> = app.type_choices(Language::English).unwrap().options.into_iter().filter_map(|c| c.id).collect();
+        assert!(offered.iter().any(|id| id == kind), "{role:?}: {offered:?}");
+        assert!(!offered.iter().any(|id| id == "object.luminaire"), "{role:?}: {offered:?}");
+        click(&mut app, 3.0 * k as f64, 3.0);
+        assert_eq!(app.modeller.model.len(), k + 1);
+        let e = app.modeller.model.iter().last().unwrap();
+        let Shape::Point(p) = e.shape_in_project(&app.modeller.model.grid) else { panic!("{role:?}") };
+        assert_eq!((e.class(), p.role), (class, role));
+        assert!((p.at.z - z).abs() < 1e-9, "{role:?}: {}", p.at.z);
+    }
+    let _ = app.update(Message::Undo);
+    assert_eq!(app.modeller.model.len(), 2, "each is one step");
+}
+
+#[test]
 fn a_fire_damper_is_put_in_the_duct_under_the_cursor_and_the_flow_goes_through_it() {
     use crate::app::kinds::modeller::element_props::ElementField;
     use bim_core::{ElementId, PointRole, Service};

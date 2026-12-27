@@ -313,6 +313,8 @@ pub impl App {
             Message::SleeveRuns => self.sleeve_runs(),
             Message::RunBeside => self.run_beside(),
             Message::SizeRuns => self.size_runs(),
+            Message::SelectRoute => self.select_route(),
+            Message::ColourRuns(by) => self.colour_runs(by),
             Message::OffsetRuns => self.offset_runs(),
             Message::StairSketch => self.toggle_stair_sketch(),
             Message::RoofTool(name) => self.start_roof_tool(name),

@@ -112,6 +112,12 @@ pub enum PointRole {
     Light,
     /// A distribution board: its circuits feed the other appliances (see [`crate::electric`]).
     Board,
+    /// A heat pump: it feeds the heating as a boiler does, without gas or a flue.
+    HeatPump,
+    /// A drain in a floor, over the waste pipe it ends on.
+    FloorDrain,
+    /// A switch of the light on a wall.
+    Switch,
     /// Something cast into a concrete element: see [`crate::cast_in`]. Its [`Element::cast_in`]
     /// says which and where; its class is that of the kind.
     CastIn,
@@ -119,7 +125,7 @@ pub enum PointRole {
 
 impl PointRole {
     /// The roles of the installations: terminals and appliances.
-    pub const APPLIANCES: [PointRole; 17] = [
+    pub const APPLIANCES: [PointRole; 20] = [
         PointRole::Radiator,
         PointRole::Boiler,
         PointRole::Pump,
@@ -137,6 +143,9 @@ impl PointRole {
         PointRole::Outlet,
         PointRole::Light,
         PointRole::Board,
+        PointRole::HeatPump,
+        PointRole::FloorDrain,
+        PointRole::Switch,
     ];
 
     pub fn is_object(&self) -> bool {
@@ -163,7 +172,21 @@ impl PointRole {
             PointRole::Outlet => "IfcOutlet",
             PointRole::Light => "IfcLightFixture",
             PointRole::Board => "IfcElectricDistributionBoard",
+            // (IFC has no class for a heat pump: it is of the one a boiler and a chiller are kinds of)
+            PointRole::HeatPump => "IfcEnergyConversionDevice",
+            PointRole::FloorDrain => "IfcWasteTerminal",
+            PointRole::Switch => "IfcSwitchingDevice",
             PointRole::CastIn => "IfcDiscreteAccessory",
+        }
+    }
+
+    /// What it is among those of its IFC class (the predefined type), where its role says so.
+    pub fn predefined(self) -> Option<&'static str> {
+        match self {
+            PointRole::FireDamper => Some("FIREDAMPER"),
+            PointRole::FloorDrain => Some("FLOORWASTE"),
+            PointRole::Switch => Some("TOGGLESWITCH"),
+            _ => None,
         }
     }
 
@@ -188,6 +211,10 @@ impl PointRole {
             PointRole::Outlet => (DVec3::new(0.08, 0.04, 0.08), 0.3),
             PointRole::Light => (DVec3::new(0.3, 0.3, 0.1), 2.5),
             PointRole::Board => (DVec3::new(0.6, 0.2, 0.8), 1.2),
+            PointRole::HeatPump => (DVec3::new(1.1, 0.45, 0.9), 0.0),
+            // (its grating is level with the floor)
+            PointRole::FloorDrain => (DVec3::new(0.15, 0.15, 0.1), -0.1),
+            PointRole::Switch => (DVec3::new(0.08, 0.04, 0.08), 1.05),
             PointRole::CastIn => (DVec3::new(0.15, 0.15, 0.01), 0.0),
         }
     }
@@ -1168,6 +1195,10 @@ pub struct Element {
     /// said: what the runs to it carry follows (see [`crate::Model::flows`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flow: Option<f64>,
+    /// What is said of a fitting or an appliance of an installation: what it loses of the
+    /// pressure, and the number it is ordered by.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fitting: Option<Box<crate::flow::loss::FittingData>>,
     /// The object type of the library (by its id) a door, a window, an object or a stair is of,
     /// when it is of one: its size is then the type's. An earlier file has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1306,7 +1337,7 @@ impl Element {
     pub fn in_project(grid: &TileGrid, name: impl Into<String>, level: Option<String>, mut shape: Shape) -> Self {
         let tile = shape.placement().map_or(TileKey::default(), |p| grid.tile_of(p));
         shape.translate(-grid.origin(tile));
-        Self { id: ElementId(0), name: name.into(), tile, level, top: None, grade: None, service: None, service_type: None, insulation: None, flow: None, object_type: None, type_connectors: Vec::new(), under: None, on: None, reinforcement: None, nets: None, bar_areas: Vec::new(), cover: None, extras: Vec::new(), kind_data: Default::default(), zone: None, source: None, studio: None, surface: None, fitted: None, wall_profile: Vec::new(), wall_curves: Vec::new(), reinforcement_areas: Vec::new(), cast_in: None, void: None, mark: None, facts: Vec::new(), phase: Phased::default(), electric: None, ties: Vec::new(), paint: Vec::new(), tilt: None, loads: None, shape }
+        Self { id: ElementId(0), name: name.into(), tile, level, top: None, grade: None, service: None, service_type: None, insulation: None, flow: None, fitting: None, object_type: None, type_connectors: Vec::new(), under: None, on: None, reinforcement: None, nets: None, bar_areas: Vec::new(), cover: None, extras: Vec::new(), kind_data: Default::default(), zone: None, source: None, studio: None, surface: None, fitted: None, wall_profile: Vec::new(), wall_curves: Vec::new(), reinforcement_areas: Vec::new(), cast_in: None, void: None, mark: None, facts: Vec::new(), phase: Phased::default(), electric: None, ties: Vec::new(), paint: Vec::new(), tilt: None, loads: None, shape }
     }
 
     /// Where the runs of the building services connect to it, in the frame of its tile: the

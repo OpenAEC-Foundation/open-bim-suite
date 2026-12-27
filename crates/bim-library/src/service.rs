@@ -330,7 +330,8 @@ impl ServiceType {
             "galvanised-steel" => 0.15e-3,
             "steel" | "stainless-steel" => 0.045e-3,
             "copper" => 0.0015e-3,
-            "pvc" | "polyethylene" => 0.007e-3,
+            "pvc" | "polyethylene" | "polypropylene" => 0.007e-3,
+            "cast-iron" => 0.25e-3,
             _ => return None,
         })
     }
@@ -715,6 +716,44 @@ pub fn starter() -> Vec<ServiceType> {
             rounds(&[(110.0, 3.2), (125.0, 3.7), (160.0, 4.7), (200.0, 5.9), (250.0, 7.3), (315.0, 9.2), (400.0, 11.7)]),
             f(BendStyle::Elbow, 1.0, TeeStyle::Wye, TransitionStyle::Eccentric, Joint::Push),
         ),
+        // thin-walled stainless steel tube for press fittings, for drinking water: outside
+        // diameter by wall, EN 10312
+        of(
+            "pipe.stainless-press",
+            Pipe,
+            Section::Round,
+            "stainless-steel",
+            ["Roestvaststalen buis voor persfittingen", "Stainless steel tube for press fittings", "Edelstahlrohr für Pressfittings", "Tube en acier inoxydable à sertir"],
+            "EN 10312",
+            Some("53"),
+            rounds(&[(15.0, 1.0), (18.0, 1.0), (22.0, 1.2), (28.0, 1.2), (35.0, 1.5), (42.0, 1.5), (54.0, 1.5), (76.1, 2.0), (88.9, 2.0), (108.0, 2.0)]),
+            f(BendStyle::Elbow, 1.2, TeeStyle::Tee, TransitionStyle::Concentric, Joint::Press),
+        ),
+        // PP soil and waste pipe inside a building, series S 20, EN 1451
+        of(
+            "pipe.pp-drain",
+            Pipe,
+            Section::Round,
+            "polypropylene",
+            ["PP afvoerbuis", "PP drain pipe", "PP-Abwasserrohr", "Tuyau d'évacuation en PP"],
+            "EN 1451",
+            None,
+            rounds(&[(32.0, 1.8), (40.0, 1.8), (50.0, 1.8), (75.0, 1.9), (90.0, 2.2), (110.0, 2.7), (125.0, 3.1), (160.0, 3.9)]),
+            f(BendStyle::Elbow, 1.0, TeeStyle::Wye, TransitionStyle::Eccentric, Joint::Push),
+        ),
+        // cast iron soil and waste pipe without sockets, held by couplings: nominal size, outside
+        // diameter, wall, EN 877
+        of(
+            "pipe.cast-iron-drain",
+            Pipe,
+            Section::Round,
+            "cast-iron",
+            ["Gietijzeren afvoerbuis", "Cast iron drain pipe", "Gusseisernes Abwasserrohr", "Tuyau d'évacuation en fonte"],
+            "EN 877",
+            None,
+            [(50, 58.0, 3.5), (70, 78.0, 3.5), (100, 110.0, 3.5), (125, 135.0, 4.0), (150, 160.0, 4.0), (200, 210.0, 5.0)].iter().map(|&(dn, d, t): &(u32, f64, f64)| Size::round(&format!("DN {dn}"), d, t)).collect(),
+            f(BendStyle::Elbow, 1.0, TeeStyle::Wye, TransitionStyle::Eccentric, Joint::Coupler),
+        ),
         // cable trays and cable ladders of sheet steel, EN 61537
         of(
             "tray.cable-tray-60",
@@ -772,6 +811,19 @@ pub fn starter() -> Vec<ServiceType> {
             rounds(&[(16.0, 1.5), (19.0, 1.5), (25.0, 1.8)]),
             f(BendStyle::Bent, 4.0, TeeStyle::Tee, TransitionStyle::Concentric, Joint::Slip),
         ),
+        // rigid steel conduit with threaded ends, EN 61386: the outside diameters are those of the
+        // standard, the walls differ by maker
+        of(
+            "conduit.steel",
+            Conduit,
+            Section::Round,
+            "galvanised-steel",
+            ["Installatiebuis verzinkt staal", "Steel conduit, galvanised", "Stahl-Installationsrohr, verzinkt", "Conduit en acier galvanisé"],
+            "EN 61386",
+            None,
+            rounds(&[(16.0, 1.5), (20.0, 1.5), (25.0, 1.5), (32.0, 1.5), (40.0, 1.5), (50.0, 1.5), (63.0, 1.5)]),
+            f(BendStyle::Bent, 4.0, TeeStyle::Tee, TransitionStyle::Concentric, Joint::Thread),
+        ),
     ]
 }
 
@@ -792,7 +844,7 @@ mod tests {
 
     #[test]
     fn the_starter_types_hold_together_and_their_sizes_run_up() {
-        let materials = crate::material::starter();
+        let materials = Library::starter().materials;
         let types = starter();
         assert_eq!(types.iter().map(|t| t.id.as_str()).collect::<HashSet<_>>().len(), types.len(), "keys are unique");
         for t in &types {
@@ -820,6 +872,15 @@ mod tests {
         // thin steel tube of 22 mm
         assert!((of("pipe.pvc-sewer").size("160").unwrap().inside().0 - 0.1506).abs() < 1e-9);
         assert!((of("pipe.steel-press").size("22").unwrap().inside().0 - 0.019).abs() < 1e-9);
+        // the stainless tube of 22 mm; plastic waste pipe whose wall is a forty-first of it (110 /
+        // 41 = 2.7); a cast iron pipe of DN 100 has 103 mm open, and its wall is the roughest
+        assert!((of("pipe.stainless-press").size("22").unwrap().inside().0 - 0.0196).abs() < 1e-9);
+        assert!((of("pipe.pp-drain").size("110").unwrap().inside().0 - 0.1046).abs() < 1e-9);
+        let iron = of("pipe.cast-iron-drain");
+        assert!((iron.size("DN 100").unwrap().inside().0 - 0.103).abs() < 1e-9);
+        assert!(types.iter().all(|t| t.roughness() <= iron.roughness()));
+        assert_eq!([of("pipe.stainless-press"), of("pipe.pp-drain"), iron].map(|t| t.nlsfb()), ["53", "52", "52"]);
+        assert_eq!(of("conduit.steel").carrier.ifc(), of("conduit.pvc").carrier.ifc());
         assert_eq!(of("tray.cable-ladder-60").sizes.len(), of("tray.cable-ladder-100").sizes.len());
         // of whatever air or water flows through, it is known how rough it is
         assert!(types.iter().filter(|t| t.carrier.role() != LinearRole::CableTray).all(|t| t.roughness().is_some()));
@@ -923,7 +984,7 @@ mod tests {
         assert_eq!(read.service_type("office.pipe.steel"), Some(&own));
         assert_eq!(read.cover_type("office.cover.19").map(|c| c.name(&read.materials, Lang::Fr)), Some("Armaflex 19".to_string()));
         // by carrier, by code, and counted at their level
-        assert_eq!(Carrier::ALL.map(|c| Library::starter().service_types_of(c).count()), [3, 8, 2, 2, 1]);
+        assert_eq!(Carrier::ALL.map(|c| Library::starter().service_types_of(c).count()), [3, 11, 2, 2, 2]);
         assert!(read.coded("55", false).contains(&"office.pipe.steel") && read.coded("5", true).is_empty());
         assert!(read.coded("57", false).contains(&"duct.spiral-galvanised"));
         // a library merged into another brings the types that one lacks, once

@@ -21,6 +21,13 @@ pub struct Room {
     pub name: String,
 }
 
+/// The air the terminals in a space bring in and take out (cubic metres an hour).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct RoomAir {
+    pub supplied: f64,
+    pub extracted: f64,
+}
+
 /// The regions the walls of a level close in: the level (none for the walls on no level), the
 /// height the first of its walls stands at, and the outlines.
 pub type Regions = (Option<String>, f64, Vec<Vec<DVec2>>);

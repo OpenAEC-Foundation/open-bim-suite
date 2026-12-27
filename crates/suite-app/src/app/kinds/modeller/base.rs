@@ -90,6 +90,11 @@ pub struct Modeller {
     pub systems: Vec<(bim_core::Service, Vec<ElementId>)>,
     /// What the runs of them carry (see `Model::flows`), found again along with them.
     pub flows: std::collections::BTreeMap<ElementId, bim_core::flow::Flow>,
+    /// What is lost of the pressure on the ways through them (see `Model::pressure_routes`), found
+    /// again when what they carry or the library changed.
+    pub routes: Vec<bim_core::flow::loss::Routes>,
+    /// The colours the runs show by what flows through them.
+    pub run_colours: super::pressure::RunColours,
     /// How far beside a run the next one is drawn (metres); none typed yet: the usual.
     pub beside: Option<f64>,
     /// How fast it may flow in a run that is sized by its flow (m/s); none typed yet: the usual.
@@ -676,6 +681,9 @@ pub struct Kept {
     /// The properties of those of which something was said anew since they were made (a mark, a
     /// load), in the place of the ones they were made with.
     pub said: std::collections::HashMap<ElementId, String>,
+    /// What is worked out of an element from others (what a run carries, what is lost on the way to
+    /// a terminal): it is said with its properties, but no solid is made again for it.
+    pub told: std::collections::HashMap<ElementId, Vec<(&'static str, String)>>,
     /// The layers these were put together in: one whose elements all stayed as they are is taken
     /// over as it is.
     pub layers: Vec<KeptLayer>,
@@ -693,6 +701,8 @@ pub struct KeptSpaces {
     pub of: Vec<super::spaces::Regions>,
     /// The names given to spaces, and what one without is called.
     pub rooms: Vec<super::spaces::Room>,
+    /// What the air terminals in each bring in and take out; empty where none says how much.
+    pub air: Vec<Option<super::spaces::RoomAir>>,
     pub word: &'static str,
     pub levels: Vec<(String, String)>,
     pub ready: crate::model::Ready,

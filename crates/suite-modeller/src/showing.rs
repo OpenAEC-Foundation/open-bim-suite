@@ -174,7 +174,8 @@ pub impl App {
         steps.done("layers");
         // what is kept of the unchanged elements is what making them all again gives
         if suite_app::testing::compares() {
-            let whole = viewer_layers(&self.modeller.model, &levels, &self.library);
+            let told = self.modeller.kept.told.clone();
+            let whole = viewer_layers_kept(&self.modeller.model, &levels, &self.library, &mut Kept { told, ..Default::default() });
             let same = |a: &Layer, b: &Layer| a.name == b.name && a.hidden == b.hidden && a.color == b.color && a.positions == b.positions && a.normals == b.normals && a.colors == b.colors && a.indices == b.indices && a.elements == b.elements;
             let layers = |of: &ViewerLayers| of.layers.iter().flat_map(|l| l.layers().cloned()).collect::<Vec<_>>();
             let (a, b) = (layers(&whole), layers(&made));
@@ -314,12 +315,13 @@ pub impl App {
         let ViewerLayers { mut layers, mut props, parts, assemblies, bars, symbolised } = made;
         // the spaces its walls close in stand beside its elements, on a layer of their own
         // (kept while they stay as they are, so what is made of the layer stays too)
-        let same = self.modeller.kept.spaces.as_ref().is_some_and(|kept| kept.of == *self.closed_in() && kept.rooms == self.modeller.rooms && kept.word == self.modeller.space_word && kept.levels == levels);
+        let air = self.air_of_spaces();
+        let same = self.modeller.kept.spaces.as_ref().is_some_and(|kept| kept.of == *self.closed_in() && kept.rooms == self.modeller.rooms && kept.air == air && kept.word == self.modeller.space_word && kept.levels == levels);
         if !same {
             let mut said = Default::default();
             let ready = spaces::space_layer(&self.spaces(), levels).map(|l| Model::ready(l, &mut said)).unwrap_or_default();
             let of = self.closed_in().to_vec();
-            self.modeller.kept.spaces = Some(crate::app::kinds::modeller::base::KeptSpaces { of, rooms: self.modeller.rooms.clone(), word: self.modeller.space_word, levels: levels.to_vec(), ready, props: said });
+            self.modeller.kept.spaces = Some(crate::app::kinds::modeller::base::KeptSpaces { of, rooms: self.modeller.rooms.clone(), air, word: self.modeller.space_word, levels: levels.to_vec(), ready, props: said });
         }
         if let Some(kept) = self.modeller.kept.spaces.as_ref().filter(|kept| !kept.props.is_empty()) {
             layers.push(kept.ready.clone());

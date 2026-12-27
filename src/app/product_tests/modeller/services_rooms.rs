@@ -1,0 +1,72 @@
+//! What the air terminals bring into the rooms they are in and take out of them.
+
+use super::modeller_lib::{click, modelling};
+use crate::app::{App, Message};
+use bim_core::{Element, ElementId, LinearDef, LinearRole, PointDef, PointRole, ProfileDef, Service, Shape};
+use glam::DVec3;
+use suite_modeller::spaces::{RoomAir, SPACE_LAYER};
+use suite_modeller::*;
+
+/// A room of 5.8 by 3.8 m between its walls, and what puts an air terminal somewhere.
+fn room() -> App {
+    let mut app = modelling();
+    app.modeller.in_modeller = true;
+    app.set_model_tool(Some((ModelTool::Wall, "Wall")));
+    for (x, y) in [(0.0, 0.0), (6.0, 0.0), (6.0, 4.0), (0.0, 4.0), (0.0, 0.0)] {
+        click(&mut app, x, y);
+    }
+    app.set_model_tool(None);
+    app
+}
+
+fn grille(app: &mut App, at: [f64; 3], service: Option<Service>, flow: Option<f64>) -> ElementId {
+    let shape = Shape::Point(PointDef { at: at.into(), rotation: 0.0, size: DVec3::new(0.3, 0.3, 0.1), opening: None, mirrored: false, role: PointRole::AirTerminal });
+    let id = app.add_element_served("Grille", None, None, service, shape).unwrap();
+    let e = app.modeller.model.get(id).unwrap().clone();
+    app.modeller.model.replace(Element { flow, ..e }).unwrap();
+    app.show_modelled();
+    id
+}
+
+/// What the room says in the model shown.
+fn told(app: &App, key: &str) -> Option<String> {
+    let scene = app.model.as_ref().unwrap();
+    let layer = scene.layers.iter().find(|l| l.name == SPACE_LAYER).expect("a layer of spaces");
+    scene.element_props(layer.elements[0].0).into_iter().find(|(k, _)| k == key).map(|(_, v)| v)
+}
+
+#[test]
+fn a_room_says_what_its_air_terminals_bring_in_and_take_out() {
+    let mut app = room();
+    assert_eq!((app.spaces()[0].air, told(&app, "Supply air")), (None, None), "nothing is said of a room without air");
+    // two that bring in, one that takes out; one outside, one a storey down, one that says nothing
+    grille(&mut app, [1.0, 1.0, 2.6], Some(Service::SupplyAir), Some(75.0));
+    let second = grille(&mut app, [4.0, 1.0, 2.6], Some(Service::SupplyAir), Some(90.0));
+    grille(&mut app, [3.0, 3.0, 2.6], Some(Service::ExhaustAir), Some(115.2));
+    grille(&mut app, [9.0, 1.0, 2.6], Some(Service::SupplyAir), Some(500.0));
+    grille(&mut app, [2.0, 2.0, -0.4], Some(Service::SupplyAir), Some(500.0));
+    grille(&mut app, [2.0, 3.0, 2.6], Some(Service::SupplyAir), None);
+    assert_eq!(app.spaces()[0].air, Some(RoomAir { supplied: 165.0, extracted: 115.2 }));
+    // 165 m³/h over 5.8 x 3.8 = 22.04 m² is 7.486 m³/h on each
+    let said = ["Supply air", "Extract air", "Air balance", "Air by area"].map(|key| told(&app, key).unwrap_or_default());
+    assert_eq!(said, ["165 m³/h", "115.2 m³/h", "49.8 m³/h", "7.49 m³/h per m²"]);
+    // it follows a terminal that goes, in the same step
+    app.keep_model_history();
+    app.select_modelled(second);
+    let _ = app.update(Message::DeletePicked);
+    assert!(app.modeller.model.get(second).is_none());
+    assert_eq!((told(&app, "Supply air").as_deref(), told(&app, "Air balance").as_deref()), (Some("75 m³/h"), Some("-40.2 m³/h")));
+    let _ = app.update(Message::Undo);
+    assert_eq!(told(&app, "Supply air").as_deref(), Some("165 m³/h"));
+}
+
+#[test]
+fn a_terminal_that_says_no_service_brings_what_the_duct_at_it_carries() {
+    let mut app = room();
+    grille(&mut app, [3.0, 2.0, 2.5], None, Some(50.0));
+    assert_eq!(app.spaces()[0].air, None, "it is not known which way its air goes");
+    let duct = Shape::Linear(LinearDef { start: DVec3::new(3.0, 2.0, 2.6), end: DVec3::new(3.0, 2.0, 3.6), profile: ProfileDef::Circle { diameter: 0.16 }, roll: 0.0, role: LinearRole::Duct });
+    app.add_element_served("Duct", None, None, Some(Service::ReturnAir), duct).unwrap();
+    assert_eq!(app.spaces()[0].air, Some(RoomAir { supplied: 0.0, extracted: 50.0 }));
+    assert_eq!(told(&app, "Air balance").as_deref(), Some("-50 m³/h"));
+}

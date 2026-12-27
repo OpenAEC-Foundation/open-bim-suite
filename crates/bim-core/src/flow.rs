@@ -1,6 +1,9 @@
 //! What flows through the runs of the building services: the terminals say how much they take or
 //! give, and every run carries what the terminals beyond it add up to, seen from the unit that
-//! feeds them. Also the parts that stand in a run: a damper, a valve, a pump.
+//! feeds them. Also the parts that stand in a run: a damper, a valve, a pump. What is lost of the
+//! pressure on the way is worked out in [`loss`].
+
+pub mod loss;
 
 use crate::element::{Connector, Service};
 use crate::{join, ConnectionDef, ConnectionKind, Element, ElementId, LinearDef, LinearKind, LinearRole, Model, PointDef, PointRole, Refusal, Shape};
@@ -64,14 +67,26 @@ const LAMINAR: f64 = 2300.0;
 /// also just above the limit, which is on the safe side. None where the run has no size or
 /// nothing flows. Fittings and parts are not in it.
 pub fn friction(profile: &crate::ProfileDef, hourly: f64, fluid: Fluid, roughness: f64) -> Option<f64> {
+    let (area, across) = clear_section(profile)?;
+    friction_through(area, across, hourly, fluid, roughness)
+}
+
+/// The clear area of a run of `profile` (square metres) and its hydraulic diameter (metres); none
+/// where it has no size.
+fn clear_section(profile: &crate::ProfileDef) -> Option<(f64, f64)> {
     let area = clear_area(profile);
     let profile = profile.profile().ok()?;
     let round = |ring: &[glam::DVec2]| (0..ring.len()).map(|k| ring[k].distance(ring[(k + 1) % ring.len()])).sum::<f64>();
     let wet = profile.holes().iter().map(|h| round(h)).reduce(f64::max).unwrap_or_else(|| round(profile.outer()));
-    if !(area > 1e-9 && wet > 0.0 && hourly > 0.0 && roughness >= 0.0) {
+    (area > 1e-9 && wet > 0.0).then(|| (area, 4.0 * area / wet))
+}
+
+/// As [`friction`], through a clear `area` of hydraulic diameter `across`.
+fn friction_through(area: f64, across: f64, hourly: f64, fluid: Fluid, roughness: f64) -> Option<f64> {
+    if !(hourly > 0.0 && roughness >= 0.0) {
         return None;
     }
-    let (across, speed) = (4.0 * area / wet, hourly / 3600.0 / area);
+    let speed = hourly / 3600.0 / area;
     let reynolds = speed * across / fluid.viscosity;
     let factor = if reynolds < LAMINAR {
         64.0 / reynolds
@@ -95,7 +110,7 @@ impl PointRole {
 
     /// Whether it says how much flows: a terminal, where a run ends in a room.
     pub fn takes_flow(self) -> bool {
-        matches!(self, PointRole::AirTerminal | PointRole::Sanitary | PointRole::Radiator | PointRole::Sprinkler)
+        matches!(self, PointRole::AirTerminal | PointRole::Sanitary | PointRole::Radiator | PointRole::Sprinkler | PointRole::FloorDrain)
     }
 }
 
@@ -125,6 +140,28 @@ impl Run {
     }
 }
 
+/// The networks of the runs of duct and pipe, each seen from where it is fed: what [`Model::flows`]
+/// and the pressure lost on the way are read from.
+#[derive(Default)]
+struct Networks {
+    runs: Vec<Run>,
+    /// What each run carries where it carries most (cubic metres an hour).
+    carried: Vec<f64>,
+    /// The part that stands between two runs that go on into each other, by their places.
+    between: BTreeMap<(usize, usize), ElementId>,
+    /// The terminals, each on every run it ends on, with where that is.
+    terminals: Vec<(usize, ElementId, DVec3)>,
+    /// Where a run ends on a unit, or on a part it comes in through.
+    sources: Vec<(usize, ElementId, DVec3)>,
+    trees: Vec<Tree>,
+}
+
+/// One network: its runs by their places, those nearest its unit first, and the run each is fed by.
+struct Tree {
+    order: Vec<usize>,
+    from: BTreeMap<usize, Option<usize>>,
+}
+
 /// The area what flows through a run of `profile` has (square metres): inside the wall of a tube,
 /// else its section; nothing where it has no size.
 pub fn clear_area(profile: &crate::ProfileDef) -> f64 {
@@ -140,7 +177,19 @@ impl Model {
     /// network fed by two units has none, for then it cannot be said which way a part of it flows,
     /// and in a ring everything goes the way with the fewest runs.
     pub fn flows(&self) -> BTreeMap<ElementId, Flow> {
-        let mut found = BTreeMap::new();
+        let Networks { runs, carried, trees, .. } = self.flow_networks();
+        let on = trees.iter().flat_map(|t| &t.order).filter(|k| carried[**k] > 0.0);
+        on.map(|&k| {
+            let (hourly, area) = (carried[k], runs[k].section());
+            (runs[k].id, Flow { hourly, speed: (area > 1e-9).then(|| hourly / 3600.0 / area) })
+        })
+        .collect()
+    }
+
+    /// The networks in which it can be said which way all of it flows; none where no terminal says
+    /// how much it takes.
+    fn flow_networks(&self) -> Networks {
+        let mut found = Networks::default();
         if !self.iter().any(|e| e.flow.is_some()) {
             return found;
         }
@@ -186,22 +235,29 @@ impl Model {
             let Some(role) = role_of(e) else { continue };
             let on = |c: &Connector| {
                 let (at, kind) = (c.at + self.grid.origin(e.tile), LinearKind::of_service(c.role)?);
-                runs.iter().position(|r| r.takes(kind, c.service.or(e.service)) && (r.line.start.distance(at) < TOUCH || r.line.end.distance(at) < TOUCH))
+                let k = runs.iter().position(|r| r.takes(kind, c.service.or(e.service)) && (r.line.start.distance(at) < TOUCH || r.line.end.distance(at) < TOUCH))?;
+                Some((k, at))
             };
-            let mut met: Vec<usize> = e.connectors().iter().filter_map(on).collect();
-            met.dedup();
+            let mut met: Vec<(usize, DVec3)> = e.connectors().iter().filter_map(on).collect();
+            met.dedup_by_key(|(k, _)| *k);
             if role.takes_flow() {
-                for k in &met {
-                    asked[*k] += e.flow.unwrap_or(0.0);
+                for (k, at) in met {
+                    asked[k] += e.flow.unwrap_or(0.0);
+                    found.terminals.push((k, e.id, at));
                 }
-            } else if let (Some(_), [a, b]) = (role.in_line(), &met[..]) {
+            } else if let (Some(_), [(a, _), (b, _)]) = (role.in_line(), &met[..]) {
                 link(*a, *b);
-            } else if role.in_line().is_some() && !matches!(role, PointRole::Pump | PointRole::Fan) {
-                met.into_iter().for_each(|k| comes_in[k] = true);
+                found.between.insert((*a.min(b), *a.max(b)), e.id);
             } else {
-                for k in met {
-                    twice[k] |= fed[k].is_some_and(|by| by != e.id);
-                    fed[k] = Some(e.id);
+                let only_through = role.in_line().is_some() && !matches!(role, PointRole::Pump | PointRole::Fan);
+                for (k, at) in met {
+                    found.sources.push((k, e.id, at));
+                    if only_through {
+                        comes_in[k] = true;
+                    } else {
+                        twice[k] |= fed[k].is_some_and(|by| by != e.id);
+                        fed[k] = Some(e.id);
+                    }
                 }
             }
         }
@@ -252,13 +308,10 @@ impl Model {
                 if let Some(Some(before)) = from.get(&k) {
                     asked[*before] += hourly;
                 }
-                if hourly > 0.0 {
-                    let area = runs[k].section();
-                    found.insert(runs[k].id, Flow { hourly, speed: (area > 1e-9).then(|| hourly / 3600.0 / area) });
-                }
             }
+            found.trees.push(Tree { order, from });
         }
-        found
+        Networks { runs, carried: asked, ..found }
     }
 
     /// The part (`role`, `size` long, across and high, at least as large as the run) as it stands
@@ -426,6 +479,26 @@ mod tests {
             assert_eq!(flows[&id].hourly, 36.0);
             assert!((flows[&id].speed.unwrap() - 25.0).abs() < 1e-6, "{:?}", flows[&id]);
         }
+    }
+
+    #[test]
+    fn a_heat_pump_feeds_the_heating_and_a_floor_drain_gives_to_the_waste() {
+        let mut m = Model::default();
+        let pump = point(&mut m, PointRole::HeatPump, [0.0, 0.0, 0.0], [1.1, 0.45, 0.9], None);
+        let drain = point(&mut m, PointRole::FloorDrain, [5.0, 0.0, -0.1], [0.15, 0.15, 0.1], Some(2.0));
+        let radiator = point(&mut m, PointRole::Radiator, [0.0, 4.0, 0.1], [1.0, 0.1, 0.6], Some(0.2));
+        let end = |m: &Model, id: ElementId, service: Service| m.get(id).unwrap().connectors().into_iter().find(|c| c.service == Some(service)).unwrap().at;
+        let tube = ProfileDef::Circle { diameter: 0.022 };
+        let [there, back] = [Service::HeatingSupply, Service::HeatingReturn].map(|service| {
+            let (a, b) = (end(&m, pump, service), end(&m, radiator, service));
+            run(&mut m, LinearRole::Pipe, service, a.to_array(), b.to_array(), tube.clone())
+        });
+        let under = end(&m, drain, Service::Waste);
+        assert!((under - DVec3::new(5.0, 0.0, -0.1)).length() < 1e-9, "its pipe goes down from it: {under}");
+        let waste = run(&mut m, LinearRole::Pipe, Service::Waste, under.to_array(), (under - DVec3::Z).to_array(), ProfileDef::Circle { diameter: 0.075 });
+        let flows = m.flows();
+        assert_eq!([there, back, waste].map(|id| flows[&id].hourly), [0.2, 0.2, 2.0]);
+        assert!(m.connectors(pump).iter().all(|(_, run)| run.is_some()));
     }
 
     #[test]

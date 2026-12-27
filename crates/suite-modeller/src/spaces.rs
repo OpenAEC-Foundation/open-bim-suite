@@ -23,6 +23,7 @@ use glam::{DVec2, Mat4, Vec3};
 use iced::widget::canvas::{self, Frame};
 use iced::{alignment, mouse, Color, Point, Rectangle};
 
+pub(crate) mod air;
 mod kept;
 
 /// Points this close are one (metres).
@@ -49,9 +50,11 @@ pub struct Space {
     pub area: f64,
     /// The height of its floor (scene coordinates).
     pub z: f64,
+    /// What the air terminals in it bring in and take out, where any says how much.
+    pub air: Option<RoomAir>,
 }
 
-pub use crate::app::kinds::modeller::spaces::{Regions, Room};
+pub use crate::app::kinds::modeller::spaces::{Regions, Room, RoomAir};
 
 impl Space {
     /// The middle of its corners; of a room with a corner in it that lies outside, a point inside.
@@ -169,6 +172,9 @@ pub fn space_layer(spaces: &[Space], levels: &[(String, String)]) -> Option<crat
         put("Perimeter", crate::document::metres_text(perimeter, 3));
         put("Height", crate::document::metres_text(SPACE_HEIGHT, 3));
         put("Volume", format!("{:.2} m³", s.area * SPACE_HEIGHT));
+        for (key, value) in s.air.map(|air| air::told(air, s.area)).unwrap_or_default() {
+            put(key, value);
+        }
         // made from the walls: a file says it, and the modelled project makes it again
         put(crate::export::ifcx::DERIVED, "space".into());
         layer.props.push((id, serde_json::Value::Object(props).to_string()));
@@ -498,10 +504,16 @@ pub impl App {
                 // the name given to it, else what a space is called and its number
                 let given = self.modeller.rooms.iter().find(|r| r.level == *level && inside(outline, DVec2::from_array(r.at))).map(|r| r.name.clone());
                 let name = given.unwrap_or_else(|| format!("{} {}", if self.modeller.space_word.is_empty() { "Space" } else { self.modeller.space_word }, k + 1));
-                out.push(Space { name, level: level.clone(), outline: outline.clone(), area, z: *z });
+                out.push(Space { name, level: level.clone(), outline: outline.clone(), area, z: *z, air: None });
             }
         }
+        air::say(&self.modeller.model, &mut out);
         out
+    }
+
+    /// What the air terminals in each space bring in and take out; empty where none says how much.
+    fn air_of_spaces(&self) -> Vec<Option<RoomAir>> {
+        if air::any(&self.modeller.model) { self.spaces().into_iter().map(|s| s.air).collect() } else { Vec::new() }
     }
 
     /// The one space selected: its place in the list.

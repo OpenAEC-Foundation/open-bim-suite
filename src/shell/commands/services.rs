@@ -35,6 +35,13 @@ impl Studio {
                 .icon(small("draw.line"),large("draw.line")).enabled(!app.selected_runs().is_empty()));
             list.push(Command::new("mep.cap",l.text("Eindkap","Cap ends"),go(Message::CapOpenEnds))
                 .icon(small("draw.line"),large("draw.line")).enabled(app.selected_open_runs()));
+            list.push(Command::new("mep.route",l.text("Maatgevende route","Critical route"),go(Message::SelectRoute))
+                .icon(small("draw.line"),large("draw.line")).enabled(!app.modeller.routes.is_empty()));
+            for by in suite_app::app::kinds::modeller::pressure::RunColour::ALL {
+                let on=app.modeller.run_colours.by==Some(by);
+                list.push(Command::new(by.command(),by.label(l),go(Message::ColourRuns((!on).then_some(by))))
+                    .icon(small("draw.filled-area"),large("draw.filled-area")).mode(on).enabled(loaded));
+            }
         }
     }
 }

@@ -363,6 +363,10 @@ impl App {
         if let Some(fm) = self.fm_looks(index.len(), |u| index.owner(u)) {
             looks = fm;
         }
+        // the ducts and the pipes by what flows through them, all else faint
+        if self.modeller.run_colours.by.is_some() {
+            looks = self.run_looks(&index);
+        }
         // hidden elements revealed: they in the colour that says so, all else faint
         if self.reveal_hidden {
             looks.resize(index.len(), [0.0; 4]);
@@ -381,6 +385,22 @@ impl App {
         self.unit_looks = Arc::new(looks);
         self.units = Arc::new(unit_state(&self.explode_offsets, &flags));
         self.crew_units(true);
+    }
+
+    /// The look of each unit while the runs of the building services are coloured by what flows
+    /// through them.
+    fn run_looks(&self, index: &ExplodeIndex) -> Vec<[f32; 4]> {
+        let modelled = if self.models.len() == 1 { 0 } else { self.models.iter().position(|e| Some(e.model.id) == self.modeller.shown).unwrap_or(0) as u32 };
+        let colour = |u: usize| match self.unit_key(index.owner(u)?) {
+            UnitKey::Element(key) if key.model == modelled => self.modeller.run_colours.of.get(&bim_core::ElementId(key.source)).copied(),
+            _ => None,
+        };
+        (0..index.len())
+            .map(|u| match colour(u).filter(|_| u > 0) {
+                Some([r, g, b]) => [((u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b)) + 1) as f32, 0.0, 0.0, 0.0],
+                None => [0.0, 0.0, 0.0, if u > 0 { 1.0 } else { 0.0 }],
+            })
+            .collect()
     }
 
     /// Select layer: adds every element (and every layer without elements) of the layers the

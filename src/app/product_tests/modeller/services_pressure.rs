@@ -1,0 +1,172 @@
+//! What the fittings and the appliances lose of the pressure, typed in the pane, listed with the
+//! properties, selected as a way and shown in colours.
+
+use super::modeller_lib::modelling;
+use crate::app::kinds::modeller::element_props::ElementField;
+use crate::app::kinds::modeller::pressure::RunColour;
+use crate::app::{App, Message};
+use bim_core::{ConnectionKind, Element, ElementId, LinearDef, LinearRole, PointDef, PointRole, ProfileDef, Service, Shape};
+use glam::DVec3;
+use std::collections::BTreeSet;
+use suite_modeller::*;
+
+/// A unit, a duct of 8 m from it with a grille at its end, and halfway a branch of 2 m to a
+/// second one; both grilles ask 648 m³/h.
+struct Net {
+    unit: ElementId,
+    main: ElementId,
+    branch: ElementId,
+    tee: ElementId,
+    far: ElementId,
+    near: ElementId,
+}
+
+fn net() -> (App, Net) {
+    let mut app = modelling();
+    let point = |app: &mut App, role: PointRole, at: [f64; 3], size: [f64; 3]| {
+        let shape = Shape::Point(PointDef { at: at.into(), rotation: 0.0, size: size.into(), opening: None, mirrored: false, role });
+        app.add_element_served("Thing", None, None, None, shape).unwrap()
+    };
+    let unit = point(&mut app, PointRole::AirHandlingUnit, [-1.0, -0.25, 2.5], [2.0, 1.0, 1.0]);
+    let run = |app: &mut App, a: DVec3, b: DVec3| {
+        let shape = Shape::Linear(LinearDef { start: a, end: b, profile: ProfileDef::Rectangle { width: 0.3, height: 0.3 }, roll: 0.0, role: LinearRole::Duct });
+        app.add_element_served("Duct", None, None, Some(Service::SupplyAir), shape).unwrap()
+    };
+    let z = DVec3::Z * 3.0;
+    let main = run(&mut app, z, z + DVec3::X * 8.0);
+    let branch = run(&mut app, z + DVec3::X * 4.0, z + DVec3::new(4.0, 2.0, 0.0));
+    let [far, near] = [[8.0, 0.0, 2.9], [4.0, 2.0, 2.9]].map(|at| point(&mut app, PointRole::AirTerminal, at, [0.3, 0.3, 0.1]));
+    let series = app.library.service_types.iter().find(|t| t.carrier == bim_library::service::Carrier::Duct && t.section != bim_library::service::Section::Round && t.roughness().is_some()).expect("a rectangular duct").id.clone();
+    let changed: Vec<Element> = [main, branch, far, near]
+        .into_iter()
+        .map(|id| {
+            let e = app.modeller.model.get(id).unwrap().clone();
+            if id == main || id == branch { Element { service_type: Some(series.clone()), ..e } } else { Element { flow: Some(648.0), ..e } }
+        })
+        .collect();
+    for e in changed {
+        app.modeller.model.replace(e).unwrap();
+    }
+    app.show_modelled();
+    app.keep_model_history();
+    let tee = app.modeller.model.iter().find(|e| matches!(&e.shape, Shape::Connection(c) if matches!(c.kind, ConnectionKind::Tee(_)))).expect("a tee").id;
+    (app, Net { unit, main, branch, tee, far, near })
+}
+
+/// What property `key` of `id` says in the model shown.
+fn told(app: &App, id: ElementId, key: &str) -> Option<String> {
+    let shown = app.shown_modelled(id).expect("shown");
+    app.model.as_ref().unwrap().element_props(shown).into_iter().find(|(k, _)| k == key).map(|(_, v)| v)
+}
+
+fn pascals(app: &App, id: ElementId, key: &str) -> f64 {
+    let said = told(app, id, key).unwrap_or_else(|| panic!("{key} of {id:?}"));
+    said.strip_suffix(" Pa").expect("pascals").parse().unwrap()
+}
+
+fn typed(app: &mut App, ids: &[ElementId], field: ElementField, text: &str) {
+    app.select_modelled_all(ids);
+    let _ = app.update(Message::ElementTyping(field, text.into()));
+    let _ = app.update(Message::ElementFieldDone);
+}
+
+#[test]
+fn what_a_fitting_and_a_terminal_lose_is_typed_and_told_on_the_whole_way() {
+    let (mut app, n) = net();
+    // 1296 m³/h up to the branch, 648 past it: 4 × 0.671 + 2 × 0.188 = 3.06 Pa in the ducts to the
+    // near grille and 4 × 0.671 + 4 × 0.188 = 3.44 Pa to the far one, and into the branch 0.985 ×
+    // 2.4 = 2.36 Pa (all by hand in the tests of `flow::loss`)
+    let close = |found: f64, by_hand: f64| assert!((found - by_hand).abs() < 0.1, "{found} {by_hand}");
+    close(pascals(&app, n.near, "Route loss"), 5.42);
+    close(pascals(&app, n.far, "Route loss"), 3.44);
+    assert_eq!(pascals(&app, n.near, "To throttle"), 0.0);
+    close(pascals(&app, n.far, "To throttle"), 1.98);
+    assert_eq!(told(&app, n.tee, "Loss factor").as_deref(), Some("0.98"));
+    assert_eq!((told(&app, n.main, "Speed").as_deref(), told(&app, n.branch, "Speed").as_deref()), (Some("4.00 m/s"), Some("2.00 m/s")));
+    assert_eq!(told(&app, n.main, "Friction").as_deref(), Some("0.67 Pa/m"));
+    assert_eq!(told(&app, n.near, "Without figures").as_deref(), Some("1"), "what the grille loses");
+    assert_eq!(told(&app, n.near, "Kv"), None, "no valve in a duct");
+
+    // the factor the maker says: not before Enter, and one step
+    app.select_modelled(n.tee);
+    let _ = app.update(Message::ElementTyping(ElementField::LossFactor, "2".into()));
+    let factor = |app: &App| app.modeller.model.get(n.tee).unwrap().fitting.as_ref().and_then(|f| f.factor);
+    assert_eq!(factor(&app), None);
+    let _ = app.update(Message::ElementFieldDone);
+    assert_eq!((factor(&app), app.selected_modelled()), (Some(2.0), vec![n.tee]));
+    close(pascals(&app, n.near, "Route loss"), 3.06 + 4.8);
+    let _ = app.update(Message::Undo);
+    assert_eq!(factor(&app), None);
+    close(pascals(&app, n.near, "Route loss"), 5.42);
+    let _ = app.update(Message::Redo);
+    assert_eq!(factor(&app), Some(2.0));
+    // no figure changes nothing, an empty field gives back the estimate
+    typed(&mut app, &[n.tee], ElementField::LossFactor, "much");
+    assert_eq!(factor(&app), Some(2.0));
+    typed(&mut app, &[n.tee], ElementField::LossFactor, "");
+    assert_eq!(app.modeller.model.get(n.tee).unwrap().fitting, None);
+
+    // both grilles together, one step
+    let pressure = |app: &App, id| app.modeller.model.get(id).unwrap().fitting.as_ref().and_then(|f| f.pressure);
+    typed(&mut app, &[n.far, n.near], ElementField::PressureLoss, "25");
+    assert_eq!([n.far, n.near].map(|id| pressure(&app, id)), [Some(25.0); 2]);
+    close(pascals(&app, n.near, "Route loss"), 30.42);
+    assert_eq!(told(&app, n.near, "Without figures"), None);
+    let _ = app.update(Message::Undo);
+    assert_eq!([n.far, n.near].map(|id| pressure(&app, id)), [None; 2]);
+
+    // a number to order by, of a fitting and an appliance alike; a duct has none of the three
+    typed(&mut app, &[n.tee, n.far], ElementField::Article, "T-300");
+    assert_eq!([n.tee, n.far].map(|id| told(&app, id, "Article number")), [Some("T-300".to_string()), Some("T-300".to_string())]);
+    let before = app.modeller.model.clone();
+    for field in [ElementField::LossFactor, ElementField::PressureLoss, ElementField::Article] {
+        typed(&mut app, &[n.main, n.tee], field, "3");
+    }
+    assert_eq!(app.modeller.model, before);
+}
+
+#[test]
+fn the_way_that_loses_most_is_selected_and_the_runs_show_their_speed() {
+    let (mut app, n) = net();
+    let selected = |app: &App| app.selected_modelled().into_iter().collect::<BTreeSet<_>>();
+    let near_way = BTreeSet::from([n.unit, n.main, n.tee, n.branch, n.near]);
+    app.select_modelled(n.far);
+    let _ = app.update(Message::SelectRoute);
+    assert_eq!(selected(&app), BTreeSet::from([n.unit, n.main, n.far]));
+    // through the main the way to the near grille loses most; so it is of all
+    app.select_modelled(n.main);
+    let _ = app.update(Message::SelectRoute);
+    assert_eq!(selected(&app), near_way);
+    app.sel.set(None);
+    assert!(app.selected_modelled().is_empty());
+    let _ = app.update(Message::SelectRoute);
+    assert_eq!(selected(&app), near_way);
+
+    app.sel.set(None);
+    let look = |app: &App, id: ElementId| {
+        let unit = app.explode_index.as_ref().unwrap().element_unit(app.shown_modelled(id).unwrap()).unwrap();
+        app.unit_looks.get(unit).copied().unwrap_or([0.0; 4])
+    };
+    let of = |part: f32| {
+        let [r, g, b] = crate::cloud_color::ramp(part);
+        [((u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b)) + 1) as f32, 0.0, 0.0, 0.0]
+    };
+    typed(&mut app, &[n.far], ElementField::Article, "G-1");
+    let _ = app.update(Message::ColourRuns(Some(RunColour::Speed)));
+    // the fastest in the last colour, the slowest in the first; the tee as its fastest run
+    assert_eq!([n.main, n.tee, n.branch].map(|id| look(&app, id)), [of(1.0), of(1.0), of(0.0)]);
+    assert_eq!(look(&app, n.unit), [0.0, 0.0, 0.0, 1.0], "all else is faint");
+    let &[(kind, low, high)] = &app.modeller.run_colours.ranges[..] else { panic!("the ducts alone") };
+    assert!(kind == bim_core::LinearKind::Duct && (low - 2.0).abs() < 1e-9 && (high - 4.0).abs() < 1e-9);
+    assert!(app.run_colour_rows(app.theme.palette(), openaec_ui::Language::English).is_some());
+    // they follow the flow
+    typed(&mut app, &[n.near], ElementField::Flow, "1296");
+    assert_eq!([n.main, n.branch].map(|id| look(&app, id)), [of(1.0), of(0.0)]);
+    let _ = app.update(Message::Undo);
+    // looking is no step to take back: what was typed before it is
+    let _ = app.update(Message::Undo);
+    assert_eq!(told(&app, n.far, "Article number"), None);
+    let _ = app.update(Message::ColourRuns(None));
+    assert_eq!([n.main, n.unit].map(|id| look(&app, id)), [[0.0; 4]; 2]);
+    assert!(app.run_colour_rows(app.theme.palette(), openaec_ui::Language::English).is_none());
+}
