@@ -273,7 +273,8 @@ mod tests {
         let at = |k: u32| glam::Vec3::from_slice(&studs.positions[3 * k as usize..]);
         let volume: f32 = studs.indices.chunks_exact(3).map(|t| at(t[0]).dot(at(t[1]).cross(at(t[2]))) / 6.0).sum();
         assert!((volume - 2.0 * 0.14 * 0.045 * 2.4).abs() < 1e-5, "{volume}");
-        let props: serde_json::Value = serde_json::from_str(&studs.props[0].1).unwrap();
+        let read = read(FILE).unwrap();
+        let props: serde_json::Value = serde_json::from_str(&read.layers[2].props[0].1).unwrap();
         assert_eq!((props["Name"].as_str(), props["TimberGrade"].as_str(), props["Processings not cut out"].as_str()), (Some("Stud"), Some("C24"), Some("Drilling: 1, JackRafterCut: 1")));
         // the panel as the file draws it, in its colour
         let (low, high) = size(&model.layers[0], 0);

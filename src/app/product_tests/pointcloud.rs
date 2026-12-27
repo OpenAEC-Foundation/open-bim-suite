@@ -605,18 +605,24 @@ fn press(app: &mut App, label: &str) -> Vec<Message> {
 
 #[test]
 fn a_mesh_is_made_in_three_steps_that_show_only_what_counts_for_the_way_picked() {
-    use crate::app::pointcloud::Mesh;
+    use crate::app::pointcloud::{Mesh, MeshSteps, Setting};
+    // (a radio button sends this; its label cannot be found by its text)
+    let pick = |app: &mut App, kind: Mesh, says: &str| {
+        let _ = app.update(Message::Pointcloud(Event::Set(Setting::Steps(MeshSteps { at: 0, kind }))));
+        assert!(cloud_card(app).find(says).is_ok(), "{says}");
+    };
     let (mut app, file) = scanned();
     assert!(cloud_card(&app).find("MESH, STEP 1 OF 3: THE WAY").is_ok());
     assert!(cloud_card(&app).find("Close gaps up to").is_err());
-    press(&mut app, "Closed mesh");
+    pick(&mut app, Mesh::Closed, "Fits a surface to the points, closes small gaps and simplifies flat parts. The slowest and the best for buildings; put the section box around the part you need.");
     press(&mut app, "Next");
     let mut ui = cloud_card(&app);
     assert!(ui.find("Close gaps up to").is_ok() && ui.find("Voxel").is_ok());
     assert!(ui.find("Neighbours per vertex").is_err() && ui.find("Least face").is_err());
     drop(ui);
     press(&mut app, "Previous");
-    press(&mut app, "Terrain mesh");
+    assert_eq!(app.cloud.steps, MeshSteps { at: 0, kind: Mesh::Closed });
+    pick(&mut app, Mesh::Terrain, "Makes a surface over the points as seen from above: ground, a site, a roof plane. Walls and overhangs are left out.");
     press(&mut app, "Next");
     assert!(cloud_card(&app).find("Vertices").is_ok() && cloud_card(&app).find("Voxel").is_err());
     press(&mut app, "Next");

@@ -1035,7 +1035,7 @@ mod tests {
         let mut hatch = Hatch::solid();
         for &(low, high) in squares {
             let mut path = acadrust::entities::hatch::BoundaryPath::external();
-            path.edges.push(acadrust::entities::hatch::BoundaryEdge::Polyline(acadrust::entities::hatch::PolylineEdge::new(
+            path.add_edge(acadrust::entities::hatch::BoundaryEdge::Polyline(acadrust::entities::hatch::PolylineEdge::new(
                 [[low, low], [high, low], [high, high], [low, high]].map(|[x, y]| acadrust::Vector2::new(x, y)).to_vec(), true)));
             hatch.paths.push(path);
         }
