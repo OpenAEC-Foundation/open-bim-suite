@@ -22,6 +22,7 @@ pub mod pattern;
 pub mod frame_candidate;
 pub mod frame_filter;
 pub mod surface_pattern;
+pub mod finish;
 pub mod equipment;
 pub mod pipes;
 pub mod stages;

@@ -37,6 +37,7 @@ pub impl App {
                 RenderMode::Wireframe => "Wireframe",
                 RenderMode::SolidEdges => "Edges",
                 RenderMode::HiddenLine => "Hidden line",
+                RenderMode::Rendered => "Rendered",
             }
             .into(),
         ));

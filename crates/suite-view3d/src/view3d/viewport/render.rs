@@ -60,9 +60,21 @@ pub enum RenderMode {
     /// Hidden lines: the faces white, unlit, hiding what lies behind them, and their feature
     /// edges in black on top.
     HiddenLine,
+    /// Each surface in the pattern of what it is made of, in the light of the sun and the sky,
+    /// with their shadows.
+    Rendered,
 }
 
+/// What each vertex is made of (`suite_domain::finish::finishes`), per layer; none of a layer that
+/// has none.
+pub type Finishes = Vec<Option<Arc<Vec<u8>>>>;
+
 impl RenderMode {
+    /// Whether the mode draws edges, of features or of all triangles.
+    pub fn edged(self) -> bool {
+        !matches!(self, RenderMode::Solid | RenderMode::Rendered)
+    }
+
     /// Whether the mode draws the feature edges (else all triangle edges, or none).
     pub fn features(self) -> bool {
         matches!(self, RenderMode::SolidEdges | RenderMode::HiddenLine)
@@ -114,7 +126,8 @@ struct Vertex {
     position: [f32; 3],
     normal: [f32; 3],
     color: [u8; 4],
-    /// Unit of the exploded view: index into the offsets (0 never moves).
+    /// Unit of the exploded view: index into the offsets (0 never moves). Its upper byte says what
+    /// the vertex is made of, once the rendered view was asked for.
     unit: u32,
 }
 
@@ -170,6 +183,8 @@ pub struct ScenePrimitive {
     pub through: Arc<Vec<crate::views3d::Colored>>,
     /// The patterns of the materials on their surfaces, on the units of their elements.
     pub patterns: Arc<crate::surface_pattern::Drawn>,
+    /// What the surfaces are made of; read in the rendered view alone.
+    pub finishes: Arc<Finishes>,
     /// Filled triangles in their colours, drawn unlit with the model: what a structural analysis
     /// model shows as solids (arrows, supports, the deformed profiles).
     pub faces: Arc<Vec<crate::structural::diagrams::Face>>,
@@ -187,7 +202,7 @@ impl ScenePrimitive {
         fn alike<T>(a: &Arc<T>, b: &Arc<T>, empty: impl Fn(&T) -> bool) -> bool {
             Arc::ptr_eq(a, b) || (empty(a) && empty(b))
         }
-        let Self { model, visible, camera, settings, explode, offsets, looks, structural_selected, structural_hovered, structural_shown, datum, overlay, through, patterns, faces, caps, moving } = self;
+        let Self { model, visible, camera, settings, explode, offsets, looks, structural_selected, structural_hovered, structural_shown, datum, overlay, through, patterns, finishes, faces, caps, moving } = self;
         let pointer = |p: &Option<Arc<ExplodeIndex>>| p.as_ref().map(Arc::as_ptr);
         *moving == other.moving
             && *camera == other.camera
@@ -204,6 +219,7 @@ impl ScenePrimitive {
             && alike(overlay, &other.overlay, Vec::is_empty)
             && alike(through, &other.through, Vec::is_empty)
             && alike(patterns, &other.patterns, |p| p.lines.is_empty())
+            && (settings.mode != RenderMode::Rendered || alike(finishes, &other.finishes, |f| f.iter().all(Option::is_none)))
             && alike(faces, &other.faces, Vec::is_empty)
             && alike(caps, &other.caps, crate::caps::CutFaces::is_empty)
     }
@@ -238,6 +254,7 @@ impl shader::Primitive for ScenePrimitive {
 }
 
 mod hidden;
+mod rendered;
 mod residency;
 
 struct GpuLayer {
@@ -295,6 +312,8 @@ pub struct ScenePipeline {
     whole_lines: wgpu::RenderPipeline,
     whole_depth: wgpu::RenderPipeline,
     glass: wgpu::RenderPipeline,
+    /// What draws the rendered view, once that was asked for.
+    rendered: Option<rendered::Rendered>,
     stencil_clear: wgpu::RenderPipeline,
     /// Counts the surfaces behind a cut, one layer to a bit of the stencil: eight layers a pass.
     face_count: [wgpu::RenderPipeline; 8],
@@ -859,6 +878,7 @@ impl ScenePipeline {
             whole_lines,
             whole_depth,
             glass,
+            rendered: None,
             stencil_clear,
             face_count,
             cap,
@@ -1093,7 +1113,7 @@ impl ScenePipeline {
             }
             let chunked = fresh.next().unwrap_or_default();
             self.layers.push(GpuLayer {
-                mesh: Some(residency::MeshBuffers { state: residency::Resident::Empty, source: Some(chunked.indices), origin: low, cell }),
+                mesh: Some(residency::MeshBuffers { state: residency::Resident::Empty, source: Some(chunked.indices), origin: low, cell, finish: None }),
                 vertices: residency::empty(device),
                 indices: residency::empty(device),
                 index_count: layer.indices.len() as u32,
@@ -1385,18 +1405,24 @@ impl ScenePipeline {
         *self.drawn.get_mut() = false;
         self.last = None;
         // the ambient shadows: in the shaded styles, read from the depth of the model
-        let shaded = matches!(primitive.settings.mode, RenderMode::Solid | RenderMode::SolidEdges);
+        let shaded = matches!(primitive.settings.mode, RenderMode::Solid | RenderMode::SolidEdges | RenderMode::Rendered);
+        // the rendered view has its shadows whatever the switches of the others say
+        let day = primitive.settings.mode == RenderMode::Rendered;
+        let asked_sun = rendered::sun(&primitive.settings);
+        if day && self.rendered.is_none() {
+            self.rendered = Some(rendered::Rendered::new(device, self.format, &self.uniform_layout));
+        }
         // The viewport requests a full frame at rest. Avoid a second geometry pass
         // and the screen-space shadow filter while navigating dense scenes.
         let light = primitive.model.as_ref().is_some_and(|m| !primitive.moving || m.triangle_count() < 250_000);
-        self.shadows = primitive.settings.ambient && shaded && light;
+        self.shadows = (primitive.settings.ambient || day) && shaded && light;
         // the shadows of the sun, while it is up: with the hidden lines too
         let model_bounds = primitive.settings.bounds.or_else(|| primitive.model.as_ref().map(|m| transform_bounds(&m.bounds, &primitive.settings.model_matrix))).filter(Bounds::is_valid);
-        let sun = primitive.settings.sun.filter(|sun| light && sun.z > 0.02 && primitive.settings.mode != RenderMode::Wireframe).zip(model_bounds);
+        let sun = asked_sun.filter(|sun| light && sun.z > 0.02 && primitive.settings.mode != RenderMode::Wireframe).zip(model_bounds);
         self.sun = sun.is_some();
         // the depth shading of the clouds, where the model has one
         self.dome = primitive.settings.cloud_depth && primitive.model.as_ref().is_some_and(|m| m.layers.iter().any(|l| l.points && l.splats.is_none()));
-        self.ensure_targets(device, (w, h), self.sun, primitive.settings.ambient || primitive.settings.sun.is_some() || self.dome);
+        self.ensure_targets(device, (w, h), self.sun, primitive.settings.ambient || asked_sun.is_some() || self.dome);
         let sun_texels = self.targets.as_ref().map_or(1, |t| t.sun_texels);
         let seen = primitive.camera.view_proj(w as f32 / h as f32);
         let sun = sun.map(|(sun, bounds)| (sun, bounds, suite_domain::view3d::sun::light(sun, &bounds, seen, sun_texels)));
@@ -1653,10 +1679,10 @@ impl ScenePipeline {
         self.prepare_meshes(device,primitive,caps,*STATS);
         self.edge_draws.clear();
         self.edges_missing = false;
-        if settings.mode == RenderMode::Solid && self.in_window {
+        if !settings.mode.edged() && self.in_window {
             EDGES_TO_COME.store(false, std::sync::atomic::Ordering::Relaxed);
         }
-        if settings.mode != RenderMode::Solid {
+        if settings.mode.edged() {
             self.ensure_edges(device,&primitive.visible);
             // (measuring without it all: every chunk, in view or not)
             let all: Vec<chunks::Part> = if *DISABLED {
@@ -1694,6 +1720,9 @@ impl ScenePipeline {
         // the grid is never cut
         let no_clip = [[0.0, 0.0, 0.0, 1.0], [0.0; 4], [0.0; 4]];
         queue.write_buffer(&self.world_uniforms, 0, bytemuck::bytes_of(&uniforms(Mat4::IDENTITY, 1.0, no_clip, [[0.0; 4]; 2])));
+        if let Some(rendered) = self.rendered.as_ref().filter(|_| rendered::sky_shows(primitive)) {
+            rendered.look(queue, camera, w as f32 / h as f32, uniforms(Mat4::IDENTITY, 1.0, no_clip, [[0.0; 4]; 2]));
+        }
         if let (Some(structural), Some(_)) = (&self.structural, &self.gpu_structural) {
             let proj11 = camera.projection(w as f32 / h as f32).y_axis.y;
             let logical = (w as f32 / scale, h as f32 / scale);
@@ -1863,8 +1892,15 @@ impl ScenePipeline {
             let mode = primitive.settings.mode;
             let visible = |i: usize| primitive.visible.get(i).copied().unwrap_or(true);
 
+            let rendered = self.rendered.as_ref().filter(|_| mode == RenderMode::Rendered);
+            if let Some(rendered) = rendered.filter(|_| rendered::sky_shows(primitive)) {
+                pass.set_pipeline(&rendered.sky);
+                pass.set_bind_group(0, &rendered.sky_group, &[]);
+                pass.draw(0..3, 0..1);
+            }
+            let (lit, whole_lit, glass) = rendered.map_or((&self.lit, &self.whole_lit, &self.glass), |r| (&r.lit, &r.whole_lit, &r.glass));
             if mode != RenderMode::Wireframe {
-                pass.set_pipeline(if whole { &self.whole_lit } else { &self.lit });
+                pass.set_pipeline(if whole { whole_lit } else { lit });
                 pass.set_bind_group(0, &self.model_group, &[]);
                 self.draw_layers(&mut pass, &self.lit_draws);
             }
@@ -1884,7 +1920,7 @@ impl ScenePipeline {
                 }
             }
             // the patterns of the materials on the surfaces, off with their layers
-            if let Some(patterns) = self.patterns.as_ref().filter(|_| mode != RenderMode::Wireframe) {
+            if let Some(patterns) = self.patterns.as_ref().filter(|_| !matches!(mode, RenderMode::Wireframe | RenderMode::Rendered)) {
                 pass.set_pipeline(&self.pattern_lines);
                 pass.set_bind_group(0, &self.model_group, &[]);
                 pass.set_vertex_buffer(0, patterns.slice(..));
@@ -1963,12 +1999,12 @@ impl ScenePipeline {
                 }
             }
             if mode != RenderMode::Wireframe {
-                pass.set_pipeline(&self.glass);
+                pass.set_pipeline(glass);
                 pass.set_bind_group(0, &self.model_group, &[]);
                 self.draw_layers(&mut pass, &self.glass_draws);
             }
             pass.set_pipeline(if self.cuts { &self.lines } else { &self.whole_lines });
-            if mode != RenderMode::Solid {
+            if mode.edged() {
                 pass.set_bind_group(0, &self.edge_group, &[]);
                 let mut bound = u32::MAX;
                 for &(l, from, to) in &self.edge_draws {

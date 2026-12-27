@@ -275,6 +275,10 @@ pub struct App {
     /// Only capped patterns need new geometry when the visible layers change.
     pub surface_patterns_capped: bool,
     pub surface_pattern_lines: Arc<suite_domain::surface_pattern::Drawn>,
+    /// What the surfaces of the model shown are made of, for the rendered view, and of which layer
+    /// each was found (`finishes`).
+    pub finishes: Arc<crate::viewport::render::Finishes>,
+    pub finished: Vec<(std::sync::Weak<crate::model::Layer>, Option<Arc<Vec<u8>>>)>,
     /// The filled triangles drawn with them: the arrow heads, supports and deformed profiles of
     /// a structural analysis model.
     pub overlay_faces: Arc<Vec<crate::structural::diagrams::Face>>,
@@ -697,6 +701,8 @@ impl Default for App {
             surface_patterns_on: true,
             surface_patterns_capped: false,
             surface_pattern_lines: Arc::default(),
+            finishes: Arc::default(),
+            finished: Vec::new(),
             overlay_faces: Arc::new(Vec::new()),
             cut_faces: Default::default(),
             cut_faces_key: None,

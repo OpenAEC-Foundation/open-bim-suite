@@ -621,9 +621,9 @@ pub fn tools() -> Vec<Value> {
         tool("load_surroundings", "Request the selected surroundings layers at the current GIS location. Loading is asynchronous.", json!({}), &[], false),
         tool("zoom_to", "Frame the model, the selection or elements from the current direction. Use target 'visible' to fit only visible geometry.",
             json!({ "target": target_schema("What to frame") }), &[], false),
-        tool("set_display", "Display settings: render mode (solid, wireframe, edges, hidden: hidden lines), ground grid, the model's grid lines, the dimensions between them in 3D, the levels in 3D with their marks, hiding the grid heads behind the model, the gizmo of a selection and its parts (arrows, square, ring_x, ring_y, ring_z), flip up axis (for files with Y up), fill of cut faces.",
+        tool("set_display", "Display settings: render mode (solid, wireframe, edges, hidden: hidden lines, rendered: the textures of the materials with sky, sunlight and shadows), ground grid, the model's grid lines, the dimensions between them in 3D, the levels in 3D with their marks, hiding the grid heads behind the model, the gizmo of a selection and its parts (arrows, square, ring_x, ring_y, ring_z), flip up axis (for files with Y up), fill of cut faces.",
             json!({
-                "mode": { "type": "string", "enum": ["solid", "wireframe", "edges", "hidden"] },
+                "mode": { "type": "string", "enum": ["solid", "wireframe", "edges", "hidden", "rendered"] },
                 "model_origins": { "type": "boolean" }, "grid": { "type": "boolean" }, "grid_lines": { "type": "boolean" }, "grid_dimensions": { "type": "boolean" }, "levels_3d": { "type": "boolean" }, "grid_heads_hidden": { "type": "boolean" },
                 "gizmo": { "type": "boolean" }, "gizmo_parts": { "type": "object", "properties": { "arrows": { "type": "boolean" }, "square": { "type": "boolean" }, "ring_x": { "type": "boolean" }, "ring_y": { "type": "boolean" }, "ring_z": { "type": "boolean" } } },
                 "flip_up": { "type": "boolean" }, "section_fill": { "type": "boolean" },

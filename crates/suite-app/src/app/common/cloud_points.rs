@@ -81,6 +81,7 @@ impl App {
         self.model = Some(scene);
         self.update_units();
         self.refresh_surface_patterns();
+        self.refresh_finishes();
         self.retag_read_labels();
         self.pairs_follow(&made);
         Some(result)

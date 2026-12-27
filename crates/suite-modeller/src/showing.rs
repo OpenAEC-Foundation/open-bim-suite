@@ -300,6 +300,7 @@ pub impl App {
         let reuse = previous.as_deref().zip(self.explode_index.as_deref());
         self.explode_index = Some(Arc::new(crate::explode::ExplodeIndex::rebuild(&model, reuse)));
         self.refresh_surface_patterns();
+        self.refresh_finishes();
         self.update_explode();
         if let Some(b) = self.world_bounds() {
             self.camera.scene_radius = self.camera.scene_radius.max(b.radius());

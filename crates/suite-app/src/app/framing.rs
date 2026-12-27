@@ -262,12 +262,12 @@ impl App {
         } else {
             // in its visual style
             if let Some(style) = view.style {
-                self.mode = match style {
+                self.set_mode(match style {
                     crate::model::ViewStyle::Wireframe => RenderMode::Wireframe,
                     crate::model::ViewStyle::HiddenLine => RenderMode::HiddenLine,
                     crate::model::ViewStyle::Shaded => RenderMode::Solid,
                     crate::model::ViewStyle::ShadedEdges => RenderMode::SolidEdges,
-                };
+                });
             }
         }
     }

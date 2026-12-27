@@ -27,6 +27,10 @@ impl Studio {
             Command::new("view.hidden", l.text("Verborgen lijnen", "Hidden line"), go(Message::Mode(RenderMode::HiddenLine)))
                 .icon(small("drawing.plan"), large("drawing.plan"))
                 .mode(app.mode == RenderMode::HiddenLine),
+            Command::new("view.rendered", l.text("Gerenderd", "Rendered"), go(Message::Mode(RenderMode::Rendered)))
+                .icon(small("theme.light"), large("theme.light"))
+                .detail(l.text("Toont elk vlak met de textuur van zijn materiaal: metselwerk, hout, beton, metaal, dakpannen. Met lucht, zonlicht en schaduw.", "Shows every surface with the texture of its material: brickwork, timber, concrete, metal, roof tiles. With sky, sunlight and shadows."))
+                .mode(app.mode == RenderMode::Rendered),
             Command::new("view.shadows", l.text("Schaduw", "Shadows"), go(Message::ToggleAmbient)).icon(small("theme.light"), large("theme.light")).toggle(app.ambient),
             Command::new("view.sun", l.text("Zon", "Sun"), go(Message::ToggleSun)).icon(small("theme.light"), large("theme.light")).toggle(app.sun.on),
             Command::new("view.grid", l.text("Raster", "Grid"), go(Message::ToggleGrid)).icon(small("view.grid"), large("view.grid")).shortcut(key('g')).toggle(app.grid),

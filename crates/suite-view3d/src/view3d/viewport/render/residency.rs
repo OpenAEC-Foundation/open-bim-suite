@@ -43,6 +43,8 @@ pub(super) struct MeshBuffers {
     pub source: Option<Vec<u32>>,
     pub origin: Vec3,
     pub cell: f32,
+    /// What its vertices on the card are said to be made of; none before the rendered view.
+    pub finish: Option<std::sync::Arc<Vec<u8>>>,
 }
 
 // Reuse geometry across camera changes. The allowance covers all visible mesh
@@ -107,7 +109,7 @@ impl ScenePipeline {
     ) {
         let Some(model) = &self.model else { return };
         // Edge and cap passes refer to the source vertex numbering.
-        let whole = caps || primitive.settings.mode != RenderMode::Solid;
+        let whole = caps || primitive.settings.mode.edged();
         let fixed: Vec<bool> = model.layers.iter().enumerate()
             .map(|(l, layer)| primitive.visible.get(l).copied().unwrap_or(true) && (whole || !layer.lines.is_empty()))
             .collect();
@@ -160,6 +162,9 @@ impl ScenePipeline {
             // Avoid rebuilding buffers for every orbit step. At rest shrink
             // when less than half of the cached triangle range is still used.
             let used = gpu.indices.size() / 4;
+            // the rendered view: they have to say what they are made of
+            let finish = primitive.finishes.get(l).and_then(Option::as_ref).filter(|f| primitive.settings.mode == RenderMode::Rendered && f.len() == layer.vertex_count());
+            let told = finish.is_none_or(|f| mesh.finish.as_ref().is_some_and(|m| std::sync::Arc::ptr_eq(m, f)));
             let shrink = !fixed && trim && (n as u64) * 2 < used && full >= 65536;
             let ready = if outer {
                 matches!(mesh.state, Resident::Full | Resident::Outer(..))
@@ -170,7 +175,11 @@ impl ScenePipeline {
                     .iter()
                     .all(|&(a, b)| mesh.state.offset(a, b).is_some())
             };
-            if !ready || shrink {
+            if !ready || shrink || !told {
+                if !told {
+                    mesh.finish = finish.cloned();
+                }
+                let made_of = mesh.finish.clone();
                 let units = self
                     .uploaded_units
                     .as_ref()
@@ -195,7 +204,7 @@ impl ScenePipeline {
                         .as_ref()
                         .and_then(|c| c.get(i).copied())
                         .unwrap_or([base[0], base[1], base[2], 255]),
-                    unit: units.get(i).copied().unwrap_or(0),
+                    unit: units.get(i).copied().unwrap_or(0) | made_of.as_ref().and_then(|f| f.get(i)).map_or(0, |f| u32::from(*f) << 24),
                 };
                 let (vertices, indices): (Vec<Vertex>, Vec<u32>) = if outer {
                     *ranges = gpu.chunks.iter().filter(|c| !c.inside).map(|c| (c.start, c.start + c.end_of(c.steps.len() as u32))).collect();

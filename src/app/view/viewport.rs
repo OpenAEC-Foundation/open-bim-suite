@@ -91,6 +91,7 @@ pub impl App {
             overlay: self.overlay_lines.clone(),
             through: self.through_lines.clone(),
             patterns: self.surface_pattern_lines.clone(),
+            finishes: self.finishes.clone(),
             faces: self.mesh_preview().unwrap_or_else(|| self.overlay_faces.clone()),
             caps: self.cut_faces.clone(),
         })
@@ -137,6 +138,7 @@ pub impl App {
                 Look(RenderMode::Wireframe, l.text("Draadmodel", "Wireframe")),
                 Look(RenderMode::HiddenLine, l.text("Verborgen lijnen", "Hidden line")),
                 Look(RenderMode::Solid, l.text("Gearceerd", "Shaded")),
+                Look(RenderMode::Rendered, l.text("Gerenderd", "Rendered")),
             ];
             // solid with its edges is shaded too
             let shown = if self.mode == RenderMode::SolidEdges { RenderMode::Solid } else { self.mode };

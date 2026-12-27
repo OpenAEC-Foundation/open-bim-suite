@@ -159,6 +159,8 @@ pub struct Viewport3D<'a> {
     pub through: Arc<Vec<crate::views3d::Colored>>,
     /// The patterns of the materials on their surfaces.
     pub patterns: Arc<crate::surface_pattern::Drawn>,
+    /// What the surfaces are made of, for the rendered view.
+    pub finishes: Arc<render::Finishes>,
     /// The filled triangles drawn with them, in their colours (world).
     pub faces: Arc<Vec<crate::structural::diagrams::Face>>,
     /// The cut faces of the section box and plane in their hatches.
@@ -479,6 +481,7 @@ where
             overlay: self.overlay.clone(),
             through: self.through.clone(),
             patterns: self.patterns.clone(),
+            finishes: self.finishes.clone(),
             faces: self.faces.clone(),
             caps: self.caps.clone(),
             moving: state.settle_at.is_some(),
@@ -667,6 +670,7 @@ mod tests {
             overlay: Default::default(),
             through: Default::default(),
             patterns: Default::default(),
+            finishes: Default::default(),
             faces: Default::default(),
             caps: Default::default(),
         };

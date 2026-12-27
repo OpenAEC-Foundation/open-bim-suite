@@ -31,6 +31,8 @@ struct Uniforms {
 // 0 none), z its transparency (0..1), w halftone (1)
 @group(0) @binding(2) var looks: texture_2d<f32>;
 const OFFSETS_WIDTH: u32 = 1024u;
+// (the upper byte of a unit says what the vertex is made of, see `rendered.wgsl`)
+const UNIT: u32 = 16777215u;
 const UNIT_HIDDEN: u32 = 1u;
 const UNIT_SELECTED: u32 = 2u;
 // beyond the far plane: a triangle with its vertices here is clipped, so it draws nothing
@@ -55,11 +57,11 @@ struct VertexOut {
 };
 
 fn unit_state(v: VertexIn) -> vec4<f32> {
-    return textureLoad(offsets, vec2<i32>(i32(v.unit % OFFSETS_WIDTH), i32(v.unit / OFFSETS_WIDTH)), 0);
+    return textureLoad(offsets, vec2<i32>(i32((v.unit & UNIT) % OFFSETS_WIDTH), i32((v.unit & UNIT) / OFFSETS_WIDTH)), 0);
 }
 
 fn unit_look(v: VertexIn) -> vec4<f32> {
-    return textureLoad(looks, vec2<i32>(i32(v.unit % OFFSETS_WIDTH), i32(v.unit / OFFSETS_WIDTH)), 0);
+    return textureLoad(looks, vec2<i32>(i32((v.unit & UNIT) % OFFSETS_WIDTH), i32((v.unit & UNIT) / OFFSETS_WIDTH)), 0);
 }
 
 // A colour a look gives (0xRRGGBB + 1), in linear space.

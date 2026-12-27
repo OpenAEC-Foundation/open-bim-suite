@@ -467,6 +467,7 @@ fn mode_name(m: RenderMode) -> &'static str {
         RenderMode::Wireframe => "wireframe",
         RenderMode::SolidEdges => "edges",
         RenderMode::HiddenLine => "hidden",
+        RenderMode::Rendered => "rendered",
     }
 }
 

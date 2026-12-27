@@ -18,6 +18,7 @@ pub mod linked_metadata;
 pub(crate) mod origin_map;
 pub mod grids;
 pub mod surface_patterns;
+pub mod finishes;
 pub mod caps;
 pub mod fields;
 pub mod cloud_points;

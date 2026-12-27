@@ -323,6 +323,7 @@ impl App {
             .zip(self.explode_index.as_deref());
         self.explode_index = self.model.as_deref().map(|m| Arc::new(ExplodeIndex::rebuild(m, reuse)));
         self.refresh_surface_patterns();
+        self.refresh_finishes();
         self.retag_read_labels();
         self.explode_on = false;
         self.explode = [0.0; 3];

@@ -378,7 +378,7 @@ impl Studio {
             }
             measure.push(smalls(&["measure.clear", "measure.clear-saved"]));
             vec![
-                (l.text("Weergave", "Display"), vec![smalls(&["view.solid", "view.wireframe", "view.edges", "view.hidden"]), smalls(&["view.shadows", "view.sun", "view.thin-lines"]), smalls(&["view.looks"])]),
+                (l.text("Weergave", "Display"), vec![smalls(&["view.solid", "view.rendered", "view.edges"]), smalls(&["view.wireframe", "view.hidden"]), smalls(&["view.shadows", "view.sun", "view.thin-lines"]), smalls(&["view.looks"])]),
                 (l.text("Tonen", "Show"), vec![smalls(&["view.grid", "view.grid-lines", "view.grid-dims"]), smalls(&["view.levels-3d", "view.views-3d", "view.flip-up"]), smalls(&["view.gizmo"]), smalls(&["view.crop", "view.crop-region"])]),
                 (l.text("Zichtbaar", "Visible"), vec![large("view.models")]),
                 ("IFC", vec![large("view.ifc")]),

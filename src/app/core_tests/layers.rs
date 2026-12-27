@@ -45,6 +45,28 @@ pub mod tests {
     }
 
     #[test]
+    fn the_rendered_view_knows_what_the_surfaces_are_made_of() {
+        use crate::viewport::render::RenderMode;
+        let mut app = App::default();
+        let mut model = (*room()).clone();
+        model.props = [(10, r#"{"Material":"Baksteen"}"#.to_string()), (20, r#"{"Material":"Unknown"}"#.to_string())].into_iter().collect();
+        app.set_model(Arc::new(model));
+        // nothing is looked up for a view that does not show it
+        assert!(app.finishes.is_empty());
+        let _ = app.update(Message::Mode(RenderMode::Rendered));
+        let brick = app.finishes[WALLS].clone().unwrap();
+        assert!(brick.iter().all(|f| *f == suite_domain::finish::Finish::Brick as u8));
+        assert_eq!(app.finishes[FURNITURE], None);
+        // what stays as it was is not looked up again, what is added is
+        app.add_model(room());
+        assert_eq!(app.finishes.len(), app.model.as_ref().unwrap().layers.len());
+        // the style is a choice in the list of the view, and a button on the ribbon
+        assert!(shows(&app, "Rendered"));
+        let _ = app.update(Message::Mode(RenderMode::Solid));
+        assert_eq!(app.mode, RenderMode::Solid);
+    }
+
+    #[test]
     fn switching_a_model_waits_for_hidden_views_and_keeps_pattern_geometry() {
         let mut app = App::default();
         app.set_model(room());

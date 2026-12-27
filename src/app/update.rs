@@ -518,7 +518,7 @@ pub impl App {
                     return iced::exit();
                 }
             }
-            Message::Mode(m) => self.mode = m,
+            Message::Mode(m) => self.set_mode(m),
             Message::ToggleGrid => self.grid = !self.grid,
             Message::ToggleFlipUp => return self.on_toggle_flip_up(),
             Message::Theme(t) => self.theme = t,

@@ -293,6 +293,7 @@ pub fn run(file: &Path, frames: u32, throughput: bool) -> Result<(), String> {
                 overlay: Default::default(),
                 through: Default::default(),
                 patterns: patterns.clone(),
+                finishes: Default::default(),
                 faces: Default::default(),
                 caps: Default::default(),
                 moving: std::env::var_os("O3V_BENCH_STILL").is_none(),
@@ -459,6 +460,7 @@ pub fn run(file: &Path, frames: u32, throughput: bool) -> Result<(), String> {
                 overlay: Default::default(),
                 through: Default::default(),
                 patterns: patterns.clone(),
+                finishes: Default::default(),
                 faces: Default::default(),
                 caps: Default::default(),
                 moving: std::env::var_os("O3V_BENCH_STILL").is_none(),
@@ -796,6 +798,7 @@ mod tests {
             overlay: Default::default(),
             through: Default::default(),
             patterns: Default::default(),
+            finishes: Default::default(),
             faces: Default::default(),
             caps: Default::default(),
             moving: false,
@@ -932,6 +935,7 @@ mod tests {
                 overlay: Default::default(),
                 through: Default::default(),
                 patterns: Default::default(),
+                finishes: Default::default(),
                 faces: Default::default(),
                 caps: Default::default(),
                 moving,
@@ -1013,6 +1017,7 @@ mod tests {
             ("a selection", ScenePrimitive { offsets: units(UNIT_SELECTED), ..same() }),
             ("a hidden element", ScenePrimitive { offsets: units(UNIT_HIDDEN), ..same() }),
             ("the display style", ScenePrimitive { settings: RenderSettings { mode: RenderMode::HiddenLine, ..scene.settings }, ..same() }),
+            ("the rendered view", ScenePrimitive { settings: RenderSettings { mode: RenderMode::Rendered, ..scene.settings }, ..same() }),
             ("ambient shadows", ScenePrimitive { settings: RenderSettings { ambient: true, ..scene.settings }, ..same() }),
             ("the sun", ScenePrimitive { settings: RenderSettings { sun: Some(glam::Vec3::new(-0.5, -0.6, 0.6).normalize()), ..scene.settings }, ..same() }),
             ("a section", easel.scene(camera, &plain, false, Some(cut))),
@@ -1050,7 +1055,7 @@ mod tests {
         let units = Arc::new(unit_state(&[], &[0, UNIT_SELECTED]));
         let all = SectionBox::around(&model.bounds);
         let round = Cutting { section: Some(SectionBox { min: all.min - glam::Vec3::splat(5.0), max: all.max + glam::Vec3::splat(5.0), ..all }), ..Default::default() };
-        for mode in [RenderMode::Solid, RenderMode::SolidEdges, RenderMode::HiddenLine, RenderMode::Wireframe] {
+        for mode in [RenderMode::Solid, RenderMode::SolidEdges, RenderMode::HiddenLine, RenderMode::Wireframe, RenderMode::Rendered] {
             for shadows in [false, true] {
                 let [whole, cut] = [None, Some(round)].map(|cutting| {
                     let mut scene = easel.scene(camera, &units, false, cutting);
@@ -1063,6 +1068,56 @@ mod tests {
                 assert_eq!(differences(&whole, &cut).len(), 0, "{mode:?}, shadows {shadows}");
             }
         }
+    }
+
+    #[test]
+    #[ignore = "needs a GPU"]
+    fn the_rendered_view_shows_the_materials_with_the_sky_behind_them() {
+        // a wall of 4 by 3 m seen square on, from near by
+        let mut layer = Layer { name: "Walls".into(), ..Layer::default() };
+        block(&mut layer, [0.0, 0.0, 0.0], [4.0, 0.2, 3.0], 1);
+        layer.colors.as_mut().unwrap().fill([170, 90, 70, 255]);
+        let count = layer.vertex_count();
+        let model = Arc::new(Model::new("wall".into(), "Test", vec![layer]));
+        let mut easel = Easel::new(model.clone(), (800, 600), Default::default());
+        let mut camera = Camera::default();
+        camera.set_preset(ViewPreset::Front);
+        camera.fit(&model.bounds, 800.0 / 600.0);
+        let plain = Arc::new(unit_state(&[], &[0, 0]));
+        let mut scene = easel.scene(camera, &plain, false, None);
+        scene.settings.mode = RenderMode::Rendered;
+        easel.settle(&scene);
+        let bare = easel.picture();
+        // how many colours the middle of the wall has
+        let colours = |picture: &[u8]| {
+            let row = |y: usize| (300..500).map(move |x| (y * 800 + x) * 4);
+            (260..340).flat_map(row).map(|k| [picture[k], picture[k + 1], picture[k + 2]]).collect::<std::collections::HashSet<_>>().len()
+        };
+        assert!(colours(&bare) < 30, "one colour and its light: {}", colours(&bare));
+        // the sky: blue above, paler towards the horizon, and the same view without it when parallel
+        let at = |picture: &[u8], x: usize, y: usize| { let k = (y * 800 + x) * 4; [picture[k], picture[k + 1], picture[k + 2]] };
+        let top = at(&bare, 5, 5);
+        assert!(top[2] > top[0] + 20, "{top:?}");
+        // brickwork: its bricks and joints; what is told later goes to the card later
+        let of = |finish: suite_domain::finish::Finish| Arc::new(vec![Some(Arc::new(vec![finish as u8; count]))]);
+        scene.finishes = of(suite_domain::finish::Finish::Brick);
+        easel.settle(&scene);
+        let brick = easel.picture();
+        assert!(colours(&brick) > 200, "{}", colours(&brick));
+        scene.finishes = of(suite_domain::finish::Finish::Concrete);
+        easel.settle(&scene);
+        assert!(easel.picture() != brick, "another material looks another way");
+        assert!(easel.picture() == drawn_afresh(&scene));
+        // the shaded view knows nothing of it
+        let solid = |finishes| ScenePrimitive { settings: RenderSettings { mode: RenderMode::Solid, ..scene.settings }, finishes, ..scene.clone() };
+        easel.settle(&solid(scene.finishes.clone()));
+        let after = easel.picture();
+        assert!(after == drawn_afresh(&solid(Default::default())));
+        // a parallel view keeps its paper
+        scene.camera.ortho = true;
+        easel.settle(&scene);
+        let paper = at(&easel.picture(), 5, 5);
+        assert!(paper[0].abs_diff(paper[2]) < 12, "{paper:?}");
     }
 
     #[test]
@@ -1441,6 +1496,7 @@ mod tests {
                 overlay: Default::default(),
                 through: Default::default(),
                 patterns: Default::default(),
+                finishes: Default::default(),
                 faces: Default::default(),
                 caps: Default::default(),
                 moving: false,

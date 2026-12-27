@@ -4,7 +4,7 @@
 //!   open-3d-viewer [FILE] [--theme light|dark|blueprint|high-contrast-dark|high-contrast-light]
 //!                  [--language en|nl] [--product viewer|modeller|validator|docs|gis|ifcx|library|planner|pointcloud] [--no-remote]
 //!                  [--gpu-backend dx12|vulkan|gl] [--present-mode vsync|no_vsync|fifo|mailbox]
-//!   open-3d-viewer [FILE] --screenshot OUT.png [--size 1600x1000] [--mode solid|wireframe|edges|hidden] [--cloud-color stored|elevation|intensity|class] [--flat-clouds] [--analysis N,Vy,Vz,Mx,My,Mz,deformed,reactions,supports,loads,next-set,larger]
+//!   open-3d-viewer [FILE] --screenshot OUT.png [--size 1600x1000] [--mode solid|wireframe|edges|hidden|rendered] [--cloud-color stored|elevation|intensity|class] [--flat-clouds] [--analysis N,Vy,Vz,Mx,My,Mz,deformed,reactions,supports,loads,next-set,larger]
 //!                  [--view iso|top|front|right] [--ortho] [--view-tab] [--theme ...] [--language ...]
 //!                  [--product ...] [--mesh terrain|surface|closed|faces]
 //!                  [--page workspace|file|settings|shortcuts|ribbon|feedback|cloud] [--schedule NAME] [--sheet NUMBER] [--drawing NAME] [--draft NAME] [--project NAME]... [--zoom STEPS,X,Y]
@@ -217,7 +217,8 @@ fn parse_args() -> Result<Args, String> {
                     "wireframe" => RenderMode::Wireframe,
                     "edges" => RenderMode::SolidEdges,
                     "hidden" => RenderMode::HiddenLine,
-                    _ => return Err("--mode solid|wireframe|edges|hidden".into()),
+                    "rendered" => RenderMode::Rendered,
+                    _ => return Err("--mode solid|wireframe|edges|hidden|rendered".into()),
                 })
             }
             "--view" => {
@@ -460,7 +461,7 @@ fn initial_state(args: &Args) -> App {
         app.theme = shell::viewport_kind(t);
     }
     if let Some(m) = args.mode {
-        app.mode = m;
+        app.set_mode(m);
     }
     if let Some(c) = args.cloud_color {
         app.cloud_color = c;

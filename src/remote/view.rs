@@ -116,13 +116,14 @@ pub impl App {
 
     fn set_display(&mut self, a: &Value) -> Answer {
         if let Some(m) = a.get("mode").and_then(Value::as_str) {
-            self.mode = match m {
+            self.set_mode(match m {
                 "solid" => RenderMode::Solid,
                 "wireframe" => RenderMode::Wireframe,
                 "edges" => RenderMode::SolidEdges,
                 "hidden" => RenderMode::HiddenLine,
-                _ => return Err(format!("unknown mode '{m}': solid, wireframe, edges, hidden")),
-            };
+                "rendered" => RenderMode::Rendered,
+                _ => return Err(format!("unknown mode '{m}': solid, wireframe, edges, hidden, rendered")),
+            });
         }
         if let Some(v) = flag(a, "grid") {
             self.grid = v;
