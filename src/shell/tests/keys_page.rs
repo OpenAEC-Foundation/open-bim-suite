@@ -129,6 +129,97 @@ fn a_key_set_gives_every_function_its_keys_and_no_key_to_two() {
 }
 
 #[test]
+fn the_letters_of_each_set_do_what_the_set_says() {
+    use super::super::keymap::KeySet;
+    use crate::app::modeller::ModelTool;
+    use crate::app::transform::TransformKind;
+    use iced::keyboard::{Key, Modifiers};
+    let mut studio = modeller();
+    let wall = studio.app.modeller.model.iter().find(|e| e.class() == "IfcWall").map(|e| e.id).expect("a wall");
+    let set = |studio: &mut Studio, set: KeySet| {
+        let _ = studio.update(Msg::App(Message::Escape));
+        let _ = studio.update(Msg::Shortcuts(ShortcutsMsg::Set(set)));
+        studio.app.select_modelled(wall);
+    };
+    let kind = |studio: &Studio| studio.app.modeller.transform.as_ref().map(|t| t.kind);
+    // two letters: S and H alone do nothing, SL splits, HH hides, HR shows all, HI isolates
+    set(&mut studio, KeySet::Pairs);
+    letter(&mut studio, 's');
+    letter(&mut studio, 'l');
+    assert!(studio.app.modeller.split && studio.app.modeller.tool.is_none());
+    set(&mut studio, KeySet::Pairs);
+    letter(&mut studio, 'h');
+    assert!(studio.app.hidden.is_empty(), "it waits for the second letter");
+    letter(&mut studio, 'h');
+    assert_eq!(studio.app.hidden.len(), 1);
+    letter(&mut studio, 'h');
+    letter(&mut studio, 'r');
+    assert!(studio.app.hidden.is_empty());
+    studio.app.select_modelled(wall);
+    letter(&mut studio, 'h');
+    letter(&mut studio, 'i');
+    assert!(studio.app.hidden.len() > 1 && !studio.app.selection_hidden(), "all but the wall");
+    letter(&mut studio, 'h');
+    letter(&mut studio, 'r');
+    // single keys, at once: S scales, R turns, Shift + D copies, X deletes; while one of those
+    // runs X is its axis and a digit its number
+    let before = studio.app.modeller.model.clone();
+    for (key, shift, does) in [('s', false, TransformKind::Scale), ('r', false, TransformKind::Rotate), ('D', true, TransformKind::Copy)] {
+        set(&mut studio, KeySet::Single);
+        let modifiers = if shift { Modifiers::SHIFT } else { Modifiers::empty() };
+        let _ = studio.update(Msg::Key(KeyPress { key: Key::Character(key.to_string().into()), modifiers }));
+        assert_eq!(kind(&studio), Some(does), "{key} waits for nothing");
+        letter(&mut studio, 'x');
+        letter(&mut studio, '7');
+        assert_eq!((kind(&studio), studio.app.modeller.length_typed.as_str()), (Some(does), "7"), "{key}");
+        assert!(studio.app.modeller.model.get(wall).is_some(), "{key}: X deletes nothing now");
+        let _ = studio.update(Msg::App(Message::Escape));
+        let _ = studio.update(Msg::App(Message::Escape));
+        assert_eq!(kind(&studio), None);
+    }
+    assert_eq!(studio.app.modeller.model, before);
+    let view = |studio: &Studio, digit: &'static str| match studio.find_key(&Key::Character(digit.into()), Modifiers::empty()) {
+        Some(Msg::App(Message::Preset(preset))) => Some(preset),
+        _ => None,
+    };
+    use crate::viewport::camera::ViewPreset;
+    assert_eq!(["1", "3", "7"].map(|d| view(&studio, d)), [Some(ViewPreset::Front), Some(ViewPreset::Right), Some(ViewPreset::Top)]);
+    letter(&mut studio, 'x');
+    assert!(studio.app.modeller.model.get(wall).is_none(), "X deletes");
+    let _ = studio.update(Msg::App(Message::Undo));
+    assert_eq!(studio.app.modeller.model, before, "in one step");
+    // mixed, as they come: H hides at once, S selects at once and SL is the slab
+    set(&mut studio, KeySet::Mixed);
+    letter(&mut studio, 'h');
+    assert_eq!(studio.app.hidden.len(), 1);
+    letter(&mut studio, 's');
+    assert!(kind(&studio).is_none() && studio.app.modeller.tool.is_none());
+    letter(&mut studio, 'l');
+    assert_eq!(studio.app.modeller.tool.map(|t| t.0), Some(ModelTool::Slab));
+}
+
+#[test]
+fn the_shortcuts_page_says_which_set_is_chosen() {
+    use super::super::keymap::KeySet;
+    let mut studio = modeller();
+    studio.dialog = Some(Dialog::Settings);
+    studio.settings_page = SettingsPage::Shortcuts;
+    let l = studio.l();
+    let said = |studio: &Studio, text: &'static str| iced_test::simulator(studio.view()).find(text).is_ok();
+    let mixed = l.text("Twee letters en losse letters door elkaar, zoals de app ze meebrengt.", "Two letters and single letters mixed, as the app brings them.");
+    let single = l.text("G verplaatst, R draait, S schaalt, X verwijdert en Shift + D kopieert, meteen. 1, 3 en 7 zijn de aanzichten voor, rechts en boven.", "G moves, R rotates, S scales, X deletes and Shift + D copies, at once. 1, 3 and 7 are the front, right and top views.");
+    assert!(said(&studio, mixed) && !said(&studio, single));
+    let _ = studio.update(Msg::Shortcuts(ShortcutsMsg::Set(KeySet::Single)));
+    // also the next time the page opens
+    studio.shortcuts.notice = None;
+    assert!(said(&studio, single) && !said(&studio, mixed));
+    // with a key of its own it is none of the sets
+    let _ = studio.update(Msg::Shortcuts(ShortcutsMsg::Remove("model.wall", 0)));
+    studio.shortcuts.notice = None;
+    assert!(!said(&studio, single) && !said(&studio, mixed));
+}
+
+#[test]
 fn a_set_of_keys_goes_to_a_file_and_comes_back_on_another_computer() {
     let mut studio = modeller();
     let _ = studio.update(Msg::Shortcuts(ShortcutsMsg::Record("model.wall", false)));

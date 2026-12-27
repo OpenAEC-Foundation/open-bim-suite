@@ -706,19 +706,12 @@ pub impl App {
     }
 
     /// Whether `message` comes from doing something else than typing on in the field whose value
-    /// waits. The view turned or the cursor moved over it, the time and what a task gives back are
-    /// not: they come while one types.
+    /// waits.
     fn leaves_element_field(&self, message: &Message) -> bool {
-        use suite_app::viewport::Navigate as N;
-        use Message as M;
         match message {
-            M::ElementTyping(field, _) => !self.modeller.typing.as_ref().is_some_and(|(_, f, _)| f == field),
-            M::Navigate(n) => matches!(n, N::Pick { .. } | N::Box { .. } | N::Context { .. } | N::Cursor3d { .. } | N::Pivot { .. }),
-            M::ElementFieldDone | M::ElementFieldDrop | M::ElementFieldTab(_) | M::Escape | M::TitleTyped(_) | M::Pressed(_) | M::Modifiers(_) | M::Tick | M::WalkStop | M::NavigateSheet { .. } => false,
-            M::Loaded(_) | M::Saved(_) | M::SheetsExported(_) | M::Exported(_) | M::BuildFilmDone(_) | M::BlenderRendered(_) | M::Shot(_) | M::RemoteShot(_) | M::TakeShot | M::LookAtFiles => false,
-            M::Schedules(..) | M::Drawings(..) | M::CutAhead(..) | M::CutFaces(..) | M::MeasureEdges(_) | M::StructuralGrid(_) | M::ScheduleScroll(_) | M::IfcScroll(..) => false,
-            M::Gis(_) | M::Docs(_) | M::Fm(_) | M::Online(_) => false,
-            _ => true,
+            Message::ElementTyping(field, _) => !self.modeller.typing.as_ref().is_some_and(|(_, f, _)| f == field),
+            Message::ElementFieldDone | Message::ElementFieldDrop | Message::ElementFieldTab(_) => false,
+            _ => crate::leaving::leaves_a_field(message),
         }
     }
 
@@ -1054,7 +1047,7 @@ pub impl App {
             let alike = selected.iter().all(|e| self.element_field_text(e, field) == shown);
             let typing = matches!(&self.modeller.typing, Some((_, f, _)) if *f == field);
             let (shown, hint) = if alike || typing { (shown, l.text("Waarde", "Value")) } else { (String::new(), l.text("Verschillend", "Various")) };
-            let input = crate::app::common::view_props::said_field(text_input(hint, &shown).on_input(move |t| Message::ElementField(field, t)).size(12).padding([3, 6]), &name, &shown);
+            let input = waiting_field(text_input(hint, &shown).size(12).padding([3, 6]), field, &name, &shown);
             rows = rows.push(row![text(name).size(12).color(p.text_secondary).width(Length::FillPortion(2)), container(input).width(Length::FillPortion(3))].spacing(8).align_y(Center));
         }
         Some(rows.into())
@@ -1067,7 +1060,7 @@ pub impl App {
             let field = if name { ElementField::FactName(k) } else { ElementField::FactValue(k) };
             let said = if name { l.text("Naam van de eigenschap", "Name of the property") } else { l.text("Waarde", "Value") };
             let shown = self.element_field_text(e, field);
-            crate::app::common::view_props::said_field(text_input(said, &shown).on_input(move |t| Message::ElementField(field, t)).size(12).padding([3, 6]), said, &shown)
+            waiting_field(text_input(said, &shown).size(12).padding([3, 6]), field, said, &shown)
         };
         let act = |label: &'static str, change: C| button(text(label).size(12)).padding([3, 8]).style(move |_, s| p.ribbon_button(false, s)).on_press(Message::Facts(change));
         let mut rows = column![text(l.text("Eigen eigenschappen", "Own properties")).size(12).color(p.text_secondary)].spacing(5);
@@ -1075,7 +1068,8 @@ pub impl App {
             let off = a11y::named(button(text("×").size(12)).padding([2, 6]).style(move |_, s| p.row_button(s)).on_press(Message::Facts(C::Remove(k))), a11y::Role::Button, l.text("Eigenschap weghalen", "Remove the property"));
             rows = rows.push(row![input(k, true), input(k, false), off].spacing(4).align_y(iced::Alignment::Center));
             // one property for all of a kind
-            let name = e.facts[k].0.trim().to_string();
+            // (named as its field shows it: a click on the tick uses what is typed there first)
+            let name = self.element_field_text(e, ElementField::FactName(k)).trim().to_string();
             if !name.is_empty() {
                 let on = self.document.asks(e.class(), &name);
                 let kind = crate::browser::class_label(e.class(), l).to_lowercase();
@@ -1098,6 +1092,14 @@ pub use crate::document::{shown_mm, typed_mm};
 pub(crate) fn given_row(p: Palette, label: &str, value: String) -> Widget<'static, Message> {
     let value = if label.contains("(m)") { shown_mm(&value) } else { value };
     prop_row(p, label.replace("(m)", "(mm)"), value)
+}
+
+/// `input` for `field` of the element selected: what is typed waits until it is done or left, and
+/// Escape drops it. `label` and `value` are what reads the screen or drives the app knows it by.
+pub(crate) fn waiting_field(input: iced::widget::TextInput<'static, Message>, field: ElementField, label: &str, value: &str) -> Widget<'static, Message> {
+    let input = input.on_input(move |typed| Message::ElementTyping(field, typed)).on_submit(Message::ElementFieldDone);
+    let input = crate::leaving::leaving(input, Message::ElementFieldDone, Message::ElementFieldDrop, Message::ElementFieldTab);
+    a11y::node(input, a11y::Node::new(a11y::Role::TextField, label).value(value))
 }
 
 /// A value to type in: its label, and a field that sends what is typed. A length the label gives

@@ -71,9 +71,9 @@ pub impl App {
     /// A tool has its first point and waits for the next: a length can be typed.
     fn tool_drawing(&self) -> bool {
         let tool = self.modeller.grid_tool || self.modeller.tool.is_some_and(|(t, _)| !t.opens() && t.clicks() > 1);
-        // a copy of grid lines takes its distances at once, with or without a click; a move, a
-        // copy or a rotation takes one once its base point or centre is clicked
-        self.grid_copying() || self.transform_typing().is_some() || self.array_counting() || self.scale_typing() || (tool && !self.modeller.points.is_empty())
+        // a copy of grid lines takes its distances at once, with or without a click; so do a move,
+        // a copy, a rotation and a scaling of something selected, from its middle
+        self.grid_copying() || self.types_from_middle() || self.transform_typing().is_some() || self.array_counting() || self.scale_typing() || (tool && !self.modeller.points.is_empty())
     }
 
     /// Whether elements are being turned in the 3D view, where the axis is to choose. (On a drawing
@@ -111,6 +111,14 @@ pub impl App {
     /// A character typed while a tool draws. False when it is none of a length's, or no tool
     /// draws.
     fn tool_digit(&mut self, c: char) -> bool {
+        // typed before a base point or a centre is clicked, it counts from the middle
+        if self.types_from_middle() {
+            let scaling = self.modeller.transform.as_ref().is_some_and(|t| t.kind == crate::transform::TransformKind::Scale);
+            if !(c.is_ascii_digit() || matches!(c, '.' | ',') || (!scaling && matches!(c, '-' | '('))) {
+                return false;
+            }
+            self.type_from_middle();
+        }
         // the factor of a scaling: a number, with a point or a comma for its decimals
         if self.scale_typing() {
             let typed = &self.modeller.length_typed;
@@ -175,7 +183,7 @@ pub impl App {
             self.modeller.array_last = !self.modeller.array_last;
             return true;
         }
-        if !self.tool_drawing() || self.grid_copying() || self.transform_typing() == Some(crate::transform::TransformKind::Rotate) {
+        if !self.tool_drawing() || self.grid_copying() || self.types_from_middle() || self.scale_typing() || self.transform_typing() == Some(crate::transform::TransformKind::Rotate) {
             return false;
         }
         if !self.modeller.length_typed.contains('<') {
@@ -202,7 +210,7 @@ pub impl App {
 
     /// X or Y typed while a tool draws: the line is held to that axis from the last point until
     /// the same key (or the click) lets it go. While something is turned in 3D, X, Y or Z is the
-    /// axis it turns about.
+    /// axis it turns about; while something is scaled, X or Y is the one axis it is scaled along.
     fn tool_axis(&mut self, c: char) {
         if self.turns_in_3d() {
             let axis = match c.to_ascii_lowercase() {
@@ -222,6 +230,17 @@ pub impl App {
             'y' => snaps::AxisHold::Y,
             _ => return,
         };
+        use crate::transform::TransformKind;
+        match self.modeller.transform.as_mut() {
+            Some(t) if t.kind == TransformKind::Scale => {
+                let along = if axis == snaps::AxisHold::X { glam::DVec2::X } else { glam::DVec2::Y };
+                t.along = if t.along == Some(along) { None } else { Some(along) };
+                return;
+            }
+            // (a turn on a drawing has no axis to choose)
+            Some(t) if t.kind == TransformKind::Rotate && t.points.is_empty() => return,
+            _ => {}
+        }
         if self.tool_drawing() {
             self.modeller.axis_hold = if self.modeller.axis_hold == Some(axis) { None } else { Some(axis) };
         }
@@ -301,13 +320,21 @@ pub impl App {
         let (length, angle) = self.typed_parts();
         let first = self.typed_anchor()?;
         let toward = self.typed_toward(first);
-        // a typed angle gives the way, else the cursor does
+        // a typed angle gives the way, else the axis X or Y holds it to, else the cursor does
         let way = match angle {
             Some(a) => {
                 let radians = self.modeller.angles.direction(a, self.drawn_heading()).to_radians();
                 glam::DVec2::new(radians.cos(), radians.sin())
             }
-            None => toward.filter(|d| d.length() > 1e-9).map_or(glam::DVec2::X, |d| d.normalize()),
+            None => {
+                let held = self.modeller.axis_hold.filter(|_| self.modeller.transform.is_some()).map(|axis| if axis == snaps::AxisHold::X { glam::DVec2::X } else { glam::DVec2::Y });
+                match (held, toward.filter(|d| d.length() > 1e-9)) {
+                    // (the side of the first point the cursor is on)
+                    (Some(axis), d) => axis * if d.is_some_and(|d| d.dot(axis) < 0.0) { -1.0 } else { 1.0 },
+                    (None, Some(d)) => d.normalize(),
+                    (None, None) => glam::DVec2::X,
+                }
+            }
         };
         // with only an angle typed the line is as long as the cursor is far
         let length = length.or_else(|| toward.map(|d| d.length()).filter(|l| *l > 1e-9 && angle.is_some()))?;
@@ -322,7 +349,12 @@ pub impl App {
             return (!self.modeller.length_typed.is_empty()).then(|| format!("{}×", self.modeller.length_typed));
         }
         if self.scale_typing() {
-            return (!self.modeller.length_typed.is_empty()).then(|| format!("× {}", self.modeller.length_typed));
+            let along = match self.modeller.transform.as_ref().and_then(|t| t.along) {
+                Some(a) if a == glam::DVec2::X => "X ",
+                Some(_) => "Y ",
+                None => "",
+            };
+            return (!self.modeller.length_typed.is_empty() || !along.is_empty()).then(|| format!("{along}× {}", self.modeller.length_typed).trim_end().to_string());
         }
         if !self.tool_drawing() {
             return None;

@@ -341,6 +341,39 @@ fn a_run_takes_the_service_it_starts_on_and_a_network_changes_service_as_one() {
 }
 
 #[test]
+fn the_name_and_the_colour_typed_for_a_system_wait_until_the_field_is_done() {
+    use bim_core::Service;
+    use suite_modeller::element_props::ElementField as F;
+    let mut app = modelling();
+    app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Pipe), "Pipe")));
+    app.place_message(PlaceMessage::Service(Some(Service::ColdWater)));
+    for (x, y) in [(0.0, 0.0), (6.0, 0.0)] {
+        click(&mut app, x, y);
+    }
+    app.set_model_tool(None);
+    let run = app.modeller.model.iter().find(|e| matches!(e.shape, Shape::Linear(_))).unwrap().id;
+    app.keep_model_history();
+    app.select_modelled(run);
+    let said = |app: &App| app.modeller.model.named_system_of(run).map(|s| (s.name.clone(), s.colour));
+    let by_letter = |app: &mut App, field: F, typed: &str| {
+        for end in 1..=typed.len() {
+            let _ = app.update(Message::ElementTyping(field, typed[..end].into()));
+        }
+    };
+    by_letter(&mut app, F::SystemName, "Cold west");
+    assert_eq!(said(&app), None, "no system called C");
+    by_letter(&mut app, F::SystemColour, "#ff0080");
+    assert_eq!(said(&app), Some(("Cold west".to_string(), None)));
+    // Tab goes on to the next field
+    let _ = app.update(Message::ElementFieldTab(false));
+    assert_eq!(said(&app), Some(("Cold west".to_string(), Some([255, 0, 128]))));
+    let _ = app.update(Message::Undo);
+    assert_eq!(said(&app), Some(("Cold west".to_string(), None)), "the colour is one step");
+    let _ = app.update(Message::Undo);
+    assert_eq!(said(&app), None, "the name is one step");
+}
+
+#[test]
 fn a_system_has_a_name_and_a_colour_and_a_run_gets_another_beside_it() {
     use bim_core::Service;
     use suite_modeller::element_props::ElementField as F;

@@ -147,6 +147,8 @@ pub struct App {
     /// What is being typed in a field of the right pane's View section: the view's path, the
     /// field and the text.
     pub view_typing: Option<(String, ViewField, String)>,
+    /// What is being typed there waits: it is used at Enter or when its field is left.
+    pub view_typing_waits: bool,
     /// The 3D view's layer switches while another view shows: every layer's, and per model its
     /// own.
     pub(in crate::app) parked_layers: Option<(Vec<bool>, Vec<Vec<bool>>)>,
@@ -639,6 +641,7 @@ impl Default for App {
             had_selection: false,
             layers_query: String::new(),
             view_typing: None,
+            view_typing_waits: false,
             parked_layers: None,
             parked_hidden: None,
             parked_histories: Default::default(),

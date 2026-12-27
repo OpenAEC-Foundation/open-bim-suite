@@ -85,6 +85,95 @@ pub mod tests {
         assert_eq!(app.view_field_text(&plan, ViewField::Depth), "0.500");
     }
 
+    /// Types `typed` in a field of the View section letter by letter, as its text field sends it.
+    fn by_letter(app: &mut App, field: ViewField, typed: &str) {
+        for end in 1..=typed.len() {
+            let _ = app.update(Message::ViewTyping(field, typed[..end].into()));
+        }
+    }
+
+    #[test]
+    fn a_number_typed_for_a_view_waits_until_its_field_is_done_and_is_one_step() {
+        let (mut app, plan) = app_with_plan();
+        app.keep_model_history();
+        let numbers = |app: &App| app.document.plan(&plan).map(|p| (p.scale, p.cut, p.depth)).unwrap();
+        let was = numbers(&app);
+        assert_eq!((was.0, was.1), (50.0, 1.2));
+        // never 1 : 2 or 1 : 25 in between, nor a plan cut at 2 m
+        by_letter(&mut app, ViewField::Scale, "250");
+        assert_eq!(numbers(&app), was);
+        assert_eq!(app.view_field_text(&plan, ViewField::Scale), "250", "the field keeps it");
+        let _ = app.update(Message::ViewFieldDone);
+        assert_eq!(numbers(&app), (250.0, was.1, was.2));
+        // another field begun: the first is used, the other waits, and is used before something
+        // else is done
+        by_letter(&mut app, ViewField::Cut, "2,5");
+        by_letter(&mut app, ViewField::Depth, "0,5");
+        assert_eq!(numbers(&app), (250.0, 2.5, was.2));
+        let _ = app.update(Message::Tick);
+        assert_eq!(numbers(&app), (250.0, 2.5, was.2), "the time does not use it");
+        let _ = app.update(Message::LayersQuery(String::new()));
+        assert_eq!(numbers(&app), (250.0, 2.5, 0.5));
+        // each is one step to take back
+        for left in [(250.0, 2.5, was.2), (250.0, was.1, was.2), was] {
+            let _ = app.update(Message::Undo);
+            assert_eq!(numbers(&app), left);
+        }
+        // Escape drops what is typed, in the field and in the window; what is no height is not used
+        for drop in [Message::ViewFieldDrop, Message::Escape] {
+            by_letter(&mut app, ViewField::Cut, "2,5");
+            let _ = app.update(drop);
+            assert_eq!(app.view_field_text(&plan, ViewField::Cut), "1.200");
+            let _ = app.update(Message::ViewFieldDone);
+            assert_eq!(numbers(&app), was);
+        }
+        by_letter(&mut app, ViewField::Cut, "high");
+        let _ = app.update(Message::ViewFieldDone);
+        assert_eq!(numbers(&app), was);
+        assert_eq!(app.view_field_text(&plan, ViewField::Cut), "1.200", "the field shows the height in use");
+    }
+
+    #[test]
+    fn what_waits_for_a_view_is_used_on_that_view_when_another_opens() {
+        let (mut app, plan) = app_with_plan();
+        let level = app.document.levels()[1].path.clone();
+        let other = app.document.add_plan(&level).unwrap();
+        by_letter(&mut app, ViewField::Cut, "2,5");
+        let _ = app.update(Message::OpenPlan(Arc::from(other.as_str())));
+        let cut = |path: &str| app.document.plan(path).unwrap().cut;
+        assert_eq!((cut(&plan), cut(&other)), (2.5, 1.2));
+        // looked at only, nothing is used, and nothing waits for ever
+        by_letter(&mut app, ViewField::Cut, "2,5");
+        app.annotates = false;
+        let _ = app.update(Message::LayersQuery(String::new()));
+        assert_eq!(app.document.plan(&other).unwrap().cut, 1.2);
+    }
+
+    #[test]
+    fn a_name_typed_letter_by_letter_is_one_step() {
+        let (mut app, plan) = app_with_plan();
+        app.keep_model_history();
+        let was = app.document.view_name(&plan).unwrap().to_string();
+        by_letter(&mut app, ViewField::Name, "Hall");
+        assert_eq!(app.document.view_name(&plan), Some("Hall"), "a name follows its letters");
+        let _ = app.update(Message::ViewFieldDone);
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.document.view_name(&plan), Some(was.as_str()));
+    }
+
+    /// In the pane itself: a letter typed in the field of the cut height waits, and a click beside
+    /// the field says that it is left.
+    #[test]
+    fn the_field_of_a_cut_height_says_when_it_is_left() {
+        let (app, _) = app_with_plan();
+        let mut ui = crate::app::test_ui(&app, iced::Size::new(1400.0, 900.0));
+        ui.click("1200").expect("the field shows the cut height");
+        let _ = ui.typewrite("5");
+        ui.click("View depth (mm)").expect("its label");
+        let said: Vec<Message> = ui.into_messages().filter(|m| matches!(m, Message::ViewTyping(..) | Message::ViewField(..) | Message::ViewFieldDone)).collect();
+        assert!(matches!(said.as_slice(), [Message::ViewTyping(ViewField::Cut, _), Message::ViewFieldDone]), "{said:?}");
+    }
+
     #[test]
     fn picked_on_a_sheet_a_view_is_typed_into_and_the_sheet_bar_follows() {
         let (mut app, plan) = plan_on_sheet();

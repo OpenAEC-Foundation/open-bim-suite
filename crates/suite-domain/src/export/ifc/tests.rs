@@ -295,6 +295,77 @@ fn a_label_of_a_plan_is_an_annotation_assigned_to_its_element() {
     assert!(relation.ends_with(&format!("({annotation}),$,{beam});")), "{relation}");
 }
 
+/// The entity (`#12`) that the annotation which says `label` is assigned to, as its line.
+fn labelled_by<'a>(file: &'a str, label: &str) -> Option<&'a str> {
+    let annotation = file.lines().find(|l| l.contains("=IFCANNOTATION(") && l.contains(&format!(",$,'{label}',$,'Label',")))?.split('=').next()?;
+    let relation = file.lines().find(|l| l.contains("=IFCRELASSIGNSTOPRODUCT(") && l.contains(&format!("({annotation}),$,")))?;
+    let of = relation.rsplit(',').next()?.trim_end_matches(");");
+    file.lines().find(|l| l.starts_with(&format!("{of}=")))
+}
+
+#[test]
+fn a_label_of_a_room_is_an_annotation_assigned_to_the_space_it_stands_in() {
+    // two rooms beside each other on the first level, and one above the first of them
+    let mut layer = Layer { name: "IfcSpace".into(), ..Layer::default() };
+    for (id, at, name, level) in [(1u64, [0.0, 0.0, 0.0], "Hall", "Level 1"), (2, [2.0, 0.0, 0.0], "Kitchen", "Level 1"), (3, [0.0, 0.0, 3.0], "Bedroom", "Level 2")] {
+        let (positions, indices) = cube(at);
+        let (base, first) = ((layer.positions.len() / 3) as u32, layer.indices.len() as u32);
+        layer.positions.extend(positions);
+        layer.indices.extend(indices.iter().map(|i| i + base));
+        layer.elements.push((id, first, 36));
+        layer.props.push((id, serde_json::json!({"Name": name, "class": "IfcSpace", "level": level, crate::export::ifcx::DERIVED: "space"}).to_string()));
+    }
+    let (positions, normals, indices) = flat_shaded(&layer.positions, &layer.indices);
+    let layer = Layer { positions, normals, indices, ..layer };
+    let mut model = Model::new(PathBuf::from("rooms.ifcx"), "IFCX", vec![layer]);
+    model.project.levels = vec![("Level 1".into(), 0.0), ("Level 2".into(), 3.0)];
+    let mut document = Document::from_model(&model);
+    let levels: Vec<String> = document.levels().iter().map(|l| l.path.clone()).collect();
+    let plans: Vec<String> = levels.iter().map(|level| document.add_plan(level).unwrap()).collect();
+    // (the last one stands in no room: it is left out)
+    for (plan, at, said) in [(0, [2.4, 0.6], "Kitchen 1"), (1, [0.5, 0.5], "Bedroom 1"), (0, [0.5, 0.5], "Hall 1"), (0, [9.0, 9.0], "Nowhere")] {
+        assert!(document.add_room_label(&plans[plan], at, crate::document::LabelType::ROOM));
+        document.view_labels_mut(&plans[plan]).unwrap().last_mut().unwrap().last = said.into();
+    }
+    for schema in [Schema::Ifc4, Schema::Ifc4x3] {
+        let mut out = Vec::new();
+        write_schema(&model, &document, "rooms.ifc", schema, &mut out).unwrap();
+        let s = String::from_utf8(out).unwrap();
+        for room in ["Hall", "Kitchen", "Bedroom"] {
+            let space = labelled_by(&s, &format!("{room} 1")).unwrap_or_else(|| panic!("{room} is labelled"));
+            assert!(space.contains("=IFCSPACE(") && space.contains(&format!(",'{room}',")), "{space}");
+        }
+        assert_eq!(s.matches("=IFCANNOTATION(").count(), 3);
+    }
+}
+
+#[test]
+fn a_label_finds_its_modelled_element_among_the_models_of_other_files() {
+    use bim_core::element::{PlanarDef, PlanarForm};
+    let wall = PlanarDef { form: PlanarForm::Wall { start: glam::DVec2::new(0.0, 0.5), end: glam::DVec2::new(1.0, 0.5), base: 0.0, height: 1.0 }, thickness: 1.0, openings: Vec::new(), build_up: None };
+    let mut element = bim_core::Element::in_project(&Default::default(), "Modelled wall", None, bim_core::Shape::Planar(wall));
+    // the id another file has too, and one that only the other file has
+    element.id = bim_core::ElementId(101);
+    let (positions, indices) = cube([0.0, 0.0, 0.0]);
+    let (positions, normals, indices) = flat_shaded(&positions, &indices);
+    let props = serde_json::json!({"Name": "Modelled wall", "class": "IfcWall", crate::export::ifcx::DEFINITION: serde_json::to_string(&[element]).unwrap()}).to_string();
+    let own = Model::new(PathBuf::from("own.ifcx"), "IFCX", vec![Layer { name: "IfcWall".into(), positions, normals, indices, elements: vec![(101, 0, 36)], props: vec![(101, props)], ..Layer::default() }]);
+    let model = Model::combine(&[std::sync::Arc::new(revit_model()), std::sync::Arc::new(own)]);
+    let mut document = Document::from_model(&model);
+    let level = document.levels()[0].path.clone();
+    let plan = document.add_plan(&level).unwrap();
+    for (id, said) in [(101, "of the wall"), (102, "of a wall that is gone")] {
+        assert!(document.add_label(&plan, id, "Profile"));
+        document.view_labels_mut(&plan).unwrap().last_mut().unwrap().last = said.into();
+    }
+    let mut out = Vec::new();
+    write(&model, &document, "both.ifc", &mut out).unwrap();
+    let s = String::from_utf8(out).unwrap();
+    let of = labelled_by(&s, "of the wall").expect("it is labelled");
+    assert!(of.contains("'Modelled wall'"), "{of}");
+    assert_eq!(labelled_by(&s, "of a wall that is gone"), None, "not the element of the other file with that number");
+}
+
 #[test]
 fn levels_added_to_the_document_become_storeys_in_order() {
     let model = revit_model();

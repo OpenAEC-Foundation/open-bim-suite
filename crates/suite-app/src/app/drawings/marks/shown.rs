@@ -301,10 +301,12 @@ impl App {
             rows = rows.push(hint(l.text("Labeltype", "Label type")));
             rows = rows.push(openaec_ui::design::a11y::menu::pick_list(types, Some(chosen.clone()), Message::LabelType).text_size(12).padding([3, 6]));
             rows = rows.push(self.label_type_rows(&chosen, p, l));
-            rows = rows.push(hint(if all {
-                l.text("Klik een element: alle elementen van die soort in deze weergave krijgen een label. Esc stopt.", "Click an element: every element of its kind in this view gets a label. Esc stops.")
-            } else {
-                l.text("Klik het element dat een label krijgt. Esc stopt.", "Click the element to label. Esc stops.")
+            // (a plan labels its rooms too)
+            rows = rows.push(hint(match (all, is_plan) {
+                (true, true) => l.text("Klik een element of een ruimte: alles van die soort in deze weergave krijgt een label. Esc stopt.", "Click an element or a room: everything of its kind in this view gets a label. Esc stops."),
+                (true, false) => l.text("Klik een element: alle elementen van die soort in deze weergave krijgen een label. Esc stopt.", "Click an element: every element of its kind in this view gets a label. Esc stops."),
+                (false, true) => l.text("Klik het element of de ruimte die een label krijgt. Esc stopt.", "Click the element or the room to label. Esc stops."),
+                (false, false) => l.text("Klik het element dat een label krijgt. Esc stopt.", "Click the element to label. Esc stops."),
             }));
         } else if self.annotates && self.note_tool && self.level_tool {
             rows = rows.push(hint(if is_plan {

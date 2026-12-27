@@ -4,6 +4,7 @@
 use super::modeller_lib::{click, modelling};
 use crate::app::ext::*;
 use crate::app::kinds::modeller::explorer::ExplorerMessage;
+use crate::app::kinds::modeller::element_props::{ElementField, FactChange};
 use crate::app::kinds::modeller::gizmo::GizmoEvent;
 use crate::app::kinds::modeller::numbering::{NumberField, NumberingMessage};
 use crate::app::modeller::keys::ModelKey;
@@ -1330,7 +1331,6 @@ fn a_figure_of_a_dimension_is_put_aside_as_one_step() {
 
 #[test]
 fn an_element_takes_properties_of_its_own_among_them_its_planning_and_its_costs() {
-    use suite_app::app::kinds::modeller::element_props::{ElementField, FactChange};
     let mut app = two_walls();
     let wall = WALLS[0];
     app.keep_model_history();
@@ -1364,9 +1364,84 @@ fn an_element_takes_properties_of_its_own_among_them_its_planning_and_its_costs(
     }
 }
 
+/// Types `typed` in a field of the right pane letter by letter, as its text field sends it.
+fn by_letter(app: &mut App, field: ElementField, typed: &str) {
+    for end in 1..=typed.len() {
+        let _ = app.update(Message::ElementTyping(field, typed[..end].into()));
+    }
+}
+
+#[test]
+fn a_property_typed_waits_until_its_field_is_done_and_is_one_step() {
+    let mut app = two_walls();
+    app.keep_model_history();
+    app.select_modelled(WALLS[0]);
+    let _ = app.update(Message::Facts(FactChange::Add));
+    let facts = |app: &App, k: usize| app.modeller.model.get(WALLS[k]).unwrap().facts.clone();
+    let of = |name: &str, value: &str| vec![(name.to_string(), value.to_string())];
+    // the name waits, and its value begun uses it
+    by_letter(&mut app, ElementField::FactName(0), "Supplier");
+    assert_eq!(facts(&app, 0), of("", ""));
+    by_letter(&mut app, ElementField::FactValue(0), "North");
+    assert_eq!(facts(&app, 0), of("Supplier", ""));
+    let _ = app.update(Message::ElementFieldDone);
+    assert_eq!(facts(&app, 0), of("Supplier", "North"));
+    let _ = app.update(Message::Undo);
+    assert_eq!(facts(&app, 0), of("Supplier", ""), "the value is one step");
+    let _ = app.update(Message::Undo);
+    assert_eq!(facts(&app, 0), of("", ""), "the name is one step");
+    let _ = app.update(Message::Redo);
+    // Escape drops what is typed
+    app.select_modelled(WALLS[0]);
+    by_letter(&mut app, ElementField::FactName(0), "Other");
+    let _ = app.update(Message::Escape);
+    let _ = app.update(Message::ElementFieldDone);
+    assert_eq!(facts(&app, 0), of("Supplier", ""));
+    // asked of every wall, for both selected at once: also when the field is left
+    let _ = app.update(Message::Facts(FactChange::Ask("Supplier".into(), true)));
+    app.sel.clear();
+    app.select_modelled_group(&WALLS);
+    by_letter(&mut app, ElementField::Asked(0), "South");
+    assert_eq!((facts(&app, 0), facts(&app, 1)), (of("Supplier", ""), Vec::new()));
+    let _ = app.update(Message::DropSelection);
+    assert_eq!((facts(&app, 0), facts(&app, 1)), (of("Supplier", "South"), of("Supplier", "South")));
+}
+
+/// In the pane itself: a property's name typed waits, its tick asks the name that is typed, and a
+/// click on that tick uses the name first.
+#[test]
+fn the_field_of_a_property_waits_and_its_tick_asks_the_name_typed() {
+    let mut app = two_walls();
+    app.select_modelled(WALLS[0]);
+    let _ = app.update(Message::Facts(FactChange::Add));
+    let _ = app.update(Message::ElementField(ElementField::FactName(0), "Maker".into()));
+    let _ = app.update(Message::ElementFieldDone);
+    let pane = |app: &App| {
+        let e = app.modeller.model.get(WALLS[0]).unwrap();
+        iced::Element::from(app.fact_rows(e, app.theme.palette(), English))
+    };
+    let size = iced::Size::new(300.0, 300.0);
+    let mut ui = crate::app::test_ui_of(size, pane(&app));
+    ui.click("Maker").expect("the field of the name");
+    let _ = ui.typewrite("s");
+    let said: Vec<Message> = ui.into_messages().collect();
+    assert!(matches!(said.as_slice(), [Message::ElementTyping(ElementField::FactName(0), _)]), "{said:?}");
+    // typed anew, with the tick for all walls pressed while the name still waits
+    by_letter(&mut app, ElementField::FactName(0), "Supplier");
+    let mut ui = crate::app::test_ui_of(size, pane(&app));
+    ui.click("Supplier").expect("the field of the name");
+    ui.click("Ask of all walls").expect("the tick");
+    let said: Vec<Message> = ui.into_messages().collect();
+    assert!(matches!(said.as_slice(), [Message::ElementFieldDone, Message::Facts(FactChange::Ask(name, true))] if name == "Supplier"), "{said:?}");
+    for message in said {
+        let _ = app.update(message);
+    }
+    assert!(app.document.asks("IfcWall", "Supplier") && !app.document.asks("IfcWall", "Maker"));
+    assert_eq!(app.modeller.model.get(WALLS[0]).unwrap().facts[0].0, "Supplier");
+}
+
 #[test]
 fn a_property_asked_of_a_kind_is_filled_in_for_all_selected_at_once() {
-    use suite_app::app::kinds::modeller::element_props::{ElementField, FactChange};
     let mut app = two_walls();
     app.keep_model_history();
     app.select_modelled(WALLS[0]);
