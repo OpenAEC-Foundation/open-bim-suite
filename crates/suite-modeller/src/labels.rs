@@ -903,22 +903,41 @@ pub impl App {
         let lang = crate::app::kinds::library::explorer_tab::lang(crate::app::generated_language());
         self.use_drawing_set_labels(&key, lang);
         let (grid, levels): (_, Vec<(String, String)>) = (self.modeller.model.grid, self.document.levels().iter().map(|l| (l.path.clone(), l.name.clone())).collect());
+        // the label type of the document the rules give what is described so, and the rule's key
+        let asked = |d: &bim_library::annotate::Described| -> Option<(String, String)> {
+            let (label, _) = set.annotate(d).label?;
+            let rule = set.rules.iter().find(|r| !r.off && r.filter.takes(d) && matches!(&r.gives, bim_library::annotate::Gives::Label { label: l } if *l == label))?;
+            Some((set.label(&label)?.names.get(lang).to_string(), rule.key.clone()))
+        };
         // what the rules ask for: element, label type of the document and the rule's key
         let mut wanted: Vec<(u64, String, String)> = Vec::new();
         let cut: Vec<ElementId> = self.elements_seen(view).into_iter().filter(|(_, cut)| *cut).map(|(id, _)| id).collect();
         for e in cut.iter().filter_map(|id| self.modeller.model.get(*id)) {
-            let d = described(e, &grid, &levels, &self.library, lang);
-            let Some((label, _)) = set.annotate(&d).label else { continue };
-            let Some(rule) = set.rules.iter().find(|r| !r.off && r.filter.takes(&d) && matches!(&r.gives, bim_library::annotate::Gives::Label { label: l } if *l == label)) else { continue };
-            if let Some(ty) = set.label(&label) {
-                wanted.push((e.id.0, ty.names.get(lang).to_string(), rule.key.clone()));
+            if let Some((ty, rule)) = asked(&described(e, &grid, &levels, &self.library, lang)) {
+                wanted.push((e.id.0, ty, rule));
             }
         }
+        // and of the rooms its walls close in, which are no elements; not where the plan leaves
+        // the rooms out
+        let level = self.document.plan(view).filter(|p| p.layers.get("IfcSpace") != Some(&false)).map(|p| p.level.clone());
+        let level_name = level.as_ref().and_then(|l| levels.iter().find(|(path, _)| path == l)).map(|(_, name)| name.as_str());
+        let rooms = if level.is_some() { self.rooms_on(view) } else { Vec::new() };
+        let of_rooms: Vec<(&crate::spaces::Space, String, String)> = rooms.iter().filter_map(|room| asked(&room.described(level_name)).map(|(ty, rule)| (room, ty, rule))).collect();
         let mut done = Applied::default();
         if let Some(labels) = self.document.view_labels_mut(view) {
             let before = labels.len();
-            labels.retain(|l| l.touched() || wanted.iter().any(|(e, ty, _)| *e == l.element && *ty == l.ty));
+            labels.retain(|l| l.touched() || match l.room {
+                Some(at) => of_rooms.iter().any(|(room, ty, _)| *ty == l.ty && crate::spaces::inside(&room.outline, at)),
+                None => wanted.iter().any(|(e, ty, _)| *e == l.element && *ty == l.ty),
+            });
             done.removed = before - labels.len();
+        }
+        for (room, ty, rule) in &of_rooms {
+            let inside = |at: [f64; 2]| crate::spaces::inside(&room.outline, at);
+            let has = self.document.view_labels(view).iter().any(|l| l.ty == *ty && l.room.is_some_and(inside));
+            if !has && self.document.add_room_rule_label(view, room.middle().to_array(), ty, rule, &inside) {
+                done.added += 1;
+            }
         }
         for (element, ty, rule) in &wanted {
             // a label of the user's, or one the rules placed before, is there already
@@ -1070,8 +1089,9 @@ pub impl App {
     }
 
     /// Applies, before the labels say what they say, the drawing set of every floor plan that is
-    /// set to follow one automatically (and once: that one is then by hand).
-    fn apply_followed_drawing_sets(&mut self) {
+    /// set to follow one automatically (and once: that one is then by hand). Whether a room got
+    /// a label by it or lost one: the plan then says the room by that, or by itself again.
+    fn apply_followed_drawing_sets(&mut self) -> bool {
         let followers: Vec<(String, crate::document::AnnotateMode)> = self
             .document
             .plans()
@@ -1083,14 +1103,19 @@ pub impl App {
                 a.set.is_some().then_some((path.clone(), a.mode)).filter(|(_, mode)| *mode != crate::document::AnnotateMode::Manual)
             })
             .collect();
+        let mut rooms = false;
         for (view, mode) in followers {
+            let of_rooms = |app: &App| app.document.view_labels(&view).iter().filter_map(|l| l.room).collect::<Vec<_>>();
+            let before = of_rooms(self);
             self.apply_drawing_set(&view);
+            rooms |= before != of_rooms(self);
             if mode == crate::document::AnnotateMode::Once {
                 let mut a = self.document.view_annotation(&view);
                 a.mode = crate::document::AnnotateMode::Manual;
                 self.document.set_view_annotation(&view, &a);
             }
         }
+        rooms
     }
 
     /// Says again what every label of every view says and draws, from the model as it is: added

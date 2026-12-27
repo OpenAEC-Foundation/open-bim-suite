@@ -65,6 +65,12 @@ impl Space {
         self.level.as_deref().is_none_or(|l| l == level)
     }
 
+    /// As the rules of a drawing set see it (`level`: the name of its level).
+    pub fn described(&self, level: Option<&str>) -> bim_library::annotate::Described {
+        let props = [("Area", Some(format!("{:.2} m²", self.area))), ("Level", level.map(str::to_string))];
+        bim_library::annotate::Described { class: "IfcSpace".into(), name: self.name.clone(), props: props.into_iter().filter_map(|(k, v)| Some((k.to_string(), v?))).collect(), ..Default::default() }
+    }
+
     /// What `field` says of it (`level`: the name of its level).
     pub fn says(&self, field: LabelField, level: Option<&str>) -> Option<String> {
         match field {
@@ -881,7 +887,10 @@ pub impl App {
             (notes, lines)
         });
         // what the labels say, of the model as it is
-        self.apply_followed_drawing_sets();
+        if self.apply_followed_drawing_sets() {
+            // (a room labelled now says itself no more; the next time round nothing changes)
+            return self.tag_plans_impl();
+        }
         self.tag_plan_labels();
     }
 
