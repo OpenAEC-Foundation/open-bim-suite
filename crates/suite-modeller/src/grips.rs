@@ -1,6 +1,6 @@
 //! Grips: a selected wall, curtain wall or linear element (a beam, a column, a run
-//! of duct, pipe or cable tray: one element in every role) shows an arrow at each end of its axis and
-//! a square in its middle, without edit mode. Dragging an end moves that end; dragging the middle moves
+//! of duct, pipe or cable tray: one element in every role) shows a small gizmo at each end of its axis
+//! (see `crate::ends`) and a square in its middle, without edit mode. Dragging an end moves that end; dragging the middle moves
 //! the whole element. A click on an end picks that end: G and MV move it, and a click beside it lets
 //! it go. The move snaps and is rounded as in edit mode, X and Y hold it to an axis,
 //! and Esc drops it.
@@ -70,7 +70,7 @@ pub impl App {
         if self.copying() || !self.annotates { return None; }
         // area reinforcement picked: its outline and its bars, and no grips of its slab
         if self.picked_area().is_some() {
-            return Some(EditOverlay { mesh: None, wall_edges: None, arc_grips: Vec::new(), arrows: Vec::new(), fading: Vec::new(), selected_sketch_line: None, picked: Vec::new(), points: Vec::new(), closed: false, lines: Some(self.area_lines()), view_proj: self.camera.view_proj(self.aspect()) * self.model_matrix(), ink, fill });
+            return Some(EditOverlay { mesh: None, wall_edges: None, arc_grips: Vec::new(), arrows: Vec::new(), ways: Vec::new(), fading: Vec::new(), selected_sketch_line: None, picked: Vec::new(), points: Vec::new(), closed: false, lines: Some(self.area_lines()), view_proj: self.camera.view_proj(self.aspect()) * self.model_matrix(), ink, fill });
         }
         // a grid line or a member of a curtain wall is picked: that is what is dragged
         if self.picked_curtain_part().is_some() {
@@ -85,7 +85,7 @@ pub impl App {
             None => self.source_gripped()?.shape,
         };
         if let Some(node)=self.gripped().and_then(|id|self.modeller.model.movable_node(id)) {
-            return Some(EditOverlay { mesh:None, wall_edges:None, arc_grips: Vec::new(), arrows: Vec::new(), fading: Vec::new(), selected_sketch_line:None, picked:vec![false],
+            return Some(EditOverlay { mesh:None, wall_edges:None, arc_grips: Vec::new(), arrows: Vec::new(), ways: Vec::new(), fading: Vec::new(), selected_sketch_line:None, picked:vec![false],
                 points:vec![node.as_vec3()],closed:false,lines:Some(Vec::new()),
                 view_proj:self.camera.view_proj(self.aspect())*self.model_matrix(),ink,fill });
         }
@@ -98,9 +98,15 @@ pub impl App {
         }
         // only the axis is drawn: the grips of the middle, the top and the foot stand on their own
         let axis = vec![[points[0].as_vec3(), points[1].as_vec3()]];
+        // its ends go the ways of their arrows; without those each is one arrow along the element
+        let ways = self.end_ways(&shape, &points);
+        let mut arrows = crate::shape_handles::arrows(&points);
+        if !ways.is_empty() {
+            arrows.retain(|(i, _)| *i > 1);
+        }
         Some(EditOverlay {
             mesh: None,
-            wall_edges: None, arc_grips: Vec::new(), arrows: crate::shape_handles::arrows(&points), fading: Vec::new(),
+            wall_edges: None, arc_grips: Vec::new(), arrows, ways, fading: Vec::new(),
             selected_sketch_line: None,
             picked: vec![false; points.len()],
             points: points.iter().map(|p| p.as_vec3()).collect(),

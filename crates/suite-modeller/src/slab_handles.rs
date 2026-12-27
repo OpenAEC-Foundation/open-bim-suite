@@ -233,7 +233,7 @@ pub impl App {
         };
         let shown = self.slab_handles_shown(&shape);
         Some(EditOverlay {
-            wall_edges: None, arc_grips: Vec::new(), arrows: Vec::new(), fading: Vec::new(),
+            wall_edges: None, arc_grips: Vec::new(), arrows: Vec::new(), ways: Vec::new(), fading: Vec::new(),
             mesh: None,
             selected_sketch_line: None,
             picked: shown.iter().map(|(h, _, _)| Some(*h) == dragged).collect(),
@@ -275,6 +275,7 @@ pub impl App {
                 }
                 true
             }
+            EditEvent::PressWay { .. } => false,
             EditEvent::Release => {
                 let Some(drag) = self.modeller.slab_drag.clone() else { return false };
                 let shape = self.slab_dragged();

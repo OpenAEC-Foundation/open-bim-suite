@@ -204,7 +204,7 @@ pub impl App {
                 Some(_) if self.base_asked() => l.text("Klik het basispunt · Esc: annuleren", "Click the base point · Esc: cancel"),
                 Some(g) if g.by_key => l.text("Klik: neerzetten · X, Y, Z: as · Esc: annuleren", "Click: put down · X, Y, Z: axis · Esc: cancel"),
                 Some(_) => l.text("Sleep naar de nieuwe plek · X, Y, Z: as", "Drag to the new place · X, Y, Z: axis"),
-                None if edit.ends => l.text("Uiteinde gekozen: sleep het, of G / MV om het te verplaatsen · klik ernaast: loslaten", "End picked: drag it, or G / MV to move it · click beside it: let go"),
+                None if edit.ends => l.text("Uiteinde gekozen: sleep een pijl (één richting) of het vierkant (vrij) · klik een pijl: afstand typen · G / MV: verplaatsen · klik ernaast: loslaten", "End picked: drag an arrow (one way) or the square (freely) · click an arrow: type a distance · G / MV: move · click beside it: let go"),
                 None => l.text(
                     "Sleep een punt · klik: kiezen, Ctrl: erbij · G: verplaatsen · A: alles · Tab: klaar",
                     "Drag a point · click: pick, Ctrl: add · G: move · A: all · Tab: done",

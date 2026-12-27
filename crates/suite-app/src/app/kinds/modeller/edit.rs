@@ -12,6 +12,8 @@ impl From<EditEvent> for crate::app::Message {
 pub enum EditEvent {
     /// The button went down on point `index` (`add`: with Ctrl).
     Press { index: usize, add: bool },
+    /// The button went down on an arrow of the gizmo at end `index`: the drag is held to `way`.
+    PressWay { index: usize, way: DVec3 },
     /// The cursor moved while a point is dragged, to (x, y) in a viewport of width × height.
     Drag { x: f32, y: f32, width: f32, height: f32 },
     /// The button came up after dragging.
@@ -42,6 +44,8 @@ pub struct Grab {
     /// How far the picked points have moved.
     pub delta: DVec3,
     pub axis: Option<Axis>,
+    /// The way the move is held to by an arrow of the gizmo at an end (a unit vector).
+    pub way: Option<DVec3>,
     /// Begun with G: it follows the cursor and a click puts it down (a drag ends when the button
     /// comes up).
     pub by_key: bool,

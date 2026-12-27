@@ -1202,6 +1202,7 @@ pub impl App {
                 }
             }
             EditEvent::Release => sketch.held = None,
+            EditEvent::PressWay { .. } => {}
         }
         true
     }
@@ -1246,6 +1247,7 @@ pub impl App {
             wall_edges,
             arc_grips,
             arrows: Vec::new(),
+            ways: Vec::new(),
             mesh: None,
             selected_sketch_line: Some(lit_points),
             fading,

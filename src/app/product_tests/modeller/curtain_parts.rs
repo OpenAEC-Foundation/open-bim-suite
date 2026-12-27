@@ -292,7 +292,7 @@ fn the_top_the_foot_and_the_ends_of_a_curtain_wall_with_a_drawn_head_are_dragged
     app.camera.distance = 10.0 / (app.camera.fov_y * 0.5).tan();
     sloped(&mut app, id);
     let overlay = app.grip_overlay(Color::BLACK, Color::WHITE).unwrap();
-    assert_eq!((overlay.points.len(), overlay.arrows.len()), (5, 4), "arrows at both ends, the top and the foot");
+    assert_eq!((overlay.points.len(), overlay.arrows.len(), overlay.ways.len()), (5, 2, 4), "arrows at the top and the foot, and two ways at both ends");
     let first = system(&app, id);
     let grip = |app: &mut App, index: usize, u: f64, v: f64| {
         let (x, y) = at(app, u, v);

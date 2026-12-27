@@ -288,6 +288,101 @@ fn dragging_an_end_grip_moves_only_that_end_and_leaves_the_walls_at_the_corner()
     assert_eq!(ends(&app, 1), (DVec2::new(-5.0, -3.0), DVec2::new(6.0, 1.0)));
 }
 
+/// Drags end `index` of the selected element by its arrow along `way` to under scene point `to`.
+fn drag_way(app: &mut App, index: usize, way: DVec3, to: DVec3) {
+    let _ = app.update(Message::Edit(EditEvent::PressWay { index, way }));
+    let (x, y) = app.on_screen(to, 1000.0, 800.0).unwrap();
+    let _ = app.update(Message::Edit(EditEvent::Drag { x, y, width: 1000.0, height: 800.0 }));
+    let _ = app.update(Message::Edit(EditEvent::Release));
+}
+
+#[test]
+fn the_end_of_a_wall_has_arrows_that_hold_it_along_the_wall_and_across_it() {
+    let mut app = modelling();
+    // a wall at a slant: Ortho would draw it straight
+    (app.modeller.snaps.ortho, app.modeller.snaps.polar) = (false, false);
+    walls(&mut app, &[(0.0, 0.0), (3.0, 4.0)]);
+    assert!(ends(&app, 1).1.distance(DVec2::new(3.0, 4.0)) < 1e-9);
+    app.select_modelled(ElementId(1));
+    app.keep_model_history();
+    let ways = app.grip_overlay(Color::BLACK, Color::WHITE).unwrap().ways;
+    assert_eq!(ways.iter().map(|w| w.point).collect::<Vec<_>>(), [0, 0, 1, 1]);
+    let (along, across) = (ways[2].way.as_dvec3(), ways[3].way.as_dvec3());
+    // along: twice as long, whatever way the cursor strays
+    drag_way(&mut app, 1, along, DVec3::new(6.0, 8.0, 0.0) + across * 3.0);
+    let (a, b) = ends(&app, 1);
+    assert!(a == DVec2::ZERO && b.distance(DVec2::new(6.0, 8.0)) < 1e-5, "{b}");
+    assert!(app.modeller.edit.is_none() && app.selected_modelled() == [ElementId(1)]);
+    let _ = app.update(Message::Undo);
+    assert!(ends(&app, 1).1.distance(DVec2::new(3.0, 4.0)) < 1e-9, "one step");
+    // across: the wall turns about its other end
+    app.select_modelled(ElementId(1));
+    drag_way(&mut app, 1, across, DVec3::new(3.0, 4.0, 0.0) + across + along * 2.0);
+    assert!(ends(&app, 1).1.distance(DVec2::new(3.0, 4.0) + across.truncate()) < 1e-5, "{}", ends(&app, 1).1);
+    // while it goes only the arrow it is held to shows, with its end
+    let _ = app.update(Message::Edit(EditEvent::PressWay { index: 0, way: DVec3::X }));
+    let shown = app.edit_overlay(Color::BLACK, Color::WHITE).unwrap();
+    assert!(shown.ways.iter().all(|w| w.point == 0 && w.held));
+    let _ = app.update(Message::Escape);
+    // and with the arrows of the gizmo off an end is one arrow, as it was
+    app.gizmo_parts.arrows = false;
+    let plain = app.grip_overlay(Color::BLACK, Color::WHITE).unwrap();
+    assert_eq!((plain.ways.len(), plain.arrows.len()), (0, 2));
+}
+
+#[test]
+fn a_click_on_an_arrow_of_an_end_goes_on_along_it_and_takes_a_typed_distance() {
+    let mut app = modelling();
+    walls(&mut app, &[(0.0, 0.0), (5.0, 0.0)]);
+    app.select_modelled(ElementId(1));
+    let click_way = |app: &mut App, way| {
+        let _ = app.update(Message::Edit(EditEvent::PressWay { index: 1, way }));
+        let _ = app.update(Message::Edit(EditEvent::Release));
+    };
+    click_way(&mut app, DVec3::X);
+    assert!(app.edit_follows_cursor(), "it waits for the cursor or a distance");
+    "750".chars().for_each(|c| app.edit_type(c));
+    assert!(app.edit_enter());
+    assert!(ends(&app, 1).1.distance(DVec2::new(5.75, 0.0)) < 1e-9, "{}", ends(&app, 1).1);
+    // the end stays picked: the next arrow, put down by a click where the end is by then
+    assert!(app.points_picked());
+    click_way(&mut app, DVec3::Y);
+    let (x, y) = app.on_screen(DVec3::new(9.0, 1.0, 0.0), 1000.0, 800.0).unwrap();
+    assert!(app.edit_hover(x, y, 1000.0, 800.0));
+    let _ = app.update(Message::Edit(EditEvent::Press { index: 1, add: false }));
+    let _ = app.update(Message::Edit(EditEvent::Release));
+    assert!(ends(&app, 1).1.distance(DVec2::new(5.75, 1.0)) < 1e-5, "{}", ends(&app, 1).1);
+    assert!(!app.edit_follows_cursor());
+    // Esc drops one under way
+    click_way(&mut app, DVec3::Y);
+    assert!(app.edit_hover(x, y - 50.0, 1000.0, 800.0));
+    let _ = app.update(Message::Escape);
+    assert!(ends(&app, 1).1.distance(DVec2::new(5.75, 1.0)) < 1e-5);
+}
+
+#[test]
+fn an_end_held_to_its_arrow_stops_beside_the_point_under_the_cursor() {
+    let mut app = modelling();
+    walls(&mut app, &[(0.0, 0.0), (5.0, 0.0)]);
+    walls(&mut app, &[(8.123, 3.0), (8.123, 6.0)]);
+    app.select_modelled(ElementId(1));
+    drag_way(&mut app, 1, DVec3::X, DVec3::new(8.123, 3.0, 0.0));
+    let (point, _) = ends(&app, 2);
+    assert!(ends(&app, 1).1.distance(DVec2::new(point.x, 0.0)) < 1e-9, "{} beside {point}", ends(&app, 1).1);
+}
+
+#[test]
+fn the_end_of_a_beam_goes_up_by_its_blue_arrow() {
+    let mut app = modelling();
+    let id = run(&mut app, bim_core::LinearRole::Member);
+    app.camera.set_preset(crate::viewport::camera::ViewPreset::Front);
+    app.select_modelled(id);
+    assert_eq!(app.grip_overlay(Color::BLACK, Color::WHITE).unwrap().ways.len(), 6);
+    drag_way(&mut app, 1, DVec3::Z, DVec3::new(6.0, 0.0, 1.5));
+    let bim_core::Shape::Linear(l) = &app.modeller.model.get(id).unwrap().shape else { panic!("a beam") };
+    assert!((l.end - l.start - DVec3::new(5.0, 0.0, 1.5)).length() < 1e-5, "{l:?}");
+}
+
 #[test]
 fn a_grip_move_the_kernel_refuses_moves_nothing() {
     let mut app = modelling();

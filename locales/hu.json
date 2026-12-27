@@ -4172,7 +4172,6 @@
     "Drag: higher or lower. Double click: back as it was.": "Húzás: magasabb vagy alacsonyabb. Dupla kattintás: vissza az eredetire.",
     "Drawn as": "Megjelenítés módja",
     "Edge under the part at the right": "A jobb oldali rész alatti szegély",
-    "End picked: drag it, or G / MV to move it · click beside it: let go": "Végpont kiválasztva: húzza, vagy G / MV a mozgatáshoz · kattintás mellé: elengedés",
     "Floor drain": "Padlóösszefolyó",
     "Floor drains": "Padlóösszefolyók",
     "Grid line: drag it, or G / MV · click again: this member alone · Del: take away · Esc: whole wall": "Rasztervonal: húzza, vagy G / MV · újabb kattintás: csak ez az elem · Del: eltávolítás · Esc: a teljes fal",
@@ -4239,6 +4238,7 @@
     "asks for a wall or a beam": "falat vagy gerendát kér",
     "asks for a section with a web": "gerinces szelvényt kér",
     "asks for a round tube": "kör csövet kér",
-    "asks for a hollow section": "zártszelvényt kér"
+    "asks for a hollow section": "zártszelvényt kér",
+    "End picked: drag an arrow (one way) or the square (freely) · click an arrow: type a distance · G / MV: move · click beside it: let go": "Végpont kiválasztva: húzzon egy nyilat (egy irány) vagy a négyzetet (szabadon) · kattintás egy nyílra: távolság beírása · G / MV: mozgatás · kattintás mellé: elengedés"
   }
 }

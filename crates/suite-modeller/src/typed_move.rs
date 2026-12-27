@@ -2,7 +2,7 @@
 //! digits type how far it goes, as in the reference modeller.
 //!
 //! - The distance is in millimetres, as a length typed while drawing is, with a point or a comma, a minus allowed.
-//! - It runs along the axis the move is held to (X, Y or Z). With no axis, a member with one end
+//! - It runs along the axis the move is held to (X, Y or Z), or the arrow taken at an end. With no axis, a member with one end
 //!   picked grows along itself, away from its other end. Where neither says a direction, typing
 //!   moves nothing.
 //! - While a distance is typed the cursor does not move the points. Backspace takes a character
@@ -30,6 +30,9 @@ pub impl App {
     fn typed_direction(&self) -> Option<DVec3> {
         let edit = self.modeller.edit.as_ref()?;
         let grab = edit.grab.as_ref()?;
+        if grab.way.is_some() {
+            return grab.way;
+        }
         match grab.axis {
             Some(Axis::X) => return Some(DVec3::X),
             Some(Axis::Y) => return Some(DVec3::Y),

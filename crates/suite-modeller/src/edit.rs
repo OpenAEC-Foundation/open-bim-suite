@@ -14,7 +14,7 @@
 //! why.
 //!
 //! Without Tab, a selected wall or curtain wall shows grips: its ends and its middle (see
-//! [`crate::grips`]). A drag of a grip is a move of edit mode that ends when the button comes
+//! [`crate::grips`]), and arrows at the ends (see [`crate::ends`]). A drag of a grip is a move of edit mode that ends when the button comes
 //! up, and the walls joined to it follow. A click on an end (with Ctrl or without) picks that
 //! end, for G or MV; a click beside it lets it go.
 
@@ -263,13 +263,25 @@ pub impl App {
                 }
             }
             // a press on a grip of the selected element begins a drag of it
-            if let EditEvent::Press { index, .. } = event {
+            if let EditEvent::Press { index, .. } | EditEvent::PressWay { index, .. } = event {
                 self.grip_press(index);
+            }
+            if let EditEvent::PressWay { way, .. } = event {
+                self.hold_way(way);
             }
             return;
         }
+        // a click on the point that follows the cursor puts it down, as a click beside it does
+        if self.edit_follows_cursor() && matches!(event, EditEvent::Press { .. } | EditEvent::PressWay { .. }) {
+            return self.put_down();
+        }
         let Some(edit) = self.modeller.edit.as_mut() else { return };
         match event {
+            EditEvent::PressWay { index, way } => {
+                edit.picked = vec![index];
+                self.begin_grab(index, false);
+                self.hold_way(way);
+            }
             EditEvent::Press { index, add } => {
                 if add {
                     if let Some(k) = edit.picked.iter().position(|&i| i == index) {
@@ -285,17 +297,30 @@ pub impl App {
             EditEvent::Drag { x, y, width, height } => self.grab_to(x, y, width, height),
             EditEvent::Release => {
                 if edit.grab.as_ref().is_some_and(|g| !g.by_key) {
-                    // an end pressed and let go where it was: a click, which picks that end
+                    // an end pressed and let go where it was: a click, which picks that end; on an
+                    // arrow of its gizmo the move goes on along that
+                    let way = edit.grab.as_ref().and_then(|g| g.way);
                     let clicked = match edit.picked[..] {
-                        [index @ 0..=1] if edit.grips && edit.grab.as_ref().is_some_and(|g| g.delta == DVec3::ZERO && g.typed.is_empty()) => Some((edit.element, index)),
+                        [index @ 0..=1] if (edit.grips || way.is_some()) && edit.grab.as_ref().is_some_and(|g| g.delta == DVec3::ZERO && g.typed.is_empty()) => Some((edit.element, index)),
                         _ => None,
                     };
                     self.put_down();
                     if let Some((element, index)) = clicked.filter(|(id, _)| self.modeller.model.movable_node(*id).is_none()) {
                         self.pick_end(element, index);
+                        if let Some(way) = way {
+                            self.begin_grab(index, true);
+                            self.hold_way(way);
+                        }
                     }
                 }
             }
+        }
+    }
+
+    /// Holds the move under way to `way`, that of an arrow at an end.
+    fn hold_way(&mut self, way: DVec3) {
+        if let Some(g) = self.modeller.edit.as_mut().and_then(|e| e.grab.as_mut()) {
+            g.way = way.try_normalize();
         }
     }
 
@@ -318,7 +343,7 @@ pub impl App {
                 mesh.anchor_pending = by_key;
                 if by_key { mesh.boxed = false; }
             }
-            edit.grab = Some(Grab { from: points, origin, delta: DVec3::ZERO, axis: None, by_key, typed: String::new(), base: GrabBase::Point });
+            edit.grab = Some(Grab { from: points, origin, delta: DVec3::ZERO, axis: None, way: None, by_key, typed: String::new(), base: GrabBase::Point });
         }
         self.modeller.refusal = None;
     }
@@ -396,7 +421,7 @@ pub impl App {
                         'y' => Axis::Y,
                         _ => Axis::Z,
                     };
-                    g.axis = if g.axis == Some(axis) { None } else { Some(axis) };
+                    (g.axis, g.way) = (if g.axis == Some(axis) { None } else { Some(axis) }, None);
                 }
                 // a distance typed runs along the axis now held
                 if self.typed_distance().is_some() {
@@ -503,6 +528,24 @@ pub impl App {
                 let z = (self.camera.view_proj(width / height) * mm).project_point3(anchor.as_vec3()).z;
                 inv.project_point3(Vec3::new(nx,ny,z)).as_dvec3()
             }
+        } else if let Some(way) = g.way.filter(|_| base != GrabBase::Asked) {
+            // the point of the line along the arrow nearest the cursor's ray, or beside the point
+            // of another element that shows under the cursor
+            let (b, c) = (dir.dot(way), dir.dot(dir));
+            let r = a - anchor;
+            let denom = c - b * b;
+            if denom.abs() < 1e-12 * c {
+                return;
+            }
+            let by = (c * way.dot(r) - b * dir.dot(r)) / denom;
+            let level = |q: DVec3| if way.z.abs() > 0.5 { q } else { q.with_z(anchor.z) };
+            let near = self
+                .snap_points_except(edit.element)
+                .into_iter()
+                .filter_map(|q| self.on_screen(level(q), width, height).map(|s| (q, (s.0 - x).hypot(s.1 - y))))
+                .filter(|(_, d)| *d <= 12.0)
+                .min_by(|a, b| a.1.total_cmp(&b.1));
+            anchor + way * near.map_or((by / ROUND).round() * ROUND, |(q, _)| (level(q) - anchor).dot(way))
         } else if g.axis == Some(Axis::Z) && base != GrabBase::Asked {
             // the point of the vertical through the anchor nearest the cursor's ray
             let w = DVec3::Z;
@@ -653,13 +696,17 @@ pub impl App {
         let mesh = edit.mesh.as_ref().map(|m| (m.edges.clone(), m.mode, edit.grab.is_some()));
         let selected_sketch_line = edit.mesh.as_ref().map(|_| Vec::new());
         // the ends of an element with grips are arrows; a wall shows the face it gets
-        let (mut arrows, mut lines) = (Vec::new(), None);
+        let (mut arrows, mut ways, mut lines) = (Vec::new(), Vec::new(), None);
         if (edit.grips || edit.ends) && points.len() > 1 {
             arrows = crate::shape_handles::arrows(&points);
+            ways = self.ways_now(edit);
+            if !ways.is_empty() {
+                arrows.retain(|(i, _)| *i > 1);
+            }
             lines = self.edited().and_then(|(_, shape)| crate::shape_handles::stands(&shape)).map(|(_, height)| crate::shape_handles::face_lines(points[0], points[1], height));
         }
         Some(EditOverlay {
-            wall_edges: None, arc_grips: Vec::new(), arrows, fading: Vec::new(),
+            wall_edges: None, arc_grips: Vec::new(), arrows, ways, fading: Vec::new(),
             selected_sketch_line,
             points: points.iter().map(|p| p.as_vec3()).collect(),
             closed,
@@ -670,6 +717,27 @@ pub impl App {
             ink,
             fill,
         })
+    }
+
+    /// The arrows at the ends of `shape`, its axis between the first two of `points`; none where
+    /// the arrows of the gizmo are switched off.
+    fn end_ways(&self, shape: &Shape, points: &[DVec3]) -> Vec<crate::ends::Way> {
+        let on = self.gizmo_parts.shown && self.gizmo_parts.arrows;
+        points.first_chunk::<2>().filter(|_| on).map_or_else(Vec::new, |ends| crate::ends::at_both(shape, *ends))
+    }
+
+    /// The arrows at the ends of the element in `edit`: at both ends while nothing moves, at the
+    /// end that moves (the arrow it is held to alone, where it is) while one does.
+    fn ways_now(&self, edit: &Edit) -> Vec<crate::ends::Way> {
+        let (Some((_, shape)), Some((points, _))) = (self.edited(), self.edit_points_now()) else { return Vec::new() };
+        let Some(grab) = &edit.grab else { return self.end_ways(&shape, &points) };
+        let mut ways = self.end_ways(&shape, if grab.way.is_some() { &grab.from } else { &points });
+        ways.retain(|w| edit.picked[..] == [w.point]);
+        if let Some(way) = grab.way {
+            ways.retain(|w| w.way.as_dvec3().dot(way) > 0.999);
+            ways.iter_mut().for_each(|w| w.held = true);
+        }
+        ways
     }
 
     /// Where the handles the viewport shows are (viewport pixels; `None` for one behind the
@@ -738,6 +806,8 @@ pub struct EditOverlay {
     /// The points drawn as an arrow, each with the way it points: the ends of an element, its top
     /// and its foot.
     pub arrows: Vec<(usize, Vec3)>,
+    /// The arrows of the gizmo at the ends of an element (the points 0 and 1).
+    pub ways: Vec<crate::ends::Way>,
     /// The lines of a sketch with one end selected, from that end on: lit there, and fading out
     /// towards the other.
     pub fading: Vec<Vec<Vec3>>,
@@ -758,6 +828,7 @@ pub struct EditState {
     /// An empty-space drag stays local to the canvas until the mouse is released.
     mesh_box: Option<(Point, Point, bool)>,
     hover: Option<usize>,
+    hover_way: Option<crate::ends::Way>,
     ctrl: bool,
 }
 
@@ -849,9 +920,10 @@ impl canvas::Program<Message> for EditOverlay {
                     let at = at? + state.drag_offset;
                     return Some(canvas::Action::publish(Message::from(EditEvent::Drag { x: at.x, y: at.y, width: bounds.width, height: bounds.height })).and_capture());
                 }
-                let hover = at.and_then(|p| self.handle_at(bounds.size(), p));
-                (hover != state.hover).then(|| {
-                    state.hover = hover;
+                let way = at.and_then(|p| self.way_at(bounds.size(), p));
+                let hover = at.filter(|_| way.is_none()).and_then(|p| self.handle_at(bounds.size(), p));
+                ((hover, way) != (state.hover, state.hover_way)).then(|| {
+                    (state.hover, state.hover_way) = (hover, way);
                     canvas::Action::request_redraw()
                 })
             }
@@ -860,6 +932,13 @@ impl canvas::Program<Message> for EditOverlay {
                 state.drag_offset = iced::Vector::ZERO;
                 state.pressed = None;
                 state.mesh_box = None;
+                // (the cursor holds an arrow where it took it, the end goes as far)
+                let on_screen = |i: usize| self.points.get(i).and_then(|p| project(&self.view_proj, bounds.size(), *p));
+                if let Some(way) = self.way_at(bounds.size(), at) {
+                    state.drag_offset = on_screen(way.point)? - at;
+                    (state.dragging, state.pressed) = (true, Some(at));
+                    return Some(canvas::Action::publish(Message::from(EditEvent::PressWay { index: way.point, way: way.way.as_dvec3() })).and_capture());
+                }
                 let Some(index) = self.handle_at(bounds.size(), at) else {
                     if let Some((_, _, moving)) = &self.mesh {
                         state.dragging = true;
@@ -879,6 +958,8 @@ impl canvas::Program<Message> for EditOverlay {
                 };
                 if let Some((_, centre)) = self.edge_grips(bounds.size()).chain(self.arrows(bounds.size()).map(|(i, p, _)| (i, p))).find(|(i, _)| *i == index) {
                     state.drag_offset = centre - at;
+                } else if let Some(end) = self.ways.iter().find(|w| w.point == index).and_then(|w| on_screen(w.point)) {
+                    state.drag_offset = end - at;
                 }
                 state.dragging = true;
                 state.pressed = Some(at);
@@ -887,7 +968,7 @@ impl canvas::Program<Message> for EditOverlay {
             iced::Event::Window(iced::window::Event::Unfocused) => {
                 state.ctrl = false;
                 state.mesh_box = None;
-                state.hover = None;
+                (state.hover, state.hover_way) = (None, None);
                 std::mem::take(&mut state.dragging).then(|| canvas::Action::publish(Message::from(EditEvent::Release)))
             }
             iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.dragging => {
@@ -1033,6 +1114,7 @@ impl canvas::Program<Message> for EditOverlay {
                 frame.stroke(&diamond, stroke(Color::WHITE, 2.));
             }
         }
+        self.draw_ways(&mut frame, bounds.size(), state.hover_way);
         let arrows: Vec<_> = self.arrows(bounds.size()).collect();
         for (i, p) in shown.iter().enumerate() {
             let Some(p) = p else { continue };
@@ -1086,7 +1168,7 @@ impl canvas::Program<Message> for EditOverlay {
             return mouse::Interaction::None;
         }
         match cursor.position_in(bounds) {
-            Some(p) if self.handle_at(bounds.size(), p).is_some() => mouse::Interaction::Grab,
+            Some(p) if self.way_at(bounds.size(), p).is_some() || self.handle_at(bounds.size(), p).is_some() => mouse::Interaction::Grab,
             _ => mouse::Interaction::None,
         }
     }
@@ -1104,7 +1186,7 @@ mod tests {
     fn a_click_on_a_grip_moves_nothing_until_the_mouse_is_really_dragged() {
         use canvas::Program;
         let overlay = EditOverlay {
-            wall_edges: None, arc_grips: Vec::new(), arrows: Vec::new(), fading: Vec::new(), mesh: None, selected_sketch_line: None,
+            wall_edges: None, arc_grips: Vec::new(), arrows: Vec::new(), ways: Vec::new(), fading: Vec::new(), mesh: None, selected_sketch_line: None,
             picked: vec![false], points: vec![Vec3::new(0.0, 0.0, 0.5)], closed: false, lines: None,
             view_proj: Mat4::IDENTITY, ink: Color::BLACK, fill: Color::WHITE,
         };

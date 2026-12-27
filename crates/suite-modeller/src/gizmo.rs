@@ -29,12 +29,51 @@ const ROUND: f64 = 0.01;
 /// How long the arrows are, how far beside one a press still takes it, and half the size of the
 /// square in the middle (logical pixels).
 const ARROW: f32 = 40.0;
-const NEAR: f32 = 7.0;
+pub(crate) const NEAR: f32 = 7.0;
 const SQUARE: f32 = 4.0;
 /// How large the rings are (logical pixels).
 const RING: f32 = 52.0;
 
 const AXES: [DVec3; 3] = [DVec3::X, DVec3::Y, DVec3::Z];
+
+/// The colours of the axes: x red, y green, z blue, as they are everywhere in the program.
+const COLOURS: [Color; 3] = [Color::from_rgb8(214, 60, 52), Color::from_rgb8(56, 158, 72), Color::from_rgb8(52, 106, 214)];
+
+/// Where `at` shows and the tips of the arrows from there along `ways`; none for one the view
+/// looks along.
+pub(crate) fn arrow_tips(at: Vec3, ways: &[Vec3], project: impl Fn(Vec3) -> Option<Point>) -> Option<(Point, Vec<Option<Point>>)> {
+    let middle = project(at)?;
+    // a metre along each way as it shows (less where that lies behind the eye), drawn at the
+    // arrows' own length: the longest is whole, the others as much shorter as they are turned
+    // from the view
+    let shown = [1.0, 0.05].into_iter().map(|far| ways.iter().map(|w| project(at + *w * far).map(|p| p - middle)).collect::<Vec<_>>()).find(|all| all.iter().all(Option::is_some))?;
+    let longest = shown.iter().flatten().map(|v| v.x.hypot(v.y)).fold(0.0f32, f32::max);
+    let tips = shown.into_iter().map(|v| {
+        let v = v?;
+        let share = v.x.hypot(v.y) / longest;
+        (longest > 1e-6 && share > 0.15).then(|| {
+            let to = ARROW * share.max(0.5) / (share * longest);
+            Point::new(middle.x + v.x * to, middle.y + v.y * to)
+        })
+    });
+    Some((middle, tips.collect()))
+}
+
+/// Draws an arrow of the gizmo in the colour of axis `k`.
+pub(crate) fn draw_arrow(frame: &mut Frame, middle: Point, tip: Point, k: usize, lit: bool) {
+    let d = tip - middle;
+    let length = d.x.hypot(d.y).max(1.0);
+    let u = iced::Vector::new(d.x / length, d.y / length);
+    let foot = Point::new(tip.x - u.x * 12.0, tip.y - u.y * 12.0);
+    frame.stroke(&Path::line(middle, foot), canvas::Stroke::default().with_color(COLOURS[k]).with_width(if lit { 4.0 } else { 2.5 }));
+    let head = Path::new(|p| {
+        p.move_to(tip);
+        p.line_to(Point::new(foot.x - u.y * 5.5, foot.y + u.x * 5.5));
+        p.line_to(Point::new(foot.x + u.y * 5.5, foot.y - u.x * 5.5));
+        p.close();
+    });
+    frame.fill(&head, COLOURS[k]);
+}
 
 #[easy_ext::ext(GizmoExt)]
 pub impl App {
@@ -257,19 +296,8 @@ impl GizmoOverlay {
     /// The middle and the tips of the arrows; none for an axis the view looks along.
     pub fn tips(&self, size: Size) -> Option<(Point, [Option<Point>; 3])> {
         let middle = self.project(size, self.at)?;
-        // a metre along each axis as it shows, drawn at the arrows' own length: the longest is
-        // whole, the others as much shorter as they are turned from the view
-        let shown = AXES.map(|a| self.project(size, self.at + a.as_vec3()).map(|p| p - middle));
-        let longest = shown.iter().flatten().map(|v| v.x.hypot(v.y)).fold(0.0f32, f32::max);
-        let tips = shown.map(|v| {
-            let v = v.filter(|_| self.arrows)?;
-            let share = v.x.hypot(v.y) / longest;
-            (longest > 1e-6 && share > 0.15).then(|| {
-                let to = ARROW * share.max(0.5) / (share * longest);
-                Point::new(middle.x + v.x * to, middle.y + v.y * to)
-            })
-        });
-        Some((middle, tips))
+        let tips = arrow_tips(self.at, &AXES.map(|a| a.as_vec3()), |p| self.project(size, p)).filter(|_| self.arrows);
+        Some((middle, tips.map_or([None; 3], |(_, tips)| [tips[0], tips[1], tips[2]])))
     }
 
     /// The ring about axis `k` on screen; empty when it does not show, or shows as a line.
@@ -341,9 +369,7 @@ impl canvas::Program<Message> for GizmoOverlay {
         let mut frame = Frame::new(renderer, bounds.size());
         let Some((middle, tips)) = self.tips(bounds.size()) else { return vec![frame.into_geometry()] };
         let lit = |part: Part| self.held.map_or(state.hover == Some(part), |g| g.part == part);
-        // x red, y green, z blue, as the axes are everywhere in the program
-        let colours = [Color::from_rgb8(214, 60, 52), Color::from_rgb8(56, 158, 72), Color::from_rgb8(52, 106, 214)];
-        for (k, colour) in colours.iter().enumerate() {
+        for (k, colour) in COLOURS.iter().enumerate() {
             let ring = self.ring(bounds.size(), k);
             let Some((first, rest)) = ring.split_first() else { continue };
             let path = Path::new(|p| {
@@ -353,19 +379,9 @@ impl canvas::Program<Message> for GizmoOverlay {
             frame.stroke(&path, canvas::Stroke::default().with_color(*colour).with_width(if lit(Part::Ring(k)) { 4.0 } else { 2.0 }));
         }
         for (k, tip) in tips.iter().enumerate() {
-            let Some(tip) = *tip else { continue };
-            let d = tip - middle;
-            let length = d.x.hypot(d.y).max(1.0);
-            let (u, wide) = (iced::Vector::new(d.x / length, d.y / length), if lit(Part::Arrow(k)) { 4.0 } else { 2.5 });
-            let foot = Point::new(tip.x - u.x * 12.0, tip.y - u.y * 12.0);
-            frame.stroke(&Path::line(middle, foot), canvas::Stroke::default().with_color(colours[k]).with_width(wide));
-            let head = Path::new(|p| {
-                p.move_to(tip);
-                p.line_to(Point::new(foot.x - u.y * 5.5, foot.y + u.x * 5.5));
-                p.line_to(Point::new(foot.x + u.y * 5.5, foot.y - u.x * 5.5));
-                p.close();
-            });
-            frame.fill(&head, colours[k]);
+            if let Some(tip) = *tip {
+                draw_arrow(&mut frame, middle, tip, k, lit(Part::Arrow(k)));
+            }
         }
         if !self.square { return vec![frame.into_geometry()] }
         let square = Path::rectangle(Point::new(middle.x - SQUARE, middle.y - SQUARE), Size::new(2.0 * SQUARE, 2.0 * SQUARE));

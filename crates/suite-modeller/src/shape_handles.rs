@@ -136,7 +136,7 @@ pub impl App {
         }
         let (from, _) = edit_points(&shape);
         // no point picked: the element's points stay, only how far the top went is kept
-        self.modeller.edit = Some(Edit { element, mesh: None, picked: Vec::new(), grab: Some(Grab { from, origin: top, delta: DVec3::ZERO, axis: Some(Axis::Z), by_key: false, typed: String::new(), base: Default::default() }), grips: true, ends: false });
+        self.modeller.edit = Some(Edit { element, mesh: None, picked: Vec::new(), grab: Some(Grab { from, origin: top, delta: DVec3::ZERO, axis: Some(Axis::Z), way: None, by_key: false, typed: String::new(), base: Default::default() }), grips: true, ends: false });
         self.modeller.refusal = None;
     }
 
@@ -228,7 +228,7 @@ pub impl App {
         let held = if foot { BASE_GRIP } else { TOP_GRIP };
         Some(EditOverlay {
             mesh: None,
-            wall_edges: None, arc_grips: Vec::new(), arrows: arrows(&points), fading: Vec::new(),
+            wall_edges: None, arc_grips: Vec::new(), arrows: arrows(&points), ways: Vec::new(), fading: Vec::new(),
             selected_sketch_line: None,
             picked: (0..points.len()).map(|i| i == held).collect(),
             // the face it gets

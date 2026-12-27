@@ -4172,7 +4172,6 @@
     "Drag: higher or lower. Double click: back as it was.": "Arrastrar: más alto o más bajo. Doble clic: como estaba.",
     "Drawn as": "Dibujado como",
     "Edge under the part at the right": "Borde bajo la parte derecha",
-    "End picked: drag it, or G / MV to move it · click beside it: let go": "Extremo elegido: arrástrelo, o G / MV para moverlo · clic al lado: soltar",
     "Floor drain": "Sumidero de suelo",
     "Floor drains": "Sumideros de suelo",
     "Grid line: drag it, or G / MV · click again: this member alone · Del: take away · Esc: whole wall": "Línea de rejilla: arrástrela, o G / MV · otro clic: solo esta pieza · Supr: quitar · Esc: todo el muro",
@@ -4239,6 +4238,7 @@
     "asks for a wall or a beam": "pide un muro o una viga",
     "asks for a section with a web": "pide un perfil con alma",
     "asks for a round tube": "pide un tubo redondo",
-    "asks for a hollow section": "pide un perfil hueco"
+    "asks for a hollow section": "pide un perfil hueco",
+    "End picked: drag an arrow (one way) or the square (freely) · click an arrow: type a distance · G / MV: move · click beside it: let go": "Extremo elegido: arrastre una flecha (una dirección) o el cuadrado (libre) · clic en una flecha: escribir una distancia · G / MV: mover · clic al lado: soltar"
   }
 }

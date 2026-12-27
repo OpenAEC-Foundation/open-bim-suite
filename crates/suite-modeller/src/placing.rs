@@ -143,7 +143,7 @@ pub impl App {
     /// clicked so far and the cursor's point. `None` when no tool is on or the cursor is away.
     fn placing_overlay(&self, ink: Color) -> Option<PlacingOverlay> {
         if let Some(g) = self.modeller.edit.as_ref().and_then(|e| e.grab.as_ref()) {
-            let kind = self.modeller.snap_mark.filter(|_| g.typed.is_empty() && g.axis.is_none())?;
+            let kind = self.modeller.snap_mark.filter(|_| g.typed.is_empty() && g.axis.is_none() && g.way.is_none())?;
             let k = crate::snaps::Snap::ALL.iter().position(|s| *s == kind)?;
             return Some(PlacingOverlay {
                 faces: Vec::new(), points: Vec::new(), cursor: (g.origin + g.delta).as_vec3(),

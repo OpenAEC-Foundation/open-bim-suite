@@ -36,6 +36,8 @@ pub mod commands;
 pub use commands::ModelCommandsExt;
 pub mod edit;
 pub use edit::EditExt;
+/// The gizmo at an end of a selected element.
+pub mod ends;
 pub(crate) mod grips;
 pub use grips::GripsExt;
 pub use trim::TrimExt;

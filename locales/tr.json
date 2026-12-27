@@ -4172,7 +4172,6 @@
     "Drag: higher or lower. Double click: back as it was.": "Sürükle: daha yüksek veya alçak. Çift tık: eski hâline döner.",
     "Drawn as": "Çizim biçimi",
     "Edge under the part at the right": "Sağdaki bölümün alt kenarı",
-    "End picked: drag it, or G / MV to move it · click beside it: let go": "Uç seçildi: sürükleyin ya da taşımak için G / MV · yanına tıklayın: bırak",
     "Floor drain": "Yer süzgeci",
     "Floor drains": "Yer süzgeçleri",
     "Grid line: drag it, or G / MV · click again: this member alone · Del: take away · Esc: whole wall": "Aks çizgisi: sürükleyin ya da G / MV · yeniden tıklayın: yalnızca bu parça · Del: kaldır · Esc: tüm cephe",
@@ -4239,6 +4238,7 @@
     "asks for a wall or a beam": "bir duvar veya kiriş ister",
     "asks for a section with a web": "gövdeli bir profil ister",
     "asks for a round tube": "yuvarlak bir boru ister",
-    "asks for a hollow section": "içi boş bir profil ister"
+    "asks for a hollow section": "içi boş bir profil ister",
+    "End picked: drag an arrow (one way) or the square (freely) · click an arrow: type a distance · G / MV: move · click beside it: let go": "Uç seçildi: bir oku (tek yön) ya da kareyi (serbest) sürükleyin · oka tıklayın: mesafe yazın · G / MV: taşı · yanına tıklayın: bırak"
   }
 }

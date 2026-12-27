@@ -4172,7 +4172,6 @@
     "Drag: higher or lower. Double click: back as it was.": "Glisser : plus haut ou plus bas. Double-clic : comme avant.",
     "Drawn as": "Dessiné comme",
     "Edge under the part at the right": "Bord sous la partie de droite",
-    "End picked: drag it, or G / MV to move it · click beside it: let go": "Extrémité choisie : glissez-la, ou G / MV pour la déplacer · clic à côté : lâcher",
     "Floor drain": "Siphon de sol",
     "Floor drains": "Siphons de sol",
     "Grid line: drag it, or G / MV · click again: this member alone · Del: take away · Esc: whole wall": "Ligne de grille : glissez-la, ou G / MV · nouveau clic : cet élément seul · Suppr : enlever · Échap : mur entier",
@@ -4239,6 +4238,7 @@
     "asks for a wall or a beam": "demande un mur ou une poutre",
     "asks for a section with a web": "demande un profil avec âme",
     "asks for a round tube": "demande un tube rond",
-    "asks for a hollow section": "demande un profil creux"
+    "asks for a hollow section": "demande un profil creux",
+    "End picked: drag an arrow (one way) or the square (freely) · click an arrow: type a distance · G / MV: move · click beside it: let go": "Extrémité choisie : glissez une flèche (une direction) ou le carré (librement) · clic sur une flèche : saisir une distance · G / MV : déplacer · clic à côté : lâcher"
   }
 }
