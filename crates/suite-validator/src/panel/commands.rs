@@ -388,7 +388,7 @@ pub impl App {
                         let _ = self.collab_handle(Event::Opened(File::Bcf, Some(path)));
                         match &self.collab.notice {
                             Some((Tone::Error, e)) => Err(e.clone()),
-                            _ => Ok(json!({ "issues": self.collab.issues.topics.len(), "version": self.collab.issues.version, "exchange": self.collab.exchanges.first() })),
+                            _ => Ok(json!({ "issues": self.collab.issues.topics.len(), "version": self.collab.issues.version, "exchange": self.collab.exchanges.first(), "warning": self.collab.notice.as_ref().filter(|(tone, _)| *tone == Tone::Warning).map(|(_, said)| said) })),
                         }
                     }
                     "save" => {
