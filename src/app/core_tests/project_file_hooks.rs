@@ -120,6 +120,29 @@ pub mod tests {
         assert_eq!(again.plane.map(|p| p.offset), Some(2.5));
     }
 
+    #[cfg(feature = "validator")]
+    #[test]
+    fn a_damaged_issue_of_a_project_leaves_the_others_and_is_named() {
+        use base64::Engine;
+        use std::io::Write;
+        let folder = std::env::temp_dir();
+        let a = folder.join("plant.ifc");
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for (name, text) in [("a1/markup.bcf", "<Markup><Topic Guid=\"a1\"><Title>Door</Title></Topic></Markup>"), ("a2/markup.bcf", "<Markup><Topic Guid=\"a2\"><Title>Duct</Title>")] {
+            zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            zip.write_all(text.as_bytes()).unwrap();
+        }
+        let mut project = project();
+        project.models.truncate(1);
+        project.bcf = base64::engine::general_purpose::STANDARD.encode(zip.finish().unwrap().into_inner());
+        let mut app = App::default();
+        app.project_opening = Some(Opening { project, folder, missing: Vec::new() });
+        app.set_model(square(&a));
+        app.settle_project();
+        assert_eq!(app.collab.issues.topics.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), ["Door"]);
+        assert!(matches!(&app.status, crate::app::Status::Error(said) if said.contains("Duct (a2)")), "{:?}", app.status);
+    }
+
     #[test]
     fn the_sensors_of_a_project_opened_are_no_change_and_no_step() {
         use crate::app::kinds::fm::{Register, Sensor};

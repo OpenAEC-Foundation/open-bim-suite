@@ -211,7 +211,7 @@ fn points(data: &[u8], h: &Header, stem: &str, max: usize) -> Result<(Vec<Layer>
     // the vertex records in place, for the intensity range of the first points
     let start = values.at;
     let mut range = None;
-    if let Some(k) = intensity.filter(|_| rgb.is_none()) {
+    if let Some(k) = intensity {
         let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
         for _ in 0..total.min(10_000) {
             values.record(vertex, &mut record)?;
@@ -227,10 +227,11 @@ fn points(data: &[u8], h: &Header, stem: &str, max: usize) -> Result<(Vec<Layer>
         if !cloud.keep() {
             continue;
         }
-        let color = match (rgb, intensity.zip(range)) {
-            (Some(c), _) => c.map(|k| (record[k] * rgb_scale).round().clamp(0.0, 255.0) as u8),
-            (None, Some((k, range))) => grey(record[k], range),
-            _ => [0; 3],
+        // what a point reflected is kept beside its colour, so that the cloud can be coloured by it
+        let reflected = intensity.zip(range).map(|(k, range)| grey(record[k], range));
+        let color = match rgb {
+            Some(c) => c.map(|k| (record[k] * rgb_scale).round().clamp(0.0, 255.0) as u8),
+            None => reflected.unwrap_or_default(),
         };
         let layer = match class.map(|k| record[k]).filter(|c| c.is_finite()) {
             Some(c) => {
@@ -239,7 +240,7 @@ fn points(data: &[u8], h: &Header, stem: &str, max: usize) -> Result<(Vec<Layer>
             }
             None => cloud.layer(u32::MAX, || Layer { name: stem.to_string(), color: [0.80, 0.80, 0.82], ..Layer::default() }),
         };
-        cloud.push(layer, [record[x], record[y], record[z]], color);
+        cloud.push_lit(layer, [record[x], record[y], record[z]], color, reflected.map_or(255, |c| c[0]));
     }
     if cloud.kept() == 0 {
         return Err("no points".into());
@@ -340,7 +341,10 @@ mod tests {
         let layer = &model.layers[0];
         assert_eq!(layer.name, "pts");
         assert!(layer.points);
-        assert_eq!(layer.colors.as_ref().unwrap(), &[[0, 0, 0, 255], [255, 255, 255, 255]]);
+        // the fourth byte is the intensity, also beside a colour
+        assert_eq!(layer.colors.as_ref().unwrap(), &[[0, 0, 0, 0], [255, 255, 255, 255]]);
+        let text = "ply\nformat ascii 1.0\nelement vertex 2\nproperty float x\nproperty float y\nproperty float z\nproperty uchar red\nproperty uchar green\nproperty uchar blue\nproperty float intensity\nend_header\n0 0 0 9 8 7 0\n1 2 3 6 5 4 1\n";
+        assert_eq!(load("lit.ply", text.as_bytes().to_vec()).layers[0].colors.as_ref().unwrap(), &[[9, 8, 7, 0], [6, 5, 4, 255]]);
         let text = "ply\nformat binary_big_endian 1.0\nelement vertex 1\nproperty float x\nproperty float y\nproperty float z\nproperty float red\nproperty float green\nproperty float blue\nend_header\n";
         let mut data = text.as_bytes().to_vec();
         for v in [1.0f32, 2.0, 3.0, 1.0, 0.5, 0.0] {

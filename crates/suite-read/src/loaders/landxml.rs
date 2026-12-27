@@ -33,11 +33,9 @@ impl Loader for LandXmlLoader {
         if bytes.len() > MAX_FILE_BYTES {
             return Err("LandXML: file exceeds the 128 MiB import limit".into());
         }
-        let text = std::str::from_utf8(&bytes)
-            .map_err(|_| "LandXML: expected UTF-8 XML".to_string())?
-            .trim_start_matches('\u{feff}');
+        let text = super::xml::text(&bytes, "LandXML")?;
         progress.set(Phase::Convert);
-        read(text)
+        read(&text)
     }
 }
 
@@ -263,6 +261,15 @@ mod tests {
         assert!(read(&metric(&duplicate, "<F>10 30 20</F>")).err().unwrap().contains("duplicate"));
         let nonfinite = POINTS.replace("487020", "NaN");
         assert!(read(&metric(&nonfinite, "<F>10 30 20</F>")).is_err());
+    }
+
+    #[test]
+    fn a_file_with_a_byte_for_each_letter_opens() {
+        let text = metric(POINTS, "<F>10 30 20</F>");
+        let text = format!("<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?><!-- hoogte in \u{b1} m -->{}", text.split_once("?>").map_or(text.as_str(), |(_, rest)| rest));
+        let data = std::sync::Arc::new(text.chars().map(|c| c as u8).collect::<Vec<u8>>());
+        let loaded = LandXmlLoader.load_with(&Source::Bytes { name: "a.xml".into(), data }, &Progress::default()).unwrap();
+        assert_eq!(loaded.layers.iter().map(Layer::triangle_count).sum::<usize>(), 1);
     }
 
     #[test]

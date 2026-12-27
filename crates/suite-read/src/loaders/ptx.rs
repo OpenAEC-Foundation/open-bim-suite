@@ -89,13 +89,15 @@ fn read(data: &[u8], stem: &str, max: usize) -> Result<(Vec<Layer>, Vec<(String,
                 continue;
             }
             total += 1;
+            // what a point reflected is kept beside its colour, so that the cloud can be coloured by it
+            let reflected = grey(v.get(3).copied().unwrap_or(0.5), (0.0, 1.0));
             let color = if v.len() >= 7 {
                 colored = true;
                 [v[4], v[5], v[6]].map(|c| c.round().clamp(0.0, 255.0) as u8)
             } else {
-                grey(v.get(3).copied().unwrap_or(0.5), (0.0, 1.0))
+                reflected
             };
-            cloud.push(layer, transform([v[0], v[1], v[2]]), color);
+            cloud.push_lit(layer, transform([v[0], v[1], v[2]]), color, reflected[0]);
         }
     }
     if scans == 0 {
@@ -143,13 +145,14 @@ mod tests {
         assert_eq!(names, ["Scan 1", "Scan 2"]);
         let first = &model.layers[0];
         assert_eq!(&first.positions[..3], &[1.0, 0.0, 0.0]);
-        assert_eq!(first.colors.as_ref().unwrap()[0], [255, 0, 0, 255]);
+        // the fourth byte is the intensity: half
+        assert_eq!(first.colors.as_ref().unwrap()[0], [255, 0, 0, 128]);
         // (1, 0, 2) turned a quarter about Z is (0, 1, 2), moved to (10, 1, 2)
         let second = &model.layers[1];
         assert_eq!(&second.positions[..3], &[10.0, 1.0, 2.0]);
         assert_eq!(&second.positions[6..9], &[10.0, 3.0, 2.0]);
         assert_eq!(second.colors.as_ref().unwrap()[0], [255, 255, 255, 255]);
-        assert_eq!(second.colors.as_ref().unwrap()[1], [0, 0, 0, 255]);
+        assert_eq!(second.colors.as_ref().unwrap()[1], [0, 0, 0, 0]);
         let info = &model.project.info;
         assert!(info.iter().any(|(k, v)| k == "Scans" && v == "2"));
         assert!(info.iter().any(|(k, v)| k.contains("without a return") && v == "1"));

@@ -22,6 +22,7 @@ pub(super) impl App {
                     self.collab_clear_markup();
                     let before = self.collab.issues.clone();
                     let count = issues.topics.len();
+                    let unread = issues.unread.clone();
                     let file = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                     // who it comes from: the name typed, else who wrote most of it
                     let party = if self.collab.party.trim().is_empty() {
@@ -46,6 +47,11 @@ pub(super) impl App {
                         );
                         done
                     };
+                    // what of the file is damaged is named beside what did come in
+                    if let (false, Some((tone, said))) = (unread.is_empty(), &mut self.collab.notice) {
+                        *tone = Tone::Warning;
+                        *said += &format!(" · {} {}", l.text("niet gelezen, beschadigd:", "not read, damaged:"), unread.iter().map(|u| u.to_string()).collect::<Vec<_>>().join("; "));
+                    }
                     self.collab.overview = Some(Overview::of(&file, &before, &self.collab.issues));
                     self.collab.exchanges.insert(0, Exchange { incoming: true, file, party, date: bim_bcf::issues::now(), issues: count, added: done.added, updated: done.updated });
                     self.collab.tab = Tab::Issues;

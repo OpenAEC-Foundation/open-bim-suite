@@ -661,11 +661,22 @@ impl App {
                     .map_err(|e| e.to_string()).and_then(|bytes| bim_bcf::issues::Issues::read(&bytes));
                 match archive {
                     Ok(issues) => {
+                        // an issue that is damaged does not keep the others out: it is named
+                        if !issues.unread.is_empty() {
+                            let named = issues.unread.iter().map(|u| u.to_string()).collect::<Vec<_>>().join("; ");
+                            let said = crate::app::generated_language().text("Van de issues van het project zijn er beschadigd en niet gelezen: {named}", "Some issues of the project are damaged and were not read: {named}");
+                            self.status = Status::Error(said.replace("{named}", &named));
+                        }
                         if self.collab.issues.topics.is_empty() {
                             self.collab.issues = issues;
                             self.collab.issues_path = None;
                             self.collab.topic = None;
                         } else {
+                            // (taken in with others the damaged ones do not come along: Save must
+                            // not write the project without them over the one that has them)
+                            if !issues.unread.is_empty() {
+                                self.save_target = None;
+                            }
                             let merged = self.collab.issues.merge(issues);
                             self.collab.issues_changed |= merged.added + merged.updated > 0;
                         }

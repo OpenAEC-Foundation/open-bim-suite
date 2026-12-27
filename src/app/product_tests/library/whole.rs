@@ -75,13 +75,45 @@ fn the_library_of_a_project_is_as_it_was_saved_after_it_is_opened() {
 #[test]
 fn an_opened_project_says_how_large_its_file_is_also_after_a_change() {
     let mut back = opened(&modelled());
-    let said = |app: &App| app.model.as_ref().map(|m| (m.file_size, m.load_time));
+    let said = |app: &App| app.model.as_ref().map(|m| (m.file_size.get(), m.load_time));
     let (size, time) = said(&back).expect("a model");
     assert!(size > 0 && !time.is_zero(), "{size} {time:?}");
     let shape = back.shape_for(crate::app::kinds::modeller::base::ModelTool::Wall, glam::DVec3::Y, glam::DVec3::new(4.0, 1.0, 0.0));
     back.add_element("Wall", None, shape).expect("a wall");
     back.show_modelled();
     assert_eq!(said(&back), Some((size, time)));
+}
+
+#[test]
+fn a_file_that_is_saved_says_its_new_size() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("house.ifcx");
+    let mut app = App::default();
+    let source = modelled();
+    std::fs::write(&path, crate::export::to_bytes(source.model.as_ref().unwrap(), &source.document_now(), "house.ifcx").unwrap()).unwrap();
+    app.set_model(std::sync::Arc::new(crate::loaders::load(&path).unwrap()));
+    let there = || std::fs::metadata(&path).unwrap().len();
+    let said = |app: &App| (app.model.as_ref().unwrap().file_size.get(), app.models[0].model.file_size.get());
+    assert_eq!(said(&app), (there(), there()));
+    // the model grows, and is saved over the file
+    for k in 0..5 {
+        let y = f64::from(k) + 1.0;
+        let shape = app.shape_for(crate::app::kinds::modeller::base::ModelTool::Wall, glam::DVec3::new(0.0, y, 0.0), glam::DVec3::new(4.0, y, 0.0));
+        app.add_element("Wall", None, shape).expect("a wall");
+    }
+    app.show_modelled();
+    let before = there();
+    std::fs::write(&path, crate::export::to_bytes(app.model.as_ref().unwrap(), &app.document_now(), "house.ifcx").unwrap()).unwrap();
+    let _ = app.update(crate::app::Message::Saved(Ok((path.clone(), 0.1))));
+    assert!(there() > before);
+    assert_eq!(said(&app), (there(), there()));
+    // and among others the size of all together
+    let other = dir.path().join("square.obj");
+    std::fs::write(&other, "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n").unwrap();
+    app.add_model(std::sync::Arc::new(crate::loaders::load(&other).unwrap()));
+    std::fs::write(&path, [std::fs::read(&path).unwrap(), b"\n\n\n".to_vec()].concat()).unwrap();
+    let _ = app.update(crate::app::Message::Saved(Ok((path.clone(), 0.1))));
+    assert_eq!(app.model.as_ref().unwrap().file_size.get(), there() + std::fs::metadata(&other).unwrap().len());
 }
 
 #[test]

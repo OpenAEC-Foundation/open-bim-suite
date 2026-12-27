@@ -22,6 +22,8 @@ use std::sync::Arc;
 #[derive(Debug, Clone, Default)]
 pub struct State {
     pub settings: Settings,
+    /// Where the steps that make a mesh are.
+    pub steps: MeshSteps,
     pub last: Option<Meshed>,
     pub details: Option<(PathBuf, Result<Details, String>)>,
     pub stop: Arc<AtomicBool>,
@@ -41,6 +43,22 @@ pub struct State {
     pub register: Register,
     /// The level of detail asked of the 3D BAG service.
     pub buildings: BagLod,
+}
+
+#[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+/// The three steps that make a mesh: which way, how, and making it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MeshSteps {
+    /// 0, 1 or 2.
+    pub at: u8,
+    pub kind: Mesh,
+}
+
+#[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+impl Default for MeshSteps {
+    fn default() -> Self {
+        Self { at: 0, kind: Mesh::Terrain }
+    }
 }
 
 #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
@@ -312,6 +330,10 @@ pub struct Settings {
     pub share: u8,
     /// The face of the section box a drawing is made at.
     pub view: View,
+    /// How deep the slab behind that face is that is drawn (centimetres).
+    pub slab: u16,
+    /// The drawing has the outline of what is cut as straight lines too, on a layer of their own.
+    pub lines: bool,
     /// How the faces are found.
     pub faces: Faces,
     /// A photo gives its colour to points up to this far from it (metres).
@@ -321,7 +343,7 @@ pub struct Settings {
 #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
 impl Default for Settings {
     fn default() -> Self {
-        Self { vertices: 100_000, voxel: None, hole: 25, neighbors: 12, edge: 4, sample: 100, share: 100, view: View::Plan, faces: Faces::default(), reach: 20 }
+        Self { vertices: 100_000, voxel: None, hole: 25, neighbors: 12, edge: 4, sample: 100, share: 100, view: View::Plan, slab: 10, lines: false, faces: Faces::default(), reach: 20 }
     }
 }
 
@@ -420,6 +442,9 @@ pub enum Setting {
     Sample(u8),
     Share(u8),
     View(View),
+    Slab(u16),
+    Lines(bool),
+    Steps(MeshSteps),
     Faces(Faces),
     Reach(u16),
 }

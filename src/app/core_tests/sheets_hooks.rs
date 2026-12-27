@@ -62,6 +62,15 @@ pub mod tests {
     }
 
     #[test]
+    fn a_drawing_with_nothing_but_sheets_opens_with_its_first() {
+        let mut model = Model::new("plan.dwg".into(), "DWG/DXF", Vec::new());
+        model.project.sheets = ["A-1", "A-2"].map(|number| Sheet::new(number.into(), "Plan".into(), None, Vec::new())).to_vec();
+        let mut app = App::default();
+        app.set_model(Arc::new(model));
+        assert_eq!((app.open_sheets.clone(), app.active_sheet), (vec![0], Some(0)));
+    }
+
+    #[test]
     fn sheet_and_schedule_tabs_take_turns() {
         let mut app = app_with_sheet();
         let _ = app.open_sheet(1);

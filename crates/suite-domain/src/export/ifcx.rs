@@ -1293,6 +1293,21 @@ mod tests {
     }
 
     #[test]
+    fn a_cloud_that_was_hidden_is_hidden_when_the_file_is_opened_again() {
+        let read_back = |model: &Model| {
+            let read = reopen(write_value(model, &Document::from_model(model), "house.ifcx", false).to_string().into_bytes());
+            read.layers.iter().filter(|l| l.points).map(|l| (l.name.clone(), l.hidden)).collect::<Vec<_>>()
+        };
+        let mut model = mixed();
+        assert_eq!(read_back(&model), [("Point cloud: Scan".to_string(), false), ("Point cloud: Trees".to_string(), false)]);
+        model.layers.edit_slice(|layers| layers.iter_mut().filter(|l| l.name == "Trees").for_each(|l| l.hidden = true));
+        assert_eq!(read_back(&model), [("Point cloud: Scan".to_string(), false), ("Point cloud: Trees".to_string(), true)]);
+        // a file of which nothing would show opens with all of it
+        let hidden = Layer { name: "Scan".into(), points: true, hidden: true, positions: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], ..Layer::default() };
+        assert_eq!(read_back(&Model::new(PathBuf::from("scan.las"), "LAS", vec![hidden])), [("Point cloud: Scan".to_string(), false)]);
+    }
+
+    #[test]
     fn the_curves_of_a_model_are_in_its_file() {
         let layer = Layer {
             name: "Lines".into(),

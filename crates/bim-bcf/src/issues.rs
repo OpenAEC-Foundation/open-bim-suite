@@ -63,8 +63,45 @@ pub struct Issues {
     /// The project's id and name, when the archive names one.
     pub project: Option<(String, String)>,
     pub topics: Vec<Topic>,
-    /// The files that belong to no topic, by their path in the archive.
+    /// What of the archive could not be read; the topics beside it are here.
+    pub unread: Vec<Unread>,
+    /// The files that belong to no topic, by their path in the archive; those of a topic that
+    /// could not be read among them, so that writing the archive again does not lose it.
     other: BTreeMap<String, Vec<u8>>,
+}
+
+/// A part of an archive that could not be read.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Unread {
+    /// The topic by its folder, or the one file of the archive that is damaged by its path.
+    pub path: String,
+    /// The title of the topic, where its markup still says it.
+    pub title: String,
+    pub why: String,
+}
+
+impl Unread {
+    /// A damaged file of the archive.
+    fn file(path: &str, why: impl std::fmt::Display) -> Unread {
+        Unread { path: path.to_string(), title: String::new(), why: why.to_string() }
+    }
+
+    /// A topic whose files do not say what they should.
+    fn topic(folder: &str, markup: Option<&Vec<u8>>, why: String) -> Unread {
+        // (markup that breaks off half way mostly has its title before that)
+        let markup = markup.map(|b| String::from_utf8_lossy(b)).unwrap_or_default();
+        let title = markup.split_once("<Title>").and_then(|(_, after)| after.split_once("</Title>")).map(|(title, _)| title.trim().to_string());
+        Unread { path: folder.to_string(), title: title.unwrap_or_default(), why }
+    }
+}
+
+impl std::fmt::Display for Unread {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.title.as_str() {
+            "" => write!(f, "{}: {}", self.path, self.why),
+            title => write!(f, "{title} ({}): {}", self.path, self.why),
+        }
+    }
 }
 
 /// An issue: what is asked, by whom, of whom, and how it stands.
@@ -337,8 +374,8 @@ fn read_viewpoint(bytes: &[u8], guid: &str) -> Result<Viewpoint, String> {
     Ok(view)
 }
 
-/// A topic's folder as a topic.
-fn read_topic(folder: &str, files: BTreeMap<String, Vec<u8>>, version: &str) -> Result<Topic, String> {
+/// A topic's folder as a topic, without the files it was read from.
+fn read_topic(folder: &str, files: &BTreeMap<String, Vec<u8>>, version: &str) -> Result<Topic, String> {
     let markup = files.get("markup.bcf").ok_or_else(|| format!("{folder}: no markup"))?;
     let doc = xml(markup)?;
     let node = doc.descendants().find(|n| n.has_tag_name("Topic")).ok_or_else(|| format!("{folder}: no topic"))?;
@@ -404,9 +441,6 @@ fn read_topic(folder: &str, files: BTreeMap<String, Vec<u8>>, version: &str) -> 
         }
     }
     topic.attachments = files.iter().filter(|(name, _)| !used.contains(name)).map(|(n, b)| (n.clone(), b.clone())).collect();
-    drop(listed);
-    drop(doc);
-    topic.original = Source::of(version, files);
     Ok(topic)
 }
 
@@ -697,8 +731,9 @@ impl Issues {
     /// documents that are not here come along.
     pub fn merge(&mut self, theirs: Issues) -> Merged {
         let mut done = Merged::default();
+        let broken = |name: &str| theirs.unread.iter().any(|u| name.split_once('/').is_some_and(|(folder, _)| folder == u.path));
         for (name, bytes) in theirs.other {
-            if !of_the_archive(&name) {
+            if !of_the_archive(&name) && !broken(&name) {
                 self.other.entry(name).or_insert(bytes);
             }
         }
@@ -745,12 +780,27 @@ impl Issues {
     }
 
     /// The issues that pass `keep`, as an archive of their own to send: the project and version
-    /// stay, the files that belong to no issue too.
+    /// stay, the files that belong to no issue too, but not a topic that could not be read.
     pub fn only(&self, keep: impl Fn(&Topic) -> bool) -> Issues {
-        Issues { topics: self.topics.iter().filter(|t| keep(t)).cloned().collect(), ..self.clone() }
+        let mut out = Issues { topics: self.topics.iter().filter(|t| keep(t)).cloned().collect(), ..self.clone() };
+        for part in std::mem::take(&mut out.unread) {
+            out.other.retain(|name, _| name.split_once('/').is_none_or(|(folder, _)| folder != part.path));
+        }
+        out
     }
 
-    /// Reads a `.bcfzip` / `.bcf` archive.
+    /// The files that belong to no topic; those of a topic that could not be read go when the
+    /// same topic is here all the same (it was taken in from another archive).
+    fn others(&self) -> impl Iterator<Item = (&String, &Vec<u8>)> {
+        self.other.iter().filter(|(name, _)| {
+            let folder = name.split_once('/').map(|(folder, _)| folder);
+            !(self.unread.iter().any(|u| Some(u.path.as_str()) == folder) && self.topics.iter().any(|t| Some(t.guid.as_str()) == folder))
+        })
+    }
+
+    /// Reads a `.bcfzip` / `.bcf` archive. A topic or a file in it that is damaged does not keep
+    /// the others from being read: it is named in [`Issues::unread`]. Only an archive of which no
+    /// topic can be read at all is refused.
     pub fn read(bytes: &[u8]) -> Result<Issues, String> {
         if bytes.len() > MAX_COMPRESSED {
             return Err("BCF archive is too large".into());
@@ -761,19 +811,30 @@ impl Issues {
         }
         let mut folders: BTreeMap<String, BTreeMap<String, Vec<u8>>> = BTreeMap::new();
         let mut other = BTreeMap::new();
+        let mut unread = Vec::new();
         let mut total = 0usize;
         for k in 0..zip.len() {
-            let mut entry = zip.by_index(k).map_err(|e| e.to_string())?;
+            let name = zip.name_for_index(k).unwrap_or_default().replace('\\', "/");
+            let mut entry = match zip.by_index(k) {
+                Ok(entry) => entry,
+                Err(e) => {
+                    unread.push(Unread::file(&name, e));
+                    continue;
+                }
+            };
             if entry.is_dir() {
                 continue;
             }
-            let name = entry.name().replace('\\', "/");
             safe_path(&name)?;
             let mut data = Vec::new();
-            (&mut entry).take((MAX_EXPANDED - total) as u64 + 1).read_to_end(&mut data).map_err(|e| e.to_string())?;
+            let read = (&mut entry).take((MAX_EXPANDED - total) as u64 + 1).read_to_end(&mut data);
             total += data.len();
             if total > MAX_EXPANDED {
                 return Err("BCF archive expands too far".into());
+            }
+            if let Err(e) = read {
+                unread.push(Unread::file(&name, e));
+                continue;
             }
             match name.split_once('/') {
                 Some((folder, file)) if !file.contains('/') => {
@@ -797,15 +858,23 @@ impl Issues {
         let mut topics = Vec::new();
         for (folder, files) in folders {
             if files.contains_key("markup.bcf") {
-                topics.push(read_topic(&folder, files, &version)?);
-            } else {
-                // a folder of documents: kept as it is
-                other.extend(files.into_iter().map(|(name, b)| (format!("{folder}/{name}"), b)));
+                match read_topic(&folder, &files, &version) {
+                    Ok(topic) => {
+                        topics.push(Topic { original: Source::of(&version, files), ..topic });
+                        continue;
+                    }
+                    Err(why) => unread.push(Unread::topic(&folder, files.get("markup.bcf"), why)),
+                }
             }
+            // a folder of documents, or a topic that does not read: kept as it is
+            other.extend(files.into_iter().map(|(name, b)| (format!("{folder}/{name}"), b)));
+        }
+        if topics.is_empty() && !unread.is_empty() {
+            return Err(unread.iter().map(Unread::to_string).collect::<Vec<_>>().join("; "));
         }
         // as their numbers say, else by when they were made
         topics.sort_by_key(|t| (t.index.is_none(), t.index, moment(&t.creation_date)));
-        Ok(Issues { version, project, topics, other })
+        Ok(Issues { version, project, topics, unread, other })
     }
 
     /// Writes the archive as BCF 2.1; a topic read from 2.1 and not changed since goes back as
@@ -851,7 +920,7 @@ impl Issues {
             list("Stages", "Stage", t.iter().map(|x| x.stage.as_str()).collect()),
         );
         put("extensions.xml", extensions.as_bytes())?;
-        for (name, bytes) in self.other.iter().filter(|(name, _)| !of_the_archive(name)) {
+        for (name, bytes) in self.others().filter(|(name, _)| !of_the_archive(name)) {
             put(name, bytes)?;
         }
         for topic in &self.topics {
@@ -875,7 +944,7 @@ impl Issues {
         };
         put("bcf.version", b"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Version VersionId=\"2.1\"><DetailedVersion>2.1</DetailedVersion></Version>\n")?;
         let as_read = self.version == "2.1";
-        for (name, bytes) in self.other.iter().filter(|(name, _)| name.as_str() != "bcf.version") {
+        for (name, bytes) in self.others().filter(|(name, _)| name.as_str() != "bcf.version") {
             // the project file of another version does not fit this one
             if as_read || !name.ends_with(".bcfp") {
                 put(name, bytes)?;
@@ -1118,6 +1187,71 @@ mod tests {
         let bytes = mine.write().unwrap();
         assert!(!markup(&bytes, "a1").contains("DocumentReferences"));
         assert_eq!(files(&bytes)[&document], b"a document");
+    }
+
+    /// Three issues, of which the markup of the second breaks off half way.
+    fn one_broken() -> Vec<u8> {
+        let markup = |guid: &str| format!("<Markup><Topic Guid=\"{guid}\" TopicStatus=\"Open\"><Title>Issue {guid}</Title><Index>{}</Index></Topic></Markup>", &guid[1..]);
+        let (one, three) = (markup("a1"), markup("a3"));
+        pack(&[
+            ("bcf.version", b"<Version VersionId=\"2.1\"/>"),
+            ("a1/markup.bcf", one.as_bytes()),
+            ("a2/markup.bcf", b"<Markup><Topic Guid=\"a2\"><Title>Issue a2</Title><Desc"),
+            ("a2/snapshot.png", b"png"),
+            ("a3/markup.bcf", three.as_bytes()),
+        ])
+    }
+
+    #[test]
+    fn a_topic_that_does_not_read_leaves_the_others_and_is_named_and_kept() {
+        let bytes = one_broken();
+        let issues = Issues::read(&bytes).unwrap();
+        assert_eq!(issues.topics.iter().map(|t| t.guid.as_str()).collect::<Vec<_>>(), ["a1", "a3"]);
+        let [unread] = issues.unread.as_slice() else { panic!("{:?}", issues.unread) };
+        assert_eq!((unread.path.as_str(), unread.title.as_str()), ("a2", "Issue a2"));
+        assert!(unread.to_string().starts_with("Issue a2 (a2): Invalid BCF XML"), "{unread}");
+        // writing the issues again does not lose it, in either version
+        assert_eq!(files(&issues.write().unwrap()), files(&bytes).into_iter().map(|(name, b)| if name == "bcf.version" { (name, files(&issues.write().unwrap())["bcf.version"].clone()) } else { (name, b) }).collect());
+        assert_eq!(files(&issues.write_as(true).unwrap())["a2/snapshot.png"], b"png");
+        assert_eq!(Issues::read(&issues.write().unwrap()).unwrap().unread, issues.unread);
+        // what is sent to another, or taken in from one, is without it
+        let sent = issues.only(|t| t.guid == "a1");
+        assert!(sent.unread.is_empty() && !files(&sent.write().unwrap()).contains_key("a2/markup.bcf"));
+        let mut mine = Issues::new();
+        mine.merge(issues.clone());
+        assert_eq!((mine.topics.len(), files(&mine.write().unwrap()).contains_key("a2/snapshot.png")), (2, false));
+        // the same issue taken in whole from another stands in its place
+        let mut whole = Issues::new();
+        whole.topics.push(Topic { guid: "a2".into(), ..Topic::new("Whole", "bo") });
+        let mut both = issues;
+        both.merge(whole);
+        let again = Issues::read(&both.write().unwrap()).unwrap();
+        assert_eq!((again.topics.len(), again.unread.len()), (3, 0));
+        // an archive with nothing that reads says why
+        let nothing = pack(&[("a2/markup.bcf", b"<Markup>")]);
+        assert!(Issues::read(&nothing).unwrap_err().starts_with("a2: Invalid BCF XML"));
+    }
+
+    #[test]
+    fn a_damaged_file_in_the_archive_is_named_and_the_rest_is_read() {
+        // one byte of the picture, which lies unpacked in the archive, is another
+        let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+        for (name, body) in [("a1/markup.bcf", &b"<Markup><Topic Guid=\"a1\"><Title>Duct</Title></Topic></Markup>"[..]), ("a1/snapshot.png", b"PICTURE"), ("a2/markup.bcf", b"<Markup><Topic Guid=\"a2\"><Title>Door</Title></Topic></Markup>")] {
+            zip.start_file(name, SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored)).unwrap();
+            zip.write_all(body).unwrap();
+        }
+        let mut bytes = zip.finish().unwrap().into_inner();
+        let at = bytes.windows(7).position(|w| w == b"PICTURE").unwrap();
+        bytes[at] = b'X';
+        let issues = Issues::read(&bytes).unwrap();
+        assert_eq!(issues.topics.len(), 2);
+        assert_eq!(issues.unread.iter().map(|u| u.path.as_str()).collect::<Vec<_>>(), ["a1/snapshot.png"]);
+        // and of the markup of one of them
+        let at = bytes.windows(4).position(|w| w == b"Door").unwrap();
+        bytes[at] = b'X';
+        let issues = Issues::read(&bytes).unwrap();
+        assert_eq!((issues.topics.len(), issues.unread.len()), (1, 2));
+        assert_eq!(issues.unread[1].path, "a2/markup.bcf");
     }
 
     #[test]

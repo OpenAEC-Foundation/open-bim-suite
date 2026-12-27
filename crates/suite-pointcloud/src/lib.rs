@@ -75,6 +75,7 @@ const VOXELS: [Voxel; 6] = [Voxel(None), Voxel(Some(10)), Voxel(Some(20)), Voxel
 const HOLES: [Width; 6] = [Width(0), Width(10), Width(25), Width(50), Width(100), Width(200)];
 const NEIGHBORS: [Vertices; 6] = [Vertices(6), Vertices(8), Vertices(12), Vertices(16), Vertices(24), Vertices(32)];
 const EDGES: [Vertices; 5] = [Vertices(2), Vertices(3), Vertices(4), Vertices(6), Vertices(8)];
+const SLABS: [Width; 7] = [Width(1), Width(2), Width(5), Width(10), Width(20), Width(50), Width(100)];
 const SHARES: [Share; 6] = [Share(100), Share(50), Share(25), Share(10), Share(5), Share(1)];
 
 impl std::fmt::Display for Width {
@@ -88,7 +89,7 @@ impl std::fmt::Display for Width {
 
 pub use crate::app::kinds::pointcloud::base::grouped;
 
-pub use crate::app::kinds::pointcloud::base::{Faces, Settings};
+pub use crate::app::kinds::pointcloud::base::{Faces, MeshSteps, Settings};
 
 /// A choice of one of the settings of the search for faces: the number and what follows it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -270,6 +271,9 @@ pub impl App {
                     Setting::Sample(p) => s.sample = p,
                     Setting::Share(p) => s.share = p,
                     Setting::View(v) => s.view = v,
+                    Setting::Slab(cm) => s.slab = cm,
+                    Setting::Lines(on) => s.lines = on,
+                    Setting::Steps(steps) => self.cloud.steps = steps,
                     Setting::Faces(f) => s.faces = f,
                     Setting::Reach(m) => s.reach = m,
                 }
@@ -357,7 +361,7 @@ pub impl App {
                     }
                     Export::Drawing => {
                         if let Some(section) = section {
-                            return self.cloud_job(saying, move |stop| drawing(&cloud.file, &to, section, settings.view, stop).map(Done::Wrote));
+                            return self.cloud_job(saying, move |stop| drawing(&cloud.file, &to, section, &settings, stop).map(Done::Wrote));
                         }
                     }
                 }
@@ -415,67 +419,10 @@ pub impl App {
                     .push(line(l.text("Foto's bij de scanposities", "Photos at the stations"), d.photos.to_string()));
             }
         }
-        let pick = |v: Option<Vertices>| VERTICES.iter().copied().find(|c| Some(*c) == v);
         let views = View::ALL.into_iter().fold(row![].spacing(4), |views, view| {
             views.push(w::button(look, view.label(l), if s.view == view { K::Secondary } else { K::Quiet }, D::Compact, None, Some(go(Event::Set(Setting::View(view))))))
         });
-        card.push(w::mono_label(look, l.text("Mesh", "Mesh")))
-            .push(w::property_row(
-                look,
-                l.text("Hoekpunten (terrein, oppervlak)", "Vertices (terrain, surface)"),
-                w::select(look, &VERTICES[..], pick(Some(Vertices(s.vertices))), move |c: Vertices| go(Event::Set(Setting::Vertices(c.0))), D::Regular),
-            ))
-            .push(w::property_row(
-                look,
-                l.text("Voxel (gesloten, oppervlak)", "Voxel (closed, surface)"),
-                w::select(look, &VOXELS[..], Some(Voxel(s.voxel)), move |v: Voxel| go(Event::Set(Setting::Voxel(v.0))), D::Regular),
-            ))
-            .push(w::property_row(
-                look,
-                l.text("Gaten dichten tot (gesloten)", "Close gaps up to (closed)"),
-                w::select(look, &HOLES[..], Some(Width(s.hole)), move |h: Width| go(Event::Set(Setting::Hole(h.0))), D::Regular),
-            ))
-            .push(w::property_row(
-                look,
-                l.text("Buren per hoekpunt (oppervlak)", "Neighbours per vertex (surface)"),
-                w::select(look, &NEIGHBORS[..], Some(Vertices(s.neighbors)), move |n: Vertices| go(Event::Set(Setting::Neighbors(n.0))), D::Regular),
-            ))
-            .push(w::property_row(
-                look,
-                l.text("Langste rand, maal de gewone (oppervlak)", "Longest edge, times the usual (surface)"),
-                w::select(look, &EDGES[..], Some(Vertices(s.edge)), move |e: Vertices| go(Event::Set(Setting::Edge(e.0))), D::Regular),
-            ))
-            .push(w::property_row(
-                look,
-                l.text("Aandeel van de punten (gesloten)", "Share of the points (closed)"),
-                w::select(look, &SHARES[..], Some(Share(s.sample)), move |p: Share| go(Event::Set(Setting::Sample(p.0))), D::Regular),
-            ))
-            .push(w::mono_label(look, l.text("Vlakken zoeken", "Finding faces")))
-            .push(w::property_row(
-                look,
-                l.text("Een punt ligt op een vlak tot", "A point lies on a face up to"),
-                w::select(look, &FACE_DISTANCES[..], Some(Amount(s.faces.distance, "mm")), move |a: Amount| go(Event::Set(Setting::Faces(Faces { distance: a.0, ..s.faces }))), D::Regular),
-            ))
-            .push(w::property_row(
-                look,
-                l.text("En staat gedraaid tot", "And is turned up to"),
-                w::select(look, &FACE_ANGLES[..], Some(Amount(s.faces.angle, "°")), move |a: Amount| go(Event::Set(Setting::Faces(Faces { angle: a.0, ..s.faces }))), D::Regular),
-            ))
-            .push(w::property_row(
-                look,
-                l.text("Kleinste vlak", "Least face"),
-                w::select(look, &FACE_AREAS[..], Some(Amount(s.faces.area, "m²")), move |a: Amount| go(Event::Set(Setting::Faces(Faces { area: a.0, ..s.faces }))), D::Regular),
-            ))
-            .push(w::property_row(
-                look,
-                l.text("Voxel om mee te beginnen", "Voxel to begin with"),
-                w::select(look, &FACE_VOXELS[..], Some(Amount(s.faces.voxel, "mm")), move |a: Amount| go(Event::Set(Setting::Faces(Faces { voxel: a.0, ..s.faces }))), D::Regular),
-            ))
-            .push(w::checkbox(look, l.text("Ook ronde kolommen en leidingen", "Round columns and pipes as well"), s.faces.cylinders, Some(move |on| go(Event::Set(Setting::Faces(Faces { cylinders: on, ..s.faces }))))))
-            .push(w::secondary(look, match &self.cloud.last {
-                Some(mesh) => format!("{}: {}", file_name(&mesh.file), mesh.figures()),
-                None => String::new(),
-            }))
+        card.push(self.mesh_steps(look, l))
             .push(w::mono_label(look, l.text("Exporteren", "Export")))
             .push(w::property_row(
                 look,
@@ -483,6 +430,12 @@ pub impl App {
                 w::select(look, &SHARES[..], Some(Share(s.share)), move |p: Share| go(Event::Set(Setting::Share(p.0))), D::Regular),
             ))
             .push(w::property_row(look, l.text("Doorsnedetekening van", "Section drawing of"), views.into()))
+            .push(w::property_row(
+                look,
+                l.text("Dikte van de plak (tekening)", "Depth of the slab (drawing)"),
+                w::select(look, &SLABS[..], Some(Width(s.slab)), move |d: Width| go(Event::Set(Setting::Slab(d.0))), D::Regular),
+            ))
+            .push(w::checkbox(look, l.text("Ook rechte lijnen om de doorgesneden wanden", "Straight lines around the walls cut as well"), s.lines, Some(move |on| go(Event::Set(Setting::Lines(on))))))
             .push(w::secondary(
                 look,
                 l.text(
@@ -491,6 +444,108 @@ pub impl App {
                 ),
             ))
             .into()
+    }
+
+    /// Making a mesh in steps: which way, the settings that count for it, and what it will cover
+    /// with the button that makes it.
+    fn mesh_steps(&self, look: Look, l: Language) -> Element<'_, Message> {
+        let set = |setting: Setting| Message::Pointcloud(Event::Set(setting));
+        let (s, steps) = (self.cloud.settings, self.cloud.steps);
+        let ways = [
+            (Mesh::Terrain, l.text("Terreinmesh", "Terrain mesh"), l.text("Maakt een oppervlak over de punten, van boven gezien: maaiveld, een terrein, een dakvlak. Wanden en overstekken komen er niet in.", "Makes a surface over the points as seen from above: ground, a site, a roof plane. Walls and overhangs are left out.")),
+            (Mesh::Surface, l.text("Oppervlakmesh", "Surface mesh"), l.text("Maakt een oppervlak door de punten in alle richtingen: wanden, plafonds, objecten.", "Makes a surface through the points in all directions: walls, ceilings, objects.")),
+            (Mesh::Closed, l.text("Gesloten mesh", "Closed mesh"), l.text("Past een oppervlak op de punten, dicht kleine gaten en vereenvoudigt vlakke delen. Het langzaamst en het best voor gebouwen; zet de doorsnedebox om het deel dat je nodig hebt.", "Fits a surface to the points, closes small gaps and simplifies flat parts. The slowest and the best for buildings; put the section box around the part you need.")),
+            (Mesh::Faces, l.text("Vlakken", "Faces"), l.text("Zoekt de vlakke wanden, vloeren, plafonds en daken en de ronde kolommen en leidingen in de punten, elk als een eigen vlak in de kleur van zijn soort. Zet de doorsnedebox om de ruimte die je nodig hebt.", "Finds the flat walls, floors, ceilings and roofs and the round columns and pipes in the points, each as a face of its own in the colour of its kind. Put the section box around the room you need.")),
+        ];
+        let (_, name, what) = ways.into_iter().find(|(kind, ..)| *kind == steps.kind).unwrap_or(ways[0]);
+        let title = match steps.at {
+            0 => l.text("Mesh, stap 1 van 3: manier", "Mesh, step 1 of 3: the way"),
+            1 => l.text("Mesh, stap 2 van 3: instellingen", "Mesh, step 2 of 3: settings"),
+            _ => l.text("Mesh, stap 3 van 3: maken", "Mesh, step 3 of 3: make it"),
+        };
+        let mut card = column![w::mono_label(look, title)].spacing(6);
+        match steps.at {
+            0 => {
+                for (kind, name, _) in ways {
+                    card = card.push(w::radio(look, name, kind, Some(steps.kind), move |kind| set(Setting::Steps(MeshSteps { at: 0, kind }))));
+                }
+                card = card.push(w::secondary(look, what));
+            }
+            1 => {
+                let vertices = || {
+                    w::property_row(look, l.text("Hoekpunten", "Vertices"), w::select(look, &VERTICES[..], VERTICES.iter().copied().find(|v| v.0 == s.vertices), move |c: Vertices| set(Setting::Vertices(c.0)), D::Regular))
+                };
+                let voxel = || w::property_row(look, l.text("Voxel", "Voxel"), w::select(look, &VOXELS[..], Some(Voxel(s.voxel)), move |v: Voxel| set(Setting::Voxel(v.0)), D::Regular));
+                card = card.push(w::secondary(look, name));
+                card = match steps.kind {
+                    Mesh::Terrain => card.push(vertices()),
+                    Mesh::Surface => card
+                        .push(vertices())
+                        .push(voxel())
+                        .push(w::property_row(
+                            look,
+                            l.text("Buren per hoekpunt", "Neighbours per vertex"),
+                            w::select(look, &NEIGHBORS[..], Some(Vertices(s.neighbors)), move |n: Vertices| set(Setting::Neighbors(n.0)), D::Regular),
+                        ))
+                        .push(w::property_row(
+                            look,
+                            l.text("Langste rand, maal de gewone", "Longest edge, times the usual"),
+                            w::select(look, &EDGES[..], Some(Vertices(s.edge)), move |e: Vertices| set(Setting::Edge(e.0)), D::Regular),
+                        )),
+                    Mesh::Closed => card
+                        .push(voxel())
+                        .push(w::property_row(
+                            look,
+                            l.text("Gaten dichten tot", "Close gaps up to"),
+                            w::select(look, &HOLES[..], Some(Width(s.hole)), move |h: Width| set(Setting::Hole(h.0)), D::Regular),
+                        ))
+                        .push(w::property_row(
+                            look,
+                            l.text("Aandeel van de punten", "Share of the points"),
+                            w::select(look, &SHARES[..], Some(Share(s.sample)), move |p: Share| set(Setting::Sample(p.0)), D::Regular),
+                        )),
+                    Mesh::Faces => card
+                        .push(w::property_row(
+                            look,
+                            l.text("Een punt ligt op een vlak tot", "A point lies on a face up to"),
+                            w::select(look, &FACE_DISTANCES[..], Some(Amount(s.faces.distance, "mm")), move |a: Amount| set(Setting::Faces(Faces { distance: a.0, ..s.faces })), D::Regular),
+                        ))
+                        .push(w::property_row(
+                            look,
+                            l.text("En staat gedraaid tot", "And is turned up to"),
+                            w::select(look, &FACE_ANGLES[..], Some(Amount(s.faces.angle, "°")), move |a: Amount| set(Setting::Faces(Faces { angle: a.0, ..s.faces })), D::Regular),
+                        ))
+                        .push(w::property_row(
+                            look,
+                            l.text("Kleinste vlak", "Least face"),
+                            w::select(look, &FACE_AREAS[..], Some(Amount(s.faces.area, "m²")), move |a: Amount| set(Setting::Faces(Faces { area: a.0, ..s.faces })), D::Regular),
+                        ))
+                        .push(w::property_row(
+                            look,
+                            l.text("Voxel om mee te beginnen", "Voxel to begin with"),
+                            w::select(look, &FACE_VOXELS[..], Some(Amount(s.faces.voxel, "mm")), move |a: Amount| set(Setting::Faces(Faces { voxel: a.0, ..s.faces })), D::Regular),
+                        ))
+                        .push(w::checkbox(look, l.text("Ook ronde kolommen en leidingen", "Round columns and pipes as well"), s.faces.cylinders, Some(move |on| set(Setting::Faces(Faces { cylinders: on, ..s.faces }))))),
+                };
+            }
+            _ => {
+                let part = if self.active_section().is_some() { l.text("Alleen wat in de doorsnedebox ligt.", "Only what lies in the section box.") } else { l.text("De hele puntenwolk: de doorsnedebox staat uit.", "The whole point cloud: the section box is off.") };
+                card = card.push(w::secondary(look, name)).push(w::secondary(look, part));
+                if let Some(mesh) = &self.cloud.last {
+                    card = card.push(w::secondary(look, format!("{}: {}", file_name(&mesh.file), mesh.figures())));
+                }
+            }
+        }
+        let go_to = |at: u8| set(Setting::Steps(MeshSteps { at, ..steps }));
+        let mut buttons = row![w::button(look, l.text("Vorige", "Previous"), K::Quiet, D::Regular, None, (steps.at > 0).then(|| go_to(steps.at.min(2) - 1)))].spacing(6);
+        buttons = if steps.at < 2 {
+            buttons.push(w::button(look, l.text("Volgende", "Next"), K::Secondary, D::Regular, None, Some(go_to(steps.at + 1))))
+        } else if self.meshing {
+            buttons.push(w::button(look, l.text("Stoppen", "Stop"), K::Secondary, D::Regular, None, Some(Message::Pointcloud(Event::Cancel))))
+        } else {
+            buttons.push(w::button(look, l.text("Mesh maken", "Make the mesh"), K::Primary, D::Regular, None, self.cloud().is_some().then_some(Message::Pointcloud(Event::Mesh(steps.kind)))))
+        };
+        card.push(buttons).into()
     }
 }
 
@@ -684,14 +739,27 @@ pub fn export_faces(source: &Path, to: &Path) -> Result<String, String> {
 }
 
 /// Draws the points of `file` in a slab at a face of `section` (the top face for a plan) to `to`,
-/// a DXF or DWG file.
-pub fn drawing(file: &Path, to: &Path, section: OrientedBox, view: View, stop: &AtomicBool) -> Result<String, String> {
+/// a DXF or DWG file, with straight lines around what is cut when the settings ask for them.
+pub fn drawing(file: &Path, to: &Path, section: OrientedBox, settings: &Settings, stop: &AtomicBool) -> Result<String, String> {
+    use pointcloud_core::region_source::{RegionSource, SourceTransform};
     let start = Instant::now();
-    let options = ops::SectionDrawingOptions { view: view.of_library(), ..Default::default() };
     let layer = file.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "cloud".to_string());
+    let request = pointcloud_core::DrawingRequest {
+        thickness: Some(f64::from(settings.slab) / 100.0),
+        straight_lines: settings.lines.then(Default::default),
+        ..pointcloud_core::DrawingRequest::for_view(settings.view.of_library())
+    };
     let keep_going = || going(stop);
-    let drawn = ops::section_drawing_file(file, &layer, to, section, &options, ops::CachedIndex::Never, &keep_going).map_err(|e| format!("Cannot write {}: {e}", file_name(to)))?;
-    Ok(format!("Wrote {}: {} points of a slab of {:.2} m in {:.1} s", file_name(to), grouped(drawn.stats.drawn_points), drawn.slab_thickness, start.elapsed().as_secs_f32()))
+    let draw = || {
+        let slab = pointcloud_core::slab_from_section(section, request.view, request.thickness, request.origin)?.thickness;
+        let cloud = ops::open_source(file, &keep_going)?;
+        let sources = [pointcloud_core::DrawingSource { source: RegionSource::new(&cloud, None, SourceTransform::default()), name: &layer }];
+        let stats = pointcloud_core::export_section_drawing(&sources, section, &request, to, &|_, _, _| true, &mut |_| keep_going()).map_err(|e| ops::hint_empty_slab(e, request.view))?;
+        Ok::<_, LoadError>((slab, stats))
+    };
+    let (slab, stats) = draw().map_err(|e| format!("Cannot write {}: {e}", file_name(to)))?;
+    let lines = stats.straight_lines.map(|lines| format!(" and {} straight lines", grouped(lines.segments as u64))).unwrap_or_default();
+    Ok(format!("Wrote {}: {} points{lines} of a slab of {slab:.2} m in {:.1} s", file_name(to), grouped(stats.drawn_points), start.elapsed().as_secs_f32()))
 }
 
 #[cfg(test)]
@@ -803,8 +871,52 @@ mod tests {
         let (folder, cloud) = grid("drawing", false);
         let section = SectionBox { min: Vec3::new(-1.0, -1.0, -1.0), max: Vec3::new(30.0, 30.0, 2.05), turn: 0.0, pivot: Vec3::ZERO };
         let to = folder.join("plan.dxf");
-        let said = drawing(&cloud.file, &to, source_box(&section, cloud.origin), View::Plan, &AtomicBool::new(false)).unwrap();
+        let said = drawing(&cloud.file, &to, source_box(&section, cloud.origin), &Settings::default(), &AtomicBool::new(false)).unwrap();
         assert!(to.is_file() && said.contains("plan.dxf"), "{said}");
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn a_wall_that_is_cut_is_drawn_in_straight_lines_where_asked_in_the_depth_asked() {
+        // a wall of 4 by 0.2 m scanned all around, from 2.0 to 2.5 m high, a point every cm
+        let folder = std::env::temp_dir().join(format!("o3v-cloud-wall-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("wall.xyz");
+        let mut points = String::new();
+        for k in 0..=50 {
+            let z = 2.0 + k as f64 * 0.01;
+            for i in 0..=400 {
+                let x = i as f64 * 0.01;
+                points.push_str(&format!("{x} 0 {z}\n{x} 0.2 {z}\n"));
+            }
+            for j in 1..20 {
+                let y = j as f64 * 0.01;
+                points.push_str(&format!("0 {y} {z}\n4 {y} {z}\n"));
+            }
+        }
+        std::fs::write(&file, points).unwrap();
+        let section = SectionBox { min: Vec3::new(-1.0, -1.0, 1.0), max: Vec3::new(5.0, 2.0, 2.405), turn: 0.0, pivot: Vec3::ZERO };
+        let to = folder.join("wall.dxf");
+        // the corners of the lines on the layer of the straight lines, and how many points
+        let drawn = |settings: Settings| {
+            let said = drawing(&file, &to, source_box(&section, [0.0; 3]), &settings, &AtomicBool::new(false)).unwrap();
+            assert!(said.contains(&format!("slab of {:.2} m", f64::from(settings.slab) / 100.0)) && said.contains("straight lines") == settings.lines, "{said}");
+            let drawing = pointcloud_core::read_drawing(&to).unwrap().drawing;
+            let layer = drawing.layers.iter().position(|l| l.name == pointcloud_core::LAYER_STRAIGHT_LINES);
+            let corners: Vec<[f64; 2]> = drawing.entities.iter().filter(|(at, _)| Some(usize::from(*at)) == layer).filter_map(|(_, e)| match e {
+                pointcloud_core::DrawingEntity::Polyline { points, .. } => Some(points.clone()),
+                _ => None,
+            }).flatten().collect();
+            (corners, drawing.entities.iter().filter(|(_, e)| matches!(e, pointcloud_core::DrawingEntity::Point { .. })).count())
+        };
+        let (none, some) = drawn(Settings::default());
+        assert!(none.is_empty() && some > 0);
+        let (corners, _) = drawn(Settings { lines: true, ..Settings::default() });
+        assert!((4..=6).contains(&corners.len()), "{corners:?}");
+        let span = |k: usize| corners.iter().map(|c| c[k]).fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), v| (low.min(v), high.max(v)));
+        let (x, y) = (span(0), span(1));
+        assert!((x.1 - x.0 - 4.0).abs() < 0.05 && (y.1 - y.0 - 0.2).abs() < 0.05, "{corners:?}");
+        drawn(Settings { slab: 20, ..Settings::default() });
         let _ = std::fs::remove_dir_all(&folder);
     }
 

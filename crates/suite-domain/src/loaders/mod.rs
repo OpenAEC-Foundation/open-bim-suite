@@ -477,7 +477,7 @@ pub fn load_first(sources: &[Source], progress: &Progress) -> Result<Model, Stri
     progress.set(Phase::Scene);
     let mut model = Model::new(source.model_path(), loader.name(), loaded.layers);
     progress.go_on()?;
-    model.file_size = sources.iter().map(Source::len).sum();
+    model.file_size = sources.iter().map(Source::len).sum::<u64>().into();
     model.views = loaded.views;
     model.project = loaded.project;
     // one origin per analysis model (the first shared with the layers), all at the file's anchor:
@@ -493,8 +493,8 @@ pub fn load_first(sources: &[Source], progress: &Progress) -> Result<Model, Stri
     model.source_y_up = loader.source_y_up();
     // a file of only analysis objects (nodes and members, or only sections, materials or load
     // cases, no triangles) opens too, as does one of only modelled elements (their meshes are
-    // made again from their definitions), or a project of levels and drawings alone
-    if model.layers.is_empty() && model.structural_index.is_empty() && model.project.elements.is_empty() && model.project.level_paths.is_empty() && model.project.drawings.is_empty() {
+    // made again from their definitions), a project of levels and drawings alone, or one of sheets
+    if model.layers.is_empty() && model.structural_index.is_empty() && model.project.elements.is_empty() && model.project.level_paths.is_empty() && model.project.drawings.is_empty() && model.project.sheets.is_empty() {
         return Err(format!("{}: no geometry found", model.file_name()));
     }
     Ok(model)

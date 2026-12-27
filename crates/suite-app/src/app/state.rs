@@ -42,6 +42,9 @@ impl ModelEntry {
     /// Its file as it is now is what is open: this program wrote it.
     pub fn file_is_read(&mut self) {
         (self.written, self.newer) = (written(&self.model.path), false);
+        if let Ok(file) = std::fs::metadata(&self.model.path) {
+            self.model.file_size.set(file.len());
+        }
     }
 }
 

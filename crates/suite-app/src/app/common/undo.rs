@@ -521,6 +521,10 @@ impl App {
         for entry in self.models.iter_mut().filter(|entry| entry.model.path == path) {
             entry.file_is_read();
         }
+        // (what shows may be put together of several, or stand elsewhere than its file says)
+        if let Some(shown) = self.model.as_ref().filter(|_| !self.models.is_empty()) {
+            shown.file_size.set(self.models.iter().map(|entry| entry.model.file_size.get()).sum());
+        }
         let ifcx = crate::loaders::has_extension(path, &["ifcx"]);
         if ifcx || crate::app::project_file::Project::peek(path).is_some() {
             let mut now = self.modelled_step();

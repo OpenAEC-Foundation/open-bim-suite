@@ -1696,3 +1696,36 @@ fn the_server_commands_follow_the_connection_and_the_setup_shows_the_fields_of_t
     let _ = app.collab_update(planned("bcf.server-setup").event(&app.collab).unwrap());
     assert!(!app.collab.setup_open);
 }
+
+#[test]
+fn a_bcf_file_with_a_damaged_issue_opens_with_the_others_and_says_which_is_not_there() {
+    let dir = std::env::temp_dir().join(format!("o3v-bcf-damaged-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut issues = Issues::new();
+    issues.topics = vec![Topic::new("Door", "an"), Topic::new("Duct", "an")];
+    // the same archive, with the markup of the second broken off
+    let mut packed = zip::ZipArchive::new(std::io::Cursor::new(issues.write().unwrap())).unwrap();
+    let mut spoiled = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for k in 0..packed.len() {
+        use std::io::{Read, Write};
+        let mut entry = packed.by_index(k).unwrap();
+        let mut text = Vec::new();
+        entry.read_to_end(&mut text).unwrap();
+        if String::from_utf8_lossy(&text).contains("<Title>Duct</Title>") {
+            text.truncate(text.len() - 12);
+        }
+        spoiled.start_file(entry.name().unwrap().into_owned(), zip::write::SimpleFileOptions::default()).unwrap();
+        spoiled.write_all(&text).unwrap();
+    }
+    let file = dir.join("damaged.bcf");
+    std::fs::write(&file, spoiled.finish().unwrap().into_inner()).unwrap();
+    let mut app = App::default();
+    let _ = app.collab_update(Event::Opened(File::Bcf, Some(file.clone())));
+    assert_eq!(app.collab.issues.topics.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), ["Door"]);
+    let (tone, said) = app.collab.notice.clone().expect("a word on the file");
+    assert!(tone == openaec_ui::design::widgets::Tone::Warning && said.contains("Duct"), "{said}");
+    // the same over the remote, where issues are already here
+    let said = app.collab_command("collab_bcf", &serde_json::json!({ "action": "open", "path": file })).unwrap();
+    assert!(said["warning"].as_str().is_some_and(|w| w.contains("Duct")), "{said}");
+    let _ = std::fs::remove_dir_all(dir);
+}

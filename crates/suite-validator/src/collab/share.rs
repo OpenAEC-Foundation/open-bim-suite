@@ -66,8 +66,8 @@ pub fn sync_issues(folder: &Path, issues: &mut Issues, removed: &[String]) -> Re
         if gone.contains(guid) {
             continue;
         }
-        let Some(theirs) = std::fs::read(path).ok().and_then(|bytes| Issues::read(&bytes).ok()).and_then(|mut i| (!i.topics.is_empty()).then(|| i.topics.remove(0))) else {
-            // half written, or not an issue: the next sync sees it again
+        let Some(theirs) = std::fs::read(path).ok().and_then(|bytes| Issues::read(&bytes).ok()).filter(|i| i.unread.is_empty()).and_then(|mut i| (!i.topics.is_empty()).then(|| i.topics.remove(0))) else {
+            // half written, damaged, or not an issue: the next sync sees it again
             continue;
         };
         match issues.topics.iter_mut().find(|t| &t.guid == guid) {

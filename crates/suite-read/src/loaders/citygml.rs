@@ -37,8 +37,7 @@ impl Loader for CityGmlLoader {
         }
         let data = source.read()?;
         progress.set(Phase::Convert);
-        let text = std::str::from_utf8(&data).map_err(|_| "CityGML: the file is not UTF-8 XML")?.trim_start_matches('\u{feff}');
-        read(text)
+        read(&super::xml::text(&data, "CityGML")?)
     }
 }
 

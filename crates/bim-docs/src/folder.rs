@@ -63,7 +63,7 @@ impl Kind {
         let extension = name.rsplit_once('.').map_or(String::new(), |(_, e)| e.to_ascii_lowercase());
         match extension.as_str() {
             "ifc" | "ifcx" | "ifczip" | "ifcxml" | "rvt" | "rfa" | "skp" | "3dm" | "pln" | "pla" | "db1" | "ndw" | "dgn" | "stp" | "step" | "stpz" | "fbx" | "obj"
-            | "glb" | "gltf" | "stl" | "dae" | "blend" | "vxz" | "vxm" | "btl" | "smc" | "3mf" | "usd" | "usda" | "usdc" | "usdz" | "fcstd" | "e2k" => Kind::Model,
+            | "glb" | "gltf" | "stl" | "dae" | "blend" | "vxz" | "vxm" | "btl" | "btlx" | "smc" | "3mf" | "usd" | "usda" | "usdc" | "usdz" | "fcstd" | "e2k" => Kind::Model,
             "las" | "laz" | "e57" | "pts" | "ptx" | "pcd" | "rcp" | "rcs" => Kind::Scan,
             "dwg" | "dxf" => Kind::Drawing,
             "pdf" => Kind::Pdf,
