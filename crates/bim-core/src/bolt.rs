@@ -124,6 +124,18 @@ pub fn part(bolt: &Bolt, at: DVec3, dir: DVec3, from: f64, to: f64) -> Result<Pa
     Ok(PartSolid { class: CLASS, solid: body(bolt, at, dir, from, to)?, material: Some("steel".to_string()) })
 }
 
+/// Which of `bolts` each of the fasteners `bodies` of a connection is, both in the order they were
+/// made; none for a plain rod, a dowel or a screw, of which no bolt is told.
+pub fn matched(bodies: &[&Solid], bolts: &[Bolt]) -> Vec<Option<Bolt>> {
+    if bodies.len() == bolts.len() {
+        return bolts.iter().copied().map(Some).collect();
+    }
+    // a body weighs what its bolt does, to the thread that is drawn as a shank
+    const NEAR: f64 = 0.08;
+    let mut rest = bolts.iter().peekable();
+    bodies.iter().map(|s| rest.next_if(|b| (s.volume() * 7850.0 / b.weight() - 1.0).abs() < NEAR).copied()).collect()
+}
+
 /// A bolt of diameter `d` that ends about `deep` in a solid member, under its head on a face `to`
 /// off that member; none for no metric size.
 pub fn ending(d: f64, deep: f64, to: f64, grade: Grade, washer: bool) -> Option<Bolt> {
@@ -185,6 +197,11 @@ mod tests {
         let into = Bolt { kind: Kind::Into, d: 0.02, length: 0.12, grade: Grade::C88, washers: (true, false), wide: None };
         let (lo, hi) = body(&into, DVec3::ZERO, DVec3::Z, -0.1, 0.015).unwrap().bounds();
         assert!((hi.z - 0.0305).abs() < 1e-9 && (lo.z - (0.018 - 0.12)).abs() < 1e-9, "{lo} {hi}");
+        // among screws and rods a bolt is told by what it weighs
+        let rod = screw(0.02, DVec3::ZERO, DVec3::Y, 0.4, 0.002).unwrap().solid;
+        let (one, two) = (body(&anchor, DVec3::ZERO, DVec3::Z, -0.4, 0.055).unwrap(), body(&into, DVec3::ZERO, DVec3::Z, -0.1, 0.015).unwrap());
+        assert_eq!(matched(&[&rod, &one, &rod, &two], &[anchor, into]), [None, Some(anchor), None, Some(into)]);
+        assert_eq!(matched(&[&one, &two], &[anchor, into]), [Some(anchor), Some(into)]);
         let nail = screw(0.004, DVec3::ZERO, DVec3::Y, 0.04, 0.002).unwrap().solid.bounds();
         assert!((nail.0.y + 0.04).abs() < 1e-9 && (nail.1.y - 0.0036).abs() < 1e-9);
     }

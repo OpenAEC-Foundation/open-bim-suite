@@ -750,9 +750,10 @@ fn every_class_with_attributes_of_its_own_is_written_with_all_of_them() {
     }
     assert_eq!((count("IFCVIRTUALELEMENT", false), count("IFCVIRTUALELEMENT", true), count("IFCTENDONCONDUIT", true)), (0, 1, 2));
     // a bar and a door say how big they are
-    let sizes = Sizes { overall: Some([2.1, 0.9]), bar: Some([0.012, 3.0]), grade: Some("B500B".into()) };
+    let sizes = Sizes { overall: Some([2.1, 0.9]), bar: Some([0.012, 3.0]), grade: Some("B500B".into()), bolt: Some([0.02, 0.06]) };
     assert_eq!(after_tag("IFCDOOR", "DOOR", false, &sizes, &real), ",2.1,0.9,.DOOR.,.NOTDEFINED.,$");
     assert_eq!(after_tag("IFCREINFORCINGBAR", "MAIN", false, &sizes, &real), ",'B500B',0.012,0.000113,3.,.MAIN.,$");
+    assert_eq!(after_tag("IFCMECHANICALFASTENER", "BOLT", false, &sizes, &real), ",0.02,0.06,.BOLT.");
 }
 
 #[test]
