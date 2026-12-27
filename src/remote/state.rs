@@ -13,7 +13,7 @@ pub impl App {
         let mut out = json!({
             "file": m.path.display().to_string(),
             "format": m.format,
-            "file_size_bytes": m.file_size,
+            "file_size_bytes": m.file_size.get(),
             "load_time_s": round(m.load_time.as_secs_f32()),
             "layers": m.layers.len(),
             "vertices": m.vertex_count(),

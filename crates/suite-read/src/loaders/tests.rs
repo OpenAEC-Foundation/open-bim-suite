@@ -95,7 +95,7 @@ fn loads_bytes_as_from_a_browser() {
     let m = load_with(&source, &Progress::default()).expect("stl bytes");
     assert_eq!(m.triangle_count(), 12);
     assert_eq!(m.file_name(), "cube.STL");
-    assert!(m.file_size > 0);
+    assert!(m.file_size.get() > 0);
 }
 
 #[test]

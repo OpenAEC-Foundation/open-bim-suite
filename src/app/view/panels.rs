@@ -676,7 +676,7 @@ pub impl App {
             // the release of the shared schema the file says it was written by
             .push(model.project.info.iter().find(|(k, _)| k == "IFCX schema").map(|(_, v)| prop(l.text("IFCX-schema", "IFCX schema"), v.clone())))
             // (a project that has no file yet has neither a size nor a time)
-            .push((model.file_size > 0).then(|| prop(l.text("Grootte", "Size"), format_bytes(model.file_size))))
+            .push((model.file_size.get() > 0).then(|| prop(l.text("Grootte", "Size"), format_bytes(model.file_size.get()))))
             .push(prop(l.text("Map", "Folder"), model.path.parent().map(|d| d.display().to_string()).unwrap_or_default()))
             .push((!model.load_time.is_zero()).then(|| prop(l.text("Laadtijd", "Load time"), format!("{:.2} s", model.load_time.as_secs_f32()))))
             .push(rule::horizontal(1))

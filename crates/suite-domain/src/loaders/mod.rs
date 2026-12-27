@@ -477,7 +477,7 @@ pub fn load_first(sources: &[Source], progress: &Progress) -> Result<Model, Stri
     progress.set(Phase::Scene);
     let mut model = Model::new(source.model_path(), loader.name(), loaded.layers);
     progress.go_on()?;
-    model.file_size = sources.iter().map(Source::len).sum();
+    model.file_size = sources.iter().map(Source::len).sum::<u64>().into();
     model.views = loaded.views;
     model.project = loaded.project;
     // one origin per analysis model (the first shared with the layers), all at the file's anchor:

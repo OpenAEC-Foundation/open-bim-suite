@@ -320,6 +320,27 @@ impl FileProperties {
     }
 }
 
+/// How many bytes the file of a model is. The copies of a model share it: after the file was
+/// written again they all say what it is now, without a model being made anew.
+#[derive(Debug, Clone, Default)]
+pub struct FileSize(Arc<AtomicU64>);
+
+impl FileSize {
+    pub fn get(&self) -> u64 {
+        self.0.load(Ordering::Relaxed)
+    }
+
+    pub fn set(&self, bytes: u64) {
+        self.0.store(bytes, Ordering::Relaxed);
+    }
+}
+
+impl From<u64> for FileSize {
+    fn from(bytes: u64) -> FileSize {
+        FileSize(Arc::new(AtomicU64::new(bytes)))
+    }
+}
+
 /// A loaded model.
 #[derive(Debug, Clone)]
 pub struct Model {
@@ -327,7 +348,7 @@ pub struct Model {
     pub id: u64,
     pub path: PathBuf,
     pub format: String,
-    pub file_size: u64,
+    pub file_size: FileSize,
     pub load_time: Duration,
     pub layers: Layers,
     pub bounds: Bounds,
@@ -1445,7 +1466,7 @@ impl Model {
         combined.project = project;
         combined.origins = origins;
         combined.set_structural(parts);
-        combined.file_size = models.iter().map(|m| m.file_size).sum();
+        combined.file_size = models.iter().map(|m| m.file_size.get()).sum::<u64>().into();
         combined.load_time = models.iter().map(|m| m.load_time).sum();
         combined
     }
@@ -1497,7 +1518,7 @@ impl Model {
             id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
             path,
             format: format.into(),
-            file_size,
+            file_size: file_size.into(),
             load_time: Duration::ZERO,
             layers,
             bounds,
@@ -1703,7 +1724,7 @@ impl Model {
             id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
             path: self.path.clone(),
             format: self.format.clone(),
-            file_size: self.file_size,
+            file_size: self.file_size.clone(),
             load_time: self.load_time,
             layers,
             bounds: self.bounds,
