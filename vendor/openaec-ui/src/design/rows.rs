@@ -15,6 +15,14 @@ use iced::{Alignment, Color, Element, Length, Padding};
 /// A label longer than this stands on a line of its own, over its value.
 const LONG_LABEL: usize = 16;
 
+/// A word longer than this does not fit beside a value: it would break in the middle.
+const LONG_WORD: usize = 13;
+
+/// Whether `label` stands on a line of its own.
+fn stands_over(label: &str) -> bool {
+    label.chars().count() > LONG_LABEL || label.split_whitespace().any(|word| word.chars().count() > LONG_WORD)
+}
+
 /// Words that go on over more lines rather than run out of the panel.
 fn words<'a>(look: Look, content: &str, color: Color) -> text::Text<'a> {
     text(content.to_string()).size(look.text.body).font(fonts::BODY).color(color).wrapping(text::Wrapping::WordOrGlyph)
@@ -25,16 +33,21 @@ fn words<'a>(look: Look, content: &str, color: Color) -> text::Text<'a> {
 pub fn value_row<'a, M: 'a>(look: Look, label: &str, value: &str) -> Element<'a, M> {
     let c = look.color;
     let (name, said) = (words(look, label, c.text_secondary), words(look, value, c.text));
-    if label.chars().count() > LONG_LABEL {
+    if stands_over(label) {
         return column![name, container(said).padding(Padding { left: 10.0, ..Padding::ZERO })].spacing(1).into();
     }
     row![name.width(Length::FillPortion(2)), said.width(Length::FillPortion(3))].spacing(8).into()
 }
 
 /// A property that is set: its label, and the field, the list or the tick that sets it, 2 : 3 as
-/// [`value_row`]. The control brings its own name along; a list without one takes the label.
+/// [`value_row`]; a label with a word that would break there stands over it. The control brings
+/// its own name along; a list without one takes the label.
 pub fn control_row<'a, M: 'a>(look: Look, label: &str, control: impl Into<Element<'a, M>>) -> Element<'a, M> {
-    row![words(look, label, look.color.text_secondary).width(Length::FillPortion(2)), container(control).width(Length::FillPortion(3))]
+    let name = words(look, label, look.color.text_secondary);
+    if label.split_whitespace().any(|word| word.chars().count() > LONG_WORD) {
+        return column![name, container(control).width(Length::Fill)].spacing(3).into();
+    }
+    row![name.width(Length::FillPortion(2)), container(control).width(Length::FillPortion(3))]
         .spacing(8)
         .align_y(Alignment::Center)
         .into()
@@ -146,7 +159,8 @@ mod tests {
     use crate::design::{StatusbarSetting, TextSize, ThemeId, WorkspaceSetting};
     use iced::advanced::layout::{Layout, Limits};
     use iced::advanced::widget::tree::Tree;
-    use iced::{Renderer, Size};
+    use iced::widget::column;
+    use iced::Size;
 
     fn look(theme: ThemeId) -> Look {
         Look::new(theme, WorkspaceSetting::Theme, StatusbarSetting::Theme)
@@ -156,7 +170,7 @@ mod tests {
     fn read(mut element: Element<'static, u8>) -> (a11y::Collect, f32) {
         let renderer = iced_tiny_skia::Renderer::new(fonts::BODY, iced::Pixels(12.0));
         #[cfg(feature = "gpu-renderer")]
-        let renderer = Renderer::Secondary(renderer);
+        let renderer = iced::Renderer::Secondary(renderer);
         let mut tree = Tree::new(&element);
         let node = element.as_widget_mut().layout(&mut tree, &renderer, &Limits::new(Size::ZERO, Size::new(260.0, 600.0)));
         let mut found = a11y::Collect::default();
@@ -207,6 +221,10 @@ mod tests {
         let light = look(ThemeId::Light);
         let height = |label: &str| read(value_row(light, label, "Ja")).1;
         assert!(height("projectmanager opdrachtgever") > 1.5 * height("Naam"));
+        // a word that would break beside a list goes over it; words that wrap stay beside it
+        let list = |label: &str| read(select_row(light, label, vec!["Geen"], None, |_| 1)).1;
+        assert!(list("Tekeningtemplate") > list("Tekeningsoort") + 8.0);
+        assert!(list("Eigen schaal 1 :") < list("Tekeningtemplate"));
     }
 
     #[test]

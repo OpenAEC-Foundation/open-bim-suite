@@ -5,21 +5,16 @@ use crate::app::common::phases::{show_words, PhaseMessage};
 use crate::app::{App, Message};
 use crate::theme::Palette;
 use bim_core::Element;
-use iced::widget::{column, row, text, text_input};
-use iced::{Center, Element as Widget, Length, Task};
-use openaec_ui::design::a11y::menu::pick_list;
+use iced::widget::column;
+use iced::{Element as Widget, Task};
+use openaec_ui::design::widgets as w;
 use openaec_ui::Language;
 
 /// A row of the pane: what it is and a list to pick from.
 fn pick(p: Palette, label: &'static str, choices: Vec<String>, now: Option<String>, various: &'static str, message: impl Fn(usize) -> PhaseMessage + 'static) -> Widget<'static, Message> {
     let all = choices.clone();
-    row![
-        text(label).size(12).color(p.text_secondary).width(Length::FillPortion(2)),
-        pick_list(choices, now, move |c: String| Message::Phase(message(all.iter().position(|a| *a == c).unwrap_or(0)))).placeholder(various).label(label).text_size(12).padding([2, 6]).width(Length::FillPortion(3)),
-    ]
-    .spacing(8)
-    .align_y(Center)
-    .into()
+    let send = move |c: String| Message::Phase(message(all.iter().position(|a| *a == c).unwrap_or(0)));
+    w::control_row(p.look, label, w::select_of(p.look, label, Some(various), choices, now, send, w::Density::Compact))
 }
 
 #[easy_ext::ext(PhasesExt)]
@@ -195,14 +190,7 @@ pub impl App {
             }
             let label = l.text("Fasen van het project", "Phases of the project");
             let typed = self.modeller.phases_typed.clone().unwrap_or_else(|| names.join(", "));
-            rows = rows.push(
-                row![
-                    text(label).size(12).color(p.text_secondary).width(Length::FillPortion(2)),
-                    iced::widget::container(crate::app::common::view_props::said_field(text_input("", &typed).on_input(|t| Message::Phase(PhaseMessage::Names(t))).on_submit(Message::Phase(PhaseMessage::Apply)).size(12).padding([2, 6]), label, &typed)).width(Length::FillPortion(3)),
-                ]
-                .spacing(8)
-                .align_y(Center),
-            );
+            rows = rows.push(w::text_row(p.look, label, "", &typed, |t| Message::Phase(PhaseMessage::Names(t)), Some(Message::Phase(PhaseMessage::Apply))));
         }
         rows.into()
     }
