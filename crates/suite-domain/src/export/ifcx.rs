@@ -3,7 +3,9 @@
 //! with its class, name, properties, colour and triangle mesh), and the document's floor
 //! plans, sections, elevations and sheets as `o3v::` nodes, which the IFCX reader gives back to
 //! the document. Coordinates are the model's (metres, Z up); an element under a storey is
-//! placed relative to it, as the storey's transform moves its children.
+//! placed relative to it, as the storey's transform moves its children. A model that is drawn
+//! about a point of the world (national coordinates) has that point as the place of its project,
+//! so its numbers stay small and every reader finds it where it is.
 //!
 //! What is written here is a file of its own, with a new header (its version, author and time).
 //! A project that was opened from an IFCX file is saved into that file by [`super::ifcx_keep`],
@@ -137,6 +139,36 @@ pub fn model_element<'a>(attribute: impl Fn(&str) -> Option<&'a Value>) -> Optio
 pub const DERIVED: &str = "OpenAEC_derived";
 /// The attribute of the node that holds the names given to a modelled project's spaces.
 pub const ROOMS: &str = "openaec::rooms";
+/// The attribute of the node that says where in the world the zero lies that the suite draws the
+/// file about, and that the definitions, drawings and grid lines it wrote are relative to
+/// (`[x, y, z]`, metres).
+pub const ANCHOR: &str = "openaec::obs::anchor";
+
+/// The point `[x, y, z]` a value holds.
+pub fn point(value: &Value) -> Option<glam::DVec3> {
+    let [x, y, z] = value.as_array()?.as_slice() else { return None };
+    Some(glam::DVec3::new(x.as_f64()?, y.as_f64()?, z.as_f64()?)).filter(|p| p.is_finite())
+}
+
+/// Where in the world the zero of what `model` shows lies, when that is known and elsewhere: a
+/// reader draws national coordinates relative to a point near them.
+pub(super) fn anchor(model: &Model) -> Option<glam::DVec3> {
+    model.origins.iter().find_map(|o| Some(o.anchor? - o.shift)).filter(|a| a.is_finite() && *a != glam::DVec3::ZERO)
+}
+
+/// A placement (`usd::xformop`) moved by `by`: it alone where there is none.
+pub(super) fn moved_by(place: Option<&Value>, by: glam::DVec3) -> Value {
+    let mut rows = place.map_or_else(|| json!([[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]), |place| place["transform"].clone());
+    for (k, v) in by.to_array().into_iter().enumerate() {
+        rows[3][k] = json!(rows[3][k].as_f64().unwrap_or_default() + v);
+    }
+    json!({ "transform": rows })
+}
+
+/// The node that says where a file named `file_name` is drawn about.
+pub(super) fn anchor_path(file_name: &str) -> String {
+    uuid(&format!("{file_name}/anchor"))
+}
 
 /// The attribute of the node that holds a model's groups: each with its id, its name, the ids
 /// of its elements, and for an assembly its mark (see `bim_core::group`). The reader gives it
@@ -548,7 +580,7 @@ pub fn write(model: &Model, document: &Document, file_name: &str, out: &mut impl
         return Err(io::Error::other("Use a new .ifcx name for the editable project"));
     }
     let mut meshes = Meshes::default();
-    let graph = graph(model, document, file_name, false, &mut meshes);
+    let graph = graph(model, document, file_name, false, false, &mut meshes);
     // its header and imports before its nodes, as [`bim_library::schema::Ordered`] has them
     for (i, part) in bim_library::schema::PARTS.into_iter().enumerate() {
         write!(out, "{}\"{part}\":", if i == 0 { "{" } else { "," })?;
@@ -580,13 +612,15 @@ fn node_path(paths: &HashMap<(usize, u64), String>, file_name: &str, layer: usiz
 /// layers come in another order.
 pub fn write_value(model: &Model, document: &Document, file_name: &str, stable: bool) -> Value {
     let mut meshes = Meshes::default();
-    let mut graph = graph(model, document, file_name, stable, &mut meshes);
+    let mut graph = graph(model, document, file_name, stable, false, &mut meshes);
     meshes.fill(&mut graph);
     graph
 }
 
-/// That file with its meshes beside it.
-pub(super) fn graph(model: &Model, document: &Document, file_name: &str, stable: bool, meshes: &mut Meshes) -> Value {
+/// That file with its meshes beside it. What is drawn relative to a point far away is put in its
+/// place by the project's node, or with `each` by the node of every element, for a file whose
+/// project has no placement (see [`super::ifcx_keep`]).
+pub(super) fn graph(model: &Model, document: &Document, file_name: &str, stable: bool, each: bool, meshes: &mut Meshes) -> Value {
     let stem = Path::new(file_name).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let project = uuid(&format!("{file_name}/project"));
     let building = uuid(&format!("{file_name}/building"));
@@ -841,6 +875,13 @@ pub(super) fn graph(model: &Model, document: &Document, file_name: &str, stable:
     }
 
     shapes.write(&mut data, meshes);
+    let anchor = anchor(model);
+    if let Some(anchor) = anchor.filter(|_| each) {
+        let placed: std::collections::HashSet<&str> = storey_children.iter().chain([&building_children]).flat_map(|of| of.values()).filter_map(Value::as_str).collect();
+        for node in data.iter_mut().filter(|n| n["path"].as_str().is_some_and(|path| placed.contains(path))) {
+            node["attributes"]["usd::xformop"] = moved_by(node["attributes"].get("usd::xformop"), anchor);
+        }
+    }
     // the layer sets the walls and slabs use, each once
     data.extend(layer_sets.into_values());
     // the storeys, with their elements; the building and the project above them
@@ -926,7 +967,14 @@ pub(super) fn graph(model: &Model, document: &Document, file_name: &str, stable:
     let held: std::collections::HashSet<&str> = data.iter().filter_map(|n| n["path"].as_str()).collect();
     let bare: Vec<Value> = layer_materials.into_iter().map(|key| (bim_library::ifcx::material_path(&key), key)).filter(|(path, _)| !held.contains(path.as_str())).map(|(path, key)| json!({"path": path, "attributes": {"bsi::ifc::prop::Name": key, bim_library::ifcx::MATERIAL: {"name": key}}})).collect();
     data.extend(bare);
-    data.push(json!({"path": project, "children": project_children, "attributes": {"bsi::ifc::class": class_value("IfcProject"), "bsi::ifc::prop::Name": stem}}));
+    let mut whole = json!({"path": project, "children": project_children, "attributes": {"bsi::ifc::class": class_value("IfcProject"), "bsi::ifc::prop::Name": stem}});
+    if let Some(anchor) = anchor {
+        if !each {
+            whole["attributes"]["usd::xformop"] = moved_by(None, anchor);
+        }
+        data.push(json!({"path": anchor_path(file_name), "attributes": {ANCHOR: anchor.to_array()}}));
+    }
+    data.push(whole);
     let grids = model.project.modelled_grid_names();
     let first = std::cell::OnceCell::new();
     let labelled = |read: &crate::document::ReadElement, id: u64| -> Option<String> {
@@ -957,7 +1005,7 @@ pub(super) fn graph(model: &Model, document: &Document, file_name: &str, stable:
 /// layer of a combined model is not named, its layers not being told apart by model here.
 fn element_nodes(model: &Model, file_name: &str, stable: bool) -> Vec<(UnitKey, String)> {
     let paths = element_paths(model);
-    let one_file = model.origins.len() <= 1;
+    let one_file = model.origins.len() <= 1 || !model.is_combined();
     let mut whole = std::collections::HashSet::new();
     let mut nodes = Vec::new();
     for (li, layer) in model.layers.iter().enumerate().filter(|(_, l)| !l.points) {
@@ -984,7 +1032,7 @@ fn element_nodes(model: &Model, file_name: &str, stable: bool) -> Vec<(UnitKey, 
 /// The elements of a model read from an IFCX file by the path of their node (their `Id`); one
 /// drawn on several layers by the first.
 pub fn elements_by_path(model: &Model) -> HashMap<String, u64> {
-    let ids = model.layers.iter().flat_map(|l| l.elements.iter().map(|e| e.0));
+    let ids = model.layers.iter().flat_map(|l| l.elements.iter().chain(&l.line_elements).map(|e| e.0));
     let mut out = HashMap::new();
     for id in ids {
         let path = model.props.get(&id).and_then(|json| serde_json::from_str::<Value>(json).ok()).and_then(|p| Some(p.get("Id")?.as_str()?.to_string()));
@@ -1023,7 +1071,7 @@ pub fn hidden_in(model: &Model, view: &Value) -> UnitKeySet {
         if layer.elements.is_empty() {
             units.push((UnitKey::LayerRest { model: 0, layer: li as u32 }, None));
         }
-        for &(id, _, _) in &layer.elements {
+        for &(id, _, _) in layer.elements.iter().chain(&layer.line_elements) {
             units.push((UnitKey::Element(model.element_key(id)), Some(id)));
         }
     }
@@ -1540,6 +1588,37 @@ mod tests {
         // and again, under another name
         let third = Document::from_model(&reopen(saved(&back, &again, "elsewhere.ifcx")));
         assert_eq!((third.reference_height(), third.level_basis()), (Some(1.25), LevelBasis::Both));
+    }
+
+    #[test]
+    fn a_model_drawn_about_a_point_of_the_world_is_written_there() {
+        let mut model = house();
+        let zero = glam::DVec3::new(155_000.0, 463_000.0, 2.5);
+        model.origins = vec![crate::model::Origin { anchor: Some(zero), shift: glam::DVec3::ZERO }];
+        let bytes = crate::export::to_bytes(&model, &Document::from_model(&model), "house.ifcx").unwrap();
+        let file: Value = serde_json::from_slice(&bytes).unwrap();
+        let project = file["data"].as_array().unwrap().iter().find(|n| n["attributes"]["bsi::ifc::class"]["code"] == "IfcProject").unwrap();
+        assert_eq!(project["attributes"]["usd::xformop"]["transform"][3], json!([155_000.0, 463_000.0, 2.5, 1]));
+        let back = reopen(bytes);
+        assert_eq!(back.origins[0].anchor, Some(zero));
+        assert_eq!((back.bounds.min, back.bounds.max), (model.bounds.min, model.bounds.max));
+        assert_eq!(back.project.levels, model.project.levels, "the levels are those of the project");
+        // its place is not said twice when that is saved again
+        let again = write_value(&back, &Document::from_model(&back), "house.ifcx", false);
+        assert_eq!(again["data"].as_array().unwrap().iter().filter(|n| n["attributes"].get(ANCHOR).is_some()).count(), 1);
+    }
+
+    #[test]
+    fn a_view_hides_curves_as_it_does_other_elements() {
+        let layer = Layer { name: "Axes".into(), positions: vec![0.0, 0.0, 0.0, 5.0, 0.0, 0.0, 0.0, 1.0, 0.0, 5.0, 1.0, 0.0], lines: vec![0, 1, 2, 3], line_elements: vec![(1, 0, 2), (2, 2, 2)], props: vec![(1, r#"{"Name":"A"}"#.into()), (2, r#"{"Name":"B"}"#.into())], ..Layer::default() };
+        let model = Model::new(PathBuf::from("axes.dxf"), "DXF", vec![layer, house().layers[0].clone()]);
+        let back = reopen(crate::export::to_bytes(&model, &Document::from_model(&model), "house.ifcx").unwrap());
+        let paths = elements_by_path(&back);
+        let a = back.props.iter().find(|(_, props)| props.contains("\"Name\":\"A\"")).map(|(id, _)| *id).unwrap();
+        let path = paths.iter().find(|(_, id)| **id == a).expect("its node").0;
+        let hidden = hidden_in(&back, &json!({"hidden": [path]}));
+        assert_eq!(hidden.len(), 1);
+        assert!(hidden.contains(&UnitKey::Element(back.element_key(a))));
     }
 
     #[test]

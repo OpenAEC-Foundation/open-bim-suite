@@ -21,6 +21,9 @@ use std::sync::Arc;
 const DEPTH: usize = 1000;
 /// The most triangles, or as many points: what no card holds.
 const TRIANGLES: usize = 40_000_000;
+/// How far from zero (metres, in plan) single precision no longer keeps the millimetres of what is
+/// drawn there.
+const FAR: f64 = 10_000.0;
 /// The name IFCX Explorer gives a node.
 const LABEL: &str = "openaec::label";
 
@@ -343,6 +346,8 @@ pub struct Scene<'a> {
     /// The elements of each node.
     of_node: HashMap<&'a str, Vec<u32>>,
     kinds: HashMap<*const Composed, u32>,
+    /// What brings the coordinates of the file to those that are drawn.
+    start: DMat4,
     /// What is in which group: the element and the path of the group, and the group and the paths
     /// of what is in it.
     grouped: Vec<(u32, &'a str)>,
@@ -365,16 +370,91 @@ impl<'a> Scene<'a> {
             bound: Vec::new(),
             of_node: HashMap::new(),
             kinds: HashMap::new(),
+            start: DMat4::IDENTITY,
             grouped: Vec::new(),
             members: Vec::new(),
         }
+    }
+
+    /// Draws what follows relative to `anchor`, a point of the file.
+    pub fn draw_from(&mut self, anchor: DVec3) {
+        self.start = DMat4::from_translation(-anchor);
+    }
+
+    /// The point to draw the tree under `roots` from where it lies so far from zero, as national
+    /// coordinates do, that single precision would lose its millimetres: whole metres, near the
+    /// middle of its shapes in plan. None where it lies near zero, and for a tree with things the
+    /// suite wrote relative to the project's own zero.
+    pub fn far(&self, roots: &[&'a str]) -> Option<DVec3> {
+        // (what is wrong with a placement is said when it is drawn)
+        let mut unsaid = Notes::default();
+        let mut visits = self.visits;
+        let (mut x, mut y) = (Vec::new(), Vec::new());
+        let mut clouds: Vec<(&Value, DMat4)> = Vec::new();
+        let mut next: Vec<(&Composed, DMat4)> = roots.iter().filter_map(|root| self.tree.node(root)).map(|node| (&**node, DMat4::IDENTITY)).collect();
+        while let Some((node, from)) = next.pop() {
+            if visits == 0 {
+                break;
+            }
+            visits -= 1;
+            if invisible(node) {
+                continue;
+            }
+            let ours = ["openaec::derived", names::GRID, names::SOURCE_WALL, crate::scene::members::SWEEP];
+            if ours.iter().any(|key| node.attribute(key).is_some()) || names::model_element(|name| node.attribute(name)).is_some() {
+                return None;
+            }
+            let world = transform(node, &mut unsaid).map_or(from, |placed| from * placed);
+            for (key, attribute) in &node.attributes {
+                let first = match (&**key, attribute) {
+                    (MESH | CURVES | POINTS, Attribute::Shape(shape)) => shape.points.first().copied(),
+                    ("points::base64", Attribute::Value(cloud)) => cloud.get("positions").and_then(Value::as_str).and_then(|text| {
+                        // (the three numbers of one point)
+                        let first = floats(&base64(text.get(..16)?));
+                        Some(DVec3::new(*first.first()?, *first.get(1)?, *first.get(2)?))
+                    }),
+                    ("pcd::base64", Attribute::Value(cloud)) => {
+                        clouds.push((cloud, world));
+                        None
+                    }
+                    _ => None,
+                };
+                if let Some(p) = first.map(|p| world.transform_point3(p)).filter(|p| p.is_finite()) {
+                    x.push(p.x);
+                    y.push(p.y);
+                }
+            }
+            next.extend(node.children.values().map(|child| (&**child, world)));
+        }
+        // a file of such clouds alone: one has to be read to know where it lies
+        if x.is_empty() {
+            let (cloud, world) = clouds.first()?;
+            let (origin, _) = pcd(cloud, "cloud").ok()?;
+            let p = world.transform_point3(origin);
+            (x, y) = (vec![p.x], vec![p.y]);
+        }
+        let middle = |mut all: Vec<f64>| {
+            all.sort_unstable_by(f64::total_cmp);
+            all[all.len() / 2].round()
+        };
+        let at = DVec3::new(middle(x), middle(y), 0.0);
+        if at.length() <= FAR {
+            return None;
+        }
+        // where the project is what lies far, its own zero is the point
+        let of_project = roots.iter().filter_map(|root| self.tree.node(root)).filter(|node| node.class().is_some_and(|c| c.eq_ignore_ascii_case("IfcProject"))).find_map(|node| {
+            let placed = transform(node, &mut unsaid)?;
+            let zero = placed.w_axis.truncate();
+            (placed == DMat4::from_translation(zero) && zero.truncate().distance(at.truncate()) <= FAR).then_some(zero)
+        });
+        Some(of_project.unwrap_or(at))
     }
 
     /// Goes through the tree under `root`, each node before what it holds.
     pub fn draw(&mut self, root: &'a str) {
         let Some(node) = self.tree.node(root) else { return };
         let mut path = root.to_string();
-        let Some(here) = self.enter(node, root, &path, &Here::default()) else { return };
+        let Some(here) = self.enter(node, root, &path, &Here { world: self.start, ..Here::default() }) else { return };
         let mut steps = vec![Step { children: node.children.iter(), path: path.len(), here }];
         while let Some(step) = steps.last_mut() {
             path.truncate(step.path);
@@ -661,23 +741,30 @@ impl<'a> Scene<'a> {
         &mut self.out.layers[at]
     }
 
+    /// The colour a shape gives each of its points: one for every point, or (as they are written
+    /// now) one for so many points on.
+    fn colours(&mut self, shape: &Shape, place: &str) -> Option<Vec<[u8; 4]>> {
+        let points = shape.points.len();
+        let byte = |c: &[f64]| -> Option<[u8; 4]> { c.iter().all(|v| (0.0..=255.0).contains(v)).then(|| std::array::from_fn(|k| c[k] as u8)) };
+        let colours: Option<Vec<[u8; 4]>> = if shape.rgba.len() == points {
+            shape.rgba.iter().map(|c| byte(c)).collect()
+        } else {
+            let enough = shape.runs.iter().map(|run| run[0]).sum::<f64>() == points as f64 && shape.runs.iter().all(|run| run[0] >= 0.0 && run[0].fract() == 0.0);
+            enough.then(|| shape.runs.iter().map(|run| Some(std::iter::repeat_n(byte(&run[1..])?, run[0] as usize))).collect::<Option<Vec<_>>>()).flatten().map(|runs| runs.into_iter().flatten().collect())
+        };
+        if colours.is_none() && !(shape.rgba.is_empty() && shape.runs.is_empty()) {
+            self.notes.say(&notes::COLOURS, place);
+        }
+        colours
+    }
+
     fn mesh(&mut self, mesh: &Shape, node: &'a Composed, name: &str, tree: &str, here: &Here<'a>) {
         if mesh.points.is_empty() || mesh.indices.is_empty() {
             return;
         }
         let points: Vec<DVec3> = mesh.points.iter().map(|p| here.world.transform_point3(*p)).collect();
         let place = node.source.as_deref().unwrap_or(tree);
-        // one for every point, or (as they are written now) one for so many points on
-        let byte = |c: &[f64]| -> Option<[u8; 4]> { c.iter().all(|v| (0.0..=255.0).contains(v)).then(|| std::array::from_fn(|k| c[k] as u8)) };
-        let colours: Option<Vec<[u8; 4]>> = if mesh.rgba.len() == points.len() {
-            mesh.rgba.iter().map(|c| byte(c)).collect()
-        } else {
-            let enough = mesh.runs.iter().map(|run| run[0]).sum::<f64>() == points.len() as f64 && mesh.runs.iter().all(|run| run[0] >= 0.0 && run[0].fract() == 0.0);
-            enough.then(|| mesh.runs.iter().map(|run| Some(std::iter::repeat_n(byte(&run[1..])?, run[0] as usize))).collect::<Option<Vec<_>>>()).flatten().map(|runs| runs.into_iter().flatten().collect())
-        };
-        if colours.is_none() && !(mesh.rgba.is_empty() && mesh.runs.is_empty()) {
-            self.notes.say(&notes::COLOURS, place);
-        }
+        let colours = self.colours(mesh, place);
         // one for every point, or one for every corner of every face
         let (points_n, corners_n) = (mesh.points.len(), mesh.indices.len());
         let by_corner = mesh.normals.len() == corners_n && mesh.normals.len() != points_n;
@@ -768,15 +855,24 @@ impl<'a> Scene<'a> {
             &curves.counts
         };
         let mut lines: Vec<[DVec3; 2]> = Vec::new();
+        // the points each line runs between, for their colours
+        let mut ends: Vec<[usize; 2]> = Vec::new();
         let mut start = 0usize;
         for &count in counts {
             let Some(points) = usize::try_from(count).ok().and_then(|count| curves.points.get(start..start.checked_add(count)?)) else {
                 self.notes.say(&notes::COUNTS, place);
                 break;
             };
+            for (k, w) in points.windows(2).enumerate() {
+                let line = [w[0], w[1]].map(|p| here.world.transform_point3(p));
+                if line.iter().all(|p| p.as_vec3().is_finite()) {
+                    lines.push(line);
+                    ends.push([start + k, start + k + 1]);
+                }
+            }
             start += points.len();
-            lines.extend(points.windows(2).map(|w| [w[0], w[1]].map(|p| here.world.transform_point3(p))).filter(|line| line.iter().all(|p| p.as_vec3().is_finite())));
         }
+        let colours = self.colours(curves, place);
         lines.truncate(self.room);
         self.room -= lines.len();
         if lines.is_empty() {
@@ -786,26 +882,21 @@ impl<'a> Scene<'a> {
         let rgba = here.color.map_or([38, 38, 38, 255], to_rgba);
         let layer = self.layer(&element, rgba);
         let first = layer.lines.len() as u32;
-        for p in lines.iter().flatten() {
+        for (p, at) in lines.iter().flatten().zip(ends.iter().flatten()) {
             layer.lines.push(layer.vertex_count() as u32);
             layer.positions.extend(p.as_vec3().to_array());
             layer.normals.extend([0.0; 3]);
-            layer.colors.get_or_insert_default().push(rgba);
+            layer.colors.get_or_insert_default().push(colours.as_ref().map_or(rgba, |c| c[*at]));
         }
         note_range(&mut layer.line_elements, element.id, first, 2 * lines.len() as u32);
     }
 
     fn pcd(&mut self, cloud: &Value, node: &Composed, name: &str, here: &Here) {
-        let data = ["data", "base64", "content"].iter().find_map(|key| cloud.get(key)).unwrap_or(cloud);
-        let read = data.as_str().ok_or_else(|| "no text".to_string()).and_then(|text| PcdLoader.load_with(&Source::Bytes { name: format!("{name}.pcd"), data: Arc::new(base64(text)) }, &Default::default()));
-        let loaded = match read {
-            Ok(loaded) => loaded,
+        let (origin, layers) = match pcd(cloud, name) {
+            Ok(read) => read,
             Err(why) => return self.notes.say(&notes::CLOUD, &format!("{}: {why}", node.source.as_deref().unwrap_or(name))),
         };
-        // (far coordinates were moved to an origin of the cloud's own, which it says)
-        let origin: Vec<f64> = super::super::pointcloud::origin_of(&loaded.project.info).map(|o| o.split(',').filter_map(|v| v.trim().parse().ok()).collect()).unwrap_or_default();
-        let origin = if let [x, y, z] = origin[..] { DVec3::new(x, y, z) } else { DVec3::ZERO };
-        for layer in &loaded.layers {
+        for layer in &layers {
             let points: Vec<DVec3> = layer.positions.as_chunks::<3>().0.iter().map(|p| origin + glam::Vec3::from_array(*p).as_dvec3()).collect();
             self.cloud(&points, layer.colors.clone().unwrap_or_default(), node, name, here);
         }
@@ -891,6 +982,16 @@ impl<'a> Scene<'a> {
         self.out.facts = self.given.finish();
         self.out
     }
+}
+
+/// The point cloud of a `pcd::base64` attribute, and the point its layers are relative to: far
+/// coordinates are moved to an origin of the cloud's own, which it says.
+fn pcd(cloud: &Value, name: &str) -> Result<(DVec3, Vec<Layer>), String> {
+    let data = ["data", "base64", "content"].iter().find_map(|key| cloud.get(key)).unwrap_or(cloud);
+    let text = data.as_str().ok_or("no text")?;
+    let loaded = PcdLoader.load_with(&Source::Bytes { name: format!("{name}.pcd"), data: Arc::new(base64(text)) }, &Default::default())?;
+    let origin: Vec<f64> = super::super::pointcloud::origin_of(&loaded.project.info).map(|o| o.split(',').filter_map(|v| v.trim().parse().ok()).collect()).unwrap_or_default();
+    Ok((if let [x, y, z] = origin[..] { DVec3::new(x, y, z) } else { DVec3::ZERO }, loaded.layers))
 }
 
 /// Adds the range of an element in a layer to the one before where they join.

@@ -14,7 +14,7 @@
 //! ([`fit`]), and meshes that are compared by what they hold, without taking them apart
 //! ([`told`]).
 
-use super::ifcx::{graph, timestamp, MeshData, Meshes, GRID, MODEL_ELEMENT};
+use super::ifcx::{anchor, anchor_path, graph, moved_by, timestamp, MeshData, Meshes, ANCHOR, CURVES, GRID, MODEL_ELEMENT};
 use crate::document::Document;
 use crate::model::Model;
 use serde::Deserialize;
@@ -100,11 +100,19 @@ impl Opened {
         // the nodes of the project itself are named after the file as it was first written
         let name = file.id.clone().filter(|id| !id.trim().is_empty()).unwrap_or_else(|| file_name(&self.path));
         let mut meshes = HashMap::new();
-        let mut base = whole(&self.model, &self.document, &name, None);
-        let mut ours = whole(model, document, &name, Some(&mut meshes));
+        // in a file whose project stands at zero what lies far from it is far in its own node
+        let each = anchor(model).is_some_and(|at| !file.stands_at(&moved_by(None, at)));
+        let mut base = whole(&self.model, &self.document, &name, each, None);
+        let mut ours = whole(model, document, &name, each, Some(&mut meshes));
         fit(&file, &mut base, &mut ours)?;
         if ["data", "imports", "schemas"].iter().all(|part| base[part] == ours[part]) {
             return Ok(Merged { file: current.unwrap_or(&text).to_string(), opened: text });
+        }
+        // what the suite adds may be said relative to the point it drew the file about: from then
+        // on the file says which one that is
+        if !file.anchored {
+            let at = anchor_path(&name);
+            base["data"].as_array_mut().into_iter().for_each(|nodes| nodes.retain(|n| path_of(n) != at));
         }
         // who saves last says so; the rest of the header is the file's
         let author = ours["header"]["author"].take();
@@ -189,9 +197,9 @@ fn file_name(path: &Path) -> String {
 
 /// What the suite writes of a project, a node per path, with every mesh told by its content; the
 /// meshes themselves go to `kept`.
-fn whole(model: &Model, document: &Document, name: &str, kept: Option<&mut HashMap<String, MeshData>>) -> Value {
+fn whole(model: &Model, document: &Document, name: &str, each: bool, kept: Option<&mut HashMap<String, MeshData>>) -> Value {
     let mut meshes = Meshes::default();
-    let mut file = graph(model, document, name, false, &mut meshes);
+    let mut file = graph(model, document, name, false, each, &mut meshes);
     let mut unused = HashMap::new();
     told(&mut file, &mut meshes, kept.unwrap_or(&mut unused));
     let mut at: HashMap<String, usize> = HashMap::new();
@@ -257,6 +265,8 @@ fn path_of(node: &Value) -> &str {
 struct Held {
     /// The id in its header.
     id: Option<String>,
+    /// Whether it says what point it was drawn about.
+    anchored: bool,
     nodes: HashMap<String, HeldNode>,
     parents: HashMap<String, Vec<String>>,
 }
@@ -267,6 +277,7 @@ struct HeldNode {
     children: BTreeMap<String, String>,
     class: Option<String>,
     mesh: bool,
+    curves: bool,
     cloud: bool,
     /// The grid line it holds.
     grid: Option<Value>,
@@ -307,7 +318,9 @@ impl Held {
                 match name.as_ref() {
                     CLASS => into.class = read().and_then(|v| v["code"].as_str().map(str::to_string)),
                     MESH => into.mesh = raw.get() != "null",
+                    CURVES => into.curves = raw.get() != "null",
                     CLOUD => into.cloud = raw.get() != "null",
+                    ANCHOR => held.anchored = true,
                     GRID => into.grid = read(),
                     PLACE => into.place = read(),
                     MODEL_ELEMENT => into.element = read().as_ref().and_then(element_number),
@@ -321,6 +334,11 @@ impl Held {
             }
         }
         Ok(held)
+    }
+
+    /// Whether its project stands at `place`.
+    fn stands_at(&self, place: &Value) -> bool {
+        self.nodes.values().any(|n| n.class.as_deref() == Some("IfcProject") && n.place.as_ref().is_some_and(|there| same_place(there, place)))
     }
 
     /// The one node of `class`; none where there are more.
@@ -639,9 +657,13 @@ fn reshape(file: &Held, base: &mut Own, ours: &mut Own) -> Result<(), Refused> {
     }
     for node in &ours.nodes {
         let path = path_of(node);
-        let mesh = &node["attributes"][MESH];
         let before = base.get(path);
-        if mesh.is_null() || before.is_some_and(|n| n["attributes"][MESH] == *mesh) {
+        let changed = |of: &str| {
+            let shape = &node["attributes"][of];
+            !shape.is_null() && before.is_none_or(|n| n["attributes"][of] != *shape)
+        };
+        let (mesh, curves) = (changed(MESH), changed(CURVES));
+        if !(mesh || curves || changed(CLOUD)) {
             continue;
         }
         // a shape that is shared hangs under nothing itself
@@ -651,19 +673,26 @@ fn reshape(file: &Held, base: &mut Own, ours: &mut Own) -> Result<(), Refused> {
             return Err(Refused::Placed(node["attributes"][NAME].as_str().unwrap_or(path).to_string()));
         }
         let Some(held) = file.nodes.get(path) else { continue };
-        if held.place.is_some() && before.is_none_or(|n| n["attributes"][PLACE].is_null()) && node["attributes"][PLACE].is_null() {
+        // (one it has a place for, as the suite would write it, has to be written where the file
+        // has another)
+        let (was, now) = (before.map_or(&Value::Null, |n| &n["attributes"][PLACE]), &node["attributes"][PLACE]);
+        let other = if now.is_null() { held.place.is_some() && was.is_null() } else { was == now && !held.place.as_ref().is_some_and(|there| same_place(there, now)) };
+        if other {
             drop_place.push(path.to_string());
         }
-        if !held.mesh {
-            drop_mesh.extend(file.under(path).into_iter().filter(|p| file.nodes.get(*p).is_some_and(|n| n.mesh) && !ours.at.contains_key(*p)).map(str::to_string));
+        for (of, changed, there) in [(MESH, mesh, held.mesh), (CURVES, curves, held.curves)] {
+            if changed && !there {
+                let has = |p: &&str| file.nodes.get(*p).is_some_and(|n| if of == MESH { n.mesh } else { n.curves });
+                drop_mesh.extend(file.under(path).into_iter().filter(has).filter(|p| !ours.at.contains_key(*p)).map(|p| (p.to_string(), of)));
+            }
         }
     }
     // (what was known and is not written any more leaves the file)
     for path in drop_place {
         base.set(&path, PLACE, "was".into());
     }
-    for path in drop_mesh {
-        base.set(&path, MESH, "was".into());
+    for (path, of) in drop_mesh {
+        base.set(&path, of, "was".into());
         if !ours.at.contains_key(&path) {
             ours.at.insert(path.clone(), ours.nodes.len());
             ours.nodes.push(json!({"path": path, "attributes": {}}));
@@ -937,6 +966,76 @@ mod tests {
         let mut model = (*opened.model).clone();
         model.layers.iter_mut().for_each(|l| l.positions[0] += 1.0);
         assert!(matches!(opened.merged(&model, &opened.document, Some(&turned)), Err(Refused::Placed(_))));
+    }
+
+    /// The foreign file in national coordinates.
+    fn far() -> String {
+        FOREIGN.replace("[[0,0,0],[4.00,0,0],[4,0,3]]", "[[155000.125,463000.5,0],[155004.125,463000.5,0],[155004.125,463000.5,3]]").replace("[[5,0,0],[5,1,0],[5,0,3]]", "[[155005.125,463000.5,0],[155005.125,463001.5,0],[155005.125,463000.5,3]]")
+    }
+
+    /// Where the points of the elements of this class lie in the world.
+    fn world(model: &Model, layer: &str) -> Vec<[f64; 3]> {
+        let origin = model.origins[0].anchor.unwrap_or_default();
+        let layer = model.layers.iter().find(|l| l.name == layer).unwrap();
+        layer.positions.chunks_exact(3).map(|p| (origin + glam::DVec3::new(p[0].into(), p[1].into(), p[2].into())).to_array()).collect()
+    }
+
+    #[test]
+    fn what_changes_in_a_file_in_national_coordinates_lies_where_it_should() {
+        let text = far();
+        let opened = open(&text);
+        assert_eq!(opened.model.origins[0].anchor.map(|a| a.y), Some(463_001.0));
+        assert_eq!(opened.merged(&opened.model, &opened.document, Some(&text)).unwrap().file, text, "to the byte without a change");
+        let mut model = (*opened.model).clone();
+        let k = model.layers.iter().position(|l| l.name == "IfcColumn").unwrap();
+        model.layers[k].positions.chunks_exact_mut(3).for_each(|p| p[1] += 1.0);
+        let saved = opened.merged(&model, &opened.document, Some(&text)).unwrap().file;
+        assert!(saved.contains("[155004.125,463000.5,3]"), "the wall is as it was: {saved}");
+        assert!(saved.contains(ANCHOR), "it says what the suite drew it about");
+        let again = open(&saved);
+        assert_eq!(again.model.origins[0].anchor, opened.model.origins[0].anchor);
+        let mut post = world(&opened.model, "IfcColumn");
+        post.iter_mut().for_each(|p| p[1] += 1.0);
+        assert_eq!(world(&again.model, "IfcColumn"), post);
+        assert_eq!(world(&again.model, "IfcWall"), world(&opened.model, "IfcWall"));
+        // a program that knows nothing of that point finds the post there too
+        let place = &nodes(&saved)["c"]["attributes"];
+        let at = |k: usize| place[PLACE]["transform"][3][k].as_f64().unwrap() + place[MESH]["points"][0][k].as_f64().unwrap();
+        assert_eq!([at(0), at(1)], [155_005.125, 463_001.5]);
+        // and saved once more it is that file
+        assert_eq!(again.merged(&again.model, &again.document, Some(&saved)).unwrap().file, saved);
+    }
+
+    #[test]
+    fn the_curves_of_others_go_along_and_change_with_their_element() {
+        let text = FOREIGN.replace(r#""children": { "Wall": "w", "Post": "c" }"#, r#""children": { "Wall": "w", "Post": "c", "Line": "l", "Route": "r" }"#).replace(
+            r#"    { "path": "task""#,
+            r#"    { "path": "l", "attributes": { "bsi::ifc::class": { "code": "IfcAnnotation" }, "bsi::ifc::prop::Name": "Line 1", "other::pen": 0.50, "usd::usdgeom::basiscurves": { "points": [[0,0,0],[1.50,0,0],[1.5,2,0]] } } },
+    { "path": "r", "children": { "Body": "r-body" }, "attributes": { "bsi::ifc::class": { "code": "IfcPipeSegment" }, "bsi::ifc::prop::Name": "Route 1" } },
+    { "path": "r-body", "attributes": { "usd::usdgeom::basiscurves": { "points": [[0,5,0],[3,5,0]] } } },
+    { "path": "task""#,
+        );
+        let opened = open(&text);
+        assert_eq!(opened.merged(&opened.model, &opened.document, Some(&text)).unwrap().file, text);
+        // written as a new file
+        let lines = |model: &Model| {
+            let mut all: Vec<_> = model.layers.iter().filter(|l| !l.lines.is_empty()).map(|l| (l.name.clone(), l.lines.iter().map(|k| l.positions[3 * *k as usize..][..3].to_vec()).collect::<Vec<_>>())).collect();
+            all.sort_by(|a, b| a.0.cmp(&b.0));
+            all
+        };
+        let new = String::from_utf8(crate::export::to_bytes(&opened.model, &opened.document, "new.ifcx").unwrap()).unwrap();
+        assert_eq!(lines(&opened.model).len(), 2);
+        assert_eq!(lines(&open(&new).model), lines(&opened.model));
+        // and moved in the file it is in
+        let mut model = (*opened.model).clone();
+        for k in 0..model.layers.len() {
+            if !model.layers[k].lines.is_empty() {
+                model.layers[k].positions.chunks_exact_mut(3).for_each(|p| p[2] += 1.0);
+            }
+        }
+        let saved = opened.merged(&model, &opened.document, Some(&text)).unwrap().file;
+        assert!(saved.contains("\"other::pen\": 0.50"), "{saved}");
+        assert_eq!(lines(&open(&saved).model), lines(&model), "each once, where it is now");
     }
 
     #[test]
