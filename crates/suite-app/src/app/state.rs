@@ -88,6 +88,11 @@ pub struct App {
     pub scene_stale: bool,
     /// What laying the added models on the first by their grids did, for the status bar.
     pub aligned: Vec<String>,
+    /// The coordinate base every model of the project is placed by (see `origin::Base`), also one
+    /// that is added; empty: as loaded, or laid on the first by their grids.
+    pub models_base: String,
+    /// The person placed a model (see `App::note_placing`): the history looks at where they stand.
+    pub placing: bool,
     /// An embedded project manages each link (including IFCX) with its own visibility and placement.
     pub independent_links: bool,
     /// Whether to label the origins of linked models in the viewport.
@@ -616,6 +621,8 @@ impl Default for App {
             project_opening: None,
             scene_stale: false,
             aligned: Vec::new(),
+            models_base: String::new(),
+            placing: false,
             independent_links: false,
             show_model_origins: true,
             layer_stack: (Vec::new(), None),

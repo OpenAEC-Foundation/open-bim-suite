@@ -755,6 +755,9 @@ pub struct Step {
     pub drawing_sets: Arc<Vec<usize>>,
     /// The sensors and their readings: one added, hung elsewhere or read is a step too.
     pub fm: crate::app::kinds::fm::KeptRegister,
+    /// Where the open models stand: one moved, turned, aligned or placed by a base is a step too.
+    /// `None` until the person placed one.
+    pub places: Option<Arc<crate::app::origin::Places>>,
 }
 
 /// What one element shows: its triangles (the indices from its own first vertex), its parts of

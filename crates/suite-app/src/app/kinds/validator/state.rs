@@ -6,7 +6,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 /// A tab of the panel.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Tab {
     /// The Collaborator's, as the work packages are.
     Issues,
@@ -157,6 +158,8 @@ pub struct ClashRow {
     /// taken over by the issue made of it.
     pub assigned: String,
     pub note: String,
+    /// What people said of it: kept and taken over as the note is, and shared with the others.
+    pub comments: Vec<crate::app::kinds::validator::rules::ClashComment>,
     pub rule: String,
     pub a: u64,
     pub b: u64,
@@ -181,6 +184,13 @@ pub struct ClashRow {
     pub reach: Reach,
     /// How much it weighs, as its test says.
     pub severity: crate::app::kinds::validator::rules::Severity,
+}
+
+/// What a comment on clashes is of: one of them, by its place in the list, or all of a group.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClashPart {
+    One(usize),
+    Group(usize),
 }
 
 /// How the clashes of a test are put together.

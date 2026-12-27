@@ -319,6 +319,39 @@ pub impl App {
         Ok(())
     }
 
+    /// Whether the shared folder keeps a summary of each day, and the last one there is.
+    fn collab_daily_look(&mut self) {
+        let folder = self.collab.share_folder.as_deref();
+        self.collab.daily = folder.is_some_and(crate::collab::daily::wanted);
+        self.collab.daily_last = folder.and_then(crate::collab::daily::last);
+    }
+
+    /// Takes what just ran, the checks or the clash tests, into today's summary in the shared
+    /// folder, when the project keeps one.
+    fn collab_daily(&mut self, checks: bool, clashes: bool) {
+        use crate::collab::daily;
+        // (the folder says whether: another may have asked for it since the last sync)
+        let Some(folder) = self.collab.share_folder.clone().filter(|f| daily::wanted(f)) else { return };
+        let mut ran = daily::Day::default();
+        for c in self.collab.checked.iter().filter(|_| checks) {
+            if let Ok(report) = &c.report {
+                ran.take_report(&c.name, report);
+            }
+        }
+        // (a run of a selection says nothing of the whole)
+        if clashes && !self.collab.partial_run {
+            ran.clashes = Some(self.collab.clashes.iter().filter(|c| c.decision != Decision::Accepted).map(|c| c.key.clone()).collect());
+        }
+        if ran.reports.is_empty() && ran.clashes.is_none() {
+            return;
+        }
+        let l = self.collab.language;
+        if let Err(e) = daily::take(&folder, &self.report_date(), ran, l) {
+            self.collab_note(Tone::Error, format!("{}: {e}", l.text("Delen lukt niet", "Sharing failed")));
+        }
+        self.collab_daily_look();
+    }
+
     /// What passed and failed in the last check and what changed since the check before, and the
     /// clashes of the last run; as plain text.
     fn collab_check_summary(&self, l: Language) -> String {

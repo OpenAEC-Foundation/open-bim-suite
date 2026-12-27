@@ -127,6 +127,36 @@ pub struct ClashMemo {
     /// Who it is for, and what was said of it.
     pub assigned: String,
     pub note: String,
+    /// What people said of it, each with who and when, the first first.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub comments: Vec<ClashComment>,
+}
+
+/// What someone said of a clash, or of a group of them: then each clash of the group has it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ClashComment {
+    /// Its own identifier: the same comment on several clashes, and of several people's copies.
+    pub id: String,
+    pub author: String,
+    /// When, as BCF writes its dates.
+    pub date: String,
+    pub text: String,
+}
+
+/// Adds to `mine` the comments of `others` it has not, in the order they were made; how many.
+pub fn take_comments(mine: &mut Vec<ClashComment>, others: impl IntoIterator<Item = ClashComment>) -> usize {
+    let before = mine.len();
+    for comment in others {
+        if !mine.iter().any(|c| c.id == comment.id) {
+            mine.push(comment);
+        }
+    }
+    let new = mine.len() - before;
+    if new > 0 {
+        mine.sort_by(|x, y| x.date.cmp(&y.date));
+    }
+    new
 }
 
 /// A clash test: the elements of `a` against those of `b`.

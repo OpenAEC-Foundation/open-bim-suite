@@ -218,6 +218,7 @@ pub impl App {
             Message::ModelTool(tool) => self.start_model_tool(tool),
             Message::LinearTool(kind, round) => self.linear_tool(kind, round, true),
             Message::GridTool => self.toggle_grid_tool(),
+            Message::ZeroCube => self.zero_cube(),
             Message::RebarTool(tool) => self.toggle_rebar_tool(tool),
             Message::Area(message, l) => self.area_message(message, l),
             Message::CoverDepth(typed) => {

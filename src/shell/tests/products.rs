@@ -88,11 +88,11 @@ fn the_grid_buttons_pick_all_grid_lines_and_lock_the_picked_ones() {
     let mut studio = Studio::new(app);
     studio.set_product(Product::Modeller);
     // the Grid tool, picking all and locking, and the Level tool are together on the Model tab; the Project tab has them too
-    assert_eq!(model_group_with(&studio, "project.grid"), ["project.grid", "project.level", "grid.select-all", "grid.lock", "project.trace"]);
+    assert_eq!(model_group_with(&studio, "project.grid"), ["project.grid", "project.level", "grid.select-all", "grid.lock", "project.zero-cube", "project.trace"]);
     let project = studio.ribbon_groups_of(RibbonPage::Project);
     let group = project.iter().find(|g| g.1.iter().any(|p| matches!(p, RibbonPart::Large("project.grid")))).expect("a Grid group on the Project tab");
     let ids: Vec<&str> = group.1.iter().flat_map(RibbonPart::ids).collect();
-    assert_eq!(ids, ["project.grid", "grid.select-all", "grid.lock"]);
+    assert_eq!(ids, ["project.grid", "grid.select-all", "grid.lock", "project.zero-cube"]);
     // no grid lines: nothing to pick or lock
     assert!(!studio.command("grid.select-all").enabled && !studio.command("grid.lock").enabled);
     studio.app.add_grid_line(glam::DVec2::new(0.0, 0.0), glam::DVec2::new(0.0, 9.0)).unwrap();
@@ -393,6 +393,32 @@ fn the_switch_at_the_top_right_shows_each_product_with_its_own_ribbon() {
     // back in the Validator: its checks, not the issues
     let _ = studio.update(Msg::Product(Product::Validator));
     assert_eq!(studio.app.collab.tab, crate::app::kinds::validator::state::Tab::Checks);
+}
+
+#[test]
+fn a_part_of_the_validator_shows_in_the_right_pane_above_the_properties() {
+    use crate::app::collab::Event;
+    use crate::app::kinds::validator::state::Tab;
+    let mut studio = Studio::new(App::default());
+    studio.app.set_model(std::sync::Arc::new(crate::app::product_tests::validator::panel::two_blocks()));
+    let _ = studio.update(Msg::Product(Product::Validator));
+    (studio.width, studio.height) = (1600.0, 1000.0);
+    // asked for with the right pane hidden: the pane comes with it, wide enough to read
+    studio.prefs.right = false;
+    let _ = studio.update(Msg::App(Message::Collab(Event::Beside(Some(Tab::Clashes)))));
+    assert_eq!(studio.app.collab.tab, Tab::Checks);
+    assert!(studio.prefs.right && studio.right_width() >= 340.0);
+    const CLOSE: &str = "No longer show at the right";
+    let found = accessibility(&studio);
+    let at = found.nodes.iter().find(|f| f.node.name == CLOSE).unwrap_or_else(|| panic!("{:?}", found.summary())).bounds;
+    assert!(at.x > 1600.0 - studio.right_width() && at.y < 500.0, "above the properties: {at:?}");
+    // in another product the pane has the properties alone, and back here it is there again, with
+    // the part the panel was left on
+    let _ = studio.update(Msg::App(Message::Collab(Event::Tab(Tab::Colours))));
+    let _ = studio.update(Msg::Product(Product::Collaborator));
+    assert!(accessibility(&studio).nodes.iter().all(|f| f.node.name != CLOSE));
+    let _ = studio.update(Msg::Product(Product::Validator));
+    assert_eq!((studio.app.collab.tab, studio.app.collab.beside), (Tab::Colours, Some(Tab::Clashes)));
 }
 
 #[test]

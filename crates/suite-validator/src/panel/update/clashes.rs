@@ -35,6 +35,20 @@ pub(super) impl App {
                     clash.note = note.clone();
                 }
             }
+            Event::ClashComment(on, typed) => self.collab.clash_comment = Some((on, typed)),
+            Event::AddClashComment(on) => {
+                let typed = self.collab.clash_comment.take_if(|(at, _)| *at == on).map(|(_, text)| text).unwrap_or_default();
+                if typed.trim().is_empty() {
+                    return Task::none();
+                }
+                // of a group each clash has it: it stays with them when they are grouped otherwise
+                let said = crate::collab::rules::ClashComment { id: bim_bcf::issues::new_guid(), author: self.collab.author.clone(), date: bim_bcf::issues::now(), text: typed.trim().to_string() };
+                for (k, clash) in self.collab.clashes.iter_mut().enumerate() {
+                    if match on { ClashPart::One(at) => k == at, ClashPart::Group(g) => clash.group == g } {
+                        clash.comments.push(said.clone());
+                    }
+                }
+            }
             Event::ShowAccepted(on) => self.collab.show_accepted = on,
             // a clash picked: the box around its two whole elements, the camera on the clash
             Event::SectionAround => match self.collab.clash.and_then(|k| self.collab.clashes.get(k).cloned()) {
@@ -132,7 +146,11 @@ pub(super) impl App {
                     self.collab_take_clashes(&mut rows);
                     self.group_rows(&mut rows, self.collab.grouping);
                     self.collab.clashes = rows;
+                    self.collab.clash_comment = None;
                     self.collab.open_group = None;
+                    if !self.collab.cancel.load(Ordering::Relaxed) {
+                        self.collab_daily(false, true);
+                    }
                     if !self.collab.clashes.is_empty() && !self.collab.cancel.load(Ordering::Relaxed) {
                         return self.collab_handle(Event::PickClash(0));
                     }
@@ -231,7 +249,7 @@ pub(super) impl App {
                 let (aside, mut shown): (Vec<ClashRow>, Vec<ClashRow>) = all.into_iter().partition(|c| left.contains(&c.a) || left.contains(&c.b));
                 self.group_rows(&mut shown, self.collab.grouping);
                 (self.collab.clashes, self.collab.clashes_aside) = (shown, aside);
-                (self.collab.clash, self.collab.open_group) = (None, None);
+                (self.collab.clash, self.collab.open_group, self.collab.clash_comment) = (None, None, None);
                 (self.collab.clash_page, self.collab.clash_group_page) = (0, 0);
                 self.refresh_overlay();
             }
@@ -276,6 +294,7 @@ pub(super) impl App {
                     self.collab.clashes = rows;
                     self.collab.clash = None;
                     self.collab.open_group = None;
+                    self.collab.clash_comment = None;
                 }
             }
             Event::GroupBy(choice) => {
@@ -285,6 +304,7 @@ pub(super) impl App {
                 self.collab.clashes = rows;
                 self.collab.clash = None;
                 self.collab.open_group = None;
+                self.collab.clash_comment = None;
                 self.refresh_overlay();
             }
             Event::PickGroup(g) => {

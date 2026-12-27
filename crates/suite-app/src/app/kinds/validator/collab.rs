@@ -15,6 +15,7 @@ use crate::app::kinds::validator::state::user_file;
 use crate::app::kinds::validator::state::share_file;
 use crate::app::kinds::validator::state::house_file;
 use crate::app::kinds::validator::state::server_file;
+use crate::app::kinds::validator::layout::{layout_file, Layout};
 use crate::app::kinds::validator::rules::RuleSet;
 use bim_bcf::issues::Issues;
 use openaec_ui::design::widgets::Tone;
@@ -113,6 +114,8 @@ pub struct State {
     pub open_spec: Option<(usize, usize)>,
     pub clashes: Vec<ClashRow>,
     pub clash: Option<usize>,
+    /// The comment being typed, and the clash or the group it is on.
+    pub clash_comment: Option<(crate::app::kinds::validator::state::ClashPart, String)>,
     /// How the clashes are grouped, and the group opened in the list.
     pub grouping: Grouping,
     /// The property of the first element of a clash that clashes are grouped by, when `grouping`
@@ -174,6 +177,11 @@ pub struct State {
     pub share_removed: Vec<String>,
     pub share_known: HashMap<String, String>,
     pub share_seen: u64,
+    /// Whether that folder keeps a summary of each day, the last one (its day and its text), and
+    /// whether that is folded open; as they were at the last sync or run.
+    pub daily: bool,
+    pub daily_last: Option<(String, String)>,
+    pub daily_open: bool,
     /// The house the reports are in the style of, and only the issues given to the person shown.
     pub house: crate::export::report::House,
     pub only_mine: bool,
@@ -240,6 +248,14 @@ pub struct State {
     pub finding_group: Option<(Option<String>, String)>,
     /// How high the list of models over the tabs was dragged; none: as many rows as it needs.
     pub models_height: Option<f32>,
+    /// The part shown in the right pane beside the one in the panel, how high it was dragged, and
+    /// whether that pane is there to show it (the window says so).
+    pub beside: Option<Tab>,
+    pub beside_height: Option<f32>,
+    pub beside_seen: bool,
+    /// The layout as it was last kept, and the file it is kept in.
+    pub layout_kept: Layout,
+    pub layout_path: Option<PathBuf>,
     pub finding_page: usize,
     pub clash_cut: Option<crate::section::SectionBox>,
     pub clashing: bool,
@@ -318,7 +334,7 @@ impl Default for State {
         // who you are, as you set it, else the name you log in with
         let kept = user_file().and_then(|f| std::fs::read_to_string(f).ok()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
         let author = kept.unwrap_or_else(|| std::env::var("USERNAME").or_else(|_| std::env::var("USER")).unwrap_or_else(|_| "user".into()));
-        State {
+        let mut state = State {
             packages: Default::default(),
             pictures: HashMap::new(),
             tab: Tab::default(),
@@ -354,6 +370,7 @@ impl Default for State {
             open_spec: None,
             clashes: Vec::new(),
             clash: None,
+            clash_comment: None,
             grouping: Grouping::default(),
             group_property: String::new(),
             clash_sets: Vec::new(),
@@ -394,6 +411,9 @@ impl Default for State {
             share_removed: Vec::new(),
             share_known: HashMap::new(),
             share_seen: 0,
+            daily: false,
+            daily_last: None,
+            daily_open: false,
             house: house_file().and_then(|f| std::fs::read(f).ok()).and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default(),
             only_mine: false,
             setup_open: false,
@@ -427,6 +447,11 @@ impl Default for State {
             show_check_settings: true,
             finding_group: None,
             models_height: None,
+            beside: None,
+            beside_height: None,
+            beside_seen: false,
+            layout_kept: Default::default(),
+            layout_path: layout_file(),
             finding_page: 0,
             clash_cut: None,
             clashing: false,
@@ -468,6 +493,11 @@ impl Default for State {
             bsdd_classes: None,
             bsdd_properties: HashMap::new(),
             bsdd_asking: Default::default(),
+        };
+        if let Some(path) = &state.layout_path {
+            let kept = Layout::load(path);
+            state.lay_out(kept);
         }
+        state
     }
 }

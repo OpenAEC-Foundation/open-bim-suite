@@ -6,6 +6,8 @@ pub use crate::app::kinds::validator::state::OnClick;
 
 pub use crate::app::kinds::validator::state::Decision;
 
+pub use crate::app::kinds::validator::state::ClashPart;
+
 pub use crate::app::kinds::validator::state::Comparison;
 
 /// The elements of two versions that are the same though their GlobalId is not, as when a tool

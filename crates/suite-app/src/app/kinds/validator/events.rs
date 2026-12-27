@@ -59,6 +59,9 @@ pub enum Event {
     /// Who all the clashes of a group (by its number) are for, and what is said of the group: each clash of it takes it.
     GroupFor(usize, Choice),
     GroupNote(usize, String),
+    /// A comment on a clash or a group being typed, and it posted.
+    ClashComment(crate::app::kinds::validator::state::ClashPart, String),
+    AddClashComment(crate::app::kinds::validator::state::ClashPart),
     ShowAccepted(bool),
     /// A section box around what is selected.
     SectionAround,
@@ -203,6 +206,10 @@ pub enum Event {
     ShareFolderIs(Option<PathBuf>),
     Unshare,
     Sync,
+    /// Whether the shared folder keeps a summary of each day, and whether the last one is read
+    /// here.
+    Daily(bool),
+    DailyOpen(bool),
     /// Whether the issues are written as BCF 3.0 (else 2.1).
     Bcf3(bool),
     /// Who the next BCF file goes to, as typed.
@@ -281,6 +288,14 @@ pub enum Event {
     MatrixColumnSize(usize, f32),
     /// How high the list of models is, dragged; none: as many rows as it needs.
     ModelsHeight(Option<f32>),
+    /// A part of the panel shown in the right pane, beside the one in the panel; or none.
+    Beside(Option<crate::app::kinds::validator::state::Tab>),
+    /// How high that part is; none: as it is at first.
+    BesideHeight(Option<f32>),
+    /// An edge that was dragged is let go: the layout is kept as it is now.
+    LayoutKept,
+    /// The panel laid out as at first: nothing beside it, no height dragged.
+    LayoutReset,
     /// The width of the picked column, as typed.
     MatrixColumnWidth(String),
     MatrixAmount(String),

@@ -108,11 +108,22 @@ pub(super) impl App {
             }
             Event::Unshare => {
                 self.collab.share_folder = None;
+                self.collab_daily_look();
                 if let Some(file) = share_file() {
                     let _ = std::fs::remove_file(file);
                 }
             }
             Event::Sync => self.collab_sync(true),
+            Event::Daily(on) => {
+                let Some(folder) = self.collab.share_folder.clone() else { return Task::none() };
+                if let Err(e) = crate::collab::daily::want(&folder, on) {
+                    self.collab_note(Tone::Error, format!("{}: {e}", l.text("Delen lukt niet", "Sharing failed")));
+                }
+                self.collab_daily_look();
+                // what was checked already today is in it at once
+                self.collab_daily(true, self.collab.clash_ran.is_some());
+            }
+            Event::DailyOpen(open) => self.collab.daily_open = open,
             other => debug_assert!(false, "{other:?} is of another group"),
         }
         Task::none()

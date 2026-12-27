@@ -267,7 +267,7 @@ pub use crate::app::kinds::validator::rules::RuleView;
 
 pub use crate::app::kinds::validator::rules::{Amount, Takeoff};
 
-pub use crate::app::kinds::validator::rules::ClashMemo;
+pub use crate::app::kinds::validator::rules::{ClashComment, ClashMemo};
 
 pub use crate::app::kinds::validator::rules::ClashRun;
 

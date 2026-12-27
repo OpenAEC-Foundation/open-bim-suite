@@ -234,6 +234,7 @@ impl App {
         let base = &self.modeller.base;
         base.library.as_deref() != Some(&self.library) || base.standard.as_deref() != Some(&self.standard) || base.house.as_deref() != Some(&self.house) || !base.annotations.as_deref().is_some_and(|a| self.document.annotations_are(a)) || !base.sheets.as_deref().is_some_and(|s| self.document.sheets_are(s))
             || (self.fm.touched && *base.fm.0 != self.fm.register)
+            || (self.placing && base.places.as_deref() != Some(&self.places()))
     }
 
     /// The id of a type that follows the general library but is not as the general library has it
@@ -297,6 +298,7 @@ impl App {
             if self.document.levels() != self.modeller.base.levels.as_slice() {
                 self.modeller.base.levels = Arc::new(self.document.levels().to_vec());
             }
+            self.placing = false;
             return;
         }
         self.modeller.touched = false;
@@ -311,6 +313,7 @@ impl App {
         let now = self.modelled_step_of(model);
         let before = std::mem::replace(&mut self.modeller.base, now);
         self.fm.touched = false;
+        self.placing = false;
         // typing on in the field the last step was typed in is that step: what is kept to go
         // back to is the project before its first keystroke
         if typing.is_some() && typing == self.last_typing {
@@ -356,6 +359,7 @@ impl App {
             options: if self.modeller.options == *self.modeller.base.options { self.modeller.base.options.clone() } else { Arc::new(self.modeller.options.clone()) },
             drawing_sets: self.modeller.drawing_sets_there.clone(),
             fm: if self.fm.touched && *base.fm.0 != self.fm.register { crate::app::kinds::fm::KeptRegister(Arc::new(self.fm.register.clone())) } else { base.fm.clone() },
+            places: if self.placing { Some(Arc::new(self.places())) } else { base.places.clone() },
         }
     }
 
@@ -421,6 +425,7 @@ impl App {
         self.modeller.history.clear();
         self.modeller.touched = false;
         self.fm.touched = false;
+        self.placing = false;
         self.modeller.saved = Some(self.modeller.base.clone());
     }
 
@@ -436,6 +441,7 @@ impl App {
     pub(crate) fn settle_opened(&mut self) {
         self.modeller.base = self.modelled_step();
         self.fm.touched = false;
+        self.placing = false;
         self.modeller.saved = Some(self.modeller.base.clone());
     }
 
@@ -496,7 +502,15 @@ impl App {
     /// A project never saved, opened or made new has them when it holds anything modelled.
     pub fn unsaved(&self) -> bool {
         match &self.modeller.saved {
-            Some(saved) => *saved != self.modelled_step(),
+            Some(saved) => {
+                let mut now = self.modelled_step();
+                // where the models stand is kept in a project file only: with none, a model moved
+                // to look at it is nothing to save
+                if !matches!(self.save_target, Some(crate::app::SaveTarget::Project(_))) {
+                    now.places = saved.places.clone();
+                }
+                *saved != now
+            }
             None => !self.modeller.model.is_empty() || !self.modeller.taken.is_empty() || !self.modeller.mesh_changes.is_empty(),
         }
     }
@@ -663,6 +677,9 @@ impl App {
             }
         }
         self.show_file_edits(step.taken.clone(), step.mesh_changes.clone());
+        // where the models stood, when this step is about that
+        let stood = step.places.clone().filter(|then| self.modeller.base.places.as_ref() != Some(then));
+        let moved = stood.is_some_and(|then| self.take_places(&then));
         self.modeller.base = step;
         self.modeller.rebar_edit = None;
         self.modeller.edit = None;
@@ -681,6 +698,11 @@ impl App {
         if self.modeller.shown.is_some() || !self.modeller.model.is_empty() {
             self.show_modelled();
         } else {
+            if moved {
+                let tab = self.side_tab;
+                self.replace_models();
+                self.side_tab = tab;
+            }
             self.list_own_schedules();
         }
         // what follows the model by itself (the dimensions of a drawing, the labels of a plan) was
@@ -706,6 +728,7 @@ impl App {
             }
         }
         self.fm.touched = false;
+        self.placing = false;
     }
 
     /// Takes back the last step.

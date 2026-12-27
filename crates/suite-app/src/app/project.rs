@@ -58,6 +58,7 @@ impl App {
         self.fm.register = Default::default();
         self.fm.touched = true;
         self.fm.shown = None;
+        self.models_base.clear();
         #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
         { self.collab.packages = Default::default(); }
         // a point marked to orbit about belonged to the model before
@@ -113,6 +114,8 @@ impl App {
     fn place_added(&mut self) {
         match (self.placing_added.pop_front().flatten(), self.models.last_mut()) {
             (Some((moved, turned)), Some(added)) => (added.placed.moved, added.placed.turned) = (moved, turned),
+            // by the base of the project, once the scene says where its file lies (`place_new`)
+            (_, Some(added)) if !self.models_base.is_empty() && self.project_opening.is_none() => added.placed.by_project = true,
             _ => self.align_added(),
         }
         if self.hiding_added.pop_front() == Some(true) {
@@ -156,12 +159,16 @@ impl App {
         let restoring = self.project_opening.is_some() && !self.unsaved();
         self.place_opening();
         let sources: Vec<_> = self.models.iter().map(|entry| entry.model.clone()).collect();
-        let moves: Vec<glam::DVec3> = self.models.iter().map(|entry| entry.placed.moved).collect();
-        let turns: Vec<f64> = self.models.iter().map(|entry| entry.placed.turned).collect();
+        let places = |app: &App| -> (Vec<glam::DVec3>, Vec<f64>) { app.models.iter().map(|entry| (entry.placed.moved, entry.placed.turned)).unzip() };
+        let (moves, turns) = places(self);
         // around a page that switches its models on one by one, the view stays where it looks: a
         // model that is added (or read ahead, switched off) does not send it back to the whole
         let looks = (self.models_apart && self.model.is_some()).then_some(self.camera);
-        let scene = self.compose_files(&sources, &moves, &turns);
+        let mut scene = self.compose_files(&sources, &moves, &turns);
+        if self.place_new(&scene) {
+            let (moves, turns) = places(self);
+            scene = self.compose_files(&sources, &moves, &turns);
+        }
         self.set_scene(Arc::new(scene));
         self.restore_model_visibility();
         if let Some(camera) = looks {
@@ -496,6 +503,7 @@ impl App {
         let Some((from, to)) = line else { return };
         // the scene's frame: the points are in the view's, which may be turned up
         let by = self.model_matrix().inverse().transform_vector3(to - from).as_dvec3();
+        self.note_placing();
         let Some(entry) = self.models.get_mut(i) else { return };
         entry.placed.base.clear();
         entry.placed.moved += by;
@@ -539,6 +547,7 @@ impl App {
         let pivot = model.origins.get(first_origin).map_or(glam::DVec3::ZERO, |o| o.shift);
         let (moved, turned) = origin::aligned_by_pairs(entry.placed.moved, entry.placed.turned, pivot, [scene(first.0), scene(second.0)], [scene(first.1), scene(second.1)])
             .ok_or("The two points of a pair lie on top of each other in plan: pick points further apart")?;
+        self.note_placing();
         let Some(entry) = self.models.get_mut(i) else { return Err(format!("no model {i}")) };
         entry.placed.base.clear();
         entry.placed.moved = moved;

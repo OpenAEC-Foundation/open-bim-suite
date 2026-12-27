@@ -54,6 +54,10 @@ pub struct Project {
     pub classes: Classes,
     /// The files, in the order they were opened.
     pub models: Vec<Source>,
+    /// The coordinate base every file is placed by, also one that is added later; none: as they
+    /// were loaded or moved.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub base: String,
     /// How the 3D view looks at them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub camera: Option<View>,
@@ -309,6 +313,7 @@ impl App {
             fm: self.fm.register.clone(),
             classes: self.project_classes(),
             models,
+            base: self.models_base.clone(),
             camera: Some(View { target: c.target.to_array(), distance: c.distance, yaw: c.yaw, pitch: c.pitch, fov_y: c.fov_y, ortho: c.ortho }),
             plane: self.plane.map(|p| (p.normal.to_array(), p.offset)),
             cards: self.ifc.board.saved(),
@@ -460,6 +465,11 @@ impl App {
         }
         crate::export::write_file(path, replace, |out| out.write_all(text.as_bytes())).map_err(|e| format!("{}: {e}", path.display()))?;
         self.save_target = Some(crate::app::SaveTarget::Project(path.to_path_buf()));
+        // what the project file holds is saved now; elements changed in a model are not in it
+        let now = self.modelled_step();
+        if let Some(saved) = &mut self.modeller.saved {
+            (saved.places, saved.fm) = (now.places, now.fm);
+        }
         Ok(project.models.len())
     }
 
@@ -588,6 +598,7 @@ impl App {
     pub fn settle_project(&mut self) {
         let Some(Opening { project, folder, missing }) = self.project_opening.take() else { return };
         let moved = self.place_project(&project, &folder);
+        self.models_base = project.base;
         self.work_packages = project.work_packages;
         self.work_packages.map_sources(|path| resolved(&folder, &path.to_string_lossy()));
         self.settle_register(project.fm);
@@ -728,6 +739,7 @@ mod tests {
                 Source { path: "models/architect.ifc".into(), visible: true, moved: [0.0; 3], zero: [0.0; 3], turned: 0.0, discipline: String::new(), party: String::new(), pattern: String::new(), base: String::new(), metadata: Default::default() },
                 Source { path: "../structure/frame.rvt".into(), visible: false, moved: [12.5, -3.0, 0.25], zero: [1.0, 2.0, 3.0], turned: 12.5, discipline: "Structure".into(), party: "Engineer BV".into(), pattern: "frame*.rvt".into(), base: "site".into(), metadata: Default::default() },
             ],
+            base: "map".into(),
             camera: Some(View { target: [1.0, 2.0, 3.0], distance: 40.0, yaw: 0.5, pitch: 0.3, fov_y: 0.8, ortho: true }),
             plane: Some(([0.0, 0.0, 1.0], 2.5)),
             cards: vec![crate::app::common::ifc_cards::Saved { path: "#4".into(), at: [10.0, -20.5], folded: true, pinned: false }],

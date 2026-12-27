@@ -66,6 +66,7 @@ impl Studio {
         #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
         {
             self.app.collab.language = self.l();
+            self.app.collab.beside_seen = self.product() == Product::Validator && self.prefs.right && !self.compact();
             self.app.collab.refresh();
             self.app.collab_refresh_sides();
         }
@@ -83,6 +84,12 @@ impl Studio {
         // issues made of checks or clashes are worked through in the Collaborator: it opens on them
         #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
         let making_issues = matches!(message, Msg::App(Message::Collab(crate::app::collab::Event::IssuesFromChecks | crate::app::collab::Event::IssuesFromClashes)));
+        #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+        if matches!(message, Msg::App(Message::Collab(crate::app::collab::Event::Beside(Some(_))))) && !self.prefs.right {
+            // it shows in the right pane, which was hidden
+            self.prefs.right = true;
+            self.save_prefs();
+        }
         let task = self.handle(message);
         #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
         if making_issues && self.app.collab.tab == crate::app::kinds::validator::state::Tab::Issues {
@@ -309,7 +316,7 @@ impl Studio {
             Msg::SplitterPress(side) => {
                 let width = match side {
                     Side::Left => self.prefs.left_width,
-                    Side::Right => self.prefs.right_width,
+                    Side::Right => self.right_width(),
                 };
                 self.drag = Some((side, None, width));
             }

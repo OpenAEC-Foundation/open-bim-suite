@@ -34,6 +34,20 @@ fn tick<'a>(look: Look, name: String, on: bool, event: Event) -> iced::widget::R
     .width(Length::Fill)
 }
 
+/// What was said of the clashes `rows`, the first first: each comment once, with on how many of
+/// them it is.
+fn said_of<'r>(rows: &[&'r ClashRow]) -> Vec<(&'r crate::collab::rules::ClashComment, usize)> {
+    let mut said: Vec<(&crate::collab::rules::ClashComment, usize)> = Vec::new();
+    for comment in rows.iter().flat_map(|r| &r.comments) {
+        match said.iter_mut().find(|(c, _)| c.id == comment.id) {
+            Some((_, n)) => *n += 1,
+            None => said.push((comment, 1)),
+        }
+    }
+    said.sort_by(|x, y| x.0.date.cmp(&y.0.date));
+    said
+}
+
 /// Scrolls the list of clashes to the one picked, when it is not in view.
 pub(super) fn show_picked() -> Task<Message> {
     #[derive(Default)]
@@ -736,6 +750,8 @@ pub impl App {
             facts.push(if words.is_some() { main } else { aside });
             facts.extend((single.is_none() && undecided < rows.len()).then(|| format!("{undecided} {}", l.text("open", "open"))));
             facts.extend((priority == crate::clash_words::Priority::High && undecided > 0).then(|| l.text("eerst oplossen", "solve first").to_string()));
+            let said = said_of(&rows).len();
+            facts.extend((said > 0).then(|| format!("{said} {}", if said == 1 { l.text("reactie", "comment") } else { l.text("reacties", "comments") })));
             facts.retain(|f| !f.is_empty());
             let ink = if open { c.accent_text } else { c.text };
             let line = row![
@@ -795,6 +811,7 @@ pub impl App {
                 ]
                 .spacing(6)
                 .align_y(Alignment::Center),
+                self.clash_comments(look, l, ClashPart::Group(g), &rows),
             ]
             .spacing(6);
             let mut inside = column![].spacing(6);
@@ -894,6 +911,7 @@ pub impl App {
                 .spacing(6)
                 .align_y(Alignment::Center),
             )
+            .push(self.clash_comments(look, l, ClashPart::One(k), &[clash]))
             .spacing(6);
         container(card)
             .id(Id::new(PICKED))
@@ -901,6 +919,33 @@ pub impl App {
             .width(Length::Fill)
             .style(move |_| container::Style { background: Some(iced::Background::Color(c.panel)), border: iced::Border { color: c.accent, width: 1.0, radius: 5.0.into() }, ..Default::default() })
             .into()
+    }
+
+    /// What was said of the clashes `rows`, by whom and when, and the field to say something of
+    /// all of them. What is not on each of them says on how many.
+    fn clash_comments<'a>(&'a self, look: Look, l: Language, on: ClashPart, rows: &[&ClashRow]) -> Element<'a, Message> {
+        let mut out = column![].spacing(4);
+        for (said, n) in said_of(rows) {
+            let mut head = format!("{} · {}", said.author, said.date.get(..10).unwrap_or(&said.date));
+            if n < rows.len() {
+                head += &format!(" · {n}/{}", rows.len());
+            }
+            out = out.push(column![w::secondary(look, head), w::body(look, said.text.clone()).wrapping(ANYWHERE)].spacing(1));
+        }
+        let typed = self.collab.clash_comment.as_ref().filter(|(at, _)| *at == on).map_or("", |(_, text)| text.as_str());
+        let what = match on {
+            ClashPart::One(_) => l.text("Reactie op de clash", "Comment on the clash"),
+            ClashPart::Group(_) => l.text("Reactie op de groep", "Comment on the group"),
+        };
+        out.push(
+            row![
+                container(w::text_field(look, what, typed, Some(move |t: String| go(Event::ClashComment(on, t))), D::Compact, None)).width(Length::Fill),
+                w::button(look, l.text("Plaatsen", "Post"), K::Secondary, D::Compact, None, (!typed.trim().is_empty()).then(|| go(Event::AddClashComment(on)))),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center),
+        )
+        .into()
     }
 
     /// The runs so far of the rule sets shown: the last one with its models, how many clashes

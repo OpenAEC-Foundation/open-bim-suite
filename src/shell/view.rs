@@ -458,7 +458,7 @@ impl Studio {
                 connection(),
                 (l.text("Wapening", "Reinforcement"), vec![large("model.rebar"), large("model.rebar-area"), other("rebar.more", &["model.rebar-stirrups", "model.rebar-extra", "model.rebar-hairpins", "model.rebar-hairpin-area", "model.rebar-cover"])]),
                 // what the building is set out on: its grid lines and its levels
-                (l.text("Referenties", "Datums"), vec![large("project.grid"), large("project.level"), other("datums.more", &["grid.select-all", "grid.lock", "project.trace"])]),
+                (l.text("Referenties", "Datums"), vec![large("project.grid"), large("project.level"), other("datums.more", &["grid.select-all", "grid.lock", "project.zero-cube", "project.trace"])]),
                 (l.text("Nummering", "Numbering"), vec![large("model.number")]),
                 modify(true),
             ],
@@ -492,7 +492,7 @@ impl Studio {
             // what the model is drawn on and in: its levels, its views and sheets, its types
             RibbonPage::Project => vec![
                 (l.text("Niveaus", "Levels"), vec![large("project.level"), large("project.trace")]),
-                (l.text("Stramien", "Grid"), vec![large("project.grid"), smalls(&["grid.select-all", "grid.lock"])]),
+                (l.text("Stramien", "Grid"), vec![large("project.grid"), smalls(&["grid.select-all", "grid.lock", "project.zero-cube"])]),
                 (l.text("Weergaven", "Views"), vec![large("project.floor-plan"), smalls(&["project.structural-plan", "project.pile-plan", "project.ceiling-plan"]), smalls(&["annotate.section", "project.isometric", "project.empty-view"]), smalls(&["annotate.camera", "project.dependent-view", "project.lap-table"])]),
                 (l.text("Tekenbladen", "Sheets"), vec![large("project.sheet"), large("project.register"), smalls(&["project.booklet", "project.booklet-pdf", "sheets.export"])]),
                 (l.text("Bibliotheek", "Library"), vec![large("project.library")]),
@@ -1106,7 +1106,7 @@ impl Studio {
             let actions = vec![w::with_tooltip(look, w::icon_button(look, small("panel.right"), 20.0, true, hide, Some(Msg::ToggleRight)), hide, Some(self.command("view.right").shortcut_label().unwrap_or("")))];
             body = body
                 .push(ch::splitter(look, dragging(Side::Right), Msg::SplitterPress(Side::Right)))
-                .push(w::panel(look, l.text("Eigenschappen", "Properties"), self.prefs.right_width, actions, self.right_body(look)));
+                .push(w::panel(look, l.text("Eigenschappen", "Properties"), self.right_width(), actions, self.right_body(look)));
         }
         body.into()
     }
@@ -1160,6 +1160,17 @@ impl Studio {
         // drawing standard
         if self.product() == Product::Library {
             return Self::pane(app.library_side(p, l));
+        }
+        // the Validator: another part of its panel above the properties, when one is asked for
+        #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+        if self.product() == Product::Validator {
+            if let Some(beside) = app.collab_beside(look, l, self.height) {
+                return column![
+                    container(beside.map(Msg::App)).padding(iced::Padding { top: 4.0, right: 8.0, bottom: 0.0, left: 8.0 }),
+                    container(Self::pane(app.properties_body_for(p, l, geo, sketching))).height(Length::Fill),
+                ]
+                .into();
+            }
         }
         // Pointcloud: editing the points and the scanner stations above the properties
         #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]

@@ -50,7 +50,9 @@ pub impl App {
         if let Event::Package(action) = event {
             return self.package_action(action);
         }
-        let looked = matches!(event, Event::Tab(Tab::Issues | Tab::Clashes));
+        let looked = matches!(event, Event::Tab(Tab::Issues | Tab::Clashes) | Event::Beside(Some(Tab::Issues | Tab::Clashes)));
+        let (was, chosen) = (self.collab.tab, matches!(event, Event::Tab(_)));
+        let dragged = matches!(event, Event::ModelsHeight(Some(_)) | Event::BesideHeight(Some(_)));
         self.collab.refresh();
         if let Event::ClashAmount(k, typed) = &event {
             if let Some(kept) = self.collab.amounts.get_mut(*k) {
@@ -71,6 +73,22 @@ pub impl App {
             self.collab.matrix_amount = typed.clone();
         }
         let task = self.collab_handle(event);
+        // the part that shows beside the panel: chosen for the panel the two change places; gone
+        // to by itself (the clashes a run found) it is in view already, and the panel stays
+        if self.collab.tab != was && self.collab.beside == Some(self.collab.tab) {
+            if chosen {
+                // (the issues are chosen in the Collaborator: what the Validator shows stays)
+                if crate::app::kinds::validator::layout::PARTS.contains(&self.collab.tab) {
+                    self.collab.beside = super::view::BESIDE.contains(&was).then_some(was);
+                }
+            } else if self.collab.beside_seen {
+                self.collab.tab = was;
+            }
+        }
+        // (kept when an edge is let go, not at every step of the drag)
+        if !dragged {
+            self.collab.keep_layout();
+        }
         self.collab.refresh();
         self.collab_refresh_sides();
         self.inform_refresh();
@@ -215,6 +233,10 @@ pub impl App {
             Event::Classes(e) => return self.classify_handle(e),
             Event::Cloud(e) => return self.cloud_handle(e),
             Event::ModelsHeight(height) => self.collab.models_height = height.filter(|h| h.is_finite()).map(|h| h.max(super::grip::LEAST_HEIGHT)),
+            Event::Beside(part) => self.collab.beside = part.filter(|t| *t != self.collab.tab),
+            Event::BesideHeight(height) => self.collab.beside_height = height.filter(|h| h.is_finite()).map(|h| h.max(super::grip::LEAST_BESIDE)),
+            Event::LayoutKept => {}
+            Event::LayoutReset => (self.collab.beside, self.collab.beside_height, self.collab.models_height) = (None, None, None),
             Event::Open(..) | Event::Opened(..) | Event::SaveIssues | Event::SaveIssuesTo(..) | Event::SaveSelection
                 | Event::SaveSelectionTo(..) | Event::Bcf3(..) | Event::Party(..) | Event::SendOpen(..) | Event::Send
                 | Event::SendTo(..) | Event::SaveRules | Event::SaveRulesTo(..) | Event::ExportIssues
@@ -240,7 +262,7 @@ pub impl App {
                 | Event::BsddProperties(..) | Event::RemoveInfoRule(..) | Event::InfoRuleOn(..)
                 | Event::InfoRuleField(..) => return self.on_info_rules(event),
             Event::Decide(..) | Event::ClashFor(..) | Event::ClashNote(..) | Event::GroupFor(..)
-                | Event::GroupNote(..) | Event::ShowAccepted(..) | Event::SectionAround | Event::Step(..)
+                | Event::GroupNote(..) | Event::ClashComment(..) | Event::AddClashComment(..) | Event::ShowAccepted(..) | Event::SectionAround | Event::Step(..)
                 | Event::ClashSelection | Event::Clash | Event::Clashed(..) | Event::PickClash(..)
                 | Event::IssueFromClash(..) | Event::IssuesFromClashes | Event::ClashModel(..) | Event::OpenTest(..)
                 | Event::ResultsClashSet(..) | Event::ClashPage(..) | Event::ClashGroupPage(..) | Event::ShowRuns(..)
@@ -262,7 +284,8 @@ pub impl App {
                 | Event::MatrixColumnWidth(..) | Event::MatrixBetween(..) => return self.on_matrix(event),
             Event::Setup(..) | Event::Server(..) | Event::ServerConnect | Event::ServerSaid(..)
                 | Event::ServerProject(..) | Event::ServerSync | Event::ServerSynced(..) | Event::ServerOff
-                | Event::ShareFolder | Event::ShareFolderIs(..) | Event::Unshare | Event::Sync => return self.on_server(event),
+                | Event::ShareFolder | Event::ShareFolderIs(..) | Event::Unshare | Event::Sync
+                | Event::Daily(..) | Event::DailyOpen(..) => return self.on_server(event),
         }
         Task::none()
     }

@@ -44,7 +44,7 @@ pub(crate) fn blocks(boxes: &[(u64, [f32; 3], [f32; 3])]) -> Model {
 }
 
 fn row(rule: &str, a: u64, b: u64, at: [f32; 3]) -> ClashRow {
-    ClashRow { rule: rule.into(), a, b, a_name: format!("E{a}"), b_name: format!("E{b}"), kind: Kind::Crossing, at, distance: 0.01, decision: Decision::Open, group: 0, copy: false, key: String::new(), assigned: String::new(), note: String::new(), fresh: false, reach: Reach::Partly, nearest: None, severity: Default::default() }
+    ClashRow { rule: rule.into(), a, b, a_name: format!("E{a}"), b_name: format!("E{b}"), kind: Kind::Crossing, at, distance: 0.01, decision: Decision::Open, group: 0, copy: false, key: String::new(), assigned: String::new(), note: String::new(), comments: Vec::new(), fresh: false, reach: Reach::Partly, nearest: None, severity: Default::default() }
 }
 
 #[test]
@@ -153,6 +153,46 @@ fn the_summary_of_a_check_is_set_against_the_check_before_in_the_app_and_from_a_
     app.collab.language = Language::Dutch;
     let nl = summary(&mut app, "dutch.txt");
     assert!(nl.starts_with("Samenvatting controle ") && nl.contains(" regels, "), "{nl}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_shared_folder_gets_a_summary_of_the_day_when_the_project_wants_one() {
+    let dir = std::env::temp_dir().join(format!("o3v-daily-summary-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test-models/ifc-wall-opening.ifc");
+    let mut app = App::default();
+    app.set_model(Arc::new(crate::loaders::load(&file).unwrap()));
+    let _ = app.collab_update(Event::ShareFolderIs(Some(dir.clone())));
+    let check = |app: &mut App| app.collab_command("collab_check", &serde_json::json!({})).map(|_| ());
+    check(&mut app).unwrap();
+    assert!(!dir.join("summaries").exists() && !app.collab.daily, "nobody asked for one");
+    // asked for: what was checked already is in it, and a clash run after it comes with it
+    let _ = app.collab_update(Event::Daily(true));
+    assert!(app.collab.daily);
+    let _ = app.collab_update(Event::Clashed(app.collab.run, vec![row("t", 1, 2, [0.0; 3])]));
+    let (day, text) = app.collab.daily_last.clone().unwrap();
+    assert_eq!(text, std::fs::read_to_string(dir.join("summaries").join(format!("{day}.txt"))).unwrap());
+    assert!(text.starts_with(&format!("Check summary {day}")) && text.contains("ifc-wall-opening.ifc: ") && text.contains("Clashes: 1 open"), "{text}");
+    // who shares the folder has the setting and the summary, and can read it in the panel
+    let mut other = App::default();
+    other.set_model(Arc::new(two_blocks()));
+    let _ = other.collab_update(Event::ShareFolderIs(Some(dir.clone())));
+    assert!(other.collab.daily);
+    assert_eq!(other.collab.daily_last.as_ref().map(|(_, text)| text.as_str()), Some(text.as_str()));
+    let _ = other.collab_update(Event::Tab(Tab::Issues));
+    let _ = other.collab_update(Event::DailyOpen(true));
+    let look = openaec_ui::design::Look::new(Default::default(), openaec_ui::design::WorkspaceSetting::Theme, openaec_ui::design::StatusbarSetting::Theme);
+    assert!(crate::app::test_ui_of(iced::Size::new(400.0, 1600.0), other.collab_body(look, Language::English)).find(text.as_str()).is_ok());
+    // nobody wants it any more: a check leaves it as it was
+    let _ = other.collab_update(Event::Daily(false));
+    std::fs::remove_file(dir.join("summaries").join(format!("{day}.txt"))).unwrap();
+    check(&mut app).unwrap();
+    assert!(!dir.join("summaries").join(format!("{day}.txt")).exists());
+    // the folder let go: nothing of it stays on the panel
+    let _ = other.collab_update(Event::Unshare);
+    assert!(!other.collab.daily && other.collab.daily_last.is_none());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -650,6 +690,73 @@ fn the_list_of_models_to_tick_scrolls_and_its_edge_is_dragged_and_let_back() {
 }
 
 #[test]
+fn a_part_shows_beside_the_panel_and_the_layout_is_there_again_the_next_time() {
+    use crate::app::kinds::validator::layout::Layout;
+    let file = std::env::temp_dir().join(format!("o3v-layout-{}.json", std::process::id()));
+    let _ = std::fs::remove_file(&file);
+    let mut app = App::default();
+    app.set_model(Arc::new(two_blocks()));
+    app.collab.layout_path = Some(file.clone());
+    app.collab.beside_seen = true;
+    let shown = |app: &App| (app.collab.tab, app.collab.beside);
+    // the clashes beside the checks: both on the screen, over the one state
+    assert_eq!(shown(&app), (Tab::Checks, None));
+    let _ = app.collab_update(Event::Beside(Some(Tab::Checks)));
+    assert_eq!(shown(&app), (Tab::Checks, None), "what the panel shows is not beside it too");
+    let _ = app.collab_update(Event::Beside(Some(Tab::Clashes)));
+    let look = openaec_ui::design::Look::new(Default::default(), openaec_ui::design::WorkspaceSetting::Theme, openaec_ui::design::StatusbarSetting::Theme);
+    let finds = |app: &App, part: Tab, wording: &str| {
+        let size = iced::Size::new(400.0, 1600.0);
+        let body = if app.collab.tab == part { app.collab_body(look, Language::English) } else { app.collab_beside(look, Language::English, 1600.0).unwrap() };
+        crate::app::test_ui_of(size, body).find(wording).is_ok()
+    };
+    assert!(finds(&app, Tab::Checks, "Check model") && finds(&app, Tab::Clashes, "Find clashes"));
+    // a run shows what it found where the clashes are: the panel stays on the checks
+    let _ = app.collab_update(Event::Clash);
+    let _ = app.collab_update(Event::Clashed(app.collab.run, vec![row("t", 1, 2, [1.15, 0.1, 1.15])]));
+    assert_eq!((shown(&app), app.collab.clash), ((Tab::Checks, Some(Tab::Clashes)), Some(0)));
+    // chosen for the panel, the two change places
+    let _ = app.collab_update(Event::Tab(Tab::Clashes));
+    assert_eq!(shown(&app), (Tab::Clashes, Some(Tab::Checks)));
+    // with the right pane hidden nothing is beside it: the panel itself goes to what is found
+    app.collab.beside_seen = false;
+    let _ = app.collab_update(Event::Check);
+    assert_eq!(app.collab.tab, Tab::Checks);
+    let _ = app.collab_update(Event::Cancel);
+    let _ = app.collab_update(Event::Tab(Tab::Colours));
+    let _ = app.collab_update(Event::Beside(Some(Tab::Clashes)));
+    // dragged: kept when the edge is let go
+    let _ = app.collab_update(Event::BesideHeight(Some(420.0)));
+    assert_eq!(Layout::load(&file).beside_height, None);
+    let _ = app.collab_update(Event::LayoutKept);
+    let kept = Layout::load(&file);
+    assert_eq!(kept, Layout { tab: Tab::Colours, beside: Some(Tab::Clashes), beside_height: Some(420.0), models_height: None });
+    // the Collaborator's issues over the same state are not what the Validator opens on
+    let _ = app.collab_update(Event::Tab(Tab::Issues));
+    assert_eq!(Layout::load(&file).tab, Tab::Colours);
+    // and choosing them there leaves the Validator the part it has beside its panel
+    let _ = app.collab_update(Event::Tab(Tab::Packages));
+    app.collab.beside = Some(Tab::Issues);
+    let _ = app.collab_update(Event::Tab(Tab::Issues));
+    assert_eq!(app.collab.beside, Some(Tab::Issues));
+    app.collab.beside = Some(Tab::Clashes);
+    let _ = app.collab_update(Event::LayoutKept);
+    // the next session
+    let mut next = App::default();
+    next.collab.lay_out(Layout::load(&file));
+    assert_eq!((shown(&next), next.collab.beside_height), ((Tab::Colours, Some(Tab::Clashes)), Some(420.0)));
+    // and back to how it was at first, the part shown left as it is
+    next.collab.layout_path = Some(file.clone());
+    let _ = next.collab_update(Event::LayoutReset);
+    assert_eq!(Layout::load(&file), Layout { tab: Tab::Colours, ..Layout::default() });
+    assert!(next.collab_beside(look, Language::English, 900.0).is_none());
+    // a file that cannot be read is the usual layout
+    std::fs::write(&file, "{ \"tab\": \"gone\" }").unwrap();
+    assert_eq!(Layout::load(&file), Layout::default());
+    let _ = std::fs::remove_file(&file);
+}
+
+#[test]
 fn a_group_of_clashes_is_given_to_someone_and_remarked_on_as_one_and_its_issue_carries_both() {
     let mut app = App::default();
     app.set_model(Arc::new(two_blocks()));
@@ -683,6 +790,91 @@ fn a_group_of_clashes_is_given_to_someone_and_remarked_on_as_one_and_its_issue_c
     for (l, wording) in [(Language::English, "Group for"), (Language::Dutch, "Groep voor")] {
         assert!(crate::app::test_ui_of(iced::Size::new(400.0, 1600.0), app.collab_body(look, l)).find(wording).is_ok(), "{wording}");
     }
+}
+
+#[test]
+fn a_comment_on_a_group_is_on_each_of_its_clashes_lasts_and_goes_with_the_issue() {
+    let mut app = App::default();
+    app.set_model(Arc::new(two_blocks()));
+    app.collab.author = "Anna".into();
+    let found = || vec![row("t", 1, 2, [0.0; 3]), row("t", 1, 3, [0.5, 0.0, 0.0]), row("t", 4, 5, [9.0, 0.0, 0.0])];
+    let _ = app.collab_update(Event::Clashed(app.collab.run, found()));
+    let _ = app.collab_update(Event::GroupBy(GroupChoice(Grouping::Element, String::new())));
+    let place = |app: &App, b: u64| app.collab.clashes.iter().position(|c| c.b == b).unwrap();
+    let g = app.collab.clashes[place(&app, 2)].group;
+    assert_eq!(app.collab.clashes[place(&app, 3)].group, g);
+    // what is typed for the group is not what is typed for a clash of it; nothing typed is no comment
+    let _ = app.collab_update(Event::ClashComment(ClashPart::Group(g), "Move the duct".into()));
+    let _ = app.collab_update(Event::AddClashComment(ClashPart::One(0)));
+    assert!(app.collab.clashes.iter().all(|c| c.comments.is_empty()));
+    let _ = app.collab_update(Event::AddClashComment(ClashPart::Group(g)));
+    assert!(app.collab.clash_comment.is_none(), "the field is empty again");
+    // another answers on one clash of the group
+    app.collab.author = "Bram".into();
+    let one = place(&app, 3);
+    let _ = app.collab_update(Event::ClashComment(ClashPart::One(one), "This one can stay".into()));
+    let _ = app.collab_update(Event::AddClashComment(ClashPart::One(one)));
+    let said = |app: &App, b: u64| app.collab.clashes[place(app, b)].comments.iter().map(|c| format!("{}: {}", c.author, c.text)).collect::<Vec<_>>();
+    assert_eq!((said(&app, 2), said(&app, 5)), (vec!["Anna: Move the duct".to_string()], Vec::new()));
+    assert_eq!(said(&app, 3), ["Anna: Move the duct", "Bram: This one can stay"]);
+    // the open group shows both, the second with on how many of its clashes it is
+    let _ = app.collab_update(Event::Tab(Tab::Clashes));
+    let _ = app.collab_update(Event::PickGroup(g));
+    let look = openaec_ui::design::Look::new(Default::default(), openaec_ui::design::WorkspaceSetting::Theme, openaec_ui::design::StatusbarSetting::Theme);
+    let day = app.collab.clashes[place(&app, 3)].comments[1].date[..10].to_string();
+    {
+        let mut ui = crate::app::test_ui_of(iced::Size::new(400.0, 1600.0), app.collab_body(look, Language::English));
+        for shown in ["Move the duct".to_string(), "This one can stay".into(), format!("Bram · {day} · 1/2"), format!("Anna · {day}")] {
+            assert!(ui.find(shown.as_str()).is_ok(), "{shown}");
+        }
+    }
+    // the next run finds them again: what was said is still there, also in the rule set as a file has it
+    app.collab_remember();
+    let kept = serde_json::to_string(app.collab.rules().unwrap()).unwrap();
+    assert!(kept.contains("This one can stay"));
+    let _ = app.collab_update(Event::Clashed(app.collab.run, found()));
+    assert_eq!(said(&app, 3), ["Anna: Move the duct", "Bram: This one can stay"]);
+    // the issue of the group has each once, by who said it
+    let _ = app.collab_update(Event::IssueFromGroup(app.collab.clashes[place(&app, 2)].group));
+    let topic = app.collab.issues.topics.last().unwrap();
+    assert_eq!(topic.comments.iter().map(|c| (c.author.as_str(), c.text.as_str())).collect::<Vec<_>>(), [("Anna", "Move the duct"), ("Bram", "This one can stay")]);
+    // the tools say it too
+    let group = app.collab.clashes[place(&app, 2)].group;
+    let done = app.collab_command("collab_clashes", &serde_json::json!({ "action": "comment", "group": group, "text": "Done" })).unwrap();
+    assert_eq!(done["clashes"], 2);
+    let list = app.collab_command("collab_clashes", &serde_json::json!({ "action": "list" })).unwrap();
+    assert_eq!(list["clashes"].as_array().unwrap().iter().filter(|c| c["comments"].as_array().unwrap().iter().any(|x| x["text"] == "Done")).count(), 2);
+    assert!(app.collab_command("collab_clashes", &serde_json::json!({ "action": "comment", "group": 99, "text": "x" })).is_err());
+}
+
+#[test]
+fn a_comment_on_a_clash_reaches_who_shares_the_folder() {
+    let dir = std::env::temp_dir().join(format!("o3v-clash-comments-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let person = |name: &str| {
+        let mut app = App::default();
+        app.set_model(Arc::new(two_blocks()));
+        app.collab.author = name.into();
+        let _ = app.collab_update(Event::ShareFolderIs(Some(dir.clone())));
+        let _ = app.collab_update(Event::Clashed(app.collab.run, vec![row("t", 1, 2, [1.15, 0.1, 1.15])]));
+        app
+    };
+    let (mut anna, mut bram) = (person("Anna"), person("Bram"));
+    let _ = anna.collab_update(Event::ClashComment(ClashPart::One(0), "Move the duct".into()));
+    let _ = anna.collab_update(Event::AddClashComment(ClashPart::One(0)));
+    // it comes in when the clashes are looked at
+    let _ = bram.collab_update(Event::Tab(Tab::Clashes));
+    assert_eq!(bram.collab.clashes[0].comments, anna.collab.clashes[0].comments);
+    assert_eq!(bram.collab.clashes[0].comments[0].author, "Anna");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_rule_set_kept_before_there_were_comments_is_read() {
+    let memo: crate::collab::rules::ClashMemo = serde_json::from_str(r#"{ "key": "a|b", "decision": "accepted", "note": "ok" }"#).unwrap();
+    assert!(memo.comments.is_empty() && memo.note == "ok");
+    assert!(!serde_json::to_string(&memo).unwrap().contains("comments"), "none said, none written");
 }
 
 #[test]

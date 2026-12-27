@@ -61,13 +61,15 @@ impl Studio {
             self.app.measure.toggle(crate::measure::Tool::Dimension);
         }
         // the Validator, Take-off and the Collaborator share one panel state: each opens on a tab
-        // of its own, and the Validator on its checks
+        // of its own, and the Validator on one of its own
         #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
         {
             use crate::app::kinds::validator::state::Tab;
+            // (the Validator on the part it was left on)
+            let left = self.app.collab.layout_kept.tab;
             let tab = &mut self.app.collab.tab;
             match product {
-                Product::Validator if matches!(*tab, Tab::Issues | Tab::Packages | Tab::Takeoff) => *tab = Tab::Checks,
+                Product::Validator if matches!(*tab, Tab::Issues | Tab::Packages | Tab::Takeoff) => *tab = left,
                 Product::Takeoff => *tab = Tab::Takeoff,
                 Product::Collaborator if !matches!(*tab, Tab::Issues | Tab::Packages) => *tab = Tab::Issues,
                 _ => {}
@@ -444,7 +446,7 @@ impl Studio {
     /// The size of the 3D view in a window of `width` x `height`, with the panels as they are.
     pub fn viewport_in(&self, width: f32, height: f32) -> (f32, f32) {
         use openaec_ui::design::shell::{DOCUMENT_TABS, RIBBON, RIBBON_TABS, TITLEBAR};
-        let panels = [(self.prefs.left, self.left_width()), (self.prefs.right, self.prefs.right_width)];
+        let panels = [(self.prefs.left, self.left_width()), (self.prefs.right, self.right_width())];
         let side: f32 = panels.iter().filter(|(shown, _)| *shown).map(|(_, w)| w + 4.0).sum();
         let bars = TITLEBAR + RIBBON_TABS + RIBBON + DOCUMENT_TABS + self.status_height(width);
         ((width - side).max(1.0), (height - bars).max(1.0))
