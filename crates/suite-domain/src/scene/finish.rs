@@ -5,6 +5,7 @@
 //! model needs no images of its own.
 
 use super::model::{Layer, Model};
+use bim_library::HatchKind;
 
 /// What a surface is drawn as. The numbers are those of `rendered.wgsl`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,6 +66,20 @@ impl Finish {
         };
         WORDS.iter().find(|(_, words)| words.iter().any(|w| holds(w))).map(|(finish, _)| *finish)
     }
+
+    /// What a material of the library is drawn as whose name tells nothing: by its hatch.
+    fn hatched(kind: HatchKind) -> Option<Self> {
+        match kind {
+            HatchKind::Brick => Some(Finish::Brick),
+            HatchKind::SandLime => Some(Finish::Block),
+            HatchKind::Concrete => Some(Finish::Concrete),
+            HatchKind::Timber => Some(Finish::Timber),
+            HatchKind::Steel => Some(Finish::Metal),
+            HatchKind::Insulation => Some(Finish::Insulation),
+            HatchKind::Gypsum => Some(Finish::Plaster),
+            HatchKind::Air | HatchKind::Generic => None,
+        }
+    }
 }
 
 /// The finish of every vertex of layer `l` of `model`, as the rendered view reads it: the number of
@@ -85,7 +100,7 @@ pub fn finishes(model: &Model, l: usize) -> Option<Vec<u8>> {
     }
     let from = model.project.parts.partition_point(|p| p.0 < l);
     for &(_, first, count, material) in model.project.parts[from..].iter().take_while(|p| p.0 == l) {
-        if let Some(finish) = model.project.part_materials.get(material as usize).and_then(|m| Finish::of(&m.name)) {
+        if let Some(finish) = model.project.part_materials.get(material as usize).and_then(|m| Finish::of(&m.name).or_else(|| Finish::hatched(m.kind))) {
             lay(layer, first, count, Some(finish), &mut all);
         }
     }
@@ -182,7 +197,7 @@ mod tests {
         assert_eq!(finishes(&model, 0).unwrap(), [[wood | 2 << GRAIN; 3], [wood; 3], [glass; 3]].concat());
         // the part a triangle is of comes before what its element is said to be made of
         model.project.parts = vec![(0, 3, 3, 0)];
-        model.project.part_materials = vec![crate::hatching::PartMaterial { name: "baksteen".into(), kind: Default::default(), pattern: None, face: None }];
+        model.project.part_materials = vec![crate::hatching::PartMaterial { name: "Waalformaat".into(), kind: HatchKind::Brick, pattern: None, face: None }];
         assert_eq!(finishes(&model, 0).unwrap()[3..6], [Finish::Brick as u8; 3]);
         assert_eq!(finishes(&model, 1), None, "no such layer");
     }

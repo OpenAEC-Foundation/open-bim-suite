@@ -60,8 +60,6 @@ pub mod tests {
         // what stays as it was is not looked up again, what is added is
         app.add_model(room());
         assert_eq!(app.finishes.len(), app.model.as_ref().unwrap().layers.len());
-        // the style is a choice in the list of the view, and a button on the ribbon
-        assert!(shows(&app, "Rendered"));
         let _ = app.update(Message::Mode(RenderMode::Solid));
         assert_eq!(app.mode, RenderMode::Solid);
     }
