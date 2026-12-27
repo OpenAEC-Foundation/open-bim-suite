@@ -608,3 +608,16 @@ fn sidecar_block_with_a_set_in_two_models() {
     let report = exchange::validate_block(&doc, "portal.1.samr", &results::encode(&block));
     assert!(report.errors().any(|i| i.message.contains("in 2 models")), "{:#?}", report.issues);
 }
+
+/// What a program keeps of a model in a file of its own is that model again, also where its ids
+/// are not those `sam-json` gives them.
+#[test]
+fn from_wire_undoes_to_wire() {
+    let m = exchange::read(&serde_json::to_string(&everything()).unwrap()).unwrap();
+    assert_eq!(exchange::from_wire(&exchange::to_wire(&m)).unwrap(), m);
+    // the sections of the fixture have plain numbers: reading the file shifts them, this does not
+    let wire: exchange::wire::Document = serde_json::from_str(PORTAL).unwrap();
+    let kept = exchange::from_wire(&wire).unwrap();
+    assert_eq!(kept.models[0].sections.iter().map(|s| s.id).collect::<Vec<_>>(), wire.models[0].sections.iter().map(|s| s.id).collect::<Vec<_>>());
+    assert_ne!(kept.models[0].sections[0].id, exchange::read(PORTAL).unwrap().models[0].sections[0].id);
+}
