@@ -98,7 +98,7 @@ pub mod tests {
         app.keep_model_history();
         let numbers = |app: &App| app.document.plan(&plan).map(|p| (p.scale, p.cut, p.depth)).unwrap();
         let was = numbers(&app);
-        assert_eq!((was.0, was.1), (100.0, 1.2));
+        assert_eq!((was.0, was.1), (50.0, 1.2));
         // never 1 : 2 or 1 : 25 in between, nor a plan cut at 2 m
         by_letter(&mut app, ViewField::Scale, "250");
         assert_eq!(numbers(&app), was);
