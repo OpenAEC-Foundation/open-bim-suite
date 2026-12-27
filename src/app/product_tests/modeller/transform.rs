@@ -253,7 +253,7 @@ fn a_scaling_goes_along_one_axis_and_keeps_its_openings_with_the_wall() {
     let (a, b, at, _) = opening(&wall(DVec2::new(1.0, 1.0), DVec2::new(1.0, 5.0)), map(Some(DVec2::X)));
     assert!(near(a, [2.0, 1.0]) && near(b, [2.0, 5.0]) && (at - 2.0).abs() < 1e-9, "{a} {b} {at}");
     // the section of a column stands as it did
-    let column = Shape::Linear(LinearDef { start: DVec3::new(1.0, 1.0, 0.0), end: DVec3::new(1.0, 1.0, 3.0), profile: bim_core::ProfileDef::Rectangle { width: 0.3, height: 0.2 }, roll: 0.5, role: bim_core::LinearRole::Column });
+    let column = Shape::Linear(LinearDef { start: DVec3::new(1.0, 1.0, 0.0), end: DVec3::new(1.0, 1.0, 3.0), profile: bim_core::ProfileDef::Rectangle { width: 0.3, height: 0.2 }, roll: 0.5, role: bim_core::LinearRole::Member });
     let Some(Shape::Linear(l)) = transformed(&column, &map(Some(DVec2::X))) else { panic!("a column") };
     assert!(l.roll == 0.5 && (l.start - DVec3::new(2.0, 1.0, 0.0)).length() < 1e-9);
     // by clicks: with X typed only how far they are along x counts; the same key lets it go

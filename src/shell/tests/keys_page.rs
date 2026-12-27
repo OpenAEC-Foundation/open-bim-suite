@@ -132,7 +132,7 @@ fn a_key_set_gives_every_function_its_keys_and_no_key_to_two() {
 fn the_letters_of_each_set_do_what_the_set_says() {
     use super::super::keymap::KeySet;
     use crate::app::modeller::ModelTool;
-    use crate::transform::TransformKind;
+    use crate::app::transform::TransformKind;
     use iced::keyboard::{Key, Modifiers};
     let mut studio = modeller();
     let wall = studio.app.modeller.model.iter().find(|e| e.class() == "IfcWall").map(|e| e.id).expect("a wall");
