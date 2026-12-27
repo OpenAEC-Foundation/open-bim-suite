@@ -5,10 +5,12 @@
 //! make, with its openings framed as its type frames them, and then cut to the outline: a part
 //! the outline crosses is cut on it, one outside it is left out. What stands past the ends of the
 //! rectangle (a layer that runs on around a corner) is kept as it is. A framed system gets a
-//! plate along every cut that is not an edge of the rectangle, and its frame ends under it.
+//! plate along every cut that is not an edge of the rectangle, and its frame ends under it. A
+//! curtain wall and a frame get a member along such a cut, and their members and glass end on it.
 
 use crate::boolean::{boolean, BooleanOp};
 use crate::element::{PartSolid, SystemDef};
+use bim_library::{system::Pattern, SystemGroup};
 use crate::profile::Profile;
 use crate::solid::{Axes, Solid};
 use crate::{Refusal, LINEAR_TOLERANCE};
@@ -45,7 +47,8 @@ pub(super) fn bounded(s: &SystemDef) -> Result<Option<(SystemDef, Vec<DVec2>)>, 
 /// framed system gets a plate along every edge of the outline that is not an edge of the
 /// rectangle (a sloping cut, a lowered head), as wide and as deep as its members: the members
 /// of its frame end under it, everything else on the outline. A plate is cut at the `joints`
-/// between the system's prefab units, so each unit has its own.
+/// between the system's prefab units, so each unit has its own. A curtain wall gets a member
+/// there too, and all that lies between its members ends on it.
 pub(super) fn cut(s: &SystemDef, outline: &[DVec2], joints: &[f64], parts: Vec<PartSolid>) -> Result<Vec<PartSolid>, Refusal> {
     if outline.is_empty() {
         return Ok(parts);
@@ -56,25 +59,26 @@ pub(super) fn cut(s: &SystemDef, outline: &[DVec2], joints: &[f64], parts: Vec<P
     let tol = LINEAR_TOLERANCE;
     // the outline through the whole of the system: along its line, up, and across it
     let axes = Axes::new((s.start + left * THROUGH).extend(s.base), dir.extend(0.0), (-left).extend(0.0))?;
-    let ring: Vec<DVec2> = if area2(outline) < 0.0 { outline.iter().rev().copied().collect() } else { outline.to_vec() };
-    let n = ring.len();
-    let tool = Solid::extrude(&Profile::new(ring.clone(), Vec::new())?, &axes, 2.0 * THROUGH)?;
-    // the plates: along the edges that are not the rectangle's, a member's width in from them
-    let frame = s.system_type.as_ref().filter(|t| t.framing.is_some()).map(|t| t.member_material.clone());
+    let drawn: Vec<DVec2> = if area2(outline) < 0.0 { outline.iter().rev().copied().collect() } else { outline.to_vec() };
+    let n = drawn.len();
+    let framing = s.system_type.as_ref().is_some_and(|t| t.framing.is_some());
+    // members on a grid with glass between them
+    let glazed = !framing && matches!(s.group(), SystemGroup::CurtainWall | SystemGroup::Frame) && s.system_type.as_ref().is_none_or(|t| t.pattern == Pattern::Stack && !t.whole);
+    let material = s.system_type.as_ref().map(|t| t.member_material.clone());
     let on_rectangle = |a: DVec2, b: DVec2| {
         let both = |at: &dyn Fn(DVec2) -> f64, to: f64| (at(a) - to).abs() < tol && (at(b) - to).abs() < tol;
         both(&|p| p.x, 0.0) || both(&|p| p.x, length) || both(&|p| p.y, 0.0) || both(&|p| p.y, s.height)
     };
-    let plated: Vec<bool> = (0..n).map(|i| frame.is_some() && !on_rectangle(ring[i], ring[(i + 1) % n])).collect();
-    let within: Option<(Vec<DVec2>, Solid)> = if plated.iter().any(|p| *p) {
-        // every corner where its two edges meet, each as far in as its plate is wide
-        let w = s.member.x;
+    let plated: Vec<bool> = (0..n).map(|i| (framing || glazed) && !on_rectangle(drawn[i], drawn[(i + 1) % n])).collect();
+    // the outline with its plated edges `plate` in and its other edges `rest` in, every corner
+    // where its two edges meet
+    let inset = |plate: f64, rest: f64| -> Vec<DVec2> {
         let edge = |i: usize| {
-            let (a, b) = (ring[i], ring[(i + 1) % n]);
+            let (a, b) = (drawn[i], drawn[(i + 1) % n]);
             let along = (b - a).try_normalize().unwrap_or(DVec2::X);
-            (a + along.perp() * if plated[i] { w } else { 0.0 }, along)
+            (a + along.perp() * if plated[i] { plate } else { rest }, along)
         };
-        let inner: Vec<DVec2> = (0..n)
+        (0..n)
             .map(|i| {
                 let ((p, t), (q, u)) = (edge((i + n - 1) % n), edge(i));
                 let cross = t.perp_dot(u);
@@ -84,7 +88,16 @@ pub(super) fn cut(s: &SystemDef, outline: &[DVec2], joints: &[f64], parts: Vec<P
                     p + t * ((q - p).perp_dot(u) / cross)
                 }
             })
-            .collect();
+            .collect()
+    };
+    // the members on the edges of a curtain wall stand half outside its rectangle
+    let w = s.member.x;
+    let past = if glazed { -w / 2.0 } else { 0.0 };
+    let ring = if glazed { inset(0.0, past) } else { drawn.clone() };
+    let tool = Solid::extrude(&Profile::new(ring.clone(), Vec::new())?, &axes, 2.0 * THROUGH)?;
+    // the plates: along the edges that are not the rectangle's, a member's width in from them
+    let within: Option<(Vec<DVec2>, Solid)> = if plated.iter().any(|p| *p) {
+        let inner = inset(w, past);
         Some((inner.clone(), Solid::extrude(&Profile::new(inner, Vec::new())?, &axes, 2.0 * THROUGH)?))
     } else {
         None
@@ -101,8 +114,9 @@ pub(super) fn cut(s: &SystemDef, outline: &[DVec2], joints: &[f64], parts: Vec<P
             (lo, hi) = (lo.min(at), hi.max(at));
             across = (across.0.min(flat.dot(left)), across.1.max(flat.dot(left)));
         }
-        // a member of the frame itself ends under the plates
-        let framed = part.class == "IfcMember" && frame.is_some() && part.material == frame && across.0 >= -half - tol && across.1 <= half + tol;
+        // a member of the frame itself ends under the plates, and so does the glass between them
+        let own = across.0 >= -half - tol && across.1 <= half + tol;
+        let framed = own && (glazed || framing && part.class == "IfcMember" && part.material == material);
         let (ring, tool) = match &within {
             Some((inner, tool)) if framed => (inner.as_slice(), tool),
             _ => (ring.as_slice(), &tool),
@@ -135,7 +149,7 @@ pub(super) fn cut(s: &SystemDef, outline: &[DVec2], joints: &[f64], parts: Vec<P
             }
             pieces.push(rest);
             for piece in pieces {
-                kept.push(PartSolid { class: "IfcMember", solid: Solid::extrude(&Profile::new(piece, Vec::new())?, &across, s.member.y)?, material: frame.clone() });
+                kept.push(PartSolid { class: "IfcMember", solid: Solid::extrude(&Profile::new(piece, Vec::new())?, &across, s.member.y)?, material: material.clone() });
             }
         }
     }

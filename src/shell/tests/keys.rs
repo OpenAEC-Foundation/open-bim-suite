@@ -49,6 +49,36 @@ fn tab_on_a_modelled_element_opens_edit_mode_and_its_keys_are_its_own() {
 }
 
 #[test]
+fn the_tab_key_opens_the_sketch_of_a_curtain_wall_and_a_timber_frame_and_closes_it() {
+    use openaec_ui::keyboard::Navigation;
+    let mut app = App::default();
+    app.add_demo_building();
+    let curtain = bim_core::SystemDef { grid: None, start: glam::DVec2::new(30.0, 0.0), end: glam::DVec2::new(36.0, 0.0), base: 0.0, height: 3.0, spacing: glam::DVec2::new(1.5, 1.5), member: glam::DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), division: None, pitch: 0.0 };
+    let glass = curtain.clone().typed_from(&app.library, "system.curtain-wall-aluminium-1500").unwrap();
+    let timber = curtain.clone().typed_from(&app.library, "system.timber-frame-140").unwrap();
+    let grid = app.modeller.model.grid;
+    let walls: Vec<_> = [curtain, glass, timber]
+        .into_iter()
+        .enumerate()
+        .map(|(k, mut s)| {
+            (s.start.y, s.end.y) = (k as f64 * 5.0, k as f64 * 5.0);
+            app.modeller.model.add(bim_core::Element::in_project(&grid, "Wall", None, bim_core::Shape::System(s))).unwrap()
+        })
+        .collect();
+    app.show_modelled();
+    let mut studio = Studio::new(app);
+    studio.set_product(Product::Modeller);
+    for wall in walls {
+        studio.app.select_modelled(wall);
+        let _ = studio.update(Msg::Navigate(Navigation::Next));
+        let open = studio.app.modeller.sketch.as_ref().and_then(|s| s.element);
+        assert_eq!(open, Some(wall));
+        let _ = studio.update(Msg::Navigate(Navigation::Next));
+        assert!(studio.app.modeller.sketch.is_none() && studio.app.modeller.edit.is_none());
+    }
+}
+
+#[test]
 fn w_a_s_d_walk_in_the_validator_and_in_the_modeller_while_looking_around() {
     use crate::viewport::Navigate;
     use iced::keyboard::{Key, Modifiers};

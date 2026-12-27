@@ -292,6 +292,9 @@ pub struct Modeller {
     pub sketch: Option<crate::app::kinds::modeller::sketch::Sketch>,
     /// What was done in the sketch that is open, to take back.
     pub sketch_steps: crate::app::kinds::modeller::sketch::SketchSteps,
+    /// The plan or section the sketch of a wall was opened in: it looks along the wall's face, so
+    /// the 3D view shows while the sketch is open, and this comes back after it.
+    pub sketch_from: Option<String>,
     /// An unfinished floor outline kept while its project is being inspected.
     pub parked_sketch: Option<crate::app::kinds::modeller::sketch::Sketch>,
     /// Where the next click of the tool would place a point (snapped, scene coordinates), while

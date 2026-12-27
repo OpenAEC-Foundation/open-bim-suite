@@ -41,6 +41,7 @@ pub impl App {
         let task = self.handle(message);
         steps.done("the message");
         self.keep_one_command(commands, view.as_deref());
+        self.return_from_sketch();
         // (a sketch put aside while the project is only looked at keeps its steps)
         if self.modeller.parked_sketch.is_none() {
             self.modeller.sketch_steps.keep(self.modeller.sketch.as_ref(), sketch_field);

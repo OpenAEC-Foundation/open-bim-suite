@@ -322,7 +322,12 @@ pub impl App {
                 let start = s.start;
                 (s.start, s.end) = (start + dir * lo.x, start + dir * hi.x);
                 s.base += lo.y;
+                // a head drawn at another height is no longer the level's
+                let head_moved = (hi.y - s.height).abs() > MEET;
                 s.height = hi.y - lo.y;
+                // the lines of its own grid stay where they stand
+                let least = s.member.x + bim_core::LINEAR_TOLERANCE * 2.0;
+                s.grid = s.grid.as_ref().map(|own| own.on_face(lo, hi - lo, least));
                 s.breaks = s.breaks.iter().map(|b| b - lo.x).filter(|b| *b > 0.0 && *b < hi.x - lo.x).collect();
                 // in brickwork an opening stands on a course and ends under one: its sill and
                 // its head go to the nearest course, so no sliver of brick is left at them
@@ -340,7 +345,11 @@ pub impl App {
                 let (length, height) = (hi.x - lo.x, hi.y - lo.y);
                 let corner = |p: &DVec2| ((p.x - lo.x).abs() < MEET || (p.x - lo.x - length).abs() < MEET) && ((p.y - lo.y).abs() < MEET || (p.y - lo.y - height).abs() < MEET);
                 s.outline = if ring.len() == 4 && ring.iter().all(corner) { Vec::new() } else { ring.iter().map(|p| *p - lo).collect() };
-                match self.modeller.model.replace(old.reshaped(&grid, shape)) {
+                let mut wall = old.reshaped(&grid, shape);
+                if head_moved {
+                    wall.top = None;
+                }
+                match self.modeller.model.replace(wall) {
                     Ok(()) => {
                         self.modeller.sketch = None;
                         self.modeller.refusal = None;

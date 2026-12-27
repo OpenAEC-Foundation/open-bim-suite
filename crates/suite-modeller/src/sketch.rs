@@ -892,15 +892,19 @@ pub fn rectangle(a: DVec2, b: DVec2) -> [Segment; 4] {
     [Segment::line(a, c), Segment::line(c, b), Segment::line(b, d), Segment::line(d, a)]
 }
 
+/// The view looks along the face of a wall's sketch when the cosine between the two is under
+/// this (about eleven degrees).
+const EDGE_ON: f32 = 0.2;
+
 #[easy_ext::ext(SketchExt)]
 pub impl App {
     /// Whether `id` is a floor, roof, zone or system whose outline Tab opens as a sketch.
     fn sketchable(&self, id: ElementId) -> bool {
         self.modeller.model.get(id).is_some_and(|e| match &e.shape {
             Shape::Planar(PlanarDef { form: PlanarForm::Slab { .. }, .. }) => true,
-            // a floor or a ceiling made as a system is laid in its outline
-            // a framed wall is sketched in its own face
-            Shape::System(s) => s.system_type.is_some(),
+            // a floor or a ceiling made as a system is laid in its outline; a framed wall and a
+            // curtain wall, of a type or not, are sketched in their own face
+            Shape::System(_) => true,
             _ => false,
         })
     }
@@ -1059,8 +1063,48 @@ pub impl App {
             }
         }
         self.modeller.sketch = Some(Sketch { surface, file, vertex: None, corners: Vec::new(), moving: None, rise, element, new: None, stair: false, zone: false, body: false, bars: None, path: Vec::new(), slopes: Vec::new(), top, segments, tool: SketchTool::Pick, first: None, second: None, cursor: None, picked: None, selection: Vec::new(), tracing: None, held: None, error: None, pending: None, spline: Vec::new(), face });
+        self.look_at_sketch();
         // the element is left out of the view while its lines are drawn
         self.update_units();
+    }
+
+    /// Turns the view to the sketch of a wall where it looks along the wall's face (a plan, a
+    /// section across the wall): nothing could be drawn or picked there. A plan or a section
+    /// makes way for the 3D view and comes back when the sketch closes.
+    fn look_at_sketch(&mut self) {
+        let Some(sketch) = &self.modeller.sketch else { return };
+        let Some(face) = sketch.face else { return };
+        let world = self.model_matrix();
+        let normal = world.transform_vector3(face.along.cross(DVec3::Z).as_vec3()).normalize_or_zero();
+        let looks = (self.camera.target - self.camera.eye()).normalize_or_zero();
+        if normal == glam::Vec3::ZERO || looks.dot(normal).abs() >= EDGE_ON {
+            return;
+        }
+        let mut bounds = crate::model::Bounds::empty();
+        for p in sketch.segments.iter().flat_map(|s| [s.a, s.b]) {
+            bounds.extend(world.transform_point3((face.origin + face.along * p.x + DVec3::Z * p.y).as_vec3()).to_array());
+        }
+        if let Some(path) = self.active_plan.clone().filter(|p| self.document.view_3d(p).is_none()) {
+            self.load_view(None);
+            self.modeller.sketch_from = Some(path);
+        }
+        let mut to = self.camera;
+        (to.yaw, to.pitch) = (normal.y.atan2(normal.x), 0.0);
+        to.fit(&bounds, self.aspect());
+        self.anim = Some((self.camera, to, web_time::Instant::now()));
+    }
+
+    /// Once the sketch that took the view from a plan or a section is closed: back to that view,
+    /// unless another one was opened since.
+    fn return_from_sketch(&mut self) {
+        if self.modeller.sketch_from.is_none() || self.modeller.sketch.is_some() || self.modeller.parked_sketch.is_some() {
+            return;
+        }
+        let Some(path) = self.modeller.sketch_from.take() else { return };
+        let still = self.active_plan.is_none() && self.active_sheet.is_none() && self.active_draft.is_none() && self.active_schedule.is_none() && self.active_doc_sheet.is_none();
+        if still && self.open_plans.iter().any(|o| o.path == path) {
+            self.load_view(Some(path));
+        }
     }
 
     /// A tool of the Modeller is chosen (from the ribbon or by its keys): as

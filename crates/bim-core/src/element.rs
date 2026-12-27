@@ -1045,6 +1045,39 @@ impl OwnGrid {
         Self { along: lines(length, spacing.x), up: lines(height, spacing.y), ..Self::default() }
     }
 
+    /// This grid on a face that begins at `from` of the one it was made for (along its line, and
+    /// up) and is `size` large: its lines stay where they stand. A line nearer than `least` to
+    /// an edge of the new face, or outside it, goes, with the bays past it.
+    pub fn on_face(&self, from: DVec2, size: DVec2, least: f64) -> Self {
+        // the lines kept, and how many went before and after them
+        let cut = |lines: &[f64], from: f64, size: f64| {
+            let moved: Vec<f64> = lines.iter().map(|q| q - from).collect();
+            let before = moved.iter().filter(|q| **q < least).count();
+            let kept: Vec<f64> = moved[before..].iter().copied().filter(|q| *q <= size - least).collect();
+            let after = lines.len() - before - kept.len();
+            (kept, before, after)
+        };
+        let (along, left, right) = cut(&self.along, from.x, size.x);
+        let (up, below, above) = cut(&self.up, from.y, size.y);
+        // bay `k` of `lines` lines, and line `k` counted with the edges, on the new face: an edge
+        // of the old face is one of the new only where no line went on that side
+        let bay = |k: usize, lines: usize, before: usize, after: usize| (k >= before && k + after <= lines).then(|| k - before);
+        let line = |k: usize, lines: usize, before: usize, after: usize| {
+            ((before == 0 || k > before) && (after == 0 || k + after < lines + 1)).then(|| k - before)
+        };
+        let (columns, rows) = (self.along.len(), self.up.len());
+        Self {
+            open_base: self.open_base && below == 0,
+            panels: self.panels.iter().filter_map(|&(c, r, p)| Some((bay(c, columns, left, right)?, bay(r, rows, below, above)?, p))).collect(),
+            released: self.released.iter().filter_map(|&(c, r)| match r {
+                None => Some((line(c, columns, left, right)?, None)),
+                Some(r) => Some((bay(c, columns, left, right)?, Some(line(r, rows, below, above)?))),
+            }).collect(),
+            along,
+            up,
+        }
+    }
+
     /// What fills bay (`column`, `row`), when it is not glass.
     pub fn panel(&self, column: usize, row: usize) -> Option<BayPanel> {
         self.panels.iter().find(|(c, r, _)| (*c, *r) == (column, row)).map(|(_, _, p)| *p)

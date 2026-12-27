@@ -842,3 +842,55 @@ fn a_system_of_any_type_and_size_is_made_of_whole_parts_or_refused() {
     }
     assert!(faults.is_empty(), "{}:\n{}", faults.len(), faults.join("\n"));
 }
+
+#[test]
+fn a_curtain_wall_with_a_sloping_head_gets_a_member_along_it_and_its_glass_ends_there() {
+    let p = DVec2::new;
+    for id in [None, Some("system.curtain-wall-aluminium-1500"), Some("system.frame-aluminium-75")] {
+        let whole = id.map_or(system(6.0, 3.0), |id| typed(6.0, 3.0, id));
+        let mut s = whole.clone();
+        s.outline = vec![p(0.0, 0.0), p(6.0, 0.0), p(6.0, 1.8), p(0.0, 3.0)];
+        let made = parts(&s).unwrap();
+        // under the slope everywhere, by half a member at most outside the ends and the foot
+        let head = |x: f64| 3.0 - x * 0.2;
+        let half = s.member.x / 2.0;
+        for q in made.iter().flat_map(|m| &m.solid.positions) {
+            assert!(q.z <= head(q.x) + 1e-6 && q.z >= -half - 1e-6 && q.x >= -half - 1e-6 && q.x <= 6.0 + half + 1e-6, "{id:?}: {q}");
+        }
+        // one member runs along all of it
+        let along = made.iter().filter(|m| m.class == "IfcMember").filter(|m| {
+            let on: Vec<f64> = m.solid.positions.iter().filter(|q| (q.z - head(q.x)).abs() < 1e-6).map(|q| q.x).collect();
+            on.iter().copied().fold(0.0, f64::max) - on.iter().copied().fold(6.0, f64::min) > 5.9
+        });
+        assert_eq!(along.count(), 1, "{id:?}");
+        // the glass stops at the inside of that member
+        let inside = s.member.x * (1.0_f64 + 0.04).sqrt();
+        let glass: Vec<_> = made.iter().filter(|m| m.class == "IfcPlate").collect();
+        assert!(!glass.is_empty() && glass.iter().flat_map(|m| &m.solid.positions).all(|q| q.z <= head(q.x) - inside + 1e-6), "{id:?}");
+        // the ends keep their whole width
+        assert!((made.iter().map(|m| m.solid.bounds().0.x).fold(9.0, f64::min) + half).abs() < 1e-6, "{id:?}");
+        // the rectangle as an outline is the wall as it was
+        s.outline = vec![p(0.0, 0.0), p(6.0, 0.0), p(6.0, 3.0), p(0.0, 3.0)];
+        assert_eq!(parts(&s).unwrap(), parts(&whole).unwrap());
+    }
+}
+
+#[test]
+fn a_grid_of_its_own_keeps_its_lines_where_they_stand_on_another_face() {
+    use crate::{BayPanel, OwnGrid};
+    let near = |a: &[f64], b: &[f64]| a.len() == b.len() && a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-9);
+    let own = OwnGrid { open_base: true, along: vec![1.0, 2.0, 4.0], up: vec![1.0, 2.0], panels: vec![(0, 0, BayPanel::Door), (1, 1, BayPanel::Solid), (3, 2, BayPanel::Open)], released: vec![(0, None), (2, None), (4, None), (1, Some(1)), (3, Some(3))] };
+    let size = DVec2::new(6.0, 3.0);
+    assert_eq!(own.on_face(DVec2::ZERO, size, 0.05), own);
+    // longer at both ends: nothing goes, the outer bays are wider
+    let longer = own.on_face(DVec2::new(-1.0, 0.0), DVec2::new(9.0, 3.0), 0.05);
+    assert!(near(&longer.along, &[2.0, 3.0, 5.0]) && longer.panels == own.panels && longer.released == own.released, "{longer:?}");
+    // 1.5 m off its start and all above 2.5 m: the first line and bay go, the lines up stay
+    let shorter = own.on_face(DVec2::new(1.5, 0.0), DVec2::new(4.5, 2.5), 0.05);
+    assert!(near(&shorter.along, &[0.5, 2.5]) && near(&shorter.up, &[1.0, 2.0]), "{shorter:?}");
+    assert_eq!((shorter.open_base, shorter.panels, shorter.released), (true, vec![(0, 1, BayPanel::Solid), (2, 2, BayPanel::Open)], vec![(1, None), (3, None), (0, Some(1)), (2, Some(3))]));
+    // cut just past a line, at the end and from below: that line goes with the edge
+    let cut = own.on_face(DVec2::new(0.0, 0.98), DVec2::new(4.02, 2.02), 0.05);
+    assert!(near(&cut.along, &[1.0, 2.0]) && near(&cut.up, &[1.02]) && !cut.open_base, "{cut:?}");
+    assert_eq!((cut.panels, cut.released), (vec![(1, 0, BayPanel::Solid)], vec![(0, None), (2, None)]));
+}
