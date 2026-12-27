@@ -45,6 +45,7 @@ fn the_pane_of_an_object_shows_it_at_each_level_of_detail() {
     for text in shown {
         assert!(pane.find(text).is_ok(), "{text}");
     }
+    drop(pane);
     // and that of the project, where it is edited
     app.library.merge(&dutch);
     let mut pane = crate::app::test_ui_of(iced::Size::new(340.0, 1900.0), app.object_pane(p, Language::English, &app.library, Shelf::Project));
