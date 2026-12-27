@@ -89,7 +89,7 @@ impl std::fmt::Display for Width {
 
 pub use crate::app::kinds::pointcloud::base::grouped;
 
-pub use crate::app::kinds::pointcloud::base::{Faces, Settings};
+pub use crate::app::kinds::pointcloud::base::{Faces, MeshSteps, Settings};
 
 /// A choice of one of the settings of the search for faces: the number and what follows it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -273,6 +273,7 @@ pub impl App {
                     Setting::View(v) => s.view = v,
                     Setting::Slab(cm) => s.slab = cm,
                     Setting::Lines(on) => s.lines = on,
+                    Setting::Steps(steps) => self.cloud.steps = steps,
                     Setting::Faces(f) => s.faces = f,
                     Setting::Reach(m) => s.reach = m,
                 }
@@ -418,67 +419,10 @@ pub impl App {
                     .push(line(l.text("Foto's bij de scanposities", "Photos at the stations"), d.photos.to_string()));
             }
         }
-        let pick = |v: Option<Vertices>| VERTICES.iter().copied().find(|c| Some(*c) == v);
         let views = View::ALL.into_iter().fold(row![].spacing(4), |views, view| {
             views.push(w::button(look, view.label(l), if s.view == view { K::Secondary } else { K::Quiet }, D::Compact, None, Some(go(Event::Set(Setting::View(view))))))
         });
-        card.push(w::mono_label(look, l.text("Mesh", "Mesh")))
-            .push(w::property_row(
-                look,
-                l.text("Hoekpunten (terrein, oppervlak)", "Vertices (terrain, surface)"),
-                w::select(look, &VERTICES[..], pick(Some(Vertices(s.vertices))), move |c: Vertices| go(Event::Set(Setting::Vertices(c.0))), D::Regular),
-            ))
-            .push(w::property_row(
-                look,
-                l.text("Voxel (gesloten, oppervlak)", "Voxel (closed, surface)"),
-                w::select(look, &VOXELS[..], Some(Voxel(s.voxel)), move |v: Voxel| go(Event::Set(Setting::Voxel(v.0))), D::Regular),
-            ))
-            .push(w::property_row(
-                look,
-                l.text("Gaten dichten tot (gesloten)", "Close gaps up to (closed)"),
-                w::select(look, &HOLES[..], Some(Width(s.hole)), move |h: Width| go(Event::Set(Setting::Hole(h.0))), D::Regular),
-            ))
-            .push(w::property_row(
-                look,
-                l.text("Buren per hoekpunt (oppervlak)", "Neighbours per vertex (surface)"),
-                w::select(look, &NEIGHBORS[..], Some(Vertices(s.neighbors)), move |n: Vertices| go(Event::Set(Setting::Neighbors(n.0))), D::Regular),
-            ))
-            .push(w::property_row(
-                look,
-                l.text("Langste rand, maal de gewone (oppervlak)", "Longest edge, times the usual (surface)"),
-                w::select(look, &EDGES[..], Some(Vertices(s.edge)), move |e: Vertices| go(Event::Set(Setting::Edge(e.0))), D::Regular),
-            ))
-            .push(w::property_row(
-                look,
-                l.text("Aandeel van de punten (gesloten)", "Share of the points (closed)"),
-                w::select(look, &SHARES[..], Some(Share(s.sample)), move |p: Share| go(Event::Set(Setting::Sample(p.0))), D::Regular),
-            ))
-            .push(w::mono_label(look, l.text("Vlakken zoeken", "Finding faces")))
-            .push(w::property_row(
-                look,
-                l.text("Een punt ligt op een vlak tot", "A point lies on a face up to"),
-                w::select(look, &FACE_DISTANCES[..], Some(Amount(s.faces.distance, "mm")), move |a: Amount| go(Event::Set(Setting::Faces(Faces { distance: a.0, ..s.faces }))), D::Regular),
-            ))
-            .push(w::property_row(
-                look,
-                l.text("En staat gedraaid tot", "And is turned up to"),
-                w::select(look, &FACE_ANGLES[..], Some(Amount(s.faces.angle, "°")), move |a: Amount| go(Event::Set(Setting::Faces(Faces { angle: a.0, ..s.faces }))), D::Regular),
-            ))
-            .push(w::property_row(
-                look,
-                l.text("Kleinste vlak", "Least face"),
-                w::select(look, &FACE_AREAS[..], Some(Amount(s.faces.area, "m²")), move |a: Amount| go(Event::Set(Setting::Faces(Faces { area: a.0, ..s.faces }))), D::Regular),
-            ))
-            .push(w::property_row(
-                look,
-                l.text("Voxel om mee te beginnen", "Voxel to begin with"),
-                w::select(look, &FACE_VOXELS[..], Some(Amount(s.faces.voxel, "mm")), move |a: Amount| go(Event::Set(Setting::Faces(Faces { voxel: a.0, ..s.faces }))), D::Regular),
-            ))
-            .push(w::checkbox(look, l.text("Ook ronde kolommen en leidingen", "Round columns and pipes as well"), s.faces.cylinders, Some(move |on| go(Event::Set(Setting::Faces(Faces { cylinders: on, ..s.faces }))))))
-            .push(w::secondary(look, match &self.cloud.last {
-                Some(mesh) => format!("{}: {}", file_name(&mesh.file), mesh.figures()),
-                None => String::new(),
-            }))
+        card.push(self.mesh_steps(look, l))
             .push(w::mono_label(look, l.text("Exporteren", "Export")))
             .push(w::property_row(
                 look,
@@ -500,6 +444,108 @@ pub impl App {
                 ),
             ))
             .into()
+    }
+
+    /// Making a mesh in steps: which way, the settings that count for it, and what it will cover
+    /// with the button that makes it.
+    fn mesh_steps(&self, look: Look, l: Language) -> Element<'_, Message> {
+        let set = |setting: Setting| Message::Pointcloud(Event::Set(setting));
+        let (s, steps) = (self.cloud.settings, self.cloud.steps);
+        let ways = [
+            (Mesh::Terrain, l.text("Terreinmesh", "Terrain mesh"), l.text("Maakt een oppervlak over de punten, van boven gezien: maaiveld, een terrein, een dakvlak. Wanden en overstekken komen er niet in.", "Makes a surface over the points as seen from above: ground, a site, a roof plane. Walls and overhangs are left out.")),
+            (Mesh::Surface, l.text("Oppervlakmesh", "Surface mesh"), l.text("Maakt een oppervlak door de punten in alle richtingen: wanden, plafonds, objecten.", "Makes a surface through the points in all directions: walls, ceilings, objects.")),
+            (Mesh::Closed, l.text("Gesloten mesh", "Closed mesh"), l.text("Past een oppervlak op de punten, dicht kleine gaten en vereenvoudigt vlakke delen. Het langzaamst en het best voor gebouwen; zet de doorsnedebox om het deel dat je nodig hebt.", "Fits a surface to the points, closes small gaps and simplifies flat parts. The slowest and the best for buildings; put the section box around the part you need.")),
+            (Mesh::Faces, l.text("Vlakken", "Faces"), l.text("Zoekt de vlakke wanden, vloeren, plafonds en daken en de ronde kolommen en leidingen in de punten, elk als een eigen vlak in de kleur van zijn soort. Zet de doorsnedebox om de ruimte die je nodig hebt.", "Finds the flat walls, floors, ceilings and roofs and the round columns and pipes in the points, each as a face of its own in the colour of its kind. Put the section box around the room you need.")),
+        ];
+        let (_, name, what) = ways.into_iter().find(|(kind, ..)| *kind == steps.kind).unwrap_or(ways[0]);
+        let title = match steps.at {
+            0 => l.text("Mesh, stap 1 van 3: manier", "Mesh, step 1 of 3: the way"),
+            1 => l.text("Mesh, stap 2 van 3: instellingen", "Mesh, step 2 of 3: settings"),
+            _ => l.text("Mesh, stap 3 van 3: maken", "Mesh, step 3 of 3: make it"),
+        };
+        let mut card = column![w::mono_label(look, title)].spacing(6);
+        match steps.at {
+            0 => {
+                for (kind, name, _) in ways {
+                    card = card.push(w::radio(look, name, kind, Some(steps.kind), move |kind| set(Setting::Steps(MeshSteps { at: 0, kind }))));
+                }
+                card = card.push(w::secondary(look, what));
+            }
+            1 => {
+                let vertices = || {
+                    w::property_row(look, l.text("Hoekpunten", "Vertices"), w::select(look, &VERTICES[..], VERTICES.iter().copied().find(|v| v.0 == s.vertices), move |c: Vertices| set(Setting::Vertices(c.0)), D::Regular))
+                };
+                let voxel = || w::property_row(look, l.text("Voxel", "Voxel"), w::select(look, &VOXELS[..], Some(Voxel(s.voxel)), move |v: Voxel| set(Setting::Voxel(v.0)), D::Regular));
+                card = card.push(w::secondary(look, name));
+                card = match steps.kind {
+                    Mesh::Terrain => card.push(vertices()),
+                    Mesh::Surface => card
+                        .push(vertices())
+                        .push(voxel())
+                        .push(w::property_row(
+                            look,
+                            l.text("Buren per hoekpunt", "Neighbours per vertex"),
+                            w::select(look, &NEIGHBORS[..], Some(Vertices(s.neighbors)), move |n: Vertices| set(Setting::Neighbors(n.0)), D::Regular),
+                        ))
+                        .push(w::property_row(
+                            look,
+                            l.text("Langste rand, maal de gewone", "Longest edge, times the usual"),
+                            w::select(look, &EDGES[..], Some(Vertices(s.edge)), move |e: Vertices| set(Setting::Edge(e.0)), D::Regular),
+                        )),
+                    Mesh::Closed => card
+                        .push(voxel())
+                        .push(w::property_row(
+                            look,
+                            l.text("Gaten dichten tot", "Close gaps up to"),
+                            w::select(look, &HOLES[..], Some(Width(s.hole)), move |h: Width| set(Setting::Hole(h.0)), D::Regular),
+                        ))
+                        .push(w::property_row(
+                            look,
+                            l.text("Aandeel van de punten", "Share of the points"),
+                            w::select(look, &SHARES[..], Some(Share(s.sample)), move |p: Share| set(Setting::Sample(p.0)), D::Regular),
+                        )),
+                    Mesh::Faces => card
+                        .push(w::property_row(
+                            look,
+                            l.text("Een punt ligt op een vlak tot", "A point lies on a face up to"),
+                            w::select(look, &FACE_DISTANCES[..], Some(Amount(s.faces.distance, "mm")), move |a: Amount| set(Setting::Faces(Faces { distance: a.0, ..s.faces })), D::Regular),
+                        ))
+                        .push(w::property_row(
+                            look,
+                            l.text("En staat gedraaid tot", "And is turned up to"),
+                            w::select(look, &FACE_ANGLES[..], Some(Amount(s.faces.angle, "°")), move |a: Amount| set(Setting::Faces(Faces { angle: a.0, ..s.faces })), D::Regular),
+                        ))
+                        .push(w::property_row(
+                            look,
+                            l.text("Kleinste vlak", "Least face"),
+                            w::select(look, &FACE_AREAS[..], Some(Amount(s.faces.area, "m²")), move |a: Amount| set(Setting::Faces(Faces { area: a.0, ..s.faces })), D::Regular),
+                        ))
+                        .push(w::property_row(
+                            look,
+                            l.text("Voxel om mee te beginnen", "Voxel to begin with"),
+                            w::select(look, &FACE_VOXELS[..], Some(Amount(s.faces.voxel, "mm")), move |a: Amount| set(Setting::Faces(Faces { voxel: a.0, ..s.faces })), D::Regular),
+                        ))
+                        .push(w::checkbox(look, l.text("Ook ronde kolommen en leidingen", "Round columns and pipes as well"), s.faces.cylinders, Some(move |on| set(Setting::Faces(Faces { cylinders: on, ..s.faces }))))),
+                };
+            }
+            _ => {
+                let part = if self.active_section().is_some() { l.text("Alleen wat in de doorsnedebox ligt.", "Only what lies in the section box.") } else { l.text("De hele puntenwolk: de doorsnedebox staat uit.", "The whole point cloud: the section box is off.") };
+                card = card.push(w::secondary(look, name)).push(w::secondary(look, part));
+                if let Some(mesh) = &self.cloud.last {
+                    card = card.push(w::secondary(look, format!("{}: {}", file_name(&mesh.file), mesh.figures())));
+                }
+            }
+        }
+        let go_to = |at: u8| set(Setting::Steps(MeshSteps { at, ..steps }));
+        let mut buttons = row![w::button(look, l.text("Vorige", "Previous"), K::Quiet, D::Regular, None, (steps.at > 0).then(|| go_to(steps.at.min(2) - 1)))].spacing(6);
+        buttons = if steps.at < 2 {
+            buttons.push(w::button(look, l.text("Volgende", "Next"), K::Secondary, D::Regular, None, Some(go_to(steps.at + 1))))
+        } else if self.meshing {
+            buttons.push(w::button(look, l.text("Stoppen", "Stop"), K::Secondary, D::Regular, None, Some(Message::Pointcloud(Event::Cancel))))
+        } else {
+            buttons.push(w::button(look, l.text("Mesh maken", "Make the mesh"), K::Primary, D::Regular, None, self.cloud().is_some().then_some(Message::Pointcloud(Event::Mesh(steps.kind)))))
+        };
+        card.push(buttons).into()
     }
 }
 

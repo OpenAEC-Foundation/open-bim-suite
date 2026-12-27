@@ -22,6 +22,8 @@ use std::sync::Arc;
 #[derive(Debug, Clone, Default)]
 pub struct State {
     pub settings: Settings,
+    /// Where the steps that make a mesh are.
+    pub steps: MeshSteps,
     pub last: Option<Meshed>,
     pub details: Option<(PathBuf, Result<Details, String>)>,
     pub stop: Arc<AtomicBool>,
@@ -41,6 +43,22 @@ pub struct State {
     pub register: Register,
     /// The level of detail asked of the 3D BAG service.
     pub buildings: BagLod,
+}
+
+#[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+/// The three steps that make a mesh: which way, how, and making it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MeshSteps {
+    /// 0, 1 or 2.
+    pub at: u8,
+    pub kind: Mesh,
+}
+
+#[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+impl Default for MeshSteps {
+    fn default() -> Self {
+        Self { at: 0, kind: Mesh::Terrain }
+    }
 }
 
 #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
@@ -426,6 +444,7 @@ pub enum Setting {
     View(View),
     Slab(u16),
     Lines(bool),
+    Steps(MeshSteps),
     Faces(Faces),
     Reach(u16),
 }

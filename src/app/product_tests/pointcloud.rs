@@ -584,3 +584,57 @@ fn the_level_of_detail_of_the_buildings_is_chosen_in_the_pane() {
     let _ = app.update(Message::Pointcloud(Event::BuildingsLod(BagLod::Lod12)));
     assert_eq!(app.cloud.buildings, BagLod::Lod12);
 }
+
+// ---- the steps that make a mesh ----------------------------------------------------------
+
+/// The card of the product as the dialog shows it.
+fn cloud_card(app: &App) -> iced_test::Simulator<'_, Message> {
+    let look = openaec_ui::design::Look::new(Default::default(), openaec_ui::design::WorkspaceSetting::Theme, openaec_ui::design::StatusbarSetting::Theme);
+    crate::app::test_ui_of(iced::Size::new(620.0, 1600.0), app.cloud_card(look, openaec_ui::Language::English))
+}
+
+fn press(app: &mut App, label: &str) -> Vec<Message> {
+    let mut ui = cloud_card(app);
+    ui.click(label).unwrap_or_else(|_| panic!("no {label}"));
+    let messages: Vec<Message> = ui.into_messages().collect();
+    for m in messages.iter().filter(|m| !matches!(m, Message::Pointcloud(Event::Mesh(_)))) {
+        let _ = app.update(m.clone());
+    }
+    messages
+}
+
+#[test]
+fn a_mesh_is_made_in_three_steps_that_show_only_what_counts_for_the_way_picked() {
+    use crate::app::pointcloud::Mesh;
+    let (mut app, file) = scanned();
+    assert!(cloud_card(&app).find("MESH, STEP 1 OF 3: THE WAY").is_ok());
+    assert!(cloud_card(&app).find("Close gaps up to").is_err());
+    press(&mut app, "Closed mesh");
+    press(&mut app, "Next");
+    let mut ui = cloud_card(&app);
+    assert!(ui.find("Close gaps up to").is_ok() && ui.find("Voxel").is_ok());
+    assert!(ui.find("Neighbours per vertex").is_err() && ui.find("Least face").is_err());
+    drop(ui);
+    press(&mut app, "Previous");
+    press(&mut app, "Terrain mesh");
+    press(&mut app, "Next");
+    assert!(cloud_card(&app).find("Vertices").is_ok() && cloud_card(&app).find("Voxel").is_err());
+    press(&mut app, "Next");
+    // what it covers is said before it is made
+    assert!(cloud_card(&app).find("The whole point cloud: the section box is off.").is_ok());
+    let sent = press(&mut app, "Make the mesh");
+    assert!(matches!(sent[..], [Message::Pointcloud(Event::Mesh(Mesh::Terrain))]), "{sent:?}");
+    // while one is being made it can be stopped, and not started twice
+    app.meshing = true;
+    assert!(cloud_card(&app).find("Make the mesh").is_err());
+    assert!(matches!(press(&mut app, "Stop")[..], [Message::Pointcloud(Event::Cancel)]));
+    let _ = std::fs::remove_file(file);
+}
+
+#[test]
+fn without_a_cloud_the_last_step_makes_nothing() {
+    let mut app = App::default();
+    press(&mut app, "Next");
+    press(&mut app, "Next");
+    assert!(press(&mut app, "Make the mesh").is_empty());
+}
