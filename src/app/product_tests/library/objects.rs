@@ -34,6 +34,28 @@ fn the_library_shows_its_objects_by_group_and_the_pane_the_picked_one() {
 }
 
 #[test]
+fn the_pane_of_an_object_shows_it_at_each_level_of_detail() {
+    let mut app = App::default();
+    let p = app.theme.palette();
+    let dutch = bim_library::dutch::library();
+    let id = "nl.door.inner-880x2315";
+    app.object_update(ObjectMessage::Pick(id.into()));
+    let shown = ["Levels of detail", "LOD 200", "LOD 350", "LOD 500", "3 data", "Data per level of detail", "LeafWidth: 880 mm"];
+    let mut pane = crate::app::test_ui_of(iced::Size::new(340.0, 1100.0), app.object_pane(p, Language::English, &dutch, Shelf::Netherlands));
+    for text in shown {
+        assert!(pane.find(text).is_ok(), "{text}");
+    }
+    // and that of the project, where it is edited
+    app.library.merge(&dutch);
+    let mut pane = crate::app::test_ui_of(iced::Size::new(340.0, 1900.0), app.object_pane(p, Language::English, &app.library, Shelf::Project));
+    for text in shown {
+        assert!(pane.find(text).is_ok(), "{text}");
+    }
+    // a frame is as wide there as in the model
+    assert_eq!(bim_library::detail::FRAME_WIDTH, bim_core::element::FRAME_WIDTH);
+}
+
+#[test]
 fn an_object_of_the_project_is_added_edited_and_copied() {
     let mut app = App::default();
     let before = app.library.object_types.len();

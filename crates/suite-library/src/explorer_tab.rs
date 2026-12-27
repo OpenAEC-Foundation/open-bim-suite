@@ -421,6 +421,37 @@ pub(crate) fn system_levels<'a>(p: Palette, l: Language, lib: &Library, t: &Syst
     column![small(l.text("Detailniveaus", "Levels of detail").to_string(), p), levels, data_per_level(p, l, t.data(&lib.materials, lang(l)))].spacing(3).into()
 }
 
+/// An object at each level of detail, side by side, as its front (a stair as its side): at 200 its
+/// outline, above that its parts in the colours of their materials. Under them what is known of it,
+/// with the level each is filled in from.
+pub(crate) fn object_levels<'a>(p: Palette, l: Language, lib: &Library, o: &bim_library::object::ObjectType) -> Element<'a, Message> {
+    use bim_library::detail::Detail;
+    let size = o.face();
+    let mut levels = iced::widget::Row::new().spacing(6);
+    for detail in Detail::ALL {
+        let pieces = o.at(detail);
+        // (nothing of it is of a material: its outline alone)
+        let plain = pieces.iter().all(|piece| piece.material.is_none());
+        let look: Element<'a, Message> = if plain {
+            let half = glam::DVec2::from_array(size) / 2.0;
+            let outer = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(x, y)| half * glam::DVec2::new(x, y)).to_vec();
+            canvas_widget(Outline { outer, holes: Vec::new(), size, fill: Color::TRANSPARENT, line: p.text, centred: false }).width(Fill).height(110).into()
+        } else {
+            let rects = pieces
+                .iter()
+                .map(|piece| {
+                    let colour = piece.material.and_then(|key| lib.material(key)).map_or([200, 203, 210], |m| m.colour);
+                    ([piece.from[0], piece.from[1], piece.from[0] + piece.size[0], piece.from[1] + piece.size[1]], colour)
+                })
+                .collect();
+            canvas_widget(Elevation { rects, size, line: p.text }).width(Fill).height(110).into()
+        };
+        let about = format!("{} {}", o.data_at(detail, &lib.materials, lang(l)).len(), l.text("gegevens", "data"));
+        levels = levels.push(column![text(detail.name()).size(11).color(p.text), look, small(about, p)].spacing(2).width(Fill));
+    }
+    column![small(l.text("Detailniveaus", "Levels of detail").to_string(), p), levels, data_per_level(p, l, o.data(&lib.materials, lang(l)))].spacing(3).into()
+}
+
 /// The bands of a cut across system type `t` at `detail`, each with its hatch and its colour: a
 /// gap between two layers is air.
 fn system_bands(t: &SystemType, lib: &Library, detail: bim_library::detail::Detail) -> Vec<(f64, HatchKind, [u8; 3])> {

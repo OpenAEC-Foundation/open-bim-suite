@@ -26,6 +26,8 @@ making something up (`Detail::up_to`).
 | **A system type** | One band, as deep as it reaches across its face | Its face and its layers, each as deep as its deepest part, with a gap where two leave one | The same, with each layer's data |
 | **Data of a linear type** | Its name, what it is, its size | And its material, its profile, its NL-SfB code where it has one of its own | And its key, the area and second moments of its profile, its material's grade |
 | **Data of a system type** | Its name, its group, its depth | And its grid, its members, its panels, how many layers it has | And its key, its code, each layer with its material and depth |
+| **An object** | The outline of its size | The frame, the leaves and the glass of a door or a window, the steps of a straight stair, the body of any other object with its connectors | The same, with its data |
+| **Data of an object** | Its name, its group, its size | And its material, how high it hangs, its NL-SfB code, its connectors, whether it is external, its fire rating | And its key, its IFC class, its properties |
 | **Data of a material** | Its name | And its hatch and its grade | And its colour, its key, the values of its strength class and their source |
 
 ## What is made and what is drawn
@@ -37,6 +39,10 @@ A lower level is made from a higher one where that can be done:
   (`LinearType::at`).
 - The band of a system type at 200 is made from its face and its layers: from the back of its
   deepest part inside to the front of its deepest part outside (`SystemType::at`).
+- The outline of an object at 200 is made from its size (`ObjectType::at`). Its parts at 350 are
+  those its type says: how many leaves of what width, how many risers. A generic object (one that is
+  worked out to LOD 200 and no further) is its outline at every level, since nothing more is known
+  of it; so is the run of a stair that turns.
 - The data at a level is the data of the level above, less what that level adds.
 
 Where it cannot be made (the simple shape of a detailed object, a symbol for a fixture), it is
@@ -68,8 +74,7 @@ elements. What the view says itself, for all or for one kind of element, stands 
 
 ## Not yet
 
-- Objects are the same at every level.
-- The levels of a linear type and a system type are shown in the Library. A drawing of the
-  Modeller draws a member and a system as it did, at every level.
+- The levels of a linear type, a system type and an object are shown in the Library. A drawing of
+  the Modeller draws a member, a system and an object as it did, at every level.
 - Views per level drawn by hand (3D, plan, section, elevation).
 - How the kernel shows a wall at a level (issue 302, with Quint).
