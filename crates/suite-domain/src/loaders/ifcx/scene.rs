@@ -819,13 +819,18 @@ impl<'a> Scene<'a> {
         }
         let base = to_rgba(here.color.unwrap_or([0.2, 0.2, 0.2, 1.0]));
         // (one the suite wrote says what it is called: not after the building it hangs under)
-        let called = node.attribute("o3v::layer").and_then(|l| l["name"].as_str());
+        let kept = node.attribute("o3v::layer");
+        let called = kept.and_then(|l| l["name"].as_str());
+        // (and whether it showed)
+        let hidden = kept.is_some_and(|l| l["hidden"] == true);
         let label = called.unwrap_or_else(|| here.element.as_ref().map_or(name, |e| e.class.as_str()));
         if !self.clouds.contains_key(label) {
             let color = [base[0], base[1], base[2]].map(|v| v as f32 / 255.0);
-            self.clouds.insert(label.to_string(), Layer { name: format!("Point cloud: {label}"), color, colors: Some(Vec::new()), points: true, ..Layer::default() });
+            self.clouds.insert(label.to_string(), Layer { name: format!("Point cloud: {label}"), color, colors: Some(Vec::new()), points: true, hidden, ..Layer::default() });
         }
         let Some(layer) = self.clouds.get_mut(label) else { return };
+        // several of one name are one layer: that shows when one of them does
+        layer.hidden &= hidden;
         for (i, p) in points.iter().enumerate() {
             let p = here.world.transform_point3(*p).as_vec3();
             if !p.is_finite() {
@@ -885,6 +890,10 @@ impl<'a> Scene<'a> {
                 layer.color = [c[0], c[1], c[2]].map(|v| v as f32 / 255.0);
                 layer.colors = None;
             }
+        }
+        if sorted.is_empty() && self.clouds.values().all(|l| l.hidden) {
+            // a file of nothing but hidden clouds: show them
+            self.clouds.values_mut().for_each(|l| l.hidden = false);
         }
         sorted.extend(self.clouds.into_values());
         self.out.layers = sorted;
