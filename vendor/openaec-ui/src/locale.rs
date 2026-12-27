@@ -6,7 +6,7 @@ use std::sync::OnceLock;
 /// the application installs ([`install_catalogue`]), and falls back to English where the
 /// catalogue has no text.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum Language { #[default] Dutch, English, German, French, Spanish, Italian, Portuguese, Polish, Swedish, Turkish, Hungarian }
+pub enum Language { Dutch, #[default] English, German, French, Spanish, Italian, Portuguese, Polish, Swedish, Turkish, Hungarian }
 
 /// Finds the text of an English `en` in a language's catalogue.
 pub type Lookup = fn(Language, &'static str) -> Option<&'static str>;
