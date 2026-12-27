@@ -296,7 +296,7 @@ pub impl App {
         let close = l.text("Rechts niet meer tonen", "No longer show at the right");
         let head = row![
             w::mono_label(look, part_name(part, l)).width(Length::Fill),
-            named(button(text("×").size(14)).padding([0, 6]).style(move |_, s| w::button_style(look, K::Quiet, s)).on_press(go(Event::Beside(None))), Node::new(Role::Button, close)),
+            w::icon_button(look, crate::b2::small("ui.close"), 20.0, false, close, Some(go(Event::Beside(None)))),
         ]
         .align_y(Alignment::Center);
         let mut body = column![head].spacing(GAP);
@@ -376,13 +376,8 @@ pub impl App {
         }
         if let Some((day, summary)) = &state.daily_last {
             let title = format!("{} {day}", l.text("Samenvatting van", "Summary of"));
-            list = list.push(named(
-                button(row![text(if state.daily_open { "▾" } else { "▸" }).size(12).color(look.color.text_secondary), w::secondary(look, title.clone())].spacing(6).align_y(Alignment::Center))
-                    .padding([2, 0])
-                    .style(move |_, st| w::button_style(look, K::Quiet, st))
-                    .on_press(go(Event::DailyOpen(!state.daily_open))),
-                Node::new(Role::Button, title).expanded(state.daily_open),
-            ));
+            let icon = crate::b2::small(if state.daily_open { "panel.shrink" } else { "panel.grow" });
+            list = list.push(w::button(look, &title, K::Quiet, D::Compact, Some(icon), Some(go(Event::DailyOpen(!state.daily_open)))));
             if state.daily_open {
                 list = list.push(w::body(look, summary.as_str()));
             }

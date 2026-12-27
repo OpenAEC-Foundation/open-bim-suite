@@ -408,19 +408,15 @@ fn a_part_of_the_validator_shows_in_the_right_pane_above_the_properties() {
     let _ = studio.update(Msg::App(Message::Collab(Event::Beside(Some(Tab::Clashes)))));
     assert_eq!(studio.app.collab.tab, Tab::Checks);
     assert!(studio.prefs.right && studio.right_width() >= 340.0);
-    {
-        let mut ui = iced_test::Simulator::with_size(iced::Settings::default(), iced::Size::new(1600.0, 1000.0), studio.view());
-        let at = ui.find("CLASHES").expect("the clashes under their name, beside the checks").bounds();
-        assert!(at.x > 1600.0 - studio.right_width() && at.y < 500.0, "{at:?}");
-    }
+    const CLOSE: &str = "No longer show at the right";
+    let found = accessibility(&studio);
+    let at = found.nodes.iter().find(|f| f.node.name == CLOSE).unwrap_or_else(|| panic!("{:?}", found.summary())).bounds;
+    assert!(at.x > 1600.0 - studio.right_width() && at.y < 500.0, "above the properties: {at:?}");
     // in another product the pane has the properties alone, and back here it is there again, with
     // the part the panel was left on
     let _ = studio.update(Msg::App(Message::Collab(Event::Tab(Tab::Colours))));
     let _ = studio.update(Msg::Product(Product::Collaborator));
-    {
-        let mut ui = iced_test::Simulator::with_size(iced::Settings::default(), iced::Size::new(1600.0, 1000.0), studio.view());
-        assert!(ui.find("CLASHES").is_err());
-    }
+    assert!(accessibility(&studio).nodes.iter().all(|f| f.node.name != CLOSE));
     let _ = studio.update(Msg::Product(Product::Validator));
     assert_eq!((studio.app.collab.tab, studio.app.collab.beside), (Tab::Colours, Some(Tab::Clashes)));
 }

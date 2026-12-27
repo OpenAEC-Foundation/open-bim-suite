@@ -71,7 +71,7 @@ fn the_commands_and_their_order_are_as_they_were() {
     ids.extend(PairKind::ALL.map(|k| k.id()));
     ids.extend("edit.explode".split_whitespace());
     ids.extend(crate::app::IfcView::ALL.map(|v| v.command()));
-    ids.extend("project.level grid.select-all grid.lock project.grid project.floor-plan \
+    ids.extend("project.level grid.select-all grid.lock project.grid project.zero-cube project.floor-plan \
          project.structural-plan project.pile-plan project.ceiling-plan project.sheet project.booklet \
          sheets.export project.booklet-pdf project.library annotate.dimension \
          annotate.standard-dimensions".split_whitespace());

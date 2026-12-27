@@ -627,7 +627,6 @@ fn a_new_project_shows_its_origin_at_zero_and_other_tools_snap_to_it() {
 }
 #[test]
 fn a_cube_stands_with_its_corner_on_the_zero_point_and_goes_along_in_the_ifc() {
-    use crate::app::ext::*;
     let mut app = modelling();
     app.modeller.in_modeller = true;
     app.show_modelled();
@@ -643,17 +642,17 @@ fn a_cube_stands_with_its_corner_on_the_zero_point_and_goes_along_in_the_ifc() {
     // in the IFC, read back, it runs from the zero point to one metre along each axis
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("zero.ifc");
-    std::fs::write(&path, crate::export::to_bytes(app.model.as_ref().unwrap(), &app.document_now(), "zero.ifc").unwrap()).unwrap();
+    let ifc = String::from_utf8(crate::export::to_bytes(app.model.as_ref().unwrap(), &app.document_now(), "zero.ifc").unwrap()).unwrap();
+    let name = &app.modeller.model.get(cube).unwrap().name;
+    assert!(ifc.lines().any(|line| line.contains("=IFCBUILDINGELEMENTPROXY(") && line.contains(name.as_str())), "{ifc}");
+    std::fs::write(&path, ifc).unwrap();
     let read = crate::loaders::load(&path).unwrap();
     let anchor = read.origins.iter().find_map(|o| o.anchor).unwrap_or_default();
     let (mut lo, mut hi) = (glam::DVec3::INFINITY, glam::DVec3::NEG_INFINITY);
     for layer in read.layers.iter() {
-        for (_, first, count) in layer.elements.iter().filter(|(id, ..)| layer.props.iter().any(|(of, said)| of == id && said.contains("Zero-point cube"))) {
-            for &v in &layer.indices[*first as usize..(*first + *count) as usize] {
-                let p = &layer.positions[3 * v as usize..3 * v as usize + 3];
-                let p = glam::DVec3::new(p[0] as f64, p[1] as f64, p[2] as f64) + anchor;
-                (lo, hi) = (lo.min(p), hi.max(p));
-            }
+        for p in layer.positions.chunks_exact(3) {
+            let p = glam::DVec3::new(p[0] as f64, p[1] as f64, p[2] as f64) + anchor;
+            (lo, hi) = (lo.min(p), hi.max(p));
         }
     }
     assert!(lo.distance(glam::DVec3::ZERO) < 1e-5 && hi.distance(glam::DVec3::ONE) < 1e-5, "{lo:?} {hi:?}");
