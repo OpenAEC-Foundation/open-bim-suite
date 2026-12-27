@@ -458,7 +458,7 @@ impl Studio {
                 connection(),
                 (l.text("Wapening", "Reinforcement"), vec![large("model.rebar"), large("model.rebar-area"), other("rebar.more", &["model.rebar-stirrups", "model.rebar-extra", "model.rebar-hairpins", "model.rebar-hairpin-area", "model.rebar-cover"])]),
                 // what the building is set out on: its grid lines and its levels
-                (l.text("Referenties", "Datums"), vec![large("project.grid"), large("project.level"), other("datums.more", &["grid.select-all", "grid.lock", "project.trace"])]),
+                (l.text("Referenties", "Datums"), vec![large("project.grid"), large("project.level"), other("datums.more", &["grid.select-all", "grid.lock", "project.zero-cube", "project.trace"])]),
                 (l.text("Nummering", "Numbering"), vec![large("model.number")]),
                 modify(true),
             ],
@@ -492,7 +492,7 @@ impl Studio {
             // what the model is drawn on and in: its levels, its views and sheets, its types
             RibbonPage::Project => vec![
                 (l.text("Niveaus", "Levels"), vec![large("project.level"), large("project.trace")]),
-                (l.text("Stramien", "Grid"), vec![large("project.grid"), smalls(&["grid.select-all", "grid.lock"])]),
+                (l.text("Stramien", "Grid"), vec![large("project.grid"), smalls(&["grid.select-all", "grid.lock", "project.zero-cube"])]),
                 (l.text("Weergaven", "Views"), vec![large("project.floor-plan"), smalls(&["project.structural-plan", "project.pile-plan", "project.ceiling-plan"]), smalls(&["annotate.section", "project.isometric", "project.empty-view"]), smalls(&["annotate.camera", "project.dependent-view", "project.lap-table"])]),
                 (l.text("Tekenbladen", "Sheets"), vec![large("project.sheet"), large("project.register"), smalls(&["project.booklet", "project.booklet-pdf", "sheets.export"])]),
                 (l.text("Bibliotheek", "Library"), vec![large("project.library")]),

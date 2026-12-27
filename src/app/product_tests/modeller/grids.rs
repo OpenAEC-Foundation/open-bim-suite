@@ -626,6 +626,43 @@ fn a_new_project_shows_its_origin_at_zero_and_other_tools_snap_to_it() {
     assert!(app.project_origin_mark(openaec_ui::Language::English).is_none());
 }
 #[test]
+fn a_cube_stands_with_its_corner_on_the_zero_point_and_goes_along_in_the_ifc() {
+    use crate::app::ext::*;
+    let mut app = modelling();
+    app.modeller.in_modeller = true;
+    app.show_modelled();
+    app.keep_model_history();
+    let (before, mark) = (app.modeller.model.iter().count(), app.step_mark());
+    let _ = app.update(Message::ZeroCube);
+    let cube = *app.selected_modelled().first().expect("it is selected");
+    assert_eq!((app.modeller.model.iter().count(), app.step_mark().0), (before + 1, mark.0 + 1));
+    // again selects the one there is
+    let _ = app.update(Message::Escape);
+    let _ = app.update(Message::ZeroCube);
+    assert_eq!((app.modeller.model.iter().count(), app.step_mark().0, app.selected_modelled()), (before + 1, mark.0 + 1, vec![cube]));
+    // in the IFC, read back, it runs from the zero point to one metre along each axis
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("zero.ifc");
+    std::fs::write(&path, crate::export::to_bytes(app.model.as_ref().unwrap(), &app.document_now(), "zero.ifc").unwrap()).unwrap();
+    let read = crate::loaders::load(&path).unwrap();
+    let anchor = read.origins.iter().find_map(|o| o.anchor).unwrap_or_default();
+    let (mut lo, mut hi) = (glam::DVec3::INFINITY, glam::DVec3::NEG_INFINITY);
+    for layer in read.layers.iter() {
+        for (_, first, count) in layer.elements.iter().filter(|(id, ..)| layer.props.iter().any(|(of, said)| of == id && said.contains("Zero-point cube"))) {
+            for &v in &layer.indices[*first as usize..(*first + *count) as usize] {
+                let p = &layer.positions[3 * v as usize..3 * v as usize + 3];
+                let p = glam::DVec3::new(p[0] as f64, p[1] as f64, p[2] as f64) + anchor;
+                (lo, hi) = (lo.min(p), hi.max(p));
+            }
+        }
+    }
+    assert!(lo.distance(glam::DVec3::ZERO) < 1e-5 && hi.distance(glam::DVec3::ONE) < 1e-5, "{lo:?} {hi:?}");
+    // and it is taken back
+    let _ = app.update(Message::Undo);
+    assert_eq!(app.modeller.model.iter().count(), before);
+}
+
+#[test]
 fn the_lock_button_locks_all_picked_unless_all_are_locked_and_is_a_step_to_take_back() {
     let mut app = three_grid_lines();
     // nothing picked: nothing to lock

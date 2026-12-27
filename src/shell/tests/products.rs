@@ -88,11 +88,11 @@ fn the_grid_buttons_pick_all_grid_lines_and_lock_the_picked_ones() {
     let mut studio = Studio::new(app);
     studio.set_product(Product::Modeller);
     // the Grid tool, picking all and locking, and the Level tool are together on the Model tab; the Project tab has them too
-    assert_eq!(model_group_with(&studio, "project.grid"), ["project.grid", "project.level", "grid.select-all", "grid.lock", "project.trace"]);
+    assert_eq!(model_group_with(&studio, "project.grid"), ["project.grid", "project.level", "grid.select-all", "grid.lock", "project.zero-cube", "project.trace"]);
     let project = studio.ribbon_groups_of(RibbonPage::Project);
     let group = project.iter().find(|g| g.1.iter().any(|p| matches!(p, RibbonPart::Large("project.grid")))).expect("a Grid group on the Project tab");
     let ids: Vec<&str> = group.1.iter().flat_map(RibbonPart::ids).collect();
-    assert_eq!(ids, ["project.grid", "grid.select-all", "grid.lock"]);
+    assert_eq!(ids, ["project.grid", "grid.select-all", "grid.lock", "project.zero-cube"]);
     // no grid lines: nothing to pick or lock
     assert!(!studio.command("grid.select-all").enabled && !studio.command("grid.lock").enabled);
     studio.app.add_grid_line(glam::DVec2::new(0.0, 0.0), glam::DVec2::new(0.0, 9.0)).unwrap();

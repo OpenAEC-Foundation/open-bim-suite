@@ -45,6 +45,8 @@
 //!   A copy gets the next free name; the properties pane has a Name field to change it.
 //! - **Dragging.** A drag moves a grid line square to its own direction only, and a drag by a
 //!   bubble changes its length along its own direction only.
+//! - **Zero-point cube.** An element of 1 m with its corner on the zero point, for a file that is
+//!   exchanged ([`GridsExt::zero_cube`]).
 //! - **Origin.** The Modeller marks the project's zero point (0, 0, 0) in 3D and in every plan; a
 //!   click snaps to it as to the ends and crossings of grid lines.
 //!
@@ -325,6 +327,33 @@ pub impl App {
     /// from and a file is exchanged against. Only in the Modeller.
     fn project_origin_mark(&self, l: Language) -> Option<(glam::Vec3, String, bool)> {
         self.modeller.in_modeller.then(|| (glam::Vec3::ZERO, l.text("Oorsprong", "Origin").to_string(), false))
+    }
+
+    /// Puts a cube of 1 m with its corner on the zero point of the project, its sides along the
+    /// axes: unlike the mark it is an element, so it goes into every file that is exchanged and
+    /// shows there where the zero point lies. It is on no level, so it stays when a level moves.
+    /// The one that is there already is selected.
+    fn zero_cube(&mut self) {
+        let cube = bim_core::PointDef { at: glam::DVec3::new(0.5, 0.5, 0.0), rotation: 0.0, size: glam::DVec3::ONE, opening: None, mirrored: false, role: Default::default() };
+        let model = &self.modeller.model;
+        let there = model.iter().find(|e| matches!(e.shape_in_project(&model.grid), bim_core::Shape::Point(p) if p == cube)).map(|e| e.id);
+        let id = match there {
+            Some(id) => id,
+            None => {
+                let name = crate::app::generated_language().text("Nulpuntkubus", "Zero-point cube");
+                let mut element = bim_core::Element::in_project(&model.grid, name, None, bim_core::Shape::Point(cube));
+                element.phase.made = self.phase_drawn_in();
+                match self.modeller.model.add(element) {
+                    Ok(id) => {
+                        self.modeller.refusal = None;
+                        self.show_modelled();
+                        id
+                    }
+                    Err(refusal) => return self.modeller.refusal = Some(refusal),
+                }
+            }
+        };
+        self.select_modelled(id);
     }
 
     /// What the status line adds to the hint of a copy of grid lines: the distances typed, or how

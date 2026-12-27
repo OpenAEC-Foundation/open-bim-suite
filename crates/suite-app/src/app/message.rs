@@ -909,6 +909,8 @@ pub enum Message {
     LevelEdit(crate::app::kinds::modeller::levels::LevelEditMessage),
     /// Switch the Modeller's Grid tool on or off.
     GridTool,
+    /// Put the cube at the zero point of the project, or select the one that is there.
+    ZeroCube,
     /// Switches a reinforcement tool on or off.
     RebarTool(crate::app::kinds::modeller::rebar::RebarTool),
     /// Of area reinforcement.

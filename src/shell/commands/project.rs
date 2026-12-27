@@ -41,6 +41,12 @@ impl Studio {
         );
         // a grid line of the modelled project: two clicks on the work plane
         list.push(Command::new("project.grid", l.text("Stramienas", "Grid axis"), go(Message::GridTool)).icon(small("modeller.axis"), large("modeller.axis")).mode(app.modeller.grid_tool).enabled(app.modeller.shown.is_some()));
+        list.push(
+            Command::new("project.zero-cube", l.text("Nulpuntkubus", "Zero-point cube"), go(Message::ZeroCube))
+                .icon(small("object.add"), large("object.add"))
+                .detail(l.text("Een kubus van 1 m met zijn hoek op het nulpunt, die meegaat in elk bestand dat je uitwisselt.", "A cube of 1 m with its corner on the zero point, which goes along in every file you exchange."))
+                .enabled(app.modeller.shown.is_some()),
+        );
         list.push(plan("project.floor-plan", l.text("Plattegrond", "Floor plan"), PlanKind::Floor));
         list.push(plan("project.structural-plan", l.text("Constructieplan", "Structural plan"), PlanKind::Structural));
         list.push(plan("project.pile-plan", l.text("Palenplan", "Pile plan"), PlanKind::StructuralUp).detail(l.text("De constructie van onderaf gezien, getekend als van boven: palen en funderingsbalken.", "The structure seen from below, drawn as from above: piles and foundation beams.")));
