@@ -203,6 +203,23 @@ fn base_layer_name(name: &str) -> &str {
     crate::model::unsplit_layer(whole_layer(name))
 }
 
+/// Whether the triangles in `ranges` (as those of a [`Product`]) lie over or under point `at`, seen
+/// from above.
+fn covers(model: &Model, ranges: &[(usize, u32, u32)], at: [f64; 2]) -> bool {
+    let at = glam::DVec2::from(at);
+    ranges.iter().any(|&(li, first, count)| {
+        let layer = &model.layers[li];
+        let corner = |i: &u32| Some(glam::DVec2::new(*layer.positions.get(3 * *i as usize)? as f64, *layer.positions.get(3 * *i as usize + 1)? as f64));
+        layer.indices.get(first as usize..(first + count) as usize).unwrap_or(&[]).chunks_exact(3).any(|t| {
+            let (Some(a), Some(b), Some(c)) = (corner(&t[0]), corner(&t[1]), corner(&t[2])) else { return false };
+            let area = (b - a).perp_dot(c - a);
+            // (one that stands upright covers nothing; on an edge between two is in both)
+            let sides = [(b - a).perp_dot(at - a), (c - b).perp_dot(at - b), (a - c).perp_dot(at - c)].map(|s| s * area.signum());
+            area.abs() > 1e-6 && sides.iter().all(|s| *s >= -1e-6)
+        })
+    })
+}
+
 /// The elements of a model in drawing order, plus one per layer for its triangles outside
 /// elements.
 fn products(model: &Model) -> Vec<Product> {
@@ -1107,6 +1124,11 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
         model.project.types.iter().filter_map(|node| serde_json::from_value::<bim_library::object::ObjectType>(node["attributes"].get(bim_library::object::OBJECT_TYPE)?.clone()).ok()).map(|o| (o.id.clone(), o)).collect();
     // each element of the model shown that was written
     let mut written: HashMap<u64, Placed> = HashMap::new();
+    // for the labels: the modelled elements by the ids their own project gives them (among other
+    // models they have other ids), and the rooms it makes from its walls, with whether each says
+    // which level it is on
+    let mut modelled_ids: HashMap<u64, u64> = HashMap::new();
+    let mut rooms: Vec<(u64, Vec<(usize, u32, u32)>, bool)> = Vec::new();
     let scale = 10f64.powi(units.decimals as i32);
     for product in products(model) {
         let unit = match product.key {
@@ -1483,6 +1505,12 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
             None => by_layer.push((layer.to_string(), representations)),
         }
         if let Key::Element(id) = product.key {
+            if made.is_some() {
+                modelled_ids.insert(model.element_key(id).source, id);
+            }
+            if who.class == "IFCSPACE" && prop(super::ifcx::DERIVED).is_some() {
+                rooms.push((id, product.ranges.clone(), prop("level").is_some()));
+            }
             written.insert(id, Placed { entity: element, storey, reach, placement, frame, key });
         }
     }
@@ -1594,9 +1622,20 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
         let entity = f.add(format!("IFCDISTRIBUTIONSYSTEM({},$,{},$,$,$,.{}.)", text(&ids.get(&format!("system/{}", system.name))), text(&system.name), system.kind))?;
         f.add(format!("IFCRELASSIGNSTOGROUP({},$,$,$,{},$,#{entity})", text(&ids.get(&format!("system/{}/members", system.name))), refs(&members)))?;
     }
-    // the labels of the plans and sections: an IfcAnnotation each, assigned to the element it labels
+    // the labels of the plans and sections: an IfcAnnotation each, assigned to the element it
+    // labels, that of a room to its IfcSpace
     for (view, label) in document.all_labels() {
-        let Some(&Placed { entity: element, storey, key: ref of, .. }) = written.get(&label.element) else { continue };
+        let id = match (label.room, &label.read) {
+            (Some(at), _) => {
+                let Some(level) = document.plan(view).map(|p| &p.level) else { continue };
+                let on = |id: &u64| written.get(id).and_then(|p| levels.get(p.storey)).is_some_and(|(_, _, path)| path == level);
+                rooms.iter().find(|(id, ranges, says)| (!says || on(id)) && covers(model, ranges, at)).map(|(id, ..)| *id)
+            }
+            (None, Some(_)) => Some(label.element),
+            // (alone in the file the modelled elements have their own ids)
+            (None, None) => modelled_ids.get(&label.element).copied().or_else(|| model.keys.is_empty().then_some(label.element)),
+        };
+        let Some(&Placed { entity: element, storey, key: ref of, .. }) = id.and_then(|id| written.get(&id)) else { continue };
         if label.last.trim().is_empty() {
             continue;
         }

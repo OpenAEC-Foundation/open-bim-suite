@@ -705,6 +705,39 @@ fn a_room_has_a_label_of_its_own_that_reads_its_name_and_area() {
 }
 
 #[test]
+fn the_labels_of_rooms_go_to_ifc_as_annotations_of_their_spaces() {
+    let (mut app, plan) = two_rooms();
+    app.name_space(1, "Kitchen");
+    let _ = app.update(Message::LabelTool(Some(true)));
+    let _ = app.update(Message::LabelAt(plan.as_str().into(), [1.0, 1.0]));
+    let ifc = String::from_utf8(crate::export::to_bytes(app.model.as_ref().unwrap(), &app.document, "rooms.ifc").unwrap()).unwrap();
+    // each says what the label says, and is assigned to the space of that name
+    let entity = |line: &str| line.split('=').next().unwrap().to_string();
+    let named = |class: &str, name: &str| entity(ifc.lines().find(|l| l.contains(&format!("={class}(")) && l.contains(&format!(",'{name}"))).unwrap_or_else(|| panic!("{class} {name}")));
+    for room in ["Space 1", "Kitchen"] {
+        let end = format!("({}),$,{});", named("IFCANNOTATION", room), named("IFCSPACE", room));
+        assert!(ifc.lines().any(|l| l.contains("=IFCRELASSIGNSTOPRODUCT(") && l.ends_with(&end)), "{room}: {end}");
+    }
+    assert_eq!(ifc.matches("=IFCANNOTATION(").count(), 2);
+}
+
+/// What the pane says while the label tool is on.
+#[test]
+fn the_label_tool_says_that_a_plan_labels_its_rooms_too() {
+    use openaec_ui::Language::English;
+    let (mut app, plan) = two_rooms();
+    let _ = app.update(Message::OpenPlan(plan.as_str().into()));
+    let mut ui = |all: bool, said: &str| {
+        let _ = app.update(Message::LabelTool(None));
+        let _ = app.update(Message::LabelTool(Some(all)));
+        let rows = app.view_mark_properties(app.theme.palette(), English).expect("the options of the tool");
+        assert!(crate::app::test_ui_of(iced::Size::new(400.0, 1200.0), rows).find(said).is_ok(), "{said}");
+    };
+    ui(false, "Click the element or the room to label. Esc stops.");
+    ui(true, "Click an element or a room: everything of its kind in this view gets a label. Esc stops.");
+}
+
+#[test]
 fn a_text_of_a_room_stays_where_it_was_dragged_when_the_room_gets_a_name_another_has_too() {
     let (mut app, plan) = two_rooms();
     let view: Arc<str> = plan.as_str().into();
