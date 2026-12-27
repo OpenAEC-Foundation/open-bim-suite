@@ -208,6 +208,29 @@ pub mod tests {
     }
 
     #[test]
+    fn a_drawing_tool_snaps_where_a_line_touches_a_circle_or_an_arc() {
+        let (mut app, plan) = plan_shown();
+        let _ = app.update(Message::AddShape(plan.clone(), DrawKind::CircleAcross, DrawKind::CircleAcross.shape_lines(&[[17.0, 20.0], [23.0, 20.0]])));
+        // the upper half of a circle of 3 m about (30, 20)
+        let _ = app.update(Message::AddShape(plan.clone(), DrawKind::Arc, DrawKind::Arc.shape_lines(&[[33.0, 20.0], [30.0, 23.0], [27.0, 20.0]])));
+        app.modeller.snaps.tangent = true;
+        let snap = |app: &App, q: [f64; 2], from: Option<[f64; 2]>| {
+            let marks = layer(app);
+            let at = on_screen(app, q);
+            marks.object_snap(&marks.screen(bounds()), Point::new(at.x + 2.0, at.y - 1.0), from).map(|(p, kind)| ([(p[0] * 1e6).round() / 1e6, (p[1] * 1e6).round() / 1e6], kind))
+        };
+        // from 5 m to the right of the middle, a circle of 3 m: it is touched at 1.8 along and 2.4 up
+        assert_eq!(snap(&app, [21.8, 22.4], Some([25.0, 20.0])), Some(([21.8, 22.4], Osnap::Tangent)));
+        assert_eq!(snap(&app, [21.8, 17.6], Some([25.0, 20.0])), Some(([21.8, 17.6], Osnap::Tangent)));
+        // without a point before it nothing touches: the circle gives its centre, as it did
+        assert_eq!(snap(&app, [21.8, 22.4], None), Some(([20.0, 20.0], Osnap::Centre)));
+        assert_eq!(snap(&app, [31.8, 22.4], Some([35.0, 20.0])), Some(([31.8, 22.4], Osnap::Tangent)));
+        assert_ne!(snap(&app, [31.8, 17.6], Some([35.0, 20.0])).map(|s| s.1), Some(Osnap::Tangent), "the arc does not run there");
+        app.modeller.snaps.tangent = false;
+        assert_eq!(snap(&app, [21.8, 22.4], Some([25.0, 20.0])), Some(([20.0, 20.0], Osnap::Centre)));
+    }
+
+    #[test]
     fn a_dimension_snaps_to_corners_and_not_to_where_the_pieces_of_a_face_meet() {
         let (mut app, plan) = plan_shown();
         let _ = app.update(Message::DimensionTool(true));

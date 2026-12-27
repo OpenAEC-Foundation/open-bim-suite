@@ -11,7 +11,7 @@ use glam::DVec2;
 
 pub use crate::app::kinds::modeller::snaps::Snap;
 
-pub use crate::app::kinds::modeller::snaps::{parse_angle, parse_step, squared, AngleSettings, AxisHold};
+pub use crate::app::kinds::modeller::snaps::{parse_angle, parse_step, squared, tangent_points, AngleSettings, AxisHold};
 
 pub use crate::app::kinds::modeller::snaps::Snaps;
 
@@ -252,17 +252,6 @@ pub(crate) fn round_of(outline: &[DVec2]) -> Option<(DVec2, f64)> {
     (radius > 1e-6 && outline.iter().all(|p| (p.distance(centre) - radius).abs() < radius * 1e-3)).then_some((centre, radius))
 }
 
-/// Where the two lines from `from` that just touch a circle meet it; none from inside it.
-pub(crate) fn tangent_points(from: DVec2, centre: DVec2, radius: f64) -> Option<[DVec2; 2]> {
-    let away = from - centre;
-    let far = away.length();
-    if far <= radius * (1.0 + 1e-9) {
-        return None;
-    }
-    let (cos, out) = (radius / far, away / far);
-    let sin = (1.0 - cos * cos).sqrt();
-    Some([1.0, -1.0].map(|side| centre + (out * cos + out.perp() * (sin * side)) * radius))
-}
 
 #[cfg(test)]
 mod tests {

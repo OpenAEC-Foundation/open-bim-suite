@@ -443,12 +443,13 @@ impl ViewMarks {
 
     /// The object snap under the pointer, as a drafting program has them: the nearest of the
     /// ends, middles and crossings of the straight lines there, the centres and quadrants of the
-    /// circles, arcs and ellipses (a centre is taken from on its curve too); else the foot of the
+    /// circles, arcs and ellipses (a centre is taken from on its curve too) and where a line from
+    /// `from` touches a circle or an arc; else the foot of the
     /// perpendicular from `from` on the line under the pointer; else the nearest point of that
     /// line. Of two as near, the one named first wins.
     pub fn object_snap(&self, screen: &Screen, pointer: Point, from: Option<[f64; 2]>) -> Option<([f64; 2], Osnap)> {
         let s = self.snaps;
-        if !(s.end || s.middle || s.center || s.grid || s.line || s.intersection || s.perpendicular) { return None; }
+        if !(s.end || s.middle || s.center || s.grid || s.line || s.intersection || s.perpendicular || s.tangent) { return None; }
         let reach = 2.0 * PICK;
         let own = self.own_lines.min(self.lines.len());
         // the view's own lines that are a round shape are no straight lines
@@ -507,6 +508,12 @@ impl ViewMarks {
                 continue;
             };
             points.push((centre, Osnap::Centre));
+            if let (true, Some(from)) = (s.tangent && shape.kind != K::Ellipse, from) {
+                let radius = lines.first().map_or(0.0, |g| (g[0][0] - centre[0]).hypot(g[0][1] - centre[1]));
+                // (an arc is touched only where it runs: within what its chords leave of it)
+                let touched = crate::app::kinds::modeller::snaps::tangent_points(from.into(), centre.into(), radius);
+                points.extend(touched.into_iter().flatten().map(|q| q.to_array()).filter(|q| lines.iter().any(|g| bim_core::predicates::to_segment(*q, g[0], g[1]) < 0.01 * radius)).map(|q| (q, Osnap::Tangent)));
+            }
             if shape.kind == K::Circle {
                 let radius = lines.first().map_or(0.0, |g| (g[0][0] - centre[0]).hypot(g[0][1] - centre[1]));
                 points.extend([[radius, 0.0], [0.0, radius], [-radius, 0.0], [0.0, -radius]].map(|d| ([centre[0] + d[0], centre[1] + d[1]], Osnap::Quadrant)));

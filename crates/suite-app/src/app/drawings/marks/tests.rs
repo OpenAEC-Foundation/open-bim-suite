@@ -47,6 +47,18 @@ fn the_drawing_tools_draw_their_shape_through_the_points_clicked() {
     // three points in a line are a line, and two show the chord while the third is looked for
     assert_eq!(DrawKind::Arc.shape_lines(&[[0.0, 0.0], [1.0, 0.0], [2.0, 0.0]]), vec![[[0.0, 0.0], [2.0, 0.0]]]);
     assert_eq!(DrawKind::Arc.shape_lines(&[[0.0, 0.0], [1.0, 1.0]]), vec![[[0.0, 0.0], [1.0, 1.0]]]);
+    // a circle on the ends of its diameter, and one through three points; three in a line are none
+    let on = |lines: &[[[f64; 2]; 2]], centre: [f64; 2], r: f64| lines.len() == 48 && joined(lines) && lines.iter().all(|l| ((l[0][0] - centre[0]).hypot(l[0][1] - centre[1]) - r).abs() < 1e-9);
+    assert!(on(&DrawKind::CircleAcross.shape_lines(&[[1.0, 1.0], [1.0, 5.0]]), [1.0, 3.0], 2.0));
+    assert!(on(&DrawKind::CircleThrough.shape_lines(&[[3.0, 0.0], [1.0, 2.0], [-1.0, 0.0]]), [1.0, 0.0], 2.0));
+    assert!(DrawKind::CircleThrough.shape_lines(&[[0.0, 0.0], [1.0, 0.0], [2.0, 0.0]]).is_empty());
+    // a rectangle on a side that slopes: it reaches as far as the third point, on that side of it
+    let turned = DrawKind::RectangleOnSide.shape_lines(&[[0.0, 0.0], [3.0, 4.0], [-1.0, 7.0]]);
+    let corners: Vec<[f64; 2]> = turned.iter().map(|l| l[0].map(|v| (v * 1e6).round() / 1e6)).collect();
+    assert_eq!(corners, [[0.0, 0.0], [3.0, 4.0], [-1.0, 7.0], [-4.0, 3.0]]);
+    assert!(joined(&turned) && turned[3][1] == [0.0, 0.0]);
+    let below = DrawKind::RectangleOnSide.shape_lines(&[[0.0, 0.0], [4.0, 0.0], [9.0, -2.0]]);
+    assert_eq!((below[1][1], below[2][1]), ([4.0, -2.0], [0.0, -2.0]));
     // an ellipse about (1, 1): 2 along x, and 0.5 the other way, whichever side is clicked
     for side in [[1.0, 1.5], [4.0, 0.5]] {
         let ellipse = DrawKind::Ellipse.shape_lines(&[[1.0, 1.0], [3.0, 1.0], side]);
