@@ -348,6 +348,21 @@ fn a_click_on_an_end_picks_it_and_a_click_beside_it_lets_it_go_and_selects() {
     assert!(app.modeller.edit.is_none() && app.selected_modelled().is_empty());
 }
 
+/// The model of the project is made anew at every change, and what was said of it stays.
+#[test]
+fn the_model_of_the_project_keeps_its_discipline_through_a_change() {
+    let mut app = modelling();
+    let wall = |y: f64| bim_core::Shape::Planar(bim_core::PlanarDef { form: bim_core::element::PlanarForm::Wall { start: DVec2::new(0.0, y), end: DVec2::new(6.0, y), base: 0.0, height: 3.0 }, thickness: 0.2, openings: Vec::new(), build_up: None });
+    app.add_element("Wall", None, wall(0.0)).unwrap();
+    app.show_modelled();
+    (app.models[0].discipline, app.models[0].party) = ("Structure".into(), "Engineer BV".into());
+    app.models[0].placed.moved = DVec3::new(1.0, 2.0, 0.0);
+    app.add_element("Wall", None, wall(4.0)).unwrap();
+    app.show_modelled();
+    let of = &app.models[0];
+    assert_eq!((of.discipline.as_str(), of.party.as_str(), of.placed.moved), ("Structure", "Engineer BV", DVec3::new(1.0, 2.0, 0.0)));
+}
+
 #[test]
 fn a_window_stays_where_it_stands_when_the_foot_or_an_end_moves_and_goes_along_with_the_whole_wall() {
     use bim_core::element::PlanarForm;

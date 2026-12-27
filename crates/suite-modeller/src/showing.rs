@@ -201,6 +201,8 @@ pub impl App {
                 let switched: std::collections::HashMap<&str, bool> = old.model.layers.iter().map(|l| l.name.as_str()).zip(old.layer_visibility.iter().copied()).collect();
                 let entry = &mut self.models[k];
                 entry.visible = old.visible;
+                // where it stands, who made it and what the project says of its objects are its own still
+                (entry.placed, entry.discipline, entry.party, entry.metadata) = (old.placed, old.discipline, old.party, old.metadata);
                 for (layer, shown) in entry.model.layers.iter().zip(entry.layer_visibility.iter_mut()) {
                     if let Some(&s) = switched.get(layer.name.as_str()) {
                         *shown = s;
