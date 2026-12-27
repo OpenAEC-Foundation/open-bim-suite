@@ -8,7 +8,8 @@ pub(crate) use bim_library::PileSymbol as ShaftMark;
 use glam::DVec2;
 
 /// (A plan looking down shows the piles under its floor: not those whose heads are under
-/// `below`, the elevation of the next lower level.)
+/// `below`, the elevation of the next lower level.) `out` are those the plan leaves out besides
+/// the ones hidden in it.
 #[allow(clippy::too_many_arguments)]
 pub fn draw(
     model: &Model,
@@ -18,6 +19,7 @@ pub fn draw(
     below: f64,
     source: u32,
     office_style: bool,
+    out: &dyn Fn(bim_core::ElementId) -> bool,
     notes: &mut Vec<Note>,
     lines: &mut Vec<[[f64; 2]; 2]>,
 ) {
@@ -29,7 +31,7 @@ pub fn draw(
         let Some(number) = e.pile_number() else {
             continue;
         };
-        if plan.hidden.contains(&UnitKey::Element(ElementKey {
+        if out(e.id) || plan.hidden.contains(&UnitKey::Element(ElementKey {
             model: source,
             source: e.id.0,
         })) {
@@ -363,7 +365,7 @@ mod tests {
             doc.set_plan_tags(|p| {
                 p.pile_tag_marks = true;
                 let (mut notes, mut lines) = (Vec::new(), Vec::new());
-                draw(&model, &Library::starter(), p, 0.0, f64::NEG_INFINITY, 0, false, &mut notes, &mut lines);
+                draw(&model, &Library::starter(), p, 0.0, f64::NEG_INFINITY, 0, false, &|_| false, &mut notes, &mut lines);
                 (notes, lines)
             });
         };
@@ -383,7 +385,7 @@ mod tests {
         assert_eq!(doc.view_symbols(&plan).len(), 7 + 4); // profile, cross and leader, and the zone
         let office = |doc: &mut Document| doc.set_plan_tags(|p| {
             let (mut notes, mut lines) = (Vec::new(), Vec::new());
-            draw(&model, &Library::starter(), p, 0.0, f64::NEG_INFINITY, 0, true, &mut notes, &mut lines);
+            draw(&model, &Library::starter(), p, 0.0, f64::NEG_INFINITY, 0, true, &|_| false, &mut notes, &mut lines);
             (notes, lines)
         });
         office(&mut doc);

@@ -67,6 +67,7 @@ mod installation;
 mod groups;
 mod ifcx_whole;
 mod isometric;
+mod type_looks;
 mod wishes;
 mod voids;
 pub mod stair_studio;

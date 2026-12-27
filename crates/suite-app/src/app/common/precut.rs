@@ -32,6 +32,10 @@ pub struct CutJob {
     pub index: Option<Arc<ExplodeIndex>>,
     pub kind: CutKind,
     pub axes: Vec<[glam::DVec3; 2]>,
+    /// The axes of what the view draws as one line, each in the pen of its look.
+    pub members: Vec<([glam::DVec3; 2], Ink)>,
+    /// The layers of what a plan draws as it stands, and not by a symbol.
+    pub as_built: Vec<bool>,
     pub scale: f64,
     /// Whether a structural plan draws the joints of a floor of planks.
     pub joints: bool,
@@ -59,7 +63,7 @@ impl CutJob {
         self.kind == other.kind && self.scale == other.scale && self.joints == other.joints && self.solid == other.solid && self.whole == other.whole && self.dots == other.dots && self.one_piece == other.one_piece
             && Arc::ptr_eq(&self.model, &other.model)
             && self.layers == other.layers && self.units == other.units
-            && self.halftone == other.halftone && self.laid == other.laid && self.axes == other.axes
+            && self.halftone == other.halftone && self.laid == other.laid && self.axes == other.axes && self.members == other.members && self.as_built == other.as_built
             && self.signs == other.signs && self.bars == other.bars && match (&self.looks, &other.looks) {
                 (None, None) => true,
                 (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a == b,
@@ -77,7 +81,7 @@ impl CutJob {
     fn cut(self) -> Cut {
         // a core smaller than this on paper (metres) is not drawn at a small scale
         const CORE: f64 = 0.0035;
-        let CutJob { axes, model, layers, units, halftone, laid, index, kind, scale, joints, solid, dots, one_piece, whole, looks, signs, bars } = self;
+        let CutJob { axes, members, as_built, model, layers, units, halftone, laid, index, kind, scale, joints, solid, dots, one_piece, whole, looks, signs, bars } = self;
         let mut steps = crate::frame_log::steps("a cut");
         let isometric = matches!(kind, CutKind::Isometric(_));
         // the pens the view's filters give the lines of elements: the inks, and per unit which
@@ -96,7 +100,7 @@ impl CutJob {
         // and a floor plan draws a door's leaf open and a window's pane as a line (see
         // `tag_plans`): it does not cut them where they stand closed
         let plan = matches!(kind, CutKind::Plan { .. });
-        let hidden = |l: usize, v: u32| model.project.bar_at(l, v) || (plan && model.project.symbol_at(l, v)) || index.as_ref().is_some_and(|ix| units.get(ix.unit(l, v)).copied().unwrap_or(false));
+        let hidden = |l: usize, v: u32| model.project.bar_at(l, v) || (plan && as_built.get(l) != Some(&true) && model.project.symbol_at(l, v)) || index.as_ref().is_some_and(|ix| units.get(ix.unit(l, v)).copied().unwrap_or(false));
         let faint = |l: usize, v: u32| index.as_ref().is_some_and(|ix| halftone.get(ix.unit(l, v)).copied().unwrap_or(false));
         // the pieces joined elements of one material make: the seams within one are not drawn
         steps.done("storeys");
@@ -164,13 +168,21 @@ impl CutJob {
                 cut.below.push(line);
             }
         }
+        for (axis, ink) in members {
+            let Some(line) = kind.project_axis(axis) else { continue };
+            match cut.inked.iter_mut().find(|i| i.cut && i.ink == ink) {
+                Some(same) => same.lines.push(line),
+                None => cut.inked.push(crate::drawing::Inked { ink, cut: true, lines: vec![line] }),
+            }
+        }
         cut.extent = crate::drawing::extent(crate::drawing::drawn(&cut));
         cut
     }
 }
 
 impl CutKind {
-    fn project_axis(&self, axis: [glam::DVec3; 2]) -> Option<crate::drawing::Segment> {
+    /// Where the view shows the part of a line within its depth; `None` for one it sees end on.
+    pub(crate) fn project_axis(&self, axis: [glam::DVec3; 2]) -> Option<crate::drawing::Segment> {
         use glam::{DVec2, DVec3};
         let (points, low, high) = match *self {
             Self::Isometric(ref view) => {

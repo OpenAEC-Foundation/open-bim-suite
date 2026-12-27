@@ -241,7 +241,8 @@ pub impl App {
         let lang = crate::app::kinds::library::explorer_tab::lang(l);
         let follows = self.document.view_annotation(path);
         let mut sets: Vec<Choice> = vec![Choice { key: String::new(), label: l.text("Geen", "None").to_string() }];
-        sets.extend(self.library.drawing_sets.iter().filter(|s| (s.kind == "section") == section).map(|s| Choice { key: s.key.clone(), label: s.name(lang).to_string() }));
+        // (the one it follows is said, whatever it is for)
+        sets.extend(self.library.drawing_sets.iter().filter(|s| self.annotates_sections(s) == section || follows.set.as_ref() == Some(&s.key)).map(|s| Choice { key: s.key.clone(), label: s.name(lang).to_string() }));
         let now = sets.iter().find(|c| Some(&c.key) == follows.set.as_ref()).cloned().or_else(|| sets.first().cloned());
         rows = rows.push(w::select_row(p.look, l.text("Tekeningset", "Drawing set"), sets, now, |c: Choice| Message::ViewDrawingSet(Some(c.key).filter(|k| !k.is_empty()))));
         if follows.set.is_some() {
@@ -385,7 +386,7 @@ pub impl App {
             }
             // its rooms or areas filled by a parameter, with a legend
             let scheme = self.document.colour_scheme(&path);
-            let of = scheme.as_ref().map_or(crate::drawing::colour_fill::Of::Rooms, |s| s.of);
+            let of = self.colours_what(&path);
             let keys = self.colour_scheme_keys(of);
             if scheme.is_some() || !keys.is_empty() {
                 let mut by: Vec<Choice> = vec![Choice { key: String::new(), label: l.text("Geen", "None").to_string() }];

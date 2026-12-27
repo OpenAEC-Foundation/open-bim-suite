@@ -265,6 +265,19 @@ impl Label {
     }
 }
 
+/// How a label of a rule that the user took off a room is written among what was dismissed: its
+/// type and a point in the room, which is no element.
+fn dismissed_room(ty: &str, at: [f64; 2]) -> String {
+    format!("{ty} @ {:.3} {:.3}", at[0], at[1])
+}
+
+/// The type and the point [`dismissed_room`] wrote.
+fn room_dismissed(what: &str) -> Option<(&str, [f64; 2])> {
+    let (ty, at) = what.rsplit_once(" @ ")?;
+    let (x, y) = at.split_once(' ')?;
+    Some((ty, [x.parse().ok()?, y.parse().ok()?]))
+}
+
 /// An element of a model that was read from a file: the file's name and the element's id in it,
 /// which stay the same whichever other models are shown with it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -443,6 +456,20 @@ impl Document {
         true
     }
 
+    /// Labels the room that holds point `at` on floor plan `view` as rule `rule` of a drawing set
+    /// says; false when there is no such plan or type, or the user took that label off the room
+    /// before. `inside`: whether a point lies in the room.
+    pub fn add_room_rule_label(&mut self, view: &str, at: [f64; 2], ty: &str, rule: &str, inside: &dyn Fn([f64; 2]) -> bool) -> bool {
+        let off = self.view_annotation(view).dismissed.iter().filter(|(e, _)| *e == Label::NO_ELEMENT).any(|(_, what)| room_dismissed(what).is_some_and(|(of, at)| of == ty && inside(at)));
+        if off || !self.add_room_label(view, at, ty) {
+            return false;
+        }
+        if let Some(label) = self.view_labels_mut(view).and_then(|l| l.last_mut()) {
+            label.rule = Some(rule.to_string());
+        }
+        true
+    }
+
     /// The drawing set a floor plan follows and what was taken off it; the default for a plan
     /// that follows none.
     pub fn view_annotation(&self, view: &str) -> ViewAnnotation {
@@ -483,7 +510,10 @@ impl Document {
         // a label the rules placed stays off: the next application does not bring it back
         if gone.rule.is_some() {
             let mut annotation = self.view_annotation(view);
-            annotation.dismissed.push((gone.element, gone.ty));
+            annotation.dismissed.push(match gone.room {
+                Some(at) => (Label::NO_ELEMENT, dismissed_room(&gone.ty, at)),
+                None => (gone.element, gone.ty),
+            });
             self.set_view_annotation(view, &annotation);
         }
         true

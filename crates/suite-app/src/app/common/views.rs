@@ -368,7 +368,8 @@ impl App {
         let structural = self.is_structural_plan(self.active_plan.as_deref()) || self.is_structural_plan(target.as_deref());
         // a view that leaves elements out because their family shows none of their solids there
         let leaves_out = |path: &Option<String>| path.as_ref().zip(self.model.as_ref()).is_some_and(|(p, m)| m.project.switched_off.contains_key(p));
-        let structural = structural || leaves_out(&self.active_plan) || leaves_out(&target);
+        let of_types = |path: &Option<String>| path.as_ref().is_some_and(|p| !self.types_out(p).is_empty());
+        let structural = structural || leaves_out(&self.active_plan) || leaves_out(&target) || of_types(&self.active_plan) || of_types(&target);
         self.active_plan = target;
         self.mark_pick = None;
         self.let_go_level();

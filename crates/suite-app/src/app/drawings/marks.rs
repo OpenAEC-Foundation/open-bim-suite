@@ -182,8 +182,14 @@ pub enum DrawKind {
     Polyline,
     /// Between two opposite corners.
     Rectangle,
+    /// The first two clicks are one side, the third how far the other reaches: at any angle.
+    RectangleOnSide,
     /// About the first click, through the second.
     Circle,
+    /// The two clicks are the ends of its diameter.
+    CircleAcross,
+    /// Through the three clicks.
+    CircleThrough,
     /// From the first click through the second to the third.
     Arc,
     /// About the first click: the second is the end of one axis, the third how far the other
@@ -200,7 +206,7 @@ pub enum DrawKind {
 }
 
 impl DrawKind {
-    pub const ALL: [DrawKind; 9] = [DrawKind::Line, DrawKind::Polyline, DrawKind::Rectangle, DrawKind::Circle, DrawKind::Arc, DrawKind::Ellipse, DrawKind::Spline, DrawKind::Region, DrawKind::Mask];
+    pub const ALL: [DrawKind; 12] = [DrawKind::Line, DrawKind::Polyline, DrawKind::Rectangle, DrawKind::RectangleOnSide, DrawKind::Circle, DrawKind::CircleAcross, DrawKind::CircleThrough, DrawKind::Arc, DrawKind::Ellipse, DrawKind::Spline, DrawKind::Region, DrawKind::Mask];
 
     /// The tools of the signs, in the order of their group.
     pub fn signs() -> impl Iterator<Item = DrawKind> {
@@ -220,7 +226,10 @@ impl DrawKind {
             DrawKind::Line => l.text("Lijn", "Line"),
             DrawKind::Polyline => l.text("Polylijn", "Polyline"),
             DrawKind::Rectangle => l.text("Rechthoek", "Rectangle"),
+            DrawKind::RectangleOnSide => l.text("Rechthoek op een zijde", "Rectangle on a side"),
             DrawKind::Circle => l.text("Cirkel", "Circle"),
+            DrawKind::CircleAcross => l.text("Cirkel op 2 punten", "Circle on 2 points"),
+            DrawKind::CircleThrough => l.text("Cirkel door 3 punten", "Circle through 3 points"),
             DrawKind::Arc => l.text("Boog", "Arc"),
             DrawKind::Ellipse => l.text("Ellips", "Ellipse"),
             DrawKind::Spline => l.text("Spline", "Spline"),
@@ -236,7 +245,10 @@ impl DrawKind {
             DrawKind::Line => "draw.line",
             DrawKind::Polyline => "draw.polyline",
             DrawKind::Rectangle => "draw.rectangle",
+            DrawKind::RectangleOnSide => "draw.rectangle-on-side",
             DrawKind::Circle => "draw.circle",
+            DrawKind::CircleAcross => "draw.circle-across",
+            DrawKind::CircleThrough => "draw.circle-through",
             DrawKind::Arc => "draw.arc",
             DrawKind::Ellipse => "draw.ellipse",
             DrawKind::Spline => "draw.spline",
@@ -251,8 +263,8 @@ impl DrawKind {
         match self {
             DrawKind::Line => "draw.line",
             DrawKind::Polyline => "draw.polyline",
-            DrawKind::Rectangle => "draw.rectangle",
-            DrawKind::Circle => "draw.circle",
+            DrawKind::Rectangle | DrawKind::RectangleOnSide => "draw.rectangle",
+            DrawKind::Circle | DrawKind::CircleAcross | DrawKind::CircleThrough => "draw.circle",
             DrawKind::Arc => "draw.arc",
             DrawKind::Ellipse => "draw.ellipse",
             // an outline, as the polyline and the rectangle are
@@ -273,6 +285,9 @@ impl DrawKind {
             ),
             DrawKind::Rectangle => l.text("Klik twee tegenoverliggende hoeken.", "Click two opposite corners."),
             DrawKind::Circle => l.text("Klik het middelpunt en een punt op de cirkel.", "Click the centre and a point on the circle."),
+            DrawKind::RectangleOnSide => l.text("Klik de twee einden van een zijde en hoe ver de rechthoek reikt.", "Click the two ends of a side and how far the rectangle reaches."),
+            DrawKind::CircleAcross => l.text("Klik twee punten recht tegenover elkaar op de cirkel.", "Click two points right across from each other on the circle."),
+            DrawKind::CircleThrough => l.text("Klik drie punten op de cirkel.", "Click three points on the circle."),
             DrawKind::Arc => l.text("Klik het begin, een punt op de boog en het eind.", "Click the start, a point on the arc and the end."),
             DrawKind::Ellipse => l.text("Klik het middelpunt, het eind van de ene as en hoe ver de andere reikt.", "Click the centre, the end of one axis and how far the other reaches."),
             DrawKind::Spline => l.text(
@@ -294,8 +309,8 @@ impl DrawKind {
     /// How many clicks make one: a polyline takes as many as it is given.
     pub fn clicks(self) -> Option<usize> {
         match self {
-            DrawKind::Line | DrawKind::Rectangle | DrawKind::Circle => Some(2),
-            DrawKind::Arc | DrawKind::Ellipse => Some(3),
+            DrawKind::Line | DrawKind::Rectangle | DrawKind::Circle | DrawKind::CircleAcross => Some(2),
+            DrawKind::Arc | DrawKind::Ellipse | DrawKind::RectangleOnSide | DrawKind::CircleThrough => Some(3),
             DrawKind::Polyline | DrawKind::Spline | DrawKind::Region | DrawKind::Mask => None,
             DrawKind::Sign(sign) => crate::signs::place::clicks(&sign.template()),
         }
@@ -307,8 +322,8 @@ impl DrawKind {
         match self {
             DrawKind::Line | DrawKind::Sign(_) => None,
             DrawKind::Polyline => Some(ShapeKind::Polyline),
-            DrawKind::Rectangle => Some(ShapeKind::Rectangle),
-            DrawKind::Circle => Some(ShapeKind::Circle),
+            DrawKind::Rectangle | DrawKind::RectangleOnSide => Some(ShapeKind::Rectangle),
+            DrawKind::Circle | DrawKind::CircleAcross | DrawKind::CircleThrough => Some(ShapeKind::Circle),
             DrawKind::Arc => Some(ShapeKind::Arc),
             DrawKind::Ellipse => Some(ShapeKind::Ellipse),
             DrawKind::Spline => Some(ShapeKind::Spline),
@@ -330,7 +345,22 @@ impl DrawKind {
                 let through: Vec<glam::DVec2> = points[..points.len() - usize::from(closed)].iter().map(|q| glam::DVec2::from(*q)).collect();
                 chain(&bim_core::curve::through(&through, closed).into_iter().map(|q| q.to_array()).collect::<Vec<_>>())
             }
-            (DrawKind::Line | DrawKind::Rectangle | DrawKind::Circle, [a, b, ..]) => self.lines(*a, *b),
+            (DrawKind::Line | DrawKind::Rectangle | DrawKind::Circle | DrawKind::CircleAcross, [a, b, ..]) => self.lines(*a, *b),
+            (DrawKind::RectangleOnSide | DrawKind::CircleThrough, [a, b]) => vec![[*a, *b]],
+            (DrawKind::RectangleOnSide, [a, b, side, ..]) => {
+                let (ux, uy) = (b[0] - a[0], b[1] - a[1]);
+                let long = ux.hypot(uy);
+                if long <= 0.0 {
+                    return Vec::new();
+                }
+                // how far the third point is from the side, on its own side of it
+                let far = ((side[0] - b[0]) * -uy + (side[1] - b[1]) * ux) / long;
+                let over = [-uy / long * far, ux / long * far];
+                let corners = [*a, *b, [b[0] + over[0], b[1] + over[1]], [a[0] + over[0], a[1] + over[1]]];
+                (0..4).map(|k| [corners[k], corners[(k + 1) % 4]]).collect()
+            }
+            // (three in a line lie on no circle)
+            (DrawKind::CircleThrough, [a, b, c, ..]) => circumcentre(*a, *b, *c).map_or(Vec::new(), |centre| DrawKind::Circle.lines(centre, *a)),
             (DrawKind::Arc, [a, b]) => vec![[*a, *b]],
             (DrawKind::Arc, [a, through, b, ..]) => {
                 // the circle through the three; three in a line are a line
@@ -386,7 +416,8 @@ impl DrawKind {
     /// the line between them).
     pub fn lines(self, a: [f64; 2], b: [f64; 2]) -> Vec<[[f64; 2]; 2]> {
         match self {
-            DrawKind::Line | DrawKind::Polyline | DrawKind::Arc | DrawKind::Ellipse | DrawKind::Spline | DrawKind::Region | DrawKind::Mask | DrawKind::Sign(_) => vec![[a, b]],
+            DrawKind::Line | DrawKind::Polyline | DrawKind::RectangleOnSide | DrawKind::CircleThrough | DrawKind::Arc | DrawKind::Ellipse | DrawKind::Spline | DrawKind::Region | DrawKind::Mask | DrawKind::Sign(_) => vec![[a, b]],
+            DrawKind::CircleAcross => DrawKind::Circle.lines([(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0], b),
             DrawKind::Rectangle => {
                 let corners = [a, [b[0], a[1]], b, [a[0], b[1]]];
                 (0..4).map(|k| [corners[k], corners[(k + 1) % 4]]).collect()
@@ -847,8 +878,8 @@ impl crate::kept_canvas::Drawing for CutUnder {
 
 /// The object snaps of the drawing tools, the first winning where two are as near: an end of a
 /// line or an arc, where two lines cross, the middle of a line, the centre of a circle, an arc or
-/// an ellipse, a quadrant of a circle, the foot of the perpendicular from the last point, the
-/// nearest point of a line.
+/// an ellipse, a quadrant of a circle, the foot of the perpendicular from the last point, where a
+/// line from the last point just touches a circle or an arc, the nearest point of a line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Osnap {
     End,
@@ -857,6 +888,7 @@ pub enum Osnap {
     Centre,
     Quadrant,
     Square,
+    Tangent,
     Nearest,
     Grid,
     Tracking,
@@ -884,7 +916,8 @@ pub(crate) fn circumcentre(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> Option<[f64
 
 /// The mark of an object snap at `c`, as a drafting program draws them: a square on an end, a
 /// cross where lines cross, a triangle on a middle, a circle on a centre, a diamond on a
-/// quadrant, a square corner for square to a line, an hourglass on the nearest point.
+/// quadrant, a square corner for square to a line, a circle under a line where it touches, an
+/// hourglass on the nearest point.
 pub(crate) fn draw_osnap(frame: &mut Frame, c: Point, kind: Osnap, color: Color) {
     let r = 6.0;
     let at = |dx: f32, dy: f32| Point::new(c.x + dx, c.y + dy);
@@ -923,6 +956,11 @@ pub(crate) fn draw_osnap(frame: &mut Frame, c: Point, kind: Osnap, color: Color)
             b.move_to(at(-r, 0.0));
             b.line_to(at(0.0, 0.0));
             b.line_to(at(0.0, r));
+        }),
+        Osnap::Tangent => Path::new(|b| {
+            b.circle(at(0.0, 1.0), r - 1.0);
+            b.move_to(at(-r, -r));
+            b.line_to(at(r, -r));
         }),
         Osnap::Nearest => Path::new(|b| {
             b.move_to(at(-r, -r));

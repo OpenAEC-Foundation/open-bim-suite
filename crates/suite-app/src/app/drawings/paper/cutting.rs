@@ -13,7 +13,7 @@ impl App {
         if data["legend"].is_object() || data["schedule"].is_object() { return None; }
         let mut layers = self.view_visibility(path);
         // Pile heads are projected independently of the cut depth on these plans.
-        if self.document.plan(path).is_some_and(|plan| plan.pile_symbols && plan.kind.structural()) {
+        if self.document.plan(path).is_some_and(|plan| plan.marks_piles() && plan.kind.structural()) {
             for (shown, layer) in layers.iter_mut().zip(&model.layers) {
                 if layer.name == "IfcPile" { *shown = false; }
             }
@@ -81,6 +81,19 @@ impl App {
                 }
             }
             looks = Some(Arc::new(all));
+        }
+        // and what it says of a type over what it says of the class
+        let of_types = self.type_looks(path);
+        if !of_types.is_empty() {
+            let mut all = looks.as_deref().cloned().unwrap_or_default();
+            for (id, own) in of_types {
+                if own.hidden {
+                    left_out.push(id);
+                } else {
+                    own.put(all.entry(id).or_default());
+                }
+            }
+            looks = Some(all).filter(|all| !all.is_empty()).map(Arc::new);
         }
         // the phase it stands in: what is not there, what stays and what goes
         let phased = self.phase_looks(path);
@@ -166,6 +179,31 @@ impl App {
                 }
             }
         }
+        // the classes the view draws otherwise than by itself: as they stand, or as one line
+        use crate::drawing::view_look::Drawn;
+        let said = |name: &str| Drawn::of(self.document.view_presentation(path), crate::app::drawings::templates::class_of(name));
+        let as_built: Vec<bool> = model.layers.iter().map(|layer| said(&layer.name) == Some(Drawn::Geometry)).collect();
+        let mut members = Vec::new();
+        if let (Some(source), Some(index)) = (self.modeller.shown, self.explode_index.as_ref()) {
+            units.resize(index.len().max(units.len()), false);
+            let lined = |(i, layer): &(usize, &crate::model::Layer)| layers[*i] && !crate::app::layers::holds_bars(&layer.name) && said(&layer.name) == Some(Drawn::Symbol);
+            for (_, layer) in model.layers.iter().enumerate().filter(lined) {
+                for &(id, _, _) in &layer.elements {
+                    let Some(unit) = index.element_unit(id).filter(|unit| !units[*unit]) else { continue };
+                    let key = model.element_key(id);
+                    if self.models.get(key.model as usize).is_none_or(|entry| entry.model.id != source) { continue; }
+                    // (a pile has its mark, on a structural plan)
+                    let Some(element) = self.modeller.model.get(bim_core::ElementId(key.source)).filter(|e| e.linear_kind().is_some_and(|k| k != bim_core::LinearKind::Pile)) else { continue };
+                    let bim_core::Shape::Linear(along) = element.shape_in_project(&self.modeller.model.grid) else { continue };
+                    let shift = model.origins.get(key.model as usize).map_or(glam::DVec3::ZERO, |o| o.shift);
+                    let axis = [along.start + shift, along.end + shift];
+                    // (seen end on it has no line, and is drawn as it is: a column on a plan)
+                    if kind.project_axis(axis).is_none() { continue; }
+                    members.push((axis, looks.as_ref().and_then(|l| l.get(&id)).map_or_else(Default::default, |l| l.cut_line)));
+                    units[unit] = true;
+                }
+            }
+        }
         let scale = self.document.view_scale(path).unwrap_or(crate::document::SHEET_SCALE);
         // the modelled elements hidden in the view: their bars are too
         let slot = self.models.iter().position(|m| Some(m.model.id) == self.modeller.shown).unwrap_or(0) as u32;
@@ -208,7 +246,7 @@ impl App {
             }
             CutKind::Plan { .. } => Default::default(),
         };
-        Some(CutJob { axes, model, layers, units, halftone, laid, index: self.explode_index.clone(), kind, scale, joints: !spans, solid, dots, one_piece, whole, looks, signs, bars })
+        Some(CutJob { axes, members, as_built, model, layers, units, halftone, laid, index: self.explode_index.clone(), kind, scale, joints: !spans, solid, dots, one_piece, whole, looks, signs, bars })
     }
 
     /// The drawings of views as the sheet layout takes them (`crate::sheet_layout`): the crop, or

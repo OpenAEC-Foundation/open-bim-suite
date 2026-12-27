@@ -224,7 +224,7 @@ impl App {
     /// Has floor plan `path` look as plan `from` does: its scale, the height it is cut at and how
     /// deep it looks, and what it says of floors, members and walls. What stands on it stays.
     fn look_like(&mut self, path: &str, from: &str) {
-        const KEYS: [&str; 10] = ["member_names", "floor_names", "wall_names", "label_repeat", "bar_look", "bar_colours", "drawingStyle", "grids", "section_marks", "sheet_frame"];
+        const KEYS: [&str; 11] = [crate::drawing::view_look::CLASSES, "member_names", "floor_names", "wall_names", "label_repeat", "bar_look", "bar_colours", "drawingStyle", "grids", "section_marks", "sheet_frame"];
         let Some((cut, depth, scale, all)) = self.plans_like(path).into_iter().find(|p| p.path == from).map(|p| (p.cut, p.depth, p.scale, p.presentation.clone())) else { return };
         for key in KEYS {
             if self.document.view_presentation(path)[key] != all[key] {

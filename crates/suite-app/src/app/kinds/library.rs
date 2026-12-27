@@ -1101,6 +1101,10 @@ pub enum DrawingSetMessage {
     Pick(String),
     /// Take this set of the library shown into the project as a copy, and show it there.
     Copy(String),
+    /// A set of no rules yet more in the project, for the kind of drawing of the picked one.
+    New,
+    /// The kind of drawing (its key) the picked set is for.
+    Kind(String),
     /// Take the picked set of the project away.
     Remove,
     Typed(Field, String),

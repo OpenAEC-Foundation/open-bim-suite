@@ -265,6 +265,10 @@ pub struct Modeller {
     pub label_type_typed: Option<(String, crate::app::drawings::label_types::LabelTypeText, String)>,
     /// The class whose look in the view shown is set in the right pane.
     pub look_class: Option<String>,
+    /// And the type of that class.
+    pub look_type: Option<String>,
+    /// The names of the types of a class in a model (its id), listed once.
+    pub class_types: std::cell::RefCell<Option<(u64, String, Vec<String>)>>,
     /// What is being typed for a size of the picked dimension's type.
     pub dimension_typed: Option<(crate::app::drawings::view_looks::DimensionSize, String)>,
     /// What is being typed for the place of a view on a sheet: across or up.

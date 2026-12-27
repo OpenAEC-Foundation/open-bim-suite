@@ -738,6 +738,35 @@ fn the_label_tool_says_that_a_plan_labels_its_rooms_too() {
 }
 
 #[test]
+fn the_rule_for_rooms_of_a_drawing_set_labels_the_rooms_its_walls_close_in() {
+    use crate::document::AnnotateMode;
+    let (mut app, plan) = two_rooms();
+    let of_rooms = |app: &App| app.document.view_labels(&plan).iter().filter(|l| l.room.is_some()).map(|l| (l.rule.clone().unwrap_or_default(), l.last.clone())).collect::<Vec<_>>();
+    let label = |name: &str| ("rooms".to_string(), format!("{name} 14.44 m²"));
+    assert!(app.follow_drawing_set(&plan, Some("architectural-plan-100"), AnnotateMode::Auto));
+    assert_eq!(of_rooms(&app), [label("Space 1"), label("Space 2")]);
+    // the plan says them no second time by itself
+    let named = |app: &App, name: &str| said(app, &plan).iter().filter(|(t, _)| t.starts_with(name)).count();
+    assert_eq!((named(&app, "Space 1"), named(&app, "14.44")), (1, 0), "{:?}", said(&app, &plan));
+    // one the user took off stays off, and the plan says that room by itself again
+    let first = app.document.view_labels(&plan).iter().position(|l| l.last.starts_with("Space 1")).unwrap();
+    let _ = app.update(Message::ChangeLabel(plan.as_str().into(), first, crate::app::LabelChange::Remove));
+    app.tag_plans();
+    assert_eq!(of_rooms(&app), [label("Space 2")]);
+    assert_eq!((named(&app, "Space 1"), named(&app, "14.44")), (1, 1));
+    // a wall more makes two rooms of one: the new one is labelled by itself, and nothing twice
+    app.add_element("Wall", None, plain_wall((4.0, 2.0), (8.0, 2.0))).unwrap();
+    app.show_modelled();
+    assert_eq!(app.spaces().len(), 3);
+    assert_eq!(of_rooms(&app).len(), 2, "{:?}", of_rooms(&app));
+    // the rule off: its labels go
+    app.library.drawing_set_mut("architectural-plan-100").unwrap().rules.iter_mut().find(|r| r.key == "rooms").unwrap().off = true;
+    app.tag_plans();
+    assert!(of_rooms(&app).is_empty());
+    assert_eq!(said(&app, &plan).iter().filter(|(t, _)| t.ends_with(" m²")).count(), 3, "the plan says its rooms by itself");
+}
+
+#[test]
 fn a_text_of_a_room_stays_where_it_was_dragged_when_the_room_gets_a_name_another_has_too() {
     let (mut app, plan) = two_rooms();
     let view: Arc<str> = plan.as_str().into();

@@ -8,9 +8,10 @@ use crate::app::App;
 use crate::drawing::colour_fill::{self, Of, Scheme};
 use std::sync::{Arc, Mutex};
 
-/// The parameters last looked up, for the model (by where it lives and how big it is) and what
+/// The parameters last looked up, for the model (by where it lives and how big it is), with what
 /// they were looked up for: the right pane asks for them at every redraw.
-static KEYS: Mutex<Option<(usize, usize, usize, Of, Vec<String>)>> = Mutex::new(None);
+type Known = ((usize, usize, usize), Vec<(Of, Vec<String>)>);
+static KEYS: Mutex<Option<Known>> = Mutex::new(None);
 
 /// Where a plan keeps the place of its legend among its presentation values.
 const LEGEND: &str = "colour_legend";
@@ -121,20 +122,32 @@ impl App {
         let Some(model) = self.model.as_ref() else { return Vec::new() };
         let id = (Arc::as_ptr(model) as usize, model.layers.len(), model.props.len());
         let mut last = KEYS.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((a, b, c, o, keys)) = last.as_ref() {
-            if (*a, *b, *c) == id && *o == of {
-                return keys.clone();
-            }
+        if last.as_ref().is_none_or(|(known, _)| *known != id) {
+            *last = Some((id, Vec::new()));
+        }
+        let known = &mut last.get_or_insert_with(|| (id, Vec::new())).1;
+        if let Some((_, keys)) = known.iter().find(|(o, _)| *o == of) {
+            return keys.clone();
         }
         let keys = colour_fill::keys(model, of);
-        *last = Some((id.0, id.1, id.2, of, keys.clone()));
+        known.push((of, keys.clone()));
         keys
+    }
+
+    /// What plan `path` colours, or would when it is given a scheme: its rooms, or its areas in a
+    /// model that has those alone.
+    pub fn colours_what(&self, path: &str) -> Of {
+        match self.document.colour_scheme(path) {
+            Some(scheme) => scheme.of,
+            None if self.colour_scheme_keys(Of::Rooms).is_empty() && !self.colour_scheme_keys(Of::Areas).is_empty() => Of::Areas,
+            None => Of::Rooms,
+        }
     }
 
     /// Colours the rooms of the plan the right pane shows by a parameter; the parameter `by`
     /// empty takes the scheme away.
     pub(crate) fn set_view_colour_by(&mut self, path: &str, by: &str) {
-        let of = self.document.colour_scheme(path).map_or(Of::Rooms, |s| s.of);
+        let of = self.colours_what(path);
         let scheme = (!by.trim().is_empty()).then(|| Scheme::new(of, by.trim()));
         self.scheme_typing = None;
         if self.document.set_colour_scheme(path, scheme) {
@@ -173,7 +186,11 @@ impl App {
     pub(crate) fn set_view_colour_of(&mut self, path: &str, areas: bool) {
         let Some(scheme) = self.document.colour_scheme(path) else { return };
         let of = if areas { Of::Areas } else { Of::Rooms };
-        if self.document.set_colour_scheme(path, Some(Scheme { of, ..scheme })) {
+        // a parameter the others have not would leave them all in one colour: by their name
+        let keys = self.colour_scheme_keys(of);
+        let known = |by: &str| keys.iter().find(|k| k.eq_ignore_ascii_case(by)).cloned();
+        let by = if keys.is_empty() || known(&scheme.by).is_some() { scheme.by.clone() } else { known("Name").unwrap_or_else(|| keys[0].clone()) };
+        if self.document.set_colour_scheme(path, Some(Scheme { of, by, ..scheme })) {
             self.refresh_colour_scheme(path);
         }
     }

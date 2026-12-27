@@ -59,6 +59,12 @@ impl App {
         self.document.view_drawing(path).and_then(fits).or_else(|| fits(usual)).or_else(|| self.standard.kinds.iter().find(|kind| kind.view == view))
     }
 
+    /// Whether drawing set `set` is for sections and elevations, by its kind of drawing; else it
+    /// is for plans.
+    pub fn annotates_sections(&self, set: &bim_library::annotate::DrawingSet) -> bool {
+        self.standard.kind(&set.kind).map_or(set.kind == "section", |kind| matches!(kind.view, View::Section | View::Elevation))
+    }
+
     /// How view `path` is drawn by itself: by the rules of its kind of drawing at the scale it is
     /// drawn at (that of the first sheet it is on, else its own), or plainly without a kind.
     pub fn view_rules(&self, path: &str) -> Rules {

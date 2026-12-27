@@ -155,6 +155,18 @@ impl Snaps {
     }
 }
 
+/// Where the two lines from `from` that just touch a circle meet it; none from inside it.
+pub fn tangent_points(from: glam::DVec2, centre: glam::DVec2, radius: f64) -> Option<[glam::DVec2; 2]> {
+    let away = from - centre;
+    let far = away.length();
+    if far <= radius * (1.0 + 1e-9) {
+        return None;
+    }
+    let (cos, out) = (radius / far, away / far);
+    let sin = (1.0 - cos * cos).sqrt();
+    Some([1.0, -1.0].map(|side| centre + (out * cos + out.perp() * (sin * side)) * radius))
+}
+
 /// `p` brought square to `from`: onto the line along x or along y through `from`, whichever it
 /// lies nearer.
 pub fn squared(from: glam::DVec2, p: glam::DVec2) -> glam::DVec2 {
