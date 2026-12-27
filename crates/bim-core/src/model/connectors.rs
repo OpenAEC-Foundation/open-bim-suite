@@ -5,6 +5,8 @@ use super::*;
 use crate::precast::{self, Block, Floor, Plank, Support};
 use bim_library::joint::{Form, Joint, Param, Place};
 
+mod fitting;
+
 /// The elements of a connector as the kernel takes them.
 enum Joined {
     Members(Vec<Member>),
@@ -1260,6 +1262,57 @@ mod tests {
         assert!(m.evaluate(joint).is_ok() && m.connections_of(ids[0]).count() == 1);
         m.remove(ids[1]);
         assert!(m.get(joint).is_none());
+    }
+
+    #[test]
+    fn every_connector_suits_the_members_it_is_made_for_and_no_connector_of_other_places_all() {
+        use bim_library::joint::fit::Misfit;
+        let wrong: Vec<String> = catalogue().iter().filter_map(|e| {
+            let (m, ids) = model_of(&e.joint);
+            e.joint.suits(&m.picked(&ids)).err().map(|why| format!("{}: {why:?}", e.key))
+        }).collect();
+        assert!(wrong.is_empty(), "{wrong:#?}");
+        // a floor by itself, and a wall on it
+        let mut m = Model::new(TileGrid::default());
+        let grid = m.grid;
+        let floor = m.add(Element::in_project(&grid, "floor", None, Shape::System(floor(3.6, 6.0)))).unwrap();
+        let wall = PlanarDef { form: PlanarForm::Wall { start: DVec2::ZERO, end: DVec2::new(3.6, 0.0), base: -3.0, height: 2.8 }, thickness: 0.2, openings: Vec::new(), build_up: None };
+        let wall = m.add(Element::in_project(&grid, "wall", None, Shape::Planar(wall))).unwrap();
+        let suits = |key: &str, ids: &[ElementId]| entry(key).unwrap().joint.suits(&m.picked(ids));
+        assert_eq!((suits("precast.hammer.floor", &[floor]), suits("precast.hammer.floor", &[wall])), (Ok(()), Err(Misfit::Laid)));
+        assert_eq!((suits("precast.infill.end", &[wall, floor]), suits("precast.infill.end", &[wall, wall])), (Ok(()), Err(Misfit::Floor)));
+        assert_eq!(suits("steel.cap.flush", &[floor]), Err(Misfit::Member));
+        assert_eq!(suits("precast.ducts.wall", &[wall, floor]), Err(Misfit::Support));
+    }
+
+    #[test]
+    fn a_connection_tells_what_each_of_its_members_does() {
+        use bim_library::joint::fit::Role;
+        let told = |m: &Model, id: ElementId| {
+            let Shape::Connection(c) = &m.get(id).unwrap().shape else { panic!() };
+            m.roles(c)
+        };
+        // the column runs through, whichever was picked first
+        let j = entry("steel.three.end-plate").unwrap().joint;
+        let (mut m, ids) = model_of(&j);
+        let (joint, _) = m.connect_with(&[ids[1], ids[0], ids[2]], &j, "C").unwrap();
+        let roles = told(&m, joint);
+        assert_eq!(roles[0], (ids[0], Role::RunsThrough));
+        assert!(roles.len() == 3 && roles[1..].iter().all(|(id, role)| *role == Role::Stops && ids[1..].contains(id)));
+        // the kinds of the kernel itself
+        let (a, b) = (ids[0], ids[1]);
+        let of = |kind: ConnectionKind| m.roles(&ConnectionDef::new(kind, a, b));
+        assert_eq!(of(ConnectionKind::Butt), [(a, Role::RunsThrough), (b, Role::Stops)]);
+        assert_eq!(of(ConnectionKind::Mitre), [(a, Role::Stops), (b, Role::Stops)]);
+        assert!(of(ConnectionKind::Cut).is_empty() && of(ConnectionKind::Apart).is_empty());
+        let mut lap = ConnectionDef::new(ConnectionKind::Butt, a, b);
+        lap.line.finish = Some(crate::EdgeFinish::Lap);
+        assert_eq!(m.roles(&lap)[0].1, Role::Stops, "halved, neither runs through");
+        // a cap has one member, which does nothing to another
+        let cap = entry("steel.cap.flush").unwrap().joint;
+        let (mut m, ids) = model_of(&cap);
+        let (joint, _) = m.connect_with(&ids, &cap, "C").unwrap();
+        assert!(told(&m, joint).is_empty());
     }
 
     #[test]

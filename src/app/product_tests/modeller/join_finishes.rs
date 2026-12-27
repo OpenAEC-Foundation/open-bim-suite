@@ -246,6 +246,66 @@ fn a_search_finds_a_connector_of_another_material_than_the_members() {
 }
 
 #[test]
+fn the_list_offers_the_connectors_that_suit_the_elements_and_says_what_the_others_ask_for() {
+    use crate::app::kinds::modeller::connectors::ConnectorMessage;
+    let mut app = App::default();
+    app.new_model("Level 0");
+    let mut add = |end: [f64; 3], profile: &str| app.add_element(profile, None, Shape::Linear(LinearDef { start: DVec3::ZERO, end: end.into(), profile: ProfileDef::steel(profile).unwrap(), roll: 0.0, role: Default::default() })).unwrap();
+    let (column, beam, across) = (add([0.0, 0.0, 4.0], "HEA 200"), add([5.0, 0.0, 0.0], "IPE 240"), add([0.0, 5.0, 0.0], "IPE 200"));
+    let places = |app: &App| {
+        let (fit, not) = app.connectors_fitting(app.connectors_listed().2);
+        assert!(!fit.is_empty() && !not.is_empty());
+        (fit.iter().map(|e| e.joint.place.key()).collect::<std::collections::BTreeSet<_>>(), not.len())
+    };
+    app.select_modelled_all(&[column, beam]);
+    let _ = app.update(Message::Connector(ConnectorMessage::Open(true)));
+    let on_column = places(&app).0;
+    assert!(on_column.contains("column_flange") && on_column.contains("column_web") && !on_column.contains("beam_to_beam") && !on_column.contains("line"), "{on_column:?}");
+    app.select_modelled_all(&[beam, across]);
+    let on_beam = places(&app).0;
+    assert!(on_beam.contains("beam_to_beam") && !on_beam.contains("column_flange"), "{on_beam:?}");
+    // the others are shown when asked for, with what they are for
+    let _ = app.update(Message::Connector(ConnectorMessage::Typed("cover plate".into())));
+    let _ = app.update(Message::Connector(ConnectorMessage::Of(None)));
+    let said = |app: &App, text: &str| crate::app::test_ui(app, iced::Size::new(1400.0, 2400.0)).find(text).is_ok();
+    assert!(said(&app, "None of these fit the selection."));
+    let _ = app.update(Message::Connector(ConnectorMessage::Typed("fin plate".into())));
+    let reason = "2 elements · steel · asks for an upright member";
+    assert!(!said(&app, reason));
+    let _ = app.update(Message::Connector(ConnectorMessage::Misfits(true)));
+    assert!(said(&app, reason));
+    // with nothing selected all of them are there
+    app.select_modelled_all(&[]);
+    assert!(app.connectors_fitting(app.connectors_listed().2).1.is_empty());
+}
+
+#[test]
+fn a_connection_shows_what_each_member_does_and_another_of_three_runs_through_in_one_step() {
+    let mut app = App::default();
+    app.new_model("Level 0");
+    let mut add = |name: &str, start: [f64; 3], end: [f64; 3]| app.add_element(name, None, Shape::Linear(LinearDef { start: start.into(), end: end.into(), profile: ProfileDef::Rectangle { width: 0.2, height: 0.2 }, roll: 0.0, role: Default::default() })).unwrap();
+    let ids = [add("Post", [0.0; 3], [0.0, 0.0, 3.0]), add("East", [0.0; 3], [3.0, 0.0, 0.0]), add("North", [0.0; 3], [0.0, 3.0, 0.0])];
+    let made = ConnectionDef::of(ConnectionKind::Butt, &ids).unwrap();
+    let joint = app.add_element("Connection", None, Shape::Connection(made)).unwrap();
+    app.select_modelled(joint);
+    let first = |app: &App| match &app.modeller.model.get(joint).unwrap().shape {
+        Shape::Connection(c) => c.primary,
+        _ => unreachable!(),
+    };
+    {
+        let mut ui = crate::app::test_ui(&app, iced::Size::new(1400.0, 1600.0));
+        assert!(ui.find("Runs through").is_ok() && ui.find("Stops").is_ok());
+        ui.click("Let it run through").expect("a button beside a member that stops");
+        for message in ui.into_messages().collect::<Vec<_>>() {
+            let _ = app.update(message);
+        }
+    }
+    assert_eq!(first(&app), ids[1], "refused: {:?}", app.modeller.refusal);
+    let _ = app.update(Message::Undo);
+    assert_eq!(first(&app), ids[0]);
+}
+
+#[test]
 fn a_connector_of_one_member_goes_on_its_end() {
     let (mut app, column, _) = i_column_and_beam();
     app.select_modelled(column);

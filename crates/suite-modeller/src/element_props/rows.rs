@@ -451,11 +451,15 @@ pub impl App {
                 let planars = c.members().all(|id| self.modeller.model.get(id).is_some_and(|e| e.base() == bim_core::BaseKind::Planar));
                 let linear=self.modeller.model.get(c.primary).and_then(|e|e.linear_kind());
                 if linear.is_some() {
-                    // (a cap has its one run as both its members)
-                    let members = if c.primary == c.secondary { 1 } else { usize::MAX };
-                    for (i,id) in c.members().enumerate().take(members) {
-                        rows=rows.push(prop_row(p, if i==0 {l.text("Hoofdelement","Primary").to_string()} else {format!("{} {i}",l.text("Aansluiting","Branch"))}, name(id)));
+                    // what each does in it; members kept apart and a cap (its one run is both
+                    // its members) do nothing to another
+                    if self.modeller.model.roles(c).is_empty() {
+                        let members = if c.primary == c.secondary { 1 } else { usize::MAX };
+                        for (i,id) in c.members().enumerate().take(members) {
+                            rows=rows.push(prop_row(p, if i==0 {l.text("Hoofdelement","Primary").to_string()} else {format!("{} {i}",l.text("Aansluiting","Branch"))}, name(id)));
+                        }
                     }
+                    rows = self.role_rows(p, l, rows, c);
                 }
                 let walls = c.members().all(|id| self.modeller.model.get(id).is_some_and(|e| e.shape.is_wall()));
                 rows = if planars && !c.others.is_empty() {
