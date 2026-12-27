@@ -312,6 +312,10 @@ pub struct Settings {
     pub share: u8,
     /// The face of the section box a drawing is made at.
     pub view: View,
+    /// How deep the slab behind that face is that is drawn (centimetres).
+    pub slab: u16,
+    /// The drawing has the outline of what is cut as straight lines too, on a layer of their own.
+    pub lines: bool,
     /// How the faces are found.
     pub faces: Faces,
     /// A photo gives its colour to points up to this far from it (metres).
@@ -321,7 +325,7 @@ pub struct Settings {
 #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
 impl Default for Settings {
     fn default() -> Self {
-        Self { vertices: 100_000, voxel: None, hole: 25, neighbors: 12, edge: 4, sample: 100, share: 100, view: View::Plan, faces: Faces::default(), reach: 20 }
+        Self { vertices: 100_000, voxel: None, hole: 25, neighbors: 12, edge: 4, sample: 100, share: 100, view: View::Plan, slab: 10, lines: false, faces: Faces::default(), reach: 20 }
     }
 }
 
@@ -420,6 +424,8 @@ pub enum Setting {
     Sample(u8),
     Share(u8),
     View(View),
+    Slab(u16),
+    Lines(bool),
     Faces(Faces),
     Reach(u16),
 }
