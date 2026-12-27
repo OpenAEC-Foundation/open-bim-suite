@@ -117,7 +117,7 @@ fn what_carries_cables_is_a_tray_a_ladder_or_a_conduit_by_its_type() {
     app.set_model_tool(Some((tool, "Cable tray")));
     // the tool offers them all
     let offered = |app: &App| -> Vec<String> { app.type_choices(openaec_ui::Language::English).unwrap().options.into_iter().filter_map(|c| c.id).collect() };
-    let all = ["tray.cable-tray-60", "tray.cable-tray-110", "tray.cable-ladder-60", "tray.cable-ladder-100", "conduit.pvc"];
+    let all = ["tray.cable-tray-60", "tray.cable-tray-110", "tray.cable-ladder-60", "tray.cable-ladder-100", "conduit.pvc", "conduit.steel"];
     assert_eq!(offered(&app), all);
     let _ = app.update(Message::Place(PlaceMessage::Kind(Some("conduit.pvc".into()))));
     let _ = app.update(Message::Place(PlaceMessage::Size("19".into())));

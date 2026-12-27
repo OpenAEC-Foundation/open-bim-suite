@@ -225,7 +225,7 @@ pub(crate) fn starter_sign(key: &str) -> Option<&'static str> {
         "brick-porous" => "openaec-1-porous-brick",
         "insulation-pur" => "openaec-17-pur",
         "hpl" => "openaec-16",
-        "pvc" | "polyethylene" => "openaec-22",
+        "pvc" | "polyethylene" | "polypropylene" => "openaec-22",
         "elastomeric-foam" => "openaec-17",
         "osb" => "openaec-16-osb",
         "plywood" => "openaec-16-plywood",
@@ -395,6 +395,7 @@ pub fn starter() -> Vec<Material> {
         m("galvanised-steel", "verzinkt staal", "galvanised steel", "verzinkter Stahl", "acier galvanisé", Steel, [176, 182, 188]),
         m("copper", "koper", "copper", "Kupfer", "cuivre", Generic, [184, 115, 51]),
         m("polyethylene", "polyetheen", "polyethylene", "Polyethylen", "polyéthylène", Generic, [40, 44, 52]),
+        m("polypropylene", "polypropeen", "polypropylene", "Polypropylen", "polypropylène", Generic, [128, 132, 136]),
         m("elastomeric-foam", "elastomeerschuim", "elastomeric foam", "Elastomerschaum", "mousse élastomère", Insulation, [52, 54, 58]),
         m("roofing", "dakbedekking", "roofing", "Dachabdichtung", "étanchéité de toiture", Generic, [42, 46, 49]),
         m("generic", "algemeen", "generic", "allgemein", "générique", Generic, GENERIC),
@@ -491,6 +492,7 @@ mod tests {
         // timber: the sign of softwood, and the catalogue's own for cross-laminated timber
         assert_eq!((sign("glulam").as_deref(), sign("clt").as_deref()), (Some("openaec-12"), Some("openaec-12-spruce-clt")));
         // plastics, a cladding board, an insulating foam
+        assert_eq!(sign("polypropylene").as_deref(), Some("openaec-22"));
         assert_eq!((sign("pvc").as_deref(), sign("polyethylene").as_deref(), sign("hpl").as_deref(), sign("elastomeric-foam").as_deref()), (Some("openaec-22"), Some("openaec-22"), Some("openaec-16"), Some("openaec-17")));
         // what the catalogue has no sign for stays without one: mortar, membranes, composites, a cavity, finishes, planting
         let without: Vec<&str> = library.materials.iter().filter(|m| m.sign.is_none()).map(|m| m.key.as_str()).collect();
