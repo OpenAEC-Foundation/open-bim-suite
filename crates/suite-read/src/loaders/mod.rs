@@ -5,6 +5,7 @@
 pub use suite_domain::loaders::*;
 
 mod bounds;
+mod btlx;
 mod polygon;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod damaged;
@@ -59,6 +60,7 @@ mod citygml;
 mod usd;
 mod las;
 mod e57;
+mod xml;
 mod xyz;
 mod ptx;
 mod splat;
@@ -93,7 +95,7 @@ fn readers() -> Vec<&'static dyn Loader> {
     &fbx::FbxLoader, &off::OffLoader, &max3ds::Max3dsLoader, &geojson::GeoJsonLoader, &citygml::CityGmlLoader, &usd::UsdLoader,
     &las::LasLoader, &e57::E57Loader, &xyz::PtsLoader, &ptx::PtxLoader, &splat::SpzLoader,
     &shapefile::ShapefileLoader, &vrml::VrmlLoader, &amf::AmfLoader,
-    &step::StepLoader, &sam::SamLoader, &e2k::E2kLoader, &ifcfem::IfcFemLoader, &fem::VtkLoader, &fem::INP, &fem::BDF, &fem::MSH, &fem::S2K, &fem::SAF, &rhino::RhinoLoader, &vwx::VwxLoader, &sldprt::SldprtLoader, &solidedge::SolidEdgeLoader, &blend::BlendLoader, &fcstd::FcstdLoader, &dicom::DicomLoader, &xodr::XodrLoader, &urdf::UrdfLoader, &vox::VoxLoader, &cad::CadLoader, &allplan::AllplanLoader, &dgn::DgnLoader, &archicad::ArchicadLoader, &inventor::InventorLoader,
+    &step::StepLoader, &sam::SamLoader, &e2k::E2kLoader, &ifcfem::IfcFemLoader, &fem::VtkLoader, &fem::INP, &fem::BDF, &fem::MSH, &fem::S2K, &fem::SAF, &rhino::RhinoLoader, &vwx::VwxLoader, &sldprt::SldprtLoader, &solidedge::SolidEdgeLoader, &blend::BlendLoader, &fcstd::FcstdLoader, &dicom::DicomLoader, &xodr::XodrLoader, &urdf::UrdfLoader, &vox::VoxLoader, &cad::CadLoader, &btlx::BtlxLoader, &allplan::AllplanLoader, &dgn::DgnLoader, &archicad::ArchicadLoader, &inventor::InventorLoader,
     #[cfg(not(target_arch = "wasm32"))]
     &rvt::RvtLoader,
     #[cfg(not(target_arch = "wasm32"))]
