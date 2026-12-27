@@ -755,15 +755,17 @@ fn the_rule_for_rooms_of_a_drawing_set_labels_the_rooms_its_walls_close_in() {
     assert_eq!(of_rooms(&app), [label("Space 2")]);
     assert_eq!((named(&app, "Space 1"), named(&app, "14.44")), (1, 1));
     // a wall more makes two rooms of one: the new one is labelled by itself, and nothing twice
-    app.add_element("Wall", None, plain_wall((4.0, 2.0), (8.0, 2.0))).unwrap();
-    app.show_modelled();
+    app.set_model_tool(Some((ModelTool::Wall, "Wall")));
+    super::modeller_lib::click(&mut app, 4.0, 2.0);
+    super::modeller_lib::click(&mut app, 8.0, 2.0);
+    app.set_model_tool(None);
     assert_eq!(app.spaces().len(), 3);
     assert_eq!(of_rooms(&app).len(), 2, "{:?}", of_rooms(&app));
     // the rule off: its labels go
     app.library.drawing_set_mut("architectural-plan-100").unwrap().rules.iter_mut().find(|r| r.key == "rooms").unwrap().off = true;
     app.tag_plans();
     assert!(of_rooms(&app).is_empty());
-    assert_eq!(said(&app, &plan).iter().filter(|(t, _)| t.ends_with(" m²")).count(), 3, "the plan says its rooms by itself: {:?} {:?}", said(&app, &plan), app.spaces().iter().map(|s| (s.name.clone(), s.level.clone(), s.outline.clone())).collect::<Vec<_>>());
+    assert_eq!(said(&app, &plan).iter().filter(|(t, _)| t.ends_with(" m²")).count(), 3, "the plan says its rooms by itself: {:?}", said(&app, &plan));
 }
 
 #[test]
