@@ -161,6 +161,9 @@ pub(super) impl App {
                     }
                     self.collab.show_check_settings = checked.is_empty();
                     self.collab.checked = checked;
+                    if !self.collab.cancel.load(Ordering::Relaxed) {
+                        self.collab_daily(true, false);
+                    }
                 }
             }
             Event::Spec(open) => {

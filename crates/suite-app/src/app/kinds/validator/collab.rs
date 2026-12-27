@@ -176,6 +176,11 @@ pub struct State {
     pub share_removed: Vec<String>,
     pub share_known: HashMap<String, String>,
     pub share_seen: u64,
+    /// Whether that folder keeps a summary of each day, the last one (its day and its text), and
+    /// whether that is folded open; as they were at the last sync or run.
+    pub daily: bool,
+    pub daily_last: Option<(String, String)>,
+    pub daily_open: bool,
     /// The house the reports are in the style of, and only the issues given to the person shown.
     pub house: crate::export::report::House,
     pub only_mine: bool,
@@ -397,6 +402,9 @@ impl Default for State {
             share_removed: Vec::new(),
             share_known: HashMap::new(),
             share_seen: 0,
+            daily: false,
+            daily_last: None,
+            daily_open: false,
             house: house_file().and_then(|f| std::fs::read(f).ok()).and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default(),
             only_mine: false,
             setup_open: false,

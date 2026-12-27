@@ -206,6 +206,10 @@ pub enum Event {
     ShareFolderIs(Option<PathBuf>),
     Unshare,
     Sync,
+    /// Whether the shared folder keeps a summary of each day, and whether the last one is read
+    /// here.
+    Daily(bool),
+    DailyOpen(bool),
     /// Whether the issues are written as BCF 3.0 (else 2.1).
     Bcf3(bool),
     /// Who the next BCF file goes to, as typed.

@@ -307,6 +307,24 @@ pub impl App {
             .spacing(6)
             .align_y(Alignment::Center),
         });
+        // the summary of each day in it, and the last one to read
+        if state.share_folder.is_some() {
+            let label = l.text("Elke dag een samenvatting van de controles in de map", "A summary of the checks in the folder each day");
+            list = list.push(named(w::checkbox(look, label, state.daily, Some(|on| go(Event::Daily(on)))), Node::new(Role::CheckBox, label).checked(state.daily)));
+        }
+        if let Some((day, summary)) = &state.daily_last {
+            let title = format!("{} {day}", l.text("Samenvatting van", "Summary of"));
+            list = list.push(named(
+                button(row![text(if state.daily_open { "▾" } else { "▸" }).size(12).color(look.color.text_secondary), w::secondary(look, title.clone())].spacing(6).align_y(Alignment::Center))
+                    .padding([2, 0])
+                    .style(move |_, st| w::button_style(look, K::Quiet, st))
+                    .on_press(go(Event::DailyOpen(!state.daily_open))),
+                Node::new(Role::Button, title).expanded(state.daily_open),
+            ));
+            if state.daily_open {
+                list = list.push(w::body(look, summary.as_str()));
+            }
+        }
         // the project on a BCF server
         list = list.push(if state.server.ready() {
             let name = if state.server.project_name.is_empty() { state.server.project.clone() } else { state.server.project_name.clone() };

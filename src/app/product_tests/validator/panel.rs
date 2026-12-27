@@ -157,6 +157,46 @@ fn the_summary_of_a_check_is_set_against_the_check_before_in_the_app_and_from_a_
 }
 
 #[test]
+fn the_shared_folder_gets_a_summary_of_the_day_when_the_project_wants_one() {
+    let dir = std::env::temp_dir().join(format!("o3v-daily-summary-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test-models/ifc-wall-opening.ifc");
+    let mut app = App::default();
+    app.set_model(Arc::new(crate::loaders::load(&file).unwrap()));
+    let _ = app.collab_update(Event::ShareFolderIs(Some(dir.clone())));
+    let check = |app: &mut App| app.collab_command("collab_check", &serde_json::json!({})).map(|_| ());
+    check(&mut app).unwrap();
+    assert!(!dir.join("summaries").exists() && !app.collab.daily, "nobody asked for one");
+    // asked for: what was checked already is in it, and a clash run after it comes with it
+    let _ = app.collab_update(Event::Daily(true));
+    assert!(app.collab.daily);
+    let _ = app.collab_update(Event::Clashed(app.collab.run, vec![row("t", 1, 2, [0.0; 3])]));
+    let (day, text) = app.collab.daily_last.clone().unwrap();
+    assert_eq!(text, std::fs::read_to_string(dir.join("summaries").join(format!("{day}.txt"))).unwrap());
+    assert!(text.starts_with(&format!("Check summary {day}")) && text.contains("ifc-wall-opening.ifc: ") && text.contains("Clashes: 1 open"), "{text}");
+    // who shares the folder has the setting and the summary, and can read it in the panel
+    let mut other = App::default();
+    other.set_model(Arc::new(two_blocks()));
+    let _ = other.collab_update(Event::ShareFolderIs(Some(dir.clone())));
+    assert!(other.collab.daily);
+    assert_eq!(other.collab.daily_last.as_ref().map(|(_, text)| text.as_str()), Some(text.as_str()));
+    let _ = other.collab_update(Event::Tab(Tab::Issues));
+    let _ = other.collab_update(Event::DailyOpen(true));
+    let look = openaec_ui::design::Look::new(Default::default(), openaec_ui::design::WorkspaceSetting::Theme, openaec_ui::design::StatusbarSetting::Theme);
+    assert!(crate::app::test_ui_of(iced::Size::new(400.0, 1600.0), other.collab_body(look, Language::English)).find(text.as_str()).is_ok());
+    // nobody wants it any more: a check leaves it as it was
+    let _ = other.collab_update(Event::Daily(false));
+    std::fs::remove_file(dir.join("summaries").join(format!("{day}.txt"))).unwrap();
+    check(&mut app).unwrap();
+    assert!(!dir.join("summaries").join(format!("{day}.txt")).exists());
+    // the folder let go: nothing of it stays on the panel
+    let _ = other.collab_update(Event::Unshare);
+    assert!(!other.collab.daily && other.collab.daily_last.is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn a_clash_is_looked_at_and_cut_where_it_clashes_and_its_issue_gets_a_picture() {
     let mut app = App::default();
     app.set_model(Arc::new(two_blocks()));

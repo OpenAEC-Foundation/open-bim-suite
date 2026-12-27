@@ -3,9 +3,10 @@
 //!
 //! The folder holds each issue as a BCF file of its own (`issues/<guid>.bcf`), so two people
 //! working on different issues never write the same file, a mark for each issue that was
-//! removed (`issues/<guid>.deleted`), the decisions on clashes (`clashes.json`), and each comment
-//! on clashes as a file of its own (`clash-comments/<id>.json`). The models stay where each has
-//! them: only what is said about them is shared.
+//! removed (`issues/<guid>.deleted`), the decisions on clashes (`clashes.json`), each comment on
+//! clashes as a file of its own (`clash-comments/<id>.json`), and when the project wants them the
+//! summaries of its days (`summaries`, see [`super::daily`]). The models stay where each has them:
+//! only what is said about them is shared.
 //!
 //! Syncing reads what the others wrote and writes what is new here. Of an issue both changed,
 //! the one changed last stands, with the comments of both.
@@ -27,7 +28,7 @@ fn file_of(topic: &Topic) -> Result<Vec<u8>, String> {
 }
 
 /// Writes a file whole: beside it first, then in its place, so a reader never sees half a file.
-fn put(path: &Path, bytes: &[u8]) -> Result<(), String> {
+pub(crate) fn put(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let temp = path.with_extension("part");
     std::fs::write(&temp, bytes).and_then(|()| std::fs::rename(&temp, path)).map_err(|e| format!("{}: {e}", path.display()))
 }

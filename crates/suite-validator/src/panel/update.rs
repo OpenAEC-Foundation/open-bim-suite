@@ -262,7 +262,8 @@ pub impl App {
                 | Event::MatrixColumnWidth(..) | Event::MatrixBetween(..) => return self.on_matrix(event),
             Event::Setup(..) | Event::Server(..) | Event::ServerConnect | Event::ServerSaid(..)
                 | Event::ServerProject(..) | Event::ServerSync | Event::ServerSynced(..) | Event::ServerOff
-                | Event::ShareFolder | Event::ShareFolderIs(..) | Event::Unshare | Event::Sync => return self.on_server(event),
+                | Event::ShareFolder | Event::ShareFolderIs(..) | Event::Unshare | Event::Sync
+                | Event::Daily(..) | Event::DailyOpen(..) => return self.on_server(event),
         }
         Task::none()
     }

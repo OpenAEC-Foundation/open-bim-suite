@@ -6,6 +6,7 @@
 pub mod bcf_api;
 pub mod bsdd;
 pub mod clash;
+pub mod daily;
 pub mod deviation;
 pub mod except;
 pub mod floor;

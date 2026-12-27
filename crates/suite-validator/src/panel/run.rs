@@ -1363,6 +1363,7 @@ pub impl App {
             self.collab.topic = None;
         }
         self.collab.share_seen = self.collab_share_mark();
+        self.collab_daily_look();
         // what the others changed in the issues, unless there is nothing new to tell
         let from = folder.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| folder.display().to_string());
         let overview = Overview::of(&from, &before, &self.collab.issues);

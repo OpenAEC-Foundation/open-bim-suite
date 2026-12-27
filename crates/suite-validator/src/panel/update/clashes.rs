@@ -148,6 +148,9 @@ pub(super) impl App {
                     self.collab.clashes = rows;
                     self.collab.clash_comment = None;
                     self.collab.open_group = None;
+                    if !self.collab.cancel.load(Ordering::Relaxed) {
+                        self.collab_daily(false, true);
+                    }
                     if !self.collab.clashes.is_empty() && !self.collab.cancel.load(Ordering::Relaxed) {
                         return self.collab_handle(Event::PickClash(0));
                     }

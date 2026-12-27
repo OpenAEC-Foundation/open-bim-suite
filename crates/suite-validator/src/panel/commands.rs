@@ -151,6 +151,7 @@ pub impl App {
                 let failed = self.collab.checked.first().and_then(|c| c.report.as_ref().ok()).and_then(|r| r.specifications.iter().position(|s| s.status == ValidationStatus::Failed));
                 self.collab.open_spec = failed.map(|s| (0, s));
                 self.collab.tab = Tab::Checks;
+                self.collab_daily(true, false);
             }
             Some(what @ ("clash" | "clash-isolate")) => {
                 self.collab.isolate = what == "clash-isolate";
@@ -180,6 +181,7 @@ pub impl App {
                 self.collab.clashes = regrouped;
                 eprintln!("{} clashes in {:.2} s", self.collab.clashes.len(), started.elapsed().as_secs_f32());
                 self.collab.tab = Tab::Clashes;
+                self.collab_daily(false, true);
                 if !self.collab.clashes.is_empty() {
                     let _ = self.collab_update(Event::PickClash(0));
                     self.finish_animation();
@@ -266,7 +268,13 @@ pub impl App {
                 }
                 _ => self.collab_sync(true),
             }
-            return Ok(serde_json::json!({ "folder": self.collab.share_folder.as_ref().map(|p| p.display().to_string()), "issues": self.collab.issues.topics.len(), "notice": self.collab.notice.as_ref().map(|(_, m)| m.clone()) }));
+            if let Some(on) = a.get("daily").and_then(|v| v.as_bool()) {
+                if self.collab.share_folder.is_none() {
+                    return Err("the project is not shared through a folder".into());
+                }
+                let _ = self.collab_handle(Event::Daily(on));
+            }
+            return Ok(serde_json::json!({ "daily": self.collab.daily, "summary": self.collab.daily_last.as_ref().map(|(day, text)| serde_json::json!({ "day": day, "text": text })), "folder": self.collab.share_folder.as_ref().map(|p| p.display().to_string()), "issues": self.collab.issues.topics.len(), "notice": self.collab.notice.as_ref().map(|(_, m)| m.clone()) }));
         }
         if cmd == "collab_cloud" {
             return self.cloud_command(a);
