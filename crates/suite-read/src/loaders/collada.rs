@@ -25,9 +25,9 @@ impl Loader for ColladaLoader {
 
     fn load(&self, source: &Source) -> Result<Vec<Layer>, String> {
         let data = source.read()?;
-        let text = std::str::from_utf8(&data).map_err(|_| "COLLADA: the file is not UTF-8 XML")?.trim_start_matches('\u{feff}');
-        super::bounds::nesting(text, "COLLADA")?;
-        let doc = Document::parse_with_options(text, roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() })
+        let text = super::xml::text(&data, "COLLADA")?;
+        super::bounds::nesting(&text, "COLLADA")?;
+        let doc = Document::parse_with_options(&text, roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() })
             .map_err(|e| format!("COLLADA: {e}"))?;
         let root = doc.root_element();
         if !root.has_tag_name("COLLADA") {
