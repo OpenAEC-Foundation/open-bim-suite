@@ -136,7 +136,7 @@ pub fn objects() -> Vec<ObjectType> {
     door("front-side-light", "31.31", "hardwood", ["voordeur {} met zijlicht", "front door {} with side light", "Haustür {} mit Seitenteil", "porte d'entrée {} avec châssis latéral"], 1, [0.93, 2.315], 0.114, 0.45);
     door("back", "31.31", "hardwood", ["achterdeur {} met kozijn", "back door {} with frame", "Nebeneingangstür {} mit Rahmen", "porte de service {} avec dormant"], 1, [0.88, 2.315], 0.114, 0.0);
     door("garden", "31.31", "hardwood", ["tuindeuren {} met kozijn", "garden doors {} with frame", "Terrassentüren {} mit Rahmen", "portes-fenêtres {} avec dormant"], 2, [0.83, 2.315], 0.114, 0.0);
-    all.push(of("door.sliding-2380x2365".into(), Door, "31.32", "hardwood", Names::new("schuifpui 2380 × 2365", "sliding patio door 2380 × 2365", "Schiebetür 2380 × 2365", "baie coulissante 2380 × 2365"), [2.38, 0.17, HEAD], Vec::new()));
+    all.push(of("door.sliding-2380x2365".into(), Door, "31.32", "hardwood", Names::new("schuifpui 2380 × 2365", "sliding patio door 2380 × 2365", "Schiebetür 2380 × 2365", "baie coulissante 2380 × 2365"), [2.38, 0.17, HEAD], vec![("NumberOfLeaves", "2".into())]));
     all.push(of("door.garage-2375x2125".into(), Door, "31.3", "steel", Names::new("garagedeur 2375 × 2125", "garage door 2375 × 2125", "Garagentor 2375 × 2125", "porte de garage 2375 × 2125"), [2.375, 0.1, 2.125], Vec::new()));
     // windows, by the size over the frame
     let mut window = |key: &str, code: &str, names: [&str; 4], [width, height]: [f64; 2]| {
