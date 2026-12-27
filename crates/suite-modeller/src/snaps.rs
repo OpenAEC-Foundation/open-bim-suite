@@ -252,7 +252,6 @@ pub(crate) fn round_of(outline: &[DVec2]) -> Option<(DVec2, f64)> {
     (radius > 1e-6 && outline.iter().all(|p| (p.distance(centre) - radius).abs() < radius * 1e-3)).then_some((centre, radius))
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;

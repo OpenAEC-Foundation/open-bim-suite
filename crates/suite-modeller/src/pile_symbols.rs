@@ -365,7 +365,7 @@ mod tests {
             doc.set_plan_tags(|p| {
                 p.pile_tag_marks = true;
                 let (mut notes, mut lines) = (Vec::new(), Vec::new());
-                draw(&model, &Library::starter(), p, 0.0, f64::NEG_INFINITY, 0, false, &mut notes, &mut lines);
+                draw(&model, &Library::starter(), p, 0.0, f64::NEG_INFINITY, 0, false, &|_| false, &mut notes, &mut lines);
                 (notes, lines)
             });
         };
@@ -385,7 +385,7 @@ mod tests {
         assert_eq!(doc.view_symbols(&plan).len(), 7 + 4); // profile, cross and leader, and the zone
         let office = |doc: &mut Document| doc.set_plan_tags(|p| {
             let (mut notes, mut lines) = (Vec::new(), Vec::new());
-            draw(&model, &Library::starter(), p, 0.0, f64::NEG_INFINITY, 0, true, &mut notes, &mut lines);
+            draw(&model, &Library::starter(), p, 0.0, f64::NEG_INFINITY, 0, true, &|_| false, &mut notes, &mut lines);
             (notes, lines)
         });
         office(&mut doc);

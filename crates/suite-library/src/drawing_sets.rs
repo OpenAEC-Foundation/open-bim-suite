@@ -187,7 +187,7 @@ pub impl App {
                 let kind = picked.as_deref().filter(|_| project).and_then(|key| self.library.drawing_set(key)).map_or("floor-plan".to_string(), |set| set.kind.clone());
                 let names = bim_library::Names::new("nieuwe tekeningset", "new drawing set", "neuer Zeichnungssatz", "nouveau jeu de dessin");
                 let label = bim_library::Names::new("naam", "name", "Name", "nom");
-                let key = self.library.add_drawing_set(&names, &kind, label);
+                let key = self.library.new_drawing_set(&names, &kind, label);
                 self.drawing_set_view = DrawingSetView { picked: Some(key), typing: None };
                 self.show_in_project(crate::Category::DrawingSets);
             }
