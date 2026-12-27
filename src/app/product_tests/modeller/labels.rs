@@ -763,7 +763,7 @@ fn the_rule_for_rooms_of_a_drawing_set_labels_the_rooms_its_walls_close_in() {
     app.library.drawing_set_mut("architectural-plan-100").unwrap().rules.iter_mut().find(|r| r.key == "rooms").unwrap().off = true;
     app.tag_plans();
     assert!(of_rooms(&app).is_empty());
-    assert_eq!(said(&app, &plan).iter().filter(|(t, _)| t.ends_with(" m²")).count(), 3, "the plan says its rooms by itself");
+    assert_eq!(said(&app, &plan).iter().filter(|(t, _)| t.ends_with(" m²")).count(), 3, "the plan says its rooms by itself: {:?} {:?}", said(&app, &plan), app.spaces().iter().map(|s| (s.name.clone(), s.level.clone(), s.outline.clone())).collect::<Vec<_>>());
 }
 
 #[test]

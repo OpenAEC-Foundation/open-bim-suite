@@ -15,7 +15,7 @@ const LEFT: &[(&str, usize, usize)] = &[
     ("suite-docs", 2, 0),
     ("suite-fm", 2, 0),
     ("suite-library", 147, 360),
-    ("suite-modeller", 167, 274),
+    ("suite-modeller", 167, 273),
     ("suite-pointcloud", 2, 0),
     ("suite-site", 1, 0),
     ("suite-validator", 36, 18),

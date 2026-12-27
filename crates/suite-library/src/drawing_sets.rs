@@ -25,6 +25,7 @@ use bim_library::annotate::{Described, DrawingSet, Frame, Gives, LabelField, Lab
 use iced::widget::text::Wrapping;
 use openaec_ui::design::a11y::menu::pick_list;
 use openaec_ui::design::a11y::action::button;
+use openaec_ui::design::widgets as w;
 use iced::widget::{checkbox, column, container, row, text, text_input, Column, Space};
 use iced::{Center, Element, Fill};
 use openaec_ui::Language;
@@ -365,7 +366,7 @@ pub impl App {
     /// preview on sample elements.
     fn drawing_set_pane<'a>(&'a self, p: Palette, l: Language, library: &'a bim_library::Library) -> Element<'a, Message> {
         let lang = crate::explorer_tab::lang(l);
-        let new = || button(text(l.text("+ Tekeningset", "+ Drawing set")).size(12).color(p.text_secondary)).padding([3, 8]).style(move |_, s| p.row_button(s)).on_press(Message::DrawingSet(DrawingSetMessage::New));
+        let new = || w::button(p.look, l.text("+ Tekeningset", "+ Drawing set"), w::ButtonKind::Quiet, w::Density::Compact, None, Some(Message::DrawingSet(DrawingSetMessage::New)));
         let Some(set) = self.drawing_set_view.picked.as_deref().and_then(|key| library.drawing_set(key)) else {
             let hint = l.text("Klik een tekeningset om zijn labels en regels te zien.", "Click a drawing set to see its labels and rules.");
             let mut none = column![text(hint).size(12).color(p.text_muted).wrapping(Wrapping::Word)].spacing(8);
@@ -395,7 +396,8 @@ pub impl App {
             // (the model in 3D takes no annotation)
             let kinds: Vec<Named<String>> = self.standard.kinds.iter().filter(|k| k.view != bim_library::drawing::View::Model).map(|k| Named(k.key.clone(), k.names.get(lang).to_string())).collect();
             let now = kinds.iter().find(|k| k.0 == set.kind).cloned();
-            pane = pane.push(caption(l.text("Tekeningsoort", "Kind of drawing"))).push(pick_list(kinds, now, move |k: Named<String>| message(DrawingSetMessage::Kind(k.0))).text_size(12).padding([2, 6]).width(Fill));
+            let of_kind = l.text("Tekeningsoort", "Kind of drawing");
+            pane = pane.push(caption(of_kind)).push(w::select_of(p.look, of_kind, None, kinds, now, move |k: Named<String>| message(DrawingSetMessage::Kind(k.0)), w::Density::Compact));
             pane = pane.push(caption(l.text("Schaal (leeg: elke schaal)", "Scale (empty: every scale)"))).push(input(Field::Scale, set.scale.map_or(String::new(), |scale| format!("1:{scale}")), "1:100"));
         } else {
             let copy = l.text("Kopieer naar het project", "Copy to the project");
