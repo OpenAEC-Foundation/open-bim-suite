@@ -417,7 +417,7 @@ impl App {
         let mut choices = vec![Choice { key: String::new(), label: l.text("Alle typen", "All types").to_string() }];
         choices.extend(types.into_iter().map(|ty| {
             // (a type of the library is known by its key: it is listed by its name)
-            let lang = crate::app::kinds::library::lang(l);
+            let lang = crate::app::kinds::library::explorer_tab::lang(l);
             let name = self.library.object_type(&ty).map(|o| o.name(lang)).or_else(|| self.library.service_type(&ty).map(|s| s.name(lang))).unwrap_or(&ty);
             Choice { label: if own.contains_key(&ty) { format!("{name} •") } else { name.to_string() }, key: ty }
         }));
