@@ -92,15 +92,13 @@ fn an_ifc_file_says_which_piles_belong_to_a_zone_and_their_levels_against_nap() 
         assert!(of.iter().all(|id| text.lines().any(|l| l.starts_with(&format!("{id}=IFCPILE(")))));
         // the tips against NAP: the locked one at the zone's, the other its own
         assert!(text.contains("'Tip level NAP'") && text.contains("'-14.750'") && text.contains("'-17.680'"));
-        // read back the piles are in the zone, locked or not
-        let source = Source::Bytes { name: "zone.ifc".into(), data: Arc::new(bytes) };
-        let mut back = App::default();
-        back.set_model(Arc::new(load_with(&source, &Progress::default()).unwrap()));
-        let model = &back.modeller.model;
-        let zone = model.iter().find(|e| e.is_zone() && e.name == "Zone A").expect("the zone is read as one").id;
-        let mut locks: Vec<bool> = model.piles_of_zone(zone).into_iter().map(|(_, locked)| locked).collect();
-        locks.sort_unstable();
-        assert_eq!(locks, [false, true]);
+        // read back the two are in the zone, and the third in none
+        let source = Source::Bytes { name: "zone.ifc".into(), data: Arc::new(bytes.clone()) };
+        let back = load_with(&source, &Progress::default()).unwrap();
+        let facts = back.project.facts.as_ref().expect("the facts of the file");
+        let mut zones: Vec<Vec<String>> = text.lines().filter(|l| l.contains("=IFCPILE(")).map(|l| facts.groups_of(l[1..].split('=').next().unwrap().parse().unwrap())).collect();
+        zones.sort();
+        assert_eq!(zones, [vec![], vec!["Zone A".to_string()], vec!["Zone A".to_string()]]);
     }
 }
 
