@@ -11,9 +11,9 @@
 //! A project that was opened from an IFCX file is saved into that file by [`super::ifcx_keep`],
 //! which keeps what others wrote in it.
 
-use super::Writer;
+use super::{ifcx_surface, Writer};
 use crate::document::{uuid, Document};
-use crate::model::Model;
+use crate::model::{Model, TexVertex};
 use crate::scene::members;
 use crate::units::{UnitKey, UnitKeySet};
 use bim_library::schema::{class_value, property_value, without_nulls};
@@ -271,8 +271,11 @@ pub fn element_paths(model: &Model) -> HashMap<(usize, u64), String> {
 
 /// The mesh of the triangles `indices` of `layer`: their own vertices numbered from 0, the faces
 /// over them, and the mean colour of the vertices where the layer colours them.
+/// Where the layer shows images, what each vertex shows of them too.
 #[allow(clippy::type_complexity)]
-fn mesh_of(layer: &crate::model::Layer, indices: &[u32]) -> (Vec<[f32; 3]>, Vec<u32>, Option<[f64; 4]>, Vec<[u8; 4]>) {
+fn mesh_of(layer: &crate::model::Layer, indices: &[u32]) -> (Vec<[f32; 3]>, Vec<u32>, Option<[f64; 4]>, Vec<[u8; 4]>, Vec<TexVertex>) {
+    let textured = ifcx_surface::textured(layer);
+    let mut shown: Vec<TexVertex> = Vec::new();
     // a corner is one point however many faces meet in it: a reader finds their normals itself
     let mut number: HashMap<([u32; 3], Option<[u8; 4]>), u32> = HashMap::new();
     let mut points: Vec<[f32; 3]> = Vec::new();
@@ -283,8 +286,10 @@ fn mesh_of(layer: &crate::model::Layer, indices: &[u32]) -> (Vec<[f32; 3]>, Vec<
         let p = &layer.positions[k as usize * 3..k as usize * 3 + 3];
         let p = [p[0], p[1], p[2]];
         let c = layer.colors.as_ref().and_then(|c| c.get(k as usize)).copied();
-        let n = *number.entry((p.map(f32::to_bits), c)).or_insert_with(|| {
+        let of_image = textured.map(|vertices| vertices[k as usize]);
+        let n = *number.entry((p.map(f32::to_bits), c, of_image.map(bytemuck::cast))).or_insert_with(|| {
             points.push(p);
+            shown.extend(of_image);
             if let Some(c) = c {
                 colours.push(c);
                 (0..4).for_each(|i| colour[i] += c[i] as u64);
@@ -298,7 +303,10 @@ fn mesh_of(layer: &crate::model::Layer, indices: &[u32]) -> (Vec<[f32; 3]>, Vec<
     if colours.len() != points.len() || colours.windows(2).all(|pair| pair[0] == pair[1]) {
         colours.clear();
     }
-    (points, faces, colour, colours)
+    if shown.iter().all(|v| v.image == [0; 2]) {
+        shown.clear();
+    }
+    (points, faces, colour, colours, shown)
 }
 
 /// Whether element `id` is one the Modeller made: its definition is in its properties.
@@ -310,19 +318,31 @@ pub(super) fn made_here(model: &Model, id: u64) -> bool {
 fn joined(model: &Model, ranges: &[(usize, u32, u32)]) -> crate::model::Layer {
     let mut out = crate::model::Layer::default();
     let colours = out.colors.insert(Vec::new());
+    let mut texturing = ranges.iter().any(|r| ifcx_surface::textured(&model.layers[r.0]).is_some()).then(crate::model::Texturing::default);
     for &(li, first, count) in ranges {
         let layer = &model.layers[li];
+        let textured = ifcx_surface::textured(layer);
+        let images: Vec<u16> = match (&mut texturing, &layer.texturing) {
+            (Some(all), Some(own)) => own.images.iter().map(|image| ifcx_surface::place_of(&mut all.images, image)).collect(),
+            _ => Vec::new(),
+        };
         let mut number: HashMap<u32, u32> = HashMap::new();
         for &k in layer.indices.get(first as usize..(first + count) as usize).unwrap_or_default() {
             let n = *number.entry(k).or_insert_with(|| {
                 out.positions.extend_from_slice(&layer.positions[k as usize * 3..k as usize * 3 + 3]);
                 let own = layer.color.map(|c| (c * 255.0).round() as u8);
                 colours.push(layer.colors.as_ref().and_then(|c| c.get(k as usize)).copied().unwrap_or([own[0], own[1], own[2], 255]));
+                if let Some(all) = &mut texturing {
+                    let shown = textured.map_or(TexVertex::default(), |vertices| vertices[k as usize]);
+                    let place = |k: u16| usize::from(k).checked_sub(1).and_then(|at| images.get(at)).copied().unwrap_or(0);
+                    all.vertices.push(TexVertex { image: shown.image.map(place), ..shown });
+                }
                 colours.len() as u32 - 1
             });
             out.indices.push(n);
         }
     }
+    out.texturing = texturing.map(Box::new);
     out
 }
 
@@ -669,6 +689,7 @@ pub(super) fn graph(model: &Model, document: &Document, file_name: &str, stable:
         Some((attributes.get("bsi::ifc::prop::Name")?.as_str()?, (attributes.get("bsi::ifc::material")?, n.get("path")?)))
     }).collect();
     let types: std::collections::HashSet<&str> = model.project.types.iter().filter_map(|n| n["path"].as_str()).collect();
+    let mut images = ifcx_surface::Images::default();
     let mut clouds: HashMap<&str, usize> = HashMap::new();
     for (li, layer) in model.layers.iter().enumerate() {
         if layer.points {
@@ -685,7 +706,11 @@ pub(super) fn graph(model: &Model, document: &Document, file_name: &str, stable:
                 colours.clear();
             }
             let cloud = meshes.keep_mesh(MeshData { form: Form::Cloud, points, indices: Vec::new(), colours });
-            data.push(json!({"path": path, "attributes": {"bsi::ifc::prop::Name": name, "o3v::layer": {"name": name, "hidden": layer.hidden}, "bsi::ifc::presentation::diffuseColor": colour.map(tone), "points::array": cloud}}));
+            let mut node = json!({"path": path, "attributes": {"bsi::ifc::prop::Name": name, "o3v::layer": {"name": name, "hidden": layer.hidden}, "bsi::ifc::presentation::diffuseColor": colour.map(tone), "points::array": cloud}});
+            if let Some(splats) = ifcx_surface::splats(layer) {
+                node["attributes"][ifcx_surface::SPLATS] = splats;
+            }
+            data.push(node);
             add_child(&mut building_children, name.to_string(), path);
             continue;
         }
@@ -731,7 +756,7 @@ pub(super) fn graph(model: &Model, document: &Document, file_name: &str, stable:
             let class = source.as_ref().and_then(members::SourceType::class).or(prop("IfcType")).or(prop("Class")).or(prop("class")).filter(|c| c.starts_with("Ifc")).unwrap_or("IfcBuildingElementProxy").to_string();
             let name = prop("Name").or(prop("name")).map(str::to_string).unwrap_or_else(|| layer.name.clone());
             // its own vertices, numbered from 0, and its lowest point
-            let (points, faces, colour, colours) = mesh_of(layer, indices);
+            let (points, faces, colour, colours, shown) = mesh_of(layer, indices);
             let curve = curves.remove(&id);
             if points.is_empty() && curve.is_none() {
                 continue;
@@ -817,7 +842,7 @@ pub(super) fn graph(model: &Model, document: &Document, file_name: &str, stable:
             }
             for (a, own) in of_units.into_values() {
                 let own = joined(model, &own);
-                let (points, faces, colour, colours) = mesh_of(&own, &own.indices);
+                let (points, faces, colour, colours, shown) = mesh_of(&own, &own.indices);
                 if points.is_empty() {
                     continue;
                 }
@@ -835,6 +860,9 @@ pub(super) fn graph(model: &Model, document: &Document, file_name: &str, stable:
                     shapes.keep(data.len(), lifted(points), faces, colours);
                 } else {
                     node["attributes"]["usd::usdgeom::mesh"] = meshes.keep(lifted(points), faces, colours);
+                    if let Some(texturing) = own.texturing.as_ref().filter(|_| !shown.is_empty()) {
+                        node["attributes"][ifcx_surface::TEXTURING] = images.texturing(&shown, &texturing.images);
+                    }
                 }
                 data.push(node);
                 units.insert(a.mark.clone(), unit.into());
@@ -850,6 +878,9 @@ pub(super) fn graph(model: &Model, document: &Document, file_name: &str, stable:
                     shapes.keep(data.len(), lifted(points), faces, colours);
                 } else if !points.is_empty() {
                     attributes.insert("usd::usdgeom::mesh".into(), meshes.keep(lifted(points), faces, colours));
+                    if let Some(texturing) = layer.texturing.as_ref().filter(|_| !shown.is_empty()) {
+                        attributes.insert(ifcx_surface::TEXTURING.into(), images.texturing(&shown, &texturing.images));
+                    }
                 }
                 data.push(json!({"path": path, "attributes": attributes}));
             } else {
@@ -875,6 +906,7 @@ pub(super) fn graph(model: &Model, document: &Document, file_name: &str, stable:
     }
 
     shapes.write(&mut data, meshes);
+    data.extend(images.into_nodes());
     let anchor = anchor(model);
     if let Some(anchor) = anchor.filter(|_| each) {
         let placed: std::collections::HashSet<&str> = storey_children.iter().chain([&building_children]).flat_map(|of| of.values()).filter_map(Value::as_str).collect();

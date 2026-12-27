@@ -229,7 +229,7 @@ fn unescaped(uri: &str) -> String {
 /// library, its drawing standard, the names of its spaces.
 fn of_project(name: &str) -> bool {
     let heavy = [names::MODEL_ELEMENT, names::LEGACY_ELEMENT, names::SOURCE_WALL, crate::scene::members::SWEEP, crate::scene::members::SOURCE_TYPE];
-    name == MATERIAL || bim_library::ifcx::owns(name) || (name.starts_with("openaec::") && !heavy.contains(&name))
+    name == MATERIAL || bim_library::ifcx::owns(name) || (name.starts_with("openaec::") && !heavy.contains(&name) && !crate::export::ifcx_surface::owns(name))
 }
 
 /// Composes the files (the later stronger) and draws the tree.

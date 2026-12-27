@@ -9,7 +9,8 @@ use super::compose::{Composed, Tree, CLASS, MATERIAL, NAME};
 use super::notes::{self, Notes};
 use super::read::{Attribute, Shape, CURVES, MESH, POINTS};
 use crate::export::ifcx as names;
-use crate::model::{Layer, LevelBranch};
+use crate::export::ifcx_surface as surface;
+use crate::model::{Layer, LevelBranch, TexVertex, TextureImage, Texturing};
 use glam::{DMat3, DMat4, DVec3};
 use serde_json::{Map, Value};
 use std::cell::{Cell, RefCell};
@@ -155,7 +156,7 @@ fn properties(node: &Composed, name: &str, class: &str, tree: &str) -> Map<Strin
     for (key, value) in node.attributes.iter().filter_map(|(key, value)| Some((&**key, value.value()?))) {
         let skip = ["usd::", "points::", "pcd::", "gltf::", "customdata", "__", "bsi::ifc::presentation::"];
         // (the source of a wall comes back by itself)
-        if [names::LAYER_SET, names::LIBRARY_PHASE, names::SOURCE_WALL, CLASS, NAME].contains(&key) || skip.iter().any(|s| key.starts_with(s)) {
+        if [names::LAYER_SET, names::LIBRARY_PHASE, names::SOURCE_WALL, CLASS, NAME].contains(&key) || surface::owns(key) || skip.iter().any(|s| key.starts_with(s)) {
             continue;
         }
         if key == crate::scene::members::SOURCE_TYPE {
@@ -348,6 +349,8 @@ pub struct Scene<'a> {
     /// The elements of each node.
     of_node: HashMap<&'a str, Vec<u32>>,
     kinds: HashMap<*const Composed, u32>,
+    /// The images read so far, by the paths of their nodes.
+    images: HashMap<&'a str, Option<Arc<TextureImage>>>,
     /// What brings the coordinates of the file to those that are drawn.
     start: DMat4,
     /// What is in which group: the element and the path of the group, and the group and the paths
@@ -372,6 +375,7 @@ impl<'a> Scene<'a> {
             bound: Vec::new(),
             of_node: HashMap::new(),
             kinds: HashMap::new(),
+            images: HashMap::new(),
             start: DMat4::IDENTITY,
             grouped: Vec::new(),
             members: Vec::new(),
@@ -761,6 +765,32 @@ impl<'a> Scene<'a> {
         colours
     }
 
+    /// What the `points` points of the mesh of `node` show of images, and these: as
+    /// [`Texturing`] has them.
+    fn texturing(&mut self, node: &'a Composed, points: usize, place: &str) -> Option<Texturing> {
+        let (vertices, paths) = surface::vertices_of(node.attribute(surface::TEXTURING)?).filter(|(vertices, _)| vertices.len() == points).or_else(|| {
+            self.notes.say(&notes::IMAGE, place);
+            None
+        })?;
+        let tree = self.tree;
+        // (one that cannot be read is not shown, the others are)
+        let images: Vec<Option<Arc<TextureImage>>> = paths.into_iter().map(|path| {
+            let notes = &mut *self.notes;
+            self.images.entry(path).or_insert_with(|| {
+                let read = tree.node(path).and_then(|node| surface::image_of(node.attribute(surface::IMAGE)?)).map(Arc::new);
+                if read.is_none() {
+                    notes.say(&notes::IMAGE, path);
+                }
+                read
+            }).clone()
+        }).collect();
+        let mut own = Texturing::default();
+        let at: Vec<u16> = images.iter().map(|image| image.as_ref().map_or(0, |image| surface::place_of(&mut own.images, image))).collect();
+        let place = |k: u16| usize::from(k).checked_sub(1).and_then(|k| at.get(k)).copied().unwrap_or(0);
+        own.vertices = vertices.into_iter().map(|v: TexVertex| TexVertex { image: v.image.map(place), ..v }).collect();
+        (!own.images.is_empty()).then_some(own)
+    }
+
     fn mesh(&mut self, mesh: &Shape, node: &'a Composed, name: &str, tree: &str, here: &Here<'a>) {
         if mesh.points.is_empty() || mesh.indices.is_empty() {
             return;
@@ -768,6 +798,9 @@ impl<'a> Scene<'a> {
         let points: Vec<DVec3> = mesh.points.iter().map(|p| here.world.transform_point3(*p)).collect();
         let place = node.source.as_deref().unwrap_or(tree);
         let colours = self.colours(mesh, place);
+        let texturing = self.texturing(node, points.len(), place);
+        // the place of each of its images among those of the layer
+        let mut images: Vec<u16> = Vec::new();
         // one for every point, or one for every corner of every face
         let (points_n, corners_n) = (mesh.points.len(), mesh.indices.len());
         let by_corner = mesh.normals.len() == corners_n && mesh.normals.len() != points_n;
@@ -827,6 +860,19 @@ impl<'a> Scene<'a> {
                 self.room -= 1;
                 drawn += 1;
                 let layer = self.layer(&element, rgba);
+                if let Some(own) = &texturing {
+                    let count = layer.vertex_count();
+                    let all = layer.texturing.get_or_insert_default();
+                    if images.is_empty() {
+                        images = own.images.iter().map(|image| surface::place_of(&mut all.images, image)).collect();
+                    }
+                    // (what came before it without images shows none)
+                    all.vertices.resize(count, TexVertex::default());
+                    all.vertices.extend(t.map(|j| {
+                        let shown = own.vertices[corners[j] as usize];
+                        TexVertex { image: shown.image.map(|k| usize::from(k).checked_sub(1).map_or(0, |k| images[k])), ..shown }
+                    }));
+                }
                 for j in t {
                     let own = normals.get(if by_corner { from + j } else { corners[j] as usize }).copied().filter(|n| n.is_finite() && *n != DVec3::ZERO);
                     layer.indices.push(layer.vertex_count() as u32);
@@ -913,13 +959,26 @@ impl<'a> Scene<'a> {
         }
         let base = to_rgba(here.color.unwrap_or([0.2, 0.2, 0.2, 1.0]));
         // (one the suite wrote says what it is called: not after the building it hangs under)
-        let called = node.attribute("o3v::layer").and_then(|l| l["name"].as_str());
+        let said = node.attribute("o3v::layer");
+        let called = said.and_then(|l| l["name"].as_str());
         let label = called.unwrap_or_else(|| here.element.as_ref().map_or(name, |e| e.class.as_str()));
-        if !self.clouds.contains_key(label) {
-            let color = [base[0], base[1], base[2]].map(|v| v as f32 / 255.0);
-            self.clouds.insert(label.to_string(), Layer { name: format!("Point cloud: {label}"), color, colors: Some(Vec::new()), points: true, ..Layer::default() });
+        let splats = node.attribute(surface::SPLATS).and_then(|value| {
+            let read = surface::splats_of(value, points.len(), DMat3::from_mat4(here.world)).filter(|_| points.iter().all(|p| here.world.transform_point3(*p).as_vec3().is_finite()));
+            if read.is_none() {
+                self.notes.say(&notes::SPLATS, node.source.as_deref().unwrap_or(name));
+            }
+            read
+        });
+        // the splats of a scene are a layer by themselves, whatever else has its name
+        let mut key = label.to_string();
+        while self.clouds.get(&key).is_some_and(|other| splats.is_some() || other.splats.is_some()) {
+            key.push(' ');
         }
-        let Some(layer) = self.clouds.get_mut(label) else { return };
+        let layer = self.clouds.entry(key).or_insert_with(|| {
+            let color = [base[0], base[1], base[2]].map(|v| v as f32 / 255.0);
+            let hidden = said.is_some_and(|l| l["hidden"] == true);
+            Layer { name: format!("Point cloud: {label}"), color, colors: Some(Vec::new()), points: true, hidden, ..Layer::default() }
+        });
         for (i, p) in points.iter().enumerate() {
             let p = here.world.transform_point3(*p).as_vec3();
             if !p.is_finite() {
@@ -927,6 +986,10 @@ impl<'a> Scene<'a> {
             }
             layer.positions.extend(p.to_array());
             layer.colors.get_or_insert_default().push(colours.get(i).copied().unwrap_or(base));
+        }
+        if let Some((splats, opacity)) = splats {
+            layer.colors.get_or_insert_default().iter_mut().zip(opacity).for_each(|(colour, opacity)| colour[3] = opacity);
+            layer.splats = Some(Arc::new(splats));
         }
     }
 
@@ -973,6 +1036,10 @@ impl<'a> Scene<'a> {
             sorted.iter_mut().for_each(|l| l.hidden = false);
         }
         for layer in &mut sorted {
+            let count = layer.vertex_count();
+            if let Some(texturing) = &mut layer.texturing {
+                texturing.vertices.resize(count, TexVertex::default());
+            }
             // one opaque colour for the whole layer: no vertex colours
             let single = layer.colors.as_ref().and_then(|c| c.windows(2).all(|w| w[0] == w[1]).then(|| c.first().copied()).flatten());
             if let Some(c) = single.filter(|c| c[3] == 255) {
