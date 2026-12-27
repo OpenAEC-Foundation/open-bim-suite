@@ -24,6 +24,8 @@ const WOOD: [u8; 3] = [214, 178, 128];
 const MM: f64 = 0.001;
 /// How many parts, each at each of its places, are drawn.
 const MAX_PLACED: usize = 1_000_000;
+/// The layers after which the kinds of the parts no longer get one of their own.
+const MAX_LAYERS: usize = 500;
 
 pub struct BtlxLoader;
 
@@ -158,8 +160,10 @@ fn read(text: &str) -> Result<Loaded, String> {
         let said = |name: &str| part.attribute(name).map(str::trim).filter(|v| !v.is_empty());
         // what it belongs to, and what kind of part it is
         let group = ["AssemblyNumber", "ElementNumber", "Storey", "Group", "Package"].iter().find_map(|name| said(name));
-        let kind = said("Annotation").or(said("Designation")).unwrap_or("Part");
-        let name = group.map_or_else(|| kind.to_string(), |group| format!("{group} › {kind}"));
+        let kind = said("Designation").or(said("Annotation")).unwrap_or("Part");
+        let mut name = group.map_or_else(|| kind.to_string(), |group| format!("{group} › {kind}"));
+        // (a file that names every part apart does not get a layer for each)
+        if layers.len() >= MAX_LAYERS && !layers.contains_key(&name) { name = group.unwrap_or("Part").to_string(); }
         let color = child(part, "Colour").and_then(|c| {
             let of = |name: &str| number(c, name).filter(|v| (0.0..=255.0).contains(v)).map(|v| v as u8);
             Some([of("Red")?, of("Green")?, of("Blue")?])
@@ -222,7 +226,7 @@ mod tests {
 <BTLx xmlns="https://www.design2machine.com" Version="2.0.0" Language="en">
   <Project Name="Shed">
     <Parts>
-      <Part SingleMemberNumber="1" ElementNumber="W1" Annotation="Stud" Designation="W1-1" Material="Spruce" TimberGrade="C24" Count="2" Length="2500.000" Height="140.000" Width="45.000">
+      <Part SingleMemberNumber="1" ElementNumber="W1" Designation="Stud" Annotation="left" Material="Spruce" TimberGrade="C24" Count="2" Length="2500.000" Height="140.000" Width="45.000">
         <Transformations>
           <Transformation><Position><ReferencePoint X="0" Y="0" Z="0"/><XVector X="0" Y="0" Z="1"/><YVector X="0" Y="1" Z="0"/></Position></Transformation>
           <Transformation><Position><ReferencePoint X="600" Y="0" Z="0"/><XVector X="0" Y="0" Z="1"/><YVector X="0" Y="1" Z="0"/></Position></Transformation>
@@ -270,7 +274,7 @@ mod tests {
         let volume: f32 = studs.indices.chunks_exact(3).map(|t| at(t[0]).dot(at(t[1]).cross(at(t[2]))) / 6.0).sum();
         assert!((volume - 2.0 * 0.14 * 0.045 * 2.4).abs() < 1e-5, "{volume}");
         let props: serde_json::Value = serde_json::from_str(&studs.props[0].1).unwrap();
-        assert_eq!((props["Name"].as_str(), props["TimberGrade"].as_str(), props["Processings not cut out"].as_str()), (Some("W1-1"), Some("C24"), Some("Drilling: 1, JackRafterCut: 1")));
+        assert_eq!((props["Name"].as_str(), props["TimberGrade"].as_str(), props["Processings not cut out"].as_str()), (Some("Stud"), Some("C24"), Some("Drilling: 1, JackRafterCut: 1")));
         // the panel as the file draws it, in its colour
         let (low, high) = size(&model.layers[0], 0);
         assert!(close(low, [0.0, 2.0, 0.0]) && close(high, [0.5, 3.0, 0.1]), "{low:?} {high:?}");
