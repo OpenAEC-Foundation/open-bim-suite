@@ -2,7 +2,8 @@
 //! its piles, made again from the model after every change (see `App::tag_plans`).
 //!
 //! - **A beam**: its profile, its strength class and the top of the beam to the plan's level in
-//!   millimetres (`HEA 200 S355 b.k. +2800`), along the beam, over its line.
+//!   millimetres (`HEA 200 S355 b.k. +2800`), along the beam, over its line. A sloping one the
+//!   top at each of its ends, in the order it is read (`b.k. +2800 / +4300`).
 //! - **A column**: its profile and its strength class, beside it.
 //! - **A pile**: a registered member with an issued project-wide number. Legacy columns below
 //!   their level receive numbers in row order the first time they are read.
@@ -50,6 +51,18 @@ fn reach(l: &LinearDef) -> (f64, f64) {
 fn reach_towards(l: &LinearDef, way: DVec3) -> Option<f64> {
     let (axes, _) = bim_core::element::linear_axes(l).ok()?;
     Some(l.profile.profile().ok()?.support(DVec2::new(axes.x.dot(way), axes.y.dot(way))))
+}
+
+/// Whether a drawing names `e`, which runs along `l`, along its line: a beam, and a member that
+/// slopes no steeper than 45 degrees (a rafter, a beam laid to a fall). What is steeper stands
+/// more than it lies.
+pub(crate) fn named_along(e: &bim_core::Element, l: &LinearDef) -> bool {
+    let run = l.end - l.start;
+    match e.linear_kind() {
+        Some(bim_core::LinearKind::Beam) => true,
+        Some(bim_core::LinearKind::Member) => run.truncate().length() > 1e-6 && run.z.abs() <= run.truncate().length() + 1e-9,
+        _ => false,
+    }
 }
 
 /// Where the head of a pile or a column is: its higher end.
@@ -283,17 +296,24 @@ pub(crate) fn member_tags(model: &Model, laid: impl Fn(&bim_core::Element) -> Ve
             _ => l.profile.name(),
         };
         match e.linear_kind() {
-            Some(bim_core::LinearKind::Beam) => {
+            Some(kind) if named_along(e, &l) => {
                 // read from the foot or from the right of the sheet: the text runs to the right, or up
                 let mut along = (l.end - l.start).truncate().normalize_or_zero();
+                let mut ends = [l.start.z, l.end.z];
                 if along.x < -1e-9 || (along.x.abs() <= 1e-9 && along.y < 0.0) {
                     along = -along;
+                    ends.reverse();
                 }
                 let middle = ((l.start + l.end) / 2.0).truncate();
                 // its top and its side as it lies, turned about its axis or sloping
-                let top = l.start.z.max(l.end.z) + reach_towards(&l, DVec3::Z).unwrap_or(up) - elevation;
+                let over = reach_towards(&l, DVec3::Z).unwrap_or(up) - elevation;
+                let top = match kind {
+                    // (it slopes: where the text starts and where it ends)
+                    bim_core::LinearKind::Member => ends.map(|z| to_level(z + over)).join(" / "),
+                    _ => to_level(ends[0].max(ends[1]) + over),
+                };
                 let beside = reach_towards(&l, along.perp().extend(0.0)).unwrap_or(side);
-                let what = if sizes_only { what } else { format!("{what} {top_word} {}", to_level(top)) };
+                let what = if sizes_only { what } else { format!("{what} {top_word} {top}") };
                 notes.push(note(middle + along.perp() * (beside + gap), what, Align::Center, along.y.atan2(along.x)));
             }
             Some(bim_core::LinearKind::Column | bim_core::LinearKind::Pile) => {
@@ -894,6 +914,35 @@ mod tests {
         assert!(lying.text.ends_with("+2875") && (lying.at[1] - (0.15 + 0.05)).abs() < 1e-9, "{lying:?}");
         // laid to a slight fall: over its higher end
         assert!(label(DVec3::new(6.0, 0.0, 2.86), 0.0).text.ends_with("+3010"));
+    }
+
+    #[test]
+    fn a_sloping_beam_says_the_top_at_both_its_ends_as_it_is_read() {
+        let grid = TileGrid::default();
+        let said = |start: DVec3, end: DVec3, size_only: bool| {
+            let mut model = Model::new(grid);
+            let l = LinearDef { start, end, profile: ProfileDef::steel("IPE 300").unwrap(), roll: 0.0, role: Default::default() };
+            let mut e = Element::in_project(&grid, "Rafter", Some("ground".into()), Shape::Linear(l));
+            e.grade = Some("S235".into());
+            model.add(e).unwrap();
+            member_tags(&model, |_| Vec::new(), "ground", [0.0, 0.0], 50.0, "b.k.", true, size_only.then_some(1.2), |_| true, |_, _| {}).0
+        };
+        // three up over four along: its profile reaches 150 x 4/5 up from its axis
+        let (low, high) = (DVec3::new(0.0, 0.0, 3.0), DVec3::new(4.0, 0.0, 6.0));
+        let up = said(low, high, false).remove(0);
+        assert_eq!(up.text, "IPE 300 S235 b.k. +3120 / +6120");
+        // over the middle of its line, clear of its flange of 150
+        assert!((up.at[0] - 2.0).abs() < 1e-9 && (up.at[1] - 0.125).abs() < 1e-9 && up.angle == 0.0, "{up:?}");
+        // drawn from its head down it is the same beam and says the same
+        let down = said(high, low, false).remove(0);
+        assert!(down.text == up.text && down.angle == 0.0 && (DVec2::from(down.at) - DVec2::from(up.at)).length() < 1e-9, "{down:?}");
+        // falling the way it is read
+        assert!(said(DVec3::new(0.0, 0.0, 6.0), DVec3::new(4.0, 0.0, 3.0), false)[0].text.ends_with("+6120 / +3120"));
+        // two degrees is a slope too, and a plan of sizes says its size alone
+        assert_eq!(said(low, DVec3::new(6.0, 0.0, 3.2), false).len(), 1);
+        assert_eq!(said(low, high, true)[0].text, ProfileDef::steel("IPE 300").unwrap().size_text());
+        // a brace that stands more than it lies is not named along its line
+        assert!(said(low, DVec3::new(3.0, 0.0, 6.1), false).is_empty());
     }
 
     #[test]

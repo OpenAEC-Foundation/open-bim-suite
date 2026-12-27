@@ -5,6 +5,7 @@ use crate::document::{Align, Note, SectionView, NOTE_HEIGHT};
 use bim_core::element::PlanarForm;
 use bim_core::{LinearKind, Model, Shape};
 use glam::DVec2;
+use std::f64::consts::FRAC_PI_2;
 
 /// The kind of drawing (its key in the drawing standard) whose sections say this.
 pub const KIND: &str = "structural-section";
@@ -47,8 +48,8 @@ pub fn section_tags(model: &Model, s: &SectionView, levels: &[f64], visible: imp
     // over a floor, or over the line of a level just above it
     let over = |top: f64| levels.iter().copied().filter(|l| *l > top && *l < top + gap + 1.2 * NOTE_HEIGHT * s.scale).fold(top, f64::max) + gap;
     let mut notes: Vec<Note> = Vec::new();
-    // (how far away, where, what it says, upright)
-    let mut members: Vec<(f64, DVec2, String, bool)> = Vec::new();
+    // (how far away, where, what it says, how it is turned)
+    let mut members: Vec<(f64, DVec2, String, f64)> = Vec::new();
     for e in model.iter().filter(|e| visible(e)) {
         match e.shape_in_project(&model.grid) {
             Shape::System(f) if f.lies() && f.system_type.as_ref().is_some_and(|t| !t.ceiling) => {
@@ -66,7 +67,7 @@ pub fn section_tags(model: &Model, s: &SectionView, levels: &[f64], visible: imp
                 }
             }
             Shape::Linear(l) => {
-                let Some(kind) = e.linear_kind().filter(|k| matches!(k, LinearKind::Column | LinearKind::Beam)) else { continue };
+                let Some(kind) = e.linear_kind().filter(|k| *k == LinearKind::Column || super::named_along(e, &l)) else { continue };
                 if e.is_pile() {
                     continue;
                 }
@@ -86,22 +87,33 @@ pub fn section_tags(model: &Model, s: &SectionView, levels: &[f64], visible: imp
                     }
                     // one lower than its text is long, as a pile cap, has it under it
                     if high < room(&name, s.scale).x {
-                        members.push((at.y.max(0.0), DVec2::new(at.x, l.start.z.min(l.end.z) - gap - NOTE_HEIGHT * s.scale), name, false));
+                        members.push((at.y.max(0.0), DVec2::new(at.x, l.start.z.min(l.end.z) - gap - NOTE_HEIGHT * s.scale), name, 0.0));
                         continue;
                     }
-                    members.push((at.y.max(0.0), DVec2::new(at.x - half.max_element() - gap, z), name, true));
+                    members.push((at.y.max(0.0), DVec2::new(at.x - half.max_element() - gap, z), name, FRAC_PI_2));
                     continue;
                 }
                 let run = b - a;
-                let under = l.start.z.min(l.end.z) + lo.y - gap - NOTE_HEIGHT * s.scale;
+                let rise = l.end.z - l.start.z;
+                // the height its foot has `t` along it: that of a sloping one at that place, its
+                // profile standing square to it (one that lies: under its lower end)
+                let foot_at = |t: f64| match kind {
+                    LinearKind::Member => l.start.z + rise * t + lo.y * l.start.distance(l.end) / run.length().max(1e-9),
+                    _ => l.start.z.min(l.end.z) + lo.y,
+                };
+                let down = gap + NOTE_HEIGHT * s.scale;
                 if (a.y > 0.0) != (b.y > 0.0) && run.y.abs() > run.x.abs() * 0.2 {
                     // it goes through the section
-                    members.push((0.0, DVec2::new(a.x + run.x * a.y / (a.y - b.y), under), name, false));
+                    let t = a.y / (a.y - b.y);
+                    members.push((0.0, DVec2::new(a.x + run.x * t, foot_at(t) - down), name, 0.0));
                 } else if run.x.abs() > short && run.y.abs() < run.x.abs() * 0.2 && a.y.max(b.y) > -half.x && a.y.min(b.y) < s.depth {
                     // it runs along it: named in the middle of what is seen
                     let (u0, u1) = (a.x.min(b.x).max(left), a.x.max(b.x).min(right));
                     if u1 - u0 > short {
-                        members.push((((a.y + b.y) / 2.0).max(0.0), DVec2::new((u0 + u1) / 2.0, under), name, false));
+                        // (along a sloping one, read to the right)
+                        let turn = if kind == LinearKind::Member { (rise / run.x).atan() } else { 0.0 };
+                        let u = (u0 + u1) / 2.0;
+                        members.push((((a.y + b.y) / 2.0).max(0.0), DVec2::new(u, foot_at((u - a.x) / run.x)) - DVec2::from_angle(turn).perp() * down, name, turn));
                     }
                 }
             }
@@ -109,13 +121,13 @@ pub fn section_tags(model: &Model, s: &SectionView, levels: &[f64], visible: imp
         }
     }
     members.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let mut said: Vec<(DVec2, bool)> = Vec::new();
-    for (_, at, text, upright) in members {
-        if !(left..=right).contains(&at.x) || !(foot..=head).contains(&at.y) || said.iter().any(|(p, u)| *u == upright && (at - *p).abs().max_element() < same) {
+    let mut said: Vec<(DVec2, f64)> = Vec::new();
+    for (_, at, text, angle) in members {
+        if !(left..=right).contains(&at.x) || !(foot..=head).contains(&at.y) || said.iter().any(|(p, turn)| (*turn - angle).abs() < 0.01 && (at - *p).abs().max_element() < same) {
             continue;
         }
-        said.push((at, upright));
-        let new = note(at, text, if upright { std::f64::consts::FRAC_PI_2 } else { 0.0 });
+        said.push((at, angle));
+        let new = note(at, text, angle);
         notes.extend(clear(new, &notes, s.scale));
     }
     notes
@@ -132,7 +144,9 @@ fn spot(note: &Note, scale: f64) -> (DVec2, DVec2) {
     if note.angle > 1.0 {
         (at, DVec2::new(r.y, r.x) / 2.0)
     } else {
-        (at + DVec2::new(0.0, r.y / 2.0), r / 2.0)
+        // (one along a sloping beam takes the room of the box round it)
+        let along = DVec2::from_angle(note.angle);
+        (at + along.perp() * r.y / 2.0, (along.abs() * r.x + along.perp().abs() * r.y) / 2.0)
     }
 }
 
@@ -207,6 +221,32 @@ mod tests {
                 assert!(((p - q).abs() - (h + k)).max_element() >= -1e-9, "{a:?} runs into {b:?}");
             }
         }
+    }
+
+    #[test]
+    fn a_section_names_a_sloping_beam_under_it_and_along_it() {
+        let grid = TileGrid::default();
+        let mut document = Document::default();
+        let path = document.add_section_of(SectionKind::Section, "A", [0.0, 0.0], [12.0, 0.0], 5.0).unwrap();
+        document.set_view_scale(&path, 100.0);
+        let said = |a: DVec3, b: DVec3| {
+            let mut model = Model::new(grid);
+            let shape = Shape::Linear(LinearDef { start: a, end: b, profile: ProfileDef::Rectangle { width: 0.2, height: 0.4 }, roll: 0.0, role: Default::default() });
+            model.add(Element::in_project(&grid, "Rafter", Some("l".into()), shape)).unwrap();
+            section_tags(&model, document.section(&path).unwrap(), &[], |_| true, |_| None)
+        };
+        // three up over four along: its foot is 200 x 5/4 under its axis, its text 350 square off that
+        let (low, high) = (DVec3::new(2.0, 1.0, 3.0), DVec3::new(6.0, 1.0, 6.0));
+        let down = 0.1 + NOTE_HEIGHT * 100.0;
+        for (a, b) in [(low, high), (high, low)] {
+            let notes = said(a, b);
+            assert_eq!(notes.len(), 1);
+            assert!((notes[0].angle - 0.75f64.atan()).abs() < 1e-9, "{notes:?}");
+            assert!((notes[0].at[0] - (4.0 + 0.6 * down)).abs() < 1e-9 && (notes[0].at[1] - (4.5 - 0.25 - 0.8 * down)).abs() < 1e-9, "{notes:?}");
+        }
+        // going through the section a quarter of the way up: under where it is cut
+        let through = said(DVec3::new(5.0, -1.0, 3.0), DVec3::new(5.0, 3.0, 6.0));
+        assert!(through.len() == 1 && through[0].angle == 0.0 && (through[0].at[1] - (3.75 - 0.25 - down)).abs() < 1e-9, "{through:?}");
     }
 
     #[test]
