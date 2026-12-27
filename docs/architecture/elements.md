@@ -189,6 +189,8 @@ A modelled element is a node with its `bsi::ifc::class`, its mesh and these attr
 | --- | --- |
 | `openaec::obs::modelElement` | The suite's own definitions: the element's and those of the connections it is the primary member of. The suite rebuilds the element from this alone. |
 | `openaec::wallDefinition` | A straight wall's axis (`start`, `end`, in the plan), `base`, `height` and `thickness`, in metres (`unit`), in the project's frame (`frame`). |
+| `openaec::slabDefinition` | A slab's `role` (`floor`, `roof`, `ceiling`, `ramp`), its `outline` and `holes` in the plan (rings of points; `bulges` where edges of the outline are arcs), its `top` and `thickness`, and the `slope` it has, with `unit` and `frame` as a wall. |
+| `openaec::opening` | On the node of an opening: the paths of what it is cut in (`host`) and of what stands in it (`fills`). The size is beside it in `bsi::ifc::prop::Width`, `Depth` and `Height`, from the zero of its placement: along the host, through it, up. Such a node has `openaec::derived` and is not read as an element, unless it is an opening element itself. |
 | `openaec::materialLayerSetUsage` | How a wall or slab with a build-up uses its layer set: `layerSet` (the path of its node), `reference` (`axis` for a wall, `top` for a slab), `direction` (`right-to-left` along the axis, exterior on the right; `downward`), `offset` and `thickness`. |
 | `openaec::materialLayers` | On a node of its own: an ordered set of layers (`material`: the path of the material's node, `thicknessM`, `cavity`). Elements of the same build-up and layers share one node. |
 | `openaec::materialLayerSet` | On an element: the path of the node of its layer set. |
@@ -205,6 +207,19 @@ file names its release in `imports`, before `data`; the release is set in `bim_l
 `uri`, a length or volume is a number in metres or cubic metres, and an empty field is left out.
 Files with the names and forms of before are still read: `openaec::project`, `openaec::profile`,
 `openaec::links` of a library, and a length as text with its unit.
+
+Every file also has the release in its header (`openaecSchema`).
+
+What a project has beside its elements is in nodes of their own, so that a model read from another
+format and saved as IFCX loses none of it (`export/ifcx_beside.rs`, `export/ifcx_surface.rs`):
+
+| Attribute | Holds |
+| --- | --- |
+| `openaec::obs::anchor` | The point of the world (`[x, y, z]`, metres) that what the suite wrote is relative to. The placement of the project, or of each element in a file of another program, brings it there. |
+| `openaec::obs::information`, `phases`, `phasing`, `spaces`, `schedules`, `savedViews`, `drawnAs` | The information of the model with its georeference, its phases and what is made and goes in each, its spaces, schedules, views, and how these draw the elements. Elements are named by the paths of their nodes. |
+| `openaec::obs::analysisModel` | A structural analysis model: `sam-json`, with the zero it is relative to. |
+| `openaec::obs::texturing`, `image` | What the points of a mesh show of images, and an image (PNG). |
+| `openaec::obs::splats` | The splats of the points of a cloud. |
 
 Other attributes the suite writes, kept under their names until the owner names them:
 `openaec::derived`, `openaec::grid`, `openaec::rooms`, `openaec::options`, `openaec::option`,

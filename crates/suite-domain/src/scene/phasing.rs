@@ -33,7 +33,7 @@ const OVERRIDDEN: u8 = 2;
 
 /// The phase of a view (its place in the project's order of phases) and its filter: per status
 /// (by its number) how it is drawn.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ViewPhase {
     pub phase: u16,
     pub show: [u8; 7],

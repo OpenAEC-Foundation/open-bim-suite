@@ -9,8 +9,8 @@ use glam::DVec3;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 /// One layer: a named triangle mesh with a single base colour (plus optional vertex colours).
@@ -554,6 +554,9 @@ pub struct ProjectData {
     pub walls: HashMap<u64, SourceWall>,
     /// Schedules: computed after the model shows, as they take seconds on a large project.
     pub schedules: Later<Vec<Schedule>>,
+    /// Where in the world the zero of each analysis model of the file lies that is drawn, for a
+    /// file that says it of each; else they are all at the file's own.
+    pub structural_zeros: Vec<DVec3>,
     /// The drawings of the file (Revit), read after the model shows: on a large project they
     /// take far longer than the model itself. [`ProjectData::take_over`] puts them in.
     pub later: Later<Drawings>,
@@ -691,22 +694,62 @@ pub struct SourceLayer {
 }
 
 /// Work a loader leaves for after the model shows; whoever takes it runs it (once).
-pub struct Later<T>(Arc<Mutex<Option<Box<dyn FnOnce() -> T + Send>>>>);
+pub struct Later<T>(Arc<Left<T>>);
+
+type Work<T> = Box<dyn FnOnce() -> T + Send>;
+
+struct Left<T> {
+    work: Mutex<Option<Work<T>>>,
+    /// What the work gave, where it is kept (see [`Later::get`]).
+    made: OnceLock<T>,
+    /// Whether the window took it.
+    taken: AtomicBool,
+}
 
 impl<T> Later<T> {
     pub fn new(work: impl FnOnce() -> T + Send + 'static) -> Self {
-        Self(Arc::new(Mutex::new(Some(Box::new(work)))))
+        Self(Arc::new(Left { work: Mutex::new(Some(Box::new(work))), made: OnceLock::new(), taken: AtomicBool::new(false) }))
     }
 
     /// The work, the first time (`None` when there is none or it was taken).
-    pub fn take(&self) -> Option<Box<dyn FnOnce() -> T + Send>> {
-        self.0.lock().ok()?.take()
+    pub fn take(&self) -> Option<Work<T>> {
+        self.0.work.lock().ok()?.take()
+    }
+
+    /// What the work gives, which is done now where it was not yet and then kept; none where
+    /// there is no work, or where someone took it ([`Later::take`]).
+    pub fn get(&self) -> Option<&T> {
+        if self.0.made.get().is_none() {
+            // (who comes while another is at work waits for it)
+            let mut work = self.0.work.lock().ok()?;
+            if let Some(work) = work.take() {
+                let _ = self.0.made.set(work());
+            }
+        }
+        self.0.made.get()
+    }
+
+    /// Whether there is nothing in it and never was.
+    pub fn is_none(&self) -> bool {
+        !self.0.taken.load(Ordering::Relaxed) && self.0.made.get().is_none() && self.0.work.try_lock().is_ok_and(|work| work.is_none())
+    }
+}
+
+impl<T: Clone + Default + Send + Sync + 'static> Later<T> {
+    /// The work as [`Later::take`] gives it, once, while what it gives is kept for who asks after
+    /// that ([`Later::get`]): the window shows it, and a file is written with it.
+    pub fn take_kept(&self) -> Option<Work<T>> {
+        if self.is_none() || self.0.taken.swap(true, Ordering::Relaxed) {
+            return None;
+        }
+        let own = self.clone();
+        Some(Box::new(move || own.get().cloned().unwrap_or_default()))
     }
 }
 
 impl<T> Default for Later<T> {
     fn default() -> Self {
-        Self(Arc::default())
+        Self(Arc::new(Left { work: Mutex::default(), made: OnceLock::new(), taken: AtomicBool::new(false) }))
     }
 }
 
@@ -718,7 +761,7 @@ impl<T> Clone for Later<T> {
 
 impl<T> std::fmt::Debug for Later<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let waiting = self.0.lock().is_ok_and(|w| w.is_some());
+        let waiting = self.0.work.try_lock().is_ok_and(|w| w.is_some());
         write!(f, "Later({})", if waiting { "waiting" } else { "none" })
     }
 }
@@ -772,7 +815,7 @@ impl GridLine {
 }
 
 /// A room: number, name, level and the values of the project's own room parameters.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Room {
     pub number: String,
     pub name: String,
@@ -835,7 +878,7 @@ pub struct Sheet {
 }
 
 /// A label on a point of the model (see [`ProjectData::dots`]).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ModelDot {
     pub at: [f32; 3],
     pub text: String,
@@ -1140,7 +1183,7 @@ pub struct DraftDimension {
 
 /// The kind of a saved view.
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ViewKind {
     ThreeD,
     Plan,
@@ -1150,7 +1193,7 @@ pub enum ViewKind {
 }
 
 /// Where a saved view looks from (world, Z up, metres).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ViewCamera {
     pub eye: [f32; 3],
     /// Unit view direction, from the eye into the model.
@@ -1162,7 +1205,7 @@ pub struct ViewCamera {
 
 /// The heights a plan shows: from `low` up to the cut plane `high` (a ceiling plan looks up from
 /// its cut plane: `from_below`).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PlanRange {
     pub low: f32,
     pub high: f32,
@@ -1170,7 +1213,7 @@ pub struct PlanRange {
 }
 
 /// A view saved in the file, as the viewer can show it.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SavedView {
     pub name: String,
     pub kind: ViewKind,
@@ -1190,14 +1233,14 @@ pub struct SavedView {
 
 /// A way the browser of a file orders its views: its name and, for each view of the file in
 /// order, the folders it lies in (outer first), or none where the organization leaves it out.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ViewOrder {
     pub name: String,
     pub folders: Vec<Option<Vec<String>>>,
 }
 
 /// How a saved view draws the model.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ViewStyle {
     Wireframe,
     /// White surfaces that hide what lies behind them, and their edges.
@@ -1229,11 +1272,12 @@ impl Model {
     /// Structural parts come along with their documents untouched (source ids stay in the
     /// documents; [`StructuralPart::element_id`] gives the new element id), and the origins of
     /// every source model are kept. When the model or the first anchored model has structural
-    /// parts, a model whose anchor lies within [`ALIGN_LIMIT`] of the first anchored model's is
+    /// parts or is an IFCX file, a model whose anchor lies within [`ALIGN_LIMIT`] of the first
+    /// anchored model's is
     /// moved by the f64 difference (rounded once to f32), so both draw in one frame; a farther
     /// model stays where it is, with a note in the project information. Models without an anchor
-    /// are never moved, and models without structural parts (an IFC with another IFC) combine as
-    /// they always have.
+    /// are never moved, and an IFC with another IFC, both without structural parts, combine as they
+    /// always have.
     pub fn combine(models: &[std::sync::Arc<Model>]) -> Self {
         Self::combine_moved(models, &[])
     }
@@ -1277,12 +1321,13 @@ impl Model {
         let mut next_id = 1u64;
         let (mut keys, mut ids) = (HashMap::new(), HashMap::new());
         // display alignment: to the first model that knows its anchor (and whether it has
-        // structural parts)
-        let reference = models.iter().find_map(|m| Some((m.origins.iter().find_map(|o| o.anchor)?, !m.structural.is_empty())));
+        // structural parts, or is an IFCX file, whose coordinates are those of the world)
+        let world = |m: &Model| !m.structural.is_empty() || m.format == "IFCX";
+        let reference = models.iter().find_map(|m| Some((m.origins.iter().find_map(|o| o.anchor)?, world(m))));
         for (m, model) in models.iter().enumerate() {
             let source = model.file_name();
             let mut sources: Vec<u64> = model.props.keys().copied()
-                .chain(model.layers.iter().flat_map(|layer| layer.elements.iter().map(|e| e.0)))
+                .chain(model.layers.iter().flat_map(|layer| layer.elements.iter().chain(&layer.line_elements).map(|e| e.0)))
                 .chain(model.structural_index.element_ids()).collect();
             sources.sort_unstable();
             sources.dedup();
@@ -1306,8 +1351,9 @@ impl Model {
             }).collect();
             // the shift that aligns this model, and the translation that takes it there
             let anchor = model.origins.iter().find_map(|o| o.anchor);
-            // only where an analysis model takes part: meshes alone combine as they always have
-            let aligns = !model.structural.is_empty() || reference.is_some_and(|(_, structural)| structural);
+            // only where an analysis model or an IFCX file takes part: other meshes combine as
+            // they always have
+            let aligns = world(model) || reference.is_some_and(|(_, world)| world);
             let (shift, far) = match (anchor, reference) {
                 (Some(_), Some(_)) if !aligns => (None, None),
                 (Some(a), Some((r, _))) if (a - r).length() < ALIGN_LIMIT => (Some(a - r), None),
@@ -1340,7 +1386,7 @@ impl Model {
             let build = |raw: &SharedLayer| {
                 let mut layer = raw.data.as_ref().clone();
                 layer.name = format!("{source} / {}", layer.name);
-                for element in &mut layer.elements { element.0 = remap[&element.0]; }
+                for element in layer.elements.iter_mut().chain(&mut layer.line_elements) { element.0 = remap[&element.0]; }
                 if let Some(((sin, cos), pivot)) = turn {
                     turn_about(&mut layer.positions, &mut layer.normals, sin, cos, pivot);
                     if let Some(splats) = &mut layer.splats {
@@ -1439,6 +1485,13 @@ impl Model {
             }
             project.drawings.extend(model.project.drawings.iter().cloned());
             project.drafts.extend(model.project.drafts.iter().cloned());
+            if turn.is_none() {
+                project.dots.extend(model.project.dots.iter().cloned().map(|mut dot| {
+                    dot.at = (glam::Vec3::from_array(dot.at) + t).to_array();
+                    dot.layer = format!("{source} / {}", dot.layer);
+                    dot
+                }));
+            }
         }
         // An imported model and its adopted elements are still one drawing set.
         if models.len() == 2 && !models[1].project.source_ids.is_empty() {
@@ -1455,6 +1508,24 @@ impl Model {
             project.joins = first.joins.clone();
             project.earth = first.earth.clone();
             views = models[0].views.clone();
+        } else if let Some((first, others)) = models.split_first().filter(|(_, others)| others.iter().all(|m| m.project.phasing.views.is_empty() && m.project.schedules.is_none())) {
+            // What only the first says of its elements, which keep their ids, and of its drawings
+            // stays said beside models that say nothing of the kind.
+            if !others.is_empty() {
+                let first = &first.project;
+                project.schedules = first.schedules.clone();
+                if !first.phasing.views.is_empty() {
+                    project.phasing = first.phasing.clone();
+                }
+                project.switched_off = first.switched_off.clone();
+                project.looks = first.looks.clone();
+                project.joins = first.joins.clone();
+                project.earth = first.earth.clone();
+                if others.iter().all(|m| m.views.is_empty()) {
+                    project.view_orders = first.view_orders.clone();
+                    project.view_order = first.view_order;
+                }
+            }
         }
         project.levels.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
         project.levels.dedup();
@@ -1654,6 +1725,11 @@ impl Model {
             }
         }
         out
+    }
+
+    /// Whether it is made of several models.
+    pub fn is_combined(&self) -> bool {
+        !self.keys.is_empty() || self.format == "Multiple models"
     }
 
     /// The key of element `id`: its model and its id in that model's file.

@@ -36,6 +36,9 @@ kinds! {
     NORMALS: "Normals that fit neither the points nor the corners were left out", "Normalen die niet bij de punten of de hoeken passen zijn weggelaten";
     COLOURS: "Colours that do not fit the points were left out", "Kleuren die niet bij de punten passen zijn weggelaten";
     CLOUD: "A point cloud could not be read", "Een puntenwolk is niet te lezen";
+    IMAGE: "The images on a surface could not be read", "De afbeeldingen op een oppervlak zijn niet te lezen";
+    SPLATS: "The splats of a scene could not be read; its points are shown", "De splats van een scène zijn niet te lezen; de punten staan er wel";
+    BESIDE: "What the file holds beside its elements could not all be read", "Wat het bestand naast zijn elementen heeft is niet allemaal te lezen";
     LIBRARY: "The materials and types of the file could not be read", "De materialen en typen van het bestand zijn niet te lezen";
 }
 

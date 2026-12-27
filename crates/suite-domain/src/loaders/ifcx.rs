@@ -18,8 +18,11 @@
 //! `bsi::ifc::presentation::diffuseColor` and `opacity` (or a glTF `baseColorFactor`, or the `openaec::appearance` IFCX Explorer writes), flat
 //! shaded where the file gives no normals; `invisible` nodes are left out. Curves
 //! (`usd::usdgeom::basiscurves`) are lines, point clouds (`points::array`, `points::base64`,
-//! `pcd::base64`) are drawn as points. Metres, Z up. Textures, georeferencing and imports from the
-//! web (the schema files on ifcx.dev) are not read.
+//! `pcd::base64`) are drawn as points. Metres, Z up. What lies far from zero, in national
+//! coordinates, is drawn about a point near it, which is kept as the origin of the model: so it
+//! stays as fine as the file has it. Imports from the web (the schema files on ifcx.dev) are not
+//! read. What the suite keeps of a project beside its elements comes back with it
+//! ([`crate::export::ifcx_beside`]).
 //!
 //! A file with a fault opens without what is wrong, and says so in the project's information
 //! ([`notes`]). Reading is in [`read`], the composition in [`compose`], what is drawn in [`scene`].
@@ -35,6 +38,7 @@ pub use notes::{dutch, ROW};
 
 use super::{Loaded, Loader, Phase, Progress, Source};
 use crate::export::ifcx as names;
+use crate::export::ifcx_beside as beside;
 use crate::export::ifcx_keep::Packed;
 use crate::model::ProjectData;
 use compose::{Graph, Tree, MATERIAL};
@@ -225,7 +229,7 @@ fn unescaped(uri: &str) -> String {
 /// library, its drawing standard, the names of its spaces.
 fn of_project(name: &str) -> bool {
     let heavy = [names::MODEL_ELEMENT, names::LEGACY_ELEMENT, names::SOURCE_WALL, crate::scene::members::SWEEP, crate::scene::members::SOURCE_TYPE];
-    name == MATERIAL || bim_library::ifcx::owns(name) || (name.starts_with("openaec::") && !heavy.contains(&name))
+    name == MATERIAL || bim_library::ifcx::owns(name) || (name.starts_with("openaec::") && !heavy.contains(&name) && !crate::export::ifcx_surface::owns(name))
 }
 
 /// Composes the files (the later stronger) and draws the tree.
@@ -271,10 +275,19 @@ fn convert(files: Vec<(String, File)>, mut notes: Notes) -> Result<Loaded, Strin
     }
     // (a node that many hold is drawn as often as it is held; without end is a fault)
     let mut scene = Scene::new(&tree, 1_000_000 + 8 * count, &mut notes);
+    // the point its coordinates are drawn from: as it says, else one near what lies far from zero.
+    // (the views in a file are drawn about the zero it was written with)
+    let said = kept.iter().find_map(|path| names::point(graph.flat(path)?.attributes.get(names::ANCHOR)?.value()?));
+    let viewed = drawings.iter().any(|(_, own)| own.iter().any(|(key, _)| &**key != "o3v::layer"));
+    let anchor = said.or_else(|| if viewed { None } else { scene.far(&roots) }).filter(|at| *at != glam::DVec3::ZERO);
+    if let Some(anchor) = anchor {
+        scene.draw_from(anchor);
+        info.push(("IFCX world origin (metres)".into(), format!("{}, {}, {}", anchor.x, anchor.y, anchor.z)));
+    }
     for root in roots {
         scene.draw(root);
     }
-    let Drawn { layers, facts, elements, mut levels, level_paths, branches, containment, authored_paths, phased, walls, mut definitions, site_elevation } = scene.finish();
+    let Drawn { layers, facts, elements, mut levels, level_paths, branches, containment, authored_paths, nodes: drawn_of, phased, walls, mut definitions, site_elevation } = scene.finish();
     info.insert(2, ("IFCX elements".into(), elements.to_string()));
     if let Some(height) = site_elevation {
         info.push((crate::document::SITE_REFERENCE_KEY.into(), format!("{height:.3}")));
@@ -286,7 +299,7 @@ fn convert(files: Vec<(String, File)>, mut notes: Notes) -> Result<Loaded, Strin
             let attributes = &graph.flat(path)?.attributes;
             // (its name and its class with what makes it one, not the shape or the elements)
             let own = attributes.iter().filter_map(|(key, value)| match value {
-                Attribute::Value(value) if of_project(key) || !(key.starts_with("openaec::") || key.starts_with("points::") || key.starts_with("pcd::")) => Some((key.to_string(), (**value).clone())),
+                Attribute::Value(value) if (of_project(key) && !key.starts_with("openaec::obs::")) || !(key.starts_with("openaec::") || key.starts_with("points::") || key.starts_with("pcd::")) => Some((key.to_string(), (**value).clone())),
                 _ => None,
             });
             Some(json!({ "path": &**path, "attributes": own.collect::<Map<String, Value>>() }))
@@ -317,12 +330,28 @@ fn convert(files: Vec<(String, File)>, mut notes: Notes) -> Result<Loaded, Strin
     }
     let components = kept.iter().filter_map(|path| graph.flat(path)?.attributes.get(names::COMPONENTS)?.value()).map(|record| Arc::new(record.clone())).collect();
     drop(tree);
+    // what the project has beside its elements, of which it names some by the paths of their nodes
+    let beside: Vec<(&'static str, Value)> = kept.iter().filter_map(|path| graph.flat(path)).flat_map(|node| {
+        node.attributes.iter().filter_map(|(key, value)| Some((beside::own_name(key)?, value.value()?.clone())))
+    }).collect();
     drop(graph);
+    let mut project = ProjectData::default();
+    let mut back = beside::Back::default();
+    if !beside.is_empty() {
+        let mut elements: HashMap<Rc<str>, Vec<u64>> = HashMap::new();
+        let made_here = authored_paths.iter().map(|(id, path)| (Rc::from(path.as_str()), *id));
+        for (path, id) in drawn_of.into_iter().chain(made_here) {
+            elements.entry(path).or_default().push(id);
+        }
+        back = beside::put_back(beside, &elements, &mut project);
+        back.wrong.iter().for_each(|name| notes.say(&notes::BESIDE, name));
+    }
     // (levels and drawings alone are work too: a project of which no element is drawn yet opens)
-    if layers.is_empty() && definitions.is_empty() && levels.is_empty() && drawings.is_empty() {
+    if layers.is_empty() && definitions.is_empty() && levels.is_empty() && drawings.is_empty() && back.structural.is_empty() {
         let why: Vec<String> = notes.rows().map(|(_, said)| said).collect();
         return Err(if why.is_empty() { "IFCX: no meshes found".into() } else { format!("IFCX: no meshes found. {}", why.join(". ")) });
     }
+    info.append(&mut project.info);
     info.extend(notes.rows());
     let drawings = drawings.into_iter().map(|(path, own)| {
         let own: Map<String, Value> = own.into_iter().map(|(key, value)| (key.to_string(), Rc::try_unwrap(value).unwrap_or_else(|shared| (*shared).clone()))).collect();
@@ -343,9 +372,9 @@ fn convert(files: Vec<(String, File)>, mut notes: Notes) -> Result<Loaded, Strin
         components,
         elements: definitions,
         facts: facts.map(Arc::new),
-        ..ProjectData::default()
+        ..project
     };
-    Ok(Loaded { structural: Vec::new(), origin: None, layers, views: Vec::new(), project })
+    Ok(Loaded { structural: back.structural, origin: anchor, layers, views: back.views, project })
 }
 
 /// What the files say of themselves: their version, names, author and schema.
@@ -737,6 +766,60 @@ mod tests {
         let model = crate::loaders::load_with(&bytes("storeys.ifcx", STOREYS), &Progress::default()).expect("IFCX");
         let levels: Vec<(&str, f32)> = model.project.levels.iter().map(|(n, z)| (n.as_str(), *z)).collect();
         assert_eq!(levels, [("00 Ground floor", 0.0), ("01 First floor", 4.0), ("Roof", 7.5)]);
+    }
+
+    /// A plate of 5 mm and a line on it, in national coordinates.
+    const FAR: &str = r#"{
+  "header": {"id": "far", "ifcxVersion": "ifcx_alpha", "dataVersion": "1.0.0", "author": "test", "timestamp": "2026-12-26"},
+  "imports": [], "schemas": {},
+  "data": [
+    {"path": "p", "children": {"Plate": "a", "Axis": "c"}, "attributes": {"bsi::ifc::class": {"code": "IfcProject"}}},
+    {"path": "a", "attributes": {"bsi::ifc::class": {"code": "IfcPlate"}, "usd::usdgeom::mesh": {"points": [[155000.123, 463000.456, 1.5], [155000.128, 463000.456, 1.5], [155000.123, 463000.956, 1.5]], "faceVertexIndices": [0, 1, 2]}}},
+    {"path": "c", "attributes": {"bsi::ifc::class": {"code": "IfcAnnotation"}, "usd::usdgeom::basiscurves": {"points": [[155000.123, 463000.456, 1.5], [155000.128, 463000.459, 1.5]]}}}
+  ]}"#;
+
+    #[test]
+    fn what_lies_in_national_coordinates_keeps_its_millimetres() {
+        let model = crate::loaders::load_with(&bytes("far.ifcx", FAR), &Progress::default()).unwrap();
+        let plate = layer(&model, "IfcPlate");
+        let width = plate.positions[3] - plate.positions[0];
+        assert!((width - 0.005).abs() < 1e-5, "{width}");
+        let axis = layer(&model, "IfcAnnotation");
+        assert!((axis.positions[4] - axis.positions[1] - 0.003).abs() < 1e-5, "{:?}", axis.positions);
+        // and it says where it is
+        let anchor = model.origins[0].anchor.expect("an origin");
+        assert_eq!(anchor, glam::DVec3::new(155_000.0, 463_000.0, 0.0));
+        assert!((anchor.x + f64::from(plate.positions[0]) - 155_000.123).abs() < 1e-5);
+        assert!(model.project.info.iter().any(|(key, value)| key == "IFCX world origin (metres)" && value == "155000, 463000, 0"), "{:?}", model.project.info);
+        // near zero nothing changes
+        let near = crate::loaders::load_with(&bytes("near.ifcx", &FAR.replace("155000.", "5000.").replace("463000.", "3000.")), &Progress::default()).unwrap();
+        assert_eq!((near.origins[0].anchor, layer(&near, "IfcPlate").positions[0]), (None, 5000.123));
+        // the zero of a project that stands there itself is kept
+        let placed = FAR.replace("155000.", "0.").replace("463000.", "0.").replace(r#"{"code": "IfcProject"}"#, r#"{"code": "IfcProject"}, "usd::xformop": {"transform": [[1,0,0,0],[0,1,0,0],[0,0,1,0],[155010.5,463020.25,2,1]]}"#);
+        let model = crate::loaders::load_with(&bytes("placed.ifcx", &placed), &Progress::default()).unwrap();
+        assert_eq!(model.origins[0].anchor, Some(glam::DVec3::new(155_010.5, 463_020.25, 2.0)));
+        assert_eq!(layer(&model, "IfcPlate").positions[..3], [0.123, 0.456, 1.5]);
+    }
+
+    #[test]
+    fn two_files_in_national_coordinates_lie_as_they_do_in_the_world() {
+        let read = |text: &str| std::sync::Arc::new(crate::loaders::load_with(&bytes("far.ifcx", text), &Progress::default()).unwrap());
+        let (one, two) = (read(FAR), read(&FAR.replace("155000.", "155100.")));
+        let both = crate::model::Model::combine(&[one, two]);
+        let plates: Vec<f32> = both.layers.iter().filter(|l| l.name.ends_with("IfcPlate")).map(|l| l.positions[0]).collect();
+        assert_eq!(plates.len(), 2);
+        assert!((plates[1] - plates[0] - 100.0).abs() < 1e-3, "{plates:?}");
+        // the curves of the second are its own elements too
+        let of: Vec<u64> = both.layers.iter().filter(|l| l.name.ends_with("IfcAnnotation")).map(|l| l.line_elements[0].0).collect();
+        assert!(of[0] != of[1] && both.element_props(of[1]).iter().any(|(key, value)| key == "Class" && value == "IfcAnnotation"), "{of:?}");
+    }
+
+    #[test]
+    fn curves_have_the_colours_of_their_points() {
+        let run = crate::export::ifcx::COLOUR_RUNS;
+        let text = FAR.replace("463000.459, 1.5]]", &format!("463000.459, 1.5]], \"{run}\": [[1, 255, 0, 0, 255], [1, 0, 0, 255, 255]]"));
+        let model = crate::loaders::load_with(&bytes("far.ifcx", &text), &Progress::default()).unwrap();
+        assert_eq!(layer(&model, "IfcAnnotation").colors.as_deref(), Some(&[[255, 0, 0, 255], [0, 0, 255, 255]][..]));
     }
 
     #[test]

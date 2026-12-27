@@ -85,7 +85,7 @@ impl App {
     pub fn compute_schedules(&mut self) -> Task<Message> {
         self.register_sheet_schedules();
         let Some(model) = &self.model else { return Task::none() };
-        let Some(work) = model.project.schedules.take() else { return Task::none() };
+        let Some(work) = model.project.schedules.take_kept() else { return Task::none() };
         self.schedules_pending = true;
         later_task(model.id, work)
     }

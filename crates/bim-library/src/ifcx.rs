@@ -264,7 +264,7 @@ pub fn nodes(library: &Library) -> Vec<Value> {
 /// `timestamp` (`YYYY-MM-DDTHH:MM:SSZ`) in its header.
 pub fn file(library: &Library, id: &str, author: &str, timestamp: &str) -> Value {
     json!({
-        "header": {"id": id, "ifcxVersion": "ifcx_alpha", "dataVersion": "1.0.0", "author": author, "timestamp": timestamp},
+        "header": {"id": id, "ifcxVersion": "ifcx_alpha", "dataVersion": "1.0.0", "openaecSchema": crate::schema::RELEASE, "author": author, "timestamp": timestamp},
         "imports": [crate::schema::import()],
         "schemas": {},
         "data": nodes(library),

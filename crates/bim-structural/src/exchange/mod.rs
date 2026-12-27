@@ -63,6 +63,13 @@ pub fn to_wire(doc: &SamDocument) -> wire::Document {
     convert::document_out(doc)
 }
 
+/// The document [`to_wire`] made `doc` of, as it was: nothing is checked and no id changes. For a
+/// program that keeps an analysis model in a file of its own; what others write goes through
+/// [`read`].
+pub fn from_wire(doc: &wire::Document) -> Result<SamDocument, ReadError> {
+    convert::document_back(doc).map_err(ReadError::Block)
+}
+
 pub(crate) fn convert_shape(s: &wire::Shape) -> Shape {
     convert::shape_in(s)
 }

@@ -71,7 +71,7 @@ impl Cut {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SectionBox {
     /// Limits in the frame of the box: the world turned by −`turn` about the vertical through
     /// `pivot`.
@@ -533,7 +533,7 @@ const SNAP: f32 = 0.0087;
 /// A single cutting plane, placed by clicking a face of the model (any orientation, e.g. a sloped
 /// roof): everything on the side the face points to is cut away. As the web viewer's
 /// `SectionPlane`.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SectionPlane {
     /// Unit normal pointing to the side that is cut away (world).
     pub normal: Vec3,

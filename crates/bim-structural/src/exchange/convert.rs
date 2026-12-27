@@ -175,7 +175,7 @@ fn shape_out(s: &Shape) -> w::Shape {
     }
 }
 
-fn load_ref_in(r: w::LoadRef) -> LoadRef {
+fn load_ref_in(r: w::LoadRef, normalise: Ids) -> LoadRef {
     match r {
         w::LoadRef::Case(id) => LoadRef::Case(normalise(IdKind::LoadCase, id)),
         w::LoadRef::Combination(id) => LoadRef::Combination(normalise(IdKind::Combination, id)),
@@ -354,14 +354,26 @@ fn theory_out(t: Theory) -> w::Theory {
     }
 }
 
-/// Converts a validated wire document. Errors only on undecodable inline blocks.
-pub fn document_in(doc: &w::Document) -> Result<SamDocument, String> {
+/// What becomes of the plain ids of sections, materials, cases, combinations, actions and result
+/// sets.
+type Ids = fn(IdKind, Id) -> Id;
+
+/// Converts a document made by [`document_out`] back into the one it was made of: every id is the
+/// one it had, also where a program numbers its sections or cases otherwise than `sam-json` does.
+pub fn document_back(doc: &w::Document) -> Result<SamDocument, String> {
     let source = source_in(&doc.source);
-    let models = doc.models.iter().map(|m| model_in(m, &source)).collect::<Result<_, _>>()?;
+    let models = doc.models.iter().map(|m| model_in(m, &source, |_, id| id)).collect::<Result<_, _>>()?;
     Ok(SamDocument { origin: v3(doc.origin), source, models })
 }
 
-fn model_in(m: &w::Model, source: &SourceInfo) -> Result<AnalysisModel, String> {
+/// Converts a validated wire document. Errors only on undecodable inline blocks.
+pub fn document_in(doc: &w::Document) -> Result<SamDocument, String> {
+    let source = source_in(&doc.source);
+    let models = doc.models.iter().map(|m| model_in(m, &source, normalise)).collect::<Result<_, _>>()?;
+    Ok(SamDocument { origin: v3(doc.origin), source, models })
+}
+
+fn model_in(m: &w::Model, source: &SourceInfo, normalise: Ids) -> Result<AnalysisModel, String> {
     let mut out = AnalysisModel::new(m.id, m.name.clone(), source.clone());
     out.dimension = match m.dimension {
         w::Dimension::Space3d => Dimension::Space3d,
@@ -558,7 +570,7 @@ fn model_in(m: &w::Model, source: &SourceInfo) -> Result<AnalysisModel, String> 
                 w::Purpose::Als => Purpose::Als,
                 w::Purpose::User(s) => Purpose::User(s.clone()),
             },
-            terms: x.terms.iter().map(|(r, f)| (load_ref_in(*r), *f)).collect(),
+            terms: x.terms.iter().map(|(r, f)| (load_ref_in(*r, normalise), *f)).collect(),
         })
         .collect();
     out.actions = m
@@ -566,7 +578,7 @@ fn model_in(m: &w::Model, source: &SourceInfo) -> Result<AnalysisModel, String> 
         .iter()
         .map(|x| Action {
             id: normalise(IdKind::Action, x.id),
-            load: load_ref_in(x.load),
+            load: load_ref_in(x.load, normalise),
             target: match &x.target {
                 w::Target::Node(n) => Target::Node(*n),
                 w::Target::Member(id) => Target::Member { id: *id, span: None },

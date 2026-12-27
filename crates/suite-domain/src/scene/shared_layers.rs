@@ -180,7 +180,8 @@ impl Placed {
                     .data
                     .elements
                     .iter()
-                    .zip(&shown.data.elements)
+                    .chain(&raw.data.line_elements)
+                    .zip(shown.data.elements.iter().chain(&shown.data.line_elements))
                     .all(|(a, b)| remap[&a.0] == b.0)
             {
                 return Some(shown.clone());

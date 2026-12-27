@@ -485,8 +485,14 @@ pub fn load_first(sources: &[Source], progress: &Progress) -> Result<Model, Stri
     // file that number their objects alike keep apart
     let origin = Origin { anchor: loaded.origin, shift: glam::DVec3::ZERO };
     model.origins = vec![origin; loaded.structural.len().max(1)];
+    // (a file that says of each where its zero lies has one more, for the layers)
+    let zeros = std::mem::take(&mut model.project.structural_zeros);
+    let own = zeros.len() == loaded.structural.len() && zeros.iter().any(|zero| *zero != loaded.origin.unwrap_or_default());
+    if own {
+        model.origins = [origin].into_iter().chain(zeros.into_iter().map(|zero| Origin { anchor: Some(zero), ..origin })).collect();
+    }
     if !loaded.structural.is_empty() {
-        let parts = loaded.structural.into_iter().enumerate().map(|(k, m)| StructuralPart::new(k as u32, Arc::new(m))).collect();
+        let parts = loaded.structural.into_iter().enumerate().map(|(k, m)| StructuralPart::new(k as u32 + u32::from(own), Arc::new(m))).collect();
         model.set_structural(parts);
     }
     model.load_time = start.elapsed();
