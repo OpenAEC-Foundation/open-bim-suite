@@ -1245,6 +1245,7 @@ pub impl App {
         Some(EditOverlay {
             wall_edges,
             arc_grips,
+            arrows: Vec::new(),
             mesh: None,
             selected_sketch_line: Some(lit_points),
             fading,

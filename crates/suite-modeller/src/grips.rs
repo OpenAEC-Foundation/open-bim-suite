@@ -1,7 +1,8 @@
 //! Grips: a selected wall, curtain wall or linear element (a beam, a column, a run
-//! of duct, pipe or cable tray: one element in every role) shows a square at each end of its axis and
-//! one in its middle, without edit mode. Dragging an end moves that end; dragging the middle moves
-//! the whole element. The move snaps and is rounded as in edit mode, X and Y hold it to an axis,
+//! of duct, pipe or cable tray: one element in every role) shows an arrow at each end of its axis and
+//! a square in its middle, without edit mode. Dragging an end moves that end; dragging the middle moves
+//! the whole element. A click on an end picks that end: G and MV move it, and a click beside it lets
+//! it go. The move snaps and is rounded as in edit mode, X and Y hold it to an axis,
 //! and Esc drops it.
 //!
 //! When the middle is put down (the whole element moved), the walls and curtain walls joined to it
@@ -69,7 +70,11 @@ pub impl App {
         if self.copying() || !self.annotates { return None; }
         // area reinforcement picked: its outline and its bars, and no grips of its slab
         if self.picked_area().is_some() {
-            return Some(EditOverlay { mesh: None, wall_edges: None, arc_grips: Vec::new(), fading: Vec::new(), selected_sketch_line: None, picked: Vec::new(), points: Vec::new(), closed: false, lines: Some(self.area_lines()), view_proj: self.camera.view_proj(self.aspect()) * self.model_matrix(), ink, fill });
+            return Some(EditOverlay { mesh: None, wall_edges: None, arc_grips: Vec::new(), arrows: Vec::new(), fading: Vec::new(), selected_sketch_line: None, picked: Vec::new(), points: Vec::new(), closed: false, lines: Some(self.area_lines()), view_proj: self.camera.view_proj(self.aspect()) * self.model_matrix(), ink, fill });
+        }
+        // a grid line or a member of a curtain wall is picked: that is what is dragged
+        if self.picked_curtain_part().is_some() {
+            return None;
         }
         // a floor has grips of its own: its edges, its top and its underside
         if let Some(overlay) = self.slab_overlay(ink, fill) {
@@ -80,7 +85,7 @@ pub impl App {
             None => self.source_gripped()?.shape,
         };
         if let Some(node)=self.gripped().and_then(|id|self.modeller.model.movable_node(id)) {
-            return Some(EditOverlay { mesh:None, wall_edges:None, arc_grips: Vec::new(), fading: Vec::new(), selected_sketch_line:None, picked:vec![false],
+            return Some(EditOverlay { mesh:None, wall_edges:None, arc_grips: Vec::new(), arrows: Vec::new(), fading: Vec::new(), selected_sketch_line:None, picked:vec![false],
                 points:vec![node.as_vec3()],closed:false,lines:Some(Vec::new()),
                 view_proj:self.camera.view_proj(self.aspect())*self.model_matrix(),ink,fill });
         }
@@ -95,7 +100,7 @@ pub impl App {
         let axis = vec![[points[0].as_vec3(), points[1].as_vec3()]];
         Some(EditOverlay {
             mesh: None,
-            wall_edges: None, arc_grips: Vec::new(), fading: Vec::new(),
+            wall_edges: None, arc_grips: Vec::new(), arrows: crate::shape_handles::arrows(&points), fading: Vec::new(),
             selected_sketch_line: None,
             picked: vec![false; points.len()],
             points: points.iter().map(|p| p.as_vec3()).collect(),
@@ -128,7 +133,7 @@ pub impl App {
         // the middle grip seen from aside stands at half the height: the move is held there
         let shown = self.modeller.model.get(element).map(|e| e.shape_in_project(&self.modeller.model.grid)).and_then(|s| self.standing_grips(&s)).map(|g| g[0]);
         let picked = if index < 2 { vec![index] } else { vec![0, 1] };
-        self.modeller.edit = Some(Edit { element, mesh: None, picked, grab: None, grips: true });
+        self.modeller.edit = Some(Edit { element, mesh: None, picked, grab: None, grips: true, ends: false });
         self.begin_grab(index, false);
         if let (false, Some(held), Some(grab)) = (index < 2, shown, self.modeller.edit.as_mut().and_then(|e| e.grab.as_mut())) {
             grab.origin = held;

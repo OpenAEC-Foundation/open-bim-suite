@@ -60,6 +60,7 @@ use std::iter::once;
 
 mod assembly;
 mod corner;
+mod face;
 mod kept;
 mod lying;
 mod shaped;

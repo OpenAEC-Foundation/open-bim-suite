@@ -118,6 +118,8 @@ pub(super) impl App {
             // in the sketch of a floor: the picked line goes
         } else if self.delete_picked_area() {
             // area reinforcement picked: that goes, its slab stays
+        } else if self.delete_curtain_part() {
+            // a line of a curtain wall picked: that goes, its wall stays
         } else if self.modeller.edit.is_some() {
             // in edit mode Delete takes nothing: the element stays
         } else if self.delete_modelled() | self.delete_picked_grid() | self.remove_marks_picked() | self.remove_lines_picked() {

@@ -767,6 +767,8 @@ pub enum Message {
     GridNameDone,
     /// A tool on the grid of curtain walls: on, or off when it is on.
     CurtainTool(crate::app::kinds::modeller::curtain::CurtainTool),
+    /// The line or the member picked of the selected curtain wall: pressed, dragged, its pin clicked.
+    CurtainPart(crate::app::kinds::modeller::curtain::PartEvent),
     /// Grid line `index` of the selected curtain wall goes: an upright one (true) or a level one.
     RemoveGridLine(bool, usize),
     /// The selected curtain wall gets its equal grid back.

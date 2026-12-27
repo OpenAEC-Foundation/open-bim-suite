@@ -400,6 +400,9 @@ pub impl App {
             if kind == TransformKind::Move && !self.edit_follows_cursor() { self.edit_key('g'); self.move_from_base(); }
             return;
         }
+        if kind == TransformKind::Move && self.grab_curtain_line(true) {
+            return;
+        }
         if kind == TransformKind::Move && self.points_picked() {
             self.edit_key('g');
             return self.move_from_base();

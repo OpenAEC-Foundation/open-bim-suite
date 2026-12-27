@@ -321,3 +321,63 @@ fn esc_drops_a_grip_drag_and_tab_still_opens_edit_mode() {
     assert!(app.modeller.edit.as_ref().is_some_and(|e| !e.grips));
     assert!(app.grip_overlay(Color::BLACK, Color::WHITE).is_none(), "edit mode shows its own points");
 }
+
+#[test]
+fn a_click_on_an_end_picks_it_and_a_click_beside_it_lets_it_go_and_selects() {
+    let mut app = modelling();
+    walls(&mut app, &[(0.0, 0.0), (5.0, 0.0)]);
+    walls(&mut app, &[(0.0, 5.0), (5.0, 5.0)]);
+    app.select_modelled(ElementId(1));
+    let before = app.modeller.model.clone();
+    let _ = app.update(Message::Edit(EditEvent::Press { index: 1, add: false }));
+    let _ = app.update(Message::Edit(EditEvent::Release));
+    assert!(app.points_picked() && app.modeller.edit.as_ref().unwrap().picked == [1]);
+    assert_eq!(app.modeller.model, before, "a click moves nothing");
+    // it can be dragged from there, and stays picked
+    drag(&mut app, 1, 7.0, 1.0);
+    assert_eq!(ends(&app, 1), (DVec2::ZERO, DVec2::new(7.0, 1.0)));
+    assert!(app.points_picked());
+    // a click on another wall selects that at once
+    click(&mut app, 2.5, 5.0);
+    assert!(app.modeller.edit.is_none());
+    assert_eq!(app.selected_modelled(), [ElementId(2)]);
+    // and one on nothing lets all go
+    let _ = app.update(Message::Edit(EditEvent::Press { index: 0, add: false }));
+    let _ = app.update(Message::Edit(EditEvent::Release));
+    click(&mut app, 20.0, 20.0);
+    assert!(app.modeller.edit.is_none() && app.selected_modelled().is_empty());
+}
+
+#[test]
+fn a_window_stays_where_it_stands_when_the_foot_or_an_end_moves_and_goes_along_with_the_whole_wall() {
+    use bim_core::element::PlanarForm;
+    use bim_core::{Opening, PlanarDef, Shape};
+    use suite_modeller::shape_handles::BASE_GRIP;
+    let mut app = modelling();
+    let form = PlanarForm::Wall { start: DVec2::ZERO, end: DVec2::new(6.0, 0.0), base: 0.0, height: 3.0 };
+    let openings = vec![Opening { along: 1.0, sill: 0.0, width: 1.0, height: 2.1, framing: None }, Opening { along: 3.0, sill: 1.0, width: 1.0, height: 1.2, framing: None }];
+    let id = app.add_element("Wall", None, Shape::Planar(PlanarDef { form, thickness: 0.2, openings, build_up: None })).unwrap();
+    app.select_modelled(id);
+    let stand = |app: &App| {
+        let Shape::Planar(p) = app.modeller.model.get(id).unwrap().shape_in_project(&app.modeller.model.grid) else { panic!() };
+        let PlanarForm::Wall { start, base, .. } = p.form else { panic!() };
+        // where they are in the project: along, foot and head
+        p.openings.iter().map(|o| [start.x + o.along, base + o.sill, base + o.sill + o.height].map(|v| (v * 1000.0).round())).collect::<Vec<_>>()
+    };
+    app.camera.set_preset(crate::viewport::camera::ViewPreset::Front);
+    let (sx, sy) = app.on_screen(DVec3::new(3.0, 0.0, 0.25), 1000.0, 800.0).unwrap();
+    let _ = app.update(Message::Edit(EditEvent::Press { index: BASE_GRIP, add: false }));
+    let _ = app.update(Message::Edit(EditEvent::Drag { x: sx, y: sy, width: 1000.0, height: 800.0 }));
+    let _ = app.update(Message::Edit(EditEvent::Release));
+    // the door stands on the new foot and keeps its head, the window stays
+    assert_eq!(stand(&app), [[1000.0, 250.0, 2100.0], [3000.0, 1000.0, 2200.0]]);
+    app.camera.set_preset(crate::viewport::camera::ViewPreset::Top);
+    drag(&mut app, 0, 0.5, 0.0);
+    assert_eq!(stand(&app).iter().map(|o| o[0]).collect::<Vec<_>>(), [1000.0, 3000.0]);
+    app.select_modelled(id);
+    // by its middle, a metre along itself: the wall goes with all that is in it
+    let (points, _) = edit_points(&app.modeller.model.get(id).unwrap().shape_in_project(&app.modeller.model.grid));
+    let to = (points[0] + points[1]) / 2.0 + DVec3::X;
+    drag(&mut app, 2, to.x, to.y);
+    assert_eq!(stand(&app).iter().map(|o| o[0]).collect::<Vec<_>>(), [2000.0, 4000.0]);
+}

@@ -32,6 +32,10 @@ pub use crate::app::kinds::modeller::grab::ObjectGrab;
 pub impl App {
     /// Grab selected elements and movable connection nodes together.
     fn begin_grab_objects(&mut self) -> bool {
+        // a part of a curtain wall picked: that, and not the wall
+        if self.grab_curtain_line(false) {
+            return true;
+        }
         let grid = self.modeller.model.grid;
         let elements: Vec<ElementId> = self
             .selected_modelled()

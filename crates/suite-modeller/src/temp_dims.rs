@@ -15,6 +15,8 @@
 //!   at its start. Typing a length moves the end along the wall's own direction, as dragging the
 //!   end grip would; typing a height gives it that height, as dragging the top handle does (a top
 //!   that lands on a level follows it).
+//! - **A grid line of a curtain wall** that is picked shows how far it is from its neighbours in
+//!   place of those; typing either moves the line.
 //! - They show with the Select tool, outside edit mode and sketches, while nothing is dragged.
 
 use crate::ext::modeller::*;
@@ -69,6 +71,10 @@ pub impl App {
     /// then on its right, where there is one.
     fn temp_dims(&self) -> Vec<TempDim> {
         let Some(id) = self.temp_dimmed() else { return Vec::new() };
+        // a line of a curtain wall picked: how far it is from its neighbours
+        if self.picked_curtain_part().is_some() {
+            return self.curtain_line_bays().map_or_else(Vec::new, |bays| [true, false].into_iter().zip(bays).map(|(before, (from, to))| TempDim { kind: TempDimKind::Bay(before), from, to, distance: from.distance(to), toward: DVec2::ZERO }).collect());
+        }
         let grid = self.modeller.model.grid;
         let Some((a, b, base)) = self.modeller.model.get(id).and_then(|e| axis(&e.shape_in_project(&grid))) else { return Vec::new() };
         let Some(along) = (b - a).try_normalize() else { return Vec::new() };
@@ -118,12 +124,16 @@ pub impl App {
         let Some(shape) = self.modeller.model.get(element).map(|e| e.shape_in_project(&self.modeller.model.grid)) else { return false };
         match dim.kind {
             TempDimKind::Distance => {}
+            TempDimKind::Bay(before) => {
+                self.set_curtain_bay(before, distance);
+                return true;
+            }
             TempDimKind::Length => {
                 let (points, _) = edit_points(&shape);
                 let mut moved: Vec<DVec3> = points.to_vec();
                 moved[1] = points[0] + (points[1] - points[0]).normalize_or_zero() * distance;
                 // as the end grip dragged along the wall: only this wall changes, the kernel recuts the joins
-                self.modeller.edit = Some(Edit { element, mesh: None, picked: vec![1], grab: None, grips: true });
+                self.modeller.edit = Some(Edit { element, mesh: None, picked: vec![1], grab: None, grips: true, ends: false });
                 self.put_grip_down(moved.clone(), moved[1] != points[1]);
                 return true;
             }
@@ -141,7 +151,7 @@ pub impl App {
         let (points, _) = edit_points(&shape);
         let moved: Vec<DVec3> = points.iter().map(|p| *p + step).collect();
         // as the middle grip dragged that far: the walls joined to it follow
-        self.modeller.edit = Some(Edit { element, mesh: None, picked: vec![0, 1], grab: None, grips: true });
+        self.modeller.edit = Some(Edit { element, mesh: None, picked: vec![0, 1], grab: None, grips: true, ends: false });
         self.put_grip_down(moved, step != DVec3::ZERO);
         true
     }
@@ -197,7 +207,7 @@ pub impl App {
             let typed = self.modeller.temp_dim.as_ref().filter(|(id, k, _)| *k == i && element == Some(*id)).map(|(.., text)| text.clone());
             let value = typed.unwrap_or_else(|| format!("{:.3}", d.distance));
             let label = match d.kind {
-                TempDimKind::Distance => l.text("Afstand", "Distance"),
+                TempDimKind::Distance | TempDimKind::Bay(_) => l.text("Afstand", "Distance"),
                 TempDimKind::Length => l.text("Lengte", "Length"),
                 TempDimKind::Height => l.text("Hoogte", "Height"),
             };

@@ -179,7 +179,7 @@ pub impl App {
         let Some(mut mesh) = self.model.as_ref().and_then(|scene| Mesh::from_scene(scene, shown, owner, source, file)) else { return };
         mesh.sweep=sweep::detect(&mesh.points,&mesh.corners);
         self.select_tool();
-        self.modeller.edit = Some(Edit { element: bim_core::ElementId(0), mesh: Some(Box::new(mesh)), picked: Vec::new(), grab: None, grips: false });
+        self.modeller.edit = Some(Edit { element: bim_core::ElementId(0), mesh: Some(Box::new(mesh)), picked: Vec::new(), grab: None, grips: false, ends: false });
     }
 
     fn moving_imported(&self) -> bool {

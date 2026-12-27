@@ -199,6 +199,8 @@ pub struct Modeller {
     pub grid_name: Option<String>,
     /// The tool on the grid of curtain walls that is on (see `curtain`).
     pub curtain: Option<crate::app::kinds::modeller::curtain::CurtainTool>,
+    /// The line or the member of the selected curtain wall that is picked (see `curtain_parts`).
+    pub curtain_part: Option<crate::app::kinds::modeller::curtain::PickedPart>,
     /// The picked grid lines being dragged (see `grids::GridDrag`).
     pub grid_drag: Option<crate::app::kinds::modeller::grids::GridDrag>,
     /// The angle typed for the turn under way (degrees).

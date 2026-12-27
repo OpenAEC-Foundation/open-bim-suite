@@ -504,6 +504,8 @@ pub fn with_value(shape: &Shape, field: ElementField, v: f64) -> Option<Shape> {
         (Shape::Planar(p), F::Sill(i)) => set(&mut p.openings.get_mut(i)?.sill),
         (Shape::Planar(p), F::OpeningWidth(i)) => set(&mut p.openings.get_mut(i)?.width),
         (Shape::Planar(p), F::OpeningHeight(i)) => set(&mut p.openings.get_mut(i)?.height),
+        // (what lies in its face goes along: its outline, the lines of its own grid)
+        (Shape::System(s), F::Height) if !s.lies() => *s = s.on_face(s.start, s.end, s.base, v),
         (Shape::System(s), F::Height) => set(&mut s.height),
         (Shape::System(s), F::Base) => set(&mut s.base),
         // a typed system's members and panels are its type's

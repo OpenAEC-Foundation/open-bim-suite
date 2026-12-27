@@ -1,4 +1,48 @@
+use bim_core::ElementId;
 use openaec_ui::Language;
+
+/// A part of the selected curtain wall that is picked by itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CurtainPart {
+    /// Line `index` of its grid between its edges: an upright one, or a level one.
+    Line { upright: bool, index: usize },
+    /// One member: the upright on line `column`, or the rail on line `row` in bay `column`.
+    Member { column: usize, row: Option<usize> },
+}
+
+/// The part picked, of which curtain wall, and its move under way.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PickedPart {
+    pub element: ElementId,
+    pub part: CurtainPart,
+    pub moving: Option<LineMove>,
+}
+
+/// A line of a curtain wall's grid on the move.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LineMove {
+    /// Where on the face the cursor took it; none before the cursor was over it.
+    pub from: Option<f64>,
+    /// Where the line is now, on the face.
+    pub at: f64,
+    /// Begun with G or MV: it follows the cursor and a click puts it down.
+    pub by_key: bool,
+    /// MV: the click on its base point is still to come.
+    pub asked: bool,
+    /// Where the button went down, for a click that moves nothing.
+    pub pressed: [f32; 4],
+}
+
+/// What the overlay of a picked part reports.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PartEvent {
+    /// The button went down on the line, at (x, y) in a viewport of width × height.
+    Press { x: f32, y: f32, width: f32, height: f32 },
+    Drag { x: f32, y: f32, width: f32, height: f32 },
+    Release,
+    /// The pin was clicked: the member is let go from its wall, or goes back into it.
+    Pin,
+}
 
 /// A tool on the grid of a curtain wall.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

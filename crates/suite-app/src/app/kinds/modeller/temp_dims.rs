@@ -19,6 +19,8 @@ pub enum TempDimKind {
     Length,
     /// The wall's height, from its base to its top.
     Height,
+    /// From the picked line of a curtain wall to the line or the edge before it, or (false) after it.
+    Bay(bool),
 }
 
 /// A temporary dimension of the selected wall.

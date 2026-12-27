@@ -1,7 +1,7 @@
 //! The Select tool of the Modeller: selecting is a tool of its own, as in the reference modeller.
 //! It is on when no other tool is.
 
-use crate::{GroupsExt, MeshEditExt};
+use crate::{CurtainPartsExt, GroupsExt, MeshEditExt};
 use crate::app::App;
 use openaec_ui::Language;
 
@@ -114,6 +114,7 @@ pub impl App {
         self.modeller.curtain = None;
         self.modeller.rebar_on = None;
         self.modeller.area_on = None;
+        self.modeller.curtain_part = None;
         self.modeller.rebar_at = None;
         self.modeller.points.clear();
         self.modeller.cursor = None;
@@ -214,6 +215,8 @@ pub impl App {
                     l.text("In de groep: klik een onderdeel, Tab om het te bewerken · Esc: uit de groep", "In the group: click an element, Tab to edit it · Esc: out of the group")
                 } else if self.group_tab() {
                     l.text("Groep: Tab om erin te gaan en onderdelen te bewerken", "Group: Tab to go into it and edit its elements")
+                } else if let Some(hint) = self.curtain_part_hint(l) {
+                    hint
                 } else {
                     select
                 };

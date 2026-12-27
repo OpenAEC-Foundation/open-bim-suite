@@ -12,7 +12,11 @@
 //!   one point of the screen with the middle grip, and both are left out. Where they show, the
 //!   middle grip (which moves the whole element) stands at half the height, between the two.
 //! - **When it is put down** the kernel makes the element at its new height, with its corners and
-//!   joins; a height it refuses leaves the element as it was and the banner says why.
+//!   joins; a height it refuses leaves the element as it was and the banner says why. What lies
+//!   in its face stays where it stands: its doors and windows, the lines of a curtain wall's own
+//!   grid; the slope of a head that is drawn goes up and down with it.
+//! - **How they look.** The top, the foot and the ends are arrows that point the way they are
+//!   dragged; the middle, which moves the whole element, is a square.
 
 use crate::ext::modeller::*;
 use crate::edit::{edit_points, Axis, Edit, EditOverlay, Grab};
@@ -46,22 +50,46 @@ fn with_height(shape: &Shape, height: f64) -> Shape {
     let mut shape = shape.clone();
     match &mut shape {
         Shape::Planar(PlanarDef { form: PlanarForm::Wall { height: h, .. }, .. }) => *h = height,
-        Shape::System(s) => s.height = height,
+        Shape::System(s) => *s = s.on_face(s.start, s.end, s.base, height),
         _ => {}
     }
     shape
 }
 
-/// `shape` with its base moved to `base`, its top where it was.
+/// `shape` with its base moved to `base`, its top and what is in its face where they were.
 fn with_base(shape: &Shape, base: f64) -> Shape {
     let Some((old, height)) = stands(shape) else { return shape.clone() };
-    let mut shape = with_height(shape, old + height - base);
+    let mut shape = shape.clone();
     match &mut shape {
-        Shape::Planar(PlanarDef { form: PlanarForm::Wall { base: b, .. }, .. }) => *b = base,
-        Shape::System(s) => s.base = base,
+        Shape::Planar(PlanarDef { form: PlanarForm::Wall { base: b, height: h, .. }, openings, .. }) => {
+            (*b, *h) = (base, old + height - base);
+            for o in openings.iter_mut() {
+                *o = o.on_face(glam::DVec2::new(0.0, base - old));
+            }
+        }
+        Shape::System(s) => *s = s.on_face(s.start, s.end, base, old + height - base),
         _ => {}
     }
     shape
+}
+
+/// The face of a wall or a standing system between the ends `a` and `b` at its foot, `height`
+/// high: its four edges, as a move under way shows them.
+pub(crate) fn face_lines(a: DVec3, b: DVec3, height: f64) -> Vec<[glam::Vec3; 2]> {
+    let up = DVec3::Z * height;
+    let ring = [a, b, b + up, a + up].map(|p| p.as_vec3());
+    (0..4).map(|i| [ring[i], ring[(i + 1) % 4]]).collect()
+}
+
+/// The arrows of the grips of an element from `points[0]` to `points[1]`: at each end away from
+/// the other, and at the top and the foot, where those show, up and down.
+pub(crate) fn arrows(points: &[DVec3]) -> Vec<(usize, glam::Vec3)> {
+    let out = (points[1] - points[0]).normalize_or_zero().as_vec3();
+    let mut arrows = vec![(0, -out), (1, out)];
+    if points.len() > BASE_GRIP {
+        arrows.extend([(TOP_GRIP, glam::Vec3::Z), (BASE_GRIP, glam::Vec3::NEG_Z)]);
+    }
+    arrows
 }
 
 /// The middle of the top of a wall or a standing system (scene coordinates).
@@ -108,7 +136,7 @@ pub impl App {
         }
         let (from, _) = edit_points(&shape);
         // no point picked: the element's points stay, only how far the top went is kept
-        self.modeller.edit = Some(Edit { element, mesh: None, picked: Vec::new(), grab: Some(Grab { from, origin: top, delta: DVec3::ZERO, axis: Some(Axis::Z), by_key: false, typed: String::new(), base: Default::default() }), grips: true });
+        self.modeller.edit = Some(Edit { element, mesh: None, picked: Vec::new(), grab: Some(Grab { from, origin: top, delta: DVec3::ZERO, axis: Some(Axis::Z), by_key: false, typed: String::new(), base: Default::default() }), grips: true, ends: false });
         self.modeller.refusal = None;
     }
 
@@ -200,10 +228,11 @@ pub impl App {
         let held = if foot { BASE_GRIP } else { TOP_GRIP };
         Some(EditOverlay {
             mesh: None,
-            wall_edges: None, arc_grips: Vec::new(), fading: Vec::new(),
+            wall_edges: None, arc_grips: Vec::new(), arrows: arrows(&points), fading: Vec::new(),
             selected_sketch_line: None,
             picked: (0..points.len()).map(|i| i == held).collect(),
-            lines: Some(vec![[points[0].as_vec3(), points[1].as_vec3()]]),
+            // the face it gets
+            lines: Some(face_lines(points[0].with_z(low), points[1].with_z(low), high - low)),
             points: points.iter().map(|p| p.as_vec3()).collect(),
             closed: false,
             view_proj: self.camera.view_proj(self.aspect()) * self.model_matrix(),

@@ -11,13 +11,16 @@
 //!   its properties list them, each to be typed where it stands or removed, and "Equal bays"
 //!   gives it back the equal grid of its spacing.
 //!
+//! Without a tool the lines and the members of the curtain wall selected are picked by a click, see
+//! [`crate::curtain_parts`].
+//!
 //! Each change is one step to take back; what the kernel refuses (a line closer to the next than
 //! a member is wide) is told and leaves the wall as it was.
 
 use crate::ext::modeller::*;
 use crate::app::App;
 use bim_core::{BayPanel, ElementId, OwnGrid, Shape, SystemDef};
-use glam::{DVec3, Vec3};
+use glam::Vec3;
 use openaec_ui::Language;
 
 pub use crate::app::kinds::modeller::curtain::CurtainTool;
@@ -81,26 +84,17 @@ pub impl App {
                 continue;
             }
             let length = (s.end - s.start).length();
-            let Some(dir) = (s.end - s.start).try_normalize() else { continue };
-            let normal = DVec3::new(-dir.y, dir.x, 0.0);
-            let origin = s.start.extend(s.base);
-            let facing = ray.dot(normal);
-            if facing.abs() > 0.05 {
+            let Some((u, v)) = crate::curtain_parts::on_face_of(&s, a, ray).filter(|(u, _)| (0.0..=length).contains(u)) else { continue };
+            let foot = s.start.lerp(s.end, u / length);
+            let far = match v {
                 // the ray meets the wall's face
-                let t = (origin - a).dot(normal) / facing;
-                let p = a + ray * t;
-                let (u, v) = ((p - origin).truncate().dot(dir), p.z - s.base);
-                if t > 0.0 && (0.0..=length).contains(&u) && (0.0..=s.height).contains(&v) && best.as_ref().is_none_or(|(least, ..)| t < *least) {
-                    best = Some((t, e.id, u, Some(v)));
-                }
-            } else if ray.z.abs() > 0.5 {
+                Some(v) if (0.0..=s.height).contains(&v) => (foot.extend(s.base + v) - a).dot(ray),
+                Some(_) => continue,
                 // seen from above: the point of the floor under the cursor, beside its line
-                let t = (s.base - a.z) / ray.z;
-                let p = (a + ray * t).truncate() - s.start;
-                let (u, off) = (p.dot(dir), p.perp_dot(dir).abs());
-                if (0.0..=length).contains(&u) && off <= BESIDE && best.as_ref().is_none_or(|(least, ..)| off < *least) {
-                    best = Some((off, e.id, u, None));
-                }
+                None => (a + ray * ((s.base - a.z) / ray.z)).truncate().distance(foot),
+            };
+            if (if v.is_some() { far > 0.0 } else { far <= BESIDE }) && best.as_ref().is_none_or(|(least, ..)| far < *least) {
+                best = Some((far, e.id, u, v));
             }
         }
         best.map(|(_, id, u, v)| (id, u, v))
@@ -169,23 +163,9 @@ pub impl App {
                     None => (i, None, du),
                 };
                 if distance > (s.member.x * 0.5 + 0.06).min(TAKE) { return; }
-                let Some(line) = bim_core::system::grid_linear(s, column, row) else { return };
-                own.released.push((column, row));
-                s.grid = Some(own);
-                let grid = self.modeller.model.grid;
-                let name = if row.is_some() { "Transom" } else { "Mullion" };
-                let member = bim_core::Element::in_project(&grid, name, e.level.clone(), Shape::Linear(line));
-                // Commit the host and the editable line as one change, or neither.
-                let mut next = self.modeller.model.clone();
-                match next.replace(e.reshaped(&grid, shape)).and_then(|_| next.add(member)) {
-                    Ok(member) => {
-                        self.modeller.model = next;
-                        self.modeller.curtain = None;
-                        self.joins_follow(&[id, member]);
-                        self.show_modelled();
-                        self.select_modelled(member);
-                    }
-                    Err(reason) => self.modeller.refusal = Some(reason),
+                if bim_core::system::grid_linear(s, column, row).is_some() {
+                    self.modeller.curtain = None;
+                    self.release_member(id, column, row);
                 }
                 return;
             }

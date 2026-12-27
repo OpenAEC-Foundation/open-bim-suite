@@ -19,6 +19,7 @@ pub mod placement;
 pub mod placing;
 pub mod rebar;
 pub mod shape_handles;
+pub mod curtain_parts;
 pub mod sketch;
 pub mod slab_handles;
 pub mod snaps;

@@ -57,7 +57,7 @@ pub(crate) fn topped(shape: &Shape, z: f64) -> Option<Result<Shape, Refusal>> {
     let mut shape = shape.clone();
     match &mut shape {
         Shape::Planar(PlanarDef { form: PlanarForm::Wall { height, .. }, .. }) => *height = z - base,
-        Shape::System(s) => s.height = z - base,
+        Shape::System(s) => *s = s.on_face(s.start, s.end, s.base, z - base),
         Shape::Linear(l) => {
             if l.end.z >= l.start.z {
                 l.end.z = z;

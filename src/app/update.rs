@@ -299,6 +299,7 @@ pub impl App {
             Message::GridName(typed) => self.modeller.grid_name = Some(typed),
             Message::GridNameDone => self.apply_grid_name(),
             Message::CurtainTool(tool) => self.toggle_curtain_tool(tool),
+            Message::CurtainPart(event) => self.curtain_part_event(event),
             Message::RemoveGridLine(upright, index) => self.remove_grid_line(upright, index),
             Message::EqualGrid => self.equal_grid(),
             Message::SelectNetwork => self.select_network(),
@@ -1324,6 +1325,7 @@ pub impl App {
             Message::Escape if self.modeller.grid_name_edit.is_some() => self.modeller.grid_name_edit = None,
             Message::Escape if self.note_edit.is_some() => self.note_edit = None,
             Message::Escape if self.temp_dim_escape() => {}
+            Message::Escape if self.curtain_part_escape() => {}
             Message::Escape if self.modeller.grid_edit.is_some() => self.cancel_grid_ends(),
             Message::Escape if self.modeller.sketch.is_some() => {
                 self.sketch_escape();

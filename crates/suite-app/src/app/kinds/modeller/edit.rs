@@ -28,6 +28,8 @@ pub struct Edit {
     pub grab: Option<Grab>,
     /// A drag of a grip, not edit mode: it ends when the move is put down or dropped.
     pub grips: bool,
+    /// Opened by a click on an end of the selected element: a click beside its ends leaves.
+    pub ends: bool,
 }
 
 /// A move under way.

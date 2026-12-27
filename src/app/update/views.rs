@@ -144,6 +144,7 @@ pub(super) impl App {
                 rect = (rect.1, rect.0);
             }
             self.box_select = (!done).then_some(rect);
+            self.leave_ends();
             if done && !self.grid_end_box(rect,width,height,add) {
                 let was = self.selected_modelled();
                 self.select_box(rect, width, height, add);

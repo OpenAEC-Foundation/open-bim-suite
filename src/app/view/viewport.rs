@@ -202,6 +202,7 @@ pub impl App {
                 Some(_) if self.base_asked() => l.text("Klik het basispunt · Esc: annuleren", "Click the base point · Esc: cancel"),
                 Some(g) if g.by_key => l.text("Klik: neerzetten · X, Y, Z: as · Esc: annuleren", "Click: put down · X, Y, Z: axis · Esc: cancel"),
                 Some(_) => l.text("Sleep naar de nieuwe plek · X, Y, Z: as", "Drag to the new place · X, Y, Z: axis"),
+                None if edit.ends => l.text("Uiteinde gekozen: sleep het, of G / MV om het te verplaatsen · klik ernaast: loslaten", "End picked: drag it, or G / MV to move it · click beside it: let go"),
                 None => l.text(
                     "Sleep een punt · klik: kiezen, Ctrl: erbij · G: verplaatsen · A: alles · Tab: klaar",
                     "Drag a point · click: pick, Ctrl: add · G: move · A: all · Tab: done",
@@ -373,8 +374,11 @@ pub impl App {
         // edit mode's points, else the selected element's grips: one slot, so a drag that begins on
         // a grip keeps its overlay
         let editing = self.edit_overlay(p.accent, p.surface).or_else(|| self.grip_overlay(p.accent, p.surface)).map(|o| Element::from(canvas(o).width(Fill).height(Fill)))
+            // the grid line or the member picked of a curtain wall
+            .or_else(|| self.curtain_part_overlay(p.accent, p.surface).map(|o| canvas(o).width(Fill).height(Fill).into()))
             // of a group, or of several elements picked: the arrows that move them
             .or_else(|| self.gizmo_overlay(p.accent).filter(|_| overlay.is_none() && !filmed).map(|o| canvas(o).width(Fill).height(Fill).into()));
+        let pin = self.pin_overlay(p.accent, p.surface).filter(|_| overlay.is_none()).map(|o| canvas(o).width(Fill).height(Fill));
         // a move, copy, rotation or mirror under way shows in the cursor over the view
         let pointer = self.modeller.transform.as_ref().map(|t| t.kind.pointer()).filter(|_| overlay.is_none());
         let pointing = pointer.map(|shape| iced::widget::mouse_area(Space::new().width(Fill).height(Fill)).interaction(shape));
@@ -424,6 +428,7 @@ pub impl App {
         }).filter(|_| overlay.is_none());
         stack![under_grips]
             .push(editing)
+            .push(pin)
             .push(temp_fields)
             .push(self.grid_name_field(l).filter(|_| overlay.is_none()))
             .push(self.note_edit_field(p, l).filter(|_| overlay.is_none()))

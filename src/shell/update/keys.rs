@@ -98,6 +98,11 @@ impl Studio {
                 }
             }
         }
+        // with an end of a wall picked by a click only its move is a key of its own: any other
+        // letter lets it go and is what it always is
+        if self.dialog.is_none() && !press.modifiers.control() && !press.modifiers.alt() && matches!(&press.key, Key::Character(c) if c.chars().all(|c| c.is_ascii_alphabetic() && !"gmvGMV".contains(c))) {
+            self.app.leave_ends();
+        }
         if self.dialog.is_none() && self.app.modeller.edit.is_some() && !press.modifiers.control() && !press.modifiers.alt() {
             if let Key::Character(c) = &press.key {
                 // and while a point is grabbed, the digits of a typed distance

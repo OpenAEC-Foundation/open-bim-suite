@@ -15,8 +15,8 @@
 //!
 //! Without Tab, a selected wall or curtain wall shows grips: its ends and its middle (see
 //! [`crate::grips`]). A drag of a grip is a move of edit mode that ends when the button comes
-//! up, and the walls joined to it follow. Ctrl and a click on an end opens edit mode with that
-//! end picked, for G or MV.
+//! up, and the walls joined to it follow. A click on an end (with Ctrl or without) picks that
+//! end, for G or MV; a click beside it lets it go.
 
 use crate::ext::modeller::*;
 use crate::GroupsExt;
@@ -83,7 +83,9 @@ pub fn with_points(shape: &Shape, points: &[DVec3]) -> Shape {
         Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, end, base, .. }, openings, .. }) => {
             // its doors and windows stay where they stand: counted from the start, they are as
             // much nearer to it as the start came along the wall
-            if let Some(along) = (*end - *start).try_normalize() {
+            // (moved as a whole it takes them along)
+            let whole = ((flat(&points[0]) - *start) - (flat(&points[1]) - *end)).length() < 1e-9;
+            if let Some(along) = (*end - *start).try_normalize().filter(|_| !whole) {
                 let came = (flat(&points[0]) - *start).dot(along);
                 for o in openings.iter_mut() {
                     o.along -= came;
@@ -108,16 +110,8 @@ pub fn with_points(shape: &Shape, points: &[DVec3]) -> Shape {
             *base = points[0].z;
         }
         Shape::System(s) => {
-            // its openings stay where they stand, as a wall's do
-            if let Some(along) = (s.end - s.start).try_normalize().filter(|_| !s.lies()) {
-                let came = (flat(&points[0]) - s.start).dot(along);
-                for o in s.openings.iter_mut() {
-                    o.along -= came;
-                }
-            }
-            s.start = flat(&points[0]);
-            s.end = flat(&points[1]);
-            s.base = points[0].z;
+            // its openings stay where they stand, as a wall's do, and the lines of its own grid
+            *s = s.on_face(flat(&points[0]), flat(&points[1]), points[0].z, s.height);
         }
         Shape::Connection(_) => {}
     }
@@ -126,6 +120,8 @@ pub fn with_points(shape: &Shape, points: &[DVec3]) -> Shape {
 
 /// Clicks within this of a point (logical pixels) take it.
 const HANDLE_PIXELS: f32 = 9.0;
+/// How long the arrow of a grip is (logical pixels).
+const ARROW_PIXELS: f32 = 13.0;
 /// A pressed grip stays where it is until the cursor has gone this far (pixels): a click is
 /// rarely free of a pixel of movement, and that is a decimetre of a whole plan.
 const DRAG_PIXELS: f32 = 4.0;
@@ -217,7 +213,7 @@ pub impl App {
         self.modeller.points.clear();
         self.modeller.refusal = None;
         self.measure.tool = None;
-        self.modeller.edit = Some(Edit { element, mesh: None, picked: Vec::new(), grab: None, grips: false });
+        self.modeller.edit = Some(Edit { element, mesh: None, picked: Vec::new(), grab: None, grips: false, ends: false });
     }
 
     /// The edited element and its definition in scene coordinates.
@@ -263,11 +259,7 @@ pub impl App {
             // with Ctrl it picks that end, to move with G or MV
             if let EditEvent::Press { index: index @ 0..=1, add: true } = event {
                 if let Some(element) = self.gripped().filter(|id| self.modeller.model.movable_node(*id).is_none()) {
-                    self.open_edit_mode(element);
-                    if let Some(edit) = self.modeller.edit.as_mut() {
-                        edit.picked = vec![index];
-                    }
-                    return;
+                    return self.pick_end(element, index);
                 }
             }
             // a press on a grip of the selected element begins a drag of it
@@ -293,9 +285,26 @@ pub impl App {
             EditEvent::Drag { x, y, width, height } => self.grab_to(x, y, width, height),
             EditEvent::Release => {
                 if edit.grab.as_ref().is_some_and(|g| !g.by_key) {
+                    // an end pressed and let go where it was: a click, which picks that end
+                    let clicked = match edit.picked[..] {
+                        [index @ 0..=1] if edit.grips && edit.grab.as_ref().is_some_and(|g| g.delta == DVec3::ZERO && g.typed.is_empty()) => Some((edit.element, index)),
+                        _ => None,
+                    };
                     self.put_down();
+                    if let Some((element, index)) = clicked.filter(|(id, _)| self.modeller.model.movable_node(*id).is_none()) {
+                        self.pick_end(element, index);
+                    }
                 }
             }
+        }
+    }
+
+    /// Picks end `index` of selected element `element`, for G or MV. A click beside lets it go.
+    fn pick_end(&mut self, element: ElementId, index: usize) {
+        self.open_edit_mode(element);
+        if let Some(edit) = self.modeller.edit.as_mut() {
+            edit.picked = vec![index];
+            edit.ends = true;
         }
     }
 
@@ -408,6 +417,10 @@ pub impl App {
 
     /// The cursor rests at (x, y) while G's move follows it.
     fn edit_hover(&mut self, x: f32, y: f32, width: f32, height: f32) -> bool {
+        if self.curtain_line_follows() {
+            self.curtain_line_to(x, y, width, height);
+            return true;
+        }
         let follows = self.modeller.edit.as_ref().and_then(|e| e.grab.as_ref()).is_some_and(|g| g.by_key);
         if follows {
             if self.modeller.edit.as_ref().and_then(|e| e.mesh.as_ref()).is_some_and(|mesh| mesh.anchor_pending || self.base_asked() && !mesh.points.is_empty()) {
@@ -426,7 +439,17 @@ pub impl App {
 
     /// Whether the viewport must report where the cursor rests (G's move follows it).
     fn edit_follows_cursor(&self) -> bool {
-        self.modeller.edit.as_ref().and_then(|e| e.grab.as_ref()).is_some_and(|g| g.by_key)
+        self.modeller.edit.as_ref().and_then(|e| e.grab.as_ref()).is_some_and(|g| g.by_key) || self.curtain_line_follows()
+    }
+
+    /// Leaves the ends of an element picked by a click, for a click beside them; false when it is
+    /// edit mode itself, or a move is under way.
+    fn leave_ends(&mut self) -> bool {
+        let leaves = self.modeller.edit.as_ref().is_some_and(|e| e.ends && e.grab.is_none());
+        if leaves {
+            self.modeller.edit = None;
+        }
+        leaves
     }
 
     /// A click in the viewport in edit mode (not on a point): puts G's move down, else drops the
@@ -539,6 +562,10 @@ pub impl App {
     /// Puts a move down: the element takes the moved points, if the kernel can make it.
     fn put_down(&mut self) {
         self.modeller.snap_mark = None;
+        // Enter in the move of a line of a curtain wall
+        if self.curtain_line_follows() {
+            return self.put_curtain_line();
+        }
         // the click on the base point: from here on the points follow the cursor
         if let Some(g) = self.modeller.edit.as_mut().and_then(|e| e.grab.as_mut()).filter(|g| g.base == GrabBase::Asked && g.typed.is_empty()) {
             g.base = GrabBase::Clicked;
@@ -625,13 +652,19 @@ pub impl App {
         for &i in &edit.picked { if let Some(mark) = picked.get_mut(i) { *mark = true; } }
         let mesh = edit.mesh.as_ref().map(|m| (m.edges.clone(), m.mode, edit.grab.is_some()));
         let selected_sketch_line = edit.mesh.as_ref().map(|_| Vec::new());
+        // the ends of an element with grips are arrows; a wall shows the face it gets
+        let (mut arrows, mut lines) = (Vec::new(), None);
+        if (edit.grips || edit.ends) && points.len() > 1 {
+            arrows = crate::shape_handles::arrows(&points);
+            lines = self.edited().and_then(|(_, shape)| crate::shape_handles::stands(&shape)).map(|(_, height)| crate::shape_handles::face_lines(points[0], points[1], height));
+        }
         Some(EditOverlay {
-            wall_edges: None, arc_grips: Vec::new(), fading: Vec::new(),
+            wall_edges: None, arc_grips: Vec::new(), arrows, fading: Vec::new(),
             selected_sketch_line,
             points: points.iter().map(|p| p.as_vec3()).collect(),
             closed,
             mesh,
-            lines: None,
+            lines,
             picked,
             view_proj: self.camera.view_proj(self.aspect()) * self.model_matrix(),
             ink,
@@ -702,6 +735,9 @@ pub struct EditOverlay {
     pub wall_edges: Option<Vec<(usize, [Vec3; 2])>>,
     /// The arcs of a sketch that can be bent, each with the middle of the arc: its grip.
     pub arc_grips: Vec<(usize, Vec3)>,
+    /// The points drawn as an arrow, each with the way it points: the ends of an element, its top
+    /// and its foot.
+    pub arrows: Vec<(usize, Vec3)>,
     /// The lines of a sketch with one end selected, from that end on: lit there, and fading out
     /// towards the other.
     pub fading: Vec<Vec<Vec3>>,
@@ -755,6 +791,19 @@ impl EditOverlay {
         .chain(self.arc_grips.iter().filter_map(move |&(i, p)| Some((self.points.len() + i, project(&self.view_proj, size, p)?))))
     }
 
+    /// The arrows of the grips on screen: which point, where it begins, and the way it points
+    /// there; one that points at the eye has none, and is drawn as a square.
+    fn arrows(&self, size: Size) -> impl Iterator<Item = (usize, Point, iced::Vector)> + '_ {
+        self.arrows.iter().filter_map(move |&(i, way)| {
+            let p = *self.points.get(i)?;
+            let from = project(&self.view_proj, size, p)?;
+            let v = project(&self.view_proj, size, p + way * 0.05)? - from;
+            let length = v.x.hypot(v.y);
+            // (seen along it, it is no arrow)
+            (length > 1e-3).then(|| (i, from, iced::Vector::new(v.x / length, v.y / length)))
+        })
+    }
+
     /// The point under `at` (viewport pixels), the nearest within reach.
     fn handle_at(&self, size: Size, at: Point) -> Option<usize> {
         if self.mesh.as_ref().is_some_and(|(_, mode, moving)| *moving || *mode != super::mesh_edit::Mode::Vertex) { return None; }
@@ -763,6 +812,7 @@ impl EditOverlay {
             .enumerate()
             .filter_map(|(i, p)| project(&self.view_proj, size, *p).map(|s| (i, s.distance(at))))
             .chain(self.edge_grips(size).map(|(i, p)| (i, p.distance(at))))
+            .chain(self.arrows(size).map(|(i, p, way)| (i, (p + way * (ARROW_PIXELS / 2.0)).distance(at))))
             .filter(|(_, d)| *d <= if self.wall_edges.is_some() { 11. } else { HANDLE_PIXELS })
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(i, _)| i)
@@ -827,7 +877,7 @@ impl canvas::Program<Message> for EditOverlay {
                     let pick = crate::viewport::Navigate::Pick { x: at.x, y: at.y, width: bounds.width, height: bounds.height, add: state.ctrl };
                     return Some(canvas::Action::publish(Message::Navigate(pick)).and_capture());
                 };
-                if let Some((_, centre)) = self.edge_grips(bounds.size()).find(|(i, _)| *i == index) {
+                if let Some((_, centre)) = self.edge_grips(bounds.size()).chain(self.arrows(bounds.size()).map(|(i, p, _)| (i, p))).find(|(i, _)| *i == index) {
                     state.drag_offset = centre - at;
                 }
                 state.dragging = true;
@@ -983,8 +1033,24 @@ impl canvas::Program<Message> for EditOverlay {
                 frame.stroke(&diamond, stroke(Color::WHITE, 2.));
             }
         }
+        let arrows: Vec<_> = self.arrows(bounds.size()).collect();
         for (i, p) in shown.iter().enumerate() {
             let Some(p) = p else { continue };
+            if let Some(&(_, from, way)) = arrows.iter().find(|(k, ..)| *k == i) {
+                let hover = state.hover == Some(i);
+                let (long, half) = if hover { (ARROW_PIXELS + 3.0, 8.5) } else { (ARROW_PIXELS, 7.0) };
+                let across = iced::Vector::new(-way.y, way.x);
+                let head = Path::new(|path| {
+                    path.move_to(from + way * long);
+                    path.line_to(from + across * half);
+                    path.line_to(from - across * half);
+                    path.close();
+                });
+                frame.stroke(&head, stroke(self.fill, 4.0));
+                frame.fill(&head, if self.picked[i] || hover { self.ink } else { self.fill });
+                frame.stroke(&head, stroke(self.ink, 1.5));
+                continue;
+            }
             if wall {
                 let hover = state.hover == Some(i);
                 let r = if hover { 7. } else { 5.5 };
@@ -1038,7 +1104,7 @@ mod tests {
     fn a_click_on_a_grip_moves_nothing_until_the_mouse_is_really_dragged() {
         use canvas::Program;
         let overlay = EditOverlay {
-            wall_edges: None, arc_grips: Vec::new(), fading: Vec::new(), mesh: None, selected_sketch_line: None,
+            wall_edges: None, arc_grips: Vec::new(), arrows: Vec::new(), fading: Vec::new(), mesh: None, selected_sketch_line: None,
             picked: vec![false], points: vec![Vec3::new(0.0, 0.0, 0.5)], closed: false, lines: None,
             view_proj: Mat4::IDENTITY, ink: Color::BLACK, fill: Color::WHITE,
         };

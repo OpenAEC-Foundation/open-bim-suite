@@ -147,6 +147,10 @@ impl App {
         if self.modeller.area_on.is_some_and(|(id, _)| self.selected_modelled() != [id]) {
             self.modeller.area_on = None;
         }
+        // a line or a member of a curtain wall as long as that wall is
+        if self.modeller.curtain_part.is_some_and(|p| self.selected_modelled() != [p.element]) {
+            self.modeller.curtain_part = None;
+        }
         // the Modeller's explorer shows what is selected
         self.explorer_follow_selection();
         let model = self.model.clone();

@@ -57,7 +57,7 @@ pub impl App {
         // the one element selected before: a slab clicked again gives its area reinforcement
         let had = (self.modeller.in_modeller && !add).then(|| self.defined().map(|e| e.id)).flatten();
         // a click puts grabbed elements down
-        if self.put_grab_down() {
+        if self.put_grab_down() || self.curtain_line_click(x, y, width, height) {
             return;
         }
         #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
@@ -104,7 +104,8 @@ pub impl App {
         if self.modeller.tool.is_some() {
             return self.model_click(x, y, width, height);
         }
-        if self.modeller.edit.is_some() {
+        // (beside the ends of a wall picked by a click it lets them go, and selects)
+        if self.modeller.edit.is_some() && !self.leave_ends() {
             if self.mesh_pick(x, y, width, height, add) { return; }
             return self.edit_click();
         }
@@ -175,6 +176,17 @@ pub impl App {
                 }
             }
             return;
+        }
+        // the curtain wall selected clicked again on a mullion or a transom: its grid line, and
+        // then that member alone
+        if self.modeller.rebar_tool.is_none() {
+            let on = hit.map(|(l, t, _)| match pickable_at(&model, l, t) {
+                Pickable::Element(id) => id,
+                Pickable::Layer(_) => u64::MAX,
+            });
+            if self.curtain_part_click(had, on, x, y, width, height) {
+                return;
+            }
         }
         // the slab selected clicked again in area reinforcement of it: that first, and only then
         // what lies under the slab
