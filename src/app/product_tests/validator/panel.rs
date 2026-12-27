@@ -734,6 +734,13 @@ fn a_part_shows_beside_the_panel_and_the_layout_is_there_again_the_next_time() {
     // the Collaborator's issues over the same state are not what the Validator opens on
     let _ = app.collab_update(Event::Tab(Tab::Issues));
     assert_eq!(Layout::load(&file).tab, Tab::Colours);
+    // and choosing them there leaves the Validator the part it has beside its panel
+    let _ = app.collab_update(Event::Tab(Tab::Packages));
+    app.collab.beside = Some(Tab::Issues);
+    let _ = app.collab_update(Event::Tab(Tab::Issues));
+    assert_eq!(app.collab.beside, Some(Tab::Issues));
+    app.collab.beside = Some(Tab::Clashes);
+    let _ = app.collab_update(Event::LayoutKept);
     // the next session
     let mut next = App::default();
     next.collab.lay_out(Layout::load(&file));

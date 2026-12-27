@@ -77,7 +77,10 @@ pub impl App {
         // to by itself (the clashes a run found) it is in view already, and the panel stays
         if self.collab.tab != was && self.collab.beside == Some(self.collab.tab) {
             if chosen {
-                self.collab.beside = super::view::BESIDE.contains(&was).then_some(was);
+                // (the issues are chosen in the Collaborator: what the Validator shows stays)
+                if crate::app::kinds::validator::layout::PARTS.contains(&self.collab.tab) {
+                    self.collab.beside = super::view::BESIDE.contains(&was).then_some(was);
+                }
             } else if self.collab.beside_seen {
                 self.collab.tab = was;
             }
