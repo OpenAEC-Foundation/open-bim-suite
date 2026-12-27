@@ -307,15 +307,16 @@ fn a_number_typed_before_the_base_point_counts_from_the_middle_of_what_is_select
     assert!(app.modeller.transform.is_none());
     lies(&app, [-4.0, 0.0], [8.0, 0.0], "scaled by a click");
     let _ = app.update(Message::Undo);
-    // half a metre up: the axis typed says the way, a minus the other way
-    begin(&mut app, TransformKind::Move);
-    axis(&mut app, 'y');
-    enter(&mut app, "500");
-    lies(&app, [0.0, 0.5], [4.0, 0.5], "moved");
-    begin(&mut app, TransformKind::Move);
-    axis(&mut app, 'y');
-    enter(&mut app, "-500");
-    lies(&app, [0.0, 0.0], [4.0, 0.0], "and back");
+    // a move waits for its base point, and keeps the axis typed before it: half a metre up, and
+    // with a minus the other way
+    for (typed, y) in [("500", 0.5), ("-500", 0.0)] {
+        begin(&mut app, TransformKind::Move);
+        axis(&mut app, 'y');
+        assert!(!app.tool_digit('5'), "no distance yet");
+        click(&mut app, 9.0, 9.0);
+        enter(&mut app, typed);
+        lies(&app, [0.0, y], [4.0, y], typed);
+    }
     // a copy three metres on
     begin(&mut app, TransformKind::Copy);
     axis(&mut app, 'y');

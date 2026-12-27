@@ -71,8 +71,8 @@ pub impl App {
     /// A tool has its first point and waits for the next: a length can be typed.
     fn tool_drawing(&self) -> bool {
         let tool = self.modeller.grid_tool || self.modeller.tool.is_some_and(|(t, _)| !t.opens() && t.clicks() > 1);
-        // a copy of grid lines takes its distances at once, with or without a click; so do a move,
-        // a copy, a rotation and a scaling of something selected, from its middle
+        // a copy of grid lines takes its distances at once, with or without a click; so do a copy,
+        // a rotation and a scaling of something selected, from its middle, and a move its axis
         self.grid_copying() || self.types_from_middle() || self.transform_typing().is_some() || self.array_counting() || self.scale_typing() || (tool && !self.modeller.points.is_empty())
     }
 
@@ -111,10 +111,12 @@ pub impl App {
     /// A character typed while a tool draws. False when it is none of a length's, or no tool
     /// draws.
     fn tool_digit(&mut self, c: char) -> bool {
-        // typed before a base point or a centre is clicked, it counts from the middle
+        // typed before a base point or a centre is clicked, it counts from the middle (a move
+        // waits for its base point: G is the one that goes at once)
         if self.types_from_middle() {
-            let scaling = self.modeller.transform.as_ref().is_some_and(|t| t.kind == crate::transform::TransformKind::Scale);
-            if !(c.is_ascii_digit() || matches!(c, '.' | ',') || (!scaling && matches!(c, '-' | '('))) {
+            let is = |kind: crate::transform::TransformKind| self.modeller.transform.as_ref().is_some_and(|t| t.kind == kind);
+            let (moving, scaling) = (is(crate::transform::TransformKind::Move), is(crate::transform::TransformKind::Scale));
+            if moving || !(c.is_ascii_digit() || matches!(c, '.' | ',') || (!scaling && matches!(c, '-' | '('))) {
                 return false;
             }
             self.type_from_middle();
