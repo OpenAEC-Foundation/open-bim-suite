@@ -199,7 +199,7 @@ pub impl App {
         // under its heading
         let tabs = column![
             w::mono_label(look, l.text("Onderdeel", "Module")),
-            w::choice_bar(look, w::ChoiceWeight::Main, &tabs, &[], 5, state.tab, |t| go(Event::Tab(t))),
+            w::choice_bar(look, w::ChoiceWeight::Main, &tabs, &[], 3, state.tab, |t| go(Event::Tab(t))),
         ]
         .spacing(4);
         // what a click on a finding does, for every function: one of four, each told on hover

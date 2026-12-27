@@ -73,6 +73,18 @@ fn the_library_of_a_project_is_as_it_was_saved_after_it_is_opened() {
 }
 
 #[test]
+fn an_opened_project_says_how_large_its_file_is_also_after_a_change() {
+    let mut back = opened(&modelled());
+    let said = |app: &App| app.model.as_ref().map(|m| (m.file_size, m.load_time));
+    let (size, time) = said(&back).expect("a model");
+    assert!(size > 0 && !time.is_zero(), "{size} {time:?}");
+    let shape = back.shape_for(crate::app::kinds::modeller::base::ModelTool::Wall, glam::DVec3::Y, glam::DVec3::new(4.0, 1.0, 0.0));
+    back.add_element("Wall", None, shape).expect("a wall");
+    back.show_modelled();
+    assert_eq!(said(&back), Some((size, time)));
+}
+
+#[test]
 fn a_project_without_an_element_keeps_its_library() {
     let mut app = App::default();
     app.new_model("Level 0");

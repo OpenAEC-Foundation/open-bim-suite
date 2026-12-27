@@ -184,7 +184,9 @@ pub impl App {
             choices.push((SideTab::Geo, "Geo".to_string()));
         }
         choices.push((SideTab::Frames, l.text("Kozijnen", "Frames").to_string()));
-        let tabs = w::choice_bar(p.look, w::ChoiceWeight::Main, &choices, &[], 5, shown, Message::SideTab);
+        // five beside each other would run into one another
+        let per_bar = if choices.len() > 4 { 3 } else { 4 };
+        let tabs = w::choice_bar(p.look, w::ChoiceWeight::Main, &choices, &[], per_bar, shown, Message::SideTab);
         let body = match shown {
             SideTab::Properties => self.properties_tab(p, l, sketch_on_ribbon),
             SideTab::Layers => self.layers_tab(p, l),

@@ -675,9 +675,10 @@ pub impl App {
             .push(prop(l.text("Formaat", "Format"), if together { l.text("Meerdere modellen", "Multiple models").to_string() } else { model.format.to_string() }))
             // the release of the shared schema the file says it was written by
             .push(model.project.info.iter().find(|(k, _)| k == "IFCX schema").map(|(_, v)| prop(l.text("IFCX-schema", "IFCX schema"), v.clone())))
-            .push(prop(l.text("Grootte", "Size"), format_bytes(model.file_size)))
+            // (a project that has no file yet has neither a size nor a time)
+            .push((model.file_size > 0).then(|| prop(l.text("Grootte", "Size"), format_bytes(model.file_size))))
             .push(prop(l.text("Map", "Folder"), model.path.parent().map(|d| d.display().to_string()).unwrap_or_default()))
-            .push(prop(l.text("Laadtijd", "Load time"), format!("{:.2} s", model.load_time.as_secs_f32())))
+            .push((!model.load_time.is_zero()).then(|| prop(l.text("Laadtijd", "Load time"), format!("{:.2} s", model.load_time.as_secs_f32()))))
             .push(rule::horizontal(1))
             .push(section(l.text("Geometrie", "Geometry")))
             .push(prop(l.text("Lagen", "Layers"), model.layers.len().to_string()))

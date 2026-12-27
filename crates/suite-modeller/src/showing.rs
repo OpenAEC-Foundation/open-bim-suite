@@ -392,6 +392,10 @@ pub impl App {
         if let Some(file) = self.modeller.file.as_ref().or(self.modeller.options_ui.viewed.as_ref()) {
             built.path = file.clone();
         }
+        // how large its file is and how long it took to read, as the model made before it says
+        if let Some(before) = self.models.iter().map(|m| &m.model).find(|m| m.path == built.path) {
+            (built.file_size, built.load_time) = (before.file_size, before.load_time);
+        }
         built
     }
 }
