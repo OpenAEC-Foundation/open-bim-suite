@@ -695,6 +695,8 @@ pub struct KeptSpaces {
     pub of: Vec<super::spaces::Regions>,
     /// The names given to spaces, and what one without is called.
     pub rooms: Vec<super::spaces::Room>,
+    /// What the air terminals in each bring in and take out; empty where none says how much.
+    pub air: Vec<Option<super::spaces::RoomAir>>,
     pub word: &'static str,
     pub levels: Vec<(String, String)>,
     pub ready: crate::model::Ready,
