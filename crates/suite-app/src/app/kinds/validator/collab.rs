@@ -113,6 +113,8 @@ pub struct State {
     pub open_spec: Option<(usize, usize)>,
     pub clashes: Vec<ClashRow>,
     pub clash: Option<usize>,
+    /// The comment being typed, and the clash or the group it is on.
+    pub clash_comment: Option<(crate::app::kinds::validator::state::ClashPart, String)>,
     /// How the clashes are grouped, and the group opened in the list.
     pub grouping: Grouping,
     /// The property of the first element of a clash that clashes are grouped by, when `grouping`
@@ -354,6 +356,7 @@ impl Default for State {
             open_spec: None,
             clashes: Vec::new(),
             clash: None,
+            clash_comment: None,
             grouping: Grouping::default(),
             group_property: String::new(),
             clash_sets: Vec::new(),

@@ -240,7 +240,7 @@ pub impl App {
                 | Event::BsddProperties(..) | Event::RemoveInfoRule(..) | Event::InfoRuleOn(..)
                 | Event::InfoRuleField(..) => return self.on_info_rules(event),
             Event::Decide(..) | Event::ClashFor(..) | Event::ClashNote(..) | Event::GroupFor(..)
-                | Event::GroupNote(..) | Event::ShowAccepted(..) | Event::SectionAround | Event::Step(..)
+                | Event::GroupNote(..) | Event::ClashComment(..) | Event::AddClashComment(..) | Event::ShowAccepted(..) | Event::SectionAround | Event::Step(..)
                 | Event::ClashSelection | Event::Clash | Event::Clashed(..) | Event::PickClash(..)
                 | Event::IssueFromClash(..) | Event::IssuesFromClashes | Event::ClashModel(..) | Event::OpenTest(..)
                 | Event::ResultsClashSet(..) | Event::ClashPage(..) | Event::ClashGroupPage(..) | Event::ShowRuns(..)

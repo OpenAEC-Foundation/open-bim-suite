@@ -59,6 +59,9 @@ pub enum Event {
     /// Who all the clashes of a group (by its number) are for, and what is said of the group: each clash of it takes it.
     GroupFor(usize, Choice),
     GroupNote(usize, String),
+    /// A comment on a clash or a group being typed, and it posted.
+    ClashComment(crate::app::kinds::validator::state::ClashPart, String),
+    AddClashComment(crate::app::kinds::validator::state::ClashPart),
     ShowAccepted(bool),
     /// A section box around what is selected.
     SectionAround,

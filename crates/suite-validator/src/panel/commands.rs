@@ -527,6 +527,8 @@ pub impl App {
                         "index": k, "rule": c.rule, "a": c.a, "b": c.b, "a_name": c.a_name, "b_name": c.b_name,
                         "kind": format!("{:?}", c.kind), "distance_mm": (c.distance * 1000.0).round(), "nearest": c.nearest, "decision": c.decision.key(),
                         "group_value": (self.collab.grouping == Grouping::Property).then(|| self.clash_group_value(c.a)),
+                        "assigned_to": c.assigned, "remark": c.note,
+                        "comments": c.comments.iter().map(|x| json!({ "author": x.author, "date": x.date, "text": x.text })).collect::<Vec<_>>(),
                         "group": c.group, "double": c.copy, "new": c.fresh, "reach": c.reach.key(),
                         "missing": (c.kind == Kind::Unframed).then(|| crate::collab::frame::words(c.distance as u8, false)),
                         "value": match c.kind { Kind::Measured(m) | Kind::Counted(m) => Some(format!("{} {}", crate::collab::measure::measure_name(m, false), crate::collab::measure::value_text(m, c.distance))), _ => None },
@@ -568,6 +570,18 @@ pub impl App {
                     let _ = self.collab_handle(Event::Decide(k, d));
                     Ok(json!({ "index": k, "decision": self.collab.clashes.get(k).map(|c| c.decision.key()) }))
                 }
+                "comment" => {
+                    let place = |key: &str| a.get(key).and_then(|v| v.as_u64()).map(|n| n as usize);
+                    let on = match (place("index"), place("group")) {
+                        (Some(k), _) if k < self.collab.clashes.len() => ClashPart::One(k),
+                        (None, Some(g)) if self.collab.clashes.iter().any(|c| c.group == g) => ClashPart::Group(g),
+                        _ => return Err("give the clash's index or its group".into()),
+                    };
+                    let said = text("text").filter(|t| !t.trim().is_empty()).ok_or("give the comment's text")?;
+                    let _ = self.collab_handle(Event::ClashComment(on, said));
+                    let _ = self.collab_handle(Event::AddClashComment(on));
+                    Ok(json!({ "clashes": match on { ClashPart::One(_) => 1, ClashPart::Group(g) => self.collab.clashes.iter().filter(|c| c.group == g).count() } }))
+                }
                 "issue" => {
                     let k = a.get("index").and_then(|v| v.as_u64()).ok_or("give the clash's index")? as usize;
                     let _ = self.collab_handle(Event::IssueFromClash(k));
@@ -577,7 +591,7 @@ pub impl App {
                     let _ = self.collab_handle(Event::IssuesFromClashes);
                     Ok(json!({ "issues": self.collab.issues.topics.len() }))
                 }
-                other => Err(format!("collab_clashes: unknown action {other} (run, list, group, open_group, pick, section, decide, issue, issues)")),
+                other => Err(format!("collab_clashes: unknown action {other} (run, list, group, open_group, pick, section, decide, comment, issue, issues)")),
             },
             "collab_compare" => {
                 let pick = |k: &str| a.get(k).and_then(|v| v.as_u64()).map(|n| n as usize);

@@ -3,14 +3,16 @@
 //!
 //! The folder holds each issue as a BCF file of its own (`issues/<guid>.bcf`), so two people
 //! working on different issues never write the same file, a mark for each issue that was
-//! removed (`issues/<guid>.deleted`), and the decisions on clashes (`clashes.json`). The models
-//! stay where each has them: only what is said about them is shared.
+//! removed (`issues/<guid>.deleted`), the decisions on clashes (`clashes.json`), and each comment
+//! on clashes as a file of its own (`clash-comments/<id>.json`). The models stay where each has
+//! them: only what is said about them is shared.
 //!
 //! Syncing reads what the others wrote and writes what is new here. Of an issue both changed,
 //! the one changed last stands, with the comments of both.
 
 use bim_bcf::issues::{Issues, Topic};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use crate::app::kinds::validator::rules::ClashComment;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 pub use crate::app::kinds::validator::share::Synced;
@@ -136,6 +138,63 @@ pub fn sync_decisions(folder: &Path, mine: &[(String, String)], known: &mut Hash
     Ok(take)
 }
 
+/// A comment on clashes as the folder keeps it, with the lasting keys of the clashes it is on.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+struct SharedComment {
+    on: BTreeSet<String>,
+    #[serde(flatten)]
+    said: ClashComment,
+}
+
+/// Brings the comments on clashes here and in the folder to the same: `mine` are the clashes here
+/// by their lasting key with what was said of them. A comment never changes, so each is a file
+/// that one person writes. Returns the comments to take over, by the key of the clash.
+pub fn sync_comments(folder: &Path, mine: &[(String, Vec<ClashComment>)], done: &mut Synced) -> Result<Vec<(String, Vec<ClashComment>)>, String> {
+    let dir = folder.join("clash-comments");
+    let mut there: BTreeMap<String, SharedComment> = BTreeMap::new();
+    for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.extension().is_none_or(|e| e != "json") {
+            continue;
+        }
+        // (half written, or not a comment: the next sync sees it again)
+        if let Some(one) = std::fs::read(&path).ok().and_then(|bytes| serde_json::from_slice::<SharedComment>(&bytes).ok()).filter(|one| !one.said.id.is_empty()) {
+            there.insert(one.said.id.clone(), one);
+        }
+    }
+    let mut here: BTreeMap<&str, SharedComment> = BTreeMap::new();
+    for (key, comments) in mine.iter().filter(|(key, _)| !key.is_empty()) {
+        for said in comments {
+            here.entry(&said.id).or_insert_with(|| SharedComment { on: BTreeSet::new(), said: said.clone() }).on.insert(key.clone());
+        }
+    }
+    let mut take: BTreeMap<&str, Vec<ClashComment>> = BTreeMap::new();
+    for theirs in there.values() {
+        let on = |key: &str| here.get(theirs.said.id.as_str()).is_some_and(|c| c.on.contains(key));
+        let lacks: Vec<&str> = mine.iter().map(|(key, _)| key.as_str()).filter(|key| theirs.on.contains(*key) && !on(key)).collect();
+        done.comments_pulled += usize::from(!lacks.is_empty());
+        for key in lacks {
+            take.entry(key).or_default().push(theirs.said.clone());
+        }
+    }
+    let take = take.into_iter().map(|(key, comments)| (key.to_string(), comments)).collect();
+    // (its identifier is the name of its file: what is no identifier of ours stays here)
+    for (id, mut one) in here.into_iter().filter(|(id, _)| !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')) {
+        if let Some(theirs) = there.get(id) {
+            if one.on.is_subset(&theirs.on) {
+                continue;
+            }
+            // an element modelled anew has another key: the comment is on that clash too
+            one.on.extend(theirs.on.iter().cloned());
+        }
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        put(&dir.join(format!("{id}.json")), &serde_json::to_vec_pretty(&one).map_err(|e| e.to_string())?)?;
+        done.comments_pushed += 1;
+    }
+    Ok(take)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -203,6 +262,36 @@ mod tests {
         sync_issues(&dir, &mut bo, &[]).unwrap();
         assert_eq!(sync_issues(&dir, &mut an, &[]).unwrap().pulled, 1);
         assert_eq!(Issues::read(&an.write().unwrap()).unwrap().topics[0].comments.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_comment_on_clashes_reaches_the_others_on_the_clashes_it_is_on() {
+        let dir = folder("comments");
+        let said = |id: &str, by: &str, text: &str| ClashComment { id: id.into(), author: by.into(), date: "2026-11-14T09:00:00Z".into(), text: text.into() };
+        // an says one thing of two clashes: one file
+        let (first, second) = (said("c-1", "an", "Leiding 50 mm omhoog"), said("c-2", "bo", "Akkoord"));
+        let mut done = Synced::default();
+        let an = [("a|b".to_string(), vec![first.clone()]), ("a|c".to_string(), vec![first.clone()]), ("d|e".to_string(), vec![])];
+        assert!(sync_comments(&dir, &an, &mut done).unwrap().is_empty());
+        assert_eq!((done.comments_pushed, done.comments_pulled), (1, 0));
+        // bo has one of the two clashes, and said something of it
+        let mut done = Synced::default();
+        let bo = [("a|c".to_string(), vec![second.clone()]), ("d|e".to_string(), vec![])];
+        assert_eq!(sync_comments(&dir, &bo, &mut done).unwrap(), [("a|c".to_string(), vec![first.clone()])]);
+        assert_eq!((done.comments_pushed, done.comments_pulled), (1, 1));
+        // an gets it on that clash alone, and keeps what was there
+        let mut done = Synced::default();
+        assert_eq!(sync_comments(&dir, &an, &mut done).unwrap(), [("a|c".to_string(), vec![second.clone()])]);
+        assert_eq!((done.comments_pushed, done.comments_pulled), (0, 1));
+        // with all of it at both, nothing happens
+        let mut done = Synced::default();
+        assert!(sync_comments(&dir, &[("a|c".to_string(), vec![first, second])], &mut done).unwrap().is_empty());
+        assert!(done.nothing());
+        // an identifier that is no file name is not written outside the folder
+        let mut done = Synced::default();
+        sync_comments(&dir, &[("a|b".to_string(), vec![said("../../out", "x", "y")])], &mut done).unwrap();
+        assert_eq!(done.comments_pushed, 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -1,5 +1,6 @@
 use crate::ext::validator::*;
 use super::*;
+use crate::app::kinds::validator::rules::take_comments;
 use crate::app::kinds::validator::state::KeptRun;
 use crate::model::prop_value;
 
@@ -416,7 +417,7 @@ fn run_tests(model: &Model, models: &[(String, std::ops::Range<usize>)], left: &
                     decision: if rule.accept { Decision::Accepted } else { Decision::Open },
                     group: rows.len(),
                     copy: false,
-                    key: String::new(), assigned: String::new(), note: String::new(),
+                    key: String::new(), assigned: String::new(), note: String::new(), comments: Vec::new(),
                     fresh: false,
                     reach: Reach::Partly, nearest: None,
                 });
@@ -452,7 +453,7 @@ fn run_tests(model: &Model, models: &[(String, std::ops::Range<usize>)], left: &
                     decision: if rule.accept { Decision::Accepted } else { Decision::Open },
                     group: rows.len(),
                     copy: false,
-                    key: String::new(), assigned: String::new(), note: String::new(),
+                    key: String::new(), assigned: String::new(), note: String::new(), comments: Vec::new(),
                     fresh: false,
                     reach: Reach::Partly, nearest: None,
                 });
@@ -506,7 +507,7 @@ fn run_tests(model: &Model, models: &[(String, std::ops::Range<usize>)], left: &
                     decision: if rule.accept { Decision::Accepted } else { Decision::Open },
                     group: rows.len(),
                     copy: false,
-                    key: String::new(), assigned: String::new(), note: String::new(),
+                    key: String::new(), assigned: String::new(), note: String::new(), comments: Vec::new(),
                     fresh: false,
                     reach: Reach::Partly, nearest: None,
                 });
@@ -581,7 +582,7 @@ fn run_tests(model: &Model, models: &[(String, std::ops::Range<usize>)], left: &
                     decision: if rule.accept { Decision::Accepted } else { Decision::Open },
                     group: rows.len(),
                     copy: false,
-                    key: String::new(), assigned: String::new(), note: String::new(),
+                    key: String::new(), assigned: String::new(), note: String::new(), comments: Vec::new(),
                     fresh: false,
                     reach: Reach::Partly, nearest: None,
                 });
@@ -624,7 +625,7 @@ fn run_tests(model: &Model, models: &[(String, std::ops::Range<usize>)], left: &
                         decision: if rule.accept { Decision::Accepted } else { Decision::Open },
                         group: rows.len(),
                         copy: false,
-                        key: String::new(), assigned: String::new(), note: String::new(),
+                        key: String::new(), assigned: String::new(), note: String::new(), comments: Vec::new(),
                         fresh: false,
                         reach: Reach::Near,
                         nearest: (way.gap > 0.001).then(|| [from.to_array(), to.to_array()]),
@@ -674,7 +675,7 @@ fn run_tests(model: &Model, models: &[(String, std::ops::Range<usize>)], left: &
                 decision: if rule.accept { Decision::Accepted } else { Decision::Open },
                 group: rows.len(),
                 copy,
-                key: String::new(), assigned: String::new(), note: String::new(),
+                key: String::new(), assigned: String::new(), note: String::new(), comments: Vec::new(),
                 fresh: false,
                 reach: if copy { Reach::Through } else { Reach::of(c.kind, c.distance, (ia.solid.min, ia.solid.max), (ib.solid.min, ib.solid.max)) },
             });
@@ -898,6 +899,16 @@ pub fn quality_score<'a>(specs: impl Iterator<Item = &'a SpecificationResult>) -
     })
 }
 
+/// What was said of these clashes, as comments on an issue: each once, however many of the
+/// clashes it is on.
+fn comments_of(rows: &[&ClashRow]) -> Vec<bim_bcf::issues::Comment> {
+    let mut said = Vec::new();
+    for row in rows {
+        take_comments(&mut said, row.comments.iter().cloned());
+    }
+    said.into_iter().map(|c| bim_bcf::issues::Comment { guid: c.id, date: c.date, author: c.author, text: c.text, ..Default::default() }).collect()
+}
+
 #[easy_ext::ext(RunExt)]
 pub impl App {
     /// The value of a property of an element of the open model, by the name the groups are
@@ -943,6 +954,7 @@ pub impl App {
         if !row.note.trim().is_empty() {
             topic.description = format!("{}\n\n{}", topic.description, row.note.trim());
         }
+        topic.take_comments(comments_of(&[row]));
         let reach = self.model.as_ref().and_then(|m| Some(m.element_bounds(row.a)?.radius().max(m.element_bounds(row.b)?.radius()))).unwrap_or(2.0);
         let mut view = self.collab_viewpoint_at(Vec3::from_array(row.at), reach.min(6.0), &[row.a, row.b]);
         // the shortest distance, as a dimension line in the viewpoint
@@ -993,7 +1005,7 @@ pub impl App {
             .chain(&self.collab.clashes_aside)
             .map(|c| {
                 let (set, rule) = of.get(c.rule.as_str()).cloned().unwrap_or_else(|| self.collab.clash_test_of(&c.rule));
-                (set, ClashMemo { key: if c.key.is_empty() { self.collab_clash_key(c) } else { c.key.clone() }, decision: c.decision.key().into(), rule, a: c.a_name.clone(), b: c.b_name.clone(), at: c.at, assigned: c.assigned.clone(), note: c.note.clone() })
+                (set, ClashMemo { key: if c.key.is_empty() { self.collab_clash_key(c) } else { c.key.clone() }, decision: c.decision.key().into(), rule, a: c.a_name.clone(), b: c.b_name.clone(), at: c.at, assigned: c.assigned.clone(), note: c.note.clone(), comments: c.comments.clone() })
             })
             .collect();
         let now: HashMap<&str, (usize, &ClashMemo)> = rows.iter().map(|(set, memo)| (memo.key.as_str(), (*set, memo))).collect();
@@ -1188,7 +1200,10 @@ pub impl App {
                     Some(&at) => {
                         looked[at] |= sought;
                         if matches!(memory[at].decision.as_str(), "" | "open") {
-                            memory[at] = memo.clone();
+                            let said = std::mem::replace(&mut memory[at], memo.clone()).comments;
+                            take_comments(&mut memory[at].comments, said);
+                        } else {
+                            take_comments(&mut memory[at].comments, memo.comments.iter().cloned());
                         }
                     }
                     None => {
@@ -1235,7 +1250,7 @@ pub impl App {
             match known.get(c.key.as_str()).or_else(|| again.get(c.key.as_str())) {
                 Some(memo) => {
                     c.decision = Decision::parse(&memo.decision).unwrap_or_default();
-                    (c.assigned, c.note) = (memo.assigned.clone(), memo.note.clone());
+                    (c.assigned, c.note, c.comments) = (memo.assigned.clone(), memo.note.clone(), memo.comments.clone());
                 }
                 None => c.fresh = compared && !first_time.contains(&c.rule),
             }
@@ -1289,7 +1304,7 @@ pub impl App {
         }
     }
 
-    /// What the issues and the decisions on the clashes are now, as one number: a change in them
+    /// What the issues and the decisions and comments on the clashes are now, as one number: a change in them
     /// changes it.
     fn collab_share_mark(&self) -> u64 {
         use std::hash::{Hash, Hasher};
@@ -1298,13 +1313,13 @@ pub impl App {
             (&t.guid, &t.modified_date, &t.status, &t.title, t.comments.len(), t.viewpoints.len()).hash(&mut h);
         }
         for c in &self.collab.clashes {
-            (&c.key, c.decision.key()).hash(&mut h);
+            (&c.key, c.decision.key(), c.comments.len()).hash(&mut h);
         }
         self.collab.share_removed.hash(&mut h);
         h.finish()
     }
 
-    /// Brings the issues and the decisions on clashes here and in the shared folder to the
+    /// Brings the issues, the decisions on clashes and the comments on them here and in the shared folder to the
     /// same; `say` tells what it did also when that is nothing.
     fn collab_sync(&mut self, say: bool) {
         let Some(folder) = self.collab.share_folder.clone() else { return };
@@ -1333,6 +1348,17 @@ pub impl App {
             }
             Err(e) => self.collab_note(Tone::Error, format!("{}: {e}", l.text("Delen lukt niet", "Sharing failed"))),
         }
+        let said: Vec<_> = self.collab.clashes.iter().map(|c| (c.key.clone(), c.comments.clone())).collect();
+        match crate::collab::share::sync_comments(&folder, &said, &mut done) {
+            Ok(take) => {
+                for (key, comments) in take {
+                    for c in self.collab.clashes.iter_mut().filter(|c| c.key == key) {
+                        take_comments(&mut c.comments, comments.iter().cloned());
+                    }
+                }
+            }
+            Err(e) => self.collab_note(Tone::Error, format!("{}: {e}", l.text("Delen lukt niet", "Sharing failed"))),
+        }
         if self.collab.topic.as_ref().is_some_and(|g| !self.collab.issues.topics.iter().any(|t| &t.guid == g)) {
             self.collab.topic = None;
         }
@@ -1343,9 +1369,9 @@ pub impl App {
         if overview.total() > 0 {
             self.collab.overview = Some(overview);
         }
-        if say || done.pulled + done.removed + done.decisions_pulled > 0 {
-            let got = done.pulled + done.removed + done.decisions_pulled;
-            let sent = done.pushed + done.decisions_pushed;
+        let got = done.pulled + done.removed + done.decisions_pulled + done.comments_pulled;
+        if say || got > 0 {
+            let sent = done.pushed + done.decisions_pushed + done.comments_pushed;
             self.collab_note(Tone::Success, format!("{}: {got} {} · {sent} {}", l.text("Gedeelde map", "Shared folder"), l.text("opgehaald", "taken over"), l.text("weggeschreven", "written")));
         }
     }
@@ -1394,7 +1420,9 @@ pub impl App {
         // the shortest distance of each clash on clearance, as a dimension line in the viewpoint
         view.lines.extend(rows.iter().filter_map(|r| r.nearest).map(|[p, q]| (self.collab_to_world(Vec3::from_array(p)), self.collab_to_world(Vec3::from_array(q)))));
         topic.viewpoints.push(view);
-        // each remark is a comment on the issue, at its view
+        // what was said of the clashes goes with the issue, and each remark is a comment on it, at
+        // its view
+        topic.take_comments(comments_of(rows));
         let at = topic.viewpoints.first().map(|v| v.guid.clone());
         for remark in remarks {
             topic.comment(remark, &self.collab.author, at.clone());

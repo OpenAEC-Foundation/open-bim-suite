@@ -10,6 +10,9 @@ pub struct Synced {
     /// Decisions on clashes taken over and written.
     pub decisions_pulled: usize,
     pub decisions_pushed: usize,
+    /// Comments on clashes taken over and written.
+    pub comments_pulled: usize,
+    pub comments_pushed: usize,
 }
 
 impl Synced {

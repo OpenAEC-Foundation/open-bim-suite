@@ -44,7 +44,7 @@ pub(crate) fn blocks(boxes: &[(u64, [f32; 3], [f32; 3])]) -> Model {
 }
 
 fn row(rule: &str, a: u64, b: u64, at: [f32; 3]) -> ClashRow {
-    ClashRow { rule: rule.into(), a, b, a_name: format!("E{a}"), b_name: format!("E{b}"), kind: Kind::Crossing, at, distance: 0.01, decision: Decision::Open, group: 0, copy: false, key: String::new(), assigned: String::new(), note: String::new(), fresh: false, reach: Reach::Partly, nearest: None, severity: Default::default() }
+    ClashRow { rule: rule.into(), a, b, a_name: format!("E{a}"), b_name: format!("E{b}"), kind: Kind::Crossing, at, distance: 0.01, decision: Decision::Open, group: 0, copy: false, key: String::new(), assigned: String::new(), note: String::new(), comments: Vec::new(), fresh: false, reach: Reach::Partly, nearest: None, severity: Default::default() }
 }
 
 #[test]
@@ -683,6 +683,91 @@ fn a_group_of_clashes_is_given_to_someone_and_remarked_on_as_one_and_its_issue_c
     for (l, wording) in [(Language::English, "Group for"), (Language::Dutch, "Groep voor")] {
         assert!(crate::app::test_ui_of(iced::Size::new(400.0, 1600.0), app.collab_body(look, l)).find(wording).is_ok(), "{wording}");
     }
+}
+
+#[test]
+fn a_comment_on_a_group_is_on_each_of_its_clashes_lasts_and_goes_with_the_issue() {
+    let mut app = App::default();
+    app.set_model(Arc::new(two_blocks()));
+    app.collab.author = "Anna".into();
+    let found = || vec![row("t", 1, 2, [0.0; 3]), row("t", 1, 3, [0.5, 0.0, 0.0]), row("t", 4, 5, [9.0, 0.0, 0.0])];
+    let _ = app.collab_update(Event::Clashed(app.collab.run, found()));
+    let _ = app.collab_update(Event::GroupBy(GroupChoice(Grouping::Element, String::new())));
+    let place = |app: &App, b: u64| app.collab.clashes.iter().position(|c| c.b == b).unwrap();
+    let g = app.collab.clashes[place(&app, 2)].group;
+    assert_eq!(app.collab.clashes[place(&app, 3)].group, g);
+    // what is typed for the group is not what is typed for a clash of it; nothing typed is no comment
+    let _ = app.collab_update(Event::ClashComment(ClashPart::Group(g), "Move the duct".into()));
+    let _ = app.collab_update(Event::AddClashComment(ClashPart::One(0)));
+    assert!(app.collab.clashes.iter().all(|c| c.comments.is_empty()));
+    let _ = app.collab_update(Event::AddClashComment(ClashPart::Group(g)));
+    assert!(app.collab.clash_comment.is_none(), "the field is empty again");
+    // another answers on one clash of the group
+    app.collab.author = "Bram".into();
+    let one = place(&app, 3);
+    let _ = app.collab_update(Event::ClashComment(ClashPart::One(one), "This one can stay".into()));
+    let _ = app.collab_update(Event::AddClashComment(ClashPart::One(one)));
+    let said = |app: &App, b: u64| app.collab.clashes[place(app, b)].comments.iter().map(|c| format!("{}: {}", c.author, c.text)).collect::<Vec<_>>();
+    assert_eq!((said(&app, 2), said(&app, 5)), (vec!["Anna: Move the duct".to_string()], Vec::new()));
+    assert_eq!(said(&app, 3), ["Anna: Move the duct", "Bram: This one can stay"]);
+    // the open group shows both, the second with on how many of its clashes it is
+    let _ = app.collab_update(Event::Tab(Tab::Clashes));
+    let _ = app.collab_update(Event::PickGroup(g));
+    let look = openaec_ui::design::Look::new(Default::default(), openaec_ui::design::WorkspaceSetting::Theme, openaec_ui::design::StatusbarSetting::Theme);
+    let day = app.collab.clashes[place(&app, 3)].comments[1].date[..10].to_string();
+    {
+        let mut ui = crate::app::test_ui_of(iced::Size::new(400.0, 1600.0), app.collab_body(look, Language::English));
+        for shown in ["Move the duct".to_string(), "This one can stay".into(), format!("Bram · {day} · 1/2"), format!("Anna · {day}")] {
+            assert!(ui.find(shown.as_str()).is_ok(), "{shown}");
+        }
+    }
+    // the next run finds them again: what was said is still there, also in the rule set as a file has it
+    app.collab_remember();
+    let kept = serde_json::to_string(app.collab.rules().unwrap()).unwrap();
+    assert!(kept.contains("This one can stay"));
+    let _ = app.collab_update(Event::Clashed(app.collab.run, found()));
+    assert_eq!(said(&app, 3), ["Anna: Move the duct", "Bram: This one can stay"]);
+    // the issue of the group has each once, by who said it
+    let _ = app.collab_update(Event::IssueFromGroup(app.collab.clashes[place(&app, 2)].group));
+    let topic = app.collab.issues.topics.last().unwrap();
+    assert_eq!(topic.comments.iter().map(|c| (c.author.as_str(), c.text.as_str())).collect::<Vec<_>>(), [("Anna", "Move the duct"), ("Bram", "This one can stay")]);
+    // the tools say it too
+    let group = app.collab.clashes[place(&app, 2)].group;
+    let done = app.collab_command("collab_clashes", &serde_json::json!({ "action": "comment", "group": group, "text": "Done" })).unwrap();
+    assert_eq!(done["clashes"], 2);
+    let list = app.collab_command("collab_clashes", &serde_json::json!({ "action": "list" })).unwrap();
+    assert_eq!(list["clashes"].as_array().unwrap().iter().filter(|c| c["comments"].as_array().unwrap().iter().any(|x| x["text"] == "Done")).count(), 2);
+    assert!(app.collab_command("collab_clashes", &serde_json::json!({ "action": "comment", "group": 99, "text": "x" })).is_err());
+}
+
+#[test]
+fn a_comment_on_a_clash_reaches_who_shares_the_folder() {
+    let dir = std::env::temp_dir().join(format!("o3v-clash-comments-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let person = |name: &str| {
+        let mut app = App::default();
+        app.set_model(Arc::new(two_blocks()));
+        app.collab.author = name.into();
+        let _ = app.collab_update(Event::ShareFolderIs(Some(dir.clone())));
+        let _ = app.collab_update(Event::Clashed(app.collab.run, vec![row("t", 1, 2, [1.15, 0.1, 1.15])]));
+        app
+    };
+    let (mut anna, mut bram) = (person("Anna"), person("Bram"));
+    let _ = anna.collab_update(Event::ClashComment(ClashPart::One(0), "Move the duct".into()));
+    let _ = anna.collab_update(Event::AddClashComment(ClashPart::One(0)));
+    // it comes in when the clashes are looked at
+    let _ = bram.collab_update(Event::Tab(Tab::Clashes));
+    assert_eq!(bram.collab.clashes[0].comments, anna.collab.clashes[0].comments);
+    assert_eq!(bram.collab.clashes[0].comments[0].author, "Anna");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_rule_set_kept_before_there_were_comments_is_read() {
+    let memo: crate::collab::rules::ClashMemo = serde_json::from_str(r#"{ "key": "a|b", "decision": "accepted", "note": "ok" }"#).unwrap();
+    assert!(memo.comments.is_empty() && memo.note == "ok");
+    assert!(!serde_json::to_string(&memo).unwrap().contains("comments"), "none said, none written");
 }
 
 #[test]

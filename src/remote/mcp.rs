@@ -945,14 +945,15 @@ pub fn tools() -> Vec<Value> {
                 "group_by": { "type": "array", "items": { "type": "string" } },
                 "across": { "type": "string" }, "shows": { "type": "string", "enum": ["count", "length", "area", "volume"] }
             }), &[], false),
-        tool("collab_clashes", "Clash tests: run those of the rule set (its list and its discipline matrix) on the open models and wait for them, list the clashes found (a clearance clash with its two nearest points, nearest: [[x,y,z],[x,y,z]], and its distance_mm), group them (by the element they share, by place or by a property of the first element), open a group, pick one (select both elements and frame where they clash), cut a section box around one (section), decide on one (accepted, rejected, open), make an issue of one or of all (one per group), each with a picture of its clashes. list with class (21, 5*) gives only those with an element of such a class of the rule set's classifications, until class is an empty text.",
+        tool("collab_clashes", "Clash tests: run those of the rule set (its list and its discipline matrix) on the open models and wait for them, list the clashes found (a clearance clash with its two nearest points, nearest: [[x,y,z],[x,y,z]], and its distance_mm), group them (by the element they share, by place or by a property of the first element), open a group, pick one (select both elements and frame where they clash), cut a section box around one (section), decide on one (accepted, rejected, open), comment on one or on a group (seen by everyone the project is shared with, and taken along by the issue made of it), make an issue of one or of all (one per group), each with a picture of its clashes. list with class (21, 5*) gives only those with an element of such a class of the rule set's classifications, until class is an empty text.",
             json!({
                 "class": { "type": "string" },
-                "action": { "type": "string", "enum": ["run", "list", "group", "open_group", "pick", "section", "decide", "issue", "issues"] },
+                "action": { "type": "string", "enum": ["run", "list", "group", "open_group", "pick", "section", "decide", "comment", "issue", "issues"] },
                 "index": { "type": "integer" },
                 "by": { "type": "string", "enum": ["off", "element", "place", "property"], "description": "group: how the clashes are grouped; by property, with property: the name of the property of the first element of a clash" },
                 "property": { "type": "string", "description": "group by property: the property to group by; list then gives each clash its group_value" },
-                "group": { "type": "integer", "description": "open_group: the group's number, as list gives it" },
+                "group": { "type": "integer", "description": "open_group, comment: the group's number, as list gives it" },
+                "text": { "type": "string", "description": "comment: what is said, of the clash (index) or of all clashes of the group (group)" },
                 "decision": { "type": "string", "enum": ["open", "accepted", "rejected"] },
                 "selection": { "type": "boolean", "description": "run: the selected elements against the rest" },
                 "offset": { "type": "integer" }, "limit": { "type": "integer" }
