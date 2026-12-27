@@ -522,7 +522,7 @@ pub(super) mod tests {
         let data = |text: &str| serde_json::from_str::<Value>(text).unwrap()["data"].take();
         assert_eq!(data(&text), data(&written(&model)), "written the same every time");
         let back = read(&text);
-        assert!(!back.project.info.iter().any(|(key, _)| key == crate::loaders::ifcx::ROW), "{:?}", back.project.info);
+        assert!(!back.project.info.iter().any(|(key, _)| key == crate::loaders::IFCX_NOTE), "{:?}", back.project.info);
         assert_eq!(back.views, model.views);
         let (was, now) = (&model.project, &back.project);
         for row in &was.info[..3] {
@@ -607,7 +607,7 @@ pub(super) mod tests {
         let back = read(&file.to_string());
         assert!(back.project.schedules.get().is_none() && back.views.is_empty());
         assert_eq!(back.project.rooms.len(), 1);
-        assert!(back.project.info.iter().any(|(key, said)| key.starts_with(crate::loaders::ifcx::ROW) && said.contains(SCHEDULES)), "{:?}", back.project.info);
+        assert!(back.project.info.iter().any(|(key, said)| key.starts_with(crate::loaders::IFCX_NOTE) && said.contains(SCHEDULES)), "{:?}", back.project.info);
     }
 
     #[test]

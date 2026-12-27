@@ -95,8 +95,9 @@ fn type_path(definition: &Value) -> Option<String> {
 }
 
 /// The attributes an element's definitions give besides [`MODEL_ELEMENT`] (its [`WALL_DEFINITION`]
-/// or [`SLAB_DEFINITION`], and its [`LAYER_SET_USAGE`]), and the node of the layer set it uses ([`MATERIAL_LAYERS`]) as
-/// (path, node, the keys of its materials), for the file named `file_name`.
+/// or [`SLAB_DEFINITION`], and its [`LAYER_SET_USAGE`]), and the node of the layer set it uses
+/// ([`MATERIAL_LAYERS`]) as (path, node, the keys of its materials), for the file named
+/// `file_name`.
 #[allow(clippy::type_complexity)]
 fn shape_attributes(definition: &Value, file_name: &str) -> (Vec<(&'static str, Value)>, Option<(String, Value, Vec<String>)>) {
     use bim_core::element::PlanarForm;
@@ -1722,7 +1723,7 @@ mod tests {
         assert_eq!(file["header"]["openaecSchema"], bim_library::schema::RELEASE);
         assert_eq!(super::super::variants::variant_layer("house.ifcx", "B", &[])["header"]["openaecSchema"], bim_library::schema::RELEASE);
         // both say the same, so there is nothing to note
-        assert!(!reopen(serde_json::to_vec(&file).unwrap()).project.info.iter().any(|(key, _)| key == crate::loaders::ifcx::ROW));
+        assert!(!reopen(serde_json::to_vec(&file).unwrap()).project.info.iter().any(|(key, _)| key == crate::loaders::IFCX_NOTE));
     }
 
     #[test]
