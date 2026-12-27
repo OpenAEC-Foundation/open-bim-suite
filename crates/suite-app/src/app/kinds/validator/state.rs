@@ -6,7 +6,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 /// A tab of the panel.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Tab {
     /// The Collaborator's, as the work packages are.
     Issues,

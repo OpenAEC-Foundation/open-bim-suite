@@ -396,6 +396,36 @@ fn the_switch_at_the_top_right_shows_each_product_with_its_own_ribbon() {
 }
 
 #[test]
+fn a_part_of_the_validator_shows_in_the_right_pane_above_the_properties() {
+    use crate::app::collab::Event;
+    use crate::app::kinds::validator::state::Tab;
+    let mut studio = Studio::new(App::default());
+    studio.app.set_model(std::sync::Arc::new(crate::app::product_tests::validator::panel::two_blocks()));
+    let _ = studio.update(Msg::Product(Product::Validator));
+    (studio.width, studio.height) = (1600.0, 1000.0);
+    // asked for with the right pane hidden: the pane comes with it, wide enough to read
+    studio.prefs.right = false;
+    let _ = studio.update(Msg::App(Message::Collab(Event::Beside(Some(Tab::Clashes)))));
+    assert_eq!(studio.app.collab.tab, Tab::Checks);
+    assert!(studio.prefs.right && studio.right_width() >= 340.0);
+    {
+        let mut ui = iced_test::Simulator::with_size(iced::Settings::default(), iced::Size::new(1600.0, 1000.0), studio.view());
+        let at = ui.find("CLASHES").expect("the clashes under their name, beside the checks").bounds();
+        assert!(at.x > 1600.0 - studio.right_width() && at.y < 500.0, "{at:?}");
+    }
+    // in another product the pane has the properties alone, and back here it is there again, with
+    // the part the panel was left on
+    let _ = studio.update(Msg::App(Message::Collab(Event::Tab(Tab::Colours))));
+    let _ = studio.update(Msg::Product(Product::Collaborator));
+    {
+        let mut ui = iced_test::Simulator::with_size(iced::Settings::default(), iced::Size::new(1600.0, 1000.0), studio.view());
+        assert!(ui.find("CLASHES").is_err());
+    }
+    let _ = studio.update(Msg::Product(Product::Validator));
+    assert_eq!((studio.app.collab.tab, studio.app.collab.beside), (Tab::Colours, Some(Tab::Clashes)));
+}
+
+#[test]
 fn the_validator_bar_keeps_the_model_quality_and_the_collaborator_bar_the_issues_and_packages() {
     let mut studio = Studio::new(App::default());
     studio.prefs.language = Language::English;

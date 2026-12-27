@@ -1106,7 +1106,7 @@ impl Studio {
             let actions = vec![w::with_tooltip(look, w::icon_button(look, small("panel.right"), 20.0, true, hide, Some(Msg::ToggleRight)), hide, Some(self.command("view.right").shortcut_label().unwrap_or("")))];
             body = body
                 .push(ch::splitter(look, dragging(Side::Right), Msg::SplitterPress(Side::Right)))
-                .push(w::panel(look, l.text("Eigenschappen", "Properties"), self.prefs.right_width, actions, self.right_body(look)));
+                .push(w::panel(look, l.text("Eigenschappen", "Properties"), self.right_width(), actions, self.right_body(look)));
         }
         body.into()
     }
@@ -1160,6 +1160,17 @@ impl Studio {
         // drawing standard
         if self.product() == Product::Library {
             return Self::pane(app.library_side(p, l));
+        }
+        // the Validator: another part of its panel above the properties, when one is asked for
+        #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+        if self.product() == Product::Validator {
+            if let Some(beside) = app.collab_beside(look, l, self.height) {
+                return column![
+                    container(beside.map(Msg::App)).padding(iced::Padding { top: 4.0, right: 8.0, bottom: 0.0, left: 8.0 }),
+                    container(Self::pane(app.properties_body_for(p, l, geo, sketching))).height(Length::Fill),
+                ]
+                .into();
+            }
         }
         // Pointcloud: editing the points and the scanner stations above the properties
         #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]

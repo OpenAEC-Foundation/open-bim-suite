@@ -690,6 +690,66 @@ fn the_list_of_models_to_tick_scrolls_and_its_edge_is_dragged_and_let_back() {
 }
 
 #[test]
+fn a_part_shows_beside_the_panel_and_the_layout_is_there_again_the_next_time() {
+    use crate::app::kinds::validator::layout::Layout;
+    let file = std::env::temp_dir().join(format!("o3v-layout-{}.json", std::process::id()));
+    let _ = std::fs::remove_file(&file);
+    let mut app = App::default();
+    app.set_model(Arc::new(two_blocks()));
+    app.collab.layout_path = Some(file.clone());
+    app.collab.beside_seen = true;
+    let shown = |app: &App| (app.collab.tab, app.collab.beside);
+    // the clashes beside the checks: both on the screen, over the one state
+    assert_eq!(shown(&app), (Tab::Checks, None));
+    let _ = app.collab_update(Event::Beside(Some(Tab::Checks)));
+    assert_eq!(shown(&app), (Tab::Checks, None), "what the panel shows is not beside it too");
+    let _ = app.collab_update(Event::Beside(Some(Tab::Clashes)));
+    let look = openaec_ui::design::Look::new(Default::default(), openaec_ui::design::WorkspaceSetting::Theme, openaec_ui::design::StatusbarSetting::Theme);
+    let finds = |app: &App, part: Tab, wording: &str| {
+        let size = iced::Size::new(400.0, 1600.0);
+        let body = if app.collab.tab == part { app.collab_body(look, Language::English) } else { app.collab_beside(look, Language::English, 1600.0).unwrap() };
+        crate::app::test_ui_of(size, body).find(wording).is_ok()
+    };
+    assert!(finds(&app, Tab::Checks, "Check model") && finds(&app, Tab::Clashes, "Find clashes"));
+    // a run shows what it found where the clashes are: the panel stays on the checks
+    let _ = app.collab_update(Event::Clash);
+    let _ = app.collab_update(Event::Clashed(app.collab.run, vec![row("t", 1, 2, [1.15, 0.1, 1.15])]));
+    assert_eq!((shown(&app), app.collab.clash), ((Tab::Checks, Some(Tab::Clashes)), Some(0)));
+    // chosen for the panel, the two change places
+    let _ = app.collab_update(Event::Tab(Tab::Clashes));
+    assert_eq!(shown(&app), (Tab::Clashes, Some(Tab::Checks)));
+    // with the right pane hidden nothing is beside it: the panel itself goes to what is found
+    app.collab.beside_seen = false;
+    let _ = app.collab_update(Event::Check);
+    assert_eq!(app.collab.tab, Tab::Checks);
+    let _ = app.collab_update(Event::Cancel);
+    let _ = app.collab_update(Event::Tab(Tab::Colours));
+    let _ = app.collab_update(Event::Beside(Some(Tab::Clashes)));
+    // dragged: kept when the edge is let go
+    let _ = app.collab_update(Event::BesideHeight(Some(420.0)));
+    assert_eq!(Layout::load(&file).beside_height, None);
+    let _ = app.collab_update(Event::LayoutKept);
+    let kept = Layout::load(&file);
+    assert_eq!(kept, Layout { tab: Tab::Colours, beside: Some(Tab::Clashes), beside_height: Some(420.0), models_height: None });
+    // the Collaborator's issues over the same state are not what the Validator opens on
+    let _ = app.collab_update(Event::Tab(Tab::Issues));
+    assert_eq!(Layout::load(&file).tab, Tab::Colours);
+    // the next session
+    let mut next = App::default();
+    next.collab.lay_out(Layout::load(&file));
+    assert_eq!((shown(&next), next.collab.beside_height), ((Tab::Colours, Some(Tab::Clashes)), Some(420.0)));
+    // and back to how it was at first, the part shown left as it is
+    next.collab.layout_path = Some(file.clone());
+    let _ = next.collab_update(Event::LayoutReset);
+    assert_eq!(Layout::load(&file), Layout { tab: Tab::Colours, ..Layout::default() });
+    assert!(next.collab_beside(look, Language::English, 900.0).is_none());
+    // a file that cannot be read is the usual layout
+    std::fs::write(&file, "{ \"tab\": \"gone\" }").unwrap();
+    assert_eq!(Layout::load(&file), Layout::default());
+    let _ = std::fs::remove_file(&file);
+}
+
+#[test]
 fn a_group_of_clashes_is_given_to_someone_and_remarked_on_as_one_and_its_issue_carries_both() {
     let mut app = App::default();
     app.set_model(Arc::new(two_blocks()));

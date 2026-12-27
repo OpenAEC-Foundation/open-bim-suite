@@ -288,6 +288,14 @@ pub enum Event {
     MatrixColumnSize(usize, f32),
     /// How high the list of models is, dragged; none: as many rows as it needs.
     ModelsHeight(Option<f32>),
+    /// A part of the panel shown in the right pane, beside the one in the panel; or none.
+    Beside(Option<crate::app::kinds::validator::state::Tab>),
+    /// How high that part is; none: as it is at first.
+    BesideHeight(Option<f32>),
+    /// An edge that was dragged is let go: the layout is kept as it is now.
+    LayoutKept,
+    /// The panel laid out as at first: nothing beside it, no height dragged.
+    LayoutReset,
     /// The width of the picked column, as typed.
     MatrixColumnWidth(String),
     MatrixAmount(String),

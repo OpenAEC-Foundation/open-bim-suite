@@ -1,5 +1,6 @@
 use crate::ext::validator::*;
 use super::*;
+use crate::app::kinds::validator::layout::PARTS;
 use crate::app::kinds::validator::state::{IssueGrouping, IssueOrder, IssuesPer};
 use iced::widget::column;
 
@@ -182,6 +183,23 @@ pub(super) fn advanced_link<'a>(look: Look, l: Language, event: Event) -> Elemen
     named(link, Node::new(Role::Link, l.text("Geavanceerd", "Advanced")))
 }
 
+/// The parts that can show in the right pane beside the panel: its own, and the issues, which go
+/// with them (the Collaborator's).
+pub(super) const BESIDE: [Tab; 6] = [Tab::Checks, Tab::Clashes, Tab::Issues, Tab::Compare, Tab::Colours, Tab::Classes];
+
+fn part_name(part: Tab, l: Language) -> &'static str {
+    match part {
+        Tab::Issues => l.text("Issues", "Issues"),
+        Tab::Checks => l.text("Controles", "Checks"),
+        Tab::Clashes => l.text("Clashes", "Clashes"),
+        Tab::Compare => l.text("Vergelijken", "Compare"),
+        Tab::Colours => l.text("Kleuren", "Colours"),
+        Tab::Takeoff => l.text("Staten", "Take-off"),
+        Tab::Packages => l.text("Werkpakketten", "Work packages"),
+        Tab::Classes => l.text("Classificatie", "Classification"),
+    }
+}
+
 #[easy_ext::ext(ValidatorViewExt)]
 pub impl App {
     /// The Validator's panel: its tabs, and under them the issues, the checks or the clashes.
@@ -189,17 +207,12 @@ pub impl App {
         let state = &self.collab;
         // what the panel does, on the bar that stands out: three to a bar
         // (the issues and work packages are the Collaborator's, the take-offs Take-off's)
-        let tabs: Vec<(Tab, String)> = vec![
-            (Tab::Checks, l.text("Controles", "Checks").to_string()),
-            (Tab::Clashes, l.text("Clashes", "Clashes").to_string()),
-            (Tab::Compare, l.text("Vergelijken", "Compare").to_string()),
-            (Tab::Colours, l.text("Kleuren", "Colours").to_string()),
-            (Tab::Classes, l.text("Classificatie", "Classification").to_string()),
-        ];
+        let tabs: Vec<(Tab, String)> = PARTS.iter().map(|&t| (t, part_name(t, l).to_string())).collect();
         // under its heading
         let tabs = column![
             w::mono_label(look, l.text("Onderdeel", "Module")),
             w::choice_bar(look, w::ChoiceWeight::Main, &tabs, &[], 3, state.tab, |t| go(Event::Tab(t))),
+            self.beside_choice(look, l),
         ]
         .spacing(4);
         // what a click on a finding does, for every function: one of four, each told on hover
@@ -230,7 +243,7 @@ pub impl App {
         // the app's own settings first, then what the panel does, then what it found
         let mut body = column![on_click, tabs, w::divider(look)].spacing(GAP);
         if state.tab != Tab::Checks {
-            body = body.push(row![w::secondary(look, l.text("Jij", "You")), container(w::text_field(look, l.text("Naam of e-mail", "Name or e-mail"), &state.author, Some(|t| go(Event::User(t))), D::Compact, None)).width(Length::Fill)].spacing(6).align_y(Alignment::Center));
+            body = body.push(self.collab_you(look, l));
         }
         // with the advanced settings open, what they did is told there and not here
         let advanced = state.show_advanced || state.show_clash_advanced;
@@ -245,24 +258,73 @@ pub impl App {
                 row![w::secondary(look, if state.checking { l.text("Modelcontrole loopt…", "Checking models…") } else { l.text("Bezig…", "Working…") }).width(Length::Fill), w::button(look, l.text("Stoppen", "Stop"), K::Danger, D::Compact, None, Some(go(Event::Cancel)))].align_y(Alignment::Center),
             );
         }
-        // the checks keep their buttons in place and scroll their results in a frame of their own
+        body.push(self.collab_part(look, l, state.tab)).height(Length::Fill).into()
+    }
+
+    /// Who works here: an issue, a comment or a decision is someone's.
+    fn collab_you<'a>(&'a self, look: Look, l: Language) -> Element<'a, Message> {
+        row![w::secondary(look, l.text("Jij", "You")), container(w::text_field(look, l.text("Naam of e-mail", "Name or e-mail"), &self.collab.author, Some(|t| go(Event::User(t))), D::Compact, None)).width(Length::Fill)].spacing(6).align_y(Alignment::Center).into()
+    }
+
+    /// Which part shows in the right pane beside the one in the panel, and with anything other
+    /// than at first the way back.
+    fn beside_choice<'a>(&'a self, look: Look, l: Language) -> Element<'a, Message> {
+        let state = &self.collab;
+        let choice = |k: usize| Choice(k + 1, part_name(BESIDE[k], l).to_string());
+        let none = Choice(0, l.text("Niets", "Nothing").to_string());
+        let options: Vec<Choice> = std::iter::once(none.clone()).chain((0..BESIDE.len()).filter(|&k| BESIDE[k] != state.tab).map(choice)).collect();
+        let now = BESIDE.iter().position(|t| state.beside == Some(*t) && *t != state.tab).map_or(none, choice);
+        let name = l.text("Rechts erbij", "Beside, at the right");
+        let other = state.beside.is_some() || state.beside_height.is_some() || state.models_height.is_some();
+        row![
+            w::secondary(look, name),
+            container(pick(look, name, options, Some(now), |c: Choice| go(Event::Beside(c.0.checked_sub(1).and_then(|k| BESIDE.get(k).copied()))))).width(Length::Fill),
+        ]
+        .push(other.then(|| w::button(look, l.text("Indeling herstellen", "Reset layout"), K::Quiet, D::Compact, None, Some(go(Event::LayoutReset)))))
+        .spacing(6)
+        .align_y(Alignment::Center)
+        .into()
+    }
+
+    /// The part shown in the right pane beside the one in the panel, `window` being the height of
+    /// the window: under its name, over the same state, with an edge under it to drag. None when
+    /// none was chosen.
+    fn collab_beside(&self, look: Look, l: Language, window: f32) -> Option<Element<'_, Message>> {
+        let state = &self.collab;
+        let part = state.beside.filter(|t| *t != state.tab)?;
+        let height = state.beside_height.unwrap_or(window * 0.5).min(window - super::grip::LEAST_UNDER).max(super::grip::LEAST_BESIDE);
+        let close = l.text("Rechts niet meer tonen", "No longer show at the right");
+        let head = row![
+            w::mono_label(look, part_name(part, l)).width(Length::Fill),
+            named(button(text("×").size(14)).padding([0, 6]).style(move |_, s| w::button_style(look, K::Quiet, s)).on_press(go(Event::Beside(None))), Node::new(Role::Button, close)),
+        ]
+        .align_y(Alignment::Center);
+        let mut body = column![head].spacing(GAP);
+        // (the panel has it when it shows a part that needs it)
         if state.tab == Tab::Checks {
-            return body.push(self.collab_checks(look, l)).height(Length::Fill).into();
+            body = body.push(self.collab_you(look, l));
         }
-        if state.tab == Tab::Clashes {
-            return body.push(self.collab_clashes(look, l)).height(Length::Fill).into();
-        }
-        let content: Element<'_, Message> = match state.tab {
+        let edge = iced::widget::canvas(super::grip::ListEdge { height, line: look.color.border, to: Event::BesideHeight }).width(Length::Fill).height(9);
+        let says = l.text("Slepen: hoger of lager. Dubbelklik: weer zoals het was.", "Drag: higher or lower. Double click: back as it was.");
+        let edge = w::with_tooltip(look, named(edge, Node::new(Role::Label, l.text("Rand onder het onderdeel rechts", "Edge under the part at the right"))), says, None);
+        Some(column![container(body.push(self.collab_part(look, l, part))).height(height).width(Length::Fill), edge].width(Length::Fill).into())
+    }
+
+    /// A part of the panel, filling its place. The checks and the clashes keep their buttons in
+    /// place and scroll their results in a frame of their own; the others scroll whole.
+    fn collab_part<'a>(&'a self, look: Look, l: Language, part: Tab) -> Element<'a, Message> {
+        let state = &self.collab;
+        let content: Element<'_, Message> = match part {
+            Tab::Checks => return self.collab_checks(look, l),
+            Tab::Clashes => return self.collab_clashes(look, l),
             Tab::Issues => self.collab_issues(look, l),
             Tab::Packages => self.package_panel(look, l, &state.sides),
-            Tab::Checks => self.collab_checks(look, l),
-            Tab::Clashes => self.collab_clashes(look, l),
             Tab::Compare => column![self.collab_compare(look, l), w::divider(look), self.cloud_view(look, l)].spacing(8).into(),
             Tab::Colours => self.inform_colours(look, l, &state.sides),
             Tab::Takeoff => self.inform_takeoffs(look, l, &state.sides),
             Tab::Classes => self.classify_panel(look, l, &state.sides),
         };
-        body.push(scrollable(container(content).padding(iced::Padding { right: 10.0, ..iced::Padding::ZERO })).height(Length::Fill)).height(Length::Fill).into()
+        scrollable(container(content).padding(iced::Padding { right: 10.0, ..iced::Padding::ZERO })).height(Length::Fill).into()
     }
 
     fn collab_issues<'a>(&'a self, look: Look, l: Language) -> Element<'a, Message> {
@@ -681,7 +743,7 @@ pub impl App {
             Some(height) => scrollable(container(rows).padding(iced::Padding { right: 10.0, ..iced::Padding::ZERO })).height(height).into(),
             None => rows.into(),
         };
-        let grip = iced::widget::canvas(super::grip::ListEdge { height: height.unwrap_or(shown), line: look.color.border }).width(Length::Fill).height(9);
+        let grip = iced::widget::canvas(super::grip::ListEdge { height: height.unwrap_or(shown), line: look.color.border, to: Event::ModelsHeight }).width(Length::Fill).height(9);
         let says = l.text("Slepen: meer of minder modellen in beeld. Dubbelklik: weer zoals het was.", "Drag: more or fewer models in view. Double click: back as it was.");
         let edge = w::with_tooltip(look, named(grip, Node::new(Role::Label, l.text("Rand van de lijst met modellen", "Edge of the list of models"))), says, None);
         Some(column![w::mono_label(look, l.text("Modellen", "Models")), rows, edge].spacing(4).into())

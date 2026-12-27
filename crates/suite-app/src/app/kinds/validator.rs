@@ -24,6 +24,8 @@ pub mod bsdd;
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 pub mod share;
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+pub mod layout;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 pub mod deviation;
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 pub mod state;

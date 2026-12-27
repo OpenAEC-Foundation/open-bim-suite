@@ -619,6 +619,16 @@ impl Studio {
         if self.product().of_the_validator() { self.prefs.left_width.max(340.0) } else { self.prefs.left_width }
     }
 
+    /// The width of the right panel: a part of the Validator's panel shown in it needs as much
+    /// there as in the left one.
+    fn right_width(&self) -> f32 {
+        #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+        if self.product() == Product::Validator && self.app.collab.beside.is_some() {
+            return self.prefs.right_width.max(340.0);
+        }
+        self.prefs.right_width
+    }
+
     fn l(&self) -> Language {
         self.prefs.language
     }

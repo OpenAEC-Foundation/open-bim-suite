@@ -1,10 +1,14 @@
-//! Edges and heads that are dragged: the edge between the list of models and the tabs under it,
-//! and the heads of the matrix columns.
+//! Edges and heads that are dragged: the edge between the list of models and the tabs under it, the
+//! one under the part shown beside the panel, and the heads of the matrix columns.
 
 use super::*;
 use iced::widget::canvas;
 use iced::{mouse, Color, Point, Rectangle, Size};
 
+/// The least height the part shown beside the panel can be dragged to (pixels), and what it leaves
+/// the properties under it.
+pub const LEAST_BESIDE: f32 = 160.0;
+pub const LEAST_UNDER: f32 = 320.0;
 /// The least height the list of models can be dragged to (pixels).
 pub const LEAST_HEIGHT: f32 = 48.0;
 /// How near the right edge of a column's head a press takes the edge instead of the head.
@@ -46,6 +50,8 @@ pub struct ListEdge {
     /// How high the list is now.
     pub height: f32,
     pub line: Color,
+    /// What says its height, none for its own.
+    pub to: fn(Option<f32>) -> Event,
 }
 
 impl canvas::Program<Message> for ListEdge {
@@ -53,7 +59,7 @@ impl canvas::Program<Message> for ListEdge {
     type State = (Drag, f32);
 
     fn update(&self, (drag, from): &mut (Drag, f32), event: &iced::Event, bounds: Rectangle, cursor: mouse::Cursor) -> Option<canvas::Action<Message>> {
-        let heights = |height: Option<f32>| Message::Collab(Event::ModelsHeight(height));
+        let heights = |height: Option<f32>| Message::Collab((self.to)(height));
         match event {
             iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) if cursor.is_over(bounds) => {
                 let twice = drag.pressed.replace(std::time::Instant::now()).is_some_and(|t| t.elapsed().as_millis() < 400);
@@ -68,7 +74,7 @@ impl canvas::Program<Message> for ListEdge {
             iced::Event::Mouse(mouse::Event::CursorMoved { position }) if drag.held => Some(canvas::Action::publish(heights(Some(*from + drag.moved(*position).y))).and_capture()),
             iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if drag.held => {
                 drag.release();
-                Some(canvas::Action::capture())
+                Some(canvas::Action::publish(Message::Collab(Event::LayoutKept)).and_capture())
             }
             _ => None,
         }
