@@ -79,6 +79,92 @@ fn a_set_of_the_project_is_changed_and_one_of_a_library_is_copied() {
 }
 
 #[test]
+fn a_set_is_made_new_in_the_project_and_given_its_kind_of_drawing_a_step_each() {
+    use crate::app::Message;
+    use suite_library::{LibrariesMessage, Source};
+    let mut app = App::default();
+    app.new_model("0");
+    let p = app.theme.palette();
+    let _ = app.update(Message::Libraries(LibrariesMessage::Source(Source::Project)));
+    let before = app.library.drawing_sets.len();
+    assert!(crate::app::test_ui_of(iced::Size::new(340.0, 400.0), app.drawing_set_pane(p, Language::English, &app.library)).find("+ Drawing set").is_ok());
+    let _ = app.update(Message::DrawingSet(DrawingSetMessage::New));
+    let key = app.drawing_set_view.picked.clone().expect("the new one is shown");
+    let set = app.library.drawing_set(&key).cloned().expect("a set");
+    assert_eq!((set.kind.as_str(), set.scale, set.labels.len(), set.rules.len()), ("floor-plan", None, 1, 0));
+    assert!(set.check().is_ok());
+    let kind = |app: &App| app.library.drawing_set(&key).map(|s| s.kind.clone());
+    let _ = app.update(Message::DrawingSet(DrawingSetMessage::Kind("no-such-kind".into())));
+    assert_eq!(kind(&app).as_deref(), Some("floor-plan"));
+    // for elevations: offered on sections and elevations, and no more on plans
+    assert!(!app.annotates_sections(app.library.drawing_set(&key).unwrap()));
+    let _ = app.update(Message::DrawingSet(DrawingSetMessage::Kind("elevation".into())));
+    assert_eq!(kind(&app).as_deref(), Some("elevation"));
+    assert!(app.annotates_sections(app.library.drawing_set(&key).unwrap()));
+    // another has a name and a key of its own, and the kind of the one it was made beside
+    let _ = app.update(Message::DrawingSet(DrawingSetMessage::New));
+    let second = app.library.drawing_sets.last().unwrap().clone();
+    assert!(second.key != key && second.names != set.names && second.kind == "elevation");
+    let _ = app.update(Message::Undo);
+    let _ = app.update(Message::Undo);
+    assert_eq!(kind(&app).as_deref(), Some("floor-plan"));
+    let _ = app.update(Message::Undo);
+    assert_eq!((app.library.drawing_sets.len(), kind(&app)), (before, None));
+}
+
+#[test]
+fn the_sample_building_beside_a_set_is_annotated_by_its_rules() {
+    let app = App::default();
+    let drawn = |set: &bim_library::annotate::DrawingSet| app.annotated_sample(set).expect("a drawing");
+    let says = |of: &crate::drawing2d::Drawing2d, part: &str| of.texts.iter().filter(|t| t.text.contains(part)).count();
+    // a floor plan: its rooms and its door by their labels, its walls measured
+    let mut plan = app.library.drawing_set("architectural-plan-100").unwrap().clone();
+    let first = drawn(&plan);
+    assert!(says(&first, "Door") == 1 && says(&first, "m²") == 2, "{:?}", first.texts);
+    assert!(!first.dimensions.is_empty() && !first.lines.is_empty());
+    assert_eq!(first.space, crate::drawing2d::Space::Model { scale: 100.0 });
+    // it follows the rules at once
+    plan.rules.iter_mut().filter(|r| r.key == "openings" || r.key == "wall-lengths").for_each(|r| r.off = true);
+    let second = drawn(&plan);
+    assert_eq!(says(&second, "Door"), 0);
+    assert!(second.dimensions.len() < first.dimensions.len());
+    // a structural plan says the profile of its beam, a section has the marks of its levels
+    let structural = drawn(app.library.drawing_set("structural-plan-100").unwrap());
+    assert!(says(&structural, "HEA 200") >= 1, "{:?}", structural.texts);
+    let section = drawn(app.library.drawing_set("architectural-section-50").unwrap());
+    assert!(!section.dimensions.is_empty() && !section.texts.is_empty());
+    // and the pane has it
+    let mut app = app;
+    app.drawing_set_update(DrawingSetMessage::Pick("architectural-plan-100".into()));
+    let mut pane = crate::app::test_ui_of(iced::Size::new(340.0, 1600.0), app.drawing_set_pane(app.theme.palette(), Language::English, &app.library));
+    assert!(pane.find("Sample building, as this drawing set annotates it").is_ok());
+}
+
+#[test]
+fn a_view_that_follows_a_set_by_itself_is_annotated_anew_when_the_set_changes() {
+    use crate::app::Message;
+    use crate::document::AnnotateMode;
+    use suite_library::{LibrariesMessage, Source};
+    let (mut app, plan) = crate::app::product_tests::modeller::dim_refs::dimensioned();
+    app.keep_model_history();
+    let labels = |app: &App| app.document.view_labels(&plan).len();
+    let key = "architectural-plan-100";
+    assert!(app.follow_drawing_set(&plan, Some(key), AnnotateMode::Auto));
+    app.keep_model_history();
+    assert_eq!(labels(&app), 2);
+    let _ = app.update(Message::Libraries(LibrariesMessage::Source(Source::Project)));
+    let _ = app.update(Message::DrawingSet(DrawingSetMessage::Pick(key.into())));
+    let _ = app.update(Message::DrawingSet(DrawingSetMessage::RuleOn("wall-codes".into(), false)));
+    assert_eq!(labels(&app), 0);
+    let _ = app.update(Message::Undo);
+    assert_eq!(labels(&app), 2, "one step takes back the rule and what it did");
+    // by hand: it waits until it is asked for
+    assert!(app.follow_drawing_set(&plan, Some(key), AnnotateMode::Manual));
+    let _ = app.update(Message::DrawingSet(DrawingSetMessage::RuleOn("wall-codes".into(), false)));
+    assert_eq!(labels(&app), 2);
+}
+
+#[test]
 fn a_label_type_of_the_project_is_changed() {
     use suite_library::{LibrariesMessage, Source};
     let mut app = App::default();

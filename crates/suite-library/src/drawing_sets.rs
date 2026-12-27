@@ -3,13 +3,15 @@
 //!
 //! The page shows the drawing sets of the source as tiles. The right pane shows the picked one:
 //! its label types, each with what it reads, its rules in the order they are tried, and a
-//! preview: what a few sample elements (an external and an internal wall, a room, a door, a
-//! beam, a column, a floor) get from it, so the rules are read without a view.
+//! preview: a small sample building drawn and annotated by it, and what a few sample elements
+//! (an external and an internal wall, a room, a door, a beam, a column, a floor) get from it, so
+//! the rules are read without a view.
 //!
-//! A drawing set of the project is changed here: its name and its scale, the order of its rules,
+//! A drawing set of the project is changed here: its name, its kind of drawing and its scale, the order of its rules,
 //! which elements a rule takes (IFC classes and NL-SfB codes, typed between commas, a part of the
 //! name of their type and a property they have) and what it gives them, a rule added or taken
-//! away. A set of another library is taken into the project as a copy.
+//! away. A set of another library is taken into the project as a copy, and one of no rules yet is
+//! made in the project. The views that follow a set automatically are annotated anew when it changes.
 //!
 //! A label type of a set of the project is changed too: what it reads (the fields typed as
 //! words between commas: `name, profile, grade`, a property as `prop:Key`, a fixed text between
@@ -166,6 +168,7 @@ pub impl App {
         let picked = self.drawing_set_view.picked.clone();
         // a set of the project is changed; one of another library is only shown
         let project = self.libraries.source == crate::Source::Project;
+        let changes = project && !matches!(message, DrawingSetMessage::Pick(_) | DrawingSetMessage::Copy(_) | DrawingSetMessage::New);
         fn own_of<'a>(app: &'a mut App, picked: Option<&str>, project: bool) -> Option<&'a mut DrawingSet> {
             picked.filter(|_| project).and_then(|key| app.library.drawing_set_mut(key))
         }
@@ -178,6 +181,21 @@ pub impl App {
                     let key = self.library.copy_drawing_set(&from);
                     self.drawing_set_view = DrawingSetView { picked: Some(key), typing: None };
                     self.show_in_project(crate::Category::DrawingSets);
+                }
+            }
+            DrawingSetMessage::New => {
+                let kind = picked.as_deref().filter(|_| project).and_then(|key| self.library.drawing_set(key)).map_or("floor-plan".to_string(), |set| set.kind.clone());
+                let names = bim_library::Names::new("nieuwe tekeningset", "new drawing set", "neuer Zeichnungssatz", "nouveau jeu de dessin");
+                let label = bim_library::Names::new("naam", "name", "Name", "nom");
+                let key = self.library.add_drawing_set(&names, &kind, label);
+                self.drawing_set_view = DrawingSetView { picked: Some(key), typing: None };
+                self.show_in_project(crate::Category::DrawingSets);
+            }
+            DrawingSetMessage::Kind(kind) => {
+                // (a kind the drawing standard does not have is not named)
+                let has = self.standard.kind(&kind).is_some();
+                if let Some(set) = own(self).filter(|_| has) {
+                    set.kind = kind;
                 }
             }
             DrawingSetMessage::Remove => {
@@ -316,6 +334,14 @@ pub impl App {
                 }
             }
         }
+        // the views that follow it by themselves say it as it is now
+        let follows = |path: &String| {
+            let a = self.document.view_annotation(path);
+            a.set.is_some() && a.set == picked && a.mode == crate::document::AnnotateMode::Auto
+        };
+        if changes && (self.document.plans().iter().any(|p| follows(&p.path)) || self.document.sections().iter().any(|s| follows(&s.path))) {
+            self.tag_plans();
+        }
     }
 
     /// The drawing sets of the source shown as tiles: its name, and how many label types and
@@ -339,9 +365,14 @@ pub impl App {
     /// preview on sample elements.
     fn drawing_set_pane<'a>(&'a self, p: Palette, l: Language, library: &'a bim_library::Library) -> Element<'a, Message> {
         let lang = crate::explorer_tab::lang(l);
+        let new = || button(text(l.text("+ Tekeningset", "+ Drawing set")).size(12).color(p.text_secondary)).padding([3, 8]).style(move |_, s| p.row_button(s)).on_press(Message::DrawingSet(DrawingSetMessage::New));
         let Some(set) = self.drawing_set_view.picked.as_deref().and_then(|key| library.drawing_set(key)) else {
             let hint = l.text("Klik een tekeningset om zijn labels en regels te zien.", "Click a drawing set to see its labels and rules.");
-            return container(text(hint).size(12).color(p.text_muted).wrapping(Wrapping::Word)).padding(8).into();
+            let mut none = column![text(hint).size(12).color(p.text_muted).wrapping(Wrapping::Word)].spacing(8);
+            if self.libraries.source == crate::Source::Project {
+                none = none.push(new());
+            }
+            return container(none).padding(8).into();
         };
         let caption = |label: &'static str| text(label).size(11).color(p.text_muted);
         let line = |content: String| text(content).size(11).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph);
@@ -361,6 +392,10 @@ pub impl App {
         .spacing(4);
         if project {
             pane = pane.push(caption(l.text("Naam", "Name"))).push(input(Field::Name, set.name(lang).to_string(), ""));
+            // (the model in 3D takes no annotation)
+            let kinds: Vec<Named<String>> = self.standard.kinds.iter().filter(|k| k.view != bim_library::drawing::View::Model).map(|k| Named(k.key.clone(), k.names.get(lang).to_string())).collect();
+            let now = kinds.iter().find(|k| k.0 == set.kind).cloned();
+            pane = pane.push(caption(l.text("Tekeningsoort", "Kind of drawing"))).push(pick_list(kinds, now, move |k: Named<String>| message(DrawingSetMessage::Kind(k.0))).text_size(12).padding([2, 6]).width(Fill));
             pane = pane.push(caption(l.text("Schaal (leeg: elke schaal)", "Scale (empty: every scale)"))).push(input(Field::Scale, set.scale.map_or(String::new(), |scale| format!("1:{scale}")), "1:100"));
         } else {
             let copy = l.text("Kopieer naar het project", "Copy to the project");
@@ -420,6 +455,10 @@ pub impl App {
         if project {
             pane = pane.push(row![Space::new().width(Fill), small_button(l.text("+ Regel", "+ Rule"), DrawingSetMessage::RuleAdd)]);
         }
+        if let Some(drawing) = self.annotated_sample(set) {
+            use crate::app::drawings::template_sample::drawing_canvas;
+            pane = pane.push(caption(l.text("Voorbeeldgebouw, zoals deze tekeningset het annoteert", "Sample building, as this drawing set annotates it"))).push(drawing_canvas(drawing, 220.0));
+        }
         pane = pane.push(caption(l.text("Voorbeeld: wat elementen krijgen", "Preview: what elements get")));
         let samples = samples();
         let got: Vec<String> = samples.iter().filter_map(|element| sample_line(set, element, l)).collect();
@@ -431,6 +470,7 @@ pub impl App {
             let give = l.text("Teruggeven aan een bibliotheek…", "Give back to a library…");
             pane = pane.push(button(text(give).size(12).color(p.text_secondary)).padding([3, 8]).style(move |_, s| p.row_button(s)).on_press(Message::Library(crate::explorer_tab::LibraryMessage::ExportPart(crate::explorer_tab::Part::DrawingSet(set.key.clone())))));
             pane = pane.push(button(text(remove).size(12).color(p.text_secondary)).padding([3, 8]).style(move |_, s| p.row_button(s)).on_press(message(DrawingSetMessage::Remove)));
+            pane = pane.push(new());
         }
         container(pane).padding(8).into()
     }

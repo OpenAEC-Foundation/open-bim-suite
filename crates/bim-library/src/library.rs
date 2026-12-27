@@ -470,6 +470,14 @@ impl Library {
         key
     }
 
+    /// Adds a drawing set of no rules yet for drawings of kind `kind`, named `names` (told apart
+    /// from those it has), with one label type, `label`, that says the name of an element; its key.
+    pub fn add_drawing_set(&mut self, names: &crate::Names, kind: &str, label: crate::Names) -> String {
+        let mut set = DrawingSet { key: "drawing-set".into(), names: names.clone(), kind: kind.into(), scale: None, labels: Vec::new(), rules: Vec::new() };
+        set.add_label(label);
+        self.copy_drawing_set(&set)
+    }
+
     /// Takes drawing set `key` away; whether the library had it.
     pub fn remove_drawing_set(&mut self, key: &str) -> bool {
         let before = self.drawing_sets.len();

@@ -5,7 +5,13 @@
 
 use bim_core::{BuildUpDef, Element, LinearDef, LinearRole, OpeningKind, PlanarDef, PointDef, PointRole, ProfileDef, Shape, SlabRole};
 use bim_core::element::PlanarForm;
+use bim_library::annotate::DrawingSet;
+use bim_library::drawing::{Discipline, Standard, View};
 use bim_library::{Library, Role};
+use crate::app::App;
+use crate::document::{AnnotateMode, PlanKind, SectionKind};
+use crate::drawing2d::{self, Drawing2d};
+use crate::{LabelsExt, ModellerExt};
 use glam::{DVec2, DVec3};
 
 /// How long and deep it is, along the axes of its outer walls (metres).
@@ -65,6 +71,53 @@ pub fn sample_building(library: &Library) -> crate::model::Model {
     // no plan marks its doors and windows with signs: they are drawn as they stand
     built.project.symbolised = Default::default();
     built
+}
+
+/// The sample building between grid lines, drawn as the kind of drawing of `set` by `standard`
+/// and annotated by its rules: what a view that follows the set gets, by the same way.
+pub fn annotated(standard: &Standard, set: &DrawingSet) -> Option<Drawing2d> {
+    let mut app = App::default();
+    app.library = Library::starter();
+    app.library.drawing_sets = vec![set.clone()];
+    app.standard = standard.clone();
+    app.new_model("0");
+    let mut model = sample_elements(&app.library);
+    let (x, y) = SIZE;
+    let past = 1.2;
+    for at in [0.0, 5.0, x] {
+        // (a line the model refuses is simply not in the sample)
+        let _ = model.add_grid(DVec2::new(at, -past), DVec2::new(at, y + past));
+    }
+    for at in [0.0, y] {
+        let _ = model.add_grid(DVec2::new(-past, at), DVec2::new(x + past, at));
+    }
+    app.modeller.model = model;
+    app.show_modelled();
+    let kind = app.standard.kind(&set.kind);
+    let scale = set.scale.or_else(|| kind?.scales.first().copied()).unwrap_or(100);
+    let look = kind.map_or(if set.kind == "section" { View::Section } else { View::Plan }, |kind| kind.view);
+    let key = kind.map(|kind| kind.key.clone());
+    let level = app.document.levels().first()?.path.clone();
+    let view = match look {
+        View::Section => app.document.add_section("A", [-1.0, 2.0], [x + 1.0, 2.0], 10.0),
+        View::Elevation => app.document.add_section_of(SectionKind::Elevation, "A", [-1.0, -2.0], [x + 1.0, -2.0], 10.0),
+        View::CeilingPlan => app.document.add_plan_of(&level, PlanKind::Ceiling, "A"),
+        View::Plan | View::Model => {
+            let structural = kind_is_structural(&app, &set.kind);
+            app.document.add_plan_of(&level, if structural { PlanKind::Structural } else { PlanKind::Floor }, "A")
+        }
+    }?;
+    app.document.set_view_drawing(&view, key);
+    app.document.set_view_scale(&view, f64::from(scale));
+    app.follow_drawing_set(&view, Some(&set.key), AnnotateMode::Manual);
+    app.cut_view(&view);
+    let (rules, datums) = (app.view_rules(&view), app.view_datums(&view));
+    drawing2d::view_drawing_with(&app.document, &view, app.cuts.get(&view)?, &rules, &datums)
+}
+
+/// Whether the kind of drawing `key` is one of the structure.
+fn kind_is_structural(app: &App, key: &str) -> bool {
+    app.standard.kind(key).is_some_and(|kind| kind.discipline == Discipline::Structure)
 }
 
 #[cfg(test)]

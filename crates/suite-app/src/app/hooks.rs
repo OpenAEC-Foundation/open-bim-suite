@@ -23,6 +23,8 @@ pub struct Hooks {
     pub hold_drawing: fn(&mut App, &str, &[ElementId]),
     /// Provided by the Modeller; see [`sample_building`].
     pub sample_building: fn(&bim_library::Library) -> crate::model::Model,
+    /// Provided by the Modeller; see [`annotated_sample`].
+    pub annotated_sample: fn(&bim_library::drawing::Standard, &bim_library::annotate::DrawingSet) -> Option<crate::drawing2d::Drawing2d>,
     /// Provided by the Modeller; see [`App::label_says`].
     pub label_says: fn(&App, ElementId, &str) -> String,
     /// Provided by the Modeller; see [`App::label_values`].
@@ -152,6 +154,11 @@ fn hooks() -> &'static Hooks {
 /// A small building to draw as a sample, of the types in `library`.
 pub fn sample_building(library: &bim_library::Library) -> crate::model::Model {
     (hooks().sample_building)(library)
+}
+
+/// The drawing of that building as drawing set `set` annotates it, by the kinds of `standard`.
+pub fn annotated_sample(standard: &bim_library::drawing::Standard, set: &bim_library::annotate::DrawingSet) -> Option<crate::drawing2d::Drawing2d> {
+    (hooks().annotated_sample)(standard, set)
 }
 
 impl App {

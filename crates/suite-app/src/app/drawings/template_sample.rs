@@ -8,7 +8,7 @@ use crate::app::precut::{CutJob, CutKind};
 use crate::app::{App, Message};
 use crate::document::{CutPlane, PlanKind};
 use crate::drawing::Cut;
-use crate::drawing2d::Rules;
+use crate::drawing2d::{self, Drawing2d, Rules};
 use crate::explode::{ExplodeIndex, UnitOwner};
 use crate::hatching::Whole;
 use crate::model::Model;
@@ -39,9 +39,10 @@ pub struct Sample {
     pub scale: f64,
 }
 
-/// The samples drawn last, and what of: asked for at every look at the page.
+/// The samples drawn last, and what of: asked for at every look at the page. Of the view
+/// templates, and of the drawing sets.
 #[derive(Debug, Default)]
-pub struct Drawn(std::sync::Mutex<Option<(String, Vec<Sample>)>>);
+pub struct Drawn(std::sync::Mutex<Option<(String, Vec<Sample>)>>, std::sync::Mutex<Option<(String, Option<Arc<Drawing2d>>)>>);
 
 impl App {
     /// The sample building drawn by the templates `pile`, the uppermost first: the view the
@@ -57,6 +58,19 @@ impl App {
         let samples = self.draw_samples(pile);
         *drawn = Some((key, samples.clone()));
         samples
+    }
+
+    /// The sample building as drawing set `set` annotates it: the drawing of its kind, with the
+    /// labels, dimensions and level marks a view that follows it would get.
+    pub fn annotated_sample(&self, set: &bim_library::annotate::DrawingSet) -> Option<Arc<Drawing2d>> {
+        let key = format!("{set:?}{:?}{:?}", self.standard, crate::app::generated_language());
+        let mut drawn = self.template_samples.1.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, sample)) = drawn.as_ref().filter(|(of, _)| *of == key) {
+            return sample.clone();
+        }
+        let sample = crate::app::hooks::annotated_sample(&self.standard, set).map(Arc::new);
+        *drawn = Some((key, sample.clone()));
+        sample
     }
 
     fn draw_samples(&self, pile: &[&ViewTemplate]) -> Vec<Sample> {
@@ -126,6 +140,67 @@ pub fn sample_canvas(sample: Sample, ink: Color, height: f32) -> Element<'static
 struct OnPage {
     sample: Sample,
     ink: Color,
+}
+
+/// A whole drawing on the page, on white as it is printed, as large as its place lets it be.
+pub fn drawing_canvas(drawing: Arc<Drawing2d>, height: f32) -> Element<'static, Message> {
+    canvas::Canvas::new(OnPaper(drawing)).width(Fill).height(height).into()
+}
+
+struct OnPaper(Arc<Drawing2d>);
+
+/// The height of a capital as a part of the size of its letters, and how far under the top of
+/// its line a text of size 1 stands.
+const CAPITALS: f32 = 0.72;
+const STANDS: f32 = 0.865;
+
+impl canvas::Program<Message> for OnPaper {
+    type State = ();
+
+    fn draw(&self, _state: &(), renderer: &iced::Renderer, _theme: &iced::Theme, bounds: Rectangle, _cursor: iced::mouse::Cursor) -> Vec<canvas::Geometry> {
+        let _timed = crate::frame_log::canvas("annotated sample");
+        let mut frame = Frame::new(renderer, bounds.size());
+        frame.fill_rectangle(Point::ORIGIN, bounds.size(), Color::WHITE);
+        let drawing = &*self.0;
+        let Some((low, high)) = drawing.extent() else { return vec![frame.into_geometry()] };
+        let (on, per_unit) = fitted(low.map(|v| v as f32), high.map(|v| v as f32), bounds.size());
+        // (a millimetre of its paper, in pixels)
+        let per_mm = per_unit / (drawing.paper_per_unit() * 1000.0) as f32;
+        let colour = |[r, g, b]: [u8; 3]| Color::from_rgb8(r, g, b);
+        for face in &drawing.polygons {
+            Pen::area(&mut frame, &[face.points.iter().map(|q| on(*q)).collect()], colour(face.color));
+        }
+        for pen in drawing2d::Pen::ALL {
+            for (width, rgb, lines) in drawing.strokes(pen) {
+                Pen::lines(&mut frame, &mut lines.iter().map(|[a, b]| (on(*a), on(*b))), Line::plain(colour(rgb), (width as f32 * per_mm).max(LEAST.1)));
+            }
+        }
+        let figures: Vec<drawing2d::Text2d> = drawing.dimensions.iter().map(|d| d.label()).collect();
+        for text in drawing.texts.iter().chain(&figures) {
+            let size = text.height as f32 * per_unit / if text.family.is_some() { 1.0 } else { CAPITALS };
+            let align_x = match text.align {
+                drawing2d::Align::Left => iced::alignment::Horizontal::Left,
+                drawing2d::Align::Center => iced::alignment::Horizontal::Center,
+                drawing2d::Align::Right => iced::alignment::Horizontal::Right,
+            };
+            let foot = on(text.at);
+            frame.with_save(|frame| {
+                frame.translate(iced::Vector::new(foot.x, foot.y));
+                frame.rotate(-text.angle as f32);
+                frame.fill_text(canvas::Text {
+                    content: text.text.clone(),
+                    position: Point::new(0.0, -STANDS * size),
+                    color: colour(text.color.unwrap_or_default()),
+                    size: size.into(),
+                    line_height: iced::widget::text::LineHeight::Relative(1.0),
+                    align_x: align_x.into(),
+                    align_y: iced::alignment::Vertical::Top,
+                    ..canvas::Text::default()
+                });
+            });
+        }
+        vec![frame.into_geometry()]
+    }
 }
 
 /// Where the points of a drawing that reaches from `low` to `high` come in `size` (pixels), and
