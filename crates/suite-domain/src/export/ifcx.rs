@@ -78,6 +78,15 @@ pub const ASSIGNED_MATERIALS: &str = "openaec::assignedMaterials";
 /// the shared schema has it.
 pub const ELEMENT_TYPE: &str = "openaec::elementType";
 
+/// The attribute of a slab's node (a floor, a roof, a ceiling, a ramp) that says how it is built:
+/// its outline and holes in plan, its top and thickness, and how it slopes, with units and the
+/// frame they are in; written beside [`MODEL_ELEMENT`] as [`WALL_DEFINITION`] is.
+pub const SLAB_DEFINITION: &str = "openaec::slabDefinition";
+/// The attribute of the node of an opening that names what it is cut in (`host`) and what stands
+/// in it (`fills`), as the shared schema has it: with the size of the opening in `Width`, `Depth`
+/// and `Height` beside it, from the zero of its placement.
+pub const OPENING: &str = "openaec::opening";
+
 /// The path of the node of the type in the library that the definitions of an element name.
 fn type_path(definition: &Value) -> Option<String> {
     let shape = &definition.as_array().and_then(|all| all.first()).unwrap_or(definition)["shape"];
@@ -86,7 +95,7 @@ fn type_path(definition: &Value) -> Option<String> {
 }
 
 /// The attributes an element's definitions give besides [`MODEL_ELEMENT`] (its [`WALL_DEFINITION`]
-/// and its [`LAYER_SET_USAGE`]), and the node of the layer set it uses ([`MATERIAL_LAYERS`]) as
+/// or [`SLAB_DEFINITION`], and its [`LAYER_SET_USAGE`]), and the node of the layer set it uses ([`MATERIAL_LAYERS`]) as
 /// (path, node, the keys of its materials), for the file named `file_name`.
 #[allow(clippy::type_complexity)]
 fn shape_attributes(definition: &Value, file_name: &str) -> (Vec<(&'static str, Value)>, Option<(String, Value, Vec<String>)>) {
@@ -99,6 +108,12 @@ fn shape_attributes(definition: &Value, file_name: &str) -> (Vec<(&'static str, 
     if let PlanarForm::Wall { start, end, base, height } = &p.form {
         attributes.push((WALL_DEFINITION, json!({"kind": "straight", "unit": "m", "frame": "project", "axis": {"start": plan(*start), "end": plan(*end)}, "base": base, "height": height, "thickness": p.total_thickness()})));
     }
+    if let PlanarForm::Slab { outline, holes, top, bulges, role, slope } = &p.form {
+        let ring = |ring: &[glam::DVec2]| ring.iter().map(|p| plan(*p)).collect::<Vec<_>>();
+        let holes: Vec<_> = holes.iter().map(|h| ring(h)).collect();
+        let bulges = (!bulges.is_empty()).then_some(bulges);
+        attributes.push((SLAB_DEFINITION, without_nulls(json!({"role": role, "unit": "m", "frame": "project", "outline": ring(outline), "bulges": bulges, "holes": holes, "top": top, "thickness": p.total_thickness(), "slope": slope}))));
+    }
     let Some(build_up) = p.build_up.as_ref().filter(|_| wall || matches!(p.form, PlanarForm::Slab { .. })) else { return (attributes, None) };
     let layers: Vec<Value> = build_up.layers.iter().map(|l| json!({"material": bim_library::ifcx::material_path(&l.material), "thicknessM": l.thickness, "cavity": l.cavity})).collect();
     // one node per distinct set: the same build-up with other layers is another set
@@ -108,6 +123,11 @@ fn shape_attributes(definition: &Value, file_name: &str) -> (Vec<(&'static str, 
     attributes.push((LAYER_SET, path.clone().into()));
     let node = json!({"path": path, "attributes": {MATERIAL_LAYERS: {"name": build_up.id, "layers": layers}}});
     (attributes, Some((path, node, build_up.layers.iter().map(|l| l.material.clone()).collect())))
+}
+
+/// Whether the definition of an element gives openings of its own.
+fn has_openings(definition: &Value) -> bool {
+    ["planar", "system"].iter().any(|kind| definition["shape"][kind]["openings"].as_array().is_some_and(|all| !all.is_empty()))
 }
 
 /// Whether an attribute holds elements this suite modelled (one, or an array of the element and
@@ -277,7 +297,7 @@ fn mesh_of(layer: &crate::model::Layer, indices: &[u32]) -> (Vec<[f32; 3]>, Vec<
     let textured = ifcx_surface::textured(layer);
     let mut shown: Vec<TexVertex> = Vec::new();
     // a corner is one point however many faces meet in it: a reader finds their normals itself
-    let mut number: HashMap<([u32; 3], Option<[u8; 4]>), u32> = HashMap::new();
+    let mut number: HashMap<([u32; 3], Option<[u8; 4]>, Option<[u32; 6]>), u32> = HashMap::new();
     let mut points: Vec<[f32; 3]> = Vec::new();
     let mut faces: Vec<u32> = Vec::with_capacity(indices.len());
     let mut colour = [0u64; 4];
@@ -689,6 +709,9 @@ pub(super) fn graph(model: &Model, document: &Document, file_name: &str, stable:
         Some((attributes.get("bsi::ifc::prop::Name")?.as_str()?, (attributes.get("bsi::ifc::material")?, n.get("path")?)))
     }).collect();
     let types: std::collections::HashSet<&str> = model.project.types.iter().filter_map(|n| n["path"].as_str()).collect();
+    // where the modelled elements are written: their storey and their node
+    let mut written: HashMap<u64, (Option<usize>, usize)> = HashMap::new();
+    let mut opened = false;
     let mut images = ifcx_surface::Images::default();
     let mut clouds: HashMap<&str, usize> = HashMap::new();
     for (li, layer) in model.layers.iter().enumerate() {
@@ -886,6 +909,10 @@ pub(super) fn graph(model: &Model, document: &Document, file_name: &str, stable:
             } else {
                 data.push(json!({"path": path, "children": units, "attributes": attributes}));
             }
+            if share {
+                opened |= ["IfcDoor", "IfcWindow", "IfcOpeningElement"].contains(&class.as_str()) || data.last().is_some_and(|n| n["attributes"][MODEL_ELEMENT].as_array().is_some_and(|all| all.iter().any(has_openings)));
+                written.insert(id, (storey, data.len() - 1));
+            }
             let label = if id == u64::MAX { name } else { format!("{name} #{id}") };
             match storey {
                 Some(s) => add_child(&mut storey_children[s], label, path),
@@ -905,6 +932,38 @@ pub(super) fn graph(model: &Model, document: &Document, file_name: &str, stable:
         }
     }
 
+    // the openings in them, each with what it is cut in and what stands in it: a node of its own,
+    // or that of the opening element it is. (The files of a project in Git are laid over each
+    // other, element by element: there a door of a design option would leave its hole behind)
+    let holes = if opened { super::ifc_modelled::read(model).map(|modelled| modelled.holes()) } else { None };
+    let mut numbers: HashMap<u64, usize> = HashMap::new();
+    for hole in holes.into_iter().flatten() {
+        let path = |id: &u64| written.get(id).and_then(|(_, at)| data[*at]["path"].as_str()).map(str::to_string);
+        let (Some(host), Some(&(storey, _))) = (path(&hole.host), written.get(&hole.host)) else { continue };
+        let said = json!({"host": host, "fills": hole.fills.iter().filter_map(path).collect::<Vec<_>>()});
+        let exact = |v: f64| (v * 1e6).round() / 1e6 + 0.0;
+        let size = [("Width", hole.size.x), ("Depth", hole.size.y), ("Height", hole.size.z)].map(|(key, v)| (format!("bsi::ifc::prop::{key}"), exact(v)));
+        if let Some((_, at)) = hole.own.and_then(|own| written.get(&own)) {
+            data[*at]["attributes"][OPENING] = said;
+            size.into_iter().for_each(|(key, v)| data[*at]["attributes"][key] = v.into());
+            continue;
+        }
+        let number = numbers.entry(hole.host).and_modify(|n| *n += 1).or_insert(1);
+        let own = match hole.fills.first().and_then(path) {
+            Some(filler) => uuid(&format!("{host}/opening/of/{filler}")),
+            None => uuid(&format!("{host}/opening/{number}")),
+        };
+        let mut place = hole.place;
+        place.w_axis.z -= storey.map_or(0.0, |s| levels[s].elevation);
+        let mut attributes = json!({"bsi::ifc::class": class_value("IfcOpeningElement"), "bsi::ifc::prop::Name": "Opening", "openaec::derived": "opening", OPENING: said, "usd::xformop": {"transform": place.to_cols_array_2d().map(|row| row.map(exact))}});
+        size.into_iter().for_each(|(key, v)| attributes[key] = v.into());
+        data.push(json!({"path": own, "attributes": attributes}));
+        let label = format!("Opening {number} #{}", hole.host);
+        match storey {
+            Some(s) => add_child(&mut storey_children[s], label, own),
+            None => add_child(&mut building_children, label, own),
+        }
+    }
     shapes.write(&mut data, meshes);
     data.extend(images.into_nodes());
     let anchor = anchor(model);
@@ -1955,6 +2014,73 @@ mod tests {
             assert_eq!(node["attributes"][LAYER_SET_USAGE]["reference"], "top");
             assert_eq!(node["attributes"][LAYER_SET_USAGE]["direction"], "downward");
             assert!(node["attributes"].get(WALL_DEFINITION).is_none());
+        }
+
+        #[test]
+        fn a_slab_says_how_it_is_built() {
+            let mut slab = wall(1, (0.0, 0.0), (5.0, 0.0), 3.0);
+            let square = |a: f64, b: f64| vec![DVec2::new(a, a), DVec2::new(b, a), DVec2::new(b, b), DVec2::new(a, b)];
+            let form = PlanarForm::Slab { outline: square(0.0, 4.0), holes: vec![square(1.0, 2.0)], top: 3.0, bulges: vec![0.0, 0.25, 0.0, 0.0], role: bim_core::SlabRole::Roof, slope: None };
+            slab.shape = Shape::Planar(PlanarDef { form, thickness: 0.2, openings: Vec::new(), build_up: None });
+            let file = saved(&modelled_model(std::slice::from_ref(&slab)));
+            let nodes = nodes_with(&file, SLAB_DEFINITION);
+            assert_eq!(nodes.len(), 1);
+            assert_eq!(nodes[0]["attributes"][SLAB_DEFINITION], json!({"role": "roof", "unit": "m", "frame": "project", "outline": [[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0]], "bulges": [0.0, 0.25, 0.0, 0.0], "holes": [[[1.0, 1.0], [2.0, 1.0], [2.0, 2.0], [1.0, 2.0]]], "top": 3.0, "thickness": 0.2}));
+            assert_eq!(elements(&open(&file.to_string())), vec![slab]);
+        }
+
+        /// A model of these modelled elements, each a triangle of its own.
+        fn each_drawn(all: &[(&str, Element)]) -> Model {
+            let layer = Layer {
+                name: "Parts".into(),
+                positions: [0.0_f32, 0.0, 0.0, 5.0, 0.0, 0.0, 5.0, 0.0, 3.0].repeat(all.len()),
+                indices: (0..3 * all.len() as u32).collect(),
+                elements: all.iter().enumerate().map(|(k, (_, e))| (e.id.0, 3 * k as u32, 3)).collect(),
+                props: all.iter().map(|(class, e)| (e.id.0, json!({"Name": e.name, "IfcType": class, DEFINITION: serde_json::to_string(&[e]).unwrap()}).to_string())).collect(),
+                ..Layer::default()
+            };
+            Model::new(PathBuf::from("huis.ifcx"), "IFCX", vec![layer])
+        }
+
+        #[test]
+        fn an_opening_names_the_wall_it_is_in_and_the_door_that_fills_it() {
+            use bim_core::{OpeningKind, PointDef};
+            use glam::DVec3;
+            let grid = TileGrid::default();
+            let point = |id: u64, name: &str, kind, at: DVec3, size: DVec3| {
+                let mut e = Element::in_project(&grid, name, None, Shape::Point(PointDef { at, rotation: std::f64::consts::FRAC_PI_2, size, opening: Some(kind), mirrored: false, role: Default::default() }));
+                e.id = ElementId(id);
+                e
+            };
+            // a wall along y, from (2, 1); a door in it at 1.5 m, and an opening of its own over 3 m
+            let host = wall(1, (2.0, 1.0), (2.0, 6.0), 3.0);
+            let door = point(2, "Door", OpeningKind::Door, DVec3::new(2.0, 2.5, 0.0), DVec3::new(0.9, 0.05, 2.1));
+            let mut hole = point(3, "Hole", OpeningKind::Void, DVec3::new(2.0, 4.0, 1.0), DVec3::new(0.5, 0.2, 0.4));
+            hole.void = Some(Default::default());
+            let all = [("IfcWall", host), ("IfcDoor", door), ("IfcOpeningElement", hole)];
+            let model = each_drawn(&all);
+            let file = saved(&model);
+            let of = |name: &str| file["data"].as_array().unwrap().iter().find(|n| n["attributes"]["bsi::ifc::prop::Name"] == name).unwrap();
+            let openings = nodes_with(&file, OPENING);
+            assert_eq!(openings.len(), 2, "{openings:?}");
+            // that of the door is a node of its own, a block from a corner on a face of the wall
+            let node = of("Opening");
+            let attributes = &node["attributes"];
+            assert_eq!(attributes[OPENING], json!({"host": of("Wall 1")["path"], "fills": [of("Door")["path"]]}));
+            assert_eq!(attributes["bsi::ifc::class"]["code"], "IfcOpeningElement");
+            let size = |a: &Value| ["Width", "Depth", "Height"].map(|key| a[format!("bsi::ifc::prop::{key}")].as_f64().unwrap());
+            assert_eq!(size(attributes), [0.9, 0.2, 2.1]);
+            // (along the wall is up in plan; across it, to the left, is towards x zero)
+            assert_eq!(attributes["usd::xformop"]["transform"], json!([[0.0, 1.0, 0.0, 0.0], [-1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [2.1, 2.05, 0.0, 1.0]]));
+            // the opening element says it itself
+            assert_eq!(of("Hole")["attributes"][OPENING], json!({"host": of("Wall 1")["path"], "fills": []}));
+            assert_eq!(size(&of("Hole")["attributes"]), [0.5, 0.2, 0.4]);
+            // it hangs in the building, and the suite makes nothing of it: its elements are the three
+            let held = file["data"].as_array().unwrap().iter().any(|n| n["children"].as_object().is_some_and(|all| all.values().any(|path| *path == node["path"])));
+            assert!(held);
+            let back = open(&file.to_string());
+            assert_eq!(elements(&back), all.into_iter().map(|(_, e)| e).collect::<Vec<_>>());
+            assert!(back.props.is_empty() || !back.props.values().any(|p| p.contains("\"Opening\"")), "{:?}", back.props);
         }
 
         #[test]

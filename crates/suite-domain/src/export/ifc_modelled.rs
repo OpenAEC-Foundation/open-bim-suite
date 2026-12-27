@@ -9,7 +9,7 @@
 use crate::model::Model;
 use bim_core::element::PlanarForm;
 use bim_core::{Element, ElementId, Shape, TileGrid};
-use glam::{DVec2, DVec3};
+use glam::{DMat4, DVec2, DVec3};
 use std::collections::HashMap;
 
 /// The modelled elements of a model: the kernel's model of them, and which element of the model
@@ -116,6 +116,20 @@ pub(super) struct DistributionSystem {
     pub name: String,
     pub kind: &'static str,
     pub members: Vec<u64>,
+}
+
+/// What an element of the model shown is cut away for: an opening as the shared schema has it, a
+/// block of `size` (along x, through what it is cut in along y, and along z) from the zero of
+/// `place` (world).
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Hole {
+    pub host: u64,
+    /// The doors and windows in it.
+    pub fills: Vec<u64>,
+    /// The opening element that it is, where it is one: that has its own shape.
+    pub own: Option<u64>,
+    pub place: DMat4,
+    pub size: DVec3,
 }
 
 /// The modelled elements of `model`, or none when it has none.
@@ -238,6 +252,62 @@ impl Modelled {
             }
         }
         out.sort_by_key(|v| (v.host, v.filler));
+        out
+    }
+
+    /// The openings of its walls, framed walls and floors, by what they are cut in. An opening
+    /// element is told of once, with the first it is cut in, unless it is a plain block, which is
+    /// one in each. Not those of what is tilted or slopes, where they are no blocks.
+    pub fn holes(&self) -> Vec<Hole> {
+        let mut out: Vec<Hole> = Vec::new();
+        let mut told = std::collections::HashSet::new();
+        let mut hosts: Vec<(u64, &Element)> = self.model.iter().filter(|e| e.tilt.is_none()).filter_map(|e| Some((*self.shown.get(&e.id)?, e))).collect();
+        hosts.sort_by_key(|host| host.0);
+        for (host, element) in hosts {
+            // whether what is cut by `id` is said by a block of its own, by its element, or not
+            let mut said = |id: ElementId| -> Option<Option<u64>> {
+                let Some(form) = self.model.get(id).and_then(|e| e.void_form()) else { return Some(None) };
+                if told.insert(id) {
+                    return self.shown.get(&id).map(|own| Some(*own));
+                }
+                (!form.round && form.draft == 0.0).then_some(None)
+            };
+            let (start, end, base, thickness, given) = match element.shape_in_project(&self.grid) {
+                Shape::Planar(p) => {
+                    let thickness = p.total_thickness();
+                    match p.form {
+                        PlanarForm::Wall { start, end, base, .. } => (start, end, base, thickness, p.openings),
+                        PlanarForm::Slab { top, slope: None, .. } => {
+                            for id in self.model.floor_voids(element) {
+                                let Some(Shape::Point(p)) = self.model.get(id).map(|e| e.shape_in_project(&self.grid)) else { continue };
+                                let Some(own) = said(id) else { continue };
+                                let (x, y) = (DVec2::from_angle(p.rotation).extend(0.0), DVec3::Z);
+                                let z = x.cross(y);
+                                let at = p.at.truncate().extend(top - thickness) - x * p.size.x / 2.0 - z * p.size.y / 2.0;
+                                out.push(Hole { host, fills: Vec::new(), own, place: DMat4::from_cols(x.extend(0.0), y.extend(0.0), z.extend(0.0), at.extend(1.0)), size: DVec3::new(p.size.x, thickness, p.size.y) });
+                            }
+                            continue;
+                        }
+                        _ => continue,
+                    }
+                }
+                Shape::System(s) if !s.lies() => (s.start, s.end, s.base, s.member.max_element(), s.openings),
+                _ => continue,
+            };
+            let Some(along) = (end - start).try_normalize() else { continue };
+            // what stands in it, but the opening elements themselves
+            let standing: Vec<_> = self.model.hosted_openings(element).into_iter().filter(|(id, _)| !self.model.is_void(*id)).collect();
+            let cut = self.model.cutting_openings(element).into_iter().map(|(id, o)| (Some(id), o));
+            for (by, o) in given.into_iter().map(|o| (None, o)).chain(cut) {
+                let Some(own) = by.map_or(Some(None), &mut said) else { continue };
+                let within = |f: &bim_core::element::Opening| f.along > o.along - 1e-6 && f.along + f.width < o.along + o.width + 1e-6 && f.sill > o.sill - 1e-6 && f.sill + f.height < o.sill + o.height + 1e-6;
+                let mut fills: Vec<u64> = standing.iter().filter(|(_, f)| within(f)).filter_map(|(id, _)| self.shown.get(id).copied()).collect();
+                fills.sort_unstable();
+                let at = (start + along * o.along - along.perp() * thickness / 2.0).extend(base + o.sill);
+                let place = DMat4::from_cols(along.extend(0.0).extend(0.0), along.perp().extend(0.0).extend(0.0), glam::DVec4::Z, at.extend(1.0));
+                out.push(Hole { host, fills, own, place, size: DVec3::new(o.width, thickness, o.height) });
+            }
+        }
         out
     }
 
