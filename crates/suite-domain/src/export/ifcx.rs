@@ -2092,7 +2092,9 @@ mod tests {
             let held = file["data"].as_array().unwrap().iter().any(|n| n["children"].as_object().is_some_and(|all| all.values().any(|path| *path == node["path"])));
             assert!(held);
             let back = open(&file.to_string());
-            assert_eq!(elements(&back), all.into_iter().map(|(_, e)| e).collect::<Vec<_>>());
+            let mut read = elements(&back);
+            read.sort_by_key(|e| e.id.0);
+            assert_eq!(read, all.into_iter().map(|(_, e)| e).collect::<Vec<_>>());
             assert!(back.props.is_empty() || !back.props.values().any(|p| p.contains("\"Opening\"")), "{:?}", back.props);
         }
 

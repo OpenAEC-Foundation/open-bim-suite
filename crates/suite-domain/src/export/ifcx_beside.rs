@@ -304,9 +304,10 @@ fn analysis<'a>(model: &'a Model, file_name: &'a str, named: &'a dyn Fn() -> &'a
         // (among several models its numbers are those of its own file, which are not told apart)
         let elements: BTreeSet<u64> = if model.is_combined() { BTreeSet::new() } else { physical(&mut own).map(|id| *id).collect() };
         let elements: Vec<Value> = elements.into_iter().filter_map(|id| Some(json!([id, named().first(id)?]))).collect();
-        let name = own.name.clone();
+        // (`sam-json` has no place for the format it was read from)
+        let (name, format) = (own.name.clone(), own.source.format.clone());
         let held = exchange::to_wire(&SamDocument { origin: DVec3::ZERO, source: own.source.clone(), models: vec![own] });
-        json!({ "path": uuid(&format!("{file_name}/analysis/{k}")), "attributes": { "bsi::ifc::prop::Name": name, ANALYSIS: { "number": k, "zero": zero.to_array(), "elements": elements, "model": held } } })
+        json!({ "path": uuid(&format!("{file_name}/analysis/{k}")), "attributes": { "bsi::ifc::prop::Name": name, ANALYSIS: { "number": k, "zero": zero.to_array(), "elements": elements, "format": format, "model": held } } })
     })
 }
 
@@ -411,6 +412,7 @@ fn take(name: &str, mut value: Value, elements: &HashMap<Rc<str>, Vec<u64>>, pro
             let zero = super::ifcx::point(&value["zero"])?;
             let known: HashMap<u64, u64> = value["elements"].as_array()?.iter().filter_map(|of| Some((of[0].as_u64()?, *ids(of[1].as_str()?).first()?))).collect();
             let mut model = exchange::from_wire(&part(&mut value, "model")?).ok()?.models.pop()?;
+            model.source.format = part(&mut value, "format")?;
             physical(&mut model).for_each(|id| *id = known.get(&*id).copied().unwrap_or(*id));
             parts.push((value["number"].as_u64().unwrap_or(0), zero, model));
         }
@@ -467,7 +469,7 @@ pub(super) mod tests {
     }
 
     fn part(id: u64, element: u64) -> AnalysisModel {
-        let mut m = AnalysisModel::new(id, format!("Frame {id}"), SourceInfo::default());
+        let mut m = AnalysisModel::new(id, format!("Frame {id}"), SourceInfo { format: "IFC4".into(), file: "frame.ifc".into(), ..SourceInfo::default() });
         for (k, x) in [150_000.125, 150_004.5].into_iter().enumerate() {
             let origin = if k == 0 { NodeOrigin::Analytical } else { NodeOrigin::DerivedFromPhysical { element, approximate: true } };
             m.nodes.push(Node { id: sam_id(IdKind::Node, k as u64 + 1), number: (k + 1).to_string(), p: DVec3::new(x, 420_000.0625, 0.1), frame: None, support: None, origin });
