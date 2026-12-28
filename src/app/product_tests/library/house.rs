@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 use suite_library::house::*;
 use crate::app::ext::*;
-use crate::app::kinds::library::BlockEdit;
+use crate::app::kinds::library::house::BlockEdit;
 use crate::app::{App, Message};
 use bim_library::house::{Terminator};
 use bim_library::{Lang};
