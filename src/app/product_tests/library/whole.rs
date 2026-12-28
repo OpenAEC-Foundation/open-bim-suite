@@ -268,6 +268,34 @@ fn every_kind_of_type_has_a_mark_of_its_own_in_its_pane_and_typing_it_is_a_step(
 }
 
 #[test]
+fn every_kind_of_type_stands_beside_another_of_its_group_in_its_pane() {
+    use bim_library::compare::Kind;
+    let mut app = App::default();
+    let l = Language::English;
+    // (a project starts with one object of a group: a second to stand beside it)
+    let mut second = app.library.object_types[0].clone();
+    (second.id, second.names) = ("test.second".into(), bim_library::Names::same("second"));
+    app.library.object_types.push(second);
+    app.settle_modelled();
+    let each = one_of_each(&app.library);
+    for ((item, category, pick), kind) in each.into_iter().skip(1).zip(LinkKind::ALL) {
+        app.show_in_project(category);
+        let _ = app.update(pick);
+        let shows = |app: &App, words: &str| crate::app::test_ui_of(iced::Size::new(360.0, 6000.0), app.library_side(app.theme.palette(), l)).find(words).is_ok();
+        assert!(shows(&app, "Compare with"), "{category:?}");
+        let id = app.library.ids(kind)[0].clone();
+        assert_eq!(kind.path(&id), item);
+        let (other, _) = app.library.comparable(Kind::from(kind), &id, Lang::En).into_iter().next().unwrap_or_else(|| panic!("another of {category:?}"));
+        let differ = app.library.compare(Kind::from(kind), &id, &other, Lang::En).iter().filter(|r| !r.same()).count();
+        let said = format!("Differences: {differ}");
+        assert!(differ > 0 && !shows(&app, &said), "{category:?}");
+        let _ = app.update(Message::Libraries(LibrariesMessage::Beside(Some(other))));
+        assert!(shows(&app, &said), "{category:?}: {said}");
+    }
+    assert!(!app.can_undo(), "to look at two types changes nothing");
+}
+
+#[test]
 fn every_kind_of_type_has_property_sets_of_its_own_in_its_pane() {
     use suite_library::sets::{Field, SetsMessage};
     let mut app = App::default();

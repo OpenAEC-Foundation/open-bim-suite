@@ -43,7 +43,12 @@ pub impl App {
 
     /// Where the picked material is used, and the picked item beside another.
     fn compare_pane(&self, p: Palette, l: Language) -> Element<'_, Message> {
-        let Some((kind, id)) = self.compared() else { return Column::new().into() };
+        self.compare_pane_of(p, l, self.compared())
+    }
+
+    /// As [`CompareExt::compare_pane`], of an item of the project by its kind and its key.
+    fn compare_pane_of(&self, p: Palette, l: Language, item: Option<(Kind, String)>) -> Element<'_, Message> {
+        let Some((kind, id)) = item else { return Column::new().into() };
         let lang = crate::explorer_tab::lang(l);
         let mut pane = Column::new().spacing(6);
         if kind == Kind::Material {

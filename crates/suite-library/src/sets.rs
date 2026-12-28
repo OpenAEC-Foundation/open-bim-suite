@@ -9,6 +9,7 @@
 //! Above them stands the mark of the type (`bim_library::mark`), its tag in an IFC file.
 
 use crate::app::{App, Message};
+use crate::compare::CompareExt;
 use crate::theme::Palette;
 use bim_library::link::LinkKind;
 use bim_library::sets::{Property, PropertySet};
@@ -132,10 +133,11 @@ pub impl App {
         container(pane).padding(8).into()
     }
 
-    /// `pane`, the editor of a type of `kind`, with the property sets of the `picked` one of the
-    /// project under it.
+    /// `pane`, the editor of a type of `kind`, with the mark and the property sets of the
+    /// `picked` one of the project under it, and that one beside another.
     fn with_sets<'a>(&'a self, p: Palette, l: Language, kind: LinkKind, picked: Option<&str>, pane: Element<'a, Message>) -> Element<'a, Message> {
-        let item = picked.filter(|id| self.libraries.source == crate::Source::Project && self.library.ids(kind).iter().any(|have| have == id)).map(|id| kind.path(id));
-        column![pane, self.mark_pane(p, l, item.as_deref()), self.sets_pane(p, l, item)].into()
+        let id = picked.filter(|id| self.libraries.source == crate::Source::Project && self.library.ids(kind).iter().any(|have| have == id));
+        let item = id.map(|id| kind.path(id));
+        column![pane, self.mark_pane(p, l, item.as_deref()), self.sets_pane(p, l, item), self.compare_pane_of(p, l, id.map(|id| (kind.into(), id.to_string())))].into()
     }
 }
