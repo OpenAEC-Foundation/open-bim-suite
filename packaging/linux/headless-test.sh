@@ -204,17 +204,23 @@ for step in ["open", "save", "open-ifc", "save-ifc"]:
 for step in ["outside", "outside-up"]:
     if not answer(step)["isError"] or "outside the work folder" not in text(step):
         sys.exit(f"::error::viewer3d_open opened a file outside the work folder ({step}): {text(step)}")
-# saved next to the model as IFCX (the viewer's own file); an open IFCX is not replaced but
-# saved beside it
+# saved next to the model as IFCX (the viewer's own file); an open IFCX is saved into itself, and
+# no copy of it comes beside it
 def is_ifcx(path):
     try:
         return json.load(open(path, encoding="utf-8"))["header"]["ifcxVersion"].startswith("ifcx")
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return False
-for name in [f"{stem}.ifcx", f"{stem}-viewer.ifcx"]:
-    if not is_ifcx(os.path.join(folder, name)):
-        sys.exit(f"::error::viewer3d_opslaan did not write {name}")
-print(f"MCP over HTTP: {len(names)} tools viewer3d_*, opened and saved {stem}.ifcx and {stem}-viewer.ifcx "
+if not is_ifcx(os.path.join(folder, f"{stem}.ifcx")):
+    sys.exit(f"::error::viewer3d_opslaan did not write {stem}.ifcx")
+for step in ["save", "save-ifc"]:
+    saved = json.loads(text(step))["saved"]
+    if os.path.basename(saved) != f"{stem}.ifcx":
+        sys.exit(f"::error::viewer3d_opslaan ({step}) wrote {saved}, not {stem}.ifcx")
+beside = sorted(f for f in os.listdir(folder) if f.endswith(".ifcx") and f != f"{stem}.ifcx")
+if beside:
+    sys.exit(f"::error::viewer3d_opslaan left {beside} beside the open file")
+print(f"MCP over HTTP: {len(names)} tools viewer3d_*, saved {stem}.ifcx, opened it and saved into it again "
       f"in the work folder; browsers, missing secrets and paths outside refused")
 EOF
 
