@@ -18,9 +18,17 @@ pub(crate) fn test_ui(app: &App, size: iced::Size) -> iced_test::Simulator<'_, M
 #[cfg(test)]
 pub(crate) fn test_ui_of<'a>(size: iced::Size, part: Element<'a, Message>) -> iced_test::Simulator<'a, Message> {
     static CPU: std::sync::Once = std::sync::Once::new();
+    let settings = |fonts| iced::Settings { fonts, default_font: openaec_ui::fonts::BODY, ..Default::default() };
     // iced_test reads the variable for each simulator; all of them are made here
-    CPU.call_once(|| std::env::set_var("ICED_TEST_BACKEND", "tiny-skia"));
-    iced_test::Simulator::with_size(iced::Settings::default(), size, part)
+    CPU.call_once(|| {
+        std::env::set_var("ICED_TEST_BACKEND", "tiny-skia");
+        // the window's own fonts, loaded once for all: without them a text is as wide as the fonts
+        // of the computer make it, and what fits on one wraps out of sight on another
+        let fonts = [crate::INTER_REGULAR, crate::INTER_SEMIBOLD].into_iter().chain(openaec_ui::fonts::FILES.iter().copied()).map(std::borrow::Cow::Borrowed).collect();
+        let nothing: Element<'_, Message> = iced::widget::text("").into();
+        let _ = iced_test::Simulator::with_size(settings(fonts), size, nothing);
+    });
+    iced_test::Simulator::with_size(settings(Vec::new()), size, part)
 }
 
 #[test]

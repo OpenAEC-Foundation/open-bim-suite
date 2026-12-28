@@ -81,8 +81,12 @@ Cargo features say which products a build holds; binaries say which product a bu
   user. Remote control (MCP) goes to the program started last, as with two viewers today.
 - CI checks the product binaries and each feature on its own (`cargo check` for wasm32, which
   checks only the app crate again), besides the tests of the default build.
-- Releases build and ship the Studio and the MCP server only; packaging the product binaries waits
-  for question 4.
+- A release ships one program under one version number. On Windows the suite, the Viewer, the
+  Modeller, the Validator, the Collaborator and the platform each have an installer: the same
+  program in a folder of its own, started with `--product`.
+
+Two pictures (in Dutch): [how the suite is put together](overzicht-opbouw.svg) and [how a release
+is made](overzicht-releases.svg).
 
 ## Take-off and the Collaborator (2026-12-22)
 
