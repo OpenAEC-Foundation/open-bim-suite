@@ -65,6 +65,7 @@ pub mod ties;
 pub mod tile;
 pub mod electric;
 pub mod bowed;
+pub mod connector_check;
 pub mod tilt;
 
 pub use boolean::{boolean, BooleanOp};

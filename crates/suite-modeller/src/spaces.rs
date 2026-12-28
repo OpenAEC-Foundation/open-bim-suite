@@ -111,6 +111,29 @@ fn within(ring: &[DVec2]) -> DVec2 {
     }
 }
 
+impl Space {
+    /// The space as an upright section along `from`-`to` cuts it, in the coordinates of its
+    /// drawing (along the line, up): one for each stretch of the line that lies in it.
+    pub fn cut_along(&self, from: DVec2, to: DVec2) -> Vec<Space> {
+        let long = from.distance(to);
+        let Some(way) = (to - from).try_normalize() else { return Vec::new() };
+        // where the line crosses its outline
+        let mut met = vec![0.0, long];
+        for (k, a) in self.outline.iter().enumerate() {
+            let b = self.outline[(k + 1) % self.outline.len()];
+            let (off_a, off_b) = (way.perp_dot(*a - from), way.perp_dot(b - from));
+            if (off_a > 0.0) != (off_b > 0.0) {
+                met.push((*a + (b - *a) * (off_a / (off_a - off_b)) - from).dot(way));
+            }
+        }
+        met.retain(|t| *t >= 0.0 && *t <= long);
+        met.sort_by(f64::total_cmp);
+        let stretches = met.windows(2).filter(|t| t[1] - t[0] > SAME && inside(&self.outline, from + way * ((t[0] + t[1]) / 2.0)));
+        let cut = |t: &[f64]| vec![DVec2::new(t[0], self.z), DVec2::new(t[1], self.z), DVec2::new(t[1], self.z + SPACE_HEIGHT), DVec2::new(t[0], self.z + SPACE_HEIGHT)];
+        stretches.map(|t| Space { outline: cut(t), ..self.clone() }).collect()
+    }
+}
+
 /// The layer the spaces stand on in the model shown: switched off until asked for.
 pub const SPACE_LAYER: &str = "IfcSpace";
 /// Where the ids of the spaces start in the model shown: far above those of modelled elements.

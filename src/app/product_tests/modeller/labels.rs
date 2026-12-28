@@ -769,6 +769,37 @@ fn the_rule_for_rooms_of_a_drawing_set_labels_the_rooms_its_walls_close_in() {
 }
 
 #[test]
+fn the_rule_for_rooms_labels_those_a_section_cuts() {
+    use crate::document::AnnotateMode;
+    let (mut app, _) = two_rooms();
+    let section = app.document.add_section("Section A", [-1.0, 2.0], [9.0, 2.0], 5.0).unwrap();
+    let outside = app.document.add_section("Section B", [-1.0, 9.0], [9.0, 9.0], 5.0).unwrap();
+    let of_rooms = |app: &App, view: &str| app.document.view_labels(view).iter().filter(|l| l.room.is_some()).map(|l| l.last.clone()).collect::<Vec<_>>();
+    for view in [&section, &outside] {
+        assert!(app.follow_drawing_set(view, Some("architectural-section-50"), AnnotateMode::Auto));
+    }
+    assert_eq!(of_rooms(&app, &section), ["Space 1 14.44 m²", "Space 2 14.44 m²"]);
+    assert!(of_rooms(&app, &outside).is_empty(), "it cuts no room");
+    // each in the middle of its room as the section shows it: along the line, and up
+    let stands: Vec<_> = app.document.view_labels(&section).iter().filter_map(|l| l.room).collect();
+    let middle = suite_modeller::spaces::SPACE_HEIGHT / 2.0;
+    assert!(stands.iter().zip([[3.0, middle], [7.0, middle]]).all(|(a, b)| (a[0] - b[0]).abs() < 1e-6 && (a[1] - b[1]).abs() < 1e-6), "{stands:?}");
+    // a name typed in it is the room's, and the file says the label of its space
+    let at = |app: &App, name: &str| app.document.view_labels(&section).iter().position(|l| l.last.starts_with(name)).unwrap();
+    let second = at(&app, "Space 2");
+    let _ = app.update(Message::ChangeLabel(section.as_str().into(), second, crate::app::LabelChange::Value(LabelField::Name, "Kitchen".into())));
+    assert_eq!((app.spaces()[1].name.as_str(), of_rooms(&app, &section)[1].as_str()), ("Kitchen", "Kitchen 14.44 m²"));
+    let ifc = String::from_utf8(crate::export::to_bytes(app.model.as_ref().unwrap(), &app.document, "house.ifc").unwrap()).unwrap();
+    let said = ifc.lines().find(|l| l.contains("=IFCANNOTATION(") && l.contains(",'Kitchen")).expect("the label is in the file").split('=').next().unwrap().to_string();
+    assert!(ifc.lines().any(|l| l.contains("=IFCRELASSIGNSTOPRODUCT(") && l.contains(&format!("({said})"))), "it is assigned to its space");
+    // one taken off stays off
+    let first = at(&app, "Space 1");
+    let _ = app.update(Message::ChangeLabel(section.as_str().into(), first, crate::app::LabelChange::Remove));
+    app.tag_plans();
+    assert_eq!(of_rooms(&app, &section), ["Kitchen 14.44 m²"]);
+}
+
+#[test]
 fn a_text_of_a_room_stays_where_it_was_dragged_when_the_room_gets_a_name_another_has_too() {
     let (mut app, plan) = two_rooms();
     let view: Arc<str> = plan.as_str().into();

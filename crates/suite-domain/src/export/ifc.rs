@@ -289,32 +289,13 @@ fn products(model: &Model) -> Vec<Product> {
 /// The parts of the connection `product` is, each with the triangles of it that are the part's;
 /// none for what is no connection of several parts, or when its definition is not what is shown.
 fn taken_apart(model: &Model, product: &Product, modelled: &super::ifc_modelled::Modelled) -> Vec<(super::ifc_modelled::Piece, (usize, u32, u32))> {
-    // in a file it is a millimetre or so off, by the single precision of what is drawn
-    const NEAR: f64 = 0.002;
     let (Key::Element(id), &[(li, first, count)], true) = (&product.key, &product.ranges[..], product.lines.is_empty()) else { return Vec::new() };
-    let pieces = modelled.pieces(*id);
-    if pieces.iter().map(|p| p.count).sum::<u32>() != count {
-        return Vec::new();
-    }
-    let layer = &model.layers[li];
-    let mut at = first;
-    let mut out = Vec::with_capacity(pieces.len());
-    for piece in pieces {
-        let corners = layer.indices.get(at as usize..(at + piece.count) as usize).unwrap_or_default().iter().filter_map(|i| layer.positions.get(3 * *i as usize..3 * *i as usize + 3));
-        let (lo, hi) = corners.map(|p| glam::DVec3::new(p[0] as f64, p[1] as f64, p[2] as f64)).fold((glam::DVec3::INFINITY, glam::DVec3::NEG_INFINITY), |(lo, hi), p| (lo.min(p), hi.max(p)));
-        if !(hi - lo).abs_diff_eq(piece.size, NEAR) {
-            return Vec::new();
-        }
-        let count = piece.count;
-        out.push((piece, (li, at, count)));
-        at += count;
-    }
-    out
+    modelled.pieces_drawn(&model.layers[li], *id, first, count).into_iter().map(|(piece, first, count)| (piece, (li, first, count))).collect()
 }
 
 /// The name of the material with this `key` in the library of the project; the key as words for
 /// one it lacks.
-fn material_name(model: &Model, key: &str) -> String {
+pub(super) fn material_name(model: &Model, key: &str) -> String {
     let own = model.project.types.iter().map(|node| &node["attributes"]).find(|a| a[bim_library::ifcx::MATERIAL]["key"] == key).and_then(|a| a["bsi::ifc::prop::Name"].as_str());
     own.map_or_else(|| {
         let words = key.replace('-', " ");
@@ -1764,7 +1745,18 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
     for (view, label) in document.all_labels() {
         let id = match (label.room, &label.read) {
             (Some(at), _) => {
-                let Some(level) = document.plan(view).map(|p| &p.level) else { continue };
+                // (in a section the point is one of its drawing: the level is the one under it)
+                let (level, at) = match (document.plan(view), document.section(view)) {
+                    (Some(plan), _) => (&plan.level, at),
+                    (None, Some(section)) => {
+                        let [origin, u, v] = section.frame();
+                        let point: [f64; 3] = std::array::from_fn(|i| origin[i] + u[i] * at[0] + v[i] * at[1]);
+                        let under = document.levels().iter().filter(|l| l.elevation <= point[2] + 1e-6).max_by(|a, b| a.elevation.total_cmp(&b.elevation));
+                        let Some(level) = under else { continue };
+                        (&level.path, [point[0], point[1]])
+                    }
+                    _ => continue,
+                };
                 let on = |id: &u64| written.get(id).and_then(|p| levels.get(p.storey)).is_some_and(|(_, _, path)| path == level);
                 rooms.iter().find(|(id, ranges, says)| (!says || on(id)) && covers(model, ranges, at)).map(|(id, ..)| *id)
             }

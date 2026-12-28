@@ -718,6 +718,9 @@ pub(super) fn graph(model: &Model, document: &Document, file_name: &str, stable:
     // where the modelled elements are written: their storey and their node
     let mut written: HashMap<u64, (Option<usize>, usize)> = HashMap::new();
     let mut opened = false;
+    // the modelled project itself, once something of it is asked for
+    let modelled_whole = std::cell::OnceCell::new();
+    let modelled_whole = || modelled_whole.get_or_init(|| super::ifc_modelled::read(model)).as_ref();
     let mut images = ifcx_surface::Images::default();
     let mut clouds: HashMap<&str, usize> = HashMap::new();
     for (li, layer) in model.layers.iter().enumerate() {
@@ -896,6 +899,38 @@ pub(super) fn graph(model: &Model, document: &Document, file_name: &str, stable:
                 data.push(node);
                 units.insert(a.mark.clone(), unit.into());
             }
+            // and a connection is the plates, bolts and welds it is made of, as in an IFC file
+            let whole = one.is_none() && curve.is_none() && class == "IfcElementAssembly" && attributes.contains_key(MODEL_ELEMENT);
+            let pieces = if whole { modelled_whole().map(|m| m.pieces_drawn(layer, id, first, count)).unwrap_or_default() } else { Vec::new() };
+            for (k, (piece, first, count)) in pieces.into_iter().enumerate() {
+                let (points, faces, colour, colours, _) = mesh_of(layer, &layer.indices[first as usize..(first + count) as usize]);
+                let rgba = colour.unwrap_or(rgba).map(tone);
+                let part = if stable { uuid(&format!("{file_name}/element/{id}/part/{k}")) } else { uuid(&format!("{path}/part/{k}")) };
+                let mut own = Map::new();
+                own.insert("bsi::ifc::class".into(), class_value(piece.class_name()));
+                own.insert("bsi::ifc::prop::Name".into(), piece.name.clone().into());
+                own.insert("bsi::ifc::prop::PredefinedType".into(), piece.kind.into());
+                own.insert("openaec::derived".into(), "part".into());
+                if let Some([diameter, length]) = piece.bolt_size() {
+                    own.insert("bsi::ifc::prop::NominalDiameter".into(), diameter.into());
+                    own.insert("bsi::ifc::prop::NominalLength".into(), length.into());
+                }
+                for (key, value) in piece.properties() {
+                    own.insert(format!("bsi::ifc::prop::{key}"), property_value(&key, &value));
+                }
+                if let Some((class, path)) = piece.material.as_deref().and_then(|key| materials.get(super::ifc::material_name(model, key).as_str())) {
+                    own.insert("bsi::ifc::material".into(), (*class).clone());
+                    own.insert(ASSIGNED_MATERIALS.into(), json!([path]));
+                }
+                own.insert("bsi::ifc::presentation::diffuseColor".into(), json!([rgba[0], rgba[1], rgba[2]]));
+                if share {
+                    shapes.keep(data.len(), lifted(points), faces, colours);
+                } else {
+                    own.insert("usd::usdgeom::mesh".into(), meshes.keep(lifted(points), faces, colours));
+                }
+                units.insert(format!("{} {}", piece.name, k + 1), part.clone().into());
+                data.push(json!({"path": part, "attributes": own}));
+            }
             if let Some(MeshData { form, points, indices, mut colours }) = curve {
                 if colours.windows(2).all(|w| w[0] == w[1]) {
                     colours.clear();
@@ -941,7 +976,7 @@ pub(super) fn graph(model: &Model, document: &Document, file_name: &str, stable:
     // the openings in them, each with what it is cut in and what stands in it: a node of its own,
     // or that of the opening element it is. (The files of a project in Git are laid over each
     // other, element by element: there a door of a design option would leave its hole behind)
-    let holes = if opened { super::ifc_modelled::read(model).map(|modelled| modelled.holes()) } else { None };
+    let holes = if opened { modelled_whole().map(|modelled| modelled.holes()) } else { None };
     let mut numbers: HashMap<u64, usize> = HashMap::new();
     for hole in holes.into_iter().flatten() {
         let path = |id: &u64| written.get(id).and_then(|(_, at)| data[*at]["path"].as_str()).map(str::to_string);

@@ -126,6 +126,16 @@ impl Piece {
         Some(Piece { class, kind, name, material: part.material.clone(), count: mesh.indices.len() as u32, size: hi - lo, bolt })
     }
 
+    /// Its class as IFCX writes it.
+    pub fn class_name(&self) -> &'static str {
+        match self.class {
+            "IFCMECHANICALFASTENER" => "IfcMechanicalFastener",
+            "IFCFASTENER" => "IfcFastener",
+            "IFCPLATE" => "IfcPlate",
+            _ => "IfcBuildingElementPart",
+        }
+    }
+
     /// Its diameter and its length, of a bolt or an anchor.
     pub fn bolt_size(&self) -> Option<[f64; 2]> {
         self.bolt.map(|b| [b.d, b.length])
@@ -420,6 +430,30 @@ impl Modelled {
         let mut bolts = bim_core::bolt::matched(&fasteners, &self.model.bolts(element.id)).into_iter();
         let pieces: Vec<Piece> = parts.iter().filter_map(|p| Piece::of(p, if p.class == bim_core::bolt::CLASS { bolts.next().flatten() } else { None })).collect();
         if pieces.len() > 1 { pieces } else { Vec::new() }
+    }
+
+    /// [`Self::pieces`] of element `id`, drawn as `count` corners from `first` on in `layer`: each
+    /// with its own first corner and how many it has. None when its definition is not what is shown.
+    pub fn pieces_drawn(&self, layer: &crate::model::Layer, id: u64, first: u32, count: u32) -> Vec<(Piece, u32, u32)> {
+        // in a file it is a millimetre or so off, by the single precision of what is drawn
+        const NEAR: f64 = 0.002;
+        let pieces = self.pieces(id);
+        if pieces.iter().map(|p| p.count).sum::<u32>() != count {
+            return Vec::new();
+        }
+        let mut at = first;
+        let mut out = Vec::with_capacity(pieces.len());
+        for piece in pieces {
+            let corners = layer.indices.get(at as usize..(at + piece.count) as usize).unwrap_or_default().iter().filter_map(|i| layer.positions.get(3 * *i as usize..3 * *i as usize + 3));
+            let (lo, hi) = corners.map(|p| DVec3::new(p[0] as f64, p[1] as f64, p[2] as f64)).fold((DVec3::INFINITY, DVec3::NEG_INFINITY), |(lo, hi), p| (lo.min(p), hi.max(p)));
+            if !(hi - lo).abs_diff_eq(piece.size, NEAR) {
+                return Vec::new();
+            }
+            let count = piece.count;
+            out.push((piece, at, count));
+            at += count;
+        }
+        out
     }
 
     /// The driving zones that have piles, each with those: elements of the model shown.
