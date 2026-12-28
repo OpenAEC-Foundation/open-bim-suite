@@ -1,0 +1,139 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 1086" font-family="Inter, Segoe UI, sans-serif" role="img" aria-label="Opbouw van Open BIM Suite in vijf lagen">
+<defs><marker id="p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#36363E"/></marker>
+<style>.d{fill:#fff;stroke:#36363E;stroke-width:1.4}.n{fill:#FFFBEB;stroke:#D97706;stroke-width:2.4}.g{fill:#FAFAF9;stroke:#D4D4D8}.t{fill:#52525B;font-size:14px}.k{fill:#27272A;font-size:15.5px;font-weight:600}.h{fill:#27272A;font-size:18px;font-weight:700}.b{fill:#B45309;font-size:14px;font-weight:600}.l{stroke:#36363E;stroke-width:1.5;fill:none;marker-end:url(#p)}</style></defs>
+<rect width="1200" height="1086" fill="#fff"/>
+<text x="24" y="40" class="h" text-anchor="start">Open BIM Suite: hoe alles in elkaar zit</text>
+<text x="24" y="64" class="t" text-anchor="start">Eén code, één programma, 21 producten over hetzelfde open project. Oranje rand: klaar voor gebruik. De rest is nog alfa.</text>
+<rect x="24" y="84" width="1152" height="152" rx="10" class="g"/>
+<text x="44" y="114" class="h" text-anchor="start">1  Hoe je het opent</text>
+<text x="1156" y="114" class="t" text-anchor="end">dezelfde suite, een andere ingang</text>
+<rect x="44" y="128" width="208" height="90" rx="8" class="d"/>
+<text x="58" y="153" class="k" text-anchor="start">Venster</text>
+<text x="58" y="175" class="t" text-anchor="start">Windows, macOS, Linux</text>
+<rect x="268" y="128" width="208" height="90" rx="8" class="d"/>
+<text x="282" y="153" class="k" text-anchor="start">Browser</text>
+<text x="282" y="175" class="t" text-anchor="start">zonder installeren;</text>
+<text x="282" y="195" class="t" text-anchor="start">geen Validator en Docs</text>
+<rect x="492" y="128" width="208" height="90" rx="8" class="d"/>
+<text x="506" y="153" class="k" text-anchor="start">BIM-platform</text>
+<text x="506" y="175" class="t" text-anchor="start">React-pagina met de</text>
+<text x="506" y="195" class="t" text-anchor="start">viewer en een server</text>
+<rect x="716" y="128" width="208" height="90" rx="8" class="d"/>
+<text x="730" y="153" class="k" text-anchor="start">Zonder venster</text>
+<text x="730" y="175" class="t" text-anchor="start">HTTP-API voor scripts</text>
+<text x="730" y="195" class="t" text-anchor="start">en webdiensten</text>
+<rect x="940" y="128" width="208" height="90" rx="8" class="d"/>
+<text x="954" y="153" class="k" text-anchor="start">AI-agent</text>
+<text x="954" y="175" class="t" text-anchor="start">MCP-server en</text>
+<text x="954" y="195" class="t" text-anchor="start">suite-cli</text>
+<path d="M600 236V262" class="l"/>
+<rect x="24" y="264" width="1152" height="306" rx="10" class="g"/>
+<text x="44" y="294" class="h" text-anchor="start">2  Producten in het venster</text>
+<text x="1156" y="294" class="t" text-anchor="end">kiezen in één lijst in de titelbalk</text>
+<text x="44" y="322" class="b" text-anchor="start">Algemeen</text>
+<rect x="44" y="332" width="208" height="27" rx="6" class="n"/>
+<text x="56" y="351" class="k" text-anchor="start">Viewer</text>
+<rect x="44" y="365" width="208" height="27" rx="6" class="d"/>
+<text x="56" y="384" class="k" text-anchor="start">Docs</text>
+<rect x="44" y="398" width="208" height="27" rx="6" class="d"/>
+<text x="56" y="417" class="k" text-anchor="start">Library</text>
+<rect x="44" y="431" width="208" height="27" rx="6" class="d"/>
+<text x="56" y="450" class="k" text-anchor="start">PDF *</text>
+<rect x="44" y="464" width="208" height="27" rx="6" class="d"/>
+<text x="56" y="483" class="k" text-anchor="start">BIM-platform</text>
+<text x="268" y="322" class="b" text-anchor="start">BIM</text>
+<rect x="268" y="332" width="208" height="27" rx="6" class="n"/>
+<text x="280" y="351" class="k" text-anchor="start">Validator</text>
+<rect x="268" y="365" width="208" height="27" rx="6" class="n"/>
+<text x="280" y="384" class="k" text-anchor="start">Collaborator</text>
+<rect x="268" y="398" width="208" height="27" rx="6" class="n"/>
+<text x="280" y="417" class="k" text-anchor="start">IFCX</text>
+<text x="492" y="322" class="b" text-anchor="start">Ontwerp</text>
+<rect x="492" y="332" width="208" height="27" rx="6" class="d"/>
+<text x="504" y="351" class="k" text-anchor="start">Modeller</text>
+<rect x="492" y="365" width="208" height="27" rx="6" class="d"/>
+<text x="504" y="384" class="k" text-anchor="start">Pointcloud</text>
+<rect x="492" y="398" width="208" height="27" rx="6" class="d"/>
+<text x="504" y="417" class="k" text-anchor="start">GIS, infra, civiel</text>
+<text x="716" y="322" class="b" text-anchor="start">Rekenen</text>
+<rect x="716" y="332" width="208" height="27" rx="6" class="d"/>
+<text x="728" y="351" class="k" text-anchor="start">Struct</text>
+<rect x="716" y="365" width="208" height="27" rx="6" class="d"/>
+<text x="728" y="384" class="k" text-anchor="start">FEM *</text>
+<rect x="716" y="398" width="208" height="27" rx="6" class="d"/>
+<text x="728" y="417" class="k" text-anchor="start">CalcSheet *</text>
+<rect x="716" y="431" width="208" height="27" rx="6" class="d"/>
+<text x="728" y="450" class="k" text-anchor="start">Geotechniek *</text>
+<rect x="716" y="464" width="208" height="27" rx="6" class="d"/>
+<text x="728" y="483" class="k" text-anchor="start">Pile Plan *</text>
+<rect x="716" y="497" width="208" height="27" rx="6" class="d"/>
+<text x="728" y="516" class="k" text-anchor="start">Energy *</text>
+<text x="940" y="322" class="b" text-anchor="start">Aannemer</text>
+<rect x="940" y="332" width="208" height="27" rx="6" class="n"/>
+<text x="952" y="351" class="k" text-anchor="start">Take-off</text>
+<rect x="940" y="365" width="208" height="27" rx="6" class="d"/>
+<text x="952" y="384" class="k" text-anchor="start">Calc *</text>
+<rect x="940" y="398" width="208" height="27" rx="6" class="d"/>
+<text x="952" y="417" class="k" text-anchor="start">Planner *</text>
+<rect x="940" y="431" width="208" height="27" rx="6" class="d"/>
+<text x="952" y="450" class="k" text-anchor="start">Facility Mgmt</text>
+<text x="44" y="556" class="t" text-anchor="start">* de webversie van een andere OpenAEC-app in een webframe, nu alleen op Windows</text>
+<path d="M600 570V596" class="l"/>
+<rect x="24" y="598" width="1152" height="142" rx="10" class="g"/>
+<text x="44" y="628" class="h" text-anchor="start">3  Gedeelde kern van de app</text>
+<text x="1156" y="628" class="t" text-anchor="end">één project, één selectie, één ongedaan maken</text>
+<rect x="44" y="642" width="208" height="82" rx="8" class="d"/>
+<text x="58" y="667" class="k" text-anchor="start">App</text>
+<text x="58" y="689" class="t" text-anchor="start">toestand, opdrachten,</text>
+<text x="58" y="709" class="t" text-anchor="start">lint en panelen</text>
+<rect x="268" y="642" width="208" height="82" rx="8" class="d"/>
+<text x="282" y="667" class="k" text-anchor="start">3D-beeld</text>
+<text x="282" y="689" class="t" text-anchor="start">tekenen op de videokaart,</text>
+<text x="282" y="709" class="t" text-anchor="start">doorsnede, meten</text>
+<rect x="492" y="642" width="208" height="82" rx="8" class="d"/>
+<text x="506" y="667" class="k" text-anchor="start">Document</text>
+<text x="506" y="689" class="t" text-anchor="start">niveaus, weergaven,</text>
+<text x="506" y="709" class="t" text-anchor="start">bladen, exporteren</text>
+<rect x="716" y="642" width="208" height="82" rx="8" class="d"/>
+<text x="730" y="667" class="k" text-anchor="start">Validator-kern</text>
+<text x="730" y="689" class="t" text-anchor="start">regels, IDS, clashes,</text>
+<text x="730" y="709" class="t" text-anchor="start">BCF-issues</text>
+<rect x="940" y="642" width="208" height="82" rx="8" class="d"/>
+<text x="954" y="667" class="k" text-anchor="start">Bibliotheken</text>
+<text x="954" y="689" class="t" text-anchor="start">materialen, profielen,</text>
+<text x="954" y="709" class="t" text-anchor="start">opbouwen, huisstijl</text>
+<path d="M600 740V766" class="l"/>
+<rect x="24" y="768" width="1152" height="142" rx="10" class="g"/>
+<text x="44" y="798" class="h" text-anchor="start">4  Rekenkernen zonder scherm</text>
+<text x="1156" y="798" class="t" text-anchor="end">los te testen, geen venster nodig</text>
+<rect x="44" y="812" width="208" height="82" rx="8" class="d"/>
+<text x="58" y="837" class="k" text-anchor="start">BIM-kern</text>
+<text x="58" y="859" class="t" text-anchor="start">wand, vloer, balk,</text>
+<text x="58" y="879" class="t" text-anchor="start">kolom, verbinding</text>
+<rect x="268" y="812" width="208" height="82" rx="8" class="d"/>
+<text x="282" y="837" class="k" text-anchor="start">Constructie</text>
+<text x="282" y="859" class="t" text-anchor="start">rekenmodel en</text>
+<text x="282" y="879" class="t" text-anchor="start">belastingen</text>
+<rect x="492" y="812" width="208" height="82" rx="8" class="d"/>
+<text x="506" y="837" class="k" text-anchor="start">Tekenprojectie</text>
+<text x="506" y="859" class="t" text-anchor="start">snijlijnen en wat</text>
+<text x="506" y="879" class="t" text-anchor="start">erachter ligt</text>
+<rect x="716" y="812" width="208" height="82" rx="8" class="d"/>
+<text x="730" y="837" class="k" text-anchor="start">GIS en civiel</text>
+<text x="730" y="859" class="t" text-anchor="start">RD-stelsel, kaarten,</text>
+<text x="730" y="879" class="t" text-anchor="start">terrein</text>
+<rect x="940" y="812" width="208" height="82" rx="8" class="d"/>
+<text x="954" y="837" class="k" text-anchor="start">Documenten</text>
+<text x="954" y="859" class="t" text-anchor="start">status en versies in</text>
+<text x="954" y="879" class="t" text-anchor="start">de projectmap</text>
+<path d="M600 936V912" class="l"/>
+<rect x="24" y="938" width="1152" height="128" rx="10" class="g"/>
+<text x="44" y="968" class="h" text-anchor="start">5  Bestanden lezen</text>
+<text x="1156" y="968" class="t" text-anchor="end">elk formaat wordt hetzelfde model</text>
+<rect x="44" y="982" width="544" height="66" rx="8" class="d"/>
+<text x="58" y="1007" class="k" text-anchor="start">Eigen formaten, in de suite zelf</text>
+<text x="58" y="1029" class="t" text-anchor="start">IFCX (het projectbestand) en IFC</text>
+<rect x="612" y="982" width="544" height="66" rx="8" class="d"/>
+<text x="626" y="1007" class="k" text-anchor="start">Lezers in eigen repo's</text>
+<text x="626" y="1029" class="t" text-anchor="start">Revit, SketchUp, Rhino, Tekla, DWG, puntenwolken en meer</text>
+</svg>
