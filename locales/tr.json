@@ -4515,6 +4515,9 @@
     "No type of the library can carry this": "Kütüphanedeki hiçbir tür bunu karşılamıyor",
     "Drawn on a floor plan as": "Kat planında gösterimi",
     "Its own shape": "Kendi biçimi",
-    "Joins the selected members with all they meet, and walls, floors and roofs with all they stand into": "Seçili çubukları karşılaştıkları her şeyle, duvarları, döşemeleri ve çatıları içine girdikleri her şeyle birleştirir"
+    "Joins the selected members with all they meet, and walls, floors and roofs with all they stand into": "Seçili çubukları karşılaştıkları her şeyle, duvarları, döşemeleri ve çatıları içine girdikleri her şeyle birleştirir",
+    "Letterhead": "Antetli kâğıt",
+    "Remove letterhead": "Antetli kâğıdı kaldır",
+    "The pages of a report are printed on the letterhead of the office.": "Bir raporun sayfaları büronun antetli kâğıdına basılır."
   }
 }

@@ -1414,6 +1414,7 @@ pub enum HouseMessage {
     /// The bytes of the picture picked; none: nothing was picked.
     LogoRead(Option<Vec<u8>>),
     RemoveLogo,
+    RemoveLetterhead,
     /// Pick a `brand.yaml` of the OpenAEC Blueprint to take the name, the colours and the
     /// typefaces from.
     OpenBrand,

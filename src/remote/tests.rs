@@ -160,6 +160,16 @@ fn a_command_gives_the_project_the_house_style_of_an_office_from_its_folder() {
     let told = run(&mut app, "collab_house", json!({ "brand": dir.join("office/brand.yaml").to_string_lossy() })).unwrap();
     assert_eq!(told["project_style"]["logo"], true, "{told}");
     assert_eq!(app.house.colour("primary"), Some([0x40, 0x12, 0x4a]));
+    // so is the letterhead it names for its reports, and one outside the folder is not
+    let paper = |name: &str| format!("{}stationery:\n  content:\n    source: \"{name}\"\n", brand("logo.png"));
+    std::fs::write(dir.join("office/paper.pdf"), b"%PDF-1.4").unwrap();
+    std::fs::write(dir.join("paper.pdf"), b"%PDF-1.4").unwrap();
+    std::fs::write(dir.join("office/brand.yaml"), paper("../paper.pdf")).unwrap();
+    let told = run(&mut app, "collab_house", json!({ "brand": folder })).unwrap();
+    assert_eq!(told["project_style"]["letterhead"], false, "{told}");
+    std::fs::write(dir.join("office/brand.yaml"), paper("paper.pdf")).unwrap();
+    let told = run(&mut app, "collab_house", json!({ "brand": folder })).unwrap();
+    assert_eq!(told["project_style"]["letterhead"], true, "{told}");
     // what is refused with it leaves the style as it was
     let was = app.house.clone();
     std::fs::write(dir.join("office/brand.yaml"), brand("logo.png").replace("An Office", "Another")).unwrap();

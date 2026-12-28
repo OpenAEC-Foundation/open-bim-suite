@@ -4515,6 +4515,9 @@
     "No type of the library can carry this": "Nessun tipo della libreria è sufficiente",
     "Drawn on a floor plan as": "Rappresentato in pianta come",
     "Its own shape": "La propria forma",
-    "Joins the selected members with all they meet, and walls, floors and roofs with all they stand into": "Unisce le aste selezionate a tutto ciò che incontrano, e muri, solai e tetti a tutto ciò in cui penetrano"
+    "Joins the selected members with all they meet, and walls, floors and roofs with all they stand into": "Unisce le aste selezionate a tutto ciò che incontrano, e muri, solai e tetti a tutto ciò in cui penetrano",
+    "Letterhead": "Carta intestata",
+    "Remove letterhead": "Rimuovi carta intestata",
+    "The pages of a report are printed on the letterhead of the office.": "Le pagine di un rapporto sono stampate sulla carta intestata dello studio."
   }
 }

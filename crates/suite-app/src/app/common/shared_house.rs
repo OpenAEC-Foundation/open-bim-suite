@@ -68,6 +68,23 @@ pub fn with_logo(yaml: String, path: &Path) -> String {
     }
 }
 
+/// `yaml` of file `path` with the letterhead it names in it, as a data URI; without one in the same
+/// folder or under it (a PDF of at most 4 MB) as it is.
+pub fn with_letterhead(yaml: String, path: &Path) -> String {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let read = || {
+        let (name, _) = bim_library::house::letterhead_named(&yaml).filter(|(name, _)| beside(name))?;
+        let file = path.parent()?.join(name);
+        let small = file.metadata().is_ok_and(|about| about.is_file() && about.len() <= 4 << 20);
+        let bytes = small.then(|| std::fs::read(file).ok()).flatten().filter(|bytes| bytes.starts_with(b"%PDF"))?;
+        Some(format!("data:application/pdf;base64,{}", STANDARD.encode(bytes)))
+    };
+    match read() {
+        Some(pdf) => bim_library::house::with_letterhead(&yaml, &pdf),
+        None => yaml,
+    }
+}
+
 /// Whether `name` is of a file in the folder itself or under it.
 fn beside(name: &str) -> bool {
     use std::path::Component;
@@ -75,7 +92,8 @@ fn beside(name: &str) -> bool {
 }
 
 /// The house style of folder `dir`. An office the suite keeps a style of (`kept`) has that one
-/// whole, with the title block and the pens it was given here; any other starts from the suite's.
+/// whole, with the title block and the pens it was given here, on the letterhead of the folder where
+/// it has none; any other starts from the suite's.
 pub fn style_in(dir: &Path, kept: &[HouseStyle]) -> Result<HouseStyle, String> {
     let file = dir.join("brand.yaml");
     let bad = |why: String| format!("{}: {why}", file.display());
@@ -89,12 +107,17 @@ pub fn style_in(dir: &Path, kept: &[HouseStyle]) -> Result<HouseStyle, String> {
     let slug = |text: &str| text.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|part| !part.is_empty()).collect::<Vec<_>>().join("-");
     let key = value("brand", "slug").map(|s| slug(&s)).filter(|s| !s.is_empty()).unwrap_or_else(|| slug(&name));
     if let Some(own) = kept.iter().find(|s| key == s.key || key.starts_with(&format!("{}-", s.key))) {
-        return Ok(own.clone());
+        let mut own = own.clone();
+        if own.letterhead.is_none() {
+            let mut read = HouseStyle::starter();
+            own.letterhead = read.take_brand(&with_letterhead(text, &file)).ok().and(read.letterhead);
+        }
+        return Ok(own);
     }
     let inside = value("logos", "main").is_none_or(|logo| beside(&logo));
     let mut style = HouseStyle::starter();
     let known = value("brand", "slug").is_some();
-    style.take_brand(&if inside { with_logo(text, &file) } else { text }).map_err(|why| bad(why.to_string()))?;
+    style.take_brand(&with_letterhead(if inside { with_logo(text, &file) } else { text }, &file)).map_err(|why| bad(why.to_string()))?;
     if !known && !key.is_empty() {
         style.key = key;
     }

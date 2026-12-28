@@ -4515,6 +4515,9 @@
     "No type of the library can carry this": "A könyvtár egyik típusa sem elegendő",
     "Drawn on a floor plan as": "Megjelenítés az alaprajzon",
     "Its own shape": "Saját alakja",
-    "Joins the selected members with all they meet, and walls, floors and roofs with all they stand into": "A kijelölt rudakat összekapcsolja mindennel, amivel találkoznak, a falakat, födémeket és tetőket pedig mindennel, amibe belenyúlnak"
+    "Joins the selected members with all they meet, and walls, floors and roofs with all they stand into": "A kijelölt rudakat összekapcsolja mindennel, amivel találkoznak, a falakat, födémeket és tetőket pedig mindennel, amibe belenyúlnak",
+    "Letterhead": "Fejléces papír",
+    "Remove letterhead": "Fejléces papír eltávolítása",
+    "The pages of a report are printed on the letterhead of the office.": "A jelentés oldalai az iroda fejléces papírjára kerülnek."
   }
 }

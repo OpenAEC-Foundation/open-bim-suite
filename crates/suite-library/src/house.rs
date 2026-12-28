@@ -174,7 +174,7 @@ fn mm(v: f64) -> String {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use crate::app::common::shared_house::with_logo;
+pub use crate::app::common::shared_house::{with_letterhead, with_logo};
 
 #[easy_ext::ext(HouseExt)]
 pub impl App {
@@ -188,9 +188,9 @@ pub impl App {
                     |dialog| async move {
                         let file = dialog.pick_file().await?;
                         let text = String::from_utf8(file.read().await).map_err(|why| why.to_string());
-                        // the logo beside it comes along
+                        // the logo and the letterhead beside it come along
                         #[cfg(not(target_arch = "wasm32"))]
-                        let text = text.map(|text| with_logo(text, file.path()));
+                        let text = text.map(|text| with_letterhead(with_logo(text, file.path()), file.path()));
                         Some(text)
                     },
                     |read| Message::House(HouseMessage::BrandRead(read)),
@@ -374,6 +374,7 @@ pub impl App {
                 Err(why) => self.house_view.refused = Some(why),
             },
             HouseMessage::RemoveLogo => self.house.logo = None,
+            HouseMessage::RemoveLetterhead => self.house.letterhead = None,
             HouseMessage::BrandRead(read) => {
                 let taken = match read {
                     None => return,
@@ -550,6 +551,12 @@ pub impl App {
         let pick = pick_list(standards, now, |s: Standard| HouseMessage::HatchStandard(s.0)).text_size(12).padding([2, 6]).width(Fill);
         fields = fields.push(caption(l.text("Arceringen", "Hatches")));
         fields = fields.push(row![text(hatch_name).size(12).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph).width(Length::FillPortion(2)), container(a11y::named(pick, Aria::ComboBox, hatch_name)).width(Length::FillPortion(3))].spacing(8).align_y(Center));
+        // the paper of the reports comes with the brand of the office
+        if style.letterhead.is_some() {
+            fields = fields.push(caption(l.text("Briefpapier", "Letterhead")));
+            fields = fields.push(text(l.text("De bladzijden van een rapport komen op het briefpapier van het bedrijf.", "The pages of a report are printed on the letterhead of the office.")).size(11).color(p.text_muted).wrapping(Wrapping::Word));
+            fields = fields.push(row![act(l.text("Briefpapier weghalen", "Remove letterhead"), HouseMessage::RemoveLetterhead), Space::new().width(Fill)]);
+        }
         fields = fields.push(caption(l.text("Titelblok", "Title block")));
         let mut logo = row![act(l.text("Logo kiezen…", "Choose logo…"), HouseMessage::OpenLogo)].spacing(4);
         if style.logo.is_some() {

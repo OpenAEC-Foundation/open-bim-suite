@@ -4515,6 +4515,9 @@
     "No type of the library can carry this": "Nenhum tipo da biblioteca é suficiente",
     "Drawn on a floor plan as": "Representado em planta como",
     "Its own shape": "A sua própria forma",
-    "Joins the selected members with all they meet, and walls, floors and roofs with all they stand into": "Une as barras selecionadas a tudo o que encontram, e paredes, lajes e telhados a tudo aquilo em que penetram"
+    "Joins the selected members with all they meet, and walls, floors and roofs with all they stand into": "Une as barras selecionadas a tudo o que encontram, e paredes, lajes e telhados a tudo aquilo em que penetram",
+    "Letterhead": "Papel timbrado",
+    "Remove letterhead": "Remover papel timbrado",
+    "The pages of a report are printed on the letterhead of the office.": "As páginas de um relatório são impressas no papel timbrado do escritório."
   }
 }

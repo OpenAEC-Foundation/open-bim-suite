@@ -22,6 +22,7 @@ pub mod ifcx_sheets;
 pub mod ifcx_sets;
 pub mod pdf;
 mod pdf_font;
+mod letterhead;
 pub mod report;
 pub mod source;
 pub mod svg;

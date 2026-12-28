@@ -4515,6 +4515,9 @@
     "No type of the library can carry this": "Ingen typ i biblioteket räcker till",
     "Drawn on a floor plan as": "Ritas i plan som",
     "Its own shape": "Egen form",
-    "Joins the selected members with all they meet, and walls, floors and roofs with all they stand into": "Förenar valda stänger med allt de möter, och väggar, bjälklag och tak med allt de går in i"
+    "Joins the selected members with all they meet, and walls, floors and roofs with all they stand into": "Förenar valda stänger med allt de möter, och väggar, bjälklag och tak med allt de går in i",
+    "Letterhead": "Brevpapper",
+    "Remove letterhead": "Ta bort brevpapper",
+    "The pages of a report are printed on the letterhead of the office.": "Sidorna i en rapport trycks på kontorets brevpapper."
   }
 }

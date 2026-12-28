@@ -24,6 +24,7 @@ pub impl App {
         // (a logo elsewhere on the disk is not read: only the folder was named)
         let beside = bim_library::house::brand_value(&text, "logos", "main").is_none_or(|name| std::path::Path::new(&name).components().all(|c| matches!(c, std::path::Component::Normal(_) | std::path::Component::CurDir)));
         let text = if beside { suite_library::house::with_logo(text, &file) } else { text };
+        let text = suite_library::house::with_letterhead(text, &file);
         let _ = self.update(Message::House(crate::app::kinds::library::house::HouseMessage::BrandRead(Some(Ok(text)))));
         match self.house_view.refused.take() {
             Some(why) => Err(format!("{}: {why}", file.display())),

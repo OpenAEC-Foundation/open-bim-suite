@@ -977,7 +977,7 @@ pub impl App {
                 let taken = self.take_brand_file(a["brand"].as_str().unwrap_or_default())?;
                 let mut out = self.collab_command(cmd, a)?;
                 out["taken"] = json!(taken);
-                out["project_style"] = json!({ "company": self.house.company.name, "colours": self.house.colours.len(), "logo": self.house.logo.is_some(), "fonts": [self.house.fonts.heading, self.house.fonts.text] });
+                out["project_style"] = json!({ "company": self.house.company.name, "colours": self.house.colours.len(), "logo": self.house.logo.is_some(), "letterhead": self.house.letterhead.is_some(), "fonts": [self.house.fonts.heading, self.house.fonts.text] });
                 Ok(out)
             }
             #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]

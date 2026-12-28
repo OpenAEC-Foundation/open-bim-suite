@@ -89,6 +89,8 @@ pub struct Style {
     pub muted: Option<[u8; 3]>,
     /// The typefaces of running text and of headings.
     pub fonts: [String; 2],
+    /// The paper its pages after the cover are printed on.
+    pub letterhead: Option<bim_library::house::Letterhead>,
 }
 
 /// A colour as a PDF writes it.
@@ -133,6 +135,7 @@ impl House {
             text: colour("text"),
             muted: colour("muted"),
             fonts: [font(&style.fonts.text, &own.fonts.text), font(&style.fonts.heading, &own.fonts.heading)],
+            letterhead: style.letterhead.clone(),
         };
         house
     }
@@ -250,9 +253,20 @@ fn code(c: char) -> u8 {
     (32..=255u8).find(|&b| win_ansi_char(b) == c).unwrap_or(b'?')
 }
 
+/// The room of a page for what the report says: from the left, from the top, up to the foot, and
+/// how wide.
+#[derive(Clone, Copy)]
+struct Area {
+    left: f64,
+    top: f64,
+    bottom: f64,
+    width: f64,
+}
+
 /// The pages as they are laid out, and the pictures they show (by their place in `pictures`).
 struct Pages {
     look: Rc<Look>,
+    area: Area,
     done: Vec<String>,
     page: String,
     /// Where the next line goes: points down from the top of the page.
@@ -263,7 +277,7 @@ struct Pages {
 impl Pages {
     /// Room for `height` points more, on this page or the next; true when a page was begun.
     fn room(&mut self, height: f64) -> bool {
-        if self.y + height > PAGE.1 - BOTTOM && self.y > TOP + 1.0 {
+        if self.y + height > PAGE.1 - self.area.bottom && self.y > self.area.top + 1.0 {
             self.next();
             return true;
         }
@@ -272,7 +286,7 @@ impl Pages {
 
     fn next(&mut self) {
         self.done.push(std::mem::take(&mut self.page));
-        self.y = TOP;
+        self.y = self.area.top;
     }
 
     fn text_at(&mut self, x: f64, baseline: f64, size: f64, bold: bool, gray: &str, text: &str) {
@@ -302,7 +316,7 @@ impl Pages {
     fn lines(&mut self, lines: &[String], size: f64, bold: bool, gray: &str) {
         for line in lines {
             self.room(size * 1.4);
-            self.text(LEFT, size, bold, gray, line);
+            self.text(self.area.left, size, bold, gray, line);
             self.y += size * 1.4;
         }
     }
@@ -315,11 +329,12 @@ fn table(p: &mut Pages, widths: &[f64], headings: &[String], rows: &[Row]) {
     const PAD: f64 = 4.0;
     const MARK: f64 = 5.0;
     let look = p.look.clone();
+    let Area { left, width, .. } = p.area;
     let total: f64 = widths.iter().sum::<f64>().max(1e-9);
-    let cols: Vec<f64> = widths.iter().map(|w| w / total * (WIDTH - MARK)).collect();
+    let cols: Vec<f64> = widths.iter().map(|w| w / total * (width - MARK)).collect();
     let xs: Vec<f64> = cols
         .iter()
-        .scan(LEFT + MARK, |x, w| {
+        .scan(left + MARK, |x, w| {
             let at = *x;
             *x += w;
             Some(at)
@@ -329,7 +344,7 @@ fn table(p: &mut Pages, widths: &[f64], headings: &[String], rows: &[Row]) {
     let head = cells(headings, true);
     let head_height = head.iter().map(Vec::len).max().unwrap_or(1) as f64 * LINE + 2.0 * PAD;
     let draw_head = |p: &mut Pages| {
-        p.fill(LEFT, head_height, WIDTH, &look.head);
+        p.fill(left, head_height, width, &look.head);
         let top = p.y;
         for (k, lines) in head.iter().enumerate() {
             p.y = top + PAD;
@@ -349,10 +364,10 @@ fn table(p: &mut Pages, widths: &[f64], headings: &[String], rows: &[Row]) {
             draw_head(p);
         }
         if n % 2 == 1 {
-            p.fill(LEFT, height, WIDTH, "0.965 0.968 0.972");
+            p.fill(left, height, width, "0.965 0.968 0.972");
         }
         if let Some(mark) = row.mark {
-            p.fill(LEFT, height, MARK - 1.5, mark.rgb());
+            p.fill(left, height, MARK - 1.5, mark.rgb());
         }
         let top = p.y;
         for (k, lines) in wrapped.iter().enumerate() {
@@ -489,22 +504,29 @@ pub fn report_pdf(house: &House, cover_page: &Cover, title: &str, date: &str, bl
     let logo = logo(house);
     let look = Rc::new(Look::of(house));
     let (ink, muted) = (look.ink.as_str(), look.muted.as_str());
-    let mut p = Pages { look: look.clone(), done: Vec::new(), page: String::new(), y: TOP, pictures: Vec::new() };
+    let paper = house.style.letterhead.as_ref().and_then(super::letterhead::Paper::of);
+    // (the letterhead says where its text goes)
+    let area = match &paper {
+        Some(paper) => Area { left: paper.frame[0], top: paper.frame[1], bottom: PAGE.1 - paper.frame[1] - paper.frame[3], width: paper.frame[2] },
+        None => Area { left: LEFT, top: TOP, bottom: BOTTOM, width: WIDTH },
+    };
+    let Area { left, width, .. } = area;
+    let mut p = Pages { look: look.clone(), area, done: Vec::new(), page: String::new(), y: TOP, pictures: Vec::new() };
     let ratio = logo.as_ref().map(|l| f64::from(l.0) / f64::from(l.1.max(1)));
     let accent = look.accent.as_str();
     let first = cover(&mut p, cover_page, ratio);
     p.done.push(first);
-    p.y = TOP;
+    p.y = p.area.top;
     for block in blocks {
         match block {
             Block::Heading(text) => {
                 p.y += 8.0;
                 p.room(16.0 * 1.4 + 50.0);
                 let top = p.y;
-                p.fill(LEFT, 13.0, 4.0, accent);
+                p.fill(left, 13.0, 4.0, accent);
                 p.y = top - 1.0;
-                for line in look.wrap(text, 15.0, true, WIDTH - 12.0) {
-                    p.text(LEFT + 11.0, 15.0, true, ink, &line);
+                for line in look.wrap(text, 15.0, true, width - 12.0) {
+                    p.text(left + 11.0, 15.0, true, ink, &line);
                     p.y += 15.0 * 1.4;
                 }
                 p.y += 4.0;
@@ -512,24 +534,24 @@ pub fn report_pdf(house: &House, cover_page: &Cover, title: &str, date: &str, bl
             Block::Subheading(text) => {
                 p.y += 6.0;
                 p.room(11.0 * 1.4 + 40.0);
-                p.lines(&look.wrap(text, 11.0, true, WIDTH), 11.0, true, ink);
+                p.lines(&look.wrap(text, 11.0, true, width), 11.0, true, ink);
                 p.y += 2.0;
             }
             Block::Text(text) => {
-                p.lines(&look.wrap(text, 9.5, false, WIDTH), 9.5, false, ink);
+                p.lines(&look.wrap(text, 9.5, false, width), 9.5, false, ink);
                 p.y += 4.0;
             }
             Block::Note(text) => {
-                p.lines(&look.wrap(text, 8.5, false, WIDTH), 8.5, false, muted);
+                p.lines(&look.wrap(text, 8.5, false, width), 8.5, false, muted);
                 p.y += 3.0;
             }
             Block::Counts(tiles) => {
                 let n = tiles.len().max(1) as f64;
-                let w = (WIDTH - 8.0 * (n - 1.0)) / n;
+                let w = (width - 8.0 * (n - 1.0)) / n;
                 p.room(50.0);
                 let top = p.y;
                 for (k, (number, what, mark)) in tiles.iter().enumerate() {
-                    let x = LEFT + k as f64 * (w + 8.0);
+                    let x = left + k as f64 * (w + 8.0);
                     p.y = top;
                     p.fill(x, 46.0, w, "0.955 0.958 0.962");
                     p.fill(x, 46.0, 3.0, mark.rgb());
@@ -542,18 +564,18 @@ pub fn report_pdf(house: &House, cover_page: &Cover, title: &str, date: &str, bl
             }
             Block::Picture { picture, caption, max_height } => {
                 let ratio = f64::from(picture.height.max(1)) / f64::from(picture.width.max(1));
-                let (w, h) = if WIDTH * ratio <= *max_height { (WIDTH, WIDTH * ratio) } else { (max_height / ratio, *max_height) };
+                let (w, h) = if width * ratio <= *max_height { (width, width * ratio) } else { (max_height / ratio, *max_height) };
                 p.room(h + 20.0);
-                p.picture(picture, LEFT, w, h);
+                p.picture(picture, left, w, h);
                 p.y += h + 3.0;
                 if !caption.is_empty() {
-                    p.lines(&look.wrap(caption, 8.0, false, WIDTH), 8.0, false, muted);
+                    p.lines(&look.wrap(caption, 8.0, false, width), 8.0, false, muted);
                 }
                 p.y += 6.0;
             }
             Block::Table { widths, headings, rows } => table(&mut p, widths, headings, rows),
             Block::PageBreak => {
-                if p.y > TOP + 1.0 {
+                if p.y > p.area.top + 1.0 {
                     p.next();
                 }
             }
@@ -572,22 +594,28 @@ pub fn report_pdf(house: &House, cover_page: &Cover, title: &str, date: &str, bl
         .enumerate()
         .map(|(k, body)| {
             let mut s = String::new();
-            if k > 0 {
+            if k > 0 && paper.is_some() {
+                let _ = writeln!(s, "q /{} Do Q", super::letterhead::NAME);
+            } else if k > 0 {
                 let top = PAGE.1 - 40.0;
                 let wide = ratio.map_or(0.0, |r| 16.0 * r.clamp(0.25, 4.0));
                 if logo.is_some() {
-                    let _ = writeln!(s, "q {} 0 0 16 {} {} cm /Logo Do Q", num_to(wide, 2), num_to(LEFT, 2), num_to(top - 3.0, 2));
+                    let _ = writeln!(s, "q {} 0 0 16 {} {} cm /Logo Do Q", num_to(wide, 2), num_to(left, 2), num_to(top - 3.0, 2));
                 }
-                let x = LEFT + if logo.is_some() { wide + 6.0 } else { 0.0 };
+                let x = left + if logo.is_some() { wide + 6.0 } else { 0.0 };
                 let _ = writeln!(s, "BT {ink} rg /F2 9 Tf {} {} Td {} Tj ET", num_to(x, 2), num_to(top + 2.0, 2), literal(title));
-                let _ = writeln!(s, "BT {muted} rg /F1 8 Tf {} {} Td {} Tj ET", num_to(PAGE.0 - LEFT - look.measure(date, 8.0, false), 2), num_to(top + 2.0, 2), literal(date));
-                let _ = writeln!(s, "{accent} rg {} {} {} 1.5 re f", num_to(LEFT, 2), num_to(top - 9.0, 2), num_to(WIDTH, 2));
+                let _ = writeln!(s, "BT {muted} rg /F1 8 Tf {} {} Td {} Tj ET", num_to(PAGE.0 - left - look.measure(date, 8.0, false), 2), num_to(top + 2.0, 2), literal(date));
+                let _ = writeln!(s, "{accent} rg {} {} {} 1.5 re f", num_to(left, 2), num_to(top - 9.0, 2), num_to(width, 2));
             }
             s.push_str(body);
+            // (the cover has the margins of the suite, whatever the letterhead asks)
+            let (left, right) = if k == 0 { (LEFT, PAGE.0 - LEFT) } else { (left, left + width) };
             let foot = format!("{} / {count}", k + 1);
-            let _ = writeln!(s, "BT {muted} rg /F1 8 Tf {} 30 Td {} Tj ET", num_to(PAGE.0 - LEFT - look.measure(&foot, 8.0, false), 2), literal(&foot));
+            let _ = writeln!(s, "BT {muted} rg /F1 8 Tf {} 30 Td {} Tj ET", num_to(right - look.measure(&foot, 8.0, false), 2), literal(&foot));
             if k > 0 {
-                let _ = writeln!(s, "BT {muted} rg /F1 8 Tf {} 30 Td {} Tj ET", num_to(LEFT, 2), literal(&look.company));
+                // the letterhead has the office's name; what the report is stands here then
+                let said = if paper.is_some() { format!("{title} · {date}") } else { look.company.clone() };
+                let _ = writeln!(s, "BT {muted} rg /F1 8 Tf {} 30 Td {} Tj ET", num_to(left, 2), literal(&said));
             }
             s
         })
@@ -656,7 +684,10 @@ pub fn report_pdf(house: &House, cover_page: &Cover, title: &str, date: &str, bl
     }
     let _ = write!(tail, "trailer\n<< /Size {} /Root 1 0 R /Info 9 0 R >>\nstartxref\n{xref}\n%%EOF\n", objects.len() + 1);
     out.extend_from_slice(tail.as_bytes());
-    out
+    match paper {
+        Some(paper) => paper.under(out, PAGE),
+        None => out,
+    }
 }
 
 #[cfg(test)]
@@ -760,6 +791,46 @@ mod tests {
         // an office with a primary colour alone has its lines in that
         style.colours.iter_mut().find(|c| c.key == "accent").unwrap().rgb = HouseStyle::starter().colour("accent").unwrap();
         assert_eq!(House::default().in_style(&style).accent, "#40124A");
+    }
+
+    #[test]
+    fn a_report_is_printed_on_the_letterhead_of_the_house_style() {
+        use bim_library::house::HouseStyle;
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        use lopdf::{dictionary, Document, Object, Stream};
+        // a letterhead of two pages, of which the first is meant, its size named by the pages above it
+        let mut file = Document::with_version("1.5");
+        let pages = file.new_object_id();
+        let page = |file: &mut Document, drawn: &str| {
+            let contents = file.add_object(Stream::new(dictionary! {}, drawn.as_bytes().to_vec()));
+            Object::Reference(file.add_object(dictionary! { "Type" => "Page", "Parent" => pages, "Contents" => contents }))
+        };
+        let kids = vec![page(&mut file, "1 0 0 rg 10 20 30 40 re f"), page(&mut file, "0 1 0 rg 1 2 3 4 re f")];
+        let size: Vec<Object> = vec![0.into(), 0.into(), 595.into(), 842.into()];
+        file.objects.insert(pages, Object::Dictionary(dictionary! { "Type" => "Pages", "Kids" => kids, "Count" => 2, "MediaBox" => size }));
+        let catalog = file.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages });
+        file.trailer.set("Root", catalog);
+        let mut bytes = Vec::new();
+        file.save_to(&mut bytes).unwrap();
+        let mut style = HouseStyle::starter();
+        style.letterhead = Some(bim_library::house::Letterhead { pdf: format!("data:application/pdf;base64,{}", STANDARD.encode(&bytes)), frame: [90.0, 40.0, 400.0, 700.0] });
+        let blocks: Vec<Block> = (0..120).map(|k| Block::Text(format!("Line {k}"))).collect();
+        let front = Cover { title: "A report".into(), subtitle: String::new(), facts: Vec::new(), picture: None };
+        let made = |style: &HouseStyle| Document::load_mem(&report_pdf(&House::default().in_style(style), &front, "A report", "1 May", &blocks)).unwrap();
+        let report = made(&style);
+        let said: Vec<String> = report.page_iter().map(|page| String::from_utf8_lossy(&report.get_page_content(page)).into_owned()).collect();
+        assert!(said.len() > 2);
+        // under every page but the cover, and in place of the suite's own head
+        assert_eq!(said.iter().map(|s| s.contains("/Letterhead Do")).collect::<Vec<_>>(), (0..said.len()).map(|k| k > 0).collect::<Vec<_>>());
+        assert!(!said[1].contains("/Logo Do") && said[1].contains(" 90 "), "{}", said[1]);
+        // the first page of the letterhead is in the file once, the second is not
+        let drawn: Vec<String> = report.objects.values().filter_map(|o| o.as_stream().ok()).filter_map(|s| s.decompressed_content().ok().or_else(|| Some(s.content.clone()))).map(|b| String::from_utf8_lossy(&b).into_owned()).collect();
+        assert_eq!((drawn.iter().filter(|s| s.contains("10 20 30 40 re")).count(), drawn.iter().filter(|s| s.contains("1 2 3 4 re")).count()), (1, 0));
+        // one that does not read leaves the report as the suite makes it
+        style.letterhead = Some(bim_library::house::Letterhead { pdf: "data:application/pdf;base64,AAAA".into(), frame: [90.0, 40.0, 400.0, 700.0] });
+        let plain = made(&style);
+        let second = plain.page_iter().nth(1).unwrap();
+        assert!(String::from_utf8_lossy(&plain.get_page_content(second)).contains("/Logo Do"));
     }
 
     #[test]

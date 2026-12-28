@@ -4515,6 +4515,9 @@
     "No type of the library can carry this": "Żaden typ z biblioteki nie wystarcza",
     "Drawn on a floor plan as": "Przedstawiany na rzucie jako",
     "Its own shape": "Własny kształt",
-    "Joins the selected members with all they meet, and walls, floors and roofs with all they stand into": "Łączy wybrane pręty ze wszystkim, co napotkają, a ściany, stropy i dachy ze wszystkim, w co wchodzą"
+    "Joins the selected members with all they meet, and walls, floors and roofs with all they stand into": "Łączy wybrane pręty ze wszystkim, co napotkają, a ściany, stropy i dachy ze wszystkim, w co wchodzą",
+    "Letterhead": "Papier firmowy",
+    "Remove letterhead": "Usuń papier firmowy",
+    "The pages of a report are printed on the letterhead of the office.": "Strony raportu są drukowane na papierze firmowym biura."
   }
 }

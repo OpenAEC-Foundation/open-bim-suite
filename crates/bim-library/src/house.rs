@@ -228,6 +228,27 @@ pub struct DimensionStyle {
     pub overshoot: f64,
 }
 
+/// The paper an office prints its reports on: one page that lies under each page of a report.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Letterhead {
+    /// The page as a PDF, a data URI (`data:application/pdf;base64,...`).
+    pub pdf: String,
+    /// The room it leaves for the text on an A4: the left, the top, the width and the height, in
+    /// points from the top left.
+    pub frame: [f64; 4],
+}
+
+impl Letterhead {
+    /// The room when a brand names none: 20 mm free at each side.
+    pub const FRAME: [f64; 4] = [56.7, 56.7, 481.9, 728.5];
+
+    /// Whether the room lies on an A4 and holds some text.
+    fn holds(&self) -> bool {
+        let [x, y, w, h] = self.frame;
+        self.pdf.starts_with("data:application/pdf") && x >= 0.0 && y >= 0.0 && w >= 150.0 && h >= 200.0 && x + w <= 596.0 && y + h <= 842.0
+    }
+}
+
 /// A house style.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HouseStyle {
@@ -237,6 +258,9 @@ pub struct HouseStyle {
     /// An image as a data URI (`data:image/png;base64,...` or `data:image/svg+xml;...`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub logo: Option<String>,
+    /// The paper its reports are printed on; none: the suite's own pages.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub letterhead: Option<Letterhead>,
     pub colours: Vec<Colour>,
     pub fonts: Fonts,
     /// The key of the drawing standard it follows ("nl").
@@ -367,6 +391,11 @@ impl HouseStyle {
         for (section, key, value) in lines {
             match (section.as_str(), key.as_str()) {
                 ("logos", "main") if value.starts_with("data:image/") => next.logo = Some(value),
+                (LETTERHEAD, "source") => {
+                    // (a room that does not lie on the page is taken as none)
+                    let named = letterhead_named(yaml).map(|(_, frame)| Letterhead { pdf: value.clone(), frame });
+                    next.letterhead = Some(named.filter(Letterhead::holds).unwrap_or(Letterhead { pdf: value, frame: Letterhead::FRAME }));
+                }
                 ("contact", "website") => next.company.website = value,
                 ("contact", "email") => next.company.email = value,
                 ("contact", "phone") => next.company.phone = value,
@@ -425,6 +454,9 @@ impl HouseStyle {
             if colour.key.trim().is_empty() || self.colours[..k].iter().any(|c| c.key == colour.key) {
                 return Err(LibraryError::Duplicate(colour.key.clone()));
             }
+        }
+        if self.letterhead.as_ref().is_some_and(|paper| !paper.holds()) {
+            return bad("a letterhead is a PDF with room for text on an A4".into());
         }
         if self.fonts.text.trim().is_empty() || self.fonts.heading.trim().is_empty() {
             return bad("a typeface has a name".into());
@@ -504,6 +536,52 @@ fn take_address(company: &mut Company, line: &str) {
 /// The value of `key` under `section` of a `brand.yaml`.
 pub fn brand_value(yaml: &str, section: &str, key: &str) -> Option<String> {
     brand_lines(yaml).into_iter().find(|(s, k, _)| s == section && k == key).map(|(.., value)| value)
+}
+
+/// The section a `brand.yaml` is given its letterhead in ([`with_letterhead`]).
+const LETTERHEAD: &str = "letterhead";
+
+/// The value at `path` in a `brand.yaml`, however deep, without its quotes and its comment.
+fn deep(yaml: &str, path: &[&str]) -> Option<String> {
+    if let Ok(file) = serde_json::from_str::<Value>(yaml) {
+        let value = path.iter().try_fold(&file, |at, key| at.get(key))?;
+        return Some(value.as_str().map_or_else(|| value.to_string(), str::to_string));
+    }
+    // the keys the line lies under, each with how far it stands in
+    let mut under: Vec<(usize, String)> = Vec::new();
+    for line in yaml.lines() {
+        let text = line.trim();
+        let Some((key, rest)) = text.split_once(':').filter(|_| !text.starts_with(['#', '-'])) else { continue };
+        let indent = line.len() - line.trim_start().len();
+        under.retain(|(at, _)| *at < indent);
+        under.push((indent, key.trim().to_string()));
+        if under.len() == path.len() && under.iter().zip(path).all(|((_, key), asked)| key == asked) {
+            let rest = rest.trim();
+            return Some(match rest.strip_prefix('"') {
+                Some(quoted) => quoted.split('"').next().unwrap_or_default().to_string(),
+                None => rest.split(" #").next().unwrap_or_default().trim().to_string(),
+            });
+        }
+    }
+    None
+}
+
+/// The file a `brand.yaml` names for the pages of its reports, and the room that page leaves.
+pub fn letterhead_named(yaml: &str) -> Option<(String, [f64; 4])> {
+    let of = |rest: &[&str]| deep(yaml, &[&["stationery", "content"], rest].concat());
+    let source = of(&["source"]).filter(|name| !name.is_empty())?;
+    let side = |key: &str| of(&["content_frame", key])?.parse::<f64>().ok().filter(|v| v.is_finite());
+    let frame = (|| Some([side("x_pt")?, side("y_pt")?, side("width_pt")?, side("height_pt")?]))();
+    Some((source, frame.unwrap_or(Letterhead::FRAME)))
+}
+
+/// `yaml` with its letterhead in it: `pdf`, a data URI.
+pub fn with_letterhead(yaml: &str, pdf: &str) -> String {
+    if let Ok(Value::Object(mut file)) = serde_json::from_str(yaml) {
+        file.insert(LETTERHEAD.into(), json!({ "source": pdf }));
+        return Value::Object(file).to_string();
+    }
+    format!("{}\n\n{LETTERHEAD}:\n  source: \"{pdf}\"\n", yaml.trim_end())
 }
 
 /// A colour as "#RRGGBB".
@@ -647,6 +725,31 @@ mod tests {
         assert_eq!((style.key.as_str(), style.fonts.heading.as_str(), style.colour("accent")), ("3bm", "Gotham", Some([0x56, 0xB4, 0x9B])));
         let c = &style.company;
         assert_eq!((c.address.as_str(), c.postcode.as_str(), c.city.as_str(), c.phone.as_str()), ("Street 1", "1234 AB", "Town", "012 345"));
+    }
+
+    #[test]
+    fn a_brand_file_brings_its_letterhead_and_the_room_on_it() {
+        let yaml = "brand:\n  name: \"Example\"\nstationery:\n  cover:\n    source: \"paper/cover.pdf\"\n  content:\n    source: \"paper/content.pdf\"   # every page\n    content_frame:\n      x_pt: 90.0\n      y_pt: 38.9\n      width_pt: 451.6\n      height_pt: 741.1\n  toc:\n    source: \"\"\n";
+        let frame = [90.0, 38.9, 451.6, 741.1];
+        assert_eq!(letterhead_named(yaml), Some(("paper/content.pdf".into(), frame)));
+        assert_eq!(letterhead_named("brand:\n  name: \"Example\"\nstationery:\n  content:\n    source: \"\"\n"), None);
+        // the file alone names it; the style has it once the page itself is in the text
+        let pdf = "data:application/pdf;base64,JVBERg==";
+        let mut style = HouseStyle::starter();
+        style.take_brand(yaml).unwrap();
+        assert_eq!(style.letterhead, None);
+        style.take_brand(&with_letterhead(yaml, pdf)).unwrap();
+        assert_eq!(style.letterhead, Some(Letterhead { pdf: pdf.into(), frame }));
+        // written as JSON the same, and it goes with the style in its file
+        let brand = json!({"brand": {"name": "Example"}, "stationery": {"content": {"source": "a.pdf", "content_frame": {"x_pt": 90, "y_pt": 38.9, "width_pt": 451.6, "height_pt": 741.1}}}}).to_string();
+        let mut other = HouseStyle::starter();
+        other.take_brand(&with_letterhead(&brand, pdf)).unwrap();
+        assert_eq!(other.letterhead, style.letterhead);
+        assert_eq!(read(&file(&style, "f", "a", "2026-01-01T00:00:00Z")).unwrap(), [style.clone()]);
+        // a room off the page is taken as none named
+        style.take_brand(&with_letterhead(yaml, pdf).replace("90.0", "300.0")).unwrap();
+        assert_eq!(style.letterhead.as_ref().map(|paper| paper.frame), Some(Letterhead::FRAME));
+        assert!(HouseStyle { letterhead: Some(Letterhead { pdf: "paper.pdf".into(), frame }), ..style }.check().is_err());
     }
 
     #[test]
