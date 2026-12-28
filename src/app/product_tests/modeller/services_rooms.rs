@@ -214,6 +214,11 @@ fn a_space_boundary_makes_two_rooms_of_one_and_is_no_wall() {
     // there is no wall between them, the walls are as they were and so is their volume
     assert_eq!(told(&app, "Walls to other spaces"), None);
     assert!((app.modeller.model.volumes().0 - volumes.0).abs() < 1e-9);
+    // it is one step to take back and to do again
+    let _ = app.update(Message::Undo);
+    assert_eq!(app.spaces().len(), 1);
+    let _ = app.update(Message::Redo);
+    assert_eq!(app.spaces().len(), 2);
     // a plan has a thin dashed line for it from wall to wall, and nothing of it cut
     let level = app.document.levels()[0].path.clone();
     let plan = app.document.add_plan(&level).unwrap();
@@ -230,11 +235,6 @@ fn a_space_boundary_makes_two_rooms_of_one_and_is_no_wall() {
     // and it is in the file of the project
     let bytes = crate::export::to_bytes(app.model.as_ref().unwrap(), &app.document, "rooms.ifcx").unwrap();
     assert!(String::from_utf8(bytes).unwrap().contains("IfcVirtualElement"));
-    // (the plan made here is a step of its own)
-    let _ = app.update(Message::Undo);
-    assert!(app.document.plan(&plan).is_none() && app.spaces().len() == 2);
-    let _ = app.update(Message::Undo);
-    assert_eq!(app.spaces().len(), 1);
 }
 
 #[test]
