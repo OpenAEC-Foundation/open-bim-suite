@@ -51,6 +51,10 @@ fn the_keys_of_the_starter_types_that_meet_are_the_same() {
             "services.tee.cable-tray",
             "services.transition.cable-tray",
             "planar.mitre",
+            "timber-frame.butt",
+            "timber-frame.tee",
+            "finish.mitre",
+            "finish.butt",
         ]
     );
 }
