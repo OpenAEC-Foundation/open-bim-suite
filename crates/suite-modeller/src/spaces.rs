@@ -635,6 +635,10 @@ pub impl App {
     /// once; nothing typed: it is not said.
     fn type_space_air(&mut self, way: AirWay, typed: String) {
         let Some(k) = self.selected_space() else { return };
+        // (typed in the field of another space it is a step of its own)
+        if self.modeller.air_typing.as_ref().is_none_or(|(of, one, _)| (*of, *one) != (k, way)) {
+            self.end_typing();
+        }
         let hourly = crate::element_props::number(&typed).filter(|v| *v >= 0.0);
         let before = self.spaces();
         let Some(space) = before.get(k) else { return };
@@ -658,6 +662,10 @@ pub impl App {
     /// typed: it is not said.
     fn type_space_said(&mut self, field: SpaceField, typed: String) {
         let Some(k) = self.selected_space() else { return };
+        // (typed in the field of another space it is a step of its own)
+        if self.modeller.zone_typing.as_ref().is_none_or(|(of, one, _)| (*of, *one) != (k, field)) {
+            self.end_typing();
+        }
         let before = self.spaces();
         let Some(space) = before.get(k) else { return };
         let (mut zone, mut people) = (space.zone.clone(), space.people);
@@ -714,6 +722,10 @@ pub impl App {
     /// The name typed for the space selected: in use at once.
     fn type_space_name(&mut self, typed: String) {
         let Some(k) = self.selected_space() else { return };
+        // (typed in the field of another space it is a step of its own)
+        if self.modeller.space_typing.as_ref().is_none_or(|(of, _)| *of != k) {
+            self.end_typing();
+        }
         self.name_space(k, &typed);
         // the model shown was made again: the space is selected in it as it was
         self.select_space(k);

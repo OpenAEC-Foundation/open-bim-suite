@@ -928,28 +928,12 @@ pub impl App {
                 use crate::app::kinds::modeller::element_props::ElementField;
                 let label = l.text("Afstand hart op hart (mm)", "Distance between centres (mm)");
                 let shown = self.element_field_text(e, ElementField::Beside);
-                let input = iced::widget::text_input("150", &shown).on_input(|t| Message::ElementField(ElementField::Beside, t)).on_submit(Message::RunBeside).size(12).padding([3, 6]);
                 let count = l.text("Aantal ernaast", "Number beside it");
                 let times = self.element_field_text(e, ElementField::BesideCount);
-                let number = iced::widget::text_input("1", &times).on_input(|t| Message::ElementField(ElementField::BesideCount, t)).on_submit(Message::RunBeside).size(12).padding([3, 6]);
                 let make = l.text("Evenwijdig ernaast", "Another beside it");
                 rows = rows
-                    .push(
-                        iced::widget::row![
-                            text(label).size(12).color(p.text_secondary).width(iced::Length::FillPortion(2)),
-                            iced::widget::container(crate::app::common::view_props::said_field(input, label, &shown)).width(iced::Length::FillPortion(3)),
-                        ]
-                        .spacing(8)
-                        .align_y(iced::Center),
-                    )
-                    .push(
-                        iced::widget::row![
-                            text(count).size(12).color(p.text_secondary).width(iced::Length::FillPortion(2)),
-                            iced::widget::container(crate::app::common::view_props::said_field(number, count, &times)).width(iced::Length::FillPortion(3)),
-                        ]
-                        .spacing(8)
-                        .align_y(iced::Center),
-                    )
+                    .push(openaec_ui::design::widgets::text_row(p.look, label, "150", &shown, |t| Message::ElementField(ElementField::Beside, t), Some(Message::RunBeside)))
+                    .push(openaec_ui::design::widgets::text_row(p.look, count, "1", &times, |t| Message::ElementField(ElementField::BesideCount, t), Some(Message::RunBeside)))
                     .push(a11y::named(button(text(make).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::RunBeside), a11y::Role::Button, make));
             }
             let open = model.open_service_ends(e.id);

@@ -121,6 +121,31 @@ fn the_rooms_of_a_zone_are_weighed_together() {
 }
 
 #[test]
+fn what_is_typed_of_one_room_after_another_is_a_step_each() {
+    let mut app = room();
+    app.set_model_tool(Some((ModelTool::Wall, "Wall")));
+    for (x, y) in [(6.0, 0.0), (10.0, 0.0), (10.0, 4.0), (6.0, 4.0)] {
+        click(&mut app, x, y);
+    }
+    app.set_model_tool(None);
+    app.keep_model_history();
+    let names = |app: &App| app.spaces().into_iter().map(|s| s.name).collect::<Vec<_>>();
+    let before = names(&app);
+    // (the name of a room keystroke by keystroke, and nothing pressed when the next is selected)
+    for (k, typed) in [(0, ["K", "Ki"]), (1, ["H", "Ha"])] {
+        app.select_space(k);
+        for typed in typed {
+            let _ = app.update(Message::SpaceName(typed.into()));
+        }
+    }
+    assert_eq!(names(&app), ["Ki", "Ha"]);
+    let _ = app.update(Message::Undo);
+    assert_eq!(names(&app), ["Ki", before[1].as_str()]);
+    let _ = app.update(Message::Undo);
+    assert_eq!(names(&app), before);
+}
+
+#[test]
 fn a_terminal_that_says_no_service_brings_what_the_duct_at_it_carries() {
     let mut app = room();
     grille(&mut app, [3.0, 2.0, 2.5], None, Some(50.0));
@@ -158,7 +183,8 @@ fn a_room_is_as_high_as_what_lies_over_it() {
     assert_eq!(said(&app), high(2.7));
     // with a hole over the middle of the room it is open up to the floor above
     let hole = [(2.0, 1.0), (4.0, 1.0), (4.0, 3.0), (2.0, 3.0)].map(|(x, y)| DVec2::new(x, y)).to_vec();
-    let e = app.modeller.model.get(ceiling).unwrap().clone();
+    // (its shape is given in the project's own coordinates)
+    let e = Element { tile: Default::default(), ..app.modeller.model.get(ceiling).unwrap().clone() };
     app.modeller.model.replace(Element { shape: slab(over(7.0, 5.0), vec![hole], 2.9, SlabRole::Ceiling, None), ..e.clone() }).unwrap();
     app.show_modelled();
     assert_eq!(said(&app), high(3.2));
