@@ -1696,7 +1696,7 @@ impl Model {
             return crate::line_join::connection(self, c);
         }
         match c.kind {
-            ConnectionKind::Butt | ConnectionKind::ButtToProfile | ConnectionKind::Mitre | ConnectionKind::EndPlate(_) | ConnectionKind::FinPlate(_) | ConnectionKind::Bend(_) | ConnectionKind::Tee(_) | ConnectionKind::Transition(_) | ConnectionKind::Splice(_) | ConnectionKind::BasePlate(_) | ConnectionKind::Gusset(_) | ConnectionKind::Apart => self.join(c).map(|_| ()),
+            ConnectionKind::Butt | ConnectionKind::ButtToProfile | ConnectionKind::Mitre | ConnectionKind::EndPlate(_) | ConnectionKind::FinPlate(_) | ConnectionKind::Bend(_) | ConnectionKind::Tee(_) | ConnectionKind::Transition(_) | ConnectionKind::Splice(_) | ConnectionKind::BasePlate(_) | ConnectionKind::Gusset(_) | ConnectionKind::Steps | ConnectionKind::Apart => self.join(c).map(|_| ()),
             ConnectionKind::Joint(j) => self.connector_join(c, &j).map(|_| ()),
             ConnectionKind::Cap(_) => self.join(c).map(|_| ()),
             ConnectionKind::Cut => {
@@ -1824,7 +1824,8 @@ impl Model {
             ConnectionKind::Joint(j) => return self.connector_join(c, &j),
             // (of one member: made above)
             ConnectionKind::Cap(_) => return Err(Refusal::SameMember),
-            ConnectionKind::Butt => JoinKind::Butt,
+            // (its steps say what is made, see `crate::steps`)
+            ConnectionKind::Butt | ConnectionKind::Steps => JoinKind::Butt,
             ConnectionKind::ButtToProfile => JoinKind::ButtToProfile,
             ConnectionKind::Mitre => JoinKind::Mitre,
             ConnectionKind::EndPlate(plate) => JoinKind::EndPlate(plate),
@@ -1850,7 +1851,8 @@ impl Model {
             (_, first) => first?,
         };
         let members = [Member::of(&first)?, Member::of(&second)?];
-        Ok((vec![c.primary, c.secondary], join::cuts(kind, &members)?))
+        let made = if c.kind == ConnectionKind::Steps { crate::steps::make(&c.steps, &members[0], &members[1])? } else { join::cuts(kind, &members)? };
+        Ok((vec![c.primary, c.secondary], made))
     }
 }
 
@@ -1903,7 +1905,7 @@ impl Joined {
 }
 
 /// Whether the boxes round two solids overlap.
-fn overlaps(a: &Solid, b: &Solid) -> bool {
+pub(crate) fn overlaps(a: &Solid, b: &Solid) -> bool {
     let ((alo, ahi), (blo, bhi)) = (a.bounds(), b.bounds());
     alo.cmplt(bhi).all() && blo.cmplt(ahi).all()
 }

@@ -796,6 +796,7 @@ pub(super) fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core
                 ConnectionKind::Splice(_) => "Splice",
                 ConnectionKind::BasePlate(_) => "Base plate",
                 ConnectionKind::Gusset(_) => "Gusset plate",
+                ConnectionKind::Steps => "Made of steps",
                 ConnectionKind::Joint(j) => j.form.names().1,
                 _ => "Apart",
             });

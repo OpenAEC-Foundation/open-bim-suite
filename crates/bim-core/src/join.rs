@@ -561,7 +561,7 @@ impl JoinResult {
 
     /// A bolt of diameter `d` through what is between `from` and `to`, of the usual class; a
     /// plain rod for a diameter no bolt has.
-    fn bolted(&mut self, d: f64, at: DVec3, dir: DVec3, from: f64, to: f64) -> Result<(), Refusal> {
+    pub(crate) fn bolted(&mut self, d: f64, at: DVec3, dir: DVec3, from: f64, to: f64) -> Result<(), Refusal> {
         match Bolt::for_grip(d, to - from, Grade::default(), (true, true), None) {
             Some(bolt) => self.fasten(bolt, at, dir, from, to),
             None => self.rod(d, at, dir, from - BOLT_OUT, to + BOLT_OUT),
@@ -1600,7 +1600,7 @@ pub use crate::predicates::to_segment;
 
 /// A butt joint: the end of `secondary` nearest `primary` stops at the primary's face, the plane
 /// along the primary at the reach of its profile towards the secondary.
-fn butt(primary: &Member, secondary: &Member) -> Result<(MemberEnd, Plane), Refusal> {
+pub(crate) fn butt(primary: &Member, secondary: &Member) -> Result<(MemberEnd, Plane), Refusal> {
     let (which, foot, n) = butt_frame(primary, secondary)?;
     let axes = &primary.axes;
     let reach = primary.profile.support(DVec2::new(n.dot(axes.x), n.dot(axes.y)));

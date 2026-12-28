@@ -50,6 +50,9 @@ pub enum ConnectionKind {
     /// A cap on an open end of a run of a building service (see [`crate::join::Cap`]). It has the
     /// one run as its primary and its secondary.
     Cap(crate::join::Cap),
+    /// Made as its steps say ([`ConnectionDef::steps`]), which its type of the library has: the
+    /// one connection for what no kind of its own does, whatever its members are of.
+    Steps,
     /// The two are not joined where they meet: two building systems that would meet at a corner
     /// or a T junction are each made as they are alone, and two linear members get no join.
     Apart,
@@ -241,6 +244,10 @@ pub struct ConnectionDef {
     /// A profile along the edge where two planar elements meet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub edge: Option<EdgePiece>,
+    /// What a connection of kind [`ConnectionKind::Steps`] does, step by step: a copy of what its
+    /// type says.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<bim_library::steps::Step>,
     /// Its rotational stiffness in kNm/rad, where it is known: as its type has it or as it was
     /// typed, never worked out here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -254,7 +261,7 @@ pub struct ConnectionDef {
 impl ConnectionDef {
     /// A connection of `kind` between `primary` and `secondary`, with plain properties.
     pub fn new(kind: ConnectionKind, primary: ElementId, secondary: ElementId) -> Self {
-        Self { kind, primary, secondary, others: Vec::new(), line: LineJoin::default(), edge: None, stiffness: None, type_id: None }
+        Self { kind, primary, secondary, others: Vec::new(), line: LineJoin::default(), edge: None, steps: Vec::new(), stiffness: None, type_id: None }
     }
 
     /// Refuses a stiffness that is none: not above zero, or no number.

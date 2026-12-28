@@ -110,7 +110,7 @@ pub impl App {
         }
         let mut changed = e.clone();
         // (the stiffness was that of the other kind)
-        changed.shape = Shape::Connection(ConnectionDef { kind, stiffness: None, ..c.clone() });
+        changed.shape = Shape::Connection(ConnectionDef { kind, steps: Vec::new(), stiffness: None, ..c.clone() });
         self.modeller.refusal = None;
         self.change_element(changed);
     }
@@ -123,6 +123,9 @@ pub impl App {
         let Shape::Connection(c) = &e.shape else { return };
         let Some(mut made) = joined::retyped(c, joined::of_planars(&self.modeller.model, c), kind, line, stiffness) else { return };
         made.type_id = Some(id.to_string());
+        if kind == ConnectionKind::Steps {
+            made.steps = self.library.connection_type(id).map(|t| t.steps.clone()).unwrap_or_default();
+        }
         if made == *c {
             return;
         }

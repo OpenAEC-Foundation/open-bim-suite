@@ -20,6 +20,7 @@ pub fn kind(recipe: &Recipe) -> ConnectionKind {
         Recipe::Butt => ConnectionKind::Butt,
         Recipe::Mitre => ConnectionKind::Mitre,
         Recipe::Cut => ConnectionKind::Cut,
+        Recipe::Steps => ConnectionKind::Steps,
         Recipe::ButtToProfile => ConnectionKind::ButtToProfile,
         Recipe::EndPlate { thickness, margin, bolt, hole, rows, follows_profile } => ConnectionKind::EndPlate(EndPlate { thickness, margin, bolt, hole, rows, follows_profile, weld: EndPlate::default().weld }),
         Recipe::FinPlate { thickness, gap, edge, bolt, hole, rows } => ConnectionKind::FinPlate(FinPlate { thickness, gap, edge, bolt, hole, rows, weld: FinPlate::default().weld }),
@@ -44,6 +45,7 @@ pub fn recipe(kind: &ConnectionKind) -> Option<Recipe> {
         ConnectionKind::Butt => Recipe::Butt,
         ConnectionKind::Mitre => Recipe::Mitre,
         ConnectionKind::Cut => Recipe::Cut,
+        ConnectionKind::Steps => Recipe::Steps,
         ConnectionKind::ButtToProfile => Recipe::ButtToProfile,
         ConnectionKind::EndPlate(EndPlate { thickness, margin, bolt, hole, rows, follows_profile, .. }) => Recipe::EndPlate { thickness, margin, bolt, hole, rows, follows_profile },
         ConnectionKind::FinPlate(FinPlate { thickness, gap, edge, bolt, hole, rows, .. }) => Recipe::FinPlate { thickness, gap, edge, bolt, hole, rows },
@@ -106,13 +108,14 @@ pub fn for_members(library: &Library) -> impl Iterator<Item = &ConnectionType> {
 pub fn for_join<'a>(library: &'a Library, now: &ConnectionKind) -> impl Iterator<Item = &'a ConnectionType> {
     let cap = |meeting: Option<bim_library::meeting::Meeting>| meeting == Some(bim_library::meeting::Meeting::Cap);
     let (fitting, capped) = (now.is_fitting(), cap(now.meeting()));
-    for_members(library).filter(move |t| t.recipe.is_fitting() == fitting && cap(t.recipe.meeting()) == capped)
+    // (one made of steps is for whatever meets, runs of a service too)
+    for_members(library).filter(move |t| !capped && t.recipe == Recipe::Steps || t.recipe.is_fitting() == fitting && cap(t.recipe.meeting()) == capped)
 }
 
 /// The type of `library` a join that does `kind` is of: the first between two members with
-/// that recipe, sizes and all.
+/// that recipe, sizes and all. (One made of steps is known by its key or its steps, not by its kind.)
 pub fn type_of<'a>(library: &'a Library, kind: &ConnectionKind) -> Option<&'a ConnectionType> {
-    let recipe = recipe(kind)?;
+    let recipe = recipe(kind).filter(|r| *r != Recipe::Steps)?;
     for_members(library).find(|t| t.recipe == recipe)
 }
 
@@ -138,9 +141,11 @@ pub fn line_type_of<'a>(library: &'a Library, c: &bim_core::ConnectionDef) -> Op
     with(now.gap).or_else(|| with(None))
 }
 
-/// Whether what `c` joins are planar elements, all of them.
+/// Whether what `c` joins are planar elements, all of them; a framed system among them is one too.
 pub fn of_planars(model: &Model, c: &ConnectionDef) -> bool {
-    c.members().all(|id| model.get(id).is_some_and(|e| e.base() == bim_core::BaseKind::Planar))
+    use bim_core::BaseKind::{Planar, System};
+    let is = |of: fn(bim_core::BaseKind) -> bool| c.members().filter(move |id| model.get(*id).is_some_and(|e| of(e.base()))).count();
+    is(|b| b == Planar) > 0 && is(|b| matches!(b, Planar | System)) == c.members().count()
 }
 
 /// The type of `library` that join `c` of `model` is of: the one it was given, else the first
@@ -153,7 +158,7 @@ pub fn type_of_join<'a>(library: &'a Library, model: &Model, c: &ConnectionDef) 
         return line_type_of(library, c);
     }
     let does = recipe(&c.kind)?;
-    library.connection_types.iter().find(|t| t.between != Between::Planars && t.recipe == does && t.stiffness == c.stiffness)
+    library.connection_types.iter().find(|t| t.between != Between::Planars && t.recipe == does && t.steps == c.steps && t.stiffness == c.stiffness)
 }
 
 /// Join `c` as the recipe of a type makes it, `kind`, `line` and `stiffness`: what the type does
@@ -188,12 +193,14 @@ pub fn retyped(c: &ConnectionDef, planars: bool, kind: ConnectionKind, line: bim
         (ConnectionKind::BasePlate(plate), ConnectionKind::BasePlate(now)) => ConnectionKind::BasePlate(BasePlate { weld: now.weld, ..plate }),
         (kind, _) => kind,
     };
-    Some(ConnectionDef { kind, line, stiffness, ..c.clone() })
+    // (what its steps are, its type says: see [`as_type_makes`])
+    let steps = if kind == ConnectionKind::Steps { c.steps.clone() } else { Vec::new() };
+    Some(ConnectionDef { kind, line, steps, stiffness, ..c.clone() })
 }
 
 /// Join `c` of `model` as type `t` makes it now; none when the type is not one for it.
 pub fn as_type_makes(model: &Model, c: &ConnectionDef, t: &ConnectionType) -> Option<ConnectionDef> {
-    retyped(c, of_planars(model, c), kind(&t.recipe), line(&t.recipe), t.stiffness)
+    retyped(c, of_planars(model, c), kind(&t.recipe), line(&t.recipe), t.stiffness).map(|made| ConnectionDef { steps: t.steps.clone(), ..made })
 }
 
 /// A join that is changed by hand from `before` to `now`: it lets the type it was given go when it

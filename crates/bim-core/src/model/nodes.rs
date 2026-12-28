@@ -30,6 +30,7 @@ fn side(kind: ConnectionKind) -> bool {
             | ConnectionKind::EndPlate(_)
             | ConnectionKind::FinPlate(_)
             | ConnectionKind::Gusset(_)
+            | ConnectionKind::Steps
             | ConnectionKind::Joint(_)
             | ConnectionKind::Tee(_)
     )
@@ -53,7 +54,7 @@ impl Model {
         let main = self.member(c.primary)?;
         let first = Member::of(&main)?;
         let base = self.kind_of(c.primary).ok_or(Refusal::NotLinear)?;
-        if base.is_service() != c.kind.is_fitting() {
+        if c.kind != ConnectionKind::Steps && base.is_service() != c.kind.is_fitting() {
             return Err(Refusal::NotLinear);
         }
         let mut service = self.elements[&c.primary].service;
@@ -91,7 +92,8 @@ impl Model {
                 }
                 continue;
             }
-            let one = join::cuts(kind, &[first.clone(), Member::of(&branch)?])?;
+            let second = Member::of(&branch)?;
+            let one = if c.kind == ConnectionKind::Steps { crate::steps::make(&c.steps, &first, &second)? } else { join::cuts(kind, &[first.clone(), second])? };
             let index = |k| if k == 0 { 0 } else { i };
             result
                 .trims

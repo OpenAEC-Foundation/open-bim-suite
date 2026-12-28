@@ -1477,6 +1477,7 @@ impl Element {
             Shape::System(s) => s.group().ifc_class(),
             // a join with parts of its own is an assembly of them; one without is a relation only
             Shape::Connection(ConnectionDef { kind: ConnectionKind::EndPlate(_) | ConnectionKind::FinPlate(_) | ConnectionKind::Splice(_) | ConnectionKind::BasePlate(_) | ConnectionKind::Gusset(_), .. }) => "IfcElementAssembly",
+            Shape::Connection(c) if c.kind == ConnectionKind::Steps && c.steps.iter().any(bim_library::steps::Step::has_part) => "IfcElementAssembly",
             // a connector is one too, but for a joint that is only the shape of its members
             Shape::Connection(ConnectionDef { kind: ConnectionKind::Joint(j), .. }) if j.form != bim_library::joint::Form::Dovetail => "IfcElementAssembly",
             // a fitting of a building service: the bend or the tee itself

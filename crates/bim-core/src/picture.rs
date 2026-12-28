@@ -103,6 +103,15 @@ pub(crate) fn draw(parts: &[PartSolid], members: usize, out: DVec3, (lo, hi): (D
 /// A picture of connection `kind` (with `line` between two walls) on an example of its own:
 /// members of `of`, or runs of the service a fitting is for. `None` for one that joins nothing.
 pub fn connection(kind: &ConnectionKind, line: LineJoin, of: Material, size: usize) -> Result<Option<Vec<u8>>, Refusal> {
+    pictured(kind, line, &[], of, size)
+}
+
+/// A picture of the connection made of `steps`, on members of `of`.
+pub fn of_steps(steps: &[bim_library::steps::Step], of: Material, size: usize) -> Result<Option<Vec<u8>>, Refusal> {
+    pictured(&ConnectionKind::Steps, LineJoin::default(), steps, of, size)
+}
+
+fn pictured(kind: &ConnectionKind, line: LineJoin, steps: &[bim_library::steps::Step], of: Material, size: usize) -> Result<Option<Vec<u8>>, Refusal> {
     if let ConnectionKind::Joint(j) = kind {
         return crate::connector::picture(j, size).map(Some);
     }
@@ -112,7 +121,7 @@ pub fn connection(kind: &ConnectionKind, line: LineJoin, of: Material, size: usi
     // what is joined is as large as its plate and its bolts ask
     let mut refused = Refusal::Degenerate;
     for depth in [0.3, 0.45, 0.65, 0.9] {
-        match example(kind, line, of, depth) {
+        match example(kind, line, steps, of, depth) {
             Ok((parts, members)) => {
                 let out = DVec3::new(0.62, -0.74, if line.finish.is_some() { 1.1 } else { 0.5 }).normalize();
                 let half = match kind {
@@ -133,7 +142,7 @@ pub fn connection(kind: &ConnectionKind, line: LineJoin, of: Material, size: usi
 }
 
 /// The bodies of an example of connection `kind`: what it joins first, and how many those are.
-fn example(kind: &ConnectionKind, line: LineJoin, of: Material, depth: f64) -> Result<(Vec<PartSolid>, usize), Refusal> {
+fn example(kind: &ConnectionKind, line: LineJoin, steps: &[bim_library::steps::Step], of: Material, depth: f64) -> Result<(Vec<PartSolid>, usize), Refusal> {
     let long = 1.6;
     let v = DVec3::new;
     let named = |name: &str, shape| ProfileDef::Catalogue { designation: name.into(), shape };
@@ -192,7 +201,7 @@ fn example(kind: &ConnectionKind, line: LineJoin, of: Material, depth: f64) -> R
     };
     let a = add(first)?;
     let b = second.map(&mut add).transpose()?.unwrap_or(a);
-    let joint = add(Shape::Connection(ConnectionDef { line, ..ConnectionDef::new(*kind, a, b) }))?;
+    let joint = add(Shape::Connection(ConnectionDef { line, steps: steps.to_vec(), ..ConnectionDef::new(*kind, a, b) }))?;
     let mut parts = Vec::new();
     for id in [a, b].into_iter().take(if a == b { 1 } else { 2 }) {
         let material = match of {
