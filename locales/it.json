@@ -4254,6 +4254,9 @@
     "Ramp with landings: click the next turn · Enter or click the last point again: make it": "Rampa con pianerottoli: fare clic sulla svolta successiva · Invio o di nuovo clic sull'ultimo punto: crearla",
     "Wall sweep: click on the side of a wall · Esc: stop": "Profilo a parete: fare clic sul lato di un muro · Esc: stop",
     "Wall reveal: click on the side of a wall · Esc: stop": "Scanalatura a parete: fare clic sul lato di un muro · Esc: stop",
-    "steeper than 1:12": "più ripida di 1:12"
+    "steeper than 1:12": "più ripida di 1:12",
+    "Spline by control points": "Spline per punti di controllo",
+    "Click the control points: the curve starts in the first, ends in the last and is pulled towards the others. Enter or a click on the last point ends it.": "Fare clic sui punti di controllo: la curva parte dal primo, finisce nell'ultimo ed è attratta verso gli altri. Invio o un clic sull'ultimo punto la termina.",
+    "Drag a grip to move a point. Double click on the curve: a point more. Double click on a grip: that point goes.": "Trascinare una maniglia per spostare un punto. Doppio clic sulla curva: un punto in più. Doppio clic su una maniglia: quel punto viene tolto."
   }
 }

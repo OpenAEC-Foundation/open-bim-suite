@@ -4254,6 +4254,9 @@
     "Ramp with landings: click the next turn · Enter or click the last point again: make it": "Sahanlıklı rampa: sonraki dönüşe tıklayın · Enter veya son noktaya yeniden tıklayın: oluştur",
     "Wall sweep: click on the side of a wall · Esc: stop": "Duvar profili: bir duvarın yanına tıklayın · Esc: dur",
     "Wall reveal: click on the side of a wall · Esc: stop": "Duvar oluğu: bir duvarın yanına tıklayın · Esc: dur",
-    "steeper than 1:12": "1:12'den daha dik"
+    "steeper than 1:12": "1:12'den daha dik",
+    "Spline by control points": "Kontrol noktalı eğri",
+    "Click the control points: the curve starts in the first, ends in the last and is pulled towards the others. Enter or a click on the last point ends it.": "Kontrol noktalarına tıklayın: eğri ilkinde başlar, sonuncusunda biter ve diğerlerine doğru çekilir. Enter veya son noktaya bir tıklama onu bitirir.",
+    "Drag a grip to move a point. Double click on the curve: a point more. Double click on a grip: that point goes.": "Bir noktayı taşımak için bir tutamacı sürükleyin. Eğriye çift tıklama: bir nokta daha. Bir tutamaca çift tıklama: o nokta kalkar."
   }
 }

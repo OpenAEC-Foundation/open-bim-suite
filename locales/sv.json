@@ -4254,6 +4254,9 @@
     "Ramp with landings: click the next turn · Enter or click the last point again: make it": "Ramp med vilplan: klicka på nästa sväng · Enter eller klicka på sista punkten igen: skapa",
     "Wall sweep: click on the side of a wall · Esc: stop": "Väggprofil: klicka på sidan av en vägg · Esc: stoppa",
     "Wall reveal: click on the side of a wall · Esc: stop": "Väggspår: klicka på sidan av en vägg · Esc: stoppa",
-    "steeper than 1:12": "brantare än 1:12"
+    "steeper than 1:12": "brantare än 1:12",
+    "Spline by control points": "Spline med styrpunkter",
+    "Click the control points: the curve starts in the first, ends in the last and is pulled towards the others. Enter or a click on the last point ends it.": "Klicka på styrpunkterna: kurvan börjar i den första, slutar i den sista och dras mot de övriga. Enter eller ett klick på sista punkten avslutar den.",
+    "Drag a grip to move a point. Double click on the curve: a point more. Double click on a grip: that point goes.": "Dra i ett handtag för att flytta en punkt. Dubbelklick på kurvan: en punkt till. Dubbelklick på ett handtag: den punkten tas bort."
   }
 }

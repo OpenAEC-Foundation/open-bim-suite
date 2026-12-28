@@ -4254,6 +4254,9 @@
     "Ramp with landings: click the next turn · Enter or click the last point again: make it": "Rampe avec paliers : cliquez le coude suivant · Entrée ou recliquez le dernier point : créer",
     "Wall sweep: click on the side of a wall · Esc: stop": "Profil de mur : cliquez sur le côté d'un mur · Échap : arrêter",
     "Wall reveal: click on the side of a wall · Esc: stop": "Rainure de mur : cliquez sur le côté d'un mur · Échap : arrêter",
-    "steeper than 1:12": "plus raide que 1:12"
+    "steeper than 1:12": "plus raide que 1:12",
+    "Spline by control points": "Spline par points de contrôle",
+    "Click the control points: the curve starts in the first, ends in the last and is pulled towards the others. Enter or a click on the last point ends it.": "Cliquez les points de contrôle : la courbe part du premier, finit au dernier et est attirée vers les autres. Entrée ou un clic sur le dernier point la termine.",
+    "Drag a grip to move a point. Double click on the curve: a point more. Double click on a grip: that point goes.": "Faites glisser une poignée pour déplacer un point. Double-clic sur la courbe : un point de plus. Double-clic sur une poignée : ce point disparaît."
   }
 }

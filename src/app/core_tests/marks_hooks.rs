@@ -627,6 +627,86 @@ pub mod tests {
     }
 
     #[test]
+    fn the_points_of_a_spline_picked_are_grips_that_are_dragged() {
+        use crate::document::ShapeKind;
+        let (mut app, plan) = plan_shown();
+        let through = |points: &[[f64; 2]]| -> Vec<[[f64; 2]; 2]> {
+            let all: Vec<glam::DVec2> = points.iter().map(|q| glam::DVec2::from(*q)).collect();
+            bim_core::curve::through(&all, false).windows(2).map(|w| [w[0].to_array(), w[1].to_array()]).collect()
+        };
+        let drawn = [[1.0, 1.0], [3.0, 2.5], [5.0, 1.0], [7.0, 3.0]];
+        let first = app.document.view_lines(&plan).len();
+        assert_eq!(app.document.add_view_shape(&plan, ShapeKind::Spline, &through(&drawn)), through(&drawn).len());
+        // (a line drawn after it, to see that it keeps its place among the lines)
+        app.document.add_view_lines(&plan, &[[[0.0, 4.0], [8.0, 4.0]]]);
+        let after = app.document.view_lines(&plan).len() - 1;
+        // not picked: no grips; picked by any of its lines: one on every point it was drawn through
+        assert!(layer(&app).spline_picked().is_none());
+        let _ = app.update(Message::PickMark(Some(MarkPick::Line(first + 5))));
+        let marks = layer(&app);
+        let (start, spline) = marks.spline_picked().expect("the spline");
+        let points = spline.points.clone();
+        assert_eq!((start, spline.closed, spline.control), (first, false, false));
+        assert!(points.len() == 4 && points.iter().zip(&drawn).all(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1]) < 1e-9), "{points:?}");
+        // its second point dragged up: the curve goes through where it is let go
+        let mut state = MarksState::default();
+        assert!(press(&marks, &mut state, on_screen(&app, points[1])).is_some());
+        assert_eq!(state.spline_drag.map(|d| d.0), Some(1));
+        let moved = iced::Event::Mouse(mouse::Event::CursorMoved { position: Point::ORIGIN });
+        let _ = canvas::Program::update(&marks, &mut state, &moved, bounds(), mouse::Cursor::Available(on_screen(&app, [3.0, 3.4])));
+        let up = iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
+        let drop = message(canvas::Program::update(&marks, &mut state, &up, bounds(), mouse::Cursor::Available(on_screen(&app, [3.0, 3.4])))).expect("a point moved");
+        let Message::MoveSplinePoint(_, line, k, to) = &drop else { panic!("{drop:?}") };
+        assert_eq!((*line, *k), (first, 1));
+        assert!((to[0] - 3.0).abs() < 0.05 && (to[1] - 3.4).abs() < 0.05, "{to:?}");
+        let _ = app.update(drop);
+        let (_, now, _) = app.document.spline_points(&plan, first).expect("still a spline");
+        assert!(now.len() == 4 && (now[1][1] - 3.4).abs() < 0.05 && now[0] == drawn[0] && now[3] == drawn[3], "{now:?}");
+        // the line after it is still the last one, and still its own
+        let last = |app: &App| { let lines = app.document.view_lines(&plan); (lines[lines.len() - 1], app.document.shape_of(&plan, lines.len() - 1).1) };
+        assert_eq!(last(&app), ([[0.0, 4.0], [8.0, 4.0]], None));
+        let _ = after;
+        assert_eq!(app.mark_pick, Some(MarkPick::Line(first)), "the spline stays picked");
+        // a grip pressed twice takes its point out; a point more comes where the curve is asked
+        let marks = layer(&app);
+        let mut state = MarksState::default();
+        let _ = press(&marks, &mut state, on_screen(&app, now[2]));
+        let _ = canvas::Program::update(&marks, &mut state, &up, bounds(), mouse::Cursor::Available(on_screen(&app, now[2])));
+        let gone = message(press(&marks, &mut state, on_screen(&app, now[2]))).expect("a point taken out");
+        assert!(matches!(gone, Message::RemoveSplinePoint(_, line, 2) if line == first), "{gone:?}");
+        let _ = app.update(gone);
+        assert_eq!(app.document.spline_points(&plan, first).map(|s| s.1.len()), Some(3));
+        let _ = app.update(Message::AddSplinePoint(plan.clone(), first, [6.0, 2.2]));
+        let (_, more, _) = app.document.spline_points(&plan, first).unwrap();
+        assert!(more.len() == 4 && more[0] == drawn[0] && more[3] == drawn[3], "{more:?}");
+        assert!(more[2][0] > more[1][0] && more[2][0] < more[3][0], "the new point lies in the span it was asked on: {more:?}");
+        assert!(!app.document.remove_spline_point(&plan, first, 9));
+        assert_eq!(last(&app), ([[0.0, 4.0], [8.0, 4.0]], None));
+    }
+
+    #[test]
+    fn a_spline_by_control_points_shows_and_moves_those() {
+        use crate::app::marks::DrawKind;
+        use crate::document::ShapeKind;
+        let (mut app, plan) = plan_shown();
+        let control = [[1.0, 1.0], [2.0, 3.0], [4.0, 3.5], [6.0, 1.0], [7.0, 2.0]];
+        let lines = DrawKind::SplineControl.shape_lines(&control);
+        assert_eq!(lines.len(), 2 * bim_core::curve::CONTROL_CHORDS);
+        let first = app.document.view_lines(&plan).len();
+        app.document.add_view_shape(&plan, ShapeKind::Spline, &lines);
+        let _ = app.update(Message::PickMark(Some(MarkPick::Line(first + 3))));
+        let (_, spline) = layer(&app).spline_picked().expect("the spline");
+        assert!(spline.control && spline.points.len() == 5 && spline.points.iter().zip(&control).all(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1]) < 1e-6), "{spline:?}");
+        // a control point moved, one more on a leg, one out: the curve is drawn towards them
+        assert!(app.document.set_spline_point(&plan, first, 2, [4.0, 5.0]));
+        assert!(app.document.add_spline_point(&plan, first, [1.4, 2.1]));
+        let (_, now) = app.document.spline_at(&plan, first).unwrap();
+        assert!(now.control && now.points.len() == 6 && (now.points[1][0] - 1.5).abs() < 0.2 && (now.points[3][1] - 5.0).abs() < 1e-6, "{now:?}");
+        assert!(app.document.remove_spline_point(&plan, first, 1));
+        assert_eq!(app.document.spline_at(&plan, first).map(|s| (s.1.control, s.1.points.len())), Some((true, 5)));
+    }
+
+    #[test]
     fn a_view_is_cropped_in_its_tab_and_a_side_of_the_frame_is_dragged() {
         use suite_app::app::drawings::paper::Side;
         let (mut app, plan) = plan_shown();

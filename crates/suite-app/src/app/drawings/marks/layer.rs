@@ -400,6 +400,20 @@ impl ViewMarks {
         Some(self.drew(kind, &points))
     }
 
+    /// The spline picked: its first line and what it is, the points it goes through or is drawn
+    /// towards. Those points are its grips: one dragged, the curve follows where it is put.
+    pub fn spline_picked(&self) -> Option<(usize, crate::document::SplineForm)> {
+        let MarkPick::Line(k) = self.pick.filter(|_| !self.busy() && !self.transforming)? else { return None };
+        let shape = self.shapes.iter().find(|s| s.kind == crate::document::ShapeKind::Spline && s.run().contains(&k) && s.run().end <= self.own_lines)?;
+        Some((shape.first, crate::document::SplineForm::of(self.lines.get(shape.run())?)?))
+    }
+
+    /// The point of the spline picked whose grip is under the pointer.
+    pub(crate) fn spline_grip_at(&self, screen: &Screen, pointer: Point) -> Option<usize> {
+        let (_, spline) = self.spline_picked()?;
+        spline.points.iter().position(|q| self.px(screen, *q).is_some_and(|p| p.distance(pointer) <= GRIP))
+    }
+
     /// The lines that are one thing with line `k` of the view: its shape's, or itself.
     pub fn run_of(&self, k: usize) -> std::ops::Range<usize> {
         self.shapes.iter().find(|s| s.run().contains(&k)).map_or(k..k + 1, |s| s.run())
@@ -415,7 +429,7 @@ impl ViewMarks {
     pub(crate) fn draw_snap(&self, screen: &Screen, pointer: Point, points: &[[f64; 2]]) -> Option<([f64; 2], Option<Osnap>)> {
         use glam::DVec2;
         let from = points.last().copied();
-        let lined = matches!(self.drawing, Some(DrawKind::Line | DrawKind::Polyline | DrawKind::Spline | DrawKind::Region | DrawKind::Mask | DrawKind::Sign(SignKind::Section | SignKind::Bars | SignKind::Pen | SignKind::Joint | SignKind::Area | SignKind::Repeat | SignKind::Cloud)));
+        let lined = matches!(self.drawing, Some(DrawKind::Line | DrawKind::Polyline | DrawKind::Spline | DrawKind::SplineControl | DrawKind::Region | DrawKind::Mask | DrawKind::Sign(SignKind::Section | SignKind::Bars | SignKind::Pen | SignKind::Joint | SignKind::Area | SignKind::Repeat | SignKind::Cloud)));
         let (point, mark) = match self.object_snap(screen, pointer, from) {
             Some((q, kind)) => (q, Some(kind)),
             None if self.tracking.is_some() => {
