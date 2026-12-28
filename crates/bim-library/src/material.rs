@@ -500,11 +500,11 @@ mod tests {
         // plastics, a cladding board, an insulating foam
         assert_eq!(sign("polypropylene").as_deref(), Some("openaec-22"));
         assert_eq!((sign("pvc").as_deref(), sign("polyethylene").as_deref(), sign("hpl").as_deref(), sign("elastomeric-foam").as_deref()), (Some("openaec-22"), Some("openaec-22"), Some("openaec-16"), Some("openaec-17")));
-        // what the catalogue has no sign for stays without one: mortar, membranes, composites, a cavity, finishes, planting
+        // what the catalogue has no sign for stays without one: mortar, membranes, composites, a cavity, what is not there, finishes, planting
         let without: Vec<&str> = library.materials.iter().filter(|m| m.sign.is_none()).map(|m| m.key.as_str()).collect();
         assert_eq!(
             without,
-            ["timber-frame-insulated", "gypsum-board", "breather-membrane", "vapour-control-membrane", "metal-stud-insulated", "air", "mortar", "glue", "mineral-fibre", "generic", "damp-proof-course", "paint", "textile", "grass", "planting", "roof-tile", "concrete-roof-tile", "reed", "sedum", "roof-substrate", "drainage-layer"]
+            ["timber-frame-insulated", "gypsum-board", "breather-membrane", "vapour-control-membrane", "metal-stud-insulated", "air", "space-boundary", "mortar", "glue", "mineral-fibre", "generic", "damp-proof-course", "paint", "textile", "grass", "planting", "roof-tile", "concrete-roof-tile", "reed", "sedum", "roof-substrate", "drainage-layer"]
         );
         // every sign a material names is a hatch of the catalogue
         assert!(library.materials.iter().all(|m| m.sign.is_none() || m.catalogue_hatch().is_some()));

@@ -217,7 +217,7 @@ mod dutch_tests {
         // the template was made from the same workbook: most walls and floors are its own, the
         // timber sizes, the concrete sections and the graded materials are new to it (galvanised
         // steel and copper it has already: they are starter materials)
-        assert_eq!((count(&template), count(&dutch), added), ((39, 31, 7, 7, 46), (48, 40, 42, 24, 133), 157));
+        assert_eq!((count(&template), count(&dutch), added), ((39, 31, 7, 7, 47), (48, 40, 42, 24, 134), 157));
         // nothing of the template changed, and it has no twin of a type it had
         for b in &template.buildups {
             assert_eq!(dutch.buildup(&b.id), Some(b));
