@@ -243,7 +243,7 @@ fn a_room_says_how_much_of_its_ceiling_and_floor_lies_against_other_rooms() {
     use glam::DVec2;
     let mut app = room();
     let said = |app: &App, key: &str| {
-        let mut all: Vec<String> = app.model.as_ref().unwrap().layers.iter().flat_map(|l| &l.props).filter_map(|(_, p)| serde_json::from_str::<serde_json::Value>(p).ok()?[key].as_str().map(str::to_string)).collect();
+        let mut all: Vec<String> = app.model.as_ref().unwrap().props.values().filter_map(|p| serde_json::from_str::<serde_json::Value>(p).ok()?[key].as_str().map(str::to_string)).collect();
         all.sort();
         all
     };
