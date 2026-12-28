@@ -16,7 +16,7 @@ impl Studio {
             self.maximized = maximized;
             return Task::none();
         }
-        iced::window::latest().and_then(iced::window::drag)
+        iced::window::oldest().and_then(iced::window::drag)
     }
 
     /// the viewer changes no files, so closing needs no questions
@@ -27,6 +27,7 @@ impl Studio {
             self.backstage = false;
             return Task::none();
         }
+        self.keep_windows();
         #[cfg(not(target_arch = "wasm32"))]
         self.clear_recovery();
         iced::exit()
@@ -73,7 +74,7 @@ impl Studio {
             return Task::none();
         }
         #[cfg(all(feature = "planner", windows))]
-        let task = iced::window::latest().and_then(|id| iced::window::run(id, |_| crate::planner_frame::reload())).map(Msg::PlannerDone);
+        let task = iced::window::oldest().and_then(|id| iced::window::run(id, |_| crate::planner_frame::reload())).map(Msg::PlannerDone);
         #[cfg(not(all(feature = "planner", windows)))]
         let task = Task::none();
         task

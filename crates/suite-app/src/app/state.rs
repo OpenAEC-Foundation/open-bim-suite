@@ -96,6 +96,8 @@ pub struct App {
     /// The coordinate base every model of the project is placed by (see `origin::Base`), also one
     /// that is added; empty: as loaded, or laid on the first by their grids.
     pub models_base: String,
+    /// The right pane shows the places of all models side by side.
+    pub placement_report: bool,
     /// The person placed a model (see `App::note_placing`): the history looks at where they stand.
     pub placing: bool,
     /// An embedded project manages each link (including IFCX) with its own visibility and placement.
@@ -631,6 +633,7 @@ impl Default for App {
             scene_stale: false,
             aligned: Vec::new(),
             models_base: String::new(),
+            placement_report: false,
             placing: false,
             independent_links: false,
             show_model_origins: true,

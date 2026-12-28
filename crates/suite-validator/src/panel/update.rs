@@ -52,6 +52,8 @@ pub impl App {
         }
         let looked = matches!(event, Event::Tab(Tab::Issues | Tab::Clashes) | Event::Beside(Some(Tab::Issues | Tab::Clashes)));
         let (was, chosen) = (self.collab.tab, matches!(event, Event::Tab(_)));
+        // where the parts show is what is asked for: nothing changes places after it
+        let laid = matches!(event, Event::Beside(_) | Event::Apart(_) | Event::PartTo(..) | Event::PartDropped(..) | Event::LayoutPick(_));
         let dragged = matches!(event, Event::ModelsHeight(Some(_)) | Event::BesideHeight(Some(_)));
         self.collab.refresh();
         if let Event::ClashAmount(k, typed) = &event {
@@ -75,7 +77,15 @@ pub impl App {
         let task = self.collab_handle(event);
         // the part that shows beside the panel: chosen for the panel the two change places; gone
         // to by itself (the clashes a run found) it is in view already, and the panel stays
-        if self.collab.tab != was && self.collab.beside == Some(self.collab.tab) {
+        let went = !laid && self.collab.tab != was;
+        if went && self.collab.apart_shown() == Some(self.collab.tab) {
+            // likewise for the part in a window of its own: chosen, it comes back into the panel
+            if !chosen {
+                self.collab.tab = was;
+            } else if crate::app::kinds::validator::layout::PARTS.contains(&self.collab.tab) {
+                self.collab.apart = None;
+            }
+        } else if went && self.collab.beside == Some(self.collab.tab) {
             if chosen {
                 // (the issues are chosen in the Collaborator: what the Validator shows stays)
                 if crate::app::kinds::validator::layout::PARTS.contains(&self.collab.tab) {
@@ -233,10 +243,11 @@ pub impl App {
             Event::Classes(e) => return self.classify_handle(e),
             Event::Cloud(e) => return self.cloud_handle(e),
             Event::ModelsHeight(height) => self.collab.models_height = height.filter(|h| h.is_finite()).map(|h| h.max(super::grip::LEAST_HEIGHT)),
-            Event::Beside(part) => self.collab.beside = part.filter(|t| *t != self.collab.tab),
             Event::BesideHeight(height) => self.collab.beside_height = height.filter(|h| h.is_finite()).map(|h| h.max(super::grip::LEAST_BESIDE)),
-            Event::LayoutKept => {}
-            Event::LayoutReset => (self.collab.beside, self.collab.beside_height, self.collab.models_height) = (None, None, None),
+            Event::Beside(..) | Event::Apart(..) | Event::PartTo(..) | Event::PartDropped(..) | Event::LayoutKept | Event::LayoutReset
+                | Event::LayoutTyped(..) | Event::LayoutSave | Event::LayoutPick(..) | Event::LayoutDelete(..) => {
+                self.collab.layout_event(&event);
+            }
             Event::Open(..) | Event::Opened(..) | Event::SaveIssues | Event::SaveIssuesTo(..) | Event::SaveSelection
                 | Event::SaveSelectionTo(..) | Event::Bcf3(..) | Event::Party(..) | Event::SendOpen(..) | Event::Send
                 | Event::SendTo(..) | Event::SaveRules | Event::SaveRulesTo(..) | Event::ExportIssues
@@ -285,7 +296,7 @@ pub impl App {
             Event::Setup(..) | Event::Server(..) | Event::ServerConnect | Event::ServerSaid(..)
                 | Event::ServerProject(..) | Event::ServerSync | Event::ServerSynced(..) | Event::ServerOff
                 | Event::ShareFolder | Event::ShareFolderIs(..) | Event::Unshare | Event::Sync
-                | Event::Daily(..) | Event::DailyOpen(..) => return self.on_server(event),
+                | Event::Daily(..) | Event::DailyOpen(..) | Event::DailyCopy | Event::DailyMail => return self.on_server(event),
         }
         Task::none()
     }

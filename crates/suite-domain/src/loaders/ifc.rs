@@ -80,6 +80,8 @@ fn said(content: &[u8]) -> Said {
             )
         },
     );
+    let mut placed = placed;
+    placed.push((LENGTH_UNIT_KEY.into(), scale.to_string()));
     Said { materials, frames, curves, storeys, grids, located, placed, facts }
 }
 
@@ -950,6 +952,8 @@ fn layer_set(decoder: &mut ifc_lite_core::EntityDecoder, material: u32) -> Optio
 
 /// The key of the site's place among a model's project information.
 pub const SITE_PLACEMENT_KEY: &str = "IFC site placement (metres)";
+/// The key of the length unit of the file (metres per unit) among a model's project information.
+pub const LENGTH_UNIT_KEY: &str = "IFC length unit (metres)";
 /// The key of the angle of true north among a model's project information.
 pub const TRUE_NORTH_KEY: &str = "IFC true north (degrees)";
 

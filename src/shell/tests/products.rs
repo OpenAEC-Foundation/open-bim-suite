@@ -627,6 +627,28 @@ fn the_sun_of_the_3d_view_is_kept_with_its_day_and_time() {
 }
 
 #[test]
+fn the_properties_of_the_3d_view_have_the_sun_with_its_day_and_time() {
+    let mut app = App::default();
+    app.set_model(crate::app::revit_house());
+    let shows = |app: &App, words: &str| {
+        let part = app.shadow_rows(app.theme.palette().look, Language::English);
+        crate::app::test_ui_of(iced::Size::new(320.0, 600.0), part.into()).find(words).is_ok()
+    };
+    assert!(!app.sun.on && shows(&app, "Show the sun with its shadows") && !shows(&app, "Time of the sun"), "off, there is nothing to set");
+    // the switch in the right pane, with nothing selected
+    let mut ui = crate::app::test_ui(&app, iced::Size::new(1400.0, 1000.0));
+    ui.click("Zon met slagschaduw tonen").or_else(|_| ui.click("Show the sun with its shadows")).expect("the switch stands in the pane");
+    let messages: Vec<Message> = ui.into_messages().collect();
+    assert!(messages.iter().any(|m| matches!(m, Message::ToggleSun)), "{messages:?}");
+    for message in messages {
+        let _ = app.update(message);
+    }
+    assert!(app.sun.on && shows(&app, "Time of the sun") && shows(&app, "21 June") && shows(&app, "14:00") && !shows(&app, "The sun is down at this time."));
+    let _ = app.update(Message::SunTime(30));
+    assert!(shows(&app, "The sun is down at this time."));
+}
+
+#[test]
 fn the_product_chosen_last_shows_at_the_next_start() {
     let dir = std::env::temp_dir().join(format!("o3v-products-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

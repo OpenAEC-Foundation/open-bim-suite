@@ -101,7 +101,7 @@ where
 {
     // (each step comes once; a `then` of a task could come more often)
     let (mut dialog, mut rest) = (Some(dialog), Some((work, then)));
-    iced::window::latest()
+    iced::window::oldest()
         .then(move |id| match (dialog.take(), id) {
             (Some(dialog), Some(id)) => iced::window::run(id, move |window| dialog.set_parent(window)),
             (Some(dialog), None) => Task::done(dialog),

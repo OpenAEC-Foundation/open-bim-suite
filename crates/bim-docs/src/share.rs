@@ -48,6 +48,25 @@ pub fn mail(subject: &str, body: &str) -> String {
     format!("mailto:?subject={}&body={}", escape(subject, false), escape(&body, false))
 }
 
+/// How long an address may be: longer ones are cut off or refused by mail programs.
+const ROOM: usize = 2000;
+
+/// As [`mail`], for a text that may be longer than an address has room for: the lines that fit, and
+/// then `rest`, which says where the whole text is.
+pub fn mail_of(subject: &str, text: &str, rest: &str) -> String {
+    let whole = mail(subject, text);
+    if whole.len() <= ROOM {
+        return whole;
+    }
+    let mut lines: Vec<&str> = text.lines().collect();
+    loop {
+        let shorter = mail(subject, &format!("{}\n…\n{rest}", lines.join("\n")));
+        if shorter.len() <= ROOM || lines.pop().is_none() {
+            return shorter;
+        }
+    }
+}
+
 /// A path for an address: each name escaped, `/` kept between them.
 fn encode(path: &str) -> String {
     escape(path, true)
@@ -117,6 +136,10 @@ mod tests {
 
     #[test]
     fn a_mail_carries_its_subject_and_text_in_its_address() {
+        let long: String = (0..200).map(|k| format!("Rule {k}: failed\n")).collect();
+        let cut = mail_of("Summary", &long, "All of it: summary.txt");
+        assert!(cut.len() <= ROOM && cut.contains("Rule%200%3A") && !cut.contains("Rule%20199") && cut.ends_with("All%20of%20it%3A%20summary.txt"), "{cut}");
+        assert_eq!(mail_of("Summary", "Short", "elsewhere"), mail("Summary", "Short"));
         assert_eq!(mail("A-101 & B", "See: https://x.example/a b\nThanks"), "mailto:?subject=A-101%20%26%20B&body=See%3A%20https%3A%2F%2Fx.example%2Fa%20b%0D%0AThanks");
     }
 }
