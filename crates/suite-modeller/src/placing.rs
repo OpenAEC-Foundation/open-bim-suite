@@ -62,7 +62,7 @@ pub impl App {
     fn model_hover(&mut self, x: f32, y: f32, width: f32, height: f32) -> bool {
         let arraying = self.modeller.transform.as_ref().is_some_and(|t| t.kind.arrays());
         if self.gizmo_drag(x, y, width.max(1.0), height.max(1.0)) { return true; }
-        if self.modeller.tool.is_none() && !self.following() && !arraying && self.modeller.ramp.is_none() { return false; }
+        if self.modeller.tool.is_none() && !self.following() && !arraying && self.modeller.ramp.is_none() && self.modeller.path.is_none() { return false; }
         // an array with its points in stands still while its number is typed
         if self.array_counting() { return true; }
         let (width, height) = (width.max(1.0), height.max(1.0));
@@ -201,6 +201,25 @@ pub impl App {
             // rotation's or a scaling's arm
             faces.push(vec![vec![base.as_vec3(), cursor.as_vec3()]]);
             return Some(PlacingOverlay { faces, points: vec![base.as_vec3()], cursor: cursor.as_vec3(), view_proj: self.camera.view_proj(self.aspect()) * self.model_matrix(), ink, mark: self.snap_mark(), readout: self.tool_readout() });
+        }
+        // a path tool: what it would make with the cursor where it is, and the points clicked
+        if let Some(path) = &self.modeller.path {
+            let cursor = self.modeller.cursor?;
+            let grid = self.modeller.model.grid;
+            let mut faces = Vec::new();
+            for shape in self.path_preview() {
+                let mut alone = bim_core::Model::new(grid);
+                if let Ok(parts) = alone.add(Element::in_project(&grid, "", None, shape)).and_then(|id| alone.evaluate(id)) {
+                    for part in &parts {
+                        faces.extend(part_faces(&grid, part));
+                    }
+                }
+            }
+            // the path so far and on to the cursor, a stretch at a time (a ring of them would
+            // be drawn as a face)
+            let line: Vec<glam::Vec3> = path.points.iter().chain(std::iter::once(&cursor)).map(|p| p.as_vec3()).collect();
+            faces.extend(line.windows(2).map(|w| vec![w.to_vec()]));
+            return Some(PlacingOverlay { faces, points: path.points.iter().map(|p| p.as_vec3()).collect(), cursor: cursor.as_vec3(), view_proj: self.camera.view_proj(self.aspect()) * self.model_matrix(), ink, mark: self.snap_mark(), readout: None });
         }
         // the ramp being drawn: its outline from where it starts to the cursor
         if let Some(first) = self.modeller.ramp {

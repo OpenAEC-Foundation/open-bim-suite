@@ -4240,6 +4240,20 @@
     "asks for a round tube": "pide un tubo redondo",
     "asks for a hollow section": "pide un perfil hueco",
     "End picked: drag an arrow (one way) or the square (freely) · click an arrow: type a distance · G / MV: move · click beside it: let go": "Extremo elegido: arrastre una flecha (una dirección) o el cuadrado (libre) · clic en una flecha: escribir una distancia · G / MV: mover · clic al lado: soltar",
-    "Crop region visible": "Región de recorte visible"
+    "Crop region visible": "Región de recorte visible",
+    "Ramp with landings": "Rampa con descansillos",
+    "Wall sweep": "Perfil de muro",
+    "Wall reveal": "Ranura de muro",
+    "Click the points of the path: between every two comes a balustrade of the library's railing type. Enter or Esc ends the path.": "Haga clic en los puntos del recorrido: entre cada dos se coloca una barandilla del tipo de la biblioteca. Intro o Esc termina el recorrido.",
+    "Click the path of the ramp: every stretch is a run, every turn a landing. Enter or one more click on the last point makes it; the rise to the next level is shared out over the runs.": "Haga clic en el recorrido de la rampa: cada tramo es una rampa, cada giro un descansillo. Intro u otro clic en el último punto la crea; la subida al nivel siguiente se reparte entre los tramos.",
+    "Click on the side of a wall: a profile comes there along the whole wall, 900 mm above its base. Its height and section are among its properties afterwards.": "Haga clic en el lado de un muro: allí se coloca un perfil a lo largo de todo el muro, 900 mm sobre su base. Su altura y sección están después entre sus propiedades.",
+    "Click on the side of a wall: a groove comes there in the wall over its whole length, 900 mm above its base.": "Haga clic en el lado de un muro: allí se hace una ranura en el muro en toda su longitud, 900 mm sobre su base.",
+    "Railing: click where it starts · Esc: stop": "Barandilla: haga clic donde empieza · Esc: parar",
+    "Railing: click the next point · Enter or Esc: done": "Barandilla: haga clic en el punto siguiente · Intro o Esc: listo",
+    "Ramp with landings: click its lower end · Esc: stop": "Rampa con descansillos: haga clic en su extremo inferior · Esc: parar",
+    "Ramp with landings: click the next turn · Enter or click the last point again: make it": "Rampa con descansillos: haga clic en el giro siguiente · Intro o clic de nuevo en el último punto: crearla",
+    "Wall sweep: click on the side of a wall · Esc: stop": "Perfil de muro: haga clic en el lado de un muro · Esc: parar",
+    "Wall reveal: click on the side of a wall · Esc: stop": "Ranura de muro: haga clic en el lado de un muro · Esc: parar",
+    "steeper than 1:12": "más empinada que 1:12"
   }
 }
