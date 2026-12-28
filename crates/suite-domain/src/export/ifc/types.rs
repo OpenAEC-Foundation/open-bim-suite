@@ -138,8 +138,9 @@ pub(super) enum Quantity {
 }
 
 /// The base quantities of a modelled element of `class`, in the set IFC has for them: the sizes
-/// its definition gives and `volume`, what its body measures (none when that is not closed).
-pub(super) fn quantities(class: &str, element: &Element, volume: Option<f64>) -> Option<(&'static str, Vec<Quantity>)> {
+/// its definition gives, `volume`, what its body measures (none when that is not closed), and `long`, the length of
+/// a run along the way it goes.
+pub(super) fn quantities(class: &str, element: &Element, volume: Option<f64>, long: Option<f64>) -> Option<(&'static str, Vec<Quantity>)> {
     use Quantity::{Area, Length, Volume};
     let mut out = Vec::new();
     let mut net = volume.filter(|v| *v > 0.0).map(|v| Volume("NetVolume", v));
@@ -184,7 +185,7 @@ pub(super) fn quantities(class: &str, element: &Element, volume: Option<f64>) ->
                 "IFCCABLECARRIERSEGMENT" => ("Qto_CableCarrierSegmentBaseQuantities", false),
                 _ => return None,
             };
-            out.push(Length("Length", l.start.distance(l.end)));
+            out.push(Length("Length", long.unwrap_or(l.start.distance(l.end))));
             if let Some(profile) = l.profile.profile().ok().filter(|_| bears) {
                 out.push(Area("CrossSectionArea", profile.area()));
             }

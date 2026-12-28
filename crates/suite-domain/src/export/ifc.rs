@@ -1504,7 +1504,7 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
             common_set(&mut f, &ids, &key, who.class, &common, element)?;
             property_set(&mut f, &ids, &key, &model.format, &props_own, element)?;
         }
-        if let Some(quantities) = made.as_ref().and_then(|e| types::quantities(who.class, e, volume)) {
+        if let Some(quantities) = made.as_ref().and_then(|e| types::quantities(who.class, e, volume, modelled.as_ref().and_then(|m| m.run_length(e.id)))) {
             types::write_quantities(&mut f, &ids, &key, &quantities, element)?;
         }
         if let (true, Key::Element(id)) = (whole, &product.key) {

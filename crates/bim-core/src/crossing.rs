@@ -110,6 +110,10 @@ impl Model {
     pub fn crossings(&self, id: ElementId) -> Result<Vec<Crossing>, Refusal> {
         let e = self.get(id).ok_or(Refusal::Missing)?;
         let Shape::Linear(line) = e.shape_in_project(&self.grid) else { return Err(Refusal::NotLinear) };
+        // (a hose goes from a run to an appliance, and not through a wall)
+        if e.laid_as() == crate::Laid::Flexible {
+            return Ok(Vec::new());
+        }
         let (axes, length) = linear_axes(&line)?;
         let (from, dir) = (axes.origin, axes.z);
         let outer = &outline(e, &line)?[..];

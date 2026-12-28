@@ -9,6 +9,7 @@
 //! - **Any element** from the connections it is a member of, and from the other member of each: a
 //!   butt gives a beam its end plane, a cut takes the cutter's body out of its target.
 //! - **A sleeve or an opening that is fire stopped** from the runs that go through it.
+//! - **A flexible run** from what its ends are on.
 //!
 //! Nothing else: a floor, a roof, a stair, a column or an object away from any connection is made
 //! from its own definition alone.
@@ -162,6 +163,9 @@ impl Model {
             let stopped: Vec<ElementId> = stopped.collect();
             touched.extend(stopped);
         }
+        // a flexible run follows what its ends are on
+        let sides: Vec<(Option<&Element>, &Model)> = changed.iter().flat_map(|(now, was)| [(*now, self), (*was, before)]).collect();
+        touched.extend(self.hoses_on(&sides));
         // the starters of a wall lie in the floors it meets: they go with a floor that changed
         let starters = |e: &Element| e.extras.iter().any(|x| matches!(x, crate::reinforcement::Extra::Starters { .. }));
         let moved = |e: &Element| self.footings_of(e) != before.footings_of(e);

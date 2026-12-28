@@ -682,6 +682,8 @@ pub(super) fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core
     if let Shape::Point(PointDef { opening: None, role, .. }) = &e.shape {
         if let Some(kind) = role.predefined() { put("PredefinedType", kind.into()); }
     }
+    if !e.laid_as().is_rigid() { put("Laid", e.laid_as().name().into()); }
+    if let (bim_core::Laid::Flexible, "IfcDuctSegment" | "IfcPipeSegment") = (e.laid_as(), e.class()) { put("PredefinedType", "FLEXIBLESEGMENT".into()); }
     if let Some(key) = &e.object_type { put("Object type", key.clone()); }
     if let Some(service) = e.service {
         put("Service", service.name().into());
@@ -717,7 +719,8 @@ pub(super) fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core
         }
         Shape::Linear(l) => {
             put("Profile", l.profile.name());
-            let span = l.end.distance(l.start);
+            // (a flexible run along its curve)
+            let span = model.run_length(e.id).unwrap_or(l.end.distance(l.start));
             put("Length", m(e.hairpin_leg().map_or(span, |leg| 2.0 * leg + std::f64::consts::PI * span / 2.0)));
             if let Some(r) = &e.reinforcement {
                 put("Reinforcement", crate::element_props::bars_text(r));

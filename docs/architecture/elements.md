@@ -111,6 +111,23 @@ and rows only some kinds have ask a capability of the kind (`may_register_as_pil
 `may_carry_reinforcement`, `takes_grade`), as the rule says. The registration of a pile has one path
 (`Message::DesignatePiles`); the one for reinforcing bars, which no control sent, is gone.
 
+### What an element may say beside its definition
+
+Optional, none of it for most elements, and told from the kind by a capability, never by a class:
+
+| Field of `Element` | Says |
+| --- | --- |
+| `bow` | How far the axis of a wall bows between its ends (`bowed.rs`): its openings are counted along the arc. |
+| `laid` | How a run of a building service is laid (`model/laid.rs`): rigid, flexible (one smooth curve that goes on straight from what its ends are on, without bends or transitions) or provisional (a line, without fittings). `Model::run_length` gives the length along the curve. |
+| `insulation`, `lining` | What lies round a run and against the inside of a duct (`model/insulation.rs`); a fitting takes both from its runs. |
+| `fire_stop` | What closes a sleeve or an opening round the runs through it (`fire_stop.rs`): a part of the penetration, over its whole depth or so far from each face. |
+
+What a join along a line does is on the connection (`ConnectionDef::line`, a `LineJoin`): the edge
+finish, a bevel, a gap or how far the one goes into the other (`rebate`), which layers run through
+and which stop (`core`), and a profile along the edge. A connection made of steps holds those of its
+library type with it (`ConnectionDef::steps`): blocks, rods and bolts placed from the member that
+runs through and the one that stops, of any kind, so a new type of that sort needs no code.
+
 ## The type of an element
 
 One selector at the top of the right pane types whatever is selected (`type_select`): a

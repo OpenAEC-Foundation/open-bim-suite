@@ -1199,6 +1199,10 @@ pub struct Element {
     /// The lining inside it, on a duct that has any (see [`Element::lined`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lining: Option<Box<crate::Insulation>>,
+    /// How a run of a building service is laid: rigid, flexible, or not worked out yet (see
+    /// [`Element::laid_as`]).
+    #[serde(default, skip_serializing_if = "crate::Laid::is_rigid")]
+    pub laid: crate::Laid,
     /// What closes it round the runs that go through it, on a sleeve or an opening that is fire
     /// stopped (see [`crate::fire_stop`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1353,7 +1357,7 @@ impl Element {
     pub fn in_project(grid: &TileGrid, name: impl Into<String>, level: Option<String>, mut shape: Shape) -> Self {
         let tile = shape.placement().map_or(TileKey::default(), |p| grid.tile_of(p));
         shape.translate(-grid.origin(tile));
-        Self { id: ElementId(0), name: name.into(), tile, level, top: None, grade: None, service: None, service_type: None, insulation: None, lining: None, fire_stop: None, flow: None, fitting: None, object_type: None, type_connectors: Vec::new(), under: None, on: None, reinforcement: None, nets: None, bar_areas: Vec::new(), cover: None, extras: Vec::new(), kind_data: Default::default(), zone: None, source: None, studio: None, surface: None, fitted: None, wall_profile: Vec::new(), wall_curves: Vec::new(), reinforcement_areas: Vec::new(), cast_in: None, void: None, mark: None, facts: Vec::new(), phase: Phased::default(), electric: None, ties: Vec::new(), paint: Vec::new(), bow: None, tilt: None, loads: None, shape }
+        Self { id: ElementId(0), name: name.into(), tile, level, top: None, grade: None, service: None, service_type: None, insulation: None, lining: None, laid: Default::default(), fire_stop: None, flow: None, fitting: None, object_type: None, type_connectors: Vec::new(), under: None, on: None, reinforcement: None, nets: None, bar_areas: Vec::new(), cover: None, extras: Vec::new(), kind_data: Default::default(), zone: None, source: None, studio: None, surface: None, fitted: None, wall_profile: Vec::new(), wall_curves: Vec::new(), reinforcement_areas: Vec::new(), cast_in: None, void: None, mark: None, facts: Vec::new(), phase: Phased::default(), electric: None, ties: Vec::new(), paint: Vec::new(), bow: None, tilt: None, loads: None, shape }
     }
 
     /// Where the runs of the building services connect to it, in the frame of its tile: the
