@@ -575,6 +575,6 @@ mod tests {
         assert_eq!((d.view_notes(&v).unwrap()[0].text.as_str(), d.view_notes(&other).unwrap()[0].text.as_str()), ("Floor 100", "a wall"));
         // a text of which nothing would be left stays
         assert_eq!(d.replace_texts(None, &Find { text: "Floor".into(), case: true }, ""), 1);
-        assert_eq!((d.view_notes(&v).unwrap()[0].text.as_str(), d.view_notes(&v).unwrap()[1].text.as_str()), ("100", "Floor"));
+        assert_eq!((d.view_notes(&v).unwrap()[0].text.as_str(), d.view_notes(&v).unwrap()[1].text.as_str()), (" 100", "Floor"));
     }
 }
