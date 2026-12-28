@@ -3,7 +3,7 @@
 //!
 //! An aspect ([`Aspect`]) belongs to one item, named by the path of its node, and is of one
 //! kind ([`Kind`]): costs, environmental data, physics, planning, maintenance, the maker's data,
-//! property sets of its own.
+//! property sets of its own, the mark of a type.
 //! An item has at most one aspect of a kind. Its properties are free (a name and a JSON value),
 //! so a kind can be filled in without the library changing its shape; a kind with a shape of
 //! its own reads them as that ([`crate::cost::Cost`]).
@@ -41,10 +41,12 @@ pub enum Kind {
     /// Property sets of its own ([`crate::sets`]).
     #[serde(rename = "propertysets")]
     Sets,
+    /// The mark of a type ([`crate::mark`]).
+    Mark,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 7] = [Kind::Cost, Kind::Environment, Kind::Physics, Kind::Planning, Kind::Maintenance, Kind::Maker, Kind::Sets];
+    pub const ALL: [Kind; 8] = [Kind::Cost, Kind::Environment, Kind::Physics, Kind::Planning, Kind::Maintenance, Kind::Maker, Kind::Sets, Kind::Mark];
 
     /// Its key, as in its attribute: "cost".
     pub fn key(self) -> &'static str {
@@ -56,6 +58,7 @@ impl Kind {
             Kind::Maintenance => "maintenance",
             Kind::Maker => "maker",
             Kind::Sets => "propertysets",
+            Kind::Mark => "mark",
         }
     }
 
@@ -69,6 +72,7 @@ impl Kind {
             Kind::Maintenance => ("Onderhoud", "Maintenance"),
             Kind::Maker => ("Fabrikant", "Maker"),
             Kind::Sets => ("Eigenschappensets", "Property sets"),
+            Kind::Mark => ("Merk", "Mark"),
         }
     }
 
@@ -117,14 +121,17 @@ pub fn is_day(date: &str) -> bool {
 }
 
 impl Aspect {
-    /// Refused without an item, a source or a day. (Property sets of the item's own need no
-    /// source and no day: see [`crate::sets`].)
+    /// Refused without an item, a source or a day. (Property sets of the item's own and its mark
+    /// need no source and no day: see [`crate::sets`] and [`crate::mark`].)
     pub fn check(&self) -> Result<(), LibraryError> {
         if self.item.trim().is_empty() {
             return Err(LibraryError::NoKey);
         }
         if self.kind == Kind::Sets {
             return crate::sets::check(&crate::sets::of(self));
+        }
+        if self.kind == Kind::Mark {
+            return crate::mark::of(self).map(|_| ()).ok_or_else(|| LibraryError::BadAspect("a mark that says something".into()));
         }
         if self.origin.source.trim().is_empty() {
             return Err(LibraryError::BadAspect("a source".into()));
@@ -180,7 +187,7 @@ mod tests {
 
     #[test]
     fn a_kind_has_its_attribute() {
-        assert_eq!(Kind::ALL.map(Kind::key), ["cost", "environment", "physics", "planning", "maintenance", "maker", "propertysets"]);
+        assert_eq!(Kind::ALL.map(Kind::key), ["cost", "environment", "physics", "planning", "maintenance", "maker", "propertysets", "mark"]);
         assert_eq!(Kind::Cost.attribute(), "openaec::aspect::cost");
         for kind in Kind::ALL {
             assert_eq!(Kind::of_attribute(&kind.attribute()), Some(kind));

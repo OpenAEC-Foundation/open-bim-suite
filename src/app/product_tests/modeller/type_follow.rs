@@ -235,6 +235,36 @@ fn an_element_says_the_property_sets_of_its_type_and_an_ifc_file_has_them_on_the
 }
 
 #[test]
+fn an_ifc_file_has_the_mark_of_a_type_as_its_tag() {
+    use bim_library::link::LinkKind;
+    use suite_library::sets::{Field, SetsMessage};
+    let mut app = project();
+    let post = app.library.linear_types_of(LinearRole::Column).next().expect("a column type").id.clone();
+    let _ = app.add_element("Wall", None, wall(&app, 0.0, "wall.cavity-pir-360")).unwrap();
+    let _ = app.add_element("Wall", None, wall(&app, 6.0, "wall.metal-stud-75")).unwrap();
+    let _ = app.add_element("Column", None, column(&app, 12.0, &post)).unwrap();
+    let types = |app: &App| -> Vec<String> {
+        let shown = app.modeller.shown.and_then(|at| app.models.iter().find(|e| e.model.id == at)).expect("the model shows").model.clone();
+        let mut out = Vec::new();
+        crate::export::ifc::write(&shown, &app.document, "marks.ifc", &mut out).unwrap();
+        String::from_utf8(out).unwrap().lines().filter(|line| line.contains("=IFCWALLTYPE(") || line.contains("=IFCCOLUMNTYPE(")).map(str::to_string).collect()
+    };
+    let before = types(&app);
+    assert_eq!(before.len(), 3, "{before:?}");
+    for (item, mark) in [(LinkKind::BuildUp.path("wall.cavity-pir-360"), " W-01 "), (LinkKind::Linear.path(&post), "K-02")] {
+        let _ = app.update(Message::Sets(SetsMessage::Typed(item, Field::Mark, mark.into())));
+    }
+    // after its name: no description, no occurrence, no property sets, no shape, then the tag;
+    // the type without a mark has none, and each keeps the GlobalId it had
+    let after = types(&app);
+    let tagged = |class: &str, mark: &str| after.iter().filter(|line| line.contains(class) && line.contains(&format!("',$,$,$,$,'{mark}',$,"))).count();
+    assert_eq!((tagged("=IFCWALLTYPE(", "W-01"), tagged("=IFCCOLUMNTYPE(", "K-02")), (1, 1), "{after:?}");
+    assert_eq!(after.iter().filter(|line| before.contains(line)).count(), 1, "{after:?}");
+    let guid = |line: &String| line.split('\'').nth(1).map(str::to_string);
+    assert_eq!(after.iter().map(guid).collect::<Vec<_>>(), before.iter().map(guid).collect::<Vec<_>>());
+}
+
+#[test]
 fn systems_follow_their_type() {
     let mut app = project();
     let line = |y: f64| SystemDef { start: DVec2::new(0.0, y), end: DVec2::new(6.0, y), base: 0.0, height: 2.7, spacing: DVec2::splat(1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None, pitch: 0.0 };

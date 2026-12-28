@@ -82,8 +82,9 @@ pub impl App {
         container(pane).padding(8).into()
     }
 
-    /// `pane` with the price, the property sets and the comparison under it.
+    /// `pane` with the mark, the price, the property sets and the comparison under it.
     fn with_more<'a>(&'a self, p: Palette, l: Language, pane: Element<'a, Message>) -> Element<'a, Message> {
-        column![pane, self.price_pane(p, l), self.sets_pane(p, l, self.edited_item()), self.compare_pane(p, l)].into()
+        let item = self.edited_item();
+        column![pane, self.mark_pane(p, l, item.as_deref()), self.price_pane(p, l), self.sets_pane(p, l, item), self.compare_pane(p, l)].into()
     }
 }

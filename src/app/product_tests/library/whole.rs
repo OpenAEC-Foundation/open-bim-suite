@@ -215,15 +215,12 @@ fn a_copy_has_a_name_of_its_own_and_what_is_known_of_its_original() {
     }
 }
 
-#[test]
-fn every_kind_of_type_has_property_sets_of_its_own_in_its_pane() {
-    use suite_library::sets::{Field, SetsMessage};
-    let mut app = App::default();
-    let l = Language::English;
-    let library = app.library.clone();
+/// A material and the first type of each kind of `library`: the path of its node, where it stands
+/// and what picks it.
+fn one_of_each(library: &Library) -> [(String, Category, Message); 8] {
     let (buildup, linear, system) = (library.buildups[0].id.clone(), library.linear_types[0].id.clone(), library.system_types[0].id.clone());
     let (object, connection, service, cover) = (library.object_types[0].clone(), library.connection_types[0].clone(), library.service_types[0].clone(), library.cover_types[0].id.clone());
-    let picks = [
+    [
         (material_path("brick"), Category::Materials, Message::Material(MaterialMessage::Pick("brick".into()))),
         (LinkKind::BuildUp.path(&buildup), Category::Planar(library.buildups[0].role), Message::BuildUp(BuildUpMessage::Pick(buildup))),
         (LinkKind::Linear.path(&linear), Category::Linear(library.linear_types[0].role), Message::Profile(ProfileMessage::Pick(linear))),
@@ -232,8 +229,50 @@ fn every_kind_of_type_has_property_sets_of_its_own_in_its_pane() {
         (LinkKind::Connection.path(&connection.id), Category::Connections(connection.family), Message::Connection(ConnectionMessage::Pick(connection.id.clone()))),
         (LinkKind::Service.path(&service.id), Category::Services(service.carrier), Message::Service(ServiceMessage::Pick(service.id.clone()))),
         (LinkKind::Cover.path(&cover), Category::Covers, Message::Service(ServiceMessage::PickCover(cover))),
-    ];
-    for (n, (item, category, pick)) in picks.into_iter().enumerate() {
+    ]
+}
+
+#[test]
+fn every_kind_of_type_has_a_mark_of_its_own_in_its_pane_and_typing_it_is_a_step() {
+    use suite_library::sets::{Field, SetsMessage};
+    let mut app = modelled();
+    let l = Language::English;
+    let each = one_of_each(&app.library);
+    for (item, category, pick) in each.clone() {
+        app.show_in_project(category);
+        let _ = app.update(pick);
+        let shows = |app: &App, words: &str| crate::app::test_ui_of(iced::Size::new(360.0, 4000.0), app.library_side(app.theme.palette(), l)).find(words).is_ok();
+        assert_eq!(shows(&app, "Type mark"), category != Category::Materials, "{category:?}: a material is no type");
+        if category == Category::Materials {
+            continue;
+        }
+        for typed in ["T", "T-", "T-01"] {
+            let _ = app.update(Message::Sets(SetsMessage::Typed(item.clone(), Field::Mark, typed.into())));
+        }
+        assert_eq!(app.library.mark(&item), Some("T-01"), "{category:?}");
+        // typed letter by letter it is one step
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.library.mark(&item), None, "{category:?}");
+        let _ = app.update(Message::Redo);
+        assert_eq!(app.library.mark(&item), Some("T-01"), "{category:?}");
+    }
+    // the file of the project has them all, each on its own type
+    let back = opened(&app);
+    assert_eq!(back.library.aspects.len(), each.len() - 1);
+    for (item, category, _) in &each[1..] {
+        assert_eq!(back.library.mark(item), Some("T-01"), "{category:?}");
+    }
+    // a blank mark is none
+    let _ = app.update(Message::Sets(SetsMessage::Typed(each[1].0.clone(), Field::Mark, " ".into())));
+    assert_eq!((app.library.mark(&each[1].0), opened(&app).library.mark(&each[1].0)), (None, None));
+}
+
+#[test]
+fn every_kind_of_type_has_property_sets_of_its_own_in_its_pane() {
+    use suite_library::sets::{Field, SetsMessage};
+    let mut app = App::default();
+    let l = Language::English;
+    for (n, (item, category, pick)) in one_of_each(&app.library).into_iter().enumerate() {
         app.show_in_project(category);
         let _ = app.update(pick);
         let shows = |app: &App, words: &str| crate::app::test_ui_of(iced::Size::new(360.0, 4000.0), app.library_side(app.theme.palette(), l)).find(words).is_ok();

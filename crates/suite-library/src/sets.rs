@@ -5,6 +5,8 @@
 //! value; a set and a row more are added blank, to be filled in. What does not hold together (two
 //! sets of one name) stays in its field, and the pane says why it is not taken. What is filled in
 //! is told by the elements made of the type, and stands on the type in an IFC file.
+//!
+//! Above them stands the mark of the type (`bim_library::mark`), its tag in an IFC file.
 
 use crate::app::{App, Message};
 use crate::theme::Palette;
@@ -21,6 +23,8 @@ pub use crate::app::kinds::library::sets::{Field, SetsMessage, SetsView};
 /// `typed` put into `field` of `sets`; false when there is no such field.
 fn put(sets: &mut [PropertySet], field: Field, typed: &str) -> bool {
     let place = match field {
+        // (no part of a set)
+        Field::Mark => None,
         Field::Set(at) => sets.get_mut(at).map(|s| &mut s.name),
         Field::Property(at, row) => sets.get_mut(at).and_then(|s| s.properties.get_mut(row)).map(|p| &mut p.name),
         Field::Value(at, row) => sets.get_mut(at).and_then(|s| s.properties.get_mut(row)).map(|p| &mut p.value),
@@ -33,6 +37,9 @@ pub impl App {
     fn sets_update(&mut self, message: SetsMessage) {
         let (SetsMessage::Typed(item, ..) | SetsMessage::AddSet(item) | SetsMessage::RemoveSet(item, _) | SetsMessage::AddProperty(item, _) | SetsMessage::RemoveProperty(item, ..)) = &message;
         let item = item.clone();
+        if let SetsMessage::Typed(_, Field::Mark, typed) = &message {
+            return self.set_type_mark(&item, typed);
+        }
         let mut sets = self.library.property_sets(&item);
         let there = match &message {
             SetsMessage::Typed(_, field, typed) => put(&mut sets, *field, typed),
@@ -58,6 +65,22 @@ pub impl App {
         if self.library.own_properties(&item) != told && self.modeller.shown.is_some() && self.modeller.model.iter().next().is_some() {
             self.show_modelled();
         }
+    }
+
+    /// Gives the type at `item` its mark; its elements stay as they are, the file's types have it.
+    fn set_type_mark(&mut self, item: &str, typed: &str) {
+        if self.library.set_mark(item, typed).is_ok() && self.modeller.shown.is_some() && self.modeller.model.iter().next().is_some() {
+            self.show_modelled();
+        }
+    }
+
+    /// The mark of the type at `item` of the project; a material has none.
+    fn mark_pane(&self, p: Palette, l: Language, item: Option<&str>) -> Element<'_, Message> {
+        let material = |item: &str| self.library.materials.iter().any(|m| bim_library::ifcx::material_path(&m.key) == item);
+        let Some(item) = item.filter(|item| !material(item)) else { return Column::new().into() };
+        let of = item.to_string();
+        let typed = move |typed: String| Message::Sets(SetsMessage::Typed(of.clone(), Field::Mark, typed));
+        container(w::text_row(p.look, l.text("Merk van het type", "Type mark"), "", self.library.mark(item).unwrap_or_default(), typed, None)).padding(8).into()
     }
 
     /// The item of the project whose editor stands under the tiles of a material, a build-up, a
@@ -113,6 +136,6 @@ pub impl App {
     /// project under it.
     fn with_sets<'a>(&'a self, p: Palette, l: Language, kind: LinkKind, picked: Option<&str>, pane: Element<'a, Message>) -> Element<'a, Message> {
         let item = picked.filter(|id| self.libraries.source == crate::Source::Project && self.library.ids(kind).iter().any(|have| have == id)).map(|id| kind.path(id));
-        column![pane, self.sets_pane(p, l, item)].into()
+        column![pane, self.mark_pane(p, l, item.as_deref()), self.sets_pane(p, l, item)].into()
     }
 }

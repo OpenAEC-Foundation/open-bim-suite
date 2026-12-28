@@ -1349,6 +1349,7 @@ fn aspects_detail<'a>(p: Palette, l: Language, library: &Library, path: &str) ->
                     lines = lines.push(small(l.text("Niet gecontroleerd: een richtprijs.", "Not verified: a reference price.").to_string()));
                 }
             }
+            (Kind::Mark, _) => lines = lines.push(small(bim_library::mark::of(aspect).unwrap_or_default().trim().to_string())),
             (Kind::Sets, _) => {
                 for set in bim_library::sets::of(aspect) {
                     let Some((name, rows)) = set.told() else { continue };

@@ -22,6 +22,8 @@ pub(super) struct Type {
     pub bolt: Option<[f64; 2]>,
     /// The items of the library whose property sets it has (the paths of their nodes).
     pub sets_of: Vec<String>,
+    /// The mark the library's type has.
+    pub mark: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -46,6 +48,7 @@ impl Type {
         // one of a kind of its own says which: by its name
         let element_type = if kind == "USERDEFINED" { name.as_str() } else { "$" };
         let kind = enumeration(kind);
+        let tag = self.mark.as_deref().map_or_else(|| "$".to_string(), text);
         let after = match self.class {
             "IFCDOOR" | "IFCWINDOW" => format!("{kind},.NOTDEFINED.,$,$"),
             "IFCFURNITURE" => format!(".NOTDEFINED.,{kind}"),
@@ -56,7 +59,7 @@ impl Type {
             "IFCREINFORCINGBAR" => format!("{kind},$,$,$,$,$,$"),
             _ => kind,
         };
-        f.add(format!("{}TYPE({},$,{name},$,$,{sets},$,$,{element_type},{after})", self.class, text(id)))
+        f.add(format!("{}TYPE({},$,{name},$,$,{sets},$,{tag},{element_type},{after})", self.class, text(id)))
     }
 }
 
@@ -74,14 +77,11 @@ pub(super) fn type_name(element: &Element, props: &[(String, String)], object: O
     }
 }
 
-/// The items of the library a modelled element is of (the paths of their nodes) that have property
-/// sets of their own: its service type, and its build-up, system type, object type, or the linear
-/// type of its profile's name (`linear`, by their names).
-pub(super) fn with_sets(element: &Element, sets: &std::collections::BTreeMap<String, Vec<bim_library::sets::PropertySet>>, linear: &std::collections::HashMap<String, String>) -> Vec<String> {
+/// The items of the library a modelled element is of (the paths of their nodes): its service type,
+/// and its build-up, system type, object type, connection type, or the linear type of its
+/// profile's name (`linear`, by their names).
+pub(super) fn items_of(element: &Element, linear: &std::collections::HashMap<String, String>) -> Vec<String> {
     use bim_library::link::LinkKind;
-    if sets.is_empty() {
-        return Vec::new();
-    }
     let made = match &element.shape {
         Shape::Planar(p) => p.build_up.as_ref().map(|b| LinkKind::BuildUp.path(&b.id)),
         Shape::System(s) => s.system_type.as_ref().map(|t| LinkKind::System.path(&t.id)),
@@ -89,7 +89,7 @@ pub(super) fn with_sets(element: &Element, sets: &std::collections::BTreeMap<Str
         Shape::Linear(l) => linear.get(&l.profile.name()).cloned(),
         Shape::Connection(c) => c.type_id.as_deref().map(|id| LinkKind::Connection.path(id)),
     };
-    element.service_type.as_deref().map(|id| LinkKind::Service.path(id)).into_iter().chain(made).filter(|item| sets.contains_key(item)).collect()
+    element.service_type.as_deref().map(|id| LinkKind::Service.path(id)).into_iter().chain(made).collect()
 }
 
 /// The predefined type of a modelled stair by how it runs: straight, or turning by quarters.
