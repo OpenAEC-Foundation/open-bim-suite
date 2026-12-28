@@ -136,7 +136,8 @@ fn a_connector_is_picked_from_the_catalogue_and_its_sizes_are_typed_in_millimetr
         app.select_modelled(column);
         app.select_modelled_all(&if turned { [beam, column] } else { [column, beam] });
         let _ = app.update(Message::Connector(ConnectorMessage::Open(true)));
-        let entry = bim_library::joint::entry("steel.end-plate.flush").unwrap();
+        // (the beam comes at the web of this column)
+        let entry = bim_library::joint::entry("steel.web.fin").unwrap();
         {
             let mut ui = crate::app::test_ui(&app, iced::Size::new(1400.0, 900.0));
             assert!(ui.find(entry.en.as_str()).is_ok() || ui.find(entry.nl.as_str()).is_ok(), "the list shows it");
@@ -260,7 +261,14 @@ fn the_list_offers_the_connectors_that_suit_the_elements_and_says_what_the_other
     app.select_modelled_all(&[column, beam]);
     let _ = app.update(Message::Connector(ConnectorMessage::Open(true)));
     let on_column = places(&app).0;
-    assert!(on_column.contains("column_flange") && on_column.contains("column_web") && !on_column.contains("beam_to_beam") && !on_column.contains("line"), "{on_column:?}");
+    assert!(on_column.contains("column_web") && !on_column.contains("column_flange") && !on_column.contains("beam_to_beam") && !on_column.contains("line"), "{on_column:?}");
+    // the column turned a quarter, the beam comes at its flange
+    let mut turned = app.modeller.model.get(column).unwrap().clone();
+    let Shape::Linear(l) = &mut turned.shape else { panic!("a column") };
+    l.roll = std::f64::consts::FRAC_PI_2;
+    app.modeller.model.replace(turned).unwrap();
+    let on_flange = places(&app).0;
+    assert!(on_flange.contains("column_flange") && !on_flange.contains("column_web") && !on_flange.contains("beam_to_beam") && !on_flange.contains("line"), "{on_flange:?}");
     app.select_modelled_all(&[beam, across]);
     let on_beam = places(&app).0;
     assert!(on_beam.contains("beam_to_beam") && !on_beam.contains("column_flange"), "{on_beam:?}");
@@ -831,7 +839,13 @@ fn a_connector_is_of_a_type_of_the_project_and_follows_a_change_of_it() {
     assert_eq!((app.library.connection_types.len(), app.library.link_of(key).is_some()), (types + 1, true), "the project has its type now");
     let shows = |app: &App, what: &str| crate::app::test_ui(app, iced::Size::new(1400.0, 1600.0)).find(what).is_ok();
     assert!(!shows(&app, "sizes of its own") && !shows(&app, "eigen maten"));
-    // the type changes in the Library: the connector follows, in the same step
+    // linked to the general library it is not changed here: the edit is taken back, and it is said why
+    let _ = app.update(Message::Connection(ConnectionMessage::Pick(key.into())));
+    let _ = app.update(Message::Connection(ConnectionMessage::Typed(Field::Size(Param::Thickness), "8".into())));
+    assert_eq!((of(&app).0.shown(Param::Thickness), of(&app).1.as_deref()), (6.0, Some(key)));
+    assert!(matches!(app.status, crate::app::Status::Error(_)), "{:?}", app.status);
+    // its link broken, the type changes in the Library: the connector follows, in the same step
+    let _ = app.update(Message::TypeSelect(crate::app::kinds::modeller::type_select::TypeSelectMessage::BreakLink(key.into())));
     let _ = app.update(Message::Connection(ConnectionMessage::Pick(key.into())));
     let _ = app.update(Message::Connection(ConnectionMessage::Typed(Field::Size(Param::Thickness), "8".into())));
     assert_eq!((of(&app).0.shown(Param::Thickness), of(&app).1.as_deref()), (8.0, Some(key)), "{:?}", app.follow_refused);

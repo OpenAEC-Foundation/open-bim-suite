@@ -124,7 +124,7 @@ mod tests {
         let own = MaterialHatch { cut: Some("nen47-1".into()), from: 50.0, ..MaterialHatch::default() };
         library.set_material_hatch("timber", &key, Some(own.clone())).unwrap();
         let mut standard = Standard::netherlands();
-        standard.pens[0].width = 0.13;
+        standard.pens[0].width = 0.15;
         standard.text_styles[0].height = 2.2;
         let style = HouseStyle { hatch_standard: Some(key.clone()), ..HouseStyle::starter() };
         // written and read again it is whole

@@ -231,7 +231,7 @@ fn the_piles_of_a_structural_plan_are_marks_or_what_they_are() {
 #[test]
 fn at_lod_200_a_steel_member_is_the_box_its_profile_fits_in_and_at_350_its_profile() {
     let (mut app, plan, _) = two_types();
-    let steel = bim_library::profile::steel("HEA200").expect("the profile");
+    let steel = bim_library::profile::steel("HEA 200").expect("the profile");
     let profile = ProfileDef::Catalogue { designation: steel.designation.clone(), shape: steel.shape.clone() };
     let column = along(&mut app, "Column", DVec3::new(1.0, 1.0, 0.0), DVec3::new(1.0, 1.0, 3.0), profile.clone());
     let pipe = along(&mut app, "Post", DVec3::new(2.0, 1.0, 0.0), DVec3::new(2.0, 1.0, 3.0), ProfileDef::Circle { diameter: 0.2 });

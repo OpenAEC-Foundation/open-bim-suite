@@ -318,9 +318,10 @@ pub fn cut_pattern(library: &bim_library::Library, m: &bim_library::Material) ->
         return Some(Pattern::default());
     }
     let own = library.material_hatch(&m.key)?;
-    let hatch: Pattern = match own.cut_hatch() {
-        Some(hatch) => hatch.into(),
-        None => library.hatch_standard()?.pattern(m)?.into(),
+    let hatch: Pattern = match (own.cut_hatch(), own.lines) {
+        (Some(hatch), _) => hatch.into(),
+        (None, Some(lines)) => lines.into(),
+        (None, None) => library.hatch_standard()?.pattern(m)?.into(),
     };
     let below = match own.below {
         bim_library::Below::Fill => Some(hatch.fill.unwrap_or(m.colour)),
@@ -554,26 +555,36 @@ fn bounds<P: Copy + Into<f64>>(loops: &[Vec<[P; 2]>]) -> Option<([f64; 2], [f64;
 
 /// The dots of `spots` inside `loops`, each a dash as long as the dot is wide, with its place on
 /// the tile as its row, and how far apart they are on average. A face that would take more than
-/// [`MOST_LINES`] keeps every n-th dot of the tile.
+/// [`MOST_LINES`] keeps as many dots of the tile as it can take, spread over them; where that is
+/// not one, the tile gets larger, twice each time.
 fn dots(loops: &[Vec<[f32; 2]>], spots: &Spots) -> (Vec<(i32, Segment)>, f32) {
     let Some((lo, hi)) = bounds(loops) else { return (Vec::new(), 0.0) };
-    let each = spots.tile() / spots.dots.len() as f64;
-    let every = ((hi[0] - lo[0]) * (hi[1] - lo[1]) / each / MOST_LINES).ceil().max(1.0) as usize;
+    if spots.dots.is_empty() || spots.tile() <= 0.0 {
+        return (Vec::new(), 0.0);
+    }
+    // how many dots a tile may have
+    let (mut unit, mut most) = (1.0, MOST_LINES * spots.tile() / ((hi[0] - lo[0]) * (hi[1] - lo[1])));
+    while most < 1.0 {
+        (unit, most) = (unit * 2.0, most * 4.0);
+    }
+    let keep = (most as usize).min(spots.dots.len());
     let half = spots.width / 2.0;
-    let tiles = tiles(spots, lo, hi);
+    let larger = Spots { steps: spots.steps.map(|s| s.map(|v| v * unit)), ..Spots::default() };
+    let tiles = tiles(&larger, lo, hi);
     let mut out = Vec::new();
-    for (k, dot) in spots.dots.iter().enumerate().step_by(every) {
+    for k in 0..keep {
+        let dot = spots.dots[k * spots.dots.len() / keep];
         for tile in tiles.clone() {
-            let p = [dot[0] + tile[0], dot[1] + tile[1]];
+            let p = [dot[0] * unit + tile[0], dot[1] * unit + tile[1]];
             // (whole or not at all: no dot lies over the edge)
             let within = p[0] - half >= lo[0] && p[0] + half <= hi[0] && p[1] >= lo[1] && p[1] <= hi[1];
             let ends = [[(p[0] - half) as f32, p[1] as f32], [(p[0] + half) as f32, p[1] as f32]];
             if within && ends.iter().all(|end| bim_core::predicates::in_loops(loops, *end)) {
-                out.push(((k / every) as i32, ends));
+                out.push((k as i32, ends));
             }
         }
     }
-    (out, (each * every as f64).sqrt() as f32)
+    (out, (larger.tile() / keep as f64).sqrt() as f32)
 }
 
 /// The filled areas of `pattern` inside `loops`, each in its colour: an outline and its holes. A

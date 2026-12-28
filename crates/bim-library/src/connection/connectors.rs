@@ -52,7 +52,7 @@ mod tests {
             t.check().unwrap_or_else(|why| panic!("{}: {why}", e.key));
             assert!(!t.recipe.name(Lang::Nl).is_empty() && !t.recipe.sizes(Lang::En).is_empty(), "{}", e.key);
         }
-        assert_eq!(general.connection_types_of(Family::Timber).count(), 2 + 20);
+        assert_eq!(general.connection_types_of(Family::Timber).count(), project.connection_types_of(Family::Timber).count() + 20);
     }
 
     #[test]

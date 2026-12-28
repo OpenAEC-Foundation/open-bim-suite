@@ -654,8 +654,12 @@ mod rows_tests {
         let sand = hatch("nen47-26").and_then(Hatch::spots).expect("sand");
         assert_eq!((sand.areas.len(), sand.dots.len()), (0, 531));
         assert!((sand.width - 0.35 * 0.75 * DRAWN_FOR).abs() < 1e-12 && hatch("nen47-26").unwrap().ink() == [0, 0, 0]);
-        // water has both, and a hatch of lines alone has none
-        assert!(hatch("nen47-28").is_some_and(|water| water.spots().is_some_and(|s| s.areas.len() == 2) && !water.rows().0.is_empty()));
+        // water has two areas; its wavy line runs along no tiles, so it gives no rows. A hatch of
+        // lines alone has no spots
+        let water = hatch("nen47-28").expect("water");
+        assert_eq!(water.spots().map(|s| (s.areas.len(), s.dots.len())), Some((2, 0)));
+        assert!(water.marks.iter().any(|m| matches!(m, Mark::Line { .. })));
+        assert_eq!(water.rows(), (Vec::new(), false));
         assert_eq!(hatch("nen47-1").and_then(Hatch::spots), None);
         // a solid sign has no rows and lacks none: it is its fill
         let steel = hatch("openaec-18").expect("steel");

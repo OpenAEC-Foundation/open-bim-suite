@@ -298,7 +298,8 @@ fn a_house_style_brings_its_pens_and_its_hatches_to_another_project() {
     let offers = |app: &App| crate::app::test_ui_of(iced::Size::new(340.0, 4000.0), app.house_pane(app.theme.palette(), Language::English)).find("Keep for all projects").is_ok();
     assert!(!offers(&app));
     // an office draws with a pen of its own and hatches by a standard of its own
-    app.standard.pens[0].width = 0.13;
+    assert_ne!(app.standard.pens[0].width, 0.15);
+    app.standard.pens[0].width = 0.15;
     let _ = app.update(Message::Material(MaterialMessage::AddStandard));
     let key = app.library.hatch_standard().unwrap().key.clone();
     let _ = app.update(Message::House(HouseMessage::HatchStandard(Some(key.clone()))));
@@ -308,7 +309,7 @@ fn a_house_style_brings_its_pens_and_its_hatches_to_another_project() {
     // the next project starts so, and a file brings them to a project of another office
     app.new_model("Ground");
     let has = |app: &App| (app.standard.pens[0].width, app.library.hatch_standard().unwrap().key.clone(), app.house.hatch_standard.clone());
-    assert_eq!(has(&app), (0.13, key.clone(), Some(key.clone())));
+    assert_eq!(has(&app), (0.15, key.clone(), Some(key.clone())));
     let bytes = house_bytes(&app.whole_house(), "Office.ifcx");
     let mut other = App::default();
     other.new_model("Level 0");

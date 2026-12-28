@@ -46,7 +46,8 @@ sealant) as short dashes as long as the dot is wide. A very large face gets a co
 Not drawn yet:
 
 - a face seen from above, on a floor plan or a roof plan;
-- the filled areas and the dots of a hatch on a face seen: its lines alone are.
+- the filled areas and the dots of a hatch on a face seen: its lines alone are;
+- a curved line of a hatch, such as the wave of water: of that sign the filled areas alone are drawn.
 
 ## Not verified against the standards
 
