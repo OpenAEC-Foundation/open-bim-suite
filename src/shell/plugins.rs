@@ -31,10 +31,12 @@ use store::Installed;
 
 #[derive(Debug, Clone)]
 pub enum PluginsMsg {
-    /// Asks for the folder of a plug-in to install.
-    Pick,
+    /// Asks for the folder of a plug-in to install, or of the next version of the one with this id.
+    Pick(Option<&'static str>),
     /// The folder chosen.
     Install(PathBuf),
+    /// The folder chosen for plug-in (by its id): it takes the place of the one there is.
+    Update(&'static str, PathBuf),
     /// Plug-in (by its id) on or off.
     Turn(&'static str, bool),
     /// The button to take it off this computer: asks first, then does.
@@ -189,11 +191,12 @@ impl Studio {
                 Task::none()
             });
         }
-        if matches!(message, PluginsMsg::Pick) {
+        if let PluginsMsg::Pick(of) = message {
             let title = l.text("Map van de plug-in", "Folder of the plug-in");
-            return crate::app::ask_path(crate::app::dialog_titled(title), crate::app::Asked::Folder, |folder| match folder {
-                Some(folder) => Msg::Plugins(PluginsMsg::Install(folder)),
-                None => Msg::SettingsPage(SettingsPage::Plugins),
+            return crate::app::ask_path(crate::app::dialog_titled(title), crate::app::Asked::Folder, move |folder| match (folder, of) {
+                (Some(folder), Some(id)) => Msg::Plugins(PluginsMsg::Update(id, folder)),
+                (Some(folder), None) => Msg::Plugins(PluginsMsg::Install(folder)),
+                (None, _) => Msg::SettingsPage(SettingsPage::Plugins),
             });
         }
         // the tab shown stays where it was among those that remain
@@ -209,6 +212,16 @@ impl Studio {
                 }
                 store::install(&dir, &from, l)?;
                 Ok(Some(l.text("Geïnstalleerd. De plug-in doet niets tot je hem aanzet.", "Installed. The plug-in does nothing until you switch it on.").into()))
+            }
+            PluginsMsg::Update(id, from) => {
+                allowed(l)?;
+                let (new, _) = manifest::Manifest::read(&from, l)?;
+                if new.id != id {
+                    return Err(format!("{} {}", l.text("In deze map staat een andere plug-in:", "This folder holds another plug-in:"), new.id));
+                }
+                self.plugins.stop(id);
+                store::install(&dir, &from, l)?;
+                Ok(Some(l.text("Bijgewerkt. De plug-in staat uit tot je hem weer aanzet.", "Updated. The plug-in is off until you switch it on again.").into()))
             }
             PluginsMsg::Turn(id, on) => {
                 if on {
@@ -228,7 +241,7 @@ impl Studio {
                 self.plugins.asked = Some(id);
                 Ok(None)
             }
-            PluginsMsg::Pick | PluginsMsg::Run(..) | PluginsMsg::Ended(_) => Ok(None),
+            PluginsMsg::Pick(_) | PluginsMsg::Run(..) | PluginsMsg::Ended(_) => Ok(None),
         })();
         self.plugins.notice = done.transpose();
         self.plugins.again(l);
@@ -288,7 +301,7 @@ impl Studio {
         if let Err(why) = allowed(l) {
             return page.push(w::secondary(look, why)).into();
         }
-        page = page.push(w::button(look, l.text("Map van een plug-in installeren", "Install the folder of a plug-in"), K::Secondary, D::Compact, None, self.plugins.dir.is_some().then_some(send(PluginsMsg::Pick))));
+        page = page.push(w::button(look, l.text("Map van een plug-in installeren", "Install the folder of a plug-in"), K::Secondary, D::Compact, None, self.plugins.dir.is_some().then_some(send(PluginsMsg::Pick(None)))));
         if let Some(notice) = &self.plugins.notice {
             let (Ok(text) | Err(text)) = notice;
             page = page.push(match notice {
@@ -312,7 +325,13 @@ impl Studio {
             entry = entry.push(w::secondary(look, plugin.folder.display().to_string()));
             let asked = self.plugins.asked == Some(id);
             let label = if asked { l.text("Verwijderen bevestigen", "Confirm removal") } else { l.text("Verwijderen", "Remove") };
-            entry = entry.push(row![w::button(look, label, if asked { K::Danger } else { K::Quiet }, D::Compact, None, Some(send(PluginsMsg::Remove(id))))]);
+            entry = entry.push(
+                row![
+                    w::button(look, l.text("Bijwerken", "Update"), K::Quiet, D::Compact, None, Some(send(PluginsMsg::Pick(Some(id))))),
+                    w::button(look, label, if asked { K::Danger } else { K::Quiet }, D::Compact, None, Some(send(PluginsMsg::Remove(id)))),
+                ]
+                .spacing(8),
+            );
             page = page.push(entry);
         }
         for (folder, why) in &self.plugins.broken {
