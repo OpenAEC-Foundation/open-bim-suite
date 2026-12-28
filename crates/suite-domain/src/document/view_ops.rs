@@ -805,7 +805,13 @@ impl Document {
             }
         }
         let Some((_, own)) = self.marks_mut(plan) else { return false };
-        *own = crop;
+        let was = std::mem::replace(own, crop);
+        // the detail frames that stood round it on other views follow
+        if let (Some(was), Some(now)) = (was, crop) {
+            if was != now {
+                self.frames_follow(plan, was, now);
+            }
+        }
         true
     }
 
