@@ -65,13 +65,13 @@ fn types_of_one_name_in_two_files_stay_what_they_are() {
     }
 }
 
-/// The house, of which the wall has a class of two classifications.
+/// The house, of which the wall has a class of two classifications, one with its location.
 fn classed() -> String {
     HOUSE.replace(
         "ENDSEC;\nEND-ISO",
         "#101=IFCCLASSIFICATION($,$,$,'NL-SfB',$,$,$);\n#102=IFCCLASSIFICATIONREFERENCE($,'21.11','Outer walls',#101,$,$);\n\
          #103=IFCRELASSOCIATESCLASSIFICATION('0Class0000000000000001',$,$,$,(#36),#102);\n\
-         #104=IFCCLASSIFICATION($,$,$,'House codes',$,$,$);\n#105=IFCCLASSIFICATIONREFERENCE($,'W-1','Street side',#104,$,$);\n\
+         #104=IFCCLASSIFICATION($,$,$,'House codes',$,$,$);\n#105=IFCCLASSIFICATIONREFERENCE('https://example.org/w-1','W-1','Street side',#104,$,$);\n\
          #106=IFCRELASSOCIATESCLASSIFICATION('0Class0000000000000002',$,$,$,(#36),#105);\nENDSEC;\nEND-ISO",
     )
 }
@@ -103,4 +103,34 @@ fn an_ifcx_file_is_written_as_ifc_with_its_classes_and_its_types() {
     let relation = s.lines().find(|l| l.contains("=IFCRELASSOCIATESCLASSIFICATION(") && l.ends_with(&format!(",{coded});"))).expect("what has it");
     assert_eq!(relation.matches('#').count(), 3, "the relation, the wall and the code: {relation}");
     assert!(!s.contains("nlsfb::class"));
+}
+
+#[test]
+fn a_class_keeps_the_location_its_file_gives() {
+    let place = |model: &Model| {
+        let all = model.project.facts.as_ref().expect("the facts of the file").codes_of(of_guid(model, WALL) as u32);
+        all.into_iter().find(|class| class.code == "W-1").expect("the class").uri
+    };
+    let mut model = read_back(&classed());
+    assert_eq!(place(&model), "https://example.org/w-1");
+    for turn in ["first", "second"] {
+        let (file, read) = kept(&model);
+        let classes = &node(&file, WALL)["openaec::ifc4::element"]["classifications"];
+        assert_eq!(classes[1], serde_json::json!({"system": "House codes", "code": "W-1", "name": "Street side", "uri": "https://example.org/w-1"}), "{turn}");
+        // (none is made up for the other)
+        assert_eq!(classes[0], serde_json::json!({"system": "NL-SfB", "code": "21.11", "name": "Outer walls"}), "{turn}");
+        assert_eq!(place(&read), "https://example.org/w-1", "{turn}");
+        model = read;
+    }
+    let s = ifc(&model);
+    assert!(s.contains("IFCCLASSIFICATIONREFERENCE('https://example.org/w-1','W-1','Street side',#"));
+    assert_eq!(place(&read_back(&s)), "https://example.org/w-1");
+}
+
+#[test]
+fn an_nl_sfb_code_described_elsewhere_keeps_that_place_in_ifc() {
+    let s = ifc(&read_back(&classed().replace("($,'21.11'", "('https://example.org/21.11','21.11'")));
+    sound(&s);
+    assert!(s.contains("IFCCLASSIFICATIONREFERENCE('https://example.org/21.11','21.11','Outer walls',#"));
+    assert!(!s.contains("/nlsfb2005/2.2/class/21.11"));
 }

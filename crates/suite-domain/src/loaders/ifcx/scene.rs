@@ -2,7 +2,7 @@
 //! and point clouds placed and coloured, its storeys, and the facts of its elements as an
 //! IFC-SPF file gives them.
 
-use super::super::ifc_facts::{is_type, Given, IfcFacts, Part};
+use super::super::ifc_facts::{is_type, Class, Given, IfcFacts, Part};
 use super::super::pcd::PcdLoader;
 use super::super::{Loader, Source, DEFAULT_COLOR};
 use super::compose::{Composed, Tree, CLASS, MATERIAL, NAME};
@@ -696,17 +696,21 @@ impl<'a> Scene<'a> {
             // a class of another classification than IFC's own: `nlsfb::class`
             if let Some(system) = key.strip_suffix("::class").filter(|_| key != CLASS) {
                 if let Some(code) = value.get("code").unwrap_or(value).as_str().map(str::trim).filter(|code| !code.is_empty()) {
-                    let name = value.get("name").and_then(Value::as_str).unwrap_or_default();
-                    self.given.class(id, if system == "nlsfb" { "NL-SfB" } else { system }, code, name.trim());
+                    let said = |key: &str| value.get(key).and_then(Value::as_str).map(str::trim).unwrap_or_default().to_string();
+                    let system = if system == "nlsfb" { "NL-SfB" } else { system };
+                    self.given.class(id, &Class { system: system.into(), code: code.into(), name: said("name"), uri: said("uri") });
                 }
             }
         }
         // the classes an IFC file gave it
         for class in node.attribute(IFC4_ELEMENT).and_then(|said| said.get("classifications")?.as_array()).into_iter().flatten() {
-            let said = |key: &str| class.get(key).and_then(Value::as_str).map(str::trim).unwrap_or_default();
-            let (system, code, name) = (said("system"), said("code"), said("name"));
-            if !(code.is_empty() && name.is_empty()) {
-                self.given.class(id, if system.is_empty() { "Classification" } else { system }, code, name);
+            let said = |key: &str| class.get(key).and_then(Value::as_str).map(str::trim).unwrap_or_default().to_string();
+            let mut class = Class { system: said("system"), code: said("code"), name: said("name"), uri: said("uri") };
+            if class.system.is_empty() {
+                class.system = "Classification".into();
+            }
+            if !(class.code.is_empty() && class.name.is_empty()) {
+                self.given.class(id, &class);
             }
         }
         let value = |key: &str| -> Option<&'a Value> { node.attribute(key) };

@@ -72,6 +72,8 @@ pub struct IfcFacts {
     classes_of: HashMap<u32, Vec<u32>>,
     /// The code alone of a class that has one: `21.11` of `21.11 Outer walls`.
     codes: HashMap<u32, Text>,
+    /// Where a class that says so is described: its address on the web, mostly.
+    locations: HashMap<u32, Text>,
     materials: HashMap<u32, Made>,
     material_of: HashMap<u32, Vec<u32>>,
     /// What an object is part of: how, and the record.
@@ -137,13 +139,16 @@ impl Given {
         self.facts.type_of.insert(id, kind);
     }
 
-    /// The class of a classification `system` an object has: its code and its name, or one of them.
-    pub fn class(&mut self, id: u32, system: &str, code: &str, name: &str) {
+    /// The class of a classification an object has: its code and its name, or one of them.
+    pub fn class(&mut self, id: u32, Class { system, code, name, uri }: &Class) {
         let row = (self.texts.of(system), self.texts.of(format!("{code} {name}").trim()));
         let number = self.number();
         self.facts.classes.insert(number, row);
         if !code.is_empty() {
             self.facts.codes.insert(number, self.texts.of(code));
+        }
+        if !uri.is_empty() {
+            self.facts.locations.insert(number, self.texts.of(uri));
         }
         self.facts.classes_of.entry(id).or_default().push(number);
     }
@@ -197,13 +202,14 @@ pub struct Said {
     pub kind: String,
 }
 
-/// A class of a classification: the system, and its code and its name (empty where the file gives
-/// none).
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A class of a classification: the system, its code and its name, and where it is described
+/// (`Location` in IFC); empty where the file gives none.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Class {
     pub system: String,
     pub code: String,
     pub name: String,
+    pub uri: String,
 }
 
 /// The texts met so far, each with its number.
@@ -366,6 +372,9 @@ impl IfcFacts {
                     out.classes.insert(id, (0, texts.of(&said.join(" "))));
                     if let Some(code) = text(1) {
                         out.codes.insert(id, texts.of(&code));
+                    }
+                    if let Some(uri) = text(0) {
+                        out.locations.insert(id, texts.of(&uri));
                     }
                     if let Some(source) = args.get(3).and_then(|a| reference(a)) {
                         sources.push((id, source));
@@ -706,15 +715,19 @@ impl IfcFacts {
         classes
     }
 
-    /// Those classes with the code of each apart from its name.
+    /// Those classes with the code of each apart from its name, and where it is described.
     pub fn codes_of(&self, id: u32) -> Vec<Class> {
         let mut classes: Vec<Class> = Vec::new();
         for class in std::iter::once(id).chain(self.type_of.get(&id).copied()).filter_map(|of| self.classes_of.get(&of)).flatten() {
             let Some((system, said)) = self.classes.get(class).map(|row| self.said(row)) else { continue };
-            let code = self.codes.get(class).map(|code| self.texts[*code as usize].to_string()).unwrap_or_default();
-            let class = Class { system, name: said.strip_prefix(&code).unwrap_or(&said).trim().to_string(), code };
-            if !classes.contains(&class) {
-                classes.push(class);
+            let of = |all: &HashMap<u32, Text>| all.get(class).map(|text| self.texts[*text as usize].to_string()).unwrap_or_default();
+            let (code, uri) = (of(&self.codes), of(&self.locations));
+            let class = Class { system, name: said.strip_prefix(&code).unwrap_or(&said).trim().to_string(), code, uri };
+            // (told once with its location, once without: that is one class)
+            match classes.iter_mut().find(|c| (&c.system, &c.code, &c.name) == (&class.system, &class.code, &class.name) && (c.uri == class.uri || c.uri.is_empty() || class.uri.is_empty())) {
+                Some(known) if known.uri.is_empty() => known.uri = class.uri,
+                Some(_) => {}
+                None => classes.push(class),
             }
         }
         classes
@@ -778,7 +791,7 @@ mod tests {
         given.part_of(7, Part::Contained, 3);
         given.part_of(7, Part::Group, system);
         given.of_type(7, kind);
-        given.class(7, "NL-SfB", "21.11", "");
+        given.class(7, &Class { system: "NL-SfB".into(), code: "21.11".into(), ..Class::default() });
         given.material(7, "Brickwork");
         given.layers(8, "Cavity", &[("Brickwork".into(), 0.1), (String::new(), 0.04)]);
         let facts = given.finish().unwrap();
@@ -833,7 +846,7 @@ DATA;
 #37=IFCRELREFERENCEDINSPATIALSTRUCTURE('iabcdefghijklmnopqrstu',$,$,$,(#7),#6);
 #38=IFCRELREFERENCEDINSPATIALSTRUCTURE('jabcdefghijklmnopqrstu',$,$,$,(#7),#8);
 #39=IFCRELAGGREGATES('kabcdefghijklmnopqrstu',$,$,$,#3,(#7));
-#40=IFCCLASSIFICATIONREFERENCE($,'21.11','Outer walls',#41,$,$);
+#40=IFCCLASSIFICATIONREFERENCE('https://example.org/21.11','21.11','Outer walls',#41,$,$);
 #41=IFCCLASSIFICATION($,$,$,'NL-SfB',$,$,$);
 #50=IFCMATERIAL('Brickwork',$,$);
 #51=IFCMATERIAL('Mineral wool',$,$);
@@ -866,7 +879,7 @@ END-ISO-10303-21;
         assert_eq!(wall.iter().filter(|f| f.facet == Facet::PropertySet).map(|f| f.name.as_str()).collect::<Vec<_>>(), ["Pset_WallCommon"]);
         assert_eq!(rows(&wall, Facet::Quantities), [("Length", "5400 mm"), ("NetSideArea", "14.58")]);
         assert_eq!(rows(&wall, Facet::Classification), [("NL-SfB", "21.11 Outer walls")]);
-        assert_eq!(facts.codes_of(1), [Class { system: "NL-SfB".into(), code: "21.11".into(), name: "Outer walls".into() }]);
+        assert_eq!(facts.codes_of(1), [Class { system: "NL-SfB".into(), code: "21.11".into(), name: "Outer walls".into(), uri: "https://example.org/21.11".into() }]);
         assert!(facts.has_records());
         let mut parts = rows(&wall, Facet::PartOf);
         parts.sort();

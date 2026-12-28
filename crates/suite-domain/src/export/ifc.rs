@@ -52,6 +52,7 @@ pub(super) mod read;
 mod types;
 
 use crate::document::Document;
+use crate::loaders::ifc_facts::Class;
 use crate::model::Model;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
@@ -1127,7 +1128,7 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
     let mut by_layer: Vec<(String, Vec<u64>)> = Vec::new();
     // the elements of each NL-SfB code, and of each class of another system
     let mut by_code: Vec<(String, Vec<u64>)> = Vec::new();
-    let mut by_class: Vec<((String, String), Vec<u64>)> = Vec::new();
+    let mut by_class: Vec<(Class, Vec<u64>)> = Vec::new();
     let mut material_ids: HashMap<String, u64> = HashMap::new();
     // the elements written as their assemblies: the assemblies of each, and each one's own entity
     let mut assembled: Vec<(u64, u64, Vec<u64>)> = Vec::new();
@@ -1578,20 +1579,24 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
             }
         }
         // the classes its file gives it
-        for (system, class) in source.map_or_else(Vec::new, |r| r.facts.classes_of(r.id)) {
-            let code = class.split(' ').next().unwrap_or_default();
-            if system.to_ascii_uppercase().replace(['-', ' '], "").contains("NLSFB") && bim_library::nlsfb::valid(code) {
+        for class in source.map_or_else(Vec::new, |r| r.facts.codes_of(r.id)) {
+            // (a file that has no code apart has it before the name)
+            let said = if class.code.is_empty() { &class.name } else { &class.code };
+            let code = said.split(' ').next().unwrap_or_default();
+            // (one that is described elsewhere than the suite has it is written as its file has it)
+            let known = || bim_library::nlsfb::valid(code) && (class.uri.is_empty() || class.uri == bim_library::nlsfb::uri(code));
+            if class.system.to_ascii_uppercase().replace(['-', ' '], "").contains("NLSFB") && known() {
                 match by_code.iter_mut().find(|(c, _)| c == code) {
                     Some((_, list)) if list.last() == Some(&element) => {}
                     Some((_, list)) => list.push(element),
                     None => by_code.push((code.to_string(), vec![element])),
                 }
             } else {
-                match by_class.iter_mut().find(|(c, _)| c.0 == system && c.1 == class) {
+                match by_class.iter_mut().find(|(c, _)| *c == class) {
                     // (of the element and of its type both)
                     Some((_, list)) if list.last() == Some(&element) => {}
                     Some((_, list)) => list.push(element),
-                    None => by_class.push(((system, class), vec![element])),
+                    None => by_class.push((class, vec![element])),
                 }
             }
         }
@@ -1841,7 +1846,7 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
     }
     // the other classifications a file that was read has, by their names
     let mut systems: HashMap<&str, u64> = HashMap::new();
-    for ((system, class), elements) in &by_class {
+    for (Class { system, code, name, uri }, elements) in &by_class {
         let classification = match systems.get(system.as_str()) {
             Some(&id) => id,
             None => {
@@ -1850,9 +1855,10 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
                 id
             }
         };
-        let (code, name) = class.split_once(' ').map_or((class.as_str(), None), |(code, name)| (code, Some(name)));
-        let reference = f.add(format!("IFCCLASSIFICATIONREFERENCE($,{},{},#{classification},$,$)", text(code), opt(name)))?;
-        f.add(format!("IFCRELASSOCIATESCLASSIFICATION({},$,$,$,{},#{reference})", text(&ids.get(&format!("class/{system}/{class}"))), refs(elements)))?;
+        let given = |of: &str| if of.is_empty() { "$".to_string() } else { text(of) };
+        let reference = f.add(format!("IFCCLASSIFICATIONREFERENCE({},{},{},#{classification},$,$)", given(uri), given(code), given(name)))?;
+        let class = format!("{code} {name}");
+        f.add(format!("IFCRELASSOCIATESCLASSIFICATION({},$,$,$,{},#{reference})", text(&ids.get(&format!("class/{system}/{}", class.trim()))), refs(elements)))?;
     }
     for (mats, elements) in &by_material {
         let mut one = Vec::new();

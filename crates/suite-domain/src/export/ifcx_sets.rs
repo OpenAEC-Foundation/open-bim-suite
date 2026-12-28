@@ -15,7 +15,8 @@ use serde_json::{json, Map, Value};
 /// reader makes a property `Set.Property` of each.
 pub const SETS: &str = "openaec::properties";
 /// What the shared schema has for an element of IFC 4 that is to lose nothing: here its
-/// `classifications`, each with its `system`, `code` and `name`, beside the `globalId` it asks for.
+/// `classifications`, each with its `system`, `code` and `name` and the `uri` it is described at,
+/// beside the `globalId` it asks for.
 pub const IFC4_ELEMENT: &str = "openaec::ifc4::element";
 const PROPERTY: &str = "bsi::ifc::prop::";
 
@@ -62,7 +63,7 @@ pub(super) fn tell(model: &Model, id: u64, props: &[(String, String)], attribute
         attributes.insert(SETS.into(), sets.into());
     }
     let classes: Vec<Value> = told(model, id).map(|r| r.facts.codes_of(r.id)).unwrap_or_default().into_iter().filter(|class| !told_apart(class, props)).map(|class| {
-        let parts = [("system", class.system), ("code", class.code), ("name", class.name)];
+        let parts = [("system", class.system), ("code", class.code), ("name", class.name), ("uri", class.uri)];
         Value::Object(parts.into_iter().filter(|(_, said)| !said.is_empty()).map(|(key, said)| (key.to_string(), said.into())).collect())
     }).collect();
     let guid = props.iter().find(|(key, guid)| key == "GlobalId" && !guid.is_empty());

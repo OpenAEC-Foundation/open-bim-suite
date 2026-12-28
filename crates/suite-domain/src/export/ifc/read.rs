@@ -227,7 +227,7 @@ const NOT_OF_A_SET: &[&str] = &[
 /// written as a classification.
 fn of_class(props: &Props, key: &str) -> bool {
     let Some((system, field)) = key.split_once("::class") else { return false };
-    field.is_empty() || matches!(field, "::code" | "::name") && props.iter().any(|(k, _)| k.strip_prefix(system) == Some("::class::code"))
+    field.is_empty() || matches!(field, "::code" | "::name" | "::uri") && props.iter().any(|(k, _)| k.strip_prefix(system) == Some("::class::code"))
 }
 
 /// The properties of an element by the set they are of: those named `Set.Property` in that set,
