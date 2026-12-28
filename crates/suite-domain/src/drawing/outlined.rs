@@ -325,7 +325,7 @@ mod tests {
         let cut = cut_at(&boxed, Shown::all(), 1.0);
         let loops: Vec<Vec<[f64; 2]>> = cut.fills.iter().filter(|f| f.element == Some(1)).flat_map(|f| &f.loops).map(|l| l.iter().map(|p| p.map(f64::from)).collect()).collect();
         assert!((crate::caps::filled_area(&loops) - 0.02).abs() < 1e-4, "the box lies as the angle does");
-        let (_, start, count) = at(&boxed, 2);
+        let (_, start, count) = boxed.layers[0].elements.iter().find(|e| e.0 == 2).copied().unwrap();
         let l = &boxed.layers[0];
         let far = l.indices[start as usize..(start + count) as usize].iter().map(|&v| glam::Vec2::from_slice(&l.positions[3 * v as usize..]).distance(glam::Vec2::splat(2.0))).fold(0.0, f32::max);
         assert!((far - 0.1).abs() < 1e-3, "as wide as it was: {far}");
