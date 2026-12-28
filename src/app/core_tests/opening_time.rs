@@ -58,6 +58,16 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static COUNTING: Counting = Counting;
 
+/// Counts from here what is held: a test that asks runs on its own in its process.
+pub fn count_from_here() {
+    (HELD.store(0, Relaxed), MOST.store(0, Relaxed), COUNTS.store(true, Relaxed));
+}
+
+/// The bytes held more than where the count began.
+pub fn held() -> isize {
+    HELD.load(Relaxed)
+}
+
 /// What `work` gives, the shortest time of `times` in milliseconds, and the most it held at once
 /// and what it left, in megabytes.
 fn measured<T>(times: usize, work: impl Fn() -> T) -> (T, f64, f64, f64) {

@@ -108,7 +108,7 @@ use web_time::Instant;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
-mod core_tests;
+pub(crate) mod core_tests;
 #[cfg(test)]
 pub(crate) mod product_tests;
 mod update;
