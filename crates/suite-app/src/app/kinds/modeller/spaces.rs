@@ -73,6 +73,21 @@ pub struct RoomAir {
     pub extracted: f64,
 }
 
+/// Square metres of wall and of the openings in it.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Sides {
+    /// Without its openings.
+    pub wall: f64,
+    pub openings: f64,
+}
+
+/// The sides of a space: to the other spaces, and to what is none.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Around {
+    pub inner: Sides,
+    pub outer: Sides,
+}
+
 /// The regions the walls of a level close in: the level (none for the walls on no level), the
 /// height the first of its walls stands at, and the outlines.
 pub type Regions = (Option<String>, f64, Vec<Vec<DVec2>>);

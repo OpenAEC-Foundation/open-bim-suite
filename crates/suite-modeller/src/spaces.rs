@@ -24,6 +24,7 @@ use iced::widget::canvas::{self, Frame};
 use iced::{alignment, mouse, Color, Point, Rectangle};
 
 pub(crate) mod air;
+mod around;
 mod kept;
 
 /// Points this close are one (metres).
@@ -59,7 +60,7 @@ pub struct Space {
     pub people: Option<f64>,
 }
 
-pub use crate::app::kinds::modeller::spaces::{AirNeeded, AirWay, Regions, Room, RoomAir, SpaceField};
+pub use crate::app::kinds::modeller::spaces::{AirNeeded, AirWay, Around, Regions, Room, RoomAir, SpaceField};
 
 impl Space {
     /// The middle of its corners; of a room with a corner in it that lies outside, a point inside.
@@ -147,7 +148,7 @@ pub const SPACE_HEIGHT: f64 = 2.6;
 /// The spaces as elements of the model shown: each a body from its floor up, with its name, its
 /// level, its area and what follows from it. They are made from the walls again after every
 /// change and so are no elements of the modelled project; a file says them as IfcSpace.
-pub fn space_layer(spaces: &[Space], levels: &[(String, String)]) -> Option<crate::model::Layer> {
+pub fn space_layer(spaces: &[Space], sides: &[Around], levels: &[(String, String)]) -> Option<crate::model::Layer> {
     if spaces.is_empty() {
         return None;
     }
@@ -200,6 +201,9 @@ pub fn space_layer(spaces: &[Space], levels: &[(String, String)]) -> Option<crat
         put("Perimeter", crate::document::metres_text(perimeter, 3));
         put("Height", crate::document::metres_text(SPACE_HEIGHT, 3));
         put("Volume", format!("{:.2} m³", s.area * SPACE_HEIGHT));
+        for (key, value) in sides.get(k).map(|a| around::told(*a)).unwrap_or_default() {
+            put(key, value);
+        }
         for (key, value) in s.air.map(|air| air::told(air, s.area)).unwrap_or_default() {
             put(key, value);
         }
@@ -552,6 +556,11 @@ pub impl App {
     /// What the air terminals in each space bring in and take out; empty where none says how much.
     fn air_of_spaces(&self) -> Vec<Option<RoomAir>> {
         if air::any(&self.modeller.model) { self.spaces().into_iter().map(|s| s.air).collect() } else { Vec::new() }
+    }
+
+    /// How much wall and opening each space has at its sides.
+    fn sides_of_spaces(&self) -> Vec<Around> {
+        around::around(&self.modeller.model, &self.spaces())
     }
 
     /// The one space selected: its place in the list.

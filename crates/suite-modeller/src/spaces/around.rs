@@ -1,0 +1,112 @@
+//! What closes a space in at its sides: how much wall there is between it and the other spaces and
+//! how much between it and what is no space (the outside air), with the openings in each. It is the
+//! start of what a calculation of the heat loss asks (see `docs/architecture/services-calculations.md`).
+
+use super::{bound, inside, Bound, Space, SPACE_HEIGHT, STRAIGHT};
+use crate::app::kinds::modeller::spaces::Around;
+use bim_core::{Model, Shape};
+use glam::DVec2;
+
+/// A side of a space this far from the face of a wall still lies on it (metres).
+const ON: f64 = 0.02;
+/// How far past a wall it is asked what is there (metres).
+const PAST: f64 = 0.05;
+/// A stretch of wall is looked through at least once in this length (metres).
+const EVERY: f64 = 0.25;
+
+/// A wall with the openings in it: from and to along its axis, and between which heights.
+struct Standing {
+    wall: Bound,
+    foot: f64,
+    top: f64,
+    level: Option<String>,
+    openings: Vec<[f64; 4]>,
+}
+
+fn standing(model: &Model) -> Vec<Standing> {
+    let of = |e: &bim_core::Element| {
+        let height = match &e.shape {
+            Shape::Planar(p) => match p.form {
+                bim_core::element::PlanarForm::Wall { height, .. } => height,
+                _ => return None,
+            },
+            Shape::System(s) if !s.lies() => s.height,
+            _ => return None,
+        };
+        let (wall, foot) = bound(&model.grid, e)?;
+        let openings = model.openings_of(e.id).into_iter().map(|o| [o.along, o.along + o.width, foot + o.sill, foot + o.sill + o.height]).collect();
+        Some(Standing { wall, foot, top: foot + height, level: e.level.clone(), openings })
+    };
+    model.iter().filter_map(of).collect()
+}
+
+fn shared(a: (f64, f64), b: (f64, f64)) -> f64 {
+    (a.1.min(b.1) - a.0.max(b.0)).max(0.0)
+}
+
+/// The box round `ring`.
+fn extent(ring: &[DVec2]) -> (DVec2, DVec2) {
+    ring.iter().fold((DVec2::INFINITY, DVec2::NEG_INFINITY), |(lo, hi), p| (lo.min(*p), hi.max(*p)))
+}
+
+/// What closes each of `spaces` in at its sides, over the height it is taken to have.
+pub(super) fn around(model: &Model, spaces: &[Space]) -> Vec<Around> {
+    if spaces.is_empty() {
+        return Vec::new();
+    }
+    let walls = standing(model);
+    let boxes: Vec<(DVec2, DVec2)> = spaces.iter().map(|s| extent(&s.outline)).collect();
+    let of = |space: &Space| {
+        let mut found = Around::default();
+        let n = space.outline.len();
+        let heights = (space.z, space.z + SPACE_HEIGHT);
+        for k in 0..n {
+            let (p, q) = (space.outline[k], space.outline[(k + 1) % n]);
+            let Some(u) = (q - p).try_normalize() else { continue };
+            // (the outline runs anticlockwise: outside it is to the right)
+            let out = -u.perp();
+            for w in walls.iter().filter(|w| w.level == space.level) {
+                let Some(way) = (w.wall.b - w.wall.a).try_normalize() else { continue };
+                let off = (w.wall.a - p).dot(out);
+                if way.perp_dot(u).abs() >= STRAIGHT || off < -ON || off > w.wall.reach + ON {
+                    continue;
+                }
+                // the part of the side it stands along, measured along its own axis
+                let on = |at: DVec2| (at - w.wall.a).dot(way);
+                let (from, to) = (on(p).min(on(q)).max(0.0), on(p).max(on(q)).min(w.wall.a.distance(w.wall.b)));
+                let high = shared(heights, (w.foot, w.top));
+                if to - from <= ON || high <= 0.0 {
+                    continue;
+                }
+                let past = |s: f64| w.wall.a + way * s + out * (w.wall.reach + PAST);
+                let strip = extent(&[past(from), past(to)]);
+                let beyond: Vec<&Space> = spaces.iter().zip(&boxes).filter(|(s, b)| s.level == space.level && b.0.cmple(strip.1).all() && b.1.cmpge(strip.0).all()).map(|(s, _)| s).collect();
+                let pieces = ((to - from) / EVERY).ceil().max(1.0) as usize;
+                let long = (to - from) / pieces as f64;
+                for i in 0..pieces {
+                    let (a, b) = (from + long * i as f64, from + long * (i + 1) as f64);
+                    let open: f64 = w.openings.iter().map(|o| shared((a, b), (o[0], o[1])) * shared(heights, (o[2], o[3]))).sum();
+                    let side = if beyond.iter().any(|s| inside(&s.outline, past((a + b) / 2.0))) { &mut found.inner } else { &mut found.outer };
+                    side.openings += open;
+                    side.wall += (long * high - open).max(0.0);
+                }
+            }
+        }
+        found
+    };
+    spaces.iter().map(of).collect()
+}
+
+/// What is told of the sides of a space, by the names it has among the properties.
+pub(super) fn told(around: Around) -> Vec<(&'static str, String)> {
+    [
+        ("Walls to outside", around.outer.wall),
+        ("Openings to outside", around.outer.openings),
+        ("Walls to other spaces", around.inner.wall),
+        ("Openings to other spaces", around.inner.openings),
+    ]
+    .into_iter()
+    .filter(|(_, area)| *area > 0.005)
+    .map(|(key, area)| (key, format!("{area:.2} m²")))
+    .collect()
+}

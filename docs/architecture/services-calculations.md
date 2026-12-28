@@ -43,7 +43,7 @@ without saying so.
 | Data | Where it is | State |
 |---|---|---|
 | Layers of walls, floors and roofs with their conductivity | build-up and material of the library | there where the library has the conductivity |
-| Which surfaces close a room in, and what is behind each | — | to add: per room its surfaces, with the element and the room, the outside air or the ground behind it |
+| Which surfaces close a room in, and what is behind each | worked out from the walls | the areas of its walls and openings are there, to the outside and to other rooms; to add: each with its element, and the floors, the roof and the ground |
 | Windows and doors in those surfaces, with their U-value | openings of the walls; U-value | area there, U-value to add to the type |
 | Linear losses at the edges | the joins of the elements | to add to the type of the join |
 | Temperature outside, of the ground, of rooms not heated | — | to add to the project's location |

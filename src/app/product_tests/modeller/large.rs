@@ -170,7 +170,7 @@ fn the_spaces_kept_are_those_of_the_model_after_every_change() {
         work(&mut app, &by);
         assert_eq!(app.spaces(), anew(&app), "{what}");
         // their layer is made again when one of them is another, and only then
-        let layer = space_layer(&app.spaces(), &[(app.document.levels()[0].path.clone(), app.document.levels()[0].name.clone())]).unwrap();
+        let layer = space_layer(&app.spaces(), &app.sides_of_spaces(), &[(app.document.levels()[0].path.clone(), app.document.levels()[0].name.clone())]).unwrap();
         assert_eq!((&shown(&app).positions, &shown(&app).elements), (&layer.positions, &layer.elements), "{what}");
         assert_eq!(Arc::ptr_eq(&before, &shown(&app)), what == "a beam moved", "{what}");
         assert_eq!(app.spaces().len(), count, "{what}");

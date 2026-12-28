@@ -712,6 +712,8 @@ pub struct KeptSpaces {
     pub rooms: Vec<super::spaces::Room>,
     /// What the air terminals in each bring in and take out; empty where none says how much.
     pub air: Vec<Option<super::spaces::RoomAir>>,
+    /// How much wall and opening each has at its sides.
+    pub sides: Vec<super::spaces::Around>,
     pub word: &'static str,
     pub levels: Vec<(String, String)>,
     pub ready: crate::model::Ready,

@@ -317,13 +317,13 @@ pub impl App {
         let ViewerLayers { mut layers, mut props, parts, assemblies, bars, symbolised } = made;
         // the spaces its walls close in stand beside its elements, on a layer of their own
         // (kept while they stay as they are, so what is made of the layer stays too)
-        let air = self.air_of_spaces();
-        let same = self.modeller.kept.spaces.as_ref().is_some_and(|kept| kept.of == *self.closed_in() && kept.rooms == self.modeller.rooms && kept.air == air && kept.word == self.modeller.space_word && kept.levels == levels);
+        let (air, sides) = (self.air_of_spaces(), self.sides_of_spaces());
+        let same = self.modeller.kept.spaces.as_ref().is_some_and(|kept| kept.of == *self.closed_in() && kept.rooms == self.modeller.rooms && kept.air == air && kept.sides == sides && kept.word == self.modeller.space_word && kept.levels == levels);
         if !same {
             let mut said = Default::default();
-            let ready = spaces::space_layer(&self.spaces(), levels).map(|l| Model::ready(l, &mut said)).unwrap_or_default();
+            let ready = spaces::space_layer(&self.spaces(), &sides, levels).map(|l| Model::ready(l, &mut said)).unwrap_or_default();
             let of = self.closed_in().to_vec();
-            self.modeller.kept.spaces = Some(crate::app::kinds::modeller::base::KeptSpaces { of, rooms: self.modeller.rooms.clone(), air, word: self.modeller.space_word, levels: levels.to_vec(), ready, props: said });
+            self.modeller.kept.spaces = Some(crate::app::kinds::modeller::base::KeptSpaces { of, rooms: self.modeller.rooms.clone(), air, sides, word: self.modeller.space_word, levels: levels.to_vec(), ready, props: said });
         }
         if let Some(kept) = self.modeller.kept.spaces.as_ref().filter(|kept| !kept.props.is_empty()) {
             layers.push(kept.ready.clone());

@@ -97,6 +97,9 @@ fn the_rooms_of_a_zone_are_weighed_together() {
     }
     app.set_model_tool(None);
     assert_eq!(app.spaces().len(), 2);
+    // what is around the first: three sides outside, one to the other room, each over 2.6 m
+    let sides = ["Walls to outside", "Walls to other spaces", "Openings to outside"].map(|key| told(&app, key));
+    assert_eq!(sides, [Some(format!("{:.2} m²", (5.8 * 2.0 + 3.8) * 2.6)), Some(format!("{:.2} m²", 3.8 * 2.6)), None]);
     grille(&mut app, [1.0, 1.0, 2.6], Some(Service::SupplyAir), Some(75.0));
     grille(&mut app, [8.0, 2.0, 2.6], Some(Service::ExhaustAir), Some(60.0));
     app.keep_model_history();
