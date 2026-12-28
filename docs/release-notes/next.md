@@ -52,7 +52,13 @@ On top of [2026.52.1](v2026.52.1.md). The version number and the date come with 
 - Rules take regular expressions; clashes measure room to work and show their shortest distance; a
   takeoff has a column per value. After a change of a model a clash run tests only the elements that
   changed.
-- Opening a large file, a check or a clash run asks first whether the memory is there.
+- Opening a large file, a check or a clash run asks first whether the memory is there; with little
+  left the status bar says so, before something ends the app.
+- The parts of the Validator are dragged by their heads: beside the panel, or off the window into one
+  of their own for a second screen. A layout is kept under a name.
+- The clash summary of a day goes out as a mail from your own mail program, or as text to paste.
+- The models are laid side by side in a table: where each lies, by which origin, base point and
+  length unit, and what differs for one that is off.
 - Point clouds take the colours of photos.
 
 ## Files
