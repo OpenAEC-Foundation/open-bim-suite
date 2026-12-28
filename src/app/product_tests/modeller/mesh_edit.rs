@@ -119,6 +119,7 @@ fn file_in_plan() -> (App, Arc<str>) {
 
 fn click_at(app: &mut App, x: f64, y: f64) {
     let (sx, sy) = app.on_screen(DVec3::new(x, y, 0.0), 1000.0, 800.0).expect("on screen");
+    assert!((0.0..1000.0).contains(&sx) && (0.0..800.0).contains(&sy), "a click beside the window: {x}, {y} is at {sx}, {sy}");
     let _ = app.update(Message::Navigate(crate::viewport::Navigate::Pick { x: sx, y: sy, width: 1000.0, height: 800.0, add: false }));
 }
 
@@ -159,14 +160,14 @@ fn objects_of_a_file_are_moved_together_by_two_clicks_in_a_plan() {
 fn an_object_of_a_file_is_mirrored_as_a_copy_that_faces_outward_and_is_an_object_like_any_other() {
     use crate::app::transform::TransformKind;
     let (mut app, _) = file_in_plan();
-    // the wall clicked in the plan, then the axis x = 4 by two clicks
+    // the wall clicked in the plan, then the axis x = 3 by two clicks
     click_at(&mut app, 2.0, 1.3);
     assert_eq!(app.sel.items().len(), 1);
     let _ = app.update(Message::Transform(TransformKind::Mirror));
-    click_at(&mut app, 4.0, 0.7);
-    click_at(&mut app, 4.0, 3.1);
+    click_at(&mut app, 3.0, 0.7);
+    click_at(&mut app, 3.0, 3.1);
     assert!(app.modeller.refusal.is_none() && app.modeller.transform.is_none());
-    assert_eq!(lie(&app), [(-0.1, 0.1), (1.9, 2.1), (5.9, 6.1)], "the wall itself stays");
+    assert_eq!(lie(&app), [(-0.1, 0.1), (1.9, 2.1), (3.9, 4.1)], "the wall itself stays");
     // the copy is selected, has the properties of the wall but not its number, and its volume
     // counted by its triangles is that of a body that faces outward
     let scene = app.model.clone().unwrap();
@@ -186,13 +187,13 @@ fn an_object_of_a_file_is_mirrored_as_a_copy_that_faces_outward_and_is_an_object
     // it is moved as any other object, and stays where the wall it came from is deleted
     let _ = app.update(Message::Transform(TransformKind::Move));
     click_at(&mut app, 3.0, 0.7);
-    click_at(&mut app, 4.0, 0.7);
-    assert_eq!(lie(&app), [(-0.1, 0.1), (1.9, 2.1), (6.9, 7.1)]);
+    click_at(&mut app, 2.5, 0.7);
+    assert_eq!(lie(&app), [(-0.1, 0.1), (1.9, 2.1), (3.4, 3.6)]);
     click_at(&mut app, 2.0, 1.3);
     let _ = app.update(Message::DeletePicked);
-    assert_eq!(lie(&app), [(-0.1, 0.1), (6.9, 7.1)]);
+    assert_eq!(lie(&app), [(-0.1, 0.1), (3.4, 3.6)]);
     // the copy itself deleted, and every step taken back
-    click_at(&mut app, 7.0, 1.3);
+    click_at(&mut app, 3.5, 1.3);
     let _ = app.update(Message::DeletePicked);
     assert_eq!(lie(&app), [(-0.1, 0.1)]);
     for left in [2, 3, 3, 2] {
@@ -200,7 +201,7 @@ fn an_object_of_a_file_is_mirrored_as_a_copy_that_faces_outward_and_is_an_object
         assert_eq!(lie(&app).len(), left);
     }
     let _ = app.update(Message::Redo);
-    assert_eq!(lie(&app), [(-0.1, 0.1), (1.9, 2.1), (5.9, 6.1)]);
+    assert_eq!(lie(&app), [(-0.1, 0.1), (1.9, 2.1), (3.9, 4.1)]);
 }
 
 #[test]
