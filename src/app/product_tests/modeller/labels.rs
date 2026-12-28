@@ -635,11 +635,11 @@ fn a_view_set_to_follow_automatically_is_annotated_again_after_a_change_and_once
 #[test]
 fn the_label_types_of_a_drawing_set_of_the_library_become_the_documents() {
     let (mut app, plan) = super::dim_refs::dimensioned();
-    // the structural set of the library: its member label says name, profile and grade, along the member
+    // the structural set of the library: its member label says name, profile, grade and top of steel, along the member
     let set = app.library.drawing_sets.iter().find(|s| s.labels.iter().any(|l| l.key == "member")).expect("a set with a member label").key.clone();
     assert!(app.use_drawing_set_labels(&set, bim_library::Lang::En) > 0);
     let ty = app.document.label_type("profile").expect("named after the set's own name for it");
-    assert_eq!(ty.fields, [LabelField::Name, LabelField::Profile, LabelField::Grade]);
+    assert_eq!(ty.fields, [LabelField::Name, LabelField::Profile, LabelField::Grade, LabelField::TopOfSteel]);
     assert_eq!((ty.place, ty.frame, ty.leader), (bim_library::annotate::Place::Along, bim_library::annotate::Frame::None, false));
     assert!((ty.size - 0.0025).abs() < 1e-12);
     // a wall's type and thickness with a fixed text read from the wall

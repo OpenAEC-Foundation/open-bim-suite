@@ -127,7 +127,7 @@ impl LabelType {
             frame: if frame { Frame::Rectangle } else { Frame::None }, leader: false, place: if along { Place::Along } else { Place::Above },
         };
         vec![
-            t("Profile", &[LabelField::Profile, LabelField::Grade], true, false),
+            t("Profile", &[LabelField::Profile, LabelField::Grade, LabelField::TopOfSteel], true, false),
             t("Name and level", &[LabelField::Name, LabelField::Level], false, false),
             t("Mark", &[LabelField::Mark], false, true),
             t(Self::REINFORCEMENT, &[LabelField::Reinforcement], true, false),
@@ -575,6 +575,18 @@ mod tests {
         });
         assert_eq!(said, "<HEA 200 / S235>");
         assert_eq!(ty.text(|_| None), "", "nothing to say, nothing said");
+    }
+
+    #[test]
+    fn the_first_label_of_a_member_says_how_high_its_steel_reaches_where_it_is_steel() {
+        let ty = Document::default().label_type("Profile").expect("a document starts with it");
+        let said = |top: Option<&str>| ty.text(|f| match f {
+            LabelField::Profile => Some("HEA 200".into()),
+            LabelField::Grade => Some("S355".into()),
+            LabelField::TopOfSteel => top.map(str::to_string),
+            _ => None,
+        });
+        assert_eq!((said(Some("+3.100")).as_str(), said(None).as_str()), ("HEA 200 S355 +3.100", "HEA 200 S355"));
     }
 
     #[test]
