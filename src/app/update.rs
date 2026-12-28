@@ -986,6 +986,8 @@ pub impl App {
             Message::ToggleGridDims => self.grid_dims = !self.grid_dims,
             Message::ToggleCropView => self.toggle_crop_view(),
             Message::ToggleCropShown => self.crop_shown = !self.crop_shown,
+            Message::CropView(on) => self.crop_view_shown(on),
+            Message::CropRegionShown(on) => self.crop_shown = on,
             Message::ToggleLevels3d => self.levels_3d = !self.levels_3d,
             Message::ToggleGizmo(switch) => self.gizmo_parts.toggle(switch),
             Message::ToggleFrontCut => self.front_cut = !self.front_cut,
@@ -1027,7 +1029,12 @@ pub impl App {
             Message::DropOnSheet(view, at) => self.drop_on_sheet(&view, at),
             Message::LetGoView => self.dragging_view = None,
             Message::CropPlan(plan, crop) => {
-                if self.document.set_crop(&plan, crop) {
+                // the frame dragged in the view's own tab while it shows all there is: the
+                // frame it keeps moves, and the view stays whole
+                let kept = crop.filter(|_| self.shown_view() == Some(&*plan) && self.document.view_marks(&plan).is_some_and(|m| m.1.is_none()) && self.document.crop_region(&plan).is_some());
+                if let Some(region) = kept {
+                    self.document.set_crop_region(&plan, region);
+                } else if self.document.set_crop(&plan, crop) {
                     self.tag_plans();
                     self.fit_plan_section(&plan);
                 }

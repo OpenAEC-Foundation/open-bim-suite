@@ -1,5 +1,8 @@
 use super::*;
 
+/// Where a view keeps the frame of its crop while it shows all there is, in its presentation.
+const CROP_KEPT: &str = "cropKept";
+
 impl Document {
     /// The floor plans, in the order they were made.
     pub fn plans(&self) -> &[PlanView] {
@@ -794,6 +797,62 @@ impl Document {
         }
         *own = depth;
         true
+    }
+
+    /// The frame of a view's crop: what it is cropped to, or while it shows all there is the
+    /// frame it keeps for when it is cropped again. It stays with the view in its file.
+    pub fn crop_region(&self, path: &str) -> Option<([f64; 2], [f64; 2])> {
+        if let Some(crop) = self.view_marks(path)?.1 {
+            return Some(crop);
+        }
+        let kept = &self.view_presentation(path)[CROP_KEPT];
+        let corner = |i: usize| Some([kept[i][0].as_f64()?, kept[i][1].as_f64()?]);
+        let (lo, hi) = (corner(0)?, corner(1)?);
+        (lo.iter().chain(&hi).all(|v| v.is_finite()) && hi[0] - lo[0] >= 0.1 && hi[1] - lo[1] >= 0.1).then_some((lo, hi))
+    }
+
+    fn keep_crop(&mut self, path: &str, kept: Option<([f64; 2], [f64; 2])>) -> bool {
+        let mut all = self.view_presentation(path).clone();
+        if !all.is_object() {
+            all = serde_json::json!({});
+        }
+        match kept {
+            Some((lo, hi)) => all[CROP_KEPT] = serde_json::json!([lo, hi]),
+            None => drop(all.as_object_mut().and_then(|o| o.remove(CROP_KEPT))),
+        }
+        *self.view_presentation(path) != all && self.set_view_presentation(path, all)
+    }
+
+    /// Crops view `path` to its frame, or (not `on`) shows all of it and keeps the frame.
+    /// A view that never had one is cropped to `about`. Whether anything changed.
+    pub fn crop_view(&mut self, path: &str, on: bool, about: Option<([f64; 2], [f64; 2])>) -> bool {
+        let Some((_, crop)) = self.view_marks(path) else { return false };
+        match (on, crop) {
+            (true, None) => {
+                let Some(region) = self.crop_region(path).or(about) else { return false };
+                let set = self.set_crop(path, Some(region));
+                if set {
+                    self.keep_crop(path, None);
+                }
+                set
+            }
+            (false, Some(crop)) => self.set_crop(path, None) && (self.keep_crop(path, Some(crop)) || true),
+            _ => false,
+        }
+    }
+
+    /// Sets the frame of the crop of view `path`: its crop, or the frame it keeps while it
+    /// shows all there is.
+    pub fn set_crop_region(&mut self, path: &str, region: ([f64; 2], [f64; 2])) -> bool {
+        let (lo, hi) = region;
+        if !(lo.iter().chain(&hi).all(|v| v.is_finite()) && hi[0] - lo[0] >= 0.1 && hi[1] - lo[1] >= 0.1) {
+            return false;
+        }
+        match self.view_marks(path) {
+            Some((_, Some(_))) => self.set_crop(path, Some(region)),
+            Some((_, None)) => self.keep_crop(path, Some(region)),
+            None => false,
+        }
     }
 
     /// Crops a floor plan to a rectangle in plan (lower left, upper right; at least 10 cm each

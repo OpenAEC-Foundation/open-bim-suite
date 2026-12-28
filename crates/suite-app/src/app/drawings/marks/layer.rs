@@ -358,7 +358,7 @@ impl ViewMarks {
     /// frame does not stand or a tool is on.
     pub fn crop_grips(&self) -> Option<[(crate::app::paper::Side, [f64; 2]); 4]> {
         use crate::app::paper::Side;
-        let (lo, hi) = self.crop.filter(|_| self.crop_frame && !self.busy() && !self.transforming)?;
+        let (lo, hi) = self.crop_region.filter(|_| self.crop_frame && !self.busy() && !self.transforming)?;
         let mid = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
         Some([(Side::Left, [lo[0], mid[1]]), (Side::Right, [hi[0], mid[1]]), (Side::Bottom, [mid[0], lo[1]]), (Side::Top, [mid[0], hi[1]])])
     }
@@ -371,7 +371,7 @@ impl ViewMarks {
     /// The crop with `side` taken to drawing point `q`: no narrower than a decimetre.
     pub(crate) fn crop_with(&self, side: crate::app::paper::Side, q: [f64; 2]) -> Option<([f64; 2], [f64; 2])> {
         use crate::app::paper::Side;
-        let (mut lo, mut hi) = self.crop?;
+        let (mut lo, mut hi) = self.crop_region?;
         match side {
             Side::Left => lo[0] = q[0].min(hi[0] - 0.1),
             Side::Right => hi[0] = q[0].max(lo[0] + 0.1),

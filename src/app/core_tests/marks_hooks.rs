@@ -658,13 +658,26 @@ pub mod tests {
         // the frame hidden: nothing to take hold of, and the view stays cropped
         let _ = app.update(Message::ToggleCropShown);
         assert!(layer(&app).crop_grips().is_none() && app.shown_crop().is_some());
-        // Crop view off shows all again; on again it has the crop it had
+        // Crop view off shows all again; its frame stays with the view, to be seen and dragged
         let _ = app.update(Message::ToggleCropView);
         assert!(app.shown_crop().is_none());
         assert_eq!(app.document.plan(&plan).unwrap().crop, None);
-        let _ = app.update(Message::ToggleCropView);
-        assert!((app.shown_crop().unwrap().1[0] - 5.0).abs() < 0.01);
-        assert!(app.crop_shown, "cropped anew, its frame stands");
+        assert!((app.shown_crop_region().unwrap().1[0] - 5.0).abs() < 0.01);
+        assert!(layer(&app).crop_grips().is_none(), "its frame is still hidden");
+        let _ = app.update(Message::CropRegionShown(true));
+        let marks = layer(&app);
+        let (_, at) = marks.crop_grips().expect("the frame of a view that shows all")[1];
+        let mut state = MarksState::default();
+        assert!(press(&marks, &mut state, on_screen(&app, at)).is_some());
+        let drag = message(canvas::Program::update(&marks, &mut state, &moved, bounds(), mouse::Cursor::Available(on_screen(&app, [6.0, 2.5])))).expect("a frame");
+        let _ = app.update(drag);
+        assert!(app.shown_crop().is_none(), "the view stays whole");
+        assert!((app.shown_crop_region().unwrap().1[0] - 6.0).abs() < 0.01);
+        // on again it is cropped to that frame
+        let _ = app.update(Message::CropView(true));
+        assert!((app.shown_crop().unwrap().1[0] - 6.0).abs() < 0.01);
+        let _ = app.update(Message::CropView(true));
+        assert!(app.shown_crop().is_some(), "asked twice, cropped still");
     }
 
     #[test]

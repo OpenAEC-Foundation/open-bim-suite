@@ -573,6 +573,9 @@ pub struct ViewMarks {
     pub marks_crop: Option<([f64; 2], [f64; 2])>,
     /// The view's crop: its cut faces are drawn within it.
     pub crop: Option<([f64; 2], [f64; 2])>,
+    /// The frame of the crop: the crop itself, or while the view shows all there is the frame
+    /// it keeps to be cropped to again.
+    pub crop_region: Option<([f64; 2], [f64; 2])>,
     /// The crop stands as a frame, with a grip on each side that a drag takes along.
     pub crop_frame: bool,
     /// Split is on: a click on a line drawn on the view cuts it in two there.

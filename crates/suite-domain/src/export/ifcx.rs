@@ -1279,6 +1279,8 @@ mod tests {
         document.add_dimension(&plan, [0.0, 0.0], [8.0, 0.0]);
         document.set_crop(&plan, Some(([-1.0, -1.0], [9.0, 6.0])));
         let section = document.add_section("Section A", [-1.0, 2.5], [9.0, 2.5], 20.0).unwrap();
+        // (a view that shows all there is keeps the frame it was cropped to)
+        assert!(document.set_crop(&section, Some(([0.0, 0.0], [4.0, 3.0]))) && document.crop_view(&section, false, None));
         let sheet = document.add_sheet("Plans");
         document.place_plan(&sheet, &plan);
         document.place_plan(&sheet, &section);
@@ -1306,6 +1308,7 @@ mod tests {
         assert_eq!((p.name.as_str(), again.level(&p.level).map(|l| l.name.as_str())), ("00", Some("00")));
         assert_eq!((p.dimensions.len(), p.crop), (1, Some(([-1.0, -1.0], [9.0, 6.0]))));
         let s = again.section(&section).expect("the section");
+        assert_eq!((s.crop, again.crop_region(&section)), (None, Some(([0.0, 0.0], [4.0, 3.0]))));
         assert_eq!((s.name.as_str(), s.from, s.to, s.depth), ("Section A", [-1.0, 2.5], [9.0, 2.5], 20.0));
         let sh = again.sheet(&sheet).expect("the sheet");
         assert_eq!((sh.title.as_str(), sh.views.len(), sh.views[1].at), ("A01 Plans", 2, [0.3, 0.2]));

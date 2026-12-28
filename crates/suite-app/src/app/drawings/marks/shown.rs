@@ -149,6 +149,7 @@ impl App {
             fills: self.document.view_fills(view).cloned().collect(),
             cut: self.cuts.get(view).cloned(),
             crop,
+            crop_region: self.document.crop_region(view),
             crop_frame: self.crop_shown || self.mark_pick == Some(MarkPick::Crop),
             splitting: self.modeller.split,
             measuring: self.dimension_tool,
