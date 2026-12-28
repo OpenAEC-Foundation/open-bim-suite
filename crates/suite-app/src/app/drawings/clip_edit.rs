@@ -2,12 +2,12 @@
 //! cut, copied and pasted, kept together as a group, and the texts of the drawing searched.
 
 use crate::app::marks::MarkPick;
-use crate::app::{App, Message};
+use crate::app::{App, Message, Palette};
 use crate::document::{DrawnClip, Find};
 use iced::widget::{checkbox, column, row, text, text_input};
 use iced::{Center, Element, Fill};
 use openaec_ui::design::a11y;
-use openaec_ui::{Language, Palette};
+use openaec_ui::Language;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ClipEdit {
