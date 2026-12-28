@@ -256,7 +256,8 @@ pub fn from_drawing_set(label: &bim_library::annotate::LabelType, name: &str) ->
         Lib::TopOfSteel => LabelField::TopOfSteel,
         Lib::Property(name) => LabelField::Property(name.clone()),
     });
-    // the text style of the standard names the letter height in millimetres on paper ("2.5")
+    // the text style of the standard names the letter height in millimetres on paper ("2.5"); who
+    // has the standard at hand takes the height of the style itself
     let size = label.text_style.parse::<f64>().ok().filter(|mm| *mm > 0.0).map_or(crate::document::NOTE_HEIGHT, |mm| mm / 1000.0);
     LabelType { name: name.into(), fields: fields.collect(), separator: label.separator.clone(), prefix: String::new(), suffix: String::new(), size, text_type: None, face: Default::default(), frame: label.frame, leader: label.leader, place: label.place }
 }
@@ -535,7 +536,14 @@ pub impl App {
     fn use_drawing_set_labels(&mut self, set: &str, lang: bim_library::Lang) -> usize {
         let Some(set) = self.library.drawing_set(set).cloned() else { return 0 };
         for label in &set.labels {
-            let ty = from_drawing_set(label, label.names.get(lang));
+            let mut ty = from_drawing_set(label, label.names.get(lang));
+            // (as high as the text style is, whatever it is called)
+            if let Some(style) = self.standard.text_style(&label.text_style) {
+                ty.size = style.height / 1000.0;
+            }
+            // in the typeface it had, or else that of the house style
+            let had = self.document.label_type(&ty.name).filter(|t| t.text_type.is_none());
+            ty.face = had.map_or_else(|| self.house_face(), |t| t.face);
             self.document.set_label_type(ty);
         }
         set.labels.len()

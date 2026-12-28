@@ -368,6 +368,7 @@ pub impl App {
             true => self.take_house(first),
             false => self.house = first.apart().0,
         }
+        self.follow_lettering(&crate::app::common::office::Lettering::starter());
         // the first level, with its floor plan to draw in, as every level added later gets one
         if let Ok(index) = self.document.add_level(level, 0.0) {
             if let Some(path) = self.document.levels().get(index).map(|l| l.path.clone()) {

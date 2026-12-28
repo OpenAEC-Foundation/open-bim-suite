@@ -722,7 +722,7 @@ impl canvas::Program<Message> for ViewMarks {
             let (aim, c) = q;
             match (&self.noting, state.first) {
                 (Some(_), _) if self.levelling => {
-                    let (size, ink) = (self.note_size(&screen, aim, NOTE_SIZE), Color { a: 0.6, ..p.accent });
+                    let (size, ink) = (self.note_size(&screen, aim, self.level_height), Color { a: 0.6, ..p.accent });
                     let at = draw_level_mark(&mut frame, c, size, ink);
                     draw_note(&mut frame, at, &bim_core::nap::level_label(aim[1], self.heights.0, self.spot_basis.unwrap_or(self.heights.1)), size, ink, Align::Left, 0.0);
                 }
