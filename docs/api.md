@@ -86,7 +86,7 @@ to be able to write there.
 
 | Command | What |
 | --- | --- |
-| `file.new`, `file.open`, `file.save` | A new project, a file opened (IFC, IFCX and the other formats the suite reads), the project saved as IFCX or IFC. This is also how a file becomes one of another format. |
+| `file.new`, `file.open`, `file.save` | A new project, a file opened (IFC, IFCX and the other formats the suite reads), the project saved as IFCX or IFC. This is also how a file becomes one of another format. A save without a path goes into the IFCX file that is open: what others wrote in it stays, also since it was opened. |
 | `document.inspect` | What is open: layers, elements, sizes. |
 | `element.find`, `element.get` | Elements by class or property, and all there is to say of one. |
 | `element.mesh` | The shape of one element, only read: `points` in metres, in the place where the element stands, and `triangles` of three indices into them. A page has 200 triangles (`limit`, at most 5,000) and its own points; `total` says how many there are, and while `truncated` is true the next page starts at `offset` + `returned`. |
