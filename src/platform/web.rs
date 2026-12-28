@@ -8,6 +8,7 @@
 use crate::app::{App, Message};
 use crate::loaders::Source;
 use crate::shell;
+use crate::ui::host_contract::may_steer;
 use iced::futures::channel::mpsc;
 use iced::futures::{SinkExt, Stream};
 use std::sync::Arc;
@@ -40,6 +41,9 @@ pub fn main_as(edition: crate::product::Edition) {
             studio.app.models_apart = true;
             studio.app.independent_links = studio.product() == crate::product::Product::Platform;
         }
+        // the language and the look of the environment the page runs in
+        let (language, theme) = crate::host::preferences(None);
+        studio.set_look(theme, language);
         if let Err(e) = shell::run(studio, None, antialiasing) {
             web_sys::console::error_1(&format!("Open 3D Viewer: {e}").into());
         }
@@ -56,13 +60,23 @@ async fn webgpu() -> Option<bool> {
     Some(JsFuture::from(adapter).await.ok()?.is_object())
 }
 
+/// The origin of this page: "null" in a frame that is given none, as that of the workplace (its
+/// address still names the site).
+fn own_origin() -> String {
+    js_sys::Reflect::get(&js_sys::global(), &"origin".into()).ok().and_then(|o| o.as_string()).unwrap_or_default()
+}
+
 /// Opens `url` in a new browser tab (in the installed Android app: in Chrome).
 pub fn open_url(url: &str) -> Result<(), String> {
     let window = web_sys::window().ok_or("no window")?;
     // a page that may open no other (the frame of the workplace) says the address instead
+    let refused = || Err(format!("This page cannot open another one: {url}"));
+    if own_origin() == "null" || crate::host::host().is_some() {
+        return refused();
+    }
     match window.open_with_url_and_target(url, "_blank") {
         Ok(Some(_)) => Ok(()),
-        Ok(None) => Err(format!("This page cannot open another one: {url}")),
+        Ok(None) => refused(),
         Err(e) => Err(format!("Open {url}: {e:?}")),
     }
 }
@@ -81,17 +95,8 @@ pub fn files() -> impl Stream<Item = Message> {
             let _ = tx.send(message).await;
         });
     }
-    // in an environment: the file from Docs the page was opened for
-    let mut from_docs = tx.clone();
-    wasm_bindgen_futures::spawn_local(async move {
-        if let Some(opened) = crate::host::open_start().await {
-            let message = match opened {
-                Ok(source) => Message::Picked(Some(source)),
-                Err(e) => Message::Loaded(Err(e)),
-            };
-            let _ = from_docs.send(message).await;
-        }
-    });
+    // in an environment: the file from Docs the page was opened for, and those it opens later
+    crate::host::listen(tx.clone());
     if embedded() {
         listen_for_page(tx.clone());
     }
@@ -200,12 +205,33 @@ fn file_from_page(data: &JsValue) {
     let _ = tx.send(answer);
 }
 
+/// The other sites that may hold the viewer and steer it: `<meta name="openaec-host-origins">` of
+/// the page the viewer is served as, which is not for the page around it to say.
+fn named_origins() -> String {
+    let meta = web_sys::window().and_then(|w| w.document()).and_then(|d| d.query_selector("meta[name=openaec-host-origins]").ok().flatten());
+    meta.and_then(|m| m.get_attribute("content")).unwrap_or_default()
+}
+
+thread_local! {
+    /// The origin of the page that steers the viewer, once it did: what it is sent goes there
+    /// and nowhere else.
+    static STEERED_FROM: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Where a message to the page goes: to its origin where that is known, to this site before (its
+/// own pages), and to any page only from a frame without an origin, which has no other address.
+fn page_origin() -> String {
+    let own = own_origin();
+    let known = STEERED_FROM.with(|from| from.borrow().clone()).filter(|from| from != "null");
+    known.unwrap_or(if own == "null" { "*".to_string() } else { own })
+}
+
 /// Sends `message` (JSON text) to the page the viewer is embedded in.
 fn post_to_page(message: &serde_json::Value) {
     let Some(window) = web_sys::window() else { return };
     let Ok(parent) = js_sys::Reflect::get(&window, &"parent".into()) else { return };
     let Ok(post) = js_sys::Reflect::get(&parent, &"postMessage".into()).and_then(|f| f.dyn_into::<js_sys::Function>()) else { return };
-    let _ = post.call2(&parent, &message.to_string().into(), &"*".into());
+    let _ = post.call2(&parent, &message.to_string().into(), &page_origin().into());
 }
 
 /// The page the viewer is embedded in steers it with the commands of the remote control, and
@@ -214,7 +240,8 @@ fn post_to_page(message: &serde_json::Value) {
 /// - **A command.** The page posts the text of `{"o3v": 1, "id": n, "cmd": "select", "args": {..}}`
 ///   to the frame; the command runs as one from the remote control does ([`App::remote`]) and the
 ///   answer goes back as `{"o3v": 1, "id": n, "ok": true, "result": ..}` or with `"error"`.
-///   Only the page that holds the frame is listened to.
+///   Only the page that holds the frame is listened to, and only when it is of this site or of
+///   one named in `<meta name="openaec-host-origins">` ([`may_steer`]).
 /// - **A file.** With `?files=page` the viewer fetches no model itself but asks the page for its
 ///   bytes ([`ask_page_for_file`]).
 /// - **The selection.** Whenever what is selected changes, the page gets
@@ -249,12 +276,22 @@ fn listen_for_page(tx: mpsc::UnboundedSender<Message>) {
         }
     }
     let commands = tx.clone();
+    let (own, named) = (own_origin(), named_origins());
     let parent = js_sys::Reflect::get(&window, &"parent".into()).ok();
     let on_message = Closure::<dyn FnMut(JsValue)>::new(move |event: JsValue| {
         // only the page that holds this frame
         let source = js_sys::Reflect::get(&event, &"source".into()).ok();
         if source.is_none() || source != parent {
             return;
+        }
+        let origin = js_sys::Reflect::get(&event, &"origin".into()).ok().and_then(|o| o.as_string()).unwrap_or_default();
+        if !may_steer(&own, &origin, &named) {
+            return;
+        }
+        // a page of another site heard nothing until now
+        let greeted = STEERED_FROM.with(|from| from.replace(Some(origin.clone()))).is_some();
+        if !greeted && own != "null" && origin != own {
+            post_to_page(&json!({ "o3v": 1, "event": "ready" }));
         }
         let Some(data) = js_sys::Reflect::get(&event, &"data".into()).ok() else { return };
         // a file asked of the page comes as an object, with its bytes handed over

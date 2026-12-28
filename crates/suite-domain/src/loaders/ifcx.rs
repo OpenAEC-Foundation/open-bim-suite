@@ -347,7 +347,7 @@ fn convert(files: Vec<(String, File)>, mut notes: Notes) -> Result<Loaded, Strin
         back.wrong.iter().for_each(|name| notes.say(&notes::BESIDE, name));
     }
     // (levels and drawings alone are work too: a project of which no element is drawn yet opens)
-    if layers.is_empty() && definitions.is_empty() && levels.is_empty() && drawings.is_empty() && back.structural.is_empty() {
+    if layers.is_empty() && definitions.is_empty() && levels.is_empty() && drawings.is_empty() && back.structural.is_empty() && project.sheets.is_empty() && project.drafts.is_empty() {
         let why: Vec<String> = notes.rows().map(|(_, said)| said).collect();
         return Err(if why.is_empty() { "IFCX: no meshes found".into() } else { format!("IFCX: no meshes found. {}", why.join(". ")) });
     }

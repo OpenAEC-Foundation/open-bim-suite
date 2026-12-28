@@ -20,4 +20,6 @@ pub mod outlined;
 pub mod view_look;
 
 pub mod projection;
+#[cfg(test)]
+mod projection_trial;
 pub use projection::*;

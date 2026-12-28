@@ -9,7 +9,8 @@ From the top of the window down to the data:
 1. `src/platform/`: what differs per host. `desktop.rs`, `web.rs`, `host.rs`, `gpu.rs`, `bench.rs`,
    `managed.rs` and the window helpers.
 2. `src/shell/`: the title bar, product switch, project tabs, Bestand, settings and the ribbon
-   data, one file per concern.
+   data, one file per concern. `plugins.rs` and `plugins/` are the programs of others on the ribbon
+   ([plugins.md](plugins.md)).
 3. `src/app/`: the application. `app.rs` is a short parent; the state, messages, tasks, project,
    update and selecting code live in the files beside it, and `view/` draws the window.
    - `common/`: panels every product shows (layers, views, schedules, grids, IFC tab, structural).
@@ -38,7 +39,8 @@ Beside these layers in `src/`: `remote/` (`mod.rs`, `link.rs`, `mcp.rs`, `ui_con
 - `drawing/`: `projection.rs` (plans, sections and views of the model, made by `bim-projection`), `primitives.rs` (2D primitives), hatching, sheet
   layout, title block, element drawing, underlay, raster, typeface.
   The projection itself is tested in its own crate, on bodies made in the test: `cargo test -p
-  bim-projection` (what is cut, seen, hidden or nothing at all). The tests beside
+  bim-projection` (what is cut, seen, hidden or nothing at all). Its `sources.rs` says which elements
+  each line comes from ([drawings-in-ifcx.md](drawings-in-ifcx.md)). The tests beside
   `projection.rs` are of the app: that a model, its layers and what a view hides reach it as they
   should.
 - `export/`: IFC, IFCX (and `ifcx_structure.rs`), CAD, PDF, SVG, XLSX, report.

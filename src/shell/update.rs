@@ -210,10 +210,16 @@ impl Studio {
                 self.settings_page = page;
                 #[cfg(not(target_arch = "wasm32"))]
                 self.read_agents();
+                #[cfg(not(target_arch = "wasm32"))]
+                self.read_plugins();
             }
             #[cfg(not(target_arch = "wasm32"))]
             Msg::Agents(message) => return self.agents_message(message),
+            #[cfg(not(target_arch = "wasm32"))]
+            Msg::Plugins(message) => return self.plugins_message(message),
             Msg::Shortcuts(message) => return self.shortcuts_message(message),
+            #[cfg(target_arch = "wasm32")]
+            Msg::HostLook((language, theme)) => self.set_look(theme, language),
             Msg::Theme(theme) => {
                 self.prefs.theme = theme.key().into();
                 self.save_prefs();
@@ -524,8 +530,13 @@ impl Studio {
         } else {
             Subscription::none()
         };
+        #[cfg(target_arch = "wasm32")]
+        let look = Subscription::run(crate::host::looks).map(Msg::HostLook);
+        #[cfg(not(target_arch = "wasm32"))]
+        let look = Subscription::none();
         Subscription::batch([
             asked,
+            look,
             self.app.subscription().map(Msg::App),
             planner,
             windows,

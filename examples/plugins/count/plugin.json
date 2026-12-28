@@ -1,0 +1,36 @@
+{
+  "id": "example.count",
+  "name": "Count",
+  "version": "1.0",
+  "api": 1,
+  "publisher": "Open BIM Suite",
+  "description": {
+    "en": "An example: counts the elements of the open model, or those of one level.",
+    "nl": "Een voorbeeld: telt de elementen van het geopende model, of die van één bouwlaag."
+  },
+  "run": ["node", "main.mjs"],
+  "tab": {
+    "label": { "en": "Count", "nl": "Tellen" },
+    "groups": [
+      {
+        "label": { "en": "Elements", "nl": "Elementen" },
+        "commands": [
+          {
+            "id": "all",
+            "label": { "en": "Count", "nl": "Tellen" },
+            "detail": { "en": "Says how many elements the model has.", "nl": "Zegt hoeveel elementen het model heeft." },
+            "icon": "panel.schedules",
+            "large": true,
+            "needs": "model"
+          },
+          {
+            "id": "by-level",
+            "label": { "en": "By level", "nl": "Per bouwlaag" },
+            "icon": "view.grid",
+            "needs": "model"
+          }
+        ]
+      }
+    ]
+  }
+}

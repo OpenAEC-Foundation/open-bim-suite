@@ -59,6 +59,8 @@ impl Studio {
         self.field_commands(&mut list);
         self.cloud_color_commands(&mut list);
         self.validator_commands(&mut list);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.plugin_commands(&mut list);
         list
     }
 

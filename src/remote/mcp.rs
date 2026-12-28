@@ -1113,14 +1113,19 @@ enum Secret {
     /// The token itself.
     Token(Arc<str>),
     /// Only its SHA-256: who reads the memory or the settings of the program cannot ask with it.
-    Hash(Arc<str>, Digest),
+    /// More than one while a key is replaced by the next: both are taken then.
+    Hash(Arc<[String]>, Digest),
 }
 
 impl Secret {
     fn fits(&self, token: &str) -> bool {
         match self {
             Self::Token(own) => same(token.as_bytes(), own.as_bytes()),
-            Self::Hash(own, digest) => same(digest(token.as_bytes()).as_bytes(), own.as_bytes()),
+            Self::Hash(own, digest) => {
+                let asked = digest(token.as_bytes());
+                // (all of them, so the time says nothing of which it was)
+                own.iter().fold(false, |fits, own| fits | same(asked.as_bytes(), own.as_bytes()))
+            }
         }
     }
 }
@@ -1138,6 +1143,8 @@ pub struct HttpConfig {
     pub addr: IpAddr,
     pub port: u16,
     secret: Secret,
+    /// The largest file a client may put (bytes).
+    largest_file: usize,
 }
 
 impl std::fmt::Debug for HttpConfig {
@@ -1153,24 +1160,34 @@ impl HttpConfig {
         if secret.chars().count() < MIN_SECRET || !secret.bytes().all(|b| b.is_ascii_graphic()) {
             return Err(format!("the token is at least {MIN_SECRET} letters, digits and signs, without spaces"));
         }
-        Ok(Self { addr, port, secret: secret.as_str().into() })
+        Ok(Self { addr, port, secret: secret.as_str().into(), largest_file: MAX_FILE })
     }
 
     /// The same endpoint, which keeps only the SHA-256 of its token.
     pub fn hashed(mut self, digest: Digest) -> Self {
         if let Secret::Token(token) = &self.secret {
-            self.secret = Secret::Hash(digest(token.as_bytes()).into(), digest);
+            self.secret = Secret::Hash([digest(token.as_bytes())].into(), digest);
         }
         self
     }
 
-    /// An endpoint for the token with this SHA-256, which the program itself never knows.
+    /// An endpoint for the token with this SHA-256, which the program itself never knows; for each
+    /// of them where there are more, with a comma or a space between.
     pub fn of_hash(addr: IpAddr, port: u16, sha256: &str, digest: Digest) -> Result<Self, String> {
-        let sha256 = sha256.trim().to_ascii_lowercase();
-        if sha256.len() != 64 || !sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
+        let all: Vec<String> = sha256.split(|c: char| c == ',' || c.is_whitespace()).filter(|one| !one.is_empty()).map(str::to_ascii_lowercase).collect();
+        if all.is_empty() || all.iter().any(|one| one.len() != 64 || !one.bytes().all(|b| b.is_ascii_hexdigit())) {
             return Err("the SHA-256 of the key is 64 hexadecimal digits".into());
         }
-        Ok(Self { addr, port, secret: Secret::Hash(sha256.as_str().into(), digest) })
+        if all.len() > MAX_KEYS {
+            return Err(format!("at most {MAX_KEYS} keys at once"));
+        }
+        Ok(Self { addr, port, secret: Secret::Hash(all.into(), digest), largest_file: MAX_FILE })
+    }
+
+    /// The same endpoint, which takes no file of more than `bytes`.
+    pub fn with_files_of(mut self, bytes: usize) -> Self {
+        self.largest_file = bytes.min(MAX_FILE);
+        self
     }
 
     /// From the variables `var` gives: `None` when neither port nor secret is set, an error when
@@ -1193,7 +1210,7 @@ impl HttpConfig {
                 None if managed => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
                 None => IpAddr::V4(Ipv4Addr::LOCALHOST),
             };
-            Ok(Self { addr, port, secret: secret.as_str().into() })
+            Ok(Self { addr, port, secret: secret.as_str().into(), largest_file: MAX_FILE })
         })())
     }
 
@@ -1213,7 +1230,7 @@ impl HttpConfig {
         let listener = TcpListener::bind((self.addr, self.port))?;
         let port = listener.local_addr()?.port();
         eprintln!("MCP server listening on http://{}:{port}/mcp", self.addr);
-        let secret = self.secret;
+        let (secret, largest) = (self.secret, self.largest_file);
         let handler = Arc::new(handler);
         let active = Arc::new(AtomicUsize::new(0));
         std::thread::Builder::new().name("mcp-http".into()).spawn(move || {
@@ -1238,7 +1255,7 @@ impl HttpConfig {
                 let (secret, handler, api) = (secret.clone(), handler.clone(), api.clone());
                 let spawned = std::thread::Builder::new().spawn(move || {
                     let _slot = slot;
-                    let _ = http_connection(stream, &secret, &*handler, api.as_deref());
+                    let _ = http_connection(stream, &secret, &*handler, api.as_deref(), largest);
                 });
                 // no thread to be had: the connection closes (and its slot comes free)
                 if spawned.is_err() {
@@ -1274,6 +1291,8 @@ impl Reply {
             400 => ("bad_request", "Send a well-formed address, and a JSON object as the body."),
             401 => ("unauthorized", "Send the header Authorization: Bearer <key>, with the key this service was started with."),
             403 => ("forbidden", "Ask from a program instead of a browser, and stay within the work folder."),
+            404 if path.contains("/files") => ("not_found", "GET /v1/files lists the work folder."),
+            413 if path.contains("/files") => ("too_large", "Put a smaller file, or start the service with a larger --max-file."),
             404 => ("not_found", "GET /v1/tools lists the commands."),
             405 => ("method_not_allowed", "GET /v1/openapi.json says which method each address takes."),
             409 => ("exists", "Choose another name, or say that it may be replaced."),
@@ -1295,6 +1314,8 @@ impl Reply {
 /// The largest file a client puts, and the time it has for it.
 const MAX_FILE: usize = 1 << 30;
 const FILE_TIME: Duration = Duration::from_secs(600);
+/// The most keys a service takes at the same time.
+const MAX_KEYS: usize = 8;
 
 /// Connections served at the same time; the next ones are refused at once.
 const MAX_CONNECTIONS: usize = 32;
@@ -1440,7 +1461,7 @@ fn respond(stream: &mut TcpStream, status: u16, content_type: Option<&str>, body
 }
 
 /// One request per connection: admit it, read the body, answer, close.
-fn http_connection(stream: TcpStream, secret: &Secret, handler: &dyn Fn(&str) -> Option<String>, api: Option<&Api>) -> std::io::Result<()> {
+fn http_connection(stream: TcpStream, secret: &Secret, handler: &dyn Fn(&str) -> Option<String>, api: Option<&Api>, largest: usize) -> std::io::Result<()> {
     let mut write = stream.try_clone()?;
     // a client that does not take its answer does not hold the connection either
     write.set_write_timeout(Some(REQUEST_TIME))?;
@@ -1449,7 +1470,7 @@ fn http_connection(stream: TcpStream, secret: &Secret, handler: &dyn Fn(&str) ->
         Ok(None) => Ok(()),
         Err(e) => Err(e),
         Ok(Some(req)) => match api.filter(|_| req.path.split('?').next() != Some("/mcp")) {
-            Some(api) => answer_api(&req, &mut reader, &mut write, secret, api),
+            Some(api) => answer_api(&req, &mut reader, &mut write, secret, api, largest),
             None => answer_request(&req, &mut reader, &mut write, secret, handler),
         },
     };
@@ -1466,10 +1487,13 @@ fn send(write: &mut TcpStream, r: Reply) -> std::io::Result<()> {
 }
 
 /// A request that is not MCP: whether the program runs, or one for `api` of a client that is known.
-fn answer_api(req: &Request, reader: &mut BufReader<Deadline>, write: &mut TcpStream, secret: &Secret, api: &Api) -> std::io::Result<()> {
+fn answer_api(req: &Request, reader: &mut BufReader<Deadline>, write: &mut TcpStream, secret: &Secret, api: &Api, largest: usize) -> std::io::Result<()> {
     let refuse = |status: u16, why: &str| Reply::refusal(&req.path, status, why);
     if req.method == "GET" && HEALTH.contains(&req.path.as_str()) {
-        return send(write, Reply::json(200, &json!({ "status": "ok", "name": "Open BIM Suite", "version": env!("CARGO_PKG_VERSION") })));
+        // (a service that has more to say of itself says it)
+        let own = api("GET", HEALTH[1], b"");
+        let own = Some(own).filter(|own| own.status == 200 && serde_json::from_slice::<Value>(&own.body).is_ok_and(|said| said["status"] == "ok"));
+        return send(write, own.unwrap_or_else(|| Reply::json(200, &json!({ "status": "ok", "name": "Open BIM Suite", "version": env!("CARGO_PKG_VERSION") }))));
     }
     // what the service can do is no secret: a client reads it before it has a key
     if req.method == "GET" && req.path == DESCRIPTION {
@@ -1488,7 +1512,7 @@ fn answer_api(req: &Request, reader: &mut BufReader<Deadline>, write: &mut TcpSt
         Some(Err(_)) => return send(write, refuse(400, "Content-Length is not a number")),
     };
     let file = req.method == "PUT";
-    let most = if file { MAX_FILE } else if req.path.starts_with("/v1/") { MAX_INPUT } else { MAX_BODY };
+    let most = if file { largest } else if req.path.starts_with("/v1/") { MAX_INPUT } else { MAX_BODY };
     if length > most {
         return send(write, refuse(413, "the request is too large"));
     }
@@ -1789,7 +1813,7 @@ mod tests {
     fn other_paths_go_to_the_api_of_a_known_client_only() {
         let config = HttpConfig::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0, "0123456789abcdef".into()).unwrap();
         let api: Arc<Api> = Arc::new(|method: &str, path: &str, body: &[u8]| Reply::json(200, &json!({ "asked": format!("{method} {path} {}", body.len()) })));
-        let port = config.serve_with(|_| None, Some(api)).unwrap();
+        let port = config.with_files_of(1000).serve_with(|_| None, Some(api)).unwrap();
         let ask = |head: &str, body: &str| {
             let mut s = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
             write!(s, "{head}\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
@@ -1819,6 +1843,8 @@ mod tests {
         let mut answer = String::new();
         s.read_to_string(&mut answer).unwrap();
         assert!(answer.starts_with("HTTP/1.1 413") && answer.contains("too_large"), "{answer}");
+        let large = ask(&format!("PUT /v1/files/a HTTP/1.1\r\n{auth}"), &"x".repeat(1001));
+        assert!(large.starts_with("HTTP/1.1 413") && large.contains("--max-file"), "{large}");
     }
 
     #[test]
@@ -1831,18 +1857,23 @@ mod tests {
         let at = (IpAddr::V4(Ipv4Addr::LOCALHOST), 0);
         let fits = |c: &HttpConfig, k: &str| c.secret.fits(k);
         let made = HttpConfig::new(at.0, at.1, key.into()).unwrap().hashed(turned);
-        assert!(matches!(&made.secret, Secret::Hash(kept, _) if !kept.contains("0123")));
+        assert!(matches!(&made.secret, Secret::Hash(kept, _) if !kept.concat().contains("0123")));
         assert!(fits(&made, key) && !fits(&made, "0123456789abcdef0123456789abcdeX") && !fits(&made, &turned(key.as_bytes())));
         let given = HttpConfig::of_hash(at.0, at.1, &format!(" {} ", turned(key.as_bytes()).to_uppercase()), turned).unwrap();
         assert!(fits(&given, key) && !fits(&given, "other"));
-        for bad in ["", "abc", key, &"g".repeat(64)] {
+        // the old key and the new one, while clients change over
+        let next = "fedcba9876543210fedcba9876543210";
+        let both = HttpConfig::of_hash(at.0, at.1, &format!("{}, {}", turned(key.as_bytes()), turned(next.as_bytes())), turned).unwrap();
+        assert!(fits(&both, key) && fits(&both, next) && !fits(&both, "other"));
+        assert!(HttpConfig::of_hash(at.0, at.1, &vec!["a".repeat(64); MAX_KEYS + 1].join(" "), turned).is_err());
+        for bad in ["", " , ", "abc", key, &"g".repeat(64), &format!("{} abc", "a".repeat(64))] {
             assert!(HttpConfig::of_hash(at.0, at.1, bad, turned).is_err(), "{bad}");
         }
     }
 
     #[test]
     fn serves_mcp_over_http() {
-        let config = HttpConfig { addr: IpAddr::V4(Ipv4Addr::LOCALHOST), port: 0, secret: "0123456789abcdef".into() };
+        let config = HttpConfig { addr: IpAddr::V4(Ipv4Addr::LOCALHOST), port: 0, secret: "0123456789abcdef".into(), largest_file: MAX_FILE };
         // bind on a free port ourselves, then serve it as `serve` does
         let listener = TcpListener::bind((config.addr, 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -1851,7 +1882,7 @@ mod tests {
             for stream in listener.incoming().flatten() {
                 let secret = secret.clone();
                 std::thread::spawn(move || {
-                    let _ = http_connection(stream, &secret, &|body| handle_text(body, Names::Prefixed, &mut no_viewer()), None);
+                    let _ = http_connection(stream, &secret, &|body| handle_text(body, Names::Prefixed, &mut no_viewer()), None, MAX_FILE);
                 });
             }
         });

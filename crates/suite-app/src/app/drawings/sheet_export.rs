@@ -312,11 +312,16 @@ pub(crate) fn each_task(drawings: Vec<Drawing2d>, format: DrawingFormat, _folder
             crate::ui::host_io::next_frame().await;
             let start = web_time::Instant::now();
             let names = unique_names(&drawings, format);
-            let mut done = Ok(());
             for (drawing, name) in drawings.iter().zip(&names) {
-                done = done.and_then(|()| write(drawing, format).and_then(|bytes| crate::ui::host_io::download(name, &bytes, format.mime())));
+                let done = match write(drawing, format) {
+                    Ok(bytes) => crate::ui::host_io::deliver(name.clone(), bytes, format.mime(), crate::app::generated_language()).await,
+                    Err(e) => Err(e),
+                };
+                if let Err(e) = done {
+                    return Some(Err(e));
+                }
             }
-            Some(done.map(|()| (PathBuf::new(), names.len(), start.elapsed().as_secs_f32())))
+            Some(Ok((PathBuf::new(), names.len(), start.elapsed().as_secs_f32())))
         },
         Message::SheetsExported,
     )

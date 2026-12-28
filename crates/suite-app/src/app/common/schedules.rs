@@ -115,8 +115,7 @@ impl App {
         #[cfg(target_arch = "wasm32")]
         {
             let mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
-            let done = workbook.and_then(|bytes| crate::ui::host_io::download(&name, &bytes, mime));
-            Task::done(Message::Exported(Some(done.map(|()| (std::path::PathBuf::from(name), 0.0)))))
+            Task::perform(async move { crate::ui::host_io::deliver(name, workbook?, mime, crate::app::generated_language()).await }, |done| Message::Exported(Some(done.map(|name| (std::path::PathBuf::from(name), 0.0)))))
         }
     }
 
@@ -143,8 +142,7 @@ impl App {
         }
         #[cfg(target_arch = "wasm32")]
         {
-            let done = crate::ui::host_io::download(&name, lines.as_bytes(), "text/plain");
-            Task::done(Message::Exported(Some(done.map(|()| (std::path::PathBuf::from(name), 0.0)))))
+            Task::perform(crate::ui::host_io::deliver(name, lines.into_bytes(), "text/plain", crate::app::generated_language()), |done| Message::Exported(Some(done.map(|name| (std::path::PathBuf::from(name), 0.0)))))
         }
     }
 

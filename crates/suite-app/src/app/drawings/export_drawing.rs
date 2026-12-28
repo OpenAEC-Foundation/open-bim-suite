@@ -233,9 +233,9 @@ pub(crate) fn booklet_task(drawings: Vec<Drawing2d>, title: String, _folder: Opt
         async move {
             crate::ui::host_io::next_frame().await;
             let start = Instant::now();
-            let name = format!("{title}.pdf");
-            let done = crate::ui::host_io::download(&name, &crate::export::pdf::book(&drawings, &title), "application/pdf");
-            Some(done.map(|()| (PathBuf::from(name), start.elapsed().as_secs_f32())))
+            let book = crate::export::pdf::book(&drawings, &title);
+            let done = crate::ui::host_io::deliver(format!("{title}.pdf"), book, "application/pdf", crate::app::generated_language()).await;
+            Some(done.map(|name| (PathBuf::from(name), start.elapsed().as_secs_f32())))
         },
         Message::Exported,
     )
@@ -248,9 +248,11 @@ pub(crate) fn export_task(drawing: Drawing2d, format: DrawingFormat, _folder: Op
         async move {
             crate::ui::host_io::next_frame().await;
             let start = Instant::now();
-            let name = file_name(&drawing, format);
-            let done = write(&drawing, format).and_then(|bytes| crate::ui::host_io::download(&name, &bytes, format.mime()));
-            Some(done.map(|()| (PathBuf::from(name), start.elapsed().as_secs_f32())))
+            let done = match write(&drawing, format) {
+                Ok(bytes) => crate::ui::host_io::deliver(file_name(&drawing, format), bytes, format.mime(), crate::app::generated_language()).await,
+                Err(e) => Err(e),
+            };
+            Some(done.map(|name| (PathBuf::from(name), start.elapsed().as_secs_f32())))
         },
         Message::Exported,
     )

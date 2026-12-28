@@ -913,8 +913,12 @@ pub struct SheetImage {
 
 impl Sheet {
     pub fn new(number: String, name: String, paper: Option<SheetRect>, viewports: Vec<SheetViewport>) -> Self {
-        let title = [number.as_str(), name.as_str()].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" ");
+        let title = Self::title_of(&number, &name);
         Self { number, name, title, paper, viewports, lines: Vec::new(), texts: Vec::new(), tables: Vec::new(), images: Vec::new(), fills: Vec::new(), line_colors: Vec::new() }
+    }
+
+    fn title_of(number: &str, name: &str) -> String {
+        [number, name].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" ")
     }
 
     /// What the sheet covers: the paper, every viewport and every schedule, and what its title
@@ -1330,6 +1334,9 @@ impl Model {
         let mut props = HashMap::new();
         let mut views = Vec::new();
         let mut project = ProjectData::default();
+        let phased: Vec<_> = models.iter().map(|m| (m.file_name(), &m.project.phases[..], !m.project.phasing.views.is_empty())).collect();
+        let (phases, places) = crate::phasing::merged(&phased);
+        project.phases = phases;
         let mut origins = Vec::new();
         let mut parts = Vec::new();
         let mut next_id = 1u64;
@@ -1453,11 +1460,28 @@ impl Model {
                 }
             }
             parts.extend(model.structural.iter().map(|part| part.renumbered(first_origin + part.model, |id| remap[&id])));
-            let first_view = views.len();
+            let (first_view, first_draft) = (views.len(), project.drafts.len());
             project.sheets.extend(model.project.sheets.iter().cloned().map(|mut sheet| {
-                sheet.viewports.iter_mut().for_each(|v| v.view = v.view.map(|i| i + first_view));
-                Sheet::new(format!("{source} / {}", sheet.number), sheet.name, sheet.paper, sheet.viewports)
+                for v in &mut sheet.viewports {
+                    v.view = v.view.map(|i| i + first_view);
+                    v.draft = v.draft.map(|i| i + first_draft);
+                }
+                sheet.number = format!("{source} / {}", sheet.number);
+                sheet.title = Sheet::title_of(&sheet.number, &sheet.name);
+                sheet
             }));
+            // the phases its elements have in its views, and what else its views say of them
+            if let Some(places) = &places[m] {
+                project.phasing.join(&model.project.phasing, places, |id| remap.get(&id).copied());
+            }
+            if m > 0 {
+                let own = &model.project;
+                project.switched_off.extend(own.switched_off.iter().map(|(view, off)| (view.clone(), off.iter().filter_map(|id| remap.get(id).copied()).collect())));
+                project.looks.extend(own.looks.iter().map(|(view, looks)| (view.clone(), Arc::new(looks.iter().filter_map(|(id, look)| Some((*remap.get(id)?, look.clone()))).collect()))));
+                project.joins.extend(own.joins.iter().filter_map(|(a, b)| Some((*remap.get(a)?, *remap.get(b)?))).map(|(a, b)| (a.min(b), a.max(b))));
+            } else {
+                (project.switched_off, project.looks, project.joins) = (model.project.switched_off.clone(), model.project.looks.clone(), model.project.joins.clone());
+            }
             let t = moved.map_or(glam::Vec3::ZERO, |t| t.as_vec3());
             views.extend(model.views.iter().cloned().map(|mut view| {
                 view.name = format!("{source} / {}", view.name);
@@ -1477,7 +1501,6 @@ impl Model {
             }));
             project.info.extend(model.project.info.iter().map(|(key, value)| (format!("{source} / {key}"), value.clone())));
             project.levels.extend(model.project.levels.iter().map(|(name, z)| (name.clone(), z + t.z)));
-            project.phases.extend(model.project.phases.iter().cloned());
             project.grids.extend(model.project.grids.iter().cloned().map(|mut g| {
                 if let Some(((sin, cos), pivot)) = turn {
                     turn_about(&mut g.a, &mut [], sin, cos, pivot);
@@ -1519,21 +1542,23 @@ impl Model {
             project.switched_off = first.switched_off.clone();
             project.looks = first.looks.clone();
             project.drawn = first.drawn.clone();
+            project.drawn_pairs = first.drawn_pairs.clone();
             project.joins = first.joins.clone();
             project.earth = first.earth.clone();
             views = models[0].views.clone();
-        } else if let Some((first, others)) = models.split_first().filter(|(_, others)| others.iter().all(|m| m.project.phasing.views.is_empty() && m.project.schedules.is_none())) {
+        } else if let Some((first, others)) = models.split_first() {
             // What only the first says of its elements, which keep their ids, and of its drawings
             // stays said beside models that say nothing of the kind.
             if !others.is_empty() {
                 let first = &first.project;
-                project.schedules = first.schedules.clone();
-                if !first.phasing.views.is_empty() {
-                    project.phasing = first.phasing.clone();
+                if others.iter().all(|m| m.project.schedules.is_none()) {
+                    project.schedules = first.schedules.clone();
                 }
-                project.switched_off = first.switched_off.clone();
-                project.looks = first.looks.clone();
-                project.joins = first.joins.clone();
+                // (the parts of a drawing go by the numbers of their own file)
+                if others.iter().all(|m| m.project.drafts.is_empty()) {
+                    project.drawn = first.drawn.clone();
+                    project.drawn_pairs = first.drawn_pairs.clone();
+                }
                 project.earth = first.earth.clone();
                 if others.iter().all(|m| m.views.is_empty()) {
                     project.view_orders = first.view_orders.clone();

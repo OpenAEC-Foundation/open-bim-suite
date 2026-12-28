@@ -12,12 +12,16 @@
     <meta name="description" content="Open BIM Suite: view IFC, SketchUp, Tekla, glTF, OBJ, STL and PLY models in the browser and save them as IFC. Open source, by the OpenAEC Foundation." />
     <link data-trunk rel="icon" href="assets/logo.svg" />
     <link data-trunk rel="copy-file" href="assets/logo.svg" />
+    <!-- What stands between the marks is of the public site alone: `web/host/build.mjs` leaves it out
+         of the page for a workplace, which runs in a frame without storage or a service worker. -->
+    <!-- site -->
     <!-- installable as an app (Android, ChromeOS, desktop Chrome and Edge) and startable offline -->
     <link rel="manifest" href="manifest.webmanifest" />
     <link rel="apple-touch-icon" href="icons/icon-192.png" />
     <link data-trunk rel="copy-file" href="web/manifest.webmanifest" />
     <link data-trunk rel="copy-file" href="web/sw.js" />
     <link data-trunk rel="copy-dir" href="web/icons" />
+    <!-- /site -->
     <link data-trunk rel="rust" data-bin="open-3d-viewer" data-wasm-opt="z"
       data-wasm-opt-params="--enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-reference-types --enable-multivalue --enable-mutable-globals --enable-simd" />
     <style>
@@ -48,11 +52,13 @@
     </style>
   </head>
   <body>
+    <!-- site -->
     <div id="install" role="dialog" aria-label="Install">
       <span>Install as an app</span>
       <button id="install-yes" type="button">Install</button>
       <button id="install-no" type="button" aria-label="Not now">✕</button>
     </div>
+    <!-- /site -->
     <div id="boot">
       <img src="logo.svg" alt="" />
       <div id="boot-text">Open BIM Suite is loading…</div>
@@ -82,6 +88,18 @@
           }
         });
       }
+      // iced adds its canvas to the page once the app runs
+      new MutationObserver((_, observer) => {
+        if (document.querySelector("canvas")) {
+          document.body.classList.add("running");
+          observer.disconnect();
+          // the app keeps going once it has drawn its first frames
+          setTimeout(() => document.body.classList.add("started"), 3000);
+        }
+      }).observe(document.body, { childList: true, subtree: true });
+    </script>
+    <!-- site -->
+    <script>
       // The app shell is kept for offline starts (web/sw.js). Not under `trunk serve`: a service
       // worker would hold on to that address for every project served there afterwards.
       // Nor inside another page: in a frame without an origin of its own (the workplace, "null")
@@ -113,15 +131,7 @@
         });
         addEventListener("appinstalled", hide);
       })();
-      // iced adds its canvas to the page once the app runs
-      new MutationObserver((_, observer) => {
-        if (document.querySelector("canvas")) {
-          document.body.classList.add("running");
-          observer.disconnect();
-          // the app keeps going once it has drawn its first frames
-          setTimeout(() => document.body.classList.add("started"), 3000);
-        }
-      }).observe(document.body, { childList: true, subtree: true });
     </script>
+    <!-- /site -->
   </body>
 </html>

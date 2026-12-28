@@ -167,7 +167,10 @@ pub impl App {
             Message::AddDialog => return pick_model_task(true),
             Message::Picked(None) => {}
             Message::AddPicked(None) => {}
-            Message::Picked(Some(source)) => return self.open(source, false),
+            Message::Picked(Some(source)) => {
+                crate::ui::host_io::taken();
+                return self.open(source, false);
+            }
             Message::AddPicked(Some(source)) => return self.open(source, true),
             Message::AddSeveral(mut sources) => {
                 if sources.is_empty() || matches!(self.status, Status::Loading { .. }) {
@@ -195,6 +198,7 @@ pub impl App {
             Message::ClearMeasurements => self.measurements.clear(),
             Message::NewModel(level) => {
                 self.save_target = None;
+                crate::ui::host_io::taken();
                 self.new_model(level);
             }
             Message::Reinforcement(action) => self.rebar_action(action),
