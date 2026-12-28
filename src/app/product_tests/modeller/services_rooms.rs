@@ -230,6 +230,9 @@ fn a_space_boundary_makes_two_rooms_of_one_and_is_no_wall() {
     // and it is in the file of the project
     let bytes = crate::export::to_bytes(app.model.as_ref().unwrap(), &app.document, "rooms.ifcx").unwrap();
     assert!(String::from_utf8(bytes).unwrap().contains("IfcVirtualElement"));
+    // (the plan made here is a step of its own)
+    let _ = app.update(Message::Undo);
+    assert!(app.document.plan(&plan).is_none() && app.spaces().len() == 2);
     let _ = app.update(Message::Undo);
     assert_eq!(app.spaces().len(), 1);
 }
