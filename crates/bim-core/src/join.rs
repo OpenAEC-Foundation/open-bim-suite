@@ -624,13 +624,23 @@ pub(crate) fn grown(ring: &[DVec2], by: f64) -> Vec<DVec2> {
 }
 
 /// `member` as the insulation `thick` thick round it: hollow, its hole the outline of the member.
+/// Less than nothing: as the lining so thick inside it, against its wall. Refused where that has
+/// no room, or where the member is not hollow.
 pub(crate) fn wrapped(member: &Member, thick: f64) -> Result<Member, Refusal> {
+    if thick < 0.0 {
+        let [bore] = member.profile.holes() else { return Err(Refusal::NotPositive) };
+        let (lo, hi) = bore.iter().fold((bore[0], bore[0]), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
+        if (hi - lo).min_element() + 2.0 * thick < crate::LINEAR_TOLERANCE {
+            return Err(Refusal::NotPositive);
+        }
+        return Ok(Member { profile: Profile::new(bore.clone(), vec![grown(bore, thick)])?, ..member.clone() });
+    }
     let outer = member.profile.outer();
     Ok(Member { profile: Profile::new(grown(outer, thick), vec![outer.to_vec()])?, ..member.clone() })
 }
 
 /// The insulation round the fitting that joins two runs of a building service as `kind` says,
-/// `thick` thick round each of them. A tee takes that of its branch, as its main runs through; the
+/// `thick` thick round each of them (inside it where less than nothing, see [`wrapped`]). A tee takes that of its branch, as its main runs through; the
 /// main may have none (0). Refused where the fitting has no room for it: a bend too sharp to have
 /// it at its inner side, a tee whose branch lies wholly in that of the main.
 pub(crate) fn wrapping(kind: JoinKind, first: &Member, second: &Member, thick: [f64; 2]) -> Result<Vec<Solid>, Refusal> {
@@ -641,7 +651,7 @@ pub(crate) fn wrapping(kind: JoinKind, first: &Member, second: &Member, thick: [
         JoinKind::Transition(t) => transition(&wrapped(first, thick[0])?, &round, &t, &mut made)?,
         JoinKind::Tee(t) => {
             let main = if thick[0] > 0.0 { wrapped(first, thick[0])? } else { first.clone() };
-            tee(&main, &round, &Tee { length: t.length - thick[0], ..t }, &mut made)?;
+            tee(&main, &round, &Tee { length: t.length - thick[0].max(0.0), ..t }, &mut made)?;
         }
         _ => {}
     }

@@ -247,7 +247,7 @@ impl Model {
                     (source.map_or(open, |(_, _, q)| along(&run.line, *q)), Lost::default())
                 }
             };
-            let section = clear_section(&run.line.profile);
+            let section = run.clear();
             let rough = self.get(run.id).and_then(roughness);
             let way = (run.line.end - run.line.start).normalize_or_zero();
             outs.sort_by(|a, b| (a.0 - enters).abs().total_cmp(&(b.0 - enters).abs()));
@@ -300,7 +300,7 @@ impl Model {
                                 let off = if *there <= TOUCH || (*there < long - TOUCH && on.dot(off) >= 0.0) { off } else { -off };
                                 let turn = on.angle_between(off);
                                 let speed = |section: Option<(f64, f64)>, hourly: f64| section.map(|(area, _)| hourly / 3600.0 / area);
-                                let beyond = clear_section(&next.line.profile);
+                                let beyond = next.clear();
                                 let speeds = speed(section, flowing).zip(speed(beyond, *takes));
                                 let between = joints.get(&pair).map(Vec::as_slice).unwrap_or_default();
                                 over.extend(between.iter().map(|e| e.id));

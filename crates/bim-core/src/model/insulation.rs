@@ -4,6 +4,9 @@
 //! closes round a cap. A fitting says nothing of its own: a bend and a transition have insulation
 //! when both their runs do, a tee has that of its branch. Where a bend is too sharp to have it at
 //! its inner side, the insulation of both runs goes on to the corner and meets there in a mitre.
+//!
+//! A duct may have a lining inside it as well ([`crate::Element::lining`]), against its wall. It
+//! goes through the fittings by the same rules, and what flows has so much less room.
 
 use super::*;
 use crate::element::PartSolid;
@@ -11,7 +14,7 @@ use crate::element::PartSolid;
 /// The class of insulation (IFC): a covering.
 const CLASS: &str = "IfcCovering";
 
-/// The insulation round a run of a building service.
+/// The insulation round a run of a building service, or the lining inside it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Insulation {
     /// The type of the library it is of (by its id), when it is of one.
@@ -29,7 +32,20 @@ impl Element {
         self.insulation.as_deref().filter(|i| i.thickness.is_finite() && i.thickness > 1e-4 && self.linear_kind().is_some_and(LinearKind::takes_insulation))
     }
 
-    /// Whether `part` of its body is the insulation round it, and not what it is itself.
+    /// The lining inside it. None on what is no duct, or where its thickness is no thickness.
+    pub fn lined(&self) -> Option<&Insulation> {
+        self.lining.as_deref().filter(|i| i.thickness.is_finite() && i.thickness > 1e-4 && self.linear_kind().is_some_and(LinearKind::takes_lining))
+    }
+
+    /// Of the parts of the body of a run, the lining inside it.
+    pub fn lining_in<'a>(&self, parts: &'a [Part]) -> Option<&'a Part> {
+        // (it comes after the insulation, see `insulation_parts`)
+        let round = usize::from(self.insulated().is_some());
+        parts.iter().filter(|p| self.is_insulation(p)).nth(round).filter(|_| self.lined().is_some())
+    }
+
+    /// Whether `part` of its body is the insulation round it or the lining inside it, and not what
+    /// it is itself.
     pub fn is_insulation(&self, part: &Part) -> bool {
         part.class == CLASS && matches!(self.shape, Shape::Linear(_) | Shape::Connection(_))
     }
@@ -46,26 +62,33 @@ fn fitting(kind: &ConnectionKind) -> Option<JoinKind> {
 }
 
 impl Model {
-    /// The insulation that is part of the body of `element`: that round a run, or round a fitting.
+    /// The insulation that is part of the body of `element`: that round a run, or round a fitting,
+    /// and after it the lining inside.
     pub(super) fn insulation_parts(&self, element: &Element) -> Vec<Part> {
         match &element.shape {
             Shape::Linear(l) => {
-                let Some(round) = element.insulated() else { return Vec::new() };
-                self.round_run(element, l, round.thickness)
-                    .map(|solid| Part { class: CLASS, tile: element.tile, solid, material: Some(round.material.clone()) })
+                let covers = [(element.insulated(), 1.0), (element.lined(), -1.0)];
+                covers
                     .into_iter()
+                    .filter_map(|(cover, side)| cover.map(|c| (c, side * c.thickness)))
+                    .filter_map(|(cover, thick)| {
+                        let solid = self.round_run(element, l, thick).ok()?;
+                        Some(Part { class: CLASS, tile: element.tile, solid, material: Some(cover.material.clone()) })
+                    })
                     .collect()
             }
-            Shape::Connection(c) => self.parts_of_join(element, &self.round_fitting(c)),
+            Shape::Connection(c) => self.parts_of_join(element, &[self.round_fitting(c, false), self.round_fitting(c, true)].concat()),
             _ => Vec::new(),
         }
     }
 
-    /// The insulation `thick` round `run`, in the frame of its tile.
+    /// The insulation `thick` round `run`, in the frame of its tile; its lining where `thick` is
+    /// less than nothing.
     fn round_run(&self, run: &Element, l: &LinearDef, thick: f64) -> Result<Solid, Refusal> {
         let body = join::wrapped(&Member::of(l)?, thick)?;
         let offset = self.grid.offset(TileKey::default(), run.tile);
         let mut ends: [Option<(Option<f64>, Plane)>; 2] = [None, None];
+        let mut openings = Vec::new();
         for e in self.connections_of(run.id) {
             let Shape::Connection(c) = &e.shape else { continue };
             // (it goes round a cap as round the run)
@@ -74,7 +97,11 @@ impl Model {
             }
             let made = self.join_of(e);
             let Ok((members, result)) = made.as_ref() else { continue };
-            let sharp = self.corner_of(c);
+            // (what flows goes on into a branch through the lining as through the wall)
+            if thick < 0.0 && matches!(c.kind, ConnectionKind::Tee(_)) {
+                openings.extend(result.removals.iter().filter(|(k, _)| members.get(*k) == Some(&run.id)).map(|(_, hole)| hole.translated(offset)));
+            }
+            let sharp = if thick > 0.0 { self.corner_of(c) } else { None };
             for (k, which, plane) in sharp.as_ref().unwrap_or(&result.trims) {
                 if members.get(*k) != Some(&run.id) {
                     continue;
@@ -88,39 +115,41 @@ impl Model {
             }
         }
         let [start, end] = ends.map(|end| end.map(|(_, plane)| plane));
-        join::finish(&body, start, end, &[], &[])
+        join::finish(&body, start, end, &[], &openings)
     }
 
-    /// How thick the insulation of run `id` is; 0 without any.
-    fn wrap_of(&self, id: ElementId) -> f64 {
-        self.get(id).and_then(Element::insulated).map_or(0.0, |i| i.thickness)
+    /// How thick the insulation of run `id` is; 0 without any. `inside`: its lining, less than
+    /// nothing.
+    fn wrap_of(&self, id: ElementId, inside: bool) -> f64 {
+        let Some(e) = self.get(id) else { return 0.0 };
+        if inside { e.lined().map_or(0.0, |i| -i.thickness) } else { e.insulated().map_or(0.0, |i| i.thickness) }
     }
 
     /// Where the insulation of the two runs of bend `c` is cut, when there is no room for it round
     /// the bend itself: at the corner of their axes. None where the bend has its own.
     fn corner_of(&self, c: &ConnectionDef) -> Option<Vec<(usize, MemberEnd, Plane)>> {
         let ConnectionKind::Bend(_) = c.kind else { return None };
-        let thick = [c.primary, c.secondary].map(|id| self.wrap_of(id));
-        if thick.contains(&0.0) || !self.round_fitting(c).is_empty() {
+        let thick = [c.primary, c.secondary].map(|id| self.wrap_of(id, false));
+        if thick.contains(&0.0) || !self.round_fitting(c, false).is_empty() {
             return None;
         }
         let members = [self.member(c.primary).ok()?, self.member(c.secondary).ok()?];
         join::cuts(JoinKind::Mitre, &[Member::of(&members[0]).ok()?, Member::of(&members[1]).ok()?]).ok().map(|made| made.trims)
     }
 
-    /// The insulation round fitting `c`, in the frame of tile (0, 0): none where its runs have
+    /// The insulation round fitting `c`, or the lining `inside` it, in the frame of tile (0, 0): none where its runs have
     /// none, or where there is no room for it.
-    fn round_fitting(&self, c: &ConnectionDef) -> Vec<PartSolid> {
+    fn round_fitting(&self, c: &ConnectionDef, inside: bool) -> Vec<PartSolid> {
         let Some(kind) = fitting(&c.kind) else { return Vec::new() };
         let of = |id: ElementId| self.member(id).and_then(|l| Member::of(&l));
         let mut parts = Vec::new();
         for other in c.members().skip(1) {
-            let thick = [self.wrap_of(c.primary), self.wrap_of(other)];
+            let thick = [self.wrap_of(c.primary, inside), self.wrap_of(other, inside)];
             if thick[1] == 0.0 || (thick[0] == 0.0 && !matches!(kind, JoinKind::Tee(_))) {
                 continue;
             }
             let (Ok(first), Ok(second)) = (of(c.primary), of(other)) else { continue };
-            let material = self.get(other).and_then(Element::insulated).map(|i| i.material.clone());
+            let material = self.get(other).and_then(|e| if inside { e.lined() } else { e.insulated() }).map(|i| i.material.clone());
             let round = join::wrapping(kind, &first, &second, thick).unwrap_or_default();
             parts.extend(round.into_iter().map(|solid| PartSolid { class: CLASS, solid, material: material.clone() }));
         }
@@ -178,6 +207,44 @@ mod tests {
         let read: Model = serde_json::from_str(&serde_json::to_string(&m).unwrap()).unwrap();
         assert_eq!(read.get(id).unwrap().insulation, m.get(id).unwrap().insulation);
         assert!(!serde_json::to_string(m.get(bare).unwrap()).unwrap().contains("insulation"));
+    }
+
+    #[test]
+    fn a_lining_lies_inside_a_duct_and_its_fittings_and_leaves_less_room() {
+        let mut m = Model::default();
+        let hollow = |b: f64, h: f64| ProfileDef::Catalogue { designation: String::new(), shape: bim_library::ProfileShape::Rhs { h, b, t: 0.001, r_out: 0.0, r_in: 0.0 } };
+        let mut lined = |start: [f64; 3], end: [f64; 3]| {
+            let id = duct(&mut m, start, end, hollow(0.302, 0.202), 0.0);
+            let mut e = m.get(id).unwrap().clone();
+            e.lining = Some(Box::new(Insulation { kind: None, material: "mineral-wool".into(), thickness: 0.025 }));
+            m.insert(e);
+            id
+        };
+        let a = lined([0.0, 0.0, 3.0], [4.0, 0.0, 3.0]);
+        let b = lined([4.0, 0.0, 3.0], [4.0, 4.0, 3.0]);
+        let across = 0.3 * 0.2 - 0.25 * 0.15;
+        assert!((volumes(&m, a).0 - across * 4.0).abs() < 1e-9);
+        let e = m.get(a).unwrap();
+        assert!(e.lining_in(&m.evaluate(a).unwrap()).is_some());
+        assert!((crate::flow::clear_area_of(e) - 0.25 * 0.15).abs() < 1e-9);
+        // up to the bend, and through it
+        let bend = m.add(Element::in_project(&m.grid, "Bend", None, Shape::Connection(ConnectionDef::new(ConnectionKind::Bend(Bend::of(LinearRole::Duct)), a, b)))).unwrap();
+        assert!((volumes(&m, a).0 - across * (4.0 - 0.302)).abs() < 1e-9);
+        assert!(volumes(&m, bend).0 > 0.0);
+        // a branch takes its bore out of the lining of the duct it is on
+        let c = duct(&mut m, [2.0, 0.0, 3.0], [2.0, 3.0, 3.0], hollow(0.102, 0.102), 0.0);
+        m.add(Element::in_project(&m.grid, "Tee", None, Shape::Connection(ConnectionDef::new(ConnectionKind::Tee(crate::join::Tee::of(LinearRole::Duct)), a, c)))).unwrap();
+        let taken = across * (4.0 - 0.302) - volumes(&m, a).0;
+        assert!(taken > 0.1 * 0.1 * 0.025 - 1e-9 && taken < 0.02 * 0.025, "{taken}");
+        // one with no room inside for it has none, a pipe neither
+        let mut e = m.get(b).unwrap().clone();
+        e.lining.as_mut().unwrap().thickness = 0.1;
+        m.insert(e.clone());
+        assert_eq!(volumes(&m, b).0, 0.0);
+        if let Shape::Linear(l) = &mut e.shape {
+            l.role = LinearRole::Pipe;
+        }
+        assert!(e.lined().is_none());
     }
 
     #[test]

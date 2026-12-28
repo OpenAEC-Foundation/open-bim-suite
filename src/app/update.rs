@@ -335,6 +335,7 @@ pub impl App {
             Message::PileZone(zone) => self.set_pile_zone(zone),
             Message::NetworkService(service) => self.set_network_service(service),
             Message::InsulateRuns(cover) => self.insulate_runs(cover.as_deref()),
+            Message::LineRuns(cover) => self.line_runs(cover.as_deref()),
             Message::PileLock(on) => self.lock_pile_to_zone(on),
             Message::AssignToZone => self.assign_selected_to_zone(),
             Message::SurfaceEdit(action) => self.surface_edit(action),

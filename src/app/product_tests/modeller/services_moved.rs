@@ -192,6 +192,42 @@ fn a_network_gets_insulation_in_one_step_and_says_so_apart_from_itself() {
 }
 
 #[test]
+fn a_duct_gets_a_lining_in_one_step_and_the_air_goes_faster_through_it() {
+    let (mut app, [a, b], _) = ducts();
+    let said = |app: &App, id: ElementId, key: &str| -> Option<String> {
+        app.model.as_ref()?.element_props(app.shown_modelled(id)?).into_iter().find(|(k, _)| k == key).map(|(_, value)| value)
+    };
+    let speed = |app: &App| app.modeller.flows[&a].speed.unwrap();
+    // (a duct of sheet: in one drawn solid there is no inside)
+    let sheet = suite_modeller::service_profile(bim_core::LinearKind::Duct, false, 0.3, 0.2, Some(0.001));
+    let walled = [a, b].map(|id| {
+        let mut e = app.modeller.model.get(id).unwrap().clone();
+        if let Shape::Linear(l) = &mut e.shape {
+            l.profile = sheet.clone();
+        }
+        e
+    });
+    app.modeller.model.edit_connected(walled.to_vec(), &[]).unwrap();
+    app.show_modelled();
+    app.keep_model_history();
+    let before = speed(&app);
+    app.select_modelled(a);
+    let _ = app.update(Message::SelectNetwork);
+    // (what goes round a run is no lining)
+    let _ = app.update(Message::LineRuns(Some("insulation.mineral-wool-30".into())));
+    assert!(app.modeller.model.get(a).unwrap().lining.is_none());
+    let _ = app.update(Message::LineRuns(Some("lining.mineral-wool-25".into())));
+    assert_eq!(app.modeller.refusal, None);
+    assert!([a, b].iter().all(|id| app.modeller.model.get(*id).unwrap().lined().is_some()));
+    assert_eq!(said(&app, a, "Lining").as_deref(), Some("mineral wool 25 mm"));
+    assert!(said(&app, a, "Insulation").is_none() && said(&app, a, "LiningVolume").is_some());
+    assert!(speed(&app) > before * 1.2, "{before} {}", speed(&app));
+    let _ = app.update(Message::Undo);
+    assert!([a, b].iter().all(|id| app.modeller.model.get(*id).unwrap().lining.is_none()), "one step");
+    assert_eq!(speed(&app), before);
+}
+
+#[test]
 fn a_run_cut_in_two_leaves_what_it_runs_on_into_where_it_is() {
     let (mut app, [a, b], grille) = ducts();
     let before = app.modeller.model.clone();

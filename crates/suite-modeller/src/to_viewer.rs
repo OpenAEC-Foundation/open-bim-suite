@@ -652,6 +652,10 @@ pub(super) fn said_anew(model: &bim_core::Model, e: &Element, was: &str) -> Stri
         }
         put("FireStopVolume", format!("{:.4} m³", parts.iter().filter(|p| e.is_stop(p)).map(|p| p.solid.volume()).sum::<f64>()));
     }
+    if let (Some(part), Some(own)) = (inside, e.lined()) {
+        put("Lining", services::insulation_text(own, library, bim_library::Lang::En));
+        put("LiningVolume", format!("{:.4} m³", part.solid.volume()));
+    }
     serde_json::Value::Object(props).to_string()
 }
 
@@ -851,7 +855,8 @@ pub(super) fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core
         put("Volume", format!("{volume:.3} m³"));
     }
     // what lies round a run or a fitting is counted apart, by its own volume
-    let round = || parts.iter().filter(|p| e.is_insulation(p));
+    let inside = e.lining_in(parts);
+    let round = || parts.iter().filter(|p| e.is_insulation(p) && inside.is_none_or(|own| !std::ptr::eq(own, *p)));
     if let Some(key) = round().next().and_then(|p| p.material.as_deref()) {
         put("Insulation", match e.insulated() {
             Some(own) => services::insulation_text(own, library, bim_library::Lang::En),
