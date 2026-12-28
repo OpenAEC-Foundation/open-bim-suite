@@ -538,7 +538,13 @@ pub impl App {
         if self.component_find.trim().is_empty() {
             return rows;
         }
-        for item in found(&self.component_find, l).into_iter().take(LISTED) {
+        let all = found(&self.component_find, l);
+        rows = rows.push(w::note(p.look, &match all.len() {
+            0 => l.text("Geen component met deze woorden", "No component with these words").to_string(),
+            n if n > LISTED => format!("{LISTED} / {n}"),
+            n => n.to_string(),
+        }));
+        for item in all.into_iter().take(LISTED) {
             let id = item.component.id.as_str();
             let on = now == Some(id);
             let said = column![w::body(p.look, item.component.name.as_str()), w::note(p.look, item.series.title(lang))];
