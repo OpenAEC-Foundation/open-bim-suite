@@ -215,7 +215,8 @@ fn a_space_boundary_makes_two_rooms_of_one_and_is_no_wall() {
     assert_eq!(told(&app, "Walls to other spaces"), None);
     assert!((app.modeller.model.volumes().0 - volumes.0).abs() < 1e-9);
     // a plan has a thin dashed line for it from wall to wall, and nothing of it cut
-    let plan = app.document.plans()[0].path.clone();
+    let level = app.document.levels()[0].path.clone();
+    let plan = app.document.add_plan(&level).unwrap();
     app.settle_modelled();
     app.cut_view(&plan);
     let dashes: Vec<_> = app.cuts[plan.as_str()].inked.iter().filter(|i| i.cut && i.ink.width == Some(0.18)).flat_map(|i| i.lines.iter()).copied().collect();
