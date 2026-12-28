@@ -83,6 +83,7 @@ jobs:
         with:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
+      - uses: ./.github/actions/fetch
       - name: The tag and Cargo.toml carry the same version YYYY.W.N
         id: version
         run: |
@@ -124,6 +125,7 @@ jobs:
         with:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
+      - uses: ./.github/actions/fetch
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -171,6 +173,7 @@ jobs:
       - *reader-keys
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - uses: ./.github/actions/fetch
       - name: System libraries and packaging tools
         run: sudo apt-get update && sudo apt-get install -y pkg-config libxkbcommon-dev libwayland-dev libx11-dev libvulkan-dev libfontconfig1-dev rpm file
       - name: Build the viewer and the MCP server
@@ -329,6 +332,7 @@ jobs:
       - *reader-keys
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - uses: ./.github/actions/fetch
       - name: Build the viewer and the MCP server
         shell: bash
         env:
@@ -499,6 +503,7 @@ jobs:
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
+      - uses: ./.github/actions/fetch
       - name: Build both processor types and join them
         run: |
           set -euo pipefail

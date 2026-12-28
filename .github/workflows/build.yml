@@ -64,6 +64,7 @@ jobs:
         with:
           targets: wasm32-unknown-unknown
       - uses: swatinem/rust-cache@v2
+      - uses: ./.github/actions/fetch
       - name: Linux dependencies
         run: sudo apt-get update && sudo apt-get install -y pkg-config libxkbcommon-dev libwayland-dev libx11-dev libvulkan-dev libgtk-3-dev
       - name: README images
@@ -139,6 +140,7 @@ jobs:
       - *reader-keys
       - uses: dtolnay/rust-toolchain@stable
       - uses: swatinem/rust-cache@v2
+      - uses: ./.github/actions/fetch
       - name: Linux dependencies
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y pkg-config libxkbcommon-dev libwayland-dev libx11-dev libvulkan-dev libgtk-3-dev

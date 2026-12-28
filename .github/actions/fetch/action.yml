@@ -1,0 +1,17 @@
+# Gets what the build depends on before it compiles, and tries again when the connection drops.
+# The private readers come through the git command (`git-fetch-with-cli` in .cargo/config.toml),
+# and Cargo does not try again when that fails: one dropped connection ended a whole build.
+name: Fetch the dependencies
+description: Runs cargo fetch, up to five times.
+runs:
+  using: composite
+  steps:
+    - name: Fetch the dependencies
+      shell: bash
+      run: |
+        for try in 1 2 3 4 5; do
+          cargo fetch --locked && exit 0
+          echo "Try $try failed"
+          [ "$try" = 5 ] || sleep $((try * 15))
+        done
+        exit 1
