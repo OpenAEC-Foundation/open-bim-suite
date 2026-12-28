@@ -80,6 +80,8 @@ pub struct Document {
     phases: Vec<String>,
     /// The phase that work is done in which parts name instead of a phase: work, phase.
     phase_work: std::collections::BTreeMap<String, String>,
+    /// How far what is made in a phase is worked out: phase, the most a drawing shows of it.
+    phase_detail: std::collections::BTreeMap<String, bim_library::template::Detail>,
     /// The properties it asks of every element of a kind.
     parameters: Vec<parameters::Parameter>,
     /// How dimensions look; a dimension names one by its place here.

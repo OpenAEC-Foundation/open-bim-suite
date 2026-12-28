@@ -88,6 +88,7 @@ impl App {
             let sides: [(Face, DVec2, DVec2); 4] = [(Face::Front, DVec2::NEG_Y, DVec2::X), (Face::Back, DVec2::Y, DVec2::NEG_X), (Face::Side, DVec2::X, DVec2::Y), (Face::Side, DVec2::NEG_X, DVec2::Y)];
             let Some((face, normal, across)) = sides.into_iter().find(|(_, normal, _)| out(*normal).dot(looks) < -STRAIGHT) else { continue };
             let level = *levels.entry(class).or_insert_with(|| self.class_level(path, class));
+            let level = self.most_by_phase(path, class, &e.phase).map_or(level, |most| level.min(most.level()));
             let Some(component) = ty.face_component_at(face, level) else { continue };
             let Some(id) = id_of(e.id.0) else { continue };
             let lines = drawn.entry(component).or_insert_with(|| standing(component));

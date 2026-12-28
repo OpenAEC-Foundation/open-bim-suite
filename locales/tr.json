@@ -4568,6 +4568,7 @@
     "Makes a schedule of the pieces that ducts, pipes, cable trays and conduits are cut of: the length between the fittings, whole stock lengths and the rest.": "Kanalların, boruların, kablo tavalarının ve elektrik borularının kesildiği parçaların listesini oluşturur: bağlantı parçaları arasındaki boy, tam stok boyları ve artan parça.",
     "Rest length": "Artan parça",
     "Stock length (mm)": "Stok boyu (mm)",
-    "Whole lengths": "Tam boylar"
+    "Whole lengths": "Tam boylar",
+    "Phase worked out to": "Aşama detay düzeyi"
   }
 }

@@ -987,7 +987,7 @@ fn the_same(was: &Document, now: &Document, what: &str) {
     assert_eq!(now.pile_high_water, was.pile_high_water, "{what}: pile numbers");
     assert_eq!(now.project_fields, was.project_fields, "{what}: project fields");
     assert_eq!(now.project_address, was.project_address, "{what}: address");
-    assert_eq!((&now.phases, &now.phase_work), (&was.phases, &was.phase_work), "{what}: phases");
+    assert_eq!((&now.phases, &now.phase_work, &now.phase_detail), (&was.phases, &was.phase_work, &was.phase_detail), "{what}: phases");
     assert_eq!(now.parameters, was.parameters, "{what}: parameters");
     assert_eq!(now.dimension_styles, was.dimension_styles, "{what}: dimension styles");
     assert_eq!(now.label_types, was.label_types, "{what}: label types");
@@ -1015,6 +1015,7 @@ const OF_THE_PROJECT: [Holds; 16] = [
     ("phases", |d| {
         d.set_phases(vec!["Now".into(), "Piles".into(), "New".into()]);
         assert!(d.set_phase_of_work("driving", "Piles") || d.phase_work.is_empty());
+        assert!(d.set_phase_detail("Now", Some(bim_library::template::Detail::Outline)));
     }),
     ("a parameter", |d| d.ask("IfcWall", "Supplier", true)),
     ("the last pile number", |d| d.pile_high_water = 12),

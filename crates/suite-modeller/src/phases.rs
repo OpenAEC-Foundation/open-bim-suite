@@ -49,6 +49,14 @@ pub impl App {
                     self.tag_plans();
                 }
             }
+            PhaseMessage::Detail(name, most) => {
+                self.settle_phases();
+                if self.document.set_phase_detail(&name, most) {
+                    self.cuts.clear();
+                    self.cut_epoch += 1;
+                    self.tag_plans();
+                }
+            }
             view => self.set_shown_view_phase(view),
         }
         Task::none()
@@ -180,6 +188,18 @@ pub impl App {
             use crate::document::phases::PhaseShow;
             let shows: Vec<String> = PhaseShow::ALL.map(|s| show_words(s, l).to_string()).to_vec();
             rows = rows.push(pick(p, l.text("Toont", "Shows"), shows, Some(show_words(view.show, l).to_string()), "", |k| PhaseMessage::Show(PhaseShow::ALL[k])));
+            // how far what is made in it is worked out
+            use bim_library::template::Detail;
+            let levels = [
+                (None, l.text("Zoals de weergave", "As the view")),
+                (Some(Detail::Outline), l.text("Omtrek (LOD 200)", "Outline (LOD 200)")),
+                (Some(Detail::Coarse), l.text("Eén arcering", "One hatch")),
+                (Some(Detail::Layers), l.text("Lagen (LOD 350)", "Layers (LOD 350)")),
+            ];
+            let said = self.document.phase_detail(&view.phase);
+            let now_said = levels.iter().find(|(of, _)| *of == said).map(|(_, name)| name.to_string());
+            let phase = view.phase.clone();
+            rows = rows.push(pick(p, l.text("Fase uitgewerkt tot", "Phase worked out to"), levels.iter().map(|(_, name)| name.to_string()).collect(), now_said, "", move |k| PhaseMessage::Detail(phase.clone(), levels[k].0)));
             // the piles of the library: when they are driven and when their heads are cut off
             if self.document.cuts_off() {
                 use crate::document::phases::{CUT_OFF, DRIVING};

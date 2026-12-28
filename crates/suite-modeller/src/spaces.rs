@@ -919,6 +919,10 @@ pub impl App {
         let classes: std::collections::BTreeSet<&'static str> = pictured.iter().map(|o| o.class).collect();
         let levels_of: std::collections::HashMap<(String, &'static str), bim_library::detail::Detail> = ranges.keys()
             .flat_map(|path| classes.iter().map(move |class| (path, *class))).map(|(path, class)| ((path.clone(), class), self.class_level(path, class))).collect();
+        // of what is made in a phase no more than that says
+        let by_phase: std::collections::HashMap<(String, bim_core::ElementId), bim_library::detail::Detail> = (ranges.keys().filter(|_| self.document.phases_say_detail()))
+            .flat_map(|path| pictured.iter().map(move |o| (path, o)))
+            .filter_map(|(path, o)| Some(((path.clone(), o.id), self.most_by_phase(path, o.class, &model.get(o.id)?.phase)?.level()))).collect();
         let bar_words = self.bar_words();
         let plank_words = self.plank_words();
         let zero = self.document.reference_height();
@@ -1180,7 +1184,10 @@ pub impl App {
             // what a 2D component stands for
             if let Some(range) = ranges.get(&plan.path) {
                 let level = |class| levels_of.get(&(plan.path.clone(), class)).copied().unwrap_or_default();
-                lines.extend(pictured.iter().filter(|o| o.on(*range, &plan.presentation) && shown(o.id, o.class)).flat_map(|o| o.lines(level(o.class)).iter().copied()));
+                lines.extend(pictured.iter().filter(|o| o.on(*range, &plan.presentation) && shown(o.id, o.class)).flat_map(|o| {
+                    let most = by_phase.get(&(plan.path.clone(), o.id)).copied();
+                    o.lines(most.map_or(level(o.class), |most| most.min(level(o.class)))).iter().copied()
+                }));
             }
             // the wires between what is on a circuit, on a plan of the services
             if plan.drawing.as_deref() == Some(crate::document::SERVICES_PLAN) && layers.get(super::circuits::WIRES) != Some(&false) {

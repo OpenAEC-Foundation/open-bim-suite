@@ -5,6 +5,7 @@
 
 use super::Document;
 use crate::phasing::{Phasing, Status};
+use bim_library::template::Detail;
 use serde_json::{json, Value};
 
 /// The key of a view's presentation that says what it shows of the phases.
@@ -186,8 +187,43 @@ impl Document {
         self.set_phase_of_work(CUT_OFF, &last);
     }
 
-    /// Phase `from` is called `to` now: the work done in it is done in that.
+    /// How far what is made in phase `name` is worked out: the most a drawing shows of it. None:
+    /// as much as the drawing asks.
+    pub fn phase_detail(&self, name: &str) -> Option<Detail> {
+        self.phase_detail.get(name).copied()
+    }
+
+    pub fn set_phase_detail(&mut self, name: &str, most: Option<Detail>) -> bool {
+        if !self.phases.iter().any(|p| p == name) || self.phase_detail(name) == most {
+            return false;
+        }
+        match most {
+            Some(most) => drop(self.phase_detail.insert(name.into(), most)),
+            None => drop(self.phase_detail.remove(name)),
+        }
+        true
+    }
+
+    /// Whether a phase says how far its elements are worked out.
+    pub fn phases_say_detail(&self) -> bool {
+        self.phases.iter().any(|p| self.phase_detail.contains_key(p))
+    }
+
+    /// The most a drawing shows of an element that says this of its phases, by the one it is made
+    /// in.
+    pub fn detail_of_phase(&self, said: &bim_core::Phased) -> Option<Detail> {
+        if self.phase_detail.is_empty() {
+            return None;
+        }
+        self.phase_detail(self.phases.get(usize::from(self.phase_of(said).0))?)
+    }
+
+    /// Phase `from` is called `to` now: the work done in it is done in that, and what it says of
+    /// its elements goes along.
     pub fn rename_phase_of_work(&mut self, from: &str, to: &str) {
+        if let Some(most) = self.phase_detail.remove(from) {
+            self.phase_detail.insert(to.to_string(), most);
+        }
         self.phase_work.values_mut().filter(|name| *name == from).for_each(|name| *name = to.to_string());
     }
 
@@ -202,6 +238,8 @@ impl Document {
         if let Some(names) = root["phases"].as_array().filter(|_| self.phases.is_empty()) {
             self.set_phases(names.iter().filter_map(|n| Some(n.as_str()?.to_string())).collect());
             self.phase_work = root["phase_work"].as_object().into_iter().flatten().filter_map(|(work, name)| Some((work.clone(), name.as_str()?.to_string()))).collect();
+            // (a level this version does not know is left out, and the others stay)
+            self.phase_detail = root["phase_detail"].as_object().into_iter().flatten().filter_map(|(phase, most)| Some((phase.clone(), serde_json::from_value(most.clone()).ok()?))).collect();
         }
     }
 }
@@ -238,6 +276,23 @@ mod tests {
         assert_eq!(doc.phase_of(&head), (0, Some(1)));
         // what goes and does not say when it was made was there
         assert_eq!(doc.phase_of(&Phased { made: None, gone: Some("Finish".into()) }), (0, Some(1)));
+    }
+
+    #[test]
+    fn a_phase_says_how_far_what_is_made_in_it_is_worked_out() {
+        let mut doc = Document::default();
+        doc.set_phases(["Existing", "New"].map(String::from).to_vec());
+        let [was, comes, unsaid, goes] = [(Some("Existing"), None), (Some("New"), None), (None, None), (None, Some("New"))].map(|(made, gone): (Option<&str>, Option<&str>)| Phased { made: made.map(String::from), gone: gone.map(String::from) });
+        let all = |doc: &Document| [&was, &comes, &unsaid, &goes].map(|e| doc.detail_of_phase(e));
+        assert!(all(&doc) == [None; 4] && !doc.phases_say_detail());
+        assert!(doc.set_phase_detail("Existing", Some(Detail::Outline)) && !doc.set_phase_detail("Never", Some(Detail::Outline)));
+        let outline = Some(Detail::Outline);
+        assert_eq!(all(&doc), [outline, None, None, outline]);
+        // the phase is called otherwise
+        doc.set_phases(["There", "New"].map(String::from).to_vec());
+        doc.rename_phase_of_work("Existing", "There");
+        assert_eq!((doc.phase_detail("There"), doc.phase_detail("Existing")), (outline, None));
+        assert!(doc.set_phase_detail("There", None) && !doc.phases_say_detail());
     }
 
     #[test]

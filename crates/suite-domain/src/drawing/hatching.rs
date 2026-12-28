@@ -28,8 +28,8 @@ pub fn hatch_with(cut: &mut Cut, model: &Model, standard: DrawingStandard, scale
     hatch_as(cut, model, standard, scale, looks, Whole::Parts);
 }
 
-/// How much of an element a cut through it shows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// How much of an element a cut through it shows, the least first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub enum Whole {
     /// Its outline, filled in one tone.
     Plain,

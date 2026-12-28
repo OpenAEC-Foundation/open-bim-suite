@@ -4568,6 +4568,7 @@
     "Makes a schedule of the pieces that ducts, pipes, cable trays and conduits are cut of: the length between the fittings, whole stock lengths and the rest.": "Tworzy zestawienie odcinków, z których tnie się kanały, rury, korytka i rurki kablowe: długość między kształtkami, całe długości handlowe i reszta.",
     "Rest length": "Reszta",
     "Stock length (mm)": "Długość handlowa (mm)",
-    "Whole lengths": "Całe długości"
+    "Whole lengths": "Całe długości",
+    "Phase worked out to": "Faza opracowana do"
   }
 }

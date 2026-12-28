@@ -1321,6 +1321,42 @@ fn a_view_shows_the_phase_it_stands_in() {
 }
 
 #[test]
+fn a_drawing_shows_no_more_of_an_element_than_the_phase_it_is_made_in_says() {
+    use crate::app::common::phases::PhaseMessage as M;
+    use crate::hatching::Whole;
+    use bim_library::template::Detail;
+    let mut app = model();
+    for x in [0.0, 5.0] {
+        app.add_element("Wall", None, Shape::Planar(PlanarDef { form: PlanarForm::Wall { start: DVec2::new(x, 0.0), end: DVec2::new(x, 4.0), base: 0.0, height: 3.0 }, thickness: 0.2, openings: Vec::new(), build_up: None })).unwrap();
+    }
+    app.keep_model_history();
+    let level = app.document.levels()[0].path.clone();
+    let _ = app.update(Message::NewPlanOf(level.as_str().into(), crate::document::PlanKind::Floor, "Plan"));
+    let view = app.shown_view().unwrap().to_string();
+    app.select_modelled(ElementId(1));
+    let _ = app.update(Message::Phase(M::Made("Existing".into())));
+    let shows = |app: &mut App| {
+        app.tag_plans();
+        let job = app.cut_job(&view).expect("a cut");
+        let scene = app.model.clone().unwrap();
+        let of = |id| app.modeller.shown.and_then(|_| scene.element_with_key(crate::model::ElementKey { model: 0, source: id })).and_then(|id| job.looks.as_ref()?.get(&id)?.whole);
+        [of(1), of(2)]
+    };
+    assert_eq!(shows(&mut app), [None, None]);
+    // what is there is worked out to its outline; the view itself stands in no phase
+    let _ = app.update(Message::Phase(M::Detail("Existing".into(), Some(Detail::Outline))));
+    assert_eq!(shows(&mut app), [Some(Whole::Plain), None]);
+    // as many layers as the drawing shows already: nothing to change
+    let _ = app.update(Message::Phase(M::Detail("Existing".into(), Some(Detail::Layers))));
+    assert_eq!(shows(&mut app), [None, None]);
+    let _ = app.update(Message::Undo);
+    assert_eq!((app.document.phase_detail("Existing"), shows(&mut app)), (Some(Detail::Outline), [Some(Whole::Plain), None]));
+    // the view says itself how much it shows
+    let _ = app.update(Message::ViewLook(view.as_str().into(), crate::drawing::view_look::Field::Detail, "layers".into()));
+    assert_eq!(shows(&mut app), [None, None]);
+}
+
+#[test]
 fn an_own_schedule_adds_up_what_a_formula_makes_and_follows_the_model() {
     use crate::app::common::own_schedules::{OwnField, OwnScheduleMessage as M};
     let mut app = model();

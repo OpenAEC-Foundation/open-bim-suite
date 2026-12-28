@@ -93,6 +93,15 @@ the element lies. Fixings are what tells 500 from 350 in a drawing: the starter 
 from 1:20, and a view that says its level itself follows the same rule. The plates and studs of an
 element are its parts and show from 350.
 
+## The level of a phase
+
+A project is built in phases, and what is made in one may be worked out less far than the rest: the
+building that is there to its outline, the new work to its layers. A phase says so itself (*Phase worked
+out to*, in the pane of a view that stands in it), for every drawing. A drawing then shows no more of an
+element than the phase it is made in says, and no more than the drawing asks. Phase and level stay two
+settings: what a view says itself of its level stands over that of the phase, and a phase that says
+nothing leaves it to the drawing.
+
 ## Not yet
 
 - A wall of an opened IFC file at 200 is drawn as it is, with the layers the file gives it. A beam, a

@@ -4568,6 +4568,7 @@
     "Makes a schedule of the pieces that ducts, pipes, cable trays and conduits are cut of: the length between the fittings, whole stock lengths and the rest.": "Erstellt eine Liste der Stücke, aus denen Kanäle, Rohre, Kabelrinnen und Installationsrohre zugeschnitten werden: die Länge zwischen den Formstücken, ganze Lagerlängen und der Rest.",
     "Rest length": "Reststück",
     "Stock length (mm)": "Lagerlänge (mm)",
-    "Whole lengths": "Ganze Längen"
+    "Whole lengths": "Ganze Längen",
+    "Phase worked out to": "Phase ausgearbeitet bis"
   }
 }

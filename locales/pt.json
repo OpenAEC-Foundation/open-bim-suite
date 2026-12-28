@@ -4568,6 +4568,7 @@
     "Makes a schedule of the pieces that ducts, pipes, cable trays and conduits are cut of: the length between the fittings, whole stock lengths and the rest.": "Cria um mapa das peças de que se cortam condutas, tubos, caminhos de cabos e tubos elétricos: o comprimento entre os acessórios, os comprimentos comerciais inteiros e o resto.",
     "Rest length": "Resto",
     "Stock length (mm)": "Comprimento comercial (mm)",
-    "Whole lengths": "Comprimentos inteiros"
+    "Whole lengths": "Comprimentos inteiros",
+    "Phase worked out to": "Fase desenvolvida até"
   }
 }

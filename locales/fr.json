@@ -4568,6 +4568,7 @@
     "Makes a schedule of the pieces that ducts, pipes, cable trays and conduits are cut of: the length between the fittings, whole stock lengths and the rest.": "Crée une nomenclature des pièces dans lesquelles gaines, tubes, chemins de câbles et conduits sont coupés : la longueur entre les raccords, les longueurs commerciales entières et le reste.",
     "Rest length": "Chute",
     "Stock length (mm)": "Longueur commerciale (mm)",
-    "Whole lengths": "Longueurs entières"
+    "Whole lengths": "Longueurs entières",
+    "Phase worked out to": "Phase détaillée jusqu'à"
   }
 }

@@ -4568,6 +4568,7 @@
     "Makes a schedule of the pieces that ducts, pipes, cable trays and conduits are cut of: the length between the fittings, whole stock lengths and the rest.": "Crea un abaco dei pezzi da cui si tagliano canali, tubi, passerelle e tubi portacavi: la lunghezza tra i raccordi, le lunghezze commerciali intere e il resto.",
     "Rest length": "Resto",
     "Stock length (mm)": "Lunghezza commerciale (mm)",
-    "Whole lengths": "Lunghezze intere"
+    "Whole lengths": "Lunghezze intere",
+    "Phase worked out to": "Fase elaborata fino a"
   }
 }

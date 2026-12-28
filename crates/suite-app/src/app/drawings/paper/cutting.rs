@@ -119,6 +119,19 @@ impl App {
             }
             looks = Some(Arc::new(all));
         }
+        // and how far what is made in a phase is worked out: no more of it than that
+        let worked_out = self.phase_details(path);
+        if !worked_out.is_empty() {
+            let asked: crate::hatching::Whole = self.view_detail(path).map_or_else(Default::default, Into::into);
+            let mut all = looks.as_deref().cloned().unwrap_or_default();
+            for (id, most) in worked_out {
+                let most = crate::hatching::Whole::from(most);
+                if most < all.get(&id).and_then(|look| look.whole).unwrap_or(asked) {
+                    all.entry(id).or_default().whole = Some(most);
+                }
+            }
+            looks = Some(all).filter(|all| !all.is_empty()).map(Arc::new);
+        }
         if let (false, Some(index)) = (left_out.is_empty(), self.explode_index.as_deref()) {
             let left_out: std::collections::HashSet<u64> = left_out.into_iter().collect();
             units.resize(index.len().max(units.len()), false);

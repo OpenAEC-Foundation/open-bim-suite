@@ -5,6 +5,7 @@ use crate::app::App;
 use crate::document::phases::{PhaseLook, PhaseShow, ViewPhase, CUT_OFF};
 use crate::model::Model;
 use crate::model::ElementKey;
+use bim_library::template::Detail;
 use openaec_ui::Language;
 
 #[derive(Debug, Clone)]
@@ -20,6 +21,8 @@ pub enum PhaseMessage {
     /// The phase the view shown stands in; none: it shows everything as it is.
     View(Option<String>),
     Show(PhaseShow),
+    /// The most a drawing shows of what is made in this phase; none: as much as the drawing asks.
+    Detail(String, Option<Detail>),
     /// The phase the piles are driven in ([`DRIVING`]) or their heads cut off in ([`CUT_OFF`]).
     Work(&'static str, String),
 }
@@ -76,6 +79,31 @@ impl App {
         let modelled = self.phased_elements(path).into_iter().filter_map(|(id, look)| Some((scene.element_with_key(ElementKey { model: slot, source: id.0 })?, look)));
         // and what the elements of a file say of themselves
         let read = scene.project.phased.iter().map(|(id, said)| (*id, self.document.phase_look(&view, said))).filter(|(_, look)| *look != PhaseLook::Plain);
+        modelled.chain(read).collect()
+    }
+
+    /// The most view `path` shows of an element of `class` that says this of its phases; none where
+    /// the view says itself how much it shows, of that class or of all.
+    pub fn most_by_phase(&self, path: &str, class: &str, said: &bim_core::Phased) -> Option<Detail> {
+        use crate::drawing::view_look::{detail, ClassLook};
+        let most = self.document.detail_of_phase(said)?;
+        let shown = self.document.view_presentation(path);
+        let own = detail(shown).or_else(|| ClassLook::all(shown).get(class).and_then(|look| look.detail));
+        own.is_none().then_some(most)
+    }
+
+    /// The elements of the scene of which view `path` shows no more than their phase says.
+    pub(crate) fn phase_details(&self, path: &str) -> Vec<(u64, Detail)> {
+        let Some(scene) = self.model.as_ref().filter(|_| self.document.phases_say_detail()) else { return Vec::new() };
+        let slot = self.models.iter().position(|m| Some(m.model.id) == self.modeller.shown).unwrap_or(0) as u32;
+        let modelled = self.modeller.model.iter().filter_map(|e| Some((e.id.0, self.most_by_phase(path, e.class(), &e.phase)?)));
+        let modelled = modelled.filter_map(|(id, most)| Some((scene.element_with_key(ElementKey { model: slot, source: id })?, most)));
+        // (an element of a file that says nothing of its phases is drawn as the drawing asks)
+        let phased = &scene.project.phased;
+        let read = scene.layers.iter().filter(|_| !phased.is_empty()).flat_map(|layer| {
+            let class = crate::app::drawings::templates::class_of(&layer.name);
+            layer.elements.iter().filter_map(move |(id, _, _)| Some((*id, self.most_by_phase(path, class, phased.get(id)?)?)))
+        });
         modelled.chain(read).collect()
     }
 

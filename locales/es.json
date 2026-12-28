@@ -4568,6 +4568,7 @@
     "Makes a schedule of the pieces that ducts, pipes, cable trays and conduits are cut of: the length between the fittings, whole stock lengths and the rest.": "Crea una tabla de las piezas de las que se cortan conductos, tuberías, bandejas de cables y tubos: la longitud entre los accesorios, las longitudes comerciales enteras y el resto.",
     "Rest length": "Resto",
     "Stock length (mm)": "Longitud comercial (mm)",
-    "Whole lengths": "Longitudes enteras"
+    "Whole lengths": "Longitudes enteras",
+    "Phase worked out to": "Fase desarrollada hasta"
   }
 }

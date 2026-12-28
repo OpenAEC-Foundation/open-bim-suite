@@ -200,6 +200,9 @@ impl Document {
             if !self.phase_work.is_empty() {
                 root["phase_work"] = json!(self.phase_work);
             }
+            if !self.phase_detail.is_empty() {
+                root["phase_detail"] = json!(self.phase_detail);
+            }
             if !self.label_types.is_empty() {
                 root["label_types"] = self.label_types.iter().map(LabelType::to_ifcx).collect::<Vec<_>>().into();
             }
