@@ -93,7 +93,7 @@ to be able to write there.
 | `ifc.validate` | An IFC held against an IDS, a rule set and the built-in checks, with a report in HTML, PDF, CSV, JSON or XLSX. |
 | `check.run`, `clash.manage`, `takeoff.make` | The checks, the clash tests and the quantities of the open model. |
 | `model.add`, `model.change`, `model.list` and the other `model.*` | Making and changing a model. |
-| `model.rooms` | The rooms with what closes each in, as a calculation of the heat loss asks it: per wall what is behind it, its area, that of its openings and the thermal resistance of its layers. |
+| `model.rooms` | The rooms with what closes each in, as a calculation of the heat loss asks it: per wall what is behind it, its area, that of its openings and the thermal resistance of its layers; the ceiling and the floor the same, with how steep each part lies. |
 | `drawing.manage`, `sheet.export` | Views on sheets, and the sheets as PDF, DXF or DWG. |
 | `document.preview` | A picture of the project: the drawing or sheet that is open, else the model; this one needs a graphics adapter. |
 

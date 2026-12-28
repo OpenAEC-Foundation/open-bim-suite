@@ -151,7 +151,7 @@ pub fn model_commands() -> Vec<Value> {
         tool("model.delete", "Delete elements, and the connections they are in.", json!({ "elements": elements }), &["elements"], false),
         tool("model.list", "Without parameters: the levels, the grid lines and how many elements there are per class. With kind, level or elements: a row per element (id, class, name, level, at, size, type).", json!({ "kind": kinds, "level": t("A level's name"), "elements": elements, "offset": { "type": "integer" }, "limit": { "type": "integer", "description": "Default 200, at most 500" } }), &[], true),
         tool("model.types", "The types a kind can be of: id and name.", json!({ "kind": kinds, "search": t("Words in the id or the name"), "limit": { "type": "integer" } }), &["kind"], true),
-        tool("model.rooms", "The rooms with what closes each in: per wall what is behind it (a room's id, or null for outside), its area, that of its openings and the thermal resistance of its layers where the library knows it; of the ceiling and the floor how much lies against other rooms.", json!({ "level": t("A level's name"), "offset": { "type": "integer" }, "limit": { "type": "integer", "description": "Default 100, at most 500" } }), &[], true),
+        tool("model.rooms", "The rooms with what closes each in: per wall what is behind it (a room's id, or null for outside), its area, that of its openings and the thermal resistance of its layers where the library knows it; its ceiling and its floor the same, with how steep each part lies (degrees).", json!({ "level": t("A level's name"), "offset": { "type": "integer" }, "limit": { "type": "integer", "description": "Default 100, at most 500" } }), &[], true),
     ]
 }
 

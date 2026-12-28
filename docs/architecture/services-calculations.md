@@ -48,7 +48,7 @@ without saying so.
 | Data | Where it is | State |
 |---|---|---|
 | Layers of walls, floors and roofs with their conductivity | build-up and material of the library | there where the library has the conductivity |
-| Which surfaces close a room in, and what is behind each | worked out from the walls | the areas of its walls and openings, its ceiling and its floor are there, to the outside and to other rooms; the command `model.rooms` gives each wall with its element and what is behind it; to add: the same of floors and roofs, the slope of a roof, and the ground apart from the outside air |
+| Which surfaces close a room in, and what is behind each | worked out from the walls | the areas of its walls and openings, its ceiling and its floor are there, to the outside and to other rooms; the command `model.rooms` gives each wall, floor and roof with its element, what is behind it and how steep it lies; to add: the ground apart from the outside air |
 | Windows and doors in those surfaces, with their U-value | openings of the walls; U-value | area there, U-value to add to the type |
 | Linear losses at the edges | the joins of the elements | to add to the type of the join |
 | Temperature outside, of the ground, of rooms not heated | — | to add to the project's location |

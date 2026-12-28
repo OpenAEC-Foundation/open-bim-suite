@@ -96,6 +96,59 @@ fn against(space: &Space, reach: Extent, spaces: &[Space], boxes: &[Extent], wal
     [inner, space.area - inner]
 }
 
+/// A part of the ceiling or the floor of a space: what lies there, and what is behind that.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Lid {
+    /// The floor, the roof or the system; none where nothing is modelled.
+    pub element: Option<bim_core::ElementId>,
+    /// The space behind it, by its place in the list; none where there is none.
+    pub beyond: Option<usize>,
+    /// Its own area: along its slope, not in plan (square metres).
+    pub area: f64,
+    /// How steep it lies (radians).
+    pub slope: f64,
+}
+
+/// What lies over space `k` (else under it), part by part. Looked at in points a quarter of a
+/// metre apart, as its walls are; a ceiling hung in it is passed over, the floor or the roof over
+/// that is meant.
+pub(super) fn lids(model: &Model, spaces: &[Space], k: usize, over: bool) -> Vec<Lid> {
+    // (the floor of a room may lie a little over the foot of its walls)
+    const SUNK: f64 = 0.3;
+    let space = &spaces[k];
+    let hung = |id: bim_core::ElementId| matches!(model.get(id).map(|e| &e.shape), Some(Shape::Planar(p)) if matches!(p.form, bim_core::element::PlanarForm::Slab { role: bim_core::element::SlabRole::Ceiling, .. }));
+    let beyond = |s: &Space| if over { s.z >= space.z + space.height - PAST } else { s.z + s.height <= space.z + PAST };
+    let reach = extent(&space.outline);
+    let near: Vec<(usize, &Space)> = spaces.iter().enumerate().filter(|(_, s)| beyond(s) && touch(extent(&s.outline), reach)).collect();
+    let storey = near.iter().map(|(_, s)| s.z).reduce(if over { f64::min } else { f64::max });
+    // the walls of the storey behind: over those nothing is said, the rest speaks for it
+    let walls: Vec<Vec<DVec2>> = storey.map_or_else(Vec::new, |floor| {
+        standing(model).iter().filter(|w| (w.foot - floor).abs() < STOREY && touch(w.extent, reach)).map(|w| foot_of(&w.wall)).collect()
+    });
+    let (lo, hi) = reach;
+    let count = ((hi - lo) / EVERY).ceil().max(DVec2::ONE);
+    let step = (hi - lo) / count;
+    let mut parts: Vec<(Option<bim_core::ElementId>, Option<usize>, f64, usize)> = Vec::new();
+    for i in 0..count.x as usize {
+        for j in 0..count.y as usize {
+            let at = lo + step * DVec2::new(i as f64 + 0.5, j as f64 + 0.5);
+            if !inside(&space.outline, at) || walls.iter().any(|w| inside(w, at)) {
+                continue;
+            }
+            let faces = model.lying_at(at.extend(space.z), over).into_iter().filter(|(id, z, _)| !hung(*id) && if over { *z > space.z + 1.0 } else { *z <= space.z + SUNK });
+            let face = if over { faces.min_by(|a, b| a.1.total_cmp(&b.1)) } else { faces.max_by(|a, b| a.1.total_cmp(&b.1)) };
+            let behind = near.iter().filter(|(_, s)| storey.is_some_and(|floor| (s.z - floor).abs() < STOREY)).find(|(_, s)| inside(&s.outline, at)).map(|(k, _)| *k);
+            let (id, slope) = face.map_or((None, 0.0), |(id, _, normal)| (Some(id), (normal.z / normal.length()).clamp(0.0, 1.0).acos()));
+            match parts.iter_mut().find(|p| p.0 == id && p.1 == behind) {
+                Some(part) => part.3 += 1,
+                None => parts.push((id, behind, slope, 1)),
+            }
+        }
+    }
+    let all: usize = parts.iter().map(|p| p.3).sum();
+    parts.into_iter().map(|(element, beyond, slope, points)| Lid { element, beyond, area: space.area * points as f64 / all as f64 / slope.cos(), slope }).collect()
+}
+
 /// What closes each of `spaces` in at its sides, over its height, and over and under it.
 pub(super) fn around(model: &Model, spaces: &[Space]) -> Vec<Around> {
     if spaces.is_empty() {

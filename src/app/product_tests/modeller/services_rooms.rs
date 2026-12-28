@@ -109,7 +109,24 @@ fn the_rooms_of_a_zone_are_weighed_together() {
     assert_eq!((&shared[0]["beyond"], shared[0]["wall"].as_f64()), (&rooms[1]["id"], Some(9.88)));
     let other = rooms[1]["walls"].as_array().unwrap().iter().find(|w| !w["beyond"].is_null()).unwrap();
     assert_eq!((&other["element"], &other["beyond"]), (&shared[0]["element"], &rooms[0]["id"]), "the same wall from the other side");
-    assert_eq!(rooms[0]["ceiling"]["outside"], rooms[0]["area"]);
+    // nothing lies over it yet; a roof over one half that rises, and one over the other half
+    assert_eq!((&rooms[0]["ceiling"][0]["element"], &rooms[0]["ceiling"][0]["area"]), (&serde_json::Value::Null, &rooms[0]["area"]));
+    let roof = |x0: f64, x1: f64, slope| {
+        let outline = [(x0, -1.0), (x1, -1.0), (x1, 5.0), (x0, 5.0)].map(|(x, y)| glam::DVec2::new(x, y)).to_vec();
+        let form = bim_core::element::PlanarForm::Slab { outline, holes: Vec::new(), top: 3.0, bulges: Vec::new(), role: bim_core::element::SlabRole::Roof, slope };
+        Shape::Planar(bim_core::PlanarDef { form, thickness: 0.2, openings: Vec::new(), build_up: None })
+    };
+    let steep = app.add_element("R", None, roof(-1.0, 3.0, Some(bim_core::element::Slope { edge: 0, angle: 30.0_f64.to_radians() }))).unwrap();
+    let flat = app.add_element("R", None, roof(3.0, 7.0, None)).unwrap();
+    let ceiling = app.rooms_said()[0]["ceiling"].clone();
+    let part = |id: bim_core::ElementId| ceiling.as_array().unwrap().iter().find(|c| c["element"] == id.0).map(|c| [c["area"].as_f64().unwrap(), c["slope"].as_f64().unwrap()]).unwrap();
+    let half = rooms[0]["area"].as_f64().unwrap() / 2.0;
+    let near = |a: f64, b: f64| (a - b).abs() < 0.06 * b.max(0.01);
+    assert!(near(part(steep)[0], half / 30.0_f64.to_radians().cos()) && (part(steep)[1] - 30.0).abs() < 1e-3, "{ceiling}");
+    assert!(near(part(flat)[0], half) && part(flat)[1] == 0.0, "{ceiling}");
+    for id in [steep, flat] {
+        app.modeller.model.remove(id);
+    }
     grille(&mut app, [1.0, 1.0, 2.6], Some(Service::SupplyAir), Some(75.0));
     grille(&mut app, [8.0, 2.0, 2.6], Some(Service::ExhaustAir), Some(60.0));
     app.keep_model_history();

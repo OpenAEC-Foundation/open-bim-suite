@@ -1440,21 +1440,28 @@ impl Model {
     /// the lowest floor, roof or ceiling, of one piece or a system, that lies over it more than
     /// `from` higher. None where nothing does; a hole in a slab is nothing over it.
     pub fn free_over(&self, at: DVec3, from: f64) -> Option<f64> {
+        self.lying_at(at, true).into_iter().map(|(_, z, _)| z).filter(|z| *z > at.z + from).min_by(f64::total_cmp)
+    }
+
+    /// The floors, roofs and ceilings, of one piece or a system, that lie over or under the point
+    /// `at` in plan (the project's own coordinates): each with how high its underside is there
+    /// (else its top) and the normal of that face, upwards. One with a hole there is not among them.
+    pub fn lying_at(&self, at: DVec3, underside: bool) -> Vec<(ElementId, f64, DVec3)> {
         let plan = at.truncate();
         let lies = |ring: &[DVec2]| crate::predicates::point_in_ring(plan, ring) != crate::predicates::Inside::Outside;
-        let over = |e: &Element| {
+        let face = |e: &Element| {
             let open = matches!(&e.shape, Shape::Planar(PlanarDef { form: PlanarForm::Slab { holes, .. }, .. }) if holes.iter().any(|h| lies(&h.iter().map(|q| *q + self.grid.origin(e.tile).truncate()).collect::<Vec<_>>())));
             if e.tilt.is_some() || e.zone.is_some() || open || matches!(&e.shape, Shape::System(s) if !s.lies()) {
                 return None;
             }
-            let (point, normal, outline) = lying_face(e, self.grid.origin(e.tile), true)?;
+            let (point, normal, outline) = lying_face(e, self.grid.origin(e.tile), underside)?;
             if normal.z.abs() < 1e-6 || !lies(&outline) {
                 return None;
             }
             let z = point.z - (normal.x * (at.x - point.x) + normal.y * (at.y - point.y)) / normal.z;
-            (z > at.z + from).then_some(z)
+            Some((e.id, z, if normal.z < 0.0 { -normal } else { normal }))
         };
-        [Kind::Slab, Kind::System].into_iter().flat_map(|kind| self.near_point(kind, at, 0.0)).filter_map(over).min_by(f64::total_cmp)
+        [Kind::Slab, Kind::System].into_iter().flat_map(|kind| self.near_point(kind, at, 0.0)).filter_map(face).collect()
     }
 
     /// `parts` of `target` with what lies above the underside of `slab` (or, with `below`, under its
