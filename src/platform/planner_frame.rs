@@ -69,8 +69,9 @@ thread_local! {
 ///
 /// The page follows the app's theme, light or dark (`dark`): the tools of the house set their
 /// colours by `data-theme` and `data-oa-theme` on the page, which a script of the frame keeps at
-/// the app's, and the web view tells pages that follow the system the same.
-pub fn place(window: &impl HasWindowHandle, slot: usize, insets: Option<Insets>, url: &str, dark: bool) -> Result<(), String> {
+/// the app's, and the web view tells pages that follow the system the same. The Planner starts in
+/// the app's language (its code, `language`).
+pub fn place(window: &impl HasWindowHandle, slot: usize, insets: Option<Insets>, url: &str, dark: bool, language: &str) -> Result<(), String> {
     use wry::WebViewExtWindows;
     let frame = match insets {
         Some(insets) => Some(bounds(window, insets).ok_or("the window has no handle")?),
@@ -125,6 +126,7 @@ pub fn place(window: &impl HasWindowHandle, slot: usize, insets: Option<Insets>,
                         let _ = asked_channel().0.unbounded_send(request.body().clone());
                     })
                     .with_initialization_script(follow_theme(dark))
+                    .with_initialization_script(follow_language(language))
                     .with_bounds(rect(frame))
                     // the app keeps the keyboard until the page is clicked
                     .with_focused(false)
@@ -182,6 +184,15 @@ fn follow_theme(dark: bool) -> String {
     format!(
         "(function(){{var t='{}';try{{t=localStorage.getItem('o3v.theme')||t}}catch(e){{}}function a(){{var e=document.documentElement;if(!e)return;['data-theme','data-oa-theme'].forEach(function(k){{if(e.getAttribute(k)!==t)e.setAttribute(k,t)}});e.style.colorScheme=t}}a();try{{new MutationObserver(a).observe(document.documentElement,{{attributes:true,attributeFilter:['data-theme','data-oa-theme']}})}}catch(e){{}}window.__o3vTheme=function(n){{t=n;try{{localStorage.setItem('o3v.theme',n)}}catch(e){{}}a()}}}})();",
         name(dark)
+    )
+}
+
+/// The script that starts the Planner in the app's language. A language chosen in the page itself
+/// stays: only what the app set before, or nothing, gives way.
+fn follow_language(language: &str) -> String {
+    let home = crate::shell::PLANNER_URL.trim_end_matches('/');
+    format!(
+        "(function(){{if(window!==window.top||location.origin!=='{home}')return;try{{var s=localStorage,now=s.getItem('ops-locale');if(!now||now===s.getItem('suite-locale')){{s.setItem('ops-locale','{language}');s.setItem('suite-locale','{language}')}}}}catch(e){{}}}})();"
     )
 }
 

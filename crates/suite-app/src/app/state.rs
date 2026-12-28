@@ -75,6 +75,8 @@ pub struct App {
     pub theme: ThemeKind,
     pub model: Option<Arc<Model>>,
     pub models: Vec<ModelEntry>,
+    /// A part of the file being read, shown until the model itself is in.
+    pub preview: Option<super::preview::Preview>,
     pub adding_model: bool,
     /// The files still to add after the one loading, when several are added at once: each is
     /// read, and the scene is built once, after the last.
@@ -634,6 +636,7 @@ impl Default for App {
             placing_added: Default::default(),
             hiding_added: Default::default(),
             layer_bounds: Default::default(),
+            preview: None,
             loading_stack: (Vec::new(), false),
             visible: Vec::new(),
             camera: Camera::default(),

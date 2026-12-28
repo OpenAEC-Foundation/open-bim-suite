@@ -82,6 +82,7 @@ use web_time::Instant;
 
 pub mod framing;
 pub mod message;
+pub mod preview;
 pub mod project;
 pub mod selecting;
 pub mod state;

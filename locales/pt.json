@@ -4239,6 +4239,8 @@
     "asks for a section with a web": "pede um perfil com alma",
     "asks for a round tube": "pede um tubo redondo",
     "asks for a hollow section": "pede um perfil oco",
-    "End picked: drag an arrow (one way) or the square (freely) · click an arrow: type a distance · G / MV: move · click beside it: let go": "Extremidade escolhida: arraste uma seta (uma direção) ou o quadrado (livre) · clique numa seta: digitar uma distância · G / MV: mover · clique ao lado: largar"
+    "End picked: drag an arrow (one way) or the square (freely) · click an arrow: type a distance · G / MV: move · click beside it: let go": "Extremidade escolhida: arraste uma seta (uma direção) ou o quadrado (livre) · clique numa seta: digitar uma distância · G / MV: mover · clique ao lado: largar",
+    "Checks on their shape are approximate.": "As verificações da sua forma são aproximadas.",
+    "{count} elements with less detail than in the file": "{count} elementos com menos detalhe do que no ficheiro"
   }
 }

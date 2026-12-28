@@ -4239,6 +4239,8 @@
     "asks for a section with a web": "demande un profil avec âme",
     "asks for a round tube": "demande un tube rond",
     "asks for a hollow section": "demande un profil creux",
-    "End picked: drag an arrow (one way) or the square (freely) · click an arrow: type a distance · G / MV: move · click beside it: let go": "Extrémité choisie : glissez une flèche (une direction) ou le carré (librement) · clic sur une flèche : saisir une distance · G / MV : déplacer · clic à côté : lâcher"
+    "End picked: drag an arrow (one way) or the square (freely) · click an arrow: type a distance · G / MV: move · click beside it: let go": "Extrémité choisie : glissez une flèche (une direction) ou le carré (librement) · clic sur une flèche : saisir une distance · G / MV : déplacer · clic à côté : lâcher",
+    "Checks on their shape are approximate.": "Les contrôles de leur forme sont approximatifs.",
+    "{count} elements with less detail than in the file": "{count} éléments avec moins de détails que dans le fichier"
   }
 }

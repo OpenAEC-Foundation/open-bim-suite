@@ -144,15 +144,40 @@ pub struct Progress {
     state: Arc<Mutex<(Phase, Instant, Option<f32>)>>,
     stop: Arc<AtomicBool>,
     answered: Arc<AtomicBool>,
+    /// Where a reader leaves a part of the model to look at, when somebody looks.
+    preview: Option<Arc<Mutex<Option<Arc<Model>>>>>,
 }
 
 impl Default for Progress {
     fn default() -> Self {
-        Self { state: Arc::new(Mutex::new((Phase::Read, Instant::now(), None))), stop: Arc::default(), answered: Arc::default() }
+        Self { state: Arc::new(Mutex::new((Phase::Read, Instant::now(), None))), stop: Arc::default(), answered: Arc::default(), preview: None }
     }
 }
 
 impl Progress {
+    /// The progress of a load of which a part may show while the rest is read.
+    pub fn with_preview() -> Self {
+        Self { preview: Some(Arc::default()), ..Self::default() }
+    }
+
+    /// Whether a part of the model may show while the rest is read.
+    pub fn wants_preview(&self) -> bool {
+        self.preview.is_some()
+    }
+
+    /// Shows `part` of the model until the next, or the model itself, comes. One that was not
+    /// looked at yet falls away: a slow window shows fewer.
+    pub fn show(&self, part: Model) {
+        if let Some(mut slot) = self.preview.as_ref().and_then(|slot| slot.lock().ok()) {
+            *slot = Some(Arc::new(part));
+        }
+    }
+
+    /// The part to show now, once.
+    pub fn take_preview(&self) -> Option<Arc<Model>> {
+        self.preview.as_ref()?.try_lock().ok()?.take()
+    }
+
     pub fn set(&self, phase: Phase) {
         if let Ok(mut s) = self.state.lock() {
             *s = (phase, Instant::now(), None);

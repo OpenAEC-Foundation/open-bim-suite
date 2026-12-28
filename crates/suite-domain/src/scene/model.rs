@@ -442,10 +442,24 @@ impl ProjectData {
     }
 }
 
+/// How much of the geometry of a file is in the model, for a file that can be too heavy to show
+/// in full.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Coverage {
+    /// How many of the models in the file show, and how many there are.
+    pub shown: usize,
+    pub models: usize,
+    /// How many elements have fewer triangles than in the file: openings and small details of
+    /// them may be missing, and what is measured or checked on their shape is about right.
+    pub simplified: usize,
+}
+
 /// Project data besides geometry (Revit): project information, levels, phases, grids, rooms,
 /// sheets.
 #[derive(Debug, Clone, Default)]
 pub struct ProjectData {
+    /// How much of the geometry of a file too heavy to show in full is in the model.
+    pub coverage: Option<Coverage>,
     /// The text of the IFCX file it was read from, to save into (see `export::ifcx_keep`).
     pub source_text: Option<std::sync::Arc<crate::export::ifcx_keep::Packed>>,
     /// IFCX node paths of editable elements, keyed by their numeric kernel IDs.

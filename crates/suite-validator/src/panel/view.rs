@@ -1595,6 +1595,11 @@ pub impl App {
                     .style(move |_| container::Style { background: Some(iced::Background::Color(fill)), border: iced::Border { color: edge, width: 1.0, radius: 4.0.into() }, ..Default::default() }),
             );
         }
+        // shapes with less detail than in their file: what is checked on them is about right
+        for said in self.models.iter().filter_map(|entry| suite_app::app::project::coverage_text(&entry.model, l)) {
+            let said = format!("{said}. {}", l.text("Controles op hun vorm zijn een benadering.", "Checks on their shape are approximate."));
+            body = body.push(named(text(said.clone()).size(12).color(Tone::Warning.color(look)), Node::new(Role::Label, said)));
+        }
         if state.running {
             body = body.push(
                 row![w::secondary(look, if state.checking { l.text("Modelcontrole loopt…", "Checking models…") } else { l.text("Bezig…", "Working…") }).width(Length::Fill), w::button(look, l.text("Stoppen", "Stop"), K::Danger, D::Compact, None, Some(go(Event::Cancel)))].align_y(Alignment::Center),

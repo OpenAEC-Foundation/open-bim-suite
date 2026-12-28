@@ -52,6 +52,7 @@ pub(super) impl App {
         if self.moving_camera.is_some_and(|t| t.elapsed().as_millis() >= 90) {
             self.moving_camera = None;
         }
+        self.take_preview();
         self.walk_frame(Instant::now());
         if let Some((from, to, start)) = self.anim {
             let t = (start.elapsed().as_secs_f32() / ANIM_SECONDS).min(1.0);

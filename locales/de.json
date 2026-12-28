@@ -4239,6 +4239,8 @@
     "asks for a section with a web": "braucht ein Profil mit Steg",
     "asks for a round tube": "braucht ein Rundrohr",
     "asks for a hollow section": "braucht ein Hohlprofil",
-    "End picked: drag an arrow (one way) or the square (freely) · click an arrow: type a distance · G / MV: move · click beside it: let go": "Ende gewählt: Pfeil ziehen (eine Richtung) oder Quadrat (frei) · Pfeil anklicken: Abstand eingeben · G / MV: verschieben · daneben klicken: loslassen"
+    "End picked: drag an arrow (one way) or the square (freely) · click an arrow: type a distance · G / MV: move · click beside it: let go": "Ende gewählt: Pfeil ziehen (eine Richtung) oder Quadrat (frei) · Pfeil anklicken: Abstand eingeben · G / MV: verschieben · daneben klicken: loslassen",
+    "Checks on their shape are approximate.": "Prüfungen ihrer Form sind Näherungen.",
+    "{count} elements with less detail than in the file": "{count} Elemente mit weniger Details als in der Datei"
   }
 }

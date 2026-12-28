@@ -4239,6 +4239,8 @@
     "asks for a section with a web": "richiede un profilo con anima",
     "asks for a round tube": "richiede un tubo tondo",
     "asks for a hollow section": "richiede un profilo cavo",
-    "End picked: drag an arrow (one way) or the square (freely) · click an arrow: type a distance · G / MV: move · click beside it: let go": "Estremo scelto: trascinare una freccia (una direzione) o il quadrato (libero) · clic su una freccia: digitare una distanza · G / MV: spostare · clic accanto: rilascia"
+    "End picked: drag an arrow (one way) or the square (freely) · click an arrow: type a distance · G / MV: move · click beside it: let go": "Estremo scelto: trascinare una freccia (una direzione) o il quadrato (libero) · clic su una freccia: digitare una distanza · G / MV: spostare · clic accanto: rilascia",
+    "Checks on their shape are approximate.": "I controlli sulla loro forma sono approssimativi.",
+    "{count} elements with less detail than in the file": "{count} elementi con meno dettagli che nel file"
   }
 }

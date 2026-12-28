@@ -276,7 +276,8 @@ impl App {
         self.visible = model.layers.iter().map(|l| !l.hidden).collect();
         let (file, secs) = (model.file_name(), seconds_text(model.load_time.as_secs_f32()));
         self.status = Status::Loaded(
-            generated_language().text("{file} geladen in {secs} s", "Loaded {file} in {secs} s").replace("{file}", &file).replace("{secs}", &secs),
+            generated_language().text("{file} geladen in {secs} s", "Loaded {file} in {secs} s").replace("{file}", &file).replace("{secs}", &secs)
+                + &coverage_text(&model, generated_language()).map_or_else(String::new, |said| format!(" · {said}")),
         );
         self.document.recognise(&model);
         self.settle_pile_phases(&model);
@@ -335,8 +336,7 @@ impl App {
         self.explode_on = false;
         self.explode = [0.0; 3];
         self.update_explode();
-        self.camera.set_preset(self.initial_view.take().unwrap_or(ViewPreset::Iso));
-        self.fit();
+        self.first_view();
         // a drawing with nothing but sheets shows its first (there is nothing in 3D to look at)
         if self.model.as_ref().is_some_and(|m| m.layers.is_empty() && !m.project.sheets.is_empty()) {
             self.open_sheets.push(0);
@@ -401,7 +401,9 @@ impl App {
         sources.push(source.clone());
         self.loading_stack = (sources.clone(), restack);
         self.adding_model = add;
-        let progress = Arc::new(loaders::Progress::default());
+        // (a part of it may show while it is read where nothing shows yet)
+        self.preview = None;
+        let progress = Arc::new(if self.model.is_none() && !add { loaders::Progress::with_preview() } else { loaders::Progress::default() });
         self.status = Status::Loading { file: source.name(), since: Instant::now(), progress: progress.clone() };
         load_task(sources, progress)
     }
@@ -431,6 +433,7 @@ impl App {
     /// A file did not open: what was kept for it goes with it, and the files opened with it still
     /// come. The task that opens the next of them, or `None` when this was the last.
     pub fn not_opened(&mut self, why: String) -> Option<Task<Message>> {
+        self.preview = None;
         let (stack, restack) = std::mem::take(&mut self.loading_stack);
         // a new revision that does not read leaves the model it was for as it is
         let revision = self.replacing.take().is_some();
@@ -606,4 +609,11 @@ impl App {
             changes.added.len(), changes.removed.len(), changes.changed.len(), changes.same, changes.unmatched
         ));
     }
+}
+
+/// What is said of a model that shows its heaviest elements with fewer triangles than its file
+/// has; nothing of one that is whole.
+pub fn coverage_text(model: &Model, l: Language) -> Option<String> {
+    let c = model.project.coverage.filter(|c| c.simplified > 0)?;
+    Some(l.text("{count} elementen met minder detail dan in het bestand", "{count} elements with less detail than in the file").replace("{count}", &format_count(c.simplified)))
 }

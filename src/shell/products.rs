@@ -423,12 +423,13 @@ impl Studio {
             // the pages follow the app's theme: dark when its workspace is
             let w = self.look().color.workspace;
             let dark = 0.299 * w.r + 0.587 * w.g + 0.114 * w.b < 0.5;
+            let language = self.l().code();
             return Task::batch([
                 task,
                 iced::window::latest()
                     .and_then(move |id| {
                         let (url, other) = (url.clone(), other.clone());
-                        iced::window::run(id, move |window| crate::planner_frame::place(&window, 0, area, &url, dark).and(crate::planner_frame::place(&window, 1, beside, &other, dark)))
+                        iced::window::run(id, move |window| crate::planner_frame::place(&window, 0, area, &url, dark, language).and(crate::planner_frame::place(&window, 1, beside, &other, dark, language)))
                     })
                     .map(Msg::PlannerFrame),
             ]);
