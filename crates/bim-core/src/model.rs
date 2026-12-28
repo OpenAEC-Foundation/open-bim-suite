@@ -1443,7 +1443,7 @@ impl Model {
         let lies = |ring: &[DVec2]| crate::predicates::point_in_ring(plan, ring) != crate::predicates::Inside::Outside;
         let over = |e: &Element| {
             let open = matches!(&e.shape, Shape::Planar(PlanarDef { form: PlanarForm::Slab { holes, .. }, .. }) if holes.iter().any(|h| lies(&h.iter().map(|q| *q + self.grid.origin(e.tile).truncate()).collect::<Vec<_>>())));
-            if e.tilt.is_some() || open || matches!(&e.shape, Shape::System(s) if !s.lies()) {
+            if e.tilt.is_some() || e.zone.is_some() || open || matches!(&e.shape, Shape::System(s) if !s.lies()) {
                 return None;
             }
             let (point, normal, outline) = lying_face(e, self.grid.origin(e.tile), true)?;
