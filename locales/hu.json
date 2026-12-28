@@ -4513,6 +4513,8 @@
     "too much flow": "túl nagy térfogatáram",
     "too little pressure": "túl kevés nyomás",
     "Smallest type that can carry it": "Legkisebb elegendő típus",
-    "No type of the library can carry this": "A könyvtár egyik típusa sem elegendő"
+    "No type of the library can carry this": "A könyvtár egyik típusa sem elegendő",
+    "Drawn on a floor plan as": "Megjelenítés az alaprajzon",
+    "Its own shape": "Saját alakja"
   }
 }

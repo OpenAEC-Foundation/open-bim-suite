@@ -529,6 +529,7 @@ pub(super) fn shown_element(model: &bim_core::Model, element: &Element, levels: 
             piece.inside = embedded::inside(&piece.positions, &piece.indices, &piece.bars, &around);
         }
     }
+    crate::plan_components::mark(element, library, &mut pieces);
     let first = pieces.first_mut()?;
     let bolts = model.bolts(element.id);
     (first.planks, first.props) = (planks, properties(model, element, &parts, &bolts, level, linear, library));

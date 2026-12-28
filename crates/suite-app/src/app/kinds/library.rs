@@ -847,6 +847,8 @@ pub enum ObjectMessage {
     Bearing(Option<bool>),
     /// The material it is of, or none.
     Made(Option<String>),
+    /// The 2D component a floor plan draws it by, or its own geometry (none).
+    Pictured(Option<String>),
     /// A property more, to be named.
     AddProperty,
     RemoveProperty(usize),

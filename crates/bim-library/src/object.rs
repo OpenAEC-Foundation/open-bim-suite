@@ -373,6 +373,10 @@ pub struct ObjectType {
     pub most_flow: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub most_pressure: Option<f64>,
+    /// The 2D component ([`crate::component`]) a floor plan draws its objects by, in place of
+    /// their geometry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan_component: Option<String>,
 }
 
 fn is_zero(value: &f64) -> bool {
@@ -382,7 +386,7 @@ fn is_zero(value: &f64) -> bool {
 impl ObjectType {
     /// An object of `group` at LOD 200: generic, of about `size`.
     pub fn new(id: &str, group: ObjectGroup, names: Names, size: [f64; 3]) -> Self {
-        Self { id: id.into(), group, names, size, base: 0.0, lod: Lod::L200, predefined: None, class: None, material: None, code: None, properties: Vec::new(), delivery: Default::default(), connectors: Vec::new(), most_flow: None, most_pressure: None }
+        Self { id: id.into(), group, names, size, base: 0.0, lod: Lod::L200, predefined: None, class: None, material: None, code: None, properties: Vec::new(), delivery: Default::default(), connectors: Vec::new(), most_flow: None, most_pressure: None, plan_component: None }
     }
 
     pub fn name(&self, lang: Lang) -> &str {

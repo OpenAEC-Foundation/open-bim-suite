@@ -1938,3 +1938,48 @@ fn a_plan_of_the_services_shows_what_hangs_over_its_cut() {
     assert_eq!(all(&mut app), [true, false, false, true], "the light and the duct of this storey, not the shelf");
     assert_eq!([light, above, shelf, duct].map(|id| outlined(&mut app, id)), [true, false, false, true]);
 }
+
+#[test]
+fn a_floor_plan_draws_an_object_by_the_component_of_its_type() {
+    use crate::app::kinds::library::objects::ObjectMessage;
+    use bim_core::{PointDef, PointRole};
+    use bim_library::object::ObjectGroup;
+    use glam::DVec3;
+    use suite_library::objects::ObjectsExt;
+    let mut app = model();
+    app.modeller.in_modeller = true;
+    let ty = suite_library::objects::add(&mut app.library, ObjectGroup::HeatSource).unwrap();
+    let shape = PointDef { at: DVec3::new(3.0, 2.0, 0.0), rotation: std::f64::consts::FRAC_PI_2, size: DVec3::new(0.6, 0.6, 0.8), opening: None, mirrored: false, role: PointRole::Boiler };
+    let id = app.add_element("B", None, Shape::Point(shape)).unwrap();
+    let mut element = app.modeller.model.get(id).unwrap().clone();
+    element.object_type = Some(ty.clone());
+    app.modeller.model.replace(element).unwrap();
+    app.keep_model_history();
+    app.show_modelled();
+    let level = app.document.levels()[0].path.clone();
+    let _ = app.update(Message::NewPlanOf(level.as_str().into(), crate::document::PlanKind::Floor, "Plan"));
+    let view = app.shown_view().unwrap().to_string();
+    let cut = |app: &mut App| {
+        app.cuts.clear();
+        app.cut_view(&view);
+        crate::drawing::drawn(&app.cuts[&view]).any(|s| s.iter().all(|p| (2.0..4.0).contains(&p[0]) && (1.0..3.0).contains(&p[1])))
+    };
+    assert!(cut(&mut app) && app.document.view_symbols(&view).is_empty(), "by its own shape");
+    // the type is given a component: that is drawn, at its own size on the middle of the object
+    let component = "gen-betonanker-m10";
+    app.object_view.picked = Some(ty.clone());
+    app.object_update(ObjectMessage::Pictured(Some(component.into())));
+    let lines = app.document.view_symbols(&view).to_vec();
+    assert!(!lines.is_empty() && !cut(&mut app), "by the component alone");
+    let range = |axis: usize| lines.iter().flatten().map(|q| q[axis]).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| (lo.min(v), hi.max(v)));
+    let ((x0, x1), (y0, y1)) = (range(0), range(1));
+    assert!(((x0 + x1) / 2.0 - 3.0).abs() < 1e-6 && ((y0 + y1) / 2.0 - 2.0).abs() < 1e-6, "{x0} {x1} {y0} {y1}");
+    let piece = crate::document::component_piece(component).unwrap();
+    let wide = |axis: usize| piece.lines.iter().flatten().map(|q| q[axis]).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| (lo.min(v), hi.max(v)));
+    assert!((x1 - x0 - (wide(1).1 - wide(1).0)).abs() < 1e-6, "a quarter turned with the object");
+    // a view can draw it as it stands, and a type without a component does so again
+    let class = app.modeller.model.get(id).unwrap().class();
+    assert_eq!(app.usually_drawn(&view, class), Some(crate::drawing::view_look::Drawn::Symbol));
+    app.object_update(ObjectMessage::Pictured(None));
+    assert!(cut(&mut app) && app.document.view_symbols(&view).is_empty());
+}

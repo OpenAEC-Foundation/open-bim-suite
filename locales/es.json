@@ -4513,6 +4513,8 @@
     "too much flow": "caudal excesivo",
     "too little pressure": "presión insuficiente",
     "Smallest type that can carry it": "Tipo más pequeño suficiente",
-    "No type of the library can carry this": "Ningún tipo de la biblioteca es suficiente"
+    "No type of the library can carry this": "Ningún tipo de la biblioteca es suficiente",
+    "Drawn on a floor plan as": "Representado en planta como",
+    "Its own shape": "Su propia forma"
   }
 }

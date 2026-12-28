@@ -4513,6 +4513,8 @@
     "too much flow": "för stort flöde",
     "too little pressure": "för lågt tryck",
     "Smallest type that can carry it": "Minsta typ som räcker",
-    "No type of the library can carry this": "Ingen typ i biblioteket räcker till"
+    "No type of the library can carry this": "Ingen typ i biblioteket räcker till",
+    "Drawn on a floor plan as": "Ritas i plan som",
+    "Its own shape": "Egen form"
   }
 }

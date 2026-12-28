@@ -288,13 +288,15 @@ pub impl App {
     fn object_update(&mut self, message: ObjectMessage) {
         self.follow_refused.clear();
         let of_the_library = matches!(message, ObjectMessage::Pick(_) | ObjectMessage::Take(..) | ObjectMessage::Add(_) | ObjectMessage::Copy | ObjectMessage::Remove);
+        let pictured = matches!(message, ObjectMessage::Pictured(_));
         self.object_apply(message);
         if of_the_library || self.object_view.refused.is_some() {
             return;
         }
         // the elements made of the picked type follow it
         if let Some(id) = self.object_view.picked.clone() {
-            if !self.follow_type(TypeRef::Object(&id)).changed.is_empty() && self.modeller.shown.is_some() {
+            // (how a plan draws them changes none of them, but what is shown of them)
+            if (!self.follow_type(TypeRef::Object(&id)).changed.is_empty() || pictured) && self.modeller.shown.is_some() {
                 self.show_modelled();
             }
         }
@@ -360,6 +362,7 @@ pub impl App {
             }
             ObjectMessage::Bearing(_) => {}
             ObjectMessage::Made(material) => self.object_change(|object| object.material = material),
+            ObjectMessage::Pictured(component) => self.object_change(|object| object.plan_component = component),
             ObjectMessage::AddProperty => self.object_change(|object| object.properties.push((String::new(), String::new()))),
             ObjectMessage::RemoveProperty(at) => self.object_change(|object| {
                 if at < object.properties.len() {
@@ -506,7 +509,42 @@ pub impl App {
         .push(use_note(p, l, &self.type_use(TypeRef::Object(&object.id)), &self.follow_refused, ObjectMessage::Follow))
         .spacing(8);
         let levels = crate::explorer_tab::object_levels(p, l, library, object);
-        container(column![Element::from(pane).map(Message::Object), levels].spacing(8)).padding(8).into()
+        container(column![Element::from(pane).map(Message::Object), self.plan_component_rows(p, l, object), levels].spacing(8)).padding(8).into()
+    }
+
+    /// By what a floor plan draws the picked object: its geometry, or a 2D component found by its
+    /// name. Nothing for what has a symbol of its own.
+    fn plan_component_rows(&self, p: Palette, l: Language, object: &ObjectType) -> Column<'static, Message> {
+        use crate::app::drawings::components::{found, ComponentLook};
+        use bim_library::component;
+        use openaec_ui::design::widgets as w;
+        // (the list is short: with more, a word more is typed)
+        const LISTED: usize = 6;
+        let mut rows: Column<'static, Message> = Column::new().spacing(4);
+        if !connects(object.group) {
+            return rows;
+        }
+        let lang = crate::explorer_tab::lang(l);
+        let pictured = |id: Option<&str>| Message::Object(ObjectMessage::Pictured(id.map(str::to_string)));
+        rows = rows.push(w::note(p.look, l.text("Op een plattegrond getekend als", "Drawn on a floor plan as")));
+        let now = object.plan_component.as_deref();
+        if let Some((item, drawing)) = now.and_then(|id| Some((component::item(id)?, component::drawing(id)?))) {
+            rows = rows.push(iced::widget::canvas::Canvas::new(ComponentLook::of(drawing, p.text)).width(Fill).height(90));
+            rows = rows.push(w::body(p.look, item.component.name.as_str()));
+        }
+        let own = l.text("Eigen vorm", "Its own shape");
+        rows = rows.push(w::content_row(p.look, own, w::body(p.look, own), now.is_none(), now.is_some().then(|| pictured(None))));
+        rows = rows.push(w::text_field(p.look, l.text("Zoek een component", "Find a component"), &self.component_find, Some(Message::ComponentFind), w::Density::Compact, None));
+        if self.component_find.trim().is_empty() {
+            return rows;
+        }
+        for item in found(&self.component_find, l).into_iter().take(LISTED) {
+            let id = item.component.id.as_str();
+            let on = now == Some(id);
+            let said = column![w::body(p.look, item.component.name.as_str()), w::note(p.look, item.series.title(lang))];
+            rows = rows.push(w::content_row(p.look, &item.component.name, said, on, (!on).then(|| pictured(Some(id)))));
+        }
+        rows
     }
 
     /// The objects of `group` of the source shown as tiles: an object's size as its look, its

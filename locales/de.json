@@ -4513,6 +4513,8 @@
     "too much flow": "zu großer Volumenstrom",
     "too little pressure": "zu wenig Druck",
     "Smallest type that can carry it": "Kleinster ausreichender Typ",
-    "No type of the library can carry this": "Kein Typ der Bibliothek reicht hierfür aus"
+    "No type of the library can carry this": "Kein Typ der Bibliothek reicht hierfür aus",
+    "Drawn on a floor plan as": "Im Grundriss dargestellt als",
+    "Its own shape": "Eigene Form"
   }
 }

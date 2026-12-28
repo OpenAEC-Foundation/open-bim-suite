@@ -4513,6 +4513,8 @@
     "too much flow": "debi çok yüksek",
     "too little pressure": "basınç yetersiz",
     "Smallest type that can carry it": "Yeterli olan en küçük tür",
-    "No type of the library can carry this": "Kütüphanedeki hiçbir tür bunu karşılamıyor"
+    "No type of the library can carry this": "Kütüphanedeki hiçbir tür bunu karşılamıyor",
+    "Drawn on a floor plan as": "Kat planında gösterimi",
+    "Its own shape": "Kendi biçimi"
   }
 }

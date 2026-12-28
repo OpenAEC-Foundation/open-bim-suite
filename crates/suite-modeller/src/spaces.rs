@@ -886,6 +886,10 @@ pub impl App {
         let kept = &self.modeller.kept.shown;
         let imported = self.model.as_deref().filter(|_| self.document.plans().iter().any(|p| p.kind.looks_up()))
             .map(super::pile_symbols::from_scene).unwrap_or_default();
+        // the objects a floor plan draws by a 2D component, and between what heights each plan shows
+        let pictured = super::plan_components::laid(model, library);
+        let ranges: std::collections::HashMap<String, (f64, f64)> = (self.document.plans().iter().filter(|_| !pictured.is_empty()))
+            .filter_map(|p| Some((p.path.clone(), (self.document.plan_range(p)?.0, self.document.plan_range(p)?.1.max(self.document.services_top(p)?))))).collect();
         let bar_words = self.bar_words();
         let plank_words = self.plank_words();
         let zero = self.document.reference_height();
@@ -1143,6 +1147,10 @@ pub impl App {
                     continue;
                 }
                 lines.extend(door_swing(middle, *along, width, size.y, *mirrored));
+            }
+            // what a 2D component stands for
+            if let Some(range) = ranges.get(&plan.path) {
+                lines.extend(pictured.iter().filter(|o| o.on(*range, &plan.presentation) && shown(o.id, o.class)).flat_map(|o| o.lines.iter().copied()));
             }
             // the wires between what is on a circuit, on a plan of the services
             if plan.drawing.as_deref() == Some(crate::document::SERVICES_PLAN) && layers.get(super::circuits::WIRES) != Some(&false) {

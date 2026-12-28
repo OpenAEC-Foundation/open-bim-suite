@@ -93,6 +93,7 @@ pub mod phases;
 pub use phases::PhasesExt;
 pub mod circuits;
 pub use circuits::CircuitsExt;
+mod plan_components;
 pub mod pressure;
 pub use pressure::PressureExt;
 pub mod falls;

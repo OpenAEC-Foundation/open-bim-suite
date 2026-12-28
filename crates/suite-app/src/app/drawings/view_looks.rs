@@ -344,16 +344,18 @@ impl App {
     /// Whether view `path` can draw the elements of a class by a symbol as well as by their
     /// geometry, and which of the two it does by itself; `None` when there is nothing to choose.
     /// A floor plan has the swing of a door and the pane of a window, a structural plan the marks
-    /// of its piles; what runs along a line is one line, which a beam on a structural plan is by
+    /// of its piles, an object the 2D component of its type; what runs along a line is one line, which a beam on a structural plan is by
     /// itself at a small scale. Only what is modelled here has these.
     pub fn usually_drawn(&self, path: &str, class: &str) -> Option<Drawn> {
         let is = |kind: Option<bim_core::LinearKind>| kind.is_some_and(|k| k != bim_core::LinearKind::Pile);
+        let symbolised = || {
+            let Some(model) = self.model.as_deref() else { return false };
+            let by_symbol = &model.project.symbolised;
+            let has = |k: usize| by_symbol.get(by_symbol.partition_point(|s| s.0 < k)).is_some_and(|s| s.0 == k);
+            (0..model.layers.len()).any(|k| crate::app::drawings::templates::class_of(&model.layers[k].name) == class && has(k))
+        };
         match (class, self.document.plan(path)) {
-            ("IfcDoor" | "IfcWindow", Some(plan)) if !plan.kind.structural() => {
-                let model = self.model.as_deref()?;
-                let layer = |k: usize| model.layers.get(k).is_some_and(|layer| crate::app::drawings::templates::class_of(&layer.name) == class);
-                model.project.symbolised.iter().any(|s| layer(s.0)).then_some(Drawn::Symbol)
-            }
+            (_, Some(plan)) if !plan.kind.structural() && symbolised() => Some(Drawn::Symbol),
             ("IfcPile", Some(plan)) if plan.kind.structural() => Some(if plan.pile_symbols { Drawn::Symbol } else { Drawn::Geometry }),
             _ => self.modeller.model.iter().any(|e| e.class() == class && is(e.linear_kind())).then(|| if self.lined_by_scale(path, class) { Drawn::Symbol } else { Drawn::Geometry }),
         }

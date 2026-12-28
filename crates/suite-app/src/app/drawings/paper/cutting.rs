@@ -199,7 +199,10 @@ impl App {
             let class = crate::app::drawings::templates::class_of(name);
             Drawn::of(self.document.view_presentation(path), class).or_else(|| self.lined_by_scale(path, class).then_some(Drawn::Symbol))
         };
-        let as_built: Vec<bool> = model.layers.iter().map(|layer| said(&layer.name) == Some(Drawn::Geometry)).collect();
+        // (a structural plan has no 2D component for an object: it draws that as it stands)
+        let structural = self.document.plan(path).is_some_and(|p| p.kind.structural());
+        let opening = |name: &str| matches!(crate::app::drawings::templates::class_of(name), "IfcDoor" | "IfcWindow");
+        let as_built: Vec<bool> = model.layers.iter().map(|layer| said(&layer.name) == Some(Drawn::Geometry) || (structural && !opening(&layer.name))).collect();
         let mut members = Vec::new();
         // what only divides rooms is not there: a plan has a thin dashed line for it, a section nothing
         if let (Some(source), Some(index), false) = (self.modeller.shown, self.explode_index.as_ref(), matches!(kind, CutKind::Isometric(_))) {
