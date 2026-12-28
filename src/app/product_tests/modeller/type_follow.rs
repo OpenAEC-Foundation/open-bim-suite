@@ -264,7 +264,9 @@ fn an_ifc_file_has_the_mark_of_a_type_as_its_tag() {
     let after = types(&app);
     let tagged = |class: &str, mark: &str| after.iter().filter(|line| line.contains(class) && line.contains(&format!("',$,$,$,$,'{mark}',$,"))).count();
     assert_eq!((tagged("=IFCWALLTYPE(", "W-01"), tagged("=IFCCOLUMNTYPE(", "K-02")), (1, 1), "{after:?}");
-    assert_eq!(after.iter().filter(|line| before.contains(line)).count(), 1, "{after:?}");
+    // (the number of a line says nothing: what is written before it moves it)
+    let said = |line: &String| line.split_once('=').map(|(_, said)| said.to_string());
+    assert_eq!(after.iter().filter(|line| before.iter().any(|b| said(b) == said(line))).count(), 1, "{after:?}");
     let guid = |line: &String| line.split('\'').nth(1).map(str::to_string);
     assert_eq!(after.iter().map(guid).collect::<Vec<_>>(), before.iter().map(guid).collect::<Vec<_>>());
 }

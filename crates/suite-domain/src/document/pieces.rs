@@ -436,7 +436,8 @@ mod tests {
     fn drawn() -> (Document, String) {
         let mut d = Document::default();
         d.add_level("Ground", 0.0).unwrap();
-        let view = d.plans()[0].path.clone();
+        let level = d.levels()[0].path.clone();
+        let view = d.add_plan(&level).expect("a plan");
         (d, view)
     }
 
