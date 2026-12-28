@@ -127,6 +127,9 @@ impl Studio {
         match self.dialog {
             None if numbering => self.dialog = Some(Dialog::Numbering),
             Some(Dialog::Numbering) if !numbering => self.dialog = None,
+            // so is the search of texts
+            None if self.app.find_text.is_some() => self.dialog = Some(Dialog::FindText),
+            Some(Dialog::FindText) if self.app.find_text.is_none() => self.dialog = None,
             _ => {}
         }
         let docs = self.docs_follow_product();

@@ -223,6 +223,7 @@ impl App {
             symbol_hits: self.document.plan(view).map(|p| p.symbol_hits.clone()).unwrap_or_default(),
             pens: self.document.detail_pens(view),
             shapes: self.document.view_shapes(view).to_vec(),
+            groups: self.document.line_groups(view),
             transforming: self.modeller.grab.is_some() || self.modeller.edit.is_some() || self.modeller.transform.is_some() || self.modeller.offset.is_some() || self.modeller.pair_edit.is_some(),
             turnable: match self.mark_pick {
                 // a level mark stays level, and what the program writes itself stands as it does
@@ -388,17 +389,18 @@ impl App {
                 use crate::document::ShapeKind;
                 match self.document.shape_of(view, k).1 {
                     Some(kind) => {
-                        let drew = match kind {
-                            ShapeKind::Polyline => DrawKind::Polyline,
-                            ShapeKind::Rectangle => DrawKind::Rectangle,
-                            ShapeKind::Circle => DrawKind::Circle,
-                            ShapeKind::Arc => DrawKind::Arc,
-                            ShapeKind::Ellipse => DrawKind::Ellipse,
-                            ShapeKind::Spline => DrawKind::Spline,
-                            ShapeKind::Region => DrawKind::Region,
-                            ShapeKind::Mask => DrawKind::Mask,
+                        let name = match kind {
+                            ShapeKind::Polyline => DrawKind::Polyline.label(l),
+                            ShapeKind::Rectangle => DrawKind::Rectangle.label(l),
+                            ShapeKind::Circle => DrawKind::Circle.label(l),
+                            ShapeKind::Arc => DrawKind::Arc.label(l),
+                            ShapeKind::Ellipse => DrawKind::Ellipse.label(l),
+                            ShapeKind::Spline => DrawKind::Spline.label(l),
+                            ShapeKind::Region => DrawKind::Region.label(l),
+                            ShapeKind::Mask => DrawKind::Mask.label(l),
+                            ShapeKind::Group => l.text("Groep", "Group"),
                         };
-                        rows = rows.push(hint(drew.label(l)));
+                        rows = rows.push(hint(name));
                         if matches!(kind,ShapeKind::Circle|ShapeKind::Arc) {
                             let run=self.document.shape_of(view,k).0;
                             if let Some(c)=self.document.view_lines(view).get(run).and_then(crate::document::Circular::from_edges) {
@@ -406,7 +408,8 @@ impl App {
                                 rows = rows.push(text(format!("{}  {:.2}, {:.2} mm",l.text("Middelpunt","Center"),c.center[0]*1000.,c.center[1]*1000.)).size(12));
                             }
                         }
-                        rows = rows.push(tool(l.text("Vorm verwijderen", "Remove shape"), false, Message::RemoveMark));
+                        let remove = if kind == ShapeKind::Group { l.text("Groep verwijderen", "Remove group") } else { l.text("Vorm verwijderen", "Remove shape") };
+                        rows = rows.push(tool(remove, false, Message::RemoveMark));
                     }
                     None => rows = rows.push(tool(l.text("Lijn verwijderen", "Remove line"), false, Message::RemoveMark)),
                 }

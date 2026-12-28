@@ -19,10 +19,12 @@ pub enum PairKind {
     Chamfer,
     /// One click: the line gets longer at the end clicked, by the distance typed.
     Lengthen,
+    /// The line loses the part between the two points clicked on it.
+    Break,
 }
 
 impl PairKind {
-    pub const ALL: [PairKind; 5] = [PairKind::Trim, PairKind::Extend, PairKind::Fillet, PairKind::Chamfer, PairKind::Lengthen];
+    pub const ALL: [PairKind; 6] = [PairKind::Trim, PairKind::Extend, PairKind::Fillet, PairKind::Chamfer, PairKind::Lengthen, PairKind::Break];
 
     pub fn id(self) -> &'static str {
         match self {
@@ -31,6 +33,7 @@ impl PairKind {
             PairKind::Fillet => "edit.fillet",
             PairKind::Chamfer => "edit.chamfer",
             PairKind::Lengthen => "edit.lengthen",
+            PairKind::Break => "edit.break",
         }
     }
 
@@ -41,6 +44,7 @@ impl PairKind {
             PairKind::Fillet => "transform.fillet",
             PairKind::Chamfer => "transform.chamfer",
             PairKind::Lengthen => "transform.extend",
+            PairKind::Break => "edit.cut",
         }
     }
 
@@ -51,6 +55,7 @@ impl PairKind {
             PairKind::Fillet => l.text("Afronden", "Fillet"),
             PairKind::Chamfer => l.text("Afschuinen", "Chamfer"),
             PairKind::Lengthen => l.text("Langer maken", "Lengthen"),
+            PairKind::Break => l.text("Onderbreken", "Break"),
         }
     }
 
@@ -67,6 +72,8 @@ impl PairKind {
             (PairKind::Extend, true) => l.text("Klik de lijn waar naartoe verlengd wordt · Esc: stoppen", "Click the line to extend to · Esc: stop"),
             (PairKind::Extend, false) => l.text("Klik de lijn die verlengd wordt · Esc: opnieuw", "Click the line that is extended · Esc: start again"),
             (PairKind::Lengthen, _) => l.text("Klik een lijn bij het eind dat langer wordt; een maat met een min maakt hem korter · Esc: stoppen", "Click a line near the end that gets longer; a distance with a minus makes it shorter · Esc: stop"),
+            (PairKind::Break, true) => l.text("Klik een lijn waar de onderbreking begint · Esc: stoppen", "Click a line where the gap starts · Esc: stop"),
+            (PairKind::Break, false) => l.text("Klik op dezelfde lijn waar de onderbreking eindigt · Esc: opnieuw", "Click the same line where the gap ends · Esc: start again"),
             (_, true) => l.text("Klik de eerste lijn, aan de kant die blijft · Esc: stoppen", "Click the first line, on the side that stays · Esc: stop"),
             (_, false) => l.text("Klik de tweede lijn, aan de kant die blijft · Esc: opnieuw", "Click the second line, on the side that stays · Esc: start again"),
         }
@@ -155,8 +162,8 @@ pub fn pair_edit(kind: PairKind, a: [[f64; 2]; 2], pa: [f64; 2], b: [[f64; 2]; 2
             };
             Some(([Some([ka, ta]), Some([kb, tb])], between))
         }
-        // (of one line: see `Document::lengthen_view_line`)
-        PairKind::Lengthen => None,
+        // (of one line: see `Document::lengthen_view_line` and `Document::break_view_line`)
+        PairKind::Lengthen | PairKind::Break => None,
     }
 }
 
@@ -341,6 +348,17 @@ impl App {
             }
             return;
         }
+        if let (PairKind::Break, Some((first, at))) = (edit.kind, edit.first) {
+            // (the click that ends the gap may be past the end of the line)
+            let same = first == k || self.document.shape_of(view, first).0.contains(&k);
+            if same && self.document.break_view_line(view, first, at, p) {
+                self.mark_pick = None;
+                if let Some(e) = self.modeller.pair_edit.as_mut() {
+                    e.first = None;
+                }
+            }
+            return;
+        }
         let Some((first, at)) = edit.first.filter(|(first, _)| *first != k) else {
             if let Some(e) = self.modeller.pair_edit.as_mut() {
                 e.first = Some((k, p));
@@ -354,7 +372,7 @@ impl App {
         // a line of a shape changed is a line of its own from here on
         for (index, line) in [first, k].into_iter().zip(changed) {
             if let Some(line) = line {
-                self.document.explode_view_shape(view, index);
+                while self.document.explode_view_shape(view, index) {}
                 self.document.set_view_line(view, index, line);
             }
         }

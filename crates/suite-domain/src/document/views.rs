@@ -86,9 +86,13 @@ pub enum ShapeKind {
     Region,
     /// A closed outline that hides what the view draws within it.
     Mask,
+    /// Lines and shapes kept together by hand (see [`Document::line_groups`]): never one of the
+    /// view's shapes, what is in it stays what it is.
+    Group,
 }
 
 impl ShapeKind {
+    /// The kinds a shape of a view can be.
     pub const ALL: [ShapeKind; 8] = [ShapeKind::Polyline, ShapeKind::Rectangle, ShapeKind::Circle, ShapeKind::Arc, ShapeKind::Ellipse, ShapeKind::Spline, ShapeKind::Region, ShapeKind::Mask];
 
     /// Whether its outline is filled: in the drawing's ink, or to hide what lies under it.
@@ -107,6 +111,7 @@ impl ShapeKind {
             ShapeKind::Spline => "spline",
             ShapeKind::Region => "region",
             ShapeKind::Mask => "mask",
+            ShapeKind::Group => "group",
         }
     }
 

@@ -35,6 +35,9 @@ impl Studio {
         if dialog.is_none() && self.dialog == Some(Dialog::Numbering) {
             self.app.modeller.numbering = None;
         }
+        if dialog.is_none() && self.dialog == Some(Dialog::FindText) {
+            self.app.find_text = None;
+        }
         self.dialog = dialog;
         // the card of a cloud reads what its file holds when it opens
         #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]

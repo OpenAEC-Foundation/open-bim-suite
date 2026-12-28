@@ -123,6 +123,8 @@ pub enum Dialog {
     SheetsExport,
     /// Elements get their numbers by a rule; open as long as the app has a numbering open.
     Numbering,
+    /// The texts on the drawings searched and replaced; open as long as the app has a search open.
+    FindText,
     /// Work not saved would be lost: by closing the window (None) or project tab `i`.
     Unsaved(Option<usize>),
     /// Copies of work not saved that a run left (it crashed): recover them, or throw them away.

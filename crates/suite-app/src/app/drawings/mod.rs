@@ -7,6 +7,7 @@ pub mod sheet_export;
 pub(crate) mod export_drawing;
 pub mod marks;
 pub(crate) mod drafts;
+pub mod clip_edit;
 pub mod drawn_edit;
 pub mod drawn_props;
 pub(crate) mod drawing_kinds;

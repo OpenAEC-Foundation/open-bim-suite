@@ -203,6 +203,92 @@ pub mod tests {
     }
 
     #[test]
+    fn what_is_drawn_is_copied_grouped_broken_and_its_texts_replaced_each_as_one_step() {
+        use crate::app::drawings::clip_edit::{ClipEdit, FindEvent};
+        use crate::app::marks::DrawKind;
+        use crate::app::Message;
+        use crate::document::ShapeKind;
+        let mut app = App::default();
+        app.new_model("Level 0");
+        app.modeller.in_modeller = true;
+        app.viewport_size = (1000.0, 800.0);
+        let level = std::sync::Arc::<str>::from(app.document.levels()[0].path.as_str());
+        let _ = app.update(Message::NewPlan(level));
+        app.anim = None;
+        app.camera.set_preset(crate::viewport::camera::ViewPreset::Top);
+        app.camera.ortho = true;
+        app.camera.target = glam::Vec3::ZERO;
+        app.camera.distance = 40.0 / (app.camera.fov_y * 0.5).tan();
+        let plan = std::sync::Arc::<str>::from(app.shown_view().expect("the plan shows"));
+        let edit = |app: &mut App, e: ClipEdit| {
+            let _ = app.update(Message::ClipEdit(e));
+        };
+        let find = |app: &mut App, e: FindEvent| {
+            let _ = app.update(Message::ClipEdit(ClipEdit::Find(e)));
+        };
+        let _ = app.update(Message::AddShape(plan.clone(), DrawKind::LShape, DrawKind::LShape.shape_lines(&[[0.0, 0.0], [4.0, 3.0], [1.0, 1.0]])));
+        assert_eq!(app.document.shape_of(&plan, 0), (0..6, Some(ShapeKind::Polyline)));
+        assert!(DrawKind::LShape.shape_lines(&[[0.0, 0.0], [4.0, 3.0], [5.0, 1.0]]).is_empty(), "an inner corner outside it");
+        let _ = app.update(Message::AddShape(plan.clone(), DrawKind::Line, vec![[[10.0, 0.0], [14.0, 0.0]]]));
+        let _ = app.update(Message::AddNote(plan.clone(), [2.0, 0.5], "Wall".into()));
+        // all of it picked, and let go again
+        edit(&mut app, ClipEdit::SelectAll);
+        assert_eq!((app.lines_picked(), app.marks_picked()), (vec![0, 6], vec![MarkPick::Note(0)]));
+        edit(&mut app, ClipEdit::Deselect);
+        assert!(app.lines_picked().is_empty() && !app.can_copy_drawn() && !app.can_paste_drawn());
+        // copied and pasted: beside it, picked, one step to take back
+        edit(&mut app, ClipEdit::SelectAll);
+        edit(&mut app, ClipEdit::Copy);
+        edit(&mut app, ClipEdit::Paste);
+        assert_eq!((app.lines_picked(), app.document.view_lines(&plan).len(), app.document.view_notes(&plan).unwrap().len()), (vec![7, 13], 14, 2));
+        let beside = app.document.view_lines(&plan)[7][0];
+        assert!(beside[0] > 0.0 && beside[1] < 0.0, "{beside:?}");
+        let _ = app.update(Message::Undo);
+        assert_eq!((app.document.view_lines(&plan).len(), app.document.view_notes(&plan).unwrap().len()), (7, 1));
+        // a group is picked as one; taken back, it is loose
+        app.set_lines_picked(vec![0, 6]);
+        edit(&mut app, ClipEdit::Group);
+        assert_eq!((app.lines_picked(), app.document.shape_of(&plan, 3)), (vec![0], (0..7, Some(ShapeKind::Group))));
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.document.shape_of(&plan, 6), (6..7, None));
+        let _ = app.update(Message::Redo);
+        assert_eq!(app.document.shape_of(&plan, 6), (0..7, Some(ShapeKind::Group)));
+        app.set_lines_picked(vec![2]);
+        let _ = app.update(Message::ExplodeDrawn);
+        assert_eq!((app.document.shape_of(&plan, 6), app.document.shape_of(&plan, 2)), ((6..7, None), (0..6, Some(ShapeKind::Polyline))));
+        // Break: the line loses what lies between the two clicks
+        let click = |app: &mut App, x: f64, y: f64| {
+            let (x, y) = app.on_screen(glam::DVec3::new(x, y, 0.0), 1000.0, 800.0).unwrap();
+            let _ = app.update(Message::Navigate(crate::viewport::Navigate::Pick { x, y, width: 1000.0, height: 800.0, add: false }));
+        };
+        let _ = app.update(Message::PairEdit(PairKind::Break));
+        click(&mut app, 11.0, 0.0);
+        click(&mut app, 13.0, 0.0);
+        let lines = app.document.view_lines(&plan);
+        assert!(lines.len() == 8 && (lines[6][1][0] - 11.0).abs() < 1e-3 && (lines[7][0][0] - 13.0).abs() < 1e-3, "{lines:?}");
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.document.view_lines(&plan).len(), 7);
+        let _ = app.update(Message::Escape);
+        // cut goes, and comes back on another view where it was
+        app.set_lines_picked(vec![0]);
+        edit(&mut app, ClipEdit::Cut);
+        assert_eq!(app.document.view_lines(&plan).len(), 1);
+        // the texts
+        find(&mut app, FindEvent::Open);
+        find(&mut app, FindEvent::Text("wall".into()));
+        assert_eq!(app.texts_found(), 1);
+        let mut card = crate::app::test_ui(app.find_text_card(app.theme.palette(), Language::English).expect("open"));
+        assert!(card.find("1 found").is_ok());
+        drop(card);
+        find(&mut app, FindEvent::By("Floor".into()));
+        find(&mut app, FindEvent::Replace);
+        assert_eq!((app.document.view_notes(&plan).unwrap()[0].text.as_str(), app.find_text.as_ref().unwrap().done), ("Floor", Some(1)));
+        find(&mut app, FindEvent::Close);
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.document.view_notes(&plan).unwrap()[0].text, "Wall");
+    }
+
+    #[test]
     fn an_offset_keeps_the_shape_and_goes_to_the_side_clicked() {
         let close = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).hypot(a[1] - b[1]) < 1e-9;
         // a line: parallel, on the side of the click

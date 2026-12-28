@@ -385,6 +385,9 @@ impl ViewMarks {
 
     /// What kind of shape own line `k` is of.
     fn kind_of(&self, k: usize) -> Option<ShapeKind> {
+        if self.groups.iter().any(|g| g.contains(&k)) {
+            return Some(ShapeKind::Group);
+        }
         self.shapes.iter().find(|s| s.run().contains(&k)).map(|s| s.kind)
     }
 

@@ -402,7 +402,8 @@ impl ViewMarks {
 
     /// The lines that are one thing with line `k` of the view: its shape's, or itself.
     pub fn run_of(&self, k: usize) -> std::ops::Range<usize> {
-        self.shapes.iter().find(|s| s.run().contains(&k)).map_or(k..k + 1, |s| s.run())
+        let group = self.groups.iter().find(|g| g.contains(&k)).cloned();
+        group.or_else(|| self.shapes.iter().find(|s| s.run().contains(&k)).map(|s| s.run())).unwrap_or(k..k + 1)
     }
 
     /// The tools of two clicks (dimension, section, drawing), which snap to the view's lines.

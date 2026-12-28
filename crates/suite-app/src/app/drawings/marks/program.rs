@@ -620,7 +620,7 @@ impl canvas::Program<Message> for ViewMarks {
         let first = self.pick.and_then(|pick| if let MarkPick::Line(k) = pick { Some(k) } else { None });
         for k in first.into_iter().chain(self.more.iter().copied().filter(|k| Some(*k) != first)).filter(|k| *k < self.own_lines.min(self.lines.len())) {
             let run = self.run_of(k);
-            let path = self.shapes.iter().find(|s| s.first==run.start)
+            let path = self.shapes.iter().find(|s| s.run()==run)
                 .and_then(|s| curve_path(s,&self.lines,self.crop,&|q| self.px(&screen,q)))
                 .unwrap_or_else(|| {
                     // no further than the view shows them

@@ -389,6 +389,8 @@ pub enum Message {
     ExplodeDrawn,
     /// Makes one line or polyline of the lines picked on the drawing shown.
     JoinDrawn,
+    /// Select all, cut, copy, paste, group, or the search of texts.
+    ClipEdit(crate::app::drawings::clip_edit::ClipEdit),
     /// Offset on or off, and the distance typed for it.
     OffsetTool,
     OffsetText(String),

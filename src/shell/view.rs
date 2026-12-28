@@ -511,12 +511,13 @@ impl Studio {
             // first tab: selecting, the lines and shapes that are no model, what is written and
             // measured on the drawing, and changing what is selected
             RibbonPage::Draw => vec![
-                (l.text("Selectie", "Selection"), vec![large("model.select")]),
-                (l.text("Tekenen", "Draw"), vec![smalls(&["draw.line", "draw.polyline", "draw.rectangle"]), smalls(&["draw.circle", "draw.arc", "draw.ellipse"]), smalls(&["draw.rectangle-on-side", "draw.circle-across", "draw.circle-through"]), smalls(&["draw.rectangle-from-middle"]), smalls(&["draw.spline", "draw.region", "draw.mask"])]),
+                (l.text("Selectie", "Selection"), vec![large("model.select"), smalls(&["edit.select-all", "edit.deselect", "edit.find-text"])]),
+                (l.text("Klembord", "Clipboard"), vec![large("edit.paste"), smalls(&["edit.cut", "edit.copy"])]),
+                (l.text("Tekenen", "Draw"), vec![smalls(&["draw.line", "draw.polyline", "draw.rectangle"]), smalls(&["draw.circle", "draw.arc", "draw.ellipse"]), smalls(&["draw.rectangle-on-side", "draw.circle-across", "draw.circle-through"]), smalls(&["draw.rectangle-from-middle", "draw.l-shape"]), smalls(&["draw.spline", "draw.region", "draw.mask"])]),
                 (l.text("Tekens", "Signs"), vec![large("sign.leader"), smalls(&["sign.net", "sign.slab", "sign.level"]), smalls(&["sign.section", "sign.callout", "sign.bars"]), smalls(&["sign.pen", "sign.joint", "sign.repeat"]), smalls(&["sign.area", "sign.cloud"]), smalls(&["sign.coordinate", "sign.slope"])]),
-                (l.text("Annoteren", "Annotate"), vec![large("annotate.dimension"), smalls(&["sign.angle", "sign.radius", "sign.arc-length"]), smalls(&["annotate.standard-dimensions", "annotate.text", "annotate.level"]), smalls(&["annotate.label", "annotate.label-all"]), large("annotate.image"), large("schedule.own")]),
+                (l.text("Annoteren", "Annotate"), vec![large("annotate.dimension"), smalls(&["sign.angle", "sign.radius", "sign.arc-length"]), smalls(&["annotate.standard-dimensions", "annotate.text", "annotate.level"]), smalls(&["annotate.label", "annotate.label-all"]), large("annotate.image"), large("annotate.underlay"), large("schedule.own")]),
                 (l.text("Wijzigen", "Modify"), vec![smalls(&["model.move", "model.copy", "model.rotate"]), smalls(&["model.mirror", "model.scale", "model.array"]), smalls(&["model.edit", "model.delete"])]),
-                (l.text("Bewerken", "Edit"), vec![smalls(&["edit.trim", "edit.extend", "edit.offset"]), smalls(&["edit.fillet", "edit.chamfer", "edit.explode"]), smalls(&["edit.stretch", "edit.lengthen", "edit.join-lines"])]),
+                (l.text("Bewerken", "Edit"), vec![smalls(&["edit.trim", "edit.extend", "edit.offset"]), smalls(&["edit.fillet", "edit.chamfer", "edit.explode"]), smalls(&["edit.stretch", "edit.lengthen", "edit.join-lines"]), smalls(&["model.split", "edit.break", "edit.group-lines"])]),
             ],
             // the clouds of the project, how their points show and the meshes made of them
             RibbonPage::Analysis => vec![
@@ -1481,6 +1482,23 @@ impl Studio {
                 Vec::new(),
                 true,
             ),
+            Dialog::FindText => {
+                let send = |e| Msg::App(Message::ClipEdit(crate::app::drawings::clip_edit::ClipEdit::Find(e)));
+                let found = self.app.texts_found() > 0;
+                w::dialog(
+                    look,
+                    l.text("Zoeken en vervangen", "Find and replace"),
+                    close_icon,
+                    Some(Msg::Dialog(None)),
+                    self.app.find_text_card(viewport_kind(look.theme).palette(), l).map_or_else(|| Space::new().into(), |card| card.map(Msg::App)),
+                    None,
+                    vec![
+                        w::button(look, l.text("Sluiten", "Close"), K::Quiet, D::Regular, None, Some(Msg::Dialog(None))),
+                        w::button(look, l.text("Alles vervangen", "Replace all"), K::Primary, D::Regular, None, found.then(|| send(crate::app::drawings::clip_edit::FindEvent::Replace))),
+                    ],
+                    true,
+                )
+            }
             Dialog::SheetsExport => {
                 let can = !self.app.picked_sheets().is_empty() && !self.app.sheets_not_ready();
                 w::dialog(

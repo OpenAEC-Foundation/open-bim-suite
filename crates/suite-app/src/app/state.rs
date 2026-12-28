@@ -412,6 +412,9 @@ pub struct App {
     pub draw_tool: Option<marks::DrawKind>,
     /// The wording of the next text placed, or of the picked text.
     pub note_text: String,
+    /// What was copied off a drawing, and the search of texts while its window is open.
+    pub copied: crate::app::drawings::clip_edit::Copied,
+    pub find_text: Option<crate::app::drawings::clip_edit::FindText>,
     /// The text of the view shown that is typed into where it stands (its index): a double click
     /// on it began that.
     pub note_edit: Option<usize>,
@@ -786,6 +789,8 @@ impl Default for App {
             marks_drawings: false,
             draw_tool: None,
             note_text: String::new(),
+            copied: Default::default(),
+            find_text: None,
             note_edit: None,
             mark_pick: None,
             more_marks: Vec::new(),

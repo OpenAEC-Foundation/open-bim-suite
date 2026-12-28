@@ -583,6 +583,15 @@ impl Dimension {
         self.touch();
     }
 
+    /// It holds on to nothing any more and is of no rule: it measures the points it is at.
+    pub fn let_go(&mut self) {
+        self.anchors = [None, None];
+        if let Some(chain) = &mut self.chain {
+            chain.inner.iter_mut().for_each(|(_, anchor)| *anchor = None);
+            (chain.keep, chain.rule) = (None, None);
+        }
+    }
+
     /// The rule that placed it, if one did.
     pub fn rule(&self) -> Option<&RuleMark> {
         self.chain.as_ref()?.rule.as_ref()
