@@ -270,6 +270,38 @@ pub impl App {
         }))
     }
 
+    /// The triangles of an element, a page at a time, with the points these have: every page can be
+    /// read by itself.
+    fn element_mesh(&self, a: &Value) -> Answer {
+        let id = a.get("id").and_then(id_of).ok_or("id is required")?;
+        let model = self.require_model()?;
+        let ranges = self.ranges_in(&model);
+        let ranges = ranges.get(&id).ok_or_else(|| not_drawn(&model, id, "the mesh of"))?;
+        let all = self.triangles_in(&model, ranges);
+        let (offset, limit) = page(a, 200, 5000);
+        let (mut points, mut triangles) = (Vec::new(), Vec::new());
+        // points that lie on each other to the micrometre are one
+        let mut known: std::collections::HashMap<[i64; 3], usize> = std::collections::HashMap::new();
+        for t in all.iter().skip(offset).take(limit) {
+            triangles.push(json!(t.map(|p| {
+                let at = p.to_array().map(|v| (v as f64 * 1e6).round() as i64);
+                *known.entry(at).or_insert_with(|| {
+                    points.push(json!(at.map(|v| v as f64 / 1e6)));
+                    points.len() - 1
+                })
+            })));
+        }
+        Ok(json!({
+            "id": crate::structural::id_json(id),
+            "total": all.len(),
+            "offset": offset,
+            "returned": triangles.len(),
+            "truncated": offset.saturating_add(triangles.len()) < all.len(),
+            "points": points,
+            "triangles": triangles,
+        }))
+    }
+
     /// Bounds of "model", "selection", an element id or a list of element ids (world).
     fn target_bounds(&self, target: &Value) -> Result<Bounds, String> {
         let model = self.require_model()?;

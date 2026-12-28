@@ -5,7 +5,8 @@
 //! at start, "Save" makes a new version of it and "Save as" a new file next to it. The
 //! environment can also offer Blender (`openaecHost.blender`), which renders the file as it is
 //! stored in Docs and puts the picture next to it. Where it keeps settings (`openaecHost.settings`)
-//! the preferences of the user come from there and go back at each change. Without the object the web app works on its own.
+//! the preferences of the user come from there and go back at each change. Without the object the
+//! web app works on its own.
 
 use crate::app::Message;
 use crate::loaders::Source;

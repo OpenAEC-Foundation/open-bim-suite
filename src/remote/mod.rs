@@ -698,6 +698,7 @@ pub impl App {
                 let id = a.get("id").and_then(id_of).ok_or("id is required")?;
                 self.element_json(id)
             }
+            "element_mesh" => self.element_mesh(a),
             "select" => self.remote_select(a),
             "hide_elements" => self.remote_hide(a, Message::HideSelection),
             "isolate_elements" => self.remote_hide(a, Message::IsolateSelection),

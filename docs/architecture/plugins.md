@@ -6,8 +6,8 @@
 
 A plug-in is a folder with a manifest, `plugin.json`, and a program. It adds a tab with commands to
 the ribbon. Each command runs as a process of its own that works in the open window through the
-commands every other program has ([api.md](../api.md)): it finds elements, reads their properties,
-models, makes sheets and exports. A plug-in is written in any language, kept in a repository of its
+commands every other program has ([api.md](../api.md)): it finds elements, reads their properties
+and their shape (`element.mesh`), models, makes sheets and exports. A plug-in is written in any language, kept in a repository of its
 own, and needs no build of the suite.
 
 `examples/plugins/count/` is a whole one in Node.js, with its test.
