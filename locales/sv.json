@@ -4404,6 +4404,9 @@
     "No longer show under the 3D view": "Visa inte längre under 3D-vyn",
     "Edge over the part under the 3D view": "Kanten ovanför delen under 3D-vyn",
     "Drag a part to the right to put it beside the panel, low in the middle to put it under the 3D view, or off the window for a window of its own.": "Dra en del åt höger för att ställa den bredvid panelen, längst ned i mitten för att lägga den under 3D-vyn, eller utanför fönstret för ett eget fönster.",
-    "Drag a part to the right to put it beside the panel, or low in the middle to put it under the 3D view.": "Dra en del åt höger för att ställa den bredvid panelen, eller längst ned i mitten för att lägga den under 3D-vyn."
+    "Drag a part to the right to put it beside the panel, or low in the middle to put it under the 3D view.": "Dra en del åt höger för att ställa den bredvid panelen, eller längst ned i mitten för att lägga den under 3D-vyn.",
+    "Let in (mm)": "Infälld (mm)",
+    "Edge profile, width (mm)": "Kantprofil, bredd (mm)",
+    "Edge profile, height (mm)": "Kantprofil, höjd (mm)"
   }
 }

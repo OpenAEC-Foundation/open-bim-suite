@@ -4404,6 +4404,9 @@
     "No longer show under the 3D view": "Ne jelenjen meg többé a 3D nézet alatt",
     "Edge over the part under the 3D view": "A 3D nézet alatti rész felső széle",
     "Drag a part to the right to put it beside the panel, low in the middle to put it under the 3D view, or off the window for a window of its own.": "Húzzon egy részt jobbra, hogy a panel mellé kerüljön, középen alulra, hogy a 3D nézet alá kerüljön, vagy az ablakon kívülre, hogy saját ablakot kapjon.",
-    "Drag a part to the right to put it beside the panel, or low in the middle to put it under the 3D view.": "Húzzon egy részt jobbra, hogy a panel mellé kerüljön, vagy középen alulra, hogy a 3D nézet alá kerüljön."
+    "Drag a part to the right to put it beside the panel, or low in the middle to put it under the 3D view.": "Húzzon egy részt jobbra, hogy a panel mellé kerüljön, vagy középen alulra, hogy a 3D nézet alá kerüljön.",
+    "Let in (mm)": "Beeresztve (mm)",
+    "Edge profile, width (mm)": "Élprofil, szélesség (mm)",
+    "Edge profile, height (mm)": "Élprofil, magasság (mm)"
   }
 }

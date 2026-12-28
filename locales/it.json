@@ -4404,6 +4404,9 @@
     "No longer show under the 3D view": "Non mostrare più sotto la vista 3D",
     "Edge over the part under the 3D view": "Bordo sopra la parte sotto la vista 3D",
     "Drag a part to the right to put it beside the panel, low in the middle to put it under the 3D view, or off the window for a window of its own.": "Trascina una parte a destra per metterla accanto al riquadro, in basso al centro per metterla sotto la vista 3D, o fuori dalla finestra per una finestra propria.",
-    "Drag a part to the right to put it beside the panel, or low in the middle to put it under the 3D view.": "Trascina una parte a destra per metterla accanto al riquadro, o in basso al centro per metterla sotto la vista 3D."
+    "Drag a part to the right to put it beside the panel, or low in the middle to put it under the 3D view.": "Trascina una parte a destra per metterla accanto al riquadro, o in basso al centro per metterla sotto la vista 3D.",
+    "Let in (mm)": "Incassato (mm)",
+    "Edge profile, width (mm)": "Profilo di spigolo, larghezza (mm)",
+    "Edge profile, height (mm)": "Profilo di spigolo, altezza (mm)"
   }
 }

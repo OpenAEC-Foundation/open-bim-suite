@@ -4404,6 +4404,9 @@
     "No longer show under the 3D view": "Deixar de mostrar sob a vista 3D",
     "Edge over the part under the 3D view": "Margem sobre a parte sob a vista 3D",
     "Drag a part to the right to put it beside the panel, low in the middle to put it under the 3D view, or off the window for a window of its own.": "Arraste uma parte para a direita para a pôr ao lado do painel, para baixo ao centro para a pôr sob a vista 3D, ou para fora da janela para uma janela própria.",
-    "Drag a part to the right to put it beside the panel, or low in the middle to put it under the 3D view.": "Arraste uma parte para a direita para a pôr ao lado do painel, ou para baixo ao centro para a pôr sob a vista 3D."
+    "Drag a part to the right to put it beside the panel, or low in the middle to put it under the 3D view.": "Arraste uma parte para a direita para a pôr ao lado do painel, ou para baixo ao centro para a pôr sob a vista 3D.",
+    "Let in (mm)": "Embutido (mm)",
+    "Edge profile, width (mm)": "Perfil de aresta, largura (mm)",
+    "Edge profile, height (mm)": "Perfil de aresta, altura (mm)"
   }
 }

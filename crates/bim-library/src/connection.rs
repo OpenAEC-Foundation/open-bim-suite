@@ -151,12 +151,23 @@ pub enum Recipe {
     /// `bevel`: how far from the joint a bevel cuts the mitre off (none: the kernel's default, the
     /// thicker element's thickness); `gap`: how far apart the two are kept, the joint of prefab
     /// elements (none: the type says nothing of it, and a join keeps the one it has).
+    ///
+    /// `rebate`: how deep the one that stops is let into the one that runs through; `core`: it goes
+    /// on until the layers that carry meet, whatever their build-ups are; `post`: the width and the
+    /// height of a rectangular profile along their edge. Each only where the type says so: else a
+    /// join keeps its own.
     LineJoin {
         finish: EdgeFinish,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         bevel: Option<f64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         gap: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rebate: Option<f64>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        core: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        post: Option<[f64; 2]>,
     },
     /// Two members in one line, end to end: each stops a plate's thickness short and the two
     /// plates are bolted to each other. Sizes as an end plate's (the kernel's splice is one).
@@ -290,10 +301,13 @@ impl Recipe {
                 sizes.extend(j.params().into_iter().filter(|p| !j.idle(*p)).map(|p| (named(p.names()), j.says(p, lang))));
                 sizes
             }
-            Recipe::LineJoin { finish, bevel, gap } => {
+            Recipe::LineJoin { finish, bevel, gap, rebate, core, post } => {
                 let mut sizes = vec![(say("Afwerking", "Finish"), finish.name(lang).to_string())];
                 sizes.extend(bevel.map(|b| (say("Afschuining", "Bevel"), mm(b))));
                 sizes.extend(gap.map(|g| (say("Tussenruimte", "Gap"), mm(g))));
+                sizes.extend(rebate.map(|r| (say("Ingelaten", "Let in"), mm(r))));
+                sizes.extend(core.then(|| (say("Hoe diep het erin gaat", "How far it goes in"), say("Kern op kern", "Core to core").to_string())));
+                sizes.extend(post.map(|[w, h]| (say("Profiel langs de rand", "Profile along the edge"), format!("{} × {}", millimetres(w, lang), mm(h)))));
                 sizes
             }
             Recipe::EndPlate { thickness, margin, bolt, hole, rows, follows_profile } => {
@@ -388,10 +402,19 @@ impl Recipe {
             }
             Recipe::Cap { length, role } => format!("{}, {} mm", Meeting::Cap.named_for(lang, role_word(role, lang)), mm(length)),
             Recipe::Coupling { length, role } => format!("{}, {} mm", Meeting::Coupling.named_for(lang, role_word(role, lang)), mm(length)),
-            Recipe::LineJoin { finish, bevel, gap } => {
+            Recipe::LineJoin { finish, bevel, gap, rebate, core, post } => {
                 let mut at = bevel.map_or(String::new(), |b| format!(" {} mm", mm(b)));
                 if let Some(g) = gap {
                     at += &format!(", {} {} mm", pick("tussenruimte", "gap", "Fuge", "joint"), mm(g));
+                }
+                if let Some(r) = rebate {
+                    at += &format!(", {} {} mm", pick("ingelaten", "let in", "eingelassen", "encastré"), mm(r));
+                }
+                if core {
+                    at += &format!(", {}", pick("kern op kern", "core to core", "Kern an Kern", "âme contre âme"));
+                }
+                if let Some([w, h]) = post {
+                    at += &format!(", {} {} × {} mm", pick("randprofiel", "edge profile", "Kantenprofil", "profilé d'arête"), mm(w), mm(h));
                 }
                 format!("{}, {}{at}", pick("Lijnaansluiting", "Line join", "Linienanschluss", "Jonction linéaire"), finish.name(lang))
             }
@@ -457,12 +480,20 @@ impl Recipe {
                     Ok(())
                 }
             }
-            Recipe::LineJoin { bevel, gap, .. } => {
+            Recipe::LineJoin { finish, bevel, gap, rebate, core, post } => {
                 let fits = |size: Option<f64>, most: f64| size.is_none_or(|v| v.is_finite() && v > 0.0 && v <= most);
                 if !fits(bevel, 1.0) {
                     Err("a bevel above zero, up to 1 m")
                 } else if !fits(gap, 0.2) {
                     Err("a gap above zero, up to 200 mm")
+                } else if !fits(rebate, 1.0) {
+                    Err("a depth let in above zero, up to 1 m")
+                } else if (rebate.is_some() || core) && finish != EdgeFinish::Square {
+                    Err("a square finish for one let into the other")
+                } else if [gap.is_some(), rebate.is_some(), core].into_iter().filter(|on| *on).count() > 1 {
+                    Err("a gap, a depth let in or core to core, one of them")
+                } else if !post.is_none_or(|sides| sides.into_iter().all(|v| fits(Some(v), 1.0) && v >= 0.005)) {
+                    Err("a profile along the edge between 5 mm and 1 m wide and high")
                 } else {
                     Ok(())
                 }
@@ -657,7 +688,7 @@ fn joints() -> Vec<ConnectionType> {
         let [nl, en, de, fr] = names;
         ConnectionType { names: Some(Names::new(nl, en, de, fr)), ..ConnectionType::new(id, family, between, recipe) }
     };
-    let line = |finish: EdgeFinish, gap: Option<f64>| Recipe::LineJoin { finish, bevel: None, gap };
+    let line = |finish: EdgeFinish, gap: Option<f64>| Recipe::LineJoin { finish, bevel: None, gap, rebate: None, core: false, post: None };
     vec![
         of("timber-frame.butt", Family::TimberFrame, Members, Recipe::Butt, ["Stijl op regel, stomp", "Stud on plate, butted", "Ständer auf Schwelle, stumpf", "Montant sur lisse, en bout"]),
         of("timber-frame.corner", Family::TimberFrame, Planars, line(Square, Some(0.01)), ["Hoek van wandelementen, 10 mm stelruimte", "Corner of wall panels, 10 mm to set", "Ecke von Wandelementen, 10 mm Montagefuge", "Angle de panneaux de mur, jeu de 10 mm"]),
@@ -736,7 +767,7 @@ pub fn starter() -> Vec<ConnectionType> {
     // the ways the edges of walls, floors and roofs meet along a line; a bevel at the distance
     // the kernel takes for the elements it is between
     for (key, finish) in [("square", EdgeFinish::Square), ("mitre", EdgeFinish::Mitre), ("bevel", EdgeFinish::Bevel), ("lap", EdgeFinish::Lap)] {
-        types.push(of(&format!("planar.{key}"), Family::Planar, Between::Planars, Recipe::LineJoin { finish, bevel: None, gap: None }));
+        types.push(of(&format!("planar.{key}"), Family::Planar, Between::Planars, Recipe::LineJoin { finish, bevel: None, gap: None, rebate: None, core: false, post: None }));
     }
     types.extend(joints());
     types
@@ -959,28 +990,50 @@ mod tests {
     }
 
     #[test]
+    fn a_line_join_says_how_one_goes_into_the_other_and_what_lies_along_their_edge() {
+        let square = |gap, rebate, core, post| Recipe::LineJoin { finish: EdgeFinish::Square, bevel: None, gap, rebate, core, post };
+        let of = |recipe| ConnectionType::new("project.join", Family::Planar, Between::Planars, recipe);
+        let deep = of(square(None, Some(0.05), false, None));
+        assert!(deep.check().is_ok());
+        assert_eq!((deep.name(Lang::Nl), deep.name(Lang::En)), ("Lijnaansluiting, stomp, ingelaten 50 mm".into(), "Line join, square, let in 50 mm".into()));
+        let core = of(square(None, None, true, Some([0.1, 0.12])));
+        assert!(core.check().is_ok());
+        assert_eq!(core.name(Lang::En), "Line join, square, core to core, edge profile 100 × 120 mm");
+        assert_eq!(core.recipe.sizes(Lang::En)[1..], [("How far it goes in", "Core to core".to_string()), ("Profile along the edge", "100 × 120 mm".to_string())]);
+        // read as it was written, and one that says nothing of it writes nothing of it
+        let written = serde_json::to_value(core.recipe).unwrap();
+        assert_eq!(written, json!({"kind": "line_join", "finish": "square", "core": true, "post": [0.1, 0.12]}));
+        assert_eq!(serde_json::from_value::<Recipe>(written).unwrap(), core.recipe);
+        // one way in at a time, with a square end
+        for bad in [square(Some(0.01), Some(0.05), false, None), square(None, Some(0.05), true, None), square(None, Some(0.0), false, None), square(None, None, false, Some([0.1, 0.0]))] {
+            assert!(bad.check().is_err(), "{bad:?}");
+        }
+        assert!(Recipe::LineJoin { finish: EdgeFinish::Mitre, bevel: None, gap: None, rebate: None, core: true, post: None }.check().is_err());
+    }
+
+    #[test]
     fn a_line_join_of_planar_elements_is_named_by_its_finish_and_kept_as_it_is() {
-        let mitre = ConnectionType::new("planar.mitre", Family::Planar, Between::Planars, Recipe::LineJoin { finish: EdgeFinish::Mitre, bevel: None, gap: None });
+        let mitre = ConnectionType::new("planar.mitre", Family::Planar, Between::Planars, Recipe::LineJoin { finish: EdgeFinish::Mitre, bevel: None, gap: None, rebate: None, core: false, post: None });
         assert!(mitre.check().is_ok());
         assert_eq!((mitre.name(Lang::Nl), mitre.name(Lang::En), mitre.name(Lang::De), mitre.name(Lang::Fr)), ("Lijnaansluiting, verstek".into(), "Line join, mitred".into(), "Linienanschluss, gehrt".into(), "Jonction linéaire, à onglet".into()));
         assert_eq!(mitre.recipe.sizes(Lang::En), [("Finish", "mitred".to_string())]);
         assert!(!mitre.recipe.has_parts() && mitre.lod() == Lod::L300);
         // a bevel at a distance of its own: named and told with it, written with it; one of
         // nothing is no bevel
-        let bevel = ConnectionType::new("planar.bevel-50", Family::Planar, Between::Planars, Recipe::LineJoin { finish: EdgeFinish::Bevel, bevel: Some(0.05), gap: None });
+        let bevel = ConnectionType::new("planar.bevel-50", Family::Planar, Between::Planars, Recipe::LineJoin { finish: EdgeFinish::Bevel, bevel: Some(0.05), gap: None, rebate: None, core: false, post: None });
         assert!(bevel.check().is_ok());
         assert_eq!((bevel.name(Lang::Nl), bevel.name(Lang::En)), ("Lijnaansluiting, afgeschuind 50 mm".into(), "Line join, bevelled 50 mm".into()));
         assert_eq!(bevel.recipe.sizes(Lang::En), [("Finish", "bevelled".to_string()), ("Bevel", "50 mm".to_string())]);
         assert_eq!(serde_json::to_value(bevel.recipe).unwrap(), json!({"kind": "line_join", "finish": "bevel", "bevel": 0.05}));
-        assert!(Recipe::LineJoin { finish: EdgeFinish::Bevel, bevel: Some(0.0), gap: None }.check().is_err());
+        assert!(Recipe::LineJoin { finish: EdgeFinish::Bevel, bevel: Some(0.0), gap: None, rebate: None, core: false, post: None }.check().is_err());
         // one that keeps its elements apart says how far, and is read as it was written
-        let apart = ConnectionType::new("planar.gap-10", Family::Planar, Between::Planars, Recipe::LineJoin { finish: EdgeFinish::Square, bevel: None, gap: Some(0.01) });
+        let apart = ConnectionType::new("planar.gap-10", Family::Planar, Between::Planars, Recipe::LineJoin { finish: EdgeFinish::Square, bevel: None, gap: Some(0.01), rebate: None, core: false, post: None });
         assert_eq!(apart.check(), Ok(()));
         assert!(apart.name(Lang::En).ends_with("square, gap 10 mm") && apart.name(Lang::Nl).ends_with("tussenruimte 10 mm"), "{}", apart.name(Lang::En));
         assert_eq!(serde_json::from_value::<ConnectionType>(serde_json::to_value(&apart).unwrap()).unwrap(), apart);
         assert!(!serde_json::to_string(&mitre).unwrap().contains("gap"));
         for gap in [0.0, -0.01, 0.3, f64::NAN] {
-            assert!(Recipe::LineJoin { finish: EdgeFinish::Square, bevel: None, gap: Some(gap) }.check().is_err(), "{gap}");
+            assert!(Recipe::LineJoin { finish: EdgeFinish::Square, bevel: None, gap: Some(gap), rebate: None, core: false, post: None }.check().is_err(), "{gap}");
         }
         // in a file as its kind and its finish, and read back the same
         let value = serde_json::to_value(mitre.recipe).unwrap();

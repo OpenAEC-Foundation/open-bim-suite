@@ -327,7 +327,7 @@ pub impl App {
     /// The connectors `made` with type `t` are of it, those made just as it says: the project has
     /// the type then, from the general library if it had not.
     fn connectors_of_type(&mut self, made: &[ElementId], t: &ConnectionType) {
-        let of: usize = made.iter().filter(|id| joined::give(&mut self.modeller.model, **id, t)).count();
+        let of: usize = made.iter().filter(|id| joined::give(&mut self.modeller.model, &self.library, **id, t)).count();
         if of > 0 {
             joined::take_general(&mut self.library, &t.id);
         }

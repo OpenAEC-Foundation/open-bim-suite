@@ -4404,6 +4404,9 @@
     "No longer show under the 3D view": "Nie pokazuj już pod widokiem 3D",
     "Edge over the part under the 3D view": "Krawędź nad częścią pod widokiem 3D",
     "Drag a part to the right to put it beside the panel, low in the middle to put it under the 3D view, or off the window for a window of its own.": "Przeciągnij część w prawo, aby umieścić ją obok panelu, w dół na środek, aby umieścić ją pod widokiem 3D, lub poza okno, aby otrzymała własne okno.",
-    "Drag a part to the right to put it beside the panel, or low in the middle to put it under the 3D view.": "Przeciągnij część w prawo, aby umieścić ją obok panelu, lub w dół na środek, aby umieścić ją pod widokiem 3D."
+    "Drag a part to the right to put it beside the panel, or low in the middle to put it under the 3D view.": "Przeciągnij część w prawo, aby umieścić ją obok panelu, lub w dół na środek, aby umieścić ją pod widokiem 3D.",
+    "Let in (mm)": "Wpuszczone (mm)",
+    "Edge profile, width (mm)": "Profil krawędzi, szerokość (mm)",
+    "Edge profile, height (mm)": "Profil krawędzi, wysokość (mm)"
   }
 }

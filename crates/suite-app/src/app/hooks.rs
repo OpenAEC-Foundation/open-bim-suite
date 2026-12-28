@@ -7,7 +7,6 @@
 use super::*;
 use bim_core::ElementId;
 use crate::app::kinds::modeller::base::ModelTool;
-use bim_core::ConnectionKind;
 use serde_json::Value;
 use crate::app::kinds::modeller::type_follow::{Followed, LinearLink, TypeRef, Use};
 use std::sync::OnceLock;
@@ -81,7 +80,7 @@ pub struct Hooks {
     /// Provided by the Modeller; see [`App::type_use`].
     pub type_use: fn(&App, TypeRef) -> Use,
     /// Provided by the Modeller; see [`App::set_join_recipe`].
-    pub set_join_recipe: fn(&mut App, &str, ConnectionKind, bim_core::LineJoin, Option<f64>),
+    pub set_join_recipe: fn(&mut App, &str),
     /// Provided by the Modeller; see [`App::save_design_options`].
     pub save_design_options: fn(&mut App, &std::path::Path) -> Option<Task<Message>>,
 
@@ -453,11 +452,10 @@ impl App {
     }
 
     /// Gives the selected join the recipe of type `id` of the library, sizes and all (a cut stays a
-    /// cut, and a join of members takes no cut). `line` is what the type says of the edges of
-    /// planar elements: a type with a finish is one for a line join, any other for members.
-    /// `stiffness` is the type's rotational stiffness, where it has one.
-    pub fn set_join_recipe(&mut self, id: &str, kind: ConnectionKind, line: bim_core::LineJoin, stiffness: Option<f64>) {
-        (hooks().set_join_recipe)(self, id, kind, line, stiffness)
+    /// cut, and a join of members takes no cut). A type with an edge finish is one for a line join of
+    /// planar elements, any other for members.
+    pub fn set_join_recipe(&mut self, id: &str) {
+        (hooks().set_join_recipe)(self, id)
     }
 
     /// Takes over the drawing standard an opened project's file holds: its nodes, as the reader

@@ -4404,6 +4404,9 @@
     "No longer show under the 3D view": "Artık 3D görünümün altında gösterme",
     "Edge over the part under the 3D view": "3D görünümün altındaki parçanın üst kenarı",
     "Drag a part to the right to put it beside the panel, low in the middle to put it under the 3D view, or off the window for a window of its own.": "Bir parçayı panelin yanına koymak için sağa, 3D görünümün altına koymak için ortada aşağıya, kendi penceresi için pencerenin dışına sürükleyin.",
-    "Drag a part to the right to put it beside the panel, or low in the middle to put it under the 3D view.": "Bir parçayı panelin yanına koymak için sağa, 3D görünümün altına koymak için ortada aşağıya sürükleyin."
+    "Drag a part to the right to put it beside the panel, or low in the middle to put it under the 3D view.": "Bir parçayı panelin yanına koymak için sağa, 3D görünümün altına koymak için ortada aşağıya sürükleyin.",
+    "Let in (mm)": "Gömülü (mm)",
+    "Edge profile, width (mm)": "Kenar profili, genişlik (mm)",
+    "Edge profile, height (mm)": "Kenar profili, yükseklik (mm)"
   }
 }

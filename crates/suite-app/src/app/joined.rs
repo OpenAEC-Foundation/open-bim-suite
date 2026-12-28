@@ -10,11 +10,11 @@
 //! changes, and follows it from then on.
 
 use bim_core::join::{BasePlate, Bend, Cap, Coupling, EndPlate, FinPlate, Tee, Transition};
-use bim_core::{ConnectionDef, ConnectionKind, Element, ElementId, Model, Shape};
+use bim_core::{ConnectionDef, ConnectionKind, EdgePiece, Element, ElementId, Model, PlanarDef, ProfileDef, Shape};
 use bim_library::connection::{Between, ConnectionType, EdgeFinish, Family, Recipe};
 use bim_library::joint::{Form, Param};
 use bim_library::link::{self, LinkKind};
-use bim_library::Library;
+use bim_library::{HatchKind, Library};
 
 /// What the kernel makes of a recipe.
 pub fn kind(recipe: &Recipe) -> ConnectionKind {
@@ -67,21 +67,54 @@ pub fn recipe(kind: &ConnectionKind) -> Option<Recipe> {
     })
 }
 
-/// The line join properties of a recipe: its edge finish, bevel distance and gap, for a line join
-/// of planar elements; plain for every other.
+/// The line join properties of a recipe: its edge finish, bevel distance, gap and depth let in, for a
+/// line join of planar elements; plain for every other. (Which layers meet core to core is of the
+/// elements: see [`as_type_makes`].)
 pub fn line(recipe: &Recipe) -> bim_core::LineJoin {
-    let Recipe::LineJoin { finish, bevel, gap } = *recipe else { return bim_core::LineJoin::default() };
+    let Recipe::LineJoin { finish, bevel, gap, rebate, .. } = *recipe else { return bim_core::LineJoin::default() };
     let finish = match finish {
         EdgeFinish::Square => bim_core::EdgeFinish::Square,
         EdgeFinish::Mitre => bim_core::EdgeFinish::Mitre,
         EdgeFinish::Bevel => bim_core::EdgeFinish::Bevel,
         EdgeFinish::Lap => bim_core::EdgeFinish::Lap,
     };
-    bim_core::LineJoin { finish: Some(finish), bevel, gap, ..Default::default() }
+    bim_core::LineJoin { finish: Some(finish), bevel, gap, rebate, ..Default::default() }
 }
 
-/// The recipe of a join of two planar elements: a line join with the finish it is made with, and
-/// the bevel distance and the gap it sets.
+/// The profile a recipe lays along the edge of two planar elements, of `material`.
+fn edge(recipe: &Recipe, material: Option<String>) -> Option<EdgePiece> {
+    let Recipe::LineJoin { post: Some([width, height]), .. } = *recipe else { return None };
+    Some(EdgePiece { profile: ProfileDef::Rectangle { width, height }, material })
+}
+
+/// The layer of `p` that carries, by what `library` says of its materials: of the layers that are
+/// no insulation, no board and no cavity the thickest, brickwork (a facing) after the others. The
+/// one layer of an element without a build-up.
+pub fn core_layer(library: &Library, p: &PlanarDef) -> Option<u8> {
+    let Some(b) = &p.build_up else { return Some(0) };
+    let rank = |l: &bim_core::LayerDef| match library.material(&l.material).map(|m| m.hatch) {
+        _ if l.cavity => None,
+        Some(HatchKind::Insulation | HatchKind::Gypsum | HatchKind::Air) => None,
+        Some(HatchKind::Brick) => Some(1),
+        None | Some(HatchKind::Generic) => Some(2),
+        Some(_) => Some(0),
+    };
+    let ranked = b.layers.iter().enumerate().filter_map(|(k, l)| Some((rank(l)?, l.thickness, k)));
+    let best = ranked.min_by(|a, b| a.0.cmp(&b.0).then(b.1.total_cmp(&a.1)))?;
+    u8::try_from(best.2).ok()
+}
+
+/// The layers of the first two members of `c` that carry; none where one of them has none.
+pub fn cores(model: &Model, library: &Library, c: &ConnectionDef) -> Option<[u8; 2]> {
+    let of = |id: ElementId| match &model.get(id)?.shape {
+        Shape::Planar(p) => core_layer(library, p),
+        _ => None,
+    };
+    Some([of(c.primary)?, of(c.secondary)?])
+}
+
+/// The recipe of a join of two planar elements: a line join with the finish it is made with, the
+/// bevel distance and the gap it sets, how the one goes into the other and the profile along them.
 pub fn line_recipe(c: &bim_core::ConnectionDef) -> Recipe {
     let finish = match c.finish() {
         bim_core::EdgeFinish::Square => EdgeFinish::Square,
@@ -89,13 +122,17 @@ pub fn line_recipe(c: &bim_core::ConnectionDef) -> Recipe {
         bim_core::EdgeFinish::Bevel => EdgeFinish::Bevel,
         bim_core::EdgeFinish::Lap => EdgeFinish::Lap,
     };
-    Recipe::LineJoin { finish, bevel: c.line.bevel, gap: c.line.gap }
+    let post = match c.edge.as_ref().map(|e| &e.profile) {
+        Some(ProfileDef::Rectangle { width, height }) => Some([*width, *height]),
+        _ => None,
+    };
+    Recipe::LineJoin { finish, bevel: c.line.bevel, gap: c.line.gap, rebate: c.line.rebate, core: c.line.core.is_some(), post }
 }
 
 /// The connection a join of two planar elements gets from `recipe`: its kind and its line join
 /// properties, between `primary` (which runs through where it is square) and `secondary`.
 pub fn line_join(recipe: &Recipe, primary: bim_core::ElementId, secondary: bim_core::ElementId) -> bim_core::ConnectionDef {
-    bim_core::ConnectionDef { line: line(recipe), ..bim_core::ConnectionDef::new(kind(recipe), primary, secondary) }
+    bim_core::ConnectionDef { line: line(recipe), edge: edge(recipe, None), ..bim_core::ConnectionDef::new(kind(recipe), primary, secondary) }
 }
 
 /// Whether a type is a connector: it is picked from the list of connectors, at the elements.
@@ -132,7 +169,8 @@ pub fn type_of<'a>(library: &'a Library, kind: &ConnectionKind) -> Option<&'a Co
 
 /// The type of `library` a join of two planar elements is of: the one it was given; else the
 /// first line join of walls, floors and roofs with its finish and its gap, and with its bevel
-/// distance where it is bevelled; else the first of those that say nothing of a gap. (A joint of
+/// distance where it is bevelled, of those that go into each other and have a profile along the
+/// edge as it does; else the first of those that say nothing of a gap, nor of that. (A joint of
 /// masonry, of a timber frame or of a finish says what it stands in: only a join that was given
 /// one is of it.)
 pub fn line_type_of<'a>(library: &'a Library, c: &bim_core::ConnectionDef) -> Option<&'a ConnectionType> {
@@ -142,14 +180,19 @@ pub fn line_type_of<'a>(library: &'a Library, c: &bim_core::ConnectionDef) -> Op
     if let Some(given) = c.type_id.as_deref().and_then(|id| for_planars(library).find(|t| t.id == id)) {
         return Some(given);
     }
-    let now = line(&line_recipe(c));
-    let with = |gap: Option<f64>| {
+    let does = line_recipe(c);
+    let now = line(&does);
+    let into = |recipe: &Recipe| match *recipe {
+        Recipe::LineJoin { rebate, core, post, .. } => (rebate, core, post),
+        _ => (None, false, None),
+    };
+    let with = |gap: Option<f64>, wanted| {
         for_planars(library).filter(|t| t.family == Family::Planar).find(|t| {
             let of = line(&t.recipe);
-            of.finish == now.finish && of.gap == gap && (of.finish != Some(bim_core::EdgeFinish::Bevel) || of.bevel == now.bevel)
+            of.finish == now.finish && of.gap == gap && into(&t.recipe) == wanted && (of.finish != Some(bim_core::EdgeFinish::Bevel) || of.bevel == now.bevel)
         })
     };
-    with(now.gap).or_else(|| with(None))
+    [into(&does), (None, false, None)].into_iter().find_map(|wanted| with(now.gap, wanted).or_else(|| with(None, wanted)))
 }
 
 /// Whether what `c` joins are planar elements, all of them; a framed system among them is one too.
@@ -205,6 +248,9 @@ pub fn retyped(c: &ConnectionDef, planars: bool, kind: ConnectionKind, line: bim
     let line = if planars {
         let mut made = bim_core::LineJoin { finish: line.finish, bevel: line.bevel, ..c.line };
         made.set_gap(line.gap.or(c.line.gap));
+        if line.rebate.is_some() {
+            (made.gap, made.core, made.rebate) = (None, None, line.rebate);
+        }
         made
     } else {
         c.line
@@ -231,19 +277,28 @@ pub fn retyped(c: &ConnectionDef, planars: bool, kind: ConnectionKind, line: bim
     Some(ConnectionDef { kind, line, steps, stiffness, ..c.clone() })
 }
 
-/// Join `c` of `model` as type `t` makes it now; none when the type is not one for it.
-pub fn as_type_makes(model: &Model, c: &ConnectionDef, t: &ConnectionType) -> Option<ConnectionDef> {
-    retyped(c, of_planars(model, c), kind(&t.recipe), line(&t.recipe), t.stiffness).map(|made| ConnectionDef { steps: t.steps.clone(), ..made })
+/// Join `c` of `model` as type `t` of `library` makes it now; none when the type is not one for it.
+/// One core to core lets the layers meet that carry in the build-ups the two have.
+pub fn as_type_makes(model: &Model, library: &Library, c: &ConnectionDef, t: &ConnectionType) -> Option<ConnectionDef> {
+    let mut made = retyped(c, of_planars(model, c), kind(&t.recipe), line(&t.recipe), t.stiffness)?;
+    made.steps = t.steps.clone();
+    if matches!(t.recipe, Recipe::LineJoin { core: true, .. }) {
+        (made.line.gap, made.line.rebate, made.line.core) = (None, None, Some(cores(model, library, c)?));
+    }
+    if let Some(piece) = edge(&t.recipe, c.edge.as_ref().and_then(|e| e.material.clone())) {
+        made.edge = Some(piece);
+    }
+    Some(made)
 }
 
 /// A join that is changed by hand from `before` to `now`: it lets the type it was given go when it
 /// is no longer as that type makes it.
 pub fn let_go(library: &Library, model: &Model, before: &ConnectionDef, now: &mut ConnectionDef) {
-    if now.type_id.is_none() || now.type_id != before.type_id || (now.kind, now.line, now.stiffness) == (before.kind, before.line, before.stiffness) {
+    if now.type_id.is_none() || now.type_id != before.type_id || (now.kind, now.line, now.stiffness, &now.edge) == (before.kind, before.line, before.stiffness, &before.edge) {
         return;
     }
     let given = now.type_id.as_deref().and_then(|id| library.connection_type(id));
-    if given.and_then(|t| as_type_makes(model, now, t)).is_none_or(|made| made != *now) {
+    if given.and_then(|t| as_type_makes(model, library, now, t)).is_none_or(|made| made != *now) {
         now.type_id = None;
     }
 }
@@ -273,10 +328,10 @@ pub fn tell(model: &mut Model, untold: &[(ElementId, String)], id: &str) {
 
 /// Makes connector `join` one of type `t`, when it was made just as the type says: one that was
 /// made smaller, to fit what it joins, has sizes of its own. Whether it is of the type now.
-pub fn give(model: &mut Model, join: ElementId, t: &ConnectionType) -> bool {
+pub fn give(model: &mut Model, library: &Library, join: ElementId, t: &ConnectionType) -> bool {
     let Some(mut e) = model.get(join).cloned() else { return false };
     let Shape::Connection(c) = &mut e.shape else { return false };
-    let Some(made) = as_type_makes(model, c, t).filter(|made| made.kind == c.kind) else { return false };
+    let Some(made) = as_type_makes(model, library, c, t).filter(|made| made.kind == c.kind) else { return false };
     *c = ConnectionDef { type_id: Some(t.id.clone()), ..made };
     model.replace(e).is_ok()
 }
@@ -299,7 +354,7 @@ pub fn take_general(library: &mut Library, id: &str) -> bool {
 pub(crate) fn due(e: &Element, model: &Model, library: &Library, id: &str) -> Option<Option<Element>> {
     let Shape::Connection(c) = &e.shape else { return None };
     let t = type_of_join(library, model, c).filter(|t| t.id == id)?;
-    let made = as_type_makes(model, c, t).filter(|made| made != c);
+    let made = as_type_makes(model, library, c, t).filter(|made| made != c);
     Some(made.map(|made| Element { shape: Shape::Connection(made), ..e.clone() }))
 }
 
@@ -325,7 +380,7 @@ mod tests {
         // a gap the type says nothing of is the join's own; one it says is the type's
         let mut walls = join(ConnectionKind::Mitre);
         walls.line.gap = Some(0.01);
-        let square = |gap| Recipe::LineJoin { finish: EdgeFinish::Square, bevel: None, gap };
+        let square = |gap| Recipe::LineJoin { finish: EdgeFinish::Square, bevel: None, gap, rebate: None, core: false, post: None };
         let of = |recipe: Recipe| retyped(&walls, true, kind(&recipe), line(&recipe), None).unwrap().line.gap;
         assert_eq!((of(square(None)), of(square(Some(0.003)))), (Some(0.01), Some(0.003)));
         // what is not for this join leaves it alone

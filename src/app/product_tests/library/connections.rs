@@ -335,10 +335,31 @@ fn a_join_of_two_walls_takes_its_finish_from_a_type_of_the_library() {
     assert_eq!(now(&app).kind, ConnectionKind::Mitre);
     // one that says how far the walls are kept apart gives the join that, and is its type then
     use bim_library::connection::{Between, ConnectionType, EdgeFinish as Finish, Family, Recipe};
-    app.library.add_connection_type(ConnectionType::new("project.prefab", Family::Planar, Between::Planars, Recipe::LineJoin { finish: Finish::Square, bevel: None, gap: Some(0.02) })).unwrap();
+    app.library.add_connection_type(ConnectionType::new("project.prefab", Family::Planar, Between::Planars, Recipe::LineJoin { finish: Finish::Square, bevel: None, gap: Some(0.02), rebate: None, core: false, post: None })).unwrap();
     let _ = app.update(Message::JoinType("project.prefab".into()));
     assert_eq!((now(&app).finish(), now(&app).line.gap), (EdgeFinish::Square, Some(0.02)));
     assert_eq!(line_type_of(&app.library, &now(&app)).map(|t| t.id.as_str()), Some("project.prefab"));
+    // one that lets them into each other core to core, with a post along the edge: the layers that
+    // carry are found in the walls, and a change of the type goes on to the join
+    let into = |post| Recipe::LineJoin { finish: Finish::Square, bevel: None, gap: None, rebate: None, core: true, post: Some([post, post]) };
+    app.library.add_connection_type(ConnectionType::new("project.core", Family::Planar, Between::Planars, into(0.05))).unwrap();
+    app.keep_model_history();
+    let _ = app.update(Message::JoinType("project.core".into()));
+    let side = |app: &App| match now(app).edge.map(|e| e.profile) {
+        Some(bim_core::ProfileDef::Rectangle { width, .. }) => Some(width),
+        _ => None,
+    };
+    assert_eq!((now(&app).line.core, now(&app).line.gap, side(&app)), (Some([0, 0]), None, Some(0.05)), "{:?}", app.modeller.refusal);
+    app.library.connection_types.iter_mut().find(|t| t.id == "project.core").unwrap().recipe = into(0.06);
+    app.follow_type(crate::app::kinds::modeller::type_follow::TypeRef::Connection("project.core"));
+    assert_eq!((side(&app), now(&app).type_id.as_deref()), (Some(0.06), Some("project.core")));
+    // a post of its own lets the type go; back, it is of it again
+    app.keep_model_history();
+    let _ = app.update(Message::JoinEdge(false));
+    assert_eq!((side(&app), now(&app).type_id), (None, None));
+    let _ = app.update(Message::Undo);
+    assert_eq!((side(&app), now(&app).type_id.as_deref()), (Some(0.06), Some("project.core")));
+    app.select_modelled(join);
     // its properties have the picker, and what was used last is a button in it
     let _ = app.update(Message::JoinType("planar.lap".into()));
     assert_eq!(now(&app).finish(), EdgeFinish::Lap);

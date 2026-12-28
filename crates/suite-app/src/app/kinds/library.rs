@@ -980,6 +980,8 @@ pub enum ConnectionMessage {
     Typed(Field, String),
     /// Make the picked type of the project a favourite, or no longer one.
     Favourite,
+    /// Whether the picked line join lets the two go into each other core to core.
+    CoreToCore,
     /// An NL-SfB code of its own, one of the library's; none for its family's.
     Coded(Option<String>),
     /// What the plates and bolts of the picked type are of, by its key; none: not said.
@@ -1024,6 +1026,10 @@ pub enum Field {
     Gap,
     /// How far from the joint a line join's bevel cuts the mitre off (empty: as the kernel does).
     Bevel,
+    /// How deep a line join lets the one that stops into the other, and the width (0) and the height
+    /// (1) of the profile along their edge (empty: it says nothing of it).
+    Rebate,
+    Post(usize),
     Bolt,
     Hole,
     Rows,

@@ -115,12 +115,22 @@ fn put(recipe: &mut Recipe, field: Field, typed: &str) -> bool {
     }
     let metres = crate::document::typed_number(typed).map(|mm| mm / 1000.0);
     // a line join may leave its sizes unsaid
-    if let (Recipe::LineJoin { bevel: size, .. }, Field::Bevel) | (Recipe::LineJoin { gap: size, .. }, Field::Gap) = (&mut *recipe, field) {
+    if let (Recipe::LineJoin { bevel: size, .. }, Field::Bevel) | (Recipe::LineJoin { gap: size, .. }, Field::Gap) | (Recipe::LineJoin { rebate: size, .. }, Field::Rebate) = (&mut *recipe, field) {
         let said = metres.is_some() || typed.trim().is_empty();
         if said {
             *size = metres;
         }
         return said;
+    }
+    // a profile along the edge: as high as it is wide until its height is typed, and none without a size
+    if let (Recipe::LineJoin { post, .. }, Field::Post(k @ (0 | 1))) = (&mut *recipe, field) {
+        match (metres, post.as_mut()) {
+            (Some(v), Some(sides)) => sides[k] = v,
+            (Some(v), None) => *post = Some([v, v]),
+            (None, _) if typed.trim().is_empty() => *post = None,
+            (None, _) => return false,
+        }
+        return true;
     }
     let count = typed.trim().parse::<u32>().ok();
     let (size, rows): (Option<&mut f64>, Option<&mut u32>) = match (recipe, field) {
@@ -169,10 +179,15 @@ fn fields(recipe: &Recipe, l: Language) -> Vec<(Field, &'static str, String)> {
         Recipe::Butt | Recipe::Mitre | Recipe::Cut | Recipe::ButtToProfile | Recipe::Steps => Vec::new(),
         // (what is ticked or picked is no field: see [`size_row`])
         Recipe::Joint(_) => Vec::new(),
-        Recipe::LineJoin { finish, bevel, gap } => {
+        Recipe::LineJoin { finish, bevel, gap, rebate, post, .. } => {
             let size = |v: Option<f64>| v.map_or(String::new(), mm);
             let bevel = (finish == EdgeFinish::Bevel).then(|| (Field::Bevel, l.text("Afschuining (mm)", "Bevel (mm)"), size(bevel)));
-            bevel.into_iter().chain([(Field::Gap, l.text("Tussenruimte (mm)", "Gap (mm)"), size(gap))]).collect()
+            let rebate = (finish == EdgeFinish::Square).then(|| (Field::Rebate, l.text("Ingelaten (mm)", "Let in (mm)"), size(rebate)));
+            let post = [
+                (Field::Post(0), l.text("Randprofiel, breedte (mm)", "Edge profile, width (mm)"), size(post.map(|p| p[0]))),
+                (Field::Post(1), l.text("Randprofiel, hoogte (mm)", "Edge profile, height (mm)"), size(post.map(|p| p[1]))),
+            ];
+            bevel.into_iter().chain([(Field::Gap, l.text("Tussenruimte (mm)", "Gap (mm)"), size(gap))]).chain(rebate).chain(post).collect()
         }
         Recipe::Splice { thickness, margin, bolt, hole, rows } => vec![
             (Field::Thickness, l.text("Plaatdikte (mm)", "Plate thickness (mm)"), mm(thickness)),
@@ -300,6 +315,14 @@ pub impl App {
             ConnectionMessage::Favourite => {
                 self.connection_change(|c| c.favourite = !c.favourite);
             }
+            ConnectionMessage::CoreToCore => self.connection_change(|c| {
+                if let Recipe::LineJoin { finish: EdgeFinish::Square, gap, rebate, core, .. } = &mut c.recipe {
+                    *core = !*core;
+                    if *core {
+                        (*gap, *rebate) = (None, None);
+                    }
+                }
+            }),
             ConnectionMessage::AddStep(step) => self.change_steps(|steps| steps.push(step)),
             ConnectionMessage::RemoveStep(k) => self.change_steps(|steps| {
                 if k < steps.len() {
@@ -422,8 +445,10 @@ pub impl App {
     /// The selected join takes the recipe of type `id` of the project's library (a cut stays a
     /// cut, and takes only a cut's type).
     fn set_join_type(&mut self, id: &str) {
-        let Some(connection) = self.library.connection_type(id) else { return };
-        self.set_join_recipe(id, kind(&connection.recipe), line(&connection.recipe), connection.stiffness);
+        if self.library.connection_type(id).is_none() {
+            return;
+        }
+        self.set_join_recipe(id);
         // the last used are listed first the next time
         let recent = &mut self.connection_view.recent;
         recent.retain(|used| used != id);
@@ -480,6 +505,9 @@ pub impl App {
                 let hint = if of == Field::Name { by_rule.as_str() } else { "" };
                 let input = a11y::named(text_input(hint, &value).on_input(move |typed| ConnectionMessage::Typed(of, typed)).size(12).padding([2, 6]), Aria::TextField, label);
                 pane = pane.push(row![text(label).size(12).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph).width(Length::FillPortion(2)), container(input).width(Length::FillPortion(3))].spacing(8).align_y(Center));
+            }
+            if let Recipe::LineJoin { finish: EdgeFinish::Square, core, .. } = connection.recipe {
+                pane = pane.push(w::checkbox(p.look, l.text("Kern op kern", "Core to core"), core, Some(|_| ConnectionMessage::CoreToCore)));
             }
             if let Recipe::Joint(j) = connection.recipe {
                 for param in j.params().into_iter().filter(|q| !j.idle(*q)) {
@@ -730,29 +758,35 @@ mod tests {
     fn a_line_join_recipe_makes_the_connection_with_its_finish_and_back() {
         let (a, b) = (bim_core::ElementId(1), bim_core::ElementId(2));
         for finish in [EdgeFinish::Square, EdgeFinish::Mitre, EdgeFinish::Bevel] {
-            let recipe = Recipe::LineJoin { finish, bevel: None, gap: None };
+            let recipe = Recipe::LineJoin { finish, bevel: None, gap: None, rebate: None, core: false, post: None };
             let c = line_join(&recipe, a, b);
             assert_eq!((c.primary, c.secondary), (a, b));
             assert_eq!(line_recipe(&c), recipe, "{finish:?}");
         }
         // square is the butt, its first running through; the others are mitres with the finish set
-        assert_eq!(line_join(&Recipe::LineJoin { finish: EdgeFinish::Square, bevel: None, gap: None }, a, b).kind, ConnectionKind::Butt);
-        let bevel = line_join(&Recipe::LineJoin { finish: EdgeFinish::Bevel, bevel: None, gap: None }, a, b);
+        assert_eq!(line_join(&Recipe::LineJoin { finish: EdgeFinish::Square, bevel: None, gap: None, rebate: None, core: false, post: None }, a, b).kind, ConnectionKind::Butt);
+        let bevel = line_join(&Recipe::LineJoin { finish: EdgeFinish::Bevel, bevel: None, gap: None, rebate: None, core: false, post: None }, a, b);
         assert_eq!((bevel.kind, bevel.finish()), (ConnectionKind::Mitre, bim_core::EdgeFinish::Bevel));
         // a plain butt or mitre between two walls reads as the line join it makes
-        assert_eq!(line_recipe(&bim_core::ConnectionDef::new(ConnectionKind::Butt, a, b)), Recipe::LineJoin { finish: EdgeFinish::Square, bevel: None, gap: None });
-        assert_eq!(line_recipe(&bim_core::ConnectionDef::new(ConnectionKind::Mitre, a, b)), Recipe::LineJoin { finish: EdgeFinish::Mitre, bevel: None, gap: None });
+        assert_eq!(line_recipe(&bim_core::ConnectionDef::new(ConnectionKind::Butt, a, b)), Recipe::LineJoin { finish: EdgeFinish::Square, bevel: None, gap: None, rebate: None, core: false, post: None });
+        assert_eq!(line_recipe(&bim_core::ConnectionDef::new(ConnectionKind::Mitre, a, b)), Recipe::LineJoin { finish: EdgeFinish::Mitre, bevel: None, gap: None, rebate: None, core: false, post: None });
         // a bevel distance of its own goes with it, both ways
-        let at = Recipe::LineJoin { finish: EdgeFinish::Bevel, bevel: Some(0.05), gap: None };
+        let at = Recipe::LineJoin { finish: EdgeFinish::Bevel, bevel: Some(0.05), gap: None, rebate: None, core: false, post: None };
         let c = line_join(&at, a, b);
         assert_eq!((c.finish(), c.line.bevel), (bim_core::EdgeFinish::Bevel, Some(0.05)));
         assert_eq!(line_recipe(&c), at);
         // and so does a gap; left empty the type says nothing of it
-        let mut apart = Recipe::LineJoin { finish: EdgeFinish::Square, bevel: None, gap: None };
-        assert_eq!(fields(&apart, Language::English).iter().map(|(field, ..)| *field).collect::<Vec<_>>(), [Field::Gap]);
+        let mut apart = Recipe::LineJoin { finish: EdgeFinish::Square, bevel: None, gap: None, rebate: None, core: false, post: None };
+        assert_eq!(fields(&apart, Language::English).iter().map(|(field, ..)| *field).collect::<Vec<_>>(), [Field::Gap, Field::Rebate, Field::Post(0), Field::Post(1)]);
         assert!(put(&mut apart, Field::Gap, "10") && line_join(&apart, a, b).line.gap == Some(0.01));
         assert_eq!(line_recipe(&line_join(&apart, a, b)), apart);
         assert!(!put(&mut apart, Field::Gap, "wide") && put(&mut apart, Field::Gap, "") && line(&apart).gap.is_none());
         assert!(line(&Recipe::Butt).is_plain());
+        // a depth let in and a profile along the edge go with it as well; one size gives both sides
+        assert!(put(&mut apart, Field::Rebate, "50") && put(&mut apart, Field::Post(0), "100") && put(&mut apart, Field::Post(1), "120"));
+        let c = line_join(&apart, a, b);
+        assert_eq!((c.line.rebate, c.edge.as_ref().map(|e| &e.profile)), (Some(0.05), Some(&bim_core::ProfileDef::Rectangle { width: 0.1, height: 0.12 })));
+        assert_eq!(line_recipe(&c), apart);
+        assert!(!put(&mut apart, Field::Post(1), "high") && put(&mut apart, Field::Post(1), " ") && line_join(&apart, a, b).edge.is_none());
     }
 }

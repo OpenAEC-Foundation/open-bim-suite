@@ -118,14 +118,12 @@ pub impl App {
     /// Gives the selected join the recipe of type `id` of the library, sizes and all, whose changes
     /// it follows from then on (a cut stays a cut, and a join of members takes no cut). One with an edge finish is for a join of two
     /// planar elements, and only for that: it keeps the gap the join has unless it says one.
-    fn set_join_recipe_impl(&mut self, id: &str, kind: ConnectionKind, line: bim_core::LineJoin, stiffness: Option<f64>) {
+    fn set_join_recipe_impl(&mut self, id: &str) {
         let Some(e) = self.defined().cloned() else { return };
         let Shape::Connection(c) = &e.shape else { return };
-        let Some(mut made) = joined::retyped(c, joined::of_planars(&self.modeller.model, c), kind, line, stiffness) else { return };
+        let Some(t) = self.library.connection_type(id) else { return };
+        let Some(mut made) = joined::as_type_makes(&self.modeller.model, &self.library, c, t) else { return };
         made.type_id = Some(id.to_string());
-        if kind == ConnectionKind::Steps {
-            made.steps = self.library.connection_type(id).map(|t| t.steps.clone()).unwrap_or_default();
-        }
         if made == *c {
             return;
         }

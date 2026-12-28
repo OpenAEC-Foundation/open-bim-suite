@@ -4,8 +4,8 @@
 
 use super::*;
 use crate::app::kinds::modeller::element_props::JoinInto;
+use crate::app::joined;
 use bim_core::EdgePiece;
-use bim_library::HatchKind;
 use iced::widget::column;
 use openaec_ui::design::widgets as w;
 
@@ -14,44 +14,19 @@ const REBATE: f64 = 0.05;
 /// The side of the profile along an edge to begin with (metres).
 const POST: f64 = 0.1;
 
-/// The layer of `p` that carries, by what `library` says of its materials: of the layers that are
-/// no insulation, no board and no cavity the thickest, brickwork (a facing) after the others. The
-/// one layer of an element without a build-up.
-pub fn core_layer(library: &bim_library::Library, p: &PlanarDef) -> Option<u8> {
-    let Some(b) = &p.build_up else { return Some(0) };
-    let rank = |l: &bim_core::LayerDef| match library.material(&l.material).map(|m| m.hatch) {
-        _ if l.cavity => None,
-        Some(HatchKind::Insulation | HatchKind::Gypsum | HatchKind::Air) => None,
-        Some(HatchKind::Brick) => Some(1),
-        None | Some(HatchKind::Generic) => Some(2),
-        Some(_) => Some(0),
-    };
-    let ranked = b.layers.iter().enumerate().filter_map(|(k, l)| Some((rank(l)?, l.thickness, k)));
-    let best = ranked.min_by(|a, b| a.0.cmp(&b.0).then(b.1.total_cmp(&a.1)))?;
-    u8::try_from(best.2).ok()
-}
-
 #[easy_ext::ext(JoinEdgeExt)]
 pub impl App {
-    /// The planar element `id` is, for one of a join.
-    fn planar_of(&self, id: ElementId) -> Option<&PlanarDef> {
-        match &self.modeller.model.get(id)?.shape {
-            Shape::Planar(p) => Some(p),
-            _ => None,
-        }
-    }
-
     /// Lets the one that stops into the other in the selected join of two planar elements, or no
     /// longer; a gap goes with it. One step.
     fn set_join_into(&mut self, into: JoinInto) {
         let Some(Shape::Connection(c)) = self.defined().map(|e| e.shape.clone()) else { return };
-        let cores = [c.primary, c.secondary].map(|id| self.planar_of(id).and_then(|p| core_layer(&self.library, p)));
+        let cores = joined::cores(&self.modeller.model, &self.library, &c);
         self.set_join_line(|line| {
             (line.rebate, line.core) = match (into, cores) {
                 (JoinInto::Face, _) => (None, None),
                 (JoinInto::Depth, _) => (Some(line.rebate.unwrap_or(REBATE)), None),
-                (JoinInto::Core, [Some(a), Some(b)]) => (None, Some([a, b])),
-                (JoinInto::Core, _) => return,
+                (JoinInto::Core, Some(cores)) => (None, Some(cores)),
+                (JoinInto::Core, None) => return,
             };
             if into != JoinInto::Face {
                 line.gap = None;
