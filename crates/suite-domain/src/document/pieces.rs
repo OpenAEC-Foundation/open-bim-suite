@@ -489,8 +489,11 @@ mod tests {
         let run = &filled.lines[regions(&filled)[0].run()];
         assert_eq!(run[0][0], run[run.len() - 1][1]);
         let third = d.put_piece(&view, &filled, &|q| [q[0], q[1] + 3.0]).unwrap();
-        assert_eq!(again(&d).view_piece(&view, third.start), d.view_piece(&view, third.start));
-        assert_eq!(regions(&again(&d).view_piece(&view, third.start).unwrap()), regions(&filled));
+        let back = again(&d).view_piece(&view, third.start).unwrap();
+        assert_eq!((back.lines.len(), &back.shapes, regions(&back)), (filled.lines.len(), &filled.shapes, regions(&filled)));
+        // (a file keeps a point to less than a millionth of a millimetre)
+        let there = d.view_piece(&view, third.start).unwrap();
+        assert!(back.lines.iter().flatten().flatten().zip(there.lines.iter().flatten().flatten()).all(|(a, b)| (a - b).abs() < 1e-9));
         // every drawing of the library lies as it says: its arcs are arcs
         for c in bim_library::component::items() {
             let Some(piece) = component_piece(&c.component.id) else { continue };

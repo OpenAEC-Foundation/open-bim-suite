@@ -817,7 +817,7 @@ pub impl App {
                 .align_y(iced::Center),
             );
             if usage.is_some_and(|u| u.per_person().is_some()) && space.people.is_none() {
-                rows = rows.push(iced::widget::text(l.text("De lucht hangt af van het aantal personen: vul dat in.", "The air goes by the number of people: fill it in.")).size(12).color(p.text_muted));
+                rows = rows.push(openaec_ui::design::widgets::note(p.look, l.text("De lucht hangt af van het aantal personen: vul dat in.", "The air goes by the number of people: fill it in.")));
             }
         }
         let ways = [(AirWay::In, l.text("Toevoer nodig (m³/h)", "Supply air needed (m³/h)"), space.needs.supply), (AirWay::Out, l.text("Afvoer nodig (m³/h)", "Extract air needed (m³/h)"), space.needs.extract)];

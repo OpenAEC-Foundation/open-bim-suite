@@ -240,13 +240,15 @@ fn the_pieces_a_run_is_cut_of_follow_its_fittings_and_its_type() {
     // the branch runs 2 m from the middle of the main duct: the tee takes its part of it
     let long = metres(&app, n.branch, "Cut length");
     assert!(long > 1.5 && long < 1.9, "{long}");
-    assert_eq!(told(&app, n.branch, "Whole lengths").as_deref(), Some("1"));
-    assert!((metres(&app, n.branch, "Rest length") - (long - 1.5)).abs() < 0.0011);
+    // sold by 3 m, it is one piece sawn off
+    assert_eq!(told(&app, n.branch, "Whole lengths").as_deref(), Some("0"));
+    assert_eq!(metres(&app, n.branch, "Rest length"), long);
     // sold in other lengths, it is cut otherwise
     let series = app.modeller.model.get(n.branch).unwrap().service_type.clone().unwrap();
     app.library.service_types.iter_mut().find(|t| t.id == series).unwrap().length = Some(0.5);
     app.show_modelled();
     assert_eq!(told(&app, n.branch, "Whole lengths").as_deref(), Some("3"));
+    assert!((metres(&app, n.branch, "Rest length") - (long - 1.5)).abs() < 0.0011);
     app.library.service_types.iter_mut().find(|t| t.id == series).unwrap().length = None;
     app.show_modelled();
     assert_eq!((told(&app, n.branch, "Whole lengths"), metres(&app, n.branch, "Cut length")), (None, long));

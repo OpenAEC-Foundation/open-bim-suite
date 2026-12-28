@@ -303,6 +303,12 @@ def face_of(points, x0, y0):
     return [v for q in face for v in q] if len(face) > 2 and abs(size) > 0.1 else None
 
 
+def angle(value: float, radius: float):
+    """Degrees, as fine as keeps the end of an arc of this radius within a tenth of a millimetre."""
+    value = round(value % 360, 1 if radius < 100 else 2 if radius < 1000 else 3) % 360
+    return int(value) if value == int(value) else value
+
+
 def chained(lines):
     """Runs joined where one ends where the next begins, so a drawn outline is one run."""
     out = []
@@ -332,7 +338,8 @@ def main() -> None:
             ys = [p[1] for run in runs for p in run] + [a[1] - a[2] for a in arcs]
             x0, y0 = min(xs), min(ys)
             lines = chained([[tidy(v) for p in run for v in (p[0] - x0, p[1] - y0)] for run in runs])
-            rounds = [[tidy(a[0] - x0), tidy(a[1] - y0), tidy(a[2]), tidy(a[3] % 360), tidy(a[4] % 360 or 360.0)] for a in arcs]
+            # (an arc of less than a twentieth of a millimetre is nothing to draw)
+            rounds = [[tidy(a[0] - x0), tidy(a[1] - y0), tidy(a[2]), angle(a[3], a[2]), angle(a[4], a[2]) or 360] for a in arcs if tidy(a[2]) > 0]
             if sum(len(line) for line in lines) + 5 * len(rounds) > most:
                 left_out.append(c["id"])
                 continue
