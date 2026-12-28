@@ -244,6 +244,8 @@ pub struct Modeller {
     pub space_typing: Option<(usize, String)>,
     /// The air a space needs as it is being typed, with the space's place in the list.
     pub air_typing: Option<(usize, super::spaces::AirWay, String)>,
+    /// The zone or the number of people being typed for a space, with its place in the list.
+    pub zone_typing: Option<(usize, super::spaces::SpaceField, String)>,
     /// What is being typed for a group: which one, whether it is its mark (else its name), and
     /// the text.
     pub group_typing: Option<(u64, bool, String)>,

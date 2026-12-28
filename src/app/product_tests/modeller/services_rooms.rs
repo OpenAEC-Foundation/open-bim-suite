@@ -87,6 +87,37 @@ fn a_room_says_the_air_it_needs_and_what_its_terminals_leave_short() {
 }
 
 #[test]
+fn the_rooms_of_a_zone_are_weighed_together() {
+    use suite_modeller::spaces::SpaceField;
+    let mut app = room();
+    // a second room beside the first
+    app.set_model_tool(Some((ModelTool::Wall, "Wall")));
+    for (x, y) in [(6.0, 0.0), (10.0, 0.0), (10.0, 4.0), (6.0, 4.0)] {
+        click(&mut app, x, y);
+    }
+    app.set_model_tool(None);
+    assert_eq!(app.spaces().len(), 2);
+    grille(&mut app, [1.0, 1.0, 2.6], Some(Service::SupplyAir), Some(75.0));
+    grille(&mut app, [8.0, 2.0, 2.6], Some(Service::ExhaustAir), Some(60.0));
+    app.keep_model_history();
+    for k in [0, 1] {
+        app.select_space(k);
+        let _ = app.update(Message::SpaceSaid(SpaceField::Zone, "North ".into()));
+        let _ = app.update(Message::SpaceSaidDone);
+        assert_eq!(app.selected_space(), Some(k), "it stays selected");
+    }
+    let _ = app.update(Message::SpaceSaid(SpaceField::People, "3".into()));
+    let _ = app.update(Message::SpaceSaidDone);
+    let said = ["Zone", "Zone supply air", "Zone extract air", "Zone air balance", "Zone occupancy"].map(|key| told(&app, key).unwrap_or_default());
+    assert_eq!(said, ["North", "75 m³/h", "60 m³/h", "15 m³/h", "3"]);
+    // each is one step
+    let _ = app.update(Message::Undo);
+    assert_eq!(app.spaces()[1].people, None);
+    let _ = app.update(Message::Undo);
+    assert_eq!((app.spaces()[1].zone.as_str(), told(&app, "Zone supply air").as_deref(), told(&app, "Zone extract air").as_deref()), ("", Some("75 m³/h"), Some("0 m³/h")));
+}
+
+#[test]
 fn a_terminal_that_says_no_service_brings_what_the_duct_at_it_carries() {
     let mut app = room();
     grille(&mut app, [3.0, 2.0, 2.5], None, Some(50.0));

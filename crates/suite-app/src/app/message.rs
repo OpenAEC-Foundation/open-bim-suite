@@ -893,6 +893,9 @@ pub enum Message {
     /// The air the space selected needs, one way (m³/h), as it is typed, and typed out.
     SpaceAir(crate::app::kinds::modeller::spaces::AirWay, String),
     SpaceAirDone,
+    /// The zone or the number of people of the space selected, as it is typed, and typed out.
+    SpaceSaid(crate::app::kinds::modeller::spaces::SpaceField, String),
+    SpaceSaidDone,
     /// Something the type selector at the top of the right pane sends.
     TypeSelect(crate::app::kinds::modeller::type_select::TypeSelectMessage),
     /// Something the placement strip over the view sends.

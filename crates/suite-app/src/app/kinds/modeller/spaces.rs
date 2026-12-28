@@ -14,7 +14,7 @@ pub struct Bound {
 
 /// What is said of a space: it stands at a point, and the space around that point on its level
 /// carries it, however its walls move. Without a name the space keeps its number.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Room {
     pub level: Option<String>,
     pub at: [f64; 2],
@@ -22,6 +22,26 @@ pub struct Room {
     /// The air it needs brought in and taken out (cubic metres an hour), as the designer says it.
     #[serde(default, skip_serializing_if = "AirNeeded::is_none")]
     pub needs: AirNeeded,
+    /// The zone it is in, by its name: the spaces of one zone are weighed together.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub zone: String,
+    /// How many people it is for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub people: Option<f64>,
+}
+
+impl Room {
+    /// Whether nothing is said of it.
+    pub fn is_silent(&self) -> bool {
+        self.name.is_empty() && self.needs.is_none() && self.zone.is_empty() && self.people.is_none()
+    }
+}
+
+/// What is typed of a space beside its name and its air.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpaceField {
+    Zone,
+    People,
 }
 
 /// The air a space needs (cubic metres an hour), where it is said.

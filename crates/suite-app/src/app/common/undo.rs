@@ -29,6 +29,8 @@ pub enum Typing {
     SpaceName,
     /// The air the space selected needs, one way.
     SpaceAir(crate::app::kinds::modeller::spaces::AirWay),
+    /// The zone or the number of people of the space selected.
+    SpaceSaid(crate::app::kinds::modeller::spaces::SpaceField),
     /// The classes typed for a rule (its key) of a view template (its key).
     ViewTemplateClasses(String, String),
     /// The property typed for a rule (its key) of a view template (its key).
@@ -184,6 +186,7 @@ impl App {
             Message::ProjectAddress(_) => Some(Typing::ProjectAddress),
             Message::SpaceName(_) => Some(Typing::SpaceName),
             Message::SpaceAir(way, _) => Some(Typing::SpaceAir(*way)),
+            Message::SpaceSaid(field, _) => Some(Typing::SpaceSaid(*field)),
             Message::SheetField(sheet, field, _) => Some(Typing::SheetField(sheet.clone(), *field)),
             Message::SheetRevision(sheet, row, date, _) => Some(Typing::SheetRevision(sheet.clone(), *row, *date)),
             Message::PileLegendField(path, field, _) if *field != crate::document::PileLegendField::Layout => Some(Typing::PileLegend(path.clone(), field.clone())),
@@ -607,7 +610,7 @@ impl App {
         self.modeller.options_seen = self.modeller.options.all(&self.modeller.model).map(|e| e.id.0).max().unwrap_or(0);
         self.modeller.project_file = step.project_file.clone();
         self.modeller.rooms = (*step.rooms).clone();
-        (self.modeller.space_typing, self.modeller.air_typing) = (None, None);
+        (self.modeller.space_typing, self.modeller.air_typing, self.modeller.zone_typing) = (None, None, None);
         // the levels as they stood: a level's move is taken back with what it moved
         if self.document.levels() != step.levels.as_slice() {
             self.document.set_levels(step.levels.to_vec());

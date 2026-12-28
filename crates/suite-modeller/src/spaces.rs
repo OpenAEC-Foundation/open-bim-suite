@@ -54,9 +54,12 @@ pub struct Space {
     pub air: Option<RoomAir>,
     /// The air it is said to need.
     pub needs: AirNeeded,
+    /// The zone it is said to be in (empty: none), and how many people it is for.
+    pub zone: String,
+    pub people: Option<f64>,
 }
 
-pub use crate::app::kinds::modeller::spaces::{AirNeeded, AirWay, Regions, Room, RoomAir};
+pub use crate::app::kinds::modeller::spaces::{AirNeeded, AirWay, Regions, Room, RoomAir, SpaceField};
 
 impl Space {
     /// The middle of its corners; of a room with a corner in it that lies outside, a point inside.
@@ -201,6 +204,12 @@ pub fn space_layer(spaces: &[Space], levels: &[(String, String)]) -> Option<crat
             put(key, value);
         }
         for (key, value) in air::told_needed(s.needs, s.air) {
+            put(key, value);
+        }
+        if let Some(people) = s.people {
+            put("Occupancy", people.to_string());
+        }
+        for (key, value) in air::told_of_zone(spaces, &s.zone) {
             put(key, value);
         }
         // made from the walls: a file says it, and the modelled project makes it again
@@ -533,7 +542,7 @@ pub impl App {
                 let said = self.modeller.rooms.iter().find(|r| r.level == *level && inside(outline, DVec2::from_array(r.at)));
                 let given = said.map(|r| r.name.clone()).filter(|name| !name.is_empty());
                 let name = given.unwrap_or_else(|| format!("{} {}", if self.modeller.space_word.is_empty() { "Space" } else { self.modeller.space_word }, k + 1));
-                out.push(Space { name, level: level.clone(), outline: outline.clone(), area, z: *z, air: None, needs: said.map_or_else(AirNeeded::default, |r| r.needs) });
+                out.push(Space { name, level: level.clone(), outline: outline.clone(), area, z: *z, air: None, needs: said.map_or_else(AirNeeded::default, |r| r.needs), zone: said.map_or_else(String::new, |r| r.zone.clone()), people: said.and_then(|r| r.people) });
             }
         }
         air::say(&self.modeller.model, &mut out);
@@ -583,10 +592,10 @@ pub impl App {
     fn say_of_space(&mut self, space: &Space, change: impl FnOnce(&mut Room)) {
         let rooms = &mut self.modeller.rooms;
         let of = |r: &Room| r.level == space.level && inside(&space.outline, DVec2::from_array(r.at));
-        let mut room = rooms.iter().find(|r| of(r)).cloned().unwrap_or_else(|| Room { level: space.level.clone(), at: within(&space.outline).to_array(), name: String::new(), needs: AirNeeded::default() });
+        let mut room = rooms.iter().find(|r| of(r)).cloned().unwrap_or_else(|| Room { level: space.level.clone(), at: within(&space.outline).to_array(), ..Room::default() });
         change(&mut room);
         rooms.retain(|r| !of(r));
-        if !(room.name.is_empty() && room.needs.is_none()) {
+        if !room.is_silent() {
             rooms.push(room);
         }
         self.modeller.touched = true;
@@ -615,7 +624,33 @@ pub impl App {
         self.modeller.air_typing = Some((k, way, typed));
     }
 
-    /// The Definition section for the one space selected: its name and the air it needs, typed in.
+    /// The zone or the number of people typed for the space selected: in use at once; nothing
+    /// typed: it is not said.
+    fn type_space_said(&mut self, field: SpaceField, typed: String) {
+        let Some(k) = self.selected_space() else { return };
+        let before = self.spaces();
+        let Some(space) = before.get(k) else { return };
+        let (mut zone, mut people) = (space.zone.clone(), space.people);
+        match field {
+            SpaceField::Zone => zone = typed.trim().to_string(),
+            SpaceField::People => {
+                let number = crate::element_props::number(&typed).filter(|v| *v >= 0.0);
+                if number.is_some() || typed.trim().is_empty() {
+                    people = number;
+                }
+            }
+        }
+        if (&zone, people) != (&space.zone, space.people) {
+            self.say_of_space(space, |room| (room.zone, room.people) = (zone, people));
+            self.show_modelled();
+            // the model shown was made again: the space is selected in it as it was
+            self.select_space(k);
+        }
+        self.modeller.zone_typing = Some((k, field, typed));
+    }
+
+    /// The Definition section for the one space selected: its name, its zone, the people it is for
+    /// and the air it needs, typed in.
     fn space_properties(&self, p: crate::theme::Palette, l: openaec_ui::Language) -> Option<iced::Element<'static, crate::app::Message>> {
         if !self.annotates { return None; }
         let k = self.selected_space()?;
@@ -626,6 +661,14 @@ pub impl App {
         };
         use crate::app::Message;
         let mut rows = iced::widget::Column::new().spacing(4).push(openaec_ui::design::widgets::text_row(p.look, l.text("Naam", "Name"), "", &shown, Message::SpaceName, Some(Message::SpaceNameDone)));
+        let fields = [(SpaceField::Zone, l.text("Zone", "Zone"), space.zone), (SpaceField::People, l.text("Personen", "People"), space.people.map_or(String::new(), |v| v.to_string()))];
+        for (field, label, said) in fields {
+            let shown = match &self.modeller.zone_typing {
+                Some((of, typing, typed)) if (*of, *typing) == (k, field) => typed.clone(),
+                _ => said,
+            };
+            rows = rows.push(openaec_ui::design::widgets::text_row(p.look, label, "", &shown, move |typed| Message::SpaceSaid(field, typed), Some(Message::SpaceSaidDone)));
+        }
         let ways = [(AirWay::In, l.text("Toevoer nodig (m³/h)", "Supply air needed (m³/h)"), space.needs.supply), (AirWay::Out, l.text("Afvoer nodig (m³/h)", "Extract air needed (m³/h)"), space.needs.extract)];
         for (way, label, said) in ways {
             let shown = match &self.modeller.air_typing {

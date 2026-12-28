@@ -58,6 +58,28 @@ pub(super) fn told_needed(needs: AirNeeded, air: Option<RoomAir>) -> Vec<(&'stat
     told
 }
 
+/// What is told of zone `zone` on each of its spaces: its name, its area and, where any of its
+/// terminals says how much, what comes in, what goes out and what is left over of it, and what is
+/// short of all that its spaces need. Nothing for a space of no zone.
+pub(super) fn told_of_zone(spaces: &[Space], zone: &str) -> Vec<(&'static str, String)> {
+    if zone.is_empty() {
+        return Vec::new();
+    }
+    let of: Vec<&Space> = spaces.iter().filter(|s| s.zone == zone).collect();
+    let mut told = vec![("Zone", zone.to_string()), ("Zone area", format!("{:.2} m²", of.iter().map(|s| s.area).sum::<f64>()))];
+    let people: f64 = of.iter().filter_map(|s| s.people).sum();
+    if people > 0.0 {
+        told.push(("Zone occupancy", figure(people)));
+    }
+    let air = of.iter().filter_map(|s| s.air).reduce(|a, b| RoomAir { supplied: a.supplied + b.supplied, extracted: a.extracted + b.extracted });
+    if let Some(air) = air {
+        told.push(("Zone supply air", format!("{} m³/h", figure(air.supplied))));
+        told.push(("Zone extract air", format!("{} m³/h", figure(air.extracted))));
+        told.push(("Zone air balance", format!("{} m³/h", figure(air.supplied - air.extracted))));
+    }
+    told
+}
+
 /// Whether any terminal says how much goes through it.
 pub(crate) fn any(model: &Model) -> bool {
     model.iter().any(|e| e.flow.is_some() && matches!(e.shape, Shape::Point(PointDef { opening: None, role: PointRole::AirTerminal, .. })))
