@@ -115,6 +115,8 @@ pub enum Typing {
     SheetRevision(Arc<str>, usize, bool),
     /// A field of a pile legend (its path).
     PileLegend(Arc<str>, crate::document::PileLegendField),
+    /// Where the zero level lies above NAP, else (`true`) the ground against the zero level.
+    Height(bool),
     /// A field of the modelled elements selected.
     Element(Vec<bim_core::ElementId>, crate::app::kinds::modeller::element_props::ElementField),
 }
@@ -141,6 +143,8 @@ impl App {
     /// The field `message` types into, when it is one that takes every keystroke.
     pub fn typing_of(&self, message: &Message) -> Option<Typing> {
         match message {
+            Message::ReferenceHeight(_) => Some(Typing::Height(false)),
+            Message::GroundHeight(_) => Some(Typing::Height(true)),
             Message::MoveTitle(sheet, i, _) => Some(Typing::PlacedTitle(sheet.clone(), *i)),
             Message::Material(MaterialMessage::Named(lang, _)) => Some(Typing::MaterialName(self.material_view.picked.clone()?, *lang)),
             Message::Material(MaterialMessage::Hex(_) | MaterialMessage::Channel(..) | MaterialMessage::Shown) => Some(Typing::MaterialColour(self.material_view.picked.clone()?)),
@@ -310,6 +314,8 @@ impl App {
             if self.document.levels() != self.modeller.base.levels.as_slice() {
                 self.modeller.base.levels = Arc::new(self.document.levels().to_vec());
             }
+            // (so do the heights an opened file says)
+            self.modeller.base.heights = self.document.heights();
             self.placing = false;
             return;
         }
@@ -317,7 +323,7 @@ impl App {
         let base = &self.modeller.base;
         let model_same = self.modeller.model == *base.model;
         let options_same = self.modeller.options == *base.options;
-        if model_same && self.modeller.mesh_changes == base.mesh_changes && options_same && self.modeller.rooms == *base.rooms && self.modeller.drawing_sets_there == base.drawing_sets && self.modeller.taken == base.taken && self.modeller.project_file == base.project_file && self.document.levels() == base.levels.as_slice() && !setup_changed && !drawn_changed {
+        if model_same && self.modeller.mesh_changes == base.mesh_changes && options_same && self.modeller.rooms == *base.rooms && self.modeller.drawing_sets_there == base.drawing_sets && self.modeller.taken == base.taken && self.modeller.project_file == base.project_file && self.document.levels() == base.levels.as_slice() && self.document.heights() == base.heights && !setup_changed && !drawn_changed {
             return;
         }
         // (a step that left the elements as they were shares them with the step before)
@@ -355,6 +361,7 @@ impl App {
             mesh_changes: self.modeller.mesh_changes.clone(),
             project_file: self.modeller.project_file.clone(),
             levels: if self.document.levels() == base.levels.as_slice() { base.levels.clone() } else { Arc::new(self.document.levels().to_vec()) },
+            heights: self.document.heights(),
             library: kept(&base.library, &self.library),
             standard: kept(&base.standard, &self.standard),
             house: kept(&base.house, &self.house),
@@ -614,6 +621,10 @@ impl App {
         // the levels as they stood: a level's move is taken back with what it moved
         if self.document.levels() != step.levels.as_slice() {
             self.document.set_levels(step.levels.to_vec());
+        }
+        if self.document.heights() != step.heights {
+            self.document.set_heights(step.heights);
+            (self.reference_draft, self.ground_draft) = (None, None);
         }
         self.document.dimensions_3d = step.dimensions_3d.clone();
         // the drawing sets that were there, before the sheets that show their views: one made since

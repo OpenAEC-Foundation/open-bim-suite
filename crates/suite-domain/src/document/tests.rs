@@ -992,7 +992,7 @@ fn the_same(was: &Document, now: &Document, what: &str) {
     assert_eq!(now.dimension_styles, was.dimension_styles, "{what}: dimension styles");
     assert_eq!(now.label_types, was.label_types, "{what}: label types");
     assert_eq!(now.annotation_types, was.annotation_types, "{what}: annotation types");
-    assert_eq!((now.reference_height, now.level_basis), (was.reference_height, was.level_basis), "{what}: reference height");
+    assert_eq!(now.heights(), was.heights(), "{what}: heights");
     assert_eq!(now.bar_rules, was.bar_rules, "{what}: bar rules");
 }
 
@@ -1000,7 +1000,7 @@ fn the_same(was: &Document, now: &Document, what: &str) {
 type Holds = (&'static str, fn(&mut Document));
 
 /// What a document holds beside its views and sheets.
-const OF_THE_PROJECT: [Holds; 15] = [
+const OF_THE_PROJECT: [Holds; 16] = [
     ("a level", |d| {
         d.add_level("Attic", 26.255).unwrap();
     }),
@@ -1009,6 +1009,7 @@ const OF_THE_PROJECT: [Holds; 15] = [
         assert!(d.set_level_area(&path, Some([[0.0, 0.0], [12.5, 8.0]])));
     }),
     ("the reference height", |d| d.set_reference_height(Some(1.25)).unwrap()),
+    ("the height of the ground", |d| d.set_ground_height(Some(-0.05)).unwrap()),
     ("the basis of heights", |d| d.set_level_basis(bim_core::LevelBasis::Both)),
     ("bar rules", |d| assert!(d.set_bar_rules(bim_core::reinforcement::detailing::Detailing { life: 100.0, plate: true, controlled: true, ..Default::default() }))),
     ("phases", |d| {

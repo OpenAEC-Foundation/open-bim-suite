@@ -29,6 +29,16 @@ pub enum LevelError {
     BadElevation,
 }
 
+/// What a project says of its zero level, the ground and how heights are shown.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Heights {
+    /// The zero level above NAP (metres).
+    pub reference: Option<f64>,
+    /// The ground against the zero level (metres).
+    pub ground: Option<f64>,
+    pub basis: bim_core::LevelBasis,
+}
+
 impl Document {
     /// Adds a level and gives its index in [`Self::levels`].
     pub fn add_level(&mut self, name: &str, elevation: f64) -> Result<usize, LevelError> {
@@ -117,6 +127,33 @@ impl Document {
         self.reference_height = height.map(micrometres);
         self.retext_level_marks(known);
         Ok(())
+    }
+
+    /// Where the ground round the building lies against the project's zero level, in metres; `None`
+    /// while the project does not say.
+    pub fn ground_height(&self) -> Option<f64> {
+        self.ground_height
+    }
+
+    /// Says where the ground round the building lies against the zero level (`None`: it does not
+    /// say). A height that is not a number is refused.
+    pub fn set_ground_height(&mut self, height: Option<f64>) -> Result<(), LevelError> {
+        if height.is_some_and(|h| !h.is_finite()) {
+            return Err(LevelError::BadElevation);
+        }
+        self.ground_height = height.map(micrometres);
+        Ok(())
+    }
+
+    /// What the project says of its zero level, the ground and how heights are shown.
+    pub fn heights(&self) -> Heights {
+        Heights { reference: self.reference_height, ground: self.ground_height, basis: self.level_basis }
+    }
+
+    /// Puts `heights` back as they were. The level marks keep their texts: these are put back
+    /// with the marks.
+    pub fn set_heights(&mut self, heights: Heights) {
+        (self.reference_height, self.ground_height, self.level_basis) = (heights.reference, heights.ground, heights.basis);
     }
 
     /// How levels and level marks show their height.

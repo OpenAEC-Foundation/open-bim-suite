@@ -151,6 +151,12 @@ pub impl App {
             None => self.document.reference_height().map_or_else(String::new, |h| format!("{h:.3}")),
         };
         let height = w::text_field_named(p.look, l.text("Peil boven NAP (m)", "Zero level above NAP (m)"), "0.000", &typed, Some(Message::ReferenceHeight), None, w::Density::Regular, None);
+        // (only a project modelled here has rooms whose walls and floors go by it)
+        let ground = self.modeller.in_modeller.then(|| {
+            let name = l.text("Maaiveld t.o.v. peil (m)", "Ground against zero level (m)");
+            let typed = self.ground_draft.clone().unwrap_or_else(|| self.document.ground_height().map_or_else(String::new, |h| format!("{h:.3}")));
+            column![label(name), w::text_field_named(p.look, name, "0.000", &typed, Some(Message::GroundHeight), None, w::Density::Regular, None)].spacing(4)
+        });
         let choices = [
             (bim_core::LevelBasis::Peil, l.text("Peil", "Zero level").to_string()),
             (bim_core::LevelBasis::Nap, l.text("NAP", "NAP").to_string()),
@@ -158,7 +164,7 @@ pub impl App {
         ];
         let bases = w::choice_bar(p.look, w::ChoiceWeight::Setting, &choices, &[], 3, self.document.level_basis(), Message::LevelBasis);
         container(
-            column![label(l.text("Peil boven NAP (m)", "Zero level above NAP (m)")), height, label(l.text("Hoogten t.o.v.", "Heights relative to")), bases].spacing(4),
+            column![label(l.text("Peil boven NAP (m)", "Zero level above NAP (m)")), height, ground, label(l.text("Hoogten t.o.v.", "Heights relative to")), bases].spacing(4),
         )
         .padding([6, 8])
         .width(Fill)

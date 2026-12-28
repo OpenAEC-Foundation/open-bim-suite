@@ -189,7 +189,7 @@ impl Document {
             if let Some(presentation) = &s.presentation { sheet["presentation"] = presentation.as_ref().clone(); }
             nodes.push(json!({"path": s.path, "attributes": {"o3v::sheet": without_nulls(sheet)}}));
         }
-        if !nodes.is_empty() || !self.dimensions_3d.is_empty() || self.pile_high_water > 0 || !self.project_fields.is_empty() || !self.project_address.is_empty() || !self.annotation_types.is_plain() || self.level_basis != bim_core::LevelBasis::Peil || self.bar_rules != Default::default() || !self.phases.is_empty() || !self.parameters.is_empty() || !self.label_types.is_empty() || self.dimension_styles != Default::default() || self.levels.iter().any(|l| l.area.is_some()) {
+        if !nodes.is_empty() || !self.dimensions_3d.is_empty() || self.pile_high_water > 0 || !self.project_fields.is_empty() || !self.project_address.is_empty() || !self.annotation_types.is_plain() || self.level_basis != bim_core::LevelBasis::Peil || self.ground_height.is_some() || self.bar_rules != Default::default() || !self.phases.is_empty() || !self.parameters.is_empty() || !self.label_types.is_empty() || self.dimension_styles != Default::default() || self.levels.iter().any(|l| l.area.is_some()) {
             let mut root = json!({"version": 1, "dimensions_3d": self.dimensions_3d.as_slice(), "pile_high_water": self.pile_high_water, "project_fields": self.project_fields, "project_address": self.project_address, "dimension_styles": self.dimension_styles.0.iter().map(DimensionStyle::to_ifcx).collect::<Vec<_>>()});
             if !self.parameters.is_empty() {
                 root["parameters"] = self.parameters_value();
@@ -212,6 +212,9 @@ impl Document {
             }
             if self.level_basis != bim_core::LevelBasis::Peil {
                 root["level_basis"] = self.level_basis.key().into();
+            }
+            if let Some(ground) = self.ground_height {
+                root["ground_height"] = ground.into();
             }
             if self.bar_rules != Default::default() {
                 let r = self.bar_rules;
@@ -262,6 +265,9 @@ impl Document {
         }
         if let Some(basis) = nodes.iter().find_map(|(_, a)| bim_core::LevelBasis::from_key(a.get("o3v::drawings")?.get("level_basis")?.as_str()?)) {
             self.level_basis = basis;
+        }
+        if let Some(ground) = nodes.iter().find_map(|(_, a)| a.get("o3v::drawings")?.get("ground_height")?.as_f64()) {
+            self.ground_height = Some(ground);
         }
         if let Some(rules) = nodes.iter().find_map(|(_, a)| {
             let r = a.get("o3v::drawings")?.get("bar_rules")?;

@@ -748,7 +748,16 @@ pub impl App {
                 }
             }
             Message::ReferenceHeight(text) => self.set_reference_text(text),
-            Message::LevelBasis(basis) => self.document.set_level_basis(basis),
+            Message::GroundHeight(text) => {
+                // what the rooms say of their walls and floors goes by it
+                if self.set_ground_text(text) && self.modeller.shown.is_some() {
+                    self.show_modelled();
+                }
+            }
+            Message::LevelBasis(basis) => {
+                self.document.set_level_basis(basis);
+                self.modeller.touched = true;
+            }
             Message::AddLevel => self.add_level(),
             Message::CancelLevel => self.level_form = None,
             Message::RemoveLevel(path) => return self.on_remove_level(path),

@@ -205,6 +205,8 @@ pub enum Message {
     LevelElevation(String),
     /// The height of the project's zero level above NAP, as typed (empty: not known).
     ReferenceHeight(String),
+    /// Where the ground round the building lies against the zero level, as typed.
+    GroundHeight(String),
     /// Show levels relative to the project zero, to NAP or both.
     LevelBasis(bim_core::LevelBasis),
     /// Add the level of the form.

@@ -719,6 +719,8 @@ pub struct KeptSpaces {
     /// The elements as they were then, and how much wall and opening each has at its sides.
     pub model: bim_core::Model,
     pub sides: Vec<super::spaces::Around>,
+    /// Where the ground lay for those.
+    pub ground: Option<f64>,
     pub word: &'static str,
     pub levels: Vec<(String, String)>,
     pub ready: crate::model::Ready,
@@ -758,6 +760,8 @@ pub struct Step {
     pub project_file: Option<PathBuf>,
     /// The levels of the document: a level moves with what stands on it and reaches up to it.
     pub levels: Arc<Vec<crate::document::Level>>,
+    /// Where its zero level and the ground lie, and how heights are shown.
+    pub heights: crate::document::Heights,
     /// The project's library: a type is taken back with the elements that followed it, and a
     /// change of the library alone is a step too. `None` until the history has looked at it.
     pub library: Option<Arc<bim_library::Library>>,

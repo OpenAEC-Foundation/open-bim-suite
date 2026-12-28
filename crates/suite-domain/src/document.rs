@@ -93,6 +93,9 @@ pub struct Document {
     /// Where the project's zero level (peil) lies above NAP, in metres; `None` while the project
     /// does not say.
     reference_height: Option<f64>,
+    /// Where the ground round the building lies against the zero level, in metres; `None` while
+    /// the project does not say.
+    ground_height: Option<f64>,
     /// How a level and a level mark show their height.
     level_basis: bim_core::LevelBasis,
     /// What the reinforcement of the project is detailed with: the concrete of an element that

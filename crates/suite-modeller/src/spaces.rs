@@ -603,15 +603,16 @@ pub impl App {
     /// How much wall and opening each space has at its sides, as it was while nothing that closes
     /// a room in is another.
     fn sides_of_spaces(&self) -> Vec<Around> {
-        let kept = self.modeller.kept.spaces.as_ref().filter(|kept| kept.of == *self.closed_in() && kept.free == self.modeller.closed_in.borrow().free && !around::changed(&self.modeller.model, &kept.model));
-        kept.map_or_else(|| around::around(&self.modeller.model, &self.spaces()), |kept| kept.sides.clone())
+        let kept = self.modeller.kept.spaces.as_ref().filter(|kept| kept.of == *self.closed_in() && kept.free == self.modeller.closed_in.borrow().free && kept.ground == self.document.ground_height() && !around::changed(&self.modeller.model, &kept.model));
+        kept.map_or_else(|| around::around(&self.modeller.model, &self.spaces(), self.document.ground_height()), |kept| kept.sides.clone())
     }
 
     /// The rooms as another program takes them: how large each is, and what closes it in. Each wall
     /// at its sides is there with what is behind it (the room, or nothing: outside), its area without
     /// its openings, the area of those, and the resistance to heat of its layers where the library
     /// says how all of them conduct; its ceiling and its floor the same, part by part, with how steep
-    /// each lies (degrees).
+    /// each lies (degrees). Where the project says how high the ground is, each says how much of it
+    /// lies against that.
     fn rooms_said(&self) -> serde_json::Value {
         let round = |v: f64| (v * 1000.0).round() / 1000.0;
         let resistance = |id: bim_core::ElementId| {
@@ -622,6 +623,7 @@ pub impl App {
         let level = |path: &Option<String>| path.as_deref().and_then(|l| self.document.level(l)).map(|l| l.name.clone());
         let id = |k: usize| SPACE_IDS + k as u64;
         let spaces = self.spaces();
+        let ground = self.document.ground_height();
         spaces
             .iter()
             .zip(self.sides_of_spaces())
@@ -630,11 +632,12 @@ pub impl App {
                 let walls: Vec<serde_json::Value> = around
                     .walls
                     .iter()
-                    .map(|w| serde_json::json!({ "element": w.wall.0, "beyond": w.beyond.map(id), "wall": round(w.sides.wall), "openings": round(w.sides.openings), "resistance": resistance(w.wall) }))
+                    .map(|w| serde_json::json!({ "element": w.wall.0, "beyond": w.beyond.map(id), "wall": round(w.sides.wall), "openings": round(w.sides.openings), "ground": ground.map(|_| round(w.ground)), "resistance": resistance(w.wall) }))
                     .collect();
                 let lids = |over: bool| -> Vec<serde_json::Value> {
+                    let grounded = |lid: &around::Lid| around::on_ground(s, ground).map(|on| if on && !over && lid.beyond.is_none() { round(lid.area) } else { 0.0 });
                     let said = |lid: around::Lid| serde_json::json!({
-                        "element": lid.element.map(|e| e.0), "beyond": lid.beyond.map(id), "area": round(lid.area), "slope": round(lid.slope.to_degrees()), "resistance": lid.element.and_then(resistance),
+                        "element": lid.element.map(|e| e.0), "beyond": lid.beyond.map(id), "area": round(lid.area), "slope": round(lid.slope.to_degrees()), "ground": grounded(&lid), "resistance": lid.element.and_then(resistance),
                     });
                     around::lids(&self.modeller.model, &spaces, k, over).into_iter().map(said).collect()
                 };

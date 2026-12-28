@@ -247,6 +247,8 @@ pub struct App {
     pub level_form: Option<LevelForm>,
     /// The height of the project zero above NAP as it is being typed, while it is.
     pub reference_draft: Option<String>,
+    /// The height of the ground as it is typed, until another project is opened.
+    pub ground_draft: Option<String>,
     /// The floor plan whose tab shows (its path); `None`: the 3D view.
     pub active_plan: Option<String>,
     /// Floor plans open in a document tab, in tab order, each with its own camera and section.
@@ -722,6 +724,7 @@ impl Default for App {
             document: Document::default(),
             level_form: None,
             reference_draft: None,
+            ground_draft: None,
             active_plan: None,
             open_plans: Vec::new(),
             views_picker: None,

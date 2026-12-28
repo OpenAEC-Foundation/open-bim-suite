@@ -97,6 +97,16 @@ pub struct WallSide {
     /// The space behind it, by its place in the list; none where there is none (outside).
     pub beyond: Option<usize>,
     pub sides: Sides,
+    /// How much of that, its openings with it, lies under the ground (square metres).
+    pub ground: f64,
+}
+
+/// What of a space lies against the ground, where the project says how high that is.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Grounded {
+    pub sides: Sides,
+    /// Of its floor (square metres).
+    pub floor: f64,
 }
 
 /// What closes a space in: to the other spaces, and to what is none.
@@ -104,6 +114,9 @@ pub struct WallSide {
 pub struct Around {
     pub inner: Sides,
     pub outer: Sides,
+    /// What lies against the ground, which is then not in what is to no space; none where the
+    /// project does not say where the ground is.
+    pub ground: Option<Grounded>,
     /// The same per wall that stands at its sides.
     pub walls: Vec<WallSide>,
     /// Of its ceiling and of its floor (square metres): to the spaces over and under it, and to

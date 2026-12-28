@@ -4518,6 +4518,7 @@
     "Joins the selected members with all they meet, and walls, floors and roofs with all they stand into": "Seçili çubukları karşılaştıkları her şeyle, duvarları, döşemeleri ve çatıları içine girdikleri her şeyle birleştirir",
     "Letterhead": "Antetli kâğıt",
     "Remove letterhead": "Antetli kâğıdı kaldır",
-    "The pages of a report are printed on the letterhead of the office.": "Bir raporun sayfaları büronun antetli kâğıdına basılır."
+    "The pages of a report are printed on the letterhead of the office.": "Bir raporun sayfaları büronun antetli kâğıdına basılır.",
+    "Ground against zero level (m)": "Sıfır kotuna göre zemin (m)"
   }
 }

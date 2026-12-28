@@ -4518,6 +4518,7 @@
     "Joins the selected members with all they meet, and walls, floors and roofs with all they stand into": "Verbindet die gewählten Stäbe mit allem, was sie treffen, und Wände, Decken und Dächer mit allem, in das sie hineinragen",
     "Letterhead": "Briefpapier",
     "Remove letterhead": "Briefpapier entfernen",
-    "The pages of a report are printed on the letterhead of the office.": "Die Seiten eines Berichts werden auf das Briefpapier des Büros gedruckt."
+    "The pages of a report are printed on the letterhead of the office.": "Die Seiten eines Berichts werden auf das Briefpapier des Büros gedruckt.",
+    "Ground against zero level (m)": "Gelände gegenüber Nullniveau (m)"
   }
 }

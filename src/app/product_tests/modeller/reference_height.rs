@@ -59,6 +59,16 @@ fn the_levels_and_the_level_marks_show_their_height_against_nap_and_it_is_kept_i
     assert_eq!(back.document.view_notes(&section).unwrap()[0].text, "+2.700 = NAP +3.950");
     assert!(shows(&back, "+3.000 = NAP +4.250 m"));
 
+    // a height typed is taken back as one step, with what the level mark says
+    for typed in ["2", "2,", "2,5"] {
+        send(&mut back, Message::ReferenceHeight(typed.into()));
+    }
+    assert_eq!(back.document.view_notes(&section).unwrap()[0].text, "+2.700 = NAP +5.200");
+    back.undo_step();
+    assert_eq!(back.document.reference_height(), Some(1.25));
+    assert_eq!(back.document.view_notes(&section).unwrap()[0].text, "+2.700 = NAP +3.950");
+    assert!(shows(&back, "+3.000 = NAP +4.250 m"));
+
     // emptied, the project says no height: levels are shown against the zero again
     send(&mut back, Message::ReferenceHeight(String::new()));
     assert_eq!(back.document.reference_height(), None);

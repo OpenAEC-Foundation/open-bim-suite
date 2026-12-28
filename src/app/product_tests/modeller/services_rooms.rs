@@ -299,6 +299,42 @@ fn a_room_says_how_much_of_its_ceiling_and_floor_lies_against_other_rooms() {
 }
 
 #[test]
+fn what_of_a_room_lies_against_the_ground_is_told_apart_from_the_outside() {
+    let mut app = room();
+    app.settle_modelled();
+    let (round, high) = (2.0 * (5.8 + 3.8), 2.6);
+    let area = |v: f64| Some(format!("{v:.2} m²"));
+    let all = area(round * high);
+    let floor = area(5.8 * 3.8);
+    assert_eq!((told(&app, "Walls to outside"), told(&app, "Floor to the ground or outside"), told(&app, "Floor to the ground")), (all.clone(), floor.clone(), None));
+    assert!(app.rooms_said()[0]["walls"][0]["ground"].is_null() && app.rooms_said()[0]["floor"][0]["ground"].is_null());
+    // the ground a metre over the zero: so much of the walls lies in it, and the floor on it
+    for typed in ["1", "1,", "1,0"] {
+        let _ = app.update(Message::GroundHeight(typed.into()));
+    }
+    assert_eq!(app.document.ground_height(), Some(1.0));
+    assert_eq!((told(&app, "Walls to outside"), told(&app, "Walls to the ground")), (area(round * (high - 1.0)), area(round)));
+    assert_eq!((told(&app, "Floor to the ground"), told(&app, "Floor to outside"), told(&app, "Floor to the ground or outside")), (floor.clone(), None, None));
+    let rooms = app.rooms_said();
+    let sunk: f64 = rooms[0]["walls"].as_array().unwrap().iter().map(|w| w["ground"].as_f64().unwrap()).sum();
+    assert!((sunk - round).abs() < 1e-6, "{rooms}");
+    assert_eq!((&rooms[0]["floor"][0]["ground"], &rooms[0]["ceiling"][0]["ground"]), (&rooms[0]["floor"][0]["area"], &serde_json::json!(0.0)));
+    // it is in the file
+    let bytes = crate::export::to_bytes(app.model.as_ref().unwrap(), &app.document_now(), "ground.ifcx").unwrap();
+    let loaded = crate::loaders::load_with(&crate::loaders::Source::Bytes { name: "ground.ifcx".into(), data: std::sync::Arc::new(bytes) }, &Default::default()).unwrap();
+    assert_eq!(crate::document::Document::from_model(&loaded).ground_height(), Some(1.0));
+    // typed in one go it is one step, and what the room says goes back with it
+    app.undo_step();
+    assert_eq!((app.document.ground_height(), told(&app, "Walls to outside"), told(&app, "Walls to the ground")), (None, all, None));
+    assert!(!app.can_undo());
+    app.redo_step();
+    assert_eq!((app.document.ground_height(), told(&app, "Walls to the ground")), (Some(1.0), area(round)));
+    // far under the floor: the air goes under it
+    let _ = app.update(Message::GroundHeight("-0,8".into()));
+    assert_eq!((told(&app, "Floor to the ground"), told(&app, "Floor to outside"), told(&app, "Walls to the ground")), (None, floor, None));
+}
+
+#[test]
 fn what_a_room_of_a_dwelling_is_for_says_the_air_it_needs() {
     let mut app = room();
     app.keep_model_history();

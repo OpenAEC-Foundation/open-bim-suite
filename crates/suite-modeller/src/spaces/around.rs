@@ -4,7 +4,7 @@
 //! start of what a calculation of the heat loss asks (see `docs/architecture/services-calculations.md`).
 
 use super::{bound, inside, Bound, Space, STRAIGHT};
-use crate::app::kinds::modeller::spaces::{Around, Sides, WallSide};
+use crate::app::kinds::modeller::spaces::{Around, Grounded, Sides, WallSide};
 use bim_core::silhouette::covered;
 use bim_core::{Model, Shape};
 use glam::DVec2;
@@ -18,6 +18,15 @@ const EVERY: f64 = 0.25;
 
 /// What stands this much higher or lower still belongs to one storey (metres).
 const STOREY: f64 = 1.0;
+
+/// A floor no higher than this over the ground lies on it, a crawl space between them or not;
+/// under a higher one the air goes through (metres).
+const RAISED: f64 = 0.5;
+
+/// Whether the floor of `space` lies on the ground at `ground`, where no space is under it.
+pub(super) fn on_ground(space: &Space, ground: Option<f64>) -> Option<bool> {
+    ground.map(|ground| space.z <= ground + RAISED)
+}
 
 /// A box in plan: its lowest and its highest corner.
 type Extent = (DVec2, DVec2);
@@ -149,8 +158,9 @@ pub(super) fn lids(model: &Model, spaces: &[Space], k: usize, over: bool) -> Vec
     parts.into_iter().map(|(element, beyond, slope, points)| Lid { element, beyond, area: space.area * points as f64 / all as f64 / slope.cos(), slope }).collect()
 }
 
-/// What closes each of `spaces` in at its sides, over its height, and over and under it.
-pub(super) fn around(model: &Model, spaces: &[Space]) -> Vec<Around> {
+/// What closes each of `spaces` in at its sides, over its height, and over and under it, the
+/// ground round the building lying at `ground` where the project says so.
+pub(super) fn around(model: &Model, spaces: &[Space], ground: Option<f64>) -> Vec<Around> {
     if spaces.is_empty() {
         return Vec::new();
     }
@@ -158,9 +168,11 @@ pub(super) fn around(model: &Model, spaces: &[Space]) -> Vec<Around> {
     let boxes: Vec<Extent> = spaces.iter().map(|s| extent(&s.outline)).collect();
     let of = |(space, reach): (&Space, &Extent)| {
         let near: Vec<&Standing> = walls.iter().filter(|w| touch(w.extent, *reach) && w.level == space.level).collect();
-        let mut found = Around::default();
+        let mut found = Around { ground: ground.map(|_| Grounded::default()), ..Around::default() };
         let n = space.outline.len();
         let heights = (space.z, space.z + space.height);
+        // what of that height lies under the ground
+        let sunk = ground.map(|ground| (heights.0, heights.1.min(ground).max(heights.0)));
         for k in 0..n {
             let (p, q) = (space.outline[k], space.outline[(k + 1) % n]);
             let Some(u) = (q - p).try_normalize() else { continue };
@@ -186,21 +198,37 @@ pub(super) fn around(model: &Model, spaces: &[Space]) -> Vec<Around> {
                 let long = (to - from) / pieces as f64;
                 for i in 0..pieces {
                     let (a, b) = (from + long * i as f64, from + long * (i + 1) as f64);
-                    let open: f64 = w.openings.iter().map(|o| shared((a, b), (o[0], o[1])) * shared(heights, (o[2], o[3]))).sum();
+                    let opened = |heights: (f64, f64)| -> f64 { w.openings.iter().map(|o| shared((a, b), (o[0], o[1])) * shared(heights, (o[2], o[3]))).sum() };
+                    let sides = |heights: (f64, f64)| {
+                        let open = opened(heights);
+                        Sides { wall: (long * shared(heights, (w.foot, w.top)) - open).max(0.0), openings: open }
+                    };
+                    let whole = sides(heights);
                     let behind = beyond.iter().find(|(_, s)| inside(&s.outline, past((a + b) / 2.0))).map(|(k, _)| *k);
                     let mine = found.walls.iter().position(|f| f.wall == w.id && f.beyond == behind).unwrap_or_else(|| {
-                        found.walls.push(WallSide { wall: w.id, beyond: behind, sides: Sides::default() });
+                        found.walls.push(WallSide { wall: w.id, beyond: behind, sides: Sides::default(), ground: 0.0 });
                         found.walls.len() - 1
                     });
-                    for side in [if behind.is_some() { &mut found.inner } else { &mut found.outer }, &mut found.walls[mine].sides] {
-                        side.openings += open;
-                        side.wall += (long * high - open).max(0.0);
+                    let under = sunk.filter(|_| behind.is_none()).map(sides).unwrap_or_default();
+                    let add = |side: &mut Sides, more: Sides, sign: f64| {
+                        side.openings += sign * more.openings;
+                        side.wall += sign * more.wall;
+                    };
+                    add(&mut found.walls[mine].sides, whole, 1.0);
+                    found.walls[mine].ground += under.wall + under.openings;
+                    add(if behind.is_some() { &mut found.inner } else { &mut found.outer }, whole, 1.0);
+                    add(&mut found.outer, under, -1.0);
+                    if let Some(grounded) = &mut found.ground {
+                        add(&mut grounded.sides, under, 1.0);
                     }
                 }
             }
         }
         found.over = against(space, *reach, spaces, &boxes, &walls, true);
         found.under = against(space, *reach, spaces, &boxes, &walls, false);
+        if let Some(grounded) = found.ground.as_mut().filter(|_| on_ground(space, ground) == Some(true)) {
+            grounded.floor = std::mem::take(&mut found.under[1]);
+        }
         found
     };
     spaces.iter().zip(&boxes).map(of).collect()
@@ -208,14 +236,18 @@ pub(super) fn around(model: &Model, spaces: &[Space]) -> Vec<Around> {
 
 /// What is told of what closes a space in, by the names it has among the properties.
 pub(super) fn told(around: &Around) -> Vec<(&'static str, String)> {
+    let ground = around.ground.unwrap_or_default();
     [
         ("Walls to outside", around.outer.wall),
         ("Openings to outside", around.outer.openings),
+        ("Walls to the ground", ground.sides.wall),
+        ("Openings to the ground", ground.sides.openings),
         ("Walls to other spaces", around.inner.wall),
         ("Openings to other spaces", around.inner.openings),
         ("Ceiling to outside", around.over[1]),
         ("Ceiling to other spaces", around.over[0]),
-        ("Floor to the ground or outside", around.under[1]),
+        ("Floor to the ground", ground.floor),
+        (if around.ground.is_some() { "Floor to outside" } else { "Floor to the ground or outside" }, around.under[1]),
         ("Floor to other spaces", around.under[0]),
     ]
     .into_iter()

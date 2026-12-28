@@ -42,6 +42,7 @@ impl App {
         self.document = Document::default();
         self.level_form = None;
         self.reference_draft = None;
+        self.ground_draft = None;
         self.cuts.clear();
         self.cut_epoch += 1;
         self.underlays.clear();
@@ -68,6 +69,20 @@ impl App {
             None => {}
         }
         self.reference_draft = Some(text);
+        self.modeller.touched = true;
+    }
+
+    /// The height of the ground against the zero level typed as `text`, taken as the height above
+    /// NAP is. Whether it is another than it was.
+    pub fn set_ground_text(&mut self, text: String) -> bool {
+        let before = self.document.ground_height();
+        let typed = parse_elevation(&text);
+        if typed.is_some() || text.trim().is_empty() {
+            let _ = self.document.set_ground_height(typed);
+        }
+        self.ground_draft = Some(text);
+        self.modeller.touched = true;
+        self.document.ground_height() != before
     }
 
     /// Adds the level of the form; a refusal stays in the form.
