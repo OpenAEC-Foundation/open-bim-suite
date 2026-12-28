@@ -48,6 +48,7 @@ fn rounded(lo: [f64; 2], hi: [f64; 2], radius: f64) -> Drawing {
     Drawing {
         lines: lines.iter().filter(|l| l[0] != l[1]).map(|l| line(l)).collect(),
         arcs: vec![arc([r, b], radius, 270.0, 0.0), arc([r, t], radius, 0.0, 90.0), arc([l, t], radius, 90.0, 180.0), arc([l, b], radius, 180.0, 270.0)],
+        ..Drawing::default()
     }
 }
 
