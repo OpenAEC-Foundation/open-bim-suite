@@ -498,19 +498,21 @@ pub fn starter() -> Vec<ObjectType> {
     let with = |object: ObjectType, connectors: Vec<TypeConnector>| ObjectType { connectors, ..object };
     // one of another IFC class than its group, or that says what kind it is of its class
     let kind = |object: ObjectType, class: &str, predefined: &str| ObjectType { class: (object.group.ifc().0 != class).then(|| class.to_string()), predefined: Some(predefined.into()), ..object };
+    // drawn on a floor plan by a sign of the suite's own
+    let drawn = |object: ObjectType, sign: &str| ObjectType { plan_component: Some(sign.into()), ..object };
     // the first of a group is the generic one of that group
     vec![
         of(Door, "door", "deur", "door", "Tür", "porte", [0.93, 0.1, 2.315], 0.0),
         of(Window, "window", "raam", "window", "Fenster", "fenêtre", [1.2, 0.1, 1.5], 0.9),
         of(Stair, "stair", "trap", "stair", "Treppe", "escalier", [1.0, 3.6, 2.8], 0.0),
         of(Railing, "railing", "balustrade", "railing", "Geländer", "garde-corps", [2.0, 0.05, 1.0], 0.0),
-        with(of(Sanitary, "toilet", "toilet", "toilet", "WC", "WC", [0.4, 0.55, 0.4], 0.0), vec![pipe(Back, [-0.12, 0.32], Some("cold_water"), 0.015), pipe(Back, [0.0, 0.18], Some("waste"), 0.09)]),
+        with(drawn(of(Sanitary, "toilet", "toilet", "toilet", "WC", "WC", [0.4, 0.55, 0.4], 0.0), crate::signs::TOILET), vec![pipe(Back, [-0.12, 0.32], Some("cold_water"), 0.015), pipe(Back, [0.0, 0.18], Some("waste"), 0.09)]),
         with(
-            kind(of(Sanitary, "basin", "wastafel", "basin", "Waschbecken", "lavabo", [0.6, 0.45, 0.2], 0.7), "IfcSanitaryTerminal", "WASHHANDBASIN"),
+            drawn(kind(of(Sanitary, "basin", "wastafel", "basin", "Waschbecken", "lavabo", [0.6, 0.45, 0.2], 0.7), "IfcSanitaryTerminal", "WASHHANDBASIN"), crate::signs::BASIN),
             vec![pipe(Back, [0.08, 0.14], Some("cold_water"), 0.015), pipe(Back, [-0.08, 0.14], Some("hot_water"), 0.015), pipe(Back, [0.0, 0.05], Some("waste"), 0.04)],
         ),
         with(
-            kind(of(Sanitary, "shower", "douche", "shower", "Dusche", "douche", [0.9, 0.9, 2.1], 0.0), "IfcSanitaryTerminal", "SHOWER"),
+            drawn(kind(of(Sanitary, "shower", "douche", "shower", "Dusche", "douche", [0.9, 0.9, 2.1], 0.0), "IfcSanitaryTerminal", "SHOWER"), crate::signs::SHOWER),
             vec![pipe(Back, [0.075, 1.1], Some("cold_water"), 0.015), pipe(Back, [-0.075, 1.1], Some("hot_water"), 0.015), pipe(Bottom, [0.0, 0.0], Some("waste"), 0.05)],
         ),
         of(Kitchen, "kitchen-unit", "keukenkast", "kitchen unit", "Küchenschrank", "meuble de cuisine", [0.6, 0.6, 0.9], 0.0),

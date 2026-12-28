@@ -125,9 +125,10 @@ fn drawings() -> &'static (std::collections::HashMap<String, Drawing>, usize) {
     })
 }
 
-/// The drawing of the component `id`, where it is compiled in.
+/// The drawing of the component `id`, where it is compiled in, or of the suite's own sign of that
+/// id.
 pub fn drawing(id: &str) -> Option<&'static Drawing> {
-    drawings().0.get(id)
+    drawings().0.get(id).or_else(|| crate::signs::drawing(id))
 }
 
 /// How many components have a drawing compiled in, and how many were left out as too large.
@@ -246,9 +247,9 @@ pub fn items() -> impl Iterator<Item = Item<'static>> {
     series().iter().flat_map(|series| series.components.iter().map(move |component| Item { series, component }))
 }
 
-/// The component with `id`.
+/// The component with `id`, or the suite's own sign with it.
 pub fn item(id: &str) -> Option<Item<'static>> {
-    items().find(|item| item.component.id == id)
+    items().chain(crate::signs::items()).find(|item| item.component.id == id)
 }
 
 /// How many components of Ocondat's index are not taken, by who made them: their terms are
@@ -295,8 +296,11 @@ impl Item<'_> {
         self.series.layer()
     }
 
-    /// Where its drawing is in Ocondat.
+    /// Where its drawing is in Ocondat; a sign of the suite's own says so.
     pub fn source(&self) -> String {
+        if self.series.name == crate::signs::NAME {
+            return self.series.name.clone();
+        }
         format!("{ROOT}/{}/{}", self.series.name, self.component.dxf)
     }
 

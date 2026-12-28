@@ -15,15 +15,15 @@ use openaec_ui::Language;
 /// How many components the list shows at once: with more, a word more is typed.
 const SHOWN: usize = 40;
 
-/// The components with a drawing that have every word of `typed` in their name, their id or their
-/// series.
+/// The components with a drawing, the suite's own signs first, that have every word of `typed` in
+/// their name, their id or their series.
 pub fn found(typed: &str, l: Language) -> Vec<Item<'static>> {
     let words: Vec<String> = typed.split_whitespace().map(str::to_lowercase).collect();
     let has = |c: &Item<'static>| {
         let said = format!("{} {} {} {}", c.component.name, c.component.id, c.series.names.nl, c.series.title(lang(l))).to_lowercase();
         words.iter().all(|w| said.contains(w))
     };
-    component::items().filter(|c| component::drawing(&c.component.id).is_some()).filter(has).collect()
+    bim_library::signs::items().chain(component::items()).filter(|c| component::drawing(&c.component.id).is_some()).filter(has).collect()
 }
 
 impl App {

@@ -61,6 +61,7 @@ pub mod schema;
 pub mod search;
 pub mod service;
 pub mod sets;
+pub mod signs;
 pub mod standard;
 pub mod steps;
 pub mod system;
