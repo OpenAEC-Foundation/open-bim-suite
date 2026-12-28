@@ -4386,6 +4386,16 @@
     "Stop using": "Non usare più",
     "New projects start with": "I nuovi progetti iniziano con",
     "None chosen. Choose the company's folder with its brand.yaml.": "Nessuno scelto. Scegli la cartella dell'azienda con il suo brand.yaml.",
-    "Crop region visible": "Regione di ritaglio visibile"
+    "Crop region visible": "Regione di ritaglio visibile",
+    "Someone else changed this file meanwhile: open it again or save it under another name": "Nel frattempo qualcun altro ha modificato questo file: riaprilo o salvalo con un altro nome",
+    "The environment refused this": "L'ambiente ha rifiutato l'operazione",
+    "This environment does not allow exporting": "Questo ambiente non consente di esportare",
+    "This environment does not allow saving": "Questo ambiente non consente di salvare",
+    "This environment does not store files of this kind": "Questo ambiente non conserva file di questo tipo",
+    "This file is no longer there": "Questo file non c'è più",
+    "This file is read only": "Questo file è di sola lettura",
+    "This file is read only and this environment allows no copy": "Questo file è di sola lettura e questo ambiente non consente copie",
+    "This file is too large for this environment": "Questo file è troppo grande per questo ambiente",
+    "You are not allowed to save here": "Non hai il permesso di salvare qui"
   }
 }

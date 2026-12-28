@@ -4386,6 +4386,16 @@
     "Stop using": "Kullanmayı bırak",
     "New projects start with": "Yeni projeler şununla başlar",
     "None chosen. Choose the company's folder with its brand.yaml.": "Seçilmedi. Şirketin brand.yaml dosyasının bulunduğu klasörü seçin.",
-    "Crop region visible": "Kırpma bölgesi görünür"
+    "Crop region visible": "Kırpma bölgesi görünür",
+    "Someone else changed this file meanwhile: open it again or save it under another name": "Bu arada başka biri bu dosyayı değiştirdi: yeniden açın veya başka bir adla kaydedin",
+    "The environment refused this": "Ortam bunu reddetti",
+    "This environment does not allow exporting": "Bu ortam dışa aktarmaya izin vermiyor",
+    "This environment does not allow saving": "Bu ortam kaydetmeye izin vermiyor",
+    "This environment does not store files of this kind": "Bu ortam bu tür dosyaları saklamıyor",
+    "This file is no longer there": "Bu dosya artık yok",
+    "This file is read only": "Bu dosya salt okunur",
+    "This file is read only and this environment allows no copy": "Bu dosya salt okunur ve bu ortam kopyaya izin vermiyor",
+    "This file is too large for this environment": "Bu dosya bu ortam için çok büyük",
+    "You are not allowed to save here": "Buraya kaydetme izniniz yok"
   }
 }

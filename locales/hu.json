@@ -4386,6 +4386,16 @@
     "Stop using": "Használat megszüntetése",
     "New projects start with": "Az új projektek ezzel kezdődnek",
     "None chosen. Choose the company's folder with its brand.yaml.": "Nincs kiválasztva. Válassza ki a cég mappáját a brand.yaml fájllal.",
-    "Crop region visible": "Vágási tartomány látható"
+    "Crop region visible": "Vágási tartomány látható",
+    "Someone else changed this file meanwhile: open it again or save it under another name": "Időközben valaki más módosította ezt a fájlt: nyissa meg újra, vagy mentse más néven",
+    "The environment refused this": "A környezet ezt elutasította",
+    "This environment does not allow exporting": "Ez a környezet nem engedélyezi az exportálást",
+    "This environment does not allow saving": "Ez a környezet nem engedélyezi a mentést",
+    "This environment does not store files of this kind": "Ez a környezet nem tárol ilyen típusú fájlokat",
+    "This file is no longer there": "Ez a fájl már nincs meg",
+    "This file is read only": "Ez a fájl csak olvasható",
+    "This file is read only and this environment allows no copy": "Ez a fájl csak olvasható, és ez a környezet nem engedélyez másolatot",
+    "This file is too large for this environment": "Ez a fájl túl nagy ehhez a környezethez",
+    "You are not allowed to save here": "Itt nincs jogosultsága menteni"
   }
 }

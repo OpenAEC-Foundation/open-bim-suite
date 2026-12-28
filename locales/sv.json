@@ -4386,6 +4386,16 @@
     "Stop using": "Sluta använda",
     "New projects start with": "Nya projekt börjar med",
     "None chosen. Choose the company's folder with its brand.yaml.": "Ingen vald. Välj företagets mapp med dess brand.yaml.",
-    "Crop region visible": "Beskärningsområde synligt"
+    "Crop region visible": "Beskärningsområde synligt",
+    "Someone else changed this file meanwhile: open it again or save it under another name": "Någon annan har ändrat filen under tiden: öppna den igen eller spara den under ett annat namn",
+    "The environment refused this": "Miljön nekade detta",
+    "This environment does not allow exporting": "Den här miljön tillåter inte export",
+    "This environment does not allow saving": "Den här miljön tillåter inte att spara",
+    "This environment does not store files of this kind": "Den här miljön lagrar inte filer av det här slaget",
+    "This file is no longer there": "Filen finns inte längre",
+    "This file is read only": "Filen är skrivskyddad",
+    "This file is read only and this environment allows no copy": "Filen är skrivskyddad och den här miljön tillåter ingen kopia",
+    "This file is too large for this environment": "Filen är för stor för den här miljön",
+    "You are not allowed to save here": "Du har inte behörighet att spara här"
   }
 }
