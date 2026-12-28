@@ -214,7 +214,7 @@ pub impl App {
         let without = self.selected_modelled().iter().filter_map(|id| self.modeller.model.get(*id)).filter(|e| chosen(self, e) == Some(None)).count();
         self.retype_each(|app, s| chosen(app, s.element()?).flatten());
         if without > 0 {
-            let l = self.language();
+            let l = self.language;
             self.status = crate::app::Status::Loaded(format!("{}: {without}", l.text("Geen type in de bibliotheek kan dit aan", "No type of the library can carry this")));
         }
     }
