@@ -55,8 +55,16 @@ mod tests {
 
     #[test]
     fn the_connectors_of_every_object_in_the_library_are_right() {
-        for object in bim_library::object::starter() {
+        use crate::element::PointRole;
+        let objects = bim_library::object::starter();
+        for object in &objects {
             assert_eq!(faults(object.size, &object.connectors), Vec::new(), "{}", object.id);
+        }
+        // every kind of appliance is there, by its class, with the runs that go to it
+        for role in PointRole::APPLIANCES.into_iter().filter(|role| !matches!(role, PointRole::Boiler | PointRole::HeatPump)) {
+            let fits = |o: &&bim_library::object::ObjectType| o.ifc().0 == role.class() && role.predefined().is_none_or(|p| o.ifc().2 == p);
+            let object = objects.iter().find(fits).unwrap_or_else(|| panic!("{role:?}"));
+            assert!(!object.connectors.is_empty(), "{}", object.id);
         }
     }
 

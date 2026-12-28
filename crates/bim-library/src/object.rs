@@ -457,31 +457,68 @@ pub fn node(object: &ObjectType) -> Value {
     node
 }
 
-/// The object types a library starts with: one generic object of each group at LOD 200, to
-/// reserve a place with. The catalogues of specific objects are library files of their own.
+/// The object types a library starts with, at LOD 200, to reserve a place with: a generic object
+/// of each group, and one of each kind of appliance a duct, a pipe or a cable goes to, with its
+/// connectors. The catalogues of specific objects are library files of their own.
 pub fn starter() -> Vec<ObjectType> {
     use ObjectGroup::*;
+    use Side::*;
     let of = |group: ObjectGroup, key: &str, nl: &str, en: &str, de: &str, fr: &str, size: [f64; 3], base: f64| ObjectType { base, ..ObjectType::new(&format!("object.{key}"), group, Names::new(nl, en, de, fr), size) };
+    // where runs connect: the side, the place on it, the service (none: that of the object) and the diameter
+    let pipe = |side: Side, at: [f64; 2], service: Option<&str>, size: f64| TypeConnector { side, at, role: crate::LinearRole::Pipe, service: service.map(String::from), size };
+    let duct = |side: Side, at: [f64; 2], service: Option<&str>, size: f64| TypeConnector { role: crate::LinearRole::Duct, ..pipe(side, at, service, size) };
+    let cable = |side: Side, at: [f64; 2], service: Option<&str>| TypeConnector { role: crate::LinearRole::CableTray, ..pipe(side, at, service, 0.02) };
+    // what stands in a run: it goes on at both ends, half way up
+    let in_run = |run: &dyn Fn(Side, [f64; 2], Option<&str>, f64) -> TypeConnector, height: f64, size: f64| vec![run(Left, [0.0, height / 2.0], None, size), run(Right, [0.0, height / 2.0], None, size)];
+    let with = |object: ObjectType, connectors: Vec<TypeConnector>| ObjectType { connectors, ..object };
+    // one of another IFC class than its group, or that says what kind it is of its class
+    let kind = |object: ObjectType, class: &str, predefined: &str| ObjectType { class: (object.group.ifc().0 != class).then(|| class.to_string()), predefined: Some(predefined.into()), ..object };
+    // the first of a group is the generic one of that group
     vec![
         of(Door, "door", "deur", "door", "Tür", "porte", [0.93, 0.1, 2.315], 0.0),
         of(Window, "window", "raam", "window", "Fenster", "fenêtre", [1.2, 0.1, 1.5], 0.9),
         of(Stair, "stair", "trap", "stair", "Treppe", "escalier", [1.0, 3.6, 2.8], 0.0),
         of(Railing, "railing", "balustrade", "railing", "Geländer", "garde-corps", [2.0, 0.05, 1.0], 0.0),
-        of(Sanitary, "toilet", "toilet", "toilet", "WC", "WC", [0.4, 0.55, 0.4], 0.0),
+        with(of(Sanitary, "toilet", "toilet", "toilet", "WC", "WC", [0.4, 0.55, 0.4], 0.0), vec![pipe(Back, [-0.12, 0.32], Some("cold_water"), 0.015), pipe(Back, [0.0, 0.18], Some("waste"), 0.09)]),
+        with(
+            kind(of(Sanitary, "basin", "wastafel", "basin", "Waschbecken", "lavabo", [0.6, 0.45, 0.2], 0.7), "IfcSanitaryTerminal", "WASHHANDBASIN"),
+            vec![pipe(Back, [0.08, 0.14], Some("cold_water"), 0.015), pipe(Back, [-0.08, 0.14], Some("hot_water"), 0.015), pipe(Back, [0.0, 0.05], Some("waste"), 0.04)],
+        ),
+        with(
+            kind(of(Sanitary, "shower", "douche", "shower", "Dusche", "douche", [0.9, 0.9, 2.1], 0.0), "IfcSanitaryTerminal", "SHOWER"),
+            vec![pipe(Back, [0.075, 1.1], Some("cold_water"), 0.015), pipe(Back, [-0.075, 1.1], Some("hot_water"), 0.015), pipe(Bottom, [0.0, 0.0], Some("waste"), 0.05)],
+        ),
         of(Kitchen, "kitchen-unit", "keukenkast", "kitchen unit", "Küchenschrank", "meuble de cuisine", [0.6, 0.6, 0.9], 0.0),
         of(Furniture, "table", "tafel", "table", "Tisch", "table", [1.6, 0.9, 0.75], 0.0),
         of(Appliance, "appliance", "apparaat", "appliance", "Gerät", "appareil", [0.6, 0.6, 0.85], 0.0),
-        of(HeatEmitter, "radiator", "radiator", "radiator", "Heizkörper", "radiateur", [1.0, 0.1, 0.6], 0.15),
+        with(of(HeatEmitter, "radiator", "radiator", "radiator", "Heizkörper", "radiateur", [1.0, 0.1, 0.6], 0.15), vec![pipe(Left, [0.0, 0.06], Some("heating_supply"), 0.015), pipe(Right, [0.0, 0.06], Some("heating_return"), 0.015)]),
+        // (without connectors: a boiler has gas and a flue, a heat pump neither, and each has its own)
         of(HeatSource, "heat-source", "opwekker", "heat source", "Wärmeerzeuger", "générateur de chaleur", [0.6, 0.6, 1.8], 0.0),
-        of(VentilationUnit, "ventilation-unit", "ventilatie-unit", "ventilation unit", "Lüftungsgerät", "centrale de ventilation", [0.75, 0.55, 0.85], 0.0),
-        of(AirTerminal, "air-terminal", "ventiel", "air terminal", "Luftdurchlass", "bouche d'air", [0.15, 0.15, 0.05], 2.55),
-        of(WaterFitting, "tap", "kraan", "tap", "Armatur", "robinet", [0.15, 0.2, 0.2], 0.9),
-        of(Drain, "floor-gully", "vloerput", "floor gully", "Bodenablauf", "siphon de sol", [0.15, 0.15, 0.1], 0.0),
-        of(ElectricalEquipment, "distribution-board", "groepenkast", "distribution board", "Verteiler", "tableau électrique", [0.4, 0.15, 0.6], 1.2),
-        of(Outlet, "socket", "wandcontactdoos", "socket", "Steckdose", "prise", [0.08, 0.04, 0.08], 0.3),
-        of(Luminaire, "luminaire", "armatuur", "luminaire", "Leuchte", "luminaire", [0.6, 0.6, 0.08], 2.52),
+        with(kind(of(HeatSource, "pump", "pomp", "pump", "Pumpe", "pompe", [0.18, 0.15, 0.18], 1.0), "IfcPump", "CIRCULATOR"), in_run(&pipe, 0.18, 0.028)),
+        with(
+            kind(of(HeatSource, "water-tank", "boilervat", "water tank", "Warmwasserspeicher", "ballon d'eau chaude", [0.6, 0.6, 1.5], 0.0), "IfcTank", "STORAGE"),
+            vec![pipe(Right, [0.0, 0.15], Some("cold_water"), 0.022), pipe(Top, [0.0, 0.0], Some("hot_water"), 0.022)],
+        ),
+        with(
+            of(VentilationUnit, "ventilation-unit", "ventilatie-unit", "ventilation unit", "Lüftungsgerät", "centrale de ventilation", [0.75, 0.55, 0.85], 0.0),
+            vec![duct(Top, [-0.2, 0.0], Some("return_air"), 0.16), duct(Top, [0.0, 0.0], Some("exhaust_air"), 0.16), duct(Top, [0.2, 0.0], Some("supply_air"), 0.16)],
+        ),
+        with(kind(of(VentilationUnit, "fan", "ventilator", "fan", "Ventilator", "ventilateur", [0.6, 0.6, 0.3], 2.5), "IfcFan", "CENTRIFUGALRADIAL"), in_run(&duct, 0.3, 0.25)),
+        with(kind(of(VentilationUnit, "silencer", "geluiddemper", "silencer", "Schalldämpfer", "silencieux", [0.9, 0.35, 0.35], 2.5), "IfcDuctSilencer", "ROUND"), in_run(&duct, 0.35, 0.25)),
+        with(kind(of(VentilationUnit, "damper", "regelklep", "damper", "Drosselklappe", "registre", [0.2, 0.25, 0.25], 2.5), "IfcDamper", "BALANCINGDAMPER"), in_run(&duct, 0.25, 0.2)),
+        with(kind(of(VentilationUnit, "fire-damper", "brandklep", "fire damper", "Brandschutzklappe", "clapet coupe-feu", [0.3, 0.3, 0.3], 2.5), "IfcDamper", "FIREDAMPER"), in_run(&duct, 0.3, 0.2)),
+        with(of(AirTerminal, "air-terminal", "ventiel", "air terminal", "Luftdurchlass", "bouche d'air", [0.15, 0.15, 0.05], 2.55), vec![duct(Top, [0.0, 0.0], None, 0.125)]),
+        with(of(WaterFitting, "tap", "kraan", "tap", "Armatur", "robinet", [0.15, 0.2, 0.2], 0.9), vec![pipe(Back, [0.05, 0.1], Some("cold_water"), 0.015), pipe(Back, [-0.05, 0.1], Some("hot_water"), 0.015)]),
+        with(kind(of(WaterFitting, "stop-valve", "afsluiter", "stop valve", "Absperrventil", "vanne d'arrêt", [0.1, 0.1, 0.15], 1.0), "IfcValve", "ISOLATING"), in_run(&pipe, 0.15, 0.022)),
+        with(kind(of(WaterFitting, "water-meter", "watermeter", "water meter", "Wasserzähler", "compteur d'eau", [0.15, 0.1, 0.12], 1.0), "IfcFlowMeter", "WATERMETER"), in_run(&pipe, 0.12, 0.022)),
+        with(of(Drain, "floor-gully", "vloerput", "floor gully", "Bodenablauf", "siphon de sol", [0.15, 0.15, 0.1], 0.0), vec![pipe(Bottom, [0.0, 0.0], Some("waste"), 0.05)]),
+        with(of(ElectricalEquipment, "distribution-board", "groepenkast", "distribution board", "Verteiler", "tableau électrique", [0.4, 0.15, 0.6], 1.2), vec![cable(Top, [0.0, 0.0], Some("power"))]),
+        with(of(Outlet, "socket", "wandcontactdoos", "socket", "Steckdose", "prise", [0.08, 0.04, 0.08], 0.3), vec![cable(Back, [0.0, 0.04], None)]),
+        with(kind(of(Outlet, "switch", "schakelaar", "switch", "Schalter", "interrupteur", [0.08, 0.04, 0.08], 1.05), "IfcSwitchingDevice", "TOGGLESWITCH"), vec![cable(Back, [0.0, 0.04], Some("power"))]),
+        with(of(Luminaire, "luminaire", "armatuur", "luminaire", "Leuchte", "luminaire", [0.6, 0.6, 0.08], 2.52), vec![cable(Top, [0.0, 0.0], Some("power"))]),
         of(SolarPanel, "solar-panel", "zonnepaneel", "solar panel", "Solarmodul", "panneau solaire", [1.1, 1.75, 0.035], 0.0),
         of(FireSafety, "smoke-detector", "rookmelder", "smoke detector", "Rauchmelder", "détecteur de fumée", [0.1, 0.1, 0.05], 2.55),
+        with(kind(of(FireSafety, "sprinkler", "sprinkler", "sprinkler", "Sprinkler", "sprinkler", [0.06, 0.06, 0.06], 2.54), "IfcFireSuppressionTerminal", "SPRINKLER"), vec![pipe(Top, [0.0, 0.0], Some("fire_water"), 0.025)]),
         of(Security, "camera", "camera", "camera", "Kamera", "caméra", [0.1, 0.15, 0.1], 2.4),
         of(Lift, "lift", "lift", "lift", "Aufzug", "ascenseur", [1.6, 1.8, 2.3], 0.0),
     ]
@@ -495,16 +532,19 @@ mod tests {
     #[test]
     fn every_group_has_a_trade_a_class_a_code_and_a_generic_object() {
         let objects = starter();
-        assert_eq!(objects.len(), ObjectGroup::ALL.len());
         let ids: HashSet<&str> = objects.iter().map(|o| o.id.as_str()).collect();
         assert_eq!(ids.len(), objects.len());
         for group in ObjectGroup::ALL {
             let (class, type_class, predefined) = group.ifc();
             assert!(class.starts_with("Ifc") && type_class == format!("{class}Type") && !predefined.is_empty(), "{group:?}");
             assert!(crate::nlsfb::valid(group.code()) && !group.name(Lang::Nl).is_empty() && !group.name(Lang::De).is_empty(), "{group:?}");
+            // the first one is the generic one: it says no class of its own
             let generic = objects.iter().find(|o| o.group == group).unwrap_or_else(|| panic!("{group:?}"));
-            generic.check().unwrap_or_else(|e| panic!("{}: {e}", generic.id));
-            assert_eq!(generic.lod, Lod::L200, "{}", generic.id);
+            assert!(generic.class.is_none(), "{}", generic.id);
+        }
+        for object in &objects {
+            object.check().unwrap_or_else(|e| panic!("{}: {e}", object.id));
+            assert_eq!(object.lod, Lod::L200, "{}", object.id);
         }
         // every trade has groups; doors and windows cut openings
         for trade in Trade::ALL {
