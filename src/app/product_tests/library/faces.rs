@@ -6,9 +6,8 @@ use bim_core::{ElementId, PointDef, PointRole, Shape};
 use bim_library::detail::Detail;
 use bim_library::object::Face;
 use crate::app::ext::*;
-use crate::app::kinds::library::ObjectMessage;
+use suite_library::objects::*;
 use glam::DVec3;
-use suite_library::objects::ObjectsExt;
 
 /// A toilet of 0.4 × 0.55 × 0.4 m on the floor at (3, 2), its front to the south.
 fn toilet(mirrored: bool) -> (App, ElementId, String) {

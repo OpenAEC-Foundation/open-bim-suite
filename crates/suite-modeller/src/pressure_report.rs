@@ -4,7 +4,6 @@
 //! figure is known of is named, and nothing is filled in for it.
 
 use crate::app::{App, Message};
-use crate::ext::modeller::*;
 use bim_core::flow::loss::{Routes, Step};
 use bim_core::{Element, Shape};
 use iced::Task;

@@ -4561,6 +4561,13 @@
     "Together (Pa)": "Toplam (Pa)",
     "Without figures, and so not counted": "Verisi yok, bu yüzden sayılmadı",
     "at least ": "en az ",
-    "not known": "bilinmiyor"
+    "not known": "bilinmiyor",
+    "Cut length": "Kesim boyu",
+    "Cutting list": "Kesim listesi",
+    "Cutting list of the services": "Tesisat kesim listesi",
+    "Makes a schedule of the pieces that ducts, pipes, cable trays and conduits are cut of: the length between the fittings, whole stock lengths and the rest.": "Kanalların, boruların, kablo tavalarının ve elektrik borularının kesildiği parçaların listesini oluşturur: bağlantı parçaları arasındaki boy, tam stok boyları ve artan parça.",
+    "Rest length": "Artan parça",
+    "Stock length (mm)": "Stok boyu (mm)",
+    "Whole lengths": "Tam boylar"
   }
 }

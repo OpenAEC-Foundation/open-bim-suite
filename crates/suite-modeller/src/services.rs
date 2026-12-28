@@ -591,8 +591,8 @@ pub impl App {
             Some(before) => model.differing(before).into_iter().any(|(now, was)| now.into_iter().chain(was).any(of_services)),
             None => true,
         };
-        // (how rough a run is inside is said by its type)
-        let retyped = !changed && !self.modeller.flows.is_empty() && self.modeller.kept.library.as_ref() != Some(&self.library);
+        // (how rough a run is inside, and the length it is sold in, are said by its type)
+        let retyped = !changed && !self.modeller.systems.is_empty() && self.modeller.kept.library.as_ref() != Some(&self.library);
         if changed {
             self.modeller.systems = model.service_systems();
             self.modeller.flows = model.flows();
@@ -876,6 +876,9 @@ pub impl App {
                     .push(crate::element_props::field_row(p, l.text("Hoogste wrijving [Pa/m]", "Highest friction [Pa/m]"), self.element_field_text(e, ElementField::FrictionLimit), ElementField::FrictionLimit))
                     .push(a11y::named(button(text(make).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::SizeRuns), a11y::Role::Button, make));
             }
+        }
+        if let Some(pieces) = self.pieces_of(e) {
+            rows = rows.push(prop_row(p, l.text("Zaaglengte", "Cut length").to_string(), pieces.text()));
         }
         rows = self.route_rows(e, rows, p, l);
         if let (true, Shape::Linear(run)) = (e.linear_kind().is_some_and(bim_core::LinearKind::is_service), e.shape_in_project(&model.grid)) {

@@ -4561,6 +4561,13 @@
     "Together (Pa)": "Tillsammans (Pa)",
     "Without figures, and so not counted": "Utan uppgifter och därför inte medräknat",
     "at least ": "minst ",
-    "not known": "okänt"
+    "not known": "okänt",
+    "Cut length": "Kaplängd",
+    "Cutting list": "Kaplista",
+    "Cutting list of the services": "Kaplista för installationer",
+    "Makes a schedule of the pieces that ducts, pipes, cable trays and conduits are cut of: the length between the fittings, whole stock lengths and the rest.": "Skapar en förteckning över de bitar som kanaler, rör, kabelrännor och elrör kapas av: längden mellan rördelarna, hela handelslängder och resten.",
+    "Rest length": "Restbit",
+    "Stock length (mm)": "Handelslängd (mm)",
+    "Whole lengths": "Hela längder"
   }
 }

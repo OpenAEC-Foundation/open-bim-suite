@@ -79,6 +79,7 @@ impl Library {
             (say(lang, "Materiaal", "Material").to_string(), self.made_name(&t.material, lang)),
         ];
         rows.extend(t.standard.iter().map(|standard| (say(lang, "Norm", "Standard").to_string(), standard.clone())));
+        rows.extend(t.length.map(|long| (say(lang, "Handelslengte", "Stock length").to_string(), format!("{} mm", millimetres(long, lang)))));
         rows.push(("NL-SfB".to_string(), t.nlsfb()));
         rows.push((say(lang, "Bocht", "Bend").to_string(), fittings.bend.name(lang).to_string()));
         rows.push((say(lang, "Bochtstraal (× de maat)", "Bend radius (× the size)").to_string(), fittings.radius.to_string()));

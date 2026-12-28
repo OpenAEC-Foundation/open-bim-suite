@@ -4561,6 +4561,13 @@
     "Together (Pa)": "Razem (Pa)",
     "Without figures, and so not counted": "Bez danych, dlatego nie wliczono",
     "at least ": "co najmniej ",
-    "not known": "nieznane"
+    "not known": "nieznane",
+    "Cut length": "Długość cięcia",
+    "Cutting list": "Lista cięcia",
+    "Cutting list of the services": "Lista cięcia instalacji",
+    "Makes a schedule of the pieces that ducts, pipes, cable trays and conduits are cut of: the length between the fittings, whole stock lengths and the rest.": "Tworzy zestawienie odcinków, z których tnie się kanały, rury, korytka i rurki kablowe: długość między kształtkami, całe długości handlowe i reszta.",
+    "Rest length": "Reszta",
+    "Stock length (mm)": "Długość handlowa (mm)",
+    "Whole lengths": "Całe długości"
   }
 }

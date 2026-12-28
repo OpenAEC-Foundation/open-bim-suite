@@ -142,6 +142,12 @@ pub impl App {
                 }
             }
         }
+        for e in self.modeller.model.iter() {
+            let pieces = self.pieces_told(e);
+            if !pieces.is_empty() {
+                told.entry(e.id).or_default().extend(pieces);
+            }
+        }
         let l = crate::app::generated_language();
         let faults = self.modeller.model.service_faults().into_iter().map(|(id, fault)| (id, fault_name(fault, l)));
         for (id, name) in faults.chain(self.beyond_types(l)) {

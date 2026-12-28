@@ -234,6 +234,40 @@ fn the_pressure_lost_is_listed_per_route_and_per_run() {
 }
 
 #[test]
+fn the_pieces_a_run_is_cut_of_follow_its_fittings_and_its_type() {
+    let (mut app, n) = net();
+    let metres = |app: &App, id: ElementId, key: &str| told(app, id, key).unwrap_or_else(|| panic!("{key}")).strip_suffix(" m").expect("metres").parse::<f64>().unwrap();
+    // the branch runs 2 m from the middle of the main duct: the tee takes its part of it
+    let long = metres(&app, n.branch, "Cut length");
+    assert!(long > 1.5 && long < 1.9, "{long}");
+    assert_eq!(told(&app, n.branch, "Whole lengths").as_deref(), Some("1"));
+    assert!((metres(&app, n.branch, "Rest length") - (long - 1.5)).abs() < 0.0011);
+    // sold in other lengths, it is cut otherwise
+    let series = app.modeller.model.get(n.branch).unwrap().service_type.clone().unwrap();
+    app.library.service_types.iter_mut().find(|t| t.id == series).unwrap().length = Some(0.5);
+    app.show_modelled();
+    assert_eq!(told(&app, n.branch, "Whole lengths").as_deref(), Some("3"));
+    app.library.service_types.iter_mut().find(|t| t.id == series).unwrap().length = None;
+    app.show_modelled();
+    assert_eq!((told(&app, n.branch, "Whole lengths"), metres(&app, n.branch, "Cut length")), (None, long));
+    // all pieces are in the list, taken back as one step
+    let before = app.schedules.len();
+    let _ = app.update(Message::CuttingList);
+    let table = app.schedules.last().expect("it is there");
+    let said = told(&app, n.branch, "Cut length");
+    assert!(table.rows.iter().any(|r| r.cells.contains(&said)), "{:?}", table.rows);
+    assert_eq!(app.schedules.len(), before + 1);
+    let _ = app.update(Message::Undo);
+    assert_eq!(app.schedules.len(), before, "one step");
+    // a hose is cut of no stiff pieces
+    let mut hose = app.modeller.model.get(n.branch).unwrap().clone();
+    hose.laid = bim_core::Laid::Flexible;
+    app.modeller.model.replace(hose).unwrap();
+    app.show_modelled();
+    assert_eq!(told(&app, n.branch, "Cut length"), None);
+}
+
+#[test]
 fn what_is_not_right_in_the_services_is_listed_and_goes_when_it_is_mended() {
     let (mut app, n) = net();
     let before = app.schedules.len();

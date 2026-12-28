@@ -198,6 +198,21 @@ impl Model {
         Some(self.curve_of(e, &member).map_or(straight, |curve| curve.length()))
     }
 
+    /// How long the piece between the fittings of run `id` is, along its middle: what is cut for a
+    /// stiff run. None for what is no linear element, and for a run whose fittings leave nothing.
+    pub fn cut_length(&self, id: ElementId) -> Option<f64> {
+        let e = self.get(id)?;
+        let Shape::Linear(l) = &e.shape else { return None };
+        if e.laid_as() == Laid::Flexible {
+            return self.run_length(id);
+        }
+        let member = Member::of(l).ok()?;
+        let far = |at: DVec3| (at - member.axes.origin).dot(member.axes.z);
+        let cut = self.joined(id, e.tile).ends();
+        let [from, to] = [(0, member.start()), (1, member.end())].map(|(k, end)| cut[k].and_then(|plane| join::along(&member.axes, &plane)).unwrap_or_else(|| far(end)));
+        Some(to - from).filter(|long| *long > 0.0)
+    }
+
     /// The curve of flexible run `e`, whose straight line and profile are those of `member`.
     fn curve_of(&self, e: &Element, member: &Member) -> Option<Curve> {
         let along = member.axes.z;
@@ -300,6 +315,23 @@ mod tests {
         assert!(m.touched_since(&before).unwrap().contains(&hose));
         assert!(m.run_length(hose).unwrap() < long);
         assert_eq!(m.run_length(main), Some(4.0));
+    }
+
+    #[test]
+    fn a_run_is_cut_between_its_fittings() {
+        let mut m = Model::default();
+        let one = duct(&mut m, [0.0, 0.0, 3.0], [4.0, 0.0, 3.0], Laid::Rigid);
+        assert_eq!(m.cut_length(one), Some(4.0));
+        let next = duct(&mut m, [4.0, 0.0, 3.0], [4.0, 3.0, 3.0], Laid::Rigid);
+        assert_eq!(m.update_joins("Join", None).0.len(), 1, "a bend");
+        let area = ProfileDef::Circle { diameter: 0.2 }.profile().unwrap().area();
+        for (id, line) in [(one, 4.0), (next, 3.0)] {
+            let long = m.cut_length(id).unwrap();
+            assert!(long < line - 0.05, "{long}: the bend takes its part");
+            let body: f64 = m.evaluate(id).unwrap().iter().map(|p| p.solid.volume()).sum();
+            assert!((body / (area * long) - 1.0).abs() < 0.02, "{body} over {long}");
+            assert_eq!(m.run_length(id), Some(line), "its line stays as long");
+        }
     }
 
     #[test]

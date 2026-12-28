@@ -4561,6 +4561,13 @@
     "Together (Pa)": "Insieme (Pa)",
     "Without figures, and so not counted": "Senza dati e quindi non conteggiato",
     "at least ": "almeno ",
-    "not known": "non noto"
+    "not known": "non noto",
+    "Cut length": "Lunghezza di taglio",
+    "Cutting list": "Lista di taglio",
+    "Cutting list of the services": "Lista di taglio degli impianti",
+    "Makes a schedule of the pieces that ducts, pipes, cable trays and conduits are cut of: the length between the fittings, whole stock lengths and the rest.": "Crea un abaco dei pezzi da cui si tagliano canali, tubi, passerelle e tubi portacavi: la lunghezza tra i raccordi, le lunghezze commerciali intere e il resto.",
+    "Rest length": "Resto",
+    "Stock length (mm)": "Lunghezza commerciale (mm)",
+    "Whole lengths": "Lunghezze intere"
   }
 }

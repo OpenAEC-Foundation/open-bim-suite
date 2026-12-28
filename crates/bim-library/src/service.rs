@@ -313,6 +313,9 @@ pub struct ServiceType {
     /// The series it is made in, smallest first.
     pub sizes: Vec<Size>,
     pub fittings: Fittings,
+    /// The length it is sold in (metres), where it is cut from one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub length: Option<f64>,
     /// An NL-SfB code of its own, in place of its carrier's ("53" for a water pipe).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code: Option<String>,
@@ -424,6 +427,9 @@ impl ServiceType {
         }
         if !(self.fittings.radius.is_finite() && (0.0..=10.0).contains(&self.fittings.radius)) {
             return bad("a bend radius of at most ten times the size".into());
+        }
+        if self.length.is_some_and(|long| !(long.is_finite() && (0.1..=100.0).contains(&long))) {
+            return bad("a length it is sold in between 0.1 and 100 m".into());
         }
         if let Some(code) = &self.code {
             if !crate::nlsfb::valid(code) {
@@ -555,6 +561,19 @@ pub fn cover_node(cover: &CoverType, materials: &[Material]) -> Value {
     }})
 }
 
+/// The length a starter type is sold in (metres): a usual one, to be changed to that of the maker.
+/// None for a pipe that comes on a coil.
+fn sold_in(id: &str) -> Option<f64> {
+    Some(match id {
+        "duct.rectangular-galvanised" => 1.5,
+        "pipe.pe-water" => return None,
+        "pipe.copper" | "pipe.multilayer" | "pipe.pe-drain" | "pipe.pvc-sewer" => 5.0,
+        "pipe.steel-threaded" | "pipe.steel-press" | "pipe.stainless-press" => 6.0,
+        "pipe.pvc-drain" | "conduit.pvc" => 4.0,
+        _ => 3.0,
+    })
+}
+
 /// The service types a library starts with: round and rectangular ducts of galvanised sheet,
 /// pipes of copper, steel, PVC, PE and multilayer pipe, cable trays and cable ladders in two
 /// heights and a conduit, each with the series it is commonly made in.
@@ -571,6 +590,7 @@ pub fn starter() -> Vec<ServiceType> {
         standard: Some(standard.to_string()),
         sizes,
         fittings,
+        length: sold_in(id),
         code: code.map(str::to_string),
     };
     let f = Fittings::new;
@@ -941,6 +961,7 @@ mod tests {
             ("round and not as wide as high", &|t: &mut ServiceType| t.sizes[0].height = 0.02),
             ("a name missing", &|t: &mut ServiceType| t.names.de = " ".into()),
             ("a key with a space", &|t: &mut ServiceType| t.id = "office pipe".into()),
+            ("sold in lengths of nothing", &|t: &mut ServiceType| t.length = Some(0.0)),
             ("a bend of a hundred sizes", &|t: &mut ServiceType| t.fittings.radius = 100.0),
         ] {
             assert!(matches!(library.add_service_type(with(change)), Err(LibraryError::BadService(_))), "{why}");

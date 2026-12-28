@@ -1126,6 +1126,8 @@ pub enum Field {
     Wall(usize),
     /// The radius of a bend, in sizes.
     Radius,
+    /// The length it is sold in; nothing typed: none.
+    Length,
     /// The thickness of the picked cover type.
     Cover,
     /// The name of its own of the picked cover type (empty: the rule's again).

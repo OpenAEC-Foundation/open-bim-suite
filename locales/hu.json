@@ -4561,6 +4561,13 @@
     "Together (Pa)": "Összesen (Pa)",
     "Without figures, and so not counted": "Adat nélkül, ezért nem számítottuk bele",
     "at least ": "legalább ",
-    "not known": "nem ismert"
+    "not known": "nem ismert",
+    "Cut length": "Vágási hossz",
+    "Cutting list": "Szabásjegyzék",
+    "Cutting list of the services": "Az épületgépészet szabásjegyzéke",
+    "Makes a schedule of the pieces that ducts, pipes, cable trays and conduits are cut of: the length between the fittings, whole stock lengths and the rest.": "Kimutatást készít azokról a darabokról, amelyekből a légcsatornák, csövek, kábeltálcák és védőcsövek készülnek: az idomok közötti hossz, az egész gyártási hosszak és a maradék.",
+    "Rest length": "Maradék",
+    "Stock length (mm)": "Gyártási hossz (mm)",
+    "Whole lengths": "Egész szálak"
   }
 }

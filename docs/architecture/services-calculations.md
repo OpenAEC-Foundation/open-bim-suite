@@ -42,6 +42,14 @@ without saying so.
 - The schedules list the loss on the way to every terminal and in every run, and the critical way.
   There. A schedule stands on a sheet; the report (a PDF) has the input beside it.
 
+## What is cut
+
+A service type of the library has the length it is sold in, to be changed to that of the maker. A run
+is cut to length between its fittings (`Model::cut_length`) and is so many whole lengths and a rest;
+the cutting list has a row for all pieces of one type, size and length
+(`crates/suite-modeller/src/pieces.rs`). Not yet: what goes into the socket of a fitting, taking more
+than one piece from a length, and splitting a run on the drawing where two lengths meet.
+
 ## Heat loss of a room
 
 | Data | Where it is | State |

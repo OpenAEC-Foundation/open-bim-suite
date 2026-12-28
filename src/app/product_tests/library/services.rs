@@ -69,10 +69,15 @@ fn a_type_is_made_from_an_existing_one_and_its_sizes_and_fittings_changed() {
     app.service_update(ServiceMessage::Bend(BendStyle::Bent));
     app.service_update(ServiceMessage::Joint(Joint::Solder));
     app.service_update(ServiceMessage::Typed(Field::Radius, "3".into()));
+    app.service_update(ServiceMessage::Typed(Field::Length, "3000".into()));
     let made = of(&app, &key);
+    assert_eq!(made.length, Some(3.0));
     assert_eq!((made.name(Lang::En), made.sizes[3].wall, made.sizes[7].clone()), ("Copper tube, hard", 0.0012, Size::round("66.7", 66.7, 1.5)));
     assert_eq!((made.fittings.bend, made.fittings.joint, made.fittings.radius, made.fittings.tee), (BendStyle::Bent, Joint::Solder, 3.0, TeeStyle::Tee));
     assert!(app.service_view.draft.is_none() && app.service_view.refused.is_none());
+    // without a length it is sold in it has none
+    app.service_update(ServiceMessage::Typed(Field::Length, " ".into()));
+    assert_eq!(of(&app, &key).length, None);
     // a height typed on a round type is not taken; a space at an end stays in the field
     app.service_update(ServiceMessage::Typed(Field::Height(0), "20".into()));
     assert_eq!((of(&app, &key).sizes[0].height, app.service_view.draft.clone()), (0.012, Some((Field::Height(0), "20".into()))));

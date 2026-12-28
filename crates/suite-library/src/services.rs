@@ -136,6 +136,11 @@ fn put(service: &mut ServiceType, field: Field, typed: &str) -> bool {
         Field::Height(at) => !round && size(&mut service.sizes, at, &|size, value| size.height = value),
         Field::Wall(at) => size(&mut service.sizes, at, &|size, value| size.wall = value),
         Field::Radius => crate::document::typed_number(typed).map(|value| service.fittings.radius = value).is_some(),
+        Field::Length if typed.trim().is_empty() => {
+            service.length = None;
+            true
+        }
+        Field::Length => metres(typed).map(|value| service.length = Some(value)).is_some(),
         Field::Cover | Field::CoverName => false,
     }
 }
@@ -151,6 +156,7 @@ fn shown(service: &ServiceType, field: Field) -> String {
         Field::Height(at) => of(at, &|size| mm(size.height)),
         Field::Wall(at) => of(at, &|size| mm(size.wall)),
         Field::Radius => format!("{}", service.fittings.radius),
+        Field::Length => service.length.map(mm).unwrap_or_default(),
         Field::Cover | Field::CoverName => String::new(),
     }
 }
@@ -392,6 +398,12 @@ pub impl App {
         }
         pane = pane.push(line("LOD".to_string(), service.lod().number().to_string()));
         pane = pane.push(line("NL-SfB".to_string(), crate::codes::named(library, &service.nlsfb(), lang)));
+        let sold = l.text("Handelslengte (mm)", "Stock length (mm)");
+        if own {
+            pane = pane.push(row![label(sold.to_string()), container(input(Field::Length, sold)).width(Length::FillPortion(3))].spacing(8).align_y(Center));
+        } else if service.length.is_some() {
+            pane = pane.push(line(sold.to_string(), shown(service, Field::Length)));
+        }
         // its fittings: the routing preferences
         let fittings = service.fittings;
         pane = pane.push(text(l.text("Hulpstukken", "Fittings")).size(11).color(p.text_secondary));

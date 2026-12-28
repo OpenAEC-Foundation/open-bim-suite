@@ -320,6 +320,7 @@ pub impl App {
             Message::TypeByFlow => self.type_by_flow(),
             Message::SelectRoute => self.select_route(),
             Message::PressureSchedule(runs) => return self.pressure_schedule(runs),
+            Message::CuttingList => return self.cutting_list(),
             Message::PressureReport => return self.save_pressure_report(),
             Message::CheckServices => return self.check_services(),
             Message::ColourRuns(by) => self.colour_runs(by),
