@@ -4369,6 +4369,11 @@
     "logo": "logótipo",
     "out of the face": "para fora da face",
     "plugin.json is too large.": "plugin.json é demasiado grande.",
-    "up": "para cima"
+    "up": "para cima",
+    "The connector stands in the place of connector": "O conector está no lugar do conector",
+    "The connector stands over the edge of its side.": "O conector ultrapassa a borda do seu lado.",
+    "There is no such service.": "Essa instalação não existe.",
+    "This service does not run in this kind of run.": "Esta instalação não passa neste tipo de conduta.",
+    "a connector is wrong": "um conector está errado"
   }
 }

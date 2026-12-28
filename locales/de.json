@@ -4369,6 +4369,11 @@
     "logo": "Logo",
     "out of the face": "aus der Fläche heraus",
     "plugin.json is too large.": "plugin.json ist zu groß.",
-    "up": "hoch"
+    "up": "hoch",
+    "The connector stands in the place of connector": "Der Anschluss liegt an der Stelle von Anschluss",
+    "The connector stands over the edge of its side.": "Der Anschluss ragt über den Rand seiner Seite.",
+    "There is no such service.": "Diese Anlage gibt es nicht.",
+    "This service does not run in this kind of run.": "Diese Anlage läuft nicht in dieser Art Leitung.",
+    "a connector is wrong": "ein Anschluss ist falsch"
   }
 }

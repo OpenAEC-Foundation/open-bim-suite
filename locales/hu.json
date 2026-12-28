@@ -4369,6 +4369,11 @@
     "logo": "logó",
     "out of the face": "a felületből kifelé",
     "plugin.json is too large.": "A plugin.json túl nagy.",
-    "up": "felfelé"
+    "up": "felfelé",
+    "The connector stands in the place of connector": "A csatlakozó ugyanott van, mint a csatlakozó",
+    "The connector stands over the edge of its side.": "A csatlakozó túlnyúlik az oldala szélén.",
+    "There is no such service.": "Nincs ilyen gépészeti rendszer.",
+    "This service does not run in this kind of run.": "Ez a rendszer nem futhat ilyen fajta vezetékben.",
+    "a connector is wrong": "egy csatlakozó hibás"
   }
 }

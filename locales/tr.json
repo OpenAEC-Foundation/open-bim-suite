@@ -4369,6 +4369,11 @@
     "logo": "logo",
     "out of the face": "yüzeyden dışa",
     "plugin.json is too large.": "plugin.json çok büyük.",
-    "up": "yukarı"
+    "up": "yukarı",
+    "The connector stands in the place of connector": "Bağlantı şu bağlantının yerinde duruyor:",
+    "The connector stands over the edge of its side.": "Bağlantı, bulunduğu yüzün kenarını aşıyor.",
+    "There is no such service.": "Böyle bir tesisat yok.",
+    "This service does not run in this kind of run.": "Bu tesisat bu tür bir hatta geçmez.",
+    "a connector is wrong": "bir bağlantı hatalı"
   }
 }

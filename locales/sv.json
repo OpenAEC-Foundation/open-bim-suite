@@ -4369,6 +4369,11 @@
     "logo": "logotyp",
     "out of the face": "ut från ytan",
     "plugin.json is too large.": "plugin.json är för stor.",
-    "up": "uppåt"
+    "up": "uppåt",
+    "The connector stands in the place of connector": "Anslutningen står på samma plats som anslutning",
+    "The connector stands over the edge of its side.": "Anslutningen går över kanten på sin sida.",
+    "There is no such service.": "Det finns ingen sådan installation.",
+    "This service does not run in this kind of run.": "Den här installationen går inte i denna typ av ledning.",
+    "a connector is wrong": "en anslutning är fel"
   }
 }
