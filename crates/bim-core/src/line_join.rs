@@ -56,7 +56,7 @@
 
 use crate::boolean::{boolean, difference, BooleanOp};
 use crate::element::{ConnectionDef, ConnectionKind, EdgeFinish, Element, ElementId, PartSolid, PlanarDef, PlanarForm, Shape, SystemDef};
-use crate::model::{Kind, Model, JOIN_TOLERANCE};
+use crate::model::{Kind, Model, Part, JOIN_TOLERANCE};
 use crate::profile::Profile;
 use crate::solid::{Axes, Solid};
 use crate::tile::TileKey;
@@ -235,7 +235,7 @@ fn meet(a: &Leaf, b: &Leaf) -> bool {
 /// other they share room with now and no connection joins them to, in the order and of the kind
 /// [`Model::line_join_default`] gives. Two walls make their corner without one.
 pub(crate) fn wanted(model: &Model, ids: &[ElementId]) -> Vec<ConnectionDef> {
-    let mut bodies: std::collections::BTreeMap<ElementId, Vec<PartSolid>> = Default::default();
+    let mut bodies: std::collections::BTreeMap<ElementId, Vec<Part>> = Default::default();
     let mut seen = std::collections::BTreeSet::new();
     let mut found = Vec::new();
     for id in ids {
@@ -260,7 +260,7 @@ pub(crate) fn wanted(model: &Model, ids: &[ElementId]) -> Vec<ConnectionDef> {
 }
 
 /// Whether bodies `a` and `b` have room in common, more than where they only touch.
-fn share(model: &Model, a: &[PartSolid], b: &[PartSolid]) -> bool {
+fn share(model: &Model, a: &[Part], b: &[Part]) -> bool {
     a.iter().any(|x| {
         let (lo, hi) = x.solid.bounds();
         b.iter().any(|y| {
