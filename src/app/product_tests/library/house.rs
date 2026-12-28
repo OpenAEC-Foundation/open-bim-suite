@@ -118,7 +118,7 @@ fn a_whole_house_style_is_chosen_and_the_drawing_frame_apart() {
     let _ = app.update(Message::House(HouseMessage::Keep));
     assert!(!shown(&app, "Back to the house style") && !shown(&app, "Use for every new project"));
     // a new project starts with the style kept last; with none kept, with the suite's own
-    assert_eq!(crate::app::kinds::library::house::first_style(app.house_styles.clone()), app.house);
+    assert_eq!(crate::app::kinds::library::house::first_style(app.house_styles.clone()), app.whole_house());
     assert_eq!(crate::app::kinds::library::house::first_style(Vec::new()).key, "openaec");
     let _ = app.update(Message::House(HouseMessage::Style("openaec".into())));
     let _ = app.update(Message::House(HouseMessage::Style("3bm".into())));
@@ -254,4 +254,79 @@ fn the_house_style_is_kept_with_the_project_and_taken_back() {
     assert_eq!(app.house.company.name, "OpenAEC");
     let _ = app.update(Message::Redo);
     assert_eq!(app.house.company.name, "3BM");
+}
+
+#[test]
+fn the_rows_of_the_title_block_are_set_and_each_change_is_taken_back() {
+    use bim_library::house::Field;
+    let mut app = App::default();
+    app.new_model("Level 0");
+    app.keep_model_history();
+    let rows = app.house.title_block.rows.len();
+    let shown = |app: &App, word: &str| crate::app::test_ui_of(iced::Size::new(340.0, 4000.0), app.house_pane(app.theme.palette(), Language::English)).find(word).is_ok();
+    assert!(shown(&app, "Add a row") && shown(&app, "Row down") && !shown(&app, "Row up"));
+    let _ = app.update(Message::House(HouseMessage::Block(BlockEdit::AddRow)));
+    assert_eq!((app.house.title_block.rows.len(), app.house_view.row), (rows + 1, 1));
+    let _ = app.update(Message::House(HouseMessage::Block(BlockEdit::Field(0, Field::Phase))));
+    let _ = app.update(Message::House(HouseMessage::Block(BlockEdit::AddCell)));
+    let _ = app.update(Message::House(HouseMessage::Typed(Typed::CellShare(1, 1), "2".into(), Lang::En)));
+    let _ = app.update(Message::House(HouseMessage::Typed(Typed::RowHeight(1), "6,5".into(), Lang::En)));
+    let row = &app.house.title_block.rows[1];
+    assert_eq!((row.height, row.cells[0].field, row.cells[1].share), (6.5, Field::Phase, 2.0));
+    // a row the block does not fit the smallest sheet with is refused, and says so
+    let _ = app.update(Message::House(HouseMessage::Typed(Typed::RowHeight(1), "500".into(), Lang::En)));
+    assert!(app.house_view.refused.is_some() && app.house.title_block.rows[1].height == 6.5);
+    // each a step of its own
+    let _ = app.update(Message::Undo);
+    assert_eq!(app.house.title_block.rows[1].height, 8.0);
+    for _ in 0..4 {
+        let _ = app.update(Message::Undo);
+    }
+    assert_eq!(app.house.title_block.rows.len(), rows);
+    // the frame of another office has rows of its own
+    let _ = app.update(Message::House(HouseMessage::Frame("3bm".into())));
+    assert!(!shown(&app, "Add a row"));
+}
+
+#[test]
+fn a_house_style_brings_its_pens_and_its_hatches_to_another_project() {
+    use crate::app::kinds::library::materials::MaterialMessage;
+    let mut app = App::default();
+    app.new_model("Level 0");
+    app.keep_model_history();
+    let offers = |app: &App| crate::app::test_ui_of(iced::Size::new(340.0, 4000.0), app.house_pane(app.theme.palette(), Language::English)).find("Keep for all projects").is_ok();
+    assert!(!offers(&app));
+    // an office draws with a pen of its own and hatches by a standard of its own
+    app.standard.pens[0].width = 0.13;
+    let _ = app.update(Message::Material(MaterialMessage::AddStandard));
+    let key = app.library.hatch_standard().unwrap().key.clone();
+    let _ = app.update(Message::House(HouseMessage::HatchStandard(Some(key.clone()))));
+    assert!(offers(&app), "the pens are the house style's too");
+    let _ = app.update(Message::House(HouseMessage::Keep));
+    assert!(!offers(&app));
+    // the next project starts so, and a file brings them to a project of another office
+    app.new_model("Ground");
+    let has = |app: &App| (app.standard.pens[0].width, app.library.hatch_standard().unwrap().key.clone(), app.house.hatch_standard.clone());
+    assert_eq!(has(&app), (0.13, key.clone(), Some(key.clone())));
+    let bytes = house_bytes(&app.whole_house(), "Office.ifcx");
+    let mut other = App::default();
+    other.new_model("Level 0");
+    other.keep_model_history();
+    let before = has(&other);
+    let _ = other.update(Message::House(HouseMessage::FileRead(Some(("Office.ifcx".into(), bytes)))));
+    assert_eq!(has(&other), has(&app));
+    assert!(other.house.carried.is_none(), "they are the project's own now");
+    // one step takes all of it back
+    let _ = other.update(Message::Undo);
+    assert_eq!(has(&other), before);
+}
+
+#[test]
+fn the_sample_shows_the_lines_the_texts_a_dimension_and_the_hatches_of_the_style() {
+    let mut app = App::default();
+    app.standard.text_styles[0].names = bim_library::Names::same("Remarks");
+    let _ = app.house_update(HouseMessage::HatchStandard(Some("nen47".into())));
+    let mut pane = crate::app::test_ui_of(iced::Size::new(340.0, 4000.0), app.house_pane(app.theme.palette(), Language::English));
+    let hatches = format!("Hatches · {}", app.library.hatch_standard().unwrap().name(Lang::En));
+    assert!(pane.find("Lines · 1:50").is_ok() && pane.find("Remarks").is_ok() && pane.find("Dimension").is_ok() && pane.find(hatches.as_str()).is_ok());
 }

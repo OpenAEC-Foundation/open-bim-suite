@@ -51,6 +51,8 @@ pub mod drawing_sets;
 pub use drawing_sets::DrawingSetsExt;
 pub mod house;
 pub use house::HouseExt;
+pub mod house_block;
+pub mod house_sample;
 pub mod materials;
 pub use materials::MaterialsExt;
 pub mod prices;

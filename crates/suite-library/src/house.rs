@@ -15,8 +15,10 @@
 
 use crate::app::{App, Message, FONT_BOLD};
 use crate::theme::Palette;
+use crate::house_sample::HouseSampleExt;
 use crate::MaterialsExt;
 use crate::document::Tick;
+use bim_library::house::carried::{Carried, Hatches};
 use bim_library::house::{Colour, DimensionStyle, Field, HouseStyle, SheetFormat, Terminator};
 use bim_library::{Lang, Names};
 use iced::mouse;
@@ -115,6 +117,8 @@ pub fn set(style: &HouseStyle, field: Typed, typed: &str, colour: Option<&str>, 
         Typed::Gap => next.dimensions.gap = size()?,
         Typed::Overshoot => next.dimensions.overshoot = size()?,
         Typed::BlockWidth => next.title_block.width = size()?,
+        Typed::RowHeight(at) => next.title_block.rows.get_mut(at)?.height = size()?,
+        Typed::CellShare(at, cell) => next.title_block.rows.get_mut(at)?.cells.get_mut(cell)?.share = size()?,
     }
     Some(next)
 }
@@ -139,11 +143,18 @@ pub fn house_bytes(style: &HouseStyle, name: &str) -> Vec<u8> {
     serde_json::to_vec(&file).unwrap_or_default()
 }
 
-/// The first house style in the bytes of an IFCX file: one of its own, or that of a project.
+/// The first house style in the bytes of an IFCX file: one of its own, or that of a project,
+/// which then carries the drawing standard and the hatches that project has.
 pub fn house_of(bytes: &[u8]) -> Result<HouseStyle, String> {
     let file: serde_json::Value = serde_json::from_slice(bytes).map_err(|why| why.to_string())?;
     let styles = bim_library::house::read(&file).map_err(|why| why.to_string())?;
-    styles.into_iter().next().ok_or_else(|| "no house style in it".to_string())
+    let mut style = styles.into_iter().next().ok_or_else(|| "no house style in it".to_string())?;
+    if style.carried.is_none() {
+        let drawing = bim_library::drawing::read(&file).ok().and_then(|held| held.into_iter().next());
+        let hatches = style.hatch_standard.as_ref().and_then(|key| Hatches::of(&bim_library::ifcx::read(&file).ok()?, key));
+        style.carried = (drawing.is_some() || hatches.is_some()).then(|| Box::new(Carried { drawing, hatches }));
+    }
+    Ok(style)
 }
 
 /// A name for the file of a house style: the office's, in what a file name may hold.
@@ -228,7 +239,7 @@ pub impl App {
                 );
             }
             HouseMessage::SaveFile => {
-                let (style, name) = (self.house.clone(), file_name(&self.house));
+                let (style, name) = (self.whole_house(), file_name(&self.house));
                 let dialog = crate::app::dialog_titled("IFCX").set_file_name(&name).add_filter("IFCX", &["ifcx"]);
                 return crate::app::ask(
                     dialog,
@@ -243,6 +254,9 @@ pub impl App {
             _ => {}
         }
         let before = self.house.clone();
+        let picked = self.selected_modelled();
+        // (a style taken whole brings pens and hatches, also where it is the same by itself)
+        let whole = matches!(message, HouseMessage::Style(_) | HouseMessage::FileRead(Some(_)));
         self.house_apply(message);
         // what changed in how the style writes dimensions changes on the drawings
         let (was, now) = (&before.dimensions, &self.house.dimensions);
@@ -250,13 +264,14 @@ pub impl App {
             self.document.edit_dimension_style(0, |style| follow_dimensions(was, now, style));
         }
         // the project's file holds its house style: what the model shows is made again
-        if self.house != before && self.modeller.shown.is_some() {
-            let picked = self.selected_modelled();
+        if (whole || self.house != before) && self.modeller.shown.is_some() {
             self.show_modelled();
             // (the one element it was chosen from stays selected)
             if let [one] = picked[..] {
                 self.select_modelled(one);
             }
+        } else if whole {
+            self.show_hatches();
         }
         Task::none()
     }
@@ -278,19 +293,18 @@ pub impl App {
                 if let Some(mut style) = self.offered_styles().into_iter().find(|s| s.key == key) {
                     // (one that names no hatch standard leaves the project's)
                     style.hatch_standard = style.hatch_standard.or_else(|| self.house.hatch_standard.clone());
-                    self.house = style;
+                    self.take_house(style);
                     self.house_view = HouseView { sheet: self.house_view.sheet.take(), ..HouseView::default() };
-                    self.follow_house_hatches();
                 }
             }
             HouseMessage::Frame(key) => {
                 if let Some(style) = self.offered_styles().into_iter().find(|s| s.key == key) {
-                    self.house.frame = (key != self.house.key).then(|| Box::new(bim_library::house::HouseStyle { frame: None, ..style }));
+                    self.house.frame = (key != self.house.key).then(|| Box::new(bim_library::house::HouseStyle { frame: None, ..style.apart().0 }));
                 }
             }
             HouseMessage::Keep => {
                 self.house_styles.retain(|s| s.key != self.house.key);
-                self.house_styles.push(self.house.clone());
+                self.house_styles.push(self.whole_house());
                 self.house_view.refused = crate::app::kinds::library::house::keep_styles(&self.house_styles).err();
             }
             HouseMessage::Sheet(key) => self.house_view.sheet = Some(key),
@@ -327,14 +341,23 @@ pub impl App {
                     self.house_view = HouseView { colour: self.house_view.colour.take(), ..HouseView::default() };
                 }
             }
+            HouseMessage::Block(edit) => {
+                // (a row taken back leaves the last one)
+                let at = self.house_view.row.min(self.house.title_block.rows.len().saturating_sub(1));
+                let Some((block, row)) = crate::house_block::edited(&self.house.title_block, at, edit) else { return };
+                let next = HouseStyle { title_block: block, ..self.house.clone() };
+                (self.house_view.draft, self.house_view.refused) = (None, next.check().err().map(|why| why.to_string()));
+                if self.house_view.refused.is_none() {
+                    (self.house, self.house_view.row) = (next, row);
+                }
+            }
             HouseMessage::FileRead(None) | HouseMessage::FileSaved(None) => {}
             HouseMessage::FileRead(Some((name, bytes))) => match house_of(&bytes) {
                 Ok(mut style) => {
                     // (one that names no hatch standard leaves the project's)
                     style.hatch_standard = style.hatch_standard.or_else(|| self.house.hatch_standard.clone());
-                    self.house = style;
+                    self.take_house(style);
                     self.house_view = HouseView { file: Some(name), ..HouseView::default() };
-                    self.follow_house_hatches();
                 }
                 Err(why) => (self.house_view.file, self.house_view.refused) = (None, Some(why)),
             },
@@ -381,7 +404,8 @@ pub impl App {
     fn adopt_house_impl(&mut self, style: &serde_json::Value) {
         if let Ok(style) = serde_json::from_value::<HouseStyle>(style.clone()) {
             if style.check().is_ok() {
-                self.house = style;
+                // (its standards are in the project's file by themselves)
+                self.house = style.apart().0;
                 self.house_view = HouseView::default();
                 self.follow_house_hatches();
             }
@@ -459,7 +483,7 @@ pub impl App {
             fields = fields.push(row![text(label).size(12).color(p.text_secondary).width(Length::FillPortion(2)), container(a11y::named(pick, Aria::ComboBox, label)).width(Length::FillPortion(3))].spacing(8).align_y(Center));
         }
         let act = |label: &'static str, message: HouseMessage| button(text(label).size(12).color(p.text_secondary)).padding([3, 8]).style(move |_, s| p.row_button(s)).on_press(message);
-        let as_offered = offered.iter().find(|s| s.key == style.key).is_some_and(|s| HouseStyle { hatch_standard: None, ..s.clone() } == HouseStyle { hatch_standard: None, ..style.clone() });
+        let as_offered = offered.iter().find(|s| s.key == style.key).is_some_and(|s| self.as_house(s));
         if !as_offered {
             fields = fields.push(text(l.text("Dit project wijkt af van de huisstijl.", "This project differs from the house style.")).size(11).color(p.text_muted).wrapping(Wrapping::Word));
             fields = fields.push(row![act(l.text("Terug naar de huisstijl", "Back to the house style"), HouseMessage::Style(style.key.clone())), act(l.text("Bewaren voor alle projecten", "Keep for all projects"), HouseMessage::Keep)].spacing(4).wrap());
@@ -527,6 +551,7 @@ pub impl App {
         }
         fields = fields.push(logo.push(Space::new().width(Fill)));
         fields = fields.push(typed(Typed::BlockWidth, mm(style.title_block.width), l.text("Breedte (mm)", "Width (mm)")));
+        fields = fields.push(crate::house_block::fields(style, view, p, l, &typed));
         // the sheet format the sample shows
         if let Some(sheet) = self.sample_sheet() {
             fields = fields.push(caption(l.text("Bladformaat (mm)", "Sheet format (mm)")));
@@ -562,7 +587,7 @@ pub impl App {
             }
             None => Space::new().into(),
         };
-        let pane = column![text(style.company.name.clone()).size(14).font(FONT_BOLD).color(p.text).wrapping(Wrapping::Word), sample, Element::from(fields.push(refused)).map(Message::House)].spacing(8);
+        let pane = column![text(style.company.name.clone()).size(14).font(FONT_BOLD).color(p.text).wrapping(Wrapping::Word), sample, self.house_sample(p, l), Element::from(fields.push(refused)).map(Message::House)].spacing(8);
         container(pane).padding(8).into()
     }
 }

@@ -1280,7 +1280,7 @@ pub enum Flag {
 }
 
 pub mod house {
-use bim_library::house::{HouseStyle, Terminator};
+use bim_library::house::{Field, HouseStyle, Terminator};
 use bim_library::Lang;
 
 /// Which colour is set, which sheet format the sample shows, what is being typed that was not
@@ -1289,6 +1289,8 @@ use bim_library::Lang;
 pub struct HouseView {
     pub colour: Option<String>,
     pub sheet: Option<String>,
+    /// The row of the title block its fields show, counted from the top.
+    pub row: usize,
     pub draft: Option<(Typed, String)>,
     pub refused: Option<String>,
     /// What the last `brand.yaml` did: how many things were taken from one, or where one was
@@ -1386,6 +1388,24 @@ pub enum HouseMessage {
     AddSheet,
     /// Removes the sheet format the sample shows.
     RemoveSheet,
+    /// Something of the rows of the title block.
+    Block(BlockEdit),
+}
+
+/// What is done to the rows of the title block, to the row its fields show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BlockEdit {
+    /// Show this row.
+    Row(usize),
+    /// A row more, under it.
+    AddRow,
+    RemoveRow,
+    /// One place up, or down.
+    MoveRow(bool),
+    /// This cell shows this field.
+    Field(usize, Field),
+    AddCell,
+    RemoveCell(usize),
 }
 
 /// A field of the house style that is typed.
@@ -1412,6 +1432,10 @@ pub enum Typed {
     Gap,
     Overshoot,
     BlockWidth,
+    /// The height of a row of the title block.
+    RowHeight(usize),
+    /// Of a row, how much of its width a cell has.
+    CellShare(usize, usize),
     /// The name of the sheet format the sample shows, and its sizes.
     SheetKey,
     SheetWidth,

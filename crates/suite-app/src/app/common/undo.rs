@@ -587,7 +587,7 @@ impl App {
         }
         if let Some(house) = step.house.as_ref().filter(|house| ***house != self.house) {
             self.house = (**house).clone();
-            self.house_view = crate::app::kinds::library::house::HouseView { sheet: self.house_view.sheet.take(), ..Default::default() };
+            self.house_view = crate::app::kinds::library::house::HouseView { sheet: self.house_view.sheet.take(), row: self.house_view.row, ..Default::default() };
         }
         if setup {
             self.settle_library_editors();

@@ -614,7 +614,7 @@ pub const ANIM_SECONDS: f32 = 0.45;
 impl Default for App {
     fn default() -> Self {
         crate::i18n::install();
-        Self {
+        let mut app = Self {
             theme: ThemeKind::Light,
             model: None,
             models: Vec::new(),
@@ -812,7 +812,7 @@ impl Default for App {
             drawing_set_view: crate::app::kinds::library::drawing_sets::DrawingSetView::default(),
             view_template_view: crate::app::kinds::library::view_templates::ViewTemplateView::default(),
             template_samples: Default::default(),
-            house: crate::app::kinds::library::house::first_style(crate::app::kinds::library::house::kept_styles()),
+            house: bim_library::house::HouseStyle::starter(),
             house_view: crate::app::kinds::library::house::HouseView::default(),
             house_styles: crate::app::kinds::library::house::kept_styles(),
             profile_view: crate::app::kinds::library::profiles::ProfileView::default(),
@@ -861,7 +861,10 @@ impl Default for App {
             picked_row: None,
             structural: Default::default(),
             modeller: Default::default(),
-        }
+        };
+        // the house style kept last on this machine, with its pens and its hatches
+        app.take_house(crate::app::kinds::library::house::first_style(app.house_styles.clone()));
+        app
     }
 }
 
