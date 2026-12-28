@@ -126,6 +126,48 @@ fn what_a_fitting_and_a_terminal_lose_is_typed_and_told_on_the_whole_way() {
 }
 
 #[test]
+fn a_fitting_loses_and_is_ordered_as_its_type_says_until_it_says_so_itself() {
+    use crate::app::kinds::library::connections::{ConnectionMessage, Field};
+    let (mut app, n) = net();
+    let close = |found: f64, by_hand: f64| assert!((found - by_hand).abs() < 0.1, "{found} {by_hand}");
+    // 3.06 Pa in the ducts to the near grille, and 2.4 Pa for each 1 of the factor of the tee
+    close(pascals(&app, n.near, "Route loss"), 5.42);
+    let _ = app.update(Message::Connection(ConnectionMessage::Pick("services.tee.duct".into())));
+    let say = |app: &mut App, field: Field, text: &str| {
+        let _ = app.update(Message::Connection(ConnectionMessage::Typed(field, text.into())));
+    };
+    say(&mut app, Field::LossFactor, "2");
+    say(&mut app, Field::Article, "T-300");
+    assert_eq!(app.modeller.model.get(n.tee).unwrap().fitting, None, "the tee keeps no copy of it");
+    close(pascals(&app, n.near, "Route loss"), 3.06 + 4.8);
+    assert_eq!(told(&app, n.tee, "Article number").as_deref(), Some("T-300"));
+    // what is no factor is not taken
+    say(&mut app, Field::LossFactor, "-1");
+    assert!(app.connection_view.refused.is_some());
+    close(pascals(&app, n.near, "Route loss"), 3.06 + 4.8);
+
+    // what is typed on the tee goes first, and gone it is that of the type again
+    typed(&mut app, &[n.tee], ElementField::LossFactor, "0.5");
+    typed(&mut app, &[n.tee], ElementField::Article, "T-9");
+    close(pascals(&app, n.near, "Route loss"), 3.06 + 1.2);
+    assert_eq!(told(&app, n.tee, "Article number").as_deref(), Some("T-9"));
+    for field in [ElementField::LossFactor, ElementField::Article] {
+        typed(&mut app, &[n.tee], field, "");
+    }
+    close(pascals(&app, n.near, "Route loss"), 3.06 + 4.8);
+    assert_eq!(told(&app, n.tee, "Article number").as_deref(), Some("T-300"));
+
+    // a change of the type is a step to take back, with what follows from it
+    app.keep_model_history();
+    let _ = app.update(Message::Connection(ConnectionMessage::Pick("services.tee.duct".into())));
+    say(&mut app, Field::LossFactor, "");
+    close(pascals(&app, n.near, "Route loss"), 5.42);
+    let _ = app.update(Message::Undo);
+    assert_eq!(app.library.connection_type("services.tee.duct").unwrap().loss_factor, Some(2.0));
+    close(pascals(&app, n.near, "Route loss"), 3.06 + 4.8);
+}
+
+#[test]
 fn the_way_that_loses_most_is_selected_and_the_runs_show_their_speed() {
     let (mut app, n) = net();
     let selected = |app: &App| app.selected_modelled().into_iter().collect::<BTreeSet<_>>();

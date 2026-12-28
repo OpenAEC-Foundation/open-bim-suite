@@ -254,6 +254,11 @@ impl Recipe {
         self.meeting().is_some_and(Meeting::is_fitting)
     }
 
+    /// Whether something flows through it, so that it has a loss factor: a fitting, but no cap.
+    pub fn loses(&self) -> bool {
+        self.is_fitting() && !matches!(self, Recipe::Cap { .. })
+    }
+
     /// How its elements meet, where that is a butt, a mitre or a fitting; none for the others.
     pub fn meeting(&self) -> Option<Meeting> {
         match self {
@@ -505,11 +510,18 @@ pub struct ConnectionType {
     /// analysis then. It comes from a calculation or a test and is typed; nothing here works it out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stiffness: Option<f64>,
+    /// What a fitting of a service loses, as a factor on the pressure of the flow (ζ), where its
+    /// maker says it. A fitting of this type is counted with it unless it has one of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loss_factor: Option<f64>,
+    /// The number a fitting of a service is ordered by, where its maker has one for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub article: Option<String>,
 }
 
 impl ConnectionType {
     pub fn new(id: &str, family: Family, between: Between, recipe: Recipe) -> Self {
-        Self { id: id.into(), family, between, recipe, steps: Vec::new(), names: None, material: None, code: None, favourite: false, stiffness: None }
+        Self { id: id.into(), family, between, recipe, steps: Vec::new(), names: None, material: None, code: None, favourite: false, stiffness: None, loss_factor: None, article: None }
     }
 
     /// A type made of `steps`, under names of its own.
@@ -570,6 +582,18 @@ impl ConnectionType {
         }
         if self.stiffness.is_some_and(|k| !(k.is_finite() && k > 0.0)) {
             return bad("a stiffness above zero");
+        }
+        if !self.recipe.is_fitting() && (self.loss_factor.is_some() || self.article.is_some()) {
+            return bad("a loss factor and an article number of a fitting of a service only");
+        }
+        if self.loss_factor.is_some() && !self.recipe.loses() {
+            return bad("no loss factor of a cap: nothing flows through it");
+        }
+        if self.loss_factor.is_some_and(|factor| !(factor.is_finite() && factor >= 0.0)) {
+            return bad("a loss factor of zero or more");
+        }
+        if self.article.as_ref().is_some_and(|article| article.trim().is_empty()) {
+            return bad("an article number that is not empty");
         }
         if let Some(code) = &self.code {
             if !crate::nlsfb::valid(code) {
@@ -848,6 +872,40 @@ mod tests {
         let library = crate::Library::starter();
         let file = crate::ifcx::file(&library, "test", "test", "2026-12-03T00:00:00Z");
         assert_eq!(crate::ifcx::read(&file).unwrap().connection_types, library.connection_types);
+    }
+
+    #[test]
+    fn a_fitting_may_have_a_loss_factor_and_an_article_number_and_a_file_without_them_reads() {
+        let mut library = crate::Library::starter();
+        // the catalogue says neither: they are its maker's to say
+        assert!(library.connection_types.iter().all(|t| t.loss_factor.is_none() && t.article.is_none()));
+        let written = |library: &crate::Library| {
+            let file = crate::ifcx::file(library, "test", "test", "2026-12-28T00:00:00Z");
+            let node = file["data"].as_array().unwrap().iter().find(|n| n["path"] == path("services.bend.duct")).unwrap()["attributes"][CONNECTION_TYPE].clone();
+            (node, crate::ifcx::read(&file).unwrap())
+        };
+        // one that says neither is written as before they were there
+        let (plain, read) = written(&library);
+        assert!(plain.get("loss_factor").is_none() && plain.get("article").is_none(), "{plain}");
+        assert_eq!(read.connection_types, library.connection_types);
+        let at = library.connection_types.iter().position(|t| t.id == "services.bend.duct").unwrap();
+        (library.connection_types[at].loss_factor, library.connection_types[at].article) = (Some(0.35), Some("B-300".into()));
+        assert!(library.connection_types[at].check().is_ok());
+        let (said, read) = written(&library);
+        assert_eq!((&said["loss_factor"], &said["article"]), (&json!(0.35), &json!("B-300")));
+        assert_eq!(read.connection_types, library.connection_types);
+        // not of a butt; a cap has a number and no factor; and what is no factor is none
+        let with = |id: &str, factor: Option<f64>, article: Option<&str>| {
+            let t = library.connection_type(id).unwrap().clone();
+            ConnectionType { loss_factor: factor, article: article.map(String::from), ..t }.check()
+        };
+        assert!(with("steel.butt", Some(0.3), None).is_err() && with("steel.butt", None, Some("X")).is_err());
+        assert!(with("services.cap.duct", None, Some("K-300")).is_ok() && with("services.cap.duct", Some(0.3), None).is_err());
+        assert!(with("services.tee.duct", Some(0.0), None).is_ok());
+        for none in [-0.1, f64::NAN, f64::INFINITY] {
+            assert!(with("services.tee.duct", Some(none), None).is_err(), "{none}");
+        }
+        assert!(with("services.tee.duct", None, Some(" ")).is_err());
     }
 
     #[test]

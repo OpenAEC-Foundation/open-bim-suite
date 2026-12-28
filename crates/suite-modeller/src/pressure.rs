@@ -5,7 +5,7 @@
 
 use crate::app::kinds::modeller::element_props::ElementField;
 use crate::app::kinds::modeller::pressure::{RunColour, RunColours};
-use crate::app::{prop_row, App, Message};
+use crate::app::{joined, prop_row, App, Message};
 use crate::ext::modeller::*;
 use crate::theme::Palette;
 use bim_core::flow::loss::{valve_coefficient, FittingData, Route, Routes};
@@ -75,12 +75,18 @@ pub impl App {
         self.library.service_type(e.service_type.as_deref()?)?.roughness()
     }
 
+    /// The type of the library fitting `e` is of: what is not said of the fitting itself, its type
+    /// may say.
+    fn type_of_fitting(&self, e: &Element) -> Option<&bim_library::connection::ConnectionType> {
+        joined::type_of_fitting(&self.library, &self.modeller.model, e)
+    }
+
     /// Works out again what follows from what the runs carry: what is lost on every way, what is
     /// said of it among the properties, and the colours.
     fn follow_flows(&mut self) {
         self.modeller.routes = match self.modeller.flows.is_empty() {
             true => Vec::new(),
-            false => self.modeller.model.pressure_routes(|e| self.roughness_of(e)),
+            false => self.modeller.model.pressure_routes(|e| self.roughness_of(e), |e| self.type_of_fitting(e)?.loss_factor),
         };
         self.modeller.kept.told = self.told_of_flows();
         self.colour_the_runs();
@@ -131,7 +137,19 @@ pub impl App {
             let shown = typed.unwrap_or_else(|| Some(of(&first)).filter(|own| ids.iter().all(|id| of(id) == *own)).unwrap_or_default());
             Some(crate::element_props::field_row(p, label(field, l), shown, field))
         };
-        FIELDS.into_iter().filter_map(row).collect()
+        let mut rows: Vec<Widget<'static, Message>> = FIELDS.into_iter().filter_map(row).collect();
+        // what the type of the one selected says, which counts where its own field is empty
+        let of = match self.selected_modelled()[..] {
+            [id] => self.modeller.model.get(id).and_then(|e| self.type_of_fitting(e)),
+            _ => None,
+        };
+        if let Some(of) = of {
+            let said = [of.loss_factor.map(|v| format!("ζ {v}")), of.article.clone()].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+            if !said.is_empty() {
+                rows.push(prop_row(p, l.text("Volgens het type", "By its type").to_string(), said));
+            }
+        }
+        rows
     }
 
     /// Gives the elements selected what was typed in `field`; nothing typed takes it away.

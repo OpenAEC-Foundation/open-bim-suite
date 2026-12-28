@@ -171,6 +171,16 @@ pub fn type_of_join<'a>(library: &'a Library, model: &Model, c: &ConnectionDef) 
     library.connection_types.iter().find(|t| (connector || t.between != Between::Planars) && t.recipe == does && t.steps == c.steps && t.stiffness == c.stiffness)
 }
 
+/// The type of `library` that fitting `e` of `model` is of (see [`type_of_join`]): it may say what
+/// the fitting loses and the number it is ordered by, where neither is said of the fitting itself.
+/// None for what is no fitting of a service.
+pub fn type_of_fitting<'a>(library: &'a Library, model: &Model, e: &Element) -> Option<&'a ConnectionType> {
+    match &e.shape {
+        Shape::Connection(c) if c.kind.is_fitting() => type_of_join(library, model, c),
+        _ => None,
+    }
+}
+
 /// Join `c` as the recipe of a type makes it, `kind`, `line` and `stiffness`: what the type does
 /// not say (the end a cap is on, how a bend is made, the gap of a line join) stays as the join
 /// has it. None when the recipe is not one for this join: a cut stays a cut, no other join

@@ -144,14 +144,22 @@ fn put(recipe: &mut Recipe, field: Field, typed: &str) -> bool {
     true
 }
 
-/// What is typed as a joint's rotational stiffness (kNm/rad) put in `stiffness`; nothing typed
-/// is not known. False when it is no number.
-fn put_stiffness(stiffness: &mut Option<f64>, typed: &str) -> bool {
+/// What is typed as a figure that may be known (a joint's rotational stiffness in kNm/rad, a
+/// fitting's loss factor) put in `figure`; nothing typed is not known. False when it is no number.
+fn put_known(figure: &mut Option<f64>, typed: &str) -> bool {
     if typed.trim().is_empty() {
-        *stiffness = None;
+        *figure = None;
         return true;
     }
-    crate::document::typed_number(typed).map(|v| *stiffness = Some(v)).is_some()
+    crate::document::typed_number(typed).map(|v| *figure = Some(v)).is_some()
+}
+
+/// What is known of the fitting of a service `connection` is of, beside its sizes: what it loses
+/// and the number it is ordered by, each with its label and what it says now.
+fn of_fitting(connection: &ConnectionType, l: Language) -> Vec<(Field, &'static str, String)> {
+    let factor = connection.recipe.loses().then(|| (Field::LossFactor, l.text("Weerstandsgetal ζ", "Loss factor ζ"), connection.loss_factor.map_or(String::new(), |v| v.to_string())));
+    let article = connection.recipe.is_fitting().then(|| (Field::Article, l.text("Artikelnummer", "Article number"), connection.article.clone().unwrap_or_default()));
+    factor.into_iter().chain(article).collect()
 }
 
 /// The sizes of `recipe` to type into, each with its label and what it shows.
@@ -334,7 +342,12 @@ pub impl App {
                         changed.names = Some(typed.trim()).filter(|name| !name.is_empty()).map(Names::same);
                         true
                     }
-                    Field::Stiffness => put_stiffness(&mut changed.stiffness, &typed),
+                    Field::Stiffness => put_known(&mut changed.stiffness, &typed),
+                    Field::LossFactor => put_known(&mut changed.loss_factor, &typed),
+                    Field::Article => {
+                        changed.article = Some(typed.trim()).filter(|article| !article.is_empty()).map(String::from);
+                        true
+                    }
                     Field::Step(k, of) => changed.steps.get_mut(k).is_some_and(|step| crate::steps::put(step, of, &typed)),
                     _ => put(&mut changed.recipe, field, &typed),
                 };
@@ -345,6 +358,7 @@ pub impl App {
                 if took && checked.is_ok() {
                     let was = &self.library.connection_types[at];
                     let other = (was.recipe, was.stiffness) != (changed.recipe, changed.stiffness) || was.steps != changed.steps;
+                    let said = (was.loss_factor, &was.article) != (changed.loss_factor, &changed.article);
                     if other {
                         // a join that does just what the type did is of it, and follows it too
                         let untold = joined::untold(&self.modeller.model, &self.library);
@@ -355,7 +369,11 @@ pub impl App {
                     if other {
                         self.joins_follow_type(&id);
                     }
-                    self.connection_view.draft = (field == Field::Name && typed.trim() != typed).then_some((field, typed));
+                    // a fitting keeps no copy of these: what is lost and listed is told again
+                    if said && self.modeller.shown.is_some() && !self.type_use(TypeRef::Connection(&id)).elements.is_empty() {
+                        self.show_modelled();
+                    }
+                    self.connection_view.draft = (matches!(field, Field::Name | Field::Article) && typed.trim() != typed).then_some((field, typed));
                 } else {
                     self.connection_view.draft = Some((field, typed));
                 }
@@ -457,7 +475,7 @@ pub impl App {
             // (without a name of its own the field shows the rule's, which follows the sizes)
             let named = (Field::Name, l.text("Naam", "Name"), connection.names.as_ref().map_or(String::new(), |names| names.get(lang).to_string()));
             let by_rule = connection.recipe.name(lang);
-            for (of, label, value) in std::iter::once(named).chain(fields(&connection.recipe, l)).chain(stiffness.filter(|_| connection.recipe != Recipe::Steps)) {
+            for (of, label, value) in std::iter::once(named).chain(fields(&connection.recipe, l)).chain(of_fitting(connection, l)).chain(stiffness.filter(|_| connection.recipe != Recipe::Steps)) {
                 let value = view.draft.as_ref().filter(|(field, _)| *field == of).map_or(value, |(_, typed)| typed.clone());
                 let hint = if of == Field::Name { by_rule.as_str() } else { "" };
                 let input = a11y::named(text_input(hint, &value).on_input(move |typed| ConnectionMessage::Typed(of, typed)).size(12).padding([2, 6]), Aria::TextField, label);
@@ -477,6 +495,9 @@ pub impl App {
                 pane = pane.push(line(l.text(step.names().0, step.names().1).to_string(), crate::steps::said(step, lang)));
             }
             for (label, value) in connection.recipe.sizes(lang) {
+                pane = pane.push(line(label.to_string(), value));
+            }
+            for (_, label, value) in of_fitting(connection, l).into_iter().filter(|(.., value)| !value.is_empty()) {
                 pane = pane.push(line(label.to_string(), value));
             }
             if let Some(k) = connection.stiffness {
@@ -688,6 +709,19 @@ mod tests {
         // every type with a size has a field for it
         let l = Language::English;
         assert_eq!((fields(&bend, l).len(), fields(&base, l).len(), fields(&tee, l).len()), (1, 6, 1));
+    }
+
+    #[test]
+    fn a_fitting_has_fields_for_what_it_loses_and_its_number_and_other_types_have_none() {
+        let library = Library::starter();
+        let of = |id: &str| of_fitting(library.connection_type(id).unwrap(), Language::English).into_iter().map(|(field, _, value)| (field, value)).collect::<Vec<_>>();
+        assert_eq!(of("services.bend.pipe"), [(Field::LossFactor, String::new()), (Field::Article, String::new())]);
+        assert_eq!(of("services.cap.pipe"), [(Field::Article, String::new())], "nothing flows through a cap");
+        assert!(of("steel.fin-plate.m20-3").is_empty() && of("services.penetration").is_empty());
+        let mut factor = None;
+        assert!(put_known(&mut factor, "0,35") && factor == Some(0.35));
+        assert!(!put_known(&mut factor, "much") && factor == Some(0.35));
+        assert!(put_known(&mut factor, " ") && factor.is_none());
     }
 
     #[test]
