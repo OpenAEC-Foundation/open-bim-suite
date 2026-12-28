@@ -3,7 +3,7 @@
 
 use crate::model::Part;
 use crate::solid::{Face, Solid};
-use glam::{DVec2, DVec3};
+use glam::DVec3;
 
 /// The density of steel (kg/m³), and that of aluminium.
 const STEEL: f64 = 7850.0;
@@ -101,6 +101,7 @@ mod tests {
     use super::*;
     use crate::profile::Profile;
     use crate::solid::Axes;
+    use glam::DVec2;
 
     #[test]
     fn a_plate_is_measured_along_its_own_sides_however_it_lies() {

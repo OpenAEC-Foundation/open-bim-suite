@@ -969,5 +969,7 @@ fn the_bolts_in_the_wall_of_a_tube_can_be_set_from_one_side() {
     let table = app.schedules.iter().find(|s| ["Boutenstaat", "Bolt schedule"].contains(&s.name.as_str())).unwrap();
     assert!(["blindbout", "blind bolt"].contains(&table.rows[0].cells[3].as_deref().unwrap()), "{:?}", table.rows[0]);
     let _ = app.update(Message::Undo);
-    assert!(app.modeller.model.bolts(id).iter().all(|b| b.kind == bim_library::bolt::Kind::Through) && warned(&app));
+    assert!(app.modeller.model.bolts(id).iter().all(|b| b.kind == bim_library::bolt::Kind::Through), "one step");
+    app.select_modelled(id);
+    assert!(warned(&app));
 }

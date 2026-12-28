@@ -430,7 +430,7 @@ fn a_connector_of_the_catalogue_is_a_type_of_the_general_library_and_its_sizes_a
     let key = "steel.end-plate.flush";
     let entry = bim_library::joint::entry(key).unwrap();
     let general = suite_library::general();
-    assert_eq!(app.connection_tiles(p, l, general, Family::Steel).len(), 26 + 110);
+    assert_eq!(app.connection_tiles(p, l, general, Family::Steel).len(), 26 + 112);
     app.connection_update(ConnectionMessage::Pick(key.into()));
     {
         let mut pane = crate::app::test_ui_of(iced::Size::new(340.0, 1600.0), app.connection_pane(p, l, general, Shelf::General));
