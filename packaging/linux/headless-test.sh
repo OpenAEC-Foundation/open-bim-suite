@@ -39,6 +39,9 @@ else
 fi
 [[ -x "$program" ]] || { echo "::error::$program is not a program"; exit 1; }
 
+# The app is its command line after --cli, without a window; an AppImage has no other program.
+"$program" --cli commands | grep -qx model.add || { echo "::error::the app is not its command line after --cli"; exit 1; }
+
 # A new user in a session without a desktop: own home and runtime folder, nothing from the runner.
 unset DISPLAY WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS
 export HOME="$work/home" XDG_RUNTIME_DIR="$work/run"

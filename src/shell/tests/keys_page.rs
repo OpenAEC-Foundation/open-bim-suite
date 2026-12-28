@@ -307,7 +307,7 @@ fn the_user_chooses_whether_an_ai_agent_may_use_the_app_and_where() {
     let _ = studio.update(Msg::SettingsPage(SettingsPage::Agents));
     assert!(studio.agents.settings.allow, "until the user says otherwise");
     // the sentence an assistant connects itself with
-    assert!(studio.agents_sentence.ends_with("\" connect") && studio.agents_sentence.contains("suite-cli"), "{}", studio.agents_sentence);
+    assert!(studio.agents_sentence.ends_with(" connect") && studio.agents_sentence.contains("suite-cli"), "{}", studio.agents_sentence);
     let _ = studio.update(Msg::Agents(AgentsMsg::WhenClosed(WhenClosed::Headless)));
     let _ = studio.update(Msg::Agents(AgentsMsg::Folder(true, Some(dir.clone()))));
     let _ = studio.update(Msg::Agents(AgentsMsg::Allow(false)));

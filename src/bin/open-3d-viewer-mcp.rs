@@ -5,9 +5,7 @@
 fn main() {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        // (what this program took before: every tool by its own name is no more)
-        let args: Vec<String> = std::env::args().skip(1).filter(|a| !matches!(a.as_str(), "--prefixed" | "--all-tools")).collect();
-        let what = if args.iter().any(|a| a == "--print-config") { "connect" } else { "mcp" };
-        open_3d_viewer::desktop::cli::main(std::iter::once(what.to_string()).chain(args.into_iter().filter(|a| a != "--print-config" && a != "--list-tools")));
+        use open_3d_viewer::desktop::cli;
+        cli::main(cli::as_before(std::env::args().skip(1)));
     }
 }

@@ -1,0 +1,16 @@
+# A program of its own that uses the BIM kernel of the suite. In your own repository, name the
+# release instead of the folder:
+#   bim-core = { git = "https://github.com/OpenAEC-Foundation/open-bim-suite", tag = "v2026.53.4" }
+[package]
+name = "wall-quantities"
+version = "0.1.0"
+edition = "2021"
+license = "LGPL-3.0-or-later"
+publish = false
+
+[dependencies]
+bim-core = { path = "../../crates/bim-core" }
+glam = "0.30"
+
+# (no part of the workspace of the suite)
+[workspace]

@@ -96,6 +96,9 @@ jobs:
       - name: Tests (examples/plugins)
         run: node --test
         working-directory: examples/plugins/count
+      # A program outside the workspace that uses the kernel (docs/capabilities.md)
+      - name: Tests (examples/kernel)
+        run: cargo test --locked --manifest-path examples/kernel/Cargo.toml --target-dir target/examples
       - name: Web build (wasm32)
         run: |
           cargo check --locked --target wasm32-unknown-unknown --lib --bin open-3d-viewer --bin open-bim-modeller --bin open-bim-validator --bin open-bim-pointcloud

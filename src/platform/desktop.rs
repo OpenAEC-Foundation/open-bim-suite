@@ -293,8 +293,16 @@ pub fn main() {
 pub fn main_as(edition: crate::product::Edition) {
     crate::app::wiring::install();
     #[cfg(feature = "modeller")]
-    if std::env::args_os().nth(1).is_some_and(|a| a == "--cli") {
-        cli::main(std::env::args().skip(2));
+    {
+        // (an argument need not be text: a file can have any name)
+        let all = std::env::args_os().map(|a| a.to_string_lossy().into_owned());
+        if let Some(args) = cli::by_name(all) {
+            cli::main(args);
+        }
+        // `--mcp` is how an AppImage, one file without another program beside it, is registered
+        if openaec_command::cli::asked(std::env::args_os().nth(1).as_deref().and_then(|a| a.to_str())) {
+            cli::main(std::env::args().skip(1));
+        }
     }
     #[cfg(feature = "validator")]
     if let Some(command) = std::env::args_os().nth(1).and_then(|a| a.to_str()?.strip_prefix("--headless-json=" ).map(str::to_owned)) {

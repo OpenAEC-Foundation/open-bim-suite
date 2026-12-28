@@ -1,5 +1,5 @@
 ; Per-user installer of Open BIM Suite; no administrator rights needed.
-; makensis /DNUMBER=2026.44.0 /DSOURCE=<folder with open-3d-viewer.exe and open-3d-viewer-mcp.exe> [/DSIGN=<windows-sign.ps1>] [/DPRODUCT=viewer|modeller|validator|collaborator|platform] installer.nsi
+; makensis /DNUMBER=2026.44.0 /DSOURCE=<folder with open-3d-viewer.exe and suite-cli.exe> [/DSIGN=<windows-sign.ps1>] [/DPRODUCT=viewer|modeller|validator|collaborator|platform] installer.nsi
 ;
 ; With PRODUCT it is the installer of one product: the same program, installed in a folder of its
 ; own beside the suite, whose shortcut starts it on that product. The suite and the platform also
@@ -80,7 +80,9 @@ VIAddVersionKey /LANG=${LANG_ENGLISH} "LegalCopyright" "OpenAEC Foundation"
 Section "Install"
   SetOutPath "$INSTDIR"
   File "${SOURCE}\open-3d-viewer.exe"
-  File "${SOURCE}\open-3d-viewer-mcp.exe"
+  File "${SOURCE}\suite-cli.exe"
+  ; the MCP server under its earlier name is the command line under another name
+  CopyFiles /SILENT "$INSTDIR\suite-cli.exe" "$INSTDIR\open-3d-viewer-mcp.exe"
   File "${SOURCE}\vertex.dll"
   File "icon.ico"
   !ifdef PAGE
@@ -108,6 +110,7 @@ Section "Uninstall"
   Delete "$SMPROGRAMS\${TITLE}.lnk"
   Delete "$INSTDIR\open-3d-viewer.exe"
   Delete "$INSTDIR\open-3d-viewer-mcp.exe"
+  Delete "$INSTDIR\suite-cli.exe"
   Delete "$INSTDIR\vertex.dll"
   Delete "$INSTDIR\icon.ico"
   Delete "$INSTDIR\uninstall.exe"

@@ -3,7 +3,9 @@
 //! MCP server and the API are those every OpenAEC tool has (`openaec/crates/openaec-command`,
 //! `openaec/GIDS.md`); this gives them the list of commands (`remote/commands.rs`) and the suite
 //! without a window (`server.rs`) to carry them out in. The window itself takes the same after
-//! `--cli`.
+//! `--cli`, and when it is started by the name of the command line: the packages for Linux and
+//! macOS have `suite-cli` as a link to the app, the installers for Windows
+//! `open-3d-viewer-mcp.exe` as a copy of `suite-cli.exe`.
 
 use super::server::{self, Line};
 use crate::remote::{choice, commands, mcp};
@@ -27,6 +29,35 @@ const INSIDE: &str = "OPENAEC_SUITE_CLI";
 /// it would start itself once more, without end.
 fn started_by_itself(args: &[String], inside: bool) -> bool {
     inside && args.iter().find(|a| *a != "--cli").is_some_and(|a| a == "connect")
+}
+
+/// What this program was asked on its command line, when it was started by the name of the command
+/// line (`suite-cli`) or of the MCP server from before there was one (`open-3d-viewer-mcp`);
+/// `all` are its arguments with that name first.
+pub fn by_name(all: impl IntoIterator<Item = String>) -> Option<Vec<String>> {
+    let mut all = all.into_iter();
+    let program = all.next()?;
+    match std::path::Path::new(&program).file_stem()?.to_str()? {
+        "suite-cli" => Some(all.collect()),
+        "open-3d-viewer-mcp" => Some(as_before(all)),
+        _ => None,
+    }
+}
+
+/// The arguments `open-3d-viewer-mcp` took, as the command line has them now: an assistant that
+/// was given that program keeps working.
+pub fn as_before(args: impl IntoIterator<Item = String>) -> Vec<String> {
+    // (what it took before: every tool by its own name is no more)
+    let args: Vec<String> = args.into_iter().filter(|a| !matches!(a.as_str(), "--prefixed" | "--all-tools")).collect();
+    let what = if args.iter().any(|a| a == "--print-config") { "connect" } else { "mcp" };
+    std::iter::once(what.to_string()).chain(args.into_iter().filter(|a| a != "--print-config" && a != "--list-tools")).collect()
+}
+
+/// The line with which an assistant connects itself to the suite: the command line beside the
+/// app, or the AppImage itself.
+pub fn connect_line() -> String {
+    let (program, args) = cli::registration(&tool());
+    cli::registration_texts("openaec-suite", &program, &args).0
 }
 
 /// Runs the command line and ends the program with its exit status.
@@ -235,6 +266,20 @@ mod tests {
         assert!(why.contains("outside the folders"), "{why}");
         assert!(std::fs::read(&theirs).unwrap() == before && std::fs::read_dir(&reads).unwrap().count() == 1);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_app_is_its_command_line_when_it_is_started_by_that_name() {
+        let asked = |all: &[&str]| by_name(all.iter().map(|a| a.to_string()));
+        assert_eq!(asked(&["/usr/bin/suite-cli", "run", "--in", "a.ifcx"]).unwrap(), ["run", "--in", "a.ifcx"]);
+        assert_eq!(asked(&["suite-cli"]).unwrap(), Vec::<String>::new());
+        // the server under the name from before, with what it took then
+        assert_eq!(asked(&["/usr/bin/open-3d-viewer-mcp", "--all-tools", "--headless"]).unwrap(), ["mcp", "--headless"]);
+        assert_eq!(asked(&["open-3d-viewer-mcp.exe", "--print-config"]).unwrap(), ["connect"]);
+        // the window, whatever it opens
+        assert_eq!((asked(&["/usr/bin/open-3d-viewer", "suite-cli"]), asked(&["AppRun"]), asked(&[])), (None, None, None));
+        let line = connect_line();
+        assert!(line.contains("suite-cli") && line.ends_with(" connect"), "{line}");
     }
 
     #[test]

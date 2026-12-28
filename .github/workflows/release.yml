@@ -204,6 +204,8 @@ jobs:
           vertex=()
           [[ "$ARCH" == x64 ]] && vertex=(vendor/vertex/libvertex.so)
           cp "$viewer" "$mcp" "${vertex[@]}" LICENSE README.md "$dir/"
+          # the command line: the app, started by that name (src/platform/cli.rs)
+          ln -s open-3d-viewer "$dir/suite-cli"
           tar -C "$stage" -czf "$out/open-3d-viewer_${NUMBER}_linux-${ARCH}.tar.gz" "open-3d-viewer_${NUMBER}_linux-${ARCH}"
           # the suite without a window (docs/headless.md), a download of its own
           dir="$stage/open-bim-headless_${NUMBER}_linux-${ARCH}"
@@ -220,6 +222,7 @@ jobs:
           deb="$stage/deb"
           install -Dm755 "$viewer" "$deb/usr/bin/open-3d-viewer"
           install -Dm755 "$mcp" "$deb/usr/bin/open-3d-viewer-mcp"
+          ln -s open-3d-viewer "$deb/usr/bin/suite-cli"
           [[ ${#vertex[@]} -eq 0 ]] || install -Dm644 "${vertex[0]}" "$deb/usr/lib/open-3d-viewer/libvertex.so"
           install -Dm644 "$desktop" "$deb/usr/share/applications/org.openaec.Open3DViewer.desktop"
           install -Dm644 "$mime" "$deb/usr/share/mime/packages/org.openaec.Open3DViewer.xml"
@@ -296,6 +299,13 @@ jobs:
           packaging/linux/suite-cli-test.sh open-bim-headless_*/suite-cli
       - name: The command line, the MCP server and the API, as every OpenAEC tool has them
         run: python3 openaec/check/check_tool.py open-bim-headless_*/suite-cli --commands-only
+      - name: The command line that comes with the app
+        run: |
+          mkdir unpacked
+          tar -xzf dist/open-3d-viewer_*.tar.gz -C unpacked --strip-components 1
+          dpkg-deb -x dist/open-3d-viewer_*.deb unpacked/deb
+          packaging/linux/suite-cli-test.sh unpacked/suite-cli
+          packaging/linux/suite-cli-test.sh unpacked/deb/usr/bin/suite-cli
       - name: Nothing of an IFCX file is lost by saving it, also when someone else saved it too
         run: packaging/linux/ifcx-test.sh open-bim-headless_*/suite-cli
       - name: The image of the service, as a service runs it
@@ -443,8 +453,13 @@ jobs:
             (Split-Path $setup -Leaf) = $setup
             "installed open-3d-viewer.exe" = "$installed\open-3d-viewer.exe"
             "installed open-3d-viewer-mcp.exe" = "$installed\open-3d-viewer-mcp.exe"
+            "installed suite-cli.exe" = "$installed\suite-cli.exe"
             "installed uninstall.exe" = "$installed\uninstall.exe"
           }
+          # the command line the settings name to an AI assistant, and the MCP server from before
+          if ((& "$installed\suite-cli.exe" commands) -notcontains "model.add") { throw "the installed suite-cli does not know its commands" }
+          $answer = '{"jsonrpc":"2.0","id":1,"method":"ping"}' | & "$installed\open-3d-viewer-mcp.exe"
+          if ("$answer" -notmatch '"result"') { throw "the installed open-3d-viewer-mcp does not answer: $answer" }
           if (-not (Test-Path "$installed\platform\index.html")) { throw "the page of the BIM platform was not installed" }
           foreach ($name in @("viewer", "modeller", "validator", "collaborator", "platform")) {
             $one = "installer\open-bim-$($name)_$($env:NUMBER)_x64-setup.exe"
@@ -466,7 +481,7 @@ jobs:
           Copy-Item "installer\*_$($env:NUMBER)_x64-setup.exe" dist\
           $app = "$env:RUNNER_TEMP\open-3d-viewer_$($env:NUMBER)_windows-x64"
           New-Item -ItemType Directory -Force $app | Out-Null
-          Copy-Item sign\open-3d-viewer.exe, sign\open-3d-viewer-mcp.exe, sign\vertex.dll, LICENSE, README.md $app
+          Copy-Item sign\open-3d-viewer.exe, sign\open-3d-viewer-mcp.exe, sign\suite-cli.exe, sign\vertex.dll, LICENSE, README.md $app
           Compress-Archive -Path $app -DestinationPath "dist\open-3d-viewer_$($env:NUMBER)_windows-x64.zip"
           # the suite without a window (docs/headless.md), a download of its own
           $headless = "$env:RUNNER_TEMP\open-bim-headless_$($env:NUMBER)_windows-x64"
@@ -521,6 +536,9 @@ jobs:
           app="build/Open BIM Suite.app"
           mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
           cp build/open-3d-viewer build/open-3d-viewer-mcp vendor/vertex/libvertex.dylib "$app/Contents/MacOS/"
+          # the command line: the app, started by that name (src/platform/cli.rs)
+          ln -s open-3d-viewer "$app/Contents/MacOS/suite-cli"
+          "$app/Contents/MacOS/suite-cli" commands | grep -qx model.add
           sed "s/@NUMBER@/$NUMBER/g" packaging/macos/Info.plist.in > "$app/Contents/Info.plist"
           cp assets/icons/icon.icns "$app/Contents/Resources/AppIcon.icns"
       - name: Prepare Developer ID signing and notarization

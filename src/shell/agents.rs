@@ -43,8 +43,11 @@ impl Studio {
     /// What an assistant is given to connect itself: the command line of the suite, beside the
     /// app, asked to connect.
     fn connect_sentence(&self) -> String {
-        let program = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.join(format!("suite-cli{}", std::env::consts::EXE_SUFFIX)))).map_or_else(|| "suite-cli".to_string(), |p| p.display().to_string());
-        format!("{} \"{program}\" connect", self.l().text("Koppel jezelf aan Open BIM Suite. Voer dit uit:", "Connect yourself to Open BIM Suite. Run this:"))
+        #[cfg(all(not(target_arch = "wasm32"), feature = "modeller"))]
+        let line = crate::desktop::cli::connect_line();
+        #[cfg(not(all(not(target_arch = "wasm32"), feature = "modeller")))]
+        let line = "suite-cli connect";
+        format!("{} {line}", self.l().text("Koppel jezelf aan Open BIM Suite. Voer dit uit:", "Connect yourself to Open BIM Suite. Run this:"))
     }
 
     pub(super) fn agents_message(&mut self, message: AgentsMsg) -> Task<Msg> {

@@ -18,6 +18,8 @@ and saves them as IFC.
 %install
 install -Dm755 %{_sourcedir}/open-3d-viewer %{buildroot}/usr/bin/open-3d-viewer
 install -Dm755 %{_sourcedir}/open-3d-viewer-mcp %{buildroot}/usr/bin/open-3d-viewer-mcp
+# the command line: the app, started by that name
+ln -s open-3d-viewer %{buildroot}/usr/bin/suite-cli
 %if 0%{?vertex}
 install -Dm644 %{_sourcedir}/libvertex.so %{buildroot}/usr/lib/open-3d-viewer/libvertex.so
 %endif
@@ -29,6 +31,7 @@ install -Dm644 %{_sourcedir}/LICENSE %{buildroot}/usr/share/licenses/open-3d-vie
 %files
 /usr/bin/open-3d-viewer
 /usr/bin/open-3d-viewer-mcp
+/usr/bin/suite-cli
 %if 0%{?vertex}
 /usr/lib/open-3d-viewer/libvertex.so
 %endif

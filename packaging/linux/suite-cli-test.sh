@@ -2,7 +2,8 @@
 # Runs suite-cli ($1) without a screen: makes a model on the command line, takes it up again and
 # writes a drawing of it (docs/headless.md).
 set -euo pipefail
-program=$(realpath "$1")
+# (its own name says what it is: a link to the app is not followed)
+program=$(realpath -s "$1")
 work=$(mktemp -d)
 cd "$work"
 unset DISPLAY WAYLAND_DISPLAY
