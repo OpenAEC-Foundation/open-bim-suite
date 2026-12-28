@@ -4254,6 +4254,9 @@
     "Ramp with landings: click the next turn · Enter or click the last point again: make it": "Rampa ze spocznikami: kliknij następny załom · Enter lub ponownie ostatni punkt: utwórz",
     "Wall sweep: click on the side of a wall · Esc: stop": "Profil ścienny: kliknij bok ściany · Esc: stop",
     "Wall reveal: click on the side of a wall · Esc: stop": "Bruzda ścienna: kliknij bok ściany · Esc: stop",
-    "steeper than 1:12": "bardziej strome niż 1:12"
+    "steeper than 1:12": "bardziej strome niż 1:12",
+    "Crop region": "Obszar przycięcia",
+    "Crops the view to its frame, or shows all of it again; the frame is kept": "Przycina widok do ramki albo znów pokazuje całość; ramka zostaje",
+    "Shows or hides the frame of the crop; drag a grip to move a side": "Pokazuje lub ukrywa ramkę przycięcia; przeciągnij uchwyt, aby przesunąć bok"
   }
 }

@@ -4254,6 +4254,9 @@
     "Ramp with landings: click the next turn · Enter or click the last point again: make it": "Sahanlıklı rampa: sonraki dönüşe tıklayın · Enter veya son noktaya yeniden tıklayın: oluştur",
     "Wall sweep: click on the side of a wall · Esc: stop": "Duvar profili: bir duvarın yanına tıklayın · Esc: dur",
     "Wall reveal: click on the side of a wall · Esc: stop": "Duvar oluğu: bir duvarın yanına tıklayın · Esc: dur",
-    "steeper than 1:12": "1:12'den daha dik"
+    "steeper than 1:12": "1:12'den daha dik",
+    "Crop region": "Kırpma bölgesi",
+    "Crops the view to its frame, or shows all of it again; the frame is kept": "Görünümü çerçevesine kırpar veya yeniden tümünü gösterir; çerçeve korunur",
+    "Shows or hides the frame of the crop; drag a grip to move a side": "Kırpmanın çerçevesini gösterir veya gizler; bir kenarı taşımak için bir tutamacı sürükleyin"
   }
 }

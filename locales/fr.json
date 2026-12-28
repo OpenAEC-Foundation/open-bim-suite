@@ -4254,6 +4254,9 @@
     "Ramp with landings: click the next turn · Enter or click the last point again: make it": "Rampe avec paliers : cliquez le coude suivant · Entrée ou recliquez le dernier point : créer",
     "Wall sweep: click on the side of a wall · Esc: stop": "Profil de mur : cliquez sur le côté d'un mur · Échap : arrêter",
     "Wall reveal: click on the side of a wall · Esc: stop": "Rainure de mur : cliquez sur le côté d'un mur · Échap : arrêter",
-    "steeper than 1:12": "plus raide que 1:12"
+    "steeper than 1:12": "plus raide que 1:12",
+    "Crop region": "Zone de cadrage",
+    "Crops the view to its frame, or shows all of it again; the frame is kept": "Recadre la vue sur son cadre, ou la montre de nouveau en entier ; le cadre est conservé",
+    "Shows or hides the frame of the crop; drag a grip to move a side": "Affiche ou masque le cadre du recadrage ; faites glisser une poignée pour déplacer un côté"
   }
 }

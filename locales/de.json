@@ -4254,6 +4254,9 @@
     "Ramp with landings: click the next turn · Enter or click the last point again: make it": "Rampe mit Podesten: nächsten Knick anklicken · Enter oder letzten Punkt erneut anklicken: erstellen",
     "Wall sweep: click on the side of a wall · Esc: stop": "Wandprofil: auf die Seite einer Wand klicken · Esc: beenden",
     "Wall reveal: click on the side of a wall · Esc: stop": "Wandnut: auf die Seite einer Wand klicken · Esc: beenden",
-    "steeper than 1:12": "steiler als 1:12"
+    "steeper than 1:12": "steiler als 1:12",
+    "Crop region": "Zuschnittrahmen",
+    "Crops the view to its frame, or shows all of it again; the frame is kept": "Schneidet die Ansicht auf ihren Rahmen zu oder zeigt wieder alles; der Rahmen bleibt erhalten",
+    "Shows or hides the frame of the crop; drag a grip to move a side": "Zeigt oder verbirgt den Zuschnittrahmen; einen Griff ziehen, um eine Seite zu versetzen"
   }
 }

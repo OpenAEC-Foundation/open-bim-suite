@@ -4254,6 +4254,9 @@
     "Ramp with landings: click the next turn · Enter or click the last point again: make it": "Ramp med vilplan: klicka på nästa sväng · Enter eller klicka på sista punkten igen: skapa",
     "Wall sweep: click on the side of a wall · Esc: stop": "Väggprofil: klicka på sidan av en vägg · Esc: stoppa",
     "Wall reveal: click on the side of a wall · Esc: stop": "Väggspår: klicka på sidan av en vägg · Esc: stoppa",
-    "steeper than 1:12": "brantare än 1:12"
+    "steeper than 1:12": "brantare än 1:12",
+    "Crop region": "Beskärningsområde",
+    "Crops the view to its frame, or shows all of it again; the frame is kept": "Beskär vyn till dess ram eller visar allt igen; ramen behålls",
+    "Shows or hides the frame of the crop; drag a grip to move a side": "Visar eller döljer beskärningens ram; dra i ett handtag för att flytta en sida"
   }
 }
