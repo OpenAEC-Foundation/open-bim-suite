@@ -2,7 +2,7 @@
 //! and point clouds placed and coloured, its storeys, and the facts of its elements as an
 //! IFC-SPF file gives them.
 
-use super::super::ifc_facts::{Given, IfcFacts, Part};
+use super::super::ifc_facts::{is_type, Given, IfcFacts, Part};
 use super::super::pcd::PcdLoader;
 use super::super::{Loader, Source, DEFAULT_COLOR};
 use super::compose::{Composed, Tree, CLASS, MATERIAL, NAME};
@@ -537,6 +537,11 @@ impl<'a> Scene<'a> {
         if node.attribute("openaec::derived").is_some() {
             return None;
         }
+        // a type of elements that shows nothing stands nowhere: its elements say what it is
+        let shows = |key: &str| ["usd::", "points::", "pcd::"].iter().any(|shape| key.starts_with(shape));
+        if node.class().is_some_and(is_type) && node.children.is_empty() && !node.attributes.keys().any(|key| shows(key)) {
+            return None;
+        }
         // a grid line this viewer wrote: its definition comes back under its key
         if let Some(grid) = node.attribute(names::GRID) {
             self.out.definitions.push(serde_json::json!({ names::GRID: grid }));
@@ -652,8 +657,12 @@ impl<'a> Scene<'a> {
     fn facts(&mut self, id: u32, node: &'a Composed, class: &str, props: &mut Map<String, Value>, whole: Option<&Element>) -> Vec<String> {
         let tree = self.tree;
         // its type, by inheritance or by name
-        let named = || tree.node(node.attribute("openaec::elementType")?.as_str()?);
-        if let Some(kind) = node.kind.as_ref().or_else(named) {
+        let named = node.attribute(names::ELEMENT_TYPE).and_then(|path| tree.node(paths(path).first()?));
+        if named.is_some() {
+            // (said by its name)
+            props.remove(names::ELEMENT_TYPE);
+        }
+        if let Some(kind) = node.kind.as_ref().or(named) {
             let said = type_name(kind);
             if let Some(name) = said.as_ref().filter(|_| !["type", "Type", "ObjectType", "family"].iter().any(|key| props.contains_key(*key))) {
                 props.insert("Type".into(), name.as_str().into());
@@ -662,7 +671,7 @@ impl<'a> Scene<'a> {
             let number = *self.kinds.entry(Rc::as_ptr(kind)).or_insert_with(|| {
                 let number = given.number();
                 let other = |key: &str| kind.attribute(&format!("bsi::ifc::prop::{key}")).map(text).unwrap_or_default();
-                let rows = [("Class", kind.class().unwrap_or_default().to_string()), ("Name", said.unwrap_or_default()), ("Description", other("Description")), ("Tag", other("Tag")), ("PredefinedType", other("PredefinedType"))];
+                let rows = [("Class", kind.class().unwrap_or_default().to_string()), ("Name", said.unwrap_or_default()), ("Description", other("Description")), ("Tag", other("Tag")), ("ElementType", other("ElementType")), ("PredefinedType", other("PredefinedType"))];
                 given.object(number, rows.iter().map(|(key, said)| (*key, said.as_str())));
                 number
             });

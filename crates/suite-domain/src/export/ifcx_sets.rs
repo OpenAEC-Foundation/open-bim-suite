@@ -1,14 +1,14 @@
 //! What an IFC file says of its elements besides their shape, in an IFCX file: their property
-//! sets and quantities, their classes, the layers they are made of, and the attributes (a tag, a
-//! description) the model does not hold as properties. Most are with the file and not with the
+//! sets and quantities, their classes, their type, the layers they are made of, and the attributes
+//! (a tag, a description) the model does not hold as properties. Most are with the file and not with the
 //! elements ([`crate::loaders::ifc_facts::IfcFacts`]), so a writer that goes by the properties
 //! alone would lose them.
 
 use super::ifc::read::{class_of, record, told};
 use crate::document::uuid;
-use crate::loaders::ifc_facts::{Class, Facet};
+use crate::loaders::ifc_facts::{is_type, Class, Facet};
 use crate::model::Model;
-use bim_library::schema::property_value;
+use bim_library::schema::{class_value, property_value};
 use serde_json::{json, Map, Value};
 
 /// The sets of an element by their names, each with its values by theirs, as they read. The
@@ -94,6 +94,31 @@ pub(super) fn layers(props: &[(String, String)], file_name: &str) -> Option<(Str
     let path = uuid(&format!("{file_name}/materialLayers/{}/{}", said.name, Value::Array(layers.clone())));
     nodes.push((path.clone(), json!({"path": path, "attributes": {super::ifcx::MATERIAL_LAYERS: {"name": said.name, "layers": layers}}})));
     Some((path, nodes))
+}
+
+/// The type of element `id`, as its file says it: the path of its node, and that node with its
+/// class, its name, its kind and what is said of it. Elements of one type share it.
+pub(super) fn kind(model: &Model, id: u64, file_name: &str) -> Option<(String, Value)> {
+    let record = told(model, id)?;
+    let said = record.facts.of(record.facts.type_of(record.id)?).into_iter().find(|said| said.facet == Facet::Attributes)?.rows;
+    let mut attributes = Map::new();
+    for (key, value) in &said {
+        match key.as_str() {
+            // (a node of another class would be an element)
+            "Class" if is_type(value) => {
+                attributes.insert("bsi::ifc::class".into(), class_value(value));
+            }
+            "Name" | "Description" | "Tag" | "ElementType" | "PredefinedType" => {
+                attributes.insert(format!("{PROPERTY}{key}"), value.as_str().into());
+            }
+            _ => {}
+        }
+    }
+    if attributes.is_empty() {
+        return None;
+    }
+    let path = uuid(&format!("{file_name}/type/{}", Value::Object(attributes.clone())));
+    Some((path.clone(), json!({"path": path, "attributes": attributes})))
 }
 
 #[cfg(test)]

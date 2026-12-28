@@ -74,8 +74,8 @@ pub const LAYER_SET: &str = "openaec::materialLayerSet";
 /// The attribute of a modelled element's node that names the nodes of the materials it is made of,
 /// as the shared schema has it (beside its `bsi::ifc::material`).
 pub const ASSIGNED_MATERIALS: &str = "openaec::assignedMaterials";
-/// The attribute of a modelled element's node that names the node of its type in the library, as
-/// the shared schema has it.
+/// The attribute of an element's node that names the node of its type, as the shared schema has
+/// it: of a modelled element in the library, of one that was read as its file says it.
 pub const ELEMENT_TYPE: &str = "openaec::elementType";
 
 /// The attribute of a slab's node (a floor, a roof, a ceiling, a ramp) that says how it is built:
@@ -854,9 +854,15 @@ pub(super) fn graph(model: &Model, document: &Document, file_name: &str, stable:
                     attributes.insert(ELEMENT_TYPE.into(), path.into());
                 }
                 attributes.insert(MODEL_ELEMENT.into(), definition);
-            } else if let Some((path, nodes)) = super::ifcx_sets::layers(&props, file_name) {
-                attributes.insert(LAYER_SET.into(), path.into());
-                layer_sets.extend(nodes);
+            } else {
+                if let Some((path, nodes)) = super::ifcx_sets::layers(&props, file_name) {
+                    attributes.insert(LAYER_SET.into(), path.into());
+                    layer_sets.extend(nodes);
+                }
+                if let Some((path, node)) = super::ifcx_sets::kind(model, id, file_name) {
+                    attributes.insert(ELEMENT_TYPE.into(), path.clone().into());
+                    layer_sets.insert(path, node);
+                }
             }
             let share = !stable && attributes.contains_key(MODEL_ELEMENT);
             if let Some(derived) = prop(DERIVED) {
@@ -1018,7 +1024,7 @@ pub(super) fn graph(model: &Model, document: &Document, file_name: &str, stable:
             node["attributes"]["usd::xformop"] = moved_by(node["attributes"].get("usd::xformop"), anchor);
         }
     }
-    // the layer sets the walls and slabs use, each once
+    // the layer sets the walls and slabs use, and the types read elements are of, each once
     data.extend(layer_sets.into_values());
     // the storeys, with their elements; the building and the project above them
     for (mut node, children) in document.ifcx_nodes().into_iter().zip(storey_children) {

@@ -749,6 +749,12 @@ fn rooted(record: &[u8]) -> bool {
     first.len() > 23 && first[0] == b'\'' && first[23] == b'\'' && !first[1..23].contains(&b'\'')
 }
 
+/// Whether `class` is that of a type (`IfcWallType`, `IfcDoorStyle`), not of an element.
+pub fn is_type(class: &str) -> bool {
+    let class = class.to_ascii_uppercase();
+    class.len() > 7 && class.starts_with("IFC") && ["TYPE", "STYLE"].iter().any(|end| class.ends_with(end)) || matches!(class.as_str(), "IFCTYPEOBJECT" | "IFCTYPEPRODUCT")
+}
+
 /// The class as IFC writes it (`IfcWall`), where the schema knows the record's name.
 fn proper(keyword: &str) -> String {
     let known = ifc_lite_core::IfcType::from_str(keyword);
