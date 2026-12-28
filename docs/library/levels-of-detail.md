@@ -62,7 +62,24 @@ it was verified on site. The owner's use of them here is about what is shown: 50
 there is", not "checked on site". The suite does not record that an element was measured as
 built.
 
-Not yet compared with what the Dutch sector's own documents say of these levels.
+## Beside what a Dutch client asks
+
+Compared with the BIM and CAD protocol of the Rijksvastgoedbedrijf (the national real estate agency),
+[version 1.0 of 24 November 2022](https://www.tenderned.nl/papi/tenderned-rs-tns/v2/publicaties/311519/documenten/8545108/content),
+which defines 200, 300 and 500:
+
+| There | In the suite |
+|---|---|
+| **200**, the preliminary design: building elements with their approximate size, shape and place, and data | 200, both for how far a type is worked out and for what is shown. Data may be there; a view at 200 shows the name, the kind and the size |
+| **300**, the final and the technical design: of real materials, with exact sizes, place and openings, but not to the smallest part | How far a type is worked out: 300, a build-up of real materials. It is shown at 350, with its layers |
+| **500**, at the end of the construction: as detailed as 300, and changed to what was really built | Not the suite's 500. That one shows every part and fixing, and says nothing of what was checked on site |
+| 350 and 400 are not in it | 350 is what is shown between a design and all there is; 400 is a frame worked out to its boards |
+
+So a contract that asks for LOD 500 is not met by setting a view to 500: the model has to be brought
+in line with the building, and how detailed it is may stay as it was at 300.
+
+The European standard for agreeing on what information is needed (EN 17412-1, since 2024 replaced by
+EN ISO 7817-1) was not read for this comparison.
 
 ## The level of a project
 
