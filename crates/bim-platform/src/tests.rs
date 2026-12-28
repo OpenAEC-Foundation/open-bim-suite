@@ -116,6 +116,7 @@ fn a_folder_with_a_model_becomes_a_project() {
     let (status, index) = place.ask("GET", "/projects/index.json", "");
     assert_eq!((status, serde_json::from_str::<Value>(&index).unwrap()), (200, json!({ "projects": ["1234 School.project.ifcx"] })));
     let project: Value = serde_json::from_str(&place.ask("GET", "/projects/1234%20School.project.ifcx", "").1).unwrap();
+    assert_eq!(project["imports"], json!([{ "uri": crate::project::SCHEMA }]));
     let platform = &project["data"][0]["attributes"]["openaec::platform"];
     assert_eq!((&platform["number"], &platform["name"]), (&json!("1234"), &json!("School")));
     assert_eq!(platform["models"][0]["path"], "1234 School/model.ifc");

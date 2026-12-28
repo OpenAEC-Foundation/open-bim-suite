@@ -1360,7 +1360,7 @@ pub fn keep_styles(styles: &[HouseStyle]) -> Result<(), String> {
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(file) = kept_file() {
         let data: Vec<serde_json::Value> = styles.iter().map(bim_library::house::node).collect();
-        let whole = serde_json::json!({"header": {"id": "house-styles", "ifcxVersion": "ifcx_alpha", "dataVersion": "1.0.0", "author": "", "timestamp": ""}, "imports": [], "schemas": {}, "data": data});
+        let whole = serde_json::json!({"header": {"id": "house-styles", "ifcxVersion": "ifcx_alpha", "dataVersion": "1.0.0", "author": "", "timestamp": ""}, "imports": [bim_library::schema::import()], "schemas": {}, "data": data});
         if let Some(folder) = file.parent() {
             std::fs::create_dir_all(folder).map_err(|why| why.to_string())?;
         }
