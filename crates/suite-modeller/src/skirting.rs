@@ -5,7 +5,7 @@
 use crate::app::App;
 use crate::ext::modeller::*;
 use bim_core::{Element, ElementId, LinearData, LinearDef, LinearKind, ProfileDef, Shape};
-use glam::{DVec2, DVec3};
+use glam::DVec2;
 
 /// A board shorter than this is not laid (metres).
 const SHORT: f64 = 0.02;

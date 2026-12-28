@@ -813,7 +813,7 @@ pub(super) fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core
             if let Some(t) = &s.system_type {
                 put("Type", library.system_name(&t.id, bim_library::Lang::En).unwrap_or_else(|| t.id.clone()));
                 // (which says whether a structural plan draws it)
-                put("LoadBearing", bears(s, library).to_string());
+                put("LoadBearing", bears(&s, library).to_string());
             }
         }
         Shape::Connection(c) => {
