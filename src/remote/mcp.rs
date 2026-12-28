@@ -543,6 +543,8 @@ pub fn tools() -> Vec<Value> {
             }), 50, 100), &[], true),
         tool("get_element", "All properties of an element plus its measurements: bounding box (min, max, size, centre), surface area, and volume when its mesh is closed. Structural nodes, members and the other analysis objects are elements too (properties built from the analysis model, bounds from their nodes).",
             json!({ "id": { "type": ["integer", "string"] } }), &["id"], true),
+        tool("element_mesh", "The shape of an element as triangles, a page at a time: points ([x, y, z] in metres, in the place get_element gives its bounds in) and triangles (three indices into the points of the same page). total is the number of triangles of the element; while truncated is true, ask again with offset. The analysis objects have no triangles.",
+            paging(json!({ "id": { "type": ["integer", "string"] } }), 200, 5000), &["id"], true),
         tool("list_structural", "The structural analysis models in the open model (from .samjson files): per model its name, kind (analytical or physical axes), source, origin (world metres) and counts of nodes, members, surfaces, line supports, sections, load cases, combinations, actions, result sets and supports, and how many model notes (diagnostics) it has.",
             json!({}), &[], true),
         tool("get_structural_issues", "The model notes (diagnostics) of a structural analysis model: everything the importer skipped, guessed or converted (named supports expanded, default local axes, unknown profiles, ...), with the element id, kind and number of the object each is about, a page at a time.",

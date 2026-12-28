@@ -96,6 +96,23 @@ test("only the calls of the contract reach the backend", async () => {
   assert.equal(await viewer.openaecHost.settings.get("a"), "a");
 });
 
+test("a kept setting comes back after a second start", async () => {
+  const kept = new Map();
+  const settings = { get: async (key) => kept.get(key), set: async (key, text) => void kept.set(key, text), delete: async (key) => void kept.delete(key) };
+  const first = pair({ settings });
+  await first.ready;
+  assert.equal(await first.viewer.openaecHost.settings.get("a.preferences"), undefined, "none yet");
+  await first.viewer.openaecHost.settings.set("a.preferences", '{"theme":"dark"}');
+  first.link.stop();
+  const second = pair({ settings });
+  await second.ready;
+  assert.equal(await second.viewer.openaecHost.settings.get("a.preferences"), '{"theme":"dark"}');
+  // a page that keeps none has no settings to ask
+  const none = pair({ open: () => ({}) });
+  await none.ready;
+  assert.equal(none.viewer.openaecHost.settings, undefined);
+});
+
 test("the page opens another file and changes the language", async () => {
   const { viewer, link, ready } = pair({ open: () => ({}) });
   await ready;

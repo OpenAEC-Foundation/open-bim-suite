@@ -4,16 +4,20 @@
 //! With it the model comes from there and goes back: the file the page was opened for is opened
 //! at start, "Save" makes a new version of it and "Save as" a new file next to it. The
 //! environment can also offer Blender (`openaecHost.blender`), which renders the file as it is
-//! stored in Docs and puts the picture next to it. Without the object the web app works on its own.
+//! stored in Docs and puts the picture next to it. Where it keeps settings (`openaecHost.settings`)
+//! the preferences of the user come from there and go back at each change. Without the object the
+//! web app works on its own.
 
 use crate::app::Message;
 use crate::loaders::Source;
+use crate::ui::host_contract::{self, Newest};
 use crate::ui::host_io;
 use iced::futures::channel::mpsc::{unbounded, UnboundedSender};
 use iced::futures::Stream;
 use js_sys::{Object, Reflect};
 use openaec_ui::design::tokens::ThemeId;
 use openaec_ui::Language;
+use std::cell::RefCell;
 use std::sync::Arc;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::{JsCast, JsValue};
@@ -61,6 +65,62 @@ pub fn looks() -> impl Stream<Item = HostLook> {
         });
     }
     rx
+}
+
+/// The preferences as the environment keeps them (`None`: none yet), once it answers: asked for at
+/// the start, or when the environment is there. The app does not wait for them. Nothing comes from
+/// an environment that keeps no settings, does not answer in time or refuses; it is not handed any
+/// then, as they would be stored over what it has.
+pub fn kept() -> impl Stream<Item = Option<String>> {
+    let (tx, rx) = unbounded();
+    let mut asked = ask_kept(&tx);
+    on(READY, move |_| {
+        if !asked {
+            asked = ask_kept(&tx);
+        }
+    });
+    rx
+}
+
+/// Asks for the preferences; whether there is an environment that keeps settings.
+fn ask_kept(tx: &UnboundedSender<Option<String>>) -> bool {
+    if !host_io::keeps_settings() {
+        return false;
+    }
+    let tx = tx.clone();
+    wasm_bindgen_futures::spawn_local(async move {
+        match host_io::setting(host_contract::PREFERENCES).await {
+            Ok(text) => {
+                let _ = tx.unbounded_send(text);
+            }
+            Err(e) => warn(&e),
+        }
+    });
+    true
+}
+
+thread_local! {
+    static KEEPING: RefCell<Newest> = RefCell::new(Newest::default());
+}
+
+/// Hands the preferences to the environment, which keeps them for the next start.
+pub fn keep(text: String) {
+    let Some(mut text) = KEEPING.with(|kept| kept.borrow_mut().give(text)) else { return };
+    wasm_bindgen_futures::spawn_local(async move {
+        loop {
+            if let Err(e) = host_io::set_setting(host_contract::PREFERENCES, &text).await {
+                warn(&e);
+            }
+            match KEEPING.with(|kept| kept.borrow_mut().done()) {
+                Some(next) => text = next,
+                None => break,
+            }
+        }
+    });
+}
+
+fn warn(what: &str) {
+    web_sys::console::warn_1(&format!("preferences: {what}").into());
 }
 
 /// Opens the file the page was opened for (`initialFileId`), now or once the environment is there,

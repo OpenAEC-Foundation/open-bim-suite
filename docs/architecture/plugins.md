@@ -6,8 +6,8 @@
 
 A plug-in is a folder with a manifest, `plugin.json`, and a program. It adds a tab with commands to
 the ribbon. Each command runs as a process of its own that works in the open window through the
-commands every other program has ([api.md](../api.md)): it finds elements, reads their properties,
-models, makes sheets and exports. A plug-in is written in any language, kept in a repository of its
+commands every other program has ([api.md](../api.md)): it finds elements, reads their properties
+and their shape (`element.mesh`), models, makes sheets and exports. A plug-in is written in any language, kept in a repository of its
 own, and needs no build of the suite.
 
 `examples/plugins/count/` is a whole one in Node.js, with its test.
@@ -27,10 +27,12 @@ own, and needs no build of the suite.
 - Installing copies the folder and does nothing more. Nothing of a plug-in runs before the user
   switches it on, and nothing runs at the start of the app: only a press on its button does.
 - What is switched on is the manifest the user saw, by its SHA-256. When the manifest changes, or
-  the plug-in is installed again, it is off. The other files are not watched: who can write in the
+  the plug-in is installed again or updated, it is off. The other files are not watched: who can write in the
   settings folder of the user has the rights of the user already.
+- "Update" at a plug-in asks for the folder of its next version. Only a folder with the same `id`
+  takes the place of the one there is; of any other the page says whose it is, and nothing changes.
 - An assistant, a script or another plug-in that works the window (`ui.press` and the
-  like) installs, switches on and starts none. An assistant is held to the folders the user chose;
+  like) installs, updates, switches on and starts none. An assistant is held to the folders the user chose;
   through a plug-in it would not be.
 - Every run has a token of its own, given in its environment, that ends with its process.
 - It runs without a console window, and one run of a command at a time. The button shows that it
@@ -112,7 +114,7 @@ the last line of its error output shows as an error.
 | What | Where |
 | --- | --- |
 | The manifest, and what is refused | `src/shell/plugins/manifest.rs` |
-| Installing, switching on, removing | `src/shell/plugins/store.rs`; in `plugins/` beside the preferences, `enabled.json` says what is on |
+| Installing, updating, switching on, removing | `src/shell/plugins/store.rs`; in `plugins/` beside the preferences, `enabled.json` says what is on |
 | The process | `src/shell/plugins/run.rs` |
 | The ribbon, the commands and the page in the settings | `src/shell/plugins.rs` |
 | The token and the port | `src/remote/pass.rs` |
@@ -121,7 +123,7 @@ the last line of its error output shows as an error.
 
 ## Not there yet
 
-- An update from the page: install the new folder over the old one, and switch it on again.
+- Word of a next version: the suite does not look for one. The user takes the folder from the maker.
 - A pane or a dialog of the plug-in's own in the window. For now it shows a window or a page itself.
 - Being told when the model or the selection changes: a run asks for what is so when it starts.
 - Plug-ins in the web app: a page has no processes, and needs another agreement.

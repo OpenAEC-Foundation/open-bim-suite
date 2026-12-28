@@ -63,6 +63,7 @@ pub const NAMES: &[(&str, &str)] = &[
     // the elements
     ("element.find", "find_elements"),
     ("element.get", "get_element"),
+    ("element.mesh", "element_mesh"),
     ("element.select", "select"),
     ("element.hide", "hide_elements"),
     ("element.isolate", "isolate_elements"),
@@ -186,6 +187,7 @@ const KEYWORDS: &[(&str, &str)] = &[
     ("measure.between", "clearance gap nearest"),
     ("element.find", "search filter query where"),
     ("element.get", "properties parameters volume area size"),
+    ("element.mesh", "geometry triangles vertices faces shape"),
     ("element.select", "highlight pick choose"),
     ("element.hide", "invisible"),
     ("element.showAll", "unhide reveal"),

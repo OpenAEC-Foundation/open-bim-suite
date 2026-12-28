@@ -3,7 +3,8 @@
 //! What differs from the desktop: files come from the browser's file picker, from drag and drop
 //! onto the page or from a `?file=URL` link, as bytes; "Save as" becomes a download; the
 //! preferences are not kept; there is no remote control. In an OpenAEC SuperCloud environment the
-//! file comes from Docs and "Save as" stores it there ([`crate::host`]).
+//! file comes from Docs and "Save as" stores it there, and the preferences are kept where it keeps
+//! settings ([`crate::host`]).
 
 use crate::app::{App, Message};
 use crate::loaders::Source;
@@ -31,7 +32,7 @@ pub fn main_as(edition: crate::product::Edition) {
         let antialiasing = webgpu().await.unwrap_or(false);
         let mut studio = shell::Studio::new(App::default()).with_edition(edition);
         // `?product=modeller` starts in that product
-        if let Some(product) = url_param("product").and_then(|p| crate::product::Product::parse(&p)) {
+        if let Some(product) = named_product() {
             studio.set_product(product);
         }
         // `?embed=1`: the view alone, for a page that brings its own interface (see [`listen_for_page`])
@@ -48,6 +49,11 @@ pub fn main_as(edition: crate::product::Edition) {
             web_sys::console::error_1(&format!("Open 3D Viewer: {e}").into());
         }
     });
+}
+
+/// The product the page address names (`?product=modeller`).
+pub fn named_product() -> Option<crate::product::Product> {
+    url_param("product").and_then(|p| crate::product::Product::parse(&p))
 }
 
 /// Whether the browser offers a WebGPU adapter, which wgpu then draws with; without one it falls

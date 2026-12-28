@@ -98,6 +98,45 @@ fn plugins_have_a_tab_on_the_ribbon_only_while_they_are_on() {
 }
 
 #[test]
+fn plugins_are_updated_from_a_folder_with_the_same_id_only() {
+    let root = folder("update");
+    let (source, other) = (made(&root, "some.greeter"), made(&root, "some.other"));
+    // the next version, in a folder of its own
+    let next = made(&root.join("next"), "some.greeter");
+    let file = next.join("plugin.json");
+    let text = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, text.replace(r#""version":"1.0""#, r#""version":"1.1""#)).unwrap();
+    let mut studio = Studio::new(App::default()).with_settings_in(root.clone());
+    let _ = studio.update(Msg::Plugins(PluginsMsg::Install(source)));
+    let _ = studio.update(Msg::Plugins(PluginsMsg::Turn("some.greeter", true)));
+    let is = |studio: &Studio| studio.plugins.all.iter().map(|p| (p.manifest.id.clone(), p.manifest.version.clone(), p.on)).collect::<Vec<_>>();
+    let before = vec![("some.greeter".to_string(), "1.0".to_string(), true)];
+    assert_eq!(is(&studio), before);
+    // another plug-in, and a folder that holds none: the one there is stays as it was, and on
+    let _ = studio.update(Msg::Plugins(PluginsMsg::Update("some.greeter", other)));
+    assert!(studio.plugins.notice.as_ref().is_some_and(|n| n.as_ref().is_err_and(|why| why.contains("some.other"))), "{:?}", studio.plugins.notice);
+    assert_eq!(is(&studio), before);
+    let _ = studio.update(Msg::Plugins(PluginsMsg::Update("some.greeter", root.join("next"))));
+    assert!(matches!(studio.plugins.notice, Some(Err(_))) && is(&studio) == before);
+    // the same one takes its place, and is off
+    let page = RibbonPage::Plugin("some.greeter");
+    assert!(studio.ribbon_pages().contains(&page));
+    let _ = studio.update(Msg::Plugins(PluginsMsg::Update("some.greeter", next.clone())));
+    assert!(matches!(studio.plugins.notice, Some(Ok(_))), "{:?}", studio.plugins.notice);
+    assert_eq!(is(&studio), [("some.greeter".to_string(), "1.1".to_string(), false)]);
+    assert!(!studio.ribbon_pages().contains(&page));
+    // its button stands on the page, and is for the person at the window
+    studio.dialog = Some(super::super::Dialog::Settings);
+    let _ = studio.update(Msg::SettingsPage(SettingsPage::Plugins));
+    let _ = studio.update(Msg::Sized(iced::Size::new(1600.0, 1000.0)));
+    let (call, answer) = crate::remote::RemoteCall::new("ui_press", json!({ "name": "Update" }));
+    let _ = studio.ui_command(call);
+    let why = answer.try_recv().expect("an answer").unwrap_err();
+    assert!(why.contains("person at the window"), "{why}");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn plugins_are_not_switched_on_or_started_by_what_presses_the_window_from_outside() {
     let root = folder("outside");
     let source = made(&root, "some.greeter");
