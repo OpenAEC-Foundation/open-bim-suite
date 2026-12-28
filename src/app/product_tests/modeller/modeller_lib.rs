@@ -548,12 +548,12 @@ fn an_object_type_has_connectors_of_its_own_and_its_elements_follow_them() {
 }
 
 #[test]
-fn a_heat_pump_a_floor_drain_and_a_switch_are_placed_as_what_they_are_and_take_the_types_of_their_kind() {
+fn a_heat_pump_a_floor_drain_a_switch_and_a_control_device_are_placed_as_what_they_are_and_take_the_types_of_their_kind() {
     use bim_core::PointRole;
     use suite_modeller::placement::PlaceMessage;
     let mut app = modelling();
     app.set_model_tool(Some((ModelTool::Appliance, "Appliance")));
-    for (k, (role, class, kind, z)) in [(PointRole::HeatPump, "IfcEnergyConversionDevice", "object.heat-source", 0.0), (PointRole::FloorDrain, "IfcWasteTerminal", "object.floor-gully", -0.1), (PointRole::Switch, "IfcSwitchingDevice", "object.switch", 1.05)].into_iter().enumerate() {
+    for (k, (role, class, kind, z)) in [(PointRole::HeatPump, "IfcEnergyConversionDevice", "object.heat-source", 0.0), (PointRole::FloorDrain, "IfcWasteTerminal", "object.floor-gully", -0.1), (PointRole::Switch, "IfcSwitchingDevice", "object.switch", 1.05), (PointRole::Thermostat, "IfcUnitaryControlElement", "object.thermostat", 1.5), (PointRole::Sensor, "IfcSensor", "object.co2-sensor", 1.5), (PointRole::Controller, "IfcController", "object.controller", 1.3)].into_iter().enumerate() {
         app.place_message(PlaceMessage::Appliance(role));
         let offered: Vec<String> = app.type_choices(Language::English).unwrap().options.into_iter().filter_map(|c| c.id).collect();
         assert!(offered.iter().any(|id| id == kind), "{role:?}: {offered:?}");
@@ -566,7 +566,7 @@ fn a_heat_pump_a_floor_drain_and_a_switch_are_placed_as_what_they_are_and_take_t
         assert!((p.at.z - z).abs() < 1e-9, "{role:?}: {}", p.at.z);
     }
     let _ = app.update(Message::Undo);
-    assert_eq!(app.modeller.model.len(), 2, "each is one step");
+    assert_eq!(app.modeller.model.len(), 5, "each is one step");
 }
 
 #[test]

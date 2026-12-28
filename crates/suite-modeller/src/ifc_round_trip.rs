@@ -210,7 +210,7 @@ fn a_building_of_everything_is_read_back_from_ifc_as_it_was_made() {
         let count = |class: &str| text.matches(&format!("={class}(")).count();
         assert_eq!((count("IFCRELVOIDSELEMENT"), count("IFCRELFILLSELEMENT"), count("IFCREINFORCINGBAR"), count("IFCBUILDINGSTOREY")), (6, 5, 1, 2));
         // what an appliance is among those of its class
-        for (class, kind) in [("IFCWASTETERMINAL", "FLOORWASTE"), ("IFCSWITCHINGDEVICE", "TOGGLESWITCH"), ("IFCDAMPER", "FIREDAMPER")] {
+        for (class, kind) in [("IFCWASTETERMINAL", "FLOORWASTE"), ("IFCSWITCHINGDEVICE", "TOGGLESWITCH"), ("IFCUNITARYCONTROLELEMENT", "THERMOSTAT"), ("IFCDAMPER", "FIREDAMPER")] {
             assert_eq!(text.lines().filter(|line| line.contains(&format!("={class}(")) && line.contains(&format!(".{kind}."))).count(), 1, "{class} {kind}");
         }
         // the kinds that follow from how a stair runs

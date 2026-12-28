@@ -50,7 +50,7 @@ pub(super) fn class_colour(class: &str) -> [f32; 3] {
         // steel cast into concrete
         "IfcDiscreteAccessory" => [0.52, 0.55, 0.60],
         "IfcBoiler" | "IfcPump" | "IfcFan" | "IfcUnitaryEquipment" | "IfcTank" | "IfcValve" | "IfcFlowMeter" | "IfcFireSuppressionTerminal" | "IfcDamper" | "IfcDuctSilencer" | "IfcElectricDistributionBoard" | "IfcEnergyConversionDevice" | "IfcWasteTerminal" => [0.72, 0.74, 0.78],
-        "IfcAirTerminal" | "IfcOutlet" | "IfcSwitchingDevice" | "IfcLightFixture" => [0.90, 0.90, 0.86],
+        "IfcAirTerminal" | "IfcOutlet" | "IfcSwitchingDevice" | "IfcUnitaryControlElement" | "IfcSensor" | "IfcController" | "IfcLightFixture" => [0.90, 0.90, 0.86],
         _ => [0.90, 0.60, 0.30],
     }
 }

@@ -4485,6 +4485,11 @@
     "Crops the view to its frame, or shows all of it again; the frame is kept": "Przycina widok do ramki albo znów pokazuje całość; ramka zostaje",
     "Shows or hides the frame of the crop; drag a grip to move a side": "Pokazuje lub ukrywa ramkę przycięcia; przeciągnij uchwyt, aby przesunąć bok",
     "Number beside it": "Liczba obok",
-    "Space boundaries": "Granice pomieszczeń"
+    "Space boundaries": "Granice pomieszczeń",
+    "Thermostats": "Termostaty",
+    "Controllers": "Regulatory",
+    "Thermostat": "Termostat",
+    "Sensor": "Czujnik",
+    "Controller": "Regulator"
   }
 }

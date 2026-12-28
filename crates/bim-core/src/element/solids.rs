@@ -101,6 +101,9 @@ impl PointRole {
             PointRole::HeatPump => &[([-0.25, 0.5, 0.2], BACK, Pipe, Some(Service::HeatingSupply)), ([0.25, 0.5, 0.2], BACK, Pipe, Some(Service::HeatingReturn))],
             PointRole::FloorDrain => &[([0.0, 0.0, 0.0], DOWN, Pipe, Some(Service::Waste))],
             PointRole::Switch => &[([0.0, 0.5, 0.5], BACK, CableTray, Some(Service::Power))],
+            PointRole::Thermostat | PointRole::Sensor => &[([0.0, 0.5, 0.5], BACK, CableTray, Some(Service::Data))],
+            // (fed as the other appliances are, and with what reports to it)
+            PointRole::Controller => &[([-0.25, 0.0, 1.0], UP, CableTray, Some(Service::Power)), ([0.25, 0.0, 1.0], UP, CableTray, Some(Service::Data))],
             PointRole::Sprinkler => &[([0.0, 0.0, 1.0], UP, Pipe, Some(Service::FireWater))],
             PointRole::Pump | PointRole::Valve | PointRole::Meter => &[([-0.5, 0.0, 0.5], LEFT, Pipe, None), ([0.5, 0.0, 0.5], RIGHT, Pipe, None)],
             PointRole::Fan | PointRole::Damper | PointRole::FireDamper | PointRole::Silencer => &[([-0.5, 0.0, 0.5], LEFT, Duct, None), ([0.5, 0.0, 0.5], RIGHT, Duct, None)],

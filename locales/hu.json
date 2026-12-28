@@ -4485,6 +4485,11 @@
     "Crops the view to its frame, or shows all of it again; the frame is kept": "A nézetet a keretére vágja, vagy újra az egészet mutatja; a keret megmarad",
     "Shows or hides the frame of the crop; drag a grip to move a side": "Megjeleníti vagy elrejti a vágás keretét; egy fogót húzva egy oldal áthelyezhető",
     "Number beside it": "Darabszám mellette",
-    "Space boundaries": "Helyiséghatárolók"
+    "Space boundaries": "Helyiséghatárolók",
+    "Thermostats": "Termosztátok",
+    "Controllers": "Szabályozók",
+    "Thermostat": "Termosztát",
+    "Sensor": "Érzékelő",
+    "Controller": "Szabályozó"
   }
 }

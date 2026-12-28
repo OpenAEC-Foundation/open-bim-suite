@@ -4485,6 +4485,11 @@
     "Crops the view to its frame, or shows all of it again; the frame is kept": "Recadre la vue sur son cadre, ou la montre de nouveau en entier ; le cadre est conservé",
     "Shows or hides the frame of the crop; drag a grip to move a side": "Affiche ou masque le cadre du recadrage ; faites glisser une poignée pour déplacer un côté",
     "Number beside it": "Nombre à côté",
-    "Space boundaries": "Séparations d'espace"
+    "Space boundaries": "Séparations d'espace",
+    "Thermostats": "Thermostats",
+    "Controllers": "Régulateurs",
+    "Thermostat": "Thermostat",
+    "Sensor": "Capteur",
+    "Controller": "Régulateur"
   }
 }

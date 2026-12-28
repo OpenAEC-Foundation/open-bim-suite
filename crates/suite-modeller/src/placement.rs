@@ -310,6 +310,9 @@ pub fn appliance_label(role: bim_core::PointRole, l: Language) -> &'static str {
         R::HeatPump => l.text("Warmtepomp", "Heat pump"),
         R::FloorDrain => l.text("Vloerput", "Floor drain"),
         R::Switch => l.text("Schakelaar", "Switch"),
+        R::Thermostat => l.text("Thermostaat", "Thermostat"),
+        R::Sensor => l.text("Sensor", "Sensor"),
+        R::Controller => l.text("Regelaar", "Controller"),
         R::CastIn => l.text("Instortvoorziening", "Cast-in item"),
     }
 }
@@ -343,7 +346,7 @@ pub(crate) fn takes_object(role: bim_core::PointRole, t: &bim_library::object::O
         R::Light => Some(G::Luminaire),
         R::Board => Some(G::ElectricalEquipment),
         // (no group of their own: by the class the type says)
-        R::Pump | R::Fan | R::Tank | R::Meter | R::Sprinkler | R::Damper | R::FireDamper | R::Silencer | R::Switch => None,
+        R::Pump | R::Fan | R::Tank | R::Meter | R::Sprinkler | R::Damper | R::FireDamper | R::Silencer | R::Switch | R::Thermostat | R::Sensor | R::Controller => None,
     };
     // (one of the group that says a class of its own is another thing: a pump among the heat sources)
     let (class, _, predefined) = t.ifc();

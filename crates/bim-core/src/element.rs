@@ -118,6 +118,11 @@ pub enum PointRole {
     FloorDrain,
     /// A switch of the light on a wall.
     Switch,
+    /// What governs an installation: a thermostat on a wall, a sensor that measures, and the
+    /// controller they report to.
+    Thermostat,
+    Sensor,
+    Controller,
     /// A stretch of a railing.
     Railing,
     /// Something cast into a concrete element: see [`crate::cast_in`]. Its [`Element::cast_in`]
@@ -127,7 +132,7 @@ pub enum PointRole {
 
 impl PointRole {
     /// The roles of the installations: terminals and appliances.
-    pub const APPLIANCES: [PointRole; 20] = [
+    pub const APPLIANCES: [PointRole; 23] = [
         PointRole::Radiator,
         PointRole::Boiler,
         PointRole::Pump,
@@ -148,6 +153,9 @@ impl PointRole {
         PointRole::HeatPump,
         PointRole::FloorDrain,
         PointRole::Switch,
+        PointRole::Thermostat,
+        PointRole::Sensor,
+        PointRole::Controller,
     ];
 
     /// The role a file leaves out.
@@ -184,6 +192,9 @@ impl PointRole {
             PointRole::HeatPump => "IfcEnergyConversionDevice",
             PointRole::FloorDrain => "IfcWasteTerminal",
             PointRole::Switch => "IfcSwitchingDevice",
+            PointRole::Thermostat => "IfcUnitaryControlElement",
+            PointRole::Sensor => "IfcSensor",
+            PointRole::Controller => "IfcController",
             PointRole::Railing => "IfcRailing",
             PointRole::CastIn => "IfcDiscreteAccessory",
         }
@@ -195,6 +206,7 @@ impl PointRole {
             PointRole::FireDamper => Some("FIREDAMPER"),
             PointRole::FloorDrain => Some("FLOORWASTE"),
             PointRole::Switch => Some("TOGGLESWITCH"),
+            PointRole::Thermostat => Some("THERMOSTAT"),
             PointRole::Railing => Some("BALUSTRADE"),
             _ => None,
         }
@@ -225,6 +237,8 @@ impl PointRole {
             // (its grating is level with the floor)
             PointRole::FloorDrain => (DVec3::new(0.15, 0.15, 0.1), -0.1),
             PointRole::Switch => (DVec3::new(0.08, 0.04, 0.08), 1.05),
+            PointRole::Thermostat | PointRole::Sensor => (DVec3::new(0.08, 0.03, 0.08), 1.5),
+            PointRole::Controller => (DVec3::new(0.3, 0.12, 0.4), 1.3),
             PointRole::Railing => (DVec3::new(2.0, 0.05, 1.0), 0.0),
             PointRole::CastIn => (DVec3::new(0.15, 0.15, 0.01), 0.0),
         }

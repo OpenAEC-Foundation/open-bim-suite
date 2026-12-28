@@ -4485,6 +4485,11 @@
     "Crops the view to its frame, or shows all of it again; the frame is kept": "Görünümü çerçevesine kırpar veya yeniden tümünü gösterir; çerçeve korunur",
     "Shows or hides the frame of the crop; drag a grip to move a side": "Kırpmanın çerçevesini gösterir veya gizler; bir kenarı taşımak için bir tutamacı sürükleyin",
     "Number beside it": "Yanındaki sayı",
-    "Space boundaries": "Mekân ayırıcıları"
+    "Space boundaries": "Mekân ayırıcıları",
+    "Thermostats": "Termostatlar",
+    "Controllers": "Kontrol cihazları",
+    "Thermostat": "Termostat",
+    "Sensor": "Sensör",
+    "Controller": "Kontrol cihazı"
   }
 }

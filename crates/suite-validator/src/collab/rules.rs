@@ -251,7 +251,7 @@ pub impl Classification {
                 class("34", "Balustrades en leuningen", [120, 120, 200], vec![rule(&["IfcRailing"], &[])]),
                 class("4-", "Afwerkingen", [210, 200, 150], vec![rule(&["IfcCovering"], &[])]),
                 class("5-", "Werktuigkundige installaties", [60, 160, 90], vec![rule(&["IfcPipe*", "IfcDuct*", "IfcFlow*", "IfcAirTerminal*", "IfcSanitaryTerminal*", "IfcValve*", "IfcPump*", "IfcFan*", "IfcTank*", "IfcEnergyConversionDevice*"], &[])]),
-                class("6-", "Elektrotechnische installaties", [230, 190, 40], vec![rule(&["IfcCable*", "IfcLightFixture", "IfcOutlet", "IfcSwitchingDevice", "IfcElectric*"], &[])]),
+                class("6-", "Elektrotechnische installaties", [230, 190, 40], vec![rule(&["IfcCable*", "IfcLightFixture", "IfcOutlet", "IfcSwitchingDevice", "IfcUnitaryControlElement", "IfcSensor", "IfcController", "IfcElectric*"], &[])]),
                 class("7-", "Vaste voorzieningen", [180, 130, 90], vec![rule(&["IfcFurnishingElement", "IfcSystemFurnitureElement"], &[])]),
                 class("8-", "Losse inventaris", [200, 150, 110], vec![rule(&["IfcFurniture"], &[])]),
             ],
