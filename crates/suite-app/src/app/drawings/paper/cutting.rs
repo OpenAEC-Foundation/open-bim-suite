@@ -18,6 +18,12 @@ impl App {
                 if layer.name == "IfcPile" { *shown = false; }
             }
         }
+        // a view that says itself it shows less than all there is has no fixings
+        if crate::drawing::view_look::detail(self.document.view_presentation(path)).is_some_and(|d| d.level() < bim_library::detail::Detail::D500) {
+            for (shown, layer) in layers.iter_mut().zip(&model.layers) {
+                *shown &= !bim_library::detail::FIXINGS.contains(&crate::app::drawings::templates::class_of(&layer.name));
+            }
+        }
         // the elements hidden in the view, by the unit of a triangle's first vertex
         let mut units = self.document.view_hidden(path).map(|h| self.hidden_units(h)).unwrap_or_default();
         // a structural plan leaves out what carries nothing
@@ -246,6 +252,8 @@ impl App {
             }
             CutKind::Plan { .. } => Default::default(),
         };
+        // at LOD 200 a beam or an object is the box round it
+        let model = self.outlined(model, whole, looks.as_deref(), matches!(kind, CutKind::Plan { .. }));
         Some(CutJob { axes, members, as_built, model, layers, units, halftone, laid, index: self.explode_index.clone(), kind, scale, standard: crate::hatching::by_kind(&self.library), joints: !spans, solid, dots, one_piece, whole, looks, signs, bars })
     }
 

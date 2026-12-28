@@ -501,6 +501,8 @@ pub struct App {
     pub cut_queue: std::collections::VecDeque<String>,
     pub cutting: std::collections::HashSet<String>,
     pub cut_epoch: u64,
+    /// The model as the views at LOD 200 draw it (see `drawings::outlined`).
+    pub outlined_model: crate::app::drawings::outlined::Kept,
     /// The views being cut that changed since by themselves: they alone are cut again.
     pub cut_stale: std::collections::HashSet<String>,
     /// Measurements shown in the viewport (made through remote control).
@@ -827,6 +829,7 @@ impl Default for App {
             cut_queue: Default::default(),
             cutting: Default::default(),
             cut_epoch: 0,
+            outlined_model: None,
             cut_stale: Default::default(),
             measurements: Vec::new(),
             remarks: Vec::new(),

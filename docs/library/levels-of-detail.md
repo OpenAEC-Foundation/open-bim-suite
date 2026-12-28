@@ -70,11 +70,28 @@ not of a material of the library keeps the hatch of its layer.
 A drawing shows what its template asks (`ViewTemplate::level`: an outline is 200, one hatch and
 the layers 350, all of it 500), and a rule of the template may ask another level of its own
 elements. What the view says itself, for all or for one kind of element, stands over the template.
-"All of it" is drawn as the layers are.
+
+What a drawing of the Modeller shows at each level:
+
+| | LOD 200 | LOD 350 | LOD 500 |
+|---|---|---|---|
+| **A wall, a floor, a roof** | Its outline in one tone | One hatch, or its layers | Its layers |
+| **A beam, a column, a duct** | The box its profile fits in; what is round stays round | Its profile | Its profile |
+| **An object** | The box round it. On a plan a door and a window keep their shape, for their sign stands in it | Its parts | Its parts |
+| **A system** | Its parts as one tone, joined where they touch | Its layers and its members | The same |
+| **Fixings** (`IfcFastener`, `IfcMechanicalFastener`: bolts, screws) | No | No | Yes |
+
+The box is made of the element as it stands, with its mitres and its recesses in it. It lies the way
+the element lies. Fixings are what tells 500 from 350 in a drawing: the starter templates show them
+from 1:20, and a view that says its level itself follows the same rule. The plates and studs of an
+element are its parts and show from 350.
 
 ## Not yet
 
-- The levels of a linear type, a system type and an object are shown in the Library. A drawing of
-  the Modeller draws a member, a system and an object as it did, at every level.
+- A system at 200 as one band: a drawing joins its parts in one tone, and an empty space between two
+  layers still shows. A gable or an opening makes its band more than a box.
+- A member or an object of an opened IFC file at 200: the way it lies is not known, so it is drawn
+  as it is.
+- A hollow round profile at 200 is drawn with its hollow.
 - Views per level drawn by hand (3D, plan, section, elevation).
 - How the kernel shows a wall at a level (issue 302, with Quint).

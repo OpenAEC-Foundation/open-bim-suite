@@ -467,7 +467,8 @@ pub fn detail_at(scale: u32) -> Detail {
 /// - Detail follows the scale ([`detail_at`]); what is cut is hatched from 1:100, never in an
 ///   elevation.
 /// - Fixed furnishing and grid lines show from the final design; services show faint from the
-///   technical design; the parts of elements (studs, fixings) show from 1:50.
+///   technical design; the parts of elements (studs, plates) show from 1:50 (LOD 350), what
+///   fixes them (bolts, screws) from 1:20 (LOD 500).
 /// - Dimensions and levels are written from the final design, as the permit asks them.
 /// - A plan and a section name the drawing set that annotates them where the library has one
 ///   for their scale.
@@ -497,7 +498,8 @@ pub fn starter() -> Vec<ViewTemplate> {
             rule("services", "installaties", "services", "Haustechnik", "installations", classes(&["IfcPipeSegment", "IfcDuctSegment", "IfcCableCarrierSegment", "IfcFlowSegment", "IfcFlowTerminal"]), if phase >= Technical { faint() } else { Look::hidden() }),
             rule("grids", "stramienen", "grid lines", "Rasterlinien", "trames", classes(&["IfcGridAxis"]), if phase >= Final { Look::default() } else { Look::hidden() }),
             rule("openings", "deuren en ramen", "doors and windows", "Türen und Fenster", "portes et fenêtres", classes(&["IfcDoor", "IfcWindow"]), Look { detail: Some(openings), hatched: Some(false), ..Look::default() }),
-            rule("parts", "onderdelen", "parts", "Bauteile", "pièces", classes(&["IfcMember", "IfcPlate", "IfcFastener", "IfcMechanicalFastener"]), if detail >= Detail::Layers { Look::default() } else { Look::hidden() }),
+            rule("parts", "onderdelen", "parts", "Bauteile", "pièces", classes(&["IfcMember", "IfcPlate"]), if detail >= Detail::Layers { Look::default() } else { Look::hidden() }),
+            rule("fixings", "bevestigingsmiddelen", "fixings", "Verbindungsmittel", "fixations", classes(&crate::detail::FIXINGS), if detail >= Detail::Full { Look::default() } else { Look::hidden() }),
         ];
         if key == "elevation" {
             // what stands behind the facade is not cut: an elevation shows what is seen
