@@ -4519,6 +4519,8 @@
     "Letterhead": "Fejléces papír",
     "Remove letterhead": "Fejléces papír eltávolítása",
     "The pages of a report are printed on the letterhead of the office.": "A jelentés oldalai az iroda fejléces papírjára kerülnek.",
-    "Ground against zero level (m)": "Terepszint a nullaszinthez képest (m)"
+    "Ground against zero level (m)": "Terepszint a nullaszinthez képest (m)",
+    "Every level": "Minden szint",
+    "As at every level": "Mint minden szinten"
   }
 }

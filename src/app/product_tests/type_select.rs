@@ -1990,6 +1990,32 @@ fn a_floor_plan_draws_an_object_by_the_component_of_its_type() {
     let piece = crate::document::component_piece(component).unwrap();
     let wide = |axis: usize| piece.lines.iter().flatten().map(|q| q[axis]).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| (lo.min(v), hi.max(v)));
     assert!((x1 - x0 - (wide(1).1 - wide(1).0)).abs() < 1e-6, "a quarter turned with the object");
+    // at a level of detail with a component of its own that one is drawn, at the others as before
+    use bim_library::detail::Detail;
+    use crate::drawing::view_look::Field;
+    let sign = "sign-toilet-wc";
+    app.object_update(ObjectMessage::PlanLevel(Some(Detail::D200)));
+    app.object_update(ObjectMessage::Pictured(Some(sign.into())));
+    assert_eq!(app.document.view_symbols(&view), lines, "the view shows LOD 350");
+    let _ = app.update(Message::ViewLook(view.as_str().into(), Field::Detail, "outline".into()));
+    let at_200 = app.document.view_symbols(&view).to_vec();
+    assert_eq!(at_200.len(), crate::document::component_piece(sign).unwrap().lines.len());
+    let class_of = app.modeller.model.get(id).unwrap().class();
+    let _ = app.update(Message::ViewLook(view.as_str().into(), Field::Class(class_of.into(), crate::drawing::view_look::ClassPart::Detail), "layers".into()));
+    assert_eq!(app.document.view_symbols(&view), lines, "the class at a level of its own");
+    let _ = app.update(Message::ViewLook(view.as_str().into(), Field::Class(class_of.into(), crate::drawing::view_look::ClassPart::Detail), "".into()));
+    assert_eq!(app.document.view_symbols(&view), at_200);
+    // the level of the project, for a view that says none
+    let _ = app.update(Message::ViewLook(view.as_str().into(), Field::Detail, "".into()));
+    assert_eq!(app.document.view_symbols(&view), lines);
+    let _ = app.update(Message::Material(crate::app::kinds::library::materials::MaterialMessage::Detail(Detail::D200)));
+    assert_eq!(app.document.view_symbols(&view), at_200);
+    // it is in the file of the library, and taken away for that level the one of every level is back
+    let kept = serde_json::to_value(app.library.object_type(&ty).unwrap()).unwrap();
+    assert_eq!((&kept["plan_at"]["200"], serde_json::from_value::<bim_library::object::ObjectType>(kept.clone()).unwrap().plan_component_at(Detail::D200)), (&serde_json::json!(sign), Some(sign)));
+    app.object_update(ObjectMessage::Pictured(None));
+    assert_eq!(app.document.view_symbols(&view), lines);
+    app.object_update(ObjectMessage::PlanLevel(None));
     // a view can draw it as it stands, and a type without a component does so again
     let class = app.modeller.model.get(id).unwrap().class();
     assert_eq!(app.usually_drawn(&view, class), Some(crate::drawing::view_look::Drawn::Symbol));

@@ -4519,6 +4519,8 @@
     "Letterhead": "Briefpapier",
     "Remove letterhead": "Briefpapier entfernen",
     "The pages of a report are printed on the letterhead of the office.": "Die Seiten eines Berichts werden auf das Briefpapier des Büros gedruckt.",
-    "Ground against zero level (m)": "Gelände gegenüber Nullniveau (m)"
+    "Ground against zero level (m)": "Gelände gegenüber Nullniveau (m)",
+    "Every level": "Jede Stufe",
+    "As at every level": "Wie auf jeder Stufe"
   }
 }

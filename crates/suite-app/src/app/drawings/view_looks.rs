@@ -169,7 +169,7 @@ impl App {
     pub fn set_view_look(&mut self, path: &str, field: Field, typed: String) {
         let names = self.datum_names(path);
         if self.document.set_view_look(path, &field, &typed, &names) {
-            if matches!(field, Field::Class(_, ClassPart::Drawn) | Field::Type(_, _, ClassPart::Hidden)) {
+            if matches!(field, Field::Class(_, ClassPart::Drawn | ClassPart::Detail) | Field::Type(_, _, ClassPart::Hidden) | Field::Detail) {
                 // its symbols and labels come or go with it
                 self.tag_plans();
                 self.update_units();

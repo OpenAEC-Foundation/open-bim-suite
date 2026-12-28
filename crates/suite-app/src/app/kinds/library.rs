@@ -818,6 +818,8 @@ use bim_library::{Lang, LinearRole};
 #[derive(Debug, Clone, Default)]
 pub struct ObjectView {
     pub picked: Option<String>,
+    /// The level of detail the 2D component is chosen for; none: every level.
+    pub plan_level: Option<bim_library::detail::Detail>,
     pub refused: Option<String>,
     pub draft: Option<(Field, String)>,
 }
@@ -849,6 +851,8 @@ pub enum ObjectMessage {
     Made(Option<String>),
     /// The 2D component a floor plan draws it by, or its own geometry (none).
     Pictured(Option<String>),
+    /// The level of detail that component is chosen for from here on; none: every level.
+    PlanLevel(Option<bim_library::detail::Detail>),
     /// A property more, to be named.
     AddProperty,
     RemoveProperty(usize),

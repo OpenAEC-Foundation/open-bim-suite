@@ -377,6 +377,9 @@ pub struct ObjectType {
     /// their geometry.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan_component: Option<String>,
+    /// The component drawn in place of that one where a plan shows this level of detail.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub plan_at: std::collections::BTreeMap<crate::detail::Detail, String>,
 }
 
 fn is_zero(value: &f64) -> bool {
@@ -386,11 +389,18 @@ fn is_zero(value: &f64) -> bool {
 impl ObjectType {
     /// An object of `group` at LOD 200: generic, of about `size`.
     pub fn new(id: &str, group: ObjectGroup, names: Names, size: [f64; 3]) -> Self {
-        Self { id: id.into(), group, names, size, base: 0.0, lod: Lod::L200, predefined: None, class: None, material: None, code: None, properties: Vec::new(), delivery: Default::default(), connectors: Vec::new(), most_flow: None, most_pressure: None, plan_component: None }
+        Self { id: id.into(), group, names, size, base: 0.0, lod: Lod::L200, predefined: None, class: None, material: None, code: None, properties: Vec::new(), delivery: Default::default(), connectors: Vec::new(), most_flow: None, most_pressure: None, plan_component: None, plan_at: Default::default() }
     }
 
     pub fn name(&self, lang: Lang) -> &str {
         self.names.get(lang)
+    }
+
+    /// The component a floor plan that shows `detail` draws its objects by: the one of that level
+    /// where there is one with a drawing, else the one of every level. None where it has none.
+    pub fn plan_component_at(&self, detail: crate::detail::Detail) -> Option<&str> {
+        let every = self.plan_component.as_deref()?;
+        Some(self.plan_at.get(&detail).map(String::as_str).filter(|id| crate::component::drawing(id).is_some()).unwrap_or(every))
     }
 
     /// The IFC class of its objects, the class of its type and its predefined type.

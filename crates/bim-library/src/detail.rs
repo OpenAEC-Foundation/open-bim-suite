@@ -22,7 +22,10 @@
 //! A library says the level its drawings show at ([`crate::Library::detail`]): at 200 what is cut
 //! through one of its materials is an outline alone, without a hatch.
 //!
-//! Not yet: a phase does not choose a level of its own; views per level drawn by hand.
+//! An object can have a drawn view of its own per level, for a floor plan
+//! ([`ObjectType::plan_component_at`]).
+//!
+//! Not yet: a phase does not choose a level of its own.
 
 use crate::buildup::BuildUp;
 use crate::lod::Lod;

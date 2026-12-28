@@ -57,6 +57,16 @@ impl App {
         crate::drawing::view_look::detail(self.document.view_presentation(path)).or_else(|| self.template_detail(path))
     }
 
+    /// The level of detail view `path` shows the elements of `class` at: as it says itself, of that
+    /// class or of all, else as its template does, else as the project does.
+    pub fn class_level(&self, path: &str, class: &str) -> bim_library::detail::Detail {
+        use crate::drawing::view_look::{detail, ClassLook};
+        let shown = self.document.view_presentation(path);
+        let own = ClassLook::all(shown).get(class).and_then(|look| look.detail).or_else(|| detail(shown));
+        let by_template = || layered_look(&self.view_pile(path), &Described { class: class.to_string(), ..Described::default() }).detail;
+        own.or_else(by_template).map_or_else(|| self.library.shown_detail(), |d| d.level())
+    }
+
     /// Writes with view `path` whether its template has dimensions and levels.
     fn template_writes(&mut self, path: &str) {
         let says = self.view_pile(path).into_iter().find(|t| !t.kind.is_empty()).map(|t| (t.dimensions, t.levels));
@@ -202,6 +212,8 @@ impl App {
             self.document.set_view_scale(path, f64::from(scale));
         }
         self.refresh_discipline(path);
+        // (the components it draws objects by go with its level of detail)
+        self.tag_plans();
         true
     }
 
@@ -229,6 +241,7 @@ impl App {
                 self.refresh_discipline(&path);
             }
         }
+        self.tag_plans();
     }
 
     /// The group or assembly view `path` is a drawing of (see `assembly_drawing`): as it says

@@ -897,6 +897,10 @@ pub impl App {
         let pictured = super::plan_components::laid(model, library);
         let ranges: std::collections::HashMap<String, (f64, f64)> = (self.document.plans().iter().filter(|_| !pictured.is_empty()))
             .filter_map(|p| Some((p.path.clone(), (self.document.plan_range(p)?.0, self.document.plan_range(p)?.1.max(self.document.services_top(p)?))))).collect();
+        // and at what level of detail each shows them
+        let classes: std::collections::BTreeSet<&'static str> = pictured.iter().map(|o| o.class).collect();
+        let levels_of: std::collections::HashMap<(String, &'static str), bim_library::detail::Detail> = ranges.keys()
+            .flat_map(|path| classes.iter().map(move |class| (path, *class))).map(|(path, class)| ((path.clone(), class), self.class_level(path, class))).collect();
         let bar_words = self.bar_words();
         let plank_words = self.plank_words();
         let zero = self.document.reference_height();
@@ -1157,7 +1161,8 @@ pub impl App {
             }
             // what a 2D component stands for
             if let Some(range) = ranges.get(&plan.path) {
-                lines.extend(pictured.iter().filter(|o| o.on(*range, &plan.presentation) && shown(o.id, o.class)).flat_map(|o| o.lines.iter().copied()));
+                let level = |class| levels_of.get(&(plan.path.clone(), class)).copied().unwrap_or_default();
+                lines.extend(pictured.iter().filter(|o| o.on(*range, &plan.presentation) && shown(o.id, o.class)).flat_map(|o| o.lines(level(o.class)).iter().copied()));
             }
             // the wires between what is on a circuit, on a plan of the services
             if plan.drawing.as_deref() == Some(crate::document::SERVICES_PLAN) && layers.get(super::circuits::WIRES) != Some(&false) {
