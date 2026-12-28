@@ -48,9 +48,10 @@ use bim_library::link::LinkKind;
 use bim_library::{Lang, Library, LibraryError, Names};
 use iced::widget::text::Wrapping;
 use openaec_ui::design::a11y::menu::pick_list;
-use iced::widget::{button, checkbox, column, container, row, text, text_input, Column, Space};
+use iced::widget::{button, column, container, row, text, text_input, Column, Space};
 use iced::{Center, Element, Fill, Length};
 use openaec_ui::design::a11y::{self, Role as Aria};
+use openaec_ui::design::widgets::{self as w, Density as D};
 use openaec_ui::Language;
 
 pub use crate::app::type_picture::picture;
@@ -209,8 +210,7 @@ fn size_row(p: Palette, l: Language, j: &Joint, param: Param, draft: Option<&str
     let send = move |typed: String| ConnectionMessage::Typed(Field::Size(param), typed);
     if param.unit() == Unit::Switch {
         let on = j.on(param);
-        let tick = checkbox(on).label(name).on_toggle(move |on| send(if on { "1" } else { "0" }.into())).size(14).text_size(12);
-        return a11y::node(tick, a11y::Node::new(Aria::CheckBox, name).checked(on)).into();
+        return w::checkbox(p.look, name, on, Some(move |on| send(if on { "1" } else { "0" }.into())));
     }
     let label = match param.unit() {
         Unit::Length => format!("{name} (mm)"),
@@ -220,13 +220,13 @@ fn size_row(p: Palette, l: Language, j: &Joint, param: Param, draft: Option<&str
     let choices: Vec<Choice> = j.choices(param).into_iter().map(|(value, nl, en)| Choice { id: value.to_string(), name: if l == Language::Dutch { nl } else { en } }).collect();
     let input: Element<'static, ConnectionMessage> = if choices.is_empty() {
         let value = draft.map_or_else(|| ((j.shown(param) * 10.0).round() / 10.0).to_string(), str::to_string);
-        a11y::named(text_input("", &value).on_input(send).size(12).padding([2, 6]), Aria::TextField, label.clone()).into()
+        w::text_field_named(p.look, &label, "", &value, Some(send), None, D::Compact, None)
     } else {
         let now = j.shown(param).to_string();
         let picked = choices.iter().find(|c| c.id == now).cloned();
-        a11y::named(pick_list(choices, picked, move |c: Choice| send(c.id)).text_size(12).padding([2, 6]).width(Fill), Aria::ComboBox, label.clone()).into()
+        w::select_of(p.look, label.clone(), None, choices, picked, move |c: Choice| send(c.id), D::Compact)
     };
-    row![text(label).size(12).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph).width(Length::FillPortion(2)), container(input).width(Length::FillPortion(3))].spacing(8).align_y(Center).into()
+    w::control_row(p.look, &label, input)
 }
 
 /// A type to pick for a join: its key and its name.
@@ -447,7 +447,7 @@ pub impl App {
         };
         let mut pane: Column<'_, ConnectionMessage> = column![
             text(connection.name(lang)).size(14).font(FONT_BOLD).color(p.text).wrapping(Wrapping::Word),
-            text(format!("{} · {}", connection.family.name(lang), about)).size(11).color(p.text_muted).wrapping(Wrapping::Word),
+            w::note(p.look, &format!("{} · {}", connection.family.name(lang), about)),
             line(l.text("Sleutel", "Key").to_string(), connection.id.clone()),
         ]
         .spacing(4);

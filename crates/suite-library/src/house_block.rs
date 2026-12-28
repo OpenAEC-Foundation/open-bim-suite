@@ -4,11 +4,9 @@
 use crate::app::kinds::library::house::{BlockEdit, HouseMessage, HouseView, Typed};
 use crate::theme::Palette;
 use bim_library::house::{Cell, Field, HouseStyle, Row, TitleBlock};
-use iced::widget::text::Wrapping;
-use iced::widget::{button, container, row, text, Column};
-use iced::{Center, Element, Fill, Length};
-use openaec_ui::design::a11y::menu::pick_list;
-use openaec_ui::design::a11y::{self, Role as Aria};
+use iced::widget::{container, row, Column};
+use iced::{Center, Element, Fill};
+use openaec_ui::design::widgets::{self as w, ButtonKind as K, Density as D};
 use openaec_ui::Language;
 
 /// How high a row more is, in millimetres: as high as the lowest of the suite's own.
@@ -91,22 +89,21 @@ pub(crate) fn fields<'a>(style: &HouseStyle, view: &HouseView, p: Palette, l: La
     let mut fields = Column::new().spacing(4);
     if style.frame.is_some() || style.has_stamp() {
         let why = l.text("De rijen horen bij het gekozen tekeningkader en zijn hier niet te wijzigen.", "The rows belong to the drawing frame chosen and cannot be changed here.");
-        return fields.push(text(why).size(11).color(p.text_muted).wrapping(Wrapping::Word));
+        return fields.push(w::note(p.look, why));
     }
     let block = &style.title_block;
     let at = view.row.min(block.rows.len().saturating_sub(1));
     let Some(shown) = block.rows.get(at) else { return fields };
-    let act = |label: &'static str, edit: BlockEdit| button(text(label).size(12).color(p.text_secondary)).padding([3, 8]).style(move |_, s| p.row_button(s)).on_press(HouseMessage::Block(edit));
+    let act = |label: &'static str, edit: BlockEdit| w::button(p.look, label, K::Quiet, D::Compact, None, Some(HouseMessage::Block(edit)));
     let numbered: Vec<Numbered> = block.rows.iter().enumerate().map(|(k, row)| Numbered(k, row.cells.iter().map(|cell| field_name(cell.field, l)).collect::<Vec<_>>().join(", "))).collect();
-    let row_name = l.text("Rij", "Row");
-    let pick = pick_list(numbered.clone(), numbered.get(at).cloned(), |row: Numbered| HouseMessage::Block(BlockEdit::Row(row.0))).text_size(12).padding([2, 6]).width(Fill);
-    fields = fields.push(row![text(row_name).size(12).color(p.text_secondary).width(Length::FillPortion(2)), container(a11y::named(pick, Aria::ComboBox, row_name)).width(Length::FillPortion(3))].spacing(8).align_y(Center));
+    let picked = numbered.get(at).cloned();
+    fields = fields.push(w::select_row(p.look, l.text("Rij", "Row"), numbered, picked, |row: Numbered| HouseMessage::Block(BlockEdit::Row(row.0))));
     fields = fields.push(typed(Typed::RowHeight(at), number(shown.height), l.text("Hoogte van de rij (mm)", "Height of the row (mm)")));
     let named: Vec<Named> = Field::ALL.into_iter().map(|field| Named(field, field_name(field, l).to_string())).collect();
     for (k, cell) in shown.cells.iter().enumerate() {
         let cell_name = l.text("Wat in de cel staat", "What the cell shows");
-        let pick = pick_list(named.clone(), named.iter().find(|n| n.0 == cell.field).cloned(), move |n: Named| HouseMessage::Block(BlockEdit::Field(k, n.0))).text_size(12).padding([2, 6]).width(Fill);
-        let mut line = row![container(a11y::named(pick, Aria::ComboBox, cell_name)).width(Fill)].spacing(4).align_y(Center);
+        let pick = w::select_of(p.look, cell_name, None, named.clone(), named.iter().find(|n| n.0 == cell.field).cloned(), move |n: Named| HouseMessage::Block(BlockEdit::Field(k, n.0)), D::Compact);
+        let mut line = row![container(pick).width(Fill)].spacing(4).align_y(Center);
         if shown.cells.len() > 1 {
             line = line.push(act(l.text("Weghalen", "Remove"), BlockEdit::RemoveCell(k)));
         }

@@ -7,11 +7,9 @@ use crate::theme::Palette;
 use bim_library::connection::ConnectionType;
 use bim_library::steps::{Act, Along, Repeat, Size, Step};
 use bim_library::Lang;
-use iced::widget::text::Wrapping;
-use iced::widget::{button, column, container, row, text, text_input};
-use iced::{Center, Element, Fill, Length};
-use openaec_ui::design::a11y::menu::pick_list;
-use openaec_ui::design::a11y::{self, Role as Aria};
+use iced::widget::{column, row};
+use iced::{Center, Element, Fill};
+use openaec_ui::design::widgets::{self as w, ButtonKind as K, Density as D};
 use openaec_ui::Language;
 
 /// A choice of a list, under its name.
@@ -105,32 +103,30 @@ fn lines(step: &Step, l: Language) -> Vec<(&'static str, Vec<(StepField, String)
 /// The steps of `connection`, a type of the project, to change; `draft`: what is typed in a field
 /// that does not hold together yet.
 pub(crate) fn rows<'a>(p: Palette, l: Language, connection: &ConnectionType, draft: Option<&(Field, String)>) -> Element<'a, ConnectionMessage> {
-    let act = |label: &'static str, message: ConnectionMessage| a11y::named(button(text(label).size(12).color(p.text_secondary)).padding([3, 8]).style(move |_, s| p.row_button(s)).on_press(message), Aria::Button, label);
+    let act = |label: &'static str, message: ConnectionMessage| w::button(p.look, label, K::Quiet, D::Compact, None, Some(message));
     let hint = l.text("Maten in mm; b, h en d zijn de breedte en de hoogte van wat stopt en de diepte van wat doorloopt: 50 + 0,5h.", "Sizes in mm; b, h and d are the width and the height of what stops and the depth of what runs through: 50 + 0.5h.");
-    let mut pane = column![text(l.text("Stappen", "Steps")).size(12).color(p.text), text(hint).size(11).color(p.text_muted).wrapping(Wrapping::Word)].spacing(4);
+    let mut pane = column![w::body(p.look, l.text("Stappen", "Steps")), w::note(p.look, hint)].spacing(4);
     for (k, step) in connection.steps.iter().enumerate() {
         let (nl, en) = step.names();
-        pane = pane.push(row![text(format!("{}. {}", k + 1, l.text(nl, en))).size(12).color(p.text).width(Fill), act(l.text("Stap weg", "Remove step"), ConnectionMessage::RemoveStep(k))].align_y(Center));
+        pane = pane.push(row![w::body(p.look, format!("{}. {}", k + 1, l.text(nl, en))).width(Fill), act(l.text("Stap weg", "Remove step"), ConnectionMessage::RemoveStep(k))].align_y(Center));
         for (label, fields) in lines(step, l) {
             let mut line = row![].spacing(4);
             for (of, value) in fields {
                 let field = Field::Step(k, of);
                 let value = draft.filter(|(at, _)| *at == field).map_or(value, |(_, typed)| typed.clone());
-                line = line.push(a11y::named(text_input("", &value).on_input(move |typed| ConnectionMessage::Typed(field, typed)).size(12).padding([2, 4]), Aria::TextField, label));
+                line = line.push(w::text_field_named(p.look, label, "", &value, Some(move |typed| ConnectionMessage::Typed(field, typed)), None, D::Compact, None));
             }
-            pane = pane.push(row![text(label).size(12).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph).width(Length::FillPortion(2)), container(line).width(Length::FillPortion(3))].spacing(8).align_y(Center));
+            pane = pane.push(w::control_row(p.look, label, line));
         }
         if let Step::Rod { along, .. } | Step::Bolt { along, .. } = step {
             let ways = [(Along::Out, l.text("uit het vlak", "out of the face")), (Along::Across, l.text("dwars", "across")), (Along::Up, l.text("omhoog", "up"))].map(|(a, name)| Named(a, name));
             let now = ways.iter().find(|n| n.0 == *along).cloned();
-            let pick = pick_list(ways.to_vec(), now, move |n: Named<Along>| ConnectionMessage::StepAlong(k, n.0)).text_size(12).padding([2, 6]).width(Fill);
-            pane = pane.push(a11y::named(pick, Aria::ComboBox, l.text("Richting", "Direction")));
+            pane = pane.push(w::select_of(p.look, l.text("Richting", "Direction"), None, ways.to_vec(), now, move |n: Named<Along>| ConnectionMessage::StepAlong(k, n.0), D::Compact));
         }
         if let Step::Block { act: now, .. } | Step::Rod { act: now, .. } = step {
             let acts: Vec<Named<Act>> = Act::ALL.iter().map(|a| Named(*a, l.text(a.names().0, a.names().1))).collect();
             let now = acts.iter().find(|n| n.0 == *now).cloned();
-            let pick = pick_list(acts, now, move |n: Named<Act>| ConnectionMessage::StepAct(k, n.0)).text_size(12).padding([2, 6]).width(Fill);
-            pane = pane.push(a11y::named(pick, Aria::ComboBox, l.text("Wat ermee gebeurt", "What is done with it")));
+            pane = pane.push(w::select_of(p.look, l.text("Wat ermee gebeurt", "What is done with it"), None, acts, now, move |n: Named<Act>| ConnectionMessage::StepAct(k, n.0), D::Compact));
         }
     }
     // a step to add, of a size to begin with

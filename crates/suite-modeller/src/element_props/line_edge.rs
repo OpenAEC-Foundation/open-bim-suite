@@ -7,6 +7,7 @@ use crate::app::kinds::modeller::element_props::JoinInto;
 use bim_core::EdgePiece;
 use bim_library::HatchKind;
 use iced::widget::column;
+use openaec_ui::design::widgets as w;
 
 /// How deep one is let into the other to begin with (metres).
 const REBATE: f64 = 0.05;
@@ -81,12 +82,12 @@ pub impl App {
         let e = self.defined()?;
         let field = |label: &str, f: ElementField| field_row(p, label, self.element_field_text(e, f), f);
         let set = |label: &'static str, on: bool, message: Message| {
-            a11y::named(button(text(label).size(12)).padding([3, 10]).style(move |_, s| if on { p.primary_button(s) } else { p.row_button(s) }).on_press(message), a11y::Role::Button, label)
+            w::button(p.look, label, if on { w::ButtonKind::Primary } else { w::ButtonKind::Quiet }, w::Density::Compact, None, Some(message))
         };
         let mut rows = column![].spacing(5);
         if c.finish() == bim_core::EdgeFinish::Square {
             let line = &c.line;
-            rows = rows.push(text(l.text("Hoe diep het erin gaat", "How far it goes in")).size(12).color(p.text_secondary)).push(
+            rows = rows.push(w::secondary(p.look, l.text("Hoe diep het erin gaat", "How far it goes in"))).push(
                 row![
                     set(l.text("Tegen het vlak", "Against the face"), !line.enters(), Message::JoinInto(JoinInto::Face)),
                     set(l.text("Ingelaten", "Let in"), line.rebate.is_some(), Message::JoinInto(JoinInto::Depth)),
@@ -104,7 +105,7 @@ pub impl App {
         }
         let on = c.edge.is_some();
         rows = rows
-            .push(text(l.text("Profiel langs de rand", "Profile along the edge")).size(12).color(p.text_secondary))
+            .push(w::secondary(p.look, l.text("Profiel langs de rand", "Profile along the edge")))
             .push(row![set(l.text("Geen profiel", "No profile"), !on, Message::JoinEdge(false)), set(l.text("Profiel", "Profile"), on, Message::JoinEdge(true))].spacing(6));
         match c.edge.as_ref().map(|e| &e.profile) {
             Some(ProfileDef::Rectangle { .. }) => rows = rows.push(field(l.text("Breedte (m)", "Width (m)"), F::EdgeWidth)).push(field(l.text("Hoogte (m)", "Height (m)"), F::EdgeHeight)),

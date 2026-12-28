@@ -51,15 +51,17 @@ fn the_right_pane_has_the_sketch_tools_where_the_ribbon_does_not_show_them() {
     let finish = "Button: Finish sketch";
     assert_eq!(studio.ribbon_page(), RibbonPage::Sketch);
     assert!(!offers(&studio, tool), "the ribbon has them");
-    let _ = studio.update(Msg::RibbonTab(1));
-    assert_ne!(studio.ribbon_page(), RibbonPage::Sketch);
+    // (not the Draw tab: its own rectangle, which draws no model, has the same name and keys)
+    let project = studio.ribbon_pages().iter().position(|p| *p == RibbonPage::Project).unwrap();
+    let _ = studio.update(Msg::RibbonTab(project));
+    assert_eq!(studio.ribbon_page(), RibbonPage::Project);
     assert!(offers(&studio, tool) && offers(&studio, finish) && offers(&studio, "Button: Cancel sketch"));
     let over = over_the_view(&studio);
     assert!(!over.iter().any(|name| name == tool || name == finish), "{over:?}");
     // a press does what the ribbon's button does, and the pane shows the tool that is on
     let _ = studio.app.update(Message::SketchTool(suite_modeller::sketch::SketchTool::Rectangle));
-    let on = accessibility(&studio).nodes.iter().find(|f| f.node.name == "Rectangle (RC)").and_then(|f| f.node.state.checked);
-    assert_eq!(on, Some(true));
+    let on: Vec<Option<bool>> = accessibility(&studio).nodes.iter().filter(|f| f.node.name == "Rectangle (RC)").map(|f| f.node.state.checked).collect();
+    assert_eq!(on, [Some(true)]);
     let _ = studio.app.update(Message::SketchCancel);
     assert!(!offers(&studio, finish), "gone with the sketch");
 }

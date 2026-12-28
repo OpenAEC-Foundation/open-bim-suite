@@ -244,10 +244,6 @@ impl Model {
 
     /// The flexible runs with an end on what is changed: `now` or `was` in either model.
     pub(crate) fn hoses_on(&self, changed: &[(Option<&Element>, &Model)]) -> Vec<ElementId> {
-        let mut hoses = self.iter().filter(|e| e.laid_as() == Laid::Flexible).peekable();
-        if hoses.peek().is_none() {
-            return Vec::new();
-        }
         let points: Vec<DVec3> = changed
             .iter()
             .filter_map(|(e, model)| Some(((*e)?, model)))
@@ -260,8 +256,9 @@ impl Model {
                 }
             })
             .collect();
-        let on = |id: ElementId| self.member(id).is_ok_and(|l| [l.start, l.end].iter().any(|q| points.iter().any(|p| p.distance(*q) < TOUCH)));
-        hoses.map(|e| e.id).filter(|id| on(*id)).collect()
+        let on = |id: ElementId, p: &DVec3| self.member(id).is_ok_and(|l| [l.start, l.end].iter().any(|q| p.distance(*q) < TOUCH));
+        let hoses = |p: &DVec3| -> Vec<ElementId> { self.near_point(Kind::Line, *p, TOUCH).into_iter().filter(|e| e.laid_as() == Laid::Flexible && on(e.id, p)).map(|e| e.id).collect() };
+        points.iter().flat_map(hoses).collect()
     }
 }
 

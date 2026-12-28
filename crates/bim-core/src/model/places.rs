@@ -208,6 +208,14 @@ pub(super) fn placed(grid: &TileGrid, e: &Element) -> Option<Placed> {
     Some((kind, lo + origin - by, hi + origin + by))
 }
 
+/// The box in plan a hole with a fire stop is found by, whichever way it goes, in the project's
+/// own coordinates; `None` for what has none.
+pub(super) fn stopped(grid: &TileGrid, e: &Element) -> Option<(DVec2, DVec2)> {
+    let (Some(_), Shape::Point(p)) = (&e.fire_stop, &e.shape) else { return None };
+    let (at, half) = ((p.at + grid.origin(e.tile)).truncate(), DVec2::splat(p.size.max_element().max(0.0)));
+    Some((at - half, at + half))
+}
+
 /// What a name is found by.
 pub(super) fn name_key(name: &str) -> u64 {
     use std::hash::{Hash, Hasher};
