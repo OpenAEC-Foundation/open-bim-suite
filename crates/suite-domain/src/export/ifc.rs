@@ -730,6 +730,7 @@ fn modelled_class(class: &str) -> &'static str {
         "IfcBuildingElementPart" => "IFCBUILDINGELEMENTPART",
         "IfcReinforcingBar" => "IFCREINFORCINGBAR",
         "IfcDiscreteAccessory" => "IFCDISCRETEACCESSORY",
+        "IfcVirtualElement" => "IFCVIRTUALELEMENT",
         "IfcElementAssembly" => "IFCELEMENTASSEMBLY",
         "IfcDuctSegment" => "IFCDUCTSEGMENT",
         "IfcDuctFitting" => "IFCDUCTFITTING",

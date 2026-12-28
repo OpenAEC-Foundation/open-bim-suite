@@ -30,6 +30,9 @@ struct Standing {
 
 fn standing(model: &Model) -> Vec<Standing> {
     let of = |e: &bim_core::Element| {
+        if e.is_boundary() {
+            return None;
+        }
         let height = match &e.shape {
             Shape::Planar(p) => match p.form {
                 bim_core::element::PlanarForm::Wall { height, .. } => height,

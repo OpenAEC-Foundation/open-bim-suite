@@ -1493,6 +1493,12 @@ impl Element {
         self.bar()?.hairpin_leg
     }
 
+    /// Whether it only divides rooms and is not there: a wall of nothing but the material that says
+    /// so. It closes a room in as a wall does, and has no joins, no openings and no quantities.
+    pub fn is_boundary(&self) -> bool {
+        matches!(&self.shape, Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, build_up: Some(b), .. }) if !b.layers.is_empty() && b.layers.iter().all(|l| l.material == bim_library::material::BOUNDARY))
+    }
+
     /// Its IFC class (IFC4.3 names, ADR-0010).
     pub fn class(&self) -> &'static str {
         if let Some(cast) = &self.cast_in {
@@ -1505,6 +1511,7 @@ impl Element {
             Shape::Point(p) => p.role.class(),
             Shape::Linear(_) => self.linear_kind().map_or("IfcMember", LinearKind::ifc_class),
             Shape::Planar(PlanarDef { form: PlanarForm::Slab { .. }, .. }) if self.zone.is_some() => "IfcSpatialZone",
+            Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. }) if self.is_boundary() => "IfcVirtualElement",
             Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. }) => "IfcWall",
             Shape::Planar(PlanarDef { form: PlanarForm::Slab { role: SlabRole::Roof, .. }, .. }) => "IfcRoof",
             Shape::Planar(PlanarDef { form: PlanarForm::Slab { role: SlabRole::Ceiling, .. }, .. }) => "IfcCovering",

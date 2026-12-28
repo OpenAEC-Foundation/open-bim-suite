@@ -279,6 +279,7 @@ impl Volumed {
     /// `None` for an element whose volume is not counted.
     pub fn of(element: &Element) -> Option<Self> {
         match &element.shape {
+            _ if element.is_boundary() => None,
             Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. }) => Some(Self::Wall),
             Shape::Planar(PlanarDef { form: PlanarForm::Slab { .. }, .. }) => Some(Self::Slab),
             // (a floor laid of slabs)

@@ -176,6 +176,8 @@ type Placed = (Kind, DVec2, DVec2);
 pub(super) fn placed(grid: &TileGrid, e: &Element) -> Option<Placed> {
     let around = |points: &mut dyn Iterator<Item = DVec2>| points.fold((DVec2::INFINITY, DVec2::NEG_INFINITY), |(lo, hi), q| (lo.min(q), hi.max(q)));
     let (kind, (lo, hi), by) = match &e.shape {
+        // (what is not there is joined to nothing)
+        _ if e.is_boundary() => return None,
         Shape::Planar(p @ PlanarDef { form: PlanarForm::Wall { start, end, .. }, .. }) => (Kind::Wall, e.arc().map_or((start.min(*end), start.max(*end)), |arc| around(&mut arc.points(0.0).into_iter())), p.total_thickness().abs() / 2.0),
         Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, bulges, .. }, .. }) => (Kind::Slab, around(&mut crate::element::bowed(outline, bulges).into_iter()), 0.0),
         Shape::System(s) => {

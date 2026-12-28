@@ -169,3 +169,30 @@ fn a_room_is_as_high_as_what_lies_over_it() {
     let under = 3.0 - 0.2 * 2f64.sqrt();
     assert!((app.spaces()[0].height - under).abs() < 1e-9, "{} and not {under}", app.spaces()[0].height);
 }
+
+#[test]
+fn a_space_boundary_makes_two_rooms_of_one_and_is_no_wall() {
+    use crate::app::PlaceMessage;
+    let mut app = room();
+    app.keep_model_history();
+    let volumes = app.modeller.model.volumes();
+    app.set_model_tool(Some((ModelTool::Wall, "Wall")));
+    app.place_message(PlaceMessage::Kind(Some("wall.space-boundary-10".into())));
+    click(&mut app, 3.0, 0.0);
+    click(&mut app, 3.0, 4.0);
+    app.set_model_tool(None);
+    assert_eq!(app.component_counts(), [("IfcWall", 4), ("IfcVirtualElement", 1)]);
+    // each room up to the boundary, which is 10 mm wide
+    let areas: Vec<f64> = app.spaces().iter().map(|s| s.area).collect();
+    assert!(areas.len() == 2 && areas.iter().all(|a| (a - (3.0 - 0.1 - 0.005) * 3.8).abs() < 1e-6), "{areas:?}");
+    // there is no wall between them, the walls are as they were and so is their volume
+    assert_eq!(told(&app, "Walls to other spaces"), None);
+    assert!((app.modeller.model.volumes().0 - volumes.0).abs() < 1e-9);
+    let ifc = String::from_utf8(crate::export::to_bytes(app.model.as_ref().unwrap(), &app.document, "rooms.ifc").unwrap()).unwrap();
+    assert_eq!(ifc.matches("=IFCVIRTUALELEMENT(").count(), 1);
+    // and it is in the file of the project
+    let bytes = crate::export::to_bytes(app.model.as_ref().unwrap(), &app.document, "rooms.ifcx").unwrap();
+    assert!(String::from_utf8(bytes).unwrap().contains("IfcVirtualElement"));
+    let _ = app.update(Message::Undo);
+    assert_eq!(app.spaces().len(), 1);
+}

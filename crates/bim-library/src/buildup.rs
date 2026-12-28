@@ -190,6 +190,7 @@ pub fn starter() -> Vec<BuildUp> {
         one("wall.clt-160", Wall, "clt", 0.16),
         one("wall.steel-10", Wall, "steel", 0.01),
         one("wall.insulation-184", Wall, "insulation", 0.184),
+        one("wall.space-boundary-10", Wall, material::BOUNDARY, 0.01),
         one("floor.concrete-150", Floor, "concrete", 0.15),
         one("floor.concrete-200", Floor, "concrete", 0.2),
         one("floor.concrete-250", Floor, "concrete", 0.25),

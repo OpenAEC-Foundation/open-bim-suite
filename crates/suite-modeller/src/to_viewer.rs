@@ -40,6 +40,7 @@ pub(super) fn class_colour(class: &str) -> [f32; 3] {
         "IfcDoor" => [0.72, 0.55, 0.38],
         "IfcWindow" => [0.95, 0.95, 0.93],
         "IfcOpeningElement" => [0.90, 0.78, 0.45],
+        "IfcVirtualElement" => [0.59, 0.71, 0.80],
         "IfcDuctSegment" | "IfcDuctFitting" => [0.45, 0.68, 0.86],
         "IfcPipeSegment" | "IfcPipeFitting" => [0.36, 0.66, 0.42],
         "IfcCableCarrierSegment" | "IfcCableCarrierFitting" => [0.88, 0.72, 0.28],

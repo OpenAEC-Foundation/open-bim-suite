@@ -4484,6 +4484,7 @@
     "Crop region": "Região de recorte",
     "Crops the view to its frame, or shows all of it again; the frame is kept": "Recorta a vista à sua moldura ou mostra-a de novo inteira; a moldura mantém-se",
     "Shows or hides the frame of the crop; drag a grip to move a side": "Mostra ou oculta a moldura do recorte; arraste uma pega para mover um lado",
-    "Number beside it": "Número ao lado"
+    "Number beside it": "Número ao lado",
+    "Space boundaries": "Separações de espaços"
   }
 }

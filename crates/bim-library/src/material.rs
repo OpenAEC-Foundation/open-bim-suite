@@ -351,6 +351,10 @@ pub fn common() -> Vec<Material> {
     ]
 }
 
+/// The material of what stands between two rooms without being there: a wall of it alone closes a
+/// room in and is no wall (an `IfcVirtualElement`).
+pub const BOUNDARY: &str = "space-boundary";
+
 /// The materials a library starts with: Open BIM Studio's.
 pub fn starter() -> Vec<Material> {
     use HatchKind::*;
@@ -385,6 +389,8 @@ pub fn starter() -> Vec<Material> {
         m("zinc", "zink", "zinc", "Zink", "zinc", Generic, [150, 160, 168]),
         m("glass", "glas", "glass", "Glas", "verre", Generic, [160, 200, 225]),
         m("air", "spouw", "air cavity", "Luftschicht", "lame d'air", Air, GENERIC),
+        // nothing is there: it says where one room ends and the next begins
+        m(BOUNDARY, "ruimtescheiding", "space boundary", "Raumtrennung", "séparation d'espace", Generic, [150, 180, 205]),
         m("mortar", "mortel", "mortar", "Mörtel", "mortier", Generic, [228, 224, 212]),
         m("glue", "lijm", "adhesive", "Klebstoff", "colle", Generic, [210, 208, 200]),
         m("grout", "voegmortel", "grout", "Fugenmörtel", "coulis", Generic, [210, 208, 200]),

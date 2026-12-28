@@ -944,6 +944,7 @@ pub(crate) fn property_label(key: &str, l: Language) -> String {
         "IfcBuilding" => "Gebouw",
         "IfcBuildingStorey" => "Bouwlaag",
         "IfcSpace" => "Ruimte",
+        "IfcVirtualElement" => "Ruimtescheiding",
         "IfcZone" | "IfcSpatialZone" => "Zone",
         "IfcSystem" | "IfcDistributionSystem" => "Installatiesysteem",
         "IfcGroup" | "Group" => "Groep",

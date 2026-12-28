@@ -4484,6 +4484,7 @@
     "Crop region": "Beskärningsområde",
     "Crops the view to its frame, or shows all of it again; the frame is kept": "Beskär vyn till dess ram eller visar allt igen; ramen behålls",
     "Shows or hides the frame of the crop; drag a grip to move a side": "Visar eller döljer beskärningens ram; dra i ett handtag för att flytta en sida",
-    "Number beside it": "Antal bredvid"
+    "Number beside it": "Antal bredvid",
+    "Space boundaries": "Rumsavgränsningar"
   }
 }
