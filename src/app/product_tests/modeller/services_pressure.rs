@@ -6,7 +6,9 @@ use crate::app::kinds::modeller::element_props::ElementField;
 use crate::app::kinds::modeller::pressure::RunColour;
 use crate::app::{App, Message};
 use bim_core::{ConnectionKind, Element, ElementId, LinearDef, LinearRole, PointDef, PointRole, ProfileDef, Service, Shape};
+use crate::remote::RemoteExt as _;
 use glam::DVec3;
+use serde_json::json;
 use std::collections::BTreeSet;
 use suite_modeller::*;
 
@@ -371,8 +373,22 @@ fn the_report_of_the_pressure_loss_names_every_place_on_the_critical_route() {
     let now = blocks(&app);
     assert!(!now.iter().any(|b| matches!(b, Block::Text(_))));
     assert!(tables(&now)[1..].iter().flatten().all(|row| row.mark.is_none()));
+    // a program outside gets the same figures, and the PDF where it asks for it
+    let figures = app.command("pressure_report", &json!({})).unwrap();
+    let said = &figures["networks"][0];
+    assert_eq!((said["critical"].as_u64(), said["terminals"].as_u64(), said["without_figures"].as_u64()), (Some(app.modeller.routes[0].critical().unwrap().terminal.0), Some(2), Some(0)));
+    assert!(figures.get("saved").is_none());
+    let file = std::env::temp_dir().join(format!("suite-pressure-{}.pdf", std::process::id()));
+    let _ = std::fs::remove_file(&file);
+    app.command("pressure_report", &json!({ "path": file })).unwrap();
+    assert!(std::fs::read(&file).unwrap().starts_with(b"%PDF"));
+    assert!(app.command("pressure_report", &json!({ "path": file })).unwrap_err().contains("overwrite"));
+    app.command("pressure_report", &json!({ "path": file, "overwrite": true })).unwrap();
+    std::fs::remove_file(&file).unwrap();
+    assert!(app.command("pressure_report", &json!({ "path": file.with_extension("txt") })).unwrap_err().contains(".pdf"));
     // and it is a PDF; without anything that flows there is none
     assert!(app.pressure_report(Language::English).is_some_and(|pdf| pdf.starts_with(b"%PDF")));
     typed(&mut app, &[n.near, n.far], ElementField::Flow, "");
     assert!(app.pressure_report(Language::English).is_none());
+    assert!(app.command("pressure_report", &json!({})).is_err());
 }

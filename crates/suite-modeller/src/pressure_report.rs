@@ -8,6 +8,7 @@ use bim_core::flow::loss::{Routes, Step};
 use bim_core::{Element, Shape};
 use iced::Task;
 use openaec_ui::Language;
+use serde_json::{json, Value};
 use crate::export::report::{report_pdf, Block, Cover, House, Mark, Row};
 
 /// A figure with `decimals`, as `l` writes it.
@@ -135,6 +136,41 @@ pub impl App {
         ).into()));
         let cover = Cover { title: title.clone(), subtitle: project, facts, picture: None };
         Some(report_pdf(&House::default().in_style(&self.house), &cover, &title, &date, &blocks))
+    }
+
+    /// The command `mep.report`: what is lost in each network, and the report as a PDF where
+    /// `path` says.
+    fn pressure_command(&self, args: &Value) -> Result<Value, String> {
+        if self.modeller.routes.is_empty() {
+            return Err("nothing flows: give the terminals or the equipment of a network a flow first".into());
+        }
+        let networks: Vec<Value> = self.modeller.routes.iter().filter_map(|all| {
+            let most = all.critical()?;
+            Some(json!({
+                "terminals": all.routes.len(),
+                "critical": most.terminal.0,
+                "length": most.length,
+                "loss": most.total(),
+                "without_figures": all.unknown_on(most),
+            }))
+        }).collect();
+        let mut answer = json!({ "networks": networks });
+        let Some(path) = args.get("path").and_then(Value::as_str).filter(|p| !p.trim().is_empty()) else { return Ok(answer) };
+        if cfg!(target_arch = "wasm32") {
+            return Err("a browser has no files to write to: use the Pressure loss report button".into());
+        }
+        let path = std::path::Path::new(path);
+        if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) {
+            return Err("the report is a PDF: give a path that ends in .pdf".into());
+        }
+        if path.exists() && args.get("overwrite").and_then(Value::as_bool) != Some(true) {
+            return Err(format!("{} is there already: pass overwrite: true to write over it", path.display()));
+        }
+        let l = args.get("language").and_then(Value::as_str).and_then(Language::from_code).unwrap_or_else(crate::app::generated_language);
+        let bytes = self.pressure_report(l).ok_or("nothing flows")?;
+        std::fs::write(path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+        answer["saved"] = json!(path.display().to_string());
+        Ok(answer)
     }
 
     /// Saves the report of the pressure loss where the dialog says.

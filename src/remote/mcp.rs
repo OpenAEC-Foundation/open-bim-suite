@@ -734,6 +734,12 @@ pub fn tools() -> Vec<Value> {
                 "points":{"type":"array","minItems":1,"maxItems":512,"items":{"type":"object","required":["at"],"properties":{
                     "at":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},"rotation":{"type":"number"},"name":{"type":"string"}
                 }}}}), &["points","size"], false),
+        tool("pressure_report", "The Modeller: the pressure lost in the ducts and the pipes. Returns per network its terminals and the way that loses most: to which terminal, its length in metres, its loss in Pa and how many places on it say no figure (the loss is then at least that much). With path it is saved as a PDF in the style of the office as well, as the Pressure loss report button does.",
+            json!({
+                "path": { "type": "string", "description": "The PDF to write (absolute); left out: the figures alone" },
+                "overwrite": { "type": "boolean", "description": "Write over a file that is there" },
+                "language": { "type": "string", "description": "The language of the report: en, nl, de or fr" }
+            }), &[], false),
         tool("place_service_runs", "Enter 3D axes in metres using the active Modeller beam, column or MEP tool. Structural axes use rectangular sections. Service runs share the tool's service and round/rectangular setting. Width is the diameter for round sections. Use common endpoints at axis intersections for automatic fittings. Returns native element and connection IDs.",
             json!({"runs":{"type":"array","minItems":1,"maxItems":512,"items":{"type":"object","required":["start","end"],"properties":{
                 "start":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},
