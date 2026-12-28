@@ -55,13 +55,13 @@ fn rect(r: &SheetRect) -> Value {
     row([r.min, r.max])
 }
 
-/// The colours of lines as runs: how many lines on, and their colour.
-fn colours(all: &[Option<[u8; 3]>]) -> Value {
-    let mut runs: Vec<(usize, Option<[u8; 3]>)> = Vec::new();
-    for colour in all {
+/// What lines have of their own (a colour, a width) as runs: how many lines on, and what they have.
+fn along<T: PartialEq + serde::Serialize>(all: impl IntoIterator<Item = Option<T>>) -> Value {
+    let mut runs: Vec<(usize, Option<T>)> = Vec::new();
+    for own in all {
         match runs.last_mut() {
-            Some((count, last)) if last == colour => *count += 1,
-            _ => runs.push((1, *colour)),
+            Some((count, last)) if *last == own => *count += 1,
+            _ => runs.push((1, own)),
         }
     }
     json!(runs)
@@ -104,7 +104,8 @@ fn sheet(k: usize, s: &Sheet, number: &str, title: &str) -> Value {
         ("paper", s.paper.as_ref().map(rect).into()),
         ("viewports", s.viewports.iter().map(viewport).collect::<Vec<_>>().into()),
         ("lines", row(s.lines.iter().flatten().copied())),
-        ("lineColors", colours(&s.line_colors)),
+        ("lineColors", along(s.line_colors.iter().copied())),
+        ("lineWidths", along(s.line_widths.iter().map(|w| w.map(short)))),
         ("texts", s.texts.iter().map(text).collect::<Vec<_>>().into()),
         ("tables", s.tables.iter().map(table).collect::<Vec<_>>().into()),
         ("images", images.collect::<Vec<_>>().into()),
@@ -129,6 +130,7 @@ fn viewport(v: &SheetViewport) -> Value {
         ("turn", if v.turn == [1.0, 0.0] { Value::Null } else { v.turn.to_vec().into() }),
         ("written", v.written.as_deref().into()),
         ("face", v.face.to_json().into()),
+        ("outline", v.outline.as_ref().map(|o| row(o.iter().copied())).into()),
         ("split", v.split.as_ref().map(|s| json!({ "axis": s.axis, "pieces": s.pieces })).into()),
     ])
 }
@@ -174,7 +176,7 @@ fn drawing(k: usize, d: &Draft) -> Value {
         ("kind", kind_name(d.kind).into()),
         ("scale", short(d.scale).into()),
         ("lines", json!(lines)),
-        ("lineColors", colours(&d.line_colors)),
+        ("lineColors", along(d.line_colors.iter().copied())),
         ("texts", d.texts.iter().map(text).collect::<Vec<_>>().into()),
         ("dimensions", dimensions.into()),
         ("styles", styles.iter().map(|s| s.to_ifcx()).collect::<Vec<_>>().into()),
@@ -304,17 +306,21 @@ fn colour(value: &Value) -> Option<[u8; 3]> {
     serde_json::from_value(value.clone()).ok()
 }
 
-/// The colours of `count` lines: as many, or none.
-fn colours_of(value: &Value, count: usize) -> Colours {
-    let mut all = Colours::new();
+/// What `count` lines have of their own (see [`along`]), each read by `own`: as many, or none.
+fn along_of<T: Clone>(value: &Value, count: usize, own: impl Fn(&Value) -> Option<T>) -> Vec<Option<T>> {
+    let mut all = Vec::new();
     for run in list(value) {
         let more = run[0].as_u64().unwrap_or(0) as usize;
         if more > count - all.len() {
-            return Colours::new();
+            return Vec::new();
         }
-        all.resize(all.len() + more, colour(&run[1]));
+        all.resize(all.len() + more, own(&run[1]));
     }
-    if all.len() == count { all } else { Colours::new() }
+    if all.len() == count { all } else { Vec::new() }
+}
+
+fn colours_of(value: &Value, count: usize) -> Colours {
+    along_of(value, count, colour)
 }
 
 fn text_of(value: &Value) -> Option<DraftText> {
@@ -345,6 +351,7 @@ fn sheet_of(value: &Value) -> Option<Sheet> {
         paper: rect_of(&value["paper"]),
         viewports: list(&value["viewports"]).map(viewport_of).collect::<Option<_>>()?,
         line_colors: colours_of(&value["lineColors"], lines.len()),
+        line_widths: along_of(&value["lineWidths"], lines.len(), |w| Some(w.as_f64()? as f32)),
         lines,
         texts: list(&value["texts"]).map(text_of).collect::<Option<_>>()?,
         tables: list(&value["tables"]).map(table_of).collect::<Option<_>>()?,
@@ -373,6 +380,7 @@ fn viewport_of(value: &Value) -> Option<SheetViewport> {
         draft: place("drawing"),
         written: said("written"),
         face: Face::from_json(value.get("face")),
+        outline: value.get("outline").and_then(points),
         split: value.get("split").and_then(|s| Some(CropSplit { axis: s["axis"].as_u64()?.min(1) as u8, pieces: serde_json::from_value(s["pieces"].clone()).ok()? })),
     })
 }
@@ -469,14 +477,15 @@ pub(crate) mod tests {
         let face = Face { bold: true, underline: true, width: 0.8, color: Some([1, 2, 3]), ..Face::of("Arial") };
         let text = |element: u64, said: &str, face: Face| DraftText { element, at: [0.1, 0.2], width: 0.3, height: 0.05, size: 0.0025, align: 2, angle: 0.7853982, text: said.into(), face };
         let fill = DraftFill { element: 9, loops: vec![vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.1]], vec![[0.1, 0.1], [0.2, 0.1], [0.2, 0.2]]], color: [200, 100, 50] };
-        let viewport = |title: &str| SheetViewport { title: title.into(), view: None, rect: rect([0.1, 0.1], [0.4, 0.3]), estimated: false, scale: "1:50".into(), detail: None, label: None, origin: [0.25, 0.2], ratio: 0.02, drawing: None, anchor: None, turn: [1.0, 0.0], draft: None, written: None, face: Face::default(), split: None };
+        let viewport = |title: &str| SheetViewport { title: title.into(), view: None, rect: rect([0.1, 0.1], [0.4, 0.3]), estimated: false, scale: "1:50".into(), detail: None, label: None, origin: [0.25, 0.2], ratio: 0.02, drawing: None, anchor: None, turn: [1.0, 0.0], draft: None, written: None, face: Face::default(), split: None, outline: None };
         let cell = |column, text: &str, open| TableCell { column, span: 1, text: text.into(), size: 0.0025, align: 1, vertical: 1, open, image: None };
         let mut first = Sheet::new("CP-21".into(), "Details".into(), Some(rect([-0.59, 0.0], [0.0, 0.42])), vec![
             SheetViewport { detail: Some("3".into()), label: Some([0.1, 0.05]), draft: Some(1), written: Some("Legend 1:50".into()), face: face.clone(), ..viewport("Legend") },
-            SheetViewport { estimated: true, drawing: Some("view/a".into()), anchor: Some([1.25, -3.1]), turn: [0.0, 1.0], split: Some(CropSplit { axis: 1, pieces: vec![[0.0, 0.4, 0.0], [0.6, 1.0, -2.5]] }), ..viewport("Section A") },
+            SheetViewport { estimated: true, outline: Some(vec![[0.1, 0.1], [0.4, 0.1], [0.25, 0.33333334]]), drawing: Some("view/a".into()), anchor: Some([1.25, -3.1]), turn: [0.0, 1.0], split: Some(CropSplit { axis: 1, pieces: vec![[0.0, 0.4, 0.0], [0.6, 1.0, -2.5]] }), ..viewport("Section A") },
         ]);
         first.lines = vec![[[0.0, 0.0], [0.1, 0.0]], [[0.1, 0.0], [0.1, 0.33333334]], [[0.0, 0.0], [0.0, 0.5]]];
         first.line_colors = vec![None, None, Some([255, 0, 0])];
+        first.line_widths = vec![Some(0.00035), Some(0.00035), None];
         first.texts = vec![text(4, "Scale\t1:50", face.clone())];
         first.tables = vec![SheetTable { schedule: "Parts".into(), origin: [0.01, 0.4], columns: vec![0.02, 0.035], rows: vec![TableRow { height: 0.008, cells: vec![cell(0, "Parts", false)], title: true, plain: false }, TableRow { height: 0.006, cells: vec![cell(0, "Wall", false), cell(1, "", true)], title: false, plain: true }] }];
         first.images = vec![SheetImage { center: [0.5, 0.05], size: [0.04, 0.02], angle: 0.1, image: Handle::from_rgba(2, 1, vec![255u8, 0, 0, 255, 0, 0, 255, 128]) }];
