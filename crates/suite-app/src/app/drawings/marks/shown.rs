@@ -8,6 +8,24 @@ impl App {
     /// that stand outside what it shows left out.
     pub fn selected_outlines(&self, view: &str) -> SelectedOutlines {
         let picked: Vec<u64> = self.sel.items().iter().filter_map(|item| if let crate::app::Pickable::Element(id) = item { Some(*id) } else { None }).collect();
+        self.outlines_of(view, picked, &self.outlines_seen)
+    }
+
+    /// The element under the cursor that a click would select, when it is not selected yet.
+    pub fn hovered_element(&self) -> Option<u64> {
+        match self.hovered? {
+            item @ crate::app::Pickable::Element(id) if !self.sel.contains(item) => Some(id),
+            _ => None,
+        }
+    }
+
+    /// The same of what lies under the cursor.
+    pub fn hovered_outlines(&self, view: &str) -> SelectedOutlines {
+        self.outlines_of(view, self.hovered_element().into_iter().collect(), &self.hover_outlines_seen)
+    }
+
+    /// The elements `picked` as `view` sees them from outside; `kept` holds the last answer.
+    fn outlines_of(&self, view: &str, picked: Vec<u64>, kept: &OutlinesSeen) -> SelectedOutlines {
         let (Some(model), Some(frame)) = (self.model.as_ref().filter(|_| !picked.is_empty()), self.drawing_frame(view)) else { return Default::default() };
         // how far the view looks: along `way` from its origin
         let plan = self.document.plan(view);
@@ -21,7 +39,7 @@ impl App {
         };
         let [o, u, v] = [frame.origin, frame.u, frame.v].map(|p| p.to_array().map(f64::from));
         let key = (Arc::as_ptr(model) as usize, model.id, view.to_string(), [o[0], o[1], o[2], u[0], u[1], u[2], v[0], v[1], v[2], near, far], picked);
-        let mut seen = self.outlines_seen.lock().unwrap_or_else(|e| e.into_inner());
+        let mut seen = kept.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((_, outlines)) = seen.as_ref().filter(|(of, _)| *of == key) {
             return outlines.clone();
         }
@@ -240,6 +258,8 @@ impl App {
                 _ => None,
             },
             outlines: self.selected_outlines(view),
+            hovered: self.hovered_element(),
+            hover_outlines: self.hovered_outlines(view),
             selected: self.sel.items().iter().filter_map(|item| if let crate::app::Pickable::Element(id) = item { Some(*id) } else { None }).collect(),
         })
     }

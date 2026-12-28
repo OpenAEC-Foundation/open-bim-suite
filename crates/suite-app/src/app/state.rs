@@ -418,6 +418,8 @@ pub struct App {
     pub boxed_marks: Vec<crate::app::marks::MarkPick>,
     /// The outlines of what is selected on the view shown, kept until either changes.
     pub outlines_seen: marks::OutlinesSeen,
+    /// The same of what lies under the cursor, kept apart so the two do not undo each other.
+    pub hover_outlines_seen: marks::OutlinesSeen,
     /// Groups of layers opened in the explorer (closed by default).
     pub open_layer_groups: HashSet<String>,
     pub collapsed_view_groups: HashSet<&'static str>,
@@ -784,6 +786,7 @@ impl Default for App {
             more_marks: Vec::new(),
             boxed_marks: Vec::new(),
             outlines_seen: Default::default(),
+            hover_outlines_seen: Default::default(),
             open_layer_groups: HashSet::new(),
             collapsed_view_groups: HashSet::new(),
             open_sheets: Vec::new(),
