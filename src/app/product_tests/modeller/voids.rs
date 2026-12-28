@@ -61,7 +61,7 @@ fn an_opening_goes_down_through_a_sloping_roof() {
     let mut app = modelling();
     app.modeller.in_modeller = true;
     let outline = [(0.0, 0.0), (6.0, 0.0), (6.0, 4.0), (0.0, 4.0)].map(|(x, y)| glam::DVec2::new(x, y)).to_vec();
-    let form = bim_core::element::PlanarForm::Slab { outline, holes: Vec::new(), top: 3.0, bulges: Vec::new(), role: bim_core::SlabRole::Roof, slope: Some(bim_core::element::Slope { edge: 0, angle: 0.5 }) };
+    let form = bim_core::element::PlanarForm::Slab { outline, holes: Vec::new(), top: 3.0, bulges: Vec::new(), role: bim_core::SlabRole::Roof, slope: Some(bim_core::Slope { edge: 0, angle: 0.5 }) };
     let roof = app.add_element("Roof", None, Shape::Planar(bim_core::PlanarDef { form, thickness: 0.2, openings: Vec::new(), build_up: None })).unwrap();
     app.show_modelled();
     app.keep_model_history();

@@ -25,6 +25,10 @@ pub enum Typing {
     View(String, ViewField),
     /// The address of the project.
     ProjectAddress,
+    /// The name of the space selected.
+    SpaceName,
+    /// The air the space selected needs, one way.
+    SpaceAir(crate::app::kinds::modeller::spaces::AirWay),
     /// The classes typed for a rule (its key) of a view template (its key).
     ViewTemplateClasses(String, String),
     /// The property typed for a rule (its key) of a view template (its key).
@@ -175,6 +179,8 @@ impl App {
             Message::DragOnSheet(sheet, i, _) => Some(Typing::PlacedView(sheet.clone(), *i)),
             Message::ShiftPicked(sheet, _, true) => Some(Typing::PickedOnSheet(sheet.clone())),
             Message::ProjectAddress(_) => Some(Typing::ProjectAddress),
+            Message::SpaceName(_) => Some(Typing::SpaceName),
+            Message::SpaceAir(way, _) => Some(Typing::SpaceAir(*way)),
             Message::SheetField(sheet, field, _) => Some(Typing::SheetField(sheet.clone(), *field)),
             Message::SheetRevision(sheet, row, date, _) => Some(Typing::SheetRevision(sheet.clone(), *row, *date)),
             Message::PileLegendField(path, field, _) if *field != crate::document::PileLegendField::Layout => Some(Typing::PileLegend(path.clone(), field.clone())),
@@ -305,7 +311,7 @@ impl App {
         let base = &self.modeller.base;
         let model_same = self.modeller.model == *base.model;
         let options_same = self.modeller.options == *base.options;
-        if model_same && self.modeller.mesh_changes == base.mesh_changes && options_same && self.modeller.drawing_sets_there == base.drawing_sets && self.modeller.taken == base.taken && self.modeller.project_file == base.project_file && self.document.levels() == base.levels.as_slice() && !setup_changed && !drawn_changed {
+        if model_same && self.modeller.mesh_changes == base.mesh_changes && options_same && self.modeller.rooms == *base.rooms && self.modeller.drawing_sets_there == base.drawing_sets && self.modeller.taken == base.taken && self.modeller.project_file == base.project_file && self.document.levels() == base.levels.as_slice() && !setup_changed && !drawn_changed {
             return;
         }
         // (a step that left the elements as they were shares them with the step before)
@@ -360,6 +366,7 @@ impl App {
             drawing_sets: self.modeller.drawing_sets_there.clone(),
             fm: if self.fm.touched && *base.fm.0 != self.fm.register { crate::app::kinds::fm::KeptRegister(Arc::new(self.fm.register.clone())) } else { base.fm.clone() },
             places: if self.placing { Some(Arc::new(self.places())) } else { base.places.clone() },
+            rooms: if self.modeller.rooms == *base.rooms { base.rooms.clone() } else { Arc::new(self.modeller.rooms.clone()) },
         }
     }
 
@@ -596,6 +603,8 @@ impl App {
         self.modeller.options = (*step.options).clone();
         self.modeller.options_seen = self.modeller.options.all(&self.modeller.model).map(|e| e.id.0).max().unwrap_or(0);
         self.modeller.project_file = step.project_file.clone();
+        self.modeller.rooms = (*step.rooms).clone();
+        (self.modeller.space_typing, self.modeller.air_typing) = (None, None);
         // the levels as they stood: a level's move is taken back with what it moved
         if self.document.levels() != step.levels.as_slice() {
             self.document.set_levels(step.levels.to_vec());

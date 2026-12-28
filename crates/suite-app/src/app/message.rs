@@ -873,6 +873,9 @@ pub enum Message {
     /// The name typed for the space selected, and Enter in its field.
     SpaceName(String),
     SpaceNameDone,
+    /// The air the space selected needs, one way (m³/h), as it is typed, and typed out.
+    SpaceAir(crate::app::kinds::modeller::spaces::AirWay, String),
+    SpaceAirDone,
     /// Something the type selector at the top of the right pane sends.
     TypeSelect(crate::app::kinds::modeller::type_select::TypeSelectMessage),
     /// Something the placement strip over the view sends.

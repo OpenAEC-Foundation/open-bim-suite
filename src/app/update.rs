@@ -365,6 +365,8 @@ pub impl App {
             }
             Message::SpaceName(typed) => self.type_space_name(typed),
             Message::SpaceNameDone => self.modeller.space_typing = None,
+            Message::SpaceAir(way, typed) => self.type_space_air(way, typed),
+            Message::SpaceAirDone => self.modeller.air_typing = None,
             Message::Place(message) => self.place_message(message),
             Message::TypeSelect(message) => self.type_select_message(message),
             Message::AddOpening(door) => self.add_opening(door),

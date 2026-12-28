@@ -2111,7 +2111,7 @@ mod tests {
             // a floor of 4 by 4 rising 1 in 1 from its edge along x, 0.2 thick; a hole of 1 by 1
             let mut floor = wall(1, (0.0, 0.0), (5.0, 0.0), 3.0);
             let outline = vec![DVec2::ZERO, DVec2::new(4.0, 0.0), DVec2::new(4.0, 4.0), DVec2::new(0.0, 4.0)];
-            let slope = Some(bim_core::element::Slope { edge: 0, angle: std::f64::consts::FRAC_PI_4 });
+            let slope = Some(bim_core::Slope { edge: 0, angle: std::f64::consts::FRAC_PI_4 });
             let form = PlanarForm::Slab { outline, holes: Vec::new(), top: 3.0, bulges: Vec::new(), role: bim_core::SlabRole::Roof, slope };
             floor.shape = Shape::Planar(PlanarDef { form, thickness: 0.2, openings: Vec::new(), build_up: None });
             let deep = 0.2 * std::f64::consts::SQRT_2;
