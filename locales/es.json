@@ -4583,6 +4583,8 @@
     "Angle brackets": "Escuadras",
     "Angle brackets on both sides, beam to beam": "Escuadras a ambos lados, viga con viga",
     "Angle bracket on one side, beam to beam": "Escuadra a un lado, viga con viga",
-    "Angle brackets under and over, beam to post": "Escuadras debajo y encima, viga con pilar"
+    "Angle brackets under and over, beam to post": "Escuadras debajo y encima, viga con pilar",
+    "Pick another below.": "Elija otra abajo.",
+    "Select one connection to pick another.": "Seleccione una sola unión para elegir otra."
   }
 }

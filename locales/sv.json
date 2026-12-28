@@ -4583,6 +4583,8 @@
     "Angle brackets": "Vinkelbeslag",
     "Angle brackets on both sides, beam to beam": "Vinkelbeslag på båda sidor, balk mot balk",
     "Angle bracket on one side, beam to beam": "Vinkelbeslag på ena sidan, balk mot balk",
-    "Angle brackets under and over, beam to post": "Vinkelbeslag under och över, balk mot stolpe"
+    "Angle brackets under and over, beam to post": "Vinkelbeslag under och över, balk mot stolpe",
+    "Pick another below.": "Välj en annan nedan.",
+    "Select one connection to pick another.": "Markera en enda anslutning för att välja en annan."
   }
 }

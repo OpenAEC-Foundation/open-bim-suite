@@ -4583,6 +4583,8 @@
     "Angle brackets": "Équerres",
     "Angle brackets on both sides, beam to beam": "Équerres des deux côtés, poutre sur poutre",
     "Angle bracket on one side, beam to beam": "Équerre d'un seul côté, poutre sur poutre",
-    "Angle brackets under and over, beam to post": "Équerres dessous et dessus, poutre sur poteau"
+    "Angle brackets under and over, beam to post": "Équerres dessous et dessus, poutre sur poteau",
+    "Pick another below.": "Choisissez-en un autre ci-dessous.",
+    "Select one connection to pick another.": "Sélectionnez un seul assemblage pour en choisir un autre."
   }
 }

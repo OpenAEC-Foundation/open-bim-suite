@@ -145,7 +145,7 @@ impl Piece {
     /// with it.
     pub fn properties(&self) -> Vec<(String, String)> {
         let Some(b) = self.bolt else { return Vec::new() };
-        let with = |count: usize, standard: &str| if count == 0 { String::new() } else { format!("{count} × {standard}") };
+        let with = |count: usize, standard: &str| if count == 0 || standard.is_empty() { String::new() } else { format!("{count} × {standard}") };
         [("Grade", b.grade.name().to_string()), ("Standard", b.standard().to_string()), ("Nuts", with(b.nuts(), b.nut_standard())), ("Washers", with(b.washer_count(), b.washer_standard())), ("Weight", format!("{:.3} kg", b.weight()))]
             .into_iter()
             .filter(|(_, v)| !v.is_empty())

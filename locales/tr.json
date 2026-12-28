@@ -4583,6 +4583,8 @@
     "Angle brackets": "Köşebentler",
     "Angle brackets on both sides, beam to beam": "Her iki yanda köşebent, kiriş kirişe",
     "Angle bracket on one side, beam to beam": "Tek yanda köşebent, kiriş kirişe",
-    "Angle brackets under and over, beam to post": "Altta ve üstte köşebent, kiriş dikmeye"
+    "Angle brackets under and over, beam to post": "Altta ve üstte köşebent, kiriş dikmeye",
+    "Pick another below.": "Aşağıdan başka birini seçin.",
+    "Select one connection to pick another.": "Başka birini seçmek için tek bir bağlantı seçin."
   }
 }

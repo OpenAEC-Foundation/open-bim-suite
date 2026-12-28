@@ -4583,6 +4583,8 @@
     "Angle brackets": "Winkelverbinder",
     "Angle brackets on both sides, beam to beam": "Winkelverbinder beidseitig, Träger an Träger",
     "Angle bracket on one side, beam to beam": "Winkelverbinder einseitig, Träger an Träger",
-    "Angle brackets under and over, beam to post": "Winkelverbinder oben und unten, Träger an Stütze"
+    "Angle brackets under and over, beam to post": "Winkelverbinder oben und unten, Träger an Stütze",
+    "Pick another below.": "Eine andere wählen Sie unten.",
+    "Select one connection to pick another.": "Wählen Sie eine einzelne Verbindung aus, um eine andere zu wählen."
   }
 }

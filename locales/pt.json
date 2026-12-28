@@ -4583,6 +4583,8 @@
     "Angle brackets": "Cantoneiras",
     "Angle brackets on both sides, beam to beam": "Cantoneiras de ambos os lados, viga com viga",
     "Angle bracket on one side, beam to beam": "Cantoneira de um lado, viga com viga",
-    "Angle brackets under and over, beam to post": "Cantoneiras por baixo e por cima, viga com pilar"
+    "Angle brackets under and over, beam to post": "Cantoneiras por baixo e por cima, viga com pilar",
+    "Pick another below.": "Escolha outra abaixo.",
+    "Select one connection to pick another.": "Selecione uma única ligação para escolher outra."
   }
 }

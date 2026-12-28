@@ -4583,6 +4583,8 @@
     "Angle brackets": "Szögvasak",
     "Angle brackets on both sides, beam to beam": "Szögvasak két oldalon, gerenda gerendához",
     "Angle bracket on one side, beam to beam": "Szögvas egy oldalon, gerenda gerendához",
-    "Angle brackets under and over, beam to post": "Szögvasak alul és felül, gerenda oszlophoz"
+    "Angle brackets under and over, beam to post": "Szögvasak alul és felül, gerenda oszlophoz",
+    "Pick another below.": "Alább választhat másikat.",
+    "Select one connection to pick another.": "Másik választásához jelöljön ki egyetlen kapcsolatot."
   }
 }

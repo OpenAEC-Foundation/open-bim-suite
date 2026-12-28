@@ -191,7 +191,7 @@ pub fn bolt_rows<'a>(connections: impl Iterator<Item = (u64, &'a [Bolt])>, l: La
             }
         }
     }
-    let with = |count: usize, standard: &str| if count == 0 { String::new() } else { format!("{count} × {standard}") };
+    let with = |count: usize, standard: &str| if count == 0 || standard.is_empty() { String::new() } else { format!("{count} × {standard}") };
     let mut all = 0.0;
     let mut rows: Vec<([String; 9], Vec<u64>)> = kinds
         .into_values()

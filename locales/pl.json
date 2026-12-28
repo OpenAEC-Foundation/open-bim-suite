@@ -4583,6 +4583,8 @@
     "Angle brackets": "Kątowniki",
     "Angle brackets on both sides, beam to beam": "Kątowniki po obu stronach, belka do belki",
     "Angle bracket on one side, beam to beam": "Kątownik po jednej stronie, belka do belki",
-    "Angle brackets under and over, beam to post": "Kątowniki pod i nad belką, belka do słupa"
+    "Angle brackets under and over, beam to post": "Kątowniki pod i nad belką, belka do słupa",
+    "Pick another below.": "Wybierz inne poniżej.",
+    "Select one connection to pick another.": "Zaznacz jedno połączenie, aby wybrać inne."
   }
 }

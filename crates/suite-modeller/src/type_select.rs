@@ -859,6 +859,15 @@ pub impl App {
             shown.key = source.role.map_or_else(|| if matches!(source.category.as_str(), "Walls" | "IfcWall") { "Wall".into() } else { "Object".into() }, |r| format!("{r:?}"));
             return Some(shown);
         }
+        // a connection: its type is picked with its sizes, in the rows below
+        let joins: Vec<_> = subjects.iter().filter_map(|s| if let Shape::Connection(c) = &s.element()?.shape { Some(c) } else { None }).collect();
+        if joins.len() == subjects.len() {
+            let mut names = joins.iter().map(|c| crate::app::joined::type_of_join(&self.library, &self.modeller.model, c).map(|t| t.name(lang(l))));
+            let name = names.next().flatten();
+            let current = if names.any(|n| n != name) { Current::Various } else { name.map_or(Current::Own, |name| Current::Type(Choice { id: None, name })) };
+            let why = if joins.len() == 1 { l.text("Een andere kies je hieronder.", "Pick another below.") } else { l.text("Selecteer één verbinding om een andere te kiezen.", "Select one connection to pick another.") };
+            return off(why.into(), current);
+        }
         let Some((provider, key)) = served(first) else {
             let why = format!("{} {}", l.text("Nog geen types voor:", "No types yet for:"), category.to_lowercase());
             return off(why, Current::Own);

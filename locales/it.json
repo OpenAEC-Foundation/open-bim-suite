@@ -4583,6 +4583,8 @@
     "Angle brackets": "Squadrette",
     "Angle brackets on both sides, beam to beam": "Squadrette su entrambi i lati, trave su trave",
     "Angle bracket on one side, beam to beam": "Squadretta su un lato, trave su trave",
-    "Angle brackets under and over, beam to post": "Squadrette sotto e sopra, trave su pilastro"
+    "Angle brackets under and over, beam to post": "Squadrette sotto e sopra, trave su pilastro",
+    "Pick another below.": "Sceglierne un'altra qui sotto.",
+    "Select one connection to pick another.": "Selezionare un solo collegamento per sceglierne un altro."
   }
 }

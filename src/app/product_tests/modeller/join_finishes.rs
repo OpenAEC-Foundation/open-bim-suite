@@ -960,6 +960,9 @@ fn the_bolts_in_the_wall_of_a_tube_can_be_set_from_one_side() {
     let shut_in = "The nuts are inside the hollow section, where they cannot be tightened. Pick blind bolts, or see to an opening.";
     let warned = |app: &App| says(app, shut_in) || says(app, "De moeren zitten in de koker en zijn daar niet aan te draaien. Kies blindbouten, of zorg voor een opening.");
     assert!(warned(&app));
+    // the type is said at the top of the pane as well
+    let entry = bim_library::joint::entry("steel.end-plate.flush").unwrap();
+    assert!(matches!(app.type_choices(openaec_ui::Language::English).unwrap().current, suite_modeller::type_select::Current::Type(t) if t.name == entry.en));
     // one tick: another bolt in a wider hole, and the schedule says what it is
     let _ = app.update(Message::ElementField(ElementField::Joint(Param::Blind), "1".into()));
     let bolts = app.modeller.model.bolts(id);
@@ -968,6 +971,8 @@ fn the_bolts_in_the_wall_of_a_tube_can_be_set_from_one_side() {
     assert!(!warned(&app) && (says(&app, "Blind bolts") || says(&app, "Blindbouten")));
     let table = app.schedules.iter().find(|s| ["Boutenstaat", "Bolt schedule"].contains(&s.name.as_str())).unwrap();
     assert!(["blindbout", "blind bolt"].contains(&table.rows[0].cells[3].as_deref().unwrap()), "{:?}", table.rows[0]);
+    // it has no nut, and its collar is its maker's
+    assert!(table.rows[0].cells[4..6].iter().all(|c| c.as_deref().is_none_or(str::is_empty)), "{:?}", table.rows[0]);
     let _ = app.update(Message::Undo);
     assert!(app.modeller.model.bolts(id).iter().all(|b| b.kind == bim_library::bolt::Kind::Through), "one step");
     app.select_modelled(id);

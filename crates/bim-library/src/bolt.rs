@@ -327,8 +327,9 @@ impl Bolt {
         usize::from(self.washers.0) + usize::from(self.washers.1)
     }
 
+    /// None for the collar of a blind bolt, which is its maker's as the bolt is.
     pub fn washer_standard(&self) -> &'static str {
-        if self.wide.is_some() { "EN ISO 7094" } else if self.grade == Grade::Hv { "EN 14399-6" } else { "EN ISO 7089" }
+        if self.kind == Kind::Blind { "" } else if self.wide.is_some() { "EN ISO 7094" } else if self.grade == Grade::Hv { "EN 14399-6" } else { "EN ISO 7089" }
     }
 
     /// What it weighs with its nut and washers (kg).
