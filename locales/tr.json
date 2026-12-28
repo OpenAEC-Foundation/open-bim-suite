@@ -4471,6 +4471,17 @@
     "Drag a grip to move a point. Double click on the curve: a point more. Double click on a grip: that point goes.": "Bir noktayı taşımak için bir tutamacı sürükleyin. Eğriye çift tıklama: bir nokta daha. Bir tutamaca çift tıklama: o nokta kalkar.",
     "Crop region": "Kırpma bölgesi",
     "Crops the view to its frame, or shows all of it again; the frame is kept": "Görünümü çerçevesine kırpar veya yeniden tümünü gösterir; çerçeve korunur",
-    "Shows or hides the frame of the crop; drag a grip to move a side": "Kırpmanın çerçevesini gösterir veya gizler; bir kenarı taşımak için bir tutamacı sürükleyin"
+    "Shows or hides the frame of the crop; drag a grip to move a side": "Kırpmanın çerçevesini gösterir veya gizler; bir kenarı taşımak için bir tutamacı sürükleyin",
+    "Make block": "Blok oluştur",
+    "Insert block": "Blok ekle",
+    "Block": "Blok",
+    "Edit block": "Bloğu düzenle",
+    "placed": "yerleştirildi",
+    "Click the base point of the block: that is where it is held when it is placed.": "Bloğun taban noktasına tıklayın: yerleştirilirken oradan tutulur.",
+    "Click where the base point of the block comes; every click places one. Esc: done.": "Bloğun taban noktasının geleceği yere tıklayın; her tıklama bir tane yerleştirir. Esc: bitti.",
+    "Makes a block of the lines and shapes picked: click its base point next. Double click on a block to change it in a tab of its own; every placement follows.": "Seçilen çizgi ve şekillerden blok oluşturur: sonra taban noktasına tıklayın. Bir bloğu kendi sekmesinde değiştirmek için çift tıklayın; tüm yerleşimler izler.",
+    "Places a block at every click; choose which on the right.": "Her tıklamada bir blok yerleştirir; hangisi olduğunu sağdan seçin.",
+    "The drawing of this block was removed": "Bu bloğun çizimi kaldırıldı",
+    "Draw and change the block here. Every change is at once in every place the block stands. (0, 0) is the base point.": "Bloğu burada çizin ve değiştirin. Her değişiklik bloğun bulunduğu her yerde hemen görünür. (0, 0) taban noktasıdır."
   }
 }

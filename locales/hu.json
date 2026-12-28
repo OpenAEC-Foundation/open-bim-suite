@@ -4471,6 +4471,17 @@
     "Drag a grip to move a point. Double click on the curve: a point more. Double click on a grip: that point goes.": "Húzzon egy fogót egy pont áthelyezéséhez. Dupla kattintás a görbén: egy ponttal több. Dupla kattintás egy fogón: az a pont eltűnik.",
     "Crop region": "Vágási tartomány",
     "Crops the view to its frame, or shows all of it again; the frame is kept": "A nézetet a keretére vágja, vagy újra az egészet mutatja; a keret megmarad",
-    "Shows or hides the frame of the crop; drag a grip to move a side": "Megjeleníti vagy elrejti a vágás keretét; egy fogót húzva egy oldal áthelyezhető"
+    "Shows or hides the frame of the crop; drag a grip to move a side": "Megjeleníti vagy elrejti a vágás keretét; egy fogót húzva egy oldal áthelyezhető",
+    "Make block": "Blokk készítése",
+    "Insert block": "Blokk beszúrása",
+    "Block": "Blokk",
+    "Edit block": "Blokk szerkesztése",
+    "placed": "elhelyezve",
+    "Click the base point of the block: that is where it is held when it is placed.": "Kattintson a blokk bázispontjára: ott fogja meg elhelyezéskor.",
+    "Click where the base point of the block comes; every click places one. Esc: done.": "Kattintson a blokk bázispontjának helyére; minden kattintás elhelyez egyet. Esc: kész.",
+    "Makes a block of the lines and shapes picked: click its base point next. Double click on a block to change it in a tab of its own; every placement follows.": "Blokkot készít a kiválasztott vonalakból és alakzatokból: utána kattintson a bázispontjára. Dupla kattintás egy blokkon: saját lapon szerkeszthető; minden elhelyezés követi.",
+    "Places a block at every click; choose which on the right.": "Minden kattintásra elhelyez egy blokkot; jobb oldalon választható, melyiket.",
+    "The drawing of this block was removed": "E blokk rajzát eltávolították",
+    "Draw and change the block here. Every change is at once in every place the block stands. (0, 0) is the base point.": "Itt rajzolja és módosítsa a blokkot. Minden változás azonnal megjelenik mindenhol, ahol a blokk áll. (0, 0) a bázispont."
   }
 }

@@ -326,6 +326,55 @@ pub mod tests {
     }
 
     #[test]
+    fn a_block_is_made_placed_and_changed_and_every_placement_follows_in_one_step() {
+        use crate::app::drawings::blocks::BlockMessage;
+        use crate::app::marks::DrawKind;
+        use crate::app::Message;
+        let mut app = App::default();
+        app.new_model("Level 0");
+        app.modeller.in_modeller = true;
+        app.viewport_size = (1000.0, 800.0);
+        let level = std::sync::Arc::<str>::from(app.document.levels()[0].path.as_str());
+        let _ = app.update(Message::NewPlan(level));
+        let plan = std::sync::Arc::<str>::from(app.shown_view().expect("the plan shows"));
+        let _ = app.update(Message::AddLines(plan.clone(), vec![[[1.0, 1.0], [2.0, 1.0]], [[2.0, 1.0], [2.0, 2.0]]]));
+        // nothing picked: nothing to make a block of
+        assert!(!app.block_can_begin());
+        app.set_lines_picked(vec![0, 1]);
+        let _ = app.update(Message::Block(BlockMessage::Begin));
+        assert_eq!(app.draw_tool, Some(DrawKind::BlockBase));
+        let _ = app.update(Message::Block(BlockMessage::Make(plan.clone(), [1.0, 1.0])));
+        // one thing now, picked as a whole
+        assert_eq!((app.document.blocks_on(&plan), app.lines_picked(), app.draw_tool), (vec![(0..2, 1)], vec![0], None));
+        let _ = app.update(Message::Block(BlockMessage::Tool(None)));
+        assert_eq!(app.draw_tool, Some(DrawKind::Block(1)));
+        let _ = app.update(Message::Block(BlockMessage::Place(plan.clone(), 1, [5.0, 0.0])));
+        assert_eq!((app.document.block_places(1), app.draw_tool), (2, Some(DrawKind::Block(1))));
+        // opened in a tab of its own; a line more there is one more in both places, one step back
+        let _ = app.update(Message::Block(BlockMessage::Edit(1)));
+        let own = std::sync::Arc::<str>::from(app.document.block(1).unwrap().view);
+        assert_eq!((app.shown_view(), app.draw_tool), (Some(&*own), None));
+        let _ = app.update(Message::AddLines(own.clone(), vec![[[0.0, 0.0], [0.0, 3.0]]]));
+        assert_eq!(app.document.blocks_on(&plan), [(0..3, 1), (3..6, 1)]);
+        assert_eq!(app.document.view_lines(&plan)[5], [[5.0, 0.0], [5.0, 3.0]]);
+        let _ = app.update(Message::Undo);
+        assert_eq!((app.document.blocks_on(&plan), app.document.view_lines(&own).len()), (vec![(0..2, 1), (2..4, 1)], 2));
+        let _ = app.update(Message::Redo);
+        assert_eq!(app.document.blocks_on(&plan).len(), 2);
+        assert_eq!(app.document.view_lines(&plan).len(), 6);
+        let shows = |app: &App, words: &str| crate::app::tests::test_ui(app, iced::Size::new(1400.0, 900.0)).find(words).is_ok();
+        let finish = crate::app::standalone_language().text("Klaar", "Finish");
+        assert!(shows(&app, finish), "on its own view it can be finished");
+        // done: back on the drawing it was opened from
+        let _ = app.update(Message::Block(BlockMessage::Done));
+        assert_eq!(app.shown_view(), Some(&*plan));
+        // exploded it is loose, and follows no more
+        app.set_lines_picked(vec![0]);
+        let _ = app.update(Message::ExplodeDrawn);
+        assert_eq!(app.document.block_places(1), 1);
+    }
+
+    #[test]
     fn an_offset_keeps_the_shape_and_goes_to_the_side_clicked() {
         let close = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).hypot(a[1] - b[1]) < 1e-9;
         // a line: parallel, on the side of the click

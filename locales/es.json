@@ -4471,6 +4471,17 @@
     "Drag a grip to move a point. Double click on the curve: a point more. Double click on a grip: that point goes.": "Arrastre un pinzamiento para mover un punto. Doble clic en la curva: un punto más. Doble clic en un pinzamiento: ese punto se quita.",
     "Crop region": "Región de recorte",
     "Crops the view to its frame, or shows all of it again; the frame is kept": "Recorta la vista a su marco o la muestra entera de nuevo; el marco se conserva",
-    "Shows or hides the frame of the crop; drag a grip to move a side": "Muestra u oculta el marco del recorte; arrastre un pinzamiento para mover un lado"
+    "Shows or hides the frame of the crop; drag a grip to move a side": "Muestra u oculta el marco del recorte; arrastre un pinzamiento para mover un lado",
+    "Make block": "Crear bloque",
+    "Insert block": "Insertar bloque",
+    "Block": "Bloque",
+    "Edit block": "Editar bloque",
+    "placed": "colocado",
+    "Click the base point of the block: that is where it is held when it is placed.": "Haga clic en el punto base del bloque: por ahí se sujeta al colocarlo.",
+    "Click where the base point of the block comes; every click places one. Esc: done.": "Haga clic donde va el punto base del bloque; cada clic coloca uno. Esc: listo.",
+    "Makes a block of the lines and shapes picked: click its base point next. Double click on a block to change it in a tab of its own; every placement follows.": "Crea un bloque con las líneas y formas elegidas: después haga clic en su punto base. Doble clic en un bloque para cambiarlo en su propia pestaña; todas las colocaciones lo siguen.",
+    "Places a block at every click; choose which on the right.": "Coloca un bloque con cada clic; elija cuál a la derecha.",
+    "The drawing of this block was removed": "El dibujo de este bloque se eliminó",
+    "Draw and change the block here. Every change is at once in every place the block stands. (0, 0) is the base point.": "Dibuje y cambie el bloque aquí. Cada cambio está al instante en todos los lugares del bloque. (0, 0) es el punto base."
   }
 }

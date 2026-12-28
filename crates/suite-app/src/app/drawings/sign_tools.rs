@@ -252,6 +252,8 @@ impl ViewMarks {
     pub(crate) fn drew(&self, kind: DrawKind, points: &[[f64; 2]]) -> canvas::Action<Message> {
         canvas::Action::publish(match kind {
             DrawKind::Sign(sign) => Message::AddSign(self.view.clone(), sign, points.to_vec()),
+            DrawKind::BlockBase => Message::Block(super::blocks::BlockMessage::Make(self.view.clone(), points[0])),
+            DrawKind::Block(n) => Message::Block(super::blocks::BlockMessage::Place(self.view.clone(), n, points[0])),
             _ => Message::AddShape(self.view.clone(), kind, kind.shape_lines(points)),
         })
         .and_capture()

@@ -4471,6 +4471,17 @@
     "Drag a grip to move a point. Double click on the curve: a point more. Double click on a grip: that point goes.": "Einen Griff ziehen, um einen Punkt zu versetzen. Doppelklick auf die Kurve: ein Punkt mehr. Doppelklick auf einen Griff: dieser Punkt entfällt.",
     "Crop region": "Zuschnittrahmen",
     "Crops the view to its frame, or shows all of it again; the frame is kept": "Schneidet die Ansicht auf ihren Rahmen zu oder zeigt wieder alles; der Rahmen bleibt erhalten",
-    "Shows or hides the frame of the crop; drag a grip to move a side": "Zeigt oder verbirgt den Zuschnittrahmen; einen Griff ziehen, um eine Seite zu versetzen"
+    "Shows or hides the frame of the crop; drag a grip to move a side": "Zeigt oder verbirgt den Zuschnittrahmen; einen Griff ziehen, um eine Seite zu versetzen",
+    "Make block": "Block erstellen",
+    "Insert block": "Block einfügen",
+    "Block": "Block",
+    "Edit block": "Block bearbeiten",
+    "placed": "platziert",
+    "Click the base point of the block: that is where it is held when it is placed.": "Klicken Sie den Basispunkt des Blocks: dort wird er beim Platzieren gehalten.",
+    "Click where the base point of the block comes; every click places one. Esc: done.": "Klicken Sie, wohin der Basispunkt des Blocks kommt; jeder Klick platziert einen. Esc: fertig.",
+    "Makes a block of the lines and shapes picked: click its base point next. Double click on a block to change it in a tab of its own; every placement follows.": "Macht aus den gewählten Linien und Formen einen Block: danach den Basispunkt anklicken. Doppelklick auf einen Block, um ihn in einem eigenen Tab zu ändern; alle Platzierungen folgen.",
+    "Places a block at every click; choose which on the right.": "Platziert bei jedem Klick einen Block; rechts wählen, welchen.",
+    "The drawing of this block was removed": "Die Zeichnung dieses Blocks wurde entfernt",
+    "Draw and change the block here. Every change is at once in every place the block stands. (0, 0) is the base point.": "Zeichnen und ändern Sie den Block hier. Jede Änderung steht sofort überall, wo der Block platziert ist. (0, 0) ist der Basispunkt."
   }
 }

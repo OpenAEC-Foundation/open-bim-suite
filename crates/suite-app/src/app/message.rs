@@ -351,6 +351,8 @@ pub enum Message {
     /// Lines drawn on a view (its own points).
     AddLines(Arc<str>, Vec<[[f64; 2]; 2]>),
     /// What a drawing tool drew on a view: its lines, one shape together.
+    /// Blocks: made, placed, changed (see `blocks`).
+    Block(crate::app::drawings::blocks::BlockMessage),
     AddShape(Arc<str>, marks::DrawKind, Vec<[[f64; 2]; 2]>),
     /// A sign's tool was clicked on a view, at these points of its drawing.
     AddSign(Arc<str>, crate::signs::place::SignKind, Vec<[f64; 2]>),

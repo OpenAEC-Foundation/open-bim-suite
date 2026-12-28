@@ -24,6 +24,16 @@ pub struct Piece {
     pub group: bool,
     /// The component of the library a group is (its id).
     pub of: Option<String>,
+    /// The block a group is, and how it stands.
+    pub block: Option<Placed>,
+}
+
+/// A group of a view's lines, as it is kept.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Held {
+    pub run: Range<usize>,
+    pub of: Option<String>,
+    pub block: Option<Placed>,
 }
 
 /// What was copied off a drawing, to lay on it again or on another.
@@ -128,26 +138,28 @@ impl Document {
 
     /// The groups of a view's lines: the run of each, in no order.
     pub fn line_groups(&self, view: &str) -> Vec<Range<usize>> {
-        self.groups_held(view).into_iter().map(|(run, _)| run).collect()
+        self.groups_held(view).into_iter().map(|g| g.run).collect()
     }
 
-    /// The groups of a view's lines, each with the component it is.
-    fn groups_held(&self, view: &str) -> Vec<(Range<usize>, Option<String>)> {
+    /// The groups of a view's lines, each with the component or the block it is.
+    pub(super) fn groups_held(&self, view: &str) -> Vec<Held> {
         let total = self.view_lines(view).len() as u64;
         let read = |g: &Value| {
+            let block = Placed::read(&g[3]);
             let (first, count) = (g.get(0)?.as_u64()?, g.get(1)?.as_u64()?);
-            let end = first.checked_add(count).filter(|end| count > 1 && *end <= total)?;
-            Some((first as usize..end as usize, g.get(2).and_then(Value::as_str).map(str::to_string)))
+            // (a block may be one line)
+            let end = first.checked_add(count).filter(|end| (count > 1 || count == 1 && block.is_some()) && *end <= total)?;
+            Some(Held { run: first as usize..end as usize, of: g.get(2).and_then(Value::as_str).map(str::to_string), block })
         };
         self.view_presentation(view)[LINE_GROUPS].as_array().into_iter().flatten().filter_map(read).collect()
     }
 
     /// The component of the library line `index` of a view is part of: its id.
     pub fn component_of(&self, view: &str, index: usize) -> Option<String> {
-        self.groups_held(view).into_iter().find(|(run, _)| run.contains(&index))?.1
+        self.groups_held(view).into_iter().find(|g| g.run.contains(&index))?.of
     }
 
-    fn set_line_groups(&mut self, view: &str, groups: &[(Range<usize>, Option<String>)]) {
+    pub(super) fn set_line_groups(&mut self, view: &str, groups: &[Held]) {
         let mut all = self.view_presentation(view).clone();
         if !all.is_object() {
             all = json!({});
@@ -155,7 +167,11 @@ impl Document {
         if groups.is_empty() {
             all.as_object_mut().map(|all| all.remove(LINE_GROUPS));
         } else {
-            all[LINE_GROUPS] = groups.iter().map(|(g, of)| of.as_ref().map_or_else(|| json!([g.start, g.len()]), |of| json!([g.start, g.len(), of]))).collect();
+            all[LINE_GROUPS] = groups.iter().map(|g| match (&g.of, &g.block) {
+                (of, Some(block)) => json!([g.run.start, g.run.len(), of, block.value()]),
+                (Some(of), None) => json!([g.run.start, g.run.len(), of]),
+                (None, None) => json!([g.run.start, g.run.len()]),
+            }).collect();
         }
         self.set_view_presentation(view, all);
     }
@@ -166,7 +182,7 @@ impl Document {
         if before.is_empty() {
             return;
         }
-        let after: Vec<_> = before.iter().cloned().filter_map(|(run, of)| Some((to(run)?, of))).collect();
+        let after: Vec<Held> = before.iter().cloned().filter_map(|g| Some(Held { run: to(g.run.clone())?, ..g })).collect();
         if after != before {
             self.set_line_groups(view, &after);
         }
@@ -192,7 +208,9 @@ impl Document {
             types.clear();
         }
         let group = kind == Some(ShapeKind::Group);
-        Some(Piece { lines, shapes, types, group, of: self.component_of(view, index).filter(|_| group) })
+        let held = self.groups_held(view).into_iter().find(|g| group && g.run == run);
+        let (of, block) = held.map_or((None, None), |g| (g.of, g.block));
+        Some(Piece { lines, shapes, types, group, of, block })
     }
 
     /// Lays `piece` on a view after its other lines, each point where `map` puts it. Gives the run
@@ -214,7 +232,7 @@ impl Document {
         }
         if piece.group {
             let mut groups = self.groups_held(view);
-            groups.push((run.clone(), piece.of.clone()));
+            groups.push(Held { run: run.clone(), of: piece.of.clone(), block: piece.block.map(|b| b.mapped(map)) });
             self.set_line_groups(view, &groups);
         }
         Some(run)

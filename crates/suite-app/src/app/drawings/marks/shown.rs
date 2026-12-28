@@ -238,6 +238,8 @@ impl App {
             drawing: self.draw_tool.filter(|_| self.annotates && !self.dimension_tool && !self.section_tool && !self.note_tool),
             own_lines: self.document.view_lines(view).len(),
             sign_ready: self.sign_ready(view),
+            block_ready: if let Some(DrawKind::Block(n)) = self.draw_tool { self.document.block_lines(n).to_vec() } else { Vec::new() },
+            blocks: self.document.blocks_on(view),
             symbol_hits: self.document.plan(view).map(|p| p.symbol_hits.clone()).unwrap_or_default(),
             pens: self.document.detail_pens(view),
             shapes: self.document.view_shapes(view).to_vec(),
@@ -314,6 +316,9 @@ impl App {
                 "Click where the section starts and ends on a floor plan; it looks to the left.",
             ) }));
         } else if let Some(kind) = self.draw_tool.filter(|_| self.annotates) {
+            if let DrawKind::Block(chosen) = kind {
+                rows = self.block_choices(rows, chosen, p, l);
+            }
             rows = rows.push(hint(kind.hint(l)));
             if let DrawKind::Sign(sign) = kind {
                 rows = self.sign_rows(rows, view, &self.sign_draft(sign), p, l);
@@ -410,6 +415,10 @@ impl App {
             Some(MarkPick::Line(k)) => {
                 // a line of a shape is picked with all of it, and says what it is
                 use crate::document::ShapeKind;
+                // (a placed block has its rows on top of the pane)
+                if self.document.block_at(view, k).is_some() {
+                    return None;
+                }
                 match self.document.shape_of(view, k).1 {
                     Some(kind) => {
                         let name = match kind {

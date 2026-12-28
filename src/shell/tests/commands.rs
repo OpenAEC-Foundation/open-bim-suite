@@ -77,7 +77,7 @@ fn the_commands_and_their_order_are_as_they_were() {
          sheets.export project.booklet-pdf project.library annotate.dimension \
          annotate.standard-dimensions".split_whitespace());
     ids.extend(DrawKind::ALL.into_iter().chain(DrawKind::signs()).map(|k| k.command()));
-    ids.extend("annotate.component annotate.image annotate.underlay annotate.text annotate.label annotate.label-all annotate.level \
+    ids.extend("annotate.component draw.block draw.block-insert annotate.image annotate.underlay annotate.text annotate.label annotate.label-all annotate.level \
          project.isometric project.empty-view schedule.own project.lap-table annotate.section \
          annotate.camera project.dependent-view".split_whitespace());
     ids.extend(ModelTool::ALL.into_iter().chain(ModelTool::OPENINGS).chain(ModelTool::VOIDS).chain(ModelTool::APPLIANCES).chain(ModelTool::CAST_INS).map(|t| t.id()));

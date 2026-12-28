@@ -303,6 +303,10 @@ pub impl App {
         if let Some(field) = self.field_properties(p, l) {
             content = content.push(section(l.text("Veld", "Field"))).push(field).push(rule::horizontal(1));
         }
+        // a block: opened to change it, or done with that, without looking for it
+        if let Some(rows) = self.block_properties(p, l) {
+            content = content.push(section(l.text("Blok", "Block"))).push(rows).push(rule::horizontal(1));
+        }
         // the type of what is selected, or of what the tool on places: one selector for everything
         // (area reinforcement picked has none: that of its slab would be taken for its own)
         let own_type = self.picked_area().is_none();

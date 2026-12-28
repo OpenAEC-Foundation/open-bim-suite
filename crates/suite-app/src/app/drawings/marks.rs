@@ -210,6 +210,10 @@ pub enum DrawKind {
     Sign(SignKind),
     /// A 2D component of the library (its id), with its lower left corner on the click.
     Component(&'static str),
+    /// The base point of the block that is made of what was picked.
+    BlockBase,
+    /// The block with this number, placed at every click.
+    Block(u32),
 }
 
 impl DrawKind {
@@ -246,6 +250,8 @@ impl DrawKind {
             DrawKind::Region => l.text("Gevuld gebied", "Filled region"),
             DrawKind::Mask => l.text("Maskering", "Masking region"),
             DrawKind::Sign(sign) => super::sign_tools::label(sign, l),
+            DrawKind::BlockBase => l.text("Blok maken", "Make block"),
+            DrawKind::Block(_) => l.text("Blok", "Block"),
             DrawKind::Component(_) => l.text("2D-component", "2D component"),
         }
     }
@@ -269,6 +275,8 @@ impl DrawKind {
             DrawKind::Region => "draw.region",
             DrawKind::Mask => "draw.mask",
             DrawKind::Sign(sign) => super::sign_tools::command(sign),
+            DrawKind::BlockBase => "draw.block",
+            DrawKind::Block(_) => "draw.block-insert",
             DrawKind::Component(_) => "annotate.component",
         }
     }
@@ -287,6 +295,7 @@ impl DrawKind {
             DrawKind::Spline | DrawKind::SplineControl => "sketch.spline",
             DrawKind::Mask => "draw.rectangle",
             DrawKind::Sign(sign) => super::sign_tools::icon(sign),
+            DrawKind::BlockBase | DrawKind::Block(_) => "section.fit-selection",
             DrawKind::Component(_) => "draw.component",
         }
     }
@@ -325,6 +334,8 @@ impl DrawKind {
                 "Click the corners of the mask. Enter or a click on the first point closes it; what lies under it no longer shows.",
             ),
             DrawKind::Sign(sign) => super::sign_tools::hint(sign, l),
+            DrawKind::BlockBase => l.text("Klik het basispunt van het blok: daar houd je het vast als je het plaatst.", "Click the base point of the block: that is where it is held when it is placed."),
+            DrawKind::Block(_) => l.text("Klik waar het basispunt van het blok komt; elke klik plaatst er een. Esc: klaar.", "Click where the base point of the block comes; every click places one. Esc: done."),
             DrawKind::Component(_) => l.text("Klik waar de linkeronderhoek komt. Esc stopt.", "Click where its lower left corner comes. Esc stops."),
         }
     }
@@ -336,6 +347,7 @@ impl DrawKind {
             DrawKind::Arc | DrawKind::Ellipse | DrawKind::RectangleOnSide | DrawKind::CircleThrough | DrawKind::LShape => Some(3),
             DrawKind::Polyline | DrawKind::Spline | DrawKind::SplineControl | DrawKind::Region | DrawKind::Mask => None,
             DrawKind::Sign(sign) => crate::signs::place::clicks(&sign.template()),
+            DrawKind::BlockBase | DrawKind::Block(_) => Some(1),
             DrawKind::Component(_) => Some(1),
         }
     }
@@ -344,7 +356,7 @@ impl DrawKind {
     pub fn shape(self) -> Option<crate::document::ShapeKind> {
         use crate::document::ShapeKind;
         match self {
-            DrawKind::Line | DrawKind::Sign(_) | DrawKind::Component(_) => None,
+            DrawKind::Line | DrawKind::Sign(_) | DrawKind::Component(_) | DrawKind::BlockBase | DrawKind::Block(_) => None,
             DrawKind::Polyline | DrawKind::LShape => Some(ShapeKind::Polyline),
             DrawKind::Rectangle | DrawKind::RectangleOnSide | DrawKind::RectangleFromMiddle => Some(ShapeKind::Rectangle),
             DrawKind::Circle | DrawKind::CircleAcross | DrawKind::CircleThrough => Some(ShapeKind::Circle),
@@ -362,7 +374,7 @@ impl DrawKind {
         let chain = |points: &[[f64; 2]]| points.windows(2).map(|w| [w[0], w[1]]).collect::<Vec<_>>();
         match (self, points) {
             (DrawKind::Component(id), [.., at]) => crate::document::component_piece(id).map_or(Vec::new(), |piece| piece.lines.iter().map(|l| l.map(|q| [q[0] + at[0], q[1] + at[1]])).collect()),
-            (_, [] | [_]) => Vec::new(),
+            (_, [] | [_]) | (DrawKind::BlockBase | DrawKind::Block(_), _) => Vec::new(),
             (DrawKind::Polyline | DrawKind::Region | DrawKind::Mask | DrawKind::Sign(_), points) => chain(points),
             (DrawKind::SplineControl, points) => chain(&bim_core::curve::towards(&points.iter().map(|q| glam::DVec2::from(*q)).collect::<Vec<_>>()).into_iter().map(|q| q.to_array()).collect::<Vec<_>>()),
             (DrawKind::Spline, points) => {
@@ -451,7 +463,7 @@ impl DrawKind {
     /// the line between them).
     pub fn lines(self, a: [f64; 2], b: [f64; 2]) -> Vec<[[f64; 2]; 2]> {
         match self {
-            DrawKind::Line | DrawKind::Polyline | DrawKind::RectangleOnSide | DrawKind::CircleThrough | DrawKind::Arc | DrawKind::Ellipse | DrawKind::Spline | DrawKind::SplineControl | DrawKind::LShape | DrawKind::Region | DrawKind::Mask | DrawKind::Sign(_) | DrawKind::Component(_) => vec![[a, b]],
+            DrawKind::Line | DrawKind::Polyline | DrawKind::RectangleOnSide | DrawKind::CircleThrough | DrawKind::Arc | DrawKind::Ellipse | DrawKind::Spline | DrawKind::SplineControl | DrawKind::LShape | DrawKind::Region | DrawKind::Mask | DrawKind::Sign(_) | DrawKind::Component(_) | DrawKind::BlockBase | DrawKind::Block(_) => vec![[a, b]],
             DrawKind::RectangleFromMiddle => DrawKind::Rectangle.lines([2.0 * a[0] - b[0], 2.0 * a[1] - b[1]], b),
             DrawKind::CircleAcross => DrawKind::Circle.lines([(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0], b),
             DrawKind::Rectangle => {
@@ -708,6 +720,10 @@ pub struct ViewMarks {
     pub drawing: Option<DrawKind>,
     /// The sign that tool places, as it is set, and the way the view it is of looks.
     pub sign_ready: Option<(serde_json::Value, Option<[f64; 2]>)>,
+    /// The lines of the block the tool places, about its base point: shown at the pointer.
+    pub block_ready: Vec<[[f64; 2]; 2]>,
+    /// The placed blocks among the lines: the run of each, and which it is.
+    pub blocks: Vec<(std::ops::Range<usize>, u32)>,
     /// How many of `lines` are the view's own (the first ones): those can be picked.
     pub own_lines: usize,
     pub symbol_hits: Vec<crate::document::SymbolHit>,
