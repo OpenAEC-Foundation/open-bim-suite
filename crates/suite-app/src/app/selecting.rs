@@ -65,6 +65,7 @@ impl App {
             return;
         }
         let (origin, dir, hit) = self.cast(&model, x, y, width, height);
+        let hit = self.cut_under(&model, origin, dir).or(hit);
         let mm = self.model_matrix();
         let triangle = hit.and_then(|(l, t, s)| face_at(&model.layers[l], t, origin - s, dir).map(|(p, _)| mm.transform_point3(p + s)));
         if let Some(h) = self.pick_structural(x, y, width, height, triangle) {
@@ -662,6 +663,66 @@ impl App {
             (l, t, s)
         });
         (origin, dir, hit)
+    }
+
+    /// In a drawing view, the element the view cuts through under the cursor: the ray `origin`,
+    /// `dir` (model space) goes into it where the view has cut it away and out of it where it
+    /// shows. Its nearest face that shows, as (layer, triangle, no shift). A wall of an imported
+    /// model often goes on under the top of the floor, and the floor under the wall: the nearest
+    /// face that shows there is the floor's, yet the plan draws the cut of the wall.
+    pub fn cut_under(&self, model: &Model, origin: Vec3, dir: Vec3) -> Option<(usize, usize, Vec3)> {
+        self.shown_view()?;
+        if self.explode_on || (self.active_section().is_none() && self.plane.is_none()) {
+            return None;
+        }
+        let mm = self.model_matrix();
+        let shown = self.shown();
+        let hidden = self.hidden_test();
+        let index = self.pick_index.as_ref().and_then(|(_, slot)| slot.get());
+        let hits = suite_domain::scene::pick::hits_along(model, &self.visible, origin, dir, &hidden, index);
+        let at = |d: f32| mm.transform_point3(origin + dir * d);
+        // where the ray comes into what the view shows: before the first hit that shows, or in
+        // a gap between two hits that do not
+        let mut before = 0.0f32;
+        let mut split = None;
+        'hits: for (k, &(d, ..)) in hits.iter().enumerate() {
+            for step in 1..=8 {
+                let between = before + (d - before) * step as f32 / 8.0;
+                if shown(at(between)) {
+                    split = Some((k, before + (d - before) * (step - 1) as f32 / 8.0, between));
+                    break 'hits;
+                }
+            }
+            before = d;
+        }
+        let (k, mut out, mut within) = split?;
+        for _ in 0..24 {
+            let middle = (out + within) / 2.0;
+            if shown(at(middle)) { within = middle } else { out = middle }
+        }
+        // an element the ray went into and not out of before that is cut there: its faces
+        // crossed an odd number of times (two triangles that share the edge the ray goes
+        // through are one crossing)
+        let reach = dir.length().max(f32::MIN_POSITIVE);
+        let mut crossed: Vec<(u64, usize, f32, (usize, usize))> = Vec::new();
+        for &(d, l, t) in &hits[..k] {
+            let Pickable::Element(id) = pickable_at(model, l, t) else { continue };
+            match crossed.iter_mut().find(|c| c.0 == id) {
+                Some(c) if (d - c.2) * reach < 1e-4 => {}
+                Some(c) => *c = (id, c.1 + 1, d, (l, t)),
+                None => crossed.push((id, 1, d, (l, t))),
+            }
+        }
+        // (a face that is no solid, a sheet above the cut, is crossed once too: only what
+        // reaches the cut itself counts)
+        let entry = origin + dir * within;
+        let reaches = |id: u64| model.element_bounds(id).is_some_and(|b| {
+            (0..3).all(|a| { let pad = 1e-3 * (1.0 + entry[a].abs()); entry[a] >= b.min[a] - pad && entry[a] <= b.max[a] + pad })
+        });
+        let (id, _, _, near) = crossed.into_iter().filter(|c| c.1 % 2 == 1 && reaches(c.0)).max_by(|a, b| a.2.total_cmp(&b.2))?;
+        // its nearest face that shows, else the one the ray went in by
+        let (l, t) = hits[k..].iter().find(|&&(d, l, t)| pickable_at(model, l, t) == Pickable::Element(id) && shown(at(d))).map_or(near, |&(_, l, t)| (l, t));
+        Some((l, t, Vec3::ZERO))
     }
 
     /// What a measure click at (x, y) would take.

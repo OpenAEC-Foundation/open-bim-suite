@@ -52,6 +52,8 @@ pub(super) impl App {
     }
 
     fn on_navigate(&mut self, n: Navigate) -> Task<Message> {
+        /// A dragged box no wider or higher than this (pixels) is taken as a click where it ended.
+        const SMALL_BOX: f32 = 10.0;
         // a box that is dragged ends with its own last message; any other gesture of the view
         // means the drag was let go where the view did not hear of it (outside the window,
         // or as another tab took the view's place), and its box does not stay on the screen
@@ -148,6 +150,12 @@ pub(super) impl App {
                 if done {
                     self.stretch_box(rect, width, height);
                 }
+                return Task::none();
+            }
+            // a click during which the hand moved a few pixels is a click still, not a box too
+            // small to hold anything
+            if done && (x1 - x0).abs().max((y1 - y0).abs()) < SMALL_BOX {
+                self.pick(x1, y1, width, height, add);
                 return Task::none();
             }
             self.leave_ends();
