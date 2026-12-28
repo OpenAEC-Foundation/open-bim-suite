@@ -4257,6 +4257,9 @@
     "steeper than 1:12": "más empinada que 1:12",
     "Spline by control points": "Spline por puntos de control",
     "Click the control points: the curve starts in the first, ends in the last and is pulled towards the others. Enter or a click on the last point ends it.": "Haga clic en los puntos de control: la curva empieza en el primero, termina en el último y es atraída hacia los demás. Intro o un clic en el último punto la termina.",
-    "Drag a grip to move a point. Double click on the curve: a point more. Double click on a grip: that point goes.": "Arrastre un pinzamiento para mover un punto. Doble clic en la curva: un punto más. Doble clic en un pinzamiento: ese punto se quita."
+    "Drag a grip to move a point. Double click on the curve: a point more. Double click on a grip: that point goes.": "Arrastre un pinzamiento para mover un punto. Doble clic en la curva: un punto más. Doble clic en un pinzamiento: ese punto se quita.",
+    "Crop region": "Región de recorte",
+    "Crops the view to its frame, or shows all of it again; the frame is kept": "Recorta la vista a su marco o la muestra entera de nuevo; el marco se conserva",
+    "Shows or hides the frame of the crop; drag a grip to move a side": "Muestra u oculta el marco del recorte; arrastre un pinzamiento para mover un lado"
   }
 }
