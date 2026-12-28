@@ -426,7 +426,7 @@ impl Studio {
             let language = self.l().code();
             return Task::batch([
                 task,
-                iced::window::latest()
+                iced::window::oldest()
                     .and_then(move |id| {
                         let (url, other) = (url.clone(), other.clone());
                         iced::window::run(id, move |window| crate::planner_frame::place(&window, 0, area, &url, dark, language).and(crate::planner_frame::place(&window, 1, beside, &other, dark, language)))

@@ -59,3 +59,22 @@ fn opening_a_project_again_does_not_grow_the_memory() {
     assert!(grown < 0.01 * project, "each time {grown:.0} bytes more, of the {project:.0} it holds: {rounds:?}");
     assert!(rounds[7][1] < 0.1 * project, "a closed project lets go of what it held: {rounds:?}");
 }
+
+#[test]
+fn little_memory_is_told_with_a_project_open_and_once() {
+    let mut studio = Studio::new(App::default());
+    studio.prefs.language = Language::English;
+    let said = |studio: &Studio| studio.status_text().contains("Little memory left (300 MB)");
+    // with nothing open there is nothing to close or save
+    studio.warn_of_little_memory(Some(300_000_000));
+    assert!(!said(&studio));
+    let _ = studio.update(Msg::App(Message::NewModel("Level 0")));
+    studio.warn_of_little_memory(Some(5_000_000_000));
+    assert!(!said(&studio));
+    studio.warn_of_little_memory(Some(300_000_000));
+    assert!(said(&studio), "{}", studio.status_text());
+    // the next minutes leave what the status bar says since then
+    studio.app.status = Status::Ready;
+    studio.warn_of_little_memory(Some(290_000_000));
+    assert!(matches!(studio.app.status, Status::Ready));
+}

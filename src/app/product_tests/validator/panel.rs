@@ -736,7 +736,7 @@ fn a_part_shows_beside_the_panel_and_the_layout_is_there_again_the_next_time() {
     assert_eq!(Layout::load(&file).beside_height, None);
     let _ = app.collab_update(Event::LayoutKept);
     let kept = Layout::load(&file);
-    assert_eq!(kept, Layout { tab: Tab::Colours, beside: Some(Tab::Clashes), beside_height: Some(420.0), models_height: None });
+    assert_eq!(kept, Layout { tab: Tab::Colours, beside: Some(Tab::Clashes), beside_height: Some(420.0), ..Layout::default() });
     // the Collaborator's issues over the same state are not what the Validator opens on
     let _ = app.collab_update(Event::Tab(Tab::Issues));
     assert_eq!(Layout::load(&file).tab, Tab::Colours);
@@ -756,6 +756,51 @@ fn a_part_shows_beside_the_panel_and_the_layout_is_there_again_the_next_time() {
     let _ = next.collab_update(Event::LayoutReset);
     assert_eq!(Layout::load(&file), Layout { tab: Tab::Colours, ..Layout::default() });
     assert!(next.collab_beside(look, Language::English, 900.0).is_none());
+    // the layouts with a name have a file beside it
+    let named = file.with_file_name(format!("{}s.json", file.file_stem().unwrap().to_str().unwrap()));
+    let _ = std::fs::remove_file(&named);
+    let click = |app: &mut App, wording: &str| {
+        let events = {
+            let mut ui = crate::app::test_ui_of(iced::Size::new(400.0, 1600.0), app.collab_body(look, Language::English));
+            ui.click(wording).unwrap_or_else(|e| panic!("{wording}: {e}"));
+            ui.into_messages().collect::<Vec<_>>()
+        };
+        for event in events {
+            let Message::Collab(event) = event else { continue };
+            let _ = app.collab_update(event);
+        }
+    };
+    let mut meeting = next;
+    let _ = meeting.collab_update(Event::Tab(Tab::Checks));
+    let _ = meeting.collab_update(Event::Beside(Some(Tab::Clashes)));
+    let _ = meeting.collab_update(Event::BesideHeight(Some(420.0)));
+    click(&mut meeting, "Keep as…");
+    let _ = meeting.collab_update(Event::LayoutTyped(Some(" Clash review ".into())));
+    click(&mut meeting, "Keep");
+    assert_eq!(meeting.collab.layouts.iter().map(|k| k.name.as_str()).collect::<Vec<_>>(), ["Clash review"]);
+    assert_eq!((meeting.collab.layout_now(), meeting.collab.layout_name.clone()), (Some(0), None));
+    // another one, by which the parts lie otherwise; the names are there in the next session
+    let _ = meeting.collab_update(Event::LayoutReset);
+    let _ = meeting.collab_update(Event::Tab(Tab::Colours));
+    assert_eq!(meeting.collab.layout_now(), None);
+    let _ = meeting.collab_update(Event::LayoutTyped(Some("Meeting".into())));
+    let _ = meeting.collab_update(Event::LayoutSave);
+    let mut later = App::default();
+    later.collab.layout_path = Some(file.clone());
+    later.collab.read_layouts();
+    assert_eq!(later.collab.layouts.len(), 2);
+    let _ = later.collab_update(Event::LayoutPick("Clash review".into()));
+    assert_eq!((shown(&later), later.collab.beside_height), ((Tab::Checks, Some(Tab::Clashes)), Some(420.0)));
+    assert_eq!(Layout::load(&file).beside, Some(Tab::Clashes), "the panel opens on it the next time");
+    // kept again under the name, whatever the letters: it takes the place of the first
+    let _ = later.collab_update(Event::BesideHeight(Some(300.0)));
+    let _ = later.collab_update(Event::LayoutTyped(Some("clash review".into())));
+    let _ = later.collab_update(Event::LayoutSave);
+    assert_eq!((later.collab.layouts.len(), later.collab.layouts[0].layout.beside_height), (2, Some(300.0)));
+    let _ = later.collab_update(Event::LayoutDelete("Meeting".into()));
+    meeting.collab.read_layouts();
+    assert_eq!(meeting.collab.layouts.iter().map(|k| k.name.as_str()).collect::<Vec<_>>(), ["clash review"]);
+    let _ = std::fs::remove_file(&named);
     // a file that cannot be read is the usual layout
     std::fs::write(&file, "{ \"tab\": \"gone\" }").unwrap();
     assert_eq!(Layout::load(&file), Layout::default());

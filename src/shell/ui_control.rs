@@ -71,7 +71,7 @@ impl Studio {
         // the clicks are laid out at the window's size: asked for first when it is not known
         if !self.sized {
             self.sized = true;
-            return iced::window::latest().and_then(iced::window::size).map(move |size| Msg::SizedFor(size, call.clone()));
+            return iced::window::oldest().and_then(iced::window::size).map(move |size| Msg::SizedFor(size, call.clone()));
         }
         let size = self.layout_size();
         if call.cmd == "ui_wheel" {

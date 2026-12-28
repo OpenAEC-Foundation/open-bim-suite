@@ -76,6 +76,21 @@ impl Studio {
         dir.join(format!("{}-{id}-{safe}.ifcx", std::process::id()))
     }
 
+    /// Says in the status bar that little memory is left, with what is open: before a file or a
+    /// run asks for more than there is. (Those say so themselves when they know what they need.)
+    pub(super) fn warn_of_little_memory(&mut self, free: Option<u64>) {
+        let open = self.app.busy() || self.parked.iter().any(|(_, app)| app.busy());
+        // what loads or is saved keeps its line; it is told a minute later
+        if !open || matches!(self.app.status, Status::Loading { .. } | Status::Saving { .. }) || !self.memory_watch.low(free) {
+            return;
+        }
+        let megabytes = free.unwrap_or_default() / 1_000_000;
+        self.app.status = Status::Loaded(self.l().text(
+            "Weinig geheugen over ({n} MB). Bewaar uw werk en sluit projecten of andere programma's die u niet nodig hebt.",
+            "Little memory left ({n} MB). Save your work, and close projects or other programs you do not need.",
+        ).replace("{n}", &megabytes.to_string()));
+    }
+
     /// Writes a copy of each open project with work not saved, and removes the copy of each that
     /// has none (any more).
     pub(super) fn autosave(&mut self) {

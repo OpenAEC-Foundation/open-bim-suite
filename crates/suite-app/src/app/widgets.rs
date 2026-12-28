@@ -231,7 +231,7 @@ pub fn prop_row(p: Palette, label: String, value: String) -> Element<'static, Me
 /// gives an empty one, 0 by 0.
 pub fn window_picture() -> Task<iced::window::Screenshot> {
     use iced::window;
-    window::latest().and_then(|id| {
+    window::oldest().and_then(|id| {
         window::size(id).then(move |size| match size.width >= 1.0 && size.height >= 1.0 {
             true => window::screenshot(id),
             false => Task::done(window::Screenshot::new(Vec::new(), iced::Size::new(0, 0), 1.0)),
