@@ -4400,6 +4400,12 @@
     "{count} elements have less detail here than in the file: a clash can be missing, or be one of the shape shown only.": "{count} elementos tienen aquí menos detalle que en el archivo: puede faltar una colisión, o existir solo en la forma mostrada.",
     "This folder holds another plug-in:": "Esta carpeta contiene otro complemento:",
     "Updated. The plug-in is off until you switch it on again.": "Actualizado. El complemento está desactivado hasta que lo vuelva a activar.",
-    "By its type": "Según su tipo"
+    "By its type": "Según su tipo",
+    "Type mark": "Marca del tipo",
+    "Under the 3D view": "Bajo la vista 3D",
+    "No longer show under the 3D view": "No mostrar más bajo la vista 3D",
+    "Edge over the part under the 3D view": "Borde sobre la parte bajo la vista 3D",
+    "Drag a part to the right to put it beside the panel, low in the middle to put it under the 3D view, or off the window for a window of its own.": "Arrastre una parte a la derecha para ponerla junto al panel, abajo en el centro para ponerla bajo la vista 3D, o fuera de la ventana para una ventana propia.",
+    "Drag a part to the right to put it beside the panel, or low in the middle to put it under the 3D view.": "Arrastre una parte a la derecha para ponerla junto al panel, o abajo en el centro para ponerla bajo la vista 3D."
   }
 }

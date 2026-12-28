@@ -4400,6 +4400,12 @@
     "{count} elements have less detail here than in the file: a clash can be missing, or be one of the shape shown only.": "{count} elem itt kevésbé részletes, mint a fájlban: egy ütközés hiányozhat, vagy csak a megjelenített alakban létezik.",
     "This folder holds another plug-in:": "Ebben a mappában egy másik bővítmény van:",
     "Updated. The plug-in is off until you switch it on again.": "Frissítve. A bővítmény ki van kapcsolva, amíg újra be nem kapcsolja.",
-    "By its type": "A típusa szerint"
+    "By its type": "A típusa szerint",
+    "Type mark": "Típusjel",
+    "Under the 3D view": "A 3D nézet alatt",
+    "No longer show under the 3D view": "Ne jelenjen meg többé a 3D nézet alatt",
+    "Edge over the part under the 3D view": "A 3D nézet alatti rész felső széle",
+    "Drag a part to the right to put it beside the panel, low in the middle to put it under the 3D view, or off the window for a window of its own.": "Húzzon egy részt jobbra, hogy a panel mellé kerüljön, középen alulra, hogy a 3D nézet alá kerüljön, vagy az ablakon kívülre, hogy saját ablakot kapjon.",
+    "Drag a part to the right to put it beside the panel, or low in the middle to put it under the 3D view.": "Húzzon egy részt jobbra, hogy a panel mellé kerüljön, vagy középen alulra, hogy a 3D nézet alá kerüljön."
   }
 }

@@ -15,7 +15,7 @@ impl Library {
     }
 
     /// Its name, what it joins and how, each of its sizes, its steps, its material, its code and
-    /// its stiffness.
+    /// its stiffness; of a fitting of a service its loss factor and its article number too.
     pub(super) fn rows_of_connection(&self, t: &ConnectionType, lang: Lang) -> Rows {
         let mut rows = vec![
             (say(lang, "Naam", "Name").to_string(), t.name(lang)),
@@ -27,6 +27,8 @@ impl Library {
         rows.extend(t.material.as_deref().map(|key| (say(lang, "Materiaal", "Material").to_string(), self.made_name(key, lang))));
         rows.extend(t.nlsfb().map(|code| ("NL-SfB".to_string(), code)));
         rows.extend(t.stiffness.map(|k| (say(lang, "Rotatiestijfheid", "Rotational stiffness").to_string(), format!("{k} kNm/rad"))));
+        rows.extend(t.loss_factor.map(|factor| (say(lang, "Weerstandsgetal ζ", "Loss factor ζ").to_string(), factor.to_string())));
+        rows.extend(t.article.clone().map(|article| (say(lang, "Artikelnummer", "Article number").to_string(), article)));
         rows
     }
 
@@ -176,6 +178,18 @@ mod tests {
         library.connection_types.push(housed);
         let rows = library.compare(Kind::Connection, "timber.housed", "test.housed", Lang::En);
         assert_eq!(differ(&rows), ["Step 1", "Step 2"]);
+    }
+
+    #[test]
+    fn two_fittings_differ_in_their_loss_factor_and_their_article_number() {
+        let mut library = Library::starter();
+        let mut own = library.connection_types.iter().find(|c| c.recipe.loses()).expect("a fitting").clone();
+        let first = own.id.clone();
+        (own.id, own.loss_factor, own.article) = ("test.fitting".into(), Some(0.35), Some("B-300".into()));
+        library.connection_types.push(own);
+        let rows = library.compare(Kind::Connection, &first, "test.fitting", Lang::En);
+        assert_eq!(differ(&rows), ["Loss factor ζ", "Article number"]);
+        assert_eq!(row(&rows, "Loss factor ζ").values, [None, Some("0.35".to_string())]);
     }
 
     #[test]

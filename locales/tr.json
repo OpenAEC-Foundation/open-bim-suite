@@ -4400,6 +4400,12 @@
     "{count} elements have less detail here than in the file: a clash can be missing, or be one of the shape shown only.": "{count} ögenin burada dosyadakinden daha az ayrıntısı var: bir çakışma eksik olabilir ya da yalnızca gösterilen biçimde bulunabilir.",
     "This folder holds another plug-in:": "Bu klasörde başka bir eklenti var:",
     "Updated. The plug-in is off until you switch it on again.": "Güncellendi. Eklenti, siz yeniden açana kadar kapalıdır.",
-    "By its type": "Türüne göre"
+    "By its type": "Türüne göre",
+    "Type mark": "Tür işareti",
+    "Under the 3D view": "3D görünümün altında",
+    "No longer show under the 3D view": "Artık 3D görünümün altında gösterme",
+    "Edge over the part under the 3D view": "3D görünümün altındaki bölümün üst kenarı",
+    "Drag a part to the right to put it beside the panel, low in the middle to put it under the 3D view, or off the window for a window of its own.": "Bir bölümü panelin yanına koymak için sağa, 3D görünümün altına koymak için ortada aşağıya, kendi penceresi için pencerenin dışına sürükleyin.",
+    "Drag a part to the right to put it beside the panel, or low in the middle to put it under the 3D view.": "Bir bölümü panelin yanına koymak için sağa, 3D görünümün altına koymak için ortada aşağıya sürükleyin."
   }
 }
