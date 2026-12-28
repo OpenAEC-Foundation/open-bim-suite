@@ -4,9 +4,9 @@
 use crate::app::marks::MarkPick;
 use crate::app::{App, Message, Palette};
 use crate::document::{DrawnClip, Find};
-use iced::widget::{checkbox, column, row, text, text_input};
-use iced::{Center, Element, Fill};
-use openaec_ui::design::a11y;
+use iced::widget::column;
+use iced::Element;
+use openaec_ui::design::widgets as w;
 use openaec_ui::Language;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -209,8 +209,7 @@ impl App {
         let ui = self.find_text.as_ref()?;
         let send = |e: FindEvent| Message::ClipEdit(ClipEdit::Find(e));
         let field = |name: &'static str, now: &str, said: fn(String) -> FindEvent| -> Element<'static, Message> {
-            let typed = a11y::named(text_input("", now).on_input(move |t| send(said(t))).on_submit(send(FindEvent::Replace)).size(12).padding([3, 6]).width(Fill), a11y::Role::TextField, name);
-            row![text(name).size(12).color(p.text_secondary).width(96), typed].spacing(6).align_y(Center).into()
+            w::text_row(p.look, name, "", now, move |t| send(said(t)), Some(send(FindEvent::Replace)))
         };
         let found = self.texts_found();
         let said = match ui.done {
@@ -221,13 +220,13 @@ impl App {
         let mut rows = column![
             field(l.text("Zoeken", "Find"), &ui.find.text, FindEvent::Text),
             field(l.text("Vervangen door", "Replace with"), &ui.by, FindEvent::By),
-            checkbox(ui.find.case).label(l.text("Hoofdletters en kleine letters verschillen", "Match case")).on_toggle(move |on| send(FindEvent::Case(on))).size(14).text_size(12),
+            w::checkbox(p.look, l.text("Hoofdletters en kleine letters verschillen", "Match case"), ui.find.case, Some(move |on| send(FindEvent::Case(on)))),
         ]
         .spacing(8)
         .width(360);
         if self.shown_view().is_some() {
-            rows = rows.push(checkbox(ui.everywhere).label(l.text("In alle weergaven", "In every view")).on_toggle(move |on| send(FindEvent::Everywhere(on))).size(14).text_size(12));
+            rows = rows.push(w::checkbox(p.look, l.text("In alle weergaven", "In every view"), ui.everywhere, Some(move |on| send(FindEvent::Everywhere(on)))));
         }
-        Some(rows.push(text(said).size(12).color(p.text_secondary)).into())
+        Some(rows.push(w::secondary(p.look, said)).into())
     }
 }

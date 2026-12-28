@@ -405,8 +405,8 @@ impl App {
                         };
                         rows = rows.push(hint(name));
                         if let Some(c) = self.document.component_of(view, k).and_then(|id| bim_library::component::item(&id)) {
-                            rows = rows.push(text(c.component.name.clone()).size(12).color(p.text));
-                            rows = rows.push(text(format!("{} · {}", bim_library::component::LICENCE, c.source())).size(11).color(p.text_secondary));
+                            rows = rows.push(openaec_ui::design::widgets::body(p.look, c.component.name.clone()));
+                            rows = rows.push(openaec_ui::design::widgets::note(p.look, &format!("{} · {}", bim_library::component::LICENCE, c.source())));
                         }
                         if matches!(kind,ShapeKind::Circle|ShapeKind::Arc) {
                             let run=self.document.shape_of(view,k).0;

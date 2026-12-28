@@ -38,7 +38,7 @@ fn the_modellers_project_and_annotate_tabs_open_levels_views_and_marks() {
     let _ = studio.update(Msg::RibbonTab(1));
     assert_eq!(studio.ribbon_page(), RibbonPage::Draw);
     let groups = studio.ribbon_groups();
-    assert_eq!(groups.iter().map(|g| g.0).collect::<Vec<_>>(), ["Selection", "Draw", "Signs", "Annotate", "Modify", "Edit"]);
+    assert_eq!(groups.iter().map(|g| g.0).collect::<Vec<_>>(), ["Selection", "Clipboard", "Draw", "Signs", "Annotate", "Modify", "Edit"]);
     let ids: Vec<&str> = groups
         .iter()
         .flat_map(|g| &g.1)

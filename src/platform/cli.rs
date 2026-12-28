@@ -182,9 +182,9 @@ mod tests {
         assert!(read().contains("of-someone-else") && read().contains("Plans"));
         assert_eq!((unsaved(&mut suite), std::fs::read_dir(&dir).unwrap().count()), (json!(false), 1));
         // and again, now that it was saved before
-        suite.execute("model.level", &json!({ "levels": [{ "name": "First", "elevation": 3 }] })).unwrap();
+        suite.execute("drawing.manage", &json!({ "action": "new_sheet", "name": "Facades" })).unwrap();
         suite.execute("file.save", &json!({})).unwrap();
-        assert!(read().contains("of-someone-else") && read().contains("First") && unsaved(&mut suite) == false);
+        assert!(read().contains("of-someone-else") && read().contains("Plans") && read().contains("Facades") && unsaved(&mut suite) == false);
         suite.execute("edit.undo", &json!({})).unwrap();
         assert_eq!(unsaved(&mut suite), true);
         std::fs::remove_dir_all(&dir).unwrap();

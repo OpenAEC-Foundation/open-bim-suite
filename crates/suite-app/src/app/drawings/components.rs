@@ -7,8 +7,9 @@ use crate::app::kinds::library::lang;
 use crate::app::{App, Message, Palette};
 use bim_library::component::{self, Drawing, Item};
 use iced::widget::canvas::{self, Frame, Path, Stroke};
-use iced::widget::{button, column, text, text_input, Column};
+use iced::widget::{column, Column};
 use iced::{mouse, Color, Element, Fill, Point, Rectangle, Size};
+use openaec_ui::design::widgets as w;
 use openaec_ui::Language;
 
 /// How many components the list shows at once: with more, a word more is typed.
@@ -42,23 +43,23 @@ impl App {
     /// The rows of the right pane while component `id` is placed: how it looks, and the others.
     pub(crate) fn component_rows<'a>(&'a self, mut rows: Column<'a, Message>, id: &'static str, p: Palette, l: Language) -> Column<'a, Message> {
         if let (Some(c), Some(drawing)) = (component::item(id), component::drawing(id)) {
-            let [w, h] = c.component.size;
+            let [wide, high] = c.component.size;
             rows = rows.push(canvas::Canvas::new(ComponentLook::of(drawing, p.text)).width(Fill).height(120));
-            rows = rows.push(text(c.component.name.clone()).size(12).color(p.text));
-            rows = rows.push(text(format!("{} · {w:.0} × {h:.0} mm", c.series.title(lang(l)))).size(11).color(p.text_secondary));
+            rows = rows.push(w::body(p.look, c.component.name.clone()));
+            rows = rows.push(w::note(p.look, &format!("{} · {wide:.0} × {high:.0} mm", c.series.title(lang(l)))));
         }
-        rows = rows.push(text_input(l.text("Zoek een component", "Find a component"), &self.component_find).on_input(Message::ComponentFind).size(12).padding([4, 6]));
+        rows = rows.push(w::text_field(p.look, l.text("Zoek een component", "Find a component"), &self.component_find, Some(Message::ComponentFind), w::Density::Compact, None));
         let all = found(&self.component_find, l);
-        rows = rows.push(text(match all.len() {
+        rows = rows.push(w::note(p.look, &match all.len() {
             0 => l.text("Geen component met deze woorden", "No component with these words").to_string(),
             n if n > SHOWN => format!("{SHOWN} / {}", crate::app::widgets::format_count(n as u64)),
             n => n.to_string(),
-        }).size(11).color(p.text_secondary));
+        }));
         for c in all.into_iter().take(SHOWN) {
             let of: &'static str = &c.component.id;
             let on = of == id;
-            let said = column![text(c.component.name.as_str()).size(12).color(if on { p.accent } else { p.text }), text(c.series.title(lang(l)).to_string()).size(10).color(p.text_secondary)];
-            rows = rows.push(button(said).width(Fill).padding([3, 6]).style(move |_, s| p.row_button(s)).on_press_maybe((!on).then_some(Message::DrawTool(Some(DrawKind::Component(of))))));
+            let said = column![w::body(p.look, c.component.name.as_str()), w::note(p.look, c.series.title(lang(l)))];
+            rows = rows.push(w::content_row(p.look, &c.component.name, said, on, (!on).then_some(Message::DrawTool(Some(DrawKind::Component(of))))));
         }
         rows
     }

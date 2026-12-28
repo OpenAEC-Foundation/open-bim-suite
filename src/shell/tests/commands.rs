@@ -69,14 +69,15 @@ fn the_commands_and_their_order_are_as_they_were() {
     ids.extend(TransformKind::ALL.map(|k| k.id()));
     ids.extend("edit.offset".split_whitespace());
     ids.extend(PairKind::ALL.map(|k| k.id()));
-    ids.extend("edit.explode edit.join-lines".split_whitespace());
+    ids.extend("edit.explode edit.join-lines edit.select-all edit.deselect edit.cut edit.copy edit.paste \
+         edit.group-lines edit.find-text".split_whitespace());
     ids.extend(crate::app::IfcView::ALL.map(|v| v.command()));
     ids.extend("project.level grid.select-all grid.lock project.grid project.zero-cube project.floor-plan \
          project.structural-plan project.pile-plan project.ceiling-plan project.sheet project.booklet \
          sheets.export project.booklet-pdf project.library annotate.dimension \
          annotate.standard-dimensions".split_whitespace());
     ids.extend(DrawKind::ALL.into_iter().chain(DrawKind::signs()).map(|k| k.command()));
-    ids.extend("annotate.image annotate.text annotate.label annotate.label-all annotate.level \
+    ids.extend("annotate.component annotate.image annotate.underlay annotate.text annotate.label annotate.label-all annotate.level \
          project.isometric project.empty-view schedule.own project.lap-table annotate.section \
          annotate.camera project.dependent-view".split_whitespace());
     ids.extend(ModelTool::ALL.into_iter().chain(ModelTool::OPENINGS).chain(ModelTool::VOIDS).chain(ModelTool::APPLIANCES).chain(ModelTool::CAST_INS).map(|t| t.id()));
@@ -84,7 +85,7 @@ fn the_commands_and_their_order_are_as_they_were() {
     ids.extend("project.trace project.register studio.quick-stair stair.place stair.detail stair.export \
          mep.supply mep.return mep.exhaust mep.heat mep.heat-return mep.gas mep.cold mep.hot \
          mep.waste mep.rain mep.fire-water mep.power mep.data mep.network mep.open mep.beside \
-         mep.offset mep.sleeve mep.cap mep.route mep.colour-flow mep.colour-speed \
+         mep.offset mep.sleeve mep.cap mep.route mep.loss-routes mep.loss-runs mep.colour-flow mep.colour-speed \
          mep.colour-friction".split_whitespace());
     ids.extend(ModelTool::LINEAR.map(|p| p.id));
     ids.extend("studio.quick-frame model.frame".split_whitespace());
