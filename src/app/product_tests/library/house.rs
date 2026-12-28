@@ -118,6 +118,8 @@ fn a_label_type_of_a_drawing_set_is_as_high_as_its_text_style_is_and_not_as_it_i
 #[test]
 fn a_new_project_starts_with_the_letters_of_the_house_style_and_an_opened_one_keeps_its_own() {
     let mut app = App::default();
+    // (a level gets its plan in the Modeller)
+    app.modeller.in_modeller = true;
     app.new_model("Level 0");
     let _ = app.update(Message::House(HouseMessage::Typed(Typed::TextFont, "Arial".into(), Lang::En)));
     let _ = app.update(Message::House(HouseMessage::Keep));

@@ -194,7 +194,9 @@ fn every_kind_of_element_and_what_stands_beside_them_comes_back_from_the_file() 
     }
     // the options with what the choice shown leaves out, and the drawings
     assert_eq!(again.modeller.options, app.modeller.options);
-    assert_eq!(app.modeller.options.parked.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), ["Extension"]);
+    // (its name has a number)
+    let parked: Vec<&str> = app.modeller.options.parked.iter().map(|e| e.name.as_str()).collect();
+    assert!(parked.len() == 1 && parked[0].starts_with("Extension"), "{parked:?}");
     assert_eq!((again.document.sheets(), app.document.sheets()[0].views.len()), (app.document.sheets(), 2));
     let sections = |app: &App| app.document.sections().iter().map(|s| (s.path.clone(), s.name.clone(), s.kind, s.from, s.to, s.depth, s.scale)).collect::<Vec<_>>();
     assert_eq!(sections(&again), sections(&app));

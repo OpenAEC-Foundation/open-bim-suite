@@ -605,7 +605,12 @@ impl Model {
             }
         }
         for &id in &affected {
-            let parts = next.evaluate(id)?;
+            let parts = match next.evaluate(id) {
+                // a coupling holds runs of one size: of another it makes way for a transition when
+                // the joins are kept up, so it does not hold the size back
+                Err(Refusal::NotInLine) if matches!(&next.elements[&id].shape, Shape::Connection(c) if matches!(c.kind, ConnectionKind::Coupling(_))) => continue,
+                parts => parts?,
+            };
             if parts.is_empty() && next.kind_of(id).is_some() {
                 return Err(Refusal::TooShortForFitting);
             }

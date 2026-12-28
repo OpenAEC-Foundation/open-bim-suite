@@ -558,7 +558,7 @@ mod tests {
         let mut e = m.get(made).unwrap().clone();
         e.fitting = Some(Box::new(FittingData { factor: Some(0.0), ..FittingData::default() }));
         m.replace(e).unwrap();
-        near(factor(&m), 0.0);
+        assert_eq!(factor(&m), 0.0);
     }
 
     #[test]
