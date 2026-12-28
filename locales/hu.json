@@ -4379,6 +4379,12 @@
     "Flexible": "Hajlékony",
     "Laid": "Kivitel",
     "Provisional": "Ideiglenes",
-    "Shows the slab at a face of the section box square on in a tab of its own. The box is its crop: drag its faces. The face and the depth are with the details of the point cloud.": "A metsződoboz egyik lapjánál lévő szeletet szemből, saját lapon mutatja. A doboz a kivágása: húzza a lapjait. A lap és a mélység a pontfelhő részletei között van."
+    "Shows the slab at a face of the section box square on in a tab of its own. The box is its crop: drag its faces. The face and the depth are with the details of the point cloud.": "A metsződoboz egyik lapjánál lévő szeletet szemből, saját lapon mutatja. A doboz a kivágása: húzza a lapjait. A lap és a mélység a pontfelhő részletei között van.",
+    "House style of all OpenAEC programs": "Minden OpenAEC-program arculata",
+    "Choose a folder…": "Mappa választása…",
+    "Use in this project": "Használat ebben a projektben",
+    "Stop using": "Használat megszüntetése",
+    "New projects start with": "Az új projektek ezzel kezdődnek",
+    "None chosen. Choose the company's folder with its brand.yaml.": "Nincs kiválasztva. Válassza ki a cég mappáját a brand.yaml fájllal."
   }
 }

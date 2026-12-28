@@ -4379,6 +4379,12 @@
     "Flexible": "Flexible",
     "Laid": "Ejecución",
     "Provisional": "Provisional",
-    "Shows the slab at a face of the section box square on in a tab of its own. The box is its crop: drag its faces. The face and the depth are with the details of the point cloud.": "Muestra de frente, en una pestaña propia, la rebanada en una cara de la caja de sección. La caja es su recorte: arrastre sus caras. La cara y la profundidad están con los detalles de la nube de puntos."
+    "Shows the slab at a face of the section box square on in a tab of its own. The box is its crop: drag its faces. The face and the depth are with the details of the point cloud.": "Muestra de frente, en una pestaña propia, la rebanada en una cara de la caja de sección. La caja es su recorte: arrastre sus caras. La cara y la profundidad están con los detalles de la nube de puntos.",
+    "House style of all OpenAEC programs": "Estilo de la casa de todos los programas OpenAEC",
+    "Choose a folder…": "Elegir una carpeta…",
+    "Use in this project": "Usar en este proyecto",
+    "Stop using": "Dejar de usar",
+    "New projects start with": "Los proyectos nuevos empiezan con",
+    "None chosen. Choose the company's folder with its brand.yaml.": "Ninguno elegido. Elija la carpeta de la empresa con su brand.yaml."
   }
 }

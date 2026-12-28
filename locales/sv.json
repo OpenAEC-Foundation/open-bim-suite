@@ -4379,6 +4379,12 @@
     "Flexible": "Flexibel",
     "Laid": "Utförande",
     "Provisional": "Preliminär",
-    "Shows the slab at a face of the section box square on in a tab of its own. The box is its crop: drag its faces. The face and the depth are with the details of the point cloud.": "Visar skivan vid en sida av snittlådan rakt framifrån i en egen flik. Lådan är dess beskärning: dra i dess sidor. Sidan och djupet finns bland punktmolnets detaljer."
+    "Shows the slab at a face of the section box square on in a tab of its own. The box is its crop: drag its faces. The face and the depth are with the details of the point cloud.": "Visar skivan vid en sida av snittlådan rakt framifrån i en egen flik. Lådan är dess beskärning: dra i dess sidor. Sidan och djupet finns bland punktmolnets detaljer.",
+    "House style of all OpenAEC programs": "Husstil för alla OpenAEC-program",
+    "Choose a folder…": "Välj en mapp…",
+    "Use in this project": "Använd i det här projektet",
+    "Stop using": "Sluta använda",
+    "New projects start with": "Nya projekt börjar med",
+    "None chosen. Choose the company's folder with its brand.yaml.": "Ingen vald. Välj företagets mapp med dess brand.yaml."
   }
 }

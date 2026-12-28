@@ -4379,6 +4379,12 @@
     "Flexible": "Elastyczny",
     "Laid": "Wykonanie",
     "Provisional": "Tymczasowy",
-    "Shows the slab at a face of the section box square on in a tab of its own. The box is its crop: drag its faces. The face and the depth are with the details of the point cloud.": "Pokazuje na wprost, w osobnej karcie, plaster przy ścianie pudełka przekroju. Pudełko jest jego przycięciem: przeciągaj jego ściany. Ściana i głębokość są w szczegółach chmury punktów."
+    "Shows the slab at a face of the section box square on in a tab of its own. The box is its crop: drag its faces. The face and the depth are with the details of the point cloud.": "Pokazuje na wprost, w osobnej karcie, plaster przy ścianie pudełka przekroju. Pudełko jest jego przycięciem: przeciągaj jego ściany. Ściana i głębokość są w szczegółach chmury punktów.",
+    "House style of all OpenAEC programs": "Styl firmowy wszystkich programów OpenAEC",
+    "Choose a folder…": "Wybierz folder…",
+    "Use in this project": "Użyj w tym projekcie",
+    "Stop using": "Przestań używać",
+    "New projects start with": "Nowe projekty zaczynają się od",
+    "None chosen. Choose the company's folder with its brand.yaml.": "Nie wybrano. Wybierz folder firmy z plikiem brand.yaml."
   }
 }
