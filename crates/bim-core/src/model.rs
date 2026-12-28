@@ -106,6 +106,8 @@ struct Index {
     voids: std::sync::Arc<Vec<ElementId>>,
     /// The elements by where they lie, for every [`Kind`].
     places: [Places; places::KINDS],
+    /// The holes with a fire stop, by where they lie.
+    stops: Places,
     /// See [`Model::volumes`], once asked for.
     volumes: std::sync::OnceLock<(f64, f64)>,
     /// See [`Model::keep_joins`].
@@ -184,6 +186,9 @@ impl Index {
         }
         if let Some((kind, lo, hi)) = places::placed(grid, e) {
             self.places[kind as usize].note(e.id, (lo, hi), there);
+        }
+        if let Some(place) = places::stopped(grid, e) {
+            self.stops.note(e.id, place, there);
         }
     }
 
@@ -329,6 +334,16 @@ impl Model {
         match self.index().places[kind as usize].within(lo, hi) {
             Some(ids) => ids.into_iter().filter_map(|id| self.get(id)).collect(),
             None => self.iter().filter(|e| places::placed(&self.grid, e).is_some_and(|(of, ..)| of == kind)).collect(),
+        }
+    }
+
+    /// The holes with a fire stop that reach into the box from `lo` to `hi` in plan (in the
+    /// project's own coordinates), in id order.
+    pub(crate) fn stopped_near(&self, lo: DVec2, hi: DVec2) -> Vec<ElementId> {
+        let reaches = |e: &Element| places::stopped(&self.grid, e).is_some_and(|(a, b)| b.cmpge(lo).all() && a.cmple(hi).all());
+        match self.index().stops.within(lo, hi) {
+            Some(ids) => ids.into_iter().filter(|id| self.get(*id).is_some_and(reaches)).collect(),
+            None => self.iter().filter(|e| reaches(e)).map(|e| e.id).collect(),
         }
     }
 

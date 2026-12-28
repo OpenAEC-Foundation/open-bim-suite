@@ -145,23 +145,11 @@ impl Model {
         }
         // the fire stop in a hole leaves out the runs that go through it, and lies in the floors a
         // shaft goes through
-        let runs: Vec<(DVec3, DVec3)> = changed
-            .iter()
-            .flat_map(|(now, was)| [(now, self), (was, before)])
-            .filter_map(|(e, model)| {
-                let e = e.as_ref().filter(|e| matches!(&e.shape, Shape::Linear(_)) || matches!(&e.shape, Shape::Planar(p) if matches!(p.form, PlanarForm::Slab { .. })))?;
-                let (lo, hi) = model.place_of(e)?;
-                Some((lo.extend(0.0), hi.extend(0.0)))
-            })
-            .collect();
-        if !runs.is_empty() {
-            let stopped = self.iter().filter(|e| e.fire_stop.is_some() && !touched.contains(&e.id)).filter_map(|e| {
-                let Shape::Point(p) = &e.shape else { return None };
-                let (at, half) = ((p.at + self.grid.origin(e.tile)).truncate(), glam::DVec2::splat(p.size.max_element()));
-                runs.iter().any(|(lo, hi)| (at + half).cmpge(lo.truncate()).all() && (at - half).cmple(hi.truncate()).all()).then_some(e.id)
-            });
-            let stopped: Vec<ElementId> = stopped.collect();
-            touched.extend(stopped);
+        for (e, model) in changed.iter().flat_map(|(now, was)| [(now, self), (was, before)]) {
+            let through = e.as_ref().filter(|e| matches!(&e.shape, Shape::Linear(_)) || matches!(&e.shape, Shape::Planar(p) if matches!(p.form, PlanarForm::Slab { .. })));
+            if let Some((lo, hi)) = through.and_then(|e| model.place_of(e)) {
+                touched.extend(self.stopped_near(lo, hi));
+            }
         }
         // a flexible run follows what its ends are on
         let sides: Vec<(Option<&Element>, &Model)> = changed.iter().flat_map(|(now, was)| [(*now, self), (*was, before)]).collect();
