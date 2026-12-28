@@ -4278,8 +4278,6 @@
     "Diameter, length": "Diamètre, longueur",
     "Distance to the middle of the other models by each base:": "Distance au centre des autres modèles selon chaque base :",
     "Double line at (mm)": "Ligne double à (mm)",
-    "Drag a part to the right to put it beside the panel, or off the window for a window of its own.": "Faites glisser une partie vers la droite pour la placer à côté du volet, ou hors de la fenêtre pour lui donner sa propre fenêtre.",
-    "Drag a part to the right to put it beside the panel.": "Faites glisser une partie vers la droite pour la placer à côté du volet.",
     "Drag it to the left to put it back in the panel.": "Faites-la glisser vers la gauche pour la remettre dans le volet.",
     "Export the analysis model": "Exporter le modèle d'analyse",
     "Export the analysis model…": "Exporter le modèle d'analyse…",
@@ -4405,7 +4403,7 @@
     "Under the 3D view": "Sous la vue 3D",
     "No longer show under the 3D view": "Ne plus afficher sous la vue 3D",
     "Edge over the part under the 3D view": "Bord au-dessus de la partie sous la vue 3D",
-    "Drag a part to the right to put it beside the panel, low in the middle to put it under the 3D view, or off the window for a window of its own.": "Faites glisser une partie vers la droite pour la placer à côté du panneau, vers le bas au milieu pour la placer sous la vue 3D, ou hors de la fenêtre pour une fenêtre à part.",
-    "Drag a part to the right to put it beside the panel, or low in the middle to put it under the 3D view.": "Faites glisser une partie vers la droite pour la placer à côté du panneau, ou vers le bas au milieu pour la placer sous la vue 3D."
+    "Drag a part to the right to put it beside the panel, low in the middle to put it under the 3D view, or off the window for a window of its own.": "Faites glisser une partie vers la droite pour la placer à côté du volet, vers le bas au milieu pour la placer sous la vue 3D, ou hors de la fenêtre pour une fenêtre à part.",
+    "Drag a part to the right to put it beside the panel, or low in the middle to put it under the 3D view.": "Faites glisser une partie vers la droite pour la placer à côté du volet, ou vers le bas au milieu pour la placer sous la vue 3D."
   }
 }

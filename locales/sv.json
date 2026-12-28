@@ -4278,8 +4278,6 @@
     "Diameter, length": "Diameter, längd",
     "Distance to the middle of the other models by each base:": "Avstånd till de andra modellernas mitt för varje bas:",
     "Double line at (mm)": "Dubbellinje vid (mm)",
-    "Drag a part to the right to put it beside the panel, or off the window for a window of its own.": "Dra en del åt höger för att ställa den bredvid panelen, eller ut ur fönstret för ett eget fönster.",
-    "Drag a part to the right to put it beside the panel.": "Dra en del åt höger för att ställa den bredvid panelen.",
     "Drag it to the left to put it back in the panel.": "Dra den åt vänster för att sätta tillbaka den i panelen.",
     "Export the analysis model": "Exportera beräkningsmodellen",
     "Export the analysis model…": "Exportera beräkningsmodellen…",
@@ -4405,7 +4403,7 @@
     "Under the 3D view": "Under 3D-vyn",
     "No longer show under the 3D view": "Visa inte längre under 3D-vyn",
     "Edge over the part under the 3D view": "Kanten ovanför delen under 3D-vyn",
-    "Drag a part to the right to put it beside the panel, low in the middle to put it under the 3D view, or off the window for a window of its own.": "Dra en del åt höger för att lägga den bredvid panelen, längst ned i mitten för att lägga den under 3D-vyn, eller utanför fönstret för ett eget fönster.",
-    "Drag a part to the right to put it beside the panel, or low in the middle to put it under the 3D view.": "Dra en del åt höger för att lägga den bredvid panelen, eller längst ned i mitten för att lägga den under 3D-vyn."
+    "Drag a part to the right to put it beside the panel, low in the middle to put it under the 3D view, or off the window for a window of its own.": "Dra en del åt höger för att ställa den bredvid panelen, längst ned i mitten för att lägga den under 3D-vyn, eller utanför fönstret för ett eget fönster.",
+    "Drag a part to the right to put it beside the panel, or low in the middle to put it under the 3D view.": "Dra en del åt höger för att ställa den bredvid panelen, eller längst ned i mitten för att lägga den under 3D-vyn."
   }
 }

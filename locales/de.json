@@ -4278,8 +4278,6 @@
     "Diameter, length": "Durchmesser, Länge",
     "Distance to the middle of the other models by each base:": "Abstand zur Mitte der anderen Modelle je Bezug:",
     "Double line at (mm)": "Doppellinie bei (mm)",
-    "Drag a part to the right to put it beside the panel, or off the window for a window of its own.": "Ziehen Sie einen Teil nach rechts, um ihn neben den Bereich zu stellen, oder aus dem Fenster für ein eigenes Fenster.",
-    "Drag a part to the right to put it beside the panel.": "Ziehen Sie einen Teil nach rechts, um ihn neben den Bereich zu stellen.",
     "Drag it to the left to put it back in the panel.": "Ziehen Sie ihn nach links, um ihn zurück in den Bereich zu setzen.",
     "Export the analysis model": "Rechenmodell exportieren",
     "Export the analysis model…": "Rechenmodell exportieren…",
@@ -4405,7 +4403,7 @@
     "Under the 3D view": "Unter der 3D-Ansicht",
     "No longer show under the 3D view": "Nicht mehr unter der 3D-Ansicht zeigen",
     "Edge over the part under the 3D view": "Kante über dem Teil unter der 3D-Ansicht",
-    "Drag a part to the right to put it beside the panel, low in the middle to put it under the 3D view, or off the window for a window of its own.": "Ziehen Sie einen Teil nach rechts, um ihn neben das Panel zu setzen, unten in die Mitte, um ihn unter die 3D-Ansicht zu setzen, oder aus dem Fenster für ein eigenes Fenster.",
-    "Drag a part to the right to put it beside the panel, or low in the middle to put it under the 3D view.": "Ziehen Sie einen Teil nach rechts, um ihn neben das Panel zu setzen, oder unten in die Mitte, um ihn unter die 3D-Ansicht zu setzen."
+    "Drag a part to the right to put it beside the panel, low in the middle to put it under the 3D view, or off the window for a window of its own.": "Ziehen Sie einen Teil nach rechts, um ihn neben den Bereich zu stellen, unten in die Mitte, um ihn unter die 3D-Ansicht zu stellen, oder aus dem Fenster für ein eigenes Fenster.",
+    "Drag a part to the right to put it beside the panel, or low in the middle to put it under the 3D view.": "Ziehen Sie einen Teil nach rechts, um ihn neben den Bereich zu stellen, oder unten in die Mitte, um ihn unter die 3D-Ansicht zu stellen."
   }
 }
