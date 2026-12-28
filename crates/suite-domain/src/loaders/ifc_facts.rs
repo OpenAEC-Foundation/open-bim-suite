@@ -677,8 +677,10 @@ impl IfcFacts {
         let (set, key) = name.split_once('.').map_or((None, name), |(set, key)| (Some(set.trim()), key.trim()));
         let all = self.of(id);
         let find = |set: Option<&str>, key: &str| all.iter().filter(|f| set.is_none_or(|set| f.name.eq_ignore_ascii_case(set))).flat_map(|f| &f.rows).find(|(k, _)| k.eq_ignore_ascii_case(key)).map(|(_, v)| v.clone());
+        // (a property of a set an IFC file had is there as `Set.Property`)
+        let of_any_set = || all.iter().flat_map(|f| &f.rows).find(|(k, _)| k.split_once('.').is_some_and(|(_, k)| k.eq_ignore_ascii_case(key))).map(|(_, v)| v.clone());
         // (IFCX has a property by its name alone, whichever set IFC has it in)
-        find(set, key).or_else(|| find(None, name)).or_else(|| if self.without_sets { find(None, key) } else { None })
+        find(set, key).or_else(|| find(None, name)).or_else(|| if self.without_sets { find(None, key) } else { None }).or_else(|| if self.without_sets && set.is_none() { of_any_set() } else { None })
     }
 
     /// Whether the file says nothing beyond the shapes.
@@ -712,7 +714,7 @@ mod tests {
         given.object(system, [("Class", "IfcSystem"), ("Name", "Supply air")]);
         given.object(kind, [("Class", "IfcWallType"), ("Name", "Cavity 380")]);
         given.object(3, [("Class", "IfcBuildingStorey"), ("Name", "Ground")]);
-        given.object(7, [("Class", "IfcWall"), ("Name", "W1"), ("FireRating", "REI 60"), ("Tag", " ")]);
+        given.object(7, [("Class", "IfcWall"), ("Name", "W1"), ("FireRating", "REI 60"), ("Pset_WallCommon.LoadBearing", "true"), ("Tag", " ")]);
         given.part_of(7, Part::Contained, 3);
         given.part_of(7, Part::Group, system);
         given.of_type(7, kind);
@@ -724,6 +726,8 @@ mod tests {
         assert_eq!(facts.classes_of(7), [("NL-SfB".to_string(), "21.11".to_string())]);
         // a property asked for in its set is found, though the file names no sets
         assert_eq!(facts.property(7, "Pset_WallCommon.FireRating").as_deref(), Some("REI 60"));
+        assert_eq!(facts.property(7, "LoadBearing").as_deref(), Some("true"), "of a set, asked for by its name alone");
+        assert_eq!(facts.property(7, "Pset_Other.LoadBearing"), None, "that is another set");
         assert_eq!(facts.property(7, "Tag"), None, "what says nothing is no fact");
         let of = facts.of(7);
         assert!(of.iter().any(|f| f.facet == Facet::Type && f.rows.contains(&("Name".into(), "Cavity 380".into()))), "{of:?}");

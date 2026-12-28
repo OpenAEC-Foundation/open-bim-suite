@@ -966,7 +966,9 @@ mod tests {
 
     #[test]
     fn the_folders_of_a_file_come_with_it_and_none_outside() {
-        let dir = std::env::temp_dir().join(format!("headless-folders-{}", std::process::id()));
+        // (in a folder of its own: what is beside the work folder is this test's too)
+        let whole = std::env::temp_dir().join(format!("headless-folders-{}", std::process::id()));
+        let dir = whole.join("work");
         std::fs::create_dir_all(&dir).unwrap();
         let reach = |name: &str| crate::managed::confine_to(Path::new(name), Some(&dir));
         assert_eq!(make_folders("a/b", &reach), Ok(()));
@@ -980,12 +982,12 @@ mod tests {
         let confine = |path: &Path| crate::managed::confine_to(path, Some(&dir));
         let delete = |name: &str| files_in(Some(&dir), &confine, &format!("/v1/files/{name}"), "/v1/files", "DELETE", "", b"").status;
         assert_eq!((delete("a/b"), delete("a")), (200, 200));
-        for whole in ["", ".", "./", "a/..", "a/../."] {
-            assert_eq!(delete(whole), 403, "{whole}");
-            assert!(dir.is_dir(), "{whole}");
+        for itself in ["", ".", "./", "a/..", "a/../."] {
+            assert_eq!(delete(itself), 403, "{itself}");
+            assert!(dir.is_dir(), "{itself}");
         }
         assert_eq!(delete("../x"), 403);
-        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::remove_dir_all(&whole).unwrap();
     }
 
     #[test]
