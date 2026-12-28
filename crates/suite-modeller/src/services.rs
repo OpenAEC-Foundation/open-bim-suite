@@ -34,6 +34,20 @@ fn part_size(s: &crate::app::kinds::modeller::placement::Settings) -> glam::DVec
     glam::DVec3::new(s.width, s.depth.max(0.01), s.height.unwrap_or(s.appliance.usual().0.z))
 }
 
+/// How a run is laid, named in the interface language.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct LaidAs(bim_core::Laid, Language);
+
+impl std::fmt::Display for LaidAs {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self.0 {
+            bim_core::Laid::Rigid => self.1.text("Star", "Rigid"),
+            bim_core::Laid::Flexible => self.1.text("Flexibel", "Flexible"),
+            bim_core::Laid::Provisional => self.1.text("Voorlopig", "Provisional"),
+        })
+    }
+}
+
 #[easy_ext::ext(ModellerServicesExt)]
 pub impl App {
     fn start_service_run(&mut self, service: bim_core::Service, l: Language) {
@@ -341,6 +355,36 @@ pub impl App {
             }
             Err(why) => self.modeller.refusal = Some(why),
         }
+    }
+
+    /// Lays the runs selected as `laid` says, those that can be laid so: one step to take back.
+    /// The bends and the transitions a hose or a provisional run has no use for go, and what is
+    /// made rigid gets its own.
+    fn lay_runs(&mut self, laid: bim_core::Laid) {
+        let changed: Vec<Element> = self
+            .selected_runs()
+            .into_iter()
+            .filter_map(|id| self.modeller.model.get(id))
+            .filter(|e| e.laid_as() != laid && e.ways_laid().contains(&laid))
+            .map(|e| Element { laid, ..e.clone() })
+            .collect();
+        if changed.is_empty() {
+            return;
+        }
+        let selected = self.selected_modelled();
+        let before = self.modeller.model.clone();
+        let ids: Vec<ElementId> = changed.iter().map(|e| e.id).collect();
+        self.modeller.refusal = None;
+        for e in changed {
+            if let Err(why) = self.modeller.model.replace(e) {
+                self.modeller.model = before;
+                self.modeller.refusal = Some(why);
+                return;
+            }
+        }
+        self.joins_follow(&ids);
+        self.show_modelled();
+        self.select_modelled_all(&selected);
     }
 
     /// The covers of the library at `place` for the pane, none first, and which of them `e` has. What it
@@ -855,6 +899,12 @@ pub impl App {
                     );
                 }
             }
+            // how it is laid
+            {
+                let label = l.text("Uitvoering", "Laid");
+                let options: Vec<LaidAs> = e.ways_laid().iter().map(|laid| LaidAs(*laid, l)).collect();
+                rows = rows.push(openaec_ui::design::widgets::select_row(p.look, label, options, Some(LaidAs(e.laid_as(), l)), |c: LaidAs| Message::LayRuns(c.0)));
+            }
             if e.linear_kind().is_some_and(bim_core::LinearKind::takes_insulation) {
                 let label = l.text("Isolatie", "Insulation");
                 let (options, now) = self.cover_choices(e, bim_library::service::Place::Insulation, l);
@@ -904,7 +954,7 @@ pub impl App {
         }
         let count = |of: fn(&Shape) -> bool| network.iter().filter(|id| model.get(**id).is_some_and(|e| of(&e.shape))).count();
         let (runs, fittings, appliances) = (count(|s| matches!(s, Shape::Linear(_))), count(|s| matches!(s, Shape::Connection(_))), count(|s| matches!(s, Shape::Point(_))));
-        let length: f64 = network.iter().filter_map(|id| model.get(*id)).filter_map(|e| if let Shape::Linear(l) = &e.shape { Some((l.end - l.start).length()) } else { None }).sum();
+        let length: f64 = network.iter().filter_map(|id| model.get(*id)).filter_map(|e| if let Shape::Linear(l) = &e.shape { model.run_length(e.id).or(Some((l.end - l.start).length())) } else { None }).sum();
         rows = rows
             .push(prop_row(p, l.text("Netwerk", "Network").to_string(), format!("{runs} {} · {fittings} {} · {appliances} {}", l.text("leidingen", "runs"), l.text("hulpstukken", "fittings"), l.text("toestellen", "appliances"))))
             .push(prop_row(p, l.text("Lengte netwerk", "Network length").to_string(), crate::document::metres_text(length, 2)));

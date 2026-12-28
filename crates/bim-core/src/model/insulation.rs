@@ -29,12 +29,12 @@ pub struct Insulation {
 impl Element {
     /// The insulation round it. None on what takes none, or where its thickness is no thickness.
     pub fn insulated(&self) -> Option<&Insulation> {
-        self.insulation.as_deref().filter(|i| i.thickness.is_finite() && i.thickness > 1e-4 && self.linear_kind().is_some_and(LinearKind::takes_insulation))
+        self.insulation.as_deref().filter(|_| self.laid_as() != Laid::Provisional).filter(|i| i.thickness.is_finite() && i.thickness > 1e-4 && self.linear_kind().is_some_and(LinearKind::takes_insulation))
     }
 
     /// The lining inside it. None on what is no duct, or where its thickness is no thickness.
     pub fn lined(&self) -> Option<&Insulation> {
-        self.lining.as_deref().filter(|i| i.thickness.is_finite() && i.thickness > 1e-4 && self.linear_kind().is_some_and(LinearKind::takes_lining))
+        self.lining.as_deref().filter(|_| self.laid_as() != Laid::Provisional).filter(|i| i.thickness.is_finite() && i.thickness > 1e-4 && self.linear_kind().is_some_and(LinearKind::takes_lining))
     }
 
     /// Of the parts of the body of a run, the lining inside it.
@@ -86,6 +86,9 @@ impl Model {
     /// less than nothing.
     fn round_run(&self, run: &Element, l: &LinearDef, thick: f64) -> Result<Solid, Refusal> {
         let body = join::wrapped(&Member::of(l)?, thick)?;
+        if let Some(solid) = self.laid_cover(run, &body) {
+            return Ok(solid);
+        }
         let offset = self.grid.offset(TileKey::default(), run.tile);
         let mut ends: [Option<(Option<f64>, Plane)>; 2] = [None, None];
         let mut openings = Vec::new();

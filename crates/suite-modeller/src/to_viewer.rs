@@ -644,18 +644,6 @@ pub(super) fn said_anew(model: &bim_core::Model, e: &Element, was: &str) -> Stri
         Some(mark) => { props.insert("Mark".into(), mark.clone().into()); }
         None => { props.remove("Mark"); }
     }
-    // the fire stop in a hole too
-    if let Some(stop) = e.fire_stop.as_deref().filter(|_| e.takes_stop()) {
-        put("FireStop", library.material(&stop.material).map_or(stop.material.as_str(), |m| m.name(bim_library::Lang::En)).to_string());
-        if let Some(rating) = &stop.rating {
-            put("FireRating", rating.clone());
-        }
-        put("FireStopVolume", format!("{:.4} m³", parts.iter().filter(|p| e.is_stop(p)).map(|p| p.solid.volume()).sum::<f64>()));
-    }
-    if let (Some(part), Some(own)) = (inside, e.lined()) {
-        put("Lining", services::insulation_text(own, library, bim_library::Lang::En));
-        put("LiningVolume", format!("{:.4} m³", part.solid.volume()));
-    }
     serde_json::Value::Object(props).to_string()
 }
 
@@ -694,6 +682,8 @@ pub(super) fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core
     if let Shape::Point(PointDef { opening: None, role, .. }) = &e.shape {
         if let Some(kind) = role.predefined() { put("PredefinedType", kind.into()); }
     }
+    if !e.laid_as().is_rigid() { put("Laid", e.laid_as().name().into()); }
+    if let (bim_core::Laid::Flexible, "IfcDuctSegment" | "IfcPipeSegment") = (e.laid_as(), e.class()) { put("PredefinedType", "FLEXIBLESEGMENT".into()); }
     if let Some(key) = &e.object_type { put("Object type", key.clone()); }
     if let Some(service) = e.service {
         put("Service", service.name().into());
@@ -729,7 +719,8 @@ pub(super) fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core
         }
         Shape::Linear(l) => {
             put("Profile", l.profile.name());
-            let span = l.end.distance(l.start);
+            // (a flexible run along its curve)
+            let span = model.run_length(e.id).unwrap_or(l.end.distance(l.start));
             put("Length", m(e.hairpin_leg().map_or(span, |leg| 2.0 * leg + std::f64::consts::PI * span / 2.0)));
             if let Some(r) = &e.reinforcement {
                 put("Reinforcement", crate::element_props::bars_text(r));
@@ -863,6 +854,18 @@ pub(super) fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core
             None => library.material(key).map_or(key, |m| m.name(bim_library::Lang::En)).to_string(),
         });
         put("InsulationVolume", format!("{:.4} m³", round().map(|p| p.solid.volume()).sum::<f64>()));
+    }
+    // the fire stop in a hole too
+    if let Some(stop) = e.fire_stop.as_deref().filter(|_| e.takes_stop()) {
+        put("FireStop", library.material(&stop.material).map_or(stop.material.as_str(), |m| m.name(bim_library::Lang::En)).to_string());
+        if let Some(rating) = &stop.rating {
+            put("FireRating", rating.clone());
+        }
+        put("FireStopVolume", format!("{:.4} m³", parts.iter().filter(|p| e.is_stop(p)).map(|p| p.solid.volume()).sum::<f64>()));
+    }
+    if let (Some(part), Some(own)) = (inside, e.lined()) {
+        put("Lining", services::insulation_text(own, library, bim_library::Lang::En));
+        put("LiningVolume", format!("{:.4} m³", part.solid.volume()));
     }
     serde_json::Value::Object(props).to_string()
 }

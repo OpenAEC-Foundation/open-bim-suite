@@ -489,6 +489,11 @@ impl Modelled {
         Some(OwnVoid { name: e.name.clone(), properties, tapered })
     }
 
+    /// How long run `id` is along the way it goes (see [`bim_core::Model::run_length`]).
+    pub fn run_length(&self, id: bim_core::ElementId) -> Option<f64> {
+        self.model.run_length(id)
+    }
+
     /// The extrusion element `id` of the model shown is, when its definition is one before any
     /// joint, cut or opening: a straight wall, a level slab with straight edges, or a member
     /// (column, beam, brace) of one profile. The writer uses it only when it is what is shown.

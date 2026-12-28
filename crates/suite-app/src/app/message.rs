@@ -840,6 +840,8 @@ pub enum Message {
     InsulateRuns(Option<String>),
     /// The ducts selected get the lining of this type of the library inside them, or none.
     LineRuns(Option<String>),
+    /// The runs selected are laid like this: rigid, flexible or provisional.
+    LayRuns(bim_core::Laid),
     /// The selected pile is locked to its zone (it takes the zone's values and follows them), or not.
     PileLock(bool),
     /// The piles selected are assigned to the driving zone selected with them.

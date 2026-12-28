@@ -45,6 +45,8 @@ pub fn field_value(element: &Element, field: LabelField, levels: &[(String, Stri
         LabelField::Mark => element.pile_mark().map(str::to_string).or_else(|| element.pile_number().map(|n| n.to_string())),
         LabelField::Level => element.level.as_ref().and_then(|l| levels.iter().find(|(path, _)| path == l)).map(|(_, name)| name.clone()),
         LabelField::Length => match &shape {
+            // (how long a hose is follows from what it is on)
+            Shape::Linear(_) if element.laid_as() == bim_core::Laid::Flexible => None,
             Shape::Linear(l) => Some(format!("{:.2}", (l.end - l.start).length())),
             _ => edit_points(&shape).0.windows(2).next().map(|w| format!("{:.2}", (w[1] - w[0]).truncate().length())),
         },
@@ -475,7 +477,9 @@ pub fn described(element: &Element, grid: &bim_core::TileGrid, levels: &[(String
         Shape::Linear(l) => {
             type_name = l.profile.name();
             props.push(("Profile".into(), type_name.clone()));
-            props.push(("Length".into(), crate::document::metres_text((l.end - l.start).length(), 3)));
+            if element.laid_as() != bim_core::Laid::Flexible {
+                props.push(("Length".into(), crate::document::metres_text((l.end - l.start).length(), 3)));
+            }
             if let Some(top) = crate::structure::top_of_steel(element) {
                 props.push(("TopOfSteel".into(), crate::document::level_text(top)));
             }

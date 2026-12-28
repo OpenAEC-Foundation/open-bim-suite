@@ -23,6 +23,7 @@ pub(crate) mod counted;
 mod following;
 mod held;
 mod insulation;
+mod laid;
 mod nodes;
 mod places;
 mod ports;
@@ -30,6 +31,7 @@ mod store;
 pub(crate) use places::Kind;
 use places::{Lists, Places};
 pub use insulation::Insulation;
+pub use laid::Laid;
 pub(crate) use ports::meeting;
 pub use ports::{ServicePort, ServicePorts};
 
@@ -1605,6 +1607,9 @@ impl Model {
             // a framed system meeting another at a corner ends there as the corner says
             Shape::System(s) => Ok(crate::system::joined_parts(self, element, s)?.into_iter().map(|p| Part { class: p.class, tile: element.tile, solid: p.solid, material: p.material }).collect()),
             Shape::Linear(l) => {
+                if let Some(solid) = self.laid_body(element, l) {
+                    return Ok(vec![part(solid)]);
+                }
                 if let Some(leg) = element.hairpin_leg() {
                     return Ok(vec![part(crate::reinforcement::hairpin_solid(l, leg)?)]);
                 }
@@ -1811,6 +1816,10 @@ impl Model {
     fn join(&self, c: &ConnectionDef) -> Result<(Vec<ElementId>, JoinResult), Refusal> {
         if let ConnectionKind::Joint(j) = &c.kind {
             return self.connector_join(c, j);
+        }
+        // a hose needs no bend, and what is not laid yet has no fittings (see `Laid`)
+        if c.kind.is_fitting() && !self.laid_for(c) {
+            return Err(Refusal::NotLinear);
         }
         if let ConnectionKind::Cap(cap) = &c.kind {
             if c.primary != c.secondary || !c.others.is_empty() {
