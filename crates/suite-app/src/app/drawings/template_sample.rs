@@ -123,6 +123,7 @@ impl App {
                     looks: (!looks.is_empty()).then(|| Arc::new(looks)),
                     signs: Default::default(),
                     bars: Default::default(),
+                    overhead: None,
                 };
                 Sample { view, cut: Arc::new(job.run()), rules, scale }
             })

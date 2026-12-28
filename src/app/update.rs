@@ -317,6 +317,7 @@ pub impl App {
             Message::SleeveRuns => self.sleeve_runs(),
             Message::RunBeside => self.run_beside(),
             Message::SizeRuns => self.size_runs(),
+            Message::TypeByFlow => self.type_by_flow(),
             Message::SelectRoute => self.select_route(),
             Message::PressureSchedule(runs) => return self.pressure_schedule(runs),
             Message::CheckServices => return self.check_services(),

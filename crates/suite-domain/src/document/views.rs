@@ -16,6 +16,9 @@ pub const CEILING_CUT: f64 = 2.3;
 /// How far a ceiling plan looks up from its cut (metres) when no level lies above its own.
 pub const CEILING_DEPTH: f64 = 1.0;
 
+/// The kind of drawing of a plan of the services (see [`Document::services_top`]).
+pub const SERVICES_PLAN: &str = "services-plan";
+
 /// The field of view a 3D view gets when its file names none (degrees, vertical).
 pub const VIEW_3D_FOV: f64 = 45.0;
 

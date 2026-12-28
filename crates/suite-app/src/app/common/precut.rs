@@ -56,6 +56,9 @@ pub struct CutJob {
     /// What an element's own drawing shows of its bars (see `App::element_bars`): thin lines, as
     /// what is seen beyond the cut.
     pub bars: crate::app::drawings::element_drawing::ElementBars,
+    /// What a plan shows over its cut as well, up to what height: the layers of the services, on a
+    /// plan of them.
+    pub overhead: Option<(Vec<bool>, f64)>,
 }
 
 impl CutJob {
@@ -66,7 +69,7 @@ impl CutJob {
             && Arc::ptr_eq(&self.model, &other.model)
             && self.layers == other.layers && self.units == other.units
             && self.halftone == other.halftone && self.laid == other.laid && self.axes == other.axes && self.members == other.members && self.as_built == other.as_built
-            && self.signs == other.signs && self.bars == other.bars && match (&self.looks, &other.looks) {
+            && self.signs == other.signs && self.bars == other.bars && self.overhead == other.overhead && match (&self.looks, &other.looks) {
                 (None, None) => true,
                 (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a == b,
                 _ => false,
@@ -83,7 +86,7 @@ impl CutJob {
     fn cut(self) -> Cut {
         // a core smaller than this on paper (metres) is not drawn at a small scale
         const CORE: f64 = 0.0035;
-        let CutJob { axes, members, as_built, model, layers, units, halftone, laid, index, kind, scale, standard, joints, solid, dots, one_piece, whole, looks, signs, bars } = self;
+        let CutJob { axes, members, as_built, model, layers, units, halftone, laid, index, kind, scale, standard, joints, solid, dots, one_piece, whole, looks, signs, bars, overhead } = self;
         let mut steps = crate::frame_log::steps("a cut");
         let isometric = matches!(kind, CutKind::Isometric(_));
         // the pens the view's filters give the lines of elements: the inks, and per unit which
@@ -92,6 +95,10 @@ impl CutJob {
         // a plan passes over what lies on the other storeys
         let near = match (&kind, &index) {
             (&CutKind::Plan { low, high, .. }, Some(ix)) => Some(crate::drawing::between(&model, |id| ix.unit_bounds(ix.element_unit(id)? as u32), low as f32, high as f32)),
+            _ => None,
+        };
+        let near_over = match (&kind, &index, &overhead) {
+            (&CutKind::Plan { high, .. }, Some(ix), &Some((_, top))) => Some(crate::drawing::between(&model, |id| ix.unit_bounds(ix.element_unit(id)? as u32), high as f32, top as f32)),
             _ => None,
         };
         let floors = index.clone().filter(|_| laid.contains(&true));
@@ -123,6 +130,12 @@ impl CutJob {
         let mut cut = made(shown);
         if let CutKind::Isometric(view) = &kind {
             cut.shade = crate::drawing::shade::image(&model, shown, view, scale);
+        }
+        if let (&CutKind::Plan { high, .. }, Some((layers, top))) = (&kind, &overhead) {
+            let over = ceiling_at(&model, Shown { layers, near: near_over.as_deref(), ..shown }, high as f32, *top as f32);
+            cut.below.extend(over.below);
+            cut.faint_below.extend(over.faint_below);
+            cut.inked.extend(over.inked.into_iter().filter(|i| !i.cut));
         }
         steps.done("lines");
         // what a plan passes over would have given nothing

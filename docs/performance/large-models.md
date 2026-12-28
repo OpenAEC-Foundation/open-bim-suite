@@ -50,6 +50,15 @@ With what elements are found by, what differs and the rooms kept in pieces (2026
 
 The same test gave 99 ms for one of 17 500 loose walls while all rooms of a storey were still searched again. What is left still grows with the model, about 2.5 ms for every thousand walls: a layer in which one element changed is put together whole, its boxes and units are made again, and the properties of all elements are copied into the scene. Where a room changes, the layer of all spaces is made again: that is the other half of the last row.
 
+A value typed in the properties pane (2026-12-28), as the test `how_long_a_typed_value_takes_in_a_large_model` measures it in the same way. The model changes when the value is taken (Enter, Tab or leaving the field), and not at every character. "Used at once" is what every character took while the model still followed the typing:
+
+| | A character | Taken with Enter | Taken back | Used at once |
+|---|---:|---:|---:|---:|
+| 1 944 elements, a height | 0.15 ms | 46 ms | 39 ms | 47 ms |
+| 1 944 elements, a bar spacing | 0.15 ms | 46 ms | 39 ms | 48 ms |
+| 17 496 elements, a height | 0.15 ms | 389 ms | 445 ms | 407 ms |
+| 17 496 elements, a bar spacing | 0.15 ms | 382 ms | 370 ms | 359 ms |
+
 ## Steps
 
 - [x] What elements are found by is kept up to date for the element that changed (`bim_core::model::Index`).

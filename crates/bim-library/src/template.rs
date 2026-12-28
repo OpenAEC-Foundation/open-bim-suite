@@ -585,6 +585,11 @@ fn layers() -> Vec<ViewTemplate> {
     // (only what the rules name shows)
     let nothing_else = hidden;
     const SERVICES: [&str; 8] = ["IfcPipeSegment", "IfcPipeFitting", "IfcDuctSegment", "IfcDuctFitting", "IfcCableCarrierSegment", "IfcCableCarrierFitting", "IfcFlowSegment", "IfcFlowTerminal"];
+    // what stands on them or is fed by them: what a plan of the services is about too
+    const TERMINALS: [&str; 24] = [
+        "IfcAirTerminal", "IfcSanitaryTerminal", "IfcWasteTerminal", "IfcSpaceHeater", "IfcBoiler", "IfcPump", "IfcFan", "IfcUnitaryEquipment", "IfcEnergyConversionDevice", "IfcValve", "IfcFlowMeter", "IfcFireSuppressionTerminal",
+        "IfcDamper", "IfcDuctSilencer", "IfcTank", "IfcOutlet", "IfcLightFixture", "IfcElectricDistributionBoard", "IfcSwitchingDevice", "IfcUnitaryControlElement", "IfcSensor", "IfcController", "IfcCableSegment", "IfcFlowFitting",
+    ];
     const FURNISHING: [&str; 3] = ["IfcFurnishingElement", "IfcFurniture", "IfcSanitaryTerminal"];
     const BEARING: [&str; 7] = ["IfcWall", "IfcSlab", "IfcBeam", "IfcColumn", "IfcFooting", "IfcPile", "IfcStair"];
     const CAST_IN: [&str; 2] = ["IfcDiscreteAccessory", "IfcBuildingElementProxy"];
@@ -635,7 +640,7 @@ fn layers() -> Vec<ViewTemplate> {
         drawing("structure-section", "structure", "doorsnede", "section", "section", 50, Vec::new()),
         drawing("structure-detail", "structure", "detail", "detail", "structural-detail", 10, Vec::new()),
         layer("services", "general", "installaties", "MEP", faint(), vec![
-            rule("services", "installaties", "services", &SERVICES, pens("0.35", "0.35")),
+            rule("services", "installaties", "services", &[&SERVICES[..], &TERMINALS].concat(), pens("0.35", "0.35")),
             rule("reinforcement", "wapening", "reinforcement", &BARS, hidden()),
         ]),
         drawing("services-plan", "services", "plattegrond", "plan", "services-plan", 50, Vec::new()),

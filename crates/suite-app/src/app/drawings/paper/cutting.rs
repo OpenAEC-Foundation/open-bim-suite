@@ -165,6 +165,13 @@ impl App {
             let (low, high) = self.document.plan_range(view)?;
             CutKind::Plan { kind: view.kind, low, high }
         };
+        // a plan of the services has what hangs over its cut: the runs, the lights, the terminals
+        let services = |name: &str| bim_core::element::is_service_class(crate::app::drawings::templates::class_of(name));
+        let overhead = self.document.plan(path).and_then(|view| {
+            let (top, high) = (self.document.services_top(view)?, self.document.plan_range(view)?.1);
+            let of: Vec<bool> = model.layers.iter().zip(&layers).map(|(layer, on)| *on && services(&layer.name)).collect();
+            (top > high && of.contains(&true)).then_some((of, top))
+        });
         let mut axes = Vec::new();
         if let (Some(source), Some(index)) = (self.modeller.shown, self.explode_index.as_ref()) {
             units.resize(index.len().max(units.len()), false);
@@ -215,8 +222,14 @@ impl App {
         }
         if let (Some(source), Some(index)) = (self.modeller.shown, self.explode_index.as_ref()) {
             units.resize(index.len().max(units.len()), false);
+            // (one that hangs over the cut is drawn at the cut's own height)
+            let over = match (&kind, &overhead) {
+                (&CutKind::Plan { kind, low, high }, &Some((_, top))) => Some((CutKind::Plan { kind, low, high: top }, high)),
+                _ => None,
+            };
             let lined = |(i, layer): &(usize, &crate::model::Layer)| layers[*i] && !crate::app::layers::holds_bars(&layer.name) && said(&layer.name) == Some(Drawn::Symbol);
             for (_, layer) in model.layers.iter().enumerate().filter(lined) {
+                let over = over.as_ref().filter(|_| services(&layer.name));
                 for &(id, _, _) in &layer.elements {
                     let Some(unit) = index.element_unit(id).filter(|unit| !units[*unit]) else { continue };
                     let key = model.element_key(id);
@@ -225,7 +238,10 @@ impl App {
                     let Some(element) = self.modeller.model.get(bim_core::ElementId(key.source)).filter(|e| e.linear_kind().is_some_and(|k| k != bim_core::LinearKind::Pile)) else { continue };
                     let bim_core::Shape::Linear(along) = element.shape_in_project(&self.modeller.model.grid) else { continue };
                     let shift = model.origins.get(key.model as usize).map_or(glam::DVec3::ZERO, |o| o.shift);
-                    let axis = [along.start + shift, along.end + shift];
+                    let mut axis = [along.start + shift, along.end + shift];
+                    if let Some((line, high)) = over.and_then(|(over, high)| Some((over.project_axis(axis)?, *high))) {
+                        axis = line.map(|p| glam::DVec3::new(p[0].into(), p[1].into(), high));
+                    }
                     // (seen end on it has no line, and is drawn as it is: a column on a plan)
                     if kind.project_axis(axis).is_none() { continue; }
                     members.push((axis, looks.as_ref().and_then(|l| l.get(&id)).map_or_else(Default::default, |l| l.cut_line)));
@@ -277,7 +293,7 @@ impl App {
         };
         // at LOD 200 a beam or an object is the box round it
         let model = self.outlined(model, whole, looks.as_deref(), matches!(kind, CutKind::Plan { .. }));
-        Some(CutJob { axes, members, as_built, model, layers, units, halftone, laid, index: self.explode_index.clone(), kind, scale, standard: crate::hatching::by_kind(&self.library), joints: !spans, solid, dots, one_piece, whole, looks, signs, bars })
+        Some(CutJob { axes, members, as_built, model, layers, units, halftone, laid, index: self.explode_index.clone(), kind, scale, standard: crate::hatching::by_kind(&self.library), joints: !spans, solid, dots, one_piece, whole, looks, signs, bars, overhead })
     }
 
     /// The drawings of views as the sheet layout takes them (`crate::sheet_layout`): the crop, or

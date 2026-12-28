@@ -278,3 +278,36 @@ fn a_type_that_cannot_carry_what_is_asked_of_it_is_to_be_looked_at() {
     assert_eq!(told(&app, n.near, "To check").as_deref(), Some("too much flow: 648 > 600 m³/h"));
     assert!(told(&app, n.unit, "To check").is_some_and(|said| said.starts_with("too little pressure: ") && said.ends_with(" > 0.5 Pa")));
 }
+
+#[test]
+fn the_smallest_type_that_can_carry_what_is_asked_is_chosen() {
+    use bim_library::object::ObjectGroup;
+    let (mut app, n) = net();
+    // three sizes of a grille and two units; one that says no limit is never chosen
+    let mut sizes = |group: ObjectGroup, of: &[(&str, f64, Option<f64>)]| {
+        let base = app.library.object_types.iter().find(|t| t.group == group).expect("the starter library has one").clone();
+        for (id, flow, pressure) in of {
+            app.library.add_object_type(bim_library::object::ObjectType { id: id.to_string(), most_flow: Some(*flow), most_pressure: *pressure, ..base.clone() }).unwrap();
+        }
+    };
+    sizes(ObjectGroup::AirTerminal, &[("own.large", 2000.0, None), ("own.middle", 700.0, None), ("own.small", 300.0, None)]);
+    sizes(ObjectGroup::VentilationUnit, &[("own.weak", 1300.0, Some(0.1)), ("own.strong", 1500.0, Some(5000.0))]);
+    app.show_modelled();
+    app.keep_model_history();
+    let kind = |app: &App, id| app.modeller.model.get(id).unwrap().object_type.clone();
+    let before = kind(&app, n.far);
+    app.sel.clear();
+    app.select_modelled_group(&[n.far, n.near, n.unit]);
+    let _ = app.update(Message::TypeByFlow);
+    assert_eq!([n.far, n.near, n.unit].map(|id| kind(&app, id)), [Some("own.middle".to_string()), Some("own.middle".to_string()), Some("own.strong".to_string())], "the weak unit does not give the pressure");
+    assert_eq!(app.selected_modelled().len(), 3, "they stay selected");
+    let _ = app.update(Message::Undo);
+    assert_eq!(kind(&app, n.far), before, "one step to take back");
+    // none can carry it: it stays as it is, and that is said
+    app.library.object_types.retain(|t| !["own.large", "own.middle"].contains(&t.id.as_str()));
+    app.sel.clear();
+    app.select_modelled_group(&[n.far]);
+    let _ = app.update(Message::TypeByFlow);
+    assert_eq!(kind(&app, n.far), before);
+    assert!(matches!(&app.status, crate::app::Status::Loaded(said) if said.ends_with(": 1")));
+}

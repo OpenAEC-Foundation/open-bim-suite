@@ -29,6 +29,7 @@ impl App {
         let (Some(model), Some(frame)) = (self.model.as_ref().filter(|_| !picked.is_empty()), self.drawing_frame(view)) else { return Default::default() };
         // how far the view looks: along `way` from its origin
         let plan = self.document.plan(view);
+        let top = plan.and_then(|plan| self.document.services_top(plan)).zip(self.drawing_frame(view)).map(|(top, frame)| top - f64::from(frame.origin.z));
         let (way, near, far) = match (plan, self.document.section(view)) {
             (Some(plan), _) => {
                 let (low, high) = self.document.plan_range(plan).unwrap_or((f64::MIN, f64::MAX));
@@ -38,7 +39,7 @@ impl App {
             _ => (Vec3::Z, f64::MIN, f64::MAX),
         };
         let [o, u, v] = [frame.origin, frame.u, frame.v].map(|p| p.to_array().map(f64::from));
-        let key = (Arc::as_ptr(model) as usize, model.id, view.to_string(), [o[0], o[1], o[2], u[0], u[1], u[2], v[0], v[1], v[2], near, far], picked);
+        let key = (Arc::as_ptr(model) as usize, model.id, view.to_string(), [o[0], o[1], o[2], u[0], u[1], u[2], v[0], v[1], v[2], near, far, top.unwrap_or(far)], picked);
         let mut seen = kept.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((_, outlines)) = seen.as_ref().filter(|(of, _)| *of == key) {
             return outlines.clone();
@@ -49,8 +50,12 @@ impl App {
             }
             let (mut lo, mut hi) = (f64::MAX, f64::MIN);
             let mut triangles = Vec::new();
+            let mut far = far;
             for (l, first, count) in model.element_ranges(id) {
                 let layer = &model.layers[l];
+                if let Some(top) = top.filter(|_| bim_core::element::is_service_class(crate::app::drawings::templates::class_of(&layer.name))) {
+                    far = far.max(top);
+                }
                 for t in layer.indices.get(first as usize..(first + count) as usize).unwrap_or(&[]).chunks_exact(3) {
                     let corner = |i: u32| layer.positions.get(3 * i as usize..3 * i as usize + 3).map(|p| Vec3::new(p[0], p[1], p[2]) - frame.origin);
                     let (Some(a), Some(b), Some(c)) = (corner(t[0]), corner(t[1]), corner(t[2])) else { continue };
@@ -88,7 +93,6 @@ impl App {
     pub fn plan_symbol_at(&self, x:f32, y:f32, width:f32, height:f32) -> Option<u64> {
         let path = self.shown_view()?;
         let plan = self.document.plan(path)?;
-        if plan.symbol_hits.is_empty() { return None; }
         let frame = self.drawing_frame(path)?;
         let screen = self.screen(width,height);
         let point = |x| frame.drawing(screen.ray(Vec2::new(x,y))).map(glam::DVec2::from);
@@ -97,6 +101,36 @@ impl App {
         plan.symbol_hits.iter().filter(|h| h.contains(q.to_array(),tolerance))
             .min_by(|a,b|q.distance_squared(a.centre.into()).total_cmp(&q.distance_squared(b.centre.into())))
             .map(|hit|hit.element)
+            .or_else(|| self.overhead_at(path, plan, q, tolerance))
+    }
+
+    /// The service that hangs over the cut of `plan` at `q` of its drawing, where the plan shows
+    /// those (see [`Document::services_top`](crate::document::Document::services_top)): the
+    /// smallest of those there, so that a terminal under a duct can be taken.
+    fn overhead_at(&self, path: &str, plan: &crate::document::PlanView, q: glam::DVec2, tolerance: f64) -> Option<u64> {
+        let (_, high) = self.document.plan_range(plan)?;
+        let top = self.document.services_top(plan).filter(|top| *top > high)?;
+        let (model, index) = (self.model.as_ref()?, self.explode_index.as_ref()?);
+        let hidden = self.document.view_hidden(path);
+        let near = |id: u64| {
+            let b = index.unit_bounds(index.element_unit(id)? as u32)?;
+            let within = (0..2).all(|k| f64::from(b.min[k]) - tolerance <= q[k] && q[k] <= f64::from(b.max[k]) + tolerance);
+            // (what the cut goes through, or lies under it, is found as anything else)
+            (within && f64::from(b.min[2]) >= high && f64::from(b.min[2]) < top).then(|| (b.max[0] - b.min[0]) * (b.max[1] - b.min[1]))
+        };
+        let services = model.layers.iter().enumerate().filter(|(i, layer)| {
+            self.visible.get(*i).copied().unwrap_or(true) && bim_core::element::is_service_class(crate::app::drawings::templates::class_of(&layer.name))
+        });
+        let mut found: Vec<(u64, f32)> = services
+            .flat_map(|(_, layer)| layer.elements.iter().map(|e| e.0))
+            .filter(|id| hidden.is_none_or(|h| !h.contains(&crate::units::UnitKey::Element(model.element_key(*id)))))
+            .filter_map(|id| Some((id, near(id)?)))
+            .collect();
+        found.sort_by(|a, b| a.1.total_cmp(&b.1));
+        // (a run that lies askew does not fill its box)
+        found.into_iter().map(|(id, _)| id).find(|id| {
+            self.outlines_of(path, vec![*id], &OutlinesSeen::default()).iter().any(|(_, loops)| loops.iter().any(|ring| bim_core::predicates::point_in_ring(q, &ring.iter().map(|p| glam::DVec2::from(*p)).collect::<Vec<_>>()) != bim_core::predicates::Inside::Outside))
+        })
     }
 
     /// The drawing view (a plan, section or elevation) whose tab shows in the workspace, no sheet

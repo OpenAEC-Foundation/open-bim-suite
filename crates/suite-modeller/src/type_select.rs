@@ -1068,10 +1068,16 @@ pub impl App {
             self.take_over(source);
             return;
         }
+        self.retype_each(|_, _| Some(id.to_string()));
+    }
+
+    /// Every selected element made again as the type `type_of` says for it, as one step; those it
+    /// says none for stay as they are, and so does the selection. Whether any changed.
+    fn retype_each(&mut self, type_of: impl Fn(&App, &Subject) -> Option<String>) -> bool {
         let ids = self.selected_modelled();
         let kept = self.modeller.model.clone();
         let mut done: Vec<ElementId> = Vec::new();
-        let planned: Vec<Retyped> = subjects.iter().filter_map(|s| served(s)?.0.retype(self, s, id)).collect();
+        let planned: Vec<Retyped> = self.subjects().iter().filter_map(|s| served(s)?.0.retype(self, s, &type_of(self, s)?)).collect();
         let mut marks: Vec<Box<dyn FnOnce(&mut App)>> = Vec::new();
         for retyped in planned {
             match retyped {
@@ -1092,7 +1098,7 @@ pub impl App {
                     if let Err(refusal) = self.modeller.model.replace(retyped) {
                         self.modeller.model = kept;
                         self.modeller.refusal = Some(refusal);
-                        return;
+                        return false;
                     }
                     done.push(at);
                 }
@@ -1109,6 +1115,7 @@ pub impl App {
         if !ids.is_empty() {
             self.select_modelled_all(&ids);
         }
+        !done.is_empty()
     }
 
     /// The loose values of the selected elements made a type of the project's library, which

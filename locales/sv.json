@@ -4511,6 +4511,8 @@
     "Highest flow (m³/h)": "Högsta flöde (m³/h)",
     "Highest pressure (Pa)": "Högsta tryck (Pa)",
     "too much flow": "för stort flöde",
-    "too little pressure": "för lågt tryck"
+    "too little pressure": "för lågt tryck",
+    "Smallest type that can carry it": "Minsta typ som räcker",
+    "No type of the library can carry this": "Ingen typ i biblioteket räcker till"
   }
 }

@@ -581,7 +581,7 @@ pub type SelectedOutlines = Arc<Vec<(u64, Vec<Vec<[f64; 2]>>)>>;
 
 /// The outlines last worked out, and what they were worked out for: the model, the view with what
 /// it shows, and the elements.
-pub type OutlinesSeen = Arc<std::sync::Mutex<Option<((usize, u64, String, [f64; 11], Vec<u64>), SelectedOutlines)>>>;
+pub type OutlinesSeen = Arc<std::sync::Mutex<Option<((usize, u64, String, [f64; 12], Vec<u64>), SelectedOutlines)>>>;
 
 /// The dimensions and texts of a view over its viewport, and its tools.
 pub struct ViewMarks {

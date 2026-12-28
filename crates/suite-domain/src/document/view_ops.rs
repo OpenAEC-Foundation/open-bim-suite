@@ -896,4 +896,16 @@ impl Document {
         let z = self.level(&plan.level)?.elevation;
         Some(if plan.kind.looks_up() { (z + plan.cut, z + plan.cut + plan.depth) } else { (z - plan.depth, z + plan.cut) })
     }
+
+    /// Up to what height a plan shows the services (metres, the model's frame): a plan of the
+    /// services has what hangs over its cut too, up to the next level; any other ends where it
+    /// ends for everything.
+    pub fn services_top(&self, plan: &PlanView) -> Option<f64> {
+        let (_, high) = self.plan_range(plan)?;
+        if plan.drawing.as_deref() != Some(SERVICES_PLAN) || plan.kind.looks_up() {
+            return Some(high);
+        }
+        let next = self.levels.iter().map(|l| l.elevation).filter(|&e| e > high + 0.05).fold(f64::INFINITY, f64::min);
+        Some(if next.is_finite() { next } else { high.max(high - plan.cut + CEILING_CUT + CEILING_DEPTH) })
+    }
 }

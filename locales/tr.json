@@ -4511,6 +4511,8 @@
     "Highest flow (m³/h)": "En yüksek debi (m³/h)",
     "Highest pressure (Pa)": "En yüksek basınç (Pa)",
     "too much flow": "debi çok yüksek",
-    "too little pressure": "basınç yetersiz"
+    "too little pressure": "basınç yetersiz",
+    "Smallest type that can carry it": "Yeterli olan en küçük tür",
+    "No type of the library can carry this": "Kütüphanedeki hiçbir tür bunu karşılamıyor"
   }
 }

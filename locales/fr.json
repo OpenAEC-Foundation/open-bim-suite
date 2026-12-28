@@ -4511,6 +4511,8 @@
     "Highest flow (m³/h)": "Débit maximal (m³/h)",
     "Highest pressure (Pa)": "Pression maximale (Pa)",
     "too much flow": "débit trop élevé",
-    "too little pressure": "pression insuffisante"
+    "too little pressure": "pression insuffisante",
+    "Smallest type that can carry it": "Plus petit type suffisant",
+    "No type of the library can carry this": "Aucun type de la bibliothèque ne suffit"
   }
 }

@@ -779,7 +779,12 @@ pub impl App {
     /// that is open: how high above its level it comes. Empty where it shows.
     fn unseen_note(&self, tool: ModelTool, l: Language) -> String {
         let range = self.active_plan.as_deref().and_then(|p| self.document.plan(p)).and_then(|plan| self.document.plan_range(plan));
-        let Some((low, high)) = range else { return String::new() };
+        let Some((low, mut high)) = range else { return String::new() };
+        // (a plan of the services shows those over its cut too)
+        if matches!(tool, ModelTool::Linear(kind) if kind.is_service()) {
+            let plan = self.active_plan.as_deref().and_then(|p| self.document.plan(p));
+            high = plan.and_then(|plan| self.document.services_top(plan)).unwrap_or(high);
+        }
         let level = self.work_plane().0;
         let (bottom, top) = match self.shape_for(tool, DVec3::new(0.0, 0.0, level), DVec3::new(1.0, 1.0, level)) {
             Shape::Linear(d) => {

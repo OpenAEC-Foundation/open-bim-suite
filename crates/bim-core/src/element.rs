@@ -286,6 +286,19 @@ pub enum LinearRole {
     CableTray,
 }
 
+/// Whether what is of IFC class `class` is of the services of a building: a run, what joins runs,
+/// or what stands on them or is fed by them.
+pub fn is_service_class(class: &str) -> bool {
+    // (what a file can hold and the Modeller makes under a closer class, or not at all)
+    const FILES: [&str; 20] = [
+        "IfcFlowSegment", "IfcFlowFitting", "IfcFlowTerminal", "IfcFlowController", "IfcFlowMovingDevice", "IfcFlowTreatmentDevice", "IfcFlowStorageDevice", "IfcDistributionFlowElement", "IfcDistributionControlElement",
+        "IfcCableSegment", "IfcCableFitting", "IfcJunctionBox", "IfcLamp", "IfcAlarm", "IfcAirTerminalBox", "IfcElectricAppliance", "IfcStackTerminal", "IfcChiller", "IfcCoil", "IfcAudioVisualAppliance",
+    ];
+    PointRole::APPLIANCES.iter().any(|role| role.class() == class)
+        || [LinearKind::Duct, LinearKind::Pipe, LinearKind::CableTray].iter().any(|kind| kind.ifc_class() == class || kind.service_role().fitting_class() == class)
+        || FILES.contains(&class)
+}
+
 impl LinearRole {
     pub fn is_member(&self) -> bool {
         *self == LinearRole::Member

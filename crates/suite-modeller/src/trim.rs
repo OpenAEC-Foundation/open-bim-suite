@@ -108,6 +108,7 @@ pub impl App {
     /// past its sides at most.
     fn runs_at(&self, p: DVec2, reach: f64) -> Option<ElementId> {
         let range = self.shown_view().and_then(|view| self.document.plan(view)).and_then(|plan| self.document.plan_range(plan));
+        let services_top = self.shown_view().and_then(|view| self.document.services_top(self.document.plan(view)?));
         let grid = self.modeller.model.grid;
         self.modeller
             .model
@@ -121,7 +122,8 @@ pub impl App {
                     Shape::Planar(bim_core::PlanarDef { form: bim_core::element::PlanarForm::Wall { base, height, .. }, .. }) => base + height,
                     _ => a.z.max(b.z),
                 };
-                if range.is_some_and(|(low, high)| a.z.min(b.z) > high || top < low) {
+                let up_to = |high: f64| services_top.filter(|_| e.linear_kind().is_some_and(bim_core::LinearKind::is_service)).unwrap_or(high);
+                if range.is_some_and(|(low, high)| a.z.min(b.z) > up_to(high) || top < low) {
                     return None;
                 }
                 let (a, b) = (a.truncate(), b.truncate());

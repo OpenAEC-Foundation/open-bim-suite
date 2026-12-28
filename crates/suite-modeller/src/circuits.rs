@@ -90,26 +90,32 @@ pub(crate) fn wires(model: &bim_core::Model, scale: f64, there: impl Fn(&Element
             let way: Vec<glam::DVec2> = model.circuit_way(board.id, circuit.number, &there).into_iter().map(|(_, at)| at.truncate()).collect();
             let Some(&first) = way.first() else { continue };
             let mut lines = Vec::new();
+            // (said by the wire that comes from the board: what it feeds stands where a room is named)
+            let mut said = foot.midpoint(first) + (first - foot).perp() * BOW;
             if there(board) {
                 lines.extend(bow(foot, first));
             } else {
                 // 12 mm of wire on paper, and a head of 2 mm
                 let towards = (foot - first).try_normalize().unwrap_or(glam::DVec2::Y);
                 let end = first + towards * 0.012 * scale;
+                said = end;
                 lines.push([first.to_array(), end.to_array()]);
                 lines.extend([1.0, -1.0].map(|side| [end.to_array(), (end - (towards * 2.0 + towards.perp() * side) * 0.001 * scale).to_array()]));
             }
             lines.extend(way.windows(2).flat_map(|w| bow(w[0], w[1])));
-            out.push((format!("circuit.{}.{}", board.id.0, circuit.number), format!("{} · {}", board.name, circuit.number), first + glam::DVec2::splat(0.0015 * scale), lines));
+            out.push((format!("circuit.{}.{}", board.id.0, circuit.number), format!("{} · {}", board.name, circuit.number), said + glam::DVec2::splat(0.0015 * scale), lines));
         }
     }
     out
 }
 
+/// How far a wire bows out, of its length.
+const BOW: f64 = 0.15;
+
 /// A wire from `a` to `b`, bowed to its left so that it does not lie along a wall.
 fn bow(a: glam::DVec2, b: glam::DVec2) -> Vec<[[f64; 2]; 2]> {
     const STEPS: usize = 12;
-    let out = (b - a).perp() * 0.15;
+    let out = (b - a).perp() * BOW;
     let at = |k: usize| {
         let t = k as f64 / STEPS as f64;
         (a.lerp(b, t) + out * 4.0 * t * (1.0 - t)).to_array()

@@ -23,6 +23,9 @@ without saying so.
   and a room says which row it used.
 - **What there is**: the terminals in the room, their flow and their service. There.
 - **Balance**: per room and per zone. There.
+- **Choosing by what is asked**: a terminal or a unit selected takes the smallest type of the
+  library that can carry its flow and give its pressure ("Smallest type that can carry it"). A type
+  that says no highest flow is never chosen.
 - **What a type can carry**: a type of the library says the highest flow and, for a unit or a pump, the
   highest pressure, as its maker gives them. A terminal or a unit asked more is said to be looked at. There.
 - **Sizing of a terminal**: needs, per size, that flow at a noise level and the throw. To add.

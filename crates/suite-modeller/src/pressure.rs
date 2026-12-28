@@ -11,12 +11,13 @@ use crate::theme::Palette;
 use crate::document::own_schedule::{Only, OwnColumn, OwnSchedule, Test};
 use bim_core::flow::check::Fault;
 use bim_core::flow::loss::{valve_coefficient, FittingData, Route, Routes};
-use bim_core::{ConnectionKind, Element, ElementId, LinearKind, Shape};
+use bim_core::{ConnectionKind, Element, ElementId, LinearKind, PointRole, Shape};
+use bim_library::object::ObjectType;
 use iced::widget::{column, row, text, Column, Space};
 use iced::{Element as Widget, Length, Task};
 use openaec_ui::design::widgets as w;
 use openaec_ui::Language;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// What is typed of a fitting or an appliance, in the order it is shown.
 const FIELDS: [ElementField; 3] = [ElementField::LossFactor, ElementField::PressureLoss, ElementField::Article];
@@ -153,33 +154,69 @@ pub impl App {
         told
     }
 
-    /// The terminals and the units that are asked more than their type of the library can carry:
-    /// more air or water than may go through it, or more pressure than it gives.
-    fn beyond_types(&self, l: Language) -> Vec<(ElementId, String)> {
-        let model = &self.modeller.model;
-        let type_of = |id: ElementId| self.library.object_type(model.get(id)?.object_type.as_deref()?);
-        let too_much = |asked: f64, most: Option<f64>| most.filter(|most| asked > most + 1e-6);
-        let mut found = Vec::new();
-        let mut flow = |id: ElementId, hourly: f64| {
-            if let Some(most) = too_much(hourly, type_of(id).and_then(|t| t.most_flow)) {
-                found.push((id, format!("{}: {:.0} > {} m³/h", l.text("te groot debiet", "too much flow"), hourly, figure(most))));
-            }
-        };
-        for e in model.iter().filter(|e| matches!(&e.shape, Shape::Point(p) if p.role.takes_flow())) {
-            flow(e.id, e.flow.unwrap_or(0.0));
+    /// What is asked of every terminal and of every unit: how much goes through it (cubic metres an
+    /// hour), and of a unit how much pressure the way that loses most takes (pascals; what is not
+    /// known on it comes on top). Of one that feeds more than one network the most of them.
+    fn asked_of_types(&self) -> BTreeMap<ElementId, (f64, f64)> {
+        let mut asked: BTreeMap<ElementId, (f64, f64)> = BTreeMap::new();
+        for e in self.modeller.model.iter().filter(|e| matches!(&e.shape, Shape::Point(p) if p.role.takes_flow())) {
+            asked.extend(e.flow.filter(|hourly| *hourly > 0.0).map(|hourly| (e.id, (hourly, 0.0))));
         }
         for all in &self.modeller.routes {
             let Some(unit) = all.source else { continue };
-            flow(unit, all.routes.iter().map(|way| way.hourly).sum());
+            let of = asked.entry(unit).or_default();
+            of.0 = of.0.max(all.routes.iter().map(|way| way.hourly).sum());
+            of.1 = of.1.max(all.critical().map_or(0.0, Route::total));
         }
-        // (what is not known on a way comes on top of it)
-        for all in &self.modeller.routes {
-            let Some((unit, way)) = all.source.zip(all.critical()) else { continue };
-            if let Some(most) = too_much(way.total(), type_of(unit).and_then(|t| t.most_pressure)) {
-                found.push((unit, format!("{}: {:.0} > {} Pa", l.text("te weinig druk", "too little pressure"), way.total(), figure(most))));
+        asked
+    }
+
+    /// The terminals and the units that are asked more than their type of the library can carry:
+    /// more air or water than may go through it, or more pressure than it gives.
+    fn beyond_types(&self, l: Language) -> Vec<(ElementId, String)> {
+        let mut found = Vec::new();
+        for (id, (hourly, pascals)) in self.asked_of_types() {
+            let Some(of) = self.modeller.model.get(id).and_then(|e| self.library.object_type(e.object_type.as_deref()?)) else { continue };
+            if let Some(most) = of.most_flow.filter(|most| hourly > most + 1e-6) {
+                found.push((id, format!("{}: {hourly:.0} > {} m³/h", l.text("te groot debiet", "too much flow"), figure(most))));
+            }
+            if let Some(most) = of.most_pressure.filter(|most| pascals > most + 1e-6) {
+                found.push((id, format!("{}: {pascals:.0} > {} Pa", l.text("te weinig druk", "too little pressure"), figure(most))));
             }
         }
         found
+    }
+
+    /// The type of the library for what is placed as `role` that can carry the least of those that
+    /// can carry `hourly` and give `pascals`. One that does not say what it can carry is left out.
+    fn least_type(&self, role: PointRole, (hourly, pascals): (f64, f64)) -> Option<String> {
+        let fits = |t: &&ObjectType| t.most_flow.is_some_and(|most| most >= hourly - 1e-6) && (pascals <= 0.0 || t.most_pressure.is_some_and(|most| most >= pascals - 1e-6));
+        let most = |t: &ObjectType| (t.most_flow.unwrap_or(0.0), t.most_pressure.unwrap_or(0.0));
+        let types = self.library.object_types.iter().filter(|t| crate::placement::takes_object(role, t));
+        types.filter(fits).min_by(|a, b| most(a).partial_cmp(&most(b)).unwrap_or(std::cmp::Ordering::Equal)).map(|t| t.id.clone())
+    }
+
+    /// Whether a type can be chosen for `e` by what is asked of it: a type for it says what it can
+    /// carry.
+    fn has_types_by_flow(&self, e: &Element) -> bool {
+        let Shape::Point(p) = &e.shape else { return false };
+        self.asked_of_types().contains_key(&e.id) && self.library.object_types.iter().any(|t| t.most_flow.is_some() && crate::placement::takes_object(p.role, t))
+    }
+
+    /// Gives every terminal and unit selected the smallest type that can carry what is asked of it,
+    /// as one step; one for which there is none stays as it is, and that is said.
+    fn type_by_flow(&mut self) {
+        let asked = self.asked_of_types();
+        let chosen = |app: &App, e: &Element| match &e.shape {
+            Shape::Point(p) => asked.get(&e.id).map(|of| app.least_type(p.role, *of)),
+            _ => None,
+        };
+        let without = self.selected_modelled().iter().filter_map(|id| self.modeller.model.get(*id)).filter(|e| chosen(self, e) == Some(None)).count();
+        self.retype_each(|app, s| chosen(app, s.element()?).flatten());
+        if without > 0 {
+            let l = self.language();
+            self.status = crate::app::Status::Loaded(format!("{}: {without}", l.text("Geen type in de bibliotheek kan dit aan", "No type of the library can carry this")));
+        }
     }
 
     /// The elements selected `field` is said of, where nothing else is selected.
