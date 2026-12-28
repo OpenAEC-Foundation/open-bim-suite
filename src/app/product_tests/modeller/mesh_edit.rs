@@ -100,6 +100,8 @@ fn file_in_plan() -> (App, Arc<str>) {
         layer.elements.push((id, first, 36));
         layer.props.push((id, format!(r#"{{"Name":"Wall {id}","GlobalId":"g{id}","type":"Generic"}}"#)));
     }
+    // (a file has them; what is copied gets its own)
+    layer.normals = crate::model::smooth_normals(&layer.positions, &layer.indices);
     let mut app = App::default();
     app.set_model(Arc::new(Model::new("walls.ifc".into(), "IFC", vec![layer])));
     app.modeller.in_modeller = true;
@@ -195,7 +197,7 @@ fn an_object_of_a_file_is_mirrored_as_a_copy_that_faces_outward_and_is_an_object
     assert_eq!(lie(&app), [(-0.1, 0.1)]);
     for left in [2, 3, 3, 2] {
         let _ = app.update(Message::Undo);
-        assert_eq!(lie(&app).len(), left, "{:?} {:?} models {} changes {:?}", lie(&app), app.modeller.taken, app.models.len(), app.modeller.mesh_changes.keys());
+        assert_eq!(lie(&app).len(), left);
     }
     let _ = app.update(Message::Redo);
     assert_eq!(lie(&app), [(-0.1, 0.1), (1.9, 2.1), (5.9, 6.1)]);
