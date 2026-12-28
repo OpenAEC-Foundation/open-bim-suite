@@ -207,9 +207,9 @@ impl Library {
     }
 
     /// The linear type this library already has with the role, material, profile and designation
-    /// of `linear` (the profile within 0.01 mm).
+    /// of `linear` (the profile within 0.01 mm), a member of the same kind.
     pub fn matching_linear(&self, linear: &LinearType) -> Option<&LinearType> {
-        self.linear_types_of(linear.role).find(|t| t.name == linear.name && t.material == linear.material && t.designation == linear.designation && t.profile.same(&linear.profile))
+        self.linear_types_of(linear.role).find(|t| t.name == linear.name && t.member == linear.member && t.material == linear.material && t.designation == linear.designation && t.profile.same(&linear.profile))
     }
 
     pub fn system_type(&self, id: &str) -> Option<&SystemType> {

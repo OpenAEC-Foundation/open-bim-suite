@@ -1554,6 +1554,8 @@ pub enum ProfileMessage {
     Symbol(Option<bim_library::PileSymbol>),
     /// How a pile of it is made, which names it; none: as its material and its shaft say.
     PileKind(Option<bim_library::PileKind>),
+    /// What a member of it does, which names it; none: a member.
+    MemberKind(Option<bim_library::MemberKind>),
     Role(LinearRole),
     /// The material, by its key.
     Material(String),

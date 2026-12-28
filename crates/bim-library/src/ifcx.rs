@@ -202,7 +202,7 @@ pub fn nodes(library: &Library) -> Vec<Value> {
     }
     for t in &library.linear_types {
         let name = library.linear_name(&t.id, Lang::En).unwrap_or_default();
-        let (_, class, predefined) = t.role.ifc();
+        let (_, class, predefined) = t.ifc();
         nodes.push(json!({
             "path": linear_type_path(&t.id),
             "attributes": {

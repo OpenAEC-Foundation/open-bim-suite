@@ -42,6 +42,12 @@ On top of [2026.52.1](v2026.52.1.md). The version number and the date come with 
 
 - Prices per type, comparing types, strength classes and delivery properties, pile types with their
   symbol, and house styles as files of their own.
+- Hatches follow a chosen drawing standard, and a material can have lines of its own. A house style
+  has its pens, texts, dimensions, title block and hatches, shown on a sample sheet.
+- A strength class says where its values come from, and that they were not checked in the standard.
+- At LOD 200 a member is the box it fits in; what fixes the parts is drawn at LOD 500 alone.
+- The connectors of the catalogue are types of the library, and the Dutch library has rafters,
+  purlins, battens and studs.
 
 ## Viewer and Validator
 
