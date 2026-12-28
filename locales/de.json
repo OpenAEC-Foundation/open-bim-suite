@@ -4477,6 +4477,12 @@
     "the fourth": "das vierte",
     "Outer layer round the end of the wall": "Außenschicht um das Wandende",
     "People": "Personen",
-    "Zone": "Zone"
+    "Zone": "Zone",
+    "Control spline": "Spline über Kontrollpunkte",
+    "Click the control points: the curve starts in the first, ends in the last and is pulled towards the others. Enter or a click on the last point ends it.": "Klicken Sie die Kontrollpunkte: die Kurve beginnt im ersten, endet im letzten und wird zu den anderen hingezogen. Enter oder ein Klick auf den letzten Punkt beendet sie.",
+    "Drag a grip to move a point. Double click on the curve: a point more. Double click on a grip: that point goes.": "Einen Griff ziehen, um einen Punkt zu versetzen. Doppelklick auf die Kurve: ein Punkt mehr. Doppelklick auf einen Griff: dieser Punkt entfällt.",
+    "Crop region": "Zuschnittrahmen",
+    "Crops the view to its frame, or shows all of it again; the frame is kept": "Schneidet die Ansicht auf ihren Rahmen zu oder zeigt wieder alles; der Rahmen bleibt erhalten",
+    "Shows or hides the frame of the crop; drag a grip to move a side": "Zeigt oder verbirgt den Zuschnittrahmen; einen Griff ziehen, um eine Seite zu versetzen"
   }
 }

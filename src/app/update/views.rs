@@ -51,12 +51,6 @@ pub(super) impl App {
         Task::none()
     }
 
-    /// Whether what lies under the cursor is marked as what a click would select: with no tool
-    /// on that takes the click or follows the cursor itself.
-    fn preselects(&self) -> bool {
-        self.model.is_some() && self.measure.tool.is_none() && !self.plane_picking && !self.explode_on && (!self.modeller.in_modeller || self.selecting())
-    }
-
     fn on_navigate(&mut self, n: Navigate) -> Task<Message> {
         /// A dragged box no wider or higher than this (pixels) is taken as a click where it ended.
         const SMALL_BOX: f32 = 10.0;
@@ -165,8 +159,7 @@ pub(super) impl App {
             // a click during which the hand moved a few pixels is a click still, not a box too
             // small to hold anything
             if done && (x1 - x0).abs().max((y1 - y0).abs()) < SMALL_BOX {
-                self.pick(x1, y1, width, height, add);
-                return Task::none();
+                return self.on_navigate(Navigate::Pick { x: x1, y: y1, width, height, add });
             }
             self.leave_ends();
             if done && !self.grid_end_box(rect,width,height,add) {
@@ -187,8 +180,6 @@ pub(super) impl App {
             // with nothing else following the cursor, what a click would select is marked
             if self.preselects() {
                 self.preselect_at(x, y, width, height);
-            } else {
-                self.preselect_off();
             }
             self.hover_request = Some((x, y, width, height));
             self.update_hover();

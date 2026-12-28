@@ -4477,6 +4477,12 @@
     "the fourth": "il quarto",
     "Outer layer round the end of the wall": "Strato esterno attorno alla testata del muro",
     "People": "Persone",
-    "Zone": "Zona"
+    "Zone": "Zona",
+    "Control spline": "Spline per punti di controllo",
+    "Click the control points: the curve starts in the first, ends in the last and is pulled towards the others. Enter or a click on the last point ends it.": "Fare clic sui punti di controllo: la curva parte dal primo, finisce nell'ultimo ed è attratta verso gli altri. Invio o un clic sull'ultimo punto la termina.",
+    "Drag a grip to move a point. Double click on the curve: a point more. Double click on a grip: that point goes.": "Trascinare una maniglia per spostare un punto. Doppio clic sulla curva: un punto in più. Doppio clic su una maniglia: quel punto viene tolto.",
+    "Crop region": "Regione di ritaglio",
+    "Crops the view to its frame, or shows all of it again; the frame is kept": "Ritaglia la vista alla sua cornice o la mostra di nuovo intera; la cornice resta",
+    "Shows or hides the frame of the crop; drag a grip to move a side": "Mostra o nasconde la cornice del ritaglio; trascinare una maniglia per spostare un lato"
   }
 }

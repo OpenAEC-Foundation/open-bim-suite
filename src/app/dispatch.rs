@@ -46,6 +46,59 @@ pub impl App {
         }
     }
 
+    /// Whether what lies under the cursor is marked as what a click would select: with no tool
+    /// on that takes the click or follows the cursor itself.
+    fn preselects(&self) -> bool {
+        self.model.is_some() && self.measure.tool.is_none() && !self.plane_picking && !self.explode_on && (!self.modeller.in_modeller || self.selecting())
+    }
+
+    /// The element or layer a first click at (x, y) selects with no tool on, in the order of
+    /// [`pick`](DispatchExt::pick): none where that takes a grid line, a level or a structural
+    /// object, which are no elements.
+    fn click_takes(&mut self, x: f32, y: f32, width: f32, height: f32) -> Option<Pickable> {
+        let model = self.model.clone()?;
+        let (width, height) = (width.max(1.0), height.max(1.0));
+        if let Some(id) = self.plan_symbol_at(x, y, width, height) {
+            return Some(Pickable::Element(id));
+        }
+        let (origin, dir, hit) = self.hit_under(&model, x, y, width, height);
+        let mm = self.model_matrix();
+        let triangle = hit.and_then(|(l, t, s)| face_at(&model.layers[l], t, origin - s, dir).map(|(p, _)| mm.transform_point3(p + s)));
+        let through_grid = self.shown_view().is_some() && self.modeller.in_modeller && hit.is_some();
+        if self.grid_under(x, y, width, height, triangle).is_some_and(|g| !(through_grid && self.picked_grid == Some(g)))
+            || self.level_under(x, y, width, height, triangle).is_some()
+            || self.pick_structural(x, y, width, height, triangle).is_some()
+        {
+            return None;
+        }
+        match hit {
+            Some((l, t, _)) => Some(pickable_at(&model, l, t)),
+            None if self.modeller.in_modeller => self.element_near(x, y, width, height).and_then(|id| self.shown_modelled(id)).map(Pickable::Element),
+            None => None,
+        }
+    }
+
+    /// The cursor is at (x, y): what a click there would select is marked. Looked up no sooner
+    /// again than the last time took twice, so a large model does not hold the cursor up; what
+    /// was passed over then is looked up on a next frame, so it is right where the cursor rests.
+    fn preselect_at(&mut self, x: f32, y: f32, width: f32, height: f32) {
+        if self.hovered_last.is_some_and(|(end, took)| end.elapsed() < 2 * took) {
+            self.hover_due = Some((x, y, width, height));
+            return;
+        }
+        self.hover_due = None;
+        let start = Instant::now();
+        let under = self.click_takes(x, y, width, height);
+        self.mark_hovered(under);
+        self.hovered_last = Some((Instant::now(), start.elapsed()));
+    }
+
+    /// A frame later: the look-up that was put off.
+    fn preselect_due(&mut self) {
+        let Some((x, y, width, height)) = self.hover_due else { return };
+        if self.preselects() { self.preselect_at(x, y, width, height) } else { self.preselect_off() }
+    }
+
     fn pick(&mut self, x: f32, y: f32, width: f32, height: f32, add: bool) {
         let Some(model) = self.model.clone() else { return };
         let (width, height) = (width.max(1.0), height.max(1.0));
@@ -161,9 +214,7 @@ pub impl App {
                 return self.click(Some(Pickable::Element(id)), add);
             }
         }
-        let (origin, dir, hit) = self.cast(&model, x, y, width, height);
-        // in a drawing view the element whose cut lies under the cursor, before what shows under it
-        let hit = if self.plane_picking { hit } else { self.cut_under(&model, origin, dir).or(hit) };
+        let (origin, dir, hit) = self.hit_under(&model, x, y, width, height);
         if self.plane_picking {
             let mm = self.model_matrix();
             if let (Some((l, t, s)), Some(world)) = (hit, self.world_bounds()) {

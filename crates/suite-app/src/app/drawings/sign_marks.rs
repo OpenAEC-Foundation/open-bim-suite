@@ -55,18 +55,109 @@ fn fill_moved(fill: &crate::document::Fill, grip: Option<usize>, by: [f64; 2]) -
     out
 }
 
-/// The points of lines drawn that can be taken hold of, each once; none for a round shape.
+/// The points of lines drawn that can be taken hold of. Of a line, a polyline or a region its
+/// corners, each once, and of one straight line its middle after them; of a rectangle its four
+/// corners; of a circle and an ellipse the middle and the four ends of the axes; of an arc its
+/// start, its middle and its end. A spline has grips of its own (`ViewMarks::spline_picked`).
 fn line_points(lines: &[[[f64; 2]; 2]], kind: Option<ShapeKind>) -> Vec<[f64; 2]> {
-    if !matches!(kind, None | Some(ShapeKind::Polyline | ShapeKind::Region | ShapeKind::Mask)) {
-        return Vec::new();
-    }
-    let mut out: Vec<[f64; 2]> = Vec::new();
-    for q in lines.iter().flatten() {
-        if !out.contains(q) {
-            out.push(*q);
+    match kind {
+        None | Some(ShapeKind::Polyline | ShapeKind::Region | ShapeKind::Hatched(_) | ShapeKind::Mask) => {
+            let mut out: Vec<[f64; 2]> = Vec::new();
+            for q in lines.iter().flatten() {
+                if !out.contains(q) {
+                    out.push(*q);
+                }
+            }
+            if let [[a, b]] = lines {
+                out.push([(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0]);
+            }
+            out
         }
+        Some(ShapeKind::Rectangle) if lines.len() == 4 => lines.iter().map(|l| l[0]).collect(),
+        Some(ShapeKind::Circle | ShapeKind::Ellipse) => match axes(lines) {
+            Some((c, a, b)) => vec![c, add(c, a), add(c, b), add(c, a.map(|v| -v)), add(c, b.map(|v| -v))],
+            None => Vec::new(),
+        },
+        Some(ShapeKind::Arc) if lines.len() >= 2 => vec![lines[0][0], lines[lines.len() / 2][0], lines[lines.len() - 1][1]],
+        _ => Vec::new(),
     }
-    out
+}
+
+/// The middle of the circle or the ellipse these chords are of, and its two half axes from there.
+fn axes(lines: &[[[f64; 2]; 2]]) -> Option<([f64; 2], [f64; 2], [f64; 2])> {
+    let n = lines.len();
+    if n < 8 || n % 4 != 0 {
+        return None;
+    }
+    let c = lines.iter().fold([0.0, 0.0], |c, l| [c[0] + l[0][0] / n as f64, c[1] + l[0][1] / n as f64]);
+    let half = |k: usize| [lines[k][0][0] - c[0], lines[k][0][1] - c[1]];
+    let (a, b) = (half(0), half(n / 4));
+    ((a[0] * b[1] - a[1] * b[0]).abs() > 1e-12).then_some((c, a, b))
+}
+
+/// The lines of a shape with point `grip` of [`line_points`] taken along by `by`: a corner of
+/// a line or a polyline alone, the middle of a line all of it; a corner of a rectangle with the
+/// two beside it, so it stays a rectangle about its opposite corner; the middle of a circle or
+/// an ellipse all of it, a point on a circle its radius, the end of an axis of an ellipse the
+/// length of that axis; a point of an arc the arc through its three points. None when it would
+/// be nothing.
+fn lines_reshaped(lines: &[[[f64; 2]; 2]], kind: Option<ShapeKind>, grip: usize, by: [f64; 2]) -> Option<Vec<[[f64; 2]; 2]>> {
+    let points = line_points(lines, kind);
+    let held = *points.get(grip)?;
+    let to = add(held, by);
+    match kind {
+        None | Some(ShapeKind::Polyline | ShapeKind::Region | ShapeKind::Hatched(_) | ShapeKind::Mask) if lines.len() == 1 && grip == 2 => Some(lines.iter().map(|l| l.map(|q| add(q, by))).collect()),
+        None | Some(ShapeKind::Polyline | ShapeKind::Region | ShapeKind::Hatched(_) | ShapeKind::Mask) => Some(lines.iter().map(|l| l.map(|q| if q == held { to } else { q })).collect()),
+        Some(ShapeKind::Rectangle) => {
+            // its own two ways, which a rectangle drawn on a side has askew
+            let across = points[(grip + 2) % 4];
+            let way = |a: [f64; 2], b: [f64; 2]| { let (x, y) = (b[0] - a[0], b[1] - a[1]); let long = x.hypot(y); (long > 1e-9).then(|| [x / long, y / long]) };
+            let (u, v) = (way(across, points[(grip + 3) % 4])?, way(across, points[(grip + 1) % 4])?);
+            let (dx, dy) = (to[0] - across[0], to[1] - across[1]);
+            let (along, up) = (dx * u[0] + dy * u[1], dx * v[0] + dy * v[1]);
+            if along.abs() < 1e-6 || up.abs() < 1e-6 {
+                return None;
+            }
+            let mut corners = points.clone();
+            corners[grip] = [across[0] + u[0] * along + v[0] * up, across[1] + u[1] * along + v[1] * up];
+            corners[(grip + 3) % 4] = [across[0] + u[0] * along, across[1] + u[1] * along];
+            corners[(grip + 1) % 4] = [across[0] + v[0] * up, across[1] + v[1] * up];
+            Some((0..4).map(|k| [corners[k], corners[(k + 1) % 4]]).collect())
+        }
+        Some(ShapeKind::Circle | ShapeKind::Ellipse) if grip == 0 => Some(lines.iter().map(|l| l.map(|q| add(q, by))).collect()),
+        Some(ShapeKind::Circle | ShapeKind::Ellipse) => {
+            let (c, a, b) = axes(lines)?;
+            let (dx, dy) = (to[0] - c[0], to[1] - c[1]);
+            // how much longer the axis held gets: of a circle both by as much
+            let held = if grip % 2 == 1 { a } else { b };
+            let sign = if grip > 2 { -1.0 } else { 1.0 };
+            let long = held[0] * held[0] + held[1] * held[1];
+            let (along, beside) = if kind == Some(ShapeKind::Circle) {
+                let by = dx.hypot(dy) / long.sqrt();
+                (by, by)
+            } else {
+                (sign * (dx * held[0] + dy * held[1]) / long, 1.0)
+            };
+            if along < 1e-6 {
+                return None;
+            }
+            let (p, q) = if grip % 2 == 1 { (along, beside) } else { (beside, along) };
+            let det = a[0] * b[1] - a[1] * b[0];
+            Some(lines.iter().map(|l| l.map(|at| {
+                // along its two half axes, each as much longer
+                let (x, y) = (at[0] - c[0], at[1] - c[1]);
+                let (u, v) = ((x * b[1] - y * b[0]) / det * p, (a[0] * y - a[1] * x) / det * q);
+                [c[0] + a[0] * u + b[0] * v, c[1] + a[1] * u + b[1] * v]
+            })).collect())
+        }
+        Some(ShapeKind::Arc) => {
+            let mut three = [points[0], points[1], points[2]];
+            three[grip] = to;
+            let arc = super::marks::DrawKind::Arc.shape_lines(&three);
+            (arc.len() >= 2).then_some(arc)
+        }
+        _ => None,
+    }
 }
 
 /// What a sign is called.
@@ -124,8 +215,11 @@ impl App {
             }
             (MarkPick::Line(k), Some(g)) => {
                 let (run, kind) = self.document.shape_of(view, k);
-                let Some(held) = self.document.view_lines(view).get(run.clone()).and_then(|lines| line_points(lines, kind).get(g).copied()) else { return };
-                self.document.map_view_lines(view, run, false, &|q| if q == held { add(q, by) } else { q });
+                let Some(next) = self.document.view_lines(view).get(run.clone()).and_then(|lines| lines_reshaped(lines, kind, g, by)) else { return };
+                // (an arc may have more or fewer chords now: its first line stays picked)
+                if self.document.set_shape_lines(view, k, next) {
+                    self.mark_pick = Some(MarkPick::Line(run.start));
+                }
             }
             _ => self.shift_mark(view, pick, by),
         }
@@ -333,7 +427,8 @@ impl ViewMarks {
     /// The side of the view's crop under the pointer.
     fn crop_side_at(&self, screen: &Screen, pointer: Point) -> Option<crate::app::paper::Side> {
         use crate::app::paper::Side;
-        let (lo, hi) = self.crop?;
+        // (the frame of a view that shows all there is, only while it stands to be seen)
+        let (lo, hi) = self.crop.or(self.crop_region.filter(|_| self.crop_frame))?;
         [(Side::Left, lo, [lo[0], hi[1]]), (Side::Right, [hi[0], lo[1]], hi), (Side::Bottom, lo, [hi[0], lo[1]]), (Side::Top, [lo[0], hi[1]], hi)]
             .into_iter()
             .find(|(_, a, b)| self.px(screen, *a).zip(self.px(screen, *b)).is_some_and(|(a, b)| near(a, b, pointer) <= PICK))
@@ -368,6 +463,11 @@ impl ViewMarks {
             out.extend(self.crop_side_at(screen, pointer).map(|_| MarkPick::Crop));
         }
         out
+    }
+
+    /// The points of what is picked that can be taken hold of, as they are counted in a drag.
+    pub fn picked_points(&self) -> Vec<[f64; 2]> {
+        self.hold_points()
     }
 
     /// The points of what is picked that can be taken hold of.
@@ -416,8 +516,12 @@ impl ViewMarks {
     /// The pointer went to `p` in a drag of what is picked.
     pub(crate) fn haul(&self, screen: &Screen, drag: &mut MarkDrag, p: Point) -> Option<()> {
         if drag.by.is_some() || drag.press.distance(p) > STIR {
-            let to = self.at(screen, p)?;
-            drag.by = Some([to[0] - drag.from[0], to[1] - drag.from[1]]);
+            // a point of a line drawn snaps as it is drawn; all else goes as far as the pointer
+            let (from, to) = match (drag.pick, drag.grip) {
+                (MarkPick::Line(k), Some(g)) => (*self.hold_points().get(g)?, self.grip_to(screen, p, k)?),
+                _ => (drag.from, self.at(screen, p)?),
+            };
+            drag.by = Some([to[0] - from[0], to[1] - from[1]]);
         }
         Some(())
     }
@@ -480,18 +584,24 @@ impl ViewMarks {
             }
             Some(MarkPick::Line(k)) => {
                 if let (Some((grip, by)), Some(lines)) = (moved, self.lines.get(self.run_of(k))) {
-                    let held = grip.and_then(|g| points.get(g).copied());
-                    let to = |q: [f64; 2]| if held.is_none_or(|h| h == q) { add(q, by) } else { q };
+                    // all of it carried along, or as the point held reshapes it
+                    let kind = self.kind_of(k);
+                    let next: Vec<[[f64; 2]; 2]> = match grip {
+                        Some(g) => lines_reshaped(lines, kind, g, by).unwrap_or_else(|| lines.to_vec()),
+                        None => lines.iter().map(|l| l.map(|q| add(q, by))).collect(),
+                    };
                     let path = Path::new(|path| {
-                        for line in lines {
-                            if let (Some(a), Some(b)) = (self.px(screen, to(line[0])), self.px(screen, to(line[1]))) {
+                        for line in &next {
+                            if let (Some(a), Some(b)) = (self.px(screen, line[0]), self.px(screen, line[1])) {
                                 path.move_to(a);
                                 path.line_to(b);
                             }
                         }
                     });
                     frame.stroke(&path, Stroke::default().with_color(accent).with_width(1.5));
-                    points = points.into_iter().map(to).collect();
+                    if !points.is_empty() {
+                        points = line_points(&next, kind);
+                    }
                 }
             }
             _ => {}

@@ -331,6 +331,12 @@ pub impl App {
             Message::Skirting => self.lay_skirting(),
             Message::SplitTool => self.toggle_split(),
             Message::MatchType => self.toggle_match_type(),
+            // (the curve may have more or fewer lines now: its first one stays picked)
+            Message::EditSpline(view, line, edit) => {
+                if let Some(first) = self.annotates.then(|| self.document.edit_spline(&view, line, edit)).flatten() {
+                    self.mark_pick = Some(crate::app::marks::MarkPick::Line(first));
+                }
+            }
             Message::SplitLine(view, k, at) => {
                 if let Some(new) = self.document.split_view_line(&view, k, at) {
                     self.mark_pick = Some(crate::app::marks::MarkPick::Line(new));
@@ -1439,6 +1445,7 @@ pub impl App {
             || self.anim.is_some()
             || self.moving_camera.is_some()
             || self.hover_request.is_some()
+            || self.hover_due.is_some()
             || self.heads_stale()
             || self.walking.any()
             || self.crew.runs()

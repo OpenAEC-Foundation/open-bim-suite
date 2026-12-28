@@ -145,7 +145,7 @@ pub impl App {
         self.modeller.transform = None;
         self.modeller.refusal = None;
         self.modeller.cursor = None;
-        self.modeller.path = on.then(|| PathTool { kind, points: Vec::new() });
+        self.modeller.path = on.then(|| PathTool { kind, points: Vec::new(), aim: None });
     }
 
     /// Escape while a path tool is on: the path begun is let go first, then the tool.
@@ -182,7 +182,7 @@ pub impl App {
         }
         let size = self.library.object_type(RAILING_TYPE).map_or([0.0, RAILING_THICKNESS, RAILING_HEIGHT], |t| t.size);
         let at = ((from.truncate() + to.truncate()) / 2.0).extend(from.z);
-        Some(Shape::Point(PointDef { at, rotation: run.y.atan2(run.x), size: DVec3::new(length, size[1], size[2]), opening: None, mirrored: false, role: Default::default() }))
+        Some(Shape::Point(PointDef { at, rotation: run.y.atan2(run.x), size: DVec3::new(length, size[1], size[2]), opening: None, mirrored: false, role: bim_core::PointRole::Railing }))
     }
 
     /// The parts of the ramp along `points` (scene points on the work plane), as shapes with
@@ -263,14 +263,38 @@ pub impl App {
         best.map(|(_, id, side)| (id, side))
     }
 
-    /// The profile along side `side` of wall `id`: a member that lies against it,
-    /// [`SWEEP_HEIGHT`] above its base.
-    fn sweep_shape(&self, id: ElementId, side: f64) -> Option<Shape> {
+    /// The wall at (x, y) of the view and the side of it that is meant: that of its face under
+    /// the cursor, else (a plan, beside the wall) the side nearest on the work plane.
+    fn wall_aimed(&self, x: f32, y: f32, width: f32, height: f32) -> Option<(ElementId, f64)> {
+        let grid = self.modeller.model.grid;
+        let on = self.cast_in_hit(x, y, width, height).and_then(|hit| match self.modeller.model.get(hit.host)?.shape_in_project(&grid) {
+            Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, end, .. }, .. }) => Some((hit.host, if (end - start).perp_dot(hit.point.truncate() - start) >= 0.0 { 1.0 } else { -1.0 })),
+            _ => None,
+        });
+        on.or_else(|| self.wall_side_near(self.plane_point(x, y, width, height, self.work_plane().0)?.truncate()))
+    }
+
+    /// The cursor moved while a tool that aims at a wall is on. False when none is.
+    fn path_hover(&mut self, x: f32, y: f32, width: f32, height: f32) -> bool {
+        if !self.modeller.path.as_ref().is_some_and(|p| matches!(p.kind, PathKind::Sweep | PathKind::Reveal)) {
+            return false;
+        }
+        let aim = self.wall_aimed(x, y, width, height);
+        (self.modeller.cursor, self.modeller.snap_mark) = (self.plane_point(x, y, width, height, self.work_plane().0), None);
+        if let Some(path) = &mut self.modeller.path {
+            path.aim = aim;
+        }
+        true
+    }
+
+    /// The profile along side `side` of wall `id`, of section `size`: a member that lies
+    /// against it, [`SWEEP_HEIGHT`] above its base.
+    fn sweep_shape(&self, id: ElementId, side: f64, size: [f64; 2]) -> Option<Shape> {
         let grid = self.modeller.model.grid;
         let Shape::Planar(def @ PlanarDef { form: PlanarForm::Wall { start, end, base, height }, .. }) = self.modeller.model.get(id)?.shape_in_project(&grid) else { return None };
-        let out = (end - start).try_normalize()?.perp() * side * (def.total_thickness() / 2.0 + SWEEP_SIZE[0] / 2.0);
-        let z = base + SWEEP_HEIGHT.min(height - SWEEP_SIZE[1]).max(SWEEP_SIZE[1] / 2.0);
-        Some(Shape::Linear(LinearDef { start: (start + out).extend(z), end: (end + out).extend(z), profile: ProfileDef::Rectangle { width: SWEEP_SIZE[0], height: SWEEP_SIZE[1] }, roll: 0.0, role: Default::default() }))
+        let out = (end - start).try_normalize()?.perp() * side * (def.total_thickness() / 2.0 + size[0] / 2.0);
+        let z = base + SWEEP_HEIGHT.min(height - size[1]).max(size[1] / 2.0);
+        Some(Shape::Linear(LinearDef { start: (start + out).extend(z), end: (end + out).extend(z), profile: ProfileDef::Rectangle { width: size[0], height: size[1] }, roll: 0.0, role: Default::default() }))
     }
 
     /// The groove in side `side` of wall `id`: a slot recess that opens at the wall's start and
@@ -297,9 +321,9 @@ pub impl App {
         let Some(p) = self.plane_point(x, y, width, height, z) else { return true };
         match path.kind {
             PathKind::Sweep | PathKind::Reveal => {
-                let Some((wall, side)) = self.wall_side_near(p.truncate()) else { return true };
+                let Some((wall, side)) = self.wall_aimed(x, y, width, height) else { return true };
                 let made = if path.kind == PathKind::Sweep {
-                    let Some(shape) = self.sweep_shape(wall, side) else { return true };
+                    let Some(shape) = self.sweep_shape(wall, side, SWEEP_SIZE) else { return true };
                     let level = self.modeller.model.get(wall).and_then(|w| w.level.clone());
                     self.add_element("Wall sweep", level, shape)
                 } else {
@@ -366,8 +390,8 @@ pub impl App {
                 points.push(cursor);
                 self.ramp_path_shapes(&points).into_iter().map(|(shape, _)| shape).collect()
             }
-            PathKind::Sweep => self.wall_side_near(cursor.truncate()).and_then(|(wall, side)| self.sweep_shape(wall, side)).into_iter().collect(),
-            PathKind::Reveal => Vec::new(),
+            // (a groove shows as a strip on the face it would go into)
+            PathKind::Sweep | PathKind::Reveal => path.aim.and_then(|(wall, side)| self.sweep_shape(wall, side, if path.kind == PathKind::Sweep { SWEEP_SIZE } else { REVEAL_SIZE })).into_iter().collect(),
         }
     }
 

@@ -400,6 +400,33 @@ impl ViewMarks {
         Some(self.drew(kind, &points))
     }
 
+    /// The spline picked: its first line and what it is, the points it goes through or is drawn
+    /// towards. Those points are its grips: one dragged, the curve follows where it is put.
+    pub fn spline_picked(&self) -> Option<(usize, crate::document::SplineForm)> {
+        let MarkPick::Line(k) = self.pick.filter(|_| self.edits && !self.busy() && !self.transforming)? else { return None };
+        let shape = self.shapes.iter().find(|s| s.kind == crate::document::ShapeKind::Spline && s.run().contains(&k) && s.run().end <= self.own_lines)?;
+        Some((shape.first, crate::document::SplineForm::of(self.lines.get(shape.run())?)?))
+    }
+
+    /// The point of the spline picked whose grip is under the pointer.
+    pub(crate) fn spline_grip_at(&self, screen: &Screen, pointer: Point) -> Option<usize> {
+        let (_, spline) = self.spline_picked()?;
+        spline.points.iter().position(|q| self.px(screen, *q).is_some_and(|p| p.distance(pointer) <= GRIP))
+    }
+
+    /// Where a point of the shape line `k` is of goes when its grip is dragged to the pointer:
+    /// onto what the drawing tools snap to, but not onto that shape itself, whose old place
+    /// would hold it there; else where the pointer is.
+    pub(crate) fn grip_to(&self, screen: &Screen, pointer: Point, k: usize) -> Option<[f64; 2]> {
+        use glam::DVec2;
+        let own = self.lines.get(self.run_of(k)).unwrap_or_default();
+        let of_it = |q: DVec2| own.iter().any(|[a, b]| {
+            let (a, b) = (DVec2::from(*a), DVec2::from(*b));
+            q.distance(a + (b - a) * bim_core::predicates::along_segment(q, a, b)) < 1e-6
+        });
+        self.object_snap(screen, pointer, None).map(|(q, _)| q).filter(|q| !of_it(DVec2::from(*q))).or_else(|| self.at(screen, pointer))
+    }
+
     /// The lines that are one thing with line `k` of the view: its shape's, or itself.
     pub fn run_of(&self, k: usize) -> std::ops::Range<usize> {
         let group = self.groups.iter().find(|g| g.contains(&k)).cloned();
@@ -416,7 +443,7 @@ impl ViewMarks {
     pub(crate) fn draw_snap(&self, screen: &Screen, pointer: Point, points: &[[f64; 2]]) -> Option<([f64; 2], Option<Osnap>)> {
         use glam::DVec2;
         let from = points.last().copied();
-        let lined = matches!(self.drawing, Some(DrawKind::Line | DrawKind::Polyline | DrawKind::Spline | DrawKind::Region | DrawKind::Mask | DrawKind::Sign(SignKind::Section | SignKind::Bars | SignKind::Pen | SignKind::Joint | SignKind::Area | SignKind::Repeat | SignKind::Cloud)));
+        let lined = matches!(self.drawing, Some(DrawKind::Line | DrawKind::Polyline | DrawKind::Spline | DrawKind::SplineControl | DrawKind::Region | DrawKind::Mask | DrawKind::Sign(SignKind::Section | SignKind::Bars | SignKind::Pen | SignKind::Joint | SignKind::Area | SignKind::Repeat | SignKind::Cloud)));
         let (point, mark) = match self.object_snap(screen, pointer, from) {
             Some((q, kind)) => (q, Some(kind)),
             None if self.tracking.is_some() => {

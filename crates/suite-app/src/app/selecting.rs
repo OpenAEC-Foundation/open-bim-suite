@@ -64,8 +64,7 @@ impl App {
             self.context_menu = Some(Vec2::new(x,y));
             return;
         }
-        let (origin, dir, hit) = self.cast(&model, x, y, width, height);
-        let hit = self.cut_under(&model, origin, dir).or(hit);
+        let (origin, dir, hit) = self.hit_under(&model, x, y, width, height);
         let mm = self.model_matrix();
         let triangle = hit.and_then(|(l, t, s)| face_at(&model.layers[l], t, origin - s, dir).map(|(p, _)| mm.transform_point3(p + s)));
         if let Some(h) = self.pick_structural(x, y, width, height, triangle) {
@@ -262,7 +261,7 @@ impl App {
                 Pickable::Layer(l) => index.layer_rest_unit(l),
             };
             if let Some(f) = unit.and_then(|u| flags.get_mut(u)).filter(|f| **f & UNIT_SELECTED == 0) {
-                *f |= crate::units::UNIT_HOVERED;
+                *f |= UNIT_HOVERED;
             }
         }
         // what Hide and Isolate left out; revealed, it is drawn all the same, in a colour of its own
@@ -689,27 +688,18 @@ impl App {
         let shown = self.shown();
         let hidden = self.hidden_test();
         let index = self.pick_index.as_ref().and_then(|(_, slot)| slot.get());
+        // from over the whole model: the camera of a plan stands near what it shows, and may be
+        // lower than the top of a wall it cuts
+        let (lo, hi) = (Vec3::from(model.bounds.min), Vec3::from(model.bounds.max));
+        let origin = origin - dir.normalize_or_zero() * (hi - lo).length().clamp(0.0, 1e5);
         let hits = suite_domain::scene::pick::hits_along(model, &self.visible, origin, dir, &hidden, index);
-        let at = |d: f32| mm.transform_point3(origin + dir * d);
-        // where the ray comes into what the view shows: before the first hit that shows, or in
-        // a gap between two hits that do not
-        let mut before = 0.0f32;
-        let mut split = None;
-        'hits: for (k, &(d, ..)) in hits.iter().enumerate() {
-            for step in 1..=8 {
-                let between = before + (d - before) * step as f32 / 8.0;
-                if shown(at(between)) {
-                    split = Some((k, before + (d - before) * (step - 1) as f32 / 8.0, between));
-                    break 'hits;
-                }
-            }
-            before = d;
+        // where the ray comes into what the view shows; what lies before that is cut away
+        let (from, way) = (mm.transform_point3(origin), mm.transform_vector3(dir));
+        let mut within = 0.0f32;
+        for part in [self.active_section().map(|s| s.along(from, way)), self.plane.map(|p| p.along(from, way))].into_iter().flatten() {
+            within = within.max(part?.0);
         }
-        let (k, mut out, mut within) = split?;
-        for _ in 0..24 {
-            let middle = (out + within) / 2.0;
-            if shown(at(middle)) { within = middle } else { out = middle }
-        }
+        let k = hits.partition_point(|h| h.0 < within);
         // an element the ray went into and not out of before that is cut there: its faces
         // crossed an odd number of times (two triangles that share the edge the ray goes
         // through are one crossing)
@@ -731,44 +721,45 @@ impl App {
         });
         let (id, _, _, near) = crossed.into_iter().filter(|c| c.1 % 2 == 1 && reaches(c.0)).max_by(|a, b| a.2.total_cmp(&b.2))?;
         // its nearest face that shows, else the one the ray went in by
-        let (l, t) = hits[k..].iter().find(|&&(d, l, t)| pickable_at(model, l, t) == Pickable::Element(id) && shown(at(d))).map_or(near, |&(_, l, t)| (l, t));
+        let (l, t) = hits[k..].iter().find(|&&(d, l, t)| pickable_at(model, l, t) == Pickable::Element(id) && shown(mm.transform_point3(origin + dir * d))).map_or(near, |&(_, l, t)| (l, t));
         Some((l, t, Vec3::ZERO))
     }
 
-    /// What a click at (x, y) with no tool on would select: the element a plan's symbol stands
-    /// for, the one a drawing view cuts there, else the nearest that shows.
-    pub fn pickable_under(&mut self, x: f32, y: f32, width: f32, height: f32) -> Option<Pickable> {
-        let model = self.model.clone()?;
-        let (width, height) = (width.max(1.0), height.max(1.0));
-        if let Some(id) = self.plan_symbol_at(x, y, width, height) {
-            return Some(Pickable::Element(id));
-        }
-        let (origin, dir, hit) = self.cast(&model, x, y, width, height);
-        let (l, t, _) = self.cut_under(&model, origin, dir).or(hit)?;
-        Some(pickable_at(&model, l, t))
+    /// What [`App::cast`] gives, but in a drawing view first the element whose cut lies there.
+    pub fn hit_under(&mut self, model: &Model, x: f32, y: f32, width: f32, height: f32) -> (Vec3, Vec3, Option<(usize, usize, Vec3)>) {
+        let (origin, dir, hit) = self.cast(model, x, y, width, height);
+        (origin, dir, self.cut_under(model, origin, dir).or(hit))
     }
 
-    /// The cursor rests at (x, y) with no tool on: what a click there would select is drawn in
-    /// the colour of that, so it is seen before the click. Looked up no sooner again than the
-    /// last time took twice, so a model of many elements does not hold the cursor up.
-    pub fn preselect_at(&mut self, x: f32, y: f32, width: f32, height: f32) {
-        if self.hovered_last.is_some_and(|(end, took)| end.elapsed() < 2 * took) {
+    /// Marks `under` as what lies under the cursor. Only the units of it and of what was marked
+    /// before change: the rest of the model is not looked at again.
+    pub fn mark_hovered(&mut self, under: Option<Pickable>) {
+        let before = std::mem::replace(&mut self.hovered, under);
+        if before == under {
             return;
         }
-        let start = Instant::now();
-        let under = self.pickable_under(x, y, width, height);
-        if under != self.hovered {
-            self.hovered = under;
-            self.update_units();
-        }
-        self.hovered_last = Some((Instant::now(), start.elapsed()));
+        let Some(index) = self.explode_index.clone() else { return };
+        let unit = |item: Pickable| match item {
+            Pickable::Element(id) => index.element_unit(id),
+            Pickable::Layer(l) => index.layer_rest_unit(l),
+        };
+        // (new ones and not those changed in place: the view uploads what it has not seen)
+        let mut units = self.units.to_vec();
+        let mut put = |item: Option<Pickable>, on: bool| {
+            if let Some(state) = item.and_then(unit).filter(|u| *u > 0).and_then(|u| units.get_mut(u)) {
+                let flags = state[3] as u8 & !UNIT_HOVERED;
+                state[3] = f32::from(if on && flags & UNIT_SELECTED == 0 { flags | UNIT_HOVERED } else { flags });
+            }
+        };
+        put(before, false);
+        put(under, true);
+        self.units = Arc::new(units);
     }
 
     /// The cursor left the view, or something else follows it now: nothing is marked.
     pub fn preselect_off(&mut self) {
-        if self.hovered.take().is_some() {
-            self.update_units();
-        }
+        self.hover_due = None;
+        self.mark_hovered(None);
     }
 
     /// What a measure click at (x, y) would take.

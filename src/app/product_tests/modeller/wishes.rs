@@ -1224,10 +1224,11 @@ fn a_detail_frame_drawn_with_its_tool_makes_its_detail_at_once_in_one_step() {
     // the detail's own crop changed: the frame on the plan stands round that
     assert!(app.document.set_crop(&detail.path, Some(([1.0, 1.0], [4.0, 3.0]))));
     assert_eq!(crate::signs::edit::frame(&app.document.view_signs(&plan)[signs]), Some(([1.0, 1.0], [4.0, 3.0])));
+    // (that is no message: the step before it is what is taken back)
+    assert!(app.document.set_crop(&detail.path, Some(([1.0, 1.0], [3.0, 2.5]))));
     // one step back: neither the frame nor its detail
     let _ = app.update(Message::Undo);
-    let _ = app.update(Message::Undo);
-    assert_eq!(app.document.view_signs(&plan).len(), signs);
+    assert_eq!((app.document.plans().len(), app.document.view_signs(&plan).len()), (plans, signs));
 }
 
 #[test]
