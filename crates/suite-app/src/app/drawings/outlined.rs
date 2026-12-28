@@ -2,7 +2,7 @@
 //! the same elements so.
 
 use crate::app::App;
-use crate::drawing::outlined::Outline;
+use crate::drawing::outlined::{Lies, Outline};
 use crate::hatching::{Look, Whole};
 use crate::model::Model;
 use bim_core::{LinearKind, ProfileDef, Shape};
@@ -10,13 +10,13 @@ use glam::{DVec3, Vec3};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// Whether an element of class `class` that was not modelled here is a box at LOD 200, and whether
-/// it is a member, that lies any way (an object stands upright). A door and a window are none: a
-/// plan shows them by their leaves.
-fn boxed(class: &str) -> Option<bool> {
+/// How an element of class `class` that was not modelled here lies, where it is a box at LOD 200. On
+/// a plan a door and a window are none: it shows them by their leaves.
+fn boxed(class: &str, plan: bool) -> Option<Lies> {
     match class {
-        "IfcBeam" | "IfcColumn" | "IfcMember" => Some(true),
-        "IfcFurniture" | "IfcFurnishingElement" | "IfcSystemFurnitureElement" | "IfcSanitaryTerminal" | "IfcUnitaryEquipment" | "IfcBoiler" | "IfcPump" | "IfcFan" | "IfcTank" => Some(false),
+        "IfcBeam" | "IfcColumn" | "IfcMember" => Some(Lies::Any),
+        "IfcDoor" | "IfcDoorStandardCase" | "IfcWindow" | "IfcWindowStandardCase" => (!plan).then_some(Lies::Thin),
+        "IfcFurniture" | "IfcFurnishingElement" | "IfcSystemFurnitureElement" | "IfcSanitaryTerminal" | "IfcUnitaryEquipment" | "IfcBoiler" | "IfcPump" | "IfcFan" | "IfcTank" => Some(Lies::Upright),
         _ => None,
     }
 }
@@ -37,15 +37,15 @@ impl App {
         // the systems among them, whose bands are made once it is known they are needed
         let mut systems = Vec::new();
         // and the elements of an opened file, whose ways are read from their faces
-        let mut read: HashMap<u64, bool> = HashMap::new();
+        let mut read: HashMap<u64, Lies> = HashMap::new();
         for (class, id) in model.layers.iter().flat_map(|l| l.elements.iter().map(|e| (&*l.name, e.0))) {
             if boxes.contains_key(&id) || !at_200(id) || systems.last().is_some_and(|s: &(u64, _, _)| s.0 == id) {
                 continue;
             }
             let key = model.element_key(id);
             if self.models.get(key.model as usize).is_none_or(|entry| Some(entry.model.id) != shown) {
-                if let Some(member) = boxed(class) {
-                    read.insert(id, member);
+                if let Some(lies) = boxed(class, plan) {
+                    read.insert(id, lies);
                 }
                 continue;
             }
@@ -83,7 +83,7 @@ impl App {
         if let Some((_, _, kept)) = self.outlined_model.as_ref().filter(|(of, held, _)| *of == model.id && *held == ids) {
             return kept.clone();
         }
-        boxes.extend(crate::drawing::outlined::ways(&model, &read).into_iter().map(|(id, ways)| (id, Outline::Box(ways))));
+        boxes.extend(crate::drawing::outlined::ways(&model, &read));
         for (id, source, shift) in systems {
             if let std::collections::hash_map::Entry::Vacant(entry) = boxes.entry(id) {
                 if let Some(band) = self.band_of(source, shift) {

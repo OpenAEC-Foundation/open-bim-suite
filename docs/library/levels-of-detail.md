@@ -91,9 +91,9 @@ element are its parts and show from 350.
 
 ## Not yet
 
-- A door, a window or a wall of an opened IFC file at 200 is drawn as it is. A beam, a column and an
-  appliance or a piece of furniture are boxes; the way they lie is read from their faces.
-- A hollow round profile of an opened IFC file at 200 is drawn with its hollow; one modelled here is full.
+- A wall of an opened IFC file at 200 is drawn as it is, with the layers the file gives it. A beam, a
+  column, a door, a window and an appliance or a piece of furniture are boxes, a round member is a full
+  cylinder; the way they lie is read from their faces. A door drawn with its leaf open stays as it is.
 - Views drawn by hand for a level of their own. An object has one drawn view: the 2D component a floor
   plan draws it by, the same at every level.
 - How the kernel shows a wall at a level (issue 302, with Quint).
