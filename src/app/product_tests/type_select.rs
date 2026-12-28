@@ -1904,10 +1904,11 @@ fn witness_lines_are_added_and_taken_away_one_step_each_until_escape() {
 #[test]
 fn a_plan_of_the_services_shows_what_hangs_over_its_cut() {
     use bim_core::{LinearDef, LinearRole, PointDef, PointRole, ProfileDef};
+    use glam::DVec3;
     let mut app = model();
     app.modeller.in_modeller = true;
     app.document.add_level("Upper", 3.0);
-    let point = |app: &mut App, role, at: glam::DVec3| app.add_element("P", None, Shape::Point(PointDef { at, rotation: 0.0, size: DVec3::new(0.6, 0.6, 0.08), opening: None, mirrored: false, role })).unwrap();
+    let point = |app: &mut App, role, at: DVec3| app.add_element("P", None, Shape::Point(PointDef { at, rotation: 0.0, size: DVec3::new(0.6, 0.6, 0.08), opening: None, mirrored: false, role })).unwrap();
     let light = point(&mut app, PointRole::Light, DVec3::new(2.0, 2.0, 2.5));
     let above = point(&mut app, PointRole::Light, DVec3::new(6.0, 2.0, 5.5));
     let shelf = point(&mut app, PointRole::Object, DVec3::new(4.0, 2.0, 2.0));
