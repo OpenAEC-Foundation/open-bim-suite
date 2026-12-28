@@ -320,6 +320,7 @@ pub impl App {
             Message::RoofTool(name) => self.start_roof_tool(name),
             Message::SystemTool(group, name) => self.start_system_tool(group, name),
             Message::RampTool => self.toggle_ramp(),
+            Message::PathTool(kind) => self.toggle_path_tool(kind),
             Message::CeilingTool(name) => self.start_ceiling_tool(name),
             Message::CeilingRoomTool => self.toggle_ceiling_room(),
             Message::SplitTool => self.toggle_split(),
@@ -1269,6 +1270,7 @@ pub impl App {
             Message::Measure(tool) => return self.on_measure(tool),
             // Enter while a distance is typed in a move puts the move down
             Message::MeasureFinish if self.modeller.grid_name_edit.is_some() => return self.apply_grid_name_edit(),
+            Message::MeasureFinish if self.path_enter() => {}
             Message::MeasureFinish if self.tool_enter() => {}
             Message::MeasureFinish if self.modeller.rebar_edit.is_some() => self.rebar_action(reinforcement::Action::Finish),
             Message::MeasureFinish if self.modeller.grid_edit.is_some() => { self.finish_grid_move(); }
@@ -1337,6 +1339,7 @@ pub impl App {
             Message::Escape if self.modeller.ceiling_room => self.modeller.ceiling_room = false,
             Message::Escape if self.modeller.split => self.modeller.split = false,
             Message::Escape if self.modeller.matching.is_some() => self.modeller.matching = None,
+            Message::Escape if self.path_escape() => {}
             Message::Escape if self.modeller.ramp.is_some() => {
                 // the ramp begun is let go first, then the tool
                 self.modeller.ramp = match self.modeller.ramp { Some(Some(_)) => Some(None), _ => None };

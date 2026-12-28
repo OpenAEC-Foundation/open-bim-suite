@@ -4240,6 +4240,20 @@
     "asks for a round tube": "kräver ett runt rör",
     "asks for a hollow section": "kräver en hålprofil",
     "End picked: drag an arrow (one way) or the square (freely) · click an arrow: type a distance · G / MV: move · click beside it: let go": "Ände vald: dra en pil (en riktning) eller kvadraten (fritt) · klicka på en pil: skriv ett avstånd · G / MV: flytta · klicka bredvid: släpp",
-    "Crop region visible": "Beskärningsområde synligt"
+    "Crop region visible": "Beskärningsområde synligt",
+    "Ramp with landings": "Ramp med vilplan",
+    "Wall sweep": "Väggprofil",
+    "Wall reveal": "Väggspår",
+    "Click the points of the path: between every two comes a balustrade of the library's railing type. Enter or Esc ends the path.": "Klicka på banans punkter: mellan varje två kommer ett räcke av bibliotekets räckestyp. Enter eller Esc avslutar banan.",
+    "Click the path of the ramp: every stretch is a run, every turn a landing. Enter or one more click on the last point makes it; the rise to the next level is shared out over the runs.": "Klicka på rampens bana: varje sträcka är ett lopp, varje sväng ett vilplan. Enter eller ett klick till på sista punkten skapar den; stigningen till nästa plan fördelas över loppen.",
+    "Click on the side of a wall: a profile comes there along the whole wall, 900 mm above its base. Its height and section are among its properties afterwards.": "Klicka på sidan av en vägg: där kommer en profil längs hela väggen, 900 mm över dess fot. Höjd och sektion finns sedan bland dess egenskaper.",
+    "Click on the side of a wall: a groove comes there in the wall over its whole length, 900 mm above its base.": "Klicka på sidan av en vägg: där kommer ett spår i väggen över hela dess längd, 900 mm över dess fot.",
+    "Railing: click where it starts · Esc: stop": "Räcke: klicka där det börjar · Esc: stoppa",
+    "Railing: click the next point · Enter or Esc: done": "Räcke: klicka på nästa punkt · Enter eller Esc: klart",
+    "Ramp with landings: click its lower end · Esc: stop": "Ramp med vilplan: klicka på dess nedre ände · Esc: stoppa",
+    "Ramp with landings: click the next turn · Enter or click the last point again: make it": "Ramp med vilplan: klicka på nästa sväng · Enter eller klicka på sista punkten igen: skapa",
+    "Wall sweep: click on the side of a wall · Esc: stop": "Väggprofil: klicka på sidan av en vägg · Esc: stoppa",
+    "Wall reveal: click on the side of a wall · Esc: stop": "Väggspår: klicka på sidan av en vägg · Esc: stoppa",
+    "steeper than 1:12": "brantare än 1:12"
   }
 }

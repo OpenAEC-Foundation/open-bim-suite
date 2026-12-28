@@ -4240,6 +4240,20 @@
     "asks for a round tube": "yuvarlak bir boru ister",
     "asks for a hollow section": "içi boş bir profil ister",
     "End picked: drag an arrow (one way) or the square (freely) · click an arrow: type a distance · G / MV: move · click beside it: let go": "Uç seçildi: bir oku (tek yön) ya da kareyi (serbest) sürükleyin · oka tıklayın: mesafe yazın · G / MV: taşı · yanına tıklayın: bırak",
-    "Crop region visible": "Kırpma bölgesi görünür"
+    "Crop region visible": "Kırpma bölgesi görünür",
+    "Ramp with landings": "Sahanlıklı rampa",
+    "Wall sweep": "Duvar profili",
+    "Wall reveal": "Duvar oluğu",
+    "Click the points of the path: between every two comes a balustrade of the library's railing type. Enter or Esc ends the path.": "Yolun noktalarına tıklayın: her ikisinin arasına kitaplığın korkuluk tipinden bir korkuluk gelir. Enter veya Esc yolu bitirir.",
+    "Click the path of the ramp: every stretch is a run, every turn a landing. Enter or one more click on the last point makes it; the rise to the next level is shared out over the runs.": "Rampanın yoluna tıklayın: her parça bir kol, her dönüş bir sahanlıktır. Enter veya son noktaya bir tıklama daha onu oluşturur; bir sonraki kata yükseliş kollara paylaştırılır.",
+    "Click on the side of a wall: a profile comes there along the whole wall, 900 mm above its base. Its height and section are among its properties afterwards.": "Bir duvarın yanına tıklayın: oraya duvar boyunca, tabanından 900 mm yukarıda bir profil gelir. Yüksekliği ve kesiti sonra özellikleri arasındadır.",
+    "Click on the side of a wall: a groove comes there in the wall over its whole length, 900 mm above its base.": "Bir duvarın yanına tıklayın: oraya duvarın tüm uzunluğunca, tabanından 900 mm yukarıda bir oluk gelir.",
+    "Railing: click where it starts · Esc: stop": "Korkuluk: başladığı yere tıklayın · Esc: dur",
+    "Railing: click the next point · Enter or Esc: done": "Korkuluk: sonraki noktaya tıklayın · Enter veya Esc: bitti",
+    "Ramp with landings: click its lower end · Esc: stop": "Sahanlıklı rampa: alt ucuna tıklayın · Esc: dur",
+    "Ramp with landings: click the next turn · Enter or click the last point again: make it": "Sahanlıklı rampa: sonraki dönüşe tıklayın · Enter veya son noktaya yeniden tıklayın: oluştur",
+    "Wall sweep: click on the side of a wall · Esc: stop": "Duvar profili: bir duvarın yanına tıklayın · Esc: dur",
+    "Wall reveal: click on the side of a wall · Esc: stop": "Duvar oluğu: bir duvarın yanına tıklayın · Esc: dur",
+    "steeper than 1:12": "1:12'den daha dik"
   }
 }
