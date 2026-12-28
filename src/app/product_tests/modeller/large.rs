@@ -276,7 +276,7 @@ fn how_long_an_edit_of_many_walls_takes() {
             ("move one", Box::new(|app: &mut App| drop(app.transform_elements(&some[..1], &by, false)))),
             ("take it back", Box::new(|app: &mut App| drop(app.update(Message::Undo)))),
             ("do it again", Box::new(|app: &mut App| drop(app.update(Message::Redo)))),
-            ("add one", Box::new(|app: &mut App| drop(app.add_element("Wall", Some(level.clone()), wall(DVec2::new(-9.0, 0.0), DVec2::new(-9.0, 4.0)))))),
+            ("add one", Box::new(|app: &mut App| { let _ = app.add_element("Wall", Some(level.clone()), wall(DVec2::new(-9.0, 0.0), DVec2::new(-9.0, 4.0))); })),
             ("move a hundred", Box::new(|app: &mut App| drop(app.transform_elements(&some, &by, false)))),
             ("the explorer's rows", Box::new(|app: &mut App| drop(app.explorer_rows(openaec_ui::Language::English)))),
             ("the spaces asked for", Box::new(|app: &mut App| drop(app.spaces()))),
