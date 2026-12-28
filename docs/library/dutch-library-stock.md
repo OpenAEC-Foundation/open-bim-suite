@@ -39,7 +39,7 @@ Of every build-up, linear type and system type, in both libraries:
 | A name | all, by rule from the layers or the profile, in Dutch and English |
 | A material | all |
 | An NL-SfB code | all, of two digits by rule; **none has four digits** |
-| Whether it bears | columns, beams and piles by their role, and most system types by their group; **no build-up says so** (a code of two digits does not say it), nor a timber frame, a steel frame or masonry |
+| Whether it bears | columns, beams and piles by their role, and most system types by their group; the layered walls, floors and roofs of `bim_library::dutch` say so themselves; the build-ups of the general library, of the INB template and of Ocondat do not (a code of two digits does not say it), nor a timber frame, a steel frame or masonry. Of a ceiling it is not asked |
 | Whether it is external | all, from the code (21 and 27 are external) |
 | A fire rating | **none** |
 
@@ -62,8 +62,9 @@ door, a window, a stair and a railing takes whether it is external and its fire 
   calculation. The thinner tiling and counter battens are not in that table, so they are not here.
 - **Codes of four digits and fire ratings**: on nothing yet. They are an office's to give; a rule
   could propose the third and fourth digit from a build-up's layers.
-- **Property sets**: only `LoadBearing`, `IsExternal` and `FireRating` are written; a Dutch
-  delivery often also asks `Reference` and, for doors and windows, their sizes.
+- **Property sets**: written are `LoadBearing`, `IsExternal`, `FireRating`, the mark of a
+  type as `Reference` (in an IFC file, where it has one), and the width and height of doors and
+  windows.
 
 ## Sources
 

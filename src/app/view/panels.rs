@@ -888,6 +888,7 @@ pub(crate) fn property_label(key: &str, l: Language) -> String {
         "IsExternal" => "Buiten",
         "LoadBearing" => "Dragend",
         "FireRating" => "Brandwerendheid",
+        "Reference" => "Verwijzing",
         "Reinforcement" => "Wapening",
         "Cover" => "Dekking",
         "Area reinforcement" => "Vlakwapening",

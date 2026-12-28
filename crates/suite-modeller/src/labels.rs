@@ -499,7 +499,7 @@ pub fn described(element: &Element, grid: &bim_core::TileGrid, levels: &[(String
             }
             props.push(("Thickness".into(), crate::document::metres_text(s.thickness(), 3)));
             props.push(("Length".into(), crate::document::metres_text(s.start.distance(s.end), 3)));
-            props.push(("LoadBearing".into(), s.group().carries().to_string()));
+            props.push(("LoadBearing".into(), crate::to_viewer::bears(s, library).to_string()));
             props.push(("Building system".into(), s.group().name(bim_library::Lang::En).into()));
         }
         _ => {}

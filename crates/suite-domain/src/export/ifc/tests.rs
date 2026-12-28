@@ -237,9 +237,9 @@ fn tekla_parts_keep_their_own_global_ids_on_their_levels() {
 #[test]
 fn what_ifc_has_a_common_property_set_for_is_written_there() {
     let props = |list: &[(&str, &str)]| list.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<Vec<_>>();
-    let given = props(&[("Name", "W1"), ("IsExternal", "True"), ("LoadBearing", "partly"), ("FireRating", "REI 60")]);
+    let given = props(&[("Name", "W1"), ("IsExternal", "True"), ("LoadBearing", "partly"), ("FireRating", "REI 60"), ("Reference", "W-01")]);
     let (common, own) = common_properties("IFCWALL", &given);
-    assert_eq!(common, props(&[("IsExternal", "IFCBOOLEAN(.T.)"), ("FireRating", "IFCLABEL('REI 60')")]));
+    assert_eq!(common, props(&[("IsExternal", "IFCBOOLEAN(.T.)"), ("FireRating", "IFCLABEL('REI 60')"), ("Reference", "IFCIDENTIFIER('W-01')")]));
     assert_eq!(own, props(&[("Name", "W1"), ("LoadBearing", "partly")]), "no yes or no stays the text it is");
     // a door does not bear in IFC's set; a class without such a set keeps all with the model's own
     assert_eq!(common_properties("IFCDOOR", &props(&[("LoadBearing", "true")])).0, Vec::new());

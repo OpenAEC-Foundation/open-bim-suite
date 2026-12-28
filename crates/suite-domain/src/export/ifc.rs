@@ -2229,8 +2229,8 @@ fn curve_style(f: &mut Step<impl Write>, c: [u8; 4]) -> io::Result<u64> {
 /// The property set IFC has for what elements of `class` have in common, and which of the
 /// properties a delivery asks for it holds.
 fn common_set_of(class: &str) -> Option<(&'static str, &'static [&'static str])> {
-    const ALL: &[&str] = &["IsExternal", "LoadBearing", "FireRating"];
-    const CLOSING: &[&str] = &["IsExternal", "FireRating"];
+    const ALL: &[&str] = &["Reference", "IsExternal", "LoadBearing", "FireRating"];
+    const CLOSING: &[&str] = &["Reference", "IsExternal", "FireRating"];
     Some(match class {
         "IFCWALL" => ("Pset_WallCommon", ALL),
         "IFCSLAB" => ("Pset_SlabCommon", ALL),
@@ -2243,7 +2243,7 @@ fn common_set_of(class: &str) -> Option<(&'static str, &'static [&'static str])>
         "IFCWINDOW" => ("Pset_WindowCommon", CLOSING),
         "IFCCURTAINWALL" => ("Pset_CurtainWallCommon", CLOSING),
         "IFCSTAIR" => ("Pset_StairCommon", CLOSING),
-        "IFCRAILING" => ("Pset_RailingCommon", &["IsExternal"]),
+        "IFCRAILING" => ("Pset_RailingCommon", &["Reference", "IsExternal"]),
         _ => return None,
     })
 }
@@ -2257,7 +2257,7 @@ fn common_properties(class: &str, props: &[(String, String)]) -> (Vec<(String, S
     for (k, v) in props {
         let value = match k.as_str() {
             _ if !names.contains(&k.as_str()) => None,
-            "FireRating" => Some(v.trim()).filter(|v| !v.is_empty() && v.chars().count() <= 255).map(|v| format!("IFCLABEL({})", text(v))),
+            "FireRating" | "Reference" => Some(v.trim()).filter(|v| !v.is_empty() && v.chars().count() <= 255).map(|v| format!("{}({})", if k == "Reference" { "IFCIDENTIFIER" } else { "IFCLABEL" }, text(v))),
             _ if v.trim().eq_ignore_ascii_case("true") => Some("IFCBOOLEAN(.T.)".to_string()),
             _ if v.trim().eq_ignore_ascii_case("false") => Some("IFCBOOLEAN(.F.)".to_string()),
             _ => None,

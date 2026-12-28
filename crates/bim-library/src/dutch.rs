@@ -16,10 +16,13 @@
 //!   with insulation.
 //! - The rafters, purlins, battens and studs ([`members`]) are the sawn sizes of Project Ocondat's
 //!   table, each with what it does; which of them carries a roof is calculated, not looked up here.
+//! - It says whether it bears ([`bears`]): what such a construction is commonly made to do. Whether
+//!   the wall of a building does is the designer's to say.
 //! - Its materials are the starter library's and the INB template's, and those of the general
 //!   library that a tiled, a green and a steel roof need besides ([`materials`]).
 
 use crate::buildup::{BuildUp, Layer, Role};
+use crate::ils::Delivery;
 use crate::lod::Lod;
 use crate::material::{Material, Names};
 use crate::object::{ObjectGroup, ObjectType};
@@ -32,10 +35,18 @@ fn materials() -> Vec<Material> {
     crate::material::common().into_iter().filter(|m| needed.contains(&m.key.as_str())).collect()
 }
 
+/// Whether the build-up `id` is one that commonly bears: every external and party wall by its inner
+/// leaf, every floor and roof, but not a partition of studs, nor the skin of a roof that lies on
+/// rafters of its own. Nothing is said of a ceiling: IFC asks it of none.
+fn bears(id: &str, role: Role) -> Option<bool> {
+    const SKINS: [&str; 5] = ["wall.metal-stud-100", "wall.metal-stud-125-double-board", "wall.metal-stud-150-double-board", "wall.timber-stud-114", "roof.tiled-pir-on-boards"];
+    (role != Role::Ceiling).then(|| !SKINS.contains(&id))
+}
+
 /// The build-ups, walls first.
 pub fn buildups() -> Vec<BuildUp> {
     use Role::*;
-    let b = |id: &str, role, code: Option<&str>, layers: &[(&str, f64)]| BuildUp { code: code.map(str::to_string), ..BuildUp::new(&format!("nl.{id}"), role, layers.iter().map(|&(material, millimetres)| Layer::new(material, millimetres / 1000.0)).collect()) };
+    let b = |id: &str, role, code: Option<&str>, layers: &[(&str, f64)]| BuildUp { code: code.map(str::to_string), delivery: Delivery { load_bearing: bears(id, role), ..Delivery::default() }, ..BuildUp::new(&format!("nl.{id}"), role, layers.iter().map(|&(material, millimetres)| Layer::new(material, millimetres / 1000.0)).collect()) };
     vec![
         // external walls: cavity walls of brick, from the exterior in
         b("wall.cavity-mineral-wool-sand-lime-100", Wall, None, &[("brick", 100.0), ("air", 40.0), ("mineral-wool", 140.0), ("sand-lime", 100.0)]),
@@ -236,6 +247,27 @@ mod tests {
             let names: Vec<String> = all.iter().filter(|b| b.role == role).map(|b| b.rule_name(&dutch.materials, Lang::Nl)).collect();
             assert_eq!(names.iter().collect::<HashSet<_>>().len(), names.len(), "{role:?}: {names:?}");
         }
+    }
+
+    #[test]
+    fn a_build_up_says_whether_it_bears_and_a_door_and_a_window_their_size() {
+        let dutch = library();
+        let bears = |id: &str| dutch.buildup(id).unwrap_or_else(|| panic!("{id}")).load_bearing(&dutch.materials);
+        assert_eq!((bears("nl.wall.cavity-pir-concrete-200"), bears("nl.wall.metal-stud-100"), bears("nl.floor.storey-clt-160"), bears("nl.roof.tiled-pir-on-boards")), (Some(true), Some(false), Some(true), Some(false)));
+        // every one of them says so, and of a ceiling it is not asked
+        for b in buildups() {
+            assert!(!b.missing(&dutch.materials).contains(&crate::ils::Missing::LoadBearing), "{}", b.id);
+            assert_eq!(b.delivery_properties(&dutch.materials).iter().any(|(name, _)| *name == "LoadBearing"), b.role != Role::Ceiling, "{}", b.id);
+        }
+        let nodes = crate::ifcx::nodes(&dutch);
+        let sizes = |id: &str| {
+            let path = crate::object::path(id);
+            let of = &nodes.iter().find(|n| n["path"] == path.as_str()).unwrap_or_else(|| panic!("{id}"))["attributes"];
+            (of["bsi::ifc::prop::Width"].as_f64(), of["bsi::ifc::prop::Height"].as_f64())
+        };
+        assert_eq!(sizes("nl.window.fixed-980x1465"), (Some(0.98), Some(1.465)));
+        assert_eq!(sizes("nl.door.inner-880x2315"), (Some(0.98), Some(2.365)));
+        assert_eq!(sizes("nl.stair.straight-15"), (None, None));
     }
 
     #[test]

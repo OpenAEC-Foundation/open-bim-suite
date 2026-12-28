@@ -182,6 +182,10 @@ fn an_element_says_what_its_type_says_for_a_delivery_and_the_file_has_it_in_ifcs
     let _ = app.update(Message::BuildUp(BuildUpMessage::Pick(id.into())));
     let _ = app.update(Message::BuildUp(BuildUpMessage::FireRating("60".into())));
     assert_eq!(said(&app, "FireRating").as_deref(), Some("60"));
+    // whether it bears once its type says so, and the mark of its type as the reference
+    assert_eq!((said(&app, "LoadBearing"), said(&app, "Reference")), (None, None));
+    app.library.buildups.iter_mut().find(|b| b.id == id).unwrap().delivery.load_bearing = Some(false);
+    app.library.set_mark(&bim_library::link::LinkKind::BuildUp.path(id), " W-01 ").unwrap();
     // the strength classes of its layers, each once
     let layer = app.library.buildup(id).unwrap().layers[0].material.clone();
     app.library.materials.iter_mut().find(|m| m.key == layer).unwrap().grade = Some("C20/25".into());
@@ -190,7 +194,8 @@ fn an_element_says_what_its_type_says_for_a_delivery_and_the_file_has_it_in_ifcs
     let mut out = Vec::new();
     crate::export::ifc::write(&shown(&app), &app.document, "delivery.ifc", &mut out).unwrap();
     let step = String::from_utf8(out).unwrap();
-    for line in ["'IsExternal',$,IFCBOOLEAN(.T.),$", "'FireRating',$,IFCLABEL('60'),$", "'Pset_WallCommon'", "'Pset_MaterialConcrete'"] {
+    assert_eq!((said(&app, "LoadBearing").as_deref(), said(&app, "Reference").as_deref()), (Some("false"), Some("W-01")));
+    for line in ["'LoadBearing',$,IFCBOOLEAN(.F.),$", "'Reference',$,IFCIDENTIFIER('W-01'),$", "'IsExternal',$,IFCBOOLEAN(.T.),$", "'FireRating',$,IFCLABEL('60'),$", "'Pset_WallCommon'", "'Pset_MaterialConcrete'"] {
         assert!(step.contains(line), "{line}");
     }
     assert_eq!(step.matches("'IsExternal'").count(), 1, "not twice");

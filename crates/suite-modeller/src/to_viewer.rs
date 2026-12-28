@@ -587,21 +587,44 @@ pub(crate) fn grade_of(e: &Element, linear: Option<&bim_library::LinearType>, li
     (!grades.is_empty()).then(|| grades.join(", "))
 }
 
-/// Whether an element is external and its fire rating, by the names IFC has for them, as its
-/// type in the library says; nothing for an element without a type of the library, or of a kind
-/// IFC has no such property for (a pile, a run of the services). A fire rating nobody filled in
-/// is left out. Whether it bears is not among them: that is told of a system alone, as it says
-/// what a structural plan draws.
+/// Whether an element is external, whether it bears, its fire rating and the mark of its type
+/// (`Reference`), by the names IFC has for them, as its type in the library says; nothing for an
+/// element without a type of the library, or of a kind IFC has no such property for (a pile, a run
+/// of the services). A fire rating nobody filled in is left out. Whether it bears says also what a
+/// structural plan draws; of a system it is told apart ([`bears`]).
 pub(super) fn delivery_of(e: &Element, linear: Option<&bim_library::LinearType>, library: &bim_library::Library) -> Vec<(&'static str, String)> {
+    use bim_library::link::LinkKind;
     use bim_library::profile::LinearRole as Role;
-    let asked = match &e.shape {
-        Shape::Planar(p) => p.build_up.as_ref().and_then(|b| library.buildup(&b.id)).map(|b| b.delivery_properties(&library.materials)),
-        Shape::Linear(_) => linear.filter(|t| matches!(t.role, Role::Column | Role::Beam | Role::Member | Role::Mullion)).map(|t| t.delivery_properties()),
-        Shape::System(s) => s.system_type.as_ref().and_then(|t| library.system_type(&t.id)).map(|t| t.delivery_properties()),
-        Shape::Point(_) => e.object_type.as_deref().and_then(|id| library.object_type(id)).map(|o| o.delivery_properties()),
-        _ => None,
+    let (asked, item) = match &e.shape {
+        Shape::Planar(p) => (p.build_up.as_ref().and_then(|b| library.buildup(&b.id)).map(|b| b.delivery_properties(&library.materials)), p.build_up.as_ref().map(|b| (LinkKind::BuildUp, b.id.as_str()))),
+        Shape::Linear(_) => {
+            let t = linear.filter(|t| matches!(t.role, Role::Column | Role::Beam | Role::Member | Role::Mullion));
+            (t.map(|t| t.delivery_properties()), t.map(|t| (LinkKind::Linear, t.id.as_str())))
+        }
+        Shape::System(s) => {
+            let t = s.system_type.as_ref().and_then(|t| library.system_type(&t.id));
+            let mut asked = t.map(|t| t.delivery_properties());
+            asked.iter_mut().for_each(|asked| asked.retain(|(key, _)| *key != "LoadBearing"));
+            (asked, t.map(|t| (LinkKind::System, t.id.as_str())))
+        }
+        Shape::Point(_) => {
+            let o = e.object_type.as_deref().and_then(|id| library.object_type(id));
+            (o.map(|o| o.delivery_properties()), o.map(|o| (LinkKind::Object, o.id.as_str())))
+        }
+        _ => (None, None),
     };
-    asked.unwrap_or_default().into_iter().filter(|(key, _)| *key != "LoadBearing").map(|(key, value)| (key, crate::model::value_text(&value))).collect()
+    let mut told: Vec<(&'static str, String)> = asked.unwrap_or_default().into_iter().map(|(key, value)| (key, crate::model::value_text(&value))).collect();
+    // (the path of a type takes some working out: only where a type has a mark at all)
+    if let Some((kind, id)) = item.filter(|_| !told.is_empty() && !library.aspects.is_empty()) {
+        told.extend(library.mark(&kind.path(id)).map(|mark| ("Reference", mark.trim().to_string())));
+    }
+    told
+}
+
+/// Whether the wall, floor or roof of a building system bears: what its type says itself, else
+/// what its group is for.
+pub(super) fn bears(s: &bim_core::SystemDef, library: &bim_library::Library) -> bool {
+    s.system_type.as_ref().and_then(|t| library.system_type(&t.id)).and_then(|t| t.delivery.load_bearing).unwrap_or(s.group().carries())
 }
 
 /// The properties of the sets of their own that the types of an element have in the library: its
@@ -788,8 +811,8 @@ pub(super) fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core
             }
             if let Some(t) = &s.system_type {
                 put("Type", library.system_name(&t.id, bim_library::Lang::En).unwrap_or_else(|| t.id.clone()));
-                // its group says whether it carries, and so whether a structural plan draws it
-                put("LoadBearing", s.group().carries().to_string());
+                // (which says whether a structural plan draws it)
+                put("LoadBearing", bears(s, library).to_string());
             }
         }
         Shape::Connection(c) => {

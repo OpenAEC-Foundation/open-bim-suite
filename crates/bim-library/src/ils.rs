@@ -101,10 +101,11 @@ impl BuildUp {
     }
 
     /// IFC's own properties of it for a delivery, by their name in `Pset_WallCommon`,
-    /// `Pset_SlabCommon`, `Pset_RoofCommon` and `Pset_CoveringCommon`.
+    /// `Pset_SlabCommon`, `Pset_RoofCommon` and `Pset_CoveringCommon` (which says nothing of
+    /// bearing: a ceiling does not).
     pub fn delivery_properties(&self, materials: &[Material]) -> Vec<(&'static str, Value)> {
         let mut out = vec![("IsExternal", json!(self.is_external(materials)))];
-        out.extend(self.load_bearing(materials).map(|bears| ("LoadBearing", json!(bears))));
+        out.extend(self.load_bearing(materials).filter(|_| self.role != Role::Ceiling).map(|bears| ("LoadBearing", json!(bears))));
         out.extend(self.delivery.fire_rating.as_deref().filter(|rating| !rating.trim().is_empty()).map(|rating| ("FireRating", json!(rating))));
         out
     }
@@ -115,7 +116,7 @@ impl BuildUp {
         if self.nlsfb(materials).chars().filter(char::is_ascii_digit).count() < 4 {
             out.push(Missing::FourDigits);
         }
-        if self.load_bearing(materials).is_none() {
+        if self.role != Role::Ceiling && self.load_bearing(materials).is_none() {
             out.push(Missing::LoadBearing);
         }
         if self.delivery.fire_rating.as_deref().is_none_or(|rating| rating.trim().is_empty()) {

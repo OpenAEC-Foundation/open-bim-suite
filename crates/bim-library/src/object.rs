@@ -453,6 +453,12 @@ pub fn node(object: &ObjectType) -> Value {
         for (name, value) in object.delivery_properties() {
             attributes.insert(format!("bsi::ifc::prop::{name}"), value);
         }
+        // the size of what fills an opening, over its frame, in metres
+        if matches!(object.group, ObjectGroup::Door | ObjectGroup::Window) {
+            let [width, _, height] = object.size;
+            attributes.insert("bsi::ifc::prop::Width".into(), width.into());
+            attributes.insert("bsi::ifc::prop::Height".into(), height.into());
+        }
     }
     node
 }
