@@ -641,6 +641,9 @@ pub impl App {
         if field == ElementField::FrictionLimit {
             return self.modeller.friction_limit.map_or(String::new(), |v| v.to_string());
         }
+        if field == ElementField::BesideCount {
+            return self.modeller.beside_count.unwrap_or(1).to_string();
+        }
         if field == ElementField::Beside {
             return format!("{:.0}", self.modeller.beside.unwrap_or(crate::services::BESIDE) * 1000.0);
         }
@@ -836,6 +839,13 @@ pub impl App {
             let limit = number(&typed).filter(|v| *v >= 0.01 && *v <= 10_000.0);
             if limit.is_some() || typed.trim().is_empty() {
                 self.modeller.friction_limit = limit;
+            }
+            self.modeller.typing = Some((e.id, field, typed));
+            return;
+        }
+        if field == ElementField::BesideCount {
+            if let Some(count) = typed.trim().parse().ok().filter(|n| (1..=crate::services::MOST_BESIDE).contains(n)) {
+                self.modeller.beside_count = Some(count);
             }
             self.modeller.typing = Some((e.id, field, typed));
             return;

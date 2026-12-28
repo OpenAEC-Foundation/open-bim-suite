@@ -133,8 +133,9 @@ pub enum ElementField {
     SystemName,
     SystemColour,
     /// How far beside a run the next one is drawn, centre to centre (millimetres; negative: to
-    /// its right).
+    /// its right), and how many are drawn, each as far from the one before it.
     Beside,
+    BesideCount,
     /// A grid line of a curtain wall's own grid: an upright one's distance from its start, a
     /// level one's height above its base.
     GridAlong(usize),

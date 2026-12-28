@@ -4483,6 +4483,7 @@
     "Drag a grip to move a point. Double click on the curve: a point more. Double click on a grip: that point goes.": "Trascinare una maniglia per spostare un punto. Doppio clic sulla curva: un punto in più. Doppio clic su una maniglia: quel punto viene tolto.",
     "Crop region": "Regione di ritaglio",
     "Crops the view to its frame, or shows all of it again; the frame is kept": "Ritaglia la vista alla sua cornice o la mostra di nuovo intera; la cornice resta",
-    "Shows or hides the frame of the crop; drag a grip to move a side": "Mostra o nasconde la cornice del ritaglio; trascinare una maniglia per spostare un lato"
+    "Shows or hides the frame of the crop; drag a grip to move a side": "Mostra o nasconde la cornice del ritaglio; trascinare una maniglia per spostare un lato",
+    "Number beside it": "Numero accanto"
   }
 }

@@ -19,6 +19,8 @@ const ON: f64 = 1e-3;
 
 /// How far beside a run the next one is drawn while no distance was typed (metres).
 pub const BESIDE: f64 = 0.15;
+/// How many runs are drawn beside one at once at most.
+pub const MOST_BESIDE: usize = 50;
 
 /// How fast air in a duct and water in a pipe usually flow at most (m/s).
 const DUCT_SPEED: f64 = 4.0;
@@ -521,8 +523,8 @@ pub impl App {
     }
 
     /// Draws the line of runs the selected one is part of again beside itself, at the distance
-    /// typed: runs of the same type, size and service, with their own bends. The new run beside
-    /// the selected one is selected, so the next goes beside that.
+    /// typed, as many times as typed: runs of the same type, size and service, with their own
+    /// bends. The new run farthest from the selected one is selected, so the next goes beside that.
     fn run_beside(&mut self) {
         let Some(id) = self.selected_runs().first().copied() else { return };
         let Some((ids, points)) = self.line_of_runs(id) else { return };
@@ -534,10 +536,11 @@ pub impl App {
             _ => false,
         };
         let distance = self.modeller.beside.unwrap_or(BESIDE) * if turned { -1.0 } else { 1.0 };
-        let Some(beside) = bim_core::parallel::beside(&points, distance) else { return };
+        let times = self.modeller.beside_count.unwrap_or(1);
+        let lines: Vec<Vec<glam::DVec3>> = (1..=times).map_while(|n| bim_core::parallel::beside(&points, distance * n as f64)).collect();
         let mut model = self.modeller.model.clone();
         let (mut added, mut next) = (Vec::new(), None);
-        for (n, run) in ids.iter().enumerate() {
+        for (beside, (n, run)) in lines.iter().flat_map(|line| ids.iter().enumerate().map(move |run| (line, run))) {
             let Some(e) = model.get(*run).cloned() else { continue };
             let Shape::Linear(l) = e.shape_in_project(&model.grid) else { continue };
             let (a, b) = if l.start.distance(points[n]) < ON { (beside[n], beside[n + 1]) } else { (beside[n + 1], beside[n]) };
@@ -926,12 +929,23 @@ pub impl App {
                 let label = l.text("Afstand hart op hart (mm)", "Distance between centres (mm)");
                 let shown = self.element_field_text(e, ElementField::Beside);
                 let input = iced::widget::text_input("150", &shown).on_input(|t| Message::ElementField(ElementField::Beside, t)).on_submit(Message::RunBeside).size(12).padding([3, 6]);
+                let count = l.text("Aantal ernaast", "Number beside it");
+                let times = self.element_field_text(e, ElementField::BesideCount);
+                let number = iced::widget::text_input("1", &times).on_input(|t| Message::ElementField(ElementField::BesideCount, t)).on_submit(Message::RunBeside).size(12).padding([3, 6]);
                 let make = l.text("Evenwijdig ernaast", "Another beside it");
                 rows = rows
                     .push(
                         iced::widget::row![
                             text(label).size(12).color(p.text_secondary).width(iced::Length::FillPortion(2)),
                             iced::widget::container(crate::app::common::view_props::said_field(input, label, &shown)).width(iced::Length::FillPortion(3)),
+                        ]
+                        .spacing(8)
+                        .align_y(iced::Center),
+                    )
+                    .push(
+                        iced::widget::row![
+                            text(count).size(12).color(p.text_secondary).width(iced::Length::FillPortion(2)),
+                            iced::widget::container(crate::app::common::view_props::said_field(number, count, &times)).width(iced::Length::FillPortion(3)),
                         ]
                         .spacing(8)
                         .align_y(iced::Center),

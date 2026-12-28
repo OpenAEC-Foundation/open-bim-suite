@@ -4483,6 +4483,7 @@
     "Drag a grip to move a point. Double click on the curve: a point more. Double click on a grip: that point goes.": "Faites glisser une poignée pour déplacer un point. Double-clic sur la courbe : un point de plus. Double-clic sur une poignée : ce point disparaît.",
     "Crop region": "Zone de cadrage",
     "Crops the view to its frame, or shows all of it again; the frame is kept": "Recadre la vue sur son cadre, ou la montre de nouveau en entier ; le cadre est conservé",
-    "Shows or hides the frame of the crop; drag a grip to move a side": "Affiche ou masque le cadre du recadrage ; faites glisser une poignée pour déplacer un côté"
+    "Shows or hides the frame of the crop; drag a grip to move a side": "Affiche ou masque le cadre du recadrage ; faites glisser une poignée pour déplacer un côté",
+    "Number beside it": "Nombre à côté"
   }
 }

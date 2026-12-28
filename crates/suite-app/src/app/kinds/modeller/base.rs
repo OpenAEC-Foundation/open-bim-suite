@@ -97,6 +97,8 @@ pub struct Modeller {
     pub run_colours: super::pressure::RunColours,
     /// How far beside a run the next one is drawn (metres); none typed yet: the usual.
     pub beside: Option<f64>,
+    /// How many are drawn beside it at once; none typed yet: one.
+    pub beside_count: Option<usize>,
     /// How fast it may flow in a run that is sized by its flow (m/s); none typed yet: the usual.
     pub speed_limit: Option<f64>,
     /// How much it may lose to friction there besides (Pa a metre); none: only the speed counts.

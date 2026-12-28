@@ -510,6 +510,15 @@ fn a_system_has_a_name_and_a_colour_and_a_run_gets_another_beside_it() {
     assert!(app.modeller.model.named_system_of(first).is_some() && app.modeller.model.named_system_of(made).is_none());
     let _ = app.update(Message::Undo);
     assert_eq!(runs(&app).len(), 2, "all of it is one step");
+    // three at once, each as far from the one before it
+    app.select_modelled(first);
+    let _ = app.update(Message::ElementField(F::BesideCount, "3".into()));
+    let _ = app.update(Message::RunBeside);
+    assert_eq!(app.component_counts(), [("IfcPipeSegment", 8), ("IfcPipeFitting", 4)]);
+    let far = |app: &App| match app.modeller.model.get(app.selected_modelled()[0]).unwrap().shape_in_project(&grid) { Shape::Linear(l) => l.start.y, _ => panic!("a run") };
+    assert!((far(&app) - 0.6).abs() < 1e-6, "the farthest is selected: {}", far(&app));
+    let _ = app.update(Message::Undo);
+    assert_eq!(runs(&app).len(), 2, "they are one step as well");
 }
 
 #[test]

@@ -4483,6 +4483,7 @@
     "Drag a grip to move a point. Double click on the curve: a point more. Double click on a grip: that point goes.": "Przeciągnij uchwyt, aby przesunąć punkt. Dwukrotne kliknięcie krzywej: jeden punkt więcej. Dwukrotne kliknięcie uchwytu: ten punkt znika.",
     "Crop region": "Obszar przycięcia",
     "Crops the view to its frame, or shows all of it again; the frame is kept": "Przycina widok do ramki albo znów pokazuje całość; ramka zostaje",
-    "Shows or hides the frame of the crop; drag a grip to move a side": "Pokazuje lub ukrywa ramkę przycięcia; przeciągnij uchwyt, aby przesunąć bok"
+    "Shows or hides the frame of the crop; drag a grip to move a side": "Pokazuje lub ukrywa ramkę przycięcia; przeciągnij uchwyt, aby przesunąć bok",
+    "Number beside it": "Liczba obok"
   }
 }

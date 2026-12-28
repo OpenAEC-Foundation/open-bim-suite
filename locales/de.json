@@ -4483,6 +4483,7 @@
     "Drag a grip to move a point. Double click on the curve: a point more. Double click on a grip: that point goes.": "Einen Griff ziehen, um einen Punkt zu versetzen. Doppelklick auf die Kurve: ein Punkt mehr. Doppelklick auf einen Griff: dieser Punkt entfällt.",
     "Crop region": "Zuschnittrahmen",
     "Crops the view to its frame, or shows all of it again; the frame is kept": "Schneidet die Ansicht auf ihren Rahmen zu oder zeigt wieder alles; der Rahmen bleibt erhalten",
-    "Shows or hides the frame of the crop; drag a grip to move a side": "Zeigt oder verbirgt den Zuschnittrahmen; einen Griff ziehen, um eine Seite zu versetzen"
+    "Shows or hides the frame of the crop; drag a grip to move a side": "Zeigt oder verbirgt den Zuschnittrahmen; einen Griff ziehen, um eine Seite zu versetzen",
+    "Number beside it": "Anzahl daneben"
   }
 }
