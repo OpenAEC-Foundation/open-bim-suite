@@ -4239,6 +4239,7 @@
     "asks for a section with a web": "wymaga profilu ze środnikiem",
     "asks for a round tube": "wymaga rury okrągłej",
     "asks for a hollow section": "wymaga profilu zamkniętego",
-    "End picked: drag an arrow (one way) or the square (freely) · click an arrow: type a distance · G / MV: move · click beside it: let go": "Wybrano koniec: przeciągnij strzałkę (jeden kierunek) lub kwadrat (dowolnie) · kliknij strzałkę: wpisz odległość · G / MV: przesuń · kliknij obok: puść"
+    "End picked: drag an arrow (one way) or the square (freely) · click an arrow: type a distance · G / MV: move · click beside it: let go": "Wybrano koniec: przeciągnij strzałkę (jeden kierunek) lub kwadrat (dowolnie) · kliknij strzałkę: wpisz odległość · G / MV: przesuń · kliknij obok: puść",
+    "Crop region visible": "Obszar przycięcia widoczny"
   }
 }

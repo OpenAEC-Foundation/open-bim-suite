@@ -653,7 +653,7 @@ impl canvas::Program<Message> for ViewMarks {
             }
         }
         // the crop's frame: a dashed box, and a grip in the middle of each side
-        if let Some((lo, hi)) = self.crop.filter(|_| self.crop_frame) {
+        if let Some((lo, hi)) = self.crop_region.filter(|_| self.crop_frame) {
             let corners: Option<Vec<Point>> = [[lo[0], lo[1]], [hi[0], lo[1]], [hi[0], hi[1]], [lo[0], hi[1]]].iter().map(|q| self.px(&screen, *q)).collect();
             if let Some(c) = corners {
                 let boxed = Path::new(|b| {

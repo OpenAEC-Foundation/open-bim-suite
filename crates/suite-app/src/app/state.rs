@@ -336,7 +336,6 @@ pub struct App {
     /// The crop of the view shown stands as a frame in its tab, with a grip on each side to drag.
     pub crop_shown: bool,
     /// The crop a view had when cropping it was switched off: switched on again it has it back.
-    pub crop_kept: std::collections::HashMap<String, ([f64; 2], [f64; 2])>,
     pub levels_3d: bool,
     /// Which parts of the gizmo of a selection show.
     pub gizmo_parts: crate::app::kinds::modeller::gizmo::GizmoParts,
@@ -741,7 +740,6 @@ impl Default for App {
             grid_heads_hidden: true,
             grid_dims: true,
             crop_shown: false,
-            crop_kept: std::collections::HashMap::new(),
             levels_3d: false,
             gizmo_parts: Default::default(),
             front_cut: false,
