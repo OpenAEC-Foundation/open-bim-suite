@@ -45,8 +45,10 @@ A lower level is made from a higher one where that can be done:
   of it; so is the run of a stair that turns.
 - The data at a level is the data of the level above, less what that level adds.
 
-Where it cannot be made (the simple shape of a detailed object, a symbol for a fixture), it is
-to be drawn by hand and kept with the item. That is not built yet.
+Where it cannot be made, it is drawn by hand and kept with the item. An object type names the 2D
+component a floor plan draws it by; the suite has signs of its own for a toilet, a basin, a shower, a
+bath and a sink (`crates/bim-library/src/signs.rs`). A simple shape of a detailed object, for the 3D
+view, is not built yet.
 
 ## Where this comes from
 
