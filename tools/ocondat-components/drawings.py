@@ -12,7 +12,8 @@ points in millimetres, its arcs, and the faces it fills in one tone. Run it afte
   points) are taken, and an insert of another block is followed. Points and texts are left out.
 - Of the hatches those in one tone (SOLID) are taken, by the outline of each of their loops. One
   with a loop within another has a hole, which a filled face of the suite cannot have: it is left
-  out, and so is a hatch in a pattern. `hatches_left_out` counts them.
+  out. A hatch in a pattern is taken as the lines it draws, cut off at its outline and its holes,
+  unless it draws more than HATCH_MOST of them. `hatches_left_out` counts what is not taken.
 - Coordinates are moved so the drawing's lower left corner is at the origin, and rounded to a
   tenth of a millimetre.
 - Only drawings of at most MOST numbers (default 4000) are compiled in, so the catalogue stays
@@ -27,6 +28,8 @@ from pathlib import Path
 CATALOGUE = "crates/bim-library/data/ocondat-components.json"
 OUT = "crates/bim-library/data/ocondat-drawings.json"
 MAKER = "Generic"
+# the most lines a hatch in a pattern may draw
+HATCH_MOST = 300
 
 
 def pairs(path: Path):
@@ -194,6 +197,77 @@ def within(p, outline):
     return inside
 
 
+def pattern_of(tags):
+    """The lines a hatch's pattern is made of: (angle, base point, step to the next, dashes)."""
+    start = next((k for k, (code, _) in enumerate(tags) if code == "78"), None)
+    out = []
+    for code, value in tags[start + 1:] if start is not None else []:
+        if code == "53":
+            out.append([float(value), [0.0, 0.0], [0.0, 0.0], []])
+        elif out and code in ("43", "44"):
+            out[-1][1][int(code) - 43] = float(value)
+        elif out and code in ("45", "46"):
+            out[-1][2][int(code) - 45] = float(value)
+        elif out and code == "49":
+            out[-1][3].append(float(value))
+        elif code in ("98", "47"):
+            break
+    return out
+
+
+def strokes_of(tags):
+    """What a hatch in a pattern draws, as lines of two points; none for one that cannot be read or
+    draws too many."""
+    loops = [loop for loop in loops_of(tags) if len(loop) > 2]
+    out = []
+    for turn, base, step, dashes in pattern_of(tags) if loops else []:
+        d = (math.cos(math.radians(turn)), math.sin(math.radians(turn)))
+        n = (-d[1], d[0])
+        apart = step[0] * n[0] + step[1] * n[1]
+        if abs(apart) < 1e-6:
+            return []
+        ways = [((p[0] - base[0]) * n[0] + (p[1] - base[1]) * n[1]) / apart for loop in loops for p in loop]
+        first_line, last_line = math.ceil(min(ways)), math.floor(max(ways))
+        if last_line - first_line > HATCH_MOST:
+            return []
+        for k in range(first_line, last_line + 1):
+            o = (base[0] + k * step[0], base[1] + k * step[1])
+            # where the line crosses the outlines: within from the first to the second, and so on
+            cuts = []
+            for loop in loops:
+                for j in range(len(loop)):
+                    (ax, ay), (bx, by) = loop[j - 1], loop[j]
+                    a = (ax - o[0]) * n[0] + (ay - o[1]) * n[1]
+                    b = (bx - o[0]) * n[0] + (by - o[1]) * n[1]
+                    if (a > 0) != (b > 0):
+                        s = a / (a - b)
+                        cuts.append((ax + (bx - ax) * s - o[0]) * d[0] + (ay + (by - ay) * s - o[1]) * d[1])
+            cuts.sort()
+            for lo, hi in zip(cuts[::2], cuts[1::2]):
+                for a, b in dashed(lo, hi, dashes):
+                    if b - a > 0.05:
+                        out.append([(o[0] + d[0] * a, o[1] + d[1] * a), (o[0] + d[0] * b, o[1] + d[1] * b)])
+            if len(out) > HATCH_MOST:
+                return []
+    return out
+
+
+def dashed(lo, hi, dashes):
+    """The drawn parts from lo to hi of a line whose dashes (below 0 a gap) start at 0."""
+    period = sum(abs(v) for v in dashes)
+    if period < 1e-6:
+        return [(lo, hi)]
+    if (hi - lo) / period > HATCH_MOST:
+        return []
+    out, at = [], math.floor(lo / period) * period
+    while at < hi:
+        for v in dashes:
+            if v > 0 and at + v > lo and at < hi:
+                out.append((max(at, lo), min(at + v, hi)))
+            at += abs(v)
+    return out
+
+
 def fills_of(tags):
     """The faces a hatch fills in one tone; none for a pattern or a face with a hole."""
     if next((v for c, v in tags if c == "2"), "") != "SOLID":
@@ -206,9 +280,10 @@ def fills_of(tags):
     return loops
 
 
-def shapes(blocks, items, fills, missed, depth=0):
+def shapes(blocks, items, fills, strokes, missed, depth=0):
     """The runs of points and the arcs of a list of entities, inserts followed. The faces filled
-    in one tone go to `fills`, the hatches that are not to `missed`."""
+    in one tone go to `fills`, the lines of the other hatches to `strokes`, and the hatches that
+    cannot be taken to `missed`."""
     runs, arcs = [], []
     # the older kind of polyline: its points follow it as entities of their own
     older = None
@@ -227,7 +302,9 @@ def shapes(blocks, items, fills, missed, depth=0):
         elif kind == "HATCH":
             faces = fills_of(tags)
             fills.extend(faces)
-            if not faces:
+            drawn = [] if next((v for c, v in tags if c == "2"), "") == "SOLID" else strokes_of(tags)
+            strokes.extend(drawn)
+            if not faces and not drawn:
                 missed.append(kind)
         elif kind == "LINE":
             runs.append([(first(tags, "10"), first(tags, "20")), (first(tags, "11"), first(tags, "21"))])
@@ -266,13 +343,14 @@ def shapes(blocks, items, fills, missed, depth=0):
                 continue
             ox, oy = first(tags, "10"), first(tags, "20")
             sx, sy, turn = first(tags, "41", 1.0), first(tags, "42", 1.0), math.radians(first(tags, "50", 0.0))
-            inner_fills = []
-            inner_runs, inner_arcs = shapes(blocks, blocks[name], inner_fills, missed, depth + 1)
+            inner_fills, inner_strokes = [], []
+            inner_runs, inner_arcs = shapes(blocks, blocks[name], inner_fills, inner_strokes, missed, depth + 1)
             def place(p):
                 x, y = p[0] * sx, p[1] * sy
                 return (ox + x * math.cos(turn) - y * math.sin(turn), oy + x * math.sin(turn) + y * math.cos(turn))
             runs.extend([place(p) for p in run] for run in inner_runs)
             fills.extend([place(p) for p in face] for face in inner_fills)
+            strokes.extend([place(p) for p in line] for line in inner_strokes)
             for cx, cy, r, a, b in inner_arcs:
                 # (an arc keeps its shape under one scale only; a mirrored one swaps its ends)
                 if abs(abs(sx) - abs(sy)) > 1e-9:
@@ -329,8 +407,8 @@ def main() -> None:
         for c in series["components"]:
             path = root / "DXF Library" / "components" / MAKER / series["name"] / c["dxf"]
             blocks, top = blocks_and_inserts(path)
-            fills = []
-            runs, arcs = shapes(blocks, top, fills, missed)
+            fills, strokes = [], []
+            runs, arcs = shapes(blocks, top, fills, strokes, missed)
             if not runs and not arcs:
                 empty.append(c["id"])
                 continue
@@ -344,6 +422,9 @@ def main() -> None:
                 left_out.append(c["id"])
                 continue
             drawing = {"lines": lines, "arcs": rounds} if rounds else {"lines": lines}
+            hatched = [[tidy(v) for p in line for v in (p[0] - x0, p[1] - y0)] for line in strokes]
+            if hatched := [line for line in hatched if line[:2] != line[2:]]:
+                drawing["hatch"] = hatched
             if faces := [face for run in fills if (face := face_of(run, x0, y0))]:
                 drawing["fills"] = faces
             earlier = there.setdefault(json.dumps(drawing), c["id"])
@@ -354,7 +435,7 @@ def main() -> None:
     out = {
         "source": f"Project Ocondat of the OpenAEC Foundation (github.com/OpenAEC-Foundation/project-ocondat), commit {commit}: DXF Library/components/{MAKER}",
         "licence": catalogue["licence"],
-        "units": "millimetres; a line is x, y, x, y, ...; an arc is centre x, centre y, radius, from and to in degrees anticlockwise; a fill is the outline of a face in one tone, x, y, x, y, ...",
+        "units": "millimetres; a line is x, y, x, y, ...; an arc is centre x, centre y, radius, from and to in degrees anticlockwise; a hatch is its lines; a fill is the outline of a face in one tone, x, y, x, y, ...",
         "most": most,
         "left_out": len(left_out),
         "empty": len(empty),

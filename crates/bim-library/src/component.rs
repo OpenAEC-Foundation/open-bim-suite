@@ -26,10 +26,10 @@
 //!
 //! A drawing of the suite places one as a group of lines (`suite_domain::document::component_piece`).
 //!
-//! - The faces it fills in one tone ([`Drawing::fills`]) come from the solid hatches at the source.
+//! - The faces it fills in one tone ([`Drawing::fills`]) come from the solid hatches at the source,
+//!   the lines of its hatches ([`Drawing::hatch`]) from those in a pattern.
 //!
-//! Not yet: the hatches in a pattern, and the filled faces with a hole. There are no texts in
-//! Ocondat's own drawings.
+//! Not yet: the filled faces with a hole. There are no texts in Ocondat's own drawings.
 
 use crate::material::Names;
 use crate::{nlsfb, uuid, Lang};
@@ -50,12 +50,14 @@ pub struct Arc {
     pub to: f64,
 }
 
-/// The drawing of a component: its lines as runs of points, its arcs, and the outlines of the
+/// The drawing of a component: its lines as runs of points, its arcs, the lines of its hatches (the
+/// bed under a tile may lie below its corner), and the outlines of the
 /// faces it fills in one tone (not closed: the last point runs on to the first), in millimetres.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Drawing {
     pub lines: Vec<Vec<[f64; 2]>>,
     pub arcs: Vec<Arc>,
+    pub hatch: Vec<[[f64; 2]; 2]>,
     pub fills: Vec<Vec<[f64; 2]>>,
 }
 
@@ -128,6 +130,8 @@ struct RawDrawing {
     #[serde(default)]
     arcs: Vec<[f64; 5]>,
     #[serde(default)]
+    hatch: Vec<[f64; 4]>,
+    #[serde(default)]
     fills: Vec<Vec<f64>>,
 }
 
@@ -138,6 +142,7 @@ fn drawings() -> &'static Drawings {
         let run = |line: &Vec<f64>| line.chunks_exact(2).map(|p| [p[0], p[1]]).collect();
         let read = |raw: RawDrawing| Drawing {
             lines: raw.lines.iter().map(run).collect(),
+            hatch: raw.hatch.iter().map(|&[x, y, to_x, to_y]| [[x, y], [to_x, to_y]]).collect(),
             fills: raw.fills.iter().map(run).collect(),
             arcs: raw.arcs.iter().map(|&[x, y, radius, from, to]| Arc { centre: [x, y], radius, from, to }).collect(),
         };
@@ -424,12 +429,24 @@ mod tests {
         }
         // what is filled lies within what is drawn, and has a face
         let filled: Vec<(&String, &Drawing)> = drawings().own.iter().filter(|(_, d)| !d.fills.is_empty()).collect();
-        assert_eq!((filled.len(), filled.iter().map(|(_, d)| d.fills.len()).sum::<usize>()), (290, 479));
+        assert_eq!((filled.len(), filled.iter().map(|(_, d)| d.fills.len()).sum::<usize>()), (296, 485));
         for (id, d) in filled {
             let [wide, high] = d.size();
             assert!(d.fills.iter().all(|f| f.len() > 2 && f.first() != f.last()), "{id}");
             assert!(d.fills.iter().flatten().all(|p| (-1.0..=wide + 1.0).contains(&p[0]) && (-1.0..=high + 1.0).contains(&p[1])), "{id}: {wide} {high}");
         }
+        // the lines of a hatch have a length, and lie about what is drawn
+        let hatched: Vec<(&String, &Drawing)> = drawings().own.iter().filter(|(_, d)| !d.hatch.is_empty()).collect();
+        assert_eq!((hatched.len(), hatched.iter().map(|(_, d)| d.hatch.len()).sum::<usize>()), (693, 29_500));
+        for (id, d) in hatched {
+            let [wide, high] = d.size();
+            assert!(d.hatch.iter().all(|l| l[0] != l[1]), "{id}");
+            assert!(d.hatch.iter().flatten().all(|p| (-1.0..=wide + 5.0).contains(&p[0]) && (-70.0..=high + 1.0).contains(&p[1])), "{id}: {wide} {high}");
+        }
+        // a hollow section is hatched in its wall alone
+        let tube = drawing("gen-rhs-k100x50x4").expect("the section");
+        let [wide, high] = tube.size().map(|v| v / 2.0);
+        assert!(!tube.hatch.is_empty() && tube.hatch.iter().all(|l| ((l[0][0] + l[1][0]) / 2.0 - wide).abs() > wide / 2.0 || ((l[0][1] + l[1][1]) / 2.0 - high).abs() > high / 2.0));
         // a concrete anchor M10: its axis and its two flanks, 145 by 10 mm as the catalogue says
         let anchor = drawing("gen-betonanker-m10").expect("the anchor's drawing");
         assert_eq!(anchor.lines, [vec![[0.0, 5.0], [145.0, 5.0]], vec![[35.0, 10.0], [125.0, 10.0], [135.0, 0.0]], vec![[35.0, 0.0], [125.0, 0.0], [135.0, 10.0]]]);

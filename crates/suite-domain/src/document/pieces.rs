@@ -47,8 +47,8 @@ pub struct Laid {
     pub fills: Vec<usize>,
 }
 
-/// The component `id` of the library as it is laid on a drawing: its lines and arcs in metres, its
-/// lower left corner at the origin, and the faces it fills as regions, as one group. None without
+/// The component `id` of the library as it is laid on a drawing: its lines, arcs and hatches in
+/// metres, its lower left corner at the origin, and the faces it fills as regions, as one group. None without
 /// a drawing of it.
 pub fn component_piece(id: &str) -> Option<Piece> {
     let mut piece = component_outline(id)?;
@@ -82,6 +82,7 @@ pub fn component_outline(id: &str) -> Option<Piece> {
         let sweep = arc.sweep();
         put(&arc.points((sweep / 2.0).min(7.5)), if sweep >= 360.0 { ShapeKind::Circle } else { ShapeKind::Arc });
     }
+    piece.lines.extend(drawing.hatch.iter().map(|l| l.map(|q| q.map(|v| v / 1000.0))));
     (!piece.lines.is_empty()).then_some(piece)
 }
 

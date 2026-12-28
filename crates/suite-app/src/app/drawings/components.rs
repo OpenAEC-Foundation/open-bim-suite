@@ -68,15 +68,16 @@ impl App {
 /// The drawing of a component, fitted in its canvas with its proportions kept, y up.
 pub struct ComponentLook {
     pub runs: Vec<Vec<[f64; 2]>>,
-    /// The outlines of the faces it fills.
+    /// The outlines of the faces it fills, and the lines of its hatches.
     pub fills: Vec<Vec<[f64; 2]>>,
+    pub hatch: Vec<Vec<[f64; 2]>>,
     pub size: [f64; 2],
     pub line: Color,
 }
 
 impl ComponentLook {
     pub fn of(drawing: &Drawing, line: Color) -> Self {
-        Self { runs: drawing.runs(12.0), fills: drawing.fills.clone(), size: drawing.size(), line }
+        Self { runs: drawing.runs(12.0), fills: drawing.fills.clone(), hatch: drawing.hatch.iter().map(|l| l.to_vec()).collect(), size: drawing.size(), line }
     }
 
     /// The points of its runs on a canvas of `bounds`: fitted with a margin of 3, centred, y down.
@@ -112,6 +113,9 @@ impl<M> canvas::Program<M> for ComponentLook {
         // (as light as a region on a drawing)
         for face in self.on_canvas(&self.fills, bounds.size()) {
             frame.fill(&along(&face), Color { a: 0.32 * self.line.a, ..self.line });
+        }
+        for line in self.on_canvas(&self.hatch, bounds.size()) {
+            frame.stroke(&along(&line), Stroke::default().with_color(Color { a: 0.6 * self.line.a, ..self.line }).with_width(0.5));
         }
         for run in self.fitted(bounds.size()) {
             let path = along(&run);
