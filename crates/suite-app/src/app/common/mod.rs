@@ -28,6 +28,7 @@ pub mod fields;
 pub mod cloud_points;
 pub(crate) mod later;
 pub(crate) mod precut;
+pub mod shared_house;
 pub mod project_file;
 pub mod schedules;
 pub mod own_schedules;

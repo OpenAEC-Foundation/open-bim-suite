@@ -331,3 +331,38 @@ fn the_sample_shows_the_lines_the_texts_a_dimension_and_the_hatches_of_the_style
     let hatches = format!("Hatches · {}", app.library.hatch_standard().unwrap().name(Lang::En));
     assert!(pane.find("Lines · 1:50").is_ok() && pane.find("Remarks").is_ok() && pane.find("Dimension").is_ok() && pane.find(hatches.as_str()).is_ok());
 }
+
+#[test]
+fn the_house_style_chosen_for_every_tool_starts_a_project_and_is_let_go() {
+    let dir = tempfile::tempdir().unwrap();
+    let (root, office) = (dir.path().join("shared"), dir.path().join("office"));
+    std::fs::create_dir_all(office.join("logos")).unwrap();
+    std::fs::write(office.join("logos/main.png"), include_bytes!("../../../../assets/icons/128x128.png")).unwrap();
+    std::fs::write(office.join("brand.yaml"), "brand:\n  name: \"Example Office\"\ncolors:\n  primary: \"#102030\"\nlogos:\n  main: \"logos/main.png\"\n").unwrap();
+    let mut app = App::default();
+    app.shared_house.root = Some(root.clone());
+    app.new_model("Level 0");
+    app.keep_model_history();
+    assert_eq!(app.house.key, "openaec", "nothing chosen");
+    let shown = |app: &App, word: &str| crate::app::test_ui_of(iced::Size::new(340.0, 4000.0), app.house_pane(app.theme.palette(), Language::English)).find(word).is_ok();
+    assert!(shown(&app, "Choose a folder…") && !shown(&app, "Stop using"));
+    // the folder chosen here is the style of the project, in one step, and the choice of every tool
+    let _ = app.update(Message::House(HouseMessage::Shared(Some(office.clone()))));
+    assert_eq!((app.house.key.as_str(), app.house.company.name.as_str(), app.house.colour("primary")), ("example-office", "Example Office", Some([0x10, 0x20, 0x30])));
+    assert!(app.house.logo.as_deref().is_some_and(|logo| logo.starts_with("data:image/png")));
+    let choice: serde_json::Value = serde_json::from_slice(&std::fs::read(root.join("actief.json")).unwrap()).unwrap();
+    assert_eq!(choice["dir"].as_str().map(std::path::PathBuf::from), Some(office.clone()));
+    let _ = app.update(Message::Undo);
+    assert_eq!(app.house.key, "openaec");
+    // a new project has it as the office's folder says it now
+    std::fs::write(office.join("brand.yaml"), "brand:\n  name: \"Example Office\"\ncolors:\n  primary: \"#405060\"\n").unwrap();
+    let _ = app.update(Message::NewModel("Ground"));
+    assert_eq!((app.house.key.as_str(), app.house.colour("primary")), ("example-office", Some([0x40, 0x50, 0x60])));
+    // let go, the next one starts with the suite's own, and the folder is still there
+    let _ = app.update(Message::House(HouseMessage::LeaveShared));
+    let _ = app.update(Message::NewModel("Ground"));
+    assert!(app.house.key == "openaec" && !root.join("actief.json").exists() && office.join("brand.yaml").is_file());
+    // a folder without a style is refused, and changes nothing
+    let _ = app.update(Message::House(HouseMessage::Shared(Some(root.clone()))));
+    assert!(app.house_view.refused.is_some() && app.house.key == "openaec");
+}

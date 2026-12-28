@@ -171,25 +171,8 @@ fn mm(v: f64) -> String {
     bim_library::millimetres(v / 1000.0, Lang::En)
 }
 
-/// `yaml` of file `path` with the logo it names in it, as a data URI; without one it can take (a
-/// PNG or a JPEG of at most 4 MB) as it is.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn with_logo(yaml: String, path: &std::path::Path) -> String {
-    use base64::{engine::general_purpose::STANDARD, Engine};
-    let logo = bim_library::house::brand_value(&yaml, "logos", "main").and_then(|name| {
-        let kind = match name.rsplit('.').next()?.to_ascii_lowercase().as_str() {
-            "png" => "png",
-            "jpg" | "jpeg" => "jpeg",
-            _ => return None,
-        };
-        let bytes = std::fs::read(path.parent()?.join(&name)).ok().filter(|bytes| bytes.len() <= 4 << 20)?;
-        Some((name, format!("data:image/{kind};base64,{}", STANDARD.encode(bytes))))
-    });
-    match logo {
-        Some((name, uri)) => yaml.replacen(&name, &uri, 1),
-        None => yaml,
-    }
-}
+pub use crate::app::common::shared_house::with_logo;
 
 #[easy_ext::ext(HouseExt)]
 pub impl App {
@@ -210,6 +193,11 @@ pub impl App {
                     },
                     |read| Message::House(HouseMessage::BrandRead(read)),
                 );
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            HouseMessage::OpenShared => {
+                let dialog = crate::app::dialog_titled("brand.yaml");
+                return crate::app::ask(dialog, |dialog| async move { Some(dialog.pick_folder().await?.path().to_path_buf()) }, |folder| Message::House(HouseMessage::Shared(folder)));
             }
             HouseMessage::OpenLogo => {
                 let dialog = crate::app::dialog_titled("Logo").add_filter("PNG, JPEG", &["png", "jpg", "jpeg"]);
@@ -256,7 +244,7 @@ pub impl App {
         let before = self.house.clone();
         let picked = self.selected_modelled();
         // (a style taken whole brings pens and hatches, also where it is the same by itself)
-        let whole = matches!(message, HouseMessage::Style(_) | HouseMessage::FileRead(Some(_)));
+        let whole = matches!(message, HouseMessage::Style(_) | HouseMessage::FileRead(Some(_)) | HouseMessage::Shared(Some(_)));
         self.house_apply(message);
         // what changed in how the style writes dimensions changes on the drawings
         let (was, now) = (&before.dimensions, &self.house.dimensions);
@@ -306,6 +294,7 @@ pub impl App {
                 self.house_styles.retain(|s| s.key != self.house.key);
                 self.house_styles.push(self.whole_house());
                 self.house_view.refused = crate::app::kinds::library::house::keep_styles(&self.house_styles).err();
+                self.shared_house.look(&self.house_styles);
             }
             HouseMessage::Sheet(key) => self.house_view.sheet = Some(key),
             HouseMessage::Typed(field, typed, lang) => {
@@ -327,7 +316,18 @@ pub impl App {
                 self.document.edit_dimension_style(0, |style| take_dimensions(&now, style));
             }
             // (the dialogs are opened in `house_update`)
-            HouseMessage::OpenBrand | HouseMessage::SaveBrand | HouseMessage::OpenLogo | HouseMessage::OpenFile | HouseMessage::SaveFile => {}
+            HouseMessage::Shared(None) => {}
+            HouseMessage::Shared(Some(folder)) => match self.shared_house.choose(&folder, &self.house_styles) {
+                Ok(()) => {
+                    let mut style = self.first_house();
+                    style.hatch_standard = style.hatch_standard.or_else(|| self.house.hatch_standard.clone());
+                    self.take_house(style);
+                    self.house_view = HouseView::default();
+                }
+                Err(why) => self.house_view.refused = Some(why),
+            },
+            HouseMessage::LeaveShared => self.house_view.refused = self.shared_house.leave().err(),
+            HouseMessage::OpenShared | HouseMessage::OpenBrand | HouseMessage::SaveBrand | HouseMessage::OpenLogo | HouseMessage::OpenFile | HouseMessage::SaveFile => {}
             HouseMessage::AddSheet => {
                 if let Some(of) = self.sample_sheet().cloned() {
                     let key = add_sheet(&mut self.house, &of);
@@ -487,7 +487,7 @@ pub impl App {
         if !as_offered {
             fields = fields.push(text(l.text("Dit project wijkt af van de huisstijl.", "This project differs from the house style.")).size(11).color(p.text_muted).wrapping(Wrapping::Word));
             fields = fields.push(row![act(l.text("Terug naar de huisstijl", "Back to the house style"), HouseMessage::Style(style.key.clone())), act(l.text("Bewaren voor alle projecten", "Keep for all projects"), HouseMessage::Keep)].spacing(4).wrap());
-        } else if crate::app::kinds::library::house::first_style(self.house_styles.clone()).key != style.key {
+        } else if self.shared_house.style.is_none() && self.first_house().key != style.key {
             fields = fields.push(act(l.text("Voor elk nieuw project gebruiken", "Use for every new project"), HouseMessage::Keep));
         }
         let c = &style.company;
@@ -578,6 +578,22 @@ pub impl App {
         fields = fields.push(row![act(l.text("Overnemen uit bestand", "Take from a file"), HouseMessage::OpenBrand), act(l.text("Bewaren als bestand", "Save as a file"), HouseMessage::SaveBrand), Space::new().width(Fill)].spacing(4));
         if let Some(did) = &view.brand {
             fields = fields.push(text(format!("brand.yaml: {did}")).size(11).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph));
+        }
+        // the choice every OpenAEC tool on this computer follows
+        if self.shared_house.root.is_some() {
+            fields = fields.push(caption(l.text("Huisstijl van alle OpenAEC-programma's", "House style of all OpenAEC programs")));
+            let mut acts = row![act(l.text("Map kiezen…", "Choose a folder…"), HouseMessage::OpenShared)].spacing(4);
+            let now = match &self.shared_house.style {
+                Some((_, shared)) => {
+                    if shared.key != style.key {
+                        acts = acts.push(act(l.text("In dit project gebruiken", "Use in this project"), HouseMessage::Style(shared.key.clone())));
+                    }
+                    acts = acts.push(act(l.text("Niet meer gebruiken", "Stop using"), HouseMessage::LeaveShared));
+                    format!("{}: {}", l.text("Nieuwe projecten beginnen met", "New projects start with"), shared.company.name)
+                }
+                None => l.text("Geen gekozen. Kies de map met brand.yaml van het bedrijf.", "None chosen. Choose the company's folder with its brand.yaml.").to_string(),
+            };
+            fields = fields.push(text(now).size(11).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph)).push(acts.wrap());
         }
         let refused = view.refused.as_ref().map(|why| text(format!("{} ({why})", l.text("Niet overgenomen.", "Not taken."))).size(11).color(p.accent).wrapping(Wrapping::Word));
         let sample: Element<'_, Message> = match self.sample_sheet() {

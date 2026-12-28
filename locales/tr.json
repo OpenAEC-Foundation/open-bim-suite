@@ -4379,6 +4379,12 @@
     "Flexible": "Esnek",
     "Laid": "Döşeme",
     "Provisional": "Geçici",
-    "Shows the slab at a face of the section box square on in a tab of its own. The box is its crop: drag its faces. The face and the depth are with the details of the point cloud.": "Kesit kutusunun bir yüzündeki dilimi kendi sekmesinde dik açıdan gösterir. Kutu, kırpma alanıdır: yüzlerini sürükleyin. Yüz ve derinlik nokta bulutunun ayrıntılarındadır."
+    "Shows the slab at a face of the section box square on in a tab of its own. The box is its crop: drag its faces. The face and the depth are with the details of the point cloud.": "Kesit kutusunun bir yüzündeki dilimi kendi sekmesinde dik açıdan gösterir. Kutu, kırpma alanıdır: yüzlerini sürükleyin. Yüz ve derinlik nokta bulutunun ayrıntılarındadır.",
+    "House style of all OpenAEC programs": "Tüm OpenAEC programlarının kurumsal stili",
+    "Choose a folder…": "Klasör seç…",
+    "Use in this project": "Bu projede kullan",
+    "Stop using": "Kullanmayı bırak",
+    "New projects start with": "Yeni projeler şununla başlar",
+    "None chosen. Choose the company's folder with its brand.yaml.": "Seçilmedi. Şirketin brand.yaml dosyasının bulunduğu klasörü seçin."
   }
 }

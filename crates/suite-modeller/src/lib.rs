@@ -362,7 +362,8 @@ pub impl App {
         self.modeller = Modeller { shown: Some(empty.id), ..self.modeller.anew() };
         // the style kept on this machine, not that of the project that was open; its pens and
         // hatches too, unless they were set here before there was a project
-        let first = crate::app::kinds::library::house::first_style(self.house_styles.clone());
+        self.shared_house.look(&self.house_styles);
+        let first = self.first_house();
         match fresh {
             true => self.take_house(first),
             false => self.house = first.apart().0,

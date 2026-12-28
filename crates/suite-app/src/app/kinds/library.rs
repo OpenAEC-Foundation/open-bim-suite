@@ -1399,6 +1399,12 @@ pub enum HouseMessage {
     OpenBrand,
     /// The text of the picked file, or why it could not be read; none: nothing was picked.
     BrandRead(Option<Result<String, String>>),
+    /// Pick the folder with a `brand.yaml` every OpenAEC tool on this computer has its style from.
+    OpenShared,
+    /// The folder picked, for this project too; none: nothing was picked.
+    Shared(Option<std::path::PathBuf>),
+    /// No OpenAEC tool has an office's style any more; the project keeps what it has.
+    LeaveShared,
     /// Save the house style's name, colours and typefaces as a `brand.yaml`.
     SaveBrand,
     /// The name of the file it was saved as, or why not; none: nothing was picked.
