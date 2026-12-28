@@ -51,7 +51,7 @@ pub enum Message {
     /// The places of all models side by side in the right pane, open or closed; and that as text on
     /// the clipboard (see [`super::placement_report`]).
     Report(bool),
-    CopyReport,
+    CopyReport(Language),
     /// The map of a model (by its id) came, as RGBA rows, or why not.
     Map(u64, Result<Arc<Vec<u8>>, String>),
 }
@@ -707,9 +707,9 @@ impl App {
             self.placement_report = open;
             return Task::none();
         }
-        if let Message::CopyReport = message {
+        if let Message::CopyReport(l) = message {
             let all: Vec<_> = self.placements().into_iter().map(|(_, lies)| lies).collect();
-            return iced::clipboard::write(super::placement_report::as_text(&all, self.collab.language));
+            return iced::clipboard::write(super::placement_report::as_text(&all, l));
         }
         if let Message::Remove(i) = message {
             if let Err(why) = self.remove_session_model(i) {
@@ -760,7 +760,7 @@ impl App {
         }
         let Some(entry) = self.picked_model.and_then(|i| self.models.get_mut(i)) else { return };
         match message {
-            Message::Metadata(..) | Message::Map(..) | Message::Base(..) | Message::ProjectBase(..) | Message::Remove(..) | Message::Report(..) | Message::CopyReport => {}
+            Message::Metadata(..) | Message::Map(..) | Message::Base(..) | Message::ProjectBase(..) | Message::Remove(..) | Message::Report(..) | Message::CopyReport(..) => {}
             Message::Turn(typed) => entry.placed.typed_turn = Some(typed),
             Message::Label(which, typed) => entry.placed.typed_label[which.min(2)] = Some(typed),
             Message::Labelled(which) => {

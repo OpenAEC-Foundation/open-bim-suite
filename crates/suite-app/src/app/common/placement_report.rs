@@ -293,7 +293,7 @@ impl App {
         let press = |label: &str, message: Message| w::button(look, label, w::ButtonKind::Secondary, w::Density::Compact, None, Some(AppMessage::Origin(message)));
         let mut buttons = row![press(if open { l.text("Vergelijking sluiten", "Close the comparison") } else { l.text("Plaatsingen vergelijken", "Compare the placements") }, Message::Report(!open))].spacing(4);
         if open {
-            buttons = buttons.push(press(l.text("Als tabel kopiëren", "Copy as a table"), Message::CopyReport));
+            buttons = buttons.push(press(l.text("Als tabel kopiëren", "Copy as a table"), Message::CopyReport(l)));
         }
         rows = rows.push(buttons.wrap());
         if open {

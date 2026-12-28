@@ -591,7 +591,7 @@ fn a_coordinate_base_places_each_model_by_its_internal_origin_site_or_map_point(
     assert!(shows(&app, "Compare the placements") && !shows(&app, "Placed by"));
     let _ = app.update(Message::Origin(origin::Message::Report(true)));
     assert!(shows(&app, "Placed by") && shows(&app, "structure.rvt: 110; 205; 0 ≠") && shows(&app, "architect.rvt: 100; 200; 0"));
-    let _ = app.update(Message::Origin(origin::Message::CopyReport));
+    let _ = app.update(Message::Origin(origin::Message::CopyReport(Language::English)));
     // a file without a map conversion says so
     let mut bare = App::default();
     bare.set_model(named_square("architect", 7, 0.0));
