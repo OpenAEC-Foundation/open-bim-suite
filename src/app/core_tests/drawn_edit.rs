@@ -277,7 +277,7 @@ pub mod tests {
         find(&mut app, FindEvent::Open);
         find(&mut app, FindEvent::Text("wall".into()));
         assert_eq!(app.texts_found(), 1);
-        let mut card = crate::app::test_ui(app.find_text_card(app.theme.palette(), Language::English).expect("open"));
+        let mut card = crate::app::tests::test_ui_of(iced::Size::new(600.0, 400.0), app.find_text_card(app.theme.palette(), Language::English).expect("open"));
         assert!(card.find("1 found").is_ok());
         drop(card);
         find(&mut app, FindEvent::By("Floor".into()));
