@@ -40,6 +40,51 @@ fn own(model: &Model, layer: usize, first: u32, count: u32) -> impl Iterator<Ite
     indices.get(first as usize..(first + count) as usize).unwrap_or_default().chunks_exact(3).filter(move |t| !model.project.bar_at(layer, t[0]))
 }
 
+/// The ways the elements `ids` lie, read from the faces of their triangles: the way most of their
+/// area faces, the way most of it faces square to that, and the way square to both. Those of a
+/// member (`true`) lie any way; those of an object stand upright. A member that is round, or of
+/// which much faces other ways, has none, and neither has an element that faces one way only.
+pub fn ways(model: &Model, ids: &HashMap<u64, bool>) -> HashMap<u64, Ways> {
+    // per element the area that faces each way, a way and its opposite being one
+    let mut faces: HashMap<u64, HashMap<[i32; 3], (DVec3, f64)>> = HashMap::new();
+    for (l, layer) in model.layers.iter().enumerate() {
+        let at = |v: u32| layer.positions.get(3 * v as usize..3 * v as usize + 3).map(|p| Vec3::from_slice(p).as_dvec3());
+        for &(id, first, count) in &layer.elements {
+            if !ids.contains_key(&id) {
+                continue;
+            }
+            let faces = faces.entry(id).or_default();
+            for t in own(model, l, first, count) {
+                let (Some(a), Some(b), Some(c)) = (at(t[0]), at(t[1]), at(t[2])) else { continue };
+                let twice = (b - a).cross(c - a);
+                let Some(mut way) = twice.try_normalize() else { continue };
+                if way.z < -1e-3 || (way.z < 1e-3 && (way.x < -1e-3 || (way.x < 1e-3 && way.y < 0.0))) {
+                    way = -way;
+                }
+                let face = faces.entry((way * 200.0).round().as_ivec3().to_array()).or_insert((DVec3::ZERO, 0.0));
+                face.0 += way * twice.length();
+                face.1 += twice.length();
+            }
+        }
+    }
+    let largest = |faces: &[(DVec3, f64)], square_to: Option<DVec3>| {
+        faces.iter().filter(|f| square_to.is_none_or(|w| f.0.dot(w).abs() < 0.05)).max_by(|a, b| a.1.total_cmp(&b.1)).map(|f| f.0)
+    };
+    faces
+        .into_iter()
+        .filter_map(|(id, faces)| {
+            let faces: Vec<(DVec3, f64)> = faces.into_values().filter_map(|(sum, area)| Some((sum.try_normalize()?, area))).collect();
+            let member = ids[&id];
+            let first = if member { largest(&faces, None)? } else { DVec3::Z };
+            let across = largest(&faces, Some(first))?;
+            let second = (across - first * across.dot(first)).try_normalize()?;
+            let ways = [first, second, first.cross(second)];
+            let (all, along) = faces.iter().fold((0.0, 0.0), |(all, along), (way, area)| (all + area, along + if ways.iter().any(|w| w.dot(*way).abs() > 0.995) { *area } else { 0.0 }));
+            (!member || along > 0.6 * all).then_some((id, ways))
+        })
+        .collect()
+}
+
 /// `model` with every element of `boxes` as its outline. An element with fewer vertices than its
 /// outline has corners, or one that is flat, stays as it is. The layers without one are shared.
 pub fn outlined(model: &Model, boxes: &HashMap<u64, Outline>) -> Model {
@@ -188,6 +233,25 @@ mod tests {
         let p = |v: u32| Vec3::from_slice(&l.positions[3 * v as usize..3 * v as usize + 3]);
         let volume: f32 = l.indices[start as usize..start as usize + 36].chunks_exact(3).map(|t| p(t[0]).dot(p(t[1]).cross(p(t[2])))).sum::<f32>() / 6.0;
         assert!((volume - 0.06).abs() < 1e-4, "{volume}");
+    }
+
+    #[test]
+    fn the_way_a_member_lies_is_read_from_its_faces() {
+        let mut layer = Layer { name: "IfcColumn".into(), ..Layer::default() };
+        // an angle turned by 30 degrees, and a tube of sixteen sides
+        let turn = glam::Vec2::from_angle(30f32.to_radians());
+        let angle = [[0.0, 0.0], [0.2, 0.0], [0.2, 0.05], [0.05, 0.05], [0.05, 0.1], [0.0, 0.1]].map(|p: [f32; 2]| turn.rotate(p.into()).to_array());
+        prism(&mut layer, 1, &angle);
+        let tube: Vec<[f32; 2]> = (0..16).map(|k| (glam::Vec2::from_angle(std::f32::consts::TAU * k as f32 / 16.0) * 0.1 + 2.0).to_array()).collect();
+        prism(&mut layer, 2, &tube);
+        layer.normals = vec![0.0; layer.positions.len()];
+        let model = Model::new("a.ifc".into(), "IFC", vec![layer]);
+        let found = ways(&model, &HashMap::from([(1, true), (2, true)]));
+        assert!(!found.contains_key(&2), "what is round stays round");
+        let boxed = outlined(&model, &HashMap::from([(1, Outline::Box(found[&1]))]));
+        let cut = cut_at(&boxed, Shown::all(), 1.0);
+        let loops: Vec<Vec<[f64; 2]>> = cut.fills.iter().filter(|f| f.element == Some(1)).flat_map(|f| &f.loops).map(|l| l.iter().map(|p| p.map(f64::from)).collect()).collect();
+        assert!((crate::caps::filled_area(&loops) - 0.02).abs() < 1e-4, "the box lies as the angle does");
     }
 
     #[test]

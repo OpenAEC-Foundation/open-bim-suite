@@ -1,5 +1,4 @@
-//! What a view at LOD 200 draws of the modelled beams, objects and systems: a box each, or a band
-//! (see `crate::drawing::outlined`). The model with the boxes in it is kept, for the views that show
+//! What a view at LOD 200 draws of the beams, objects and systems: a box each, or a band (see `crate::drawing::outlined`). The model with the boxes in it is kept, for the views that show
 //! the same elements so.
 
 use crate::app::App;
@@ -10,6 +9,17 @@ use bim_core::{LinearKind, ProfileDef, Shape};
 use glam::{DVec3, Vec3};
 use std::collections::HashMap;
 use std::sync::Arc;
+
+/// Whether an element of class `class` that was not modelled here is a box at LOD 200, and whether
+/// it is a member, that lies any way (an object stands upright). A door and a window are none: a
+/// plan shows them by their leaves.
+fn boxed(class: &str) -> Option<bool> {
+    match class {
+        "IfcBeam" | "IfcColumn" | "IfcMember" => Some(true),
+        "IfcFurniture" | "IfcFurnishingElement" | "IfcSystemFurnitureElement" | "IfcSanitaryTerminal" | "IfcUnitaryEquipment" | "IfcBoiler" | "IfcPump" | "IfcFan" | "IfcTank" => Some(false),
+        _ => None,
+    }
+}
 
 /// A model with boxes in it: of which model, which elements, and itself.
 pub type Kept = Option<(u64, Vec<u64>, Arc<Model>)>;
@@ -22,16 +32,21 @@ impl App {
         if whole != Whole::Plain && !looks.is_some_and(|l| l.values().any(|l| l.whole == Some(Whole::Plain))) {
             return model;
         }
-        let Some(shown) = self.modeller.shown else { return model };
+        let shown = self.modeller.shown;
         let mut boxes = HashMap::new();
         // the systems among them, whose bands are made once it is known they are needed
         let mut systems = Vec::new();
-        for &(id, _, _) in model.layers.iter().flat_map(|l| &l.elements) {
+        // and the elements of an opened file, whose ways are read from their faces
+        let mut read: HashMap<u64, bool> = HashMap::new();
+        for (class, id) in model.layers.iter().flat_map(|l| l.elements.iter().map(|e| (&*l.name, e.0))) {
             if boxes.contains_key(&id) || !at_200(id) || systems.last().is_some_and(|s: &(u64, _, _)| s.0 == id) {
                 continue;
             }
             let key = model.element_key(id);
-            if self.models.get(key.model as usize).is_none_or(|entry| entry.model.id != shown) {
+            if self.models.get(key.model as usize).is_none_or(|entry| Some(entry.model.id) != shown) {
+                if let Some(member) = boxed(class) {
+                    read.insert(id, member);
+                }
                 continue;
             }
             let Some(element) = self.modeller.model.get(bim_core::ElementId(key.source)) else { continue };
@@ -54,15 +69,16 @@ impl App {
             };
             boxes.insert(id, ways);
         }
-        if boxes.is_empty() && systems.is_empty() {
+        if boxes.is_empty() && systems.is_empty() && read.is_empty() {
             return model;
         }
-        let mut ids: Vec<u64> = boxes.keys().copied().chain(systems.iter().map(|s| s.0)).collect();
+        let mut ids: Vec<u64> = boxes.keys().copied().chain(systems.iter().map(|s| s.0)).chain(read.keys().copied()).collect();
         ids.sort_unstable();
         ids.dedup();
         if let Some((_, _, kept)) = self.outlined_model.as_ref().filter(|(of, held, _)| *of == model.id && *held == ids) {
             return kept.clone();
         }
+        boxes.extend(crate::drawing::outlined::ways(&model, &read).into_iter().map(|(id, ways)| (id, Outline::Box(ways))));
         for (id, source, shift) in systems {
             if let std::collections::hash_map::Entry::Vacant(entry) = boxes.entry(id) {
                 if let Some(band) = self.band_of(source, shift) {

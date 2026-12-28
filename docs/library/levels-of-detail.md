@@ -89,8 +89,8 @@ element are its parts and show from 350.
 
 ## Not yet
 
-- A member or an object of an opened IFC file at 200: the way it lies is not known, so it is drawn
-  as it is.
+- A door, a window or a wall of an opened IFC file at 200 is drawn as it is. A beam, a column and an
+  appliance or a piece of furniture are boxes; the way they lie is read from their faces.
 - A hollow round profile at 200 is drawn with its hollow.
 - Views per level drawn by hand (3D, plan, section, elevation).
 - How the kernel shows a wall at a level (issue 302, with Quint).
