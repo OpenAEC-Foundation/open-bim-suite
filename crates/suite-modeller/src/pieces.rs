@@ -3,7 +3,8 @@
 //! A service type of the library says the length it is sold in. A run is cut to length between its
 //! fittings ([`bim_core::Model::cut_length`]) and is so many whole lengths and a rest. Both are
 //! among its properties, in the pane and in the cutting list, which has one row for all pieces of
-//! one type, size and length.
+//! one type, size and length. A run without a type has its length only: nothing says what it is
+//! sold in.
 //!
 //! A hose and a run that is not worked out yet have none: their type tells of stiff pieces. What a
 //! piece goes into the socket of a fitting is not counted, and rests are not put together from one
@@ -50,12 +51,12 @@ impl Pieces {
 
 #[easy_ext::ext(PiecesExt)]
 pub impl App {
-    /// How run `e` of a building service is cut; none for one without a type of the library.
+    /// How run `e` of a building service is cut; none for one that is not cut to length.
     fn pieces_of(&self, e: &Element) -> Option<Pieces> {
         if !e.linear_kind().is_some_and(LinearKind::is_service) || e.laid_as() != Laid::Rigid {
             return None;
         }
-        let sold = self.library.service_type(e.service_type.as_deref()?)?.length;
+        let sold = e.service_type.as_deref().and_then(|id| self.library.service_type(id)).and_then(|t| t.length);
         self.modeller.model.cut_length(e.id).filter(|long| *long > Pieces::NOTHING).map(|long| Pieces::of(long, sold))
     }
 

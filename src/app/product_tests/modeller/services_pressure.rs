@@ -265,6 +265,14 @@ fn the_pieces_a_run_is_cut_of_follow_its_fittings_and_its_type() {
     assert_eq!(app.schedules.len(), before + 1);
     let _ = app.update(Message::Undo);
     assert_eq!(app.schedules.len(), before, "one step");
+    // one without a type is cut as well: only what it is sold in is not known
+    let mut plain = app.modeller.model.get(n.branch).unwrap().clone();
+    plain.service_type = None;
+    app.modeller.model.replace(plain).unwrap();
+    app.show_modelled();
+    assert_eq!((metres(&app, n.branch, "Cut length"), told(&app, n.branch, "Run type"), told(&app, n.branch, "Whole lengths")), (long, None, None));
+    let _ = app.update(Message::CuttingList);
+    assert!(app.schedules.last().unwrap().rows.iter().any(|r| r.cells.contains(&said)));
     // one drawn for the time being is not cut yet
     let mut later = app.modeller.model.get(n.branch).unwrap().clone();
     later.laid = bim_core::Laid::Provisional;
