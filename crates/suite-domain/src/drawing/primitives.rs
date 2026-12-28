@@ -20,6 +20,8 @@ const ARROW: f64 = 0.005;
 const CHARACTER: f64 = 0.8;
 /// The radius of a grid's bubble on paper (metres), and how many lines draw it round.
 const BUBBLE: f64 = 0.004;
+/// The width of the lines a region is hatched with (millimetres).
+const HATCH_WIDTH: f64 = 0.13;
 const BUBBLE_SIDES: usize = 24;
 
 /// What a line or text is, and so how it is drawn and which CAD layer it goes on.
@@ -696,12 +698,18 @@ impl Drawing2d {
     }
 
     /// The regions and the masks drawn on a view, under the lines drawn on it: a region in the
-    /// grey its ink gives, a mask over what the view drew since line `from`.
-    fn view_regions(&mut self, doc: &Document, view: &str, to: &dyn Fn([f64; 2]) -> [f64; 2], from: usize) {
+    /// grey its ink gives or in its hatch at 1 : `scale`, a mask over what the view drew since line
+    /// `from`.
+    fn view_regions(&mut self, doc: &Document, view: &str, scale: f64, to: &dyn Fn([f64; 2]) -> [f64; 2], from: usize) {
         use crate::document::ShapeKind;
         for shape in doc.view_shapes(view).iter().filter(|s| s.kind.fills()) {
             let Some(lines) = doc.view_lines(view).get(shape.run()).filter(|l| l.len() > 2) else { continue };
             let points: Vec<[f64; 2]> = lines.iter().map(|l| to(l[0])).collect();
+            if let ShapeKind::Hatched(hatch) = shape.kind {
+                let outline: Vec<[f64; 2]> = lines.iter().map(|l| l[0]).collect();
+                self.lines.extend(super::region_hatch::lines(&outline, hatch, scale).into_iter().map(|[a, b]| Line2d { width: HATCH_WIDTH, ..Line2d::new(Pen::Detail, to(a), to(b)) }));
+                continue;
+            }
             if shape.kind == ShapeKind::Region {
                 self.polygons.push(Polygon2d { points, color: [174; 3] });
                 continue;
@@ -1019,7 +1027,7 @@ pub fn view_drawing_with(doc: &Document, path: &str, cut: &Cut, rules: &Rules, d
     d.images.extend(doc.view_images(path).iter().filter_map(|i| i.placed(crop, |q| q)));
     d.view_fills(doc, path, &|q| q);
     d.view(Some(cut), crop, (dimensions, &notes, doc.marks_crop(path)), doc, &|q| q, scale, scale, rules);
-    d.view_regions(doc, path, &|q| q, 0);
+    d.view_regions(doc, path, scale, &|q| q, 0);
     d.view_details(doc, path, &|q| q);
     if !crate::signs::has_look(doc, path) {
         d.datums(datums, &rules.grid, &|z| doc.level_label(z));
@@ -1071,7 +1079,7 @@ pub fn sheet_drawing_with_style(doc: &Document, style: &bim_library::house::Hous
         d.view_fills(doc, &v.plan, &to);
         d.view(c.as_deref().filter(|_| drawn), crop, (dimensions, &notes, doc.marks_crop(&v.plan)), doc, &to, 1.0, v.scale, &rules);
         // the lines drawn on the view that are no model, and those the model draws by itself
-        d.view_regions(doc, &v.plan, &to, first_line);
+        d.view_regions(doc, &v.plan, v.scale, &to, first_line);
         d.view_details(doc, &v.plan, &to);
         // its grid lines and levels, as its own tab shows them
         let own = datums(&v.plan);

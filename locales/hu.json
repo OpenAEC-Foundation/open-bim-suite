@@ -4458,6 +4458,13 @@
     "Ramp with landings: click the next turn · Enter or click the last point again: make it": "Rámpa pihenőkkel: kattintson a következő törésre · Enter vagy ismét az utolsó pontra: elkészítés",
     "Wall sweep: click on the side of a wall · Esc: stop": "Falprofil: kattintson egy fal oldalára · Esc: leállítás",
     "Wall reveal: click on the side of a wall · Esc: stop": "Falhorony: kattintson egy fal oldalára · Esc: leállítás",
-    "steeper than 1:12": "meredekebb, mint 1:12"
+    "steeper than 1:12": "meredekebb, mint 1:12",
+    "Crossed lines": "Keresztezett vonalak",
+    "Diagonal lines": "Átlós vonalak",
+    "Diagonal lines, wide": "Átlós vonalak, ritka",
+    "Fill": "Kitöltés",
+    "Horizontal lines": "Vízszintes vonalak",
+    "Shade": "Árnyalat",
+    "Vertical lines": "Függőleges vonalak"
   }
 }

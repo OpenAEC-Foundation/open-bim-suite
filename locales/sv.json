@@ -4458,6 +4458,13 @@
     "Ramp with landings: click the next turn · Enter or click the last point again: make it": "Ramp med vilplan: klicka på nästa sväng · Enter eller klicka på sista punkten igen: skapa",
     "Wall sweep: click on the side of a wall · Esc: stop": "Väggprofil: klicka på sidan av en vägg · Esc: stoppa",
     "Wall reveal: click on the side of a wall · Esc: stop": "Väggspår: klicka på sidan av en vägg · Esc: stoppa",
-    "steeper than 1:12": "brantare än 1:12"
+    "steeper than 1:12": "brantare än 1:12",
+    "Crossed lines": "Korsade linjer",
+    "Diagonal lines": "Diagonala linjer",
+    "Diagonal lines, wide": "Diagonala linjer, glesa",
+    "Fill": "Fyllning",
+    "Horizontal lines": "Horisontella linjer",
+    "Shade": "Ton",
+    "Vertical lines": "Vertikala linjer"
   }
 }

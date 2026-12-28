@@ -419,7 +419,7 @@ impl App {
                             ShapeKind::Arc => DrawKind::Arc.label(l),
                             ShapeKind::Ellipse => DrawKind::Ellipse.label(l),
                             ShapeKind::Spline => DrawKind::Spline.label(l),
-                            ShapeKind::Region => DrawKind::Region.label(l),
+                            ShapeKind::Region | ShapeKind::Hatched(_) => DrawKind::Region.label(l),
                             ShapeKind::Mask => DrawKind::Mask.label(l),
                             ShapeKind::Group => l.text("Groep", "Group"),
                         };
@@ -434,6 +434,10 @@ impl App {
                                 rows = rows.push(text(format!("{}  {:.2} mm",l.text("Straal","Radius"),c.radius*1000.)).size(12));
                                 rows = rows.push(text(format!("{}  {:.2}, {:.2} mm",l.text("Middelpunt","Center"),c.center[0]*1000.,c.center[1]*1000.)).size(12));
                             }
+                        }
+                        if kind.region() {
+                            let fills: Vec<RegionFill> = std::iter::once(ShapeKind::Region).chain(crate::document::Hatch::ALL.map(ShapeKind::Hatched)).map(|kind| RegionFill(kind, l)).collect();
+                            rows = rows.push(openaec_ui::design::widgets::select_row(p.look, l.text("Vulling", "Fill"), fills, Some(RegionFill(kind, l)), |fill| Message::ClipEdit(crate::app::drawings::clip_edit::ClipEdit::Fill(fill.0))));
                         }
                         let remove = if kind == ShapeKind::Group { l.text("Groep verwijderen", "Remove group") } else { l.text("Vorm verwijderen", "Remove shape") };
                         rows = rows.push(tool(remove, false, Message::RemoveMark));
@@ -460,5 +464,24 @@ impl App {
             }
         }
         Some(container(rows).padding([2, 8]).into())
+    }
+}
+
+/// How a region can be filled, by its name.
+#[derive(Clone, PartialEq)]
+struct RegionFill(crate::document::ShapeKind, Language);
+
+impl std::fmt::Display for RegionFill {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        use crate::document::{Hatch, ShapeKind::Hatched};
+        let l = self.1;
+        f.write_str(match self.0 {
+            Hatched(Hatch::Diagonal) => l.text("Schuine lijnen", "Diagonal lines"),
+            Hatched(Hatch::Wide) => l.text("Schuine lijnen, wijd", "Diagonal lines, wide"),
+            Hatched(Hatch::Crossed) => l.text("Gekruiste lijnen", "Crossed lines"),
+            Hatched(Hatch::Horizontal) => l.text("Horizontale lijnen", "Horizontal lines"),
+            Hatched(Hatch::Vertical) => l.text("Verticale lijnen", "Vertical lines"),
+            _ => l.text("Tint", "Shade"),
+        })
     }
 }

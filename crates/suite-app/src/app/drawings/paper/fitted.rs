@@ -285,7 +285,7 @@ impl PaperDrawing {
         for (i, placed) in self.placed.iter().enumerate().take(self.sheet.views.len()) {
             let ink = if self.is_picked(SheetPick::View(i)) { PICKED } else { ink };
             let to = |q: [f64; 2]| Some(fit.point(self.to_paper(i, q)));
-            crate::app::marks::draw_shape_fills(pen, &placed.lines, &placed.shapes, ink, paper, &to);
+            crate::app::marks::draw_shape_fills(pen, &placed.lines, &placed.shapes, self.sheet.views[i].scale, ink, paper, &to);
             crate::app::marks::draw_detail_lines(pen, &placed.lines, &placed.shapes, &placed.pens, placed.marks_crop, ink, &to, (fit.scale / 1000.0) as f32);
         }
     }

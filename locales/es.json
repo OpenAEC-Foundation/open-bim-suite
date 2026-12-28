@@ -4458,6 +4458,13 @@
     "Ramp with landings: click the next turn · Enter or click the last point again: make it": "Rampa con descansillos: haga clic en el giro siguiente · Intro o clic de nuevo en el último punto: crearla",
     "Wall sweep: click on the side of a wall · Esc: stop": "Perfil de muro: haga clic en el lado de un muro · Esc: parar",
     "Wall reveal: click on the side of a wall · Esc: stop": "Ranura de muro: haga clic en el lado de un muro · Esc: parar",
-    "steeper than 1:12": "más empinada que 1:12"
+    "steeper than 1:12": "más empinada que 1:12",
+    "Crossed lines": "Líneas cruzadas",
+    "Diagonal lines": "Líneas diagonales",
+    "Diagonal lines, wide": "Líneas diagonales, separadas",
+    "Fill": "Relleno",
+    "Horizontal lines": "Líneas horizontales",
+    "Shade": "Tono",
+    "Vertical lines": "Líneas verticales"
   }
 }

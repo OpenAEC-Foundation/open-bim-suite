@@ -441,7 +441,7 @@ impl canvas::Program<Message> for ViewMarks {
         let mut frame = Frame::new(renderer, bounds.size());
         // the regions and masks drawn on the view, under all its marks: a mask in the colour of
         // what the view stands on, so what lies under it no longer shows; a region in its ink
-        draw_shape_fills(&mut frame, &self.lines, &self.shapes, ink, if self.on_paper { Color::WHITE } else { p.viewport }, &|q| self.px(&screen, q));
+        draw_shape_fills(&mut frame, &self.lines, &self.shapes, self.scale, ink, if self.on_paper { Color::WHITE } else { p.viewport }, &|q| self.px(&screen, q));
         // the sections drawn on the plan
         for ((name, from, to), k) in self.sections.iter().zip(&self.section_marks) {
             let letter = name.rsplit(' ').next().unwrap_or(name).to_string();

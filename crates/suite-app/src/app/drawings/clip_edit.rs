@@ -3,7 +3,7 @@
 
 use crate::app::marks::MarkPick;
 use crate::app::{App, Message, Palette};
-use crate::document::{DrawnClip, Find};
+use crate::document::{DrawnClip, Find, ShapeKind};
 use iced::widget::column;
 use iced::Element;
 use openaec_ui::design::widgets as w;
@@ -19,6 +19,8 @@ pub enum ClipEdit {
     Paste,
     /// What is picked of the lines and shapes drawn is one group.
     Group,
+    /// The region picked is filled so: in a shade, or with lines.
+    Fill(ShapeKind),
     Find(FindEvent),
 }
 
@@ -114,6 +116,11 @@ impl App {
                 let Some(view) = self.shown_view().map(str::to_string) else { return };
                 if let Some(first) = self.document.group_view_lines(&view, &self.lines_picked()) {
                     self.set_lines_picked(vec![first]);
+                }
+            }
+            ClipEdit::Fill(kind) => {
+                if let (Some(view), Some(MarkPick::Line(k))) = (self.shown_view().map(str::to_string), self.mark_pick) {
+                    self.document.fill_region(&view, k, kind);
                 }
             }
             ClipEdit::Find(event) => self.find_event(event),

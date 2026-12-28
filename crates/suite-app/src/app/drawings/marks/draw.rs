@@ -184,13 +184,19 @@ pub(crate) fn draw_interval_px(frame: &mut Frame, a: Point, b: Point, witnesses:
     });
 }
 
-/// The regions and the masks drawn on a view: a region in a shade of the ink, a mask in the
-/// colour `behind`.
-pub(crate) fn draw_shape_fills(pen: &mut dyn crate::pen::Pen, lines: &[[[f64; 2]; 2]], shapes: &[crate::document::Shape], ink: Color, behind: Color, to: &dyn Fn([f64; 2]) -> Option<Point>) {
+/// The regions and the masks drawn on a view at 1 : `scale`: a region in a shade of the ink or in
+/// its hatch, a mask in the colour `behind`.
+pub(crate) fn draw_shape_fills(pen: &mut dyn crate::pen::Pen, lines: &[[[f64; 2]; 2]], shapes: &[crate::document::Shape], scale: f64, ink: Color, behind: Color, to: &dyn Fn([f64; 2]) -> Option<Point>) {
     for shape in shapes.iter().filter(|s| s.kind.fills()) {
         let Some(lines) = lines.get(shape.run()) else { continue };
         let on: Vec<Point> = lines.iter().filter_map(|line| to(line[0])).collect();
         if on.len() < 3 || on.len() != lines.len() {
+            continue;
+        }
+        if let crate::document::ShapeKind::Hatched(hatch) = shape.kind {
+            let outline: Vec<[f64; 2]> = lines.iter().map(|l| l[0]).collect();
+            let hatched = crate::drawing::region_hatch::lines(&outline, hatch, scale);
+            pen.lines(&mut hatched.iter().filter_map(|[a, b]| Some((to(*a)?, to(*b)?))), crate::pen::Line::plain(Color { a: 0.7, ..ink }, 0.7));
             continue;
         }
         pen.area(&[on], if shape.kind == crate::document::ShapeKind::Mask { behind } else { Color { a: 0.32, ..ink } });

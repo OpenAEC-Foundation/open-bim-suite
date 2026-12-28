@@ -719,6 +719,19 @@ pub mod tests {
         let shapes = app.document.view_shapes(&plan);
         assert_eq!(shapes.iter().map(|s| (s.kind, s.count)).collect::<Vec<_>>(), [(ShapeKind::Region, 3), (ShapeKind::Mask, 4)]);
         assert!(shapes.iter().all(|s| s.kind.fills()));
+        // a region can be hatched in place of filled in, in one step
+        use crate::app::drawings::clip_edit::ClipEdit;
+        use crate::document::Hatch;
+        let first = shapes[0].first;
+        app.pick_mark(Some(MarkPick::Line(first)));
+        let hatched = ShapeKind::Hatched(Hatch::Crossed);
+        let _ = app.update(Message::ClipEdit(ClipEdit::Fill(hatched)));
+        assert_eq!(app.document.view_shapes(&plan)[0].kind, hatched);
+        assert_eq!(ShapeKind::from_key(hatched.key()), Some(hatched));
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.document.view_shapes(&plan)[0].kind, ShapeKind::Region);
+        app.pick_mark(None);
+        let shapes = app.document.view_shapes(&plan);
         // both are kept by name in a file
         assert_eq!((ShapeKind::from_key("region"), ShapeKind::from_key("mask")), (Some(ShapeKind::Region), Some(ShapeKind::Mask)));
         // a line of one picks the whole of it, and it is removed as one

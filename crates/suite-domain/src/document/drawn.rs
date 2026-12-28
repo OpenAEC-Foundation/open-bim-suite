@@ -171,6 +171,17 @@ impl Document {
         }
     }
 
+    /// Fills the region that line `index` of a view is of as `kind` says: in a shade, or with
+    /// lines. False for what is no region, and when it is filled so.
+    pub fn fill_region(&mut self, view: &str, index: usize, kind: ShapeKind) -> bool {
+        let Some(shape) = self.drawn_mut(view).and_then(|(_, shapes)| shapes.iter_mut().find(|s| s.run().contains(&index))) else { return false };
+        let other = shape.kind.region() && kind.region() && shape.kind != kind;
+        if other {
+            shape.kind = kind;
+        }
+        other
+    }
+
     /// Puts the lines `run` of a view's drawing through `map`: where they are, or (`copy`) as new
     /// lines after the others, a shape or a group again when they were one, of the line types they
     /// have. The run they are in now.
@@ -268,7 +279,7 @@ impl Document {
         for k in std::iter::once(first).chain(others.iter().copied()) {
             let (run, kind) = self.shape_of(view, k);
             let closed = run.len() > 1 && near(own.get(run.start)?[0], own.get(run.end - 1)?[1]);
-            if closed || matches!(kind, Some(ShapeKind::Region | ShapeKind::Mask | ShapeKind::Group)) {
+            if closed || kind.is_some_and(|k| k.fills() || k == ShapeKind::Group) {
                 return None;
             }
             if !runs.contains(&run) {
