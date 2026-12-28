@@ -307,6 +307,18 @@ fn the_pile_controls_of_the_properties_have_a_name() {
     assert!(accessibility(&studio).summary().contains(&"Button: Opnemen in paalstaat".to_string()));
 }
 
+/// The two sliders of the sun on the settings page say what they set, also to a screen reader.
+#[test]
+fn the_sun_sliders_of_the_settings_have_a_name() {
+    let mut studio = Studio::new(App::default());
+    studio.prefs.language = Language::English;
+    studio.dialog = Some(Dialog::Settings);
+    let names = accessibility(&studio).summary();
+    for name in ["Slider: Date of the sun", "Slider: Time of the sun"] {
+        assert!(names.iter().any(|said| said.starts_with(name)), "{name}: {names:?}");
+    }
+}
+
 /// The wall tool with its first point set: digits typed on the keyboard make the preview that long
 /// at once, Enter places exactly that wall, and one undo takes it away.
 #[test]

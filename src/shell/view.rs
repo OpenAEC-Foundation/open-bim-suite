@@ -1287,9 +1287,9 @@ impl Studio {
                         w::checkbox(look, l.text("Zon met slagschaduw tonen", "Show the sun with its shadows"), self.app.sun.on, Some(|_| Msg::App(Message::ToggleSun))),
                         {
                             let (day, time) = crate::app::common::sun::said(self.app.sun, l);
-                            let dated = w::slider(look, 1.0..=365.0, f32::from(self.app.sun.day), |v| Msg::App(Message::SunDay(v as u16)), day);
+                            let dated = w::slider_named(look, l.text("Datum van de zon", "Date of the sun"), 1.0..=365.0, f32::from(self.app.sun.day), |v| Msg::App(Message::SunDay(v as u16)), day);
                             // by the quarter of an hour
-                            let timed = w::slider(look, 0.0..=95.0, f32::from(self.app.sun.minutes / 15), |v| Msg::App(Message::SunTime(v as u16 * 15)), time);
+                            let timed = w::slider_named(look, l.text("Tijd van de zon", "Time of the sun"), 0.0..=95.0, f32::from(self.app.sun.minutes / 15), |v| Msg::App(Message::SunTime(v as u16 * 15)), time);
                             column![w::property_row(look, l.text("Datum van de zon", "Date of the sun"), dated), w::property_row(look, l.text("Tijd van de zon", "Time of the sun"), timed)].spacing(6)
                         },
                         w::checkbox(look, l.text("Model afsnijden bij inzoomen (parallelle weergave)", "Cut the model when zooming in (parallel view)"), self.app.front_cut, Some(|_| Msg::App(Message::ToggleFrontCut))),
