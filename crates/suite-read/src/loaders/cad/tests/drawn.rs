@@ -28,6 +28,14 @@ fn line(from: [f64; 2], to: [f64; 2], layer: &str) -> acadrust::Line {
     line
 }
 
+/// The viewport that is the paper itself, which every layout has before its others: a DWG does not
+/// number them, its first one is the paper.
+fn paper_itself(doc: &mut CadDocument) {
+    let mut paper = viewport([205., 143.5], [420., 297.], [205., 143.5], 297.);
+    paper.id = 1;
+    doc.add_paper_space_entity(EntityType::Viewport(Box::new(paper))).unwrap();
+}
+
 /// What the lines of the drawing say, with how many pieces each is drawn in.
 fn pieces(loaded: &Loaded) -> Vec<(serde_json::Value, u32)> {
     loaded.layers.iter().flat_map(|layer| layer.line_elements.iter().map(|(id, _, count)| {
@@ -90,6 +98,7 @@ fn a_sheet_has_the_widths_and_the_dashes_of_its_lines_on_paper() {
     let mut doc = dashed();
     doc.add_entity(EntityType::Line(line([0., 0.], [5000., 0.], "Hidden"))).unwrap();
     a3(&mut doc);
+    paper_itself(&mut doc);
     // 1:50, the line 100 mm long on paper; and one as long on the paper itself, of no width of its own
     doc.add_paper_space_entity(EntityType::Viewport(Box::new(viewport([200., 150.], [200., 100.], [2500., 0.], 5000.)))).unwrap();
     doc.add_paper_space_entity(EntityType::Line(line([0., 0.], [100., 0.], "0"))).unwrap();
@@ -120,6 +129,7 @@ fn a_viewport_that_is_no_box_shows_the_model_within_its_outline() {
         doc.add_entity(EntityType::Text(acadrust::entities::Text::with_value(says, Vector3::new(x, y, 0.)).with_height(2.5))).unwrap();
     }
     a3(&mut doc);
+    paper_itself(&mut doc);
     let mut frame = LwPolyline::from_points([[100., 100.], [200., 100.], [200., 150.], [150., 150.], [150., 200.], [100., 200.]].map(|[x, y]| Vector2::new(x, y)).to_vec());
     frame.is_closed = true;
     let handle = doc.add_paper_space_entity(EntityType::LwPolyline(frame)).unwrap();

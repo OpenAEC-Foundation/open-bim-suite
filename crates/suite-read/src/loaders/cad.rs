@@ -10,6 +10,7 @@
 //! members) are custom objects the codec hands over undecoded; the autocad-dll library reads
 //! them (see its README for what it reads and what not).
 
+mod expansion;
 mod hatches;
 mod leaders;
 mod letters;
@@ -34,6 +35,7 @@ use std::rc::Rc;
 const MAX_ENTITIES: usize = 2_000_000;
 const MAX_TRIANGLES: usize = 2_000_000;
 const MAX_DEPTH: usize = 32;
+const TOO_MANY: &str = "DWG/DXF: expanded entity limit exceeded";
 /// The triangles of the letters and hatches together; past that they are left out and counted.
 const MAX_FLAT: usize = 3_000_000;
 /// The triangles after which round letters are drawn with fewer.
@@ -179,8 +181,9 @@ struct Placement {
 const OUTERMOST: Placement = Placement { transform: DMat4::IDENTITY, layer: None, color: [184, 184, 189, 255], hidden: false, stroke: strokes::Stroke::PLAIN };
 
 fn convert(document: &CadDocument) -> Result<Loaded, String> {
-    let mut builder = Builder::new(document);
     let pages = sheets::pages(document);
+    if expansion::entities(document, &pages) > MAX_ENTITIES { return Err(TOO_MANY.into()); }
+    let mut builder = Builder::new(document);
     if pages.iter().any(sheets::Page::has_viewports) { builder.flat = Some(sheets::Flat::default()); }
     for entity in document.model_space_entities() {
         builder.entity_or_omit(entity, &mut BTreeSet::new(), 0, &OUTERMOST)?;
@@ -335,7 +338,7 @@ impl<'a> Builder<'a> {
 
     fn entity(&mut self, entity: &EntityType, stack: &mut BTreeSet<String>, depth: usize, parent: &Placement) -> Result<(), String> {
         self.visited += 1;
-        if self.visited > MAX_ENTITIES { return Err("DWG/DXF: expanded entity limit exceeded".into()); }
+        if self.visited > MAX_ENTITIES { return Err(TOO_MANY.into()); }
         let common = entity.as_entity().common();
         if common.invisible { self.omit("invisible entity"); return Ok(()); }
         let layer_name = if common.layer == "0" { parent.layer.as_deref().unwrap_or("0") } else { &common.layer };
@@ -378,7 +381,7 @@ impl<'a> Builder<'a> {
             let cells = (0..insert.row_count.max(1)).flat_map(|row| (0..insert.column_count.max(1)).map(move |column| (row, column)));
             for (row, column) in cells.take(if block.entity_handles.is_empty() { 0 } else { usize::MAX }) {
                 self.visited += 1;
-                if self.visited > MAX_ENTITIES { return Err("DWG/DXF: expanded entity limit exceeded".into()); }
+                if self.visited > MAX_ENTITIES { return Err(TOO_MANY.into()); }
                 let (along, up) = (f64::from(column) * insert.column_spacing, f64::from(row) * insert.row_spacing);
                 let placement = self.beneath(parent.transform * placed(insert, [along * cos - up * sin, along * sin + up * cos], base), &item);
                 for handle in &block.entity_handles {
@@ -1454,6 +1457,46 @@ mod tests {
         let max = positions.chunks_exact(3).fold([f32::NEG_INFINITY;3], |mut a,p| { for k in 0..3 { a[k] = a[k].max(p[k]); } a });
         assert!((max[0] - min[0] - 1.0).abs() < 1e-5);
         assert!((max[1] - min[1] - 2.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn what_blocks_come_to_is_counted_as_it_is_read() {
+        let insert = |name: &str| EntityType::Insert(Insert::new(name, Vector3::ZERO));
+        let more = |doc: &mut CadDocument, name: &str, geometry: EntityType| {
+            let mut geometry = geometry;
+            geometry.as_entity_mut().common_mut().owner_handle = doc.block_records.get(name).unwrap().handle;
+            doc.add_entity(geometry).unwrap();
+        };
+        let visited = |doc: &CadDocument| {
+            let mut builder = Builder::new(doc);
+            for entity in doc.model_space_entities() { builder.entity_or_omit(entity, &mut BTreeSet::new(), 0, &OUTERMOST).unwrap(); }
+            builder.visited
+        };
+        let counted = |doc: &CadDocument| expansion::entities(doc, &[]);
+        // a block with a face and three rows of two of a block with a face; placed twice, beside a
+        // block that is not there
+        let mut doc = CadDocument::new();
+        add_block(&mut doc, "leaf", EntityType::Face3D(face(0.0)));
+        add_block(&mut doc, "row", EntityType::Face3D(face(0.0)));
+        let mut array = Insert::new("LEAF", Vector3::ZERO);
+        (array.row_count, array.column_count) = (3, 2);
+        more(&mut doc, "row", EntityType::Insert(array));
+        for name in ["row", "row", "none"] { doc.add_entity(insert(name)).unwrap(); }
+        assert_eq!((counted(&doc), visited(&doc)), (2 * (2 + 1 + 1 + 6 * 2) + 1, 2 * (2 + 1 + 1 + 6 * 2) + 1));
+        // blocks within themselves, and more of them within each other than are read
+        add_block(&mut doc, "a", insert("b"));
+        add_block(&mut doc, "b", insert("a"));
+        more(&mut doc, "b", EntityType::Face3D(face(0.0)));
+        add_block(&mut doc, "0", EntityType::Face3D(face(0.0)));
+        for k in 1..60 { add_block(&mut doc, &k.to_string(), insert(&(k - 1).to_string())); }
+        for name in ["a", "b", "20", "59"] { doc.add_entity(insert(name)).unwrap(); }
+        assert!(counted(&doc) <= visited(&doc), "{} {}", counted(&doc), visited(&doc));
+        convert(&doc).unwrap();
+        // each twice in the next: more than can be read, and said without reading them
+        for k in 1..30 { more(&mut doc, &k.to_string(), insert(&(k - 1).to_string())); }
+        doc.add_entity(insert("29")).unwrap();
+        assert!(counted(&doc) > 1 << 29);
+        assert_eq!(convert(&doc).err().as_deref(), Some(TOO_MANY));
     }
 
     #[test]
