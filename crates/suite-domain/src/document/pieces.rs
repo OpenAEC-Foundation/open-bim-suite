@@ -55,7 +55,11 @@ pub fn component_piece(id: &str) -> Option<Piece> {
     for fill in &bim_library::component::drawing(id)?.fills {
         let first = piece.lines.len();
         let metres: Vec<[f64; 2]> = fill.iter().map(|q| q.map(|v| v / 1000.0)).collect();
-        piece.lines.extend((0..metres.len()).map(|k| [metres[k], metres[(k + 1) % metres.len()]]));
+        let side = |k: usize| [metres[k % metres.len()], metres[(k + 1) % metres.len()]];
+        // (the seam to a hole runs there and back: it holds the outline together and is no line
+        // to see, so it is drawn without length)
+        let seam = |[a, b]: [[f64; 2]; 2]| (0..metres.len()).any(|k| side(k) == [b, a]);
+        piece.lines.extend((0..metres.len()).map(side).map(|s| if seam(s) { [s[0], s[0]] } else { s }));
         piece.shapes.push(Shape { kind: ShapeKind::Region, first, count: metres.len() });
     }
     Some(piece)
@@ -495,6 +499,11 @@ mod tests {
         // (a file keeps a point to less than a millionth of a millimetre)
         let there = d.view_piece(&view, third.start).unwrap();
         assert!(back.lines.iter().flatten().flatten().zip(there.lines.iter().flatten().flatten()).all(|(a, b)| (a - b).abs() < 1e-9));
+        // the seam that joins the hole of a tube to its outline is not drawn
+        let tube = component_piece("gen-kokerprofiel-80x80x5").unwrap();
+        let wall = &tube.lines[regions(&tube)[0].run()];
+        assert_eq!(wall.iter().filter(|l| l[0] == l[1]).count(), 2, "there and back");
+        assert!(wall.iter().all(|l| !wall.contains(&[l[1], l[0]]) || l[0] == l[1]));
         // every drawing of the library lies as it says: its arcs are arcs
         for c in bim_library::component::items() {
             let Some(piece) = component_piece(&c.component.id) else { continue };

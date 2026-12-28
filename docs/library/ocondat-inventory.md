@@ -89,9 +89,10 @@ the one place to change when it has.
 
 ## Not yet
 
-- The filled faces with a hole in them, and the hatches of more than 300 lines: 66 of the 1,317. The other
-  hatches are taken: those in a pattern as the lines they draw, those in one tone as regions in the
-  component's group (counted once where drawings are alike, 485 faces in 296 drawings). On an object drawn by a component the faces are not
+- The hatches of more than 300 lines: 4 of the 1,317. The other hatches are taken: those in a pattern as
+  the lines they draw, those in one tone as regions in the component's group (counted once where
+  drawings are alike, 551 faces in 328 drawings; a hole is joined to the outline by a seam that is not
+  drawn). On an object drawn by a component the faces are not
   filled. There are no texts in the generic drawings.
 - Ten drawings of more than 4,000 numbers each (trees with their shading, a car, a sandwich panel).
   Those of the other 1,296 are in the library (`tools/ocondat-components/drawings.py`: their lines and

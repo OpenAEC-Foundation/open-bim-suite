@@ -11,9 +11,9 @@ points in millimetres, its arcs, and the faces it fills in one tone. Run it afte
   polylines (a bulge is drawn as its arc), ellipses and splines (through their fit or control
   points) are taken, and an insert of another block is followed. Points and texts are left out.
 - Of the hatches those in one tone (SOLID) are taken, by the outline of each of their loops. One
-  with a loop within another has a hole, which a filled face of the suite cannot have: it is left
-  out. A hatch in a pattern is taken as the lines it draws, cut off at its outline and its holes,
-  unless it draws more than HATCH_MOST of them. `hatches_left_out` counts what is not taken.
+  with a loop within another has a hole: it is joined to the outline by a seam. A hatch in a
+  pattern is taken as the lines it draws, cut off at its outline and its holes, unless it draws
+  more than HATCH_MOST of them. `hatches_left_out` counts what is not taken.
 - Coordinates are moved so the drawing's lower left corner is at the origin, and rounded to a
   tenth of a millimetre.
 - Only drawings of at most MOST numbers (default 4000) are compiled in, so the catalogue stays
@@ -269,15 +269,56 @@ def dashed(lo, hi, dashes):
 
 
 def fills_of(tags):
-    """The faces a hatch fills in one tone; none for a pattern or a face with a hole."""
+    """The faces a hatch fills in one tone; none for a pattern. A hole is joined to the outline
+    round it by a seam, there and back over the same line."""
     if next((v for c, v in tags if c == "2"), "") != "SOLID":
         return []
-    loops = [loop for loop in loops_of(tags) if len(loop) > 2]
-    for k, a in enumerate(loops):
-        middle = (sum(p[0] for p in a) / len(a), sum(p[1] for p in a) / len(a))
-        if any(j != k and (within(middle, b) or within(a[0], b)) for j, b in enumerate(loops)):
-            return []
-    return loops
+    loops = [loop[:-1] if loop[0] == loop[-1] else loop for loop in loops_of(tags) if len(loop) > 2]
+    loops = [loop for loop in loops if len(loop) > 2]
+    round_it = [[j for j, b in enumerate(loops) if j != k and wholly_within(a, b)] for k, a in enumerate(loops)]
+    faces = []
+    for k, outer in enumerate(loops):
+        if len(round_it[k]) % 2:
+            continue
+        holes = [loops[j] for j in range(len(loops)) if k in round_it[j] and len(round_it[j]) == len(round_it[k]) + 1]
+        while holes:
+            seam = min((s for n, hole in enumerate(holes) if (s := seam_of(outer, hole, holes, n))), default=None)
+            if seam is None:
+                return []
+            _, n, i, j = seam
+            hole = holes.pop(n)
+            hole = hole[j:] + hole[: j + 1]
+            if (area(outer) > 0) == (area(hole) > 0):
+                hole.reverse()
+            outer = outer[: i + 1] + hole + outer[i:]
+        faces.append(outer)
+    return faces
+
+
+def area(points):
+    """Twice the area of an outline, above 0 anticlockwise."""
+    return sum(points[k - 1][0] * points[k][1] - points[k][0] * points[k - 1][1] for k in range(len(points)))
+
+
+def wholly_within(a, b):
+    """Whether outline a lies within outline b: most of its points do (one may lie on b)."""
+    return 2 * sum(within(p, b) for p in a) > len(a) and abs(area(a)) < abs(area(b))
+
+
+def crosses(p, q, a, b):
+    """Whether the lines p-q and a-b run through each other, their ends left out."""
+    side = lambda u, v, w: (v[0] - u[0]) * (w[1] - u[1]) - (v[1] - u[1]) * (w[0] - u[0])
+    return side(p, q, a) * side(p, q, b) < 0 and side(a, b, p) * side(a, b, q) < 0
+
+
+def seam_of(outer, hole, holes, n):
+    """The shortest line from a point of the outline to one of hole n that runs through nothing:
+    (its length, n, the place of the point of the outline, that of the hole)."""
+    pairs = sorted((math.dist(p, q), i, j) for i, p in enumerate(outer) for j, q in enumerate(hole))
+    for length, i, j in pairs[:200]:
+        if not any(crosses(outer[i], hole[j], loop[m - 1], loop[m]) for loop in [outer, *holes] for m in range(len(loop))):
+            return (length, n, i, j)
+    return None
 
 
 def shapes(blocks, items, fills, strokes, missed, depth=0):

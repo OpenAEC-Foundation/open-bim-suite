@@ -27,9 +27,10 @@
 //! A drawing of the suite places one as a group of lines (`suite_domain::document::component_piece`).
 //!
 //! - The faces it fills in one tone ([`Drawing::fills`]) come from the solid hatches at the source,
-//!   the lines of its hatches ([`Drawing::hatch`]) from those in a pattern.
+//!   the lines of its hatches ([`Drawing::hatch`]) from those in a pattern. A hole in a filled face
+//!   is joined to the outline round it by a seam: the outline runs there and back over it.
 //!
-//! Not yet: the filled faces with a hole. There are no texts in Ocondat's own drawings.
+//! There are no texts in Ocondat's own drawings.
 
 use crate::material::Names;
 use crate::{nlsfb, uuid, Lang};
@@ -429,12 +430,17 @@ mod tests {
         }
         // what is filled lies within what is drawn, and has a face
         let filled: Vec<(&String, &Drawing)> = drawings().own.iter().filter(|(_, d)| !d.fills.is_empty()).collect();
-        assert_eq!((filled.len(), filled.iter().map(|(_, d)| d.fills.len()).sum::<usize>()), (296, 485));
+        assert_eq!((filled.len(), filled.iter().map(|(_, d)| d.fills.len()).sum::<usize>()), (328, 551));
         for (id, d) in filled {
             let [wide, high] = d.size();
             assert!(d.fills.iter().all(|f| f.len() > 2 && f.first() != f.last()), "{id}");
             assert!(d.fills.iter().flatten().all(|p| (-1.0..=wide + 1.0).contains(&p[0]) && (-1.0..=high + 1.0).contains(&p[1])), "{id}: {wide} {high}");
         }
+        // a square tube of 80 by 80 by 5 is filled in its wall alone, up to its rounded corners
+        let walls = drawing("gen-kokerprofiel-80x80x5").expect("the tube").fills.iter().map(|f| {
+            (0..f.len()).map(|k| (f[k], f[(k + 1) % f.len()])).map(|(a, b)| a[0] * b[1] - b[0] * a[1]).sum::<f64>().abs() / 2.0
+        }).sum::<f64>();
+        assert!((1_400.0..1_500.0).contains(&walls), "{walls}");
         // the lines of a hatch have a length, and lie about what is drawn
         let hatched: Vec<(&String, &Drawing)> = drawings().own.iter().filter(|(_, d)| !d.hatch.is_empty()).collect();
         assert_eq!((hatched.len(), hatched.iter().map(|(_, d)| d.hatch.len()).sum::<usize>()), (693, 29_500));
