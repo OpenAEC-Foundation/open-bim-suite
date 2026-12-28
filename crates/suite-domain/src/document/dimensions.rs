@@ -156,7 +156,7 @@ impl DimensionStyle {
         format!("{:.*}", decimals, length * self.unit.per_metre())
     }
 
-    pub(super) fn to_ifcx(&self) -> Value {
+    pub(crate) fn to_ifcx(&self) -> Value {
         let mut value = json!({"name": self.name, "size": self.size, "tick": self.tick.key(), "tick_size": self.tick_size, "extension": self.extension, "gap": self.gap, "unit": self.unit.key(), "decimals": self.decimals});
         if let Some(family) = &self.font_family { value["font_family"] = family.as_ref().into(); }
         if let Some(pt) = self.font_size_pt { value["font_size_pt"] = pt.into(); }

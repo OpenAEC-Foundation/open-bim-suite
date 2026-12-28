@@ -8,6 +8,8 @@ use std::sync::Arc;
 #[derive(Debug, Clone, PartialEq)]
 pub enum Word {
     Both(&'static str, &'static str),
+    /// The same, as a file the viewer saved has it.
+    Pair(String, String),
     Own(String),
 }
 
@@ -15,6 +17,7 @@ impl Word {
     pub fn text(&self, l: Language) -> String {
         match self {
             Word::Both(dutch, english) => l.text(dutch, english).to_string(),
+            Word::Pair(dutch, english) => if l == Language::Dutch { dutch } else { english }.clone(),
             Word::Own(own) => own.clone(),
         }
     }

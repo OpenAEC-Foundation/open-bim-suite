@@ -442,7 +442,7 @@ fn tone(v: f64) -> f64 {
 
 /// `v` as the shortest number that is read back as the same one: `-0.26`, where the number itself
 /// written out in full is `-0.25999999046325684`.
-fn short(v: f32) -> f64 {
+pub(super) fn short(v: f32) -> f64 {
     v.to_string().parse().unwrap_or(f64::from(v))
 }
 
