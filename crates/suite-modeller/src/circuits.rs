@@ -74,6 +74,49 @@ pub fn properties(model: &bim_core::Model, e: &Element) -> Vec<(&'static str, St
     all
 }
 
+/// The layer the wires of a plan are switched by.
+pub(crate) const WIRES: &str = "IfcCableSegment";
+
+/// The wire of every circuit on a plan drawn at 1 : `scale`, of what is `there`: what its note
+/// goes by when it is dragged, the board and the number of the circuit, where that stands, and the
+/// wire: a bow from one appliance to the next. It begins at the board, or where that is not there
+/// at an arrow the way it lies.
+pub(crate) fn wires(model: &bim_core::Model, scale: f64, there: impl Fn(&Element) -> bool) -> Vec<(String, String, glam::DVec2, Vec<[[f64; 2]; 2]>)> {
+    let mut out = Vec::new();
+    for board in model.boards() {
+        let Shape::Point(p) = board.shape_in_project(&model.grid) else { continue };
+        let foot = p.at.truncate();
+        for circuit in board.electric.iter().flat_map(|x| &x.circuits) {
+            let way: Vec<glam::DVec2> = model.circuit_way(board.id, circuit.number, &there).into_iter().map(|(_, at)| at.truncate()).collect();
+            let Some(&first) = way.first() else { continue };
+            let mut lines = Vec::new();
+            if there(board) {
+                lines.extend(bow(foot, first));
+            } else {
+                // 12 mm of wire on paper, and a head of 2 mm
+                let towards = (foot - first).try_normalize().unwrap_or(glam::DVec2::Y);
+                let end = first + towards * 0.012 * scale;
+                lines.push([first.to_array(), end.to_array()]);
+                lines.extend([1.0, -1.0].map(|side| [end.to_array(), (end - (towards * 2.0 + towards.perp() * side) * 0.001 * scale).to_array()]));
+            }
+            lines.extend(way.windows(2).flat_map(|w| bow(w[0], w[1])));
+            out.push((format!("circuit.{}.{}", board.id.0, circuit.number), format!("{} · {}", board.name, circuit.number), first + glam::DVec2::splat(0.0015 * scale), lines));
+        }
+    }
+    out
+}
+
+/// A wire from `a` to `b`, bowed to its left so that it does not lie along a wall.
+fn bow(a: glam::DVec2, b: glam::DVec2) -> Vec<[[f64; 2]; 2]> {
+    const STEPS: usize = 12;
+    let out = (b - a).perp() * 0.15;
+    let at = |k: usize| {
+        let t = k as f64 / STEPS as f64;
+        (a.lerp(b, t) + out * 4.0 * t * (1.0 - t)).to_array()
+    };
+    (0..STEPS).filter(|_| a.distance_squared(b) > 1e-12).map(|k| [at(k), at(k + 1)]).collect()
+}
+
 #[easy_ext::ext(CircuitsExt)]
 pub impl App {
     /// The appliances selected that a circuit can feed.

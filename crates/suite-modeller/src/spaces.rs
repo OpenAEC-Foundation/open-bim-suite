@@ -1056,6 +1056,16 @@ pub impl App {
                 }
                 lines.extend(door_swing(middle, *along, width, size.y, *mirrored));
             }
+            // the wires between what is on a circuit, on a plan of the services
+            if plan.drawing.as_deref() == Some("services-plan") && layers.get(super::circuits::WIRES) != Some(&false) {
+                let there = |e: &bim_core::Element| on(&e.level) && shown(e.id, e.class());
+                for (key, text, at, drawn) in super::circuits::wires(model, plan.scale, there) {
+                    let mut said = Note { at: at.to_array(), text, size: NOTE_HEIGHT, align: Align::Left, angle: 0.0, face: crate::typeface::Face::default(), level: false, ty: None, rule: None };
+                    super::pile_symbols::bind_offset(plan, &mut said, notes.len(), key);
+                    notes.push(said);
+                    lines.extend(drawn);
+                }
+            }
             (notes, lines)
         });
         // what the labels say, of the model as it is

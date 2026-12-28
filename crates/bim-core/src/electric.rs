@@ -7,6 +7,7 @@
 
 use crate::element::{ElementId, PointRole, Shape};
 use crate::Model;
+use glam::DVec3;
 use serde::{Deserialize, Serialize};
 
 /// Between phase and neutral, and between two phases (volts).
@@ -119,6 +120,28 @@ impl Model {
         self.naming(board).filter(|e| e.electric.as_ref().is_some_and(|x| x.on == Some((board, number)))).map(|e| e.id).collect()
     }
 
+    /// What circuit `number` of `board` runs past, of what `on` takes, and where each is in the
+    /// project: from the board to the nearest in plan, and from each to the nearest that it has
+    /// not been at yet.
+    pub fn circuit_way(&self, board: ElementId, number: u16, on: impl Fn(&crate::Element) -> bool) -> Vec<(ElementId, DVec3)> {
+        let at = |e: &crate::Element| match &e.shape {
+            Shape::Point(p) => Some(p.at + self.grid.origin(e.tile)),
+            _ => None,
+        };
+        let Some(mut from) = self.get(board).and_then(at) else { return Vec::new() };
+        let mut left: Vec<(ElementId, DVec3)> = self.on_circuit(board, number).into_iter().filter_map(|id| self.get(id)).filter(|e| on(e)).filter_map(|e| Some((e.id, at(e)?))).collect();
+        let mut way = Vec::with_capacity(left.len());
+        while let Some(next) = (0..left.len()).min_by(|a, b| {
+            let far = |k: &usize| left[*k].1.truncate().distance_squared(from.truncate());
+            far(a).total_cmp(&far(b))
+        }) {
+            let next = left.remove(next);
+            from = next.1;
+            way.push(next);
+        }
+        way
+    }
+
     /// What the appliances on each circuit of `board` take together (watts) and how many they
     /// are, in the order of its circuits.
     pub fn circuit_load(&self, board: ElementId) -> Vec<(f64, usize)> {
@@ -140,7 +163,6 @@ mod tests {
     use super::*;
     use crate::element::PointDef;
     use crate::{Element, TileGrid};
-    use glam::DVec3;
 
     #[test]
     fn cables_fill_a_tray() {
@@ -170,6 +192,12 @@ mod tests {
         let boiler = place(&mut m, PointRole::Boiler, 40.0, on(6928.2, 4));
         place(&mut m, PointRole::Outlet, 50.0, on(500.0, 9));
         assert_eq!(m.on_circuit(board, 1), lights);
+        // the wire goes past the nearest first, whatever was put there first
+        let last = place(&mut m, PointRole::Light, 5.0, on(0.0, 1));
+        let way = |on: &dyn Fn(&Element) -> bool| m.circuit_way(board, 1, on).into_iter().map(|(id, at)| (id, at.x)).collect::<Vec<_>>();
+        assert_eq!(way(&|_| true), [(last, 5.0), (lights[0], 10.0), (lights[1], 13.0)]);
+        assert_eq!(way(&|e| e.id != lights[0]), [(last, 5.0), (lights[1], 13.0)]);
+        m.remove(last);
         assert_eq!(m.circuit_load(board), [(230.0, 2), (6928.2, 1)], "nothing is on a circuit that is not there");
         let circuits = &m.get(board).unwrap().electric.as_ref().unwrap().circuits;
         assert!((circuits[0].current(230.0) - 1.0).abs() < 1e-9 && (circuits[1].current(6928.2) - 10.0).abs() < 1e-3);

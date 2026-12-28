@@ -1215,6 +1215,18 @@ fn appliances_are_put_on_a_circuit_of_a_board_with_its_schedule() {
     let _ = app.update(Message::Circuit(M::Schedule));
     let rows: Vec<String> = app.schedules[app.active_schedule.unwrap()].rows.iter().map(|r| r.cells.iter().map(|c| c.clone().unwrap_or_default()).collect::<Vec<_>>().join("|")).collect();
     assert_eq!(rows, ["1|Lights|16 A|2|240", "2||16 A|1|3700", "Total|||3|3940"]);
+    // a plan of the services has the wire of each: from the board past what is on it
+    let level = app.document.levels()[0].path.clone();
+    let plan = app.document.add_plan_of(&level, crate::document::PlanKind::Floor, "Floor").unwrap();
+    app.tag_plans();
+    let drawn = |app: &App| app.document.plan(&plan).unwrap().symbols.len();
+    let before = drawn(&app);
+    app.document.set_view_drawing(&plan, Some("services-plan".into()));
+    app.tag_plans();
+    assert_eq!(drawn(&app) - before, 3 * 12, "from the board to the first light, to the second, and from the board to the outlet");
+    let name = app.modeller.model.get(board).unwrap().name.clone();
+    let said: Vec<&str> = app.document.plan(&plan).unwrap().tags.iter().map(|t| t.text.as_str()).collect();
+    assert!([1, 2].iter().all(|n| said.contains(&format!("{name} · {n}").as_str())), "{said:?}");
 }
 
 /// A block 0.4 m square from `low` to `high` as an IFCX mesh.

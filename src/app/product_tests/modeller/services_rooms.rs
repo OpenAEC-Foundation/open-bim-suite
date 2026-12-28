@@ -198,7 +198,7 @@ fn a_room_is_as_high_as_what_lies_over_it() {
 
 #[test]
 fn a_space_boundary_makes_two_rooms_of_one_and_is_no_wall() {
-    use crate::app::PlaceMessage;
+    use suite_modeller::placement::PlaceMessage;
     let mut app = room();
     app.keep_model_history();
     let volumes = app.modeller.model.volumes();
