@@ -220,6 +220,14 @@ impl Studio {
             Msg::Shortcuts(message) => return self.shortcuts_message(message),
             #[cfg(target_arch = "wasm32")]
             Msg::HostLook((language, theme)) => self.set_look(theme, language),
+            #[cfg(target_arch = "wasm32")]
+            Msg::HostKept(text) => {
+                let task = self.take_kept(text.as_deref(), crate::web::named_product().is_some());
+                // what the environment asks for goes before what was kept
+                let (language, theme) = crate::host::preferences(None);
+                self.set_look(theme, language);
+                return task;
+            }
             Msg::Theme(theme) => {
                 self.prefs.theme = theme.key().into();
                 self.save_prefs();
@@ -534,9 +542,15 @@ impl Studio {
         let look = Subscription::run(crate::host::looks).map(Msg::HostLook);
         #[cfg(not(target_arch = "wasm32"))]
         let look = Subscription::none();
+        // (a page that brings its own interface has no use for the preferences of this one)
+        #[cfg(target_arch = "wasm32")]
+        let kept = if self.embedded { Subscription::none() } else { Subscription::run(crate::host::kept).map(Msg::HostKept) };
+        #[cfg(not(target_arch = "wasm32"))]
+        let kept = Subscription::none();
         Subscription::batch([
             asked,
             look,
+            kept,
             self.app.subscription().map(Msg::App),
             planner,
             windows,

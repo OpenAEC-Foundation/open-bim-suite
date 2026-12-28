@@ -230,18 +230,7 @@ impl Studio {
     /// Reads the preferences and own shortcuts in `dir`, and keeps them there.
     pub fn with_settings_in(mut self, dir: PathBuf) -> Self {
         let prefs = dir.join("preferences.json");
-        self.prefs = Prefs::load(&prefs);
-        self.apply_extensions();
-        self.app.zero_cube_new = self.prefs.zero_cube;
-        (self.app.grid_heads_hidden, self.app.grid_dims, self.app.levels_3d, self.app.ambient) = (self.prefs.grid_heads_hidden, self.prefs.grid_dims, self.prefs.levels_3d, self.prefs.ambient);
-        self.app.front_cut = self.prefs.front_cut;
-        self.app.sun = self.prefs.sun;
-        self.app.thin_lines = self.prefs.thin_lines;
-        self.app.gizmo_parts = self.prefs.gizmo;
-        self.app.modeller.snaps = self.prefs.snaps;
-        self.app.modeller.angles = self.prefs.angles;
-        self.app.mouse_buttons = self.prefs.mouse_buttons;
-        self.app.key_navigation = self.prefs.key_navigation;
+        self.use_prefs(Prefs::load(&prefs));
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.plugins = super::plugins::Plugins::read(&dir, self.l());
@@ -253,15 +242,62 @@ impl Studio {
         self.keymap = Keymap::load(&keymap);
         self.keymap_path = Some(keymap);
         self.keys_changed();
+        // the work a crashed run left, offered
+        #[cfg(not(target_arch = "wasm32"))]
+        self.offer_recovery();
+        self
+    }
+
+    /// Works by `prefs` from now on.
+    fn use_prefs(&mut self, prefs: Prefs) {
+        self.prefs = prefs;
+        self.apply_extensions();
+        self.app.zero_cube_new = self.prefs.zero_cube;
+        (self.app.grid_heads_hidden, self.app.grid_dims, self.app.levels_3d, self.app.ambient) = (self.prefs.grid_heads_hidden, self.prefs.grid_dims, self.prefs.levels_3d, self.prefs.ambient);
+        self.app.front_cut = self.prefs.front_cut;
+        self.app.sun = self.prefs.sun;
+        self.app.thin_lines = self.prefs.thin_lines;
+        self.app.gizmo_parts = self.prefs.gizmo;
+        self.app.modeller.snaps = self.prefs.snaps;
+        self.app.modeller.angles = self.prefs.angles;
+        self.app.mouse_buttons = self.prefs.mouse_buttons;
+        self.app.key_navigation = self.prefs.key_navigation;
         // groups switched off under the id of a command that has moved to another tab
         for key in &mut self.prefs.ribbon_hidden {
             *key = crate::product::current_command_id(key).to_string();
         }
         self.prefs.ribbon_hidden.dedup();
-        // the work a crashed run left, offered
-        #[cfg(not(target_arch = "wasm32"))]
-        self.offer_recovery();
-        self
+    }
+
+    /// The environment around the web app answered what it keeps of the preferences (`None`:
+    /// nothing yet). From now on it is handed each change. `named`: the product shown was asked
+    /// for in the page address, and stays.
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    pub(super) fn take_kept(&mut self, text: Option<&str>, named: bool) -> Task<Msg> {
+        let mut task = Task::none();
+        if let Some(text) = text {
+            let (shown, scale) = (self.product(), self.prefs.scale());
+            // (one the user went to meanwhile stays too)
+            let named = named || shown != Prefs::default().product;
+            self.use_prefs(Prefs::read(text.as_bytes()));
+            // the window keeps its size, and iced reports no resize
+            let grown = (scale / self.prefs.scale()) as f32;
+            (self.width, self.height) = (self.width * grown, self.height * grown);
+            let wanted = if named && self.products.contains(&shown) { shown } else { self.product() };
+            // from the product that was shown to that one, as the switch does it
+            self.prefs.product = shown;
+            if wanted != shown {
+                task = self.update(Msg::Product(wanted));
+            }
+        }
+        self.host_keeps = true;
+        task
+    }
+
+    /// The preferences as the environment gets them, once it said that it keeps them.
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    pub(super) fn to_keep(&self) -> Option<String> {
+        self.host_keeps.then(|| serde_json::to_string(&self.prefs).ok()).flatten()
     }
 
     /// Theme and language from the command line, kept until the user changes them; the

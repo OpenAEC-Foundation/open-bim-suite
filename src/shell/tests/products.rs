@@ -663,6 +663,46 @@ fn the_product_chosen_last_shows_at_the_next_start() {
 }
 
 #[test]
+fn the_environment_around_the_web_app_keeps_the_preferences() {
+    let start = || Studio::new(App::default());
+    // without one that keeps them there are the usual ones, and nothing is handed over
+    let mut studio = start();
+    let usual = serde_json::to_string(&Prefs::default()).unwrap();
+    assert_eq!(serde_json::to_string(&studio.prefs).unwrap(), usual);
+    let _ = studio.update(Msg::Theme(ThemeId::Dark));
+    assert_eq!(studio.to_keep(), None);
+    // one that has none yet changes nothing, and gets them from now on
+    let _ = studio.take_kept(None, false);
+    assert_eq!(studio.prefs.theme(), ThemeId::Dark);
+    let _ = studio.update(Msg::Scale(1.25));
+    let _ = studio.update(Msg::Product(Product::Modeller));
+    let _ = studio.update(Msg::App(Message::ToggleSun));
+    // (as in a file: with the message after the change)
+    let _ = studio.update(Msg::App(Message::Escape));
+    let text = studio.to_keep().unwrap();
+    // the next start has them, in the window as it is
+    let mut again = start();
+    let (width, height) = (again.width, again.height);
+    let _ = again.take_kept(Some(&text), false);
+    assert_eq!(again.to_keep().as_deref(), Some(&text[..]));
+    assert_eq!((again.prefs.theme(), again.product(), again.app.sun.on), (ThemeId::Dark, Product::Modeller, true));
+    assert!(again.app.modeller.in_modeller);
+    assert!((again.width * 1.25 - width).abs() < 0.01 && (again.height * 1.25 - height).abs() < 0.01, "{} x {}", again.width, again.height);
+    // the product the address names stays, and so does one the user went to meanwhile
+    let mut named = start();
+    let _ = named.take_kept(Some(&text), true);
+    assert_eq!((named.product(), named.prefs.theme()), (Product::Viewer, ThemeId::Dark));
+    let mut quick = start();
+    quick.set_product(Product::Validator);
+    let _ = quick.take_kept(Some(&text), false);
+    assert_eq!((quick.product(), quick.prefs.theme()), (Product::Validator, ThemeId::Dark));
+    // what does not read gives the usual ones
+    let mut odd = start();
+    let _ = odd.take_kept(Some("{"), false);
+    assert_eq!(odd.to_keep(), Some(usual));
+}
+
+#[test]
 fn ifcx_is_a_product_of_its_own_and_shows_the_project_as_ifcx() {
     // not a tab of the Modeller's ribbon: on the switch, for every project
     assert!(Product::ALL.iter().all(|p| (*p == Product::Ifcx) == p.pages().contains(&RibbonPage::Ifcx)));

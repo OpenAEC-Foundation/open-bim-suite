@@ -161,9 +161,51 @@ pub fn may_steer(own: &str, sender: &str, allowed: &str) -> bool {
     sender == own || allowed.split([' ', ',']).any(|one| !one.is_empty() && one == sender)
 }
 
+/// The name the preferences of the user have among the settings of the environment
+/// (`openaecHost.settings`): one text, JSON.
+pub const PREFERENCES: &str = "open-bim-suite.preferences";
+
+/// What is handed to the environment one after the other: while a text is on its way only the
+/// newest waits, so an older one is never stored over a newer.
+#[derive(Debug, Default)]
+pub struct Newest {
+    under_way: bool,
+    waiting: Option<String>,
+}
+
+impl Newest {
+    /// A new text: the one to hand over now, or none while another is on its way.
+    pub fn give(&mut self, text: String) -> Option<String> {
+        if self.under_way {
+            self.waiting = Some(text);
+            return None;
+        }
+        self.under_way = true;
+        Some(text)
+    }
+
+    /// The one on its way came there, or did not: the next to hand over.
+    pub fn done(&mut self) -> Option<String> {
+        self.under_way = self.waiting.is_some();
+        self.waiting.take()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_setting_on_its_way_is_followed_by_the_newest_only() {
+        let mut kept = Newest::default();
+        assert_eq!(kept.give("1".into()).as_deref(), Some("1"));
+        assert_eq!((kept.give("2".into()), kept.give("3".into())), (None, None));
+        assert_eq!(kept.done().as_deref(), Some("3"));
+        // that one is on its way now
+        assert_eq!(kept.give("4".into()), None);
+        assert_eq!((kept.done().as_deref(), kept.done()), (Some("4"), None));
+        assert_eq!(kept.give("5".into()).as_deref(), Some("5"));
+    }
 
     fn file(read_only: bool) -> HostFile {
         HostFile::from_json(&json!({ "id": "a1", "name": "house.ifcx", "version": 7, "readOnly": read_only })).unwrap()

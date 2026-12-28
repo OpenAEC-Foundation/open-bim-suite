@@ -208,6 +208,9 @@ pub enum Msg {
     /// The environment around the web app wants another language or theme.
     #[cfg(target_arch = "wasm32")]
     HostLook(crate::host::HostLook),
+    /// The preferences as that environment keeps them (`None`: none yet).
+    #[cfg(target_arch = "wasm32")]
+    HostKept(Option<String>),
     /// A message for the project shown (from its view and subscriptions).
     App(Message),
     /// A message for project `id`, shown or not: what its tasks (a load, say) return.
@@ -344,6 +347,9 @@ pub struct Studio {
     prefs: Prefs,
     /// Where the preferences and own shortcuts are kept; `None` on the web and in tests.
     prefs_path: Option<PathBuf>,
+    /// On the web: the environment around the app keeps the preferences, and said what it had.
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    host_keeps: bool,
     /// Where the copies against a crash go, when not beside the preferences (tests).
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     recovery_dir_set: Option<PathBuf>,
@@ -511,6 +517,7 @@ impl Studio {
             next_project: 1,
             prefs: Prefs::default(),
             prefs_path: None,
+            host_keeps: false,
             recovery_dir_set: None,
             #[cfg(not(target_arch = "wasm32"))]
             recovery_worker: None,
@@ -680,6 +687,10 @@ impl Studio {
             if let Err(e) = self.prefs.save(path) {
                 eprintln!("preferences: {e}");
             }
+        }
+        #[cfg(target_arch = "wasm32")]
+        if let Some(text) = self.to_keep() {
+            crate::host::keep(text);
         }
     }
 

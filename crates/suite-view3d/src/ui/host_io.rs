@@ -76,6 +76,42 @@ mod browser {
         }
     }
 
+    /// How long an answer about a setting is waited for (milliseconds).
+    const SETTING_MS: i32 = 5000;
+
+    /// Where the environment keeps settings of the user, when it does.
+    fn settings() -> Option<JsValue> {
+        member(&host()?, "settings").filter(JsValue::is_object)
+    }
+
+    /// Whether the environment keeps settings.
+    pub fn keeps_settings() -> bool {
+        settings().is_some()
+    }
+
+    /// Calls `openaecHost.settings.name(args)`; one that gives no answer in time is an error.
+    async fn ask_settings(name: &str, args: &[JsValue]) -> Result<JsValue, String> {
+        let of = settings().ok_or("The environment keeps no settings")?;
+        let function: Function = member(&of, name).and_then(|f| f.dyn_into().ok()).ok_or_else(|| format!("The environment has no settings.{name}"))?;
+        let answer = function.apply(&of, &args.iter().collect::<js_sys::Array>()).map_err(said)?;
+        let late = Promise::new(&mut |_, reject| {
+            if let Some(window) = web_sys::window() {
+                let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(&reject, SETTING_MS);
+            }
+        });
+        JsFuture::from(Promise::race(&js_sys::Array::of2(&answer, &late))).await.map_err(|e| if e.is_undefined() { format!("The environment gave no answer to settings.{name}") } else { said(e) })
+    }
+
+    /// The setting `key` as the environment keeps it; none when it has none yet.
+    pub async fn setting(key: &str) -> Result<Option<String>, String> {
+        Ok(ask_settings("get", &[key.into()]).await?.as_string())
+    }
+
+    /// Hands the setting `key` to the environment.
+    pub async fn set_setting(key: &str, text: &str) -> Result<(), String> {
+        ask_settings("set", &[key.into(), text.into()]).await.map(|_| ())
+    }
+
     thread_local! {
         /// The file of the environment that is open, and whether the app has still to take it.
         static OPEN: RefCell<(Option<HostFile>, bool)> = const { RefCell::new((None, false)) };

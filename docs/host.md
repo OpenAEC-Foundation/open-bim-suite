@@ -24,6 +24,12 @@ interface Host {
   save(bytes: Uint8Array, options: { id?: string; name?: string; expectedVersion?: string | number }): Promise<FileRef>;
   export?(bytes: Uint8Array, about: { name: string; kind: string; mime: string; source: FileRef | null }): Promise<{ name?: string } | void>;
 
+  settings?: {                                                   // what the user set in the app, a text under a key
+    get(key: string): Promise<string | null | undefined>;        // null or undefined: nothing yet
+    set(key: string, text: string): Promise<void>;
+    delete?(key: string): Promise<void>;                         // not used yet
+  };
+
   initialFileId?: string;                                        // the file the page was opened for
   permissions?: { save?: boolean; saveAs?: boolean; export?: boolean }; // what is left out is allowed
   language?: string; theme?: string;                             // "nl", "en", ..; "light", "dark". Also: taal, thema
@@ -55,6 +61,23 @@ interface Host {
 An environment refuses by rejecting with an error that has a `code`: `conflict`, `read_only`,
 `forbidden`, `kind_not_allowed`, `too_large` or `not_found`. The app says it in the user's language.
 Any other error is shown by its `message`.
+
+### The preferences of the user
+
+Where the environment has `settings`, it keeps the preferences of the user: the theme, the size and the
+panels of the interface, the product shown last, the snaps. They are one text (JSON) under the key
+`open-bim-suite.preferences`, which the environment keeps for each user and need not read.
+
+- At the start, or once the environment is there, the app asks for them with `get`. It does not wait:
+  it starts with the usual ones and takes those that were kept when they come.
+- An environment that refuses, or gives no answer within 5 seconds, is not handed any either until
+  the next start: the app cannot know what it would replace.
+- After an answer, also one without a text, every change goes to `set`, one at a time. While one is
+  on its way only the newest waits.
+- `language` and `theme` of the environment go before what was kept, and so does a product named in
+  the address (`?product=`). A viewer started with `?embed=1` does not ask.
+- Without `settings` nothing is kept: the app uses no storage of the browser for it. The user's own
+  shortcuts are not among them; those go through a file (`export`).
 
 Another language or theme: the event `openaec-host-preferences`, with the new values in `detail` or
 on the object. All events are sent on the `window` of the app.
@@ -112,7 +135,8 @@ It builds with relative addresses, leaves out what is of the public site only (w
 `<!-- site -->` marks in `index.html`: the service worker, the offer to install), moves the scripts
 into files, and then checks the result. It fails when a script stands in the page, an address is
 not relative, a file is missing, or a script uses a service worker, `window.open`, storage or
-cookies. The settings of the user are not kept in such a frame. A link the app would open in
+cookies. The preferences of the user are kept there only by an environment that has `settings`
+([above](#the-preferences-of-the-user)). A link the app would open in
 another window is shown as its address.
 
 The server has to send the files with `Access-Control-Allow-Origin: *` (a frame without an origin is

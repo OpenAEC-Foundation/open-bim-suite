@@ -299,7 +299,12 @@ impl Default for Prefs {
 
 impl Prefs {
     pub(super) fn load(path: &std::path::Path) -> Self {
-        std::fs::read(path).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
+        std::fs::read(path).ok().map(|bytes| Self::read(&bytes)).unwrap_or_default()
+    }
+
+    /// The preferences in `json`; what does not read gives the usual ones.
+    pub(super) fn read(json: &[u8]) -> Self {
+        serde_json::from_slice(json).unwrap_or_default()
     }
 
     pub(super) fn save(&self, path: &std::path::Path) -> std::io::Result<()> {
