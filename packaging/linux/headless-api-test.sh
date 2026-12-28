@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Starts open-bim-headless ($1) and makes a model and a drawing with it over HTTP, as
-# docs/headless.md shows: a build that starts but cannot do this is not released.
+# docs/headless.md shows: a build that does not start or cannot do this is not released. Also run on
+# Windows, in Git Bash.
 set -euo pipefail
 program=$(realpath "$1")
 work=$(mktemp -d)
+python=$(command -v python3 || command -v python)
 export OPEN_BIM_TOKEN=a-token-for-this-test
 "$program" --folder "$work" --port 0 > "$work/started" 2> "$work/log" &
 pid=$!
@@ -25,7 +27,7 @@ api() {
 api file.new '{"level": "Ground"}'
 api model.add '{"kind": "wall", "width": 0.3, "closed": true, "at": [[0,0],[10,0],[10,8],[0,8]]}'
 api drawings '{"action": "new_sheet", "name": "Plans"}'
-plan=$(curl -sf -H "Authorization: Bearer $OPEN_BIM_TOKEN" "$url/api/drawings" -d '{"action": "list"}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["plans"][0]["name"])')
+plan=$(curl -sf -H "Authorization: Bearer $OPEN_BIM_TOKEN" "$url/api/drawings" -d '{"action": "list"}' | "$python" -c 'import json,sys; print(json.load(sys.stdin)["plans"][0]["name"])')
 api drawings "{\"action\": \"place\", \"sheet\": \"Plans\", \"view\": \"$plan\"}"
 api export_sheets '{"action": "export", "format": "pdf", "path": "plans.pdf"}'
 api file.save '{"path": "house.ifcx"}'
