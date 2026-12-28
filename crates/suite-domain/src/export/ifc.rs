@@ -1003,17 +1003,10 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
     // project, site, building
     let tekla = model.format == "Tekla Structures";
     let stem = Path::new(file_name).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    // the project, the site and the building of a file that was read, where it has one of each
-    let spatial = |class: &str| {
-        let facts = facts?;
-        let all = facts.spatial_ids(class);
-        let [(record, guid)] = &all[..] else { return None };
-        let name = read::attributes(facts, *record).into_iter().find(|(k, _)| k == "Name").map(|(_, v)| v);
-        Some((*record, guid.clone(), name.filter(|n| !n.trim().is_empty())))
-    };
-    let (read_project, read_site, read_building) = (spatial("IfcProject"), spatial("IfcSite"), spatial("IfcBuilding"));
-    let given = |of: &Option<(u32, String, Option<String>)>, key: &str| of.as_ref().and_then(|(_, guid, _)| ids.own(guid)).unwrap_or_else(|| ids.get(key));
-    let read_name = |of: &Option<(u32, String, Option<String>)>| of.as_ref().and_then(|(_, _, name)| name.clone());
+    // the project, the site and the building of the files that were read, where each has one
+    let [read_project, read_site, read_building] = ["IfcProject", "IfcSite", "IfcBuilding"].map(|class| read::Place::of(model, class));
+    let given = |of: &read::Place, key: &str| of.guid.as_ref().and_then(|guid| ids.own(guid)).unwrap_or_else(|| ids.get(key));
+    let read_name = |of: &read::Place| of.name.clone();
     let project_name = info("name").or(info("Project name")).map(str::to_string).or(read_name(&read_project)).unwrap_or(stem);
     let project = f.add(format!(
         "IFCPROJECT({},$,{},$,$,{},$,(#{context}),#{unit_assignment})",
@@ -1062,12 +1055,8 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
         text(&given(&read_building, "building")),
         text(&building_name)
     ))?;
-    if let Some(facts) = facts {
-        for (of, entity) in [(&read_project, project), (&read_site, site), (&read_building, building)] {
-            if let Some((record, ..)) = of {
-                read_sets.of_element(&mut f, &ids, read::Record { file: 0, facts, id: *record }, entity)?;
-            }
-        }
+    for (of, entity) in [(&read_project, project), (&read_site, site), (&read_building, building)] {
+        read_sets.of_place(&mut f, &ids, model, &of.records, entity)?;
     }
     f.add(format!("IFCRELAGGREGATES({},$,$,$,#{project},(#{site}))", text(&ids.get("aggregates/project"))))?;
     f.add(format!("IFCRELAGGREGATES({},$,$,$,#{site},(#{building}))", text(&ids.get("aggregates/site"))))?;
@@ -1099,8 +1088,7 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
     if levels.is_empty() {
         levels.push(("Level 0".to_string(), 0.0, "Level 0".to_string()));
     }
-    // the storeys of a file that was read, by the paths its reader gives their levels
-    let read_storeys: HashMap<String, (u32, String)> = facts.map_or_else(HashMap::new, |f| f.spatial_ids("IfcBuildingStorey").into_iter().map(|(id, guid)| (crate::document::uuid(&format!("storey/{id}/{guid}")), (id, guid))).collect());
+    let read_storeys = read::storeys(model);
     let mut storeys: Vec<Storey> = Vec::new();
     for (name, z, path) in &levels {
         let elevation = units.quantise(*z);
@@ -1113,8 +1101,8 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
             text(name),
             fixed(elevation, units.decimals),
         ))?;
-        if let (Some(facts), Some((record, _))) = (facts, read_storeys.get(path)) {
-            read_sets.of_element(&mut f, &ids, read::Record { file: 0, facts, id: *record }, storey)?;
+        if let Some((records, _)) = read_storeys.get(path) {
+            read_sets.of_place(&mut f, &ids, model, records, storey)?;
         }
         storeys.push(Storey { entity: storey, placement, elevation, key: path.clone() });
     }
@@ -1490,7 +1478,7 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
         if let Some(said) = read::class_of(&props) {
             // the sets of its file, as they are there; else its properties by the sets they name
             // (those of a site are with the site, where the file written has it)
-            if let Some(record) = record.filter(|_| read_site.is_none() || !said.eq_ignore_ascii_case("IfcSite")) {
+            if let Some(record) = record.filter(|record| !read_site.is(record)) {
                 read_sets.of_element(&mut f, &ids, record, element)?;
             }
             for (set, rows) in read::grouped(&model.format, who.class, &props, record.is_some()) {

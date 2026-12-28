@@ -67,6 +67,68 @@ pub(super) fn of_file(model: &Model, file: u32) -> Option<&IfcFacts> {
     if model.project.facts_of.is_empty() { facts(model) } else { model.project.facts_of.get(file as usize)?.as_deref() }
 }
 
+/// The IFC files `model` is made of, by their numbers in the scene, each with what it says.
+fn files(model: &Model) -> Vec<(u32, &IfcFacts)> {
+    let all = &model.project.facts_of;
+    if all.is_empty() {
+        return facts(model).map(|said| (0, said)).into_iter().collect();
+    }
+    (0u32..).zip(all).filter_map(|(file, said)| Some((file, said.as_deref().filter(|said| said.has_records())?))).collect()
+}
+
+/// The project, the site or the building the files that were read are of. One is written for all
+/// of them.
+pub(super) struct Place<'a> {
+    /// Its record in each file that has one of it.
+    pub records: Vec<Record<'a>>,
+    /// Its GlobalId and its name, where the files say it is the same.
+    pub guid: Option<String>,
+    pub name: Option<String>,
+}
+
+impl<'a> Place<'a> {
+    pub fn of(model: &'a Model, class: &str) -> Place<'a> {
+        let (mut records, mut guids, mut all) = (Vec::new(), Vec::new(), true);
+        for (file, facts) in files(model) {
+            match &facts.spatial_ids(class)[..] {
+                [] => {}
+                [(id, guid)] => {
+                    records.push(Record { file, facts, id: *id });
+                    guids.push(guid.clone());
+                }
+                _ => all = false,
+            }
+        }
+        let guid = guids.first().filter(|first| all && guids.iter().all(|guid| guid == *first)).cloned();
+        let name = |r: &Record| attributes(r.facts, r.id).into_iter().find(|(key, name)| key == "Name" && !name.trim().is_empty()).map(|(_, name)| name);
+        Place { name: guid.as_ref().and_then(|_| records.iter().find_map(name)), guid, records }
+    }
+
+    /// Whether this is what `record` says.
+    pub fn is(&self, record: &Record) -> bool {
+        self.records.iter().any(|own| (own.file, own.id) == (record.file, record.id))
+    }
+}
+
+/// The storeys of the files that were read, by the paths their reader gives the levels: the
+/// records of each and its GlobalId.
+pub(super) fn storeys(model: &Model) -> HashMap<String, (Vec<Record<'_>>, String)> {
+    let mut storeys: HashMap<String, (Vec<Record>, String)> = HashMap::new();
+    for (file, facts) in files(model) {
+        for (id, guid) in facts.spatial_ids("IfcBuildingStorey") {
+            let path = crate::document::uuid(&format!("storey/{id}/{guid}"));
+            storeys.entry(path).or_insert_with(|| (Vec::new(), guid)).0.push(Record { file, facts, id });
+        }
+    }
+    storeys
+}
+
+/// The name of file `file` of the scene, by an element of it.
+fn file_name(model: &Model, file: u32) -> String {
+    let said = |id: u64| model.element_props(id).into_iter().find(|(key, _)| key == "SourceModel").map(|(_, name)| name);
+    model.keys.iter().filter(|(_, key)| key.model == file).find_map(|(id, _)| said(*id)).unwrap_or_else(|| format!("File {}", file + 1))
+}
+
 /// The name of record `id` of a file, to make a GlobalId of.
 pub(super) fn seed((file, id): (u32, u32)) -> String {
     if file == 0 { id.to_string() } else { format!("{file}/{id}") }
@@ -203,6 +265,8 @@ pub(super) struct Sets {
     /// Of each record, by its file: its entity (none for one that says nothing) and its elements.
     written: HashMap<(u32, u32), (Option<u64>, Vec<u64>)>,
     order: Vec<(u32, u32)>,
+    /// Those written under another name than the file gives.
+    renamed: HashMap<(u32, u32), String>,
 }
 
 impl Sets {
@@ -224,6 +288,7 @@ impl Sets {
         }
         let entity = match set {
             Some((name, quantities, _)) if !members.is_empty() => {
+                let name = self.renamed.get(&at).cloned().unwrap_or(name);
                 let (class, method) = if quantities { ("IFCELEMENTQUANTITY", "$,") } else { ("IFCPROPERTYSET", "") };
                 Some(f.add(format!("{class}({},$,{},$,{method}{})", text(&ids.get(&format!("set/{}", seed(at)))), text(&name), refs(&members)))?)
             }
@@ -237,11 +302,38 @@ impl Sets {
     /// Element `element` of the file being written has the sets that `record` has.
     pub fn of_element(&mut self, f: &mut Step<impl Write>, ids: &Guids, record: Record, element: u64) -> io::Result<()> {
         for set in record.facts.sets_of(record.id) {
-            let at = (record.file, *set);
-            self.entity(f, ids, record.facts, at)?;
-            // (told twice, it follows itself)
-            if let Some((_, of)) = self.written.get_mut(&at).filter(|(_, of)| of.last() != Some(&element)) {
-                of.push(element);
+            self.relate(f, ids, record, *set, element)?;
+        }
+        Ok(())
+    }
+
+    fn relate(&mut self, f: &mut Step<impl Write>, ids: &Guids, record: Record, set: u32, element: u64) -> io::Result<()> {
+        let at = (record.file, set);
+        self.entity(f, ids, record.facts, at)?;
+        // (told twice, it follows itself)
+        if let Some((_, of)) = self.written.get_mut(&at).filter(|(_, of)| of.last() != Some(&element)) {
+            of.push(element);
+        }
+        Ok(())
+    }
+
+    /// What is written as `element` has the sets of all of `records`, one in each file: what two
+    /// files say alike once, and a set of the same name that says something else under the name of
+    /// its file, as a scene names what is of one file.
+    pub fn of_place(&mut self, f: &mut Step<impl Write>, ids: &Guids, model: &Model, records: &[Record], element: u64) -> io::Result<()> {
+        let mut taken: Vec<(u32, u32, &IfcFacts)> = Vec::new();
+        for record in records {
+            for set in record.facts.sets_of(record.id) {
+                let Some(said) = record.facts.set(*set) else { continue };
+                let named = |(file, other, facts): &&(u32, u32, &IfcFacts)| *file != record.file && facts.set(*other).is_some_and(|other| other.0 == said.0);
+                if taken.iter().filter(named).any(|(_, other, facts)| facts.scales() == record.facts.scales() && facts.set(*other).as_ref() == Some(&said)) {
+                    continue;
+                }
+                if taken.iter().any(|other| named(&other)) {
+                    self.renamed.insert((record.file, *set), format!("{} / {}", file_name(model, record.file), said.0));
+                }
+                self.relate(f, ids, *record, *set, element)?;
+                taken.push((record.file, *set, record.facts));
             }
         }
         Ok(())

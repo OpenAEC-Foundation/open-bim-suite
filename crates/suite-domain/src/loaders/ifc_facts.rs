@@ -190,6 +190,7 @@ impl Given {
 
 /// A property or a quantity of a set: its name, what it says and the IFC type of its value
 /// (empty for a label).
+#[derive(Debug, Clone, PartialEq)]
 pub struct Said {
     pub name: String,
     pub value: String,

@@ -16,6 +16,7 @@ use crate::model::{flat_shaded, Layer, Model};
 use std::path::PathBuf;
 
 mod kept;
+mod places;
 
 /// A unit cube with `n` triangles drawn per element.
 fn cube(at: [f32; 3]) -> (Vec<f32>, Vec<u32>) {
