@@ -126,19 +126,13 @@ pub fn title_block(doc: &Document, sheet: &crate::document::Sheet, style: &bim_l
 /// Decode an office logo once and preserve its aspect ratio inside the allotted paper rectangle.
 fn fitted_logo(uri: Option<&str>, [lo, hi]: [[f64; 2]; 2]) -> Option<crate::raster::PlacedImage> {
     use crate::raster::PlacedImage;
-    use base64::{engine::general_purpose::STANDARD, Engine};
     use std::cell::RefCell;
     thread_local! { static LAST: RefCell<Option<(String, PlacedImage)>> = const { RefCell::new(None) }; }
     let uri = uri?;
     LAST.with(|cache| {
         let mut cache = cache.borrow_mut();
         if cache.as_ref().is_none_or(|(known, _)| known != uri) {
-            let (mime, data) = uri.split_once(',')?;
-            if !matches!(mime, "data:image/png;base64" | "data:image/jpeg;base64") || data.len() > 44 * 1024 * 1024 {
-                return None;
-            }
-            let image = PlacedImage::new(STANDARD.decode(data).ok()?, [[0., 0.], [1., 1.]]).ok()?;
-            *cache = Some((uri.to_owned(), image));
+            *cache = Some((uri.to_owned(), crate::raster::logo_image(uri)?));
         }
         let image = &cache.as_ref()?.1;
         let [px, py] = image.pixels.map(f64::from);

@@ -449,16 +449,8 @@ fn logo(house: &House) -> Option<(u32, u32, Vec<u8>, Vec<u8>)> {
 
 /// A logo (an SVG, a PNG or a JPEG) as RGB and its transparency, at most 512 pixels wide or high.
 fn logo_of(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>, Vec<u8>)> {
-    use resvg::{tiny_skia, usvg};
     let rgba = if image::guess_format(bytes).is_err() {
-        let tree = usvg::Tree::from_data(bytes, &usvg::Options::default()).ok()?;
-        let size = tree.size();
-        let scale = 512.0 / size.width().max(size.height()).max(1.0);
-        let (w, h) = ((size.width() * scale).round().max(1.0) as u32, (size.height() * scale).round().max(1.0) as u32);
-        let mut pixmap = tiny_skia::Pixmap::new(w, h)?;
-        resvg::render(&tree, tiny_skia::Transform::from_scale(scale, scale), &mut pixmap.as_mut());
-        let pixels: Vec<u8> = pixmap.pixels().iter().flat_map(|px| { let c = px.demultiply(); [c.red(), c.green(), c.blue(), c.alpha()] }).collect();
-        image::RgbaImage::from_raw(w, h, pixels)?
+        crate::raster::svg_pixels(bytes, 512.0)?
     } else {
         let read = image::load_from_memory(bytes).ok()?;
         if read.width().max(read.height()) > 512 { read.thumbnail(512, 512).to_rgba8() } else { read.to_rgba8() }

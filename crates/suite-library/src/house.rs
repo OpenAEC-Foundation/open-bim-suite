@@ -202,7 +202,7 @@ pub impl App {
                 return crate::app::ask(dialog, |dialog| async move { Some(dialog.pick_folder().await?.path().to_path_buf()) }, |folder| Message::House(HouseMessage::Shared(folder)));
             }
             HouseMessage::OpenLogo => {
-                let dialog = crate::app::dialog_titled("Logo").add_filter("PNG, JPEG", &["png", "jpg", "jpeg"]);
+                let dialog = crate::app::dialog_titled("Logo").add_filter("SVG, PNG, JPEG", &["svg", "png", "jpg", "jpeg"]);
                 return crate::app::ask(dialog, |dialog| async move { Some(dialog.pick_file().await?.read().await) }, |read| Message::House(HouseMessage::LogoRead(read)));
             }
             HouseMessage::SaveBrand => {

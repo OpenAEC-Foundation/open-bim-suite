@@ -24,8 +24,53 @@ impl PartialEq for PlacedImage {
     }
 }
 
-/// A PNG or JPEG as the data URI a house style keeps its logo in; why not when it is neither.
+/// How many pixels an SVG logo gets along its longest side on a drawing: sharp in a title block
+/// that is printed.
+const LOGO_PIXELS: f32 = 2048.0;
+
+/// An SVG as pixels, `longest` of them along its longest side; none when it does not read. Its
+/// texts are set in the suite's typefaces, and a picture outside the file is not fetched.
+pub fn svg_pixels(bytes: &[u8], longest: f32) -> Option<image::RgbaImage> {
+    use resvg::{tiny_skia, usvg};
+    let mut options = usvg::Options::default();
+    options.image_href_resolver.resolve_string = Box::new(|_, _| None);
+    for font in openaec_ui::fonts::FILES {
+        options.fontdb_mut().load_font_data(font.to_vec());
+    }
+    let tree = usvg::Tree::from_data(bytes, &options).ok()?;
+    let size = tree.size();
+    let scale = longest / size.width().max(size.height()).max(1.0);
+    let across = |v: f32| (v * scale).round().max(1.0) as u32;
+    let (w, h) = (across(size.width()), across(size.height()));
+    let mut pixmap = tiny_skia::Pixmap::new(w, h)?;
+    resvg::render(&tree, tiny_skia::Transform::from_scale(scale, scale), &mut pixmap.as_mut());
+    let pixels = pixmap.pixels().iter().flat_map(|px| { let c = px.demultiply(); [c.red(), c.green(), c.blue(), c.alpha()] }).collect();
+    image::RgbaImage::from_raw(w, h, pixels)
+}
+
+/// The logo of a house style, a data URI of a PNG, a JPEG or an SVG, as an image to place on a
+/// drawing: an SVG as pixels.
+pub fn logo_image(uri: &str) -> Option<PlacedImage> {
+    if uri.len() > 44 * 1024 * 1024 {
+        return None;
+    }
+    let bytes = of_data_uri(uri)?;
+    let bytes = if uri.starts_with("data:image/svg+xml") {
+        let mut png = Vec::new();
+        svg_pixels(&bytes, LOGO_PIXELS)?.write_to(&mut Cursor::new(&mut png), ImageFormat::Png).ok()?;
+        png
+    } else {
+        bytes
+    };
+    PlacedImage::new(bytes, [[0.0, 0.0], [1.0, 1.0]]).ok()
+}
+
+/// A PNG, a JPEG or an SVG as the data URI a house style keeps its logo in; why not when it is
+/// none of these.
 pub fn data_uri(bytes: &[u8]) -> Result<String, String> {
+    if image::guess_format(bytes).is_err() && svg_pixels(bytes, 16.0).is_some() {
+        return Ok(format!("data:image/svg+xml;base64,{}", STANDARD.encode(bytes)));
+    }
     PlacedImage::new(bytes.to_vec(), [[0.0, 0.0], [1.0, 1.0]])?;
     let kind = if matches!(image::guess_format(bytes), Ok(ImageFormat::Jpeg)) { "jpeg" } else { "png" };
     Ok(format!("data:image/{kind};base64,{}", STANDARD.encode(bytes)))

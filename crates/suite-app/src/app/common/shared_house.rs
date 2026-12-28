@@ -49,13 +49,14 @@ fn shared_root() -> Option<PathBuf> {
 }
 
 /// `yaml` of file `path` with the logo it names in it, as a data URI; without one it can take (a
-/// PNG or a JPEG of at most 4 MB) as it is.
+/// PNG, a JPEG or an SVG of at most 4 MB) as it is.
 pub fn with_logo(yaml: String, path: &Path) -> String {
     use base64::{engine::general_purpose::STANDARD, Engine};
     let logo = bim_library::house::brand_value(&yaml, "logos", "main").and_then(|name| {
         let kind = match name.rsplit('.').next()?.to_ascii_lowercase().as_str() {
             "png" => "png",
             "jpg" | "jpeg" => "jpeg",
+            "svg" => "svg+xml",
             _ => return None,
         };
         let bytes = std::fs::read(path.parent()?.join(&name)).ok().filter(|bytes| bytes.len() <= 4 << 20)?;

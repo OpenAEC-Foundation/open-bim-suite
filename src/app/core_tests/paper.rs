@@ -268,6 +268,23 @@ pub mod tests {
     }
 
     #[test]
+    fn a_title_block_takes_a_logo_that_is_an_svg() {
+        let (mut app, _, _, _) = sheet_with_plan(false);
+        app.house.key = "3bm".into();
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="20" height="20" fill="#ff0000"/><image href="elsewhere.png" width="9" height="9"/></svg>"##;
+        let uri = crate::raster::data_uri(svg).unwrap();
+        assert!(uri.starts_with("data:image/svg+xml;base64,"));
+        assert!(crate::raster::data_uri(b"<svg").is_err());
+        app.house.logo = Some(uri);
+        let logo = app.paper_drawing(app.theme.palette(), Language::English).unwrap().block.logo.expect("the logo");
+        assert_eq!(logo.pixels, [2048, 1024]);
+        let pixels = image::load_from_memory(&logo.bytes).unwrap().to_rgba8();
+        assert_eq!((pixels.get_pixel(512, 512).0, pixels.get_pixel(1536, 512).0[3]), ([255, 0, 0, 255], 0), "red on the left, open on the right");
+        let [lo, hi] = logo.bounds;
+        assert!(((hi[0] - lo[0]) / (hi[1] - lo[1]) - 2.0).abs() < 1e-6, "in its own proportions");
+    }
+
+    #[test]
     fn branded_stamp_exports_vector_titles_house_colours_and_the_embedded_logo() {
         use base64::{engine::general_purpose::STANDARD, Engine};
         let (mut app, _, _, _) = sheet_with_plan(false);
