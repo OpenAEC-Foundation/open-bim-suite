@@ -421,6 +421,7 @@ pub impl App {
             Message::JoinInto(into) => self.set_join_into(into),
             Message::JoinEdge(on) => self.set_join_edge(on),
             Message::JoinSquareEnd(on) => self.set_join_line(|line| line.square_end = on),
+            Message::JoinWrapped(on) => self.set_join_line(|line| line.wrapped = on),
             Message::JoinFilled(on) => self.set_join_line(|line| line.open = !on),
             Message::JoinPlanes(name) => self.join_planes(name),
             Message::JoinWallsThrough(name) => self.join_walls(true, name),

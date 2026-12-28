@@ -315,6 +315,11 @@ pub impl App {
             ConnectionMessage::Favourite => {
                 self.connection_change(|c| c.favourite = !c.favourite);
             }
+            ConnectionMessage::Wrapped => self.connection_change(|c| {
+                if let Recipe::LineJoin { finish: EdgeFinish::Square, wrapped, .. } = &mut c.recipe {
+                    *wrapped = !*wrapped;
+                }
+            }),
             ConnectionMessage::CoreToCore => self.connection_change(|c| {
                 if let Recipe::LineJoin { finish: EdgeFinish::Square, gap, rebate, core, .. } = &mut c.recipe {
                     *core = !*core;
@@ -511,8 +516,9 @@ pub impl App {
                 let input = a11y::named(text_input(hint, &value).on_input(move |typed| ConnectionMessage::Typed(of, typed)).size(12).padding([2, 6]), Aria::TextField, label);
                 pane = pane.push(row![text(label).size(12).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph).width(Length::FillPortion(2)), container(input).width(Length::FillPortion(3))].spacing(8).align_y(Center));
             }
-            if let Recipe::LineJoin { finish: EdgeFinish::Square, core, .. } = connection.recipe {
+            if let Recipe::LineJoin { finish: EdgeFinish::Square, core, wrapped, .. } = connection.recipe {
                 pane = pane.push(w::checkbox(p.look, l.text("Kern op kern", "Core to core"), core, Some(|_| ConnectionMessage::CoreToCore)));
+                pane = pane.push(w::checkbox(p.look, l.text("Buitenste laag om het wandeind", "Outer layer round the end of the wall"), wrapped, Some(|_| ConnectionMessage::Wrapped)));
             }
             if let Recipe::Joint(j) = connection.recipe {
                 for param in j.params().into_iter().filter(|q| !j.idle(*q)) {
@@ -763,25 +769,25 @@ mod tests {
     fn a_line_join_recipe_makes_the_connection_with_its_finish_and_back() {
         let (a, b) = (bim_core::ElementId(1), bim_core::ElementId(2));
         for finish in [EdgeFinish::Square, EdgeFinish::Mitre, EdgeFinish::Bevel] {
-            let recipe = Recipe::LineJoin { finish, bevel: None, gap: None, rebate: None, core: false, post: None };
+            let recipe = Recipe::LineJoin { finish, bevel: None, gap: None, rebate: None, core: false, wrapped: false, post: None };
             let c = line_join(&recipe, a, b);
             assert_eq!((c.primary, c.secondary), (a, b));
             assert_eq!(line_recipe(&c), recipe, "{finish:?}");
         }
         // square is the butt, its first running through; the others are mitres with the finish set
-        assert_eq!(line_join(&Recipe::LineJoin { finish: EdgeFinish::Square, bevel: None, gap: None, rebate: None, core: false, post: None }, a, b).kind, ConnectionKind::Butt);
-        let bevel = line_join(&Recipe::LineJoin { finish: EdgeFinish::Bevel, bevel: None, gap: None, rebate: None, core: false, post: None }, a, b);
+        assert_eq!(line_join(&Recipe::LineJoin { finish: EdgeFinish::Square, bevel: None, gap: None, rebate: None, core: false, wrapped: false, post: None }, a, b).kind, ConnectionKind::Butt);
+        let bevel = line_join(&Recipe::LineJoin { finish: EdgeFinish::Bevel, bevel: None, gap: None, rebate: None, core: false, wrapped: false, post: None }, a, b);
         assert_eq!((bevel.kind, bevel.finish()), (ConnectionKind::Mitre, bim_core::EdgeFinish::Bevel));
         // a plain butt or mitre between two walls reads as the line join it makes
-        assert_eq!(line_recipe(&bim_core::ConnectionDef::new(ConnectionKind::Butt, a, b)), Recipe::LineJoin { finish: EdgeFinish::Square, bevel: None, gap: None, rebate: None, core: false, post: None });
-        assert_eq!(line_recipe(&bim_core::ConnectionDef::new(ConnectionKind::Mitre, a, b)), Recipe::LineJoin { finish: EdgeFinish::Mitre, bevel: None, gap: None, rebate: None, core: false, post: None });
+        assert_eq!(line_recipe(&bim_core::ConnectionDef::new(ConnectionKind::Butt, a, b)), Recipe::LineJoin { finish: EdgeFinish::Square, bevel: None, gap: None, rebate: None, core: false, wrapped: false, post: None });
+        assert_eq!(line_recipe(&bim_core::ConnectionDef::new(ConnectionKind::Mitre, a, b)), Recipe::LineJoin { finish: EdgeFinish::Mitre, bevel: None, gap: None, rebate: None, core: false, wrapped: false, post: None });
         // a bevel distance of its own goes with it, both ways
-        let at = Recipe::LineJoin { finish: EdgeFinish::Bevel, bevel: Some(0.05), gap: None, rebate: None, core: false, post: None };
+        let at = Recipe::LineJoin { finish: EdgeFinish::Bevel, bevel: Some(0.05), gap: None, rebate: None, core: false, wrapped: false, post: None };
         let c = line_join(&at, a, b);
         assert_eq!((c.finish(), c.line.bevel), (bim_core::EdgeFinish::Bevel, Some(0.05)));
         assert_eq!(line_recipe(&c), at);
         // and so does a gap; left empty the type says nothing of it
-        let mut apart = Recipe::LineJoin { finish: EdgeFinish::Square, bevel: None, gap: None, rebate: None, core: false, post: None };
+        let mut apart = Recipe::LineJoin { finish: EdgeFinish::Square, bevel: None, gap: None, rebate: None, core: false, wrapped: false, post: None };
         assert_eq!(fields(&apart, Language::English).iter().map(|(field, ..)| *field).collect::<Vec<_>>(), [Field::Gap, Field::Rebate, Field::Post(0), Field::Post(1)]);
         assert!(put(&mut apart, Field::Gap, "10") && line_join(&apart, a, b).line.gap == Some(0.01));
         assert_eq!(line_recipe(&line_join(&apart, a, b)), apart);

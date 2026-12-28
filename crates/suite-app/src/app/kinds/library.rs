@@ -982,6 +982,8 @@ pub enum ConnectionMessage {
     Favourite,
     /// Whether the picked line join lets the two go into each other core to core.
     CoreToCore,
+    /// The outer layer goes round the end of the wall that runs through, or no longer.
+    Wrapped,
     /// An NL-SfB code of its own, one of the library's; none for its family's.
     Coded(Option<String>),
     /// What the plates and bolts of the picked type are of, by its key; none: not said.

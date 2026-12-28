@@ -71,14 +71,14 @@ pub fn recipe(kind: &ConnectionKind) -> Option<Recipe> {
 /// line join of planar elements; plain for every other. (Which layers meet core to core is of the
 /// elements: see [`as_type_makes`].)
 pub fn line(recipe: &Recipe) -> bim_core::LineJoin {
-    let Recipe::LineJoin { finish, bevel, gap, rebate, .. } = *recipe else { return bim_core::LineJoin::default() };
+    let Recipe::LineJoin { finish, bevel, gap, rebate, wrapped, .. } = *recipe else { return bim_core::LineJoin::default() };
     let finish = match finish {
         EdgeFinish::Square => bim_core::EdgeFinish::Square,
         EdgeFinish::Mitre => bim_core::EdgeFinish::Mitre,
         EdgeFinish::Bevel => bim_core::EdgeFinish::Bevel,
         EdgeFinish::Lap => bim_core::EdgeFinish::Lap,
     };
-    bim_core::LineJoin { finish: Some(finish), bevel, gap, rebate, ..Default::default() }
+    bim_core::LineJoin { finish: Some(finish), bevel, gap, rebate, wrapped, ..Default::default() }
 }
 
 /// The profile a recipe lays along the edge of two planar elements, of `material`.
@@ -126,7 +126,7 @@ pub fn line_recipe(c: &bim_core::ConnectionDef) -> Recipe {
         Some(ProfileDef::Rectangle { width, height }) => Some([*width, *height]),
         _ => None,
     };
-    Recipe::LineJoin { finish, bevel: c.line.bevel, gap: c.line.gap, rebate: c.line.rebate, core: c.line.core.is_some(), post }
+    Recipe::LineJoin { finish, bevel: c.line.bevel, gap: c.line.gap, rebate: c.line.rebate, core: c.line.core.is_some(), wrapped: c.line.wrapped, post }
 }
 
 /// The connection a join of two planar elements gets from `recipe`: its kind and its line join
@@ -183,8 +183,8 @@ pub fn line_type_of<'a>(library: &'a Library, c: &bim_core::ConnectionDef) -> Op
     let does = line_recipe(c);
     let now = line(&does);
     let into = |recipe: &Recipe| match *recipe {
-        Recipe::LineJoin { rebate, core, post, .. } => (rebate, core, post),
-        _ => (None, false, None),
+        Recipe::LineJoin { rebate, core, wrapped, post, .. } => (rebate, core, wrapped, post),
+        _ => (None, false, false, None),
     };
     let with = |gap: Option<f64>, wanted| {
         for_planars(library).filter(|t| t.family == Family::Planar).find(|t| {
@@ -192,7 +192,7 @@ pub fn line_type_of<'a>(library: &'a Library, c: &bim_core::ConnectionDef) -> Op
             of.finish == now.finish && of.gap == gap && into(&t.recipe) == wanted && (of.finish != Some(bim_core::EdgeFinish::Bevel) || of.bevel == now.bevel)
         })
     };
-    [into(&does), (None, false, None)].into_iter().find_map(|wanted| with(now.gap, wanted).or_else(|| with(None, wanted)))
+    [into(&does), (None, false, false, None)].into_iter().find_map(|wanted| with(now.gap, wanted).or_else(|| with(None, wanted)))
 }
 
 /// Whether what `c` joins are planar elements, all of them; a framed system among them is one too.
@@ -246,7 +246,7 @@ pub fn retyped(c: &ConnectionDef, planars: bool, kind: ConnectionKind, line: bim
         return None;
     }
     let line = if planars {
-        let mut made = bim_core::LineJoin { finish: line.finish, bevel: line.bevel, ..c.line };
+        let mut made = bim_core::LineJoin { finish: line.finish, bevel: line.bevel, wrapped: line.wrapped || c.line.wrapped, ..c.line };
         made.set_gap(line.gap.or(c.line.gap));
         if line.rebate.is_some() {
             (made.gap, made.core, made.rebate) = (None, None, line.rebate);
@@ -380,7 +380,7 @@ mod tests {
         // a gap the type says nothing of is the join's own; one it says is the type's
         let mut walls = join(ConnectionKind::Mitre);
         walls.line.gap = Some(0.01);
-        let square = |gap| Recipe::LineJoin { finish: EdgeFinish::Square, bevel: None, gap, rebate: None, core: false, post: None };
+        let square = |gap| Recipe::LineJoin { finish: EdgeFinish::Square, bevel: None, gap, rebate: None, core: false, wrapped: false, post: None };
         let of = |recipe: Recipe| retyped(&walls, true, kind(&recipe), line(&recipe), None).unwrap().line.gap;
         assert_eq!((of(square(None)), of(square(Some(0.003)))), (Some(0.01), Some(0.003)));
         // what is not for this join leaves it alone

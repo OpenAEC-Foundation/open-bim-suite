@@ -2094,6 +2094,21 @@ fn joined_parts(p: &crate::element::PlanarDef, rings: &[Vec<DVec2>], join: &crat
         for (_, tongue) in join.tongues.iter().filter(|(layer, _)| *layer == k) {
             solid = boolean(&solid, &tongue.solid()?, BooleanOp::Union)?;
         }
+        // the layer that goes round the end, and the others that stop before it
+        let mut left = Some(solid);
+        for (layer, room) in &join.wraps {
+            let Some(solid) = left.take() else { break };
+            let round = room.solid()?;
+            left = if *layer == k {
+                Some(boolean(&solid, &round, BooleanOp::Union)?)
+            } else {
+                match boolean(&solid, &round, BooleanOp::Difference) {
+                    Err(Refusal::Empty) => None,
+                    cut => Some(cut?),
+                }
+            };
+        }
+        let Some(solid) = left else { continue };
         parts.push((material, solid));
     }
     if parts.is_empty() { Err(Refusal::Empty) } else { Ok(parts) }

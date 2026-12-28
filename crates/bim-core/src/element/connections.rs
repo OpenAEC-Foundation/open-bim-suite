@@ -172,6 +172,10 @@ pub struct LineJoin {
     /// secondary stop at the primary's face. For a square join of two, without a gap.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub core: Option<[u8; 2]>,
+    /// The end of the wall that runs through a corner is closed by the layer on its outer side,
+    /// which goes round the others there. For a square join of two walls.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub wrapped: bool,
 }
 
 /// A profile along the edge where two planar elements meet (a corner post, a ridge beam, an edge

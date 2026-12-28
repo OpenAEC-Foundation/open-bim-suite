@@ -335,13 +335,13 @@ fn a_join_of_two_walls_takes_its_finish_from_a_type_of_the_library() {
     assert_eq!(now(&app).kind, ConnectionKind::Mitre);
     // one that says how far the walls are kept apart gives the join that, and is its type then
     use bim_library::connection::{Between, ConnectionType, EdgeFinish as Finish, Family, Recipe};
-    app.library.add_connection_type(ConnectionType::new("project.prefab", Family::Planar, Between::Planars, Recipe::LineJoin { finish: Finish::Square, bevel: None, gap: Some(0.02), rebate: None, core: false, post: None })).unwrap();
+    app.library.add_connection_type(ConnectionType::new("project.prefab", Family::Planar, Between::Planars, Recipe::LineJoin { finish: Finish::Square, bevel: None, gap: Some(0.02), rebate: None, core: false, wrapped: false, post: None })).unwrap();
     let _ = app.update(Message::JoinType("project.prefab".into()));
     assert_eq!((now(&app).finish(), now(&app).line.gap), (EdgeFinish::Square, Some(0.02)));
     assert_eq!(line_type_of(&app.library, &now(&app)).map(|t| t.id.as_str()), Some("project.prefab"));
     // one that lets them into each other core to core, with a post along the edge: the layers that
     // carry are found in the walls, and a change of the type goes on to the join
-    let into = |post| Recipe::LineJoin { finish: Finish::Square, bevel: None, gap: None, rebate: None, core: true, post: Some([post, post]) };
+    let into = |post| Recipe::LineJoin { finish: Finish::Square, bevel: None, gap: None, rebate: None, core: true, wrapped: false, post: Some([post, post]) };
     app.library.add_connection_type(ConnectionType::new("project.core", Family::Planar, Between::Planars, into(0.05))).unwrap();
     app.keep_model_history();
     let _ = app.update(Message::JoinType("project.core".into()));

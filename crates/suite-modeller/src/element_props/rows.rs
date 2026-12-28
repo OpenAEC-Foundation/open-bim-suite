@@ -644,6 +644,11 @@ pub impl App {
                     }
                 }
             }
+            // the outer layer of a wall of layers can close its end
+            let layered = |id| matches!(self.modeller.model.get(id).map(|e| &e.shape), Some(Shape::Planar(w)) if w.build_up.as_ref().is_some_and(|b| b.layers.len() > 1));
+            if c.others.is_empty() && c.finish() == bim_core::EdgeFinish::Square && all(|e| e.shape.is_wall()) && layered(c.primary) {
+                rows = rows.push(openaec_ui::design::widgets::checkbox(p.look, l.text("Buitenste laag om het wandeind", "Outer layer round the end of the wall"), c.line.wrapped, Some(Message::JoinWrapped)));
+            }
             if all(|e| matches!(e.base(), bim_core::BaseKind::Planar | bim_core::BaseKind::System)) && !all(|e| e.base() == bim_core::BaseKind::System) {
                 rows = rows.push(self.join_edge_rows(c, p, l));
             }

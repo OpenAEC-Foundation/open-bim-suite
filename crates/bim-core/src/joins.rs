@@ -30,6 +30,8 @@
 //! - **Let into the other.** The wall that stops may go on into the one that runs through, by a depth
 //!   ([`crate::LineJoin::rebate`]) or with its core up to the other's ([`crate::LineJoin::core`]): that
 //!   part of it ([`tongues`]) is added to it and taken out of the other.
+//! - **Wrapped.** The end of the wall that runs through a corner may be closed by its outer layer
+//!   ([`crate::LineJoin::wrapped`]): that layer goes round the others there ([`wrap`]).
 //! - **A sharp corner.** A corner whose mitre would reach farther than eight wall thicknesses
 //!   (`REACH`) from the joint is bevelled: the mitre is cut off square at the bevel distance
 //!   from the joint. A butt connection between the two walls finishes it (and any other
@@ -228,6 +230,8 @@ pub(crate) struct WallJoin {
     pub joints: Vec<WallJoint>,
     /// What of it goes on into the walls it stops at: which of its solid layers, and its room.
     pub tongues: Vec<(usize, Slot)>,
+    /// Where one of its solid layers goes round the others at an end: which layer, and its room.
+    pub wraps: Vec<(usize, Slot)>,
     /// What a gap leaves on this wall's side of its joints.
     pub gaps: Vec<Gap>,
 }
@@ -491,6 +495,25 @@ fn tongues(model: &Model, through: &Wall, stops: &Wall) -> Vec<(usize, Slot)> {
         .collect()
 }
 
+/// The layer of `me` that closes its end where it runs through its corner with wall `other`, and its
+/// room there from `base` to `top`: the layer on the side away from the other. `chain`: the
+/// corners of that end. Nothing where their connection does not say so.
+fn wrap(model: &Model, me: &Wall, at_end: bool, chain: &[DVec2], other: &Wall, base: f64, top: f64) -> Option<(usize, Slot)> {
+    let c = connection_between(model, me.id, other.id)?;
+    if !c.line.wrapped || c.finish() != EdgeFinish::Square || chain.len() != 2 {
+        return None;
+    }
+    let layers = layers(model, me);
+    if layers.len() < 2 {
+        return None;
+    }
+    let middle = (other.start + other.end) / 2.0;
+    let place = if (middle - me.start).dot(me.left()) > 0.0 { 0 } else { layers.len() - 1 };
+    let (_, right, left) = layers[place];
+    let back = set_back(me, at_end, chain, &[left - right])?;
+    Some((place, Slot { base, top, footprint: [chain[0], back[0], back[1], chain[1]] }))
+}
+
 /// The joints of wall `element` with the other walls of `model`, in its tile's frame; `None` when
 /// it meets none (it is made as it is).
 pub(crate) fn wall_join(model: &Model, element: &Element) -> Option<WallJoin> {
@@ -581,7 +604,7 @@ pub(crate) fn wall_join(model: &Model, element: &Element) -> Option<WallJoin> {
     let joined = [0, 1].map(|k| cut.iter().any(|c| c.2[k].as_ref().is_some_and(|c| c.chain.is_some())));
     if !joined.contains(&true) {
         // (what goes on into its side leaves a slot in it, though it is no joint of its own)
-        return (!joints.is_empty() || !slots.is_empty()).then_some(WallJoin { extend: [0.0; 2], bands: Vec::new(), slots, joints, tongues, gaps });
+        return (!joints.is_empty() || !slots.is_empty()).then_some(WallJoin { extend: [0.0; 2], bands: Vec::new(), slots, joints, tongues, wraps: Vec::new(), gaps });
     }
     let (d, l) = (me.dir(), me.left() * me.half);
     // an end without a joint in a band is square at the wall's own end there; one without a joint
@@ -591,6 +614,15 @@ pub(crate) fn wall_join(model: &Model, element: &Element) -> Option<WallJoin> {
         let at = if joined[k] { at } else { at + out * MARGIN };
         vec![at + l, at - l]
     };
+    let mut wraps: Vec<(usize, Slot)> = Vec::new();
+    for (base, top, corners) in &cut {
+        for (k, c) in corners.iter().enumerate() {
+            let Some(EndCut { chain: Some(chain), others: met, finish: WallFinish::RunsThrough, .. }) = c else { continue };
+            let [other] = met[..] else { continue };
+            let Some(other) = others.iter().find(|o| o.id == other) else { continue };
+            wraps.extend(wrap(model, &me, k == 1, chain, other, *base, *top));
+        }
+    }
     let mut bands: Vec<Band> = Vec::new();
     let mut extend = [0.0f64; 2];
     let along = |p: DVec2| (p - me.start).dot(d);
@@ -611,7 +643,7 @@ pub(crate) fn wall_join(model: &Model, element: &Element) -> Option<WallJoin> {
             _ => bands.push(Band { base, top, footprint }),
         }
     }
-    Some(WallJoin { extend, bands, slots, joints, tongues, gaps })
+    Some(WallJoin { extend, bands, slots, joints, tongues, wraps, gaps })
 }
 
 /// The footprint of `me` between the corners of its `start` and those of its `end`, each from its
@@ -1885,6 +1917,31 @@ mod tests {
         assert_eq!(made(LineJoin { rebate: Some(0.2), ..LineJoin::default() }), Err(Refusal::TooDeep));
         assert_eq!(made(LineJoin { core: Some([5, 0]), ..LineJoin::default() }), Err(Refusal::NoLayers));
         assert_eq!(made(LineJoin { rebate: Some(0.05), gap: Some(0.01), ..LineJoin::default() }), Err(Refusal::GapAndRebate));
+    }
+
+    #[test]
+    fn the_outer_layer_of_a_wall_goes_round_its_end_at_a_corner() {
+        use crate::{BuildUpDef, ConnectionDef, ConnectionKind, LayerDef, LineJoin};
+        let layer = |material: &str, thickness| LayerDef { material: material.into(), thickness, cavity: false };
+        // brick of 100 and concrete of 200; the other wall stands to the left, inside, or to the right
+        for (side, wraps) in [(1.0, "brick"), (-1.0, "concrete")] {
+            let made = |wrapped: bool| {
+                let mut m = Model::new(TileGrid::default());
+                let Shape::Planar(mut p) = wall((0.0, 0.0), (5.0, 0.0), 0.3) else { unreachable!() };
+                p.build_up = Some(BuildUpDef { id: "cavity".into(), layers: vec![layer("brick", 0.1), layer("concrete", 0.2)] });
+                let a = add(&mut m, Shape::Planar(p));
+                let b = add(&mut m, wall((5.0, 0.0), (5.0, 4.0 * side), 0.2));
+                add(&mut m, Shape::Connection(ConnectionDef { line: LineJoin { wrapped, ..LineJoin::default() }, ..ConnectionDef::new(ConnectionKind::Butt, a, b) }));
+                let of = |material: &str| m.evaluate(a).unwrap().into_iter().filter(|p| p.material.as_deref() == Some(material)).map(|p| p.solid.volume()).sum::<f64>();
+                [of("brick"), of("concrete"), volume(&m, a), volume(&m, b)]
+            };
+            let (plain, round) = (made(false), made(true));
+            // as much wall as before, and what the layer gains the other gives
+            assert!((plain[2] - round[2]).abs() < 1e-9 && (plain[3] - round[3]).abs() < 1e-9, "{plain:?} {round:?}");
+            let gained = 0.1 * 0.2 * 3.0;
+            let grows = if wraps == "brick" { round[0] - plain[0] } else { round[1] - plain[1] };
+            assert!((grows - gained).abs() < 1e-9, "{wraps}: {plain:?} {round:?}");
+        }
     }
 
     #[test]

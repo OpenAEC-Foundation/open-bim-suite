@@ -1004,6 +1004,8 @@ pub enum Message {
     JoinEdge(bool),
     /// Whether the end that stops at a gap is square to its own wall.
     JoinSquareEnd(bool),
+    /// The outer layer of the wall that runs through goes round its end.
+    JoinWrapped(bool),
     /// Whether the gap of the selected join is filled.
     JoinFilled(bool),
     /// Join the wall and the slab, or the two slabs, selected, the join named so.
