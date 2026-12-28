@@ -390,6 +390,12 @@ impl SectionView {
         !self.is_isometric() && self.level().is_none()
     }
 
+    /// Whether it cuts the rooms upright: they are labelled in it as on a floor plan, a label's
+    /// room being the one at its point of the drawing.
+    pub fn cuts_rooms(&self) -> bool {
+        self.kind == SectionKind::Section && self.level().is_none()
+    }
+
     /// The plane it is cut along, and how far it looks beyond that.
     pub fn plane(&self) -> CutPlane {
         CutPlane { from: self.from, to: self.to, depth: self.depth, level: self.level() }

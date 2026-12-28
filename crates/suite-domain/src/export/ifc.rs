@@ -1764,7 +1764,18 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
     for (view, label) in document.all_labels() {
         let id = match (label.room, &label.read) {
             (Some(at), _) => {
-                let Some(level) = document.plan(view).map(|p| &p.level) else { continue };
+                // (in a section the point is one of its drawing: the level is the one under it)
+                let (level, at) = match (document.plan(view), document.section(view)) {
+                    (Some(plan), _) => (&plan.level, at),
+                    (None, Some(section)) => {
+                        let [origin, u, v] = section.frame();
+                        let point: [f64; 3] = std::array::from_fn(|i| origin[i] + u[i] * at[0] + v[i] * at[1]);
+                        let under = document.levels().iter().filter(|l| l.elevation <= point[2] + 1e-6).max_by(|a, b| a.elevation.total_cmp(&b.elevation));
+                        let Some(level) = under else { continue };
+                        (&level.path, [point[0], point[1]])
+                    }
+                    _ => continue,
+                };
                 let on = |id: &u64| written.get(id).and_then(|p| levels.get(p.storey)).is_some_and(|(_, _, path)| path == level);
                 rooms.iter().find(|(id, ranges, says)| (!says || on(id)) && covers(model, ranges, at)).map(|(id, ..)| *id)
             }
