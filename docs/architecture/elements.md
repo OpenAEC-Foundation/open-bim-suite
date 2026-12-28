@@ -238,6 +238,7 @@ format and saved as IFCX loses none of it (`export/ifcx_beside.rs`, `export/ifcx
 | `openaec::obs::analysisModel` | A structural analysis model: `sam-json`, with the zero it is relative to. |
 | `openaec::obs::texturing`, `image` | What the points of a mesh show of images, and an image (PNG). |
 | `openaec::obs::splats` | The splats of the points of a cloud. |
+| `openaec::properties` | The property sets and quantities of an element read from an IFC file, by the name of the set and of the property, as they read (with their unit). |
 | `openaec::obs::readSheet`, `readDrawing`, `readDrawingParts` | The sheets a read file brought with it (those of a Revit file) and the drawings on them, as they were read. |
 
 Other attributes the suite writes, kept under their names until the owner names them:

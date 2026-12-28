@@ -813,6 +813,7 @@ pub(super) fn graph(model: &Model, document: &Document, file_name: &str, stable:
             for (key, value) in props.iter().filter(|(k, _)| !OWN_KEYS.contains(&k.as_str()) && k != members::SWEEP && !read(k)) {
                 attributes.insert(format!("bsi::ifc::prop::{key}"), property_value(key, value));
             }
+            super::ifcx_sets::tell(model, id, &mut attributes);
             if let Some(said) = model.project.phased.get(&id) {
                 attributes.insert(LIBRARY_PHASE.into(), without_nulls(json!({"made": said.made, "demolished": said.gone})));
             }

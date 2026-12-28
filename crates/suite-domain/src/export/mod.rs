@@ -19,6 +19,7 @@ pub mod ifcx_beside;
 pub mod ifcx_keep;
 mod ifcx_shapes;
 pub mod ifcx_sheets;
+pub mod ifcx_sets;
 pub mod pdf;
 mod pdf_font;
 pub mod report;
