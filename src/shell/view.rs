@@ -434,7 +434,7 @@ impl Studio {
             // two selected elements, and changes. New, open and save are on the File page and in
             // the title bar, as in other BIM modellers.
             RibbonPage::Model => vec![
-                (l.text("Vlak", "Planar"), vec![large("model.wall"), large("model.slab"), large("model.roof"), other("planar.more", &["model.ceiling", "model.ceiling-room", "model.ramp"])]),
+                (l.text("Vlak", "Planar"), vec![large("model.wall"), large("model.slab"), large("model.roof"), other("planar.more", &["model.ceiling", "model.ceiling-room", "model.ramp", "model.skirting"])]),
                 // every other linear element is the same tool with another kind
                 (l.text("Lijnvormig", "Linear"), vec![large("model.beam"), large("model.column"), other("linear.more", &["mep.duct", "mep.round-duct", "mep.pipe", "mep.cable-tray"])]),
                 // a door and a window are one button, the Frame; the stair is an object too, and so

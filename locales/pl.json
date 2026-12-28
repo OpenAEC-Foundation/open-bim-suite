@@ -4440,6 +4440,10 @@
     "Makes a schedule of all ducts and pipes with what flows through them, the speed and the friction.": "Tworzy zestawienie wszystkich kanałów i rur z przepływem, prędkością i tarciem.",
     "Makes a schedule of the pressure lost on the way to every terminal and what is to be throttled there.": "Tworzy zestawienie strat ciśnienia do każdego zakończenia i tego, co trzeba tam zdławić.",
     "Pressure loss per route": "Strata ciśnienia na trasę",
-    "Size by speed and friction": "Rozmiar według prędkości i tarcia"
+    "Size by speed and friction": "Rozmiar według prędkości i tarcia",
+    "Lay skirting boards": "Ułóż listwy przypodłogowe",
+    "Lays skirting boards in the room selected, or along the walls selected: mitred in the corners, stopped at doors.": "Układa listwy przypodłogowe w wybranym pomieszczeniu lub wzdłuż wybranych ścian: na ucios w narożach, przerwane przy drzwiach.",
+    "Skirting board": "Listwa przypodłogowa",
+    "Skirting boards": "Listwy przypodłogowe"
   }
 }

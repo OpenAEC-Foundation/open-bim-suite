@@ -166,3 +166,50 @@ fn the_walls_drawn_give_spaces_that_follow_them() {
     assert!(app.spaces().is_empty() && app.space_labels(Color::BLACK).is_none());
     assert!(app.document.view_tags(&plan).is_empty());
 }
+
+#[test]
+fn skirting_boards_go_round_a_room_and_stop_at_its_door() {
+    use crate::app::Message;
+    use bim_core::{ConnectionKind, LinearKind, OpeningKind, PointDef, Shape};
+    let mut app = modelling();
+    app.modeller.in_modeller = true;
+    app.set_model_tool(Some((ModelTool::Wall, "Wall")));
+    for (x, y) in [(0.0, 0.0), (6.0, 0.0), (6.0, 4.0), (0.0, 4.0), (0.0, 0.0)] {
+        click(&mut app, x, y);
+    }
+    app.set_model_tool(None);
+    let door = Shape::Point(PointDef { at: glam::DVec3::new(2.0, 0.0, 0.0), rotation: 0.0, size: glam::DVec3::new(0.9, 0.04, 2.1), opening: Some(OpeningKind::Door), mirrored: false, role: Default::default() });
+    app.add_element("Door", None, door).unwrap();
+    let window = Shape::Point(PointDef { at: glam::DVec3::new(3.0, 4.0, 0.9), rotation: 0.0, size: glam::DVec3::new(1.2, 0.04, 1.2), opening: Some(OpeningKind::Window), mirrored: false, role: Default::default() });
+    app.add_element("Window", None, window).unwrap();
+    let before = app.modeller.model.len();
+    assert!(!app.takes_skirting(), "nothing is selected that has a foot to lay it along");
+    app.select_space(0);
+    let _ = app.update(Message::Skirting);
+    let boards = |app: &App| app.modeller.model.iter().filter(|e| e.linear_kind() == Some(LinearKind::Skirting)).cloned().collect::<Vec<_>>();
+    // four sides, the one with the door in two; the window stands above it
+    let laid = boards(&app);
+    assert_eq!(laid.len(), 5);
+    assert!(laid.iter().all(|e| e.class() == "IfcCovering"));
+    let long: f64 = laid.iter().map(|e| match &e.shape { Shape::Linear(l) => l.start.distance(l.end), _ => 0.0 }).sum();
+    // (12 mm thick: its middle goes round 6 mm inside the faces of the walls)
+    assert!((long - (2.0 * (5.788 + 3.788) - 0.9)).abs() < 1e-6, "{long}");
+    // mitred in the four corners
+    let mitres = app.modeller.model.iter().filter(|e| matches!(&e.shape, Shape::Connection(c) if c.kind == ConnectionKind::Mitre)).filter(|e| matches!(&e.shape, Shape::Connection(c) if laid.iter().any(|b| b.id == c.primary))).count();
+    assert_eq!(mitres, 4);
+    // in the file it says what it is
+    let shown = app.shown_modelled(laid[0].id).expect("shown");
+    let said = app.model.as_ref().unwrap().element_props(shown);
+    assert!(said.iter().any(|(k, v)| k == "PredefinedType" && v == "SKIRTINGBOARD"), "{said:?}");
+    // once more lays none beside them; one step takes them all back
+    app.select_space(0);
+    let _ = app.update(Message::Skirting);
+    assert_eq!(boards(&app).len(), 5);
+    let _ = app.update(Message::Undo);
+    assert_eq!(app.modeller.model.len(), before);
+    // along one wall alone: that side only
+    let wall = app.modeller.model.iter().find(|e| e.class() == "IfcWall").unwrap().id;
+    app.select_modelled(wall);
+    let _ = app.update(Message::Skirting);
+    assert_eq!(boards(&app).len(), 2, "the wall with the door");
+}

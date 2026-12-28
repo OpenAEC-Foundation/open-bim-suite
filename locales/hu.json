@@ -4440,6 +4440,10 @@
     "Makes a schedule of all ducts and pipes with what flows through them, the speed and the friction.": "Listát készít minden légcsatornáról és csőről a térfogatárammal, a sebességgel és a súrlódással.",
     "Makes a schedule of the pressure lost on the way to every terminal and what is to be throttled there.": "Listát készít az egyes végpontokig fellépő nyomásveszteségről és az ott szükséges fojtásról.",
     "Pressure loss per route": "Nyomásveszteség útvonalanként",
-    "Size by speed and friction": "Méretezés sebesség és súrlódás szerint"
+    "Size by speed and friction": "Méretezés sebesség és súrlódás szerint",
+    "Lay skirting boards": "Lábazati szegélyek lerakása",
+    "Lays skirting boards in the room selected, or along the walls selected: mitred in the corners, stopped at doors.": "Lábazati szegélyt rak a kijelölt helyiségbe vagy a kijelölt falak mentén: a sarkokban gérvágással, az ajtóknál megszakítva.",
+    "Skirting board": "Lábazati szegély",
+    "Skirting boards": "Lábazati szegélyek"
   }
 }

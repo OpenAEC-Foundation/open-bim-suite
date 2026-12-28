@@ -327,6 +327,7 @@ pub impl App {
             Message::RampTool => self.toggle_ramp(),
             Message::CeilingTool(name) => self.start_ceiling_tool(name),
             Message::CeilingRoomTool => self.toggle_ceiling_room(),
+            Message::Skirting => self.lay_skirting(),
             Message::SplitTool => self.toggle_split(),
             Message::MatchType => self.toggle_match_type(),
             Message::SplitLine(view, k, at) => {

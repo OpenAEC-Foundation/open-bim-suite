@@ -4440,6 +4440,10 @@
     "Makes a schedule of all ducts and pipes with what flows through them, the speed and the friction.": "Tüm kanal ve boruların debi, hız ve sürtünme değerleriyle bir listesini oluşturur.",
     "Makes a schedule of the pressure lost on the way to every terminal and what is to be throttled there.": "Her uç elemana kadar olan basınç kaybının ve orada kısılması gerekenin listesini oluşturur.",
     "Pressure loss per route": "Güzergâh başına basınç kaybı",
-    "Size by speed and friction": "Hıza ve sürtünmeye göre boyut"
+    "Size by speed and friction": "Hıza ve sürtünmeye göre boyut",
+    "Lay skirting boards": "Süpürgelik döşe",
+    "Lays skirting boards in the room selected, or along the walls selected: mitred in the corners, stopped at doors.": "Seçilen odaya veya seçilen duvarlar boyunca süpürgelik döşer: köşelerde gönyeli, kapılarda kesintili.",
+    "Skirting board": "Süpürgelik",
+    "Skirting boards": "Süpürgelikler"
   }
 }

@@ -4440,6 +4440,10 @@
     "Makes a schedule of all ducts and pipes with what flows through them, the speed and the friction.": "Crea un abaco di tutti i canali e tubi con la portata, la velocità e l'attrito.",
     "Makes a schedule of the pressure lost on the way to every terminal and what is to be throttled there.": "Crea un abaco della perdita di pressione fino a ogni terminale e di quanto va regolato.",
     "Pressure loss per route": "Perdita di pressione per percorso",
-    "Size by speed and friction": "Misura in base a velocità e attrito"
+    "Size by speed and friction": "Misura in base a velocità e attrito",
+    "Lay skirting boards": "Posa battiscopa",
+    "Lays skirting boards in the room selected, or along the walls selected: mitred in the corners, stopped at doors.": "Posa battiscopa nel locale selezionato o lungo i muri selezionati: a 45° negli angoli, interrotti alle porte.",
+    "Skirting board": "Battiscopa",
+    "Skirting boards": "Battiscopa"
   }
 }

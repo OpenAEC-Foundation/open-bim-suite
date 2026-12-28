@@ -47,6 +47,8 @@ pub enum LinearData {
     None,
     Pile(PileInfo),
     Bar(BarInfo),
+    /// A skirting board: it says no more of itself than that it is one.
+    Skirting,
 }
 
 impl LinearData {
@@ -56,6 +58,7 @@ impl LinearData {
             LinearData::None => None,
             LinearData::Pile(_) => Some(LinearKind::Pile),
             LinearData::Bar(_) => Some(LinearKind::ReinforcingBar),
+            LinearData::Skirting => Some(LinearKind::Skirting),
         }
     }
 
@@ -138,14 +141,17 @@ struct Loose<'a> {
     hairpin_leg: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     bar_sort: Option<crate::reinforcement::BarSort>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    skirting: bool,
 }
 
 impl Serialize for LinearData {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use std::borrow::Cow;
-        let none = Loose { pile_number: None, pile_mark: None, pile: None, reinforcing_bar: false, hairpin_leg: None, bar_sort: None };
+        let none = Loose { pile_number: None, pile_mark: None, pile: None, reinforcing_bar: false, hairpin_leg: None, bar_sort: None, skirting: false };
         match self {
             LinearData::None => none.serialize(serializer),
+            LinearData::Skirting => Loose { skirting: true, ..none }.serialize(serializer),
             LinearData::Pile(p) => {
                 // a pile with no number and no type is still a pile: it says so with an empty type
                 let empty = PileData::default();
@@ -164,6 +170,8 @@ impl<'de> Deserialize<'de> for LinearData {
             LinearData::Pile(PileInfo { number: loose.pile_number, mark: loose.pile_mark.map(|m| m.into_owned()), data: loose.pile.map(|p| p.into_owned()) })
         } else if loose.reinforcing_bar || loose.hairpin_leg.is_some() {
             LinearData::Bar(BarInfo { hairpin_leg: loose.hairpin_leg, sort: loose.bar_sort })
+        } else if loose.skirting {
+            LinearData::Skirting
         } else {
             LinearData::None
         })
@@ -189,6 +197,8 @@ mod tests {
         assert_eq!(read(json!({})), LinearData::None);
         assert_eq!(read(json!({"pile_number": 3})).kind(), Some(LinearKind::Pile));
         assert_eq!(read(json!({"pile": {}})).kind(), Some(LinearKind::Pile));
+        assert_eq!(read(json!({"skirting": true})).kind(), Some(LinearKind::Skirting));
+        assert_eq!(serde_json::to_value(LinearData::Skirting).unwrap(), json!({"skirting": true}));
         assert_eq!(read(json!({"reinforcing_bar": true})).kind(), Some(LinearKind::ReinforcingBar));
         assert_eq!(read(json!({"hairpin_leg": 0.4})), LinearData::Bar(BarInfo { hairpin_leg: Some(0.4), sort: None }));
         // a pile before a bar, and a mark alone is nothing

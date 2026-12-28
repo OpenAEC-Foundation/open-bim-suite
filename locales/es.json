@@ -4440,6 +4440,10 @@
     "Makes a schedule of all ducts and pipes with what flows through them, the speed and the friction.": "Crea una tabla de todos los conductos y tuberías con su caudal, la velocidad y la fricción.",
     "Makes a schedule of the pressure lost on the way to every terminal and what is to be throttled there.": "Crea una tabla de la pérdida de presión hasta cada terminal y de lo que hay que regular allí.",
     "Pressure loss per route": "Pérdida de presión por recorrido",
-    "Size by speed and friction": "Tamaño según la velocidad y la fricción"
+    "Size by speed and friction": "Tamaño según la velocidad y la fricción",
+    "Lay skirting boards": "Colocar rodapiés",
+    "Lays skirting boards in the room selected, or along the walls selected: mitred in the corners, stopped at doors.": "Coloca rodapiés en la habitación seleccionada o a lo largo de los muros seleccionados: a inglete en las esquinas, interrumpidos en las puertas.",
+    "Skirting board": "Rodapié",
+    "Skirting boards": "Rodapiés"
   }
 }

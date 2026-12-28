@@ -4440,6 +4440,10 @@
     "Makes a schedule of all ducts and pipes with what flows through them, the speed and the friction.": "Skapar en förteckning över alla kanaler och rör med flöde, hastighet och friktion.",
     "Makes a schedule of the pressure lost on the way to every terminal and what is to be throttled there.": "Skapar en förteckning över tryckförlusten till varje don och vad som ska strypas där.",
     "Pressure loss per route": "Tryckförlust per väg",
-    "Size by speed and friction": "Storlek efter hastighet och friktion"
+    "Size by speed and friction": "Storlek efter hastighet och friktion",
+    "Lay skirting boards": "Lägg golvlister",
+    "Lays skirting boards in the room selected, or along the walls selected: mitred in the corners, stopped at doors.": "Lägger golvlister i det valda rummet eller längs de valda väggarna: geringsskurna i hörnen, avbrutna vid dörrar.",
+    "Skirting board": "Golvlist",
+    "Skirting boards": "Golvlister"
   }
 }

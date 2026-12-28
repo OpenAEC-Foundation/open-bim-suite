@@ -705,6 +705,7 @@ pub(super) fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core
     if let Shape::Point(PointDef { opening: None, role, .. }) = &e.shape {
         if let Some(kind) = role.predefined() { put("PredefinedType", kind.into()); }
     }
+    if e.linear_kind() == Some(bim_core::LinearKind::Skirting) { put("PredefinedType", "SKIRTINGBOARD".into()); }
     if !e.laid_as().is_rigid() { put("Laid", e.laid_as().name().into()); }
     if let (bim_core::Laid::Flexible, "IfcDuctSegment" | "IfcPipeSegment") = (e.laid_as(), e.class()) { put("PredefinedType", "FLEXIBLESEGMENT".into()); }
     // a coupling is a connector in IFC; not every version has that among the fittings of cable trays

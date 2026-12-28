@@ -4440,6 +4440,10 @@
     "Makes a schedule of all ducts and pipes with what flows through them, the speed and the friction.": "Erstellt eine Liste aller Kanäle und Rohre mit Volumenstrom, Geschwindigkeit und Reibung.",
     "Makes a schedule of the pressure lost on the way to every terminal and what is to be throttled there.": "Erstellt eine Liste des Druckverlusts auf dem Weg zu jedem Auslass und dessen, was dort zu drosseln ist.",
     "Pressure loss per route": "Druckverlust je Weg",
-    "Size by speed and friction": "Größe nach Geschwindigkeit und Reibung"
+    "Size by speed and friction": "Größe nach Geschwindigkeit und Reibung",
+    "Lay skirting boards": "Sockelleisten verlegen",
+    "Lays skirting boards in the room selected, or along the walls selected: mitred in the corners, stopped at doors.": "Verlegt Sockelleisten im gewählten Raum oder entlang der gewählten Wände: in den Ecken auf Gehrung, an Türen unterbrochen.",
+    "Skirting board": "Sockelleiste",
+    "Skirting boards": "Sockelleisten"
   }
 }

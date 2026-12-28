@@ -493,7 +493,7 @@ fn middle(ring: &[DVec2]) -> DVec2 {
 
 /// `e` as it closes a room in, in project coordinates, with the height of its foot: a wall, a
 /// standing system, a door or a window.
-fn bound(grid: &bim_core::TileGrid, e: &bim_core::Element) -> Option<(Bound, f64)> {
+pub(crate) fn bound(grid: &bim_core::TileGrid, e: &bim_core::Element) -> Option<(Bound, f64)> {
     let mut reach = 0.0_f64;
     let (a, b, base, half) = match &e.shape {
         Shape::Planar(p @ PlanarDef { form: PlanarForm::Wall { start, end, base, .. }, .. }) => (*start, *end, *base, p.total_thickness() / 2.0),
@@ -634,6 +634,7 @@ pub impl App {
             };
             rows = rows.push(openaec_ui::design::widgets::text_row(p.look, label, "", &shown, move |typed| Message::SpaceAir(way, typed), Some(Message::SpaceAirDone)));
         }
+        rows = rows.push(openaec_ui::design::widgets::button(p.look, l.text("Plinten leggen", "Lay skirting boards"), openaec_ui::design::widgets::ButtonKind::Secondary, openaec_ui::design::widgets::Density::Compact, None, Some(Message::Skirting)));
         Some(rows.into())
     }
 

@@ -177,6 +177,12 @@ impl Studio {
                 .toggle(app.modeller.ceiling_room)
                 .enabled(loaded),
         );
+        list.push(
+            Command::new("model.skirting", l.text("Plinten", "Skirting boards"), go(Message::Skirting))
+                .icon(small("draw.line"), large("draw.line"))
+                .detail(l.text("Legt plinten in de gekozen ruimte, of langs de gekozen wanden: in verstek in de hoeken, onderbroken bij deuren.", "Lays skirting boards in the room selected, or along the walls selected: mitred in the corners, stopped at doors."))
+                .enabled(app.takes_skirting()),
+        );
     }
 
     /// The grid of curtain walls, splitting, matching types, and what is selected moved, copied,

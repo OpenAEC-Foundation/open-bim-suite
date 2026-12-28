@@ -60,7 +60,7 @@ fn the_commands_and_their_order_are_as_they_were() {
          model.group model.ungroup model.number model.delete".split_whitespace());
     #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
     ids.extend(["clash.next", "clash.previous", "clash.accept", "clash.reject", "clash.issue"]);
-    ids.extend("model.roof model.ramp model.ceiling model.ceiling-room sketch.pick sketch.line \
+    ids.extend("model.roof model.ramp model.ceiling model.ceiling-room model.skirting sketch.pick sketch.line \
          sketch.rectangle sketch.circle sketch.arc sketch.ellipse sketch.spline sketch.trace \
          sketch.trim sketch.copy sketch.path sketch.finish sketch.cancel sketch.edit free.line \
          free.rectangle free.circle free.arc free.push model.zone model.assign-zone".split_whitespace());

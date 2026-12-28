@@ -299,6 +299,8 @@ pub enum LinearKind {
     CableTray,
     Pile,
     ReinforcingBar,
+    /// A skirting board along the foot of a wall: no part of the structure.
+    Skirting,
 }
 
 /// What a meeting of two linear elements becomes, per way of meeting (see
@@ -339,7 +341,7 @@ impl Make {
 }
 
 impl LinearKind {
-    pub const ALL: [LinearKind; 8] = [
+    pub const ALL: [LinearKind; 9] = [
         LinearKind::Beam,
         LinearKind::Column,
         LinearKind::Member,
@@ -348,6 +350,7 @@ impl LinearKind {
         LinearKind::CableTray,
         LinearKind::Pile,
         LinearKind::ReinforcingBar,
+        LinearKind::Skirting,
     ];
 
     /// The kind of a member running along `axis`: a column within 1 degree of the vertical, a
@@ -384,6 +387,7 @@ impl LinearKind {
             LinearKind::CableTray => "IfcCableCarrierSegment",
             LinearKind::Pile => "IfcPile",
             LinearKind::ReinforcingBar => "IfcReinforcingBar",
+            LinearKind::Skirting => "IfcCovering",
         }
     }
 
@@ -517,20 +521,22 @@ impl LinearKind {
             LinearKind::Pipe => R::Pipe,
             LinearKind::CableTray => R::CableTray,
             LinearKind::Pile => R::Pile,
+            LinearKind::Skirting => R::Skirting,
             LinearKind::ReinforcingBar => return None,
         })
     }
 }
 
-/// The kind a type of the library makes. The library's mullion and skirting are members of the
-/// kernel: they have no kind of their own (yet).
+/// The kind a type of the library makes. The library's mullion is a member of the kernel: it has
+/// no kind of its own (yet).
 impl From<bim_library::LinearRole> for LinearKind {
     fn from(role: bim_library::LinearRole) -> LinearKind {
         use bim_library::LinearRole as R;
         match role {
             R::Beam => LinearKind::Beam,
             R::Column => LinearKind::Column,
-            R::Member | R::Mullion | R::Skirting => LinearKind::Member,
+            R::Member | R::Mullion => LinearKind::Member,
+            R::Skirting => LinearKind::Skirting,
             R::Duct => LinearKind::Duct,
             R::Pipe => LinearKind::Pipe,
             R::CableTray => LinearKind::CableTray,

@@ -830,6 +830,8 @@ pub enum Message {
     CeilingTool(&'static str),
     /// Automatic ceiling on or off: a click in a room gives it a ceiling, named this.
     CeilingRoomTool,
+    /// Skirting boards in the room selected, or along the walls selected.
+    Skirting,
     /// Split on or off: a click on a wall, a beam or a column cuts it in two there.
     SplitTool,
     /// Match type on or off: the type of the element picked first goes to those picked after it.
