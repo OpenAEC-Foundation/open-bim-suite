@@ -458,22 +458,34 @@ fn answer(line: &Line, method: &str, target: &str, body: &[u8]) -> Reply {
 
 /// A request for a file of the work folder: the part of `path` after `under`.
 fn work_files(path: &str, under: &str, method: &str, query: &str, body: &[u8]) -> Reply {
+    files_in(crate::managed::work_folder().as_deref(), &crate::managed::confine, path, under, method, query, body)
+}
+
+/// [`work_files`] in the folder `work`, with `confine` to say which file a name in it is.
+fn files_in(work: Option<&Path>, confine: &dyn Fn(&Path) -> Result<PathBuf, String>, path: &str, under: &str, method: &str, query: &str, body: &[u8]) -> Reply {
     let name = path.strip_prefix(under).unwrap_or_default().trim_start_matches('/');
     let overwrite = query.split('&').any(|q| q == "overwrite=true");
     // (on Windows a name with a colon is a hidden part of a file, or another disk)
     if name.contains(':') {
         return Reply::refusal(path, 400, "a name in the work folder has no colon");
     }
-    let reach = |name: &str| crate::managed::confine(Path::new(if name.is_empty() { "." } else { name }));
+    let reach = |name: &str| confine(Path::new(if name.is_empty() { "." } else { name }));
     // the folders a new file stands in come with it, each looked at before it is made
     let made = match name.rsplit_once('/').filter(|_| method == "PUT") {
         Some((folders, _)) => make_folders(folders, &reach),
         None => Ok(()),
     };
     match made.and_then(|()| reach(name)) {
-        Err(why) => Reply::refusal(path, 403, &without_folder(&why, crate::managed::work_folder().as_deref())),
+        Err(why) => Reply::refusal(path, 403, &without_folder(&why, work)),
+        // (`.` and `a/..` are names of the work folder too)
+        Ok(file) if method == "DELETE" && work.is_some_and(|work| same_place(&file, work)) => Reply::refusal(path, 403, "the work folder itself stays"),
         Ok(file) => files(path, method, name, &file, body, overwrite),
     }
+}
+
+/// Whether two paths lead to one place, however they are written.
+fn same_place(a: &Path, b: &Path) -> bool {
+    a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
 }
 
 fn make_folders(folders: &str, reach: &dyn Fn(&str) -> Result<PathBuf, String>) -> Result<(), String> {
@@ -964,6 +976,15 @@ mod tests {
             assert!(make_folders(outside, &reach).is_err(), "{outside}");
         }
         assert!(!dir.with_file_name("x").exists());
+        // the work folder itself is not taken away, whatever it is called and however empty it is
+        let confine = |path: &Path| crate::managed::confine_to(path, Some(&dir));
+        let delete = |name: &str| files_in(Some(&dir), &confine, &format!("/v1/files/{name}"), "/v1/files", "DELETE", "", b"").status;
+        assert_eq!((delete("a/b"), delete("a")), (200, 200));
+        for whole in ["", ".", "./", "a/..", "a/../."] {
+            assert_eq!(delete(whole), 403, "{whole}");
+            assert!(dir.is_dir(), "{whole}");
+        }
+        assert_eq!(delete("../x"), 403);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
