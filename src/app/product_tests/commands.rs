@@ -55,6 +55,27 @@ fn a_building_goes_in_with_one_call_and_is_one_step_to_take_back() {
     assert!(app.modeller.model.is_empty() && app.modeller.model.grids().is_empty() && app.document.levels().len() == 1);
 }
 
+#[test]
+fn an_object_of_the_library_is_placed_by_its_type() {
+    let mut app = ready();
+    send(&mut app, json!([
+        { "id": "model.add", "params": { "kind": "object", "type": "object.luminaire", "at": [[1, 1], [3, 1, 90]] } },
+        { "id": "model.add", "params": { "kind": "object", "type": "object.thermostat", "at": [5, 1] } },
+        { "id": "model.add", "params": { "kind": "object", "width": 1.0, "depth": 1.0, "height": 1.0, "at": [7, 1] } }
+    ])).unwrap();
+    assert_eq!((count(&app, "IfcLightFixture"), count(&app, "IfcUnitaryControlElement"), app.modeller.model.iter().count()), (2, 1, 4));
+    // as large as its type, at the height the type says, with the connectors of the type
+    let grid = app.modeller.model.grid;
+    let thermostat = app.modeller.model.iter().find(|e| e.class() == "IfcUnitaryControlElement").unwrap();
+    let of = app.library.object_type("object.thermostat").unwrap();
+    let bim_core::Shape::Point(p) = thermostat.shape_in_project(&grid) else { panic!() };
+    assert_eq!((p.size.to_array(), p.at.z, thermostat.object_type.as_deref()), (of.size, of.base, Some("object.thermostat")));
+    assert!(!thermostat.type_connectors.is_empty() && thermostat.name.starts_with(of.names.get(bim_library::Lang::En)), "{}", thermostat.name);
+    // the type says the size
+    let wrong = send(&mut app, json!([{ "id": "model.add", "params": { "kind": "object", "type": "object.luminaire", "width": 2.0, "at": [1, 3] } }]));
+    assert!(wrong.is_err_and(|e| e.contains("says its size")));
+}
+
 /// Runs one modelling command as a client gives them one by one (see `remote::commands::carry`).
 fn one(app: &mut App, id: &str, params: Value) -> Result<Value, String> {
     let (call, rx) = crate::remote::RemoteCall::new("model_run", json!({ "commands": [{ "id": id, "params": params }], (crate::remote::LATER): true }));

@@ -214,6 +214,16 @@ fn a_space_boundary_makes_two_rooms_of_one_and_is_no_wall() {
     // there is no wall between them, the walls are as they were and so is their volume
     assert_eq!(told(&app, "Walls to other spaces"), None);
     assert!((app.modeller.model.volumes().0 - volumes.0).abs() < 1e-9);
+    // a plan has a thin dashed line for it from wall to wall, and nothing of it cut
+    let plan = app.document.plans()[0].path.clone();
+    app.settle_modelled();
+    app.cut_view(&plan);
+    let dashes: Vec<_> = app.cuts[plan.as_str()].inked.iter().filter(|i| i.cut && i.ink.width == Some(0.18)).flat_map(|i| i.lines.iter()).copied().collect();
+    let close = |a: f32, b: f32| (a - b).abs() < 1e-3;
+    assert!(dashes.len() > 5 && dashes.iter().flatten().all(|p| close(p[0], 3.0)), "{dashes:?}");
+    assert!(close(dashes[0][0][1], 0.0) && close(dashes[dashes.len() - 1][1][1], 4.0), "{dashes:?}");
+    let sides = |p: &[f32; 2]| close(p[0], 2.995) || close(p[0], 3.005);
+    assert!(!app.cuts[plan.as_str()].segments.iter().any(|l| l.iter().all(sides)), "it has no sides");
     let ifc = String::from_utf8(crate::export::to_bytes(app.model.as_ref().unwrap(), &app.document, "rooms.ifc").unwrap()).unwrap();
     assert_eq!(ifc.matches("=IFCVIRTUALELEMENT(").count(), 1);
     // and it is in the file of the project

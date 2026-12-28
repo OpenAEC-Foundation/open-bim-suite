@@ -194,6 +194,25 @@ impl App {
         };
         let as_built: Vec<bool> = model.layers.iter().map(|layer| said(&layer.name) == Some(Drawn::Geometry)).collect();
         let mut members = Vec::new();
+        // what only divides rooms is not there: a plan has a thin dashed line for it, a section nothing
+        if let (Some(source), Some(index), false) = (self.modeller.shown, self.explode_index.as_ref(), matches!(kind, CutKind::Isometric(_))) {
+            units.resize(index.len().max(units.len()), false);
+            let scale = self.document.view_scale(path).unwrap_or(crate::document::SHEET_SCALE);
+            for (_, layer) in model.layers.iter().enumerate().filter(|(i, l)| layers[*i] && crate::app::drawings::templates::class_of(&l.name) == BOUNDARY && said(&l.name) != Some(Drawn::Geometry)) {
+                for &(id, _, _) in &layer.elements {
+                    let Some(unit) = index.element_unit(id).filter(|unit| !units[*unit]) else { continue };
+                    let key = model.element_key(id);
+                    if self.models.get(key.model as usize).is_none_or(|entry| entry.model.id != source) { continue; }
+                    let Some(bim_core::Shape::Planar(bim_core::PlanarDef { form: bim_core::element::PlanarForm::Wall { start, end, base, .. }, .. })) = self.modeller.model.get(bim_core::ElementId(key.source)).map(|e| e.shape_in_project(&self.modeller.model.grid)) else { continue };
+                    units[unit] = true;
+                    if !matches!(kind, CutKind::Plan { .. }) { continue; }
+                    let shift = model.origins.get(key.model as usize).map_or(glam::DVec3::ZERO, |o| o.shift);
+                    let mut ink = looks.as_ref().and_then(|l| l.get(&id)).map_or_else(Default::default, |l| l.cut_line);
+                    ink.width = ink.width.or(Some(BOUNDARY_PEN));
+                    members.extend(dashes(start.extend(base) + shift, end.extend(base) + shift, scale).into_iter().map(|dash| (dash, ink)));
+                }
+            }
+        }
         if let (Some(source), Some(index)) = (self.modeller.shown, self.explode_index.as_ref()) {
             units.resize(index.len().max(units.len()), false);
             let lined = |(i, layer): &(usize, &crate::model::Layer)| layers[*i] && !crate::app::layers::holds_bars(&layer.name) && said(&layer.name) == Some(Drawn::Symbol);
@@ -466,4 +485,18 @@ impl App {
             self.open_plan(&path);
         }
     }
+}
+
+/// The class of what only divides rooms, and the width it is drawn with (millimetres of paper).
+const BOUNDARY: &str = "IfcVirtualElement";
+const BOUNDARY_PEN: f32 = 0.18;
+
+/// The line from `a` to `b` in dashes of 2 mm with gaps of 1 mm on paper at 1 : `scale`, made to
+/// fit so that it begins and ends in a dash.
+fn dashes(a: glam::DVec3, b: glam::DVec3, scale: f64) -> Vec<[glam::DVec3; 2]> {
+    let (dash, gap) = (0.002 * scale, 0.001 * scale);
+    let count = ((a.distance(b) + gap) / (dash + gap)).round().clamp(1.0, 2000.0);
+    // (of the length, in units of a gap: a dash is two)
+    let unit = 1.0 / (3.0 * count - 1.0);
+    (0..count as usize).map(|k| 3.0 * k as f64 * unit).map(|from| [a.lerp(b, from), a.lerp(b, from + 2.0 * unit)]).collect()
 }

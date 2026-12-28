@@ -527,6 +527,7 @@ pub impl App {
                 all
             }
             ModelTool::System => systems(false),
+            ModelTool::Point => bim_library::object::ObjectGroup::ALL.iter().filter(|g| !matches!(g, bim_library::object::ObjectGroup::Door | bim_library::object::ObjectGroup::Window | bim_library::object::ObjectGroup::Stair)).flat_map(|g| objects(*g)).collect(),
             ModelTool::Door => objects(bim_library::object::ObjectGroup::Door),
             ModelTool::Window => objects(bim_library::object::ObjectGroup::Window),
             ModelTool::Linear(kind) if kind.is_member() => {
@@ -564,6 +565,15 @@ pub impl App {
             }
             if let Some(o) = self.library.object_type(&id) {
                 (s.width, s.height) = (o.size[0], Some(o.size[2]));
+                // an object is as large as its type and hangs where the type says; an appliance is
+                // the one it is a type of
+                if tool == ModelTool::Point {
+                    if width.or(depth).or(size(p, "height")?).is_some() {
+                        return Err(format!("type: {id} says its size; leave out width, depth and height"));
+                    }
+                    (s.depth, s.offset) = (o.size[1], o.base);
+                    s.appliance = bim_core::PointRole::APPLIANCES.into_iter().find(|role| crate::placement::takes_object(*role, o)).unwrap_or_default();
+                }
             }
             // a run of a service: the size of the series nearest to the one asked for
             if let Some(series) = self.library.service_type(&id) {
@@ -611,6 +621,7 @@ pub impl App {
             (Some(name), ..) => name.to_string(),
             (_, ModelTool::Slab, SlabRole::Roof) => l.text("Dak", "Roof").into(),
             (_, ModelTool::Slab, SlabRole::Ceiling) => l.text("Plafond", "Ceiling").into(),
+            (_, ModelTool::Point, _) => s.kind.as_deref().and_then(|id| self.library.object_type(id)).map_or(tool.label(l), |t| t.name(crate::app::kinds::library::explorer_tab::lang(l))).into(),
             (_, ModelTool::System, _) => s.kind.as_deref().and_then(|id| self.library.system_type(id)).map_or(tool.label(l), |t| t.group.name(crate::app::kinds::library::explorer_tab::lang(l))).into(),
             _ => tool.label(l).into(),
         })
@@ -661,7 +672,10 @@ pub impl App {
                 let turned = number(p, "rotation")?;
                 for (spot, own) in spots(at)? {
                     let mut shape = crate::tool_shape(tool, spot.extend(z), spot.extend(z), z, storey, &s, &self.library);
-                    if let Shape::Point(d) = &mut shape { d.rotation = own.or(turned).unwrap_or(0.0).to_radians(); }
+                    if let Shape::Point(d) = &mut shape {
+                        d.rotation = own.or(turned).unwrap_or(0.0).to_radians();
+                        if s.kind.is_some() { d.role = s.appliance; }
+                    }
                     shapes.push((shape, level.clone()));
                 }
             }
@@ -702,6 +716,10 @@ pub impl App {
             e.service = s.service.or_else(|| tool.service().and_then(|_| self.tool_service(tool)));
             match tool {
                 ModelTool::Door | ModelTool::Window => e.object_type = s.kind.clone(),
+                ModelTool::Point => {
+                    e.object_type = s.kind.clone();
+                    e.type_connectors = crate::type_select::connectors_of(&self.library, e.object_type.as_deref());
+                }
                 ModelTool::Linear(kind) if kind.is_service() => e.service_type = s.kind.clone(),
                 ModelTool::Void => e.void = Some(VoidForm { draft: s.depth, left: s.mirrored, ..Default::default() }),
                 ModelTool::Linear(LinearKind::Pile) => { e.kind_data.pile_mut(); }
