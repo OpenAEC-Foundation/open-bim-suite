@@ -2472,9 +2472,10 @@ struct Guids {
 }
 
 impl Guids {
-    /// The GlobalId something already has, unless it was given before.
+    /// The GlobalId something already has, unless it was given before or is none: IFC has them of
+    /// 22 letters.
     fn own(&self, id: &str) -> Option<String> {
-        self.given.borrow_mut().insert(id.to_string()).then(|| id.to_string())
+        (id.len() == 22 && self.given.borrow_mut().insert(id.to_string())).then(|| id.to_string())
     }
 
     /// The GlobalId of `key`; asked for once more, another.

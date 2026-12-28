@@ -322,6 +322,8 @@ impl IfcFacts {
         // the classification systems, which a reference names after its own record as often as before
         let mut systems: HashMap<u32, String> = HashMap::new();
         let mut sources: Vec<(u32, u32)> = Vec::new();
+        // whether a class met is one of what has an identity
+        let mut with_identity: HashMap<String, bool> = HashMap::new();
         let mut scanner = ifc_lite_core::EntityScanner::new(content);
         while let Some((id, keyword, start, end)) = scanner.next_entity() {
             let kind = keyword.to_ascii_uppercase();
@@ -329,8 +331,13 @@ impl IfcFacts {
             let property = kind.starts_with("IFCPROPERTY") || kind.starts_with("IFCQUANTITY") || kind == "IFCCOMPLEXPROPERTY" || kind == "IFCPHYSICALCOMPLEXQUANTITY";
             let known = relation || property || matches!(kind.as_str(), "IFCSIUNIT" | "IFCELEMENTQUANTITY" | "IFCCLASSIFICATIONREFERENCE" | "IFCCLASSIFICATION") || kind.starts_with("IFCMATERIAL");
             let bytes = &content[start..end];
-            // anything else that counts has an identity: a text of 22 letters first
-            if !known && !rooted(bytes) {
+            // anything else that counts has an identity: a text of 22 letters first. Where that is
+            // no good, or not there, its class says that it should have one
+            let counts = known || rooted(bytes) || opens_with_text(bytes) && match with_identity.get(&kind) {
+                Some(&counts) => counts,
+                None => *with_identity.entry(kind.clone()).or_insert(ifc_lite_core::IfcType::from_str(&kind).is_subtype_of(ifc_lite_core::IfcType::IfcRoot)),
+            };
+            if !counts {
                 continue;
             }
             let record = String::from_utf8_lossy(bytes);
@@ -763,6 +770,12 @@ fn rooted(record: &[u8]) -> bool {
     first.len() > 23 && first[0] == b'\'' && first[23] == b'\'' && !first[1..23].contains(&b'\'')
 }
 
+/// Whether a record starts with a text, or with nothing where one may be.
+fn opens_with_text(record: &[u8]) -> bool {
+    let first = record.iter().position(|b| *b == b'(').and_then(|open| record[open + 1..].trim_ascii_start().first());
+    matches!(first, Some(b'\'' | b'$'))
+}
+
 /// Whether `class` is that of a type (`IfcWallType`, `IfcDoorStyle`), not of an element.
 pub fn is_type(class: &str) -> bool {
     let class = class.to_ascii_uppercase();
@@ -779,6 +792,20 @@ fn proper(keyword: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_object_without_a_good_identity_keeps_its_facts_and_nothing_else_becomes_one() {
+        let facts = IfcFacts::read(
+            b"ISO-10303-21;\nDATA;\n#1=IFCWALL('wall-1',$,'Wall',$,$,$,$,'W-01',$);\n#2=IFCDOORSTYLE($,$,'Flush',$,$,$,$,$,.SINGLE_SWING_LEFT.,.WOOD.,.F.,.F.);\n\
+              #3=IFCPERSON('me','Name','First',$,$,$,$,$);\n#4=IFCSURFACESTYLE('Grey',.BOTH.,(#5));\n#6=IFCLOCALPLACEMENT($,#7);\n\
+              #8=IFCBUILDINGSTOREY('',$,'Ground',$,$,$,$,$,.ELEMENT.,0.);\nENDSEC;\n",
+            1.0,
+        );
+        assert_eq!((facts.property(1, "Name").as_deref(), facts.property(1, "Tag").as_deref()), (Some("Wall"), Some("W-01")));
+        assert_eq!(facts.property(2, "Name").as_deref(), Some("Flush"));
+        assert_eq!(facts.spatial_ids("IfcBuildingStorey"), [(8, String::new())]);
+        assert!([3, 4, 6].iter().all(|id| facts.of(*id).is_empty()));
+    }
 
     #[test]
     fn facts_given_one_by_one_answer_as_those_of_a_file() {

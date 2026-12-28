@@ -99,9 +99,10 @@ impl<'a> Place<'a> {
                 _ => all = false,
             }
         }
-        let guid = guids.first().filter(|first| all && guids.iter().all(|guid| guid == *first)).cloned();
+        // (two files that give it no GlobalId do not say it is the same)
+        let same = all && (guids.len() == 1 || guids.iter().all(|guid| guid.len() == 22 && *guid == guids[0]));
         let name = |r: &Record| attributes(r.facts, r.id).into_iter().find(|(key, name)| key == "Name" && !name.trim().is_empty()).map(|(_, name)| name);
-        Place { name: guid.as_ref().and_then(|_| records.iter().find_map(name)), guid, records }
+        Place { name: records.iter().filter(|_| same).find_map(name), guid: guids.into_iter().next().filter(|_| same), records }
     }
 
     /// Whether this is what `record` says.

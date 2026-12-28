@@ -15,6 +15,7 @@ fn vectorworks_objects_take_the_class_their_file_gives_them() {
 use crate::model::{flat_shaded, Layer, Model};
 use std::path::PathBuf;
 
+mod identities;
 mod kept;
 mod places;
 
