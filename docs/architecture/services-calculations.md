@@ -1,0 +1,68 @@
+# What the calculations of the building services need from the model
+
+A proposal: which data each calculation takes from the model, what is there, and what still has to
+be recorded. A figure that the model does not have is asked for or left out. It is never assumed
+without saying so.
+
+## Rooms and zones
+
+| Data | Where it is | State |
+|---|---|---|
+| Outline, area, level | worked out from the walls | there |
+| Volume | area × a fixed height | rough: has to follow the floor above or the ceiling |
+| Name, zone, number of people | said of the room | there |
+| Use | — | to add: a key of a list in the library, which gives the needs below their first value |
+| Temperature asked for | — | to add, by use |
+
+## Ventilation
+
+- **Need of a room**: typed as supply and extract (m³/h). To work it out: a table in the library with,
+  per use, the flow per m², per person and the least flow, each with the regulation and the edition it
+  comes from. The Dutch table is the first. Its figures are entered by someone who has the text at hand,
+  and a room says which row it used.
+- **What there is**: the terminals in the room, their flow and their service. There.
+- **Balance**: per room and per zone. There.
+- **Sizing of a terminal**: needs, per size in its type, the highest flow at a noise level and the throw.
+  To add to the type, from its maker.
+
+## Flow and size of a run
+
+- The flow of every terminal, the unit, and the runs between them with their connections. There.
+- The highest speed and the highest friction (Pa/m) to size by. Both are typed when runs are sized;
+  to record them with the service type, by place (main run, branch, connection).
+
+## Pressure loss
+
+- Length, inner size (a lining taken off), roughness of the material, loss factor of each fitting,
+  the loss of each part and appliance. There; a factor nobody said is an estimate and is marked so.
+- The schedules list the loss on the way to every terminal and in every run, and the critical way.
+  There. A schedule stands on a sheet; a report with the input beside it is to add.
+
+## Heat loss of a room
+
+| Data | Where it is | State |
+|---|---|---|
+| Layers of walls, floors and roofs with their conductivity | build-up and material of the library | there where the library has the conductivity |
+| Which surfaces close a room in, and what is behind each | — | to add: per room its surfaces, with the element and the room, the outside air or the ground behind it |
+| Windows and doors in those surfaces, with their U-value | openings of the walls; U-value | area there, U-value to add to the type |
+| Linear losses at the edges | the joins of the elements | to add to the type of the join |
+| Temperature outside, of the ground, of rooms not heated | — | to add to the project's location |
+| Air through gaps and by ventilation | room | the ventilation is there, the airtightness is to add to the project |
+
+The model can hand over all of this whichever program does the sum. **To decide**: whether the heat
+loss is calculated in this suite or by another OpenAEC program that gets these surfaces. The surfaces
+per room are needed either way and come first.
+
+## Air handling unit
+
+- The sum of the flows, and the loss of the critical way for supply and for extract. There.
+- From the maker, per unit of the library: the flow against the pressure, the power, the heat
+  recovered, the sizes and the connections. To add to the type.
+
+## Order
+
+1. Surfaces per room, with what is behind them.
+2. Use of a room and the table of ventilation needs.
+3. The limits of speed and friction with the type of a run, and the report of the pressure loss.
+4. Heat loss, once it is decided where.
+5. Selecting a terminal and an air handling unit, once types carry the figures of their makers.
