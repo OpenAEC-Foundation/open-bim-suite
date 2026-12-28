@@ -16,6 +16,7 @@
 //!   LAZ, E57, PLY, XYZ, PTS or CSV.
 //! - **Export of the mesh** made last: OBJ, PLY, STL, DXF, DWG or IFC.
 //! - **Section drawing**: the points in a slab at a face of the section box, as DXF or DWG.
+//! - **Drawing view**: that slab as a view in a tab of its own, with its box as its crop.
 //! - **Index on disk**: an octree of a large cloud, made once and found again; the cloud is then read
 //!   again in the detail the view needs.
 //! - **Details**: what the file holds (points, extent, attributes, scanner stations).
@@ -25,6 +26,7 @@
 //! The section box, when on, limits the meshes, the export of the points and the drawing.
 
 pub mod bag;
+pub mod drawing_view;
 pub mod index;
 pub mod ortho;
 pub mod pane;
@@ -175,6 +177,8 @@ pub use crate::app::kinds::pointcloud::base::BagLod;
 
 pub use crate::pane::PaneExt;
 
+pub use crate::drawing_view::DrawingViewExt;
+
 /// The photos a scanner took, as the library describes them.
 pub use pointcloud_core::{ScanImage, ScanImageFormat};
 
@@ -278,6 +282,7 @@ pub impl App {
                     Setting::Reach(m) => s.reach = m,
                 }
             }
+            Event::DrawingView => self.cloud_drawing_view(crate::app::widgets::generated_language()),
             Event::Inspect => {
                 let Some(cloud) = self.cloud() else { return Task::none() };
                 if self.cloud.details.as_ref().is_some_and(|(file, _)| *file == cloud.file) {

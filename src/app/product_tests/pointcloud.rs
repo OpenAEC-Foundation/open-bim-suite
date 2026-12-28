@@ -66,6 +66,37 @@ fn points_picked_in_a_box_are_deleted_and_undo_and_redo_take_them_back_and_forth
 }
 
 #[test]
+fn a_drawing_view_shows_the_slab_square_on_and_its_box_is_its_crop() {
+    use crate::app::pointcloud::{Setting, View};
+    use crate::section::SectionBox;
+    let mut app = cloud();
+    // without a section box nothing says where it cuts
+    let _ = app.update(Message::Pointcloud(Event::DrawingView));
+    assert!(app.document.views_3d().is_empty());
+    let within = SectionBox { min: glam::Vec3::new(1.0, -1.0, -1.0), max: glam::Vec3::new(8.0, 4.0, 1.0), turn: 0.3, pivot: glam::Vec3::new(4.5, 1.5, 0.0) };
+    (app.section, app.section_on) = (Some(within), true);
+    let _ = app.update(Message::Pointcloud(Event::Set(Setting::View(View::Front))));
+    let _ = app.update(Message::Pointcloud(Event::Set(Setting::Slab(50))));
+    let _ = app.update(Message::Pointcloud(Event::DrawingView));
+    let path = app.document.views_3d()[0].path.clone();
+    assert_eq!(app.active_plan.as_deref(), Some(path.as_str()));
+    let slab = app.active_section().expect("its box");
+    assert!((slab.max.y - -0.5).abs() < 1e-4 && (slab.min.y - within.min.y).abs() < 1e-4 && (slab.max.x - 8.0).abs() < 1e-4, "{slab:?}");
+    // square to the face of the turned box, from its outside
+    let away = (app.camera.eye() - app.camera.target).normalize();
+    assert!(app.camera.ortho && away.distance(-slab.axis(1)) < 1e-3, "{away:?}");
+    // its crop is kept with it, and the 3D tab has the box it had
+    app.section.as_mut().unwrap().move_face(0, false, -2.0);
+    let _ = app.update(Message::SelectTab(0));
+    assert_eq!(app.section, Some(within));
+    let _ = app.update(Message::OpenPlan(Arc::from(path.as_str())));
+    assert!((app.active_section().unwrap().max.x - 6.0).abs() < 1e-4);
+    let _ = app.update(Message::SelectTab(0));
+    let _ = app.update(Message::Undo);
+    assert!(app.document.views_3d().is_empty());
+}
+
+#[test]
 fn a_second_box_with_shift_adds_and_without_it_replaces() {
     let mut app = cloud();
     let _ = app.update(Message::Pointcloud(Event::Picking));

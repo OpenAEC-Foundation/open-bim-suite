@@ -312,6 +312,7 @@ The readers for SketchUp, Tekla, PLY, Gaussian splats, Rhino and SolidWorks, and
 | **Archicad** (`.pln`, `.pla`, Archicad 24 to 29, beta) | Yes, walls with openings, slabs, columns, beams, roofs, library objects as boxes, terrain meshes, zones, morphs, stairs, railings | No |
 | **Vertex BD** (`.vxz` projects, `.vxm` models, beta) | Desktop, framing and building bodies with their library symbols and materials | No |
 | **BTL** (`.btl`, Hundegger BTL 10, as exported by Vertex BD) | Desktop, timber parts with their processings cut out, layers per panel | No |
+| **BTLx** (`.btlx`, versions 1 and 2, beta) | Yes, timber parts at their places with their own shape where the file has one, else with oblique end cuts, drillings, pockets, square laps, slots and mortises cut out; other processings by name | No |
 | **Inventor** (`.ipt` parts, `.iam` assemblies; checked on Inventor 2014 to 2023; beta) | Yes, a part from its exact geometry; an assembly from its part files in the folders around it (desktop), each placed part with its name, file and iProperties, or else from the picture Inventor saved in it | No |
 | **DWG / DXF** (`.dwg`, `.dxf`) | Yes, polygon geometry and AutoCAD Architecture objects as boxes | No |
 | **MicroStation DGN** (`.dgn`, V7 and V8) | Yes | No |

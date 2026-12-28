@@ -93,7 +93,7 @@ fn the_commands_and_their_order_are_as_they_were() {
     ids.extend(crate::app::libraries::Source::ALL.map(|s| s.command()));
     ids.extend("library.purge cloud.mesh-terrain cloud.mesh-surface cloud.mesh-closed cloud.faces \
          cloud.points-smaller cloud.points-larger cloud.export-points cloud.export-mesh \
-         cloud.export-faces cloud.drawing cloud.cancel cloud.pick cloud.pick-all cloud.pick-none \
+         cloud.export-faces cloud.drawing-view cloud.drawing cloud.cancel cloud.pick cloud.pick-all cloud.pick-none \
          cloud.delete cloud.thin cloud.details cloud.depth analysis.n analysis.vy analysis.vz \
          analysis.mx analysis.my analysis.mz analysis.deformed analysis.reactions analysis.supports \
          analysis.loads analysis.case-next analysis.case-previous analysis.set-next \
