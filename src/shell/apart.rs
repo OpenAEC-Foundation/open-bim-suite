@@ -214,8 +214,12 @@ mod tests {
         assert_eq!((studio.app.collab.tab, studio.app.collab.apart), (Tab::Checks, Some(Tab::Clashes)));
         let at = studio.app.collab.apart_at.unwrap();
         assert!(at[0] > 1700.0 && at[0] < 2000.0 && at[1] > 200.0 && at[1] < 260.0, "under the pointer: {at:?}");
-        // it shows the clashes, the main window the checks, and each says what it is
-        assert!(finds(&studio, apart, "Find clashes") && !finds(&studio, main, "Find clashes") && finds(&studio, main, "Check model"));
+        // it shows the clashes, the panel of the main window the checks (the ribbon over it has the
+        // buttons of both), and each says what it is
+        let panel = |wording: &str| crate::app::test_ui_of(iced::Size::new(400.0, 1600.0), studio.app.collab_body(studio.look(), Language::English)).find(wording).is_ok();
+        assert!(finds(&studio, apart, "Find clashes"), "the second window has the clashes");
+        assert!(panel("Check model"), "the panel has the checks");
+        assert!(!panel("Find clashes"), "the panel has the clashes too");
         assert!(studio.title_in(apart).starts_with("Clashes · ") && studio.title_in(main) == studio.title());
         // what it says of itself is its own: the main window keeps its size
         let _ = studio.update(Msg::Window(apart, Said::Opened { position: Some(Point::new(1960.0, 230.0)), size: iced::Size::new(560.0, 800.0) }));
