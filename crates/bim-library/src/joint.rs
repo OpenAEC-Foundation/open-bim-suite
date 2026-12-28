@@ -11,6 +11,9 @@
 //! - **The catalogue** (`data/connectors.json`) lists the connectors by key, group and names,
 //!   with the sizes that differ from the form's own ([`Form::defaults`]).
 //!
+//! - **As a library's types**: each is a connection type of the library compiled in
+//!   ([`crate::connection::connectors`]); a project has the ones it uses.
+//!
 //! The sizes are a detailer's starting sizes, not a checked structural design.
 
 use crate::bolt::Size;
@@ -49,6 +52,7 @@ macro_rules! words {
 }
 
 pub mod fit;
+mod sizes;
 
 words! {
     /// What a connector is.

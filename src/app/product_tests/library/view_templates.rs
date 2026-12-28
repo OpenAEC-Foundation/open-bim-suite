@@ -89,13 +89,13 @@ fn a_template_of_the_project_is_changed_and_one_of_a_library_is_copied() {
     assert_eq!((of(&app, &key).dimensions, of(&app, &key).levels, of(&app, &key).drawing_set.as_deref()), (false, true, Some("architectural-plan-50")));
     // a rule: hidden, faint, its detail, its place, taken away
     let rules = |app: &App| of(app, &key).rules.iter().map(|r| r.key.clone()).collect::<Vec<_>>();
-    assert_eq!(rules(&app), ["furnishing", "services", "grids", "openings", "parts"]);
+    assert_eq!(rules(&app), ["furnishing", "services", "grids", "openings", "parts", "fixings"]);
     app.view_template_update(ViewTemplateMessage::Set(Flag::Shown("furnishing".into()), false));
     app.view_template_update(ViewTemplateMessage::Set(Flag::Faint("grids".into()), true));
     app.view_template_update(ViewTemplateMessage::Detail(Some("openings".into()), Some(Detail::Outline)));
     app.view_template_update(ViewTemplateMessage::Move("parts".into(), true));
     app.view_template_update(ViewTemplateMessage::RuleRemove("services".into()));
-    assert_eq!(rules(&app), ["furnishing", "grids", "parts", "openings"]);
+    assert_eq!(rules(&app), ["furnishing", "grids", "parts", "openings", "fixings"]);
     let t = of(&app, &key);
     assert_eq!((t.rules[0].look.hidden, t.rules[1].look.faint, t.rules[3].look.detail), (true, true, Some(Detail::Outline)));
     assert!(t.check().is_ok());
@@ -129,16 +129,16 @@ fn a_rule_is_added_to_a_template_of_the_project_and_its_classes_typed() {
     app.view_template_update(ViewTemplateMessage::Pick(key.clone()));
     let of = |app: &App| app.library.view_template(&key).cloned().unwrap();
     app.view_template_update(ViewTemplateMessage::RuleAdd);
-    assert_eq!((of(&app).rules.len(), of(&app).rules[5].key.as_str()), (6, "rule-1"));
+    assert_eq!((of(&app).rules.len(), of(&app).rules[6].key.as_str()), (7, "rule-1"));
     // its classes, typed between commas: what is typed stays in the field
     app.view_template_update(ViewTemplateMessage::Classes("rule-1".into(), "IfcStair, IfcRailing, ".into()));
-    assert_eq!((of(&app).rules[5].filter.classes.clone(), app.view_template_view.classes.clone()), (vec!["IfcStair".to_string(), "IfcRailing".to_string()], Some(("rule-1".to_string(), "IfcStair, IfcRailing, ".to_string()))));
+    assert_eq!((of(&app).rules[6].filter.classes.clone(), app.view_template_view.classes.clone()), (vec!["IfcStair".to_string(), "IfcRailing".to_string()], Some(("rule-1".to_string(), "IfcStair, IfcRailing, ".to_string()))));
     app.view_template_update(ViewTemplateMessage::Set(Flag::Faint("rule-1".into()), true));
     let stair = of(&app).look(&Described { class: "IfcStair".into(), ..Described::default() });
     let wall = of(&app).look(&Described { class: "IfcWall".into(), ..Described::default() });
     assert!(stair.faint && !wall.faint && of(&app).check().is_ok());
     let mut pane = crate::app::test_ui_of(iced::Size::new(340.0, 2400.0), app.view_template_pane(app.theme.palette(), l, &app.library));
-    assert!(pane.find("+ Rule").is_ok() && pane.find("6. new rule").is_ok());
+    assert!(pane.find("+ Rule").is_ok() && pane.find("7. new rule").is_ok());
 }
 
 #[test]

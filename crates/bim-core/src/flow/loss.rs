@@ -225,6 +225,9 @@ impl Model {
         for &k in &tree.order {
             let run = &net.runs[k];
             let long = run.line.start.distance(run.line.end);
+            // (a flexible run is longer than from end to end)
+            let bowed = self.run_length(run.id).map_or(1.0, |all| all / long.max(1e-9));
+            let hose = |id: ElementId| self.get(id).is_some_and(|e| e.laid_as() == crate::Laid::Flexible);
             let mut outs: Vec<(f64, f64, Out)> = Vec::new();
             for &c in fed_by.get(&k).into_iter().flatten() {
                 let (here, there) = met(&run.line, &net.runs[c].line);
@@ -247,7 +250,7 @@ impl Model {
                     (source.map_or(open, |(_, _, q)| along(&run.line, *q)), Lost::default())
                 }
             };
-            let section = clear_section(&run.line.profile);
+            let section = run.clear();
             let rough = self.get(run.id).and_then(roughness);
             let way = (run.line.end - run.line.start).normalize_or_zero();
             outs.sort_by(|a, b| (a.0 - enters).abs().total_cmp(&(b.0 - enters).abs()));
@@ -258,9 +261,9 @@ impl Model {
                 for (place, takes, out) in outs.iter().filter(here) {
                     let on = (place - enters).abs();
                     if on > far + 1e-9 {
-                        lost.length += on - far;
+                        lost.length += (on - far) * bowed;
                         match section.zip(rough).and_then(|((area, across), rough)| friction_through(area, across, flowing, fluid, rough)) {
-                            Some(each) => lost.friction += (on - far) * each,
+                            Some(each) => lost.friction += (on - far) * bowed * each,
                             None => {
                                 routes.unknown.insert(run.id);
                             }
@@ -300,7 +303,7 @@ impl Model {
                                 let off = if *there <= TOUCH || (*there < long - TOUCH && on.dot(off) >= 0.0) { off } else { -off };
                                 let turn = on.angle_between(off);
                                 let speed = |section: Option<(f64, f64)>, hourly: f64| section.map(|(area, _)| hourly / 3600.0 / area);
-                                let beyond = clear_section(&next.line.profile);
+                                let beyond = next.clear();
                                 let speeds = speed(section, flowing).zip(speed(beyond, *takes));
                                 let between = joints.get(&pair).map(Vec::as_slice).unwrap_or_default();
                                 over.extend(between.iter().map(|e| e.id));
@@ -336,8 +339,8 @@ impl Model {
                                         *most = (factor, pascals);
                                     }
                                 }
-                                // round a corner that has no fitting
-                                if let (true, Some((before, after))) = (between.is_empty(), speeds) {
+                                // round a corner that has no fitting (a hose has no corners)
+                                if let (true, Some((before, after))) = (between.is_empty() && !hose(run.id) && !hose(next.id), speeds) {
                                     lost.fittings += sharp(turn) * fluid.density * before.max(after).powi(2) / 2.0;
                                 }
                             }

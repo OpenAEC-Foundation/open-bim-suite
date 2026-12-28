@@ -18,9 +18,17 @@ pub(crate) fn test_ui(app: &App, size: iced::Size) -> iced_test::Simulator<'_, M
 #[cfg(test)]
 pub(crate) fn test_ui_of<'a>(size: iced::Size, part: Element<'a, Message>) -> iced_test::Simulator<'a, Message> {
     static CPU: std::sync::Once = std::sync::Once::new();
+    let settings = |fonts| iced::Settings { fonts, default_font: openaec_ui::fonts::BODY, ..Default::default() };
     // iced_test reads the variable for each simulator; all of them are made here
-    CPU.call_once(|| std::env::set_var("ICED_TEST_BACKEND", "tiny-skia"));
-    iced_test::Simulator::with_size(iced::Settings::default(), size, part)
+    CPU.call_once(|| {
+        std::env::set_var("ICED_TEST_BACKEND", "tiny-skia");
+        // the window's own fonts, loaded once for all: without them a text is as wide as the fonts
+        // of the computer make it, and what fits on one wraps out of sight on another
+        let fonts = [crate::INTER_REGULAR, crate::INTER_SEMIBOLD].into_iter().chain(openaec_ui::fonts::FILES.iter().copied()).map(std::borrow::Cow::Borrowed).collect();
+        let nothing: Element<'_, Message> = iced::widget::text("").into();
+        let _ = iced_test::Simulator::with_size(settings(fonts), size, nothing);
+    });
+    iced_test::Simulator::with_size(settings(Vec::new()), size, part)
 }
 
 #[test]
@@ -563,6 +571,27 @@ fn a_coordinate_base_places_each_model_by_its_internal_origin_site_or_map_point(
     assert!(app.place_model_command(&json!({ "action": "base", "model": 1, "base": "nowhere" })).is_err());
     let typed = app.place_model_command(&json!({ "action": "set", "model": 1, "moved": [1.0, 0.0, 0.0] })).unwrap();
     assert_eq!(typed["models"][1]["base"], "", "a move typed after is no base");
+    // why the second lies off: its origin in the world, its site, its map point and its north are
+    // not those of the first, and by the world it comes nearest
+    app.set_base(1, origin::Base::Loaded).unwrap();
+    let report = app.place_model_command(&json!({ "action": "report" })).unwrap();
+    let second = &report["models"][1];
+    assert_eq!((second["file"].as_str(), second["world_origin"].clone()), (Some("structure.rvt"), json!([110.0, 205.0, 0.0])));
+    let said = second["findings"].to_string();
+    assert!(said.contains("difference 10; 5; 0 m") && said.contains("Site placement: 4; 5; 0") && said.contains("Choose ‘World coordinates’"), "{said}");
+    assert!((second["distance_by_base"]["world"].as_f64().unwrap() - 125.0f64.sqrt()).abs() < 1e-3, "{second}");
+    assert_eq!(report["models"][0]["findings"], json!([]));
+    assert!(report["text"].as_str().unwrap().contains("True north (°)\t–\t30"), "{}", report["text"]);
+    // in the right pane: the reasons at once, the places side by side on request
+    app.picked_model = Some(1);
+    let shows = |app: &App, words: &str| {
+        let look = openaec_ui::design::Look::new(Default::default(), openaec_ui::design::WorkspaceSetting::Theme, openaec_ui::design::StatusbarSetting::Theme);
+        test_ui_of(iced::Size::new(400.0, 1600.0), app.placement_section(look, Language::English, app.picked_model).unwrap()).find(words).is_ok()
+    };
+    assert!(shows(&app, "Compare the placements") && !shows(&app, "Placed by"));
+    let _ = app.update(Message::Origin(origin::Message::Report(true)));
+    assert!(shows(&app, "Placed by") && shows(&app, "structure.rvt: 110; 205; 0 ≠") && shows(&app, "architect.rvt: 100; 200; 0"));
+    let _ = app.update(Message::Origin(origin::Message::CopyReport));
     // a file without a map conversion says so
     let mut bare = App::default();
     bare.set_model(named_square("architect", 7, 0.0));

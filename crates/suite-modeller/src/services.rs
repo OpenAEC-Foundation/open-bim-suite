@@ -34,6 +34,20 @@ fn part_size(s: &crate::app::kinds::modeller::placement::Settings) -> glam::DVec
     glam::DVec3::new(s.width, s.depth.max(0.01), s.height.unwrap_or(s.appliance.usual().0.z))
 }
 
+/// How a run is laid, named in the interface language.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct LaidAs(bim_core::Laid, Language);
+
+impl std::fmt::Display for LaidAs {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self.0 {
+            bim_core::Laid::Rigid => self.1.text("Star", "Rigid"),
+            bim_core::Laid::Flexible => self.1.text("Flexibel", "Flexible"),
+            bim_core::Laid::Provisional => self.1.text("Voorlopig", "Provisional"),
+        })
+    }
+}
+
 #[easy_ext::ext(ModellerServicesExt)]
 pub impl App {
     fn start_service_run(&mut self, service: bim_core::Service, l: Language) {
@@ -121,10 +135,14 @@ pub impl App {
         let mut made = false;
         for id in self.selected_runs() {
             let tight = self.modeller.model.tight_rooms(id).unwrap_or_default();
+            let stops = self.stops_of(&tight);
             self.modeller.model.remove_all(&tight);
             for c in self.modeller.model.crossings(id).unwrap_or_default() {
                 match self.room_for_run(&c, CLEARANCE) {
-                    Ok(_) => made = true,
+                    Ok(room) => {
+                        self.keep_stop(room, c.at, &stops);
+                        made = true;
+                    }
                     Err(refusal) => {
                         // all of them or none
                         self.modeller.model = before;
@@ -293,10 +311,22 @@ pub impl App {
     /// Gives the runs selected the insulation of type `id` of the library round them, or takes
     /// away what they have: one step to take back. What takes none (a cable tray) stays as it is.
     fn insulate_runs(&mut self, id: Option<&str>) {
-        let insulation = match id {
+        self.cover_runs(bim_library::service::Place::Insulation, id);
+    }
+
+    /// Gives the ducts selected the lining `id` of the library inside them, or none: one step to
+    /// take back.
+    fn line_runs(&mut self, id: Option<&str>) {
+        self.cover_runs(bim_library::service::Place::Lining, id);
+    }
+
+    /// Gives the runs selected that take it the cover `id` of the library at `place`, or none.
+    fn cover_runs(&mut self, place: bim_library::service::Place, id: Option<&str>) {
+        let inside = place == bim_library::service::Place::Lining;
+        let cover = match id {
             None => None,
             Some(id) => {
-                let Some(cover) = self.library.cover_type(id).filter(|c| c.place == bim_library::service::Place::Insulation) else { return };
+                let Some(cover) = self.library.cover_type(id).filter(|c| c.place == place) else { return };
                 Some(Box::new(bim_core::Insulation { kind: Some(cover.id.clone()), material: cover.material.clone(), thickness: cover.thickness }))
             }
         };
@@ -304,8 +334,14 @@ pub impl App {
             .selected_runs()
             .into_iter()
             .filter_map(|id| self.modeller.model.get(id))
-            .filter(|e| e.linear_kind().is_some_and(bim_core::LinearKind::takes_insulation) && e.insulation != insulation)
-            .map(|e| Element { insulation: insulation.clone(), ..e.clone() })
+            .filter(|e| match inside {
+                true => e.linear_kind().is_some_and(bim_core::LinearKind::takes_lining) && e.lining != cover,
+                false => e.linear_kind().is_some_and(bim_core::LinearKind::takes_insulation) && e.insulation != cover,
+            })
+            .map(|e| match inside {
+                true => Element { lining: cover.clone(), ..e.clone() },
+                false => Element { insulation: cover.clone(), ..e.clone() },
+            })
             .collect();
         if changed.is_empty() {
             return;
@@ -321,14 +357,45 @@ pub impl App {
         }
     }
 
-    /// The insulations of the library for the pane, none first, and which of them `e` has. What it
+    /// Lays the runs selected as `laid` says, those that can be laid so: one step to take back.
+    /// The bends and the transitions a hose or a provisional run has no use for go, and what is
+    /// made rigid gets its own.
+    fn lay_runs(&mut self, laid: bim_core::Laid) {
+        let changed: Vec<Element> = self
+            .selected_runs()
+            .into_iter()
+            .filter_map(|id| self.modeller.model.get(id))
+            .filter(|e| e.laid_as() != laid && e.ways_laid().contains(&laid))
+            .map(|e| Element { laid, ..e.clone() })
+            .collect();
+        if changed.is_empty() {
+            return;
+        }
+        let selected = self.selected_modelled();
+        let before = self.modeller.model.clone();
+        let ids: Vec<ElementId> = changed.iter().map(|e| e.id).collect();
+        self.modeller.refusal = None;
+        for e in changed {
+            if let Err(why) = self.modeller.model.replace(e) {
+                self.modeller.model = before;
+                self.modeller.refusal = Some(why);
+                return;
+            }
+        }
+        self.joins_follow(&ids);
+        self.show_modelled();
+        self.select_modelled_all(&selected);
+    }
+
+    /// The covers of the library at `place` for the pane, none first, and which of them `e` has. What it
     /// has that is of no type of the library is offered as it is.
-    fn insulation_choices(&self, e: &Element, l: Language) -> (Vec<Choice>, Choice) {
+    fn cover_choices(&self, e: &Element, place: bim_library::service::Place, l: Language) -> (Vec<Choice>, Choice) {
         let none = Choice { id: None, name: l.text("Geen", "None").to_string() };
         let lang = crate::app::kinds::library::explorer_tab::lang(l);
         let mut all = vec![none.clone()];
-        all.extend(self.library.cover_types.iter().filter(|c| c.place == bim_library::service::Place::Insulation).map(|c| Choice { id: Some(c.id.clone()), name: c.name(&self.library.materials, lang) }));
-        let now = match e.insulated() {
+        all.extend(self.library.cover_types.iter().filter(|c| c.place == place).map(|c| Choice { id: Some(c.id.clone()), name: c.name(&self.library.materials, lang) }));
+        let own = if place == bim_library::service::Place::Lining { e.lined() } else { e.insulated() };
+        let now = match own {
             None => none,
             Some(round) => all.iter().find(|c| c.id.is_some() && c.id == round.kind).cloned().unwrap_or_else(|| {
                 let own = Choice { id: round.kind.clone(), name: insulation_text(round, &self.library, lang) };
@@ -482,7 +549,7 @@ pub impl App {
             let number = model.iter().filter(|o| o.class() == e.class()).count() + 1;
             let word = e.name.trim_end_matches(|c: char| c.is_ascii_digit()).trim_end().to_string();
             let mut new = Element::in_project(&model.grid, format!("{word} {number}").trim(), e.level.clone(), shape);
-            (new.service, new.service_type, new.grade, new.insulation) = (e.service, e.service_type.clone(), e.grade.clone(), e.insulation.clone());
+            (new.service, new.service_type, new.grade, new.insulation, new.lining) = (e.service, e.service_type.clone(), e.grade.clone(), e.insulation.clone(), e.lining.clone());
             new.phase.made = self.phase_drawn_in();
             match model.add(new) {
                 Ok(made) => {
@@ -650,7 +717,11 @@ pub impl App {
             .sizes
             .iter()
             .map(|size| crate::run_profile(Some(series), kind, series.section == bim_library::service::Section::Round, size.width, size.height, Some(size.wall)))
-            .map(|profile| (bim_core::flow::clear_area(&profile), profile))
+            .map(|profile| {
+                // (with the lining it has, which takes room in every size)
+                let sized = Element { shape: Shape::Linear(bim_core::LinearDef { profile: profile.clone(), ..l.clone() }), ..e.clone() };
+                (bim_core::flow::clear_area_of(&sized), profile)
+            })
             .collect();
         sizes.sort_by(|a, b| a.0.total_cmp(&b.0));
         let fits = sizes.iter().position(|(area, _)| hourly / 3600.0 <= limit * area).or(sizes.len().checked_sub(1))?;
@@ -828,10 +899,21 @@ pub impl App {
                     );
                 }
             }
+            // how it is laid
+            {
+                let label = l.text("Uitvoering", "Laid");
+                let options: Vec<LaidAs> = e.ways_laid().iter().map(|laid| LaidAs(*laid, l)).collect();
+                rows = rows.push(openaec_ui::design::widgets::select_row(p.look, label, options, Some(LaidAs(e.laid_as(), l)), |c: LaidAs| Message::LayRuns(c.0)));
+            }
             if e.linear_kind().is_some_and(bim_core::LinearKind::takes_insulation) {
                 let label = l.text("Isolatie", "Insulation");
-                let (options, now) = self.insulation_choices(e, l);
+                let (options, now) = self.cover_choices(e, bim_library::service::Place::Insulation, l);
                 rows = rows.push(openaec_ui::design::widgets::select_row(p.look, label, options, Some(now), |c: Choice| Message::InsulateRuns(c.id)));
+            }
+            if e.linear_kind().is_some_and(bim_core::LinearKind::takes_lining) {
+                let label = l.text("Binnenbekleding", "Lining");
+                let (options, now) = self.cover_choices(e, bim_library::service::Place::Lining, l);
+                rows = rows.push(openaec_ui::design::widgets::select_row(p.look, label, options, Some(now), |c: Choice| Message::LineRuns(c.id)));
             }
             if let Some((_, end)) = crate::element_props::inverts(&run) {
                 rows = rows.push(prop_row(p, l.text("Binnenonderkant eind (m)", "Invert at end (m)").to_string(), format!("{end:.3}")));
@@ -872,7 +954,7 @@ pub impl App {
         }
         let count = |of: fn(&Shape) -> bool| network.iter().filter(|id| model.get(**id).is_some_and(|e| of(&e.shape))).count();
         let (runs, fittings, appliances) = (count(|s| matches!(s, Shape::Linear(_))), count(|s| matches!(s, Shape::Connection(_))), count(|s| matches!(s, Shape::Point(_))));
-        let length: f64 = network.iter().filter_map(|id| model.get(*id)).filter_map(|e| if let Shape::Linear(l) = &e.shape { Some((l.end - l.start).length()) } else { None }).sum();
+        let length: f64 = network.iter().filter_map(|id| model.get(*id)).filter_map(|e| if let Shape::Linear(l) = &e.shape { model.run_length(e.id).or(Some((l.end - l.start).length())) } else { None }).sum();
         rows = rows
             .push(prop_row(p, l.text("Netwerk", "Network").to_string(), format!("{runs} {} · {fittings} {} · {appliances} {}", l.text("leidingen", "runs"), l.text("hulpstukken", "fittings"), l.text("toestellen", "appliances"))))
             .push(prop_row(p, l.text("Lengte netwerk", "Network length").to_string(), crate::document::metres_text(length, 2)));

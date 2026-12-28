@@ -65,8 +65,13 @@ fn figure(value: f64) -> String {
 
 #[easy_ext::ext(PressureExt)]
 pub impl App {
-    /// Of a run the roughness of its inside, as its type in the library has it (metres).
+    /// Of a run the roughness of its inside, as its type in the library has it (metres). None of
+    /// one with a lining: what flows then goes along that, and how rough it is is not known. None
+    /// of a hose either: its type tells of its stiff pipes.
     fn roughness_of(&self, e: &Element) -> Option<f64> {
+        if e.lined().is_some() || e.laid_as() == bim_core::Laid::Flexible {
+            return None;
+        }
         self.library.service_type(e.service_type.as_deref()?)?.roughness()
     }
 

@@ -769,6 +769,10 @@ impl Drawing2d {
                         self.polygons.push(Polygon2d { points: points.into_iter().map(to).collect(), color: behind });
                     }
                 }
+                // and what of its hatch is filled, over it
+                for (color, shape) in fill.spots_within(crop) {
+                    self.polygons.extend(filled(&shape, None).into_iter().map(|points| Polygon2d { points: points.into_iter().map(to).collect(), color }));
+                }
                 for [a, b] in fill.lines(fill.spacing() / per_metre as f32, 0.0007) {
                     let (a, b) = (a.map(f64::from), b.map(f64::from));
                     let piece = match crop {
@@ -1110,8 +1114,10 @@ pub fn model_sheet_drawing(doc: &Document, sheet: &crate::model::Sheet, cut: &dy
     let on_paper = |p: [f32; 2]| [f64::from(p[0]) - zero[0], f64::from(p[1]) - zero[1]];
     let mut d = Drawing2d { polygons: Vec::new(), images: Vec::new(), name: sheet.title.clone(), space: Space::Paper, paper: Some(size), lines: Vec::new(), texts: Vec::new(), dimensions: Vec::new() };
     d.rectangle(Pen::Frame, [0.0, 0.0], size);
-    for line in &sheet.lines {
-        d.line(Pen::Frame, on_paper(line[0]), on_paper(line[1]));
+    for (k, line) in sheet.lines.iter().enumerate() {
+        let usual = Line2d::new(Pen::Frame, on_paper(line[0]), on_paper(line[1]));
+        // (one of no width is as thin as it can be drawn)
+        d.lines.push(Line2d { width: sheet.line_width(k).map_or(usual.width, |w| (f64::from(w) * 1000.0).max(0.05)), ..usual });
     }
     for t in sheet.texts.iter().filter(|t| !t.text.trim().is_empty()) {
         let align = match t.align {

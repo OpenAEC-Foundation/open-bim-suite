@@ -22,11 +22,11 @@ impl Studio {
             #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
             let (terrain, surface, closed, smaller, larger) = (event(Cloud::Mesh(Mesh::Terrain)), event(Cloud::Mesh(Mesh::Surface)), event(Cloud::Mesh(Mesh::Closed)), event(Cloud::PointSize(false)), event(Cloud::PointSize(true)));
             #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
-            let (points, mesh, drawing, cancel) = (event(Cloud::Export(Export::Points)), event(Cloud::Export(Export::Mesh)), event(Cloud::Export(Export::Drawing)), event(Cloud::Cancel));
+            let (points, mesh, view, drawing, cancel) = (event(Cloud::Export(Export::Points)), event(Cloud::Export(Export::Mesh)), event(Cloud::DrawingView), event(Cloud::Export(Export::Drawing)), event(Cloud::Cancel));
             #[cfg(not(all(feature = "pointcloud", not(target_arch = "wasm32"))))]
             let (cloud, idle, last, running) = (false, false, false, false);
             #[cfg(not(all(feature = "pointcloud", not(target_arch = "wasm32"))))]
-            let (terrain, surface, closed, smaller, larger, points, mesh, drawing, cancel): (Option<Msg>, Option<Msg>, Option<Msg>, Option<Msg>, Option<Msg>, Option<Msg>, Option<Msg>, Option<Msg>, Option<Msg>) = (None, None, None, None, None, None, None, None, None);
+            let (terrain, surface, closed, smaller, larger, points, mesh, view, drawing, cancel): (Option<Msg>, Option<Msg>, Option<Msg>, Option<Msg>, Option<Msg>, Option<Msg>, Option<Msg>, Option<Msg>, Option<Msg>, Option<Msg>) = (None, None, None, None, None, None, None, None, None, None);
             #[cfg(not(all(feature = "pointcloud", not(target_arch = "wasm32"))))]
             let (faces, faces_json, found): (Option<Msg>, Option<Msg>, bool) = (None, None, false);
             let boxed = app.active_section().is_some();
@@ -42,6 +42,7 @@ impl Studio {
             add("cloud.export-points", l.text("Punten exporteren…", "Export points…"), "file.save-as", points, cloud && idle, l.text("Schrijft de punten van de wolk als LAS, LAZ, E57, PLY, XYZ, PTS of CSV: alle punten, een aandeel ervan, of wat in de doorsnedebox ligt.", "Writes the points of the cloud as LAS, LAZ, E57, PLY, XYZ, PTS or CSV: all of them, a share of them, or what lies in the section box."));
             add("cloud.export-mesh", l.text("Mesh exporteren…", "Export mesh…"), "bcf.export", mesh, last && idle, l.text("Schrijft de laatst gemaakte mesh als OBJ, PLY, STL, DXF, DWG of IFC, op de coördinaten van de puntenwolk.", "Writes the mesh made last as OBJ, PLY, STL, DXF, DWG or IFC, at the coordinates of the point cloud."));
             add("cloud.export-faces", l.text("Vlakken exporteren…", "Export faces…"), "bcf.export", faces_json, found && idle, l.text("Schrijft de laatst gevonden vlakken als JSON: van elk de soort, het vlak, de omtrek, de oppervlakte en hoe goed de punten erop liggen.", "Writes the faces found last as JSON: of each its kind, plane, outline, area and how well the points lie on it."));
+            add("cloud.drawing-view", l.text("Tekenweergave", "Drawing view"), "drawing.section", view, cloud && boxed, l.text("Toont de plak bij een vlak van de doorsnedebox recht van voren in een eigen tabblad. De box is de uitsnede: versleep de vlakken ervan. Het vlak en de dikte staan bij de details van de puntenwolk.", "Shows the slab at a face of the section box square on in a tab of its own. The box is its crop: drag its faces. The face and the depth are with the details of the point cloud."));
             add("cloud.drawing", l.text("Doorsnedetekening…", "Section drawing…"), "drawing.section", drawing, cloud && idle && boxed, l.text("Tekent de punten in een plak bij een vlak van de doorsnedebox als DXF of DWG: de plattegrond bij het bovenvlak, of een aanzicht.", "Draws the points in a slab at a face of the section box as DXF or DWG: the plan at the top face, or an elevation."));
             add("cloud.cancel", l.text("Stoppen", "Stop"), "edit.clear-all", cancel, running, l.text("Stopt de mesh, de export of de tekening die wordt gemaakt.", "Stops the mesh, the export or the drawing that is being made."));
             // picking, deleting, moving and scaling points (the move and scale fields are in the right pane)

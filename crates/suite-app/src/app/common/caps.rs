@@ -24,7 +24,7 @@ pub(crate) const MOST_TRIANGLES_ASIDE: usize = 40_000_000;
 /// model, the layers shown and the hidden elements they hold for.
 pub(crate) type KeptCutFaces = Arc<std::sync::Mutex<(Option<(usize, Vec<bool>, usize)>, KeptFaces)>>;
 
-pub(crate) type CutFacesKey = (Option<SectionBox>, Option<SectionPlane>, Vec<bool>, usize, usize);
+pub(crate) type CutFacesKey = (Option<SectionBox>, Option<SectionPlane>, Vec<bool>, usize, usize, bim_library::DrawingStandard);
 
 impl App {
     /// What the cut faces are made from now; `None` where none are drawn: without a section, with
@@ -34,7 +34,7 @@ impl App {
         let (section, plane) = (self.active_section(), self.plane);
         let drawn = self.section_fill && (section.is_some() || plane.is_some()) && self.shown_view().is_none() && self.model_matrix() == Mat4::IDENTITY;
         let most = if self.background_cuts { MOST_TRIANGLES_ASIDE } else { MOST_TRIANGLES };
-        (drawn && model.triangle_count() <= most).then(|| (section, plane, self.visible.clone(), Arc::as_ptr(model) as usize, Arc::as_ptr(&self.hidden) as usize))
+        (drawn && model.triangle_count() <= most).then(|| (section, plane, self.visible.clone(), Arc::as_ptr(model) as usize, Arc::as_ptr(&self.hidden) as usize, crate::hatching::by_kind(&self.library)))
     }
 
     /// After any change: the cut faces made again when what they are made from changed. In the
@@ -79,7 +79,7 @@ impl App {
 
     /// The work of making the cut faces of `key`, to run on any thread; `None` where none are drawn.
     pub(crate) fn cut_faces_job(&self, key: &Option<CutFacesKey>) -> Option<impl FnOnce() -> CutFaces + Send + 'static> {
-        let (section, plane, layers, ..) = key.clone()?;
+        let (section, plane, layers, _, _, standard) = key.clone()?;
         let model = self.model.clone()?;
         // the hidden elements, by the unit of a triangle's first vertex
         let units = self.hidden_units(&self.hidden);
@@ -93,7 +93,7 @@ impl App {
                 *kept = (Some(of), KeptFaces::new());
             }
             let hidden = |l: usize, v: u32| index.as_ref().is_some_and(|ix| units.get(ix.unit(l, v)).copied().unwrap_or(false));
-            cut_faces_kept(&model, Shown { layers: &layers, hidden: &hidden, ..Shown::all() }, section.as_ref(), plane.as_ref(), bim_library::DrawingStandard::Nen47, &mut kept.1)
+            cut_faces_kept(&model, Shown { layers: &layers, hidden: &hidden, ..Shown::all() }, section.as_ref(), plane.as_ref(), standard, &mut kept.1)
         })
     }
 

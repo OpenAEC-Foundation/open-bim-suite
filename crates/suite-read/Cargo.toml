@@ -127,10 +127,6 @@ ifc-lite-core = "=25.0.1"
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # The library of Open Pointcloud Studio: reads a cloud from its file and meshes it (LGPL-3.0-or-later)
 pointcloud-core = { git = "https://github.com/OpenAEC-Foundation/open-pointcloud-studio", tag = "v2026.45.1", default-features = false, optional = true }
-# Inflates the one large entry of a coordination file on several threads (BSD-3-Clause AND MIT)
-rapidgzip-core = "0.3.2"
-# The checksum of what was inflated (MIT OR Apache-2.0; already built for zip)
-crc32fast = "1"
 # decodes the images of Revit title blocks
 image = "0.25"
 # Loads the Vertex BD / BTL reader (vertex.dll, shipped in vendor/vertex) at run time (ISC)

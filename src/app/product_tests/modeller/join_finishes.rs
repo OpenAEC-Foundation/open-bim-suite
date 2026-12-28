@@ -812,3 +812,83 @@ fn an_end_plate_goes_against_the_web_of_an_i_section_when_asked() {
     let _ = app.update(Message::Undo);
     assert!(!follows(&app));
 }
+
+#[test]
+fn a_connector_is_of_a_type_of_the_project_and_follows_a_change_of_it() {
+    use bim_library::joint::Param;
+    use suite_library::connections::{ConnectionMessage, Field};
+    let (mut app, column, beam) = i_column_and_beam();
+    app.annotates = true;
+    let key = "timber.bracket.beam";
+    let types = app.library.connection_types.len();
+    app.select_modelled_all(&[column, beam]);
+    pick_connector(&mut app, key);
+    let of = |app: &App| app.modeller.model.iter().find_map(|e| match &e.shape {
+        Shape::Connection(ConnectionDef { kind: ConnectionKind::Joint(j), type_id, .. }) => Some((*j, type_id.clone())),
+        _ => None,
+    }).expect("a connector");
+    assert_eq!(of(&app), (bim_library::joint::entry(key).unwrap().joint, Some(key.to_string())), "made as the catalogue has it: {:?}", app.modeller.refusal);
+    assert_eq!((app.library.connection_types.len(), app.library.link_of(key).is_some()), (types + 1, true), "the project has its type now");
+    let shows = |app: &App, what: &str| crate::app::test_ui(app, iced::Size::new(1400.0, 1600.0)).find(what).is_ok();
+    assert!(!shows(&app, "sizes of its own") && !shows(&app, "eigen maten"));
+    // the type changes in the Library: the connector follows, in the same step
+    let _ = app.update(Message::Connection(ConnectionMessage::Pick(key.into())));
+    let _ = app.update(Message::Connection(ConnectionMessage::Typed(Field::Size(Param::Thickness), "8".into())));
+    assert_eq!((of(&app).0.shown(Param::Thickness), of(&app).1.as_deref()), (8.0, Some(key)), "{:?}", app.follow_refused);
+    let _ = app.update(Message::Undo);
+    assert_eq!((of(&app).0.shown(Param::Thickness), of(&app).1.as_deref()), (6.0, Some(key)));
+    let _ = app.update(Message::Redo);
+    // one given a size of its own is of no type
+    let id = connectors(&app)[0].0;
+    app.select_modelled(id);
+    let _ = app.update(Message::ElementField(ElementField::Joint(Param::Thickness), "10".into()));
+    assert_eq!((of(&app).0.shown(Param::Thickness), of(&app).1), (10.0, None));
+    assert!(shows(&app, "sizes of its own") || shows(&app, "eigen maten"));
+    // the project's own type stands first in the list, and is made of it
+    let _ = app.update(Message::Undo);
+    let _ = app.update(Message::Connector(crate::app::kinds::modeller::connectors::ConnectorMessage::Open(true)));
+    assert!(shows(&app, "Of the project") || shows(&app, "Van het project"));
+    pick_connector(&mut app, key);
+    assert_eq!((of(&app).0.shown(Param::Thickness), of(&app).1.as_deref()), (8.0, Some(key)));
+}
+
+#[test]
+fn a_join_of_a_wall_and_a_floor_is_let_in_and_gets_a_profile_in_the_pane_one_step_each() {
+    use crate::app::kinds::modeller::element_props::JoinInto;
+    let mut app = App::default();
+    app.new_model("Level 0");
+    let w = app.add_element("Wall", None, wall(DVec2::ZERO, DVec2::new(0.0, 4.0))).unwrap();
+    let f = app.add_element("Slab", None, slab([(-0.1, 0.0), (5.0, 0.0), (5.0, 4.0), (-0.1, 4.0)], 2.0)).unwrap();
+    let join = app.add_element("Joint", None, Shape::Connection(ConnectionDef::new(ConnectionKind::Butt, w, f))).unwrap();
+    app.select_modelled(join);
+    app.keep_model_history();
+    let before = app.modeller.model.clone();
+    {
+        let mut ui = crate::app::test_ui(&app, iced::Size::new(1400.0, 1600.0));
+        for word in ["Against the face", "Let in", "Core to core", "Profile along the edge", "Half lap"] {
+            assert!(ui.find(word).is_ok(), "{word}");
+        }
+    }
+    let line = |app: &App| line_of(app, join).1;
+    let _ = app.update(Message::JoinGap(Some(0.01)));
+    let _ = app.update(Message::JoinInto(JoinInto::Depth));
+    assert_eq!((line(&app).gap, line(&app).rebate), (None, Some(0.05)), "{:?}", app.modeller.refusal);
+    let _ = app.update(Message::ElementField(ElementField::Rebate, "0,08".into()));
+    assert_eq!(line(&app).rebate, Some(0.08));
+    let _ = app.update(Message::JoinInto(JoinInto::Core));
+    assert_eq!((line(&app).rebate, line(&app).core), (None, Some([0, 0])));
+    let _ = app.update(Message::JoinGap(Some(0.01)));
+    assert_eq!((line(&app).core, line(&app).gap), (None, Some(0.01)));
+    let _ = app.update(Message::JoinEdge(true));
+    let edge = |app: &App| match &app.modeller.model.get(join).unwrap().shape {
+        Shape::Connection(c) => c.edge.clone(),
+        _ => unreachable!(),
+    };
+    assert!(edge(&app).is_some(), "{:?}", app.modeller.refusal);
+    let _ = app.update(Message::ElementField(ElementField::EdgeWidth, "0,06".into()));
+    assert_eq!(edge(&app).unwrap().profile, ProfileDef::Rectangle { width: 0.06, height: 0.1 });
+    for _ in 0..7 {
+        let _ = app.update(Message::Undo);
+    }
+    assert_eq!(app.modeller.model, before);
+}

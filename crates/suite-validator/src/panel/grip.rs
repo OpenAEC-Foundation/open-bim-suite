@@ -1,7 +1,9 @@
 //! Edges and heads that are dragged: the edge between the list of models and the tabs under it, the
-//! one under the part shown beside the panel, and the heads of the matrix columns.
+//! one under the part shown beside the panel, the heads of the matrix columns and those of the
+//! panel's parts.
 
 use super::*;
+use crate::app::kinds::validator::layout::Place;
 use iced::widget::canvas;
 use iced::{mouse, Color, Point, Rectangle, Size};
 
@@ -37,6 +39,12 @@ impl Drag {
     fn moved(&mut self, to: Point) -> iced::Vector {
         self.now = to;
         to - *self.start.get_or_insert(to)
+    }
+
+    /// Whether what is held went far enough to be a drag.
+    fn pulled(&self) -> bool {
+        let by = self.now - self.start.unwrap_or(self.now);
+        self.held && by.x.hypot(by.y) > PULLED
     }
 
     fn release(&mut self) -> Option<iced::Vector> {
@@ -176,9 +184,112 @@ impl canvas::Program<Message> for ColumnHead {
     }
 }
 
+/// How far the head of a part is pulled before it is a drag and no longer a click (pixels).
+const PULLED: f32 = 14.0;
+
+/// The heads of parts of the panel (its bar, or the title of a part shown elsewhere): dragged, a
+/// part goes to where it is let go; a click goes through to what lies under it. A right click
+/// gives the part a window of its own where the app can have one.
+pub struct PartHead {
+    /// Where these parts show.
+    pub from: Place,
+    /// Row by row, with how wide each is beside the others.
+    pub rows: Vec<Vec<(Tab, u16)>>,
+    pub windows: bool,
+    pub mark: Color,
+}
+
+impl PartHead {
+    /// The part whose head is at `at`, and where that head lies.
+    fn at(&self, at: Point, size: Size) -> Option<(Tab, Rectangle)> {
+        let high = size.height / self.rows.len().max(1) as f32;
+        let r = (at.y / high.max(1.0)) as usize;
+        let row = self.rows.get(r)?;
+        let total = row.iter().map(|(_, w)| f32::from(*w)).sum::<f32>().max(1.0);
+        let mut left = 0.0;
+        row.iter().find_map(|(part, w)| {
+            let wide = f32::from(*w) / total * size.width;
+            let head = Rectangle { x: left, y: r as f32 * high, width: wide, height: high };
+            left += wide;
+            (at.x < left).then_some((*part, head))
+        })
+    }
+}
+
+impl canvas::Program<Message> for PartHead {
+    /// The drag, and the part taken hold of.
+    type State = (Drag, Option<(Tab, Rectangle)>);
+
+    fn update(&self, (drag, taken): &mut Self::State, event: &iced::Event, bounds: Rectangle, cursor: mouse::Cursor) -> Option<canvas::Action<Message>> {
+        match event {
+            iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
+                *taken = self.at(cursor.position_in(bounds)?, bounds.size());
+                drag.press(false);
+                None
+            }
+            iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) if self.windows && self.from != Place::Apart => {
+                let (part, _) = self.at(cursor.position_in(bounds)?, bounds.size())?;
+                Some(canvas::Action::publish(Message::Collab(Event::PartTo(part, Place::Apart))).and_capture())
+            }
+            iced::Event::Mouse(mouse::Event::CursorMoved { position }) if drag.held => {
+                drag.moved(*position);
+                Some(canvas::Action::request_redraw())
+            }
+            iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if drag.held => {
+                let by = drag.release()?;
+                let (part, _) = taken.take()?;
+                (by.x.hypot(by.y) > PULLED).then(|| canvas::Action::publish(Message::Collab(Event::PartDropped(self.from, part, [drag.now.x, drag.now.y]))).and_capture())
+            }
+            _ => None,
+        }
+    }
+
+    fn draw(&self, (drag, taken): &Self::State, renderer: &iced::Renderer, _: &iced::Theme, bounds: Rectangle, _: mouse::Cursor) -> Vec<canvas::Geometry> {
+        let mut frame = canvas::Frame::new(renderer, bounds.size());
+        if let (Some((_, head)), true) = (taken, drag.pulled()) {
+            // a line around the part that is on its way
+            let head = canvas::Path::rounded_rectangle(Point::new(head.x + 1.0, head.y + 1.0), Size::new(head.width - 2.0, head.height - 2.0), 5.0.into());
+            frame.stroke(&head, canvas::Stroke::default().with_color(self.mark).with_width(2.0));
+        }
+        vec![frame.into_geometry()]
+    }
+
+    fn mouse_interaction(&self, (drag, _): &Self::State, _: Rectangle, _: mouse::Cursor) -> mouse::Interaction {
+        if drag.pulled() { mouse::Interaction::Grabbing } else { mouse::Interaction::None }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use canvas::Program;
+
+    #[test]
+    fn the_head_of_a_part_is_dragged_out_and_a_click_goes_through() {
+        let rows = vec![vec![(Tab::Checks, 10), (Tab::Clashes, 10)], vec![(Tab::Colours, 10)]];
+        let head = PartHead { from: Place::Panel, rows, windows: true, mark: Color::BLACK };
+        let bounds = Rectangle { x: 100.0, y: 50.0, width: 200.0, height: 60.0 };
+        let mut state = Default::default();
+        let mut does = |event: mouse::Event, x: f32, y: f32| {
+            let action = head.update(&mut state, &iced::Event::Mouse(event), bounds, mouse::Cursor::Available(Point::new(x, y)));
+            action.and_then(|a| a.into_inner().0)
+        };
+        let moved = |x: f32, y: f32| mouse::Event::CursorMoved { position: Point::new(x, y) };
+        let (press, release) = (mouse::Event::ButtonPressed(mouse::Button::Left), mouse::Event::ButtonReleased(mouse::Button::Left));
+        // a click, with the hand not quite still
+        assert!(does(press, 230.0, 60.0).is_none() && does(moved(231.0, 60.0), 231.0, 60.0).is_none() && does(moved(235.0, 61.0), 235.0, 61.0).is_none());
+        assert!(does(release, 235.0, 61.0).is_none());
+        // pulled away: the clashes, let go far to the right
+        let _ = does(press, 230.0, 60.0);
+        let _ = does(moved(232.0, 60.0), 232.0, 60.0);
+        let _ = does(moved(900.0, 300.0), 900.0, 300.0);
+        assert!(matches!(does(release, 900.0, 300.0), Some(Message::Collab(Event::PartDropped(Place::Panel, Tab::Clashes, [x, y]))) if (x, y) == (900.0, 300.0)));
+        // the second row, with the other button
+        let right = mouse::Event::ButtonPressed(mouse::Button::Right);
+        assert!(matches!(does(right, 290.0, 100.0), Some(Message::Collab(Event::PartTo(Tab::Colours, Place::Apart)))));
+        // a press beside it takes nothing
+        assert!(does(press, 20.0, 60.0).is_none() && does(moved(400.0, 60.0), 400.0, 60.0).is_none() && does(release, 400.0, 60.0).is_none());
+    }
 
     #[test]
     fn a_column_goes_past_the_neighbours_whose_middle_it_passes() {

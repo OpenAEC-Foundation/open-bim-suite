@@ -326,6 +326,17 @@ pub impl App {
         self.collab.daily_last = folder.and_then(crate::collab::daily::last);
     }
 
+    /// The last summary as the address of a new mail: to nobody, for the person to fill in and send.
+    /// Its subject is the first line and the name of the folder.
+    fn collab_daily_mail(&self) -> Option<String> {
+        let l = self.collab.language;
+        let (day, text) = self.collab.daily_last.as_ref()?;
+        let title = text.lines().next().unwrap_or(day);
+        let folder = self.collab.share_folder.as_ref().and_then(|f| f.file_name()).map(|n| format!(" · {}", n.to_string_lossy())).unwrap_or_default();
+        let rest = format!("{} summaries/{day}.txt", l.text("De hele samenvatting staat in de projectmap:", "The whole summary is in the project folder:"));
+        Some(suite_app::app::common::visit::mail_of(&format!("{title}{folder}"), text, &rest))
+    }
+
     /// Takes what just ran, the checks or the clash tests, into today's summary in the shared
     /// folder, when the project keeps one.
     fn collab_daily(&mut self, checks: bool, clashes: bool) {

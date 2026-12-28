@@ -6,6 +6,7 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 mod agents;
+mod apart;
 mod commands;
 mod design_studio;
 mod feedback;
@@ -269,6 +270,8 @@ pub enum Msg {
     Maximize,
     /// A press on an edge or corner of the window: the system resizes it from there.
     ResizeEdge(iced::window::Direction),
+    /// What a window says of itself: opened, moved, another size, or asked to close.
+    Window(iced::window::Id, iced::window::Event),
     /// The window opened: its native handle is asked for.
     WindowOpened(iced::window::Id),
     /// The window's native id (its `HWND` on Windows).
@@ -385,6 +388,19 @@ pub struct Studio {
     sized: bool,
     /// The window is open, and where the Planner's web frame was last laid in it (`None`: hidden).
     window_open: bool,
+    /// The main window and where it stands on the screens; whether the app can open another, the
+    /// one a part of the Validator's panel has, and the icon for its title bar.
+    main_window: Option<iced::window::Id>,
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    main_at: Point,
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    windows: bool,
+    apart_window: Option<iced::window::Id>,
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    window_icon: Option<iced::window::Icon>,
+    /// Whether it was said that little memory is left.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    memory_watch: suite_domain::memory::Watch,
     #[cfg(windows)]
     native_window: Option<u64>,
     planner_shown: Option<[f32; 4]>,
@@ -524,6 +540,12 @@ impl Studio {
             height: 800.0,
             sized: false,
             window_open: false,
+            main_window: None,
+            main_at: Point::ORIGIN,
+            windows: false,
+            apart_window: None,
+            window_icon: None,
+            memory_watch: Default::default(),
             #[cfg(windows)]
             native_window: None,
             planner_shown: None,
@@ -680,28 +702,52 @@ pub fn run(studio: Studio, icon: Option<iced::window::Icon>, antialiasing: bool)
     let studio = Studio { update: if crate::managed::managed() { None } else { upd::check_installed(studio.edition.app_id(), VERSION) }, ..studio };
     // a window to capture with no file to wait for: captured after a moment
     let first = if studio.app.pending_open.is_none() { studio.app.shot_after_delay().map(Msg::App) } else { Task::none() };
-    let initial = std::sync::Mutex::new(Some((studio, first)));
-    let builder = iced::application(move || initial.lock().unwrap_or_else(|e| e.into_inner()).take().expect("the application boots once"), Studio::update_with_frame, Studio::view)
-        .title(Studio::title)
-        .subscription(Studio::subscription)
-        .theme(|s: &Studio| s.prefs.theme().iced())
-        .scale_factor(|s: &Studio| s.prefs.scale() as f32)
-        .font(crate::INTER_REGULAR)
-        .font(crate::INTER_SEMIBOLD)
-        .antialiasing(antialiasing)
-        .default_font(fonts::BODY);
-    fonts::FILES
-        .iter()
-        .fold(builder, |builder, file| builder.font(*file))
-        .window(iced::window::Settings {
-            size: iced::Size::new(1280.0, 800.0),
-            min_size: Some(iced::Size::new(960.0, 600.0)),
-            decorations: false,
-            // A dedicated MCP instance can exercise the GUI without taking focus.
-            visible: std::env::var_os("O3V_MCP_BACKGROUND").is_none(),
-            exit_on_close_request: false,
-            icon,
-            ..Default::default()
-        })
-        .run()
+    let window = iced::window::Settings {
+        size: iced::Size::new(1280.0, 800.0),
+        min_size: Some(iced::Size::new(960.0, 600.0)),
+        decorations: false,
+        // A dedicated MCP instance can exercise the GUI without taking focus.
+        visible: std::env::var_os("O3V_MCP_BACKGROUND").is_none(),
+        exit_on_close_request: false,
+        icon,
+        ..Default::default()
+    };
+    let settings = iced::Settings {
+        fonts: [crate::INTER_REGULAR, crate::INTER_SEMIBOLD].into_iter().chain(fonts::FILES.iter().copied()).map(std::borrow::Cow::Borrowed).collect(),
+        default_font: fonts::BODY,
+        antialiasing,
+        ..Default::default()
+    };
+    // a page has one window; on the desktop a part of the Validator can have a second one, so
+    // there the app opens its main window itself
+    #[cfg(target_arch = "wasm32")]
+    {
+        let initial = std::sync::Mutex::new(Some((studio, first)));
+        iced::application(move || initial.lock().unwrap_or_else(|e| e.into_inner()).take().expect("the application boots once"), Studio::update_with_frame, Studio::view)
+            .title(Studio::title)
+            .subscription(Studio::subscription)
+            .theme(|s: &Studio| s.prefs.theme().iced())
+            .scale_factor(|s: &Studio| s.prefs.scale() as f32)
+            .settings(settings)
+            .window(window)
+            .run()
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let studio = Studio { windows: true, window_icon: window.icon.clone(), ..studio };
+        let initial = std::sync::Mutex::new(Some((studio, first, window)));
+        let boot = move || {
+            let (mut studio, first, window) = initial.lock().unwrap_or_else(|e| e.into_inner()).take().expect("the application boots once");
+            let (id, opened) = iced::window::open(window);
+            studio.main_window = Some(id);
+            (studio, opened.then(|_| Task::none()).chain(first))
+        };
+        iced::daemon(boot, Studio::update_with_frame, Studio::view_in)
+            .title(Studio::title_in)
+            .subscription(Studio::subscription)
+            .theme(|s: &Studio, _: iced::window::Id| s.prefs.theme().iced())
+            .scale_factor(|s: &Studio, _: iced::window::Id| s.prefs.scale() as f32)
+            .settings(settings)
+            .run()
+    }
 }

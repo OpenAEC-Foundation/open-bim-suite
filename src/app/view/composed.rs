@@ -266,7 +266,7 @@ pub impl App {
         let of = self.layers_of()?;
         let row = |k: &str, v: String| prop_row(p, k.to_string(), v);
         let Some(path) = self.properties_view() else {
-            let rows = column![row(l.text("Naam", "Name"), self.layers_view_name(&of, l)), row(l.text("Soort", "Kind"), l.text("3D-weergave", "3D view").into())];
+            let rows = column![row(l.text("Naam", "Name"), self.layers_view_name(&of, l)), row(l.text("Soort", "Kind"), l.text("3D-weergave", "3D view").into()), self.shadow_rows(p.look, l)];
             return Some(rows.spacing(5).into());
         };
         let field = |k: &str, f: ViewField| field_row(p, k, self.view_field_text(&path, f), f);
@@ -495,6 +495,18 @@ pub impl App {
             let now = scales.iter().find(|c| c.key == scale.to_string()).cloned();
             let label = l.text("Schaal", "Scale");
             rows = rows.push(w::select_row(p.look, label, scales, now, |c: Choice| Message::ViewScale(c.key.parse().unwrap_or(100))));
+            // its crop and the frame of it, when it is the view that shows
+            if self.shown_view() == Some(path.as_str()) {
+                let switch = |on: bool| {
+                    let all = vec![Choice { key: "on".into(), label: l.text("Aan", "On").to_string() }, Choice { key: String::new(), label: l.text("Uit", "Off").to_string() }];
+                    let now = all[usize::from(!on)].clone();
+                    (all, Some(now))
+                };
+                let (all, now) = switch(self.shown_crop().is_some());
+                rows = rows.push(w::select_row(p.look, l.text("Uitsnede", "Crop view"), all, now, |c: Choice| Message::CropView(!c.key.is_empty())));
+                let (all, now) = switch(self.crop_shown);
+                rows = rows.push(w::select_row(p.look, l.text("Kader zichtbaar", "Crop region visible"), all, now, |c: Choice| Message::CropRegionShown(!c.key.is_empty())));
+            }
             rows = rows.push(field(l.text("Eigen schaal 1 :", "Own scale 1 :"), ViewField::Scale));
             let rules = self.view_rules(&path);
             rows = rows.push(row(l.text("Lijndiktes", "Line weights"), format!("{} / {} mm", rules.cut.width, rules.beyond.width)));

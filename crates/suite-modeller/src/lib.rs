@@ -26,7 +26,7 @@ pub(crate) mod ext {
     pub(crate) use super::*;
     pub(crate) mod modeller {
         pub(crate) use crate::sketch::{SegmentExt, SketchOfExt};
-        pub(crate) use crate::{CircuitsExt, PressureExt, FallsExt, DormersExt, ExcavationExt, MassingExt, PaintExt, TiesExt, PhasesExt, MatchTypeExt, ModelCommandsExt, ConnectorsExt, FloorLoadsExt, GridNameExt, MeshEditExt, PointMoveExt, StretchExt, StairStudioExt, TraceExt, DrawingSetExt, BarAreasExt, DutchCoverExt, ModelKeyExt, ModellerExt, ModellerSnapExt, ModellerAddExt, ModellerShowExt, ModellerExt3, BrowserExt, DesignOptionsExt, Cursor3dExt, CurtainExt, CurtainPartsExt, DimRefsExt, LabelsExt, EditExt, ElementPropsExt, ElementRebarExt, ElementJoinExt, ElementRowsExt, ExchangeExt, ExplorerExt, GizmoExt, GrabExt, GridsExt, GripsExt, NumberingExt, JoinAlikeExt, JoinMarksExt, KeyActionsExt, LevelsExt, OpeningsExt, VoidsExt, PilePropsExt, ZonePropsExt, PlacementExt, PlacementExt2, PlacingExt, RebarExt, ReinforcementExt, SelectExt, ModellerServicesExt, ShapeHandlesExt, InSectionExt, RuleDimensionsExt, SketchExt, SketchCursorExt, SketchClicksExt, SketchFinishExt, SketchByKindExt, SlabHandlesExt, SnapsExt, SpacesExt, StructureExt, StructureExt2, TakeOverExt, SectionsExt, TempDimsExt, TopsExt, TopsExt2, TransformExt, TrimExt, TypedLengthExt, TypedMoveExt, TypeFollowExt, TypeSelectExt};
+        pub(crate) use crate::{CircuitsExt, PressureExt, FallsExt, DormersExt, ExcavationExt, MassingExt, PaintExt, TiesExt, PhasesExt, MatchTypeExt, ModelCommandsExt, ConnectorsExt, FloorLoadsExt, GridNameExt, MeshEditExt, PointMoveExt, StretchExt, StairStudioExt, TraceExt, DrawingSetExt, BarAreasExt, DutchCoverExt, ModelKeyExt, ModellerExt, ModellerSnapExt, ModellerAddExt, ModellerShowExt, ModellerExt3, BrowserExt, DesignOptionsExt, Cursor3dExt, CurtainExt, CurtainPartsExt, DimRefsExt, LabelsExt, EditExt, ElementPropsExt, ElementRebarExt, ElementJoinExt, JoinEdgeExt, ElementRowsExt, ExchangeExt, ExplorerExt, GizmoExt, GrabExt, GridsExt, GripsExt, NumberingExt, JoinAlikeExt, JoinMarksExt, KeyActionsExt, LevelsExt, OpeningsExt, StoppingExt, BowExt, VoidsExt, PilePropsExt, ZonePropsExt, PlacementExt, PlacementExt2, PlacingExt, RebarExt, ReinforcementExt, SelectExt, ModellerServicesExt, ShapeHandlesExt, InSectionExt, RuleDimensionsExt, SketchExt, SketchCursorExt, SketchClicksExt, SketchFinishExt, SketchByKindExt, SlabHandlesExt, SnapsExt, SpacesExt, StructureExt, StructureExt2, TakeOverExt, SectionsExt, TempDimsExt, TopsExt, TopsExt2, TransformExt, TrimExt, TypedLengthExt, TypedMoveExt, TypeFollowExt, TypeSelectExt};
         pub(crate) use crate::ModellerExt2;
     }
 }
@@ -44,7 +44,11 @@ pub use trim::TrimExt;
 pub use join_alike::JoinAlikeExt;
 pub mod openings;
 pub use openings::OpeningsExt;
+pub mod stopping;
+pub mod bow;
+pub use bow::BowExt;
 pub mod voids;
+pub use stopping::StoppingExt;
 pub use voids::VoidsExt;
 pub mod recesses;
 pub mod placement;
@@ -84,7 +88,7 @@ pub mod dutch_stair;
 mod embedded;
 pub mod element_props;
 pub use dutch_cover::DutchCoverExt;
-pub use element_props::{ElementJoinExt, ElementPropsExt, ElementRebarExt, ElementRowsExt};
+pub use element_props::{ElementJoinExt, JoinEdgeExt, ElementPropsExt, ElementRebarExt, ElementRowsExt};
 pub mod phases;
 pub use phases::PhasesExt;
 pub mod circuits;
@@ -348,20 +352,31 @@ pub impl App {
     fn new_model(&mut self, level: &str) {
         // the types and the drawing standard of the project that was open are that project's; what
         // was made in the library before there was a project is what this one starts with
-        if self.modeller.shown.is_some() {
+        let fresh = self.modeller.shown.is_some();
+        if fresh {
             self.library = bim_library::Library::starter();
             self.standard = bim_library::drawing::Standard::netherlands();
         }
         let empty = Arc::new(Model::new(PathBuf::from("model.ifcx"), "IFCX", Vec::new()));
         self.set_model(empty.clone());
         self.modeller = Modeller { shown: Some(empty.id), ..self.modeller.anew() };
-        // the style kept on this machine, not that of the project that was open
-        self.house = crate::app::kinds::library::house::first_style(self.house_styles.clone());
+        // the style kept on this machine, not that of the project that was open; its pens and
+        // hatches too, unless they were set here before there was a project
+        self.shared_house.look(&self.house_styles);
+        let first = self.first_house();
+        match fresh {
+            true => self.take_house(first),
+            false => self.house = first.apart().0,
+        }
         // the first level, with its floor plan to draw in, as every level added later gets one
         if let Ok(index) = self.document.add_level(level, 0.0) {
             if let Some(path) = self.document.levels().get(index).map(|l| l.path.clone()) {
                 self.level_added(&path);
             }
+        }
+        if self.zero_cube_new {
+            self.zero_cube();
+            self.select_modelled_all(&[]);
         }
         // the empty project with its first level is where its history starts
         self.settle_modelled();

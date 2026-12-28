@@ -339,6 +339,8 @@ pub impl App {
             Message::PileZone(zone) => self.set_pile_zone(zone),
             Message::NetworkService(service) => self.set_network_service(service),
             Message::InsulateRuns(cover) => self.insulate_runs(cover.as_deref()),
+            Message::LineRuns(cover) => self.line_runs(cover.as_deref()),
+            Message::LayRuns(laid) => self.lay_runs(laid),
             Message::PileLock(on) => self.lock_pile_to_zone(on),
             Message::AssignToZone => self.assign_selected_to_zone(),
             Message::SurfaceEdit(action) => self.surface_edit(action),
@@ -368,6 +370,8 @@ pub impl App {
             }
             Message::SpaceName(typed) => self.type_space_name(typed),
             Message::SpaceNameDone => self.modeller.space_typing = None,
+            Message::SpaceAir(way, typed) => self.type_space_air(way, typed),
+            Message::SpaceAirDone => self.modeller.air_typing = None,
             Message::Place(message) => self.place_message(message),
             Message::TypeSelect(message) => self.type_select_message(message),
             Message::AddOpening(door) => self.add_opening(door),
@@ -410,7 +414,9 @@ pub impl App {
             Message::JoinKind(kind) => self.set_join_kind(kind),
             Message::SwapJoin => self.swap_join(),
             Message::JoinFinish(finish) => self.set_join_finish(finish),
-            Message::JoinGap(gap) => self.set_join_line(|line| line.gap = gap),
+            Message::JoinGap(gap) => self.set_join_line(|line| line.set_gap(gap)),
+            Message::JoinInto(into) => self.set_join_into(into),
+            Message::JoinEdge(on) => self.set_join_edge(on),
             Message::JoinSquareEnd(on) => self.set_join_line(|line| line.square_end = on),
             Message::JoinFilled(on) => self.set_join_line(|line| line.open = !on),
             Message::JoinPlanes(name) => self.join_planes(name),
@@ -800,6 +806,7 @@ pub impl App {
                 };
             }
             Message::ExportStep => return self.export_step(),
+            Message::ExportAnalysis => return self.export_analysis(),
             Message::RemoveSheet(sheet) => {
                 self.close_doc_sheet(&sheet);
                 self.document.remove_sheet(&sheet);
@@ -995,7 +1002,10 @@ pub impl App {
             Message::ToggleGridDims => self.grid_dims = !self.grid_dims,
             Message::ToggleCropView => self.toggle_crop_view(),
             Message::ToggleCropShown => self.crop_shown = !self.crop_shown,
+            Message::CropView(on) => self.crop_view_shown(on),
+            Message::CropRegionShown(on) => self.crop_shown = on,
             Message::ToggleLevels3d => self.levels_3d = !self.levels_3d,
+            Message::ToggleZeroCubeNew => self.zero_cube_new = !self.zero_cube_new,
             Message::ToggleGizmo(switch) => self.gizmo_parts.toggle(switch),
             Message::ToggleFrontCut => self.front_cut = !self.front_cut,
             Message::ExportMenu(open) => self.export_menu = open,
@@ -1036,7 +1046,12 @@ pub impl App {
             Message::DropOnSheet(view, at) => self.drop_on_sheet(&view, at),
             Message::LetGoView => self.dragging_view = None,
             Message::CropPlan(plan, crop) => {
-                if self.document.set_crop(&plan, crop) {
+                // the frame dragged in the view's own tab while it shows all there is: the
+                // frame it keeps moves, and the view stays whole
+                let kept = crop.filter(|_| self.shown_view() == Some(&*plan) && self.document.view_marks(&plan).is_some_and(|m| m.1.is_none()) && self.document.crop_region(&plan).is_some());
+                if let Some(region) = kept {
+                    self.document.set_crop_region(&plan, region);
+                } else if self.document.set_crop(&plan, crop) {
                     self.tag_plans();
                     self.fit_plan_section(&plan);
                 }

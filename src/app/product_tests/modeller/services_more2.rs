@@ -544,3 +544,64 @@ fn a_waste_pipe_falls_as_it_runs_and_the_next_goes_on_from_where_it_ended() {
     assert!(l.end.distance(next.start) < 1e-9);
     assert_eq!(app.modeller.model.connections_of(first).count(), 1);
 }
+
+#[test]
+fn a_sleeve_and_an_opening_are_fire_stopped_in_one_step_and_keep_it_when_made_anew() {
+    use crate::app::kinds::modeller::element_props::ElementField;
+    use crate::app::kinds::modeller::voids::VoidMessage;
+    use suite_modeller::placement::PlaceField;
+    let mut app = modelling();
+    app.set_model_tool(Some((ModelTool::Wall, "Wall")));
+    click(&mut app, 2.0, -4.0);
+    click(&mut app, 2.0, 4.0);
+    app.modeller.points.clear();
+    app.set_model_tool(None);
+    let mut runs = Vec::new();
+    for (kind, y) in [(bim_core::LinearKind::Pipe, -2.0), (bim_core::LinearKind::Duct, 2.0)] {
+        let _ = app.update(Message::LinearTool(kind, false));
+        app.place_message(PlaceMessage::Field(PlaceField::Height, "1".into()));
+        click(&mut app, 0.0, y);
+        click(&mut app, 5.0, y);
+        app.modeller.points.clear();
+        app.set_model_tool(None);
+        runs.push(app.modeller.model.iter().find(|e| e.linear_kind() == Some(kind)).unwrap().id);
+    }
+    app.select_modelled_all(&runs);
+    let _ = app.update(Message::SleeveRuns);
+    let holes = |app: &App| -> Vec<bim_core::ElementId> { app.modeller.model.iter().filter(|e| e.takes_stop()).map(|e| e.id).collect() };
+    let stopped = |app: &App| -> Vec<bool> {
+        holes(app).into_iter().map(|id| { let e = app.modeller.model.get(id).unwrap(); app.modeller.model.evaluate(id).unwrap().iter().any(|p| e.is_stop(p)) }).collect()
+    };
+    let both = holes(&app);
+    assert_eq!((both.len(), stopped(&app)), (2, vec![false, false]));
+    app.select_modelled_all(&both);
+    let _ = app.update(Message::Void(VoidMessage::Stop(Some("mineral-wool".into()))));
+    assert_eq!(stopped(&app), [true, true]);
+    let _ = app.update(Message::Undo);
+    assert_eq!(stopped(&app), [false, false], "one step");
+    let _ = app.update(Message::Redo);
+    // how long it holds is typed, and goes with the depth into its properties
+    let opening = both.iter().copied().find(|id| app.modeller.model.is_void(*id)).unwrap();
+    app.select_modelled(opening);
+    let _ = app.update(Message::ElementField(ElementField::StopRating, "EI 60".into()));
+    let _ = app.update(Message::ElementFieldDone);
+    let _ = app.update(Message::ElementField(ElementField::StopDepth, "30".into()));
+    let _ = app.update(Message::ElementFieldDone);
+    let stop = app.modeller.model.get(opening).unwrap().fire_stop.clone().unwrap();
+    assert_eq!((stop.depth, stop.rating.as_deref()), (Some(0.03), Some("EI 60")));
+    // in IFC each is a part of its own, that of the opening too
+    let mut out = Vec::new();
+    let shown = app.modeller.shown.and_then(|at| app.models.iter().find(|e| e.model.id == at)).expect("the model shows").model.clone();
+    crate::export::ifc::write(&shown, &app.document, "stops.ifc", &mut out).unwrap();
+    let ifc = String::from_utf8(out).unwrap();
+    assert_eq!(ifc.lines().filter(|line| line.contains("IFCBUILDINGELEMENTPART(")).count(), 2, "{ifc}");
+    assert!(ifc.contains("EI 60"));
+    // the duct larger: its opening is made anew, and closed as it was
+    app.select_modelled(runs[1]);
+    let _ = app.update(Message::ElementField(ElementField::Width, "0.8".into()));
+    let _ = app.update(Message::ElementFieldDone);
+    let _ = app.update(Message::SleeveRuns);
+    assert_eq!(stopped(&app), [true, true]);
+    let opening = holes(&app).into_iter().find(|id| app.modeller.model.is_void(*id)).unwrap();
+    assert_eq!(app.modeller.model.get(opening).unwrap().fire_stop, Some(stop));
+}

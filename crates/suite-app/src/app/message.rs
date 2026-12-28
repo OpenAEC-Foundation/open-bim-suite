@@ -247,6 +247,8 @@ pub enum Message {
     SheetsExported(Option<Result<(PathBuf, usize, f32), String>>),
     /// The modelled elements as one STEP file of their exact solids.
     ExportStep,
+    /// Asks where to write the analysis model of the modelled beams and columns, and writes it.
+    ExportAnalysis,
     RemoveSheet(Arc<str>),
     /// Place a floor plan on a sheet: sheet, plan.
     PlaceOnSheet(Arc<str>, Arc<str>),
@@ -461,7 +463,12 @@ pub enum Message {
     ToggleCropView,
     /// The frame of the view's crop stands in its tab, or not.
     ToggleCropShown,
+    /// The view shown cropped to its frame, or all of it; and its frame shown or not.
+    CropView(bool),
+    CropRegionShown(bool),
     ToggleLevels3d,
+    /// New models start with a cube on the zero point, or without.
+    ToggleZeroCubeNew,
     /// The drawings show with thin lines, or with the widths they have on paper.
     ToggleThinLines,
     /// The gizmo of a selection, or a part of it, shows or not.
@@ -836,6 +843,10 @@ pub enum Message {
     NetworkService(Option<bim_core::Service>),
     /// The runs selected get the insulation of this type of the library round them, or none.
     InsulateRuns(Option<String>),
+    /// The ducts selected get the lining of this type of the library inside them, or none.
+    LineRuns(Option<String>),
+    /// The runs selected are laid like this: rigid, flexible or provisional.
+    LayRuns(bim_core::Laid),
     /// The selected pile is locked to its zone (it takes the zone's values and follows them), or not.
     PileLock(bool),
     /// The piles selected are assigned to the driving zone selected with them.
@@ -869,6 +880,9 @@ pub enum Message {
     /// The name typed for the space selected, and Enter in its field.
     SpaceName(String),
     SpaceNameDone,
+    /// The air the space selected needs, one way (m³/h), as it is typed, and typed out.
+    SpaceAir(crate::app::kinds::modeller::spaces::AirWay, String),
+    SpaceAirDone,
     /// Something the type selector at the top of the right pane sends.
     TypeSelect(crate::app::kinds::modeller::type_select::TypeSelectMessage),
     /// Something the placement strip over the view sends.
@@ -974,6 +988,10 @@ pub enum Message {
     JoinFinish(bim_core::EdgeFinish),
     /// Give the selected join of walls a gap of this width, or none.
     JoinGap(Option<f64>),
+    /// How the one that stops goes into the other, in the selected join of planar elements.
+    JoinInto(crate::app::kinds::modeller::element_props::JoinInto),
+    /// Give the selected join of planar elements a profile along its edge, or take it away.
+    JoinEdge(bool),
     /// Whether the end that stops at a gap is square to its own wall.
     JoinSquareEnd(bool),
     /// Whether the gap of the selected join is filled.

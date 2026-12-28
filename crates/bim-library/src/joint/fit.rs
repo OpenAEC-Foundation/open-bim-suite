@@ -31,6 +31,8 @@ words! {
         Laid "laid" "vraagt een vloer van platen" "asks for a floor made of slabs",
         Support "support" "vraagt een wand of balk" "asks for a wall or a beam",
         Web "web" "vraagt een profiel met een lijf" "asks for a section with a web",
+        FlangeSide "flange_side" "vraagt een ligger op de flens van de kolom" "asks for a beam on the flange of the column",
+        WebSide "web_side" "vraagt een ligger op het lijf van de kolom" "asks for a beam on the web of the column",
         Round "round" "vraagt een ronde buis" "asks for a round tube",
         Hollow "hollow" "vraagt een buis of koker" "asks for a hollow section",
     }
@@ -47,6 +49,10 @@ const SLANT: std::ops::RangeInclusive<f64> = 0.17..=1.4;
 const PLANE: f64 = 0.03;
 /// From how steep on a member stands upright: the sine of 60 degrees.
 const UPRIGHT: f64 = 0.866;
+/// A beam lies on the flange of a column from where it comes within 60 degrees of the way the web
+/// runs, and on the web from 30 degrees off that way: between the two it may be either.
+const ON_FLANGE: f64 = 0.5;
+const ON_WEB: f64 = 0.866;
 /// Of so many directions the angles are compared.
 const DIRECTIONS: usize = 48;
 
@@ -77,6 +83,8 @@ pub struct Picked {
     sections: Vec<(bool, Section)>,
     directions: Vec<glam::DVec3>,
     in_line: Option<f64>,
+    /// Which way the webs of the upright members with one run in plan ([`Picked::web`]).
+    webs: Vec<glam::DVec2>,
 }
 
 impl Picked {
@@ -96,6 +104,23 @@ impl Picked {
         if turned > 1e-6 && self.directions.len() < DIRECTIONS {
             self.directions.push(axis);
         }
+    }
+
+    /// Says that the web of one of its upright members runs along `depth`, from flange to flange.
+    pub fn web(&mut self, depth: glam::DVec3) {
+        let depth = depth.truncate().normalize_or_zero();
+        if depth != glam::DVec2::ZERO && !self.webs.iter().any(|w| w.perp_dot(depth).abs() < 1e-6) {
+            self.webs.push(depth);
+        }
+    }
+
+    /// Whether a lying member comes at an upright one the way that `is` of how much it runs along
+    /// its web: 1 onto the flange, 0 onto the web. Where the uprights are not all said to have one
+    /// it may.
+    fn at_column(&self, is: impl Fn(f64) -> bool) -> bool {
+        self.webs.is_empty()
+            || self.sections.iter().any(|(stands, s)| *stands && *s != Section::Web)
+            || self.directions.iter().filter(|d| d.z.abs() <= UPRIGHT).any(|d| self.webs.iter().any(|w| is(w.dot(d.truncate().normalize_or_zero()).abs())))
     }
 
     /// Whether two of them turn from each other by an angle that `is`.
@@ -188,6 +213,8 @@ impl Joint {
         // the profile it is shaped for
         if self.of == Material::Steel {
             ask(self.place != Place::ColumnWeb || picked.section(true, |s| s == Section::Web), Misfit::Web)?;
+            ask(self.place != Place::ColumnFlange || picked.at_column(|along| along >= ON_FLANGE), Misfit::FlangeSide)?;
+            ask(self.place != Place::ColumnWeb || picked.at_column(|along| along <= ON_WEB), Misfit::WebSide)?;
             ask(!self.on(Param::Round) || picked.section(false, |s| s == Section::RoundTube), Misfit::Round)?;
             ask(!self.on(Param::Slotted) || picked.section(false, |s| matches!(s, Section::RoundTube | Section::Tube)), Misfit::Hollow)?;
         }
@@ -236,6 +263,16 @@ mod tests {
         assert_eq!((suits("steel.web.fin", &frame), suits("steel.web.fin", &tube)), (Ok(()), Err(Misfit::Web)));
         assert_eq!((suits("steel.cap.round", &of(&[beam])), suits("steel.cap.round", &tube)), (Err(Misfit::Round), Ok(())));
         assert_eq!(suits("steel.web.fin", &of(&[(DVec3::Z, Section::Unknown), beam])), Ok(()), "an outline may be any profile");
+        // the side of the column the beam comes at, where it is said how its web runs
+        let turned = |web: DVec3| {
+            let mut picked = frame.clone();
+            picked.web(web);
+            picked
+        };
+        let (flange, web, skew) = (turned(DVec3::X), turned(DVec3::Y), turned(DVec3::new(1.0, 1.0, 0.0)));
+        assert_eq!((suits("steel.end-plate.flush", &flange), suits("steel.web.fin", &flange)), (Ok(()), Err(Misfit::WebSide)));
+        assert_eq!((suits("steel.end-plate.flush", &web), suits("steel.web.fin", &web)), (Err(Misfit::FlangeSide), Ok(())));
+        assert_eq!((suits("steel.end-plate.flush", &skew), suits("steel.web.fin", &skew)), (Ok(()), Ok(())));
         // of another material, and of one not known
         let timber = Picked { of: vec![Material::Timber], ..frame.clone() };
         assert_eq!((suits("steel.end-plate.flush", &timber), suits("timber.bracket.post", &timber)), (Err(Misfit::Material), Ok(())));

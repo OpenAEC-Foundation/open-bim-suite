@@ -231,6 +231,47 @@ fn a_building_of_everything_is_read_back_from_ifc_as_it_was_made() {
 }
 
 #[test]
+fn a_connection_in_ifcx_has_its_plates_bolts_and_welds_under_it_and_comes_back_as_it_was() {
+    let library = Library::starter();
+    let mut kernel = bim_core::Model::default();
+    let grid = kernel.grid;
+    let mut put = |name: &str, a: DVec3, b: DVec3, profile: &str, roll: f64| {
+        let shape = Shape::Linear(LinearDef { start: a, end: b, profile: ProfileDef::steel(profile).unwrap(), roll, role: LinearRole::Member });
+        kernel.add(Element::in_project(&grid, name, None, shape)).unwrap()
+    };
+    put("Column", DVec3::ZERO, DVec3::new(0.0, 0.0, 4.0), "HEA 200", std::f64::consts::FRAC_PI_2);
+    put("Beam", DVec3::new(0.0, 0.0, 3.0), DVec3::new(5.0, 0.0, 3.0), "IPE 240", 0.0);
+    let joint = kernel.connect_frame().made[0].0;
+    let (parts, bolts) = (kernel.evaluate(joint).unwrap(), kernel.bolts(joint));
+    let mut made = crate::viewer_model(&kernel, &[], &library);
+    made.project.types = bim_library::ifcx::nodes(&library);
+    let bytes = suite_app::export::to_bytes(&made, &Document::from_model(&made), "joints.ifcx").expect("it is written");
+    let file: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let nodes = file["data"].as_array().unwrap();
+    let class = |n: &serde_json::Value| n["attributes"]["bsi::ifc::class"]["code"].as_str().unwrap_or_default().to_string();
+    let assembly = nodes.iter().find(|n| class(n) == "IfcElementAssembly").expect("the connection");
+    let under: Vec<&serde_json::Value> = assembly["children"].as_object().unwrap().values().map(|path| nodes.iter().find(|n| n["path"] == *path).unwrap()).collect();
+    assert_eq!(under.len(), parts.len());
+    // each bolt with its size, its standard and what it is made of
+    let fasteners: Vec<_> = under.iter().filter(|n| class(n) == "IfcMechanicalFastener").collect();
+    assert_eq!(fasteners.len(), bolts.len());
+    let said = |n: &serde_json::Value, key: &str| n["attributes"][format!("bsi::ifc::prop::{key}")].clone();
+    for (n, b) in fasteners.iter().zip(&bolts) {
+        assert_eq!((said(n, "PredefinedType"), said(n, "NominalDiameter"), said(n, "NominalLength")), ("BOLT".into(), b.d.into(), b.length.into()));
+        assert_eq!((said(n, "Grade"), said(n, "Standard")), (b.grade.name().into(), b.standard().into()));
+        assert!(n["attributes"]["bsi::ifc::material"].is_object(), "{n}");
+    }
+    assert!(under.iter().any(|n| class(n) == "IfcPlate") && under.iter().all(|n| n["attributes"]["openaec::derived"] == "part"));
+    // read back it is the three elements, the connection made again from what it is
+    let back = load_with(&Source::Bytes { name: "joints.ifcx".into(), data: Arc::new(bytes) }, &Progress::default()).expect("the file is read");
+    let mut read: Vec<Element> = back.project.elements.iter().filter_map(|d| serde_json::from_value(d.clone()).ok()).collect();
+    read.sort_by_key(|e| e.id.0);
+    read.dedup_by_key(|e| e.id.0);
+    assert_eq!(read.iter().map(|e| e.id).collect::<Vec<_>>(), kernel.iter().map(|e| e.id).collect::<Vec<_>>());
+    assert!(back.layers.iter().all(|l| l.indices.is_empty()), "its parts are no elements of their own");
+}
+
+#[test]
 fn the_bolts_plates_and_welds_of_a_connection_are_elements_of_the_file_and_parts_of_it() {
     let library = Library::starter();
     let mut kernel = bim_core::Model::default();

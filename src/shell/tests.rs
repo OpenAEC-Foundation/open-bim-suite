@@ -7,6 +7,7 @@ use openaec_ui::iced::advanced::layout::{self, Layout};
 use openaec_ui::iced::advanced::widget::Tree;
 
 mod tabs;
+mod closing_memory;
 mod exports;
 use exports::*;
 mod commands;

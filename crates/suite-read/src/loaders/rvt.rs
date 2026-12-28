@@ -1025,6 +1025,7 @@ fn sheets(doc: &rvt_read::Document, view_ids: &[u64], views: &[SavedView], size:
                         turn: anchors.get(&v.view).map_or([1.0, 0.0], |a| a.1),
                         draft: drafts.get(&v.view).copied(),
                         split: split_of(doc, v.view),
+                        outline: None,
                     }
                 })
                 .collect();
@@ -1109,7 +1110,7 @@ pub(super) fn grid(g: rvt_read::materials::Grid) -> crate::hatching::Grid {
 
 /// The reader's cut pattern of a material as the app's.
 fn pattern(p: rvt_read::materials::CutPattern) -> crate::hatching::Pattern {
-    crate::hatching::Pattern { fill: p.fill, line: p.line, solid: p.solid, grids: p.grids.into_iter().map(grid).collect(), on_paper: p.on_paper, from: 0.0, below: None }
+    crate::hatching::Pattern { fill: p.fill, line: p.line, solid: p.solid, grids: p.grids.into_iter().map(grid).collect(), on_paper: p.on_paper, ..Default::default() }
 }
 
 /// The properties of an element (a JSON object) with `LoadBearing` added: what a structural plan

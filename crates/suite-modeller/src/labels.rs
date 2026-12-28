@@ -45,6 +45,8 @@ pub fn field_value(element: &Element, field: LabelField, levels: &[(String, Stri
         LabelField::Mark => element.pile_mark().map(str::to_string).or_else(|| element.pile_number().map(|n| n.to_string())),
         LabelField::Level => element.level.as_ref().and_then(|l| levels.iter().find(|(path, _)| path == l)).map(|(_, name)| name.clone()),
         LabelField::Length => match &shape {
+            // (how long a hose is follows from what it is on)
+            Shape::Linear(_) if element.laid_as() == bim_core::Laid::Flexible => None,
             Shape::Linear(l) => Some(format!("{:.2}", (l.end - l.start).length())),
             _ => edit_points(&shape).0.windows(2).next().map(|w| format!("{:.2}", (w[1] - w[0]).truncate().length())),
         },
@@ -475,7 +477,9 @@ pub fn described(element: &Element, grid: &bim_core::TileGrid, levels: &[(String
         Shape::Linear(l) => {
             type_name = l.profile.name();
             props.push(("Profile".into(), type_name.clone()));
-            props.push(("Length".into(), crate::document::metres_text((l.end - l.start).length(), 3)));
+            if element.laid_as() != bim_core::Laid::Flexible {
+                props.push(("Length".into(), crate::document::metres_text((l.end - l.start).length(), 3)));
+            }
             if let Some(top) = crate::structure::top_of_steel(element) {
                 props.push(("TopOfSteel".into(), crate::document::level_text(top)));
             }
@@ -769,20 +773,35 @@ pub impl App {
         }
     }
 
-    /// The rooms on the level of floor plan `view`; none on another view.
+    /// The rooms that view `view` shows, their outlines in the coordinates of its drawing: those
+    /// on the level of a floor plan, those a section cuts; none on another view.
     fn rooms_on(&self, view: &str) -> Vec<crate::spaces::Space> {
-        let Some(plan) = self.document.plan(view) else { return Vec::new() };
-        crate::spaces::SpacesExt::spaces(self).into_iter().filter(|s| s.on(&plan.level)).collect()
+        self.numbered_rooms_on(view).into_iter().map(|(_, room)| room).collect()
+    }
+
+    /// As [`Self::rooms_on`], each with its place among all the rooms.
+    fn numbered_rooms_on(&self, view: &str) -> Vec<(usize, crate::spaces::Space)> {
+        let all = || crate::spaces::SpacesExt::spaces(self).into_iter().enumerate();
+        match (self.document.plan(view), self.document.section(view)) {
+            (Some(plan), _) => all().filter(|(_, s)| s.on(&plan.level)).collect(),
+            (None, Some(section)) if section.cuts_rooms() => all().flat_map(|(k, s)| s.cut_along(section.from.into(), section.to.into()).into_iter().map(move |cut| (k, cut))).collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The name of the level of `room` on view `view`: that of the plan, in a section its own.
+    fn level_of_room<'a>(&self, view: &str, room: &crate::spaces::Space, levels: &'a [(String, String)]) -> Option<&'a str> {
+        let path = self.document.plan(view).map(|p| &p.level).or(room.level.as_ref())?;
+        levels.iter().find(|(level, _)| level == path).map(|(_, name)| name.as_str())
     }
 
     /// The room that label `index` of view `view` is of: its place among all the rooms.
     fn room_labelled(&self, view: &str, index: usize) -> Option<usize> {
         let at = DVec2::from(self.document.view_labels(view).get(index)?.room?);
-        let level = &self.document.plan(view)?.level;
-        crate::spaces::SpacesExt::spaces(self).iter().position(|s| s.on(level) && crate::spaces::inside(&s.outline, at))
+        self.numbered_rooms_on(view).into_iter().find(|(_, s)| crate::spaces::inside(&s.outline, at)).map(|(k, _)| k)
     }
 
-    /// Labels `rooms` on floor plan `view` with the type the label tool makes, or with the type
+    /// Labels `rooms` on floor plan or section `view` with the type the label tool makes, or with the type
     /// for rooms where that one says nothing of a room; how many had no such label yet.
     fn label_rooms(&mut self, view: &str, rooms: &[crate::spaces::Space]) -> usize {
         let chosen = self.document.label_type(&self.label_type);
@@ -856,7 +875,7 @@ pub impl App {
         let is_room = |id: u64| own(id).is_some_and(|source| source >= crate::spaces::SPACE_IDS);
         let hit = boxes.iter().filter(|(id, b)| covers(b) && !is_room(**id)).min_by(|a, b| area(a.1).total_cmp(&area(b.1)).then(a.0.cmp(b.0))).map(|(id, b)| (*id, area(b)));
         let rooms = self.rooms_on(view);
-        if let Some(room) = rooms.iter().find(|r| crate::spaces::inside(&r.outline, DVec2::from(q))).filter(|r| hit.is_none_or(|(_, area)| r.area <= f64::from(area) * 1.01)) {
+        if let Some(room) = rooms.iter().find(|r| crate::spaces::inside(&r.outline, DVec2::from(q))).filter(|r| hit.is_none_or(|(_, area)| crate::spaces::signed_area(&r.outline) <= f64::from(area) * 1.01)) {
             return if all { self.label_rooms(view, &rooms) } else { self.label_rooms(view, std::slice::from_ref(room)) };
         }
         let Some((id, _)) = hit else { return 0 };
@@ -917,12 +936,11 @@ pub impl App {
                 wanted.push((e.id.0, ty, rule));
             }
         }
-        // and of the rooms its walls close in, which are no elements; not where the plan leaves
+        // and of the rooms its walls close in, which are no elements; not where the view leaves
         // the rooms out
-        let level = self.document.plan(view).filter(|p| p.layers.get("IfcSpace") != Some(&false)).map(|p| p.level.clone());
-        let level_name = level.as_ref().and_then(|l| levels.iter().find(|(path, _)| path == l)).map(|(_, name)| name.as_str());
-        let rooms = if level.is_some() { self.rooms_on(view) } else { Vec::new() };
-        let of_rooms: Vec<(&crate::spaces::Space, String, String)> = rooms.iter().filter_map(|room| asked(&room.described(level_name)).map(|(ty, rule)| (room, ty, rule))).collect();
+        let layers = self.document.plan(view).map(|p| &p.layers).or_else(|| self.document.section(view).map(|s| &s.layers));
+        let rooms = if layers.is_some_and(|layers| layers.get("IfcSpace") != Some(&false)) { self.rooms_on(view) } else { Vec::new() };
+        let of_rooms: Vec<(&crate::spaces::Space, String, String)> = rooms.iter().filter_map(|room| asked(&room.described(self.level_of_room(view, room, &levels))).map(|(ty, rule)| (room, ty, rule))).collect();
         let mut done = Applied::default();
         if let Some(labels) = self.document.view_labels_mut(view) {
             let before = labels.len();
@@ -1005,7 +1023,6 @@ pub impl App {
         let types = self.document.label_types();
         let marks = self.marks_said(self.document.view_labels(view), &types);
         let rooms = if self.document.view_labels(view).iter().any(|l| l.room.is_some()) { self.rooms_on(view) } else { Vec::new() };
-        let level_name = self.document.plan(view).and_then(|p| levels.iter().find(|(path, _)| *path == p.level)).map(|(_, name)| name.as_str());
         // each label as it would stand with no nudge: its box, and whether the rules may move it
         let mut boxes: Vec<(Boxed, bool)> = Vec::new();
         for label in self.document.view_labels(view) {
@@ -1013,7 +1030,7 @@ pub impl App {
             let (text, anchor) = match label.room {
                 Some(at) => {
                     let room = rooms.iter().find(|r| crate::spaces::inside(&r.outline, at));
-                    (room.map(|r| ty.text(|f| r.says(f, level_name))), room.map(|r| (r.middle(), None)))
+                    (room.map(|r| ty.text(|f| r.says(f, self.level_of_room(view, r, &levels)))), room.map(|r| (r.middle(), None)))
                 }
                 None => {
                     let element = self.modeller.model.get(ElementId(label.element));
@@ -1131,11 +1148,14 @@ pub impl App {
         let from = Said { model, levels: &levels, library: &self.library };
         let views: std::collections::BTreeSet<&str> = self.document.all_labels().map(|(view, _)| view).collect();
         let seen: std::collections::HashMap<String, Seen> = views.into_iter().filter_map(|view| Some((view.to_string(), self.labels_seen(view)?))).collect();
-        // the rooms of each plan that labels one, with the name of its level
+        // the rooms of each view that labels one, each with the name of its level
         let labelled: std::collections::BTreeSet<&str> = self.document.all_labels().filter(|(_, l)| l.room.is_some()).map(|(view, _)| view).collect();
-        let rooms: std::collections::HashMap<String, (Vec<crate::spaces::Space>, Option<String>)> = labelled.into_iter().map(|view| {
-            let level = self.document.plan(view).and_then(|p| levels.iter().find(|(path, _)| *path == p.level)).map(|(_, name)| name.clone());
-            (view.to_string(), (self.rooms_on(view), level))
+        let rooms: std::collections::HashMap<String, Vec<(crate::spaces::Space, Option<String>)>> = labelled.into_iter().map(|view| {
+            let named = |room: crate::spaces::Space| {
+                let level = self.level_of_room(view, &room, &levels).map(str::to_string);
+                (room, level)
+            };
+            (view.to_string(), self.rooms_on(view).into_iter().map(named).collect())
         }).collect();
         self.document.add_label_tags(|path, scale, labels| {
             let Some(seen) = seen.get(path) else { return LabelsSaid::default() };
@@ -1169,8 +1189,8 @@ pub impl App {
                     continue;
                 }
                 let room = label.room.and_then(|at| {
-                    let (rooms, level) = rooms.get(path)?;
-                    Some((rooms.iter().find(|r| crate::spaces::inside(&r.outline, at))?, level.as_deref()))
+                    let (room, level) = rooms.get(path)?.iter().find(|(r, _)| crate::spaces::inside(&r.outline, at))?;
+                    Some((room, level.as_deref()))
                 });
                 let element = if label.room.is_none() { model.get(ElementId(label.element)) } else { None };
                 let text = element.map(|e| ty.text(|f| said_of(e, f, from, &marks))).or_else(|| room.map(|(r, level)| ty.text(|f| r.says(f, level))));

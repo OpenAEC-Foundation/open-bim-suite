@@ -257,6 +257,69 @@ fn search(
     best.map(|(_, l, t)| (l, t))
 }
 
+/// Every triangle of the visible layers the ray `origin + t·dir` (t > 0) goes through, with
+/// where along it: (t, layer, triangle), the nearest first. Unlike [`pick_triangle`] it keeps
+/// what lies behind the first hit, so a view that cuts the model can tell what its cut goes
+/// through at the cursor. With `index` (the model at rest), blocks the ray misses are skipped.
+pub fn hits_along(
+    model: &Model,
+    visible: &[bool],
+    origin: Vec3,
+    dir: Vec3,
+    hidden: &dyn Fn(usize, u32) -> bool,
+    index: Option<&PickIndex>,
+) -> Vec<(f32, usize, usize)> {
+    let mut hits = Vec::new();
+    let mut look = |l: usize, b: usize, block: &[u32]| {
+        let pos = &model.layers[l].positions;
+        let at = |i: u32| {
+            let i = 3 * i as usize;
+            Vec3::new(pos[i], pos[i + 1], pos[i + 2])
+        };
+        for (i, tri) in block.chunks_exact(3).enumerate() {
+            if tri.iter().any(|&i| 3 * i as usize + 2 >= pos.len()) || hidden(l, tri[0]) {
+                continue;
+            }
+            let (a, b2, c) = (at(tri[0]), at(tri[1]), at(tri[2]));
+            let (e1, e2) = (b2 - a, c - a);
+            let h = dir.cross(e2);
+            let det = e1.dot(h);
+            if det.abs() < 1e-12 {
+                continue;
+            }
+            let f = 1.0 / det;
+            let s = origin - a;
+            let u = f * s.dot(h);
+            let q = s.cross(e1);
+            let v = f * dir.dot(q);
+            if !(0.0..=1.0).contains(&u) || v < 0.0 || u + v > 1.0 {
+                continue;
+            }
+            let d = f * e2.dot(q);
+            if d > 0.0 {
+                hits.push((d, l, b * TRI_BLOCK + i));
+            }
+        }
+    };
+    let shown = |l: usize| visible.get(l).copied().unwrap_or(true);
+    match index.filter(|ix| ix.model == model.id && ix.layers.len() == model.layers.len()) {
+        Some(ix) => ix.along(origin, dir, f32::INFINITY, |l, b| {
+            let all = &model.layers[l].indices;
+            if let Some(block) = all.get(3 * TRI_BLOCK * b..(3 * TRI_BLOCK * (b + 1)).min(all.len())).filter(|_| shown(l)) {
+                look(l, b, block);
+            }
+            f32::INFINITY
+        }),
+        None => for l in (0..model.layers.len()).filter(|&l| shown(l)) {
+            for (b, block) in model.layers[l].indices.chunks(3 * TRI_BLOCK).enumerate() {
+                look(l, b, block);
+            }
+        },
+    }
+    hits.sort_by(|a, b| a.0.total_cmp(&b.0).then((a.1, a.2).cmp(&(b.1, b.2))));
+    hits
+}
+
 /// How far element `id` of `model` reaches across the line from `start` to `end`, in plan: the
 /// least and the greatest distance of its mesh's corners from the line, positive to its left.
 /// `None` when the element has no mesh.

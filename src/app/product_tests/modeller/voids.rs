@@ -16,6 +16,68 @@ use suite_modeller::ModelTool;
 
 const WALL: ElementId = ElementId(1);
 
+#[test]
+fn a_wall_bowed_in_the_pane_takes_its_window_along_and_is_cut_in_two_arcs() {
+    let mut app = walled();
+    app.select_modelled(WALL);
+    let _ = app.update(Message::Void(VoidMessage::In(false)));
+    let id = app.selected_modelled()[0];
+    let before = point(&app, id);
+    app.keep_model_history();
+    app.select_modelled(WALL);
+    assert!(app.element_properties(app.theme.palette(), openaec_ui::Language::English).is_some());
+    let bow = |app: &mut App, typed: &str| {
+        app.select_modelled(WALL);
+        let _ = app.update(Message::ElementField(ElementField::Bow, typed.into()));
+        let _ = app.update(Message::ElementFieldDone);
+    };
+    bow(&mut app, "1500");
+    assert_eq!(app.modeller.refusal, None);
+    let wall = app.modeller.model.get(WALL).unwrap().clone();
+    let arc = wall.arc().expect("it runs along an arc");
+    assert!(arc.at(arc.length() / 2.0).0.distance(glam::DVec2::new(3.0, -1.5)) < 1e-6);
+    assert_eq!(app.element_field_text(&wall, ElementField::Bow), "1500");
+    // the opening in the middle of it went along, and is still in it
+    let after = point(&app, id);
+    assert!((after.at - before.at).distance(DVec3::new(0.0, -1.5, 0.0)) < 0.2, "{after:?}");
+    assert_eq!(app.modeller.model.standing_in(WALL), vec![id]);
+    // more than half a circle it cannot be
+    bow(&mut app, "4000");
+    assert!(app.modeller.refusal.is_some() && app.modeller.model.get(WALL).unwrap().bow == wall.bow);
+    // one step
+    let _ = app.update(Message::Undo);
+    assert!(app.modeller.model.get(WALL).unwrap().bow.is_none());
+    assert!(point(&app, id).at.distance(before.at) < 1e-9);
+    let _ = app.update(Message::Redo);
+    // cut in two: two arcs of the same circle
+    let other = app.split_element(WALL, glam::DVec2::new(1.0, 0.0)).expect("a cut");
+    let arcs = [WALL, other].map(|id| app.modeller.model.get(id).unwrap().arc().unwrap());
+    assert!(arcs.iter().all(|a| a.centre.distance(arc.centre) < 1e-6));
+    assert!((arcs[0].length() + arcs[1].length() - arc.length()).abs() < 1e-6);
+}
+
+#[test]
+fn an_opening_goes_down_through_a_sloping_roof() {
+    let mut app = modelling();
+    app.modeller.in_modeller = true;
+    let outline = [(0.0, 0.0), (6.0, 0.0), (6.0, 4.0), (0.0, 4.0)].map(|(x, y)| glam::DVec2::new(x, y)).to_vec();
+    let form = bim_core::element::PlanarForm::Slab { outline, holes: Vec::new(), top: 3.0, bulges: Vec::new(), role: bim_core::SlabRole::Roof, slope: Some(bim_core::Slope { edge: 0, angle: 0.5 }) };
+    let roof = app.add_element("Roof", None, Shape::Planar(bim_core::PlanarDef { form, thickness: 0.2, openings: Vec::new(), build_up: None })).unwrap();
+    app.show_modelled();
+    app.keep_model_history();
+    let solid = |app: &App| app.modeller.model.evaluate(roof).unwrap().iter().map(|p| p.solid.volume()).sum::<f64>();
+    let whole = solid(&app);
+    app.select_modelled(roof);
+    let _ = app.update(Message::Void(VoidMessage::In(false)));
+    assert_eq!(app.modeller.refusal, None);
+    let p = point(&app, app.selected_modelled()[0]);
+    // as deep, upright, as the roof is thick along the plumb line
+    let gone = whole - solid(&app);
+    assert!((gone - p.size.x * p.size.y * 0.2 / 0.5f64.cos()).abs() < 1e-6, "{gone}");
+    let _ = app.update(Message::Undo);
+    assert!((solid(&app) - whole).abs() < 1e-9);
+}
+
 /// A wall of 6 m along x, in the Modeller, with no tool on.
 fn walled() -> App {
     let mut app = modelling();

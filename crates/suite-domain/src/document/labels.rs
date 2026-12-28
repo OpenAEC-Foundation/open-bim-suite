@@ -416,11 +416,11 @@ impl Document {
         true
     }
 
-    /// Labels the room that holds point `at` on floor plan `view` with label type `ty`; false when
-    /// there is no such plan or type. (Whether the room has one already takes its outline: the
+    /// Labels the room that holds point `at` on floor plan `view`, or in a section that cuts it (a
+    /// point of its drawing), with label type `ty`; false when there is no such view or type. (Whether the room has one already takes its outline: the
     /// caller sees to that.)
     pub fn add_room_label(&mut self, view: &str, at: [f64; 2], ty: &str) -> bool {
-        if self.label_type(ty).is_none() || self.plan(view).is_none() {
+        if self.label_type(ty).is_none() || self.plan(view).is_none() && !self.section(view).is_some_and(|s| s.cuts_rooms()) {
             return false;
         }
         let Some(labels) = self.view_labels_mut(view) else { return false };

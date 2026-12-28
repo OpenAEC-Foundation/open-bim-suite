@@ -983,6 +983,12 @@ impl ScenePipeline {
         (model, self.hidden.as_ref().map_or(0, hidden::Hidden::questions))
     }
 
+    /// What the shadows of the sun take: the pixels a side of the depth seen from it (1 until they
+    /// are first asked for), and how many draws the last frame gave for it.
+    pub fn sun_work(&self) -> (u32, usize) {
+        (self.targets.as_ref().map_or(1, |t| t.sun_texels), self.sun_draws.len())
+    }
+
     /// Whether the last frame was the picture of the one before it, not drawn again.
     pub fn kept(&self) -> bool {
         self.kept

@@ -19,8 +19,6 @@
 //! found clashes) are not taken as issues. Shapes cut off by a plane are; shapes cut by another
 //! shape are drawn uncut.
 
-#[cfg(any(unix, windows))]
-mod deflate;
 mod mesh;
 mod overview;
 mod preview;
@@ -72,10 +70,9 @@ impl Loader for SmcLoader {
                 let data = match &source {
                     Source::File(path) => {
                         let file = std::fs::File::open(path).map_err(|e| format!("Cannot read {}: {e}", source.name()))?;
-                        let again = file.try_clone().ok();
-                        read(std::io::BufReader::new(file), again, shown)
+                        read(std::io::BufReader::new(file), shown)
                     }
-                    Source::Bytes { data, .. } => read(std::io::Cursor::new(data.as_slice()), None, shown),
+                    Source::Bytes { data, .. } => read(std::io::Cursor::new(data.as_slice()), shown),
                 }?;
                 eprintln!("TIMING smc read {:?}", started.elapsed());
                 progress.go_on()?;
@@ -108,9 +105,8 @@ impl Loader for SmcLoader {
 }
 
 /// Reads the stream of a file: the largest entry of the zip, or the file itself when it is
-/// the bare stream. `again` is the same file once more, to read a large entry in several places
-/// at once; `shown` gets a part of the model while the rest is read.
-fn read<R: Read + Seek>(mut file: R, again: Option<std::fs::File>, shown: Option<preview::Shown>) -> Result<Data, String> {
+/// the bare stream. `shown` gets a part of the model while the rest is read.
+fn read<R: Read + Seek>(mut file: R, shown: Option<preview::Shown>) -> Result<Data, String> {
     let mut magic = [0u8; 2];
     file.read_exact(&mut magic).map_err(|e| e.to_string())?;
     file.rewind().map_err(|e| e.to_string())?;
@@ -123,12 +119,6 @@ fn read<R: Read + Seek>(mut file: R, again: Option<std::fs::File>, shown: Option
     if entry.size() < OVERLAP_FROM {
         return stream::Reader::new(entry).run();
     }
-    #[cfg(any(unix, windows))]
-    if let Some(read) = read_on_all_cores(&entry, again, &shown) {
-        return Ok(read);
-    }
-    #[cfg(not(any(unix, windows)))]
-    let _ = again;
     // a large stream is inflated here while another thread decodes the block before: the two
     // take about as long, so the file opens in the time of the slower one. The queue holds two
     // blocks, so a stream of gigabytes adds a few megabytes
@@ -165,26 +155,6 @@ fn read<R: Read + Seek>(mut file: R, again: Option<std::fs::File>, shown: Option
     parsed
 }
 
-/// A large deflated entry, inflated on half of the processor's cores while it is decoded. Nothing
-/// when the entry is not of that kind or did not read so: then it is read from its start to its
-/// end.
-#[cfg(any(unix, windows))]
-fn read_on_all_cores<R: Read>(entry: &zip::read::ZipFile<R>, again: Option<std::fs::File>, shown: &Option<preview::Shown>) -> Option<Data> {
-    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
-    if entry.compressed_size() < MANY_CORES_FROM || cores < 4 || entry.encrypted() || entry.compression() != zip::CompressionMethod::Deflated {
-        return None;
-    }
-    let block = deflate::Entry { start: entry.data_start()?, compressed: entry.compressed_size(), size: entry.size(), crc32: entry.crc32() };
-    let started = std::time::Instant::now();
-    let workers = (cores / 2).min(8);
-    let read = block.decode(again?, workers, shown.clone().map(preview::Shown::hook));
-    eprintln!("TIMING smc read with {workers} inflating threads {:?}{}", started.elapsed(), read.as_ref().err().map_or(String::new(), |why| format!(", failed: {why}")));
-    read.ok()
-}
-
-/// The size a deflated entry has at least to be inflated on several threads.
-#[cfg(any(unix, windows))]
-const MANY_CORES_FROM: u64 = 128 * 1024 * 1024;
 /// The size of the stream from which what was read of it is given back aside.
 const RELEASE_ASIDE_FROM: u64 = 512 * 1024 * 1024;
 /// The size of the stream from which it is inflated on one thread and decoded on another.
@@ -614,7 +584,7 @@ mod tests {
     fn the_parts_of_compound_shapes_lie_where_their_own_faces_do() {
         let Ok(path) = std::env::var("O3V_SMC") else { return };
         let run = move || {
-            let data = read(std::io::BufReader::new(std::fs::File::open(path).unwrap()), None, None).unwrap();
+            let data = read(std::io::BufReader::new(std::fs::File::open(path).unwrap()), None).unwrap();
             let source = mesh::sources(&data);
             let mut shapes = mesh::Shapes::new(&data, &source);
             let bounds = |m: &mesh::Mesh| m.positions.chunks_exact(3).fold(([f32::MAX; 3], [f32::MIN; 3]), |(lo, hi), p| (std::array::from_fn(|a| lo[a].min(p[a])), std::array::from_fn(|a| hi[a].max(p[a]))));

@@ -33,7 +33,7 @@ pub impl Message {
         use Message::*;
         matches!(self,
             OpenDialog | OpenFolderDialog | AddDialog | Open(_) | Dropped(_) | Picked(_) | AddPicked(_) | AddSeveral(_) | CancelLoad | Loaded(_) |
-            ModelVisible(..) | PickModel(_) | LookAtFiles | RereadModel(_) | ToggleFolder(_) | ViewOrder(_) | ProjectView(_) | Origin(crate::app::origin::Message::Map(..)) |
+            ModelVisible(..) | PickModel(_) | LookAtFiles | RereadModel(_) | ToggleFolder(_) | ViewOrder(_) | ProjectView(_) | Origin(crate::app::origin::Message::Map(..) | crate::app::origin::Message::Report(_) | crate::app::origin::Message::CopyReport) |
             BuildFilmDialog | BuildFilmPicked(_) | BuildFilmDone(_) | RenderDialog | RenderPicked(_) | Saved(_) |
             Mode(_) | ToggleGrid | ToggleFlipUp | Theme(_) | Tab(_) | Preset(_) | Ortho(_) | Fit | NavigateSheet { .. } |
             ToggleLayersPanel | TogglePropertiesPanel | Layer(..) | AllLayers(_) | ToggleLayerGroup(_) | LayerGroup(..) |
@@ -41,7 +41,7 @@ pub impl Message {
             ToggleExplorer(_) | ToggleViewGroup(_) | ExplorerTab(_) | ElementTree(_) | OpenPlan(_) | OpenDocSheet(_) | ReleaseView(_) |
             Docs(crate::app::docs::DocsMessage::Close) | WalkKey { .. } | WalkStop | Modifiers(_) | KeyNavigation(_) | MouseButtons(_) | DrawingOnPaper(_) | PickOnSheet(_) | PickAllOnSheet(_) | PickMark(_) | PickUnder { .. } | DragDone |
             ToggleViewsIn3d | ToggleAmbient | ToggleSun | SunDay(_) | SunTime(_) | CloudColor(_) | Field(_) | ToggleCloudDepth | Analysis(_) | AnalysisScale(_) |
-            AnalysisScaleDone | ToggleGridHeadsHidden | ToggleGridDims | ToggleCropShown | ToggleLevels3d | ToggleThinLines | ToggleFrontCut | ExportMenu(_) | ExportDrawing(_) | SheetExport(_) | SheetsExported(_) |
+            AnalysisScaleDone | ToggleGridHeadsHidden | ToggleGridDims | ToggleCropShown | CropRegionShown(_) | ToggleLevels3d | ToggleZeroCubeNew | ToggleThinLines | ToggleFrontCut | ExportMenu(_) | ExportDrawing(_) | SheetExport(_) | SheetsExported(_) |
             Exported(_) | SelectTab(_) | CloseTab(_) | OpenSheet(_) | OpenDraft(_) | PickDraft(_) | ShowSheet(_) | CloseSheet(_) |
             SheetView(_) | OpenSchedule(_) | ShowSchedule(_) | CloseSchedule(_) | ExportSchedules | ExportBars | ScheduleRow(..) |
             ScheduleScroll(_) | Schedules(..) | Drawings(..) | CutAhead(..) | CutFaces(..) | OpenIfc | CloseIfc | IfcView(_) | IfcCards(_) |

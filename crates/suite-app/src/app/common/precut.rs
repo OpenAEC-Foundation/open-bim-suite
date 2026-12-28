@@ -37,6 +37,8 @@ pub struct CutJob {
     /// The layers of what a plan draws as it stands, and not by a symbol.
     pub as_built: Vec<bool>,
     pub scale: f64,
+    /// The standard whose pattern by its kind a material has that the library says no more of.
+    pub standard: bim_library::DrawingStandard,
     /// Whether a structural plan draws the joints of a floor of planks.
     pub joints: bool,
     /// One colour for all it cuts, and whether the bars cut across are filled (the view's style).
@@ -60,7 +62,7 @@ impl CutJob {
     // A crop, title and annotations are applied after cutting. Compare the resolved
     // inputs within one sheet request only, where model and index are shared.
     fn same_cut(&self, other: &Self) -> bool {
-        self.kind == other.kind && self.scale == other.scale && self.joints == other.joints && self.solid == other.solid && self.whole == other.whole && self.dots == other.dots && self.one_piece == other.one_piece
+        self.kind == other.kind && self.scale == other.scale && self.standard == other.standard && self.joints == other.joints && self.solid == other.solid && self.whole == other.whole && self.dots == other.dots && self.one_piece == other.one_piece
             && Arc::ptr_eq(&self.model, &other.model)
             && self.layers == other.layers && self.units == other.units
             && self.halftone == other.halftone && self.laid == other.laid && self.axes == other.axes && self.members == other.members && self.as_built == other.as_built
@@ -81,7 +83,7 @@ impl CutJob {
     fn cut(self) -> Cut {
         // a core smaller than this on paper (metres) is not drawn at a small scale
         const CORE: f64 = 0.0035;
-        let CutJob { axes, members, as_built, model, layers, units, halftone, laid, index, kind, scale, joints, solid, dots, one_piece, whole, looks, signs, bars } = self;
+        let CutJob { axes, members, as_built, model, layers, units, halftone, laid, index, kind, scale, standard, joints, solid, dots, one_piece, whole, looks, signs, bars } = self;
         let mut steps = crate::frame_log::steps("a cut");
         let isometric = matches!(kind, CutKind::Isometric(_));
         // the pens the view's filters give the lines of elements: the inks, and per unit which
@@ -104,7 +106,7 @@ impl CutJob {
         let faint = |l: usize, v: u32| index.as_ref().is_some_and(|ix| halftone.get(ix.unit(l, v)).copied().unwrap_or(false));
         // the pieces joined elements of one material make: the seams within one are not drawn
         steps.done("storeys");
-        let pieces = if one_piece { crate::hatching::pieces_alike(&model, bim_library::DrawingStandard::Nen47) } else { crate::hatching::pieces(&model, bim_library::DrawingStandard::Nen47) };
+        let pieces = if one_piece { crate::hatching::pieces_alike(&model, standard) } else { crate::hatching::pieces(&model, standard) };
         steps.done("pieces");
         let shown = Shown { layers: &layers, hidden: &hidden, faint: halftone.iter().any(|h| *h).then_some(&faint as &(dyn Fn(usize, u32) -> bool + Sync)), pieces: (!pieces.is_empty()).then_some(&pieces), inks: (!inks.is_empty()).then_some((&inked as &(dyn Fn(usize, u32) -> Option<usize> + Sync), inks.as_slice())), near: near.as_deref(), floors: floors.as_ref().map(|f| f as &(dyn Fn(usize, u32) -> bool + Sync)), joints };
         // an opening is seen by the edges of its wall, not by the sides it is shown with in 3D
@@ -132,7 +134,7 @@ impl CutJob {
             cut.fill_voids(|f| model.layers.get(f.layer).is_some_and(|l| l.name.rsplit(" / ").next().unwrap_or_default().starts_with("IfcSlab")), (CORE * scale) as f32);
         }
         // the cut faces in the hatch of what they are made of, or of what the view's filters say
-        crate::hatching::hatch_as(&mut cut, &model, bim_library::DrawingStandard::Nen47, scale, looks.as_deref(), whole);
+        crate::hatching::hatch_as(&mut cut, &model, standard, scale, looks.as_deref(), whole);
         // and the faces a section sees beyond the cut in theirs (what is cast in one is drawn for
         // its bars, not for its faces)
         if let (&CutKind::Section(plane), false) = (&kind, one_piece) {

@@ -590,7 +590,7 @@ impl Studio {
                 (l.text("Puntenwolken", "Point clouds"), vec![large("file.open"), smalls(&["file.open-folder", "file.add", "file.save-as"]), large("cloud.details")]),
                 (l.text("Punten", "Points"), vec![smalls(&["cloud.points-smaller", "cloud.points-larger", "cloud.depth"])]),
                 (l.text("Kleur", "Colour"), vec![smalls(&["cloud.color-stored", "cloud.color-elevation"]), smalls(&["cloud.color-intensity", "cloud.color-class"])]),
-                (l.text("Doorsnede", "Section"), vec![large("section.box"), large("cloud.drawing")]),
+                (l.text("Doorsnede", "Section"), vec![large("section.box"), large("cloud.drawing-view"), large("cloud.drawing")]),
                 (l.text("Punten kiezen", "Pick points"), vec![large("cloud.pick"), smalls(&["cloud.pick-all", "cloud.pick-none", "cloud.delete"]), smalls(&["cloud.thin"])]),
                 (l.text("Mesh", "Mesh"), vec![large("cloud.mesh-terrain"), large("cloud.mesh-surface"), large("cloud.mesh-closed"), large("cloud.faces"), smalls(&["cloud.cancel"])]),
                 (l.text("Exporteren", "Export"), vec![large("cloud.export-points"), large("cloud.export-mesh"), large("cloud.export-faces")]),
@@ -822,6 +822,7 @@ impl Studio {
         // the Modeller's elements out to CAD, as exact solids
         if self.product() == Product::Modeller {
             nav = nav.push(t::file_nav_row(look, small("file.save-as"), l.text("Exporteren als STEP", "Export STEP"), false, (exported && !self.app.modeller.model.is_empty()).then_some(Msg::App(Message::ExportStep))));
+            nav = nav.push(t::file_nav_row(look, small("file.save-as"), l.text("Rekenmodel exporteren", "Export the analysis model"), false, (exported && !self.app.modeller.model.is_empty()).then_some(Msg::App(Message::ExportAnalysis))));
         }
         nav = nav.push(t::file_nav_row(look, small("ui.settings"), l.text("Instellingen", "Settings"), false, Some(Msg::Dialog(Some(Dialog::Settings)))));
         #[cfg(target_arch = "wasm32")]
@@ -1234,7 +1235,7 @@ impl Studio {
         container(self.kept(make)).width(Length::Fill).height(Length::Fill).into()
     }
 
-    fn pane(content: Element<'_, Message>) -> Element<'_, Msg> {
+    pub(super) fn pane(content: Element<'_, Message>) -> Element<'_, Msg> {
         container(content.map(Msg::App)).padding([4, 8]).width(Length::Fill).height(Length::Fill).into()
     }
 
@@ -1295,6 +1296,7 @@ impl Studio {
                         w::checkbox(look, l.text("Stramienbollen achter het model verbergen", "Hide grid heads behind the model"), self.app.grid_heads_hidden, Some(|_| Msg::App(Message::ToggleGridHeadsHidden))),
                         w::checkbox(look, l.text("Maten tussen de stramienen tonen", "Show the dimensions between grid lines"), self.app.grid_dims, Some(|_| Msg::App(Message::ToggleGridDims))),
                         w::checkbox(look, l.text("Peilen met peilmaten tonen", "Show the levels with their marks"), self.app.levels_3d, Some(|_| Msg::App(Message::ToggleLevels3d))),
+                        w::checkbox(look, l.text("Nieuw model met een kubus van 1 m op het nulpunt", "New model with a cube of 1 m on the zero point"), self.app.zero_cube_new, Some(|_| Msg::App(Message::ToggleZeroCubeNew))),
                         w::mono_label(look, "Gizmo"),
                         {
                             use crate::app::kinds::modeller::gizmo::GizmoSwitch;

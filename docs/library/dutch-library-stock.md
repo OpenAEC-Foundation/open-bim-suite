@@ -17,15 +17,15 @@ small utility building still misses. Written for issue 307. The numbers are coun
 | Columns | 11 | 24 |
 | Beams | 12 | 42 |
 | Piles | 0 | 2 |
-| Members, mullions, skirting boards | 2 | 0 |
+| Members, mullions, skirting boards | 2 | 22 |
 | System types (frames, stud walls, curtain walls, ceilings) | 38 | 0 |
 | Object types (doors, windows, stairs, fittings, terminals) | 21 | 35 |
-| Connection types | 62 | 0 |
+| Connection types (the connectors of the catalogue with them) | 222 | 0 |
 | Service types and their covers | 10 and 12 | 0 |
 | 2D components of Ocondat | 0 | 1,307 (1,178 with their drawing) |
 
 The Dutch library is the INB template's types, the types of Project Ocondat, and the usual
-layered build-ups, doors, windows and stairs (`bim_library::dutch`). These last are the suite's own
+layered build-ups, timber members, doors, windows and stairs (`bim_library::dutch`). These last are the suite's own
 examples in sizes that are commonly made, of no maker: a start to change, not a specification. The
 general library is the suite's own start.
 
@@ -56,8 +56,10 @@ door, a window, a stair and a railing takes whether it is external and its fire 
   several parts with sections of its own is a frame system of the general library.
 - **Stairs**: a type gives the width of a stair and says its risers; the stair in the model has its
   own number of them.
-- **Timber profiles**: the usual Dutch sawn sizes are among the linear types of Ocondat; rafters,
-  purlins and battens as members with their roles are not.
+- **Timber profiles**: rafters, purlins, battens and studs are members that say what they do
+  (`MemberKind`, IFC's `RAFTER`, `PURLIN` and `STUD`; IFC has none for a batten). Their sizes are
+  those of Ocondat's table; which size serves for what is the suite's own example, not a
+  calculation. The thinner tiling and counter battens are not in that table, so they are not here.
 - **Codes of four digits and fire ratings**: on nothing yet. They are an office's to give; a rule
   could propose the third and fourth digit from a build-up's layers.
 - **Property sets**: only `LoadBearing`, `IsExternal` and `FireRating` are written; a Dutch

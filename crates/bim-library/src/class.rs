@@ -99,6 +99,19 @@ pub struct Value {
     pub unit: Unit,
 }
 
+/// How the values of a class came here. Whichever it is, nobody checked them against the edition
+/// of the standard a project follows: [`Source::checked`] is false until someone does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum State {
+    /// The strength is what the class is called ("8.8", "M10"); what stands with it is nominal.
+    Named,
+    /// Worked out by the formulae of the standard from the strength in its name.
+    Derived,
+    /// Listed one by one, as the place says.
+    Listed,
+}
+
 /// Where the values of a class are from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Source {
@@ -111,6 +124,9 @@ pub struct Source {
     pub place: &'static str,
     /// Where the factors are from ("EN 1992-1-1, 2.4.2.4, recommended").
     pub factors: &'static str,
+    pub state: State,
+    /// Whether the values were checked against that edition by someone who answers for them.
+    pub checked: bool,
 }
 
 impl Source {
@@ -280,7 +296,7 @@ fn concrete(fck: f64, cube: f64) -> StrengthClass {
             Value { symbol: "ρ", value: 2400.0, unit: Unit::Density },
         ],
         factors: vec![factor("γC", 1.5)],
-        source: Source { standard: "EN 1992-1-1", year: Some(2004), place: "table 3.1", factors: "EN 1992-1-1, 2.4.2.4, recommended" },
+        source: Source { standard: "EN 1992-1-1", year: Some(2004), place: "table 3.1", factors: "EN 1992-1-1, 2.4.2.4, recommended", state: State::Derived, checked: false },
     }
 }
 
@@ -305,7 +321,7 @@ fn steel(name: &str, [fy, fu, fy_thick, fu_thick]: [f64; 4], beta_w: f64) -> Str
             Value { symbol: "ν", value: 0.3, unit: Unit::None },
         ],
         factors: vec![factor("γM0", 1.0), factor("γM1", 1.0), factor("γM2", 1.25), factor("βw", beta_w)],
-        source: Source { standard: "EN 1993-1-1", year: Some(2005), place: "table 3.1 and 3.2.6", factors: "EN 1993-1-1, 6.1, recommended; βw: EN 1993-1-8:2005, table 4.1" },
+        source: Source { standard: "EN 1993-1-1", year: Some(2005), place: "table 3.1 and 3.2.6", factors: "EN 1993-1-1, 6.1, recommended; βw: EN 1993-1-8:2005, table 4.1", state: State::Listed, checked: false },
     }
 }
 
@@ -324,7 +340,7 @@ fn reinforcement(name: &str, ductility: Option<(f64, f64)>) -> StrengthClass {
         family: Family::Reinforcement,
         values,
         factors: vec![factor("γS", 1.15)],
-        source: Source { standard: "EN 1992-1-1", year: Some(2004), place: "3.2 and annex C", factors: "EN 1992-1-1, 2.4.2.4, recommended" },
+        source: Source { standard: "EN 1992-1-1", year: Some(2004), place: "3.2 and annex C", factors: "EN 1992-1-1, 2.4.2.4, recommended", state: State::Listed, checked: false },
     }
 }
 
@@ -338,7 +354,7 @@ fn bolt(tensile: f64, ratio: f64) -> StrengthClass {
         family: Family::Bolt,
         values: vec![stress("fyb", fub * ratio / 10.0), stress("fub", fub), stress("E", 210_000.0)],
         factors: vec![factor("γM2", 1.25)],
-        source: Source { standard: "EN 1993-1-8", year: Some(2005), place: "table 3.1", factors: "EN 1993-1-8, 2.2, recommended" },
+        source: Source { standard: "EN 1993-1-8", year: Some(2005), place: "table 3.1", factors: "EN 1993-1-8, 2.2, recommended", state: State::Named, checked: false },
     }
 }
 
@@ -352,7 +368,7 @@ fn prestressing(name: &str, strand: bool) -> StrengthClass {
         family: Family::Prestressing,
         values: vec![stress("fpk", fpk), stress("Ep", if strand { 195_000.0 } else { 205_000.0 }), Value { symbol: "ρ", value: 7850.0, unit: Unit::Density }],
         factors: vec![factor("γS", 1.15)],
-        source: Source { standard: "EN 1992-1-1", year: Some(2004), place: "3.3", factors: "EN 1992-1-1, 2.4.2.4, recommended" },
+        source: Source { standard: "EN 1992-1-1", year: Some(2004), place: "3.3", factors: "EN 1992-1-1, 2.4.2.4, recommended", state: State::Named, checked: false },
     }
 }
 
@@ -372,7 +388,7 @@ fn aluminium(name: &str, fo: f64, fu: f64, place: &'static str) -> StrengthClass
         family: Family::Aluminium,
         values: vec![stress("fo", fo), stress("fu", fu), stress("E", 70_000.0), stress("G", 27_000.0), Value { symbol: "ρ", value: 2700.0, unit: Unit::Density }, Value { symbol: "ν", value: 0.3, unit: Unit::None }],
         factors: vec![factor("γM1", 1.1), factor("γM2", 1.25)],
-        source: Source { standard: "EN 1999-1-1", year: Some(2007), place, factors: "EN 1999-1-1, 6.1.3, recommended" },
+        source: Source { standard: "EN 1999-1-1", year: Some(2007), place, factors: "EN 1999-1-1, 6.1.3, recommended", state: State::Listed, checked: false },
     }
 }
 
@@ -385,7 +401,7 @@ fn mortar(fm: f64) -> StrengthClass {
         family: Family::Mortar,
         values: vec![stress("fm", fm)],
         factors: Vec::new(),
-        source: Source { standard: "EN 998-2", year: Some(2016), place: "5.4.1", factors: "" },
+        source: Source { standard: "EN 998-2", year: Some(2016), place: "5.4.1", factors: "", state: State::Named, checked: false },
     }
 }
 
@@ -408,7 +424,7 @@ fn timber(g: &grade::TimberGrade) -> StrengthClass {
             Value { symbol: "ρk", value: g.density(), unit: Unit::Density },
         ],
         factors: vec![factor("γM", if glulam { 1.25 } else { 1.3 })],
-        source: Source { standard: if glulam { "EN 14080" } else { "EN 338" }, year: None, place: "as Project Ocondat has it", factors: "EN 1995-1-1, table 2.3, recommended" },
+        source: Source { standard: if glulam { "EN 14080" } else { "EN 338" }, year: None, place: "as Project Ocondat has it", factors: "EN 1995-1-1, table 2.3, recommended", state: State::Listed, checked: false },
     }
 }
 
@@ -555,6 +571,18 @@ mod tests {
         assert_eq!(m10.lines(), ["fm 10 N/mm²", "EN 998-2:2016, 5.4.1"]);
         assert_eq!((class("M2.5").unwrap().get("fm"), m10.ifc_properties()), (Some(2.5), vec![("CompressiveStrength", 10.0e6)]));
         assert!(class("M12").is_none() && class("M").is_none());
+    }
+
+    #[test]
+    fn every_class_says_where_its_values_are_from_and_that_nobody_checked_them() {
+        for c in classes() {
+            assert!(!c.source.standard.is_empty() && !c.source.place.is_empty() && !c.source.checked, "{}", c.name);
+            // (a class without a year is one whose edition is not known)
+            assert_eq!(c.source.year.is_none(), c.family == Family::Timber, "{}", c.name);
+        }
+        let state = |name: &str| class(name).unwrap().source.state;
+        assert_eq!([state("C30/37"), state("S355"), state("8.8"), state("M10"), state("C24")], [State::Derived, State::Listed, State::Named, State::Named, State::Listed]);
+        assert_eq!(json!(class("8.8").unwrap())["source"]["state"], json!("named"));
     }
 
     #[test]

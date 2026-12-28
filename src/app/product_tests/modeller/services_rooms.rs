@@ -4,7 +4,7 @@ use super::modeller_lib::{click, modelling};
 use crate::app::{App, Message};
 use bim_core::{Element, ElementId, LinearDef, LinearRole, PointDef, PointRole, ProfileDef, Service, Shape};
 use glam::DVec3;
-use suite_modeller::spaces::{RoomAir, SPACE_LAYER};
+use suite_modeller::spaces::{AirNeeded, AirWay, RoomAir, SPACE_LAYER};
 use suite_modeller::*;
 
 /// A room of 5.8 by 3.8 m between its walls, and what puts an air terminal somewhere.
@@ -58,6 +58,32 @@ fn a_room_says_what_its_air_terminals_bring_in_and_take_out() {
     assert_eq!((told(&app, "Supply air").as_deref(), told(&app, "Air balance").as_deref()), (Some("75 m³/h"), Some("-40.2 m³/h")));
     let _ = app.update(Message::Undo);
     assert_eq!(told(&app, "Supply air").as_deref(), Some("165 m³/h"));
+}
+
+#[test]
+fn a_room_says_the_air_it_needs_and_what_its_terminals_leave_short() {
+    let mut app = room();
+    grille(&mut app, [1.0, 1.0, 2.6], Some(Service::SupplyAir), Some(75.0));
+    app.keep_model_history();
+    app.select_space(0);
+    assert!(app.space_properties(app.theme.palette(), openaec_ui::Language::English).is_some());
+    let _ = app.update(Message::SpaceAir(AirWay::In, "100".into()));
+    let _ = app.update(Message::SpaceAirDone);
+    assert_eq!(app.selected_space(), Some(0), "it stays selected");
+    let _ = app.update(Message::SpaceAir(AirWay::Out, "50".into()));
+    let _ = app.update(Message::SpaceAirDone);
+    let said = |app: &App| ["Supply air needed", "Supply air short", "Extract air needed", "Extract air short"].map(|key| told(app, key));
+    assert_eq!(said(&app), ["100 m³/h", "25 m³/h", "50 m³/h", "50 m³/h"].map(|v| Some(v.to_string())));
+    // it keeps its number for a name, and what it needs stays when it gets one
+    assert_eq!(app.spaces()[0].name, "Space 1");
+    app.name_space(0, "Kitchen");
+    app.name_space(0, "");
+    assert_eq!((app.spaces()[0].name.as_str(), app.spaces()[0].needs.supply), ("Space 1", Some(100.0)));
+    // each is one step, and a terminal more makes up for it
+    let _ = app.update(Message::Undo);
+    assert_eq!(app.spaces()[0].needs, AirNeeded { supply: Some(100.0), extract: None });
+    grille(&mut app, [4.0, 1.0, 2.6], Some(Service::SupplyAir), Some(25.0));
+    assert_eq!(said(&app)[1], None);
 }
 
 #[test]

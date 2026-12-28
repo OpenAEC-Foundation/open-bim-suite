@@ -712,6 +712,49 @@ impl PileKind {
     }
 }
 
+/// What a member does in a roof or a wall, where that is known: it names the type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MemberKind {
+    /// Runs up the slope of a roof.
+    Rafter,
+    /// Runs along a roof, and carries the rafters or the boards.
+    Purlin,
+    /// Carries tiles, boards or cladding.
+    Batten,
+    /// Stands in a framed wall.
+    Stud,
+}
+
+impl MemberKind {
+    pub const ALL: [Self; 4] = [Self::Rafter, Self::Purlin, Self::Batten, Self::Stud];
+
+    pub fn label(self, lang: Lang) -> &'static str {
+        let [nl, en, de, fr] = match self {
+            Self::Rafter => ["Spoor", "Rafter", "Sparren", "Chevron"],
+            Self::Purlin => ["Gording", "Purlin", "Pfette", "Panne"],
+            Self::Batten => ["Lat", "Batten", "Latte", "Liteau"],
+            Self::Stud => ["Stijl", "Stud", "Ständer", "Montant"],
+        };
+        match lang {
+            Lang::Nl => nl,
+            Lang::En => en,
+            Lang::De => de,
+            Lang::Fr => fr,
+        }
+    }
+
+    /// The predefined type IFC has for it; it has none for a batten.
+    pub fn predefined(self) -> &'static str {
+        match self {
+            Self::Rafter => "RAFTER",
+            Self::Purlin => "PURLIN",
+            Self::Batten => "USERDEFINED",
+            Self::Stud => "STUD",
+        }
+    }
+}
+
 /// A linear type: a role, a material and a profile; a steel designation when it is a profile of
 /// the steel table.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -739,17 +782,27 @@ pub struct LinearType {
     /// How a pile of it is made; none: as its material and its shaft say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pile: Option<PileKind>,
+    /// What a member of it does; none: a member.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub member: Option<MemberKind>,
 }
 
 impl LinearType {
     pub fn new(id: &str, role: LinearRole, material: &str, profile: ProfileShape) -> Self {
-        Self { id: id.into(), role, material: material.into(), profile, designation: None, name: None, code: None, delivery: Default::default(), symbol: None, pile: None }
+        Self { id: id.into(), role, material: material.into(), profile, designation: None, name: None, code: None, delivery: Default::default(), symbol: None, pile: None, member: None }
+    }
+
+    /// The IFC class of its elements, its type's class and the predefined type: its role's, and for
+    /// a member what it does.
+    pub fn ifc(&self) -> (&'static str, &'static str, &'static str) {
+        let (class, of, predefined) = self.role.ifc();
+        (class, of, self.member.filter(|_| self.role == LinearRole::Member).map_or(predefined, MemberKind::predefined))
     }
 
     /// A type of `role` of the steel profile `designation`, of steel.
     pub fn steel(id: &str, role: LinearRole, designation: &str) -> Option<Self> {
         let p = steel(designation)?;
-        Some(Self { id: id.into(), role, material: "steel".into(), profile: p.shape.clone(), designation: Some(p.designation.clone()), name: None, code: None, delivery: Default::default(), symbol: None, pile: None })
+        Some(Self { id: id.into(), role, material: "steel".into(), profile: p.shape.clone(), designation: Some(p.designation.clone()), name: None, code: None, delivery: Default::default(), symbol: None, pile: None, member: None })
     }
 
     /// Checks it against `materials`: an id, a known material, a profile that checks.
@@ -783,7 +836,9 @@ impl LinearType {
             };
             return format!("{} {size}", kind.label(lang));
         }
-        let material = materials.iter().find(|m| m.key == self.material).map_or(self.material.as_str(), |m| m.name(lang));
+        // (what it does says more of a rafter than that it is of spruce)
+        let does = self.member.filter(|_| self.role == LinearRole::Member).map(|kind| kind.label(lang));
+        let material = does.unwrap_or_else(|| materials.iter().find(|m| m.key == self.material).map_or(self.material.as_str(), |m| m.name(lang)));
         let mut chars = material.chars();
         let material: String = chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default();
         let s = self.profile.size();

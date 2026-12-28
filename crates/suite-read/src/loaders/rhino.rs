@@ -445,6 +445,7 @@ impl<'f> Scene<'f> {
                     written: None,
                     face: crate::typeface::Face::default(),
                     split: None,
+                    outline: None,
                 });
             }
             let paper = Some(SheetRect { min: [0.0, 0.0], max: [(page.width * 0.001) as f32, (page.height * 0.001) as f32] });

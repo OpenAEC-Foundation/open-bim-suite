@@ -159,6 +159,8 @@ pub impl App {
             }
         }
         let (origin, dir, hit) = self.cast(&model, x, y, width, height);
+        // in a drawing view the element whose cut lies under the cursor, before what shows under it
+        let hit = if self.plane_picking { hit } else { self.cut_under(&model, origin, dir).or(hit) };
         if self.plane_picking {
             let mm = self.model_matrix();
             if let (Some((l, t, s)), Some(world)) = (hit, self.world_bounds()) {

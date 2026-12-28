@@ -859,12 +859,12 @@ pub impl App {
                 // the hatch standard the project's drawings hatch by: listed, or chosen as the
                 // house style's list does
                 if let Some(wanted) = a.get("standard").and_then(|v| v.as_str()) {
-                    let key = self.library.hatch_standards.iter().find(|s| s.key.eq_ignore_ascii_case(wanted) || s.name(bim_library::Lang::En).eq_ignore_ascii_case(wanted)).map(|s| s.key.clone())
+                    let key = self.library.hatch_choices().iter().find(|s| s.key.eq_ignore_ascii_case(wanted) || s.name(bim_library::Lang::En).eq_ignore_ascii_case(wanted)).map(|s| s.key.clone())
                         .ok_or_else(|| format!("no hatch standard '{wanted}'; call hatch_standard without one to list them"))?;
                     let _ = self.update(Message::House(crate::app::house::HouseMessage::HatchStandard(Some(key))));
                 }
                 let chosen = self.library.hatch_standard().map(|s| s.key.clone());
-                let standards: Vec<_> = self.library.hatch_standards.iter().map(|s| json!({ "key": s.key, "name": s.name(bim_library::Lang::En) })).collect();
+                let standards: Vec<_> = self.library.hatch_choices().iter().map(|s| json!({ "key": s.key, "name": s.name(bim_library::Lang::En) })).collect();
                 Ok(json!({ "chosen": chosen, "standards": standards }))
             }
             "tool_option" => {

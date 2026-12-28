@@ -91,11 +91,12 @@ impl Hole {
 
 /// Whether a run can go through `e`: a wall, a slab, or a system of framing or planks.
 fn can_be_crossed(e: &Element) -> bool {
-    matches!(&e.shape, Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. } | PlanarForm::Slab { .. }, .. }) | Shape::System(_))
+    // (a wall along an arc has no one face to go through)
+    e.arc().is_none() && matches!(&e.shape, Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. } | PlanarForm::Slab { .. }, .. }) | Shape::System(_))
 }
 
 /// The outline of run `e` along `line`, with the insulation it has.
-fn outline(e: &Element, line: &LinearDef) -> Result<Vec<DVec2>, Refusal> {
+pub(crate) fn outline(e: &Element, line: &LinearDef) -> Result<Vec<DVec2>, Refusal> {
     let bare = line.profile.profile()?.outer().to_vec();
     Ok(match e.insulated() {
         Some(round) => crate::join::grown(&bare, round.thickness),
@@ -109,6 +110,10 @@ impl Model {
     pub fn crossings(&self, id: ElementId) -> Result<Vec<Crossing>, Refusal> {
         let e = self.get(id).ok_or(Refusal::Missing)?;
         let Shape::Linear(line) = e.shape_in_project(&self.grid) else { return Err(Refusal::NotLinear) };
+        // (a hose goes from a run to an appliance, and not through a wall)
+        if e.laid_as() == crate::Laid::Flexible {
+            return Ok(Vec::new());
+        }
         let (axes, length) = linear_axes(&line)?;
         let (from, dir) = (axes.origin, axes.z);
         let outer = &outline(e, &line)?[..];

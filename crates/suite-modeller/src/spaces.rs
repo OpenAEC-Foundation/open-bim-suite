@@ -52,9 +52,11 @@ pub struct Space {
     pub z: f64,
     /// What the air terminals in it bring in and take out, where any says how much.
     pub air: Option<RoomAir>,
+    /// The air it is said to need.
+    pub needs: AirNeeded,
 }
 
-pub use crate::app::kinds::modeller::spaces::{Regions, Room, RoomAir};
+pub use crate::app::kinds::modeller::spaces::{AirNeeded, AirWay, Regions, Room, RoomAir};
 
 impl Space {
     /// The middle of its corners; of a room with a corner in it that lies outside, a point inside.
@@ -106,6 +108,29 @@ fn within(ring: &[DVec2]) -> DVec2 {
     match earcutr::earcut(&flat, &[], 2).unwrap_or_default().chunks_exact(3).next() {
         Some(t) => (ring[t[0]] + ring[t[1]] + ring[t[2]]) / 3.0,
         None => ring.iter().sum::<DVec2>() / ring.len().max(1) as f64,
+    }
+}
+
+impl Space {
+    /// The space as an upright section along `from`-`to` cuts it, in the coordinates of its
+    /// drawing (along the line, up): one for each stretch of the line that lies in it.
+    pub fn cut_along(&self, from: DVec2, to: DVec2) -> Vec<Space> {
+        let long = from.distance(to);
+        let Some(way) = (to - from).try_normalize() else { return Vec::new() };
+        // where the line crosses its outline
+        let mut met = vec![0.0, long];
+        for (k, a) in self.outline.iter().enumerate() {
+            let b = self.outline[(k + 1) % self.outline.len()];
+            let (off_a, off_b) = (way.perp_dot(*a - from), way.perp_dot(b - from));
+            if (off_a > 0.0) != (off_b > 0.0) {
+                met.push((*a + (b - *a) * (off_a / (off_a - off_b)) - from).dot(way));
+            }
+        }
+        met.retain(|t| *t >= 0.0 && *t <= long);
+        met.sort_by(f64::total_cmp);
+        let stretches = met.windows(2).filter(|t| t[1] - t[0] > SAME && inside(&self.outline, from + way * ((t[0] + t[1]) / 2.0)));
+        let cut = |t: &[f64]| vec![DVec2::new(t[0], self.z), DVec2::new(t[1], self.z), DVec2::new(t[1], self.z + SPACE_HEIGHT), DVec2::new(t[0], self.z + SPACE_HEIGHT)];
+        stretches.map(|t| Space { outline: cut(t), ..self.clone() }).collect()
     }
 }
 
@@ -173,6 +198,9 @@ pub fn space_layer(spaces: &[Space], levels: &[(String, String)]) -> Option<crat
         put("Height", crate::document::metres_text(SPACE_HEIGHT, 3));
         put("Volume", format!("{:.2} m³", s.area * SPACE_HEIGHT));
         for (key, value) in s.air.map(|air| air::told(air, s.area)).unwrap_or_default() {
+            put(key, value);
+        }
+        for (key, value) in air::told_needed(s.needs, s.air) {
             put(key, value);
         }
         // made from the walls: a file says it, and the modelled project makes it again
@@ -502,9 +530,10 @@ pub impl App {
             for (k, outline) in found.iter().enumerate() {
                 let area = signed_area(outline);
                 // the name given to it, else what a space is called and its number
-                let given = self.modeller.rooms.iter().find(|r| r.level == *level && inside(outline, DVec2::from_array(r.at))).map(|r| r.name.clone());
+                let said = self.modeller.rooms.iter().find(|r| r.level == *level && inside(outline, DVec2::from_array(r.at)));
+                let given = said.map(|r| r.name.clone()).filter(|name| !name.is_empty());
                 let name = given.unwrap_or_else(|| format!("{} {}", if self.modeller.space_word.is_empty() { "Space" } else { self.modeller.space_word }, k + 1));
-                out.push(Space { name, level: level.clone(), outline: outline.clone(), area, z: *z, air: None });
+                out.push(Space { name, level: level.clone(), outline: outline.clone(), area, z: *z, air: None, needs: said.map_or_else(AirNeeded::default, |r| r.needs) });
             }
         }
         air::say(&self.modeller.model, &mut out);
@@ -540,12 +569,7 @@ pub impl App {
     fn name_space(&mut self, k: usize, name: &str) {
         let before = self.spaces();
         let Some(space) = before.get(k) else { return };
-        let name = name.trim();
-        let rooms = &mut self.modeller.rooms;
-        rooms.retain(|r| !(r.level == space.level && inside(&space.outline, DVec2::from_array(r.at))));
-        if !name.is_empty() {
-            rooms.push(Room { level: space.level.clone(), at: within(&space.outline).to_array(), name: name.to_string() });
-        }
+        self.say_of_space(space, |room| room.name = name.trim().to_string());
         // where its text was dragged on a plan goes with the name
         let after = self.spaces();
         self.document.rename_plan_tags(|plan| {
@@ -555,7 +579,43 @@ pub impl App {
         self.show_modelled();
     }
 
-    /// The Definition section for the one space selected: its name, typed in.
+    /// Changes what is said of `space`; when that leaves nothing said, it is let go.
+    fn say_of_space(&mut self, space: &Space, change: impl FnOnce(&mut Room)) {
+        let rooms = &mut self.modeller.rooms;
+        let of = |r: &Room| r.level == space.level && inside(&space.outline, DVec2::from_array(r.at));
+        let mut room = rooms.iter().find(|r| of(r)).cloned().unwrap_or_else(|| Room { level: space.level.clone(), at: within(&space.outline).to_array(), name: String::new(), needs: AirNeeded::default() });
+        change(&mut room);
+        rooms.retain(|r| !of(r));
+        if !(room.name.is_empty() && room.needs.is_none()) {
+            rooms.push(room);
+        }
+        self.modeller.touched = true;
+    }
+
+    /// The air typed that the space selected needs, one way (cubic metres an hour): in use at
+    /// once; nothing typed: it is not said.
+    fn type_space_air(&mut self, way: AirWay, typed: String) {
+        let Some(k) = self.selected_space() else { return };
+        let hourly = crate::element_props::number(&typed).filter(|v| *v >= 0.0);
+        let before = self.spaces();
+        let Some(space) = before.get(k) else { return };
+        let mut needs = space.needs;
+        if hourly.is_some() || typed.trim().is_empty() {
+            match way {
+                AirWay::In => needs.supply = hourly,
+                AirWay::Out => needs.extract = hourly,
+            }
+        }
+        if needs != space.needs {
+            self.say_of_space(space, |room| room.needs = needs);
+            self.show_modelled();
+            // the model shown was made again: the space is selected in it as it was
+            self.select_space(k);
+        }
+        self.modeller.air_typing = Some((k, way, typed));
+    }
+
+    /// The Definition section for the one space selected: its name and the air it needs, typed in.
     fn space_properties(&self, p: crate::theme::Palette, l: openaec_ui::Language) -> Option<iced::Element<'static, crate::app::Message>> {
         if !self.annotates { return None; }
         let k = self.selected_space()?;
@@ -564,7 +624,17 @@ pub impl App {
             Some((of, typed)) if *of == k => typed.clone(),
             _ => space.name,
         };
-        Some(openaec_ui::design::widgets::text_row(p.look, l.text("Naam", "Name"), "", &shown, crate::app::Message::SpaceName, Some(crate::app::Message::SpaceNameDone)))
+        use crate::app::Message;
+        let mut rows = iced::widget::Column::new().spacing(4).push(openaec_ui::design::widgets::text_row(p.look, l.text("Naam", "Name"), "", &shown, Message::SpaceName, Some(Message::SpaceNameDone)));
+        let ways = [(AirWay::In, l.text("Toevoer nodig (m³/h)", "Supply air needed (m³/h)"), space.needs.supply), (AirWay::Out, l.text("Afvoer nodig (m³/h)", "Extract air needed (m³/h)"), space.needs.extract)];
+        for (way, label, said) in ways {
+            let shown = match &self.modeller.air_typing {
+                Some((of, typing, typed)) if (*of, *typing) == (k, way) => typed.clone(),
+                _ => said.map_or(String::new(), |v| v.to_string()),
+            };
+            rows = rows.push(openaec_ui::design::widgets::text_row(p.look, label, "", &shown, move |typed| Message::SpaceAir(way, typed), Some(Message::SpaceAirDone)));
+        }
+        Some(rows.into())
     }
 
     /// The name typed for the space selected: in use at once.

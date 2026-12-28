@@ -59,7 +59,7 @@ Lines of Rust in `crates/suite-read/src/loaders/` per format, tests included.
 | Revit (`.rvt`, `.rfa`) | 6,346 in 7 files | `revit-dll` | yes | Move what the app knows of Revit's drawings, tags, schedules, filters, phases, fonts, images and browser into the reader; the adapter only maps. |
 | Archicad (`.pln`, `.pla`) | 5,995 | none | | New repository; the whole reader moves. |
 | Allplan (`.ndw`) | 4,006 | none | | New repository; the whole reader moves. |
-| Coordination model (`.smc`) | 2,674 in 3 files | none | | New repository; the whole reader moves. |
+| Coordination model (`.smc`) | 3,292 in 5 files | none | | New repository; the whole reader moves. |
 | MicroStation (`.dgn`) | 613 (the adapter, its tests included) | `microstation-dll` | no `dgn-core` | Switched to the library (pull request #85). Left: the container (`cfb.rs`, `zlib.rs`) into a crate `dgn-core` of its own. |
 | Rhino (`.3dm`) | 1,600 | `rhino-dll` | yes | The adapter still decides and converts too much: move that into the reader. |
 | FreeCAD (`.FCStd`) | 1,088 in 2 files | none | | New repository. |

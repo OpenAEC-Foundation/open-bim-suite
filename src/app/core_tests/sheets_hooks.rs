@@ -36,6 +36,7 @@ pub mod tests {
             written: None,
             face: Default::default(),
             split: None,
+            outline: None,
         };
         model.project.sheets = vec![
             Sheet::new("A-1".into(), "Plans".into(), Some(SheetRect { min: [-1.189, 0.0], max: [0.0, 0.841] }), vec![viewport(Some(0))]),

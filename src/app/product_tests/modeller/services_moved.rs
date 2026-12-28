@@ -192,6 +192,83 @@ fn a_network_gets_insulation_in_one_step_and_says_so_apart_from_itself() {
 }
 
 #[test]
+fn a_duct_gets_a_lining_in_one_step_and_the_air_goes_faster_through_it() {
+    let (mut app, [a, b], _) = ducts();
+    let said = |app: &App, id: ElementId, key: &str| -> Option<String> {
+        app.model.as_ref()?.element_props(app.shown_modelled(id)?).into_iter().find(|(k, _)| k == key).map(|(_, value)| value)
+    };
+    let speed = |app: &App| app.modeller.flows[&a].speed.unwrap();
+    // (a duct of sheet: in one drawn solid there is no inside)
+    let sheet = suite_modeller::service_profile(bim_core::LinearKind::Duct, false, 0.3, 0.2, Some(0.001));
+    let walled = [a, b].map(|id| {
+        let mut e = app.modeller.model.get(id).unwrap().clone();
+        if let Shape::Linear(l) = &mut e.shape {
+            l.profile = sheet.clone();
+        }
+        e
+    });
+    app.modeller.model.edit_connected(walled.to_vec(), &[]).unwrap();
+    app.show_modelled();
+    app.keep_model_history();
+    let before = speed(&app);
+    app.select_modelled(a);
+    let _ = app.update(Message::SelectNetwork);
+    // (what goes round a run is no lining)
+    let _ = app.update(Message::LineRuns(Some("insulation.mineral-wool-30".into())));
+    assert!(app.modeller.model.get(a).unwrap().lining.is_none());
+    let _ = app.update(Message::LineRuns(Some("lining.mineral-wool-25".into())));
+    assert_eq!(app.modeller.refusal, None);
+    assert!([a, b].iter().all(|id| app.modeller.model.get(*id).unwrap().lined().is_some()));
+    assert_eq!(said(&app, a, "Lining").as_deref(), Some("mineral wool 25 mm"));
+    assert!(said(&app, a, "Insulation").is_none() && said(&app, a, "LiningVolume").is_some());
+    assert!(speed(&app) > before * 1.2, "{before} {}", speed(&app));
+    let _ = app.update(Message::Undo);
+    assert!([a, b].iter().all(|id| app.modeller.model.get(*id).unwrap().lining.is_none()), "one step");
+    assert_eq!(speed(&app), before);
+}
+
+#[test]
+fn a_run_is_laid_flexible_or_provisional_in_one_step_and_its_bend_goes_with_it() {
+    use bim_core::Laid;
+    let mut app = modelling();
+    let round = |app: &mut App, a: DVec3, b: DVec3| {
+        let shape = Shape::Linear(LinearDef { start: a, end: b, profile: ProfileDef::Circle { diameter: 0.2 }, roll: 0.0, role: LinearRole::Duct });
+        app.add_element_served("Duct", None, None, Some(Service::SupplyAir), shape).unwrap()
+    };
+    let said = |app: &App, id: ElementId, key: &str| -> Option<String> {
+        app.model.as_ref()?.element_props(app.shown_modelled(id)?).into_iter().find(|(k, _)| k == key).map(|(_, value)| value)
+    };
+    let (corner, end) = (DVec3::new(4.0, 0.0, 3.0), DVec3::new(6.0, 2.0, 3.0));
+    round(&mut app, DVec3::new(0.0, 0.0, 3.0), corner);
+    let hose = round(&mut app, corner, end);
+    app.keep_model_history();
+    let bends = |app: &App| joints(app, |k| matches!(k, ConnectionKind::Bend(_))).len();
+    assert_eq!(bends(&app), 1);
+    let straight = said(&app, hose, "Length").unwrap();
+    app.select_modelled(hose);
+    let _ = app.update(Message::LayRuns(Laid::Flexible));
+    assert_eq!((app.modeller.refusal, bends(&app), app.modeller.model.get(hose).unwrap().laid), (None, 0, Laid::Flexible));
+    assert_eq!((said(&app, hose, "Laid").as_deref(), said(&app, hose, "PredefinedType").as_deref()), (Some("flexible"), Some("FLEXIBLESEGMENT")));
+    let long = said(&app, hose, "Length").unwrap();
+    assert_ne!(long, straight, "it is as long as its curve");
+    assert_eq!(app.selected_modelled(), [hose]);
+    let _ = app.update(Message::Undo);
+    assert_eq!((bends(&app), app.modeller.model.get(hose).unwrap().laid), (1, Laid::Rigid), "one step");
+    let _ = app.update(Message::Redo);
+    assert_eq!((bends(&app), said(&app, hose, "Length")), (0, Some(long)));
+    // not worked out yet: a line; and then rigid, with its bend
+    let _ = app.update(Message::LayRuns(Laid::Provisional));
+    assert_eq!((bends(&app), said(&app, hose, "Laid").as_deref()), (0, Some("provisional")));
+    let _ = app.update(Message::LayRuns(Laid::Rigid));
+    assert_eq!((bends(&app), said(&app, hose, "Laid")), (1, None));
+    // a rectangular duct is no hose
+    let (mut app, [a, _], _) = ducts();
+    app.select_modelled(a);
+    let _ = app.update(Message::LayRuns(Laid::Flexible));
+    assert!(app.modeller.model.get(a).unwrap().laid.is_rigid());
+}
+
+#[test]
 fn a_run_cut_in_two_leaves_what_it_runs_on_into_where_it_is() {
     let (mut app, [a, b], grille) = ducts();
     let before = app.modeller.model.clone();

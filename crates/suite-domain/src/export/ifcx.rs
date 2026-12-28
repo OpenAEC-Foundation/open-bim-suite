@@ -106,14 +106,19 @@ fn shape_attributes(definition: &Value, file_name: &str) -> (Vec<(&'static str, 
     let bim_core::Shape::Planar(p) = element.shape_in_project(&bim_core::TileGrid::default()) else { return (attributes, None) };
     let plan = |v: glam::DVec2| json!([v.x, v.y]);
     let wall = matches!(p.form, PlanarForm::Wall { .. });
+    // what it is turned by out of its upright place: a point of the definition comes where the turn
+    // (a quaternion, x y z w) and then the shift bring it
+    let tilt = element.tilt.map(|t| json!({"turn": t.turn.to_array(), "shift": t.shift.to_array()}));
     if let PlanarForm::Wall { start, end, base, height } = &p.form {
-        attributes.push((WALL_DEFINITION, json!({"kind": "straight", "unit": "m", "frame": "project", "axis": {"start": plan(*start), "end": plan(*end)}, "base": base, "height": height, "thickness": p.total_thickness()})));
+        let arc = element.arc().and(element.bow);
+        let kind = if arc.is_some() { "arc" } else { "straight" };
+        attributes.push((WALL_DEFINITION, without_nulls(json!({"kind": kind, "unit": "m", "frame": "project", "axis": {"start": plan(*start), "end": plan(*end)}, "bulge": arc, "base": base, "height": height, "thickness": p.total_thickness(), "tilt": tilt}))));
     }
     if let PlanarForm::Slab { outline, holes, top, bulges, role, slope } = &p.form {
         let ring = |ring: &[glam::DVec2]| ring.iter().map(|p| plan(*p)).collect::<Vec<_>>();
         let holes: Vec<_> = holes.iter().map(|h| ring(h)).collect();
         let bulges = (!bulges.is_empty()).then_some(bulges);
-        attributes.push((SLAB_DEFINITION, without_nulls(json!({"role": role, "unit": "m", "frame": "project", "outline": ring(outline), "bulges": bulges, "holes": holes, "top": top, "thickness": p.total_thickness(), "slope": slope}))));
+        attributes.push((SLAB_DEFINITION, without_nulls(json!({"role": role, "unit": "m", "frame": "project", "outline": ring(outline), "bulges": bulges, "holes": holes, "top": top, "thickness": p.total_thickness(), "slope": slope, "tilt": tilt}))));
     }
     let Some(build_up) = p.build_up.as_ref().filter(|_| wall || matches!(p.form, PlanarForm::Slab { .. })) else { return (attributes, None) };
     let layers: Vec<Value> = build_up.layers.iter().map(|l| json!({"material": bim_library::ifcx::material_path(&l.material), "thicknessM": l.thickness, "cavity": l.cavity})).collect();
@@ -713,6 +718,9 @@ pub(super) fn graph(model: &Model, document: &Document, file_name: &str, stable:
     // where the modelled elements are written: their storey and their node
     let mut written: HashMap<u64, (Option<usize>, usize)> = HashMap::new();
     let mut opened = false;
+    // the modelled project itself, once something of it is asked for
+    let modelled_whole = std::cell::OnceCell::new();
+    let modelled_whole = || modelled_whole.get_or_init(|| super::ifc_modelled::read(model)).as_ref();
     let mut images = ifcx_surface::Images::default();
     let mut clouds: HashMap<&str, usize> = HashMap::new();
     for (li, layer) in model.layers.iter().enumerate() {
@@ -891,6 +899,38 @@ pub(super) fn graph(model: &Model, document: &Document, file_name: &str, stable:
                 data.push(node);
                 units.insert(a.mark.clone(), unit.into());
             }
+            // and a connection is the plates, bolts and welds it is made of, as in an IFC file
+            let whole = one.is_none() && curve.is_none() && class == "IfcElementAssembly" && attributes.contains_key(MODEL_ELEMENT);
+            let pieces = if whole { modelled_whole().map(|m| m.pieces_drawn(layer, id, first, count)).unwrap_or_default() } else { Vec::new() };
+            for (k, (piece, first, count)) in pieces.into_iter().enumerate() {
+                let (points, faces, colour, colours, _) = mesh_of(layer, &layer.indices[first as usize..(first + count) as usize]);
+                let rgba = colour.unwrap_or(rgba).map(tone);
+                let part = if stable { uuid(&format!("{file_name}/element/{id}/part/{k}")) } else { uuid(&format!("{path}/part/{k}")) };
+                let mut own = Map::new();
+                own.insert("bsi::ifc::class".into(), class_value(piece.class_name()));
+                own.insert("bsi::ifc::prop::Name".into(), piece.name.clone().into());
+                own.insert("bsi::ifc::prop::PredefinedType".into(), piece.kind.into());
+                own.insert("openaec::derived".into(), "part".into());
+                if let Some([diameter, length]) = piece.bolt_size() {
+                    own.insert("bsi::ifc::prop::NominalDiameter".into(), diameter.into());
+                    own.insert("bsi::ifc::prop::NominalLength".into(), length.into());
+                }
+                for (key, value) in piece.properties() {
+                    own.insert(format!("bsi::ifc::prop::{key}"), property_value(&key, &value));
+                }
+                if let Some((class, path)) = piece.material.as_deref().and_then(|key| materials.get(super::ifc::material_name(model, key).as_str())) {
+                    own.insert("bsi::ifc::material".into(), (*class).clone());
+                    own.insert(ASSIGNED_MATERIALS.into(), json!([path]));
+                }
+                own.insert("bsi::ifc::presentation::diffuseColor".into(), json!([rgba[0], rgba[1], rgba[2]]));
+                if share {
+                    shapes.keep(data.len(), lifted(points), faces, colours);
+                } else {
+                    own.insert("usd::usdgeom::mesh".into(), meshes.keep(lifted(points), faces, colours));
+                }
+                units.insert(format!("{} {}", piece.name, k + 1), part.clone().into());
+                data.push(json!({"path": part, "attributes": own}));
+            }
             if let Some(MeshData { form, points, indices, mut colours }) = curve {
                 if colours.windows(2).all(|w| w[0] == w[1]) {
                     colours.clear();
@@ -936,7 +976,7 @@ pub(super) fn graph(model: &Model, document: &Document, file_name: &str, stable:
     // the openings in them, each with what it is cut in and what stands in it: a node of its own,
     // or that of the opening element it is. (The files of a project in Git are laid over each
     // other, element by element: there a door of a design option would leave its hole behind)
-    let holes = if opened { super::ifc_modelled::read(model).map(|modelled| modelled.holes()) } else { None };
+    let holes = if opened { modelled_whole().map(|modelled| modelled.holes()) } else { None };
     let mut numbers: HashMap<u64, usize> = HashMap::new();
     for hole in holes.into_iter().flatten() {
         let path = |id: &u64| written.get(id).and_then(|(_, at)| data[*at]["path"].as_str()).map(str::to_string);
@@ -1279,6 +1319,8 @@ mod tests {
         document.add_dimension(&plan, [0.0, 0.0], [8.0, 0.0]);
         document.set_crop(&plan, Some(([-1.0, -1.0], [9.0, 6.0])));
         let section = document.add_section("Section A", [-1.0, 2.5], [9.0, 2.5], 20.0).unwrap();
+        // (a view that shows all there is keeps the frame it was cropped to)
+        assert!(document.set_crop(&section, Some(([0.0, 0.0], [4.0, 3.0]))) && document.crop_view(&section, false, None));
         let sheet = document.add_sheet("Plans");
         document.place_plan(&sheet, &plan);
         document.place_plan(&sheet, &section);
@@ -1306,6 +1348,7 @@ mod tests {
         assert_eq!((p.name.as_str(), again.level(&p.level).map(|l| l.name.as_str())), ("00", Some("00")));
         assert_eq!((p.dimensions.len(), p.crop), (1, Some(([-1.0, -1.0], [9.0, 6.0]))));
         let s = again.section(&section).expect("the section");
+        assert_eq!((s.crop, again.crop_region(&section)), (None, Some(([0.0, 0.0], [4.0, 3.0]))));
         assert_eq!((s.name.as_str(), s.from, s.to, s.depth), ("Section A", [-1.0, 2.5], [9.0, 2.5], 20.0));
         let sh = again.sheet(&sheet).expect("the sheet");
         assert_eq!((sh.title.as_str(), sh.views.len(), sh.views[1].at), ("A01 Plans", 2, [0.3, 0.2]));
@@ -2055,6 +2098,67 @@ mod tests {
             assert_eq!(nodes.len(), 1);
             assert_eq!(nodes[0]["attributes"][SLAB_DEFINITION], json!({"role": "roof", "unit": "m", "frame": "project", "outline": [[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0]], "bulges": [0.0, 0.25, 0.0, 0.0], "holes": [[[1.0, 1.0], [2.0, 1.0], [2.0, 2.0], [1.0, 2.0]]], "top": 3.0, "thickness": 0.2}));
             assert_eq!(elements(&open(&file.to_string())), vec![slab]);
+        }
+
+        #[test]
+        fn a_wall_along_an_arc_says_so_and_its_opening_stands_square_to_it() {
+            use bim_core::{OpeningKind, PointDef};
+            use glam::DVec3;
+            // half a circle of 4 m, over y below 0, a door in the middle of it
+            let mut host = wall(1, (0.0, 0.0), (8.0, 0.0), 3.0);
+            host.bow = Some(1.0);
+            let mut door = Element::in_project(&TileGrid::default(), "Door", None, Shape::Point(PointDef { at: DVec3::new(4.0, -4.0, 0.0), rotation: 0.0, size: DVec3::new(0.9, 0.05, 2.1), opening: Some(OpeningKind::Door), mirrored: false, role: Default::default() }));
+            door.id = ElementId(2);
+            let all = [("IfcWall", host), ("IfcDoor", door)];
+            let file = saved(&each_drawn(&all));
+            let definition = &nodes_with(&file, WALL_DEFINITION)[0]["attributes"][WALL_DEFINITION];
+            assert_eq!((&definition["kind"], &definition["bulge"]), (&json!("arc"), &json!(1.0)));
+            assert_eq!(definition["axis"], json!({"start": [0.0, 0.0], "end": [8.0, 0.0]}));
+            let node = &nodes_with(&file, OPENING)[0]["attributes"];
+            let place = node["usd::xformop"]["transform"][3].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect::<Vec<_>>();
+            assert!((place[0] - 3.55).abs() < 1e-5 && (place[1] + 4.1).abs() < 1e-5, "{place:?}");
+            let mut read = elements(&open(&file.to_string()));
+            read.sort_by_key(|e| e.id.0);
+            assert_eq!(read, all.into_iter().map(|(_, e)| e).collect::<Vec<_>>());
+        }
+
+        #[test]
+        fn the_openings_in_a_tilted_wall_and_a_sloping_floor_are_told_where_they_are() {
+            use bim_core::{OpeningKind, PointDef};
+            use glam::DVec3;
+            let point = |id: u64, name: &str, kind, at: DVec3, size: DVec3| {
+                let mut e = Element::in_project(&TileGrid::default(), name, None, Shape::Point(PointDef { at, rotation: 0.0, size, opening: Some(kind), mirrored: false, role: Default::default() }));
+                e.id = ElementId(id);
+                e
+            };
+            // a wall along x turned a quarter over about its foot, so that up is to y below zero
+            let tilt = bim_core::tilt::Tilt::default().turned(DVec3::ZERO, DVec3::X, std::f64::consts::FRAC_PI_2);
+            let mut host = wall(1, (0.0, 0.0), (5.0, 0.0), 3.0);
+            host.tilt = Some(tilt);
+            let mut window = point(2, "Window", OpeningKind::Window, DVec3::new(2.0, 0.0, 1.0), DVec3::new(1.0, 0.05, 1.2));
+            window.tilt = Some(tilt);
+            let file = saved(&each_drawn(&[("IfcWall", host), ("IfcWindow", window)]));
+            assert!(nodes_with(&file, WALL_DEFINITION)[0]["attributes"][WALL_DEFINITION]["tilt"]["turn"].is_array());
+            let node = &nodes_with(&file, OPENING)[0]["attributes"];
+            let row = |k: usize| node["usd::xformop"]["transform"][k].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect::<Vec<_>>();
+            // (its up is the way the wall was turned to; its corner on the right of the wall)
+            let corner = tilt.point(DVec3::new(1.5, -0.1, 1.0));
+            assert!(row(3).iter().zip(corner.to_array()).all(|(a, b)| (a - b).abs() < 1e-5), "{:?} {corner}", row(3));
+            assert!(row(2).iter().zip((tilt.turn * DVec3::Z).to_array()).all(|(a, b)| (a - b).abs() < 1e-5), "{:?}", row(2));
+
+            // a floor of 4 by 4 rising 1 in 1 from its edge along x, 0.2 thick; a hole of 1 by 1
+            let mut floor = wall(1, (0.0, 0.0), (5.0, 0.0), 3.0);
+            let outline = vec![DVec2::ZERO, DVec2::new(4.0, 0.0), DVec2::new(4.0, 4.0), DVec2::new(0.0, 4.0)];
+            let slope = Some(bim_core::Slope { edge: 0, angle: std::f64::consts::FRAC_PI_4 });
+            let form = PlanarForm::Slab { outline, holes: Vec::new(), top: 3.0, bulges: Vec::new(), role: bim_core::SlabRole::Roof, slope };
+            floor.shape = Shape::Planar(PlanarDef { form, thickness: 0.2, openings: Vec::new(), build_up: None });
+            let deep = 0.2 * std::f64::consts::SQRT_2;
+            let mut hole = point(2, "Hole", OpeningKind::Void, DVec3::new(2.0, 2.0, 4.5 - deep), DVec3::new(1.0, 1.0, 1.0 + deep));
+            hole.void = Some(bim_core::void::VoidForm { lying: true, ..Default::default() });
+            let file = saved(&each_drawn(&[("IfcRoof", floor), ("IfcOpeningElement", hole)]));
+            let node = &nodes_with(&file, OPENING)[0]["attributes"];
+            let size = ["Width", "Depth", "Height"].map(|key| node[format!("bsi::ifc::prop::{key}")].as_f64().unwrap());
+            assert!(size.iter().zip([1.0, 1.0 + deep, 1.0]).all(|(a, b)| (a - b).abs() < 1e-5), "{size:?}");
         }
 
         /// A model of these modelled elements, each a triangle of its own.

@@ -67,18 +67,31 @@ const LAMINAR: f64 = 2300.0;
 /// also just above the limit, which is on the safe side. None where the run has no size or
 /// nothing flows. Fittings and parts are not in it.
 pub fn friction(profile: &crate::ProfileDef, hourly: f64, fluid: Fluid, roughness: f64) -> Option<f64> {
-    let (area, across) = clear_section(profile)?;
+    let (area, across) = clear_section(profile, 0.0)?;
     friction_through(area, across, hourly, fluid, roughness)
 }
 
-/// The clear area of a run of `profile` (square metres) and its hydraulic diameter (metres); none
-/// where it has no size.
-fn clear_section(profile: &crate::ProfileDef) -> Option<(f64, f64)> {
-    let area = clear_area(profile);
-    let profile = profile.profile().ok()?;
-    let round = |ring: &[glam::DVec2]| (0..ring.len()).map(|k| ring[k].distance(ring[(k + 1) % ring.len()])).sum::<f64>();
-    let wet = profile.holes().iter().map(|h| round(h)).reduce(f64::max).unwrap_or_else(|| round(profile.outer()));
+/// The clear area of a run of `profile` with a lining so many metres thick in it (square metres),
+/// and its hydraulic diameter (metres); none where it has no size.
+fn clear_section(profile: &crate::ProfileDef, lining: f64) -> Option<(f64, f64)> {
+    let ring = clear_ring(profile, lining)?;
+    let area = ring_area(&ring);
+    let wet = (0..ring.len()).map(|k| ring[k].distance(ring[(k + 1) % ring.len()])).sum::<f64>();
     (area > 1e-9 && wet > 0.0).then(|| (area, 4.0 * area / wet))
+}
+
+/// What flows through a run of `profile` flows within this: inside the wall of a tube, else its
+/// outline, and within the lining where that has room.
+fn clear_ring(profile: &crate::ProfileDef, lining: f64) -> Option<Vec<glam::DVec2>> {
+    let profile = profile.profile().ok()?;
+    let ring = profile.holes().iter().max_by(|a, b| ring_area(a).total_cmp(&ring_area(b))).map_or_else(|| profile.outer().to_vec(), Clone::clone);
+    let (lo, hi) = ring.iter().fold((ring[0], ring[0]), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
+    let room = lining > 0.0 && !profile.holes().is_empty() && (hi - lo).min_element() > 2.0 * lining + crate::LINEAR_TOLERANCE;
+    Some(if room { join::grown(&ring, -lining) } else { ring })
+}
+
+fn ring_area(ring: &[glam::DVec2]) -> f64 {
+    (0..ring.len()).map(|k| ring[k].perp_dot(ring[(k + 1) % ring.len()])).sum::<f64>().abs() / 2.0
 }
 
 /// As [`friction`], through a clear `area` of hydraulic diameter `across`.
@@ -128,6 +141,8 @@ struct Run {
     line: LinearDef,
     kind: LinearKind,
     service: Option<Service>,
+    /// How thick its lining is (metres), 0 without one.
+    lining: f64,
 }
 
 impl Run {
@@ -135,8 +150,13 @@ impl Run {
         self.kind == kind && (self.service.is_none() || service.is_none() || self.service == service)
     }
 
+    /// Its clear area and hydraulic diameter (see [`clear_section`]).
+    fn clear(&self) -> Option<(f64, f64)> {
+        clear_section(&self.line.profile, self.lining)
+    }
+
     fn section(&self) -> f64 {
-        clear_area(&self.line.profile)
+        self.clear().map_or(0.0, |(area, _)| area)
     }
 }
 
@@ -165,9 +185,13 @@ struct Tree {
 /// The area what flows through a run of `profile` has (square metres): inside the wall of a tube,
 /// else its section; nothing where it has no size.
 pub fn clear_area(profile: &crate::ProfileDef) -> f64 {
-    let Ok(profile) = profile.profile() else { return 0.0 };
-    let within = |ring: &[glam::DVec2]| (0..ring.len()).map(|k| ring[k].perp_dot(ring[(k + 1) % ring.len()])).sum::<f64>().abs() / 2.0;
-    profile.holes().iter().map(|h| within(h)).reduce(f64::max).unwrap_or_else(|| profile.area())
+    clear_ring(profile, 0.0).map_or(0.0, |ring| ring_area(&ring))
+}
+
+/// As [`clear_area`], of run `e` with the lining it has; nothing where it is no run.
+pub fn clear_area_of(e: &Element) -> f64 {
+    let Shape::Linear(l) = &e.shape else { return 0.0 };
+    clear_ring(&l.profile, e.lined().map_or(0.0, |i| i.thickness)).map_or(0.0, |ring| ring_area(&ring))
 }
 
 impl Model {
@@ -201,7 +225,7 @@ impl Model {
             .iter()
             .filter_map(|e| {
                 let kind = e.linear_kind().filter(|k| matches!(k, LinearKind::Duct | LinearKind::Pipe))?;
-                Some(Run { id: e.id, line: member(e)?, kind, service: e.service })
+                Some(Run { id: e.id, line: member(e)?, kind, service: e.service, lining: e.lined().map_or(0.0, |i| i.thickness) })
             })
             .collect();
         let place: BTreeMap<ElementId, usize> = runs.iter().enumerate().map(|(k, r)| (r.id, k)).collect();

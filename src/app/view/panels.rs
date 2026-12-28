@@ -337,6 +337,9 @@ pub impl App {
                         .push(prop(l.text("Model verplaatst (m)", "Model moved (m)"), format!("{:.3}", entry.placed.moved)))
                         .push(prop(l.text("Model gedraaid (°)", "Model turned (°)"), format!("{:.3}", entry.placed.turned)))
                         .push(prop(l.text("Nulpunt in model (m)", "Zero point in model (m)"), format!("{:.3}", entry.placed.zero)));
+                    if let Some(report) = self.placement_section(look, l, self.picked_model) {
+                        content = content.push(report);
+                    }
                 }
                 content = content.push(rule::horizontal(1));
             }
@@ -820,6 +823,7 @@ pub(crate) fn info_label(key: &str, l: Language) -> &str {
     }
     match key {
         "IFC schema" => "IFC-schema",
+        "IFC length unit (metres)" => "IFC-lengte-eenheid (meter)",
         "IFC world origin (metres)" => "IFC-wereldnulpunt (meter)",
         "IFC space/zone elements" => "IFC-ruimten en zones",
         "IFC hidden space/zone elements" => "IFC-ruimten en zones, verborgen",
@@ -890,6 +894,11 @@ pub(crate) fn property_label(key: &str, l: Language) -> String {
         "Service type" => "Soort systeem",
         "Insulation" => "Isolatie",
         "InsulationVolume" => "Isolatievolume",
+        "Lining" => "Binnenbekleding",
+        "LiningVolume" => "Volume binnenbekleding",
+        "FireStop" => "Brandwerende afdichting",
+        "FireStopVolume" => "Volume brandwerende afdichting",
+        "Laid" => "Uitvoering",
         "System type" => "Systeemtype",
         "Flow" => "Volumestroom",
         "Speed" => "Snelheid",
@@ -900,6 +909,10 @@ pub(crate) fn property_label(key: &str, l: Language) -> String {
         "To throttle" => "Af te regelen",
         "Without figures" => "Zonder gegevens",
         "Supply air" => "Toevoerlucht",
+        "Supply air needed" => "Toevoer nodig",
+        "Supply air short" => "Toevoer te kort",
+        "Extract air needed" => "Afvoer nodig",
+        "Extract air short" => "Afvoer te kort",
         "Extract air" => "Afvoerlucht",
         "Air balance" => "Luchtbalans",
         "Air by area" => "Lucht per oppervlak",

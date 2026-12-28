@@ -64,6 +64,11 @@ impl Studio {
                 .enabled(self.product() == Product::Modeller && !self.app.modeller.model.is_empty() && host_io::may_export())
                 .detail(l.text("Schrijft de gemodelleerde elementen als exacte solids voor CAD: ronde kolommen en gebogen randen als echte cilinders en bogen", "Writes the modelled elements as exact solids for CAD: round columns and bowed edges as true cylinders and arcs"))
                 .dialog(),
+            Command::new("file.export-analysis", l.text("Rekenmodel exporteren…", "Export the analysis model…"), go(Message::ExportAnalysis))
+                .icon(small("file.save-as"), large("file.save-as"))
+                .enabled(self.product() == Product::Modeller && !self.app.modeller.model.is_empty())
+                .detail(l.text("Schrijft de assen van de balken, kolommen en schuine staven met hun knopen, scharnieren en opleggingen als sam-json; er zitten geen belastingen in", "Writes the axes of the beams, columns and sloping members with their nodes, hinges and supports as sam-json; there are no loads in it"))
+                .dialog(),
             Command::new("file.export-ifc4x3", l.text("Exporteren als IFC 4x3…", "Export IFC 4x3…"), go(Message::SaveIfcDialog(crate::export::IfcSchema::Ifc4x3)))
                 .icon(small("file.save-as"), large("file.save-as"))
                 .enabled(loaded && host_io::may_export())

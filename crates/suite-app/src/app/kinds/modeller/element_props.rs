@@ -22,6 +22,17 @@ pub enum FactChange {
     Ask(String, bool),
 }
 
+/// How the one that stops goes into the one that runs through, in a join of planar elements.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JoinInto {
+    /// It stops at the face.
+    Face,
+    /// It is let in by a depth.
+    Depth,
+    /// Its core goes on to the core of the other.
+    Core,
+}
+
 /// A value of a modelled element typed in the right pane.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ElementField {
@@ -79,6 +90,12 @@ pub enum ElementField {
     VoidDraft,
     VoidAngle,
     VoidClearance,
+    /// Of the fire stop in a sleeve or an opening: how deep it is from each face (mm; empty: as
+    /// deep as the hole), and how long it holds, as text.
+    StopDepth,
+    StopRating,
+    /// How far the axis of a wall rises over the line between its ends (mm); empty: straight.
+    Bow,
     /// Where the middle of an opening element is: along its wall, from the wall's start, or in the
     /// project of one through a floor (metres).
     VoidAlong,
@@ -184,6 +201,13 @@ pub enum ElementField {
     Bevel,
     /// The gap a join keeps between two walls (0: they touch).
     JoinGap,
+    /// How deep the one that stops goes into the other, and which layer of the first (0) and of the
+    /// second (1) are the cores that meet (counted from 1).
+    Rebate,
+    CoreLayer(usize),
+    /// The sizes of the profile along the edge of a join.
+    EdgeWidth,
+    EdgeHeight,
     /// How a slab rises from its eave (degrees), and which edge of its outline the eave is
     /// (counted from 1).
     Slope,

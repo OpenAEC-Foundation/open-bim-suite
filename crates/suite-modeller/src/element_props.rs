@@ -30,6 +30,8 @@ mod reinforcing;
 pub use reinforcing::ElementRebarExt;
 mod joining;
 pub use joining::ElementJoinExt;
+mod line_edge;
+pub use line_edge::{core_layer, JoinEdgeExt};
 mod rows;
 pub use rows::ElementRowsExt;
 
@@ -334,6 +336,10 @@ pub fn value(shape: &Shape, field: ElementField) -> Option<f64> {
         (Shape::System(s), F::GridUp(i)) => s.grid.as_ref()?.up.get(i).copied(),
         (Shape::Connection(c), F::Bevel) => c.line.bevel,
         (Shape::Connection(c), F::JoinGap) => Some(c.line.gap.unwrap_or(0.0)),
+        (Shape::Connection(c), F::Rebate) => c.line.rebate,
+        (Shape::Connection(c), F::CoreLayer(i)) => c.line.core.and_then(|core| core.get(i).map(|k| f64::from(*k) + 1.0)),
+        (Shape::Connection(ConnectionDef { edge: Some(bim_core::EdgePiece { profile: ProfileDef::Rectangle { width, .. }, .. }), .. }), F::EdgeWidth) => Some(*width),
+        (Shape::Connection(ConnectionDef { edge: Some(bim_core::EdgePiece { profile: ProfileDef::Rectangle { height, .. }, .. }), .. }), F::EdgeHeight) => Some(*height),
         (Shape::Connection(ConnectionDef { kind: ConnectionKind::Bend(e), .. }), F::BendFactor) => Some(e.radius),
         (Shape::Connection(ConnectionDef { kind: ConnectionKind::Tee(e), .. }), F::FittingLength) => Some(e.length),
         (Shape::Connection(ConnectionDef { kind: ConnectionKind::Transition(e), .. }), F::FittingLength) => Some(e.length),
@@ -526,7 +532,11 @@ pub fn with_value(shape: &Shape, field: ElementField, v: f64) -> Option<Shape> {
         (Shape::System(s), F::GridAlong(i)) => set(s.grid.as_mut()?.along.get_mut(i)?),
         (Shape::System(s), F::GridUp(i)) => set(s.grid.as_mut()?.up.get_mut(i)?),
         (Shape::Connection(c), F::Bevel) if v > 0.0 => c.line.bevel = Some(v),
-        (Shape::Connection(c), F::JoinGap) if v >= 0.0 => c.line.gap = (v > 0.0).then_some(v),
+        (Shape::Connection(c), F::JoinGap) if v >= 0.0 => c.line.set_gap((v > 0.0).then_some(v)),
+        (Shape::Connection(c), F::Rebate) if v > 0.0 => c.line.rebate = Some(v),
+        (Shape::Connection(c), F::CoreLayer(i)) if (1.0..=255.0).contains(&v) && v.fract() == 0.0 => *c.line.core.as_mut()?.get_mut(i)? = v as u8 - 1,
+        (Shape::Connection(ConnectionDef { edge: Some(bim_core::EdgePiece { profile: ProfileDef::Rectangle { width, .. }, .. }), .. }), F::EdgeWidth) => set(width),
+        (Shape::Connection(ConnectionDef { edge: Some(bim_core::EdgePiece { profile: ProfileDef::Rectangle { height, .. }, .. }), .. }), F::EdgeHeight) => set(height),
         (Shape::Connection(ConnectionDef { kind: ConnectionKind::Bend(e), .. }), F::BendFactor) => set(&mut e.radius),
         (Shape::Connection(ConnectionDef { kind: ConnectionKind::Tee(e), .. }), F::FittingLength) => set(&mut e.length),
         (Shape::Connection(ConnectionDef { kind: ConnectionKind::Transition(e), .. }), F::FittingLength) => set(&mut e.length),
@@ -639,7 +649,7 @@ pub impl App {
         if let ElementField::FactName(k) | ElementField::FactValue(k) = field {
             return e.facts.get(k).map_or(String::new(), |(name, value)| if matches!(field, ElementField::FactName(_)) { name.clone() } else { value.clone() });
         }
-        if let Some(text) = self.void_field_text(e, field).or_else(|| crate::recesses::field_text(e, field)) {
+        if let Some(text) = self.void_field_text(e, field).or_else(|| self.stop_field_text(e, field)).or_else(|| self.bow_field_text(e, field)).or_else(|| crate::recesses::field_text(e, field)) {
             return text;
         }
         if let (ElementField::Joint(p), Shape::Connection(ConnectionDef { kind: ConnectionKind::Joint(j), .. })) = (field, &e.shape) {
@@ -852,6 +862,10 @@ pub impl App {
             if let Some(changed) = number(&typed).and_then(|v| crate::recesses::with_field(&e, field, v / 1000.0)).filter(|c| *c != e) {
                 self.change_element(changed);
             }
+        } else if matches!(field, ElementField::StopDepth | ElementField::StopRating) {
+            self.type_stop_field(&e, field, &typed);
+        } else if field == ElementField::Bow {
+            self.type_bow(&e, &typed);
         } else if crate::voids::is_void_field(field) {
             self.type_void_field(&e, field, &typed);
         } else if crate::pile_props::is_pile_field(field) {

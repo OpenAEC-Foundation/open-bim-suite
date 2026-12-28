@@ -938,6 +938,7 @@ pub impl App {
             Some((first, second.into_iter().map(|mut o| { o.along -= d; o }).collect::<Vec<_>>()))
         };
         let (mut first, mut second) = (shape.clone(), shape.clone());
+        let mut bows = [e.bow; 2];
         match (&mut first, &mut second) {
             (Shape::Linear(a), Shape::Linear(b)) => {
                 let (_, part) = along(a.start, a.end)?;
@@ -946,8 +947,15 @@ pub impl App {
             }
             (Shape::Planar(a), Shape::Planar(b)) => {
                 let (PlanarForm::Wall { start, end, base, .. }, PlanarForm::Wall { start: from, .. }) = (&mut a.form, &mut b.form) else { return None };
-                let (d, part) = along(start.extend(*base), end.extend(*base))?;
-                let cut = *start + (*end - *start) * part;
+                let (mut d, part) = along(start.extend(*base), end.extend(*base))?;
+                let mut cut = *start + (*end - *start) * part;
+                // along an arc: over that place of the line between its ends, in two arcs
+                if let Some(arc) = e.arc() {
+                    let origin = grid.origin(e.tile).truncate();
+                    d = arc.over_chord(cut - origin)?;
+                    cut = arc.at(d).0 + origin;
+                    bows = [d, arc.length() - d].map(|long| Some(arc.bulge_of(long / arc.length())));
+                }
                 (a.openings, b.openings) = parted(&a.openings, d)?;
                 (*end, *from) = (cut, cut);
             }
@@ -979,6 +987,7 @@ pub impl App {
         made.name = self.modeller.model.free_name(base, number);
         made.source = None;
         made.reinforcement_areas.clear();
+        [kept.bow, made.bow] = bows;
         let result = match line_cut {
             Some(cut) => self.modeller.model.part_in_two(id, cut, cut, &made.name).and_then(|new| {
                 let Some(mut upper) = self.modeller.model.get(new).filter(|_| level.is_some()).cloned() else { return Ok(new) };

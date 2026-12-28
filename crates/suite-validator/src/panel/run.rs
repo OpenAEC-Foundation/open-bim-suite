@@ -169,18 +169,16 @@ pub fn has_solids(kept: &KeptRun) -> bool {
 fn prints(items: &[Item], models: &[(String, std::ops::Range<usize>)]) -> Vec<u64> {
     use std::hash::{Hash, Hasher};
     let names: Vec<(&str, usize)> = models.iter().enumerate().map(|(k, (name, _))| (name.as_str(), models[..k].iter().filter(|m| m.0 == *name).count())).collect();
-    items
-        .iter()
-        .map(|item| {
-            let mut print = std::collections::hash_map::DefaultHasher::new();
-            names.get(item.model).hash(&mut print);
-            item.part.hash(&mut print);
-            for p in item.solid.triangles.iter().flatten() {
-                p.to_array().map(f32::to_bits).hash(&mut print);
-            }
-            print.finish()
-        })
-        .collect()
+    let print_of = |item: &Item| {
+        let mut print = std::collections::hash_map::DefaultHasher::new();
+        names.get(item.model).hash(&mut print);
+        item.part.hash(&mut print);
+        for p in item.solid.triangles.iter().flatten() {
+            p.to_array().map(f32::to_bits).hash(&mut print);
+        }
+        print.finish()
+    };
+    crate::parallel::stretches(items, 500, |some| some.iter().map(print_of).collect::<Vec<u64>>()).concat()
 }
 
 /// The most triangles kept between runs (36 bytes each): of a larger project they are made again
@@ -268,39 +266,46 @@ pub(crate) fn shortage_words(short: crate::memory::Shortage, l: Language) -> Str
 /// The elements of the model that have a mesh, each as one solid; none of the models at the
 /// places `left`.
 fn solid_items(model: &Model, models: &[(String, std::ops::Range<usize>)], left: &[usize]) -> Vec<Item> {
-    let mut items: Vec<Item> = Vec::new();
-    let mut place: HashMap<u64, usize> = HashMap::new();
+    // every piece of an element, and the model and layer it is in
+    let mut pieces: Vec<(usize, usize, (u64, u32, u32))> = Vec::new();
     for (l, layer) in model.layers.iter().enumerate().filter(|(_, layer)| !layer.points) {
         let which = models.iter().position(|(_, range)| range.contains(&l));
         if which.is_some_and(|k| left.contains(&k)) {
             continue;
         }
-        let which = which.unwrap_or(0);
+        pieces.extend(layer.elements.iter().map(|&element| (which.unwrap_or(0), l, element)));
+    }
+    let item_of = |&(which, l, (id, first, count)): &(usize, usize, (u64, u32, u32))| -> Option<Item> {
+        let layer = &model.layers[l];
         let point = |i: u32| {
             let k = i as usize * 3;
             layer.positions.get(k..k + 3).map(|p| Vec3::new(p[0], p[1], p[2]))
         };
-        for &(id, first, count) in &layer.elements {
-            let indices = layer.indices.get(first as usize..(first + count) as usize).unwrap_or(&[]);
-            let triangles = indices.chunks_exact(3).filter_map(|t| Some([point(t[0])?, point(t[1])?, point(t[2])?])).collect();
-            let Some(solid) = Solid::new(triangles) else { continue };
-            // an element drawn in several layers is one element: its parts join
-            match place.get(&id).map(|&k| &mut items[k]) {
-                Some(item) => {
-                    if item.layers().all(|of| of != l) {
-                        item.also.push(l);
-                    }
-                    item.solid.min = item.solid.min.min(solid.min);
-                    item.solid.max = item.solid.max.max(solid.max);
-                    Arc::make_mut(&mut item.solid.triangles).extend(solid.triangles.iter().copied());
+        let indices = layer.indices.get(first as usize..(first + count) as usize).unwrap_or(&[]);
+        let triangles = indices.chunks_exact(3).filter_map(|t| Some([point(t[0])?, point(t[1])?, point(t[2])?])).collect();
+        let solid = Solid::new(triangles)?;
+        let props = model.props.get(&id).map(|p| &**p).unwrap_or("");
+        let class = field(props, "IfcType").unwrap_or_default().into_owned();
+        let part = field(props, "Model").unwrap_or_default().trim().to_string();
+        Some(Item { id, model: which, part, layer: l, also: Vec::new(), class, solid })
+    };
+    let made = crate::parallel::stretches(&pieces, 500, |some| some.iter().filter_map(item_of).collect::<Vec<Item>>());
+    let mut items: Vec<Item> = Vec::with_capacity(made.iter().map(Vec::len).sum());
+    let mut place: HashMap<u64, usize> = HashMap::with_capacity(items.capacity());
+    for piece in made.into_iter().flatten() {
+        // an element drawn in several layers is one element: its parts join
+        match place.get(&piece.id).map(|&k| &mut items[k]) {
+            Some(item) => {
+                if item.layers().all(|of| of != piece.layer) {
+                    item.also.push(piece.layer);
                 }
-                None => {
-                    let props = model.props.get(&id).map(|p| &**p).unwrap_or("");
-                    let class = field(props, "IfcType").unwrap_or_default().into_owned();
-                    let part = field(props, "Model").unwrap_or_default().trim().to_string();
-                    place.insert(id, items.len());
-                    items.push(Item { id, model: which, part, layer: l, also: Vec::new(), class, solid });
-                }
+                item.solid.min = item.solid.min.min(piece.solid.min);
+                item.solid.max = item.solid.max.max(piece.solid.max);
+                Arc::make_mut(&mut item.solid.triangles).extend(piece.solid.triangles.iter().copied());
+            }
+            None => {
+                place.insert(piece.id, items.len());
+                items.push(piece);
             }
         }
     }
@@ -332,6 +337,9 @@ fn run_tests(model: &Model, models: &[(String, std::ops::Range<usize>)], left: &
     let levels = &model.project.levels;
     let mut rows: Vec<ClashRow> = Vec::new();
     let mut seen = std::collections::HashSet::new();
+    // the elements a test takes are chosen by their names and properties, on several threads
+    let all: Vec<usize> = (0..items.len()).collect();
+    let of_them = |some: &[usize], takes: &(dyn Fn(&usize) -> bool + Sync)| -> Vec<usize> { crate::parallel::stretches(some, 2000, |some| some.iter().copied().filter(|k| takes(k)).collect::<Vec<_>>()).concat() };
     // more than one model: files, or models within a file
     let several = models.len() > 1 || items.first().is_some_and(|first| items.iter().any(|i| !one_model(i, first)));
     for rule in rules.iter().filter(|r| r.on) {
@@ -349,7 +357,7 @@ fn run_tests(model: &Model, models: &[(String, std::ops::Range<usize>)], left: &
             };
             // a side that takes what an earlier test found: the elements of its clashes
             let found: Option<std::collections::HashSet<u64>> = (!s.found_by.trim().is_empty()).then(|| rows.iter().filter(|r| r.rule.trim().eq_ignore_ascii_case(s.found_by.trim())).flat_map(|r| [r.a, r.b]).collect());
-            (0..items.len()).filter(|&k| (models.is_empty() || takes(&items[k])) && found.as_ref().is_none_or(|f| f.contains(&items[k].id))).collect()
+            of_them(&all, &|&k| (models.is_empty() || takes(&items[k])) && found.as_ref().is_none_or(|f| f.contains(&items[k].id)))
         };
         // the test's scope: its storeys and its property, on both sides
         let storey = |item: &Item| -> &str {
@@ -381,7 +389,7 @@ fn run_tests(model: &Model, models: &[(String, std::ops::Range<usize>)], left: &
             !excepted(item) && (rule.storeys.trim().is_empty() || rule.takes_storey(storey(item)))
                 && (rule.property.is_empty() || model.props.get(&item.id).and_then(|p| prop_value(p, &rule.property)).is_some_and(|v| crate::collab::rules::matches(&rule.value, &v)))
         };
-        let (a, b): (Vec<usize>, Vec<usize>) = (side(&rule.a).into_iter().filter(in_scope).collect(), side(&rule.b).into_iter().filter(in_scope).collect());
+        let (a, b) = (of_them(&side(&rule.a), &in_scope), of_them(&side(&rule.b), &in_scope));
         let solids = |side: &[usize]| side.iter().map(|&k| items[k].solid.clone()).collect::<Vec<_>>();
         if rule.kind == ClashKind::Measure {
             // each element of the first side that measures less or more than the bounds say
@@ -523,6 +531,10 @@ fn run_tests(model: &Model, models: &[(String, std::ops::Range<usize>)], left: &
             let lower = |k: usize| items[k].class.to_ascii_lowercase();
             let open = |k: usize| ["ifcspace", "ifcopening", "ifcwindow", "ifcvirtual", "ifccurtainwall", "ifcrailing"].iter().any(|c| lower(k).starts_with(c));
             let rooms: Vec<usize> = (0..items.len()).filter(|&k| lower(k) == "ifcspace").collect();
+            // what can stand in a line, to look at only what is around
+            let things: Vec<usize> = b.iter().copied().filter(|&k| !open(k)).collect();
+            let stand = solids(&things);
+            let index = clash::BoxIndex::new(&stand);
             for &t in &a {
                 if cancel.load(Ordering::Relaxed) {
                     break;
@@ -540,6 +552,9 @@ fn run_tests(model: &Model, models: &[(String, std::ops::Range<usize>)], left: &
                     None => (centre - Vec3::splat(reach), centre + Vec3::splat(reach), centre.z - 2.2),
                 };
                 let eye = floor + 1.6;
+                // (every place lies within reach of the middle; in the order of the second side)
+                let mut around = index.near(&stand, target, reach, 0);
+                around.sort_unstable();
                 let (mut places, mut hidden) = (0usize, 0usize);
                 let mut by: HashMap<usize, usize> = HashMap::new();
                 const GRID: usize = 6;
@@ -554,7 +569,7 @@ fn run_tests(model: &Model, models: &[(String, std::ops::Range<usize>)], left: &
                         places += 1;
                         // up to just before it: it does not hide itself
                         let to = centre + (from - centre) / far * 0.1;
-                        if let Some(&k) = b.iter().find(|&&k| k != t && !open(k) && clash::segment_hits(&items[k].solid, from, to)) {
+                        if let Some(k) = around.iter().map(|&k| things[k]).find(|&k| k != t && clash::segment_hits(&items[k].solid, from, to)) {
                             hidden += 1;
                             *by.entry(k).or_default() += 1;
                         }

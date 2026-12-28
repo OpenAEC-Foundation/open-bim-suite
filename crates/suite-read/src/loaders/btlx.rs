@@ -7,8 +7,9 @@
 //! draws of it, when it has one (`Shape`, an `IndexedFaceSet` in the part's own coordinates), else
 //! its blank. The blank spans `Length` along the part's x, `Height` along y and `Width` along z,
 //! from its reference point, in millimetres. Of the processings the square cuts at its ends
-//! (`JackRafterCut` at 90 and 90 degrees) shorten the blank; all others are among the properties
-//! of the part by name, and counted in the project information as not cut out.
+//! (`JackRafterCut` at 90 and 90 degrees) shorten the blank, and what `cuts` knows is taken out of
+//! it; all others are among the properties of the part by name, and counted in the project
+//! information as not cut out.
 //!
 //! The layers are named after the assembly, element, storey or group a part belongs to and then
 //! its kind, so that they lie in groups. A part without a place is laid beside the others.
@@ -19,6 +20,8 @@ use glam::{DMat3, DVec3};
 use roxmltree::{Document, Node};
 use std::collections::BTreeMap;
 
+mod cuts;
+
 /// The colour of a part the file gives none: spruce.
 const WOOD: [u8; 3] = [214, 178, 128];
 const MM: f64 = 0.001;
@@ -26,6 +29,9 @@ const MM: f64 = 0.001;
 const MAX_PLACED: usize = 1_000_000;
 /// The layers after which the kinds of the parts no longer get one of their own.
 const MAX_LAYERS: usize = 500;
+/// How many processings are taken out of one part, and of all parts together.
+const MAX_CUTS: usize = 400;
+const MAX_ALL_CUTS: usize = 100_000;
 
 pub struct BtlxLoader;
 
@@ -100,10 +106,25 @@ fn shape(part: Node, size: DVec3) -> Option<Body> {
     (within && !body.is_empty()).then_some(body)
 }
 
-/// What the square cuts at its ends leave of the length of a part, and the processings that are
-/// not cut out of it, by name.
-fn processings(part: Node, length: f64) -> ([f64; 2], BTreeMap<String, usize>) {
-    let (mut kept, mut left) = ([0.0, length], BTreeMap::new());
+/// Processings by name.
+type Counted = BTreeMap<String, usize>;
+
+fn count(counted: &mut Counted, name: &str) { *counted.entry(name.to_string()).or_default() += 1; }
+
+/// A part as its processings leave it.
+struct Machined {
+    body: Body,
+    /// What the square cuts at its ends leave of its length.
+    kept: [f64; 2],
+    cut: Counted,
+    /// What is not cut out of it.
+    left: Counted,
+}
+
+/// The part of `size` (its length, height and width) with its processings, at most `room` of
+/// them taken out of its blank.
+fn machined(part: Node, size: DVec3, room: usize) -> Machined {
+    let (mut kept, mut cut, mut left, mut others) = ([0.0, size.x], Counted::new(), Counted::new(), Vec::new());
     for p in child(part, "Processings").into_iter().flat_map(|list| list.children()).filter(|n| n.is_element()) {
         let name = p.tag_name().name();
         let done = p.attribute("Process") != Some("no");
@@ -113,17 +134,33 @@ fn processings(part: Node, length: f64) -> ([f64; 2], BTreeMap<String, usize>) {
         if name == "JackRafterCut" && done && square("Angle") && square("Inclination") && (1..=4).contains(&side) {
             let at = value(p, "StartX").unwrap_or(0.0);
             match child(p, "Orientation").and_then(|o| o.text()).map(str::trim) {
-                Some("start") if at < kept[1] => { kept[0] = f64::max(kept[0], at); continue }
-                Some("end") if at > kept[0] => { kept[1] = f64::min(kept[1], at); continue }
+                Some("start") if at < kept[1] => { kept[0] = f64::max(kept[0], at); count(&mut cut, name); continue }
+                Some("end") if at > kept[0] => { kept[1] = f64::min(kept[1], at); count(&mut cut, name); continue }
                 _ => {}
             }
         }
-        *left.entry(name.to_string()).or_insert(0) += 1;
+        if done && others.len() < room.min(MAX_CUTS) { others.push(p) } else { count(&mut left, name) }
     }
-    (kept, left)
+    let whole = cuts::Blank { size: size * MM, kept: kept.map(|x| x * MM) };
+    let (mut tools, mut names) = (Vec::new(), Vec::new());
+    for p in others {
+        let name = p.tag_name().name();
+        match cuts::cut(p, &whole) {
+            Some(cuts::Cut::Out(tool)) => { tools.push(tool); names.push(name) }
+            Some(cuts::Cut::Nothing) => count(&mut cut, name),
+            None => count(&mut left, name),
+        }
+    }
+    let carved = if tools.is_empty() { None } else { cuts::carved(&whole, &tools) };
+    for (k, name) in names.into_iter().enumerate() {
+        let gone = carved.as_ref().is_some_and(|(_, failed)| !failed.contains(&k));
+        count(if gone { &mut cut } else { &mut left }, name);
+    }
+    let body = carved.map_or_else(|| blank(kept[0], kept[1], size.y, size.z), |(body, _)| body);
+    Machined { body, kept, cut, left }
 }
 
-fn list(counted: &BTreeMap<String, usize>) -> String {
+fn list(counted: &Counted) -> String {
     counted.iter().map(|(name, count)| format!("{name}: {count}")).collect::<Vec<_>>().join(", ")
 }
 
@@ -136,18 +173,19 @@ fn read(text: &str) -> Result<Loaded, String> {
     }
     let mut layers: BTreeMap<String, Layer> = BTreeMap::new();
     let (mut parts, mut placed, mut without_size, mut without_place, mut drawn) = (0usize, 0usize, 0usize, 0usize, 0usize);
-    let mut left: BTreeMap<String, usize> = BTreeMap::new();
+    let (mut cut, mut left, mut room) = (Counted::new(), Counted::new(), MAX_ALL_CUTS);
     let mut origin = None;
     let mut beside = 0.0;
     for part in root.descendants().filter(|n| n.is_element() && n.tag_name().name() == "Part") {
         parts += 1;
         let size = [number(part, "Length"), number(part, "Height"), number(part, "Width")].map(|v| v.filter(|v| *v > 0.0));
         let [Some(length), Some(height), Some(width)] = size else { without_size += 1; continue };
-        let (kept, open) = processings(part, length);
-        let (body, own) = match shape(part, DVec3::new(length, height, width)) {
-            Some(body) => (body, true),
-            None => (blank(kept[0], kept[1], height, width), false),
-        };
+        let size = DVec3::new(length, height, width);
+        let own = shape(part, size);
+        // a shape of its own has its processings already
+        let made = machined(part, size, if own.is_some() { 0 } else { room });
+        let (kept, open) = (made.kept, made.left);
+        let (body, own) = own.map_or((made.body, false), |body| (body, true));
         drawn += usize::from(own);
         let mut places: Vec<Place> = child(part, "Transformations").into_iter().flat_map(|list| list.children())
             .filter(|n| n.is_element() && n.tag_name().name() == "Transformation").filter_map(|t| place(child(t, "Position")?)).collect();
@@ -156,7 +194,12 @@ fn read(text: &str) -> Result<Loaded, String> {
             places.push(Place { at: DVec3::new(0.0, beside, 0.0), axes: DMat3::IDENTITY });
             beside += height + 100.0;
         }
-        if !own { for (name, count) in &open { *left.entry(name.clone()).or_default() += count; } }
+        if !own {
+            room -= room.min(made.cut.values().sum());
+            for (all, of_part) in [(&mut cut, &made.cut), (&mut left, &open)] {
+                for (name, count) in of_part { *all.entry(name.clone()).or_default() += count; }
+            }
+        }
         let said = |name: &str| part.attribute(name).map(str::trim).filter(|v| !v.is_empty());
         // what it belongs to, and what kind of part it is
         let group = ["AssemblyNumber", "ElementNumber", "Storey", "Group", "Package"].iter().find_map(|name| said(name));
@@ -174,7 +217,10 @@ fn read(text: &str) -> Result<Loaded, String> {
         for a in part.attributes().filter(|a| !a.value().trim().is_empty()) { props.insert(a.name().into(), a.value().trim().into()); }
         if let Some(comment) = child(part, "Comment").and_then(|c| c.text()).map(str::trim).filter(|c| !c.is_empty()) { props.insert("Comment".into(), comment.into()); }
         if kept != [0.0, length] && !own { props.insert("Length after its end cuts".into(), format!("{}", kept[1] - kept[0]).into()); }
-        if !open.is_empty() { props.insert(if own { "Processings" } else { "Processings not cut out" }.into(), list(&open).into()); }
+        let mut all = open.clone();
+        for (name, count) in &made.cut { *all.entry(name.clone()).or_default() += count; }
+        let named = if own { vec![("Processings", &all)] } else { vec![("Processings cut out", &made.cut), ("Processings not cut out", &open)] };
+        for (title, named) in named.into_iter().filter(|(_, named)| !named.is_empty()) { props.insert(title.into(), list(named).into()); }
         let props = serde_json::Value::Object(props).to_string();
         let layer = layers.entry(name.clone()).or_insert_with(|| Layer { name, color: color.map(|v| f32::from(v) / 255.0), colors: Some(Vec::new()), ..Layer::default() });
         for place in places {
@@ -211,6 +257,7 @@ fn read(text: &str) -> Result<Loaded, String> {
     if drawn > 0 { say("Parts with a shape of their own", drawn.to_string()); }
     if without_place > 0 { say("Parts without a place, laid beside each other", without_place.to_string()); }
     if without_size > 0 { say("Parts without a size, not shown", without_size.to_string()); }
+    say("Processings cut out", list(&cut));
     say("Processings not cut out", list(&left));
     if let Some(origin) = origin.filter(|o| *o != DVec3::ZERO) { say("Origin (mm)", format!("{}, {}, {}", origin.x, origin.y, origin.z)); }
     Ok(Loaded { structural: Vec::new(), origin: None, layers: layers.into_values().collect(), views: Vec::new(), project })
@@ -234,7 +281,8 @@ mod tests {
         <Processings>
           <JackRafterCut Process="yes" ReferencePlaneID="2"><Orientation>end</Orientation><StartX>2400.000</StartX><StartY>0</StartY><StartDepth>0</StartDepth><Angle>90</Angle><Inclination>90</Inclination></JackRafterCut>
           <JackRafterCut Process="yes" ReferencePlaneID="2"><Orientation>start</Orientation><StartX>0</StartX><Angle>45</Angle><Inclination>90</Inclination></JackRafterCut>
-          <Drilling Process="yes" ReferencePlaneID="1"><StartX>100</StartX><StartY>20</StartY><Diameter>16</Diameter></Drilling>
+          <Drilling Process="yes" ReferencePlaneID="1"><StartX>1000</StartX><StartY>20</StartY><Diameter>16</Diameter></Drilling>
+          <Tenon Process="yes" ReferencePlaneID="1"/>
         </Processings>
       </Part>
       <Part SingleMemberNumber="2" Designation="Panel" Count="1" Length="1000" Height="1000" Width="100">
@@ -272,16 +320,20 @@ mod tests {
         // each box is closed and looks out
         let at = |k: u32| glam::Vec3::from_slice(&studs.positions[3 * k as usize..]);
         let volume: f32 = studs.indices.chunks_exact(3).map(|t| at(t[0]).dot(at(t[1]).cross(at(t[2]))) / 6.0).sum();
-        assert!((volume - 2.0 * 0.14 * 0.045 * 2.4).abs() < 1e-5, "{volume}");
+        // (less the corner of the oblique cut and a hole of the depth it has when none is said)
+        let hole = bim_core::profile::Profile::circle(0.016).unwrap().area() as f32 * 0.05;
+        assert!((volume - 2.0 * (0.14 * 0.045 * 2.4 - 0.14 * 0.14 / 2.0 * 0.045 - hole)).abs() < 1e-6, "{volume}");
         let read = read(FILE).unwrap();
         let props: serde_json::Value = serde_json::from_str(&read.layers[2].props[0].1).unwrap();
-        assert_eq!((props["Name"].as_str(), props["TimberGrade"].as_str(), props["Processings not cut out"].as_str()), (Some("Stud"), Some("C24"), Some("Drilling: 1, JackRafterCut: 1")));
+        assert_eq!((props["Name"].as_str(), props["TimberGrade"].as_str(), props["Processings not cut out"].as_str()), (Some("Stud"), Some("C24"), Some("Tenon: 1")));
+        assert_eq!(props["Processings cut out"].as_str(), Some("Drilling: 1, JackRafterCut: 2"));
         // the panel as the file draws it, in its colour
         let (low, high) = size(&model.layers[0], 0);
         assert!(close(low, [0.0, 2.0, 0.0]) && close(high, [0.5, 3.0, 0.1]), "{low:?} {high:?}");
         assert_eq!(model.layers[0].colors.as_ref().unwrap()[0], [10, 20, 30, 255]);
         let info = |key: &str| model.project.info.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str());
-        assert_eq!((info("BTLx version"), info("Project Name"), info("Processings not cut out")), (Some("2.0.0"), Some("Shed"), Some("Drilling: 1, JackRafterCut: 1")));
+        assert_eq!((info("BTLx version"), info("Project Name"), info("Processings not cut out")), (Some("2.0.0"), Some("Shed"), Some("Tenon: 1")));
+        assert_eq!(info("Processings cut out"), Some("Drilling: 1, JackRafterCut: 2"));
         assert_eq!(info("Parts without a place, laid beside each other"), Some("1"));
     }
 

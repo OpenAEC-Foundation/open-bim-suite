@@ -5,10 +5,13 @@
 use crate::drawing::{Cut, Fill, Segment};
 use crate::model::Model;
 use crate::surface_pattern::{PatternGrid, SurfacePattern};
+use bim_library::hatch::Spots;
 use bim_library::{DrawingStandard, HatchKind, HatchPattern};
 
 /// A face takes about this many hatch lines at most; a larger one gets a coarser hatch.
 const MOST_LINES: f64 = 20_000.0;
+/// And about this many filled areas.
+const MOST_AREAS: f64 = 5_000.0;
 /// Insulation's zigzag, which wants the layer's own direction, is drawn in a free outline as
 /// crossed lines this far apart (metres), at 60° and 120°.
 const INSULATION_SPACING: f64 = 0.06;
@@ -92,6 +95,7 @@ pub fn hatch_as(cut: &mut Cut, model: &Model, standard: DrawingStandard, scale: 
         };
         fill.look = Some(pattern.look());
         (fill.rows, fill.apart) = rows(&fill.loops, &pattern, scale);
+        fill.spots = areas(&fill.loops, &pattern);
         patterns.push((fill.layer, pattern));
     }
     // elements of one category and one material that meet are of one piece: joined walls
@@ -233,6 +237,9 @@ pub struct Pattern {
     /// Filled in the line colour, without lines.
     pub solid: bool,
     pub grids: Vec<Grid>,
+    /// What it repeats beside its lines: filled areas and dots, sized in the model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spots: Option<Box<Spots>>,
     /// The grids are sized on paper (a drafting pattern), so they grow with the drawing's scale;
     /// else in the model.
     pub on_paper: bool,
@@ -284,9 +291,14 @@ impl FacePattern {
 /// standard. None where it names none, and at a level of detail that is an outline alone.
 pub fn face_pattern(library: &bim_library::Library, m: &bim_library::Material) -> Option<FacePattern> {
     let own = library.material_hatch(&m.key).filter(|_| library.hatches_cuts())?;
-    let (rows, _) = own.face_hatch()?.rows();
-    let line = rows.first()?.colour;
-    let grids = rows.into_iter().map(|row| PatternGrid { angle: row.angle, origin: row.origin, shift: row.shift, offset: row.offset, dashes: row.dashes }).collect();
+    let Pattern { line, grids, .. } = match own.face_lines {
+        Some(lines) => lines.into(),
+        None => own.face_hatch()?.into(),
+    };
+    if grids.is_empty() {
+        return None;
+    }
+    let grids = grids.into_iter().map(|g| PatternGrid { angle: g.angle, origin: g.origin, shift: g.shift, offset: g.offset, dashes: g.dashes }).collect();
     Some(FacePattern { pattern: SurfacePattern { line, grids }, from: own.from })
 }
 
@@ -297,20 +309,30 @@ pub fn part_materials(library: &bim_library::Library) -> Vec<PartMaterial> {
 }
 
 /// The hatch of a cut through material `m` of `library` under the library's chosen hatch
-/// standard, where that gives it a hatch of the catalogue: with the scale it is drawn from and
-/// what a smaller drawing shows (the hatch's colour, else the material's; or the paper).
+/// standard, where that gives it one: lines of its own, a hatch of the catalogue or the standard's
+/// pattern for its kind, with the scale it is drawn from and what a smaller drawing shows (the
+/// hatch's colour, else the material's; or the paper).
 pub fn cut_pattern(library: &bim_library::Library, m: &bim_library::Material) -> Option<Pattern> {
     // at a level of detail of 200 what is cut is an outline alone: the paper, without lines
     if !library.hatches_cuts() {
-        return Some(Pattern { fill: None, line: [0; 3], solid: false, grids: Vec::new(), on_paper: false, from: 0.0, below: None });
+        return Some(Pattern::default());
     }
     let own = library.material_hatch(&m.key)?;
-    let hatch = own.cut_hatch()?;
+    let hatch: Pattern = match own.cut_hatch() {
+        Some(hatch) => hatch.into(),
+        None => library.hatch_standard()?.pattern(m)?.into(),
+    };
     let below = match own.below {
         bim_library::Below::Fill => Some(hatch.fill.unwrap_or(m.colour)),
         bim_library::Below::Nothing => None,
     };
-    Some(Pattern { from: own.from, below, ..Pattern::from(hatch) })
+    Some(Pattern { from: own.from, below, ..hatch })
+}
+
+/// The pattern a cut has by the kind of its material where no material of `library` says more: that
+/// of the chosen hatch standard, NEN 47 where it names none.
+pub fn by_kind(library: &bim_library::Library) -> DrawingStandard {
+    library.hatch_standard().and_then(|s| s.drawing).unwrap_or_default()
 }
 
 /// The hatch of a cut face: of its part's material where the face is of a part of an element
@@ -324,14 +346,11 @@ pub fn fill_pattern(model: &Model, fill: &Fill, standard: DrawingStandard) -> Pa
 }
 
 /// A hatch of the hatch catalogue as a drawing draws it: its lines as rows over its colour, in
-/// the model at the scale the catalogue is drawn for. Its filled areas and dots are not drawn;
-/// a hatch of those alone is its colour.
+/// the model at the scale the catalogue is drawn for, with its filled areas and its dots.
 impl From<&bim_library::Hatch> for Pattern {
     fn from(hatch: &bim_library::Hatch) -> Self {
-        let (rows, _) = hatch.rows();
-        let line = rows.first().map_or([0, 0, 0], |row| row.colour);
-        let grids = rows.into_iter().map(|row| Grid { angle: row.angle, origin: row.origin, shift: row.shift, offset: row.offset, dashes: row.dashes }).collect();
-        Pattern { fill: hatch.fill, line, solid: false, grids, on_paper: false, from: 0.0, below: None }
+        let grids = hatch.rows().0.into_iter().map(|row| Grid { angle: row.angle, origin: row.origin, shift: row.shift, offset: row.offset, dashes: row.dashes }).collect();
+        Pattern { fill: hatch.fill, line: hatch.ink(), grids, spots: hatch.spots().map(Box::new), ..Pattern::default() }
     }
 }
 
@@ -357,7 +376,7 @@ impl From<HatchPattern> for Pattern {
         } else {
             vec![grid(p.angle, p.spacing)]
         };
-        Pattern { fill: Some(p.fill), line: p.line, solid: false, grids, on_paper: false, from: 0.0, below: None }
+        Pattern { fill: Some(p.fill), line: p.line, grids, ..Pattern::default() }
     }
 }
 
@@ -421,10 +440,14 @@ impl Look {
         if let Some((grids, on_paper)) = &self.pattern {
             pattern.solid = grids.is_empty();
             pattern.grids = grids.clone();
+            pattern.spots = None;
             pattern.on_paper = *on_paper;
         }
         if let Some(color) = self.color {
             pattern.line = color;
+            for area in pattern.spots.iter_mut().flat_map(|s| &mut s.areas) {
+                area.1 = color;
+            }
         }
         if let Some(behind) = self.behind {
             pattern.fill = Some(behind);
@@ -432,6 +455,7 @@ impl Look {
         if self.no_pattern {
             pattern.solid = false;
             pattern.grids.clear();
+            pattern.spots = None;
         }
         if self.no_behind {
             pattern.fill = None;
@@ -452,7 +476,7 @@ impl Pattern {
         if self.from <= 0.0 || scale <= self.from + 1e-9 {
             return self;
         }
-        Pattern { fill: self.below, solid: false, grids: Vec::new(), ..self }
+        Pattern { fill: self.below, solid: false, grids: Vec::new(), spots: None, ..self }
     }
 
     /// The colours a face takes: behind its lines, and its lines.
@@ -473,8 +497,12 @@ impl Pattern {
 
 /// The lines of `pattern` inside `loops` on a drawing at 1 : `scale`, each with its row, and how
 /// far apart its rows came to be: a face that would take more than [`MOST_LINES`] lines gets a
-/// coarser hatch, twice as wide each time, until it fits.
+/// coarser hatch, twice as wide each time, until it fits. The dots of a pattern without lines are
+/// rows too, each dot of its tile one ([`dots`]).
 pub fn rows(loops: &[Vec<[f32; 2]>], pattern: &Pattern, scale: f64) -> (Vec<(i32, Segment)>, f32) {
+    if let Some(spots) = pattern.spots.as_ref().filter(|s| !pattern.solid && pattern.grids.is_empty() && !s.dots.is_empty()) {
+        return dots(loops, spots);
+    }
     if pattern.apart(scale) <= 0.0 {
         return (Vec::new(), 0.0);
     }
@@ -497,6 +525,88 @@ pub fn rows(loops: &[Vec<[f32; 2]>], pattern: &Pattern, scale: f64) -> (Vec<(i32
     }
     let out = pattern.grids.iter().filter(|g| g.offset != 0.0).flat_map(|g| grid_lines(loops, g, unit * coarse)).collect();
     (out, (pattern.apart(scale) * coarse) as f32)
+}
+
+/// The tiles of `spots`, by how many steps they are from the first, that may reach the box from
+/// `lo` to `hi`.
+fn tiles(spots: &Spots, lo: [f64; 2], hi: [f64; 2]) -> impl Iterator<Item = [f64; 2]> + Clone {
+    let [a, b] = spots.steps;
+    let whole = a[0] * b[1] - a[1] * b[0];
+    // a point as steps along the one and the other
+    let steps = |p: [f64; 2]| [(p[0] * b[1] - p[1] * b[0]) / whole, (a[0] * p[1] - a[1] * p[0]) / whole];
+    let corners = [lo, [hi[0], lo[1]], hi, [lo[0], hi[1]]].map(steps);
+    let reach = |k: usize| {
+        let (from, to) = corners.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(from, to), c| (from.min(c[k]), to.max(c[k])));
+        from.floor() as i64 - 1..=to.ceil() as i64
+    };
+    let across = reach(0);
+    reach(1).flat_map(move |j| across.clone().map(move |i| [i as f64 * a[0] + j as f64 * b[0], i as f64 * a[1] + j as f64 * b[1]]))
+}
+
+/// The corners of what `loops` are within, and its surface.
+fn bounds<P: Copy + Into<f64>>(loops: &[Vec<[P; 2]>]) -> Option<([f64; 2], [f64; 2])> {
+    let (lo, hi) = loops.iter().flatten().fold(([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]), |(lo, hi), p| {
+        let p = p.map(Into::into);
+        ([lo[0].min(p[0]), lo[1].min(p[1])], [hi[0].max(p[0]), hi[1].max(p[1])])
+    });
+    (lo[0] < hi[0] && lo[1] < hi[1]).then_some((lo, hi))
+}
+
+/// The dots of `spots` inside `loops`, each a dash as long as the dot is wide, with its place on
+/// the tile as its row, and how far apart they are on average. A face that would take more than
+/// [`MOST_LINES`] keeps every n-th dot of the tile.
+fn dots(loops: &[Vec<[f32; 2]>], spots: &Spots) -> (Vec<(i32, Segment)>, f32) {
+    let Some((lo, hi)) = bounds(loops) else { return (Vec::new(), 0.0) };
+    let each = spots.tile() / spots.dots.len() as f64;
+    let every = ((hi[0] - lo[0]) * (hi[1] - lo[1]) / each / MOST_LINES).ceil().max(1.0) as usize;
+    let half = spots.width / 2.0;
+    let tiles = tiles(spots, lo, hi);
+    let mut out = Vec::new();
+    for (k, dot) in spots.dots.iter().enumerate().step_by(every) {
+        for tile in tiles.clone() {
+            let p = [dot[0] + tile[0], dot[1] + tile[1]];
+            // (whole or not at all: no dot lies over the edge)
+            let within = p[0] - half >= lo[0] && p[0] + half <= hi[0] && p[1] >= lo[1] && p[1] <= hi[1];
+            let ends = [[(p[0] - half) as f32, p[1] as f32], [(p[0] + half) as f32, p[1] as f32]];
+            if within && ends.iter().all(|end| bim_core::predicates::in_loops(loops, *end)) {
+                out.push(((k / every) as i32, ends));
+            }
+        }
+    }
+    (out, (each * every as f64).sqrt() as f32)
+}
+
+/// The filled areas of `pattern` inside `loops`, each in its colour: an outline and its holes. A
+/// face that would take more than [`MOST_AREAS`] gets them larger, twice each time.
+pub fn areas(loops: &[Vec<[f32; 2]>], pattern: &Pattern) -> Vec<([u8; 3], Vec<Vec<[f32; 2]>>)> {
+    let Some(spots) = pattern.spots.as_ref().filter(|s| !pattern.solid && !s.areas.is_empty()) else { return Vec::new() };
+    let Some((lo, hi)) = bounds(loops) else { return Vec::new() };
+    let mut unit = 1.0;
+    while (hi[0] - lo[0]) * (hi[1] - lo[1]) / (spots.tile() * unit * unit) * spots.areas.len() as f64 > MOST_AREAS {
+        unit *= 2.0;
+    }
+    let larger = Spots { steps: spots.steps.map(|s| s.map(|v| v * unit)), ..Spots::default() };
+    let face: Vec<Vec<[f64; 2]>> = loops.iter().map(|l| l.iter().map(|p| p.map(f64::from)).collect()).collect();
+    let sides: Vec<[[f64; 2]; 2]> = face.iter().flat_map(|l| (0..l.len()).map(move |k| [l[k], l[(k + 1) % l.len()]])).collect();
+    let mut out = Vec::new();
+    for tile in tiles(&larger, lo, hi) {
+        for (points, colour) in &spots.areas {
+            let area: Vec<[f64; 2]> = points.iter().map(|p| [p[0] * unit + tile[0], p[1] * unit + tile[1]]).collect();
+            let Some((from, to)) = bounds(std::slice::from_ref(&area)) else { continue };
+            if (0..2).any(|k| to[k] <= lo[k] || from[k] >= hi[k]) {
+                continue;
+            }
+            // where no side of the face comes near, it is in the face whole or not at all
+            let near = sides.iter().any(|[a, b]| (0..2).all(|k| a[k].min(b[k]) <= to[k] && a[k].max(b[k]) >= from[k]));
+            let shapes = match near {
+                true => bim_core::silhouette::shared(&face, std::slice::from_ref(&area)),
+                false if bim_core::predicates::in_loops(&face, area[0]) => vec![vec![area]],
+                false => continue,
+            };
+            out.extend(shapes.into_iter().map(|shape| (*colour, shape.into_iter().map(|l| l.into_iter().map(|p| p.map(|v| v as f32)).collect()).collect())));
+        }
+    }
+    out
 }
 
 /// The lines of one grid, its sizes times `unit`, inside `loops` by the even-odd rule. Rows count
@@ -570,7 +680,7 @@ mod tests {
     /// view's list first.
     #[test]
     fn a_look_changes_only_what_it_gives() {
-        let brick = Pattern { fill: Some([200, 100, 50]), line: [0; 3], solid: false, from: 0.0, below: None, grids: vec![Grid { angle: 0.785, offset: 0.003, ..Grid::default() }], on_paper: true };
+        let brick = Pattern { fill: Some([200, 100, 50]), line: [0; 3], solid: false, from: 0.0, below: None, grids: vec![Grid { angle: 0.785, offset: 0.003, ..Grid::default() }], on_paper: true, spots: None };
         let grey = Look { pattern: Some((Vec::new(), true)), color: Some([192; 3]), ..Look::default() };
         let solid = grey.apply(brick.clone());
         assert!(solid.solid && solid.grids.is_empty());
@@ -773,6 +883,60 @@ mod tests {
         let (lo, hi) = cut[0].iter().fold(([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]), |(lo, hi), p| ([lo[0].min(p[0]), lo[1].min(p[1])], [hi[0].max(p[0]), hi[1].max(p[1])]));
         assert_eq!((lo, hi), ([1.0, 0.0], [3.0, 1.0]));
         assert!(fill.cropped(Some(([5.0, 5.0], [6.0, 6.0]))).is_empty(), "nothing of it is in the crop");
+    }
+
+    /// The surface of filled shapes, without their holes.
+    fn surface(shapes: &[([u8; 3], Vec<Vec<[f32; 2]>>)]) -> f64 {
+        shapes.iter().map(|(_, loops)| crate::caps::filled_area(&loops.iter().map(|l| l.iter().map(|p| p.map(f64::from)).collect()).collect::<Vec<_>>())).sum()
+    }
+
+    #[test]
+    fn the_filled_areas_and_the_dots_of_a_hatch_are_drawn_inside_the_face() {
+        let of = |key: &str| Pattern::from(bim_library::hatch::hatch(key).unwrap());
+        let square = |lo: f32, hi: f32| vec![[lo, lo], [hi, lo], [hi, hi], [lo, hi]];
+        // of lead half of every tile is black: half of a ring of 4 by 4 with a hole of 2 by 2
+        let ring = [square(0.013, 4.013), square(1.013, 3.013)];
+        let lead = areas(&ring, &of("nen47-20"));
+        assert!((surface(&lead) - 6.0).abs() < 0.15, "{}", surface(&lead));
+        assert!(lead.iter().all(|(colour, loops)| *colour == [0; 3] && loops.iter().flatten().all(|p| p.iter().all(|v| (0.0129..=4.0131).contains(v)))));
+        let in_hole = |p: &[f32; 2]| p.iter().all(|v| (1.0131..=3.0129).contains(v));
+        assert!(!lead.iter().flat_map(|(_, l)| l.iter().flatten()).any(in_hole));
+        // sand has its 531 dots in every tile, none in the hole, thinned out by their own row
+        let sand = of("nen47-26");
+        let (dots, apart) = rows(&ring, &sand, 50.0);
+        let expected = 12.0 / (1.875 * 1.875) * 531.0;
+        assert!((dots.len() as f64 - expected).abs() < expected * 0.1, "{} of {expected}", dots.len());
+        assert!(!dots.iter().any(|(_, [a, b])| in_hole(a) || in_hole(b)) && (0.05..0.12).contains(&apart), "{apart}");
+        assert!(areas(&ring, &sand).is_empty());
+        let fill = Fill { rows: dots, apart, ..Fill::default() };
+        let half = fill.lines(apart, 2.0 * apart).count();
+        assert!((half as f64 / fill.rows.len() as f64 - 0.5).abs() < 0.05, "{half}");
+        // a large face has no more than it can take
+        let (many, _) = rows(&[square(0.0, 200.0)], &sand, 50.0);
+        assert!(many.len() as f64 <= MOST_LINES * 1.1 && many.len() as f64 > MOST_LINES * 0.5, "{}", many.len());
+        assert!(areas(&[square(0.0, 200.0)], &of("nen47-20")).len() as f64 <= MOST_AREAS * 1.2);
+        // a smaller drawing than they are drawn from has neither, nor has a look without a pattern
+        let from = Pattern { from: 50.0, ..of("nen47-28") };
+        assert!(from.clone().at(100.0).spots.is_none() && from.clone().at(50.0).spots.is_some());
+        assert!(Look { no_pattern: true, ..Look::default() }.apply(from.clone()).spots.is_none());
+        assert!(Look { color: Some([9; 3]), ..Look::default() }.apply(from).spots.is_some_and(|s| s.areas.iter().all(|a| a.1 == [9; 3])));
+    }
+
+    #[test]
+    fn a_chosen_standard_of_another_country_and_an_offices_own_lines_hatch_a_cut() {
+        let mut library = bim_library::Library::starter();
+        let timber = library.material("timber").unwrap().clone();
+        assert_eq!(by_kind(&library), DrawingStandard::Nen47);
+        assert!(library.choose_hatch_standard("iso128"));
+        assert_eq!(by_kind(&library), DrawingStandard::Iso128);
+        let iso = cut_pattern(&library, &timber).unwrap();
+        assert_eq!((iso.fill, iso.grids.clone()), { let p = Pattern::from(HatchKind::Timber.pattern(DrawingStandard::Iso128)); (p.fill, p.grids) });
+        // the office's own lines come before it, for a cut and for a face seen
+        let lines = HatchPattern { fill: [1, 2, 3], line: [4, 5, 6], angle: 30.0, spacing: 0.08, pair: 0.0, crossed: true, zigzag: false };
+        library.set_material_hatch("timber", "iso128", Some(bim_library::MaterialHatch { lines: Some(lines), face_lines: Some(lines), from: 20.0, ..Default::default() })).unwrap();
+        let own = cut_pattern(&library, &timber).unwrap();
+        assert_eq!((own.fill, own.line, own.grids.len(), own.from, own.below), (Some([1, 2, 3]), [4, 5, 6], 2, 20.0, Some([1, 2, 3])));
+        assert!(face_pattern(&library, &timber).is_some_and(|f| f.pattern.grids.len() == 2 && f.pattern.line == [4, 5, 6] && !f.drawn_at(50.0)));
     }
 
     #[test]

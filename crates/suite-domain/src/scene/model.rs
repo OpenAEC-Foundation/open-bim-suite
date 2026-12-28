@@ -889,6 +889,9 @@ pub struct Sheet {
     /// The colour of each line of its title block that has one of its own: as many as `lines`,
     /// or none.
     pub line_colors: Vec<Option<[u8; 3]>>,
+    /// How wide each of those lines is on the paper (metres) that has a width of its own: as many
+    /// as `lines`, or none.
+    pub line_widths: Vec<Option<f32>>,
 }
 
 /// A label on a point of the model (see [`ProjectData::dots`]).
@@ -914,7 +917,12 @@ pub struct SheetImage {
 impl Sheet {
     pub fn new(number: String, name: String, paper: Option<SheetRect>, viewports: Vec<SheetViewport>) -> Self {
         let title = Self::title_of(&number, &name);
-        Self { number, name, title, paper, viewports, lines: Vec::new(), texts: Vec::new(), tables: Vec::new(), images: Vec::new(), fills: Vec::new(), line_colors: Vec::new() }
+        Self { number, name, title, paper, viewports, lines: Vec::new(), texts: Vec::new(), tables: Vec::new(), images: Vec::new(), fills: Vec::new(), line_colors: Vec::new(), line_widths: Vec::new() }
+    }
+
+    /// How wide line `k` of its title block is on the paper (metres), when it has a width of its own.
+    pub fn line_width(&self, k: usize) -> Option<f32> {
+        if self.line_widths.len() == self.lines.len() { self.line_widths[k] } else { None }
     }
 
     fn title_of(number: &str, name: &str) -> String {
@@ -1100,6 +1108,8 @@ pub struct SheetViewport {
     pub face: crate::typeface::Face,
     /// Its crop split in pieces, when the view's is: parts left out and the pieces moved together.
     pub split: Option<CropSplit>,
+    /// The outline it shows its view within (sheet metres), when that is no box.
+    pub outline: Option<Vec<[f32; 2]>>,
 }
 
 /// A crop split in pieces along one of the drawing's axes (0: across, 1: up): per piece the part

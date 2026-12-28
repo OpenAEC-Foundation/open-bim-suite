@@ -1,7 +1,7 @@
 [package]
 name = "open-3d-viewer"
 # OpenAEC calendar versioning: year.ISO week.patch (as openaec-ui and Open Pointcloud Studio)
-version = "2026.52.1"
+version = "2026.53.1"
 description = "Open BIM Suite: 3D model viewer for AEC files, desktop and web (iced + wgpu)"
 authors = ["Open BIM Suite Contributors"]
 license = "LGPL-3.0-or-later"
@@ -346,6 +346,10 @@ opt-level = 2
 [profile.dev.package.bim-validator-core]
 opt-level = 2
 
+# The clash tests compare millions of triangles while the user waits.
+[profile.dev.package.suite-validator]
+opt-level = 2
+
 # The tests ask for the right answer and not for a quick window: our own crates with less
 # optimisation, which is where most of the time of a build for the tests went.
 [profile.test.package.bim-core]
@@ -376,6 +380,9 @@ opt-level = 1
 opt-level = 1
 
 [profile.test.package.bim-validator-core]
+opt-level = 1
+
+[profile.test.package.suite-validator]
 opt-level = 1
 
 [dev-dependencies]

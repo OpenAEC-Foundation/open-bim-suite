@@ -77,6 +77,11 @@ fn with_field(e: &Element, field: ElementField, v: f64, floor: f64, grid: &bim_c
     Some(changed)
 }
 
+/// Whether `e` is a slab an opening can go down through: level or sloping, of one plane.
+fn takes_voids(e: &Element) -> bool {
+    matches!(&e.shape, Shape::Planar(bim_core::PlanarDef { form: PlanarForm::Slab { .. }, .. })) && e.tilt.is_none() && (is_level_slab(e) || e.surface.is_none())
+}
+
 #[easy_ext::ext(VoidsExt)]
 pub impl App {
     /// How high the level of `e` lies; 0 for one on no level.
@@ -113,6 +118,10 @@ pub impl App {
                 Shape::System(s) => (s.start, s.end),
                 _ => return None,
             };
+            // (along an arc there is no one line it goes along)
+            if w.arc().is_some() {
+                return None;
+            }
             Some((start, (end - start).try_normalize()?))
         })
     }
@@ -172,6 +181,7 @@ pub impl App {
             VoidMessage::WideLeft(left) => self.change_void(|form| form.left = left),
             VoidMessage::LetGo => self.change_void(|form| form.around = None),
             VoidMessage::Shaft(on) => self.make_shaft(on),
+            VoidMessage::Stop(material) => self.set_stop(material),
         }
     }
 
@@ -241,7 +251,7 @@ pub impl App {
             // one beside another keeps this much between them
             let free = |at: DVec2, along: DVec2, width: f64| taken.iter().all(|p| (p.at.truncate() - at).dot(along).abs() >= (p.size.x + width) / 2.0 + 0.1);
             let form = VoidForm { round, ..Default::default() };
-            if is_level_slab(host) {
+            if takes_voids(host) {
                 let size = usual(true, round);
                 let Shape::Planar(bim_core::PlanarDef { form: PlanarForm::Slab { outline, holes, bulges, .. }, .. }) = host.shape_in_project(&grid) else { return Ok(()) };
                 let ring = bim_core::element::bowed(&outline, &bulges);
@@ -254,7 +264,7 @@ pub impl App {
                     Shape::System(s) => (s.start, s.end, s.height),
                     _ => return Ok(()),
                 };
-                let length = start.distance(end);
+                let length = host.arc().map_or(start.distance(end), |arc| arc.length());
                 let run = (end - start).try_normalize().ok_or(Refusal::ZeroLength)?;
                 let size = size.min(DVec2::new((length - 2.0 * crate::openings::JAMB).max(0.0), (height - 2.0 * crate::openings::JAMB).max(0.0)));
                 let size = if round { DVec2::splat(size.min_element()) } else { size };
@@ -264,7 +274,13 @@ pub impl App {
                 let along = (0..=(reach.max(0.0) / 0.1) as i32)
                     .flat_map(|k| [k, -k])
                     .map(|k| length / 2.0 + f64::from(k) * 0.1)
-                    .find(|a| free(start + run * *a, run, size.x))
+                    .find(|a| match host.arc() {
+                        Some(arc) => {
+                            let (at, way) = arc.at(*a);
+                            free(at + grid.origin(host.tile).truncate(), way, size.x)
+                        }
+                        None => free(start + run * *a, run, size.x),
+                    })
                     .ok_or(Refusal::NotTouching)?;
                 made.push(self.void_in(host.id, along, ((height - size.y) / 2.0 * 100.0).round() / 100.0, size.x, size.y, form)?);
             }
@@ -282,7 +298,7 @@ pub impl App {
     /// An opening down through level slab `slab`, its middle at `at`, its width and its length.
     fn void_through(&mut self, slab: ElementId, at: DVec2, size: DVec2, form: VoidForm) -> Result<ElementId, Refusal> {
         let grid = self.modeller.model.grid;
-        let host = self.modeller.model.get(slab).filter(|e| is_level_slab(e)).ok_or(Refusal::NotTouching)?;
+        let host = self.modeller.model.get(slab).filter(|e| takes_voids(e)).ok_or(Refusal::NotTouching)?;
         let Shape::Planar(p) = host.shape_in_project(&grid) else { return Err(Refusal::NotTouching) };
         let PlanarForm::Slab { top, .. } = p.form else { return Err(Refusal::NotTouching) };
         let number = self.modeller.model.iter().filter(|e| e.void_form().is_some()).count() + 1;
@@ -290,12 +306,17 @@ pub impl App {
         let shape = Shape::Point(PointDef { at: at.extend(top - thick), rotation: 0.0, size: size.extend(thick), opening: Some(OpeningKind::Void), mirrored: false, role: Default::default() });
         let mut e = Element::in_project(&grid, self.modeller.model.free_name(crate::app::generated_language().text("Sparing", "Opening"), number), host.level.clone(), shape);
         e.void = Some(VoidForm { lying: true, around: None, ..form });
+        // (through a sloping one: where that is there)
+        if let (Some((top, thick)), Shape::Point(p)) = (self.modeller.model.slab_through(host, &e), &mut e.shape) {
+            p.at.z = top - thick + grid.offset(host.tile, e.tile).z;
+            p.size.z = thick;
+        }
         self.modeller.model.add(e)
     }
 
     /// For a wall or a level slab: the openings in it, each to select, and the choice of a new one.
     fn host_void_rows<'a>(&self, e: &Element, mut rows: Column<'a, Message>, p: Palette, l: Language) -> Column<'a, Message> {
-        if !(is_wall(e) || is_level_slab(e)) { return rows }
+        if !(is_wall(e) || takes_voids(e)) { return rows }
         let press = |label: String, message: VoidMessage| button(text(label).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::Void(message));
         rows = rows.push(text(l.text("Sparing toevoegen", "Add opening")).size(12).color(p.text_secondary));
         rows = rows.push(iced::widget::row![press(l.text("Rechthoekig", "Rectangular").into(), VoidMessage::In(false)), press(l.text("Rond", "Round").into(), VoidMessage::In(true))].spacing(6));
@@ -372,7 +393,7 @@ pub impl App {
                 .push(press(l.text("Kozijn selecteren", "Select the frame"), VoidMessage::Select(frame.id)))
                 .push(press(l.text("Losmaken van het kozijn", "Let go of the frame"), VoidMessage::LetGo));
         }
-        rows
+        self.stop_rows(e, rows, p, l)
     }
 
     /// For a door or a window: the opening made for it, or the button that makes one.
@@ -398,7 +419,13 @@ pub impl App {
             Shape::System(s) if !s.lies() => (s.start, s.end, s.base, s.member.max_element()),
             _ => return Err(Refusal::NotTouching),
         };
-        let run: DVec2 = (end - start).try_normalize().ok_or(Refusal::ZeroLength)?;
+        let (start, run): (DVec2, DVec2) = match host.arc() {
+            Some(arc) => {
+                let (start, run) = arc.line_at(along);
+                (start + grid.origin(host.tile).truncate(), run)
+            }
+            None => (start, (end - start).try_normalize().ok_or(Refusal::ZeroLength)?),
+        };
         let number = self.modeller.model.iter().filter(|e| e.void_form().is_some()).count() + 1;
         let shape = Shape::Point(PointDef { at: (start + run * along).extend(base + sill), rotation: run.y.atan2(run.x), size: DVec3::new(width, thick, height), opening: Some(OpeningKind::Void), mirrored: false, role: Default::default() });
         let mut e = Element::in_project(&grid, self.modeller.model.free_name(crate::app::generated_language().text("Sparing", "Opening"), number), host.level.clone(), shape);

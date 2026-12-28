@@ -210,6 +210,9 @@ pub enum Event {
     /// here.
     Daily(bool),
     DailyOpen(bool),
+    /// The last summary as text on the clipboard, or as a new mail in the person's own program.
+    DailyCopy,
+    DailyMail,
     /// Whether the issues are written as BCF 3.0 (else 2.1).
     Bcf3(bool),
     /// Who the next BCF file goes to, as typed.
@@ -296,6 +299,18 @@ pub enum Event {
     LayoutKept,
     /// The panel laid out as at first: nothing beside it, no height dragged.
     LayoutReset,
+    /// A part of the panel in a window of its own, for a second screen; or none.
+    Apart(Option<crate::app::kinds::validator::state::Tab>),
+    /// A part shown in the panel, beside it or in its own window, and no longer elsewhere.
+    PartTo(crate::app::kinds::validator::state::Tab, crate::app::kinds::validator::layout::Place),
+    /// A part dragged by its head out of where it shows, let go at a point of that window.
+    PartDropped(crate::app::kinds::validator::layout::Place, crate::app::kinds::validator::state::Tab, [f32; 2]),
+    /// The name to keep the layout under, as typed; none: not asked for.
+    LayoutTyped(Option<String>),
+    LayoutSave,
+    /// The layout with this name laid out, or no longer kept.
+    LayoutPick(String),
+    LayoutDelete(String),
     /// The width of the picked column, as typed.
     MatrixColumnWidth(String),
     MatrixAmount(String),

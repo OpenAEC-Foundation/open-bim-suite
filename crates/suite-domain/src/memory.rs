@@ -114,9 +114,46 @@ pub fn shortage(needs: u64) -> Option<Shortage> {
     if needs < 64_000_000 { None } else { shortage_of(needs, available_bytes()) }
 }
 
+/// Under this much free memory the person is told, before something that needs more ends the
+/// program; and above this much again, it may be told once more.
+pub const LOW: u64 = 500_000_000;
+const ENOUGH: u64 = 1_000_000_000;
+
+/// Watches the free memory: says it once when little is left, and not again until there was
+/// enough in between.
+#[derive(Debug, Default)]
+pub struct Watch {
+    told: bool,
+}
+
+impl Watch {
+    /// Whether to say now that `free` bytes is little.
+    pub fn low(&mut self, free: Option<u64>) -> bool {
+        match free {
+            Some(free) if free < LOW => !std::mem::replace(&mut self.told, true),
+            Some(free) if free > ENOUGH => {
+                self.told = false;
+                false
+            }
+            _ => false,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn little_memory_is_said_once_until_there_was_enough_again() {
+        let mut watch = Watch::default();
+        assert!(!watch.low(None) && !watch.low(Some(4_000_000_000)));
+        assert!(watch.low(Some(400_000_000)));
+        // it stays low, and goes a little up and down
+        assert!(!watch.low(Some(300_000_000)) && !watch.low(Some(700_000_000)) && !watch.low(Some(400_000_000)));
+        assert!(!watch.low(Some(2_000_000_000)));
+        assert!(watch.low(Some(400_000_000)));
+    }
 
     #[test]
     fn a_budget_refuses_what_does_not_fit_and_keeps_the_rest() {
