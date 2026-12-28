@@ -22,7 +22,7 @@ small utility building still misses. Written for issue 307. The numbers are coun
 | Object types (doors, windows, stairs, fittings, terminals) | 21 | 35 |
 | Connection types (the connectors of the catalogue with them) | 226 | 0 |
 | Service types and their covers | 20 and 12 | 0 |
-| 2D components of Ocondat | 0 | 1,307 (1,178 with their drawing) |
+| 2D components of Ocondat | 0 | 1,307 (1,296 with their drawing) |
 
 The Dutch library is the INB template's types, the types of Project Ocondat, and the usual
 layered build-ups, timber members, doors, windows and stairs (`bim_library::dutch`). These last are the suite's own

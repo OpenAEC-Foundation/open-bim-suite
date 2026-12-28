@@ -21,12 +21,12 @@
 //!
 //! - The drawing of a component ([`drawing`], `data/ocondat-drawings.json`, made by
 //!   `tools/ocondat-components/drawings.py`) is its lines and arcs in millimetres, its lower left
-//!   corner at the origin. The drawings of at most 400 numbers are compiled in (1178 of 1307);
+//!   corner at the origin. The drawings of at most 4000 numbers are compiled in (1296 of 1307);
 //!   the larger ones stay in Ocondat, where the catalogue points at their DXF.
 //!
 //! A drawing of the suite places one as a group of lines (`suite_domain::document::component_piece`).
 //!
-//! Not yet: hatches, texts and the larger drawings.
+//! Not yet: hatches. There are no texts in Ocondat's own drawings.
 
 use crate::material::Names;
 use crate::{nlsfb, uuid, Lang};
@@ -103,6 +103,17 @@ impl Drawing {
 #[derive(Deserialize)]
 struct DrawingFile {
     drawings: std::collections::HashMap<String, RawDrawing>,
+    /// The components with the drawing of another.
+    #[serde(default)]
+    same: std::collections::HashMap<String, String>,
+    left_out: usize,
+}
+
+/// What is compiled in: the drawings, the components with that of another, and how many were left
+/// out as too large.
+struct Drawings {
+    own: std::collections::HashMap<String, Drawing>,
+    same: std::collections::HashMap<String, String>,
     left_out: usize,
 }
 
@@ -113,27 +124,28 @@ struct RawDrawing {
     arcs: Vec<[f64; 5]>,
 }
 
-fn drawings() -> &'static (std::collections::HashMap<String, Drawing>, usize) {
-    static READ: OnceLock<(std::collections::HashMap<String, Drawing>, usize)> = OnceLock::new();
+fn drawings() -> &'static Drawings {
+    static READ: OnceLock<Drawings> = OnceLock::new();
     READ.get_or_init(|| {
         let file: DrawingFile = serde_json::from_str(DRAWINGS).expect("the drawings are compiled in");
         let read = |raw: RawDrawing| Drawing {
             lines: raw.lines.iter().map(|line| line.chunks_exact(2).map(|p| [p[0], p[1]]).collect()).collect(),
             arcs: raw.arcs.iter().map(|&[x, y, radius, from, to]| Arc { centre: [x, y], radius, from, to }).collect(),
         };
-        (file.drawings.into_iter().map(|(id, raw)| (id, read(raw))).collect(), file.left_out)
+        Drawings { own: file.drawings.into_iter().map(|(id, raw)| (id, read(raw))).collect(), same: file.same, left_out: file.left_out }
     })
 }
 
 /// The drawing of the component `id`, where it is compiled in, or of the suite's own sign of that
 /// id.
 pub fn drawing(id: &str) -> Option<&'static Drawing> {
-    drawings().0.get(id).or_else(|| crate::signs::drawing(id))
+    let all = drawings();
+    all.own.get(all.same.get(id).map_or(id, String::as_str)).or_else(|| crate::signs::drawing(id))
 }
 
 /// How many components have a drawing compiled in, and how many were left out as too large.
 pub fn drawn() -> (usize, usize) {
-    (drawings().0.len(), drawings().1)
+    (drawings().own.len() + drawings().same.len(), drawings().left_out)
 }
 
 /// The attribute of a component's node with the component itself.
@@ -391,9 +403,11 @@ mod tests {
     #[test]
     fn a_component_has_its_drawing_in_millimetres() {
         let (have, left) = drawn();
-        assert_eq!((have, left), (1178, 128));
+        assert_eq!((have, left), (1296, 10));
+        // two that are drawn alike have one drawing
+        assert!(drawings().same.iter().all(|(id, of)| item(id).is_some() && drawings().own.contains_key(of) && !drawings().own.contains_key(id)));
         // every drawing is of a component of the catalogue, and has something to draw
-        for (id, d) in &drawings().0 {
+        for (id, d) in &drawings().own {
             assert!(item(id).is_some(), "{id}");
             assert!(d.lines.iter().all(|line| line.len() >= 2) && (!d.lines.is_empty() || !d.arcs.is_empty()), "{id}");
             assert!(d.lines.iter().flatten().all(|p| p[0] >= -0.05 && p[1] >= -0.05), "{id}: its corner is at the origin");

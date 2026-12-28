@@ -13,8 +13,9 @@ points in millimetres, and its arcs. Run it after `extract.py`.
   left out.
 - Coordinates are moved so the drawing's lower left corner is at the origin, and rounded to a
   tenth of a millimetre.
-- Only drawings of at most MOST numbers (default 400) are compiled in, so the catalogue stays
-  small: the others are named in `left_out` and stay in Ocondat.
+- Only drawings of at most MOST numbers (default 4000) are compiled in, so the catalogue stays
+  small: the others (trees with their shading, a car) are counted in `left_out` and stay in Ocondat.
+- A drawing that is the same as an earlier one is not written again: `same` names the earlier one.
 """
 import json
 import math
@@ -101,11 +102,43 @@ def bulge_arc(p, q, bulge):
     return (c[0], c[1], r, a, b) if bulge > 0 else (c[0], c[1], r, b, a)
 
 
+def outline(points, bulges, closed, runs, arcs):
+    """Adds a polyline to the runs and the arcs: a bulge is the arc from its point to the next."""
+    if closed and points:
+        points, bulges = points + [points[0]], bulges + [0.0]
+    run = []
+    for k in range(len(points) - 1):
+        p, q, bulge = points[k], points[k + 1], bulges[k]
+        if abs(bulge) > 1e-9 and (arc := bulge_arc(p, q, bulge)):
+            if len(run) > 1:
+                runs.append(run)
+            run = []
+            arcs.append(arc)
+        else:
+            run = run or [p]
+            run.append(q)
+    if len(run) > 1:
+        runs.append(run)
+
+
 def shapes(blocks, items, depth=0):
     """The runs of points and the arcs of a list of entities, inserts followed."""
     runs, arcs = [], []
+    # the older kind of polyline: its points follow it as entities of their own
+    older = None
     for kind, tags in items:
-        if kind == "LINE":
+        if kind == "POLYLINE":
+            # (a mesh is no line)
+            older = ([], [], int(first(tags, "70", 0))) if not int(first(tags, "70", 0)) & (16 | 64) else None
+        elif kind == "VERTEX" and older:
+            # (a point that only frames a curve is not on it)
+            if not int(first(tags, "70", 0)) & 16:
+                older[0].append((first(tags, "10"), first(tags, "20")))
+                older[1].append(first(tags, "42"))
+        elif kind == "SEQEND" and older:
+            outline(older[0], older[1], older[2] & 1, runs, arcs)
+            older = None
+        elif kind == "LINE":
             runs.append([(first(tags, "10"), first(tags, "20")), (first(tags, "11"), first(tags, "21"))])
         elif kind == "ARC":
             arcs.append((first(tags, "10"), first(tags, "20"), first(tags, "40"), first(tags, "50"), first(tags, "51")))
@@ -120,22 +153,7 @@ def shapes(blocks, items, depth=0):
                     at += 1
                 elif code == "42" and at >= 0:
                     bulges[at] = float(value)
-            closed = int(first(tags, "70", 0)) & 1
-            if closed and points:
-                points.append(points[0])
-            run = []
-            for k in range(len(points) - 1):
-                p, q, bulge = points[k], points[k + 1], bulges[k] if k < len(bulges) else 0.0
-                if abs(bulge) > 1e-9 and (arc := bulge_arc(p, q, bulge)):
-                    if len(run) > 1:
-                        runs.append(run)
-                    run = []
-                    arcs.append(arc)
-                else:
-                    run = run or [p]
-                    run.append(q)
-            if len(run) > 1:
-                runs.append(run)
+            outline(points, bulges, int(first(tags, "70", 0)) & 1, runs, arcs)
         elif kind == "SPLINE":
             xs, ys = every(tags, "11") or every(tags, "10"), every(tags, "21") or every(tags, "20")
             if len(xs) > 1:
@@ -191,9 +209,9 @@ def chained(lines):
 
 def main() -> None:
     root, commit = Path(sys.argv[1]), sys.argv[2]
-    most = int(sys.argv[3]) if len(sys.argv) > 3 else 400
+    most = int(sys.argv[3]) if len(sys.argv) > 3 else 4000
     catalogue = json.loads(Path(CATALOGUE).read_text(encoding="utf-8"))
-    drawings, left_out, empty = {}, [], []
+    drawings, left_out, empty, same, there = {}, [], [], {}, {}
     for series in catalogue["series"]:
         for c in series["components"]:
             path = root / "DXF Library" / "components" / MAKER / series["name"] / c["dxf"]
@@ -210,7 +228,12 @@ def main() -> None:
             if sum(len(line) for line in lines) + 5 * len(rounds) > most:
                 left_out.append(c["id"])
                 continue
-            drawings[c["id"]] = {"lines": lines, "arcs": rounds} if rounds else {"lines": lines}
+            drawing = {"lines": lines, "arcs": rounds} if rounds else {"lines": lines}
+            earlier = there.setdefault(json.dumps(drawing), c["id"])
+            if earlier == c["id"]:
+                drawings[c["id"]] = drawing
+            else:
+                same[c["id"]] = earlier
     out = {
         "source": f"Project Ocondat of the OpenAEC Foundation (github.com/OpenAEC-Foundation/project-ocondat), commit {commit}: DXF Library/components/{MAKER}",
         "licence": catalogue["licence"],
@@ -218,13 +241,14 @@ def main() -> None:
         "most": most,
         "left_out": len(left_out),
         "empty": len(empty),
+        "same": same,
         "drawings": drawings,
     }
     text = json.dumps(out, ensure_ascii=False, separators=(",", ":"))
     # one drawing a line, so a change of Ocondat shows as the lines that changed
     text = text.replace('"drawings":{', '"drawings":{\n').replace('},"gen-', '},\n"gen-')
     Path(OUT).write_text(text + "\n", encoding="utf-8")
-    print(f"{len(drawings)} drawings, {len(left_out)} left out (more than {most} numbers), {len(empty)} empty, {len(text) // 1024} kB")
+    print(f"{len(drawings)} drawings, {len(same)} the same as one of them, {len(left_out)} left out (more than {most} numbers), {len(empty)} empty, {len(text) // 1024} kB")
 
 
 if __name__ == "__main__":

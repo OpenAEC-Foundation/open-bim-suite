@@ -89,9 +89,11 @@ the one place to change when it has.
 
 ## Not yet
 
-- A view placing a component. The drawings of 1,178 of the 1,307 generic components are in the
-  library since (`tools/ocondat-components/drawings.py`: their lines and arcs, at most 400 numbers
-  each); the 128 larger ones, and every drawing's hatches and texts, are not.
-- The components as the 2D views of a 3D element.
+- The hatches of the drawings: 909 of the 1,307 have one or more, 1,317 in all, 534 of them in one tone.
+  A component laid on a drawing is a group of lines, and a group holds no filled faces yet. There are no
+  texts in the generic drawings.
+- Ten drawings of more than 4,000 numbers each (trees with their shading, a car, a sandwich panel).
+  Those of the other 1,296 are in the library (`tools/ocondat-components/drawings.py`: their lines and
+  arcs; one is empty at the source).
 - The makers' and the community's components, until their terms are checked.
 - The Revit families and templates, the IFC template, and the pages under `Libraries/`.
