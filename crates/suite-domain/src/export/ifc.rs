@@ -1241,10 +1241,12 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
             }
             _ => Vec::new(),
         };
-        let record = match product.key {
-            Key::Element(id) => read::record(model, id),
+        // what its file says of it, and its record there when that is an IFC file
+        let source = match product.key {
+            Key::Element(id) => read::told(model, id),
             _ => None,
         };
+        let record = source.filter(|r| r.facts.has_records());
         // an opening is written with what it is in: the file says what that is
         let opening = read::is_opening(&props);
         let (host, filler) = record.filter(|_| opening).map_or((None, None), |r| {
@@ -1277,7 +1279,9 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
             Key::Stop(id) => format!("{}/stop", of_element(*id)),
             Key::Piece(id, k) => format!("{}/part/{}", of_element(*id), k + 1),
         };
-        let told = record.map_or_else(Vec::new, |r| read::attributes(r.facts, r.id));
+        // (what an IFCX file says of the element itself is among its properties)
+        let mut told = source.map_or_else(Vec::new, |r| read::attributes(r.facts, r.id));
+        told.retain(|(key, _)| record.is_some() || key.starts_with("Type."));
         let mut who = identity(&model.format, &product.key, &product.layer, &props, if tekla { run(&body) } else { None }, &told, x3);
         let object = made.as_ref().and_then(|e| objects.get(e.object_type.as_ref()?));
         if let (Some(e), None) = (&made, prop("PredefinedType")) {
@@ -1561,14 +1565,15 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
             by_profile[at].push(element);
         }
         // its type: that of its file, that of its definition, or the family type it is one of
+        let said_type = source.and_then(|r| Some((r, r.facts.type_of(r.id)?)));
         let of_type = if bare || tekla || !types::has_type(who.class, x3) {
             None
-        } else if let Some(r) = record {
-            r.facts.type_of(r.id).map(|of| {
-                let said = |k: &str| told.iter().find(|(key, _)| key.strip_prefix("Type.") == Some(k)).map(|(_, v)| v.clone());
-                let kind = said("PredefinedType").and_then(|k| classes::class(who.class, x3)?.kind(&k)).unwrap_or("NOTDEFINED");
-                types::Type { class: who.class, name: said("Name").unwrap_or_default(), kind, record: Some((r.file, of)), made: of_what, bolt: None, sets_of: Vec::new() }
-            })
+        } else if let (Some((r, of)), None) = (said_type, &made) {
+            let said = |k: &str| told.iter().find(|(key, _)| key.strip_prefix("Type.") == Some(k)).map(|(_, v)| v.clone());
+            let kind = said("PredefinedType").and_then(|k| classes::class(who.class, x3)?.kind(&k)).unwrap_or("NOTDEFINED");
+            Some(types::Type { class: who.class, name: said("Name").unwrap_or_default(), kind, record: record.map(|_| (r.file, of)), made: of_what, bolt: None, sets_of: Vec::new() })
+        } else if record.is_some() {
+            None
         } else {
             let name = match &made {
                 Some(_) => made_type,
@@ -1585,7 +1590,7 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
             }
         }
         // the classes its file gives it
-        for (system, class) in record.map_or_else(Vec::new, |r| r.facts.classes_of(r.id)) {
+        for (system, class) in source.map_or_else(Vec::new, |r| r.facts.classes_of(r.id)) {
             let code = class.split(' ').next().unwrap_or_default();
             if system.to_ascii_uppercase().replace(['-', ' '], "").contains("NLSFB") && bim_library::nlsfb::valid(code) {
                 match by_code.iter_mut().find(|(c, _)| c == code) {
@@ -1610,6 +1615,8 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
         }
         if let Some(code) = props.iter().find(|(k, _)| k == NLSFB).map(|(_, v)| v.trim()).filter(|code| bim_library::nlsfb::valid(code)) {
             match by_code.iter_mut().find(|(c, _)| c == code) {
+                // (of the file and of a property both)
+                Some((_, list)) if list.last() == Some(&element) => {}
                 Some((_, list)) => list.push(element),
                 None => by_code.push((code.to_string(), vec![element])),
             }

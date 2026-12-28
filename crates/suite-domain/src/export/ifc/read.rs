@@ -161,6 +161,13 @@ const NOT_OF_A_SET: &[&str] = &[
     "IfcType", "Class", "class", "id", "GlobalId", "ExpressId", "Name", "Description", "ObjectType", "Tag", "LongName", "PredefinedType", "Material", "Layers", "Type", "IsExternal", "level", "Overall width (m)", "Overall height (m)", "Host", "Host GlobalId", NLSFB,
 ];
 
+/// Whether `key` is what an IFCX file says of a class of its own (`nlsfb::class::code`), which is
+/// written as a classification.
+fn of_class(props: &Props, key: &str) -> bool {
+    let Some((system, field)) = key.split_once("::class") else { return false };
+    field.is_empty() || matches!(field, "::code" | "::name") && props.iter().any(|(k, _)| k.strip_prefix(system) == Some("::class::code"))
+}
+
 /// The properties of an element by the set they are of: those named `Set.Property` in that set,
 /// any other in one of the format. `held`: the sets are written from the file already.
 pub(super) fn grouped(format: &str, class: &str, props: &Props, held: bool) -> Vec<(String, Vec<(String, String)>)> {
@@ -183,7 +190,7 @@ pub(super) fn grouped(format: &str, class: &str, props: &Props, held: bool) -> V
                     put(common.trim_end_matches(".IsExternal"), key, value);
                 }
             }
-            _ if NOT_OF_A_SET.contains(&key.as_str()) => {}
+            _ if NOT_OF_A_SET.contains(&key.as_str()) || of_class(props, key) => {}
             _ => put(format, key, value),
         }
     }
