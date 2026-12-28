@@ -905,7 +905,7 @@ pub(crate) fn property_label(key: &str, l: Language) -> String {
         "Flow" => "Volumestroom",
         "Speed" => "Snelheid",
         "Friction" => "Wrijving",
-        "Service type" => "Leidingtype",
+        "Run type" => "Leidingtype",
         "Cut length" => "Zaaglengte",
         "Whole lengths" => "Hele lengtes",
         "Rest length" => "Reststuk",

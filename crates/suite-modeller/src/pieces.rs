@@ -63,7 +63,7 @@ pub impl App {
     fn pieces_told(&self, e: &Element) -> Vec<(&'static str, String)> {
         let Some(pieces) = self.pieces_of(e) else { return Vec::new() };
         let name = e.service_type.as_deref().and_then(|id| self.library.service_type(id)).map(|t| t.name(bim_library::Lang::En).to_string());
-        let mut told: Vec<(&'static str, String)> = name.map(|name| ("Service type", name)).into_iter().collect();
+        let mut told: Vec<(&'static str, String)> = name.map(|name| ("Run type", name)).into_iter().collect();
         told.push((CUT, crate::document::metres_text(pieces.long, 3)));
         if pieces.sold.is_some() {
             told.extend([("Whole lengths", pieces.whole.to_string()), ("Rest length", crate::document::metres_text(pieces.rest, 3))]);
@@ -78,7 +78,7 @@ pub impl App {
         let column = |heading: &str, says: &str| OwnColumn { heading: heading.to_string(), says: says.to_string() };
         let own = OwnSchedule {
             columns: vec![
-                column(l.text("Type", "Type"), "Service type"),
+                column(l.text("Type", "Type"), "Run type"),
                 column(l.text("Profiel", "Profile"), "Profile"),
                 column(l.text("Zaaglengte", "Cut length"), CUT),
                 column(l.text("Aantal", "Count"), COUNT),

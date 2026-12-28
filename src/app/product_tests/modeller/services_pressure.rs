@@ -243,6 +243,8 @@ fn the_pieces_a_run_is_cut_of_follow_its_fittings_and_its_type() {
     // sold by 3 m, it is one piece sawn off
     assert_eq!(told(&app, n.branch, "Whole lengths").as_deref(), Some("0"));
     assert_eq!(metres(&app, n.branch, "Rest length"), long);
+    // by its type's name, beside the key a view tells types apart by
+    assert!(told(&app, n.branch, "Run type").is_some_and(|name| !name.contains("duct.")) && told(&app, n.branch, "Service type").is_some_and(|key| key.contains("duct.")));
     // sold in other lengths, it is cut otherwise
     let series = app.modeller.model.get(n.branch).unwrap().service_type.clone().unwrap();
     app.library.service_types.iter_mut().find(|t| t.id == series).unwrap().length = Some(0.5);
