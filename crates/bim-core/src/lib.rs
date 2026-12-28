@@ -32,6 +32,7 @@ pub mod element;
 pub mod exact;
 pub mod flow;
 pub mod excavation;
+pub mod fabricated;
 pub mod group;
 pub mod join;
 pub mod kind_data;

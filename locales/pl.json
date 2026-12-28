@@ -4569,6 +4569,20 @@
     "Rest length": "Reszta",
     "Stock length (mm)": "Długość handlowa (mm)",
     "Whole lengths": "Całe długości",
-    "Phase worked out to": "Faza opracowana do"
+    "Phase worked out to": "Faza opracowana do",
+    "Blind bolts (from one side)": "Śruby jednostronne (z jednej strony)",
+    "Blind bolts": "Śruby jednostronne",
+    "blind bolt": "śruba jednostronna",
+    "The nuts are inside the hollow section, where they cannot be tightened. Pick blind bolts, or see to an opening.": "Nakrętki są wewnątrz kształtownika zamkniętego, gdzie nie można ich dokręcić. Wybierz śruby jednostronne lub zapewnij otwór.",
+    "Plate and weld schedule": "Zestawienie blach i spoin",
+    "shaped part": "element kształtowany",
+    "fillet weld": "spoina pachwinowa",
+    "End plate with blind bolts on a hollow column": "Blacha czołowa ze śrubami jednostronnymi na słupie rurowym",
+    "Extended end plate with blind bolts on a hollow column": "Wystająca blacha czołowa ze śrubami jednostronnymi na słupie rurowym",
+    "steel": "stal",
+    "Angle brackets": "Kątowniki",
+    "Angle brackets on both sides, beam to beam": "Kątowniki po obu stronach, belka do belki",
+    "Angle bracket on one side, beam to beam": "Kątownik po jednej stronie, belka do belki",
+    "Angle brackets under and over, beam to post": "Kątowniki pod i nad belką, belka do słupa"
   }
 }

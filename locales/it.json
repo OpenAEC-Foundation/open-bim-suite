@@ -4569,6 +4569,20 @@
     "Rest length": "Resto",
     "Stock length (mm)": "Lunghezza commerciale (mm)",
     "Whole lengths": "Lunghezze intere",
-    "Phase worked out to": "Fase elaborata fino a"
+    "Phase worked out to": "Fase elaborata fino a",
+    "Blind bolts (from one side)": "Bulloni ciechi (da un solo lato)",
+    "Blind bolts": "Bulloni ciechi",
+    "blind bolt": "bullone cieco",
+    "The nuts are inside the hollow section, where they cannot be tightened. Pick blind bolts, or see to an opening.": "I dadi sono dentro il profilo cavo, dove non si possono serrare. Scegliere bulloni ciechi o prevedere un'apertura.",
+    "Plate and weld schedule": "Distinta piastre e saldature",
+    "shaped part": "pezzo sagomato",
+    "fillet weld": "saldatura d'angolo",
+    "End plate with blind bolts on a hollow column": "Piastra di testa con bulloni ciechi su colonna cava",
+    "Extended end plate with blind bolts on a hollow column": "Piastra di testa estesa con bulloni ciechi su colonna cava",
+    "steel": "acciaio",
+    "Angle brackets": "Squadrette",
+    "Angle brackets on both sides, beam to beam": "Squadrette su entrambi i lati, trave su trave",
+    "Angle bracket on one side, beam to beam": "Squadretta su un lato, trave su trave",
+    "Angle brackets under and over, beam to post": "Squadrette sotto e sopra, trave su pilastro"
   }
 }

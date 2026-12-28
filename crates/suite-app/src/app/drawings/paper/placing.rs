@@ -209,9 +209,9 @@ impl App {
 
     /// The schedules made of the modelled project: what each is of, and what it is called now (in
     /// the language of the program).
-    pub(super) fn made_schedules(&self) -> [(&'static str, &str); 5] {
+    pub(super) fn made_schedules(&self) -> [(&'static str, &str); 6] {
         let m = &self.modeller;
-        [("piles", &m.pile_schedule), ("caps", &m.cap_schedule), ("bars", &m.bar_schedule), ("bolts", &m.bolt_schedule), ("planks", &m.plank_schedule)].map(|(of, name)| (of, name.as_str()))
+        [("piles", &m.pile_schedule), ("caps", &m.cap_schedule), ("bars", &m.bar_schedule), ("bolts", &m.bolt_schedule), ("plates", &m.plate_schedule), ("planks", &m.plank_schedule)].map(|(of, name)| (of, name.as_str()))
     }
 
     /// The schedule the table `shown` (the `schedule` of a view's presentation) lists: one made of

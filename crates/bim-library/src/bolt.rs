@@ -7,6 +7,9 @@
 //! - **A class** ([`Grade`]) says its strength and which product standards its set follows.
 //! - **A set** ([`Bolt`]) is one bolt with its nut and its washers: [`Bolt::for_grip`] takes the
 //!   shortest length of the standard series that leaves a full thread past the nut (EN 1090-2).
+//! - **A blind bolt** ([`Bolt::blind`]) is set from one side, where the nut cannot be reached: in
+//!   the wall of a tube. A sleeve round it opens out behind the wall. How wide its sleeve and its
+//!   hole are and what it carries is the maker's to say; the sizes here are our own to begin with.
 //!
 //! What a bolt carries ([`Bolt::shear`], [`Bolt::tension`]) is the design value of one shear plane
 //! through the thread and of tension after EN 1993-1-8, table 3.4, with γM2 = 1.25: a property of
@@ -118,6 +121,12 @@ impl Size {
     pub fn hole(d: f64) -> f64 {
         d + if d < 0.0155 { 0.001 } else if d < 0.0265 { 0.002 } else { 0.003 }
     }
+
+    /// The hole of a blind bolt of diameter `d`, round its sleeve, in whole millimetres; none for
+    /// a size there are none of.
+    pub fn blind_hole(d: f64) -> Option<f64> {
+        (0.0079..=0.0241).contains(&d).then(|| mm((d * 1650.0).round()))
+    }
 }
 
 /// The property class of a bolt with the nut and the washers that go with it.
@@ -210,6 +219,17 @@ pub enum Kind {
     Into,
     /// A threaded rod cast in or fixed in concrete, with a nut on top.
     Anchor,
+    /// A bolt set from one side, with a sleeve that opens out behind the wall in place of a nut.
+    Blind,
+}
+
+/// The sleeve of a blind bolt: how wide it is in its hole and where it has opened out, and how
+/// long that part is. Metres.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Sleeve {
+    pub wide: f64,
+    pub open: f64,
+    pub long: f64,
 }
 
 /// One bolt with what goes with it.
@@ -237,6 +257,23 @@ impl Bolt {
         let least = grip + f64::from(u8::from(washers.0) + u8::from(washers.1)) * each + form.nut + size.pitch;
         bolt.length = LENGTHS.iter().map(|l| mm(f64::from(*l))).find(|l| *l >= least - 1e-9).unwrap_or_else(|| (least * 20.0).ceil() / 20.0);
         Some(bolt)
+    }
+
+    /// The blind bolt of diameter `d` for `grip` (metres of plate and wall under its collar): the
+    /// shortest one that has room for its sleeve to open behind the wall. None for a size there
+    /// are none of.
+    pub fn blind(d: f64, grip: f64, grade: Grade) -> Option<Bolt> {
+        Size::blind_hole(d)?;
+        let mut bolt = Bolt { kind: Kind::Blind, d, length: 0.0, grade, washers: (true, false), wide: None };
+        let least = bolt.washer()?.1 + grip + 1.7 * d + Size::of(d)?.pitch;
+        bolt.length = LENGTHS.iter().map(|l| mm(f64::from(*l))).find(|l| *l >= least - 1e-9)?;
+        Some(bolt)
+    }
+
+    /// The sleeve of a blind bolt; none of another.
+    pub fn sleeve(&self) -> Option<Sleeve> {
+        let hole = Size::blind_hole(self.d).filter(|_| self.kind == Kind::Blind)?;
+        Some(Sleeve { wide: hole - 0.001, open: 1.25 * hole, long: 0.9 * self.d })
     }
 
     /// Its head, its nut and its usual washer: those of a preloaded set for one, where there is
@@ -267,10 +304,11 @@ impl Bolt {
         format!("M{} × {}", (self.d * 1000.0).round(), (self.length * 1000.0).round())
     }
 
-    /// The product standard of the bolt; none for a rod, which is made to its project.
+    /// The product standard of the bolt; none for a rod, which is made to its project, and for a
+    /// blind bolt, which is its maker's.
     pub fn standard(&self) -> &'static str {
         match (self.kind, self.grade) {
-            (Kind::Anchor, _) => "",
+            (Kind::Anchor | Kind::Blind, _) => "",
             (_, Grade::Hv) => "EN 14399-4",
             _ if self.thread() >= self.length => "EN ISO 4017",
             _ => "EN ISO 4014",
@@ -278,7 +316,7 @@ impl Bolt {
     }
 
     pub fn nuts(&self) -> usize {
-        usize::from(self.kind != Kind::Into)
+        usize::from(matches!(self.kind, Kind::Through | Kind::Anchor))
     }
 
     pub fn nut_standard(&self) -> &'static str {
@@ -301,10 +339,14 @@ impl Bolt {
         let head = if self.kind == Kind::Anchor { 0.0 } else { hex * form.head };
         let nut = self.nuts() as f64 * (hex - round(self.d)) * form.nut;
         let (wide, thick) = self.washer().unwrap_or_default();
-        (head + nut + round(self.d) * self.length + self.washer_count() as f64 * (round(wide) - round(self.d)).max(0.0) * thick) * STEEL
+        // the sleeve is round the bolt from its collar to its last thread
+        let pitch = Size::of(self.d).map_or(0.0, |s| s.pitch);
+        let sleeve = self.sleeve().map_or(0.0, |s| (round(s.wide) - round(self.d)) * (self.length - thick - pitch) + (round(s.open) - round(s.wide)) * s.long);
+        (sleeve + head + nut + round(self.d) * self.length + self.washer_count() as f64 * (round(wide) - round(self.d)).max(0.0) * thick) * STEEL
     }
 
-    /// The design shear resistance of one plane through the thread, Fv,Rd (kN).
+    /// The design shear resistance of one plane through the thread, Fv,Rd (kN). Of a blind bolt
+    /// what its maker says counts.
     pub fn shear(&self) -> f64 {
         Size::of(self.d).map_or(0.0, |s| self.grade.shear_factor() * self.grade.tensile() * s.area * 1e3 / GAMMA_M2)
     }

@@ -114,7 +114,7 @@ impl Piece {
         let (lo, hi) = mesh.positions.iter().fold((DVec3::INFINITY, DVec3::NEG_INFINITY), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
         let steel = part.material.as_deref() == Some("steel");
         let (class, kind, name) = match (part.class, bolt) {
-            (bim_core::bolt::CLASS, Some(b)) => ("IFCMECHANICALFASTENER", if b.kind == Kind::Anchor { "ANCHORBOLT" } else { "BOLT" }, format!("{} {}", b.name(), b.grade.name())),
+            (bim_core::bolt::CLASS, Some(b)) => ("IFCMECHANICALFASTENER", if b.kind == Kind::Anchor { "ANCHORBOLT" } else { "BOLT" }, format!("{}{} {}", if b.kind == Kind::Blind { "Blind bolt " } else { "" }, b.name(), b.grade.name())),
             // a peg or a bar in timber; of steel it may be a screw, a nail or a rod
             (bim_core::bolt::CLASS, None) if !steel => ("IFCMECHANICALFASTENER", "DOWEL", "Dowel".to_string()),
             (bim_core::bolt::CLASS, None) => ("IFCMECHANICALFASTENER", "NOTDEFINED", "Fastener".to_string()),

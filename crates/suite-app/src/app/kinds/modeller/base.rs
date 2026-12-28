@@ -180,6 +180,8 @@ pub struct Modeller {
     pub bar_schedule: String,
     /// The name the bolt schedule has now; empty while there is none.
     pub bolt_schedule: String,
+    /// The same of the schedule of plates and welds.
+    pub plate_schedule: String,
     /// The name the pile cap schedule has now; empty while there is none.
     pub cap_schedule: String,
     /// The same of the precast schedule (see `structure::PLANK_WORDS`).
@@ -820,6 +822,8 @@ pub struct Shown {
     pub planks: Vec<PlankBox>,
     /// The bolts and anchors of a connection.
     pub bolts: Vec<bim_library::bolt::Bolt>,
+    /// The plates and the welds of a connection.
+    pub made: Vec<bim_core::fabricated::Made>,
     /// The rows of its bars in the bar schedule.
     pub rows: Vec<bim_core::reinforcement::BarRow>,
     pub props: String,

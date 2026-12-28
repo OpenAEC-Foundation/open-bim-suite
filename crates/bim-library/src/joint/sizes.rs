@@ -9,6 +9,8 @@ impl Joint {
     pub fn idle(&self, p: Param) -> bool {
         match p {
             Param::HaunchDepth | Param::HaunchBoth => self.get(Param::Haunch) == 0.0,
+            // a blind bolt has its collar under its head, and only one side to be set from
+            Param::Washers | Param::BoltTurn => self.blind(),
             Param::RibHeight => !self.on(Param::Ribs),
             Param::RibLength | Param::RibThickness => !self.on(Param::PlateRibs),
             Param::Hole | Param::BoltGrade => self.get(Param::Bolt) == 0.0,
@@ -25,10 +27,10 @@ impl Joint {
 
     /// What there is to pick from for a size instead of typing it: each value as it is shown, with
     /// its Dutch and its English name; nothing for one that is typed. A preloaded set only with a
-    /// size it is made in, and the other way round.
+    /// size it is made in, and the other way round; so for a blind bolt.
     pub fn choices(&self, p: Param) -> Vec<(f64, String, String)> {
         let hv = Grade::Hv.code();
-        let made = |j: Joint| !(p == Param::Bolt || p == Param::BoltGrade) || j.get(Param::BoltGrade) != hv || j.preloadable();
+        let made = |j: Joint| !(p == Param::Bolt || p == Param::BoltGrade) || (j.get(Param::BoltGrade) != hv || j.preloadable()) && (!j.blind() || Size::blind_hole(j.get(Param::Bolt)).is_some());
         if p == Param::Bolt && self.bolted() {
             let own = self.shown(p);
             let mut all: Vec<f64> = Size::all().map(|d| (d * 1e4).round() / 10.0).filter(|d| *d >= 10.0 && made(self.with(p, d / 1000.0))).collect();

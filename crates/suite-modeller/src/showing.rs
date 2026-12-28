@@ -249,6 +249,8 @@ pub impl App {
         steps.done("bars");
         self.list_bolts();
         steps.done("bolts");
+        self.list_plates();
+        steps.done("plates");
         self.list_planks();
         steps.done("planks");
         self.list_own_schedules();

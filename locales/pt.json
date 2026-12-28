@@ -4569,6 +4569,20 @@
     "Rest length": "Resto",
     "Stock length (mm)": "Comprimento comercial (mm)",
     "Whole lengths": "Comprimentos inteiros",
-    "Phase worked out to": "Fase desenvolvida até"
+    "Phase worked out to": "Fase desenvolvida até",
+    "Blind bolts (from one side)": "Parafusos cegos (de um só lado)",
+    "Blind bolts": "Parafusos cegos",
+    "blind bolt": "parafuso cego",
+    "The nuts are inside the hollow section, where they cannot be tightened. Pick blind bolts, or see to an opening.": "As porcas ficam dentro do perfil oco, onde não podem ser apertadas. Escolha parafusos cegos ou preveja uma abertura.",
+    "Plate and weld schedule": "Lista de chapas e soldaduras",
+    "shaped part": "peça conformada",
+    "fillet weld": "soldadura de ângulo",
+    "End plate with blind bolts on a hollow column": "Chapa de topo com parafusos cegos em pilar oco",
+    "Extended end plate with blind bolts on a hollow column": "Chapa de topo estendida com parafusos cegos em pilar oco",
+    "steel": "aço",
+    "Angle brackets": "Cantoneiras",
+    "Angle brackets on both sides, beam to beam": "Cantoneiras de ambos os lados, viga com viga",
+    "Angle bracket on one side, beam to beam": "Cantoneira de um lado, viga com viga",
+    "Angle brackets under and over, beam to post": "Cantoneiras por baixo e por cima, viga com pilar"
   }
 }

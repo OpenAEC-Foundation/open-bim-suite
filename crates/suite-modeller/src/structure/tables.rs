@@ -6,6 +6,7 @@
 //! view.
 
 use crate::document::{Align, Note, PlanView, NOTE_HEIGHT};
+use bim_core::fabricated::Made;
 use bim_core::reinforcement::detailing::Detailing;
 use bim_core::{Element, ElementId, Model, Shape};
 use bim_library::bolt::{Bolt, Kind};
@@ -198,6 +199,7 @@ pub fn bolt_rows<'a>(connections: impl Iterator<Item = (u64, &'a [Bolt])>, l: La
             all += b.weight() * count as f64;
             let what = match b.kind {
                 Kind::Anchor => l.text("ankerstaaf", "anchor rod"),
+                Kind::Blind => l.text("blindbout", "blind bolt"),
                 Kind::Into | Kind::Through => b.standard(),
             };
             let cells = [
@@ -217,6 +219,77 @@ pub fn bolt_rows<'a>(connections: impl Iterator<Item = (u64, &'a [Bolt])>, l: La
     if rows.len() > 1 {
         let mut last: [String; 9] = Default::default();
         (last[0], last[1], last[8]) = (rows.iter().filter_map(|r| r.0[0].parse::<usize>().ok()).sum::<usize>().to_string(), l.text("totaal", "total").to_string(), format!("{all:.1}"));
+        rows.push((last, Vec::new()));
+    }
+    rows
+}
+
+/// What the columns of the schedule of plates and welds are called.
+pub fn plate_columns(l: Language) -> [&'static str; 8] {
+    [
+        l.text("Aantal", "Number"),
+        l.text("Onderdeel", "Part"),
+        l.text("Maat (mm)", "Size (mm)"),
+        l.text("Materiaal", "Material"),
+        l.text("Lengte (m)", "Length (m)"),
+        l.text("Verbindingen", "Connections"),
+        l.text("Per stuk (kg)", "Each (kg)"),
+        l.text("Gewicht (kg)", "Weight (kg)"),
+    ]
+}
+
+/// The rows of the schedule of plates and welds: the equal plates of the connections (their ids
+/// and what is made for them) together, then the welds per throat with the length of them all,
+/// each with the connections it is in; and the weight of all.
+pub fn plate_rows<'a>(connections: impl Iterator<Item = (u64, &'a [Made])>, l: Language) -> Vec<([String; 8], Vec<u64>)> {
+    let mm = |v: f64| (v * 1000.0).round() as i64;
+    // what it is, its material and its size, the thinnest first; how many, what it weighs, how
+    // long it is and where it is
+    type Key<'a> = (u8, &'a str, i64, i64, i64);
+    let mut kinds: BTreeMap<Key, (usize, f64, f64, Vec<u64>)> = BTreeMap::new();
+    for (id, made) in connections {
+        for m in made {
+            let (key, kg, long) = match m {
+                Made::Plate { size: [a, b, t], weight, material } => ((0, material.as_str(), mm(*t), mm(*a), mm(*b)), *weight, 0.0),
+                Made::Shaped { size: [a, b, t], weight, material } => ((1, material.as_str(), mm(*t), mm(*a), mm(*b)), *weight, 0.0),
+                // (a throat to a tenth of a millimetre)
+                Made::Weld { throat, length } => ((2, "", (throat * 1e4).round() as i64, 0, 0), throat * throat * length * 7850.0, *length),
+            };
+            let (count, weight, metres, of) = kinds.entry(key).or_default();
+            *count += 1;
+            *weight += kg;
+            *metres += long;
+            if of.last() != Some(&id) {
+                of.push(id);
+            }
+        }
+    }
+    let mut all = 0.0;
+    let mut rows: Vec<([String; 8], Vec<u64>)> = kinds
+        .into_iter()
+        .map(|((kind, material, thick, a, b), (count, weight, metres, of))| {
+            all += weight;
+            let (what, size) = match kind {
+                0 => (l.text("plaat", "plate"), format!("{a} × {b} × {thick}")),
+                1 => (l.text("gevormd deel", "shaped part"), format!("{a} × {b} × {thick}")),
+                _ => (l.text("hoeklas", "fillet weld"), format!("a = {}", thick as f64 / 10.0)),
+            };
+            let cells = [
+                count.to_string(),
+                what.to_string(),
+                size,
+                if material == "aluminium" { l.text("aluminium", "aluminium") } else { l.text("staal", "steel") }.to_string(),
+                if kind == 2 { format!("{metres:.2}") } else { String::new() },
+                of.len().to_string(),
+                if kind == 2 { String::new() } else { format!("{:.2}", weight / count as f64) },
+                format!("{weight:.1}"),
+            ];
+            (cells, of)
+        })
+        .collect();
+    if rows.len() > 1 {
+        let mut last: [String; 8] = Default::default();
+        (last[1], last[7]) = (l.text("totaal", "total").to_string(), format!("{all:.1}"));
         rows.push((last, Vec::new()));
     }
     rows

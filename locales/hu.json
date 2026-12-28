@@ -4569,6 +4569,20 @@
     "Rest length": "Maradék",
     "Stock length (mm)": "Gyártási hossz (mm)",
     "Whole lengths": "Egész szálak",
-    "Phase worked out to": "A szakasz kidolgozottsága"
+    "Phase worked out to": "A szakasz kidolgozottsága",
+    "Blind bolts (from one side)": "Vakcsavarok (egy oldalról)",
+    "Blind bolts": "Vakcsavarok",
+    "blind bolt": "vakcsavar",
+    "The nuts are inside the hollow section, where they cannot be tightened. Pick blind bolts, or see to an opening.": "Az anyák a zártszelvény belsejében vannak, ahol nem húzhatók meg. Válasszon vakcsavart, vagy gondoskodjon nyílásról.",
+    "Plate and weld schedule": "Lemez- és varratlista",
+    "shaped part": "alakos elem",
+    "fillet weld": "sarokvarrat",
+    "End plate with blind bolts on a hollow column": "Homloklemez vakcsavarral zártszelvényű oszlopon",
+    "Extended end plate with blind bolts on a hollow column": "Túlnyúló homloklemez vakcsavarral zártszelvényű oszlopon",
+    "steel": "acél",
+    "Angle brackets": "Szögvasak",
+    "Angle brackets on both sides, beam to beam": "Szögvasak két oldalon, gerenda gerendához",
+    "Angle bracket on one side, beam to beam": "Szögvas egy oldalon, gerenda gerendához",
+    "Angle brackets under and over, beam to post": "Szögvasak alul és felül, gerenda oszlophoz"
   }
 }

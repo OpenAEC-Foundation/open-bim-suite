@@ -4569,6 +4569,20 @@
     "Rest length": "Chute",
     "Stock length (mm)": "Longueur commerciale (mm)",
     "Whole lengths": "Longueurs entières",
-    "Phase worked out to": "Phase détaillée jusqu'à"
+    "Phase worked out to": "Phase détaillée jusqu'à",
+    "Blind bolts (from one side)": "Boulons aveugles (d'un seul côté)",
+    "Blind bolts": "Boulons aveugles",
+    "blind bolt": "boulon aveugle",
+    "The nuts are inside the hollow section, where they cannot be tightened. Pick blind bolts, or see to an opening.": "Les écrous sont dans le profil creux, où on ne peut pas les serrer. Choisissez des boulons aveugles ou prévoyez une ouverture.",
+    "Plate and weld schedule": "Liste des platines et soudures",
+    "shaped part": "pièce façonnée",
+    "fillet weld": "soudure d'angle",
+    "End plate with blind bolts on a hollow column": "Platine d'about à boulons aveugles sur poteau creux",
+    "Extended end plate with blind bolts on a hollow column": "Platine d'about débordante à boulons aveugles sur poteau creux",
+    "steel": "acier",
+    "Angle brackets": "Équerres",
+    "Angle brackets on both sides, beam to beam": "Équerres des deux côtés, poutre sur poutre",
+    "Angle bracket on one side, beam to beam": "Équerre d'un seul côté, poutre sur poutre",
+    "Angle brackets under and over, beam to post": "Équerres dessous et dessus, poutre sur poteau"
   }
 }

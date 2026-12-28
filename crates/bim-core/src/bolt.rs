@@ -103,6 +103,16 @@ pub fn body(bolt: &Bolt, at: DVec3, dir: DVec3, from: f64, to: f64) -> Result<So
         all.push((shank(), 0.0, end));
         return stacked(&axes, &all);
     }
+    if let Some(sleeve) = bolt.sleeve() {
+        if grip <= 1e-6 || end - size.pitch < grip + sleeve.long + 1e-6 {
+            return Err(Refusal::BoltsDoNotFit);
+        }
+        all.push((circle(sleeve.wide), 0.0, grip));
+        all.push((circle(sleeve.open), grip, grip + sleeve.long));
+        all.push((circle(sleeve.wide), grip + sleeve.long, end - size.pitch));
+        all.push((circle(tip(&size)), end - size.pitch, end));
+        return stacked(&axes, &all);
+    }
     let foot = grip + on(bolt.washers.1);
     if grip <= 1e-6 || end < foot + form.nut + 0.5 * size.pitch {
         return Err(Refusal::BoltsDoNotFit);
@@ -186,6 +196,23 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_blind_bolt_opens_out_behind_the_wall_and_weighs_what_the_table_says() {
+        for d in Size::all().filter(|d| Size::blind_hole(*d).is_some()) {
+            let bolt = Bolt::blind(d, 0.025, Grade::C88).unwrap();
+            // a plate of 15 on a wall of 10
+            let s = body(&bolt, DVec3::ZERO, DVec3::X, -0.01, 0.015).unwrap_or_else(|why| panic!("M{}: {why:?}", d * 1000.0));
+            let sleeve = bolt.sleeve().unwrap();
+            let behind = s.positions.iter().filter(|p| p.x < -0.01 - 1e-9).map(|p| p.y.hypot(p.z)).fold(0.0, f64::max);
+            let within = s.positions.iter().filter(|p| p.x > -0.01 + 1e-9 && p.x < 0.015 - 1e-9).map(|p| p.y.hypot(p.z)).fold(0.0, f64::max);
+            assert!((behind - sleeve.open / 2.0).abs() < 1e-9 && within == 0.0, "M{}: {behind} {within}", d * 1000.0);
+            assert!(sleeve.open > Size::blind_hole(d).unwrap() && sleeve.wide < Size::blind_hole(d).unwrap());
+            let kg = s.volume() * 7850.0;
+            assert!((kg / bolt.weight() - 1.0).abs() < 0.06, "M{}: {kg} and {}", d * 1000.0, bolt.weight());
+        }
+        assert_eq!((Bolt::blind(0.03, 0.025, Grade::C88), Size::blind_hole(0.016)), (None, Some(0.026)));
     }
 
     #[test]

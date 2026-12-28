@@ -108,6 +108,8 @@ impl ConnectionKind {
                 match j.form {
                     // what is only an end, no joint
                     Form::Cap | Form::Stiffener => None,
+                    // (the wall of a tube bends under its blind bolts)
+                    Form::EndPlate if j.blind() => Some(Fixity::Pinned),
                     Form::EndPlate | Form::Welded if matches!(j.place, Place::ColumnFlange | Place::Knee | Place::Line) => Some(Fixity::Rigid),
                     Form::Splice | Form::Socket | Form::Loops => Some(Fixity::Rigid),
                     Form::Cover if j.on(Param::Flanges) => Some(Fixity::Rigid),

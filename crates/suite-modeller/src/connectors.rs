@@ -494,6 +494,12 @@ pub impl App {
         let Some(e) = self.defined() else { return rows };
         // the bolts these sizes ask for
         rows = self.bolt_rows(p, l, rows, e.id);
+        if self.nuts_shut_in(c, &j) {
+            rows = rows.push(openaec_ui::design::widgets::note(p.look, l.text(
+                "De moeren zitten in de koker en zijn daar niet aan te draaien. Kies blindbouten, of zorg voor een opening.",
+                "The nuts are inside the hollow section, where they cannot be tightened. Pick blind bolts, or see to an opening.",
+            )));
+        }
         self.size_rows(p, l, rows, &j, |param| self.element_field_text(e, ElementField::Joint(param)))
     }
 
@@ -517,6 +523,16 @@ pub impl App {
         rows
     }
 
+    /// Whether the plate of connector `j` is bolted to the wall of a tube with nuts, which are
+    /// then inside it.
+    fn nuts_shut_in(&self, c: &ConnectionDef, j: &Joint) -> bool {
+        let hollow = |id| match &self.modeller.model.get(id)?.shape {
+            bim_core::Shape::Linear(l) => Some(!l.profile.profile().ok()?.holes().is_empty()),
+            _ => None,
+        };
+        j.form == bim_library::joint::Form::EndPlate && !j.blind() && hollow(c.primary) == Some(true)
+    }
+
     /// The bolts connection `id` is made with: how many of which size, length and class, and what
     /// one of them carries.
     fn bolt_rows(&self, p: Palette, l: Language, mut rows: Column<'static, Message>, id: ElementId) -> Column<'static, Message> {
@@ -529,10 +545,15 @@ pub impl App {
             }
         }
         for (b, n) in &kinds {
-            let label = if b.kind == bim_library::bolt::Kind::Anchor { l.text("Ankers", "Anchors") } else { l.text("Bouten", "Bolts") };
+            let label = match b.kind {
+                bim_library::bolt::Kind::Anchor => l.text("Ankers", "Anchors"),
+                bim_library::bolt::Kind::Blind => l.text("Blindbouten", "Blind bolts"),
+                _ => l.text("Bouten", "Bolts"),
+            };
             rows = rows.push(prop_row(p, label.to_string(), format!("{n} × {} – {}", b.name(), b.grade.name())));
         }
-        if let Some((b, _)) = kinds.first() {
+        // (what a blind bolt carries is its maker's to say)
+        if let Some((b, _)) = kinds.first().filter(|(b, _)| b.sleeve().is_none()) {
             rows = rows.push(prop_row(p, l.text("Per bout", "Per bolt").to_string(), format!("Fv,Rd {:.0} kN · Ft,Rd {:.0} kN", b.shear(), b.tension())));
         }
         rows

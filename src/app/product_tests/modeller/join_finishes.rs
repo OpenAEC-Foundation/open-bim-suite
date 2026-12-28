@@ -195,6 +195,13 @@ fn a_connection_shows_and_lists_its_bolts_and_another_class_is_picked_from_a_lis
         assert!(ui.find(said.as_str()).is_ok(), "{said}");
         assert!(ui.find(format!("Fv,Rd {:.0} kN · Ft,Rd {:.0} kN", bolts[0].shear(), bolts[0].tension()).as_str()).is_ok());
     }
+    // its plate and its welds are in a schedule of their own, each row with the connection
+    let table = app.schedules.iter().find(|s| ["Platen- en lassenstaat", "Plate and weld schedule"].contains(&s.name.as_str())).expect("a schedule of plates").clone();
+    let rows: Vec<Vec<String>> = table.rows.iter().map(|r| r.cells.iter().map(|c| c.clone().unwrap_or_default()).collect()).collect();
+    assert_eq!((table.columns.len(), rows[0][0].as_str(), rows[0][5].as_str(), &table.rows[0].elements), (8, "1", "1", &vec![id.0]));
+    assert!(rows[0][2].ends_with(" × 15"), "{rows:?}");
+    let weld = rows.iter().find(|r| r[2] == "a = 5").expect("the welds");
+    assert!(weld[0] == "4" && weld[4].parse::<f64>().unwrap() > 0.4, "{weld:?}");
     // another class and another diameter, each one step; the hole goes with the diameter
     let _ = app.update(Message::ElementField(ElementField::Joint(Param::BoltGrade), "3".into()));
     assert_eq!(listed(&app)[0].0[2], "10.9");
@@ -931,4 +938,36 @@ fn a_join_of_a_wall_and_a_floor_is_let_in_and_gets_a_profile_in_the_pane_one_ste
         let _ = app.update(Message::Undo);
     }
     assert_eq!(app.modeller.model, before);
+}
+
+#[test]
+fn the_bolts_in_the_wall_of_a_tube_can_be_set_from_one_side() {
+    use bim_library::joint::Param;
+    use bim_library::ProfileShape;
+    let mut app = App::default();
+    app.new_model("Level 0");
+    let tube = bim_library::profile::steel_profiles().iter().find(|p| matches!(p.shape, ProfileShape::Rhs { h, b, t, .. } if (h - 0.2).abs() < 1e-9 && (b - 0.2).abs() < 1e-9 && t > 0.007)).expect("a tube of 200").designation.clone();
+    let mut member = |name: &str, end: DVec3, start: DVec3, profile: &str| {
+        app.add_element(name, None, Shape::Linear(LinearDef { start, end, profile: ProfileDef::steel(profile).unwrap(), roll: 0.0, role: Default::default() })).unwrap()
+    };
+    let column = member("Column", DVec3::new(0.0, 0.0, 4.0), DVec3::ZERO, &tube);
+    let beam = member("Beam", DVec3::new(5.0, 0.0, 2.5), DVec3::new(0.0, 0.0, 2.5), "IPE 300");
+    app.select_modelled(column);
+    app.select_modelled_all(&[column, beam]);
+    pick_connector(&mut app, "steel.end-plate.flush");
+    let id = connectors(&app).first().unwrap_or_else(|| panic!("refused: {:?}", app.modeller.refusal)).0;
+    let says = |app: &App, text: &str| crate::app::test_ui(app, iced::Size::new(1400.0, 1600.0)).find(text).is_ok();
+    let shut_in = "The nuts are inside the hollow section, where they cannot be tightened. Pick blind bolts, or see to an opening.";
+    let warned = |app: &App| says(app, shut_in) || says(app, "De moeren zitten in de koker en zijn daar niet aan te draaien. Kies blindbouten, of zorg voor een opening.");
+    assert!(warned(&app));
+    // one tick: another bolt in a wider hole, and the schedule says what it is
+    let _ = app.update(Message::ElementField(ElementField::Joint(Param::Blind), "1".into()));
+    let bolts = app.modeller.model.bolts(id);
+    assert!(!bolts.is_empty() && bolts.iter().all(|b| b.kind == bim_library::bolt::Kind::Blind), "{bolts:?} {:?}", app.modeller.refusal);
+    assert_eq!(connectors(&app)[0].1.shown(Param::Hole), 33.0);
+    assert!(!warned(&app) && (says(&app, "Blind bolts") || says(&app, "Blindbouten")));
+    let table = app.schedules.iter().find(|s| ["Boutenstaat", "Bolt schedule"].contains(&s.name.as_str())).unwrap();
+    assert!(["blindbout", "blind bolt"].contains(&table.rows[0].cells[3].as_deref().unwrap()), "{:?}", table.rows[0]);
+    let _ = app.update(Message::Undo);
+    assert!(app.modeller.model.bolts(id).iter().all(|b| b.kind == bim_library::bolt::Kind::Through) && warned(&app));
 }

@@ -17,7 +17,7 @@ use crate::precast;
 use crate::profile::{Profile, ProfileDef};
 use crate::solid::{Axes, Plane, Solid};
 use crate::Refusal;
-use bim_library::bolt::{Bolt, Grade};
+use bim_library::bolt::{Bolt, Grade, Size};
 use bim_library::joint::{Form, Joint, Material, Param as P, Place};
 use glam::{DVec2, DVec3};
 
@@ -417,6 +417,9 @@ impl Make<'_> {
         let deep = if grip > 0.06 {
             self.ending(at, b.n, grip.min(0.12), t)?;
             grip.min(0.12)
+        } else if let Some(blind) = Bolt::blind(self.get(P::Bolt), grip + t, self.grade()).filter(|_| self.j.blind()) {
+            self.r.fasten(blind, at, b.n, -grip, t)?;
+            grip
         } else {
             self.set(at, b.n, -grip, t)?;
             grip
@@ -1938,6 +1941,43 @@ impl Make<'_> {
         Ok(())
     }
 
+    /// Angles of sheet in the corners of the branch and the first member, screwed to both: beside
+    /// a branch that ends on a beam, under and over one that ends on a post.
+    fn angles(&mut self, k: usize, b: &Branch) -> Result<(), Refusal> {
+        let (t, leg, high, gap) = (self.get(P::Thickness), self.get(P::Leg), self.get(P::Height), self.get(P::Gap));
+        let (thin, deep) = (self.get(P::Bolt), self.get(P::Depth));
+        let both = self.j.count(P::Sides) > 1;
+        let post = b.first.axes.z.dot(b.u).abs() > 0.7;
+        // where the angles stand on along the first member, and what they are as wide as across it
+        let (lo, hi, across, mid) = if post { (b.lo.x, b.hi.x, b.hi.y - b.lo.y, (b.lo.y + b.hi.y) / 2.0) } else { (b.lo.y, b.hi.y, b.hi.x - b.lo.x, self.level(b, high)?) };
+        if leg < gap + t + 4.0 * thin || high < 0.03 || high > across + 1e-9 {
+            return Err(Refusal::BoltsDoNotFit);
+        }
+        let turned = |along: f64, over: f64| if post { (along, over) } else { (over, along) };
+        let sheet = |a0: f64, a1: f64| {
+            let ((u0, v0), (u1, v1)) = (turned(a0.min(a1), mid - high / 2.0), turned(a0.max(a1), mid + high / 2.0));
+            rect(u0, v0, u1, v1)
+        };
+        let rows = spread(self.j.count(P::Rows), mid - 0.35 * high, mid + 0.35 * high);
+        // (from two sides they would meet in a thin one)
+        let into = deep.min((hi - lo) * if both { 0.45 } else { 0.9 });
+        // under a branch on a post is where one of them carries
+        let sides = if post { [(lo, -1.0), (hi, 1.0)] } else { [(hi, 1.0), (lo, -1.0)] };
+        for (from, s) in sides.into_iter().take(if both { 2 } else { 1 }) {
+            self.plate(sheet(from, from + s * t), &[], b.o, b.u, b.n, leg)?;
+            self.plate(sheet(from + s * t, from + s * leg), &[], b.o, b.u, b.n, t)?;
+            for over in &rows {
+                let ((u, v), (beside_u, beside_v)) = (turned(from + s * 0.62 * leg, *over), turned(from, *over));
+                if !b.on_first(u, v, 2.0 * thin) || b.grip(u, v) <= 0.0 {
+                    return Err(Refusal::BoltsDoNotFit);
+                }
+                self.screw(b.at(u, v, 0.0), b.n, deep, t)?;
+                self.screw(b.at(beside_u, beside_v, gap + 0.62 * (leg - gap)), if post { b.u } else { b.v } * s, into, t)?;
+            }
+        }
+        self.stop(k, b, gap)
+    }
+
     /// Pairs of screws at an angle through the branch into the first member.
     fn screws(&mut self, k: usize, b: &Branch) -> Result<(), Refusal> {
         let (long, angle) = (self.get(P::Length), self.get(P::Angle).to_radians());
@@ -2238,6 +2278,7 @@ impl Make<'_> {
                 Form::Step => self.step(k, b)?,
                 Form::Bracket => self.bracket(k, b)?,
                 Form::Hanger => self.hanger(k, b)?,
+                Form::Angles => self.angles(k, b)?,
                 Form::Screws => self.screws(k, b)?,
                 Form::Corbel => self.corbel(k, b)?,
                 Form::Insert => self.insert(k, b)?,
@@ -2364,6 +2405,8 @@ pub fn fitted(j: &Joint, members: &[Member]) -> Result<Joint, Refusal> {
                 let v = j.get(p);
                 let v = match p {
                     P::Rows | P::Columns if v > 1.0 => (v - f64::from(fewer)).max(if p == P::Columns && j.form == Form::EndPlate { v.min(2.0) } else { 1.0 }),
+                    // (a blind bolt has a wide hole: also a size smaller)
+                    P::Bolt if j.blind() && v * scale < 0.0119 => 0.010,
                     P::Bolt if scale < 1.0 && j.of == Material::Steel => standard(v * scale),
                     P::Bolt | P::Hole | P::Weld | P::Thickness => v,
                     _ if p.unit() == bim_library::joint::Unit::Length => (v * scale * 1000.0).round() / 1000.0,
@@ -2372,7 +2415,8 @@ pub fn fitted(j: &Joint, members: &[Member]) -> Result<Joint, Refusal> {
                 tried = tried.with(p, v);
             }
             if tried.get(P::Hole) > 0.0 {
-                tried = tried.with(P::Hole, tried.get(P::Bolt) + (j.get(P::Hole) - j.get(P::Bolt)).max(0.0));
+                let usual = Size::blind_hole(tried.get(P::Bolt)).filter(|_| j.blind() && Size::blind_hole(j.get(P::Bolt)).is_some_and(|h| (h - j.get(P::Hole)).abs() < 1e-6));
+                tried = tried.with(P::Hole, usual.unwrap_or(tried.get(P::Bolt) + (j.get(P::Hole) - j.get(P::Bolt)).max(0.0)));
             }
             if tried.check().is_ok() && cuts(&tried, members).is_ok() {
                 return Ok(tried);
@@ -2492,7 +2536,9 @@ fn steel_tube(j: &Joint) -> Option<ProfileDef> {
     if j.of != Material::Steel {
         return None;
     }
-    if j.on(P::Round) {
+    if j.blind() {
+        Some(steel_named("Rhs", 0.2))
+    } else if j.on(P::Round) {
         Some(steel_named("Chs", 0.17))
     } else if j.on(P::Slotted) {
         Some(steel_named("Rhs", 0.12))

@@ -217,6 +217,33 @@ fn a_connector_has_real_bolts_of_its_class_and_length_which_may_be_turned_round(
     assert_eq!((r.bolts.len(), r.parts.iter().filter(|p| p.class == BOLT).count()), (4, 4));
     let plate = two.get(P::Thickness);
     assert!(r.bolts.iter().all(|b| b.length > 2.0 * plate + 0.0075 + 0.018), "{:?}", r.bolts[0]);
+    // angles of timber: two, each screwed as often to the beam as to what it ends on
+    let angles = entry("timber.angles.beam");
+    let r = made(&angles);
+    let screws = r.parts.iter().filter(|p| p.class == BOLT).count();
+    assert_eq!((r.parts.iter().filter(|p| p.class == PLATE).count(), screws), (4, 4 * angles.count(P::Rows)));
+    assert_eq!(made(&entry("timber.angles.one")).parts.iter().filter(|p| p.class == BOLT).count(), screws / 2);
+    // on a post they are under and over the beam, no wider than it is
+    let r = made(&entry("timber.angles.post"));
+    let (lo, hi) = r.parts.iter().filter(|p| p.class == PLATE).map(|p| p.solid.bounds()).fold((DVec3::MAX, DVec3::MIN), |(lo, hi), (a, b)| (lo.min(a), hi.max(b)));
+    assert!((hi.z - 0.21).abs() < 1e-6 && (lo.z + 0.21).abs() < 1e-6 && (hi.y - lo.y - 0.1).abs() < 1e-6, "{lo} {hi}");
+    // on a tube they may be set from one side: they open out behind its wall, in the tube
+    let blind = entry("steel.end-plate.blind");
+    let r = made(&blind);
+    assert_eq!((r.bolts.len(), r.bolts.iter().all(|b| b.kind == bim_library::bolt::Kind::Blind && b.nuts() == 0)), (4, true));
+    let column = Member::of(&example(&blind)[0]).unwrap();
+    let wall = steel_under(&column, DVec3::new(0.1, 0.05, 0.0), DVec3::X);
+    assert!((0.004..0.02).contains(&wall), "{wall}");
+    for bolt in r.parts.iter().filter(|p| p.class == BOLT) {
+        let (lo, hi) = bolt.solid.bounds();
+        assert!(lo.x > 0.0 && lo.x < 0.1 - wall - 0.02 && hi.x > 0.1 + blind.get(P::Thickness), "{lo} {hi}");
+    }
+    // switched off, it has bolts with a nut again in the usual hole
+    let plain = blind.typed(P::Blind, 0.0).unwrap();
+    assert_eq!((plain.shown(P::Hole), plain.typed(P::Blind, 1.0).unwrap().shown(P::Hole)), (18.0, 26.0));
+    assert!(blind.typed(P::Hole, 20.0).is_none() && blind.typed(P::Bolt, 30.0).is_none() && blind.typed(P::BoltGrade, Grade::Hv.code()).is_none());
+    assert_eq!(blind.typed(P::Bolt, 20.0).unwrap().shown(P::Hole), 33.0);
+    assert!(blind.idle(P::Washers) && blind.idle(P::BoltTurn) && !plain.idle(P::Washers));
     // the angles of a cleat are drilled: their body is less than the angle
     let cleats = entry("steel.cleats.double");
     let (t, leg) = (cleats.get(P::Thickness), cleats.get(P::Leg));

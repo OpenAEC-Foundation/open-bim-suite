@@ -4569,6 +4569,20 @@
     "Rest length": "Artan parça",
     "Stock length (mm)": "Stok boyu (mm)",
     "Whole lengths": "Tam boylar",
-    "Phase worked out to": "Aşama detay düzeyi"
+    "Phase worked out to": "Aşama detay düzeyi",
+    "Blind bolts (from one side)": "Kör cıvatalar (tek taraftan)",
+    "Blind bolts": "Kör cıvatalar",
+    "blind bolt": "kör cıvata",
+    "The nuts are inside the hollow section, where they cannot be tightened. Pick blind bolts, or see to an opening.": "Somunlar kutu profilin içinde kalıyor ve orada sıkılamaz. Kör cıvata seçin veya bir açıklık bırakın.",
+    "Plate and weld schedule": "Levha ve kaynak listesi",
+    "shaped part": "şekilli parça",
+    "fillet weld": "köşe kaynağı",
+    "End plate with blind bolts on a hollow column": "Kutu kolona kör cıvatalı alın levhası",
+    "Extended end plate with blind bolts on a hollow column": "Kutu kolona taşkın kör cıvatalı alın levhası",
+    "steel": "çelik",
+    "Angle brackets": "Köşebentler",
+    "Angle brackets on both sides, beam to beam": "Her iki yanda köşebent, kiriş kirişe",
+    "Angle bracket on one side, beam to beam": "Tek yanda köşebent, kiriş kirişe",
+    "Angle brackets under and over, beam to post": "Altta ve üstte köşebent, kiriş dikmeye"
   }
 }

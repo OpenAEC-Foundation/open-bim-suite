@@ -78,6 +78,7 @@ words! {
         Birdsmouth "birdsmouth" "Keep" "Birdsmouth",
         Bracket "bracket" "Ingeslitste T-verbinder" "Slotted-in T bracket",
         Hanger "hanger" "Balkdrager" "Joist hanger",
+        Angles "angles" "Hoekankers" "Angle brackets",
         Screws "screws" "Schroeven" "Screws",
         Rods "rods" "Stekken" "Dowels",
         Corbel "corbel" "Console" "Corbel",
@@ -185,6 +186,7 @@ params! {
     BoltGrade "bolt_grade" Choice "Boutklasse" "Bolt class",
     Washers "washers" Choice "Ringen" "Washers",
     BoltTurn "bolt_turn" Switch "Kop aan de andere kant" "Head on the other side",
+    Blind "blind" Switch "Blindbouten (van één kant)" "Blind bolts (from one side)",
     Pitch "pitch" Length "Hart op hart" "Pitch",
     Edge "edge" Length "Randafstand" "Edge distance",
     Gauge "gauge" Length "Boutmaat in de breedte" "Gauge",
@@ -333,6 +335,7 @@ impl Form {
             Form::Birdsmouth => &[(Bolt, 8.0), (Depth, 80.0), (Columns, 1.0)],
             Form::Bracket => &[(Thickness, 6.0), (Width, 80.0), (Height, 160.0), (Length, 100.0), (Rows, 4.0), (Columns, 2.0), (Bolt, 8.0), (Hole, 8.0), (Depth, 100.0), (Edge, 20.0), (BraceBolts, 4.0), (Gap, 2.0)],
             Form::Hanger => &[(Thickness, 2.0), (Length, 80.0), (Height, 160.0), (Leg, 40.0), (Rows, 5.0), (Bolt, 4.0), (Depth, 40.0), (Gap, 2.0)],
+            Form::Angles => &[(Thickness, 3.0), (Leg, 90.0), (Height, 90.0), (Rows, 4.0), (Bolt, 5.0), (Depth, 50.0), (Gap, 0.0), (Sides, 2.0)],
             Form::Screws => &[(Bolt, 8.0), (Length, 240.0), (Columns, 2.0), (Gauge, 40.0), (Rows, 1.0), (Pitch, 60.0), (Angle, 45.0)],
             Form::Rods => &[(Bolt, 16.0), (Hole, 20.0), (Length, 400.0), (Rows, 2.0), (Columns, 2.0), (Edge, 50.0)],
             Form::Corbel => &[(Length, 250.0), (Height, 300.0), (Thickness, 10.0), (Columns, 1.0), (Bolt, 25.0), (Hole, 50.0), (Gap, 20.0)],
@@ -376,6 +379,7 @@ impl Form {
             Form::Birdsmouth => &[Bolt, Depth, Columns, Gauge],
             Form::Bracket => &[Thickness, Width, Height, Length, BraceBolts, Bolt, Rows, Columns, Depth, Edge, Gap],
             Form::Hanger => &[Thickness, Length, Height, Leg, Rows, Bolt, Depth, Gap],
+            Form::Angles => &[Thickness, Leg, Height, Rows, Bolt, Depth, Gap, Sides],
             Form::Screws => &[Bolt, Length, Rows, Pitch, Columns, Gauge, Angle],
             Form::Rods => &[Bolt, Hole, Length, Rows, Columns, Edge, Gap, Thickness],
             Form::Corbel => &[Length, Height, Width, Tapered, Notch, Thickness, Columns, Gauge, Bolt, Hole, Gap],
@@ -441,10 +445,17 @@ impl Joint {
         // as it was
         let mut set = self.with(p, value);
         let (bolt, hole) = (self.get(Param::Bolt), self.get(Param::Hole));
+        let usual = |j: &Joint, d: f64| if j.blind() { Size::blind_hole(d) } else { Size::of(d).filter(|_| j.bolted()).map(|_| Size::hole(d)) };
         if p == Param::Bolt && hole > 0.0 {
-            let usual = |d: f64| self.bolted() && Size::of(d).is_some();
-            let wider = if usual(bolt) && usual(value) && (hole - Size::hole(bolt)).abs() < 1e-6 { Size::hole(value) - value } else { (hole - bolt).max(0.0) };
-            set = set.with(Param::Hole, value + wider);
+            let wide = match (usual(&self, bolt), usual(&self, value)) {
+                (Some(before), Some(after)) if (hole - before).abs() < 1e-6 => after,
+                _ => value + (hole - bolt).max(0.0),
+            };
+            set = set.with(Param::Hole, wide);
+        }
+        // the sleeve of a blind bolt needs a wider hole than a bolt with a nut
+        if p == Param::Blind && set.blind() != self.blind() {
+            set = set.with(Param::Hole, usual(&set, bolt).unwrap_or(hole));
         }
         set.check().is_ok().then_some(set)
     }
@@ -466,9 +477,15 @@ impl Joint {
         }
     }
 
-    /// Whether its bolts can be a preloaded set: one is not made in every size, nor as an anchor.
+    /// Whether its bolts are set from one side, for the wall of a tube.
+    pub fn blind(&self) -> bool {
+        self.form == Form::EndPlate && self.on(Param::Blind)
+    }
+
+    /// Whether its bolts can be a preloaded set: one is not made in every size, nor as an anchor
+    /// or a blind bolt.
     pub fn preloadable(&self) -> bool {
-        self.form != Form::Foot && Size::of(self.get(Param::Bolt)).is_some_and(|s| s.preloaded.is_some())
+        self.form != Form::Foot && !self.blind() && Size::of(self.get(Param::Bolt)).is_some_and(|s| s.preloaded.is_some())
     }
 
     /// The sizes that say something for it, in the order a pane shows them.
@@ -487,6 +504,7 @@ impl Joint {
                 Form::Step => &[Param::BoltGrade],
                 Form::Lap => &[Param::BoltGrade, Param::BoltTurn],
                 Form::Foot => &[Param::BoltGrade, Param::Washers],
+                Form::EndPlate => &[Param::BoltGrade, Param::Blind, Param::Washers, Param::BoltTurn],
                 _ => &[Param::BoltGrade, Param::Washers, Param::BoltTurn],
             };
             all.splice(after..after, more.iter().copied());
@@ -533,6 +551,9 @@ impl Joint {
         }
         if self.bolted() && self.get(Bolt) > 0.0 && self.get(BoltGrade) == crate::bolt::Grade::Hv.code() && !self.preloadable() {
             return Err("a preloaded set in a size it is made in");
+        }
+        if self.blind() && Size::blind_hole(self.get(Bolt)).is_none_or(|hole| self.get(Hole) < hole - 1e-9) {
+            return Err("a blind bolt of 8 to 24 mm, in a hole its sleeve goes through");
         }
         if self.get(Hole) > 0.0 && self.get(Hole) < self.get(Bolt) - 1e-9 {
             return Err("holes no smaller than the bolts");
@@ -623,7 +644,7 @@ mod tests {
     fn the_catalogue_has_connectors_of_steel_of_timber_and_of_precast_concrete() {
         let all = read(CATALOGUE).unwrap();
         let of = |m: Material| all.iter().filter(|e| e.joint.of == m).count();
-        assert_eq!((of(Material::Steel), of(Material::Timber), of(Material::Precast)), (110, 22, 30));
+        assert_eq!((of(Material::Steel), of(Material::Timber), of(Material::Precast)), (112, 25, 30));
         assert_eq!(all.iter().map(|e| &e.key).collect::<HashSet<_>>().len(), all.len(), "a key once");
         assert_eq!(all.iter().map(|e| &e.nl).collect::<HashSet<_>>().len(), all.len(), "a Dutch name once");
         assert_eq!(all.iter().map(|e| &e.en).collect::<HashSet<_>>().len(), all.len(), "an English name once");

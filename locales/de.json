@@ -4569,6 +4569,20 @@
     "Rest length": "Reststück",
     "Stock length (mm)": "Lagerlänge (mm)",
     "Whole lengths": "Ganze Längen",
-    "Phase worked out to": "Phase ausgearbeitet bis"
+    "Phase worked out to": "Phase ausgearbeitet bis",
+    "Blind bolts (from one side)": "Blindschrauben (von einer Seite)",
+    "Blind bolts": "Blindschrauben",
+    "blind bolt": "Blindschraube",
+    "The nuts are inside the hollow section, where they cannot be tightened. Pick blind bolts, or see to an opening.": "Die Muttern sitzen im Hohlprofil und lassen sich dort nicht anziehen. Wählen Sie Blindschrauben oder sorgen Sie für eine Öffnung.",
+    "Plate and weld schedule": "Blech- und Schweißnahtliste",
+    "shaped part": "Formteil",
+    "fillet weld": "Kehlnaht",
+    "End plate with blind bolts on a hollow column": "Stirnplatte mit Blindschrauben an einer Hohlprofilstütze",
+    "Extended end plate with blind bolts on a hollow column": "Überstehende Stirnplatte mit Blindschrauben an einer Hohlprofilstütze",
+    "steel": "Stahl",
+    "Angle brackets": "Winkelverbinder",
+    "Angle brackets on both sides, beam to beam": "Winkelverbinder beidseitig, Träger an Träger",
+    "Angle bracket on one side, beam to beam": "Winkelverbinder einseitig, Träger an Träger",
+    "Angle brackets under and over, beam to post": "Winkelverbinder oben und unten, Träger an Stütze"
   }
 }

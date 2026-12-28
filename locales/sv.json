@@ -4569,6 +4569,20 @@
     "Rest length": "Restbit",
     "Stock length (mm)": "Handelslängd (mm)",
     "Whole lengths": "Hela längder",
-    "Phase worked out to": "Skede utarbetat till"
+    "Phase worked out to": "Skede utarbetat till",
+    "Blind bolts (from one side)": "Blindbultar (från en sida)",
+    "Blind bolts": "Blindbultar",
+    "blind bolt": "blindbult",
+    "The nuts are inside the hollow section, where they cannot be tightened. Pick blind bolts, or see to an opening.": "Muttrarna sitter inne i hålprofilen, där de inte kan dras åt. Välj blindbultar eller ordna en öppning.",
+    "Plate and weld schedule": "Plåt- och svetslista",
+    "shaped part": "formad del",
+    "fillet weld": "kälsvets",
+    "End plate with blind bolts on a hollow column": "Ändplåt med blindbultar på hålprofilpelare",
+    "Extended end plate with blind bolts on a hollow column": "Utskjutande ändplåt med blindbultar på hålprofilpelare",
+    "steel": "stål",
+    "Angle brackets": "Vinkelbeslag",
+    "Angle brackets on both sides, beam to beam": "Vinkelbeslag på båda sidor, balk mot balk",
+    "Angle bracket on one side, beam to beam": "Vinkelbeslag på ena sidan, balk mot balk",
+    "Angle brackets under and over, beam to post": "Vinkelbeslag under och över, balk mot stolpe"
   }
 }

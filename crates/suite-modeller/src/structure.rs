@@ -804,13 +804,34 @@ pub impl crate::app::App {
             .into_iter()
             .map(|(cells, elements)| crate::model::ScheduleRow { cells: cells.into_iter().map(Some).collect(), elements: if alone { elements } else { Vec::new() }, ..Default::default() })
             .collect();
-        let name = l.text("Boutenstaat", "Bolt schedule").to_string();
-        let named = std::mem::replace(&mut self.modeller.bolt_schedule, name.clone());
-        let schedule = crate::model::Schedule { name: name.clone(), title: name, columns: tables::bolt_columns(l).map(str::to_string).to_vec(), rows, computed: true };
+        self.list_made(l.text("Boutenstaat", "Bolt schedule"), &tables::bolt_columns(l), rows, |m| &mut m.bolt_schedule);
+    }
+
+    /// The schedule of plates and welds, made again from the model: a row for the equal plates of
+    /// all its connections, and one per throat for the welds, with their length together. It
+    /// comes and goes as the bolt schedule does.
+    fn list_plates(&mut self) {
+        let l = crate::app::widgets::standalone_language();
+        let alone = self.models.len() <= 1;
+        let kept = &self.modeller.kept.shown;
+        let of = self.modeller.model.iter().filter_map(|e| Some((e.id.0, kept.get(&e.id)?.as_ref()?.first()?.made.as_slice())));
+        let rows: Vec<_> = tables::plate_rows(of, l)
+            .into_iter()
+            .map(|(cells, elements)| crate::model::ScheduleRow { cells: cells.into_iter().map(|c| Some(c).filter(|c| !c.is_empty())).collect(), elements: if alone { elements } else { Vec::new() }, ..Default::default() })
+            .collect();
+        self.list_made(l.text("Platen- en lassenstaat", "Plate and weld schedule"), &tables::plate_columns(l), rows, |m| &mut m.plate_schedule);
+    }
+
+    /// Puts a schedule made of the model in the list as `name`: in the place of the one it was
+    /// (its name is kept where `held` says), or after the others once there is something in it.
+    fn list_made(&mut self, name: &str, columns: &[&str], rows: Vec<crate::model::ScheduleRow>, held: fn(&mut crate::app::kinds::modeller::base::Modeller) -> &mut String) {
+        let name = name.to_string();
+        let named = std::mem::replace(held(&mut self.modeller), name.clone());
+        let schedule = crate::model::Schedule { name: name.clone(), title: name, columns: columns.iter().map(|c| c.to_string()).collect(), rows, computed: true };
         match self.schedules.iter_mut().find(|s| !named.is_empty() && s.name == named) {
             Some(listed) => *listed = schedule,
             None if !schedule.rows.is_empty() => self.schedules.push(schedule),
-            None => self.modeller.bolt_schedule = named,
+            None => *held(&mut self.modeller) = named,
         }
     }
 
