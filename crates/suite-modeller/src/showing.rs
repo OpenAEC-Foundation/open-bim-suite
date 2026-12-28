@@ -323,7 +323,9 @@ pub impl App {
             let mut said = Default::default();
             let ready = spaces::space_layer(&self.spaces(), &sides, levels).map(|l| Model::ready(l, &mut said)).unwrap_or_default();
             let of = self.closed_in().to_vec();
-            self.modeller.kept.spaces = Some(crate::app::kinds::modeller::base::KeptSpaces { of, rooms: self.modeller.rooms.clone(), air, sides, word: self.modeller.space_word, levels: levels.to_vec(), ready, props: said });
+            self.modeller.kept.spaces = Some(crate::app::kinds::modeller::base::KeptSpaces { of, rooms: self.modeller.rooms.clone(), air, model: self.modeller.model.clone(), sides, word: self.modeller.space_word, levels: levels.to_vec(), ready, props: said });
+        } else if let Some(kept) = &mut self.modeller.kept.spaces {
+            kept.model = self.modeller.model.clone();
         }
         if let Some(kept) = self.modeller.kept.spaces.as_ref().filter(|kept| !kept.props.is_empty()) {
             layers.push(kept.ready.clone());

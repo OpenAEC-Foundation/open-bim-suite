@@ -14,12 +14,17 @@ const PAST: f64 = 0.05;
 /// A stretch of wall is looked through at least once in this length (metres).
 const EVERY: f64 = 0.25;
 
+/// A box in plan: its lowest and its highest corner.
+type Extent = (DVec2, DVec2);
+
 /// A wall with the openings in it: from and to along its axis, and between which heights.
 struct Standing {
     wall: Bound,
     foot: f64,
     top: f64,
     level: Option<String>,
+    /// The wall in plan, over its whole thickness and what is just past it.
+    extent: Extent,
     openings: Vec<[f64; 4]>,
 }
 
@@ -35,7 +40,9 @@ fn standing(model: &Model) -> Vec<Standing> {
         };
         let (wall, foot) = bound(&model.grid, e)?;
         let openings = model.openings_of(e.id).into_iter().map(|o| [o.along, o.along + o.width, foot + o.sill, foot + o.sill + o.height]).collect();
-        Some(Standing { wall, foot, top: foot + height, level: e.level.clone(), openings })
+        let (lo, hi) = extent(&[wall.a, wall.b]);
+        let past = wall.reach + 2.0 * PAST;
+        Some(Standing { wall, foot, top: foot + height, level: e.level.clone(), extent: (lo - past, hi + past), openings })
     };
     model.iter().filter_map(of).collect()
 }
@@ -44,9 +51,20 @@ fn shared(a: (f64, f64), b: (f64, f64)) -> f64 {
     (a.1.min(b.1) - a.0.max(b.0)).max(0.0)
 }
 
+/// Whether two boxes touch.
+fn touch(a: Extent, b: Extent) -> bool {
+    a.0.cmple(b.1).all() && b.0.cmple(a.1).all()
+}
+
 /// The box round `ring`.
-fn extent(ring: &[DVec2]) -> (DVec2, DVec2) {
+fn extent(ring: &[DVec2]) -> Extent {
     ring.iter().fold((DVec2::INFINITY, DVec2::NEG_INFINITY), |(lo, hi), p| (lo.min(*p), hi.max(*p)))
+}
+
+/// Whether what is another in `model` than in `before` may change what this module tells.
+pub(super) fn changed(model: &Model, before: &Model) -> bool {
+    let closes = |e: Option<&bim_core::Element>| e.is_some_and(|e| bound(&model.grid, e).is_some());
+    model.grid != before.grid || model.differing(before).into_iter().any(|(now, was)| closes(now) || closes(was))
 }
 
 /// What closes each of `spaces` in at its sides, over the height it is taken to have.
@@ -55,8 +73,9 @@ pub(super) fn around(model: &Model, spaces: &[Space]) -> Vec<Around> {
         return Vec::new();
     }
     let walls = standing(model);
-    let boxes: Vec<(DVec2, DVec2)> = spaces.iter().map(|s| extent(&s.outline)).collect();
-    let of = |space: &Space| {
+    let boxes: Vec<Extent> = spaces.iter().map(|s| extent(&s.outline)).collect();
+    let of = |(space, reach): (&Space, &Extent)| {
+        let near: Vec<&Standing> = walls.iter().filter(|w| touch(w.extent, *reach) && w.level == space.level).collect();
         let mut found = Around::default();
         let n = space.outline.len();
         let heights = (space.z, space.z + SPACE_HEIGHT);
@@ -65,7 +84,7 @@ pub(super) fn around(model: &Model, spaces: &[Space]) -> Vec<Around> {
             let Some(u) = (q - p).try_normalize() else { continue };
             // (the outline runs anticlockwise: outside it is to the right)
             let out = -u.perp();
-            for w in walls.iter().filter(|w| w.level == space.level) {
+            for w in &near {
                 let Some(way) = (w.wall.b - w.wall.a).try_normalize() else { continue };
                 let off = (w.wall.a - p).dot(out);
                 if way.perp_dot(u).abs() >= STRAIGHT || off < -ON || off > w.wall.reach + ON {
@@ -80,7 +99,7 @@ pub(super) fn around(model: &Model, spaces: &[Space]) -> Vec<Around> {
                 }
                 let past = |s: f64| w.wall.a + way * s + out * (w.wall.reach + PAST);
                 let strip = extent(&[past(from), past(to)]);
-                let beyond: Vec<&Space> = spaces.iter().zip(&boxes).filter(|(s, b)| s.level == space.level && b.0.cmple(strip.1).all() && b.1.cmpge(strip.0).all()).map(|(s, _)| s).collect();
+                let beyond: Vec<&Space> = spaces.iter().zip(&boxes).filter(|(s, b)| touch(**b, strip) && s.level == space.level).map(|(s, _)| s).collect();
                 let pieces = ((to - from) / EVERY).ceil().max(1.0) as usize;
                 let long = (to - from) / pieces as f64;
                 for i in 0..pieces {
@@ -94,7 +113,7 @@ pub(super) fn around(model: &Model, spaces: &[Space]) -> Vec<Around> {
         }
         found
     };
-    spaces.iter().map(of).collect()
+    spaces.iter().zip(&boxes).map(of).collect()
 }
 
 /// What is told of the sides of a space, by the names it has among the properties.

@@ -558,9 +558,11 @@ pub impl App {
         if air::any(&self.modeller.model) { self.spaces().into_iter().map(|s| s.air).collect() } else { Vec::new() }
     }
 
-    /// How much wall and opening each space has at its sides.
+    /// How much wall and opening each space has at its sides, as it was while nothing that closes
+    /// a room in is another.
     fn sides_of_spaces(&self) -> Vec<Around> {
-        around::around(&self.modeller.model, &self.spaces())
+        let kept = self.modeller.kept.spaces.as_ref().filter(|kept| kept.of == *self.closed_in() && !around::changed(&self.modeller.model, &kept.model));
+        kept.map_or_else(|| around::around(&self.modeller.model, &self.spaces()), |kept| kept.sides.clone())
     }
 
     /// The one space selected: its place in the list.
