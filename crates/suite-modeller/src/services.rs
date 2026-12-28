@@ -857,7 +857,7 @@ pub impl App {
         rows = self.fitting_fields(p, l).into_iter().fold(rows, Column::push);
         if self.has_types_by_flow(e) {
             let make = l.text("Kleinste type dat dit aankan", "Smallest type that can carry it");
-            rows = rows.push(a11y::named(button(text(make).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::TypeByFlow), a11y::Role::Button, make));
+            rows = rows.push(openaec_ui::design::widgets::button(p.look, make, openaec_ui::design::widgets::ButtonKind::Secondary, openaec_ui::design::widgets::Density::Compact, None, Some(Message::TypeByFlow)));
         }
         if let Some(flow) = self.modeller.flows.get(&e.id) {
             rows = rows.push(prop_row(p, l.text("Volumestroom", "Flow").to_string(), format!("{} m³/h", (flow.hourly * 100.0).round() / 100.0)));

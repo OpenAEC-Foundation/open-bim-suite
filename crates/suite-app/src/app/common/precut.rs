@@ -131,6 +131,10 @@ impl CutJob {
         if let CutKind::Isometric(view) = &kind {
             cut.shade = crate::drawing::shade::image(&model, shown, view, scale);
         }
+        // what a plan passes over would have given nothing
+        if near.is_some() && crate::testing::compares() {
+            assert!(cut == made(Shown { near: None, ..shown }), "a plan without the other storeys is not the plan of all");
+        }
         if let (&CutKind::Plan { high, .. }, Some((layers, top))) = (&kind, &overhead) {
             let over = ceiling_at(&model, Shown { layers, near: near_over.as_deref(), ..shown }, high as f32, *top as f32);
             cut.below.extend(over.below);
@@ -138,10 +142,6 @@ impl CutJob {
             cut.inked.extend(over.inked.into_iter().filter(|i| !i.cut));
         }
         steps.done("lines");
-        // what a plan passes over would have given nothing
-        if near.is_some() && crate::testing::compares() {
-            assert!(cut == made(Shown { near: None, ..shown }), "a plan without the other storeys is not the plan of all");
-        }
         // drawn small, the cores of a slab would run into one black: its thickness alone
         if matches!(kind, CutKind::Section(_)) && scale > crate::app::layers::BARS_TO {
             cut.fill_voids(|f| model.layers.get(f.layer).is_some_and(|l| l.name.rsplit(" / ").next().unwrap_or_default().starts_with("IfcSlab")), (CORE * scale) as f32);
