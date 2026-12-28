@@ -1203,6 +1203,34 @@ fn what_is_set_for_a_sign_s_tool_holds_for_the_next_it_places() {
 }
 
 #[test]
+fn a_detail_frame_drawn_with_its_tool_makes_its_detail_at_once_in_one_step() {
+    use crate::app::marks::DrawKind;
+    use crate::signs::place::SignKind;
+    let mut app = modelling();
+    app.modeller.in_modeller = true;
+    let level = app.document.levels()[0].path.clone();
+    let plan = app.document.add_plan(&level).expect("a floor plan");
+    let _ = app.update(Message::OpenPlan(plan.as_str().into()));
+    app.keep_model_history();
+    let (plans, signs) = (app.document.plans().len(), app.document.view_signs(&plan).len());
+    let _ = app.update(Message::DrawTool(Some(DrawKind::Sign(SignKind::Callout))));
+    let _ = app.update(Message::AddSign(plan.as_str().into(), SignKind::Callout, vec![[1.0, 1.0], [3.0, 2.5]]));
+    assert_eq!((app.document.plans().len(), app.document.view_signs(&plan).len()), (plans + 1, signs + 1));
+    let detail = app.document.plans().last().unwrap().clone();
+    assert_eq!((detail.crop, detail.scale), (Some(([1.0, 1.0], [3.0, 2.5])), 20.0));
+    let sign = app.document.view_signs(&plan)[signs].clone();
+    assert_eq!(sign["view"], detail.path.as_str());
+    assert_eq!(app.shown_view(), Some(plan.as_str()), "the plan it was drawn on stays");
+    // the detail's own crop changed: the frame on the plan stands round that
+    assert!(app.document.set_crop(&detail.path, Some(([1.0, 1.0], [4.0, 3.0]))));
+    assert_eq!(crate::signs::edit::frame(&app.document.view_signs(&plan)[signs]), Some(([1.0, 1.0], [4.0, 3.0])));
+    // one step back: neither the frame nor its detail
+    let _ = app.update(Message::Undo);
+    let _ = app.update(Message::Undo);
+    assert_eq!(app.document.view_signs(&plan).len(), signs);
+}
+
+#[test]
 fn a_view_is_given_a_look_of_its_own_a_step_at_a_time() {
     use crate::drawing::view_look::Field;
     let (mut app, plan, _) = drawn_plan();

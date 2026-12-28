@@ -385,6 +385,20 @@ pub fn retyped(sign: &Value, field: Field, text: &str) -> Option<Value> {
     Some(out)
 }
 
+/// What a detail frame stands round: its two corners, the least and the greatest.
+pub fn frame(sign: &Value) -> Option<([f64; 2], [f64; 2])> {
+    if sign["kind"] != "callout" {
+        return None;
+    }
+    let corner = |key: &str| Some([sign[key][0].as_f64()?, sign[key][1].as_f64()?]);
+    let (a, b) = (corner("from")?, corner("to")?);
+    Some(([a[0].min(b[0]), a[1].min(b[1])], [a[0].max(b[0]), a[1].max(b[1])]))
+}
+
+fn same_frame(a: ([f64; 2], [f64; 2]), b: ([f64; 2], [f64; 2])) -> bool {
+    (0..2).all(|i| (a.0[i] - b.0[i]).abs() < 1e-6 && (a.1[i] - b.1[i]).abs() < 1e-6)
+}
+
 impl Document {
     /// The signs of view `path`.
     pub fn view_signs(&self, path: &str) -> &[Value] {
@@ -393,7 +407,36 @@ impl Document {
 
     /// Puts `sign` in place of sign `k` of view `path`: whether that changed anything.
     pub fn set_sign(&mut self, path: &str, k: usize, sign: Value) -> bool {
-        self.view_signs(path).get(k).is_some_and(|now| *now != sign) && self.change_signs(path, |all| all[k] = sign)
+        let Some(before) = self.view_signs(path).get(k).filter(|now| **now != sign).cloned() else { return false };
+        let after = sign.clone();
+        if !self.change_signs(path, |all| all[k] = sign) {
+            return false;
+        }
+        // a detail frame that was moved or resized takes the crop of its detail along, as long
+        // as that still was what the frame stood round
+        if let (Some(was), Some(now), Some(of)) = (frame(&before), frame(&after), after["view"].as_str().filter(|of| before["view"] == *of)) {
+            if !same_frame(was, now) && self.view_marks(of).and_then(|m| m.1).is_some_and(|crop| same_frame(crop, was)) {
+                self.set_crop(of, Some(now));
+            }
+        }
+        true
+    }
+
+    /// The crop of view `of` went from `was` to `now`: the detail frames on other views that
+    /// stood round it follow.
+    pub(crate) fn frames_follow(&mut self, of: &str, was: ([f64; 2], [f64; 2]), now: ([f64; 2], [f64; 2])) {
+        let views: Vec<String> = self.plans().iter().map(|p| p.path.clone()).chain(self.sections().iter().map(|s| s.path.clone())).filter(|p| p != of).collect();
+        for view in views {
+            let tied = |s: &Value| s["view"] == of && frame(s).is_some_and(|f| same_frame(f, was));
+            if self.view_signs(&view).iter().any(tied) {
+                self.change_signs(&view, |all| {
+                    for s in all.iter_mut().filter(|s| tied(s)) {
+                        s["from"] = serde_json::json!(now.0);
+                        s["to"] = serde_json::json!(now.1);
+                    }
+                });
+            }
+        }
     }
 
     pub fn remove_sign(&mut self, path: &str, k: usize) -> bool {
@@ -500,5 +543,34 @@ mod tests {
         assert!(doc.set_crop(&plan, Some(([0.0; 2], [1.0; 2]))) && !doc.annotations_are(&before));
         doc.set_annotations(&before);
         assert!(doc.view_marks(&plan).unwrap().1.is_none() && doc.annotations_are(&before));
+    }
+
+    #[test]
+    fn a_detail_frame_and_the_crop_of_its_detail_follow_each_other() {
+        let mut doc = Document::default();
+        doc.add_level("Ground", 0.0).unwrap();
+        let level = doc.levels()[0].path.clone();
+        let plan = doc.add_plan(&level).unwrap();
+        let detail = doc.add_detail(&plan, "Detail", ([1.0, 1.0], [3.0, 2.0]), 20.0).unwrap();
+        let other = doc.add_detail(&plan, "Other", ([5.0, 5.0], [6.0, 6.0]), 20.0).unwrap();
+        let framed = |from: [f64; 2], to: [f64; 2], of: &str| json!({"kind": "callout", "from": from, "to": to, "text": "1", "view": of});
+        assert!(doc.add_sign(&plan, framed([1.0, 1.0], [3.0, 2.0], &detail)).is_some());
+        // (a frame that refers to a view it does not stand round leaves that view as it is)
+        assert!(doc.add_sign(&plan, framed([0.0, 0.0], [9.0, 9.0], &other)).is_some());
+        let crop = |doc: &Document, of: &str| doc.view_marks(of).unwrap().1.unwrap();
+        // the frame dragged: the detail shows what it stands round now
+        assert!(doc.set_sign(&plan, 0, framed([2.0, 1.5], [4.5, 3.0], &detail)));
+        assert_eq!(crop(&doc, &detail), ([2.0, 1.5], [4.5, 3.0]));
+        assert!(doc.set_sign(&plan, 1, framed([0.0, 0.0], [8.0, 8.0], &other)));
+        assert_eq!(crop(&doc, &other), ([5.0, 5.0], [6.0, 6.0]));
+        // the crop of the detail changed in its own tab: the frame on the plan follows
+        assert!(doc.set_crop(&detail, Some(([2.0, 1.0], [5.0, 3.0]))));
+        assert_eq!(frame(&doc.view_signs(&plan)[0]), Some(([2.0, 1.0], [5.0, 3.0])));
+        assert_eq!(frame(&doc.view_signs(&plan)[1]), Some(([0.0, 0.0], [8.0, 8.0])));
+        // a text typed in the frame moves nothing
+        let mut named = doc.view_signs(&plan)[0].clone();
+        named["text"] = "A".into();
+        assert!(doc.set_sign(&plan, 0, named));
+        assert_eq!(crop(&doc, &detail), ([2.0, 1.0], [5.0, 3.0]));
     }
 }

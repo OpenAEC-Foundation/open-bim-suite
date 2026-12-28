@@ -146,7 +146,12 @@ impl App {
             return;
         }
         if let Some(placed) = place::placed(&draft, points, mm, self.looks_of(&draft)) {
-            self.document.add_sign(view, placed);
+            let at = self.document.add_sign(view, placed);
+            // a detail frame makes its view as it is drawn, unless it was set to refer to a
+            // view there is
+            if let (SignKind::Callout, Some(k)) = (sign, at) {
+                self.make_detail_of(view, k);
+            }
         }
     }
 
@@ -171,21 +176,28 @@ impl App {
     /// it; the view shown stays.
     pub fn make_detail(&mut self) {
         let (Some(view), Some(MarkPick::Sign(k)), true) = (self.shown_view().map(str::to_string), self.mark_pick, self.annotates) else { return };
-        let Some(sign) = self.document.view_signs(&view).get(k).filter(|s| s["kind"] == "callout").cloned() else { return };
-        let corner = |key: &str| Some([sign[key][0].as_f64()?, sign[key][1].as_f64()?]);
-        let (Some(a), Some(b)) = (corner("from"), corner("to")) else { return };
-        let crop = ([a[0].min(b[0]), a[1].min(b[1])], [a[0].max(b[0]), a[1].max(b[1])]);
+        self.make_detail_of(&view, k);
+    }
+
+    /// The same of detail frame `k` of `view`, when it has no view yet. The frame and the crop
+    /// of its view follow each other from then on (`Document::set_sign`, `Document::set_crop`).
+    pub fn make_detail_of(&mut self, view: &str, k: usize) {
+        let Some(sign) = self.document.view_signs(view).get(k).filter(|s| s["kind"] == "callout").cloned() else { return };
+        if sign["view"].as_str().is_some_and(|of| self.document.view_name(of).is_some()) {
+            return;
+        }
+        let Some(crop) = crate::signs::edit::frame(&sign) else { return };
         let word = crate::app::standalone_language().text("Detail", "Detail");
         let called = sign["text"].as_str().map(str::trim).filter(|t| !t.is_empty());
         let name = called.map_or_else(|| word.to_string(), |text| format!("{word} {text}"));
-        let Some(path) = self.document.add_detail(&view, &name, crop, DETAIL_SCALE) else { return };
-        self.detail_made(&view, &path);
+        let Some(path) = self.document.add_detail(view, &name, crop, DETAIL_SCALE) else { return };
+        self.detail_made(view, &path);
         let mut tied = sign.clone();
         if called.is_none() {
             tied["text"] = self.document.view_name(&path).unwrap_or_default().into();
         }
         tied["view"] = path.into();
-        self.document.set_sign(&view, k, tied);
+        self.document.set_sign(view, k, tied);
         self.tag_plans();
     }
 
