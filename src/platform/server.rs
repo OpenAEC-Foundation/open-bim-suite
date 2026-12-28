@@ -221,12 +221,17 @@ impl Runner {
                 }
             }
             frame = Instant::now();
-            self.runtime.broadcast(subscription::Event::Interaction {
-                window: self.window,
-                event: iced::Event::Window(window::Event::RedrawRequested(frame)),
-                status: iced::event::Status::Ignored,
-            });
+            self.frame(frame);
         }
+    }
+
+    /// Tells the app that a frame is due, as a window does.
+    fn frame(&mut self, at: Instant) {
+        self.runtime.broadcast(subscription::Event::Interaction {
+            window: self.window,
+            event: iced::Event::Window(window::Event::RedrawRequested(at)),
+            status: iced::event::Status::Ignored,
+        });
     }
 
     fn perform(&mut self, action: runtime::Action<Msg>) -> bool {
@@ -824,6 +829,10 @@ pub(super) fn started_here() -> Line {
         .unwrap();
     line.recv_timeout(Duration::from_secs(60)).unwrap()
 }
+
+#[cfg(all(test, feature = "validator"))]
+#[path = "four_ways.rs"]
+mod four_ways;
 
 #[cfg(test)]
 mod tests {

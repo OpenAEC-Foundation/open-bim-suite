@@ -1,12 +1,17 @@
 //! What of an IFCX file was not read as it is written, in words: each kind of fault once, with how
 //! often it was met and the first nodes it was met at.
 
+use std::collections::BTreeMap;
+
 /// A kind of fault, in English and in Dutch.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Kind(&'static str, &'static str);
 
 /// The information row that holds one (see [`Notes::rows`]).
 pub const ROW: &str = "IFCX not read as written";
+
+/// The information row of a file that holds nothing to draw: what it does hold (see [`contents`]).
+pub const CONTENTS: &str = "IFCX contents";
 
 macro_rules! kinds {
     ($($name:ident: $english:literal, $dutch:literal;)*) => {
@@ -40,6 +45,7 @@ kinds! {
     SPLATS: "The splats of a scene could not be read; its points are shown", "De splats van een scène zijn niet te lezen; de punten staan er wel";
     BESIDE: "What the file holds beside its elements could not all be read", "Wat het bestand naast zijn elementen heeft is niet allemaal te lezen";
     LIBRARY: "The materials and types of the file could not be read", "De materialen en typen van het bestand zijn niet te lezen";
+    NOTHING: "Nothing to draw; nodes in the file", "Niets om te tekenen; knopen in het bestand";
 }
 
 /// How many nodes are named with a fault, and how long a name may be.
@@ -80,6 +86,13 @@ impl Notes {
         }
     }
 
+    /// Whether a shape, or another part of what the files hold, may have been left out: a model
+    /// that shows nothing after that is not one that holds nothing.
+    pub fn left_out(&self) -> bool {
+        const LEFT_OUT: [&Kind; 14] = [&IMPORT_MISSING, &IMPORT_UNREAD, &IMPORT_CIRCLE, &WRONG, &NAMELESS, &LONG_PATH, &DEEP, &MANY, &FACES, &COUNTS, &CLOUD, &SPLATS, &BESIDE, &LIBRARY];
+        self.0.iter().any(|(kind, ..)| LEFT_OUT.contains(kind))
+    }
+
     /// The faults as rows of the project's information.
     pub fn rows(&self) -> impl Iterator<Item = (String, String)> + '_ {
         self.0.iter().map(|(kind, times, places)| {
@@ -90,7 +103,18 @@ impl Notes {
     }
 }
 
-/// A fault as [`Notes::rows`] says it, in Dutch; none for another text.
+/// What stands in the row [`CONTENTS`]: how many nodes there are, and of which classes.
+pub fn contents(nodes: usize, classes: &BTreeMap<String, usize>) -> String {
+    const LISTED: usize = 20;
+    let mut listed: Vec<String> = classes.iter().take(LISTED).map(|(class, count)| format!("{class} {count}")).collect();
+    if classes.len() > LISTED {
+        listed.push("…".into());
+    }
+    let of = if listed.is_empty() { String::new() } else { format!(" ({})", listed.join(", ")) };
+    format!("{}: {nodes}{of}", NOTHING.0)
+}
+
+/// A fault as [`Notes::rows`] says it, or what [`contents`] says, in Dutch; none for another text.
 pub fn dutch(said: &str) -> Option<String> {
     ALL.iter().find_map(|kind| said.strip_prefix(kind.0).map(|rest| format!("{}{rest}", kind.1)))
 }

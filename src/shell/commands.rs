@@ -79,7 +79,7 @@ impl Studio {
         commands
     }
 
-    pub(super) fn command(&self, id: &str) -> Command<Msg> {
+    pub(crate) fn command(&self, id: &str) -> Command<Msg> {
         let mut kept = self.commands_kept.lock().unwrap_or_else(|e| e.into_inner());
         if kept.is_none() {
             // (made with the lock let go: the list asks for nothing of it)

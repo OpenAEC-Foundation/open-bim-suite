@@ -3,7 +3,8 @@
 use super::modeller_lib::modelling;
 use crate::app::{App, Message};
 use bim_core::element::PlanarForm;
-use bim_core::{ConnectionDef, ConnectionKind, Element, ElementId, GridDef, LinearDef, Opening, PlanarDef, ProfileDef, Shape, SystemDef};
+use bim_core::reinforcement::{BarArea, Cover, CoverFace, Extra, LineForm, Nets};
+use bim_core::{BayPanel, ConnectionDef, ConnectionKind, Element, ElementId, GridDef, LinearDef, Opening, OwnGrid, PlanarDef, ProfileDef, Shape, SystemDef};
 use glam::{DVec2, DVec3};
 use serde_json::json;
 use std::sync::Arc;
@@ -16,6 +17,51 @@ fn wall(a: [f64; 2], b: [f64; 2], openings: Vec<Opening>) -> Shape {
 
 fn linear(a: [f64; 3], b: [f64; 3], profile: ProfileDef) -> Shape {
     Shape::Linear(LinearDef { start: a.into(), end: b.into(), profile, roll: 0.0, role: Default::default() })
+}
+
+/// The kinds a command adds, beside each other from y = 40: a stair, a roof, a ceiling, an opening
+/// in a wall, piles and a curtain wall with lines and panels of its own.
+fn commanded(app: &mut App) {
+    let level = app.document.levels()[0].name.clone();
+    let above = app.document.levels()[1].name.clone();
+    let field = |x: f64| json!([[x, 40.0], [x + 6.0, 40.0], [x + 6.0, 44.0], [x, 44.0]]);
+    let commands = json!([
+        { "id": "model.add", "as": "wall", "params": { "kind": "wall", "level": level, "at": [[0, 50], [6, 50]], "width": 0.2, "height": 3 } },
+        { "id": "model.add", "params": { "kind": "opening", "in": "$wall.0", "at": [4], "width": 0.5, "height": 0.5, "sill": 1 } },
+        { "id": "model.add", "params": { "kind": "stair", "level": level, "to_level": above, "at": [[1, 60], [5, 60]], "width": 1, "railing": true } },
+        { "id": "model.add", "params": { "kind": "roof", "level": above, "at": field(0.0), "width": 0.2, "slope": 30 } },
+        { "id": "model.add", "params": { "kind": "ceiling", "level": level, "at": field(10.0) } },
+        { "id": "model.add", "params": { "kind": "pile", "level": level, "at": [[20, 40], [23, 40]] } },
+        { "id": "model.add", "params": { "kind": "system", "level": level, "at": [[30, 40], [36, 40]], "height": 3 } },
+    ]);
+    app.run_model_commands(&commands, false).expect("one of each");
+    let mut curtain = app.modeller.model.iter().find(|e| e.class() == "IfcCurtainWall").expect("the curtain wall").clone();
+    let Shape::System(system) = &mut curtain.shape else { unreachable!() };
+    system.grid = Some(OwnGrid { along: vec![1.5, 2.2, 4.5], up: vec![1.5], panels: vec![(0, 0, BayPanel::Solid), (2, 0, BayPanel::Door)], ..Default::default() });
+    app.modeller.model.replace(curtain).unwrap();
+}
+
+/// A concrete floor with nets, a cover per side, an area and hairpins along an edge, and a concrete
+/// beam with its usual bars, closer stirrups at an end and more bars.
+fn reinforced(app: &mut App, level: &Option<String>) {
+    let slab = PlanarForm::Slab { outline: [[0.0, 70.0], [6.0, 70.0], [6.0, 74.0], [0.0, 74.0]].map(DVec2::from).to_vec(), holes: Vec::new(), top: 0.0, bulges: Vec::new(), role: Default::default(), slope: None };
+    let floor = app.add_element("Concrete floor", level.clone(), Shape::Planar(PlanarDef { form: slab, thickness: 0.25, openings: Vec::new(), build_up: None })).unwrap();
+    let beam = app.add_element("Concrete beam", level.clone(), linear([10.0, 70.0, 3.0], [16.0, 70.0, 3.0], ProfileDef::Rectangle { width: 0.3, height: 0.5 })).unwrap();
+    let model = &mut app.modeller.model;
+    let mut said = model.get(floor).unwrap().clone();
+    said.nets = Some(Nets::default());
+    said.cover = Some(Cover { top: 0.03, bottom: 0.035, side: 0.04, sides: vec![(1, 0.05)], classes: vec![(CoverFace::Top, "XC4".into())] });
+    let corners = [[1.0, 1.0], [3.0, 1.0], [3.0, 2.0], [1.0, 2.0]].map(DVec2::from).to_vec();
+    said.bar_areas = vec![BarArea { top: None, turn: 30.0, beyond: 0.4, ..BarArea::new("Column strip", corners) }];
+    said.extras = vec![Extra::Line { a: DVec2::new(0.5, 0.0), b: DVec2::new(5.5, 0.0), diameter: 0.01, spacing: 0.15, length: 0.6, form: LineForm::Hairpin, sort: None }];
+    model.replace(said).unwrap();
+    let mut said = model.get(beam).unwrap().clone();
+    said.reinforcement = Some(Default::default());
+    said.extras = vec![
+        Extra::Stirrups { from: 0.0, to: 1.0, diameter: 0.008, spacing: 0.1, sort: None },
+        Extra::Bars { from: 1.0, to: 3.0, count: 2, diameter: 0.02, top: false, sort: None },
+    ];
+    model.replace(said).unwrap();
 }
 
 /// A project with an element of every kind and all that is kept beside the elements.
@@ -49,6 +95,9 @@ fn everything() -> App {
     let frame = library.system_types_of(bim_library::SystemGroup::TimberFrame).next().expect("a timber frame in the library").id.clone();
     let generic = SystemDef { start: DVec2::new(20.0, 0.0), end: DVec2::new(23.6, 0.0), base: 0.0, height: 2.7, spacing: SYSTEM_SPACING, member: SYSTEM_MEMBER, panel: SYSTEM_PANEL, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None, pitch: 0.0 };
     add(&mut app, "Frame", Shape::System(generic.typed_from(&library, &frame).expect("a frame of that type")));
+    commanded(&mut app);
+    reinforced(&mut app, &level);
+    let extension = [add(&mut app, "Extension", wall([0.0, 80.0], [5.0, 80.0], Vec::new())), add(&mut app, "Rear wall", wall([0.0, 84.0], [5.0, 84.0], Vec::new()))];
     // services: two ducts that meet, and a lamp
     app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Duct), "Duct")));
     app.place_message(PlaceMessage::Service(Some(bim_core::Service::SupplyAir)));
@@ -81,6 +130,21 @@ fn everything() -> App {
     let (_, of) = app.modeller.systems.first().expect("the ducts are a system");
     model.keep_systems(vec![serde_json::from_value(json!({"service": "supply_air", "name": "Supply 1", "colour": [1, 2, 3], "of": of})).unwrap()]);
     app.modeller.rooms = vec![serde_json::from_value(json!({"level": level, "at": [2.0, 2.0], "name": "Kitchen"})).unwrap()];
+    // a design option with a wall of its own that takes another away, in a variant not shown
+    let option = app.modeller.options.add_option("Extension", Some("rear")).unwrap();
+    app.modeller.options.assign(&extension[..1], Some(&option)).unwrap();
+    app.modeller.options.set_removed(&option, &extension[1..], true).unwrap();
+    app.modeller.options.add_variant("Large", &[option.as_str()]).unwrap();
+    app.options_follow();
+    // drawings: a plan with a dimension and a text and a section, both on a sheet
+    let path = level.expect("the ground level");
+    let plan = app.document.plans().iter().find(|p| p.level == path).map(|p| p.path.clone()).or_else(|| app.document.add_plan(&path)).unwrap();
+    assert!(app.document.add_dimension(&plan, [0.0, 0.0], [6.0, 0.0]) && app.document.add_note(&plan, [1.0, 1.0], "To be checked"));
+    let section = app.document.add_section("Section A", [-1.0, 2.0], [12.0, 2.0], 8.0).unwrap();
+    let sheet = app.document.add_sheet("Plans");
+    for view in [&plan, &section] {
+        app.document.place_plan(&sheet, view).unwrap();
+    }
     app.show_modelled();
     app
 }
@@ -124,6 +188,18 @@ fn every_kind_of_element_and_what_stands_beside_them_comes_back_from_the_file() 
     assert_eq!(again.document.phases(), app.document.phases());
     let levels = |app: &App| app.document.levels().iter().map(|l| (l.path.clone(), l.name.clone(), l.elevation)).collect::<Vec<_>>();
     assert_eq!(levels(&again), levels(&app));
+    // each kind is in it, so none is forgotten here without a word
+    for class in ["IfcStair", "IfcRoof", "IfcCovering", "IfcOpeningElement", "IfcPile", "IfcCurtainWall", "IfcSlab", "IfcBeam", "IfcColumn", "IfcWall"] {
+        assert!(was.iter().any(|e| e.class() == class), "{class}");
+    }
+    // the options with what the choice shown leaves out, and the drawings
+    assert_eq!(again.modeller.options, app.modeller.options);
+    assert_eq!(app.modeller.options.parked.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), ["Extension"]);
+    assert_eq!((again.document.sheets(), app.document.sheets()[0].views.len()), (app.document.sheets(), 2));
+    let sections = |app: &App| app.document.sections().iter().map(|s| (s.path.clone(), s.name.clone(), s.kind, s.from, s.to, s.depth, s.scale)).collect::<Vec<_>>();
+    assert_eq!(sections(&again), sections(&app));
+    let plans = |app: &App| app.document.plans().iter().map(|p| (p.path.clone(), p.name.clone(), p.level.clone(), p.scale, p.dimensions.clone(), p.notes.clone())).collect::<Vec<_>>();
+    assert_eq!(plans(&again), plans(&app));
 
     // saved again without a change it is the same file, to the byte
     let save = |app: &App| {

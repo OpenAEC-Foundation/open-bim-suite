@@ -277,7 +277,7 @@ impl App {
         let (file, secs) = (model.file_name(), seconds_text(model.load_time.as_secs_f32()));
         self.status = Status::Loaded(
             generated_language().text("{file} geladen in {secs} s", "Loaded {file} in {secs} s").replace("{file}", &file).replace("{secs}", &secs)
-                + &coverage_text(&model, generated_language()).map_or_else(String::new, |said| format!(" · {said}")),
+                + &coverage_text(&model, generated_language()).or_else(|| contents_text(&model, generated_language())).map_or_else(String::new, |said| format!(" · {said}")),
         );
         self.document.recognise(&model);
         self.settle_pile_phases(&model);
@@ -645,4 +645,11 @@ pub fn coverage_text(model: &Model, l: Language) -> Option<String> {
 /// The same in words for a `count` of elements, nothing for none.
 fn reduced_words(count: usize, l: Language) -> Option<String> {
     (count > 0).then(|| l.text("{count} elementen met minder detail dan in het bestand", "{count} elements with less detail than in the file").replace("{count}", &format_count(count)))
+}
+
+/// What a file that holds nothing to draw does hold, as its reader says it.
+fn contents_text(model: &Model, l: Language) -> Option<String> {
+    let (_, said) = model.project.info.iter().find(|(key, _)| key == loaders::IFCX_CONTENTS)?;
+    let dutch = (l == Language::Dutch).then(|| loaders::ifcx_note_in_dutch(said)).flatten();
+    Some(dutch.unwrap_or_else(|| said.clone()))
 }

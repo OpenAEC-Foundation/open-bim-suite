@@ -838,6 +838,7 @@ pub(crate) fn info_label(key: &str, l: Language) -> &str {
         "Georeference rotation (degrees)" => "Georeferentie: rotatie (graden)",
         "Georeference latitude, longitude" => "Georeferentie: breedte, lengte",
         crate::loaders::IFCX_NOTE => "IFCX anders gelezen dan geschreven",
+        crate::loaders::IFCX_CONTENTS => "IFCX-inhoud",
         other => other,
     }
 }
