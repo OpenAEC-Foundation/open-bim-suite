@@ -1,6 +1,8 @@
 //! The model as a drawing at LOD 200 shows it: a beam as the box its profile fits in, a door or
 //! another object as the box of its size. The box takes the place of the triangles of the element
-//! and lies in its own vertices, so all that knows an element by its vertices knows the box too.
+//! and lies in its own vertices, so all that knows an element by its vertices knows the box too. What
+//! is more than a box (the band of a system, with its openings) brings its own triangles, which
+//! are laid in the same way.
 
 use crate::model::Model;
 use glam::{DVec3, Vec3};
@@ -8,6 +10,25 @@ use std::collections::HashMap;
 
 /// The three ways an element lies: what it is measured along, square to each other.
 pub type Ways = [DVec3; 3];
+
+/// What an element is shown as.
+#[derive(Debug, Clone)]
+pub enum Outline {
+    /// The box round it along its ways.
+    Box(Ways),
+    /// A body of its own: its corners, each once, where the model lies, and its triangles.
+    Body(Vec<Vec3>, Vec<u32>),
+}
+
+impl Outline {
+    /// How many corners it has.
+    fn corners(&self) -> usize {
+        match self {
+            Outline::Box(_) => 8,
+            Outline::Body(corners, _) => corners.len(),
+        }
+    }
+}
 
 /// The corners of a box and its triangles, counter-clockwise seen from outside: corner `k` is on
 /// the far side of way `i` where bit `i` of `k` is set.
@@ -19,35 +40,39 @@ fn own(model: &Model, layer: usize, first: u32, count: u32) -> impl Iterator<Ite
     indices.get(first as usize..(first + count) as usize).unwrap_or_default().chunks_exact(3).filter(move |t| !model.project.bar_at(layer, t[0]))
 }
 
-/// `model` with every element of `boxes` as the box round it along its ways. An element of fewer
-/// than eight corners, or one that is flat, stays as it is. The layers without one are shared.
-pub fn outlined(model: &Model, boxes: &HashMap<u64, Ways>) -> Model {
+/// `model` with every element of `boxes` as its outline. An element with fewer vertices than its
+/// outline has corners, or one that is flat, stays as it is. The layers without one are shared.
+pub fn outlined(model: &Model, boxes: &HashMap<u64, Outline>) -> Model {
     // how far each reaches along its ways, over all the layers it is on
     let mut reach: HashMap<u64, ([f64; 3], [f64; 3])> = HashMap::new();
     let mut hosts: HashMap<u64, (usize, Vec<u32>)> = HashMap::new();
     for (l, layer) in model.layers.iter().enumerate() {
         for &(id, first, count) in &layer.elements {
-            let Some(ways) = boxes.get(&id) else { continue };
+            let Some(shape) = boxes.get(&id) else { continue };
+            let need = shape.corners();
             let (lo, hi) = reach.entry(id).or_insert(([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]));
-            // eight vertices of its own to hold the corners: the first it has them on one layer
+            // the vertices of its own to hold the corners: the first layer it has enough of them on
             let mut corners: Vec<u32> = Vec::new();
+            let mut seen = std::collections::HashSet::new();
             for &v in own(model, l, first, count).flatten() {
                 let Some(at) = layer.positions.get(3 * v as usize..3 * v as usize + 3) else { continue };
                 let at = Vec3::from_slice(at).as_dvec3();
-                for (i, way) in ways.iter().enumerate() {
-                    let along = at.dot(*way);
-                    (lo[i], hi[i]) = (lo[i].min(along), hi[i].max(along));
+                if let Outline::Box(ways) = shape {
+                    for (i, way) in ways.iter().enumerate() {
+                        let along = at.dot(*way);
+                        (lo[i], hi[i]) = (lo[i].min(along), hi[i].max(along));
+                    }
                 }
-                if corners.len() < 8 && !corners.contains(&v) {
+                if corners.len() < need && seen.insert(v) {
                     corners.push(v);
                 }
             }
-            if corners.len() == 8 {
+            if corners.len() == need {
                 hosts.entry(id).or_insert((l, corners));
             }
         }
     }
-    hosts.retain(|id, _| (0..3).all(|i| reach[id].1[i] - reach[id].0[i] > 1e-6));
+    hosts.retain(|id, _| matches!(boxes[id], Outline::Body(..)) || (0..3).all(|i| reach[id].1[i] - reach[id].0[i] > 1e-6));
     let mut out = model.clone();
     let mut parts = Vec::with_capacity(model.project.parts.len());
     for (l, layer) in model.layers.iter().enumerate() {
@@ -78,12 +103,21 @@ pub fn outlined(model: &Model, boxes: &HashMap<u64, Ways>) -> Model {
                     made.indices.extend(layer.indices[first as usize..(first + count) as usize].chunks_exact(3).filter(|t| model.project.bar_at(l, t[0])).flatten());
                     // (an element with more than one stretch on its layer is one box)
                     if *host == l && !made.elements.iter().any(|e| e.0 == id) {
-                        made.indices.extend(BOX.map(|k| corners[k as usize]));
-                        let (ways, (lo, hi)) = (&boxes[&id], &reach[&id]);
-                        for (k, &v) in corners.iter().enumerate() {
-                            let far = [0, 1, 2].map(|i| k >> i & 1 == 1);
-                            let at: DVec3 = (0..3).map(|i| ways[i] * if far[i] { hi[i] } else { lo[i] }).sum();
-                            made.positions[3 * v as usize..3 * v as usize + 3].copy_from_slice(&at.as_vec3().to_array());
+                        let mut put = |v: u32, at: Vec3| made.positions[3 * v as usize..3 * v as usize + 3].copy_from_slice(&at.to_array());
+                        match &boxes[&id] {
+                            Outline::Box(ways) => {
+                                made.indices.extend(BOX.map(|k| corners[k as usize]));
+                                let (lo, hi) = &reach[&id];
+                                for (k, &v) in corners.iter().enumerate() {
+                                    let far = [0, 1, 2].map(|i| k >> i & 1 == 1);
+                                    let at: DVec3 = (0..3).map(|i| ways[i] * if far[i] { hi[i] } else { lo[i] }).sum();
+                                    put(v, at.as_vec3());
+                                }
+                            }
+                            Outline::Body(points, triangles) => {
+                                made.indices.extend(triangles.iter().map(|&k| corners[k as usize]));
+                                corners.iter().zip(points).for_each(|(&v, &at)| put(v, at));
+                            }
                         }
                     }
                 }
@@ -135,7 +169,7 @@ mod tests {
         let mut model = Model::new("a.ifc".into(), "IFC", vec![layer]);
         let [first, count] = [model.layers[0].elements[2].1, model.layers[0].elements[2].2];
         model.project.parts = vec![(0, model.layers[0].elements[1].1, 36, 0), (0, first, count, 1)];
-        let made = outlined(&model, &HashMap::from([(2, [DVec3::X, DVec3::Y, DVec3::Z])]));
+        let made = outlined(&model, &HashMap::from([(2, Outline::Box([DVec3::X, DVec3::Y, DVec3::Z]))]));
         let at = |m: &Model, id: u64| m.layers[0].elements.iter().find(|e| e.0 == id).copied().unwrap();
         assert_eq!((at(&made, 1).2, at(&made, 2).2, at(&made, 3).2), (36, 36, 36));
         assert_eq!(made.layers[0].positions.len(), model.layers[0].positions.len(), "the vertices keep their place");
@@ -157,13 +191,30 @@ mod tests {
     }
 
     #[test]
+    fn a_body_of_its_own_takes_the_place_of_the_triangles() {
+        let mut layer = Layer { name: "IfcWall".into(), ..Layer::default() };
+        for (id, x) in [(1, 0.0), (2, 1.0)] {
+            prism(&mut layer, id, &[[x, 0.0], [x + 0.2, 0.0], [x + 0.2, 0.05], [x + 0.05, 0.05], [x + 0.05, 0.1], [x, 0.1]]);
+        }
+        layer.normals = vec![0.0; layer.positions.len()];
+        let model = Model::new("a.ifc".into(), "IFC", vec![layer]);
+        let body = |n: u32| Outline::Body((0..n).map(|k| Vec3::new(k as f32, 0.0, 1.0)).collect(), vec![0, 1, 2]);
+        // (one with more corners than the element has vertices is not laid)
+        let made = outlined(&model, &HashMap::from([(1, body(3)), (2, body(13))]));
+        let l = &made.layers[0];
+        assert_eq!(l.elements.iter().map(|e| (e.0, e.2)).collect::<Vec<_>>(), [(1, 3), (2, 36)]);
+        let at: Vec<[f32; 3]> = l.indices[..3].iter().map(|&v| std::array::from_fn(|i| l.positions[3 * v as usize + i])).collect();
+        assert_eq!(at, [[0.0, 0.0, 1.0], [1.0, 0.0, 1.0], [2.0, 0.0, 1.0]]);
+    }
+
+    #[test]
     fn a_model_with_nothing_to_outline_shares_its_layers() {
         let mut layer = Layer { name: "IfcBeam".into(), ..Layer::default() };
         prism(&mut layer, 1, &[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]]);
         layer.normals = vec![0.0; layer.positions.len()];
         let model = Model::new("a.ifc".into(), "IFC", vec![layer]);
         // (six corners do not hold a box)
-        let made = outlined(&model, &HashMap::from([(1, [DVec3::X, DVec3::Y, DVec3::Z]), (7, [DVec3::X, DVec3::Y, DVec3::Z])]));
+        let made = outlined(&model, &HashMap::from([(1, Outline::Box([DVec3::X, DVec3::Y, DVec3::Z])), (7, Outline::Box([DVec3::X, DVec3::Y, DVec3::Z]))]));
         assert!(made.layers.shared_with(0, &model.layers));
         assert_eq!(made.layers[0].indices, model.layers[0].indices);
     }

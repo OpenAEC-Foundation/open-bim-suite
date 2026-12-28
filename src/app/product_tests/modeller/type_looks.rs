@@ -303,3 +303,35 @@ fn at_lod_200_a_steel_member_is_the_box_its_profile_fits_in_and_at_350_its_profi
     say(&mut app, &plan, Field::Class("IfcColumn".into(), ClassPart::Detail), "outline");
     assert_eq!(area(&mut app, column), boxed);
 }
+
+#[test]
+fn at_lod_200_a_framed_wall_is_one_band_with_its_openings() {
+    use bim_core::{Opening, SystemDef};
+    let (mut app, plan, _) = two_types();
+    let frame = SystemDef { start: glam::DVec2::new(20.0, 0.0), end: glam::DVec2::new(26.0, 0.0), base: 0.0, height: 3.0, spacing: glam::DVec2::ONE, member: glam::DVec2::new(0.05, 0.1), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), division: None, grid: None, pitch: 0.0 };
+    let mut frame = frame.typed_from(&app.library, "system.timber-frame-140").unwrap();
+    frame.openings = vec![Opening { along: 2.0, sill: 0.0, width: 1.0, height: 2.1, framing: None }];
+    let deep = frame.thickness();
+    let grid = app.modeller.model.grid;
+    let id = app.modeller.model.add(bim_core::Element::in_project(&grid, "Frame", None, Shape::System(frame))).unwrap();
+    app.show_modelled();
+    app.settle_modelled();
+    // how many loops the cut through it has, and the area they enclose
+    let cut = |app: &mut App| {
+        app.cut_view(&plan);
+        let loops: Vec<Vec<[f64; 2]>> = app.cuts[&*plan].fills.iter().filter(|f| f.element == Some(id.0)).flat_map(|f| &f.loops).map(|l| l.iter().map(|p| p.map(f64::from)).collect()).collect();
+        (loops.len(), crate::caps::filled_area(&loops))
+    };
+    let parts = cut(&mut app);
+    assert!(parts.0 > 2 && parts.1 < 5.0 * deep, "{parts:?}");
+    say(&mut app, &plan, Field::Detail, "outline");
+    let band = cut(&mut app);
+    // a stretch on either side of the opening
+    assert!(band.0 == 2 && (band.1 - 5.0 * deep).abs() < 1e-3, "{band:?} {deep}");
+    let kept = app.outlined_model.as_ref().unwrap().2.clone();
+    app.cuts.clear();
+    assert_eq!(cut(&mut app), band);
+    assert!(Arc::ptr_eq(&kept, &app.outlined_model.as_ref().unwrap().2), "made once");
+    say(&mut app, &plan, Field::Detail, "layers");
+    assert_eq!(cut(&mut app), parts);
+}

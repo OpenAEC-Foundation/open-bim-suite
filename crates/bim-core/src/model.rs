@@ -1032,7 +1032,22 @@ impl Model {
     fn evaluate_element(&self, element: &Element) -> Result<Vec<Part>, Refusal> {
         #[cfg(test)]
         counted::evaluate();
-        let mut parts = self.evaluate_upright(element)?;
+        Ok(self.tilted(element, self.evaluate_upright(element)?))
+    }
+
+    /// System `id` as a drawing at LOD 200 shows it: one band, as deep as its layers reach
+    /// together, with what is cut out of the system cut out of it. Refused for another element.
+    pub fn band(&self, id: ElementId) -> Result<Vec<Part>, Refusal> {
+        let element = self.get(id).ok_or(Refusal::Missing)?;
+        let Shape::System(s) = &element.shape else { return Err(Refusal::Missing) };
+        let (solid, openings) = crate::system::band(self, element, s, &self.openings_of(id))?;
+        let whole = vec![Part { class: element.class(), tile: element.tile, solid, material: None }];
+        let parts = if openings.is_empty() { whole } else { take_out(&whole, &openings)? };
+        Ok(self.tilted(element, self.cut_and_joined(element, self.between_slabs(element, parts))))
+    }
+
+    /// The `parts` of `element` tilted, when it is.
+    fn tilted(&self, element: &Element, mut parts: Vec<Part>) -> Vec<Part> {
         // the plates and bolts of a connection go with the element it is made to
         let tilt = match &element.shape {
             Shape::Connection(c) => self.elements.get(&c.primary).and_then(|e| e.tilt),
@@ -1042,7 +1057,7 @@ impl Model {
             let origin = self.grid.origin(element.tile);
             parts.iter_mut().for_each(|p| p.solid = tilt.solid(&p.solid, origin));
         }
-        Ok(parts)
+        parts
     }
 
     /// Whether elements `a` and `b` are tilted alike: only then do they meet as defined.
@@ -1085,7 +1100,12 @@ impl Model {
             parts.extend(self.insulation_parts(element));
             return Ok(parts);
         }
-        let mut parts = self.body(element)?;
+        Ok(self.cut_and_joined(element, self.body(element)?))
+    }
+
+    /// The body `parts` of `element` with all that others cut out of it, and with what is laid in
+    /// it and round it: its bars, its insulation, its fire stops.
+    fn cut_and_joined(&self, element: &Element, mut parts: Vec<Part>) -> Vec<Part> {
         // the cuts made in it, in id order; a cut that cannot be made leaves it as it is
         for e in self.connections_of(element.id) {
             if let Shape::Connection(c) = &e.shape {
@@ -1174,7 +1194,7 @@ impl Model {
                 parts.extend(bars.into_iter().map(|(_, solid)| Part { class: crate::reinforcement::BAR_CLASS, tile: element.tile, solid, material: Some(crate::reinforcement::BAR_MATERIAL.into()) }));
             }
         }
-        Ok(parts)
+        parts
     }
 
     /// The openings the doors and windows standing in `target` (a wall or a standing system) cut
@@ -1321,9 +1341,13 @@ impl Model {
     /// with the openings of the doors and windows standing in it, those of a wall also where they
     /// overlap; when it cannot be made with them (one in a frame too near its end), without.
     pub(crate) fn body(&self, element: &Element) -> Result<Vec<Part>, Refusal> {
-        let mut parts = self.body_with_openings(element)?;
+        Ok(self.between_slabs(element, self.body_with_openings(element)?))
+    }
+
+    /// The `parts` of `element`, those of a wall or a system ending at the slabs it was attached to.
+    fn between_slabs(&self, element: &Element, mut parts: Vec<Part>) -> Vec<Part> {
         if !matches!(&element.shape, Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. }) | Shape::System(_)) {
-            return Ok(parts);
+            return parts;
         }
         // a wall under a roof or a floor: up to its underside; one on a floor or a roof: from its top
         for (slab, below) in [(element.under, false), (element.on, true)] {
@@ -1331,7 +1355,7 @@ impl Model {
                 parts = self.capped(parts, element, slab, below);
             }
         }
-        Ok(parts)
+        parts
     }
 
     /// The slabs and the systems that may lie over or under `wall`, in id order.
