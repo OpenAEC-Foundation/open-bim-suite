@@ -760,7 +760,7 @@ impl App {
         }
         let Some(entry) = self.picked_model.and_then(|i| self.models.get_mut(i)) else { return };
         match message {
-            Message::Metadata(..) | Message::Map(..) | Message::Base(..) | Message::ProjectBase(..) | Message::Remove(..) => {}
+            Message::Metadata(..) | Message::Map(..) | Message::Base(..) | Message::ProjectBase(..) | Message::Remove(..) | Message::Report(..) | Message::CopyReport => {}
             Message::Turn(typed) => entry.placed.typed_turn = Some(typed),
             Message::Label(which, typed) => entry.placed.typed_label[which.min(2)] = Some(typed),
             Message::Labelled(which) => {

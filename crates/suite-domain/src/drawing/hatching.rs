@@ -680,7 +680,7 @@ mod tests {
     /// view's list first.
     #[test]
     fn a_look_changes_only_what_it_gives() {
-        let brick = Pattern { fill: Some([200, 100, 50]), line: [0; 3], solid: false, from: 0.0, below: None, grids: vec![Grid { angle: 0.785, offset: 0.003, ..Grid::default() }], on_paper: true };
+        let brick = Pattern { fill: Some([200, 100, 50]), line: [0; 3], solid: false, from: 0.0, below: None, grids: vec![Grid { angle: 0.785, offset: 0.003, ..Grid::default() }], on_paper: true, spots: None };
         let grey = Look { pattern: Some((Vec::new(), true)), color: Some([192; 3]), ..Look::default() };
         let solid = grey.apply(brick.clone());
         assert!(solid.solid && solid.grids.is_empty());
