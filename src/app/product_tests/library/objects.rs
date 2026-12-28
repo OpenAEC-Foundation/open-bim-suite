@@ -165,13 +165,13 @@ fn a_door_says_whether_it_is_external_and_its_fire_rating_in_its_editor() {
     app.object_update(ObjectMessage::FireRating("".into()));
     assert!(of(&app).delivery.is_empty());
     // a connector that is not right is told in the pane
-    let l = openaec_ui::Language::English;
     app.object_update(ObjectMessage::Pick(app.library.object_types.iter().find(|t| t.group == ObjectGroup::HeatEmitter).unwrap().id.clone()));
     app.object_update(ObjectMessage::AddConnector);
-    let unit = of(&app);
+    let picked = |app: &App| app.library.object_type(app.object_view.picked.as_ref().unwrap()).unwrap().clone();
+    let unit = picked(&app);
     let wide = 2.0 * unit.size[2] * 1000.0;
     let edge = "The connector stands over the edge of its side.";
-    let pane = |app: &App| crate::app::test_ui_of(iced::Size::new(340.0, 2000.0), app.object_editor(app.theme.palette(), l, &of(app))).find(edge).is_ok();
+    let pane = |app: &App| crate::app::test_ui_of(iced::Size::new(340.0, 2000.0), app.object_editor(app.theme.palette(), l, &picked(app))).find(edge).is_ok();
     assert!(!pane(&app));
     app.object_update(ObjectMessage::Typed(Field::Connector(0, 2), wide.to_string()));
     assert!(pane(&app));
