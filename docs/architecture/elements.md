@@ -2,6 +2,9 @@
 
 **Status:** 2026-12-03.
 
+`bim-core` stands apart from the app: another program can use it without a window, as
+`cargo run -p bim-core --example house -- house.obj` does (`crates/bim-core/examples/house.rs`).
+
 The Modeller builds everything from the base elements of `bim-core`:
 
 | Base element | Definition | Forms and roles |
