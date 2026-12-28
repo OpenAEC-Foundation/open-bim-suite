@@ -531,6 +531,12 @@ pub struct App {
     /// Reveal hidden elements is on: what is hidden shows in one colour and the rest faint, so
     /// what the view leaves out can be seen and picked, and made to show again.
     pub reveal_hidden: bool,
+    /// What lies under the cursor while nothing else follows it: a click would select it, and
+    /// it is drawn in a colour of its own until the cursor leaves it.
+    pub hovered: Option<Pickable>,
+    /// When what lies under the cursor was last looked up, and how long that took: it is not
+    /// looked up again sooner than that took twice.
+    pub hovered_last: Option<(Instant, std::time::Duration)>,
     /// Undo and redo of what is shown: hidden elements and layer and model switches.
     pub history: History<ViewState>,
     /// Which history each step went into, in the order they were made (true: the modelled
@@ -837,6 +843,8 @@ impl Default for App {
             unit_looks: Arc::default(),
             hidden: Arc::default(),
             reveal_hidden: false,
+            hovered: None,
+            hovered_last: None,
             history: History::new(),
             undo_trail: Vec::new(),
             redo_trail: Vec::new(),

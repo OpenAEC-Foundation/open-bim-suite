@@ -256,6 +256,8 @@ fn lit_by_day(in: RenderedOut) -> vec4<f32> {
     color = faint(color, in.look);
     if ((in.marks.x & UNIT_SELECTED) != 0u) {
         color = selected(color);
+    } else if ((in.marks.x & UNIT_HOVERED) != 0u) {
+        color = hovered(color);
     }
     return vec4<f32>(color, mirrors);
 }
