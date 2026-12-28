@@ -1476,7 +1476,7 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
         let bare = annotation || matches!(who.class, "IFCSPACE" | "IFCSPATIALZONE" | "IFCVIRTUALELEMENT");
         let made_type = made.as_ref().filter(|_| !bare && !tekla && record.is_none() && types::has_type(who.class, x3)).and_then(|e| types::type_name(e, &props, object));
         let (sets_of, typed) = (made.as_ref().map(|e| types::with_sets(e, &own_sets, &linear_types)).unwrap_or_default(), made_type.is_some());
-        if let Some(said) = read::class_of(&props) {
+        if read::class_of(&props).is_some() {
             // the sets of its file, as they are there; else its properties by the sets they name
             // (those of a site are with the site, where the file written has it)
             if let Some(record) = record.filter(|record| !read_site.is(record)) {
