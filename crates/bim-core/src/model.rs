@@ -1141,6 +1141,7 @@ impl Model {
             }
         }
         parts.extend(self.insulation_parts(element));
+        parts.extend(self.stop_parts(element));
         if let (Some(nets), Shape::Planar(p)) = (element.plate_bars(), &element.shape) {
             // (those of a floor stop at the openings in it)
             let holed = self.slab_with_voids(element);

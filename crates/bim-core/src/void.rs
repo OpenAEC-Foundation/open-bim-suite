@@ -172,6 +172,13 @@ impl Frustum {
         [lo, DVec2::new(hi.x, lo.y), hi, DVec2::new(lo.x, hi.y)].map(|p| self.at + self.along * p.x + self.up * p.y + self.across * y).to_vec()
     }
 
+    /// What lies in it from `from` to `to`, measured through it from its left face (in a floor its
+    /// underside).
+    fn piece(&self, from: f64, to: f64) -> Result<Solid, Refusal> {
+        let [a, b] = [from, to].map(|t| self.ring(t - self.thickness / 2.0, 0.0));
+        between(a, b)
+    }
+
     /// What it takes out of its wall, going on `spare` past either face.
     fn solid(&self, spare: f64) -> Result<Solid, Refusal> {
         let ends = [-self.thickness / 2.0 - spare, self.thickness / 2.0 + spare];
@@ -220,6 +227,15 @@ pub(crate) fn sides(p: &PointDef, form: &VoidForm) -> Result<Vec<Solid>, Refusal
     Frustum::new(p, form, p.at, DVec2::from_angle(p.rotation), form.through(p.size)).sides()
 }
 
+/// What lies in opening `p` with form `form` from `from` to `to`, measured through it.
+pub(crate) fn filled(p: &PointDef, form: &VoidForm, from: f64, to: f64) -> Result<Solid, Refusal> {
+    let positive = [p.size.x, p.size.y, p.size.z, to - from].iter().all(|v| crate::positive(*v)) && form.draft >= 0.0 && form.draft.is_finite();
+    if !positive {
+        return Err(Refusal::NotPositive);
+    }
+    Frustum::new(p, form, p.at, DVec2::from_angle(p.rotation), form.through(p.size)).piece(from, to)
+}
+
 impl Element {
     /// The form of an opening (a straight one when none is given); `None` for any other element.
     pub fn void_form(&self) -> Option<VoidForm> {
@@ -237,7 +253,7 @@ fn wall_of(e: &Element) -> Option<(DVec2, DVec2, f64, f64)> {
 }
 
 /// The top and the thickness of a level slab.
-fn slab_of(e: &Element) -> Option<(f64, f64)> {
+pub(crate) fn slab_of(e: &Element) -> Option<(f64, f64)> {
     match &e.shape {
         Shape::Planar(p @ PlanarDef { form: PlanarForm::Slab { top, slope: None, .. }, .. }) => Some((*top, p.total_thickness())),
         _ => None,

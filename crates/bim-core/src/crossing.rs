@@ -95,7 +95,7 @@ fn can_be_crossed(e: &Element) -> bool {
 }
 
 /// The outline of run `e` along `line`, with the insulation it has.
-fn outline(e: &Element, line: &LinearDef) -> Result<Vec<DVec2>, Refusal> {
+pub(crate) fn outline(e: &Element, line: &LinearDef) -> Result<Vec<DVec2>, Refusal> {
     let bare = line.profile.profile()?.outer().to_vec();
     Ok(match e.insulated() {
         Some(round) => crate::join::grown(&bare, round.thickness),

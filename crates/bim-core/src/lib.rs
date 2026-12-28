@@ -21,6 +21,7 @@ pub mod cast_in;
 #[cfg(test)]
 mod chance;
 pub mod crossing;
+pub mod fire_stop;
 pub mod recess;
 pub mod void;
 pub mod curve;

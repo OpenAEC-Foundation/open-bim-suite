@@ -172,6 +172,7 @@ pub impl App {
             VoidMessage::WideLeft(left) => self.change_void(|form| form.left = left),
             VoidMessage::LetGo => self.change_void(|form| form.around = None),
             VoidMessage::Shaft(on) => self.make_shaft(on),
+            VoidMessage::Stop(material) => self.set_stop(material),
         }
     }
 
@@ -372,7 +373,7 @@ pub impl App {
                 .push(press(l.text("Kozijn selecteren", "Select the frame"), VoidMessage::Select(frame.id)))
                 .push(press(l.text("Losmaken van het kozijn", "Let go of the frame"), VoidMessage::LetGo));
         }
-        rows
+        self.stop_rows(e, rows, p, l)
     }
 
     /// For a door or a window: the opening made for it, or the button that makes one.

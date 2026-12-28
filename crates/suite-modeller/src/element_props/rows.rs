@@ -140,7 +140,7 @@ pub impl App {
             // a sleeve is as long as its host is thick
             rows = if cast.kind.through() { rows.push(prop_row(p, l.text("Lengte (mm)", "Length (mm)").into(), shown_mm(&self.element_field_text(e, F::Height)))) } else { rows.push(field(l.text("Lengte (m)", "Length (m)"), F::Height)) };
             rows = rows.push(prop_row(p, l.text("Ingestort in", "Cast into").into(), host));
-            return Some(rows.into());
+            return Some(self.stop_rows(e, rows, p, l).into());
         }
         if e.void_form().is_some() {
             return Some(self.void_rows(e, rows, p, l).into());

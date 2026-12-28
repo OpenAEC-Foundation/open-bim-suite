@@ -8,6 +8,7 @@
 //!   window cuts every wall it stands in, a system ends at the system it meets.
 //! - **Any element** from the connections it is a member of, and from the other member of each: a
 //!   butt gives a beam its end plane, a cut takes the cutter's body out of its target.
+//! - **A sleeve or an opening that is fire stopped** from the runs that go through it.
 //!
 //! Nothing else: a floor, a roof, a stair, a column or an object away from any connection is made
 //! from its own definition alone.
@@ -138,6 +139,26 @@ impl Model {
                 let near_it = self.near(kind, around.0.truncate() - NEAR, around.1.truncate() + NEAR);
                 touched.extend(near_it.into_iter().filter(|e| reach(self, e).is_some_and(|b| near(&b, around))).map(|e| e.id));
             }
+        }
+        // the fire stop in a hole leaves out the runs that go through it, and lies in the floors a
+        // shaft goes through
+        let runs: Vec<(DVec3, DVec3)> = changed
+            .iter()
+            .flat_map(|(now, was)| [(now, self), (was, before)])
+            .filter_map(|(e, model)| {
+                let e = e.as_ref().filter(|e| matches!(&e.shape, Shape::Linear(_)) || matches!(&e.shape, Shape::Planar(p) if matches!(p.form, PlanarForm::Slab { .. })))?;
+                let (lo, hi) = model.place_of(e)?;
+                Some((lo.extend(0.0), hi.extend(0.0)))
+            })
+            .collect();
+        if !runs.is_empty() {
+            let stopped = self.iter().filter(|e| e.fire_stop.is_some() && !touched.contains(&e.id)).filter_map(|e| {
+                let Shape::Point(p) = &e.shape else { return None };
+                let (at, half) = ((p.at + self.grid.origin(e.tile)).truncate(), glam::DVec2::splat(p.size.max_element()));
+                runs.iter().any(|(lo, hi)| (at + half).cmpge(lo.truncate()).all() && (at - half).cmple(hi.truncate()).all()).then_some(e.id)
+            });
+            let stopped: Vec<ElementId> = stopped.collect();
+            touched.extend(stopped);
         }
         // the starters of a wall lie in the floors it meets: they go with a floor that changed
         let starters = |e: &Element| e.extras.iter().any(|x| matches!(x, crate::reinforcement::Extra::Starters { .. }));

@@ -121,10 +121,14 @@ pub impl App {
         let mut made = false;
         for id in self.selected_runs() {
             let tight = self.modeller.model.tight_rooms(id).unwrap_or_default();
+            let stops = self.stops_of(&tight);
             self.modeller.model.remove_all(&tight);
             for c in self.modeller.model.crossings(id).unwrap_or_default() {
                 match self.room_for_run(&c, CLEARANCE) {
-                    Ok(_) => made = true,
+                    Ok(room) => {
+                        self.keep_stop(room, c.at, &stops);
+                        made = true;
+                    }
                     Err(refusal) => {
                         // all of them or none
                         self.modeller.model = before;

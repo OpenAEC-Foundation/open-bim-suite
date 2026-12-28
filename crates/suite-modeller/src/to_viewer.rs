@@ -452,7 +452,7 @@ pub(super) fn shown_element(model: &bim_core::Model, element: &Element, levels: 
     let finishes = bim_core::paint::Finishes::of(element, &parts);
     for (n, part) in parts.iter().enumerate() {
         let Some(mesh) = bar(part).then(|| bar_mesh(&part.solid)).flatten().or_else(|| Mesh::of(&part.solid).ok()) else { continue };
-        let on = if bar(part) { (bim_core::reinforcement::BAR_CLASS, None) } else { (element.class(), system.then_some(part.class)) };
+        let on = if bar(part) { (bim_core::reinforcement::BAR_CLASS, None) } else { (element.class(), (system || element.is_stop(part)).then_some(part.class)) };
         let at = pieces.iter().position(|s| (s.class, s.part) == on).unwrap_or_else(|| {
             pieces.push(empty(on.0, on.1));
             unit_firsts.push(0);
@@ -644,6 +644,14 @@ pub(super) fn said_anew(model: &bim_core::Model, e: &Element, was: &str) -> Stri
         Some(mark) => { props.insert("Mark".into(), mark.clone().into()); }
         None => { props.remove("Mark"); }
     }
+    // the fire stop in a hole too
+    if let Some(stop) = e.fire_stop.as_deref().filter(|_| e.takes_stop()) {
+        put("FireStop", library.material(&stop.material).map_or(stop.material.as_str(), |m| m.name(bim_library::Lang::En)).to_string());
+        if let Some(rating) = &stop.rating {
+            put("FireRating", rating.clone());
+        }
+        put("FireStopVolume", format!("{:.4} m³", parts.iter().filter(|p| e.is_stop(p)).map(|p| p.solid.volume()).sum::<f64>()));
+    }
     serde_json::Value::Object(props).to_string()
 }
 
@@ -827,7 +835,7 @@ pub(super) fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core
     }
     // what it is made of, when it is of one material: the cut of it takes that material's hatch
     // (the bars in it apart: concrete with bars is concrete)
-    let body = || parts.iter().filter(|p| p.class != bim_core::reinforcement::BAR_CLASS && !e.is_insulation(p));
+    let body = || parts.iter().filter(|p| p.class != bim_core::reinforcement::BAR_CLASS && !e.is_apart(p));
     if let Some(key) = body().next().and_then(|p| p.material.as_deref()).filter(|key| body().all(|p| p.material.as_deref() == Some(key))) {
         put("Material", library.material(key).map_or(key, |m| m.name(bim_library::Lang::En)).to_string());
     } else if e.reinforcement.is_some() || e.nets.is_some() {

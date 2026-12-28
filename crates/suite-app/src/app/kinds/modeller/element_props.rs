@@ -90,6 +90,10 @@ pub enum ElementField {
     VoidDraft,
     VoidAngle,
     VoidClearance,
+    /// Of the fire stop in a sleeve or an opening: how deep it is from each face (mm; empty: as
+    /// deep as the hole), and how long it holds, as text.
+    StopDepth,
+    StopRating,
     /// Where the middle of an opening element is: along its wall, from the wall's start, or in the
     /// project of one through a floor (metres).
     VoidAlong,
