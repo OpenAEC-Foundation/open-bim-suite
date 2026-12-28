@@ -67,6 +67,7 @@ impl Studio {
         {
             self.app.collab.language = self.l();
             self.app.collab.beside_seen = self.product() == Product::Validator && self.prefs.right && !self.compact();
+            self.app.collab.below_seen = self.product() == Product::Validator && !self.compact();
             self.tell_windows();
             self.app.collab.refresh();
             self.app.collab_refresh_sides();

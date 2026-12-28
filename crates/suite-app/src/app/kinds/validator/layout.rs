@@ -1,6 +1,6 @@
 //! How the Validator's panel is laid out: the part it shows, the part beside it in the right pane,
-//! the one in a window of its own, and the heights dragged. Kept between sessions, and under a
-//! name for who works in more than one way.
+//! the one under the 3D view, the one in a window of its own, and the heights dragged. Kept between
+//! sessions, and under a name for who works in more than one way.
 
 use crate::app::kinds::validator::events::Event;
 use crate::app::kinds::validator::collab::State;
@@ -18,6 +18,9 @@ pub struct Layout {
     pub beside: Option<Tab>,
     /// How high the part beside was dragged; none: half the window.
     pub beside_height: Option<f32>,
+    /// The part under the 3D view, and how high it was dragged; none: a third of the window.
+    pub below: Option<Tab>,
+    pub below_height: Option<f32>,
     /// How high the list of models was dragged; none: as many rows as it needs.
     pub models_height: Option<f32>,
     /// The part in a window of its own, for a second screen.
@@ -34,11 +37,13 @@ pub struct Named {
     pub layout: Layout,
 }
 
-/// Where a part shows: in the panel, in the right pane beside it, or in a window of its own.
+/// Where a part shows: in the panel, in the right pane beside it, in a pane under the 3D view, or
+/// in a window of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Place {
     Panel,
     Beside,
+    Below,
     Apart,
 }
 
@@ -85,6 +90,8 @@ impl State {
             tab: if PARTS.contains(&self.tab) { self.tab } else { self.layout_kept.tab },
             beside: self.beside,
             beside_height: self.beside_height,
+            below: self.below,
+            below_height: self.below_height,
             models_height: self.models_height,
             apart: self.apart,
             apart_at: self.apart_at,
@@ -97,9 +104,11 @@ impl State {
         self.layout_kept = kept;
         self.tab = kept.tab;
         self.beside = kept.beside.filter(|t| *t != kept.tab);
-        self.apart = kept.apart.filter(|t| *t != kept.tab && Some(*t) != self.beside);
+        self.below = kept.below.filter(|t| *t != kept.tab && Some(*t) != self.beside);
+        self.apart = kept.apart.filter(|t| *t != kept.tab && Some(*t) != self.beside && Some(*t) != self.below);
         self.apart_at = kept.apart_at.filter(|at| at.iter().all(|v| v.is_finite()) && at[2] > 0.0 && at[3] > 0.0);
         self.beside_height = height(kept.beside_height);
+        self.below_height = height(kept.below_height);
         self.models_height = height(kept.models_height);
     }
 
@@ -119,34 +128,39 @@ impl State {
         self.apart.filter(|_| self.windows)
     }
 
-    /// Shows `part` in `place` and there alone: a panel that gives its part up takes the one it
-    /// stood beside, or the first that shows nowhere.
+    /// Shows `part` in `place` and there alone: a panel that gives its part up takes the one
+    /// that was in that place, or the first that shows nowhere.
     pub fn put(&mut self, part: Tab, place: Place) {
         if place != Place::Beside && self.beside == Some(part) {
             self.beside = None;
+        }
+        if place != Place::Below && self.below == Some(part) {
+            self.below = None;
         }
         if place != Place::Apart && self.apart == Some(part) {
             self.apart = None;
         }
         if place != Place::Panel && self.tab == part {
-            let free = |t: &Tab| *t != part && Some(*t) != self.beside && Some(*t) != self.apart;
-            let next = match (place, self.beside.filter(|t| PARTS.contains(t))) {
-                (Place::Beside, Some(there)) => there,
-                _ => PARTS.into_iter().find(free).unwrap_or_default(),
+            let free = |t: &Tab| *t != part && Some(*t) != self.beside && Some(*t) != self.below && Some(*t) != self.apart;
+            let there = match place {
+                Place::Beside => self.beside,
+                Place::Below => self.below,
+                Place::Panel | Place::Apart => None,
             };
-            self.tab = next;
+            self.tab = there.filter(|t| PARTS.contains(t)).or_else(|| PARTS.into_iter().find(free)).unwrap_or_default();
         }
         match place {
             Place::Panel => self.tab = part,
             Place::Beside => self.beside = Some(part),
+            Place::Below => self.below = Some(part),
             Place::Apart => self.apart = Some(part),
         }
     }
 
     /// Where a part dragged by its head from `from` comes when it is let go at `at`, a point in
-    /// the window it was dragged in: over the left half of the main window it is the panel's, over
-    /// the right half it is beside it, and off the window it gets one of its own, there. None when
-    /// it stays where it was.
+    /// the window it was dragged in: low in the middle of the main window it is under the 3D
+    /// view, else over the left half it is the panel's and over the right half beside it, and off
+    /// the window it gets one of its own, there. None when it stays where it was.
     pub fn landing(&mut self, from: Place, at: [f32; 2]) -> Option<Place> {
         let [left, top, width, height] = self.window;
         let [mut x, mut y] = at;
@@ -156,8 +170,11 @@ impl State {
             (x, y) = (x + l - left, y + t - top);
         }
         let off = x < 0.0 || y < 0.0 || x > width || y > height;
+        // (at the sides the panes reach down to the edge themselves)
+        let low = y > height * 0.75 && (width * 0.25..width * 0.75).contains(&x);
         let place = match (off, x < width / 2.0) {
             (true, _) if self.windows => Place::Apart,
+            _ if low => Place::Below,
             (_, true) => Place::Panel,
             (_, false) => Place::Beside,
         };
@@ -224,6 +241,8 @@ impl State {
             Event::Apart(None) => self.apart = None,
             Event::Beside(Some(part)) if *part != self.tab => self.put(*part, Place::Beside),
             Event::Beside(Some(_)) | Event::Beside(None) => self.beside = None,
+            Event::Below(Some(part)) if *part != self.tab => self.put(*part, Place::Below),
+            Event::Below(Some(_)) | Event::Below(None) => self.below = None,
             Event::PartTo(part, place) => self.put(*part, *place),
             Event::PartDropped(from, part, at) => {
                 // (the issues are no part of this panel's own bar)
@@ -234,6 +253,7 @@ impl State {
             Event::LayoutKept => {}
             Event::LayoutReset => {
                 (self.beside, self.beside_height, self.models_height) = (None, None, None);
+                (self.below, self.below_height) = (None, None);
                 (self.apart, self.apart_at) = (None, None);
             }
             Event::LayoutTyped(name) => {

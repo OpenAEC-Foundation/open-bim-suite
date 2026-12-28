@@ -184,8 +184,8 @@ pub(super) fn advanced_link<'a>(look: Look, l: Language, event: Event) -> Elemen
     named(link, Node::new(Role::Link, l.text("Geavanceerd", "Advanced")))
 }
 
-/// The parts that can show in the right pane beside the panel: its own, and the issues, which go
-/// with them (the Collaborator's).
+/// The parts that can show in the right pane beside the panel, or under the 3D view: its own, and
+/// the issues, which go with them (the Collaborator's).
 pub(super) const BESIDE: [Tab; 6] = [Tab::Checks, Tab::Clashes, Tab::Issues, Tab::Compare, Tab::Colours, Tab::Classes];
 
 fn part_name(part: Tab, l: Language) -> &'static str {
@@ -271,8 +271,8 @@ pub impl App {
         row![w::secondary(look, l.text("Jij", "You")), container(w::text_field(look, l.text("Naam of e-mail", "Name or e-mail"), &self.collab.author, Some(|t| go(Event::User(t))), D::Compact, None)).width(Length::Fill)].spacing(6).align_y(Alignment::Center).into()
     }
 
-    /// Which part shows in the right pane beside the one in the panel, and with anything other
-    /// than at first the way back.
+    /// Which part shows in the right pane beside the one in the panel and which under the
+    /// 3D view, and with anything other than at first the way back.
     fn beside_choice<'a>(&'a self, look: Look, l: Language) -> Element<'a, Message> {
         let state = &self.collab;
         let choice = |k: usize| Choice(k + 1, part_name(BESIDE[k], l).to_string());
@@ -281,12 +281,20 @@ pub impl App {
         let part_of = |c: Choice| c.0.checked_sub(1).and_then(|k| BESIDE.get(k).copied());
         let now = |shown: Option<Tab>| BESIDE.iter().position(|t| shown == Some(*t) && *t != state.tab).map_or(none.clone(), choice);
         let name = l.text("Rechts erbij", "Beside, at the right");
-        let other = state.beside.is_some() || state.beside_height.is_some() || state.models_height.is_some() || state.apart_shown().is_some();
+        let other = state.beside.is_some() || state.beside_height.is_some() || state.below.is_some() || state.below_height.is_some() || state.models_height.is_some() || state.apart_shown().is_some();
         let beside = row![
             w::secondary(look, name),
             container(pick(look, name, options.clone(), Some(now(state.beside)), move |c: Choice| go(Event::Beside(part_of(c))))).width(Length::Fill),
         ]
         .push(other.then(|| w::button(look, l.text("Indeling herstellen", "Reset layout"), K::Quiet, D::Compact, None, Some(go(Event::LayoutReset)))))
+        .spacing(6)
+        .align_y(Alignment::Center);
+        // which one under the 3D view
+        let name = l.text("Onder het 3D-beeld", "Under the 3D view");
+        let below = row![
+            w::secondary(look, name),
+            container(pick(look, name, options.clone(), Some(now(state.below)), move |c: Choice| go(Event::Below(part_of(c))))).width(Length::Fill),
+        ]
         .spacing(6)
         .align_y(Alignment::Center);
         // and which one in a window of its own, for a second screen
@@ -299,7 +307,7 @@ pub impl App {
             .spacing(6)
             .align_y(Alignment::Center)
         });
-        column![beside].push(apart).spacing(4).into()
+        column![beside, below].push(apart).spacing(4).into()
     }
 
     /// The layouts kept under a name: one to lay the panel out with, and the way to keep the one
@@ -344,8 +352,8 @@ pub impl App {
         let heads = iced::widget::canvas(PartHead { from, rows, windows: self.collab.windows, mark: look.color.accent }).width(Length::Fill).height(Length::Fill);
         let heads = iced::widget::stack![under, heads].width(Length::Fill);
         let says = match (from, self.collab.windows) {
-            (Place::Panel, true) => l.text("Sleep een onderdeel naar rechts om het naast het paneel te zetten, of buiten het venster voor een eigen venster.", "Drag a part to the right to put it beside the panel, or off the window for a window of its own."),
-            (Place::Panel, false) => l.text("Sleep een onderdeel naar rechts om het naast het paneel te zetten.", "Drag a part to the right to put it beside the panel."),
+            (Place::Panel, true) => l.text("Sleep een onderdeel naar rechts om het naast het paneel te zetten, naar onderen in het midden om het onder het 3D-beeld te zetten, of buiten het venster voor een eigen venster.", "Drag a part to the right to put it beside the panel, low in the middle to put it under the 3D view, or off the window for a window of its own."),
+            (Place::Panel, false) => l.text("Sleep een onderdeel naar rechts om het naast het paneel te zetten, of naar onderen in het midden om het onder het 3D-beeld te zetten.", "Drag a part to the right to put it beside the panel, or low in the middle to put it under the 3D view."),
             _ => l.text("Sleep het naar links om het terug te zetten in het paneel.", "Drag it to the left to put it back in the panel."),
         };
         w::with_tooltip(look, heads.into(), says, None)
@@ -398,10 +406,38 @@ pub impl App {
         if state.tab == Tab::Checks {
             body = body.push(self.collab_you(look, l));
         }
-        let edge = iced::widget::canvas(super::grip::ListEdge { height, line: look.color.border, to: Event::BesideHeight }).width(Length::Fill).height(9);
+        let edge = iced::widget::canvas(super::grip::ListEdge { height, over: false, line: look.color.border, to: Event::BesideHeight }).width(Length::Fill).height(9);
         let says = l.text("Slepen: hoger of lager. Dubbelklik: weer zoals het was.", "Drag: higher or lower. Double click: back as it was.");
         let edge = w::with_tooltip(look, named(edge, Node::new(Role::Label, l.text("Rand onder het onderdeel rechts", "Edge under the part at the right"))), says, None);
         Some(column![container(body.push(self.collab_part(look, l, part))).height(height).width(Length::Fill), edge].width(Length::Fill).into())
+    }
+
+    /// The part shown in a pane under the 3D view, `window` being the height of the window: under
+    /// its name, over the same state, with an edge over it to drag. None when none was chosen.
+    fn collab_below(&self, look: Look, l: Language, window: f32) -> Option<Element<'_, Message>> {
+        let state = &self.collab;
+        let part = state.below.filter(|t| *t != state.tab)?;
+        let height = state.below_height.unwrap_or(window / 3.0).min(window - super::grip::LEAST_OVER).max(super::grip::LEAST_BELOW);
+        let close = l.text("Niet meer onder het 3D-beeld tonen", "No longer show under the 3D view");
+        let head = row![
+            self.part_heads(look, l, Place::Below, vec![vec![(part, 1)]], container(w::mono_label(look, part_name(part, l))).width(Length::Fill).into()),
+            w::icon_button(look, crate::b2::small("ui.close"), 20.0, false, close, Some(go(Event::Below(None)))),
+        ]
+        .align_y(Alignment::Center);
+        let mut body = column![head].spacing(GAP);
+        // (the panel or the part at the right has it when it shows a part that needs it)
+        if state.tab == Tab::Checks && !(state.beside.is_some() && state.beside_seen) {
+            body = body.push(self.collab_you(look, l));
+        }
+        let mut shown = self.collab_part(look, l, part);
+        // what stays in place in a part would leave its results no room in a low pane
+        if height < super::grip::LEAST_WHOLE {
+            shown = iced::widget::scrollable(container(shown).width(Length::Fill).height(super::grip::LEAST_WHOLE)).width(Length::Fill).height(Length::Fill).into();
+        }
+        let edge = iced::widget::canvas(super::grip::ListEdge { height, over: true, line: look.color.border, to: Event::BelowHeight }).width(Length::Fill).height(9);
+        let says = l.text("Slepen: hoger of lager. Dubbelklik: weer zoals het was.", "Drag: higher or lower. Double click: back as it was.");
+        let edge = w::with_tooltip(look, named(edge, Node::new(Role::Label, l.text("Rand boven het onderdeel onder het 3D-beeld", "Edge over the part under the 3D view"))), says, None);
+        Some(column![edge, container(body.push(shown)).height(height).width(Length::Fill)].width(Length::Fill).into())
     }
 
     /// A part of the panel, filling its place. The checks and the clashes keep their buttons in
@@ -840,7 +876,7 @@ pub impl App {
             Some(height) => scrollable(container(rows).padding(iced::Padding { right: 10.0, ..iced::Padding::ZERO })).height(height).into(),
             None => rows.into(),
         };
-        let grip = iced::widget::canvas(super::grip::ListEdge { height: height.unwrap_or(shown), line: look.color.border, to: Event::ModelsHeight }).width(Length::Fill).height(9);
+        let grip = iced::widget::canvas(super::grip::ListEdge { height: height.unwrap_or(shown), over: false, line: look.color.border, to: Event::ModelsHeight }).width(Length::Fill).height(9);
         let says = l.text("Slepen: meer of minder modellen in beeld. Dubbelklik: weer zoals het was.", "Drag: more or fewer models in view. Double click: back as it was.");
         let edge = w::with_tooltip(look, named(grip, Node::new(Role::Label, l.text("Rand van de lijst met modellen", "Edge of the list of models"))), says, None);
         Some(column![w::mono_label(look, l.text("Modellen", "Models")), rows, edge].spacing(4).into())

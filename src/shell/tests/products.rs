@@ -422,6 +422,34 @@ fn a_part_of_the_validator_shows_in_the_right_pane_above_the_properties() {
 }
 
 #[test]
+fn a_part_of_the_validator_docks_under_the_3d_view_between_the_side_panes() {
+    use crate::app::collab::Event;
+    use crate::app::kinds::validator::state::Tab;
+    let mut studio = Studio::new(App::default());
+    studio.prefs.language = Language::English;
+    studio.app.set_model(std::sync::Arc::new(crate::app::product_tests::validator::panel::two_blocks()));
+    let _ = studio.update(Msg::Product(Product::Validator));
+    (studio.width, studio.height) = (1600.0, 1000.0);
+    const CLOSE: &str = "No longer show under the 3D view";
+    let close = |studio: &Studio| accessibility(studio).nodes.iter().find(|f| f.node.name == CLOSE).map(|f| f.bounds);
+    assert!(close(&studio).is_none());
+    let _ = studio.update(Msg::App(Message::Collab(Event::Below(Some(Tab::Clashes)))));
+    let at = close(&studio).expect("the pane");
+    assert!(at.x > studio.left_width() && at.x < 1600.0 - studio.right_width() && at.y > 450.0, "{at:?}");
+    // higher: its head comes up
+    let _ = studio.update(Msg::App(Message::Collab(Event::BelowHeight(Some(450.0)))));
+    let higher = close(&studio).expect("the pane");
+    assert!((at.y - higher.y - (450.0 - 1000.0 / 3.0)).abs() < 2.0, "{at:?} {higher:?}");
+    // it is the Validator's, and the way back takes it away
+    let _ = studio.update(Msg::Product(Product::Viewer));
+    assert!(close(&studio).is_none());
+    let _ = studio.update(Msg::Product(Product::Validator));
+    assert!(close(&studio).is_some());
+    let _ = studio.update(Msg::App(Message::Collab(Event::LayoutReset)));
+    assert!(close(&studio).is_none());
+}
+
+#[test]
 fn the_validator_bar_keeps_the_model_quality_and_the_collaborator_bar_the_issues_and_packages() {
     let mut studio = Studio::new(App::default());
     studio.prefs.language = Language::English;

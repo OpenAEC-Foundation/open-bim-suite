@@ -1107,6 +1107,18 @@ impl Studio {
                 None => middle.into(),
             };
         }
+        // the Validator: another part of its panel in a pane under the 3D view, when one is asked for
+        #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+        let middle = {
+            let below = (self.product() == Product::Validator).then(|| app.collab_below(look, l, self.height)).flatten();
+            middle.push(below.map(|part| {
+                let c = look.color;
+                container(part.map(Msg::App))
+                    .padding(iced::Padding { top: 0.0, right: 8.0, bottom: 4.0, left: 8.0 })
+                    .width(Length::Fill)
+                    .style(move |_| container::Style { background: Some(c.panel.into()), ..Default::default() })
+            }))
+        };
         let dragging = |side| self.drag.is_some_and(|(s, ..)| s == side);
         let mut body = row![].height(Length::Fill);
         if self.prefs.left {

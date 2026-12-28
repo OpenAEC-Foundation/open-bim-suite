@@ -1,6 +1,6 @@
 //! Edges and heads that are dragged: the edge between the list of models and the tabs under it, the
-//! one under the part shown beside the panel, the heads of the matrix columns and those of the
-//! panel's parts.
+//! one under the part shown beside the panel, the one over the part under the 3D view,
+//! the heads of the matrix columns and those of the panel's parts.
 
 use super::*;
 use crate::app::kinds::validator::layout::Place;
@@ -11,6 +11,12 @@ use iced::{mouse, Color, Point, Rectangle, Size};
 /// the properties under it.
 pub const LEAST_BESIDE: f32 = 160.0;
 pub const LEAST_UNDER: f32 = 320.0;
+/// The least height the part under the 3D view can be dragged to (pixels), what it leaves the 3D
+/// view with the bars of the window over it, and the height a part needs: in a lower pane it
+/// scrolls.
+pub const LEAST_BELOW: f32 = 120.0;
+pub const LEAST_OVER: f32 = 420.0;
+pub const LEAST_WHOLE: f32 = 420.0;
 /// The least height the list of models can be dragged to (pixels).
 pub const LEAST_HEIGHT: f32 = 48.0;
 /// How near the right edge of a column's head a press takes the edge instead of the head.
@@ -53,10 +59,12 @@ impl Drag {
 }
 
 /// The edge under a list: dragged it gives the list another height, a double click lets the list
-/// have its own again.
+/// have its own again. Or the edge over a pane at the bottom.
 pub struct ListEdge {
     /// How high the list is now.
     pub height: f32,
+    /// The edge lies over what it makes higher: that grows when it is dragged up.
+    pub over: bool,
     pub line: Color,
     /// What says its height, none for its own.
     pub to: fn(Option<f32>) -> Event,
@@ -79,7 +87,10 @@ impl canvas::Program<Message> for ListEdge {
                 *from = self.height;
                 Some(canvas::Action::capture())
             }
-            iced::Event::Mouse(mouse::Event::CursorMoved { position }) if drag.held => Some(canvas::Action::publish(heights(Some(*from + drag.moved(*position).y))).and_capture()),
+            iced::Event::Mouse(mouse::Event::CursorMoved { position }) if drag.held => {
+                let down = drag.moved(*position).y;
+                Some(canvas::Action::publish(heights(Some(*from + if self.over { -down } else { down }))).and_capture())
+            }
             iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if drag.held => {
                 drag.release();
                 Some(canvas::Action::publish(Message::Collab(Event::LayoutKept)).and_capture())
@@ -289,6 +300,26 @@ mod tests {
         assert!(matches!(does(right, 290.0, 100.0), Some(Message::Collab(Event::PartTo(Tab::Colours, Place::Apart)))));
         // a press beside it takes nothing
         assert!(does(press, 20.0, 60.0).is_none() && does(moved(400.0, 60.0), 400.0, 60.0).is_none() && does(release, 400.0, 60.0).is_none());
+    }
+
+    #[test]
+    fn the_edge_over_a_pane_at_the_bottom_makes_it_higher_when_it_is_dragged_up() {
+        let bounds = Rectangle { x: 0.0, y: 600.0, width: 800.0, height: 9.0 };
+        let dragged = |over: bool, to: f32| {
+            let edge = ListEdge { height: 300.0, over, line: Color::BLACK, to: Event::BelowHeight };
+            let mut state = Default::default();
+            let mut does = |event: mouse::Event, y: f32| edge.update(&mut state, &iced::Event::Mouse(event), bounds, mouse::Cursor::Available(Point::new(400.0, y))).and_then(|a| a.into_inner().0);
+            let _ = does(mouse::Event::ButtonPressed(mouse::Button::Left), 604.0);
+            let _ = does(mouse::Event::CursorMoved { position: Point::new(400.0, 604.0) }, 604.0);
+            let said = does(mouse::Event::CursorMoved { position: Point::new(400.0, to) }, to);
+            assert!(matches!(does(mouse::Event::ButtonReleased(mouse::Button::Left), to), Some(Message::Collab(Event::LayoutKept))));
+            match said {
+                Some(Message::Collab(Event::BelowHeight(height))) => height,
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!((dragged(true, 554.0), dragged(true, 624.0)), (Some(350.0), Some(280.0)));
+        assert_eq!(dragged(false, 554.0), Some(250.0), "an edge under a list the other way");
     }
 
     #[test]
