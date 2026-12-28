@@ -509,6 +509,20 @@ mod tests {
     }
 
     #[test]
+    fn a_group_goes_along_when_a_shape_before_it_gets_more_lines() {
+        let (mut d, v) = drawn();
+        d.add_view_lines(&v, &[[[9.0, 9.0], [9.0, 8.0]], [[5.0, 0.0], [6.0, 0.0]]]);
+        d.add_view_shape(&v, ShapeKind::Rectangle, &square(0.0));
+        d.group_view_lines(&v, &[3, 1]).unwrap();
+        assert!(d.set_shape_lines(&v, 0, vec![[[9.0, 9.0], [9.0, 8.5]], [[9.0, 8.5], [9.0, 8.0]]]));
+        assert_eq!((d.shape_of(&v, 2), d.view_shapes(&v)[0].first), ((2..7, Some(ShapeKind::Group)), 3));
+        // what is in a group is not changed through one of its lines
+        let before = d.view_lines(&v).to_vec();
+        assert!(!d.set_shape_lines(&v, 4, vec![[[0.0, 0.0], [1.0, 0.0]]]));
+        assert_eq!(d.view_lines(&v), before);
+    }
+
+    #[test]
     fn a_line_and_an_outline_break_between_two_points() {
         let (mut d, v) = drawn();
         d.add_view_lines(&v, &[[[0.0, 5.0], [10.0, 5.0]]]);
