@@ -326,6 +326,7 @@ impl HouseStyle {
             key: "openaec".into(),
             company: Company { name: "OpenAEC".into(), ..Company::default() },
             logo: None,
+            letterhead: None,
             colours: vec![
                 colour("primary", "hoofdkleur", "primary", "Hauptfarbe", "couleur principale", [0, 112, 173]),
                 colour("secondary", "tweede kleur", "secondary", "Zweitfarbe", "couleur secondaire", [45, 55, 72]),
