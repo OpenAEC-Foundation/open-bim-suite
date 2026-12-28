@@ -2,7 +2,7 @@
 //! and a change searches the groups it reaches again. The rooms of the others stay as they are.
 
 use super::{bound, middle, regions, Bound, REACH, SAME};
-use crate::app::kinds::modeller::spaces::{ClosedIn, Group, Storey};
+use crate::app::kinds::modeller::spaces::{ClosedIn, Group, Regions, Storey};
 use bim_core::ElementId;
 use glam::DVec2;
 use std::collections::BTreeMap;
@@ -10,6 +10,9 @@ use std::collections::BTreeMap;
 /// How many boxes are laid beside each other at most, to find the groups a change reaches: past
 /// that every group is taken.
 const MOST: usize = 1 << 22;
+
+/// What lies less than this above the floor of a room is on its floor, and not over it (metres).
+const LOWEST: f64 = 1.0;
 
 /// A box in plan: its lowest and its highest corner.
 type Extent = (DVec2, DVec2);
@@ -120,7 +123,10 @@ pub(super) fn follow(kept: &mut ClosedIn, model: &bim_core::Model) {
     }
     let before = kept.of.replace(model.clone()).unwrap_or_default();
     let mut changes: BTreeMap<Option<String>, Vec<(ElementId, Option<(Bound, f64)>)>> = BTreeMap::new();
+    // (what lies says how high it is free over a room)
+    let mut lid = false;
     for (now, was) in model.differing(&before) {
+        lid |= [now, was].into_iter().flatten().any(lies);
         let closes = |e: Option<&bim_core::Element>| e.and_then(|e| Some((e.id, e.level.clone(), bound(&grid, e)?)));
         let (now, was) = (closes(now), closes(was));
         if now == was {
@@ -134,6 +140,9 @@ pub(super) fn follow(kept: &mut ClosedIn, model: &bim_core::Model) {
         }
     }
     if changes.is_empty() {
+        if lid {
+            kept.free = free(model, &kept.regions);
+        }
         return;
     }
     for (level, changes) in changes {
@@ -144,6 +153,22 @@ pub(super) fn follow(kept: &mut ClosedIn, model: &bim_core::Model) {
     let mut levels: Vec<_> = kept.levels.iter().filter_map(|(level, storey)| Some((storey.walls.first_key_value()?, level, storey))).collect();
     levels.sort_by_key(|((id, _), ..)| **id);
     kept.regions = levels.into_iter().map(|((_, (_, foot)), level, storey)| (level.clone(), *foot, rooms(storey))).collect();
+    kept.free = free(model, &kept.regions);
+}
+
+/// Whether `e` may lie over a room: a slab, or a system that is laid.
+fn lies(e: &bim_core::Element) -> bool {
+    match &e.shape {
+        bim_core::Shape::Planar(p) => matches!(p.form, bim_core::element::PlanarForm::Slab { .. }),
+        bim_core::Shape::System(s) => s.lies(),
+        _ => false,
+    }
+}
+
+/// How high it is free over the middle of each of the `regions`, from its floor.
+fn free(model: &bim_core::Model, regions: &[Regions]) -> Vec<Vec<Option<f64>>> {
+    let over = |outline: &[DVec2], z: f64| Some(model.free_over(super::balance(outline).extend(z), LOWEST)? - z);
+    regions.iter().map(|(_, z, found)| found.iter().map(|outline| over(outline, *z)).collect()).collect()
 }
 
 #[cfg(test)]

@@ -49,8 +49,10 @@ pub struct Space {
     pub level: Option<String>,
     pub outline: Vec<DVec2>,
     pub area: f64,
-    /// The height of its floor (scene coordinates).
+    /// The height of its floor (scene coordinates), and how high it is from there: up to the
+    /// ceiling, the floor or the roof over its middle, or as high as a room is taken to be.
     pub z: f64,
+    pub height: f64,
     /// What the air terminals in it bring in and take out, where any says how much.
     pub air: Option<RoomAir>,
     /// The air it is said to need.
@@ -133,7 +135,7 @@ impl Space {
         met.retain(|t| *t >= 0.0 && *t <= long);
         met.sort_by(f64::total_cmp);
         let stretches = met.windows(2).filter(|t| t[1] - t[0] > SAME && inside(&self.outline, from + way * ((t[0] + t[1]) / 2.0)));
-        let cut = |t: &[f64]| vec![DVec2::new(t[0], self.z), DVec2::new(t[1], self.z), DVec2::new(t[1], self.z + SPACE_HEIGHT), DVec2::new(t[0], self.z + SPACE_HEIGHT)];
+        let cut = |t: &[f64]| vec![DVec2::new(t[0], self.z), DVec2::new(t[1], self.z), DVec2::new(t[1], self.z + self.height), DVec2::new(t[0], self.z + self.height)];
         stretches.map(|t| Space { outline: cut(t), ..self.clone() }).collect()
     }
 }
@@ -142,7 +144,7 @@ impl Space {
 pub const SPACE_LAYER: &str = "IfcSpace";
 /// Where the ids of the spaces start in the model shown: far above those of modelled elements.
 pub const SPACE_IDS: u64 = 1 << 40;
-/// How high a space is taken to be.
+/// How high a space is taken to be when nothing lies over it.
 pub const SPACE_HEIGHT: f64 = 2.6;
 
 /// The spaces as elements of the model shown: each a body from its floor up, with its name, its
@@ -158,7 +160,7 @@ pub fn space_layer(spaces: &[Space], sides: &[Around], levels: &[(String, String
         let n = s.outline.len();
         let flat: Vec<f64> = s.outline.iter().flat_map(|p| [p.x, p.y]).collect();
         let corners = earcutr::earcut(&flat, &[], 2).unwrap_or_default();
-        let (low, high) = (s.z, s.z + SPACE_HEIGHT);
+        let (low, high) = (s.z, s.z + s.height);
         // its floor (seen from below) and its ceiling
         for (z, up) in [(low, false), (high, true)] {
             let base = (layer.positions.len() / 3) as u32;
@@ -199,8 +201,8 @@ pub fn space_layer(spaces: &[Space], sides: &[Around], levels: &[(String, String
         }
         put("Area", format!("{:.2} m²", s.area));
         put("Perimeter", crate::document::metres_text(perimeter, 3));
-        put("Height", crate::document::metres_text(SPACE_HEIGHT, 3));
-        put("Volume", format!("{:.2} m³", s.area * SPACE_HEIGHT));
+        put("Height", crate::document::metres_text(s.height, 3));
+        put("Volume", format!("{:.2} m³", s.area * s.height));
         for (key, value) in sides.get(k).map(|a| around::told(*a)).unwrap_or_default() {
             put(key, value);
         }
@@ -499,6 +501,21 @@ pub fn regions(bounds: &[Bound]) -> Vec<Vec<DVec2>> {
         .collect()
 }
 
+/// The point `ring` balances on, where a slope over it is as high as it is on average; of one that
+/// does not lie over that point, a point inside.
+fn balance(ring: &[DVec2]) -> DVec2 {
+    let mean = middle(ring);
+    let (mut sum, mut twice) = (DVec2::ZERO, 0.0);
+    for (k, a) in ring.iter().enumerate() {
+        let (a, b) = (*a - mean, ring[(k + 1) % ring.len()] - mean);
+        let part = a.perp_dot(b);
+        sum += (a + b) / 3.0 * part;
+        twice += part;
+    }
+    let at = if twice.abs() > 1e-12 { mean + sum / twice } else { mean };
+    if inside(ring, at) { at } else { within(ring) }
+}
+
 /// The middle of the corners of `ring`.
 fn middle(ring: &[DVec2]) -> DVec2 {
     ring.iter().sum::<DVec2>() / ring.len() as f64
@@ -539,14 +556,16 @@ pub impl App {
     /// south-west.
     fn spaces(&self) -> Vec<Space> {
         let mut out = Vec::new();
-        for (level, z, found) in self.closed_in().iter() {
-            for (k, outline) in found.iter().enumerate() {
+        drop(self.closed_in());
+        let closed = self.modeller.closed_in.borrow();
+        for ((level, z, found), free) in closed.regions.iter().zip(&closed.free) {
+            for (k, (outline, free)) in found.iter().zip(free).enumerate() {
                 let area = signed_area(outline);
                 // the name given to it, else what a space is called and its number
                 let said = self.modeller.rooms.iter().find(|r| r.level == *level && inside(outline, DVec2::from_array(r.at)));
                 let given = said.map(|r| r.name.clone()).filter(|name| !name.is_empty());
                 let name = given.unwrap_or_else(|| format!("{} {}", if self.modeller.space_word.is_empty() { "Space" } else { self.modeller.space_word }, k + 1));
-                out.push(Space { name, level: level.clone(), outline: outline.clone(), area, z: *z, air: None, needs: said.map_or_else(AirNeeded::default, |r| r.needs), zone: said.map_or_else(String::new, |r| r.zone.clone()), people: said.and_then(|r| r.people) });
+                out.push(Space { name, level: level.clone(), outline: outline.clone(), area, z: *z, height: free.unwrap_or(SPACE_HEIGHT), air: None, needs: said.map_or_else(AirNeeded::default, |r| r.needs), zone: said.map_or_else(String::new, |r| r.zone.clone()), people: said.and_then(|r| r.people) });
             }
         }
         air::say(&self.modeller.model, &mut out);
@@ -561,7 +580,7 @@ pub impl App {
     /// How much wall and opening each space has at its sides, as it was while nothing that closes
     /// a room in is another.
     fn sides_of_spaces(&self) -> Vec<Around> {
-        let kept = self.modeller.kept.spaces.as_ref().filter(|kept| kept.of == *self.closed_in() && !around::changed(&self.modeller.model, &kept.model));
+        let kept = self.modeller.kept.spaces.as_ref().filter(|kept| kept.of == *self.closed_in() && kept.free == self.modeller.closed_in.borrow().free && !around::changed(&self.modeller.model, &kept.model));
         kept.map_or_else(|| around::around(&self.modeller.model, &self.spaces()), |kept| kept.sides.clone())
     }
 

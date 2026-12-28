@@ -708,6 +708,8 @@ pub struct Kept {
 #[derive(Debug, Clone)]
 pub struct KeptSpaces {
     pub of: Vec<super::spaces::Regions>,
+    /// How high it was free over each of them.
+    pub free: Vec<Vec<Option<f64>>>,
     /// The names given to spaces, and what one without is called.
     pub rooms: Vec<super::spaces::Room>,
     /// What the air terminals in each bring in and take out; empty where none says how much.

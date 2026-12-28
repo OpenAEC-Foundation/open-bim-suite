@@ -130,3 +130,42 @@ fn a_terminal_that_says_no_service_brings_what_the_duct_at_it_carries() {
     assert_eq!(app.spaces()[0].air, Some(RoomAir { supplied: 0.0, extracted: 50.0 }));
     assert_eq!(told(&app, "Air balance").as_deref(), Some("-50 m³/h"));
 }
+
+#[test]
+fn a_room_is_as_high_as_what_lies_over_it() {
+    use bim_core::{PlanarDef, PlanarForm, SlabRole, Slope};
+    use crate::document::metres_text;
+    use glam::DVec2;
+    let mut app = room();
+    app.keep_model_history();
+    let said = |app: &App| ["Height", "Volume"].map(|key| told(app, key).unwrap());
+    let over = |x: f64, y: f64| [(-1.0, -1.0), (x, -1.0), (x, y), (-1.0, y)].map(|(x, y)| DVec2::new(x, y)).to_vec();
+    let slab = |outline: Vec<DVec2>, holes: Vec<Vec<DVec2>>, top: f64, role: SlabRole, slope: Option<Slope>| {
+        Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, holes, top, bulges: Vec::new(), role, slope }, thickness: 0.2, openings: Vec::new(), build_up: None })
+    };
+    let area = 5.8 * 3.8;
+    let high = |height: f64| [metres_text(height, 3), format!("{:.2} m³", area * height)];
+    assert_eq!(said(&app), high(2.6), "nothing lies over it: as high as it is taken to be");
+    // the floor above, and one on the ground, which is not over it
+    app.add_element("Floor", None, None, slab(over(7.0, 5.0), vec![], 3.4, SlabRole::Floor, None)).unwrap();
+    app.add_element("Floor", None, None, slab(over(7.0, 5.0), vec![], 0.25, SlabRole::Floor, None)).unwrap();
+    app.show_modelled();
+    assert_eq!(said(&app), high(3.2));
+    assert!((app.spaces()[0].height - 3.2).abs() < 1e-9);
+    // a ceiling under it
+    let ceiling = app.add_element("Ceiling", None, None, slab(over(7.0, 5.0), vec![], 2.9, SlabRole::Ceiling, None)).unwrap();
+    app.show_modelled();
+    assert_eq!(said(&app), high(2.7));
+    // with a hole over the middle of the room it is open up to the floor above
+    let hole = [(2.0, 1.0), (4.0, 1.0), (4.0, 3.0), (2.0, 3.0)].map(|(x, y)| DVec2::new(x, y)).to_vec();
+    let e = app.modeller.model.get(ceiling).unwrap().clone();
+    app.modeller.model.replace(Element { shape: slab(over(7.0, 5.0), vec![hole], 2.9, SlabRole::Ceiling, None), ..e.clone() }).unwrap();
+    app.show_modelled();
+    assert_eq!(said(&app), high(3.2));
+    // under a slope it is as high as in the middle: 3 m up its foot at y = -1, at 45 degrees
+    let slope = Some(Slope { edge: 0, angle: std::f64::consts::FRAC_PI_4 });
+    app.modeller.model.replace(Element { shape: slab(over(7.0, 5.0), vec![], 0.0, SlabRole::Roof, slope), ..e }).unwrap();
+    app.show_modelled();
+    let under = 3.0 - 0.2 * 2f64.sqrt();
+    assert!((app.spaces()[0].height - under).abs() < 1e-9, "{} and not {under}", app.spaces()[0].height);
+}

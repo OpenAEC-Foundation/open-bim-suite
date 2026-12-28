@@ -319,12 +319,13 @@ pub impl App {
         // the spaces its walls close in stand beside its elements, on a layer of their own
         // (kept while they stay as they are, so what is made of the layer stays too)
         let (air, sides) = (self.air_of_spaces(), self.sides_of_spaces());
-        let same = self.modeller.kept.spaces.as_ref().is_some_and(|kept| kept.of == *self.closed_in() && kept.rooms == self.modeller.rooms && kept.air == air && kept.sides == sides && kept.word == self.modeller.space_word && kept.levels == levels);
+        let same = self.modeller.kept.spaces.as_ref().is_some_and(|kept| kept.of == *self.closed_in() && kept.free == self.modeller.closed_in.borrow().free && kept.rooms == self.modeller.rooms && kept.air == air && kept.sides == sides && kept.word == self.modeller.space_word && kept.levels == levels);
         if !same {
             let mut said = Default::default();
             let ready = spaces::space_layer(&self.spaces(), &sides, levels).map(|l| Model::ready(l, &mut said)).unwrap_or_default();
             let of = self.closed_in().to_vec();
-            self.modeller.kept.spaces = Some(crate::app::kinds::modeller::base::KeptSpaces { of, rooms: self.modeller.rooms.clone(), air, model: self.modeller.model.clone(), sides, word: self.modeller.space_word, levels: levels.to_vec(), ready, props: said });
+            let free = self.modeller.closed_in.borrow().free.clone();
+            self.modeller.kept.spaces = Some(crate::app::kinds::modeller::base::KeptSpaces { of, free, rooms: self.modeller.rooms.clone(), air, model: self.modeller.model.clone(), sides, word: self.modeller.space_word, levels: levels.to_vec(), ready, props: said });
         } else if let Some(kept) = &mut self.modeller.kept.spaces {
             kept.model = self.modeller.model.clone();
         }

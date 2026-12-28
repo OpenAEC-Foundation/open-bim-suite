@@ -101,6 +101,8 @@ pub struct ClosedIn {
     /// Its levels by path.
     pub levels: BTreeMap<Option<String>, Storey>,
     pub regions: Vec<Regions>,
+    /// How high it is free over the middle of each region, where something lies over it.
+    pub free: Vec<Vec<Option<f64>>>,
 }
 
 /// What closes rooms in on one level.

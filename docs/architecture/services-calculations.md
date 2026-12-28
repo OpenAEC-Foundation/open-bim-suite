@@ -9,7 +9,7 @@ without saying so.
 | Data | Where it is | State |
 |---|---|---|
 | Outline, area, level | worked out from the walls | there |
-| Volume | area × a fixed height | rough: has to follow the floor above or the ceiling |
+| Height, volume | from its floor up to the lowest ceiling, floor or roof over its middle; 2.6 m where nothing lies over it | there; one height for the whole room |
 | Name, zone, number of people | said of the room | there |
 | Use | — | to add: a key of a list in the library, which gives the needs below their first value |
 | Temperature asked for | — | to add, by use |

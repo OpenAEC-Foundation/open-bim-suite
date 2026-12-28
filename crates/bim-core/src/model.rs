@@ -1429,41 +1429,31 @@ impl Model {
     }
 
     fn slab_face(&self, above: &Element, target: &Element, under: bool) -> Option<(DVec3, DVec3, Vec<DVec2>)> {
-        let deep = |thickness: f64| if under { thickness } else { 0.0 };
-        // a plane of a roof made as a system
-        if let Shape::System(s) = &above.shape {
-            if !s.slopes() {
-                return None;
-            }
-            let offset = self.grid.offset(above.tile, target.tile);
-            let d = (s.end - s.start).try_normalize()?.perp();
-            let (sin, cos) = s.pitch.sin_cos();
-            let normal = (-d * sin).extend(cos);
-            let outline = if s.outline.is_empty() { vec![s.start, s.end, s.end + d * s.height, s.start + d * s.height] } else { s.outline.clone() };
-            return Some((s.start.extend(s.base) - normal * deep(s.thickness()) + offset, normal, outline.iter().map(|q| *q + offset.truncate()).collect()));
-        }
-        let Shape::Planar(p) = &above.shape else { return None };
-        let PlanarForm::Slab { outline, top, slope, .. } = &p.form else { return None };
-        let n = outline.len();
-        if n < 3 {
+        if matches!(&above.shape, Shape::System(s) if !s.slopes()) {
             return None;
         }
-        let offset = self.grid.offset(above.tile, target.tile);
-        let thickness = deep(p.total_thickness());
-        let (point, normal) = match slope.filter(|s| s.angle.abs() > 1e-9) {
-            None => (DVec3::new(0.0, 0.0, top - thickness), DVec3::Z),
-            Some(s) => {
-                // as the slab is made: the eave, the way in from it, the plane it rises in
-                let (a, b) = (outline[s.edge % n], outline[(s.edge + 1) % n]);
-                let along = (b - a).try_normalize()?;
-                let area: f64 = (0..n).map(|k| outline[k].perp_dot(outline[(k + 1) % n])).sum();
-                let d = if area >= 0.0 { along.perp() } else { -along.perp() };
-                let (sin, cos) = s.angle.sin_cos();
-                let normal = (-d * sin).extend(cos);
-                (a.extend(*top) - normal * thickness, normal)
+        lying_face(above, self.grid.offset(above.tile, target.tile), under)
+    }
+
+    /// How high it is free above `at` (both in the project's own coordinates): the underside of
+    /// the lowest floor, roof or ceiling, of one piece or a system, that lies over it more than
+    /// `from` higher. None where nothing does; a hole in a slab is nothing over it.
+    pub fn free_over(&self, at: DVec3, from: f64) -> Option<f64> {
+        let plan = at.truncate();
+        let lies = |ring: &[DVec2]| crate::predicates::point_in_ring(plan, ring) != crate::predicates::Inside::Outside;
+        let over = |e: &Element| {
+            let open = matches!(&e.shape, Shape::Planar(PlanarDef { form: PlanarForm::Slab { holes, .. }, .. }) if holes.iter().any(|h| lies(&h.iter().map(|q| *q + self.grid.origin(e.tile).truncate()).collect::<Vec<_>>())));
+            if e.tilt.is_some() || open || matches!(&e.shape, Shape::System(s) if !s.lies()) {
+                return None;
             }
+            let (point, normal, outline) = lying_face(e, self.grid.origin(e.tile), true)?;
+            if normal.z.abs() < 1e-6 || !lies(&outline) {
+                return None;
+            }
+            let z = point.z - (normal.x * (at.x - point.x) + normal.y * (at.y - point.y)) / normal.z;
+            (z > at.z + from).then_some(z)
         };
-        Some((point + offset, normal, outline.iter().map(|q| *q + offset.truncate()).collect()))
+        [Kind::Slab, Kind::System].into_iter().flat_map(|kind| self.near_point(kind, at, 0.0)).filter_map(over).min_by(f64::total_cmp)
     }
 
     /// `parts` of `target` with what lies above the underside of `slab` (or, with `below`, under its
@@ -2118,3 +2108,38 @@ fn joined_parts(p: &crate::element::PlanarDef, rings: &[Vec<DVec2>], join: &crat
 mod large_tests;
 #[cfg(test)]
 mod tests;
+
+/// The underside (or, not `under`, the top) of what lies: a slab, or a system that is laid. A point
+/// on it, its normal (upwards) and its outline in plan, moved by `offset`.
+fn lying_face(above: &Element, offset: DVec3, under: bool) -> Option<(DVec3, DVec3, Vec<DVec2>)> {
+    let deep = |thickness: f64| if under { thickness } else { 0.0 };
+    // a plane of a roof made as a system
+    if let Shape::System(s) = &above.shape {
+        let d = (s.end - s.start).try_normalize()?.perp();
+        let (sin, cos) = s.pitch.sin_cos();
+        let normal = (-d * sin).extend(cos);
+        let outline = if s.outline.is_empty() { vec![s.start, s.end, s.end + d * s.height, s.start + d * s.height] } else { s.outline.clone() };
+        return Some((s.start.extend(s.base) - normal * deep(s.thickness()) + offset, normal, outline.iter().map(|q| *q + offset.truncate()).collect()));
+    }
+    let Shape::Planar(p) = &above.shape else { return None };
+    let PlanarForm::Slab { outline, top, slope, .. } = &p.form else { return None };
+    let n = outline.len();
+    if n < 3 {
+        return None;
+    }
+    let thickness = deep(p.total_thickness());
+    let (point, normal) = match slope.filter(|s| s.angle.abs() > 1e-9) {
+        None => (DVec3::new(0.0, 0.0, top - thickness), DVec3::Z),
+        Some(s) => {
+            // as the slab is made: the eave, the way in from it, the plane it rises in
+            let (a, b) = (outline[s.edge % n], outline[(s.edge + 1) % n]);
+            let along = (b - a).try_normalize()?;
+            let area: f64 = (0..n).map(|k| outline[k].perp_dot(outline[(k + 1) % n])).sum();
+            let d = if area >= 0.0 { along.perp() } else { -along.perp() };
+            let (sin, cos) = s.angle.sin_cos();
+            let normal = (-d * sin).extend(cos);
+            (a.extend(*top) - normal * thickness, normal)
+        }
+    };
+    Some((point + offset, normal, outline.iter().map(|q| *q + offset.truncate()).collect()))
+}

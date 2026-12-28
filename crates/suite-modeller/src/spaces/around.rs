@@ -2,7 +2,7 @@
 //! how much between it and what is no space (the outside air), with the openings in each. It is the
 //! start of what a calculation of the heat loss asks (see `docs/architecture/services-calculations.md`).
 
-use super::{bound, inside, Bound, Space, SPACE_HEIGHT, STRAIGHT};
+use super::{bound, inside, Bound, Space, STRAIGHT};
 use crate::app::kinds::modeller::spaces::Around;
 use bim_core::{Model, Shape};
 use glam::DVec2;
@@ -67,7 +67,7 @@ pub(super) fn changed(model: &Model, before: &Model) -> bool {
     model.grid != before.grid || model.differing(before).into_iter().any(|(now, was)| closes(now) || closes(was))
 }
 
-/// What closes each of `spaces` in at its sides, over the height it is taken to have.
+/// What closes each of `spaces` in at its sides, over its height.
 pub(super) fn around(model: &Model, spaces: &[Space]) -> Vec<Around> {
     if spaces.is_empty() {
         return Vec::new();
@@ -78,7 +78,7 @@ pub(super) fn around(model: &Model, spaces: &[Space]) -> Vec<Around> {
         let near: Vec<&Standing> = walls.iter().filter(|w| touch(w.extent, *reach) && w.level == space.level).collect();
         let mut found = Around::default();
         let n = space.outline.len();
-        let heights = (space.z, space.z + SPACE_HEIGHT);
+        let heights = (space.z, space.z + space.height);
         for k in 0..n {
             let (p, q) = (space.outline[k], space.outline[(k + 1) % n]);
             let Some(u) = (q - p).try_normalize() else { continue };
