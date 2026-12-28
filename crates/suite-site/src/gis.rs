@@ -411,11 +411,12 @@ pub impl App {
         if cfg!(target_arch = "wasm32") {
             return note(l.text("De browserversie haalt nog geen omgeving op.", "The browser build does not fetch surroundings yet.").to_string());
         }
-        let mut layers = column![].spacing(2);
+        // beside each other where they fit: seven lines pushed the terrain out of a window 800 high
+        let mut layers = row![].spacing(12);
         for (layer, on) in Layer::ALL.into_iter().zip(gis.layers) {
             layers = layers.push(w::checkbox(look, word(layer, l), on, Some(move |on| AppMessage::Gis(Message::Layer(layer, on)))));
         }
-        let mut rows = column![lined(layers)].spacing(4);
+        let mut rows = column![lined(layers.wrap().vertical_spacing(2))].spacing(4);
         let ready = self.gis_center().is_some() && gis.layers.contains(&true) && !gis.fetching;
         rows = rows.push(lined(w::button(
             look,

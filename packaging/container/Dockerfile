@@ -3,10 +3,11 @@
 # release's open-bim-headless_*_linux-*.tar.gz.
 #
 #   docker run --rm --read-only --tmpfs /tmp --memory 1g --cpus 2 -p 127.0.0.1:8765:8765 \
-#     -e API_KEY_SHA256=... ghcr.io/openaec-foundation/open-bim-headless:2026.52.1
+#     -e API_KEY_SHA256=... ghcr.io/openaec-foundation/open-bim-headless:2026.53.1
 #
 # It keeps nothing: the work folder is /tmp, which goes with the container.
-FROM debian:12-slim
+# (on arm64 the renderer of Debian 12 does not know the half precision the shaders unpack)
+FROM debian:13-slim
 ARG TARGETARCH
 # fonts for the drawings, and Mesa's renderer in software for a picture
 RUN apt-get update \
