@@ -788,15 +788,17 @@ impl Studio {
         let c = look.color;
         let writable = self.product() != Product::Viewer;
         let loaded = writable && self.app.model.is_some();
+        // what the environment around the web app does not allow is not offered
+        let (stored, exported) = (loaded && crate::ui::host_io::may_save(), crate::ui::host_io::may_export());
         let mut nav = column![
             t::file_nav_row(look, small("file.new"), l.text("Nieuw", "New"), false, writable.then_some(Msg::App(Message::NewModel(l.text("Niveau 0", "Level 0"))))),
             t::file_nav_row(look, small("file.open"), l.text("Openen", "Open"), false, Some(Msg::App(Message::OpenDialog))),
             t::file_nav_row(look, small("file.open"), l.text("Map openen", "Open folder"), false, Some(Msg::App(Message::OpenFolderDialog))),
             t::file_nav_row(look, small("file.import"), l.text("Toevoegen", "Add"), false, Some(Msg::App(Message::AddDialog))),
-            t::file_nav_row(look, small("file.save-as"), l.text("Opslaan", "Save"), false, loaded.then_some(Msg::App(Message::Save))),
-            t::file_nav_row(look, small("file.save-as"), if self.app.modeller.project_file.is_some() { l.text("Opslaan als Studio-IFCX", "Save as Studio IFCX") } else if self.app.models.len() > 1 { l.text("Opslaan als samengevoegd model", "Save as merged model") } else { l.text("Opslaan als", "Save as") }, false, loaded.then_some(Msg::App(Message::SaveDialog))),
-            t::file_nav_row(look, small("file.save-as"), if self.app.models.len() > 1 { l.text("Opslaan als federatief project", "Save as federated project") } else { l.text("Project opslaan", "Save project") }, false, loaded.then_some(Msg::App(Message::SaveProjectDialog))),
-            t::file_nav_row(look, small("file.save-as"), l.text("Exporteren als IFC 4x3", "Export IFC 4x3"), false, loaded.then_some(Msg::App(Message::SaveIfcDialog(crate::export::IfcSchema::Ifc4x3)))),
+            t::file_nav_row(look, small("file.save-as"), l.text("Opslaan", "Save"), false, stored.then_some(Msg::App(Message::Save))),
+            t::file_nav_row(look, small("file.save-as"), if self.app.modeller.project_file.is_some() { l.text("Opslaan als Studio-IFCX", "Save as Studio IFCX") } else if self.app.models.len() > 1 { l.text("Opslaan als samengevoegd model", "Save as merged model") } else { l.text("Opslaan als", "Save as") }, false, stored.then_some(Msg::App(Message::SaveDialog))),
+            t::file_nav_row(look, small("file.save-as"), if self.app.models.len() > 1 { l.text("Opslaan als federatief project", "Save as federated project") } else { l.text("Project opslaan", "Save project") }, false, stored.then_some(Msg::App(Message::SaveProjectDialog))),
+            t::file_nav_row(look, small("file.save-as"), l.text("Exporteren als IFC 4x3", "Export IFC 4x3"), false, (loaded && exported).then_some(Msg::App(Message::SaveIfcDialog(crate::export::IfcSchema::Ifc4x3)))),
         ]
         .width(260);
         #[cfg(not(target_arch = "wasm32"))]
@@ -806,7 +808,7 @@ impl Studio {
         }
         // the Modeller's elements out to CAD, as exact solids
         if self.product() == Product::Modeller {
-            nav = nav.push(t::file_nav_row(look, small("file.save-as"), l.text("Exporteren als STEP", "Export STEP"), false, (!self.app.modeller.model.is_empty()).then_some(Msg::App(Message::ExportStep))));
+            nav = nav.push(t::file_nav_row(look, small("file.save-as"), l.text("Exporteren als STEP", "Export STEP"), false, (exported && !self.app.modeller.model.is_empty()).then_some(Msg::App(Message::ExportStep))));
         }
         nav = nav.push(t::file_nav_row(look, small("ui.settings"), l.text("Instellingen", "Settings"), false, Some(Msg::Dialog(Some(Dialog::Settings)))));
         #[cfg(target_arch = "wasm32")]

@@ -403,15 +403,18 @@ pub fn save_task(opened: OpenedFile, model: Arc<Model>, document: Document, path
             } else {
                 (export::to_bytes_schema(&model, &document, &name, ifc)?, None)
             };
-            if crate::ui::host_io::present() {
-                crate::ui::host_io::save(&name, &bytes).await?;
+            let (mime, l) = (export::writer_for(&name)?.mime(), crate::app::generated_language());
+            // (the project itself is stored, a model in another format is a copy for the user)
+            let name = if ifcx {
+                crate::ui::host_io::save(name, bytes, mime, l).await?
             } else {
-                crate::ui::host_io::download(&name, &bytes, export::writer_for(&name)?.mime())?;
-            }
+                crate::ui::host_io::deliver(name, bytes, mime, l).await?
+            };
             if ifcx {
                 *opened.lock().unwrap_or_else(|e| e.into_inner()) = saved;
             }
-            Ok((path, start.elapsed().as_secs_f32()))
+            // the environment may have given it another name
+            Ok((path.with_file_name(name), start.elapsed().as_secs_f32()))
         },
         Message::Saved,
     )

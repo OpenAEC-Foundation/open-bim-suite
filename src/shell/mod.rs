@@ -199,6 +199,9 @@ pub enum Msg {
     /// The window's size, asked for before a remote command on the window runs.
     #[cfg(not(target_arch = "wasm32"))]
     SizedFor(iced::Size, crate::remote::RemoteCall),
+    /// The environment around the web app wants another language or theme.
+    #[cfg(target_arch = "wasm32")]
+    HostLook(crate::host::HostLook),
     /// A message for the project shown (from its view and subscriptions).
     App(Message),
     /// A message for project `id`, shown or not: what its tasks (a load, say) return.

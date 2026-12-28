@@ -809,8 +809,8 @@ impl Studio {
         }
         #[cfg(target_arch = "wasm32")]
         {
-            let done = crate::ui::host_io::download(name, json.as_bytes(), "application/json");
-            Task::done(Msg::Shortcuts(ShortcutsMsg::Exported(Some(done.map(|()| name.to_string())))))
+            let done = crate::ui::host_io::deliver(name.to_string(), json.into_bytes(), "application/json", self.l());
+            Task::perform(done, |done| Msg::Shortcuts(ShortcutsMsg::Exported(Some(done))))
         }
     }
 

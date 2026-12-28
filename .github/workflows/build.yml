@@ -87,6 +87,10 @@ jobs:
         run: cargo test --release --locked -p bim-projection
       - name: Tests (the other crates)
         run: cargo test --release --locked --lib -p bim-core -p suite-domain -p suite-read -p suite-view3d -p suite-app -p suite-modeller -p suite-library -p suite-validator -p suite-site -p suite-pointcloud -p suite-fm -p bim-validator-core -p bim-bcf -p bim-civil -p bim-gis -p bim-nl
+      # The web app in another environment (docs/host.md): the bridge, and the check of its build
+      - name: Tests (web/host)
+        run: node --test
+        working-directory: web/host
       - name: Web build (wasm32)
         run: |
           cargo check --locked --target wasm32-unknown-unknown --lib --bin open-3d-viewer --bin open-bim-modeller --bin open-bim-validator --bin open-bim-pointcloud
