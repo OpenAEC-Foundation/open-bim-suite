@@ -11,16 +11,15 @@ without saying so.
 | Outline, area, level | worked out from the walls | there |
 | Height, volume | from its floor up to the lowest ceiling, floor or roof over its middle; 2.6 m where nothing lies over it | there; one height for the whole room |
 | Name, zone, number of people | said of the room | there |
-| Use | — | to add: a key of a list in the library, which gives the needs below their first value |
+| Use | said of the room, by the key of a regulation | there for the Netherlands |
 | Temperature asked for | — | to add, by use |
 
 ## Ventilation
 
-- **Need of a room**: typed as supply and extract (m³/h), or by what the room is for in a new dwelling in
-  the Netherlands (`bim_nl::air`). For the other uses: a table in the library with,
-  per use, the flow per m², per person and the least flow, each with the regulation and the edition it
-  comes from. The Dutch table is the first. Its figures are entered by someone who has the text at hand,
-  and a room says which row it used.
+- **Need of a room**: typed as supply and extract (m³/h), or by what the room is for in a new building in
+  the Netherlands (`bim_nl::air`, Bbl article 4.122): a dwelling by its area, another building by the
+  people it is for, and a room with alcohol by both. The room names the article and the figure it
+  used. Other countries: to add, each with its regulation and edition.
 - **What there is**: the terminals in the room, their flow and their service. There.
 - **Balance**: per room and per zone. There.
 - **Choosing by what is asked**: a terminal or a unit selected takes the smallest type of the
@@ -41,7 +40,7 @@ without saying so.
 - Length, inner size (a lining taken off), roughness of the material, loss factor of each fitting,
   the loss of each part and appliance. There; a factor nobody said is an estimate and is marked so.
 - The schedules list the loss on the way to every terminal and in every run, and the critical way.
-  There. A schedule stands on a sheet; a report with the input beside it is to add.
+  There. A schedule stands on a sheet; the report (a PDF) has the input beside it.
 
 ## Heat loss of a room
 

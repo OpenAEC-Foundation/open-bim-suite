@@ -124,17 +124,23 @@ impl App {
     pub fn export_bars(&self) -> Task<Message> {
         let Some(lines) = self.bar_exchange() else { return Task::none() };
         let stem = self.model.as_ref().and_then(|m| m.path.file_stem().map(|s| s.to_string_lossy().into_owned())).unwrap_or_else(|| "bending schedule".into());
-        let name = format!("{stem}.abs");
+        self.save_made(format!("{stem}.abs"), lines.into_bytes(), ("BVBS", "abs"), "text/plain")
+    }
+
+    /// Writes `bytes` where the dialog says, beside the model to begin with (in the browser: to the
+    /// downloads). `kind` is what the files are called and their extension.
+    pub fn save_made(&self, name: String, bytes: Vec<u8>, kind: (&'static str, &'static str), mime: &'static str) -> Task<Message> {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let dialog = crate::app::dialog_beside("Export", self.model.as_ref().map(|m| m.path.as_path())).set_file_name(name).add_filter("BVBS", &["abs"]);
+            let _ = mime;
+            let dialog = crate::app::dialog_beside("Export", self.model.as_ref().map(|m| m.path.as_path())).set_file_name(name).add_filter(kind.0, &[kind.1]);
             crate::app::ask(
                 dialog,
                 move |dialog| async move {
                     let path = dialog.save_file().await?.path().to_path_buf();
                     let start = web_time::Instant::now();
                     // the dialog asked before replacing a file
-                    let written = crate::export::write_file(&path, true, |out| std::io::Write::write_all(out, lines.as_bytes())).map_err(|e| format!("Cannot export {}: {e}", path.display()));
+                    let written = crate::export::write_file(&path, true, |out| std::io::Write::write_all(out, &bytes)).map_err(|e| format!("Cannot export {}: {e}", path.display()));
                     Some(written.map(|()| (path, start.elapsed().as_secs_f32())))
                 },
                 Message::Exported,
@@ -142,7 +148,8 @@ impl App {
         }
         #[cfg(target_arch = "wasm32")]
         {
-            Task::perform(crate::ui::host_io::deliver(name, lines.into_bytes(), "text/plain", crate::app::generated_language()), |done| Message::Exported(Some(done.map(|name| (std::path::PathBuf::from(name), 0.0)))))
+            let _ = kind;
+            Task::perform(crate::ui::host_io::deliver(name, bytes, mime, crate::app::generated_language()), |done| Message::Exported(Some(done.map(|name| (std::path::PathBuf::from(name), 0.0)))))
         }
     }
 

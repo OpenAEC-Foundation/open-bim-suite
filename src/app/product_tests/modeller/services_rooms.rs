@@ -335,7 +335,8 @@ fn what_of_a_room_lies_against_the_ground_is_told_apart_from_the_outside() {
 }
 
 #[test]
-fn what_a_room_of_a_dwelling_is_for_says_the_air_it_needs() {
+fn what_a_room_is_for_says_the_air_it_needs() {
+    use suite_modeller::spaces::SpaceField;
     let mut app = room();
     app.keep_model_history();
     app.select_space(0);
@@ -354,6 +355,15 @@ fn what_a_room_of_a_dwelling_is_for_says_the_air_it_needs() {
     assert_eq!((told(&app, "Supply air needed"), told(&app, "Extract air needed").as_deref()), (None, Some("50.4 m³/h")));
     let _ = app.update(Message::Undo);
     assert_eq!(told(&app, "Supply air needed").as_deref(), Some("71.41 m³/h"));
+    // an office asks by its people: nothing before they are said
+    app.select_space(0);
+    let _ = app.update(Message::SpaceUsage("nl.office"));
+    assert_eq!((told(&app, "Supply air needed"), told(&app, "Air needed by").as_deref()), (None, Some("Bbl 4.122 (6.5 dm³/s p.p.)")));
+    let _ = app.update(Message::SpaceSaid(SpaceField::People, "4".into()));
+    let _ = app.update(Message::SpaceSaidDone);
+    assert_eq!(told(&app, "Supply air needed").as_deref(), Some("93.6 m³/h"));
+    let _ = app.update(Message::SpaceSaid(SpaceField::People, "".into()));
+    let _ = app.update(Message::SpaceSaidDone);
     // and it is taken back
     app.select_space(0);
     let _ = app.update(Message::SpaceUsage(""));

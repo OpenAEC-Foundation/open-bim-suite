@@ -820,6 +820,8 @@ pub enum Message {
     SelectRoute,
     /// A schedule of what is lost on the way to every terminal, or (true) in every run.
     PressureSchedule(bool),
+    /// The report of the pressure loss, saved where the dialog says.
+    PressureReport,
     /// A schedule of what is not right yet in the building services.
     CheckServices,
     /// Colours the ducts and the pipes by what flows through them; none: by their services.

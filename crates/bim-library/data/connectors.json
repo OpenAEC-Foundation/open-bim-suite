@@ -118,6 +118,8 @@
   {"key": "timber.step.plain", "nl": "Tandverbinding van een schoor", "en": "Step joint of a brace", "form": "step", "place": "brace", "members": 2, "of": "timber"},
   {"key": "timber.step.bolted", "nl": "Tandverbinding met bout", "en": "Step joint with a bolt", "form": "step", "place": "brace", "members": 2, "of": "timber", "sizes": {"bolt": 16}},
   {"key": "timber.lap.tee", "nl": "Halfhout, balk op balk", "en": "Halved tee joint", "form": "lap", "place": "beam_to_beam", "members": 2, "of": "timber"},
+  {"key": "timber.birdsmouth.plain", "nl": "Keep over een muurplaat of gording", "en": "Birdsmouth over a wall plate or purlin", "form": "birdsmouth", "place": "beam_to_beam", "members": 2, "of": "timber", "sizes": {"bolt": 0}},
+  {"key": "timber.birdsmouth.screwed", "nl": "Keep met een schroef van boven", "en": "Birdsmouth with a screw from above", "form": "birdsmouth", "place": "beam_to_beam", "members": 2, "of": "timber"},
   {"key": "timber.lap.line", "nl": "Rechte liplas", "en": "Half lap in one line", "form": "lap", "place": "line", "members": 2, "of": "timber"},
   {"key": "timber.lap.scarf", "nl": "Schuine liplas", "en": "Scarf joint", "form": "lap", "place": "line", "members": 2, "of": "timber", "sizes": {"length": 500, "tapered": 1, "rows": 3}},
   {"key": "timber.bracket.beam", "nl": "Aluminium T-verbinder, balk op balk", "en": "Aluminium T bracket, beam to beam", "form": "bracket", "place": "beam_to_beam", "members": 2, "of": "timber", "metal": "aluminium"},

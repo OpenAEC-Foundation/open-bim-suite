@@ -304,3 +304,68 @@ fn every_connector_of_the_catalogue_is_made_whole_and_its_plates_touch_and_do_no
     });
     assert!(wrong.is_empty(), "{} of {}:\n{}", wrong.len(), catalogue().len(), wrong.join("\n"));
 }
+
+/// A member of `width` × `depth` from `a` to `b`.
+fn timber(a: [f64; 3], b: [f64; 3], width: f64, depth: f64) -> Member {
+    Member::of(&LinearDef { start: DVec3::from(a), end: DVec3::from(b), profile: ProfileDef::Rectangle { width, height: depth }, roll: 0.0, role: Default::default() }).unwrap()
+}
+
+/// What is left of member `k` of `members` after `made`.
+fn left(made: &JoinResult, members: &[Member], k: usize) -> Solid {
+    let mine: Vec<Solid> = made.removals.iter().filter(|(i, _)| *i == k).map(|(_, s)| s.clone()).collect();
+    crate::join::finish(&members[k], None, None, &[], &mine).unwrap()
+}
+
+#[test]
+fn a_rafter_is_notched_for_the_plate_it_lies_on_and_the_plate_stays_whole() {
+    use bim_library::joint::entry;
+    let plain = entry("timber.birdsmouth.plain").unwrap().joint;
+    // a rafter at 45 degrees over a plate of 100 × 100: a corner of it, 30 mm deep, stands in it
+    let s = std::f64::consts::FRAC_1_SQRT_2;
+    let o = 0.1 * s - 0.03 + 0.1;
+    let rafter = |o: f64| timber([-s - o * s, 0.0, -s + o * s], [s - o * s, 0.0, s + o * s], 0.07, 0.2);
+    let plate = timber([0.0, -1.0, 0.0], [0.0, 1.0, 0.0], 0.1, 0.1);
+    let members = [plate.clone(), rafter(o)];
+    let made = cuts(&plain, &members).unwrap();
+    assert!(made.trims.is_empty() && made.parts.is_empty(), "the rafter runs on past the plate");
+    // the notch is a triangle with a right angle: as deep as it is high, and as wide as the rafter
+    let gone = 2.0 * 0.2 * 0.07 - left(&made, &members, 1).volume();
+    assert!((gone - 0.03 * 0.03 * 0.07).abs() < 1e-9, "{gone}");
+    assert!((left(&made, &members, 0).volume() - 0.1 * 0.1 * 2.0).abs() < 1e-9);
+    assert!(shared(&left(&made, &members, 1), &left(&made, &members, 0)) < 1e-9);
+    // at most a third of it, and there has to be something in each other
+    assert_eq!(cuts(&plain, &[plate.clone(), rafter(o - 0.04)]).unwrap_err(), Refusal::BoltsDoNotFit);
+    assert_eq!(cuts(&plain, &[plate.clone(), rafter(o + 0.04)]).unwrap_err(), Refusal::NotTouching);
+    assert_eq!(cuts(&plain, &[plate.clone(), timber([0.0, -1.0, 0.1], [0.0, 1.0, 0.1], 0.07, 0.2)]).unwrap_err(), Refusal::Parallel);
+    // the screw goes from the top of the rafter into the plate, square to the rafter
+    let screwed = cuts(&entry("timber.birdsmouth.screwed").unwrap().joint, &members).unwrap();
+    let [screw] = &screwed.parts[..] else { panic!("one screw") };
+    let long = screw.solid.volume() / (std::f64::consts::PI * 0.004 * 0.004);
+    // (it is drawn as a polygon, 3% smaller than its circle)
+    assert!((long / (0.2 - 0.03 + 0.08) - 0.97).abs() < 0.01, "{long}");
+}
+
+#[test]
+fn timbers_that_cross_are_each_halved_where_the_other_passes() {
+    use bim_library::joint::{entry, Param};
+    let plain = entry("timber.lap.tee").unwrap().joint.with(Param::Bolt, 0.0);
+    let volume = |made: &JoinResult, members: &[Member], k: usize| left(made, members, k).volume();
+    // at one height: both keep half
+    let members = [timber([-1.0, 0.0, 0.0], [1.0, 0.0, 0.0], 0.1, 0.2), timber([0.0, -1.0, 0.0], [0.0, 1.0, 0.0], 0.08, 0.2)];
+    let made = cuts(&plain, &members).unwrap();
+    assert!(made.trims.is_empty(), "both run on");
+    let whole = [0.1 * 0.2 * 2.0, 0.08 * 0.2 * 2.0];
+    for k in [0, 1] {
+        assert!((whole[k] - volume(&made, &members, k) - 0.1 * 0.08 * 0.1).abs() < 1e-9, "{k}");
+    }
+    assert!(shared(&left(&made, &members, 0), &left(&made, &members, 1)) < 1e-9);
+    // the second 120 mm higher: they share 80 mm, of which each gives 40
+    let members = [members[0].clone(), timber([-0.5, -1.0, 0.12], [0.5, 1.0, 0.12], 0.08, 0.2)];
+    let made = cuts(&plain, &members).unwrap();
+    assert!(shared(&left(&made, &members, 0), &left(&made, &members, 1)) < 1e-9);
+    let area = 0.1 * 0.08 / members[0].axes.z.cross(members[1].axes.z).length();
+    assert!((whole[0] - volume(&made, &members, 0) - area * 0.04).abs() < 1e-9);
+    // with its bolts through both
+    let bolted = cuts(&entry("timber.lap.tee").unwrap().joint, &members).unwrap();
+    assert_eq!(bolted.parts.iter().filter(|p| p.class == BOLT).count(), 2);
+}

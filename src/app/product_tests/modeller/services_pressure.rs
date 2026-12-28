@@ -311,3 +311,30 @@ fn the_smallest_type_that_can_carry_what_is_asked_is_chosen() {
     assert_eq!(kind(&app, n.far), before);
     assert!(matches!(&app.status, crate::app::Status::Loaded(said) if said.ends_with(": 1")));
 }
+
+#[test]
+fn the_report_of_the_pressure_loss_names_every_place_on_the_critical_route() {
+    use crate::export::report::Block;
+    use openaec_ui::Language;
+    let (mut app, n) = net();
+    let blocks = |app: &App| app.modeller.routes.iter().flat_map(|all| app.network_blocks(all, Language::English)).collect::<Vec<_>>();
+    let tables = |blocks: &[Block]| blocks.iter().filter_map(|b| if let Block::Table { rows, .. } = b { Some(rows.clone()) } else { None }).collect::<Vec<_>>();
+    // the grilles do not say what they lose yet: that is named, and no figure is made up
+    let [_, steps, routes] = &tables(&blocks(&app))[..] else { panic!("the basis, the critical route and all routes") };
+    let [.., grille, together] = &steps[..] else { panic!("{steps:?}") };
+    assert!(grille.cells[5] == "not known" && grille.mark.is_some());
+    assert!(blocks(&app).iter().any(|b| matches!(b, Block::Text(said) if said.starts_with("Without figures"))));
+    // the unit, the main duct, the branch in the tee, the branch itself, the grille
+    assert_eq!((steps.len(), routes.len()), (6, 2));
+    let most = app.modeller.routes[0].critical().unwrap();
+    assert_eq!((most.terminal, together.cells[5].clone()), (n.near, format!("{:.1}", most.total())));
+    // with their figures nothing is left open
+    typed(&mut app, &[n.near, n.far], ElementField::PressureLoss, "20");
+    let now = blocks(&app);
+    assert!(!now.iter().any(|b| matches!(b, Block::Text(_))));
+    assert!(tables(&now)[1..].iter().flatten().all(|row| row.mark.is_none()));
+    // and it is a PDF; without anything that flows there is none
+    assert!(app.pressure_report(Language::English).is_some_and(|pdf| pdf.starts_with(b"%PDF")));
+    typed(&mut app, &[n.near, n.far], ElementField::Flow, "");
+    assert!(app.pressure_report(Language::English).is_none());
+}

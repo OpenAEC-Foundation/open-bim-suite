@@ -207,6 +207,53 @@ struct Faced {
     bolt: usize,
 }
 
+/// Two members that cross, the one over the other.
+struct Crossing {
+    /// Square to both, from the first to the second.
+    up: DVec3,
+    /// Where the axis of each passes the other's.
+    at: [DVec3; 2],
+    /// How far the first reaches up and the second down, along `up`, from the axis of the first.
+    top: f64,
+    low: f64,
+    /// How far each member goes on past the other, along its own axis, at the shorter side.
+    past: [f64; 2],
+}
+
+/// How far `m` reaches from its axis along `d`.
+fn reach(m: &Member, d: DVec3) -> f64 {
+    m.profile.support(DVec2::new(d.dot(m.axes.x), d.dot(m.axes.y)))
+}
+
+impl Crossing {
+    /// Where `a` and `b` cross; refused for members that run beside each other or nowhere touch.
+    fn of(a: &Member, b: &Member) -> Result<Self, Refusal> {
+        let (da, db) = (a.axes.z, b.axes.z);
+        let square = da.cross(db);
+        if square.length() < 0.15 {
+            return Err(Refusal::Parallel);
+        }
+        let between = b.start() - a.start();
+        let n = square.normalize();
+        let (s, t) = (between.cross(db).dot(square) / square.length_squared(), between.cross(da).dot(square) / square.length_squared());
+        // (axes in one plane: the second is the upper one)
+        let apart = between.dot(n);
+        let up = if apart.abs() > 1e-6 { n * apart.signum() } else if n.z < -1e-9 { -n } else { n };
+        // how wide the other is where it is passed, measured along the member
+        let sine = square.length();
+        let (wide_a, wide_b) = (reach(a, up.cross(da)).max(reach(a, -up.cross(da))) / sine, reach(b, up.cross(db)).max(reach(b, -up.cross(db))) / sine);
+        let past = [s.min(a.length - s) - wide_b, t.min(b.length - t) - wide_a];
+        if past[0] < -2.0 * wide_b || past[1] < -2.0 * wide_a {
+            return Err(Refusal::NotTouching);
+        }
+        let (top, low) = (reach(a, up), apart.abs() - reach(b, -up));
+        if top - low < 0.001 {
+            return Err(Refusal::NotTouching);
+        }
+        Ok(Self { up, at: [a.start() + da * s, b.start() + db * t], top, low, past })
+    }
+}
+
 /// What is being made, with the sizes it is made by.
 struct Make<'a> {
     j: &'a Joint,
@@ -1734,6 +1781,12 @@ impl Make<'_> {
             }
             return Ok(());
         }
+        // both run on: each is halved where the other passes
+        if let Ok(c) = Crossing::of(first, second) {
+            if c.past.iter().all(|p| *p > 0.0) {
+                return self.crossed(first, second, &c, bolts);
+            }
+        }
         let b = Branch::of(first, second)?;
         if b.into.dot(b.n) < 0.5 {
             return Err(Refusal::Parallel);
@@ -1764,6 +1817,69 @@ impl Make<'_> {
             self.bolt(at, h, from - self.out(), to + self.out(), "steel")?;
             self.drill(0, at, h, from - 0.001, to + 0.001, self.get(P::Hole).max(self.get(P::Bolt)))?;
             self.drill(1, at, h, from - 0.001, to + 0.001, self.get(P::Hole).max(self.get(P::Bolt)))?;
+        }
+        Ok(())
+    }
+
+    /// Two members that cross and both run on: of what both take up the first keeps the half under
+    /// it, the second the half over it.
+    fn crossed(&mut self, first: &Member, second: &Member, c: &Crossing, bolts: usize) -> Result<(), Refusal> {
+        let far = c.at[1] - c.at[0];
+        let apart = far.dot(c.up);
+        let (from, to) = (c.low.max(-reach(first, -c.up)), c.top.min(apart + reach(second, c.up)));
+        let mid = (from + to) / 2.0;
+        // (a member of which nothing is left under or over the cut is none)
+        if mid + reach(first, -c.up) < 0.01 || apart + reach(second, c.up) - mid < 0.01 {
+            return Err(Refusal::BoltsDoNotFit);
+        }
+        let over = 0.01;
+        for (k, m, other, low, high) in [(0, first, second, mid, c.top + over), (1, second, first, c.low - over, mid)] {
+            // as wide as the other is, all the way across this one
+            let along = other.axes.z;
+            let side = c.up.cross(along);
+            let long = 2.0 * m.radius() / first.axes.z.cross(second.axes.z).length() + 2.0 * other.radius() + 0.1;
+            self.cut(k, rect(-reach(other, -side), low, reach(other, side), high), c.at[0] - along * (long / 2.0), side, along, long)?;
+        }
+        // the bolts on the diagonal of what they share
+        let (a, b) = (first.axes.z, second.axes.z);
+        let line = if a.dot(b) >= 0.0 { a - b } else { a + b }.normalize();
+        let (low, high) = (-reach(first, -c.up), apart + reach(second, c.up));
+        for d in centred(bolts, 0.8 * first.profile.support(DVec2::X).min(second.profile.support(DVec2::X))) {
+            let at = c.at[0] + line * d;
+            self.bolt(at, c.up, low - self.out(), high + self.out(), "steel")?;
+            for k in [0, 1] {
+                self.drill(k, at, c.up, low - 0.001, high + 0.001, self.get(P::Hole).max(self.get(P::Bolt)))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The second member lies over the first and is notched for it: a rafter on a wall plate or a
+    /// purlin. What the first takes up goes out of the second, at most a third of its depth; a
+    /// screw from above holds it down.
+    fn birdsmouth(&mut self, first: &Member, second: &Member) -> Result<(), Refusal> {
+        let c = Crossing::of(first, second)?;
+        let deep = c.top - c.low;
+        let (over, under) = (reach(second, c.up), reach(second, -c.up));
+        if deep > (over + under) / 3.0 {
+            return Err(Refusal::BoltsDoNotFit);
+        }
+        self.r.removals.push((1, Solid::extrude(&first.profile, &first.axes, first.length)?));
+        let size = self.get(P::Bolt);
+        if size <= 0.0 {
+            return Ok(());
+        }
+        let into = self.get(P::Depth);
+        let columns = self.j.count(P::Columns).max(1);
+        let side = c.up.cross(second.axes.z);
+        let gauge = if self.get(P::Gauge) > 0.0 { self.get(P::Gauge) } else { 5.0 * size };
+        let room = reach(second, side) + reach(second, -side);
+        // (it stays in the first, and clear of the sides of the second)
+        if into > c.top + reach(first, -c.up) - 0.005 || gauge * (columns - 1) as f64 + 3.0 * size > room {
+            return Err(Refusal::BoltsDoNotFit);
+        }
+        for v in centred(columns, gauge) {
+            self.bolt(c.at[1] + side * v + c.up * over, -c.up, 0.0, over + under - deep + into, "steel")?;
         }
         Ok(())
     }
@@ -2213,6 +2329,7 @@ pub fn cuts(j: &Joint, members: &[Member]) -> Result<JoinResult, Refusal> {
         (Form::Stiffener, [m]) => make.stiffeners(m)?,
         (Form::Pin, [m]) => make.pin(m)?,
         (Form::Lap, [a, b]) => make.lap(a, b)?,
+        (Form::Birdsmouth, [a, b]) => make.birdsmouth(a, b)?,
         (Form::Rods, _) if members.len() > 1 => make.rods(members)?,
         (Form::Embedded, _) if members.len() > 1 => make.embedded(members)?,
         (Form::Loops, _) => make.loops(members)?,
@@ -2336,6 +2453,13 @@ pub fn example(j: &Joint) -> Vec<LinearDef> {
             let to = [around[0], around[1], around[2]];
             members.extend(to.iter().take(n - 1).enumerate().map(|(i, to)| line([0.0; 3], *to, if j.of == Material::Steel && i < 2 { &small } else { &beam }, 0.0)));
         }
+        // a rafter at a slope of 35 degrees over a plate, 40 mm of it notched
+        Place::BeamToBeam if j.form == Form::Birdsmouth => {
+            let (sin, cos) = 35_f64.to_radians().sin_cos();
+            let o = DVec3::new(-sin, 0.0, cos) * (0.06 * (sin + cos) - 0.04 + 0.1);
+            let along = DVec3::new(cos, 0.0, sin) * (0.8 * r);
+            members = vec![line([0.0, -0.8 * r, 0.0], [0.0, 0.8 * r, 0.0], &solid(0.12, 0.12), 0.0), line((o - along).to_array(), (o + along).to_array(), &solid(0.07, 0.2), 0.0)];
+        }
         Place::BeamToBeam => {
             // flush with the top of the beam they end on
             let level = if j.of == Material::Steel { 0.2 - 0.12 - 0.02 } else { 0.02 };
@@ -2421,12 +2545,14 @@ pub fn picture(j: &Joint, size: usize) -> Result<Vec<u8>, Refusal> {
     let j = &*precast::between(j);
     let mut parts = preview(j)?;
     // what a joint hides in its members shows with these drawn apart, its filling left out
-    if matches!(j.form, Form::Dovetail | Form::Tenon | Form::Step | Form::Lap | Form::Bracket | Form::Screws | Form::Rods | Form::Loops | Form::Insert | Form::Corbel) {
+    if matches!(j.form, Form::Dovetail | Form::Tenon | Form::Step | Form::Lap | Form::Birdsmouth | Form::Bracket | Form::Screws | Form::Rods | Form::Loops | Form::Insert | Form::Corbel) {
         let far = if j.of == Material::Precast { 0.35 } else { 0.16 };
         let ends = example(j);
         for (k, l) in ends.iter().enumerate().skip(1) {
             // away from the origin, where they meet
             let away = if l.start.length() > l.end.length() { l.start } else { l.end } - if l.start.length() > l.end.length() { l.end } else { l.start };
+            // (a rafter runs over the plate: it is only lifted off it)
+            let away = if j.form == Form::Birdsmouth { DVec3::Z * l.start.length() } else { away };
             let lift = if matches!(j.form, Form::Dovetail | Form::Lap | Form::Corbel) && j.place != Place::Line { DVec3::Z * far * 0.9 } else { DVec3::ZERO };
             parts[k].solid = parts[k].solid.translated(away.normalize() * far + lift);
         }
@@ -2471,7 +2597,7 @@ pub fn picture(j: &Joint, size: usize) -> Result<Vec<u8>, Refusal> {
         let mid = if lo.is_finite() { (lo + hi) / 2.0 } else { DVec2::ZERO };
         (lo, hi) = (mid - 0.2, mid + 0.2);
     }
-    if matches!(j.form, Form::Dovetail | Form::Tenon | Form::Step | Form::Lap | Form::Corbel | Form::Insert) {
+    if matches!(j.form, Form::Dovetail | Form::Tenon | Form::Step | Form::Lap | Form::Birdsmouth | Form::Corbel | Form::Insert) {
         // the ends themselves are the joint
         let most = if j.of == Material::Precast { 0.55 } else { 0.24 };
         (lo, hi) = (lo.min(DVec2::splat(-most)), hi.max(DVec2::splat(most)));

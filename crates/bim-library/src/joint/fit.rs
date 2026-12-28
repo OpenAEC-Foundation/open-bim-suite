@@ -159,7 +159,7 @@ impl Joint {
             Place::Line | Place::Seam | Place::End => Some(Role::Stops),
             Place::Truss if self.form == Form::Node => Some(Role::Stops),
             Place::Base | Place::Top | Place::Bearing | Place::Stack => of(Role::Carries, Role::Carried),
-            _ if matches!(self.form, Form::Seat | Form::Corbel | Form::Hanger) => of(Role::Carries, Role::Carried),
+            _ if matches!(self.form, Form::Seat | Form::Corbel | Form::Hanger | Form::Birdsmouth) => of(Role::Carries, Role::Carried),
             Place::ColumnFlange | Place::ColumnWeb | Place::BeamToBeam | Place::Knee | Place::Brace | Place::Truss => of(Role::RunsThrough, Role::Stops),
         }
     }

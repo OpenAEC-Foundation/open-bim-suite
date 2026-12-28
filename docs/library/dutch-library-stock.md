@@ -20,7 +20,7 @@ small utility building still misses. Written for issue 307. The numbers are coun
 | Members, mullions, skirting boards | 2 | 22 |
 | System types (frames, stud walls, curtain walls, cladding, floors, ceilings, roofs) | 94 | 0 |
 | Object types (doors, windows, stairs, fittings, terminals) | 21 | 35 |
-| Connection types (the connectors of the catalogue with them) | 224 | 0 |
+| Connection types (the connectors of the catalogue with them) | 226 | 0 |
 | Service types and their covers | 20 and 12 | 0 |
 | 2D components of Ocondat | 0 | 1,307 (1,178 with their drawing) |
 

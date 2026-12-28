@@ -34,12 +34,25 @@ pub struct FittingData {
     pub article: String,
 }
 
+/// What is lost at one place on a way: in the unit, a run, a fitting, a part or the terminal.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Step {
+    pub id: ElementId,
+    /// How far the way goes along it (metres): of a run alone. A run without a length is the corner
+    /// it comes round where no fitting stands.
+    pub length: f64,
+    /// What is lost there (pascals).
+    pub lost: f64,
+}
+
 /// The way from the unit to one terminal, and back where it is a circuit.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Route {
     pub terminal: ElementId,
     /// Everything on it, the unit first.
     pub through: Vec<ElementId>,
+    /// What is lost along it one after the other, the unit first: together that is all of it.
+    pub steps: Vec<Step>,
     /// What the terminal takes (cubic metres an hour).
     pub hourly: f64,
     /// How far it is along the axes of the runs (metres).
@@ -216,7 +229,7 @@ impl Model {
         let mut routes = Routes { source: None, services: vec![service], fluid, routes: Vec::new(), unknown: BTreeSet::new(), fitted: BTreeMap::new() };
         // where it comes into each run, what was lost by then, and by way of what
         let mut comes: BTreeMap<usize, (f64, Lost)> = BTreeMap::new();
-        let mut by: BTreeMap<usize, (usize, Vec<ElementId>)> = BTreeMap::new();
+        let mut by: BTreeMap<usize, (usize, Vec<Step>)> = BTreeMap::new();
         let mut fed_by: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
         for (c, before) in tree.from.iter().filter(|(c, _)| net.carried[**c] > 0.0) {
             if let Some(before) = before {
@@ -271,27 +284,30 @@ impl Model {
                         }
                         far = on;
                     }
+                    // how far along this run, and what that takes
+                    let here = Step { id: run.id, length: lost.length - start.length, lost: lost.friction - start.friction };
                     match out {
                         Out::Terminal(id) => {
                             // the way it came, from the unit on
-                            let mut through = vec![*id, run.id];
+                            let mut steps = vec![Step { id: *id, length: 0.0, lost: 0.0 }, here];
                             let mut last = k;
                             while let Some((before, over)) = by.get(&last) {
-                                through.extend(over.iter().rev());
-                                through.push(net.runs[*before].id);
+                                steps.extend(over.iter().rev());
                                 last = *before;
                             }
-                            through.reverse();
-                            routes.routes.push(Route { terminal: *id, through, hourly: *takes, length: lost.length, friction: lost.friction, fittings: lost.fittings, parts: lost.parts });
+                            steps.reverse();
+                            let through = steps.iter().map(|s| s.id).collect();
+                            routes.routes.push(Route { terminal: *id, through, steps, hourly: *takes, length: lost.length, friction: lost.friction, fittings: lost.fittings, parts: lost.parts });
                         }
                         Out::Run(c, there) => {
                             let next = &net.runs[*c];
                             let mut lost = lost;
-                            let mut over = Vec::new();
+                            let mut over = vec![here];
                             let pair = (k.min(*c), k.max(*c));
                             if let Some(part) = net.between.get(&pair).and_then(|id| self.get(*id)) {
-                                over.push(part.id);
-                                match part.fitting.as_ref().and_then(|f| f.pressure) {
+                                let pascals = part.fitting.as_ref().and_then(|f| f.pressure);
+                                over.push(Step { id: part.id, length: 0.0, lost: pascals.unwrap_or(0.0) });
+                                match pascals {
                                     Some(pascals) => lost.parts += pascals,
                                     None if matches!(role_of(part), Some(PointRole::Pump | PointRole::Fan)) => {}
                                     None => {
@@ -307,8 +323,9 @@ impl Model {
                                 let beyond = next.clear();
                                 let speeds = speed(section, flowing).zip(speed(beyond, *takes));
                                 let between = joints.get(&pair).map(Vec::as_slice).unwrap_or_default();
-                                over.extend(between.iter().map(|e| e.id));
                                 for e in between {
+                                    let at = over.len();
+                                    over.push(Step { id: e.id, length: 0.0, lost: 0.0 });
                                     let Shape::Connection(c) = &e.shape else { continue };
                                     let Some(((before, after), ((up, _), (down, _)))) = speeds.zip(section.zip(beyond)) else {
                                         routes.unknown.insert(e.id);
@@ -335,6 +352,7 @@ impl Model {
                                     let factor = e.fitting.as_ref().and_then(|f| f.factor).or_else(|| of_type(e)).unwrap_or(usual);
                                     let pascals = factor * fluid.density * moves * moves / 2.0;
                                     lost.fittings += pascals;
+                                    over[at].lost = pascals;
                                     let most = routes.fitted.entry(e.id).or_insert((factor, pascals));
                                     if pascals > most.1 {
                                         *most = (factor, pascals);
@@ -342,7 +360,9 @@ impl Model {
                                 }
                                 // round a corner that has no fitting (a hose has no corners)
                                 if let (true, Some((before, after))) = (between.is_empty() && !hose(run.id) && !hose(next.id), speeds) {
-                                    lost.fittings += sharp(turn) * fluid.density * before.max(after).powi(2) / 2.0;
+                                    let pascals = sharp(turn) * fluid.density * before.max(after).powi(2) / 2.0;
+                                    lost.fittings += pascals;
+                                    over.push(Step { id: next.id, length: 0.0, lost: pascals });
                                 }
                             }
                             comes.insert(*c, (*there, lost));
@@ -363,7 +383,10 @@ impl Model {
         let circuit = r.services.iter().copied().all(circles);
         for route in &mut r.routes {
             match pressure(route.terminal) {
-                Some(pascals) => route.parts += pascals,
+                Some(pascals) => {
+                    route.parts += pascals;
+                    route.steps.iter_mut().find(|s| s.id == route.terminal).into_iter().for_each(|s| s.lost = pascals);
+                }
                 None => {
                     r.unknown.insert(route.terminal);
                 }
@@ -375,12 +398,15 @@ impl Model {
             let mut seen = BTreeSet::new();
             route.through.retain(|id| seen.insert(*id));
             if let Some(source) = r.source {
-                route.parts += pressure(source).unwrap_or(0.0);
+                let pascals = pressure(source).unwrap_or(0.0);
+                route.parts += pascals;
                 route.through.insert(0, source);
+                route.steps.insert(0, Step { id: source, length: 0.0, lost: pascals });
             }
         }
         // (what a unit loses inside is its own affair; a valve it comes in through is not one)
         r.unknown.extend(r.source.filter(|id| pressure(*id).is_none() && self.get(*id).and_then(role_of).is_some_and(|role| role.in_line().is_some() && !matches!(role, PointRole::Pump | PointRole::Fan))));
+        debug_assert!(r.routes.iter().all(|way| (way.steps.iter().map(|s| s.lost).sum::<f64>() - way.total()).abs() < 1e-6 * way.total().max(1.0)));
         r.routes.sort_by(|a, b| b.total().total_cmp(&a.total()).then(a.terminal.cmp(&b.terminal)));
     }
 }
@@ -395,6 +421,8 @@ fn together(mut a: Routes, b: Routes) -> Routes {
         match a.routes.iter_mut().find(|o| o.terminal == r.terminal) {
             Some(same) => {
                 same.through.extend(r.through);
+                // (there and back again)
+                same.steps.extend(r.steps.into_iter().rev().skip(1));
                 same.length += r.length;
                 same.friction += r.friction;
                 same.fittings += r.fittings;
@@ -505,6 +533,11 @@ mod tests {
         near(way.fittings, 2.825);
         assert_eq!((way.parts, r.unknown.len()), (20.0, 0));
         near(way.total(), 32.89);
+        // and place by place: 6.71 Pa in the first duct, the bend, 3.355 Pa in the second, the grille
+        assert_eq!(way.steps.iter().map(|s| (s.id, s.length.round())).collect::<Vec<_>>(), [(unit, 0.0), (a, 10.0), (round, 0.0), (b, 5.0), (grille, 0.0)]);
+        for (step, by_hand) in way.steps[1..].iter().zip([6.71, 2.825, 3.355, 20.0]) {
+            near(step.lost, by_hand);
+        }
         // the factor the maker of the bend says goes before the estimate
         say(&mut m, round, Some(0.5));
         let r = &m.pressure_routes(|_| Some(ROUGH), |_| None)[0];

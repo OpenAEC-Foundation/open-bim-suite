@@ -64,7 +64,7 @@ pub struct Space {
     pub usage: String,
 }
 
-use bim_nl::air::DwellingRoom;
+use bim_nl::air::RoomUse;
 pub use crate::app::kinds::modeller::spaces::{AirNeeded, AirWay, Around, Regions, Room, RoomAir, SpaceField};
 
 impl Space {
@@ -215,8 +215,9 @@ pub fn space_layer(spaces: &[Space], sides: &[Around], levels: &[(String, String
         for (key, value) in air::told_needed(s.needs, s.air) {
             put(key, value);
         }
-        if DwellingRoom::of_key(&s.usage).is_some() {
-            put("Air needed by", bim_nl::air::SOURCE.into());
+        if let Some(usage) = RoomUse::of_key(&s.usage) {
+            let each = usage.per_person().map_or(String::new(), |v| format!(" ({v} dm³/s p.p.)"));
+            put("Air needed by", format!("{}{each}", bim_nl::air::SOURCE));
         }
         if let Some(people) = s.people {
             put("Occupancy", people.to_string());
@@ -233,18 +234,31 @@ pub fn space_layer(spaces: &[Space], sides: &[Around], levels: &[(String, String
 
 /// The air a room of `area` square metres needs by what it is said to be for.
 fn asked(said: Option<&Room>, area: f64) -> AirNeeded {
-    let Some(needed) = said.and_then(|r| DwellingRoom::of_key(&r.usage)).map(|r| r.needed(area)) else { return AirNeeded::default() };
+    let Some(needed) = said.and_then(|r| RoomUse::of_key(&r.usage)?.needed(area, r.people)) else { return AirNeeded::default() };
     if needed.out { AirNeeded { supply: None, extract: Some(needed.hourly) } } else { AirNeeded { supply: Some(needed.hourly), extract: None } }
 }
 
-/// What a room of a dwelling is called.
-fn usage_name(room: DwellingRoom, l: openaec_ui::Language) -> &'static str {
+/// What a room is called by what it is for.
+fn usage_name(room: RoomUse, l: openaec_ui::Language) -> &'static str {
     match room {
-        DwellingRoom::Area => l.text("verblijfsgebied", "living area"),
-        DwellingRoom::Room => l.text("verblijfsruimte", "room in a living area"),
-        DwellingRoom::Cooking => l.text("met kooktoestel", "with a cooking appliance"),
-        DwellingRoom::Toilet => l.text("toiletruimte", "toilet"),
-        DwellingRoom::Bathroom => l.text("badruimte", "bathroom"),
+        RoomUse::Area => l.text("woning: verblijfsgebied", "dwelling: living area"),
+        RoomUse::Room => l.text("woning: verblijfsruimte", "dwelling: room in a living area"),
+        RoomUse::Cooking => l.text("woning: met kooktoestel", "dwelling: with a cooking appliance"),
+        RoomUse::Toilet => l.text("toiletruimte", "toilet"),
+        RoomUse::Bathroom => l.text("badruimte", "bathroom"),
+        RoomUse::Office => l.text("kantoor", "office"),
+        RoomUse::Teaching => l.text("onderwijs", "teaching"),
+        RoomUse::Childcare => l.text("kinderopvang", "childcare"),
+        RoomUse::Gathering => l.text("bijeenkomst", "gathering"),
+        RoomUse::Drinking => l.text("bijeenkomst met alcohol", "gathering with alcohol"),
+        RoomUse::Shop => l.text("winkel", "shop"),
+        RoomUse::Sport => l.text("sporten", "sports"),
+        RoomUse::Industry => l.text("industrie", "industry"),
+        RoomUse::Ward => l.text("zorg, met bedden", "healthcare with beds"),
+        RoomUse::Care => l.text("zorg, zonder bedden", "healthcare without beds"),
+        RoomUse::Lodging => l.text("logies", "lodging"),
+        RoomUse::Cell => l.text("cel", "prison cell"),
+        RoomUse::Prison => l.text("cellengebouw, buiten de cel", "prison, outside the cells"),
     }
 }
 
@@ -786,13 +800,14 @@ pub impl App {
             };
             rows = rows.push(openaec_ui::design::widgets::text_row(p.look, label, "", &shown, move |typed| Message::SpaceSaid(field, typed), Some(Message::SpaceSaidDone)));
         }
-        // what it is for in a dwelling, with the extension for the Netherlands
+        // what it is for, with the extension for the Netherlands
         if self.modeller.netherlands || !space.usage.is_empty() {
-            let title = l.text("Ruimte (Bbl, woning)", "Room (Bbl, dwelling)");
-            let names: Vec<&'static str> = std::iter::once(l.text("niet gezegd", "not said")).chain(DwellingRoom::ALL.map(|r| usage_name(r, l))).collect();
-            let now = DwellingRoom::of_key(&space.usage).and_then(|r| DwellingRoom::ALL.iter().position(|a| *a == r)).map_or(0, |i| i + 1);
+            let title = l.text("Gebruik (Bbl)", "Use (Bbl)");
+            let names: Vec<&'static str> = std::iter::once(l.text("niet gezegd", "not said")).chain(RoomUse::ALL.map(|r| usage_name(r, l))).collect();
+            let usage = RoomUse::of_key(&space.usage);
+            let now = usage.and_then(|r| RoomUse::ALL.iter().position(|a| *a == r)).map_or(0, |i| i + 1);
             let (shown, all) = (names[now], names.clone());
-            let picked = move |name: &'static str| Message::SpaceUsage(all.iter().position(|n| *n == name).and_then(|i| i.checked_sub(1)).map_or("", |i| DwellingRoom::ALL[i].key()));
+            let picked = move |name: &'static str| Message::SpaceUsage(all.iter().position(|n| *n == name).and_then(|i| i.checked_sub(1)).map_or("", |i| RoomUse::ALL[i].key()));
             rows = rows.push(
                 iced::widget::row![
                     iced::widget::text(title).size(12).color(p.text_muted).width(iced::Length::FillPortion(2)),
@@ -801,6 +816,9 @@ pub impl App {
                 .spacing(8)
                 .align_y(iced::Center),
             );
+            if usage.is_some_and(|u| u.per_person().is_some()) && space.people.is_none() {
+                rows = rows.push(iced::widget::text(l.text("De lucht hangt af van het aantal personen: vul dat in.", "The air goes by the number of people: fill it in.")).size(12).color(p.text_muted));
+            }
         }
         let ways = [(AirWay::In, l.text("Toevoer nodig (m³/h)", "Supply air needed (m³/h)"), space.needs.supply), (AirWay::Out, l.text("Afvoer nodig (m³/h)", "Extract air needed (m³/h)"), space.needs.extract)];
         for (way, label, said) in ways {

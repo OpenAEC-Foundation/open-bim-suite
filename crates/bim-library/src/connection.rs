@@ -260,7 +260,7 @@ impl Recipe {
     pub fn has_parts(&self) -> bool {
         match self {
             // (a joint cut into the timber has none, unless a bolt or a peg goes through it)
-            Recipe::Joint(j) => !matches!(j.form, Form::Dovetail | Form::Tenon | Form::Step | Form::Lap) || j.get(Param::Bolt) > 0.0,
+            Recipe::Joint(j) => !matches!(j.form, Form::Dovetail | Form::Tenon | Form::Step | Form::Lap | Form::Birdsmouth) || j.get(Param::Bolt) > 0.0,
             _ => matches!(self, Recipe::EndPlate { .. } | Recipe::FinPlate { .. } | Recipe::Splice { .. } | Recipe::BasePlate { .. }),
         }
     }
