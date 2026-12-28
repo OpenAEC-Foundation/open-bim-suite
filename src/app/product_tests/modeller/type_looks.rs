@@ -216,7 +216,7 @@ fn a_structural_plan_draws_its_beams_as_a_line_from_1_to_200_unless_the_view_say
     // the beam's line, and nothing of its sides, in the drawing as it was cut last
     let lined = |app: &mut App, plan: &str| {
         app.cut_view(plan);
-        app.cuts[plan].inked.iter().filter(|i| i.cut).flat_map(|i| &i.lines).any(|l| l.map(|p| p.map(|v| (v * 1000.0).round())) == [[500.0, 1000.0], [3500.0, 1000.0]])
+        app.cuts[plan].inked.iter().filter(|i| i.cut).flat_map(|i| i.lines.iter()).any(|l| l.map(|p| p.map(|v| (v * 1000.0).round())) == [[500.0, 1000.0], [3500.0, 1000.0]])
     };
     let scaled = |app: &mut App, scale: &str| {
         let _ = app.update(Message::ViewField(ViewField::Scale, scale.into()));
