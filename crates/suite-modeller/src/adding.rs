@@ -490,7 +490,8 @@ pub impl App {
     }
 
     /// The joins follow a change of elements `changed`: joins whose members parted go, and their
-    /// ends that meet another linear element get one (see `bim_core::Model::update_joins`).
+    /// ends that meet another linear element get one (see `bim_core::Model::update_joins`), as do
+    /// runs that go on from each other with a coupler (`bim_core::Model::update_couplings`).
     fn joins_follow(&mut self, changed: &[ElementId]) {
         let word = if self.modeller.join_word.is_empty() { "Connection" } else { self.modeller.join_word };
         self.modeller.model.refit_connections(changed);
@@ -498,7 +499,11 @@ pub impl App {
         for id in &added {
             self.fit_to_type(*id);
         }
-        self.name_fittings(added);
+        // two runs that go on from each other get a coupling where the types of both join with one
+        let library = &self.library;
+        let coupler = |run: &bim_core::Element| Some(library.service_type(run.service_type.as_deref()?)?.fittings.joint == bim_library::service::Joint::Coupler);
+        let (couplings, _) = self.modeller.model.update_couplings(word, Some(changed), coupler);
+        self.name_fittings(added.into_iter().chain(couplings).collect());
     }
 
     /// Names the fittings `added` for what they are, each kind numbered separately, also when

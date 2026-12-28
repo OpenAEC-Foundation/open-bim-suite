@@ -130,7 +130,7 @@ fn put(recipe: &mut Recipe, field: Field, typed: &str) -> bool {
         (Recipe::FinPlate { gap, .. }, Field::Gap) => (Some(gap), None),
         (Recipe::BasePlate { grout, .. }, Field::Grout) => (Some(grout), None),
         (Recipe::BasePlate { length, .. }, Field::Length) => (Some(length), None),
-        (Recipe::Tee { length, .. } | Recipe::Transition { length, .. } | Recipe::Cap { length, .. }, Field::Length) => (Some(length), None),
+        (Recipe::Tee { length, .. } | Recipe::Transition { length, .. } | Recipe::Cap { length, .. } | Recipe::Coupling { length, .. }, Field::Length) => (Some(length), None),
         (Recipe::EndPlate { bolt, .. } | Recipe::FinPlate { bolt, .. } | Recipe::Splice { bolt, .. } | Recipe::BasePlate { bolt, .. }, Field::Bolt) => (Some(bolt), None),
         (Recipe::EndPlate { hole, .. } | Recipe::FinPlate { hole, .. } | Recipe::Splice { hole, .. } | Recipe::BasePlate { hole, .. }, Field::Hole) => (Some(hole), None),
         (Recipe::EndPlate { rows, .. } | Recipe::FinPlate { rows, .. } | Recipe::Splice { rows, .. }, Field::Rows) => (None, Some(rows)),
@@ -190,7 +190,7 @@ fn fields(recipe: &Recipe, l: Language) -> Vec<(Field, &'static str, String)> {
             (Field::Length, l.text("Ankerlengte (mm)", "Anchor length (mm)"), mm(length)),
         ],
         Recipe::Tee { length, .. } => vec![(Field::Length, l.text("Aftak (mm)", "Branch (mm)"), mm(length))],
-        Recipe::Transition { length, .. } | Recipe::Cap { length, .. } => vec![(Field::Length, l.text("Lengte (mm)", "Length (mm)"), mm(length))],
+        Recipe::Transition { length, .. } | Recipe::Cap { length, .. } | Recipe::Coupling { length, .. } => vec![(Field::Length, l.text("Lengte (mm)", "Length (mm)"), mm(length))],
         Recipe::Bend { radius, .. } => vec![(Field::Radius, l.text("Straal (× profiel)", "Radius (× profile)"), radius.to_string())],
         Recipe::EndPlate { thickness, margin, bolt, hole, rows, .. } => vec![
             (Field::Thickness, l.text("Plaatdikte (mm)", "Plate thickness (mm)"), mm(thickness)),
@@ -656,6 +656,7 @@ mod tests {
                 ConnectionKind::Bend(b) => Some(bim_core::join::JoinKind::Bend(b)),
                 ConnectionKind::Tee(t) => Some(bim_core::join::JoinKind::Tee(t)),
                 ConnectionKind::Transition(t) => Some(bim_core::join::JoinKind::Transition(t)),
+                ConnectionKind::Coupling(c) => Some(bim_core::join::JoinKind::Coupling(c)),
                 _ => None,
             };
             assert_eq!(join.and_then(|j| j.meeting()), t.recipe.meeting().filter(|_| join.is_some()), "{}", t.id);
@@ -673,6 +674,7 @@ mod tests {
         assert_eq!(id(&ConnectionKind::Bend(Bend::of(Run::Duct))).as_deref(), Some("services.bend.duct"));
         assert_eq!(id(&ConnectionKind::Tee(Tee::of(Run::Pipe))).as_deref(), Some("services.tee.pipe"));
         assert_eq!(id(&ConnectionKind::Transition(Transition::of(Run::CableTray))).as_deref(), Some("services.transition.cable-tray"));
+        assert_eq!(id(&ConnectionKind::Coupling(bim_core::join::Coupling::of(Run::Pipe))).as_deref(), Some("services.coupling.pipe"));
         // a cap is of its type whichever end it closes, and is offered caps only
         let start = ConnectionKind::Cap(Cap { at_end: false, ..Cap::of(Run::Duct) });
         assert_eq!(id(&start).as_deref(), Some("services.cap.duct"));
@@ -684,7 +686,7 @@ mod tests {
         let of = |now: &ConnectionKind| for_join(&library, now).map(|t| t.id.clone()).collect::<Vec<_>>();
         let fittings = of(&ConnectionKind::Tee(Tee::of(Run::Duct)));
         // (and those made of steps, which are for whatever meets)
-        assert_eq!(fittings.iter().filter(|k| k.starts_with("services.")).count(), 9);
+        assert_eq!(fittings.iter().filter(|k| k.starts_with("services.")).count(), 12);
         assert!(fittings.iter().filter_map(|k| library.connection_type(k)).all(|t| t.recipe.is_fitting() || t.recipe == Recipe::Steps));
         let members = of(&ConnectionKind::Butt);
         assert!(members.iter().any(|k| k == "steel.splice.m20-2x2") && members.iter().all(|k| !k.starts_with("services.")));

@@ -9,7 +9,7 @@
 //! the first type that does just what it does: it takes the key of that type when the type
 //! changes, and follows it from then on.
 
-use bim_core::join::{BasePlate, Bend, Cap, EndPlate, FinPlate, Tee, Transition};
+use bim_core::join::{BasePlate, Bend, Cap, Coupling, EndPlate, FinPlate, Tee, Transition};
 use bim_core::{ConnectionDef, ConnectionKind, Element, ElementId, Model, Shape};
 use bim_library::connection::{Between, ConnectionType, EdgeFinish, Family, Recipe};
 use bim_library::joint::{Form, Param};
@@ -33,6 +33,7 @@ pub fn kind(recipe: &Recipe) -> ConnectionKind {
         Recipe::Transition { length, role } => ConnectionKind::Transition(Transition { length, ..Transition::of(bim_core::LinearRole::of_library(role)) }),
         // (a type says nothing of which end it closes: a cap stays on the end it is on)
         Recipe::Cap { length, role } => ConnectionKind::Cap(Cap { length, ..Cap::of(bim_core::LinearRole::of_library(role)) }),
+        Recipe::Coupling { length, role } => ConnectionKind::Coupling(Coupling { length, ..Coupling::of(bim_core::LinearRole::of_library(role)) }),
         // (a type of the library says nothing of welds: its plate is welded as the kernel's own)
         // a line join: square is the butt (its first runs through), the others the mitre with their
         // finish set (see [`line`])
@@ -58,6 +59,7 @@ pub fn recipe(kind: &ConnectionKind) -> Option<Recipe> {
         ConnectionKind::Tee(Tee { length, role, .. }) => Recipe::Tee { length, role: role.library_role()? },
         ConnectionKind::Transition(Transition { length, role, .. }) => Recipe::Transition { length, role: role.library_role()? },
         ConnectionKind::Cap(Cap { length, role, .. }) => Recipe::Cap { length, role: role.library_role()? },
+        ConnectionKind::Coupling(Coupling { length, role }) => Recipe::Coupling { length, role: role.library_role()? },
         // (which end of a member it stands on is no part of its type)
         ConnectionKind::Joint(j) => Recipe::Joint(j.with(Param::AtStart, 0.0)),
         // (the library has no gusset plates yet: one keeps the sizes it was made with)
@@ -112,8 +114,8 @@ pub fn for_members(library: &Library) -> impl Iterator<Item = &ConnectionType> {
 }
 
 /// The types of `library` a join that does `now` can be of: the caps for a cap, which has one
-/// member; the other fittings for a join that is one (a bend, a tee or a transition between
-/// service runs), the others for every other join of two members.
+/// member; the other fittings for a join that is one (a bend, a tee, a transition or a coupling
+/// between service runs), the others for every other join of two members.
 pub fn for_join<'a>(library: &'a Library, now: &ConnectionKind) -> impl Iterator<Item = &'a ConnectionType> {
     let cap = |meeting: Option<bim_library::meeting::Meeting>| meeting == Some(bim_library::meeting::Meeting::Cap);
     let (fitting, capped) = (now.is_fitting(), cap(now.meeting()));

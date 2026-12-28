@@ -1,4 +1,5 @@
-//! The ways two elements meet: the one vocabulary of butt, mitre, bend, tee and transition.
+//! The ways two elements meet: the one vocabulary of butt, mitre, bend, tee, transition, cap and
+//! coupling.
 //!
 //! The kernel's connection (`bim_core::ConnectionKind`), its join (`bim_core::join::JoinKind`) and
 //! the library's recipe ([`crate::connection::Recipe`]) each carry what they need to make a
@@ -29,13 +30,15 @@ pub enum Meeting {
     Transition,
     /// A fitting that closes the open end of one run.
     Cap,
+    /// A fitting round the ends of two runs in one line with one profile.
+    Coupling,
 }
 
 impl Meeting {
-    pub const ALL: [Meeting; 7] = [Meeting::Butt, Meeting::Mitre, Meeting::ButtToProfile, Meeting::Bend, Meeting::Tee, Meeting::Transition, Meeting::Cap];
+    pub const ALL: [Meeting; 8] = [Meeting::Butt, Meeting::Mitre, Meeting::ButtToProfile, Meeting::Bend, Meeting::Tee, Meeting::Transition, Meeting::Cap, Meeting::Coupling];
 
     /// The fittings among them: the ones that are a body of their own in a run.
-    pub const FITTINGS: [Meeting; 4] = [Meeting::Bend, Meeting::Tee, Meeting::Transition, Meeting::Cap];
+    pub const FITTINGS: [Meeting; 5] = [Meeting::Bend, Meeting::Tee, Meeting::Transition, Meeting::Cap, Meeting::Coupling];
 
     /// Whether it is a fitting between runs of a service, or on the end of one.
     pub fn is_fitting(self) -> bool {
@@ -52,6 +55,7 @@ impl Meeting {
             Meeting::Tee => "tee",
             Meeting::Transition => "transition",
             Meeting::Cap => "cap",
+            Meeting::Coupling => "coupling",
         }
     }
 
@@ -65,6 +69,7 @@ impl Meeting {
             Meeting::Tee => "Tee",
             Meeting::Transition => "Transition",
             Meeting::Cap => "Cap",
+            Meeting::Coupling => "Coupling",
         }
     }
 
@@ -81,7 +86,7 @@ impl Meeting {
             Meeting::Butt => pick("Stompe aansluiting", "Butt joint", "Stumpfer Anschluss", "Assemblage bout à bout"),
             Meeting::Mitre => pick("Verstek", "Mitre", "Gehrung", "Assemblage à onglet"),
             Meeting::ButtToProfile => pick("Stomp op profiel", "Butt to profile", "Stumpfer Anschluss am Profil", "Assemblage bout à bout sur profilé"),
-            Meeting::Bend | Meeting::Tee | Meeting::Transition | Meeting::Cap => self.noun(lang).unwrap_or_default().to_string(),
+            Meeting::Bend | Meeting::Tee | Meeting::Transition | Meeting::Cap | Meeting::Coupling => self.noun(lang).unwrap_or_default().to_string(),
         }
     }
 
@@ -92,6 +97,7 @@ impl Meeting {
             Meeting::Tee => ["T-stuk", "tee", "Abzweig", "Té"],
             Meeting::Transition => ["Overgang", "transition", "Übergang", "Réduction"],
             Meeting::Cap => ["Eindkap", "cap", "Endkappe", "Bouchon"],
+            Meeting::Coupling => ["Koppeling", "coupling", "Muffe", "Manchon"],
             Meeting::Butt | Meeting::Mitre | Meeting::ButtToProfile => return None,
         };
         Some(match lang {
@@ -132,8 +138,8 @@ mod tests {
                 assert!(!a.name(lang).is_empty());
             }
         }
-        assert_eq!(Meeting::FITTINGS.map(Meeting::is_fitting), [true; 4]);
-        assert_eq!(Meeting::ALL.iter().filter(|m| m.is_fitting()).count(), 4);
+        assert_eq!(Meeting::FITTINGS.map(Meeting::is_fitting), [true; 5]);
+        assert_eq!(Meeting::ALL.iter().filter(|m| m.is_fitting()).count(), 5);
     }
 
     #[test]
@@ -143,6 +149,7 @@ mod tests {
         assert_eq!(named(Meeting::Bend, duct), ["Bocht kanaal", "Duct bend", "Kanal-Bogen", "Coude gaine"]);
         assert_eq!(named(Meeting::Tee, duct), ["T-stuk kanaal", "Duct tee", "Kanal-Abzweig", "Té gaine"]);
         assert_eq!(named(Meeting::Cap, duct), ["Eindkap kanaal", "Duct cap", "Kanal-Endkappe", "Bouchon gaine"]);
+        assert_eq!(named(Meeting::Coupling, duct), ["Koppeling kanaal", "Duct coupling", "Kanal-Muffe", "Manchon gaine"]);
         assert_eq!(named(Meeting::Transition, ["leiding", "pipe", "rohr", "tuyau"]), ["Overgang leiding", "Pipe transition", "Rohr-Übergang", "Réduction tuyau"]);
     }
 }

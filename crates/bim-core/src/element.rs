@@ -1505,6 +1505,7 @@ impl Element {
             Shape::Connection(ConnectionDef { kind: ConnectionKind::Tee(t), .. }) => t.role.fitting_class(),
             Shape::Connection(ConnectionDef { kind: ConnectionKind::Transition(t), .. }) => t.role.fitting_class(),
             Shape::Connection(ConnectionDef { kind: ConnectionKind::Cap(c), .. }) => c.role.fitting_class(),
+            Shape::Connection(ConnectionDef { kind: ConnectionKind::Coupling(c), .. }) => c.role.fitting_class(),
             // the filled joint between two walls
             Shape::Connection(c) if matches!(c.kind, ConnectionKind::Butt | ConnectionKind::Mitre) && c.line.filled() => "IfcElementAssembly",
             Shape::Connection(_) => "IfcRelConnectsElements",

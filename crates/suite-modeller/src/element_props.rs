@@ -344,6 +344,7 @@ pub fn value(shape: &Shape, field: ElementField) -> Option<f64> {
         (Shape::Connection(ConnectionDef { kind: ConnectionKind::Tee(e), .. }), F::FittingLength) => Some(e.length),
         (Shape::Connection(ConnectionDef { kind: ConnectionKind::Transition(e), .. }), F::FittingLength) => Some(e.length),
         (Shape::Connection(ConnectionDef { kind: ConnectionKind::Cap(e), .. }), F::FittingLength) => Some(e.length),
+        (Shape::Connection(ConnectionDef { kind: ConnectionKind::Coupling(e), .. }), F::FittingLength) => Some(e.length),
         (Shape::Connection(ConnectionDef { kind: ConnectionKind::Joint(j), .. }), F::Joint(p)) => Some(j.shown(p)),
         (Shape::Connection(ConnectionDef { kind: ConnectionKind::FinPlate(e), .. }), f) => match f {
             F::PlateThickness => Some(e.thickness),
@@ -541,6 +542,7 @@ pub fn with_value(shape: &Shape, field: ElementField, v: f64) -> Option<Shape> {
         (Shape::Connection(ConnectionDef { kind: ConnectionKind::Tee(e), .. }), F::FittingLength) => set(&mut e.length),
         (Shape::Connection(ConnectionDef { kind: ConnectionKind::Transition(e), .. }), F::FittingLength) => set(&mut e.length),
         (Shape::Connection(ConnectionDef { kind: ConnectionKind::Cap(e), .. }), F::FittingLength) => set(&mut e.length),
+        (Shape::Connection(ConnectionDef { kind: ConnectionKind::Coupling(e), .. }), F::FittingLength) => set(&mut e.length),
         (Shape::Connection(ConnectionDef { kind: ConnectionKind::Joint(j), .. }), F::Joint(p)) => *j = j.typed(p, v)?,
         (Shape::Connection(ConnectionDef { kind: ConnectionKind::FinPlate(e), .. }), f) => match f {
             F::PlateThickness => set(&mut e.thickness),

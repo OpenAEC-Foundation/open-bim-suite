@@ -159,7 +159,8 @@ pub struct Modeller {
     pub join_word: &'static str,
     /// What a fitting with branches on more than one side is called.
     pub cross_word: &'static str,
-    /// The words fittings made automatically are named with: a bend, a tee, a transition, a cap.
+    /// The words fittings made automatically are named with: a bend, a tee, a transition, a cap,
+    /// a coupling.
     pub fitting_words: [&'static str; bim_library::meeting::Meeting::FITTINGS.len()],
     /// What the top of a beam is called on a structural plan, in the interface language ("b.k.").
     pub top_word: &'static str,

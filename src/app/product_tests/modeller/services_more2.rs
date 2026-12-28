@@ -136,6 +136,62 @@ fn a_bend_has_the_radius_of_the_type_of_its_runs() {
 }
 
 #[test]
+fn runs_that_go_on_from_each_other_get_a_coupling_when_their_type_joins_with_a_coupler() {
+    let mut app = modelling();
+    let plain = app.library.service_types_of(bim_library::service::Carrier::Pipe).next().unwrap().clone();
+    assert!(plain.fittings.joint != bim_library::service::Joint::Coupler);
+    let mut coupled = plain.clone();
+    coupled.id = "service.pipe.coupled".into();
+    coupled.fittings.joint = bim_library::service::Joint::Coupler;
+    app.library.add_service_type(coupled.clone()).unwrap();
+    app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Pipe), "Pipe")));
+    let joints = |app: &App| -> Vec<(String, bool)> {
+        app.modeller.model.iter().filter_map(|e| match &e.shape { Shape::Connection(c) => Some((e.name.clone(), matches!(c.kind, ConnectionKind::Coupling(_)))), _ => None }).collect()
+    };
+    let runs = |app: &App| app.modeller.model.iter().filter(|e| matches!(e.shape, Shape::Linear(_))).map(|e| e.id).collect::<Vec<_>>();
+    // one that joins another way goes on as it did, without a fitting
+    let _ = app.update(Message::Place(PlaceMessage::Kind(Some(plain.id.clone()))));
+    for x in [0.0, 3.0, 6.0] {
+        click(&mut app, x, 0.0);
+    }
+    assert_eq!((runs(&app).len(), joints(&app).len()), (2, 0));
+    app.modeller.points.clear();
+    let _ = app.update(Message::Place(PlaceMessage::Kind(Some(coupled.id.clone()))));
+    for x in [0.0, 3.0] {
+        click(&mut app, x, 10.0);
+    }
+    app.keep_model_history();
+    click(&mut app, 6.0, 10.0);
+    app.keep_model_history();
+    let there = [("Coupling 1".to_string(), true)];
+    assert_eq!((runs(&app).len(), joints(&app)), (4, there.to_vec()));
+    // in IFC a pipe fitting that is a connector
+    let mut out = Vec::new();
+    let shown = app.modeller.shown.and_then(|at| app.models.iter().find(|e| e.model.id == at)).expect("the model shows").model.clone();
+    crate::export::ifc::write(&shown, &app.document, "coupling.ifc", &mut out).unwrap();
+    let ifc = String::from_utf8(out).unwrap();
+    let fittings: Vec<&str> = ifc.lines().filter(|line| line.contains("=IFCPIPEFITTING(")).collect();
+    assert!(fittings.len() == 1 && fittings[0].contains(".CONNECTOR."), "{fittings:?}");
+    // of the type of the library that makes it
+    let joint = app.modeller.model.iter().find(|e| matches!(e.shape, Shape::Connection(_))).unwrap();
+    assert_eq!(crate::app::joined::type_of_fitting(&app.library, &app.modeller.model, joint).map(|t| t.id.as_str()), Some("services.coupling.pipe"));
+    // the run and its coupling are one step
+    let _ = app.update(Message::Undo);
+    assert_eq!((runs(&app).len(), joints(&app).len()), (3, 0));
+    let _ = app.update(Message::Redo);
+    assert_eq!(joints(&app), there);
+    // of another type since, the run has none; and that is one step too
+    use suite_modeller::type_select::TypeSelectMessage;
+    app.set_model_tool(None);
+    app.select_modelled(*runs(&app).last().unwrap());
+    let _ = app.update(Message::TypeSelect(TypeSelectMessage::Pick(Some(plain.id.clone()))));
+    assert!(joints(&app).is_empty());
+    app.keep_model_history();
+    let _ = app.update(Message::Undo);
+    assert_eq!(joints(&app), there);
+}
+
+#[test]
 fn a_smaller_duct_goes_on_with_its_top_in_line_when_its_type_reduces_eccentrically() {
     let mut app = modelling();
     let series = app.library.service_types_of(bim_library::service::Carrier::Duct).find(|t| t.fittings.transition == bim_library::service::TransitionStyle::Eccentric).unwrap().clone();

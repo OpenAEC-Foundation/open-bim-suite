@@ -50,6 +50,9 @@ pub enum ConnectionKind {
     /// A cap on an open end of a run of a building service (see [`crate::join::Cap`]). It has the
     /// one run as its primary and its secondary.
     Cap(crate::join::Cap),
+    /// Two runs of a building service in one line with one profile: a fitting goes round the ends
+    /// of both (see [`crate::join::Coupling`]).
+    Coupling(crate::join::Coupling),
     /// Made as its steps say ([`ConnectionDef::steps`]), which its type of the library has: the
     /// one connection for what no kind of its own does, whatever its members are of.
     Steps,
@@ -71,7 +74,7 @@ pub enum Fixity {
 }
 
 impl ConnectionKind {
-    /// Whether it is a fitting between service runs (a bend, a tee, a transition): a body of its
+    /// Whether it is a fitting between service runs (a bend, a tee, a transition, a coupling): a body of its
     /// own in the run, where a butt or a mitre is only the way two members are cut.
     pub fn is_fitting(&self) -> bool {
         self.meeting().is_some_and(Meeting::is_fitting)
@@ -88,6 +91,7 @@ impl ConnectionKind {
             ConnectionKind::Tee(_) => Some(Meeting::Tee),
             ConnectionKind::Transition(_) => Some(Meeting::Transition),
             ConnectionKind::Cap(_) => Some(Meeting::Cap),
+            ConnectionKind::Coupling(_) => Some(Meeting::Coupling),
             _ => None,
         }
     }

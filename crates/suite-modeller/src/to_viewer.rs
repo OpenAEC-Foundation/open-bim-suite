@@ -684,6 +684,8 @@ pub(super) fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core
     }
     if !e.laid_as().is_rigid() { put("Laid", e.laid_as().name().into()); }
     if let (bim_core::Laid::Flexible, "IfcDuctSegment" | "IfcPipeSegment") = (e.laid_as(), e.class()) { put("PredefinedType", "FLEXIBLESEGMENT".into()); }
+    // a coupling is a connector in IFC; not every version has that among the fittings of cable trays
+    if let (Shape::Connection(ConnectionDef { kind: ConnectionKind::Coupling(_), .. }), "IfcDuctFitting" | "IfcPipeFitting") = (&e.shape, e.class()) { put("PredefinedType", "CONNECTOR".into()); }
     if let Some(key) = &e.object_type { put("Object type", key.clone()); }
     if let Some(service) = e.service {
         put("Service", service.name().into());

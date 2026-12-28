@@ -49,7 +49,7 @@ The Modeller builds everything from the base elements of `bim-core`:
   starts above or below the end of another or over a connector (services); `vertical_run` makes
   it for any kind.
 - How elements meet has one vocabulary: `bim_library::meeting::Meeting` (butt, mitre, butt to
-  profile, bend, tee, transition), in the lowest crate that needs it. Its key word
+  profile, bend, tee, transition, cap, coupling), in the lowest crate that needs it. Its key word
   (`Meeting::id`: the type keys `steel.butt-to-profile`, `services.bend.duct`), its English
   name as data (`Meeting::english`: the exported "Kind" property) and its names in the four
   languages (`Meeting::name`, `Meeting::named_for` for a fitting of a run: "Bocht kanaal") are
