@@ -196,7 +196,7 @@ api "checks/$id/issues.bcfzip" -o issues.bcfzip
 | Request | Role | What |
 | --- | --- | --- |
 | `GET /api/health` | anybody | `{"status": "ok", "name", "version"}`. |
-| `GET /api/me` | view | `{"name", "role", "rights"}`; `rights` is false while there are no users. |
+| `GET /api/me` | view | `{"name", "role", "rights", "gate"}`; `rights` is false while there are no users, and `gate` is true for who was signed in by the web server before the platform. |
 | `POST /api/session`, `DELETE /api/session` | anybody | Signs in with `{"key"}` (12 hours, in a cookie), and out. A browser gets a page that asks for the key. |
 | `GET /api/users` | admin | `{"users": [{"name", "role"}]}`. |
 | `POST /api/users` | admin | `{"name", "role"}`; 201 with the `key`, which is shown this once. The first user is an admin. |

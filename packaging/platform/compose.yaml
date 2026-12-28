@@ -1,0 +1,62 @@
+# The BIM platform with a sign-in before it: people sign in with their own account (OpenID Connect),
+# and the gate tells the platform who asks. Fill in .env (see env.example), then:
+#
+#   docker compose -f packaging/platform/compose.yaml up --build
+#
+# Only the gate can be reached; the platform is in its network and answers nobody else.
+name: open-bim-platform
+
+services:
+  gate:
+    image: quay.io/oauth2-proxy/oauth2-proxy:v7.15.5
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges"]
+    mem_limit: 128m
+    ports: ["127.0.0.1:4180:4180"]
+    environment:
+      OAUTH2_PROXY_CLIENT_SECRET: ${CLIENT_SECRET:?}
+      OAUTH2_PROXY_COOKIE_SECRET: ${COOKIE_SECRET:?}
+      # the word that proves to the platform that a request comes from the gate
+      OAUTH2_PROXY_BASIC_AUTH_PASSWORD: ${GATE_KEY:?}
+    command:
+      - --provider=oidc
+      - --oidc-issuer-url=${ISSUER:?}
+      - --client-id=${CLIENT_ID:?}
+      - --redirect-url=${ADDRESS:?}/oauth2/callback
+      - --scope=openid email profile
+      - --code-challenge-method=S256
+      - --skip-provider-button=true
+      # who may sign in is for the issuer to say
+      - --email-domain=*
+      - --http-address=0.0.0.0:4180
+      - --upstream=http://127.0.0.1:8771
+      - --pass-basic-auth=true
+      - --prefer-email-to-user=true
+      - --cookie-name=_open_bim_platform
+      - --cookie-secure=${COOKIE_SECURE:-true}
+      - --cookie-expire=12h
+      - --reverse-proxy=true
+      - --silence-ping-logging=true
+
+  platform:
+    image: open-bim-platform:local
+    build:
+      context: ../..
+      dockerfile: packaging/platform/Dockerfile
+    restart: unless-stopped
+    network_mode: service:gate
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges"]
+    mem_limit: 2g
+    environment:
+      OPEN_BIM_PLATFORM_GATE_KEY: ${GATE_KEY:?}
+    command: ["--gate", "--address", "${ADDRESS:?}", "--admin", "${ADMIN:?}", "--newcomers", "${NEWCOMERS:-view}"]
+    volumes:
+      - data:/data
+
+volumes:
+  data:

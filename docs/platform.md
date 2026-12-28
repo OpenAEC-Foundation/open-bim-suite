@@ -68,6 +68,28 @@ The folder of projects from the environment works for the window on Windows as w
 To go back to a platform without users, close it and take away `.platform/users.json` in the folder
 of projects. Other programs can ask the same as the page: [api.md](api.md#the-server-of-the-bim-platform).
 
+### Signing in with an account
+
+A web server before the platform can sign people in instead, with the accounts they have already;
+nobody then needs a key of the platform. Start the platform with `--gate`, and have that server send
+every request with `Authorization: Basic`: the name or e-mail address of who asks, and as the password
+the word in `OPEN_BIM_PLATFORM_GATE_KEY` (32 signs or more). Without that word a request is nobody's.
+
+| Setting | Meaning |
+| --- | --- |
+| `--gate` | The web server before the platform says who asks |
+| `--admin ann@example.org` | Makes this person an admin, unless the platform knows them already |
+| `--newcomers view` | What others may whom that server lets in: `view` or `link`. Without it only the users an admin added get in |
+
+Whoever may no longer come in is shut out at that server: taken off the list of users, they are a
+newcomer again.
+
+### In a container
+
+`packaging/platform` has an image of the platform and a `compose.yaml` that puts a sign-in with OpenID
+Connect before it. The projects are in the volume `/data`; keep a copy of all of it. Run one container
+on a volume, never two.
+
 ## What it does not do
 
 - It answers this computer alone: others reach it only through a web server on this computer, and

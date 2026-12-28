@@ -17,7 +17,7 @@ mod sha256;
 mod store;
 
 pub use checks::{by_program, checker_beside_program, outcome as check_outcome, Run};
-pub use rights::Role;
+pub use rights::{Gate, Role};
 
 use checks::Checks;
 use http::{parts_of, read_request, send, Place, Refused, Reply, Request, Timed};
@@ -67,11 +67,13 @@ pub struct Settings {
     /// The address others reach the platform by, `https://bim.example.org`: that of a web server on
     /// this computer that passes requests on. Only with users, as everybody is an admin otherwise.
     pub address: Option<String>,
+    /// The web server before the platform that signs people in, if one does.
+    pub gate: Option<Gate>,
 }
 
 impl Settings {
     pub fn new(page: PathBuf, projects: PathBuf) -> Self {
-        Self { page, projects, checks: None, address: None }
+        Self { page, projects, checks: None, address: None, gate: None }
     }
 }
 
@@ -85,12 +87,12 @@ pub fn serve(settings: Settings) -> io::Result<String> {
 pub fn serve_on(settings: Settings, port: u16) -> io::Result<String> {
     let store = open(&settings.projects)?;
     let address = settings.address.map(|a| public(&a)).transpose()?;
-    if address.is_some() && !rights::in_force(&store) {
+    if (address.is_some() || settings.gate.is_some()) && !rights::in_force(&store) {
         return Err(io::Error::other("an address for others needs users first: open-bim-platform --add-user NAME --role admin"));
     }
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
     let port = listener.local_addr()?.port();
-    let site = Arc::new(Site { page: settings.page, store: Arc::new(store), checks: Checks::new(settings.checks), sessions: Sessions::default(), port, address });
+    let site = Arc::new(Site { page: settings.page, store: Arc::new(store), checks: Checks::new(settings.checks), sessions: Sessions::default(), port, address, gate: settings.gate });
     std::thread::Builder::new().name("platform".into()).spawn(move || {
         let taken = Arc::new(AtomicUsize::new(0));
         for stream in listener.incoming() {
@@ -112,6 +114,13 @@ pub fn serve_on(settings: Settings, port: u16) -> io::Result<String> {
         }
     })?;
     Ok(format!("http://127.0.0.1:{port}/"))
+}
+
+/// Makes the person with this name (or e-mail address) at the [`Gate`] an admin, unless the platform
+/// knows them already.
+pub fn first_admin(projects: &Path, name: &str) -> Result<(), String> {
+    let store = open(projects).map_err(|e| e.to_string())?;
+    rights::first_admin(&store, name).map_err(|Refused(_, why)| why)
 }
 
 /// Adds a user to the platform with this folder of projects and gives the key, which is not kept.
@@ -154,6 +163,7 @@ struct Site {
     sessions: Sessions,
     port: u16,
     address: Option<String>,
+    gate: Option<Gate>,
 }
 
 /// Everything there is to ask.
@@ -290,7 +300,7 @@ impl Site {
         let Some(parts) = parts_of(&request.path) else { return Reply::refusal(400, "not a path") };
         let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
         let route = Route::of(&request.method, &parts);
-        let who = match rights::who(&self.store, &self.sessions, request, &self.cookie(), self.address.is_some()) {
+        let who = match rights::who(&self.store, &self.sessions, request, &self.cookie(), self.address.is_some() || self.gate.is_some(), self.gate.as_ref()) {
             Ok(who) => who,
             Err(refused) if route.role().is_some() => return refused.into(),
             Err(_) => None,
@@ -333,7 +343,7 @@ impl Site {
                 }
                 Reply { more: vec![("Set-Cookie", format!("{}=; Path=/; Max-Age=0", self.cookie()))], ..Reply::done(None) }
             }
-            Route::Me => Reply::json(200, &json!({ "name": by, "role": role.name(), "rights": rights::in_force(store) })),
+            Route::Me => Reply::json(200, &json!({ "name": by, "role": role.name(), "rights": rights::in_force(store), "gate": who.as_ref().is_some_and(|w| w.gate) })),
             Route::Index => {
                 // without one the page shows its sample
                 let names = store.index()?;

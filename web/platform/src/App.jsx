@@ -1130,7 +1130,8 @@ export default function App() {
           {me ? (
             <span className="who" title={ROLES.find((r) => r.id === role)?.may}>
               {me.name} · {ROLES.find((r) => r.id === role)?.name}
-              <button onClick={signOut}>Sign out</button>
+              {/* (who came in through a gate signs out there) */}
+              {!me.gate && <button onClick={signOut}>Sign out</button>}
             </span>
           ) : (
             <label className="who" title={`${ROLES.find((r) => r.id === role)?.name}: the user of this proof`}>

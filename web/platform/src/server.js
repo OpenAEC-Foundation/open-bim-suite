@@ -48,7 +48,7 @@ export function peopleOf(ask = (...args) => fetch(...args)) {
     me: async () => {
       const answer = await ask("/api/me", { cache: "no-store" });
       const said = answer.ok && (answer.headers.get("content-type") ?? "").includes("json") ? await answer.json() : null;
-      return said?.rights === true && LEVELS[said.role] ? { id: "me", name: String(said.name), role: LEVELS[said.role] } : null;
+      return said?.rights === true && LEVELS[said.role] ? { id: "me", name: String(said.name), role: LEVELS[said.role], ...(said.gate === true && { gate: true }) } : null;
     },
     list: async () => (await send("GET")).users.map((u) => ({ id: u.name, name: u.name, role: LEVELS[u.role] })),
     /** Adds a user and gives the key they sign in with; the server says it this once. */

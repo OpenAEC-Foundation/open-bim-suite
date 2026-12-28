@@ -4,6 +4,9 @@
 //! the first user on, every request carries a key: a program in `Authorization: Bearer <key>`, a
 //! browser in the cookie it gets when somebody signs in. The platform keeps only the SHA-256 of a
 //! key, in `.platform/users.json` in the folder of projects, and says the key itself once.
+//!
+//! Where a web server before the platform signs people in ([`Gate`]), nobody needs a key: that
+//! server says with every request who asks, and proves with a word of its own that it is the one.
 
 use crate::http::{parts_of, Refused, Request};
 use crate::sha256;
@@ -44,6 +47,34 @@ impl Role {
 pub struct Who {
     pub name: String,
     pub role: Role,
+    /// Signed in by the web server before the platform.
+    pub gate: bool,
+}
+
+/// The web server that signs people in before their requests reach the platform. It says who asks
+/// in `Authorization: Basic`: their name (or e-mail address) with the word of the gate.
+#[derive(Clone)]
+pub struct Gate {
+    word_sha256: String,
+    /// What somebody may whom the gate lets in and who is not among the users; none for nothing.
+    newcomers: Option<Role>,
+}
+
+impl Gate {
+    pub fn new(word: &str, newcomers: Option<Role>) -> Result<Self, String> {
+        if word.trim().len() < 32 {
+            return Err("the word of the gate has 32 signs at least".into());
+        }
+        Ok(Self { word_sha256: sha256::hex(word.trim().as_bytes()), newcomers })
+    }
+
+    /// Who asks, by a request that comes through the gate.
+    fn name<'a>(&self, request: &'a Request) -> Option<&'a str> {
+        let (name, word) = request.basic.as_ref()?;
+        let name = name.trim();
+        let fits = !name.is_empty() && name.chars().count() <= 200 && !name.chars().any(char::is_control);
+        (fits && sha256::hex(word.as_bytes()) == self.word_sha256).then_some(name)
+    }
 }
 
 #[derive(Clone)]
@@ -74,7 +105,7 @@ fn users(store: &Store) -> Done<Option<Vec<User>>> {
     };
     let file: Value = serde_json::from_slice(&bytes).map_err(|_| broken())?;
     let user = |u: &Value| {
-        let who = Who { name: u["name"].as_str()?.into(), role: Role::parse(u["role"].as_str()?)? };
+        let who = Who { name: u["name"].as_str()?.into(), role: Role::parse(u["role"].as_str()?)?, gate: false };
         Some(User { who, key_sha256: u["key_sha256"].as_str().filter(|k| k.len() == 64)?.to_ascii_lowercase() })
     };
     file["users"].as_array().and_then(|all| all.iter().map(user).collect()).map(Some).ok_or_else(broken)
@@ -100,13 +131,18 @@ fn new_key() -> String {
 /// Who asks: a user by the key or the session of the request, the person at this computer when
 /// there are no users, and nobody (none) when a key is missing or wrong. Where others reach the
 /// platform (`shared`) there must be users: a list that was thrown away opens it to nobody.
-pub fn who(store: &Store, sessions: &Sessions, request: &Request, cookie: &str, shared: bool) -> Done<Option<Who>> {
+pub fn who(store: &Store, sessions: &Sessions, request: &Request, cookie: &str, shared: bool, gate: Option<&Gate>) -> Done<Option<Who>> {
     let Some(users) = users(store)? else {
         if shared {
             return Err(Refused::new(503, "the platform has no users; start it again and add an admin"));
         }
-        return Ok(Some(Who { name: here(), role: Role::Admin }));
+        return Ok(Some(Who { name: here(), role: Role::Admin, gate: false }));
     };
+    if let Some((gate, name)) = gate.and_then(|g| Some((g, g.name(request)?))) {
+        let role = users.iter().find(|u| same(&u.who.name, name)).map(|u| u.who.role).or(gate.newcomers);
+        let role = role.ok_or(Refused::new(403, "you are signed in, and not among the users of this platform; an admin adds you"))?;
+        return Ok(Some(Who { name: name.into(), role, gate: true }));
+    }
     let key = match &request.bearer {
         Some(key) => Some(sha256::hex(key.as_bytes())),
         None => request.cookie(cookie).and_then(|session| sessions.key_of(session)),
@@ -180,10 +216,19 @@ pub fn add(store: &Store, name: &str, role: Role) -> Done<String> {
         return Err(Refused::new(409, "there is a user with this name"));
     }
     let key = new_key();
-    users.push(User { who: Who { name: name.into(), role }, key_sha256: sha256::hex(key.as_bytes()) });
+    users.push(User { who: Who { name: name.into(), role, gate: false }, key_sha256: sha256::hex(key.as_bytes()) });
     with_admin(&users)?;
     write(store, &users)?;
     Ok(key)
+}
+
+/// Makes sure there is a user with this name, for who signs in through the gate: a new one is an
+/// admin, whose key nobody hears. The role somebody has by now stays.
+pub fn first_admin(store: &Store, name: &str) -> Done<()> {
+    if users(store)?.is_some_and(|all| all.iter().any(|u| same(&u.who.name, name.trim()))) {
+        return Ok(());
+    }
+    add(store, name, Role::Admin).map(drop)
 }
 
 /// Gives a user another role, or takes the user off the list (no role).

@@ -63,6 +63,7 @@ await assert.rejects(serverOf(project, ask(() => Response.json({ melding: "2 che
 // who is signed in: nobody where the server has no users, or is another kind of server
 const me = (answer) => peopleOf(async () => answer).me();
 assert.deepEqual(await me(Response.json({ name: "Ann", role: "link", rights: true })), { id: "me", name: "Ann", role: "bijdrager" });
+assert.equal((await me(Response.json({ name: "Ann", role: "link", rights: true, gate: true }))).gate, true);
 assert.equal(await me(Response.json({ name: "Me", role: "admin", rights: false })), null);
 assert.equal(await me(new Response("<html>", { headers: { "content-type": "text/html" } })), null);
 assert.equal(await me(new Response("", { status: 404 })), null);

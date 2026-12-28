@@ -59,6 +59,8 @@ pub struct Request {
     /// Whether the sender shows pages.
     pub html: bool,
     pub bearer: Option<String>,
+    /// The name and the word of `Authorization: Basic`, as a web server before this one says who asks.
+    pub basic: Option<(String, String)>,
     pub cookies: String,
 }
 
@@ -144,11 +146,37 @@ pub fn read_request(read: &mut impl BufRead) -> io::Result<Option<Request>> {
             "sec-fetch-site" => request.site = value.to_ascii_lowercase(),
             "sec-fetch-dest" => request.destination = value.to_ascii_lowercase(),
             "accept" => request.html = value.contains("text/html"),
-            "authorization" => request.bearer = value.split_once(' ').filter(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer")).map(|(_, key)| key.trim().to_string()),
+            "authorization" => {
+                let (scheme, said) = value.split_once(' ').unwrap_or_default();
+                request.bearer = scheme.eq_ignore_ascii_case("bearer").then(|| said.trim().to_string());
+                request.basic = Some(said).filter(|_| scheme.eq_ignore_ascii_case("basic")).and_then(name_and_word);
+            }
             "cookie" => request.cookies = value.into(),
             _ => {}
         }
     }
+}
+
+/// What `Authorization: Basic` holds: `name:word` in base64.
+fn name_and_word(said: &str) -> Option<(String, String)> {
+    let (mut bytes, mut held, mut bits) = (Vec::new(), 0u32, 0);
+    for sign in said.trim().trim_end_matches('=').bytes() {
+        let value = match sign {
+            b'A'..=b'Z' => sign - b'A',
+            b'a'..=b'z' => sign - b'a' + 26,
+            b'0'..=b'9' => sign - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        };
+        held = (held << 6 | u32::from(value)) & 0xffff;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            bytes.push((held >> bits) as u8);
+        }
+    }
+    String::from_utf8(bytes).ok()?.split_once(':').map(|(name, word)| (name.to_string(), word.to_string()))
 }
 
 /// Whether a list of tags (`"a", "b"`, or `*`) names this one.

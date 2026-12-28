@@ -745,7 +745,7 @@ fn a_browser_signs_in_once_and_is_out_when_its_user_is() {
     let cookie = format!("Cookie: other=1; {}\r\n", set.split(';').next().unwrap());
     assert_eq!(place.with(&cookie, "GET", "/", "").2, "the page");
     let me: Value = serde_json::from_str(&place.with(&cookie, "GET", "/api/me", "").2).unwrap();
-    assert_eq!(me, json!({ "name": "A viewer", "role": "view", "rights": true }));
+    assert_eq!(me, json!({ "name": "A viewer", "role": "view", "rights": true, "gate": false }));
     assert_eq!(place.with(&cookie, "PUT", MODEL, "x").0, 403);
     // signed out, only this session is
     let other = header(&place.with("", "POST", "/api/session", &json!({ "key": view }).to_string()).1, "Set-Cookie").unwrap();
@@ -906,4 +906,35 @@ fn a_program_that_is_not_the_suite_fails_the_check_and_not_the_platform() {
     let none = by_program(folder.join("none"))(&folder, &json!({}));
     let _ = fs::remove_dir_all(&folder);
     assert!(said.is_err() && none.is_err_and(|e| e.starts_with("the checks did not start")));
+}
+
+#[test]
+fn a_web_server_before_the_platform_says_who_asks() {
+    const WORD: &str = "0123456789abcdef0123456789abcdef";
+    let place = Place::new();
+    place.known();
+    let projects = place.root.join("projects");
+    let gated = |newcomers| place.served(|s| s.gate = Some(Gate::new(WORD, newcomers).unwrap())).map(std::mem::ManuallyDrop::new);
+    assert!(gated(None).is_err(), "nobody could manage it");
+    assert!(Gate::new("short", None).is_err());
+    first_admin(&projects, "ann@example.org").unwrap();
+    // "ann@example.org:<the word>" and the like, in base64
+    let ann = "Authorization: Basic YW5uQGV4YW1wbGUub3JnOjAxMjM0NTY3ODlhYmNkZWYwMTIzNDU2Nzg5YWJjZGVm\r\n";
+    let bob = "Authorization: Basic Ym9iQGV4YW1wbGUub3JnOjAxMjM0NTY3ODlhYmNkZWYwMTIzNDU2Nzg5YWJjZGVm\r\n";
+    let wrong = "Authorization: Basic YW5uQGV4YW1wbGUub3JnOndyb25n\r\n";
+    let (open, closed) = (gated(Some(Role::View)).unwrap(), gated(None).unwrap());
+    let me = |more: &str| serde_json::from_str::<Value>(&open.with(more, "GET", "/api/me", "").2).unwrap();
+    assert_eq!(me(ann), json!({ "name": "ann@example.org", "role": "admin", "rights": true, "gate": true }));
+    assert_eq!(me(bob), json!({ "name": "bob@example.org", "role": "view", "rights": true, "gate": true }));
+    assert_eq!((open.with(bob, "PUT", MODEL, "x").0, closed.with(bob, "GET", "/", "").0, closed.with(ann, "GET", "/", "").0), (403, 403, 200));
+    // without the word it is nobody, and where no gate was asked for the word means nothing
+    assert_eq!((open.with(wrong, "GET", "/", "").0, open.ask("GET", "/", "").0, place.with(ann, "GET", "/", "").0), (401, 401, 401));
+    assert_eq!(open.with("Authorization: Basic %%%\r\n", "GET", "/", "").0, 401);
+    // an admin gives somebody more, and that stays so when the platform starts again
+    assert_eq!(open.with(ann, "POST", "/api/users", r#"{"name":"Bob@example.org","role":"link"}"#).0, 201);
+    assert_eq!(open.with(bob, "PUT", MODEL, "x").0, 204);
+    first_admin(&projects, "bob@example.org").unwrap();
+    assert_eq!(me(bob)["role"], "link");
+    let changes = open.with(ann, "GET", "/api/projects/1234%20School/changes", "").2;
+    assert!(changes.contains("bob@example.org"), "{changes}");
 }

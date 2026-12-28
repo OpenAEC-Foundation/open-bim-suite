@@ -1,0 +1,4 @@
+*
+!Cargo.lock
+!crates/bim-platform
+!packaging/platform/healthy.sh
