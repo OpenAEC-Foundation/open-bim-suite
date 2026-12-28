@@ -70,7 +70,7 @@ pub fn held() -> isize {
 
 /// What `work` gives, the shortest time of `times` in milliseconds, and the most it held at once
 /// and what it left, in megabytes.
-fn measured<T>(times: usize, work: impl Fn() -> T) -> (T, f64, f64, f64) {
+pub fn measured<T>(times: usize, work: impl Fn() -> T) -> (T, f64, f64, f64) {
     let mut best = f64::MAX;
     for _ in 1..times {
         let start = std::time::Instant::now();
