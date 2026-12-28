@@ -4374,6 +4374,11 @@
     "The connector stands over the edge of its side.": "Przyłącze wystaje poza krawędź swojej strony.",
     "There is no such service.": "Nie ma takiej instalacji.",
     "This service does not run in this kind of run.": "Ta instalacja nie biegnie w tego rodzaju przewodzie.",
-    "a connector is wrong": "przyłącze jest nieprawidłowe"
+    "a connector is wrong": "przyłącze jest nieprawidłowe",
+    "Drawing view": "Widok rysunkowy",
+    "Flexible": "Elastyczny",
+    "Laid": "Wykonanie",
+    "Provisional": "Tymczasowy",
+    "Shows the slab at a face of the section box square on in a tab of its own. The box is its crop: drag its faces. The face and the depth are with the details of the point cloud.": "Pokazuje na wprost, w osobnej karcie, plaster przy ścianie pudełka przekroju. Pudełko jest jego przycięciem: przeciągaj jego ściany. Ściana i głębokość są w szczegółach chmury punktów."
   }
 }

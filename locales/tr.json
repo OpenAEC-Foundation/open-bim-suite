@@ -4374,6 +4374,11 @@
     "The connector stands over the edge of its side.": "Bağlantı, bulunduğu yüzün kenarını aşıyor.",
     "There is no such service.": "Böyle bir tesisat yok.",
     "This service does not run in this kind of run.": "Bu tesisat bu tür bir hatta geçmez.",
-    "a connector is wrong": "bir bağlantı hatalı"
+    "a connector is wrong": "bir bağlantı hatalı",
+    "Drawing view": "Çizim görünümü",
+    "Flexible": "Esnek",
+    "Laid": "Döşeme",
+    "Provisional": "Geçici",
+    "Shows the slab at a face of the section box square on in a tab of its own. The box is its crop: drag its faces. The face and the depth are with the details of the point cloud.": "Kesit kutusunun bir yüzündeki dilimi kendi sekmesinde dik açıdan gösterir. Kutu, kırpma alanıdır: yüzlerini sürükleyin. Yüz ve derinlik nokta bulutunun ayrıntılarındadır."
   }
 }

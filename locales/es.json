@@ -4374,6 +4374,11 @@
     "The connector stands over the edge of its side.": "El conector sobresale del borde de su lado.",
     "There is no such service.": "No existe esa instalación.",
     "This service does not run in this kind of run.": "Esta instalación no va por este tipo de conducto.",
-    "a connector is wrong": "un conector es incorrecto"
+    "a connector is wrong": "un conector es incorrecto",
+    "Drawing view": "Vista de dibujo",
+    "Flexible": "Flexible",
+    "Laid": "Ejecución",
+    "Provisional": "Provisional",
+    "Shows the slab at a face of the section box square on in a tab of its own. The box is its crop: drag its faces. The face and the depth are with the details of the point cloud.": "Muestra de frente, en una pestaña propia, la rebanada en una cara de la caja de sección. La caja es su recorte: arrastre sus caras. La cara y la profundidad están con los detalles de la nube de puntos."
   }
 }

@@ -4374,6 +4374,11 @@
     "The connector stands over the edge of its side.": "Anslutningen går över kanten på sin sida.",
     "There is no such service.": "Det finns ingen sådan installation.",
     "This service does not run in this kind of run.": "Den här installationen går inte i denna typ av ledning.",
-    "a connector is wrong": "en anslutning är fel"
+    "a connector is wrong": "en anslutning är fel",
+    "Drawing view": "Ritningsvy",
+    "Flexible": "Flexibel",
+    "Laid": "Utförande",
+    "Provisional": "Preliminär",
+    "Shows the slab at a face of the section box square on in a tab of its own. The box is its crop: drag its faces. The face and the depth are with the details of the point cloud.": "Visar skivan vid en sida av snittlådan rakt framifrån i en egen flik. Lådan är dess beskärning: dra i dess sidor. Sidan och djupet finns bland punktmolnets detaljer."
   }
 }
