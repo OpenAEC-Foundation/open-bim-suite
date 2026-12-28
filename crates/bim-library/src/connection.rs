@@ -174,6 +174,8 @@ pub enum Recipe {
     Transition { length: f64, role: LinearRole },
     /// A fitting that closes the open end of a run, `length` long.
     Cap { length: f64, role: LinearRole },
+    /// A fitting round the ends of two runs in one line with one profile, `length` long.
+    Coupling { length: f64, role: LinearRole },
     /// A connector: its form, what it is made for and its sizes. (Which end of a member it stands
     /// on is the connection's own.)
     Joint(Joint),
@@ -249,9 +251,15 @@ impl Recipe {
         }
     }
 
-    /// Whether it is a fitting between runs of a service: a bend, a tee or a transition.
+    /// Whether it is a fitting between runs of a service (a bend, a tee, a transition, a coupling)
+    /// or on the end of one.
     pub fn is_fitting(&self) -> bool {
         self.meeting().is_some_and(Meeting::is_fitting)
+    }
+
+    /// Whether something flows through it, so that it has a loss factor: a fitting, but no cap.
+    pub fn loses(&self) -> bool {
+        self.is_fitting() && !matches!(self, Recipe::Cap { .. })
     }
 
     /// How its elements meet, where that is a butt, a mitre or a fitting; none for the others.
@@ -264,6 +272,7 @@ impl Recipe {
             Recipe::Tee { .. } => Some(Meeting::Tee),
             Recipe::Transition { .. } => Some(Meeting::Transition),
             Recipe::Cap { .. } => Some(Meeting::Cap),
+            Recipe::Coupling { .. } => Some(Meeting::Coupling),
             _ => None,
         }
     }
@@ -315,7 +324,7 @@ impl Recipe {
             ],
             Recipe::Bend { radius, .. } => vec![(say("Straal", "Radius"), format!("{} × {}", times(radius, lang), say("profiel", "profile")))],
             Recipe::Tee { length, .. } => vec![(say("Aftak", "Branch"), mm(length))],
-            Recipe::Transition { length, .. } | Recipe::Cap { length, .. } => vec![(say("Lengte", "Length"), mm(length))],
+            Recipe::Transition { length, .. } | Recipe::Cap { length, .. } | Recipe::Coupling { length, .. } => vec![(say("Lengte", "Length"), mm(length))],
             Recipe::FinPlate { thickness, gap, edge, bolt, hole, rows } => vec![
                 (say("Plaatdikte", "Plate thickness"), mm(thickness)),
                 (say("Ruimte tot het vlak", "Gap to the face"), mm(gap)),
@@ -378,6 +387,7 @@ impl Recipe {
                 name
             }
             Recipe::Cap { length, role } => format!("{}, {} mm", Meeting::Cap.named_for(lang, role_word(role, lang)), mm(length)),
+            Recipe::Coupling { length, role } => format!("{}, {} mm", Meeting::Coupling.named_for(lang, role_word(role, lang)), mm(length)),
             Recipe::LineJoin { finish, bevel, gap } => {
                 let mut at = bevel.map_or(String::new(), |b| format!(" {} mm", mm(b)));
                 if let Some(g) = gap {
@@ -438,7 +448,7 @@ impl Recipe {
                     Ok(())
                 }
             }
-            Recipe::Tee { length, role } | Recipe::Transition { length, role } | Recipe::Cap { length, role } => {
+            Recipe::Tee { length, role } | Recipe::Transition { length, role } | Recipe::Cap { length, role } | Recipe::Coupling { length, role } => {
                 if !service(role) {
                     Err("a fitting of a pipe, a duct or a cable tray")
                 } else if !(length.is_finite() && (0.01..=2.0).contains(&length)) {
@@ -505,11 +515,18 @@ pub struct ConnectionType {
     /// analysis then. It comes from a calculation or a test and is typed; nothing here works it out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stiffness: Option<f64>,
+    /// What a fitting of a service loses, as a factor on the pressure of the flow (ζ), where its
+    /// maker says it. A fitting of this type is counted with it unless it has one of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loss_factor: Option<f64>,
+    /// The number a fitting of a service is ordered by, where its maker has one for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub article: Option<String>,
 }
 
 impl ConnectionType {
     pub fn new(id: &str, family: Family, between: Between, recipe: Recipe) -> Self {
-        Self { id: id.into(), family, between, recipe, steps: Vec::new(), names: None, material: None, code: None, favourite: false, stiffness: None }
+        Self { id: id.into(), family, between, recipe, steps: Vec::new(), names: None, material: None, code: None, favourite: false, stiffness: None, loss_factor: None, article: None }
     }
 
     /// A type made of `steps`, under names of its own.
@@ -570,6 +587,18 @@ impl ConnectionType {
         }
         if self.stiffness.is_some_and(|k| !(k.is_finite() && k > 0.0)) {
             return bad("a stiffness above zero");
+        }
+        if !self.recipe.is_fitting() && (self.loss_factor.is_some() || self.article.is_some()) {
+            return bad("a loss factor and an article number of a fitting of a service only");
+        }
+        if self.loss_factor.is_some() && !self.recipe.loses() {
+            return bad("no loss factor of a cap: nothing flows through it");
+        }
+        if self.loss_factor.is_some_and(|factor| !(factor.is_finite() && factor >= 0.0)) {
+            return bad("a loss factor of zero or more");
+        }
+        if self.article.as_ref().is_some_and(|article| article.trim().is_empty()) {
+            return bad("an article number that is not empty");
         }
         if let Some(code) = &self.code {
             if !crate::nlsfb::valid(code) {
@@ -699,7 +728,7 @@ pub fn starter() -> Vec<ConnectionType> {
     types.push(ConnectionType { material: Some("timber".into()), ..bearer });
     // the fittings of services, as the kernel makes them with its own defaults
     for (key, role) in [("duct", LinearRole::Duct), ("pipe", LinearRole::Pipe), ("cable-tray", LinearRole::CableTray)] {
-        for recipe in [Recipe::Bend { radius: 1.0, role }, Recipe::Tee { length: 0.1, role }, Recipe::Transition { length: 0.3, role }, Recipe::Cap { length: 0.02, role }] {
+        for recipe in [Recipe::Bend { radius: 1.0, role }, Recipe::Tee { length: 0.1, role }, Recipe::Transition { length: 0.3, role }, Recipe::Cap { length: 0.02, role }, Recipe::Coupling { length: 0.1, role }] {
             let meeting = recipe.meeting().expect("a fitting");
             types.push(of(&format!("services.{}.{key}", meeting.id()), Family::Services, Between::Members, recipe));
         }
@@ -721,7 +750,7 @@ mod tests {
     #[test]
     fn the_starter_types_hold_together_under_stable_keys() {
         let types = starter();
-        assert_eq!(types.len(), 64);
+        assert_eq!(types.len(), 67);
         assert_eq!(types.iter().filter(|t| t.family == Family::Planar).map(|t| t.id.as_str()).collect::<Vec<_>>(), ["planar.square", "planar.mitre", "planar.bevel", "planar.lap"]);
         let keys: HashSet<&str> = types.iter().map(|t| t.id.as_str()).collect();
         assert_eq!(keys.len(), types.len(), "every key once");
@@ -825,7 +854,8 @@ mod tests {
         assert_eq!(by("services.tee.pipe").name(Lang::En), "Pipe tee, branch 100 mm");
         assert_eq!(by("services.transition.duct").name(Lang::De), "Kanal-Übergang, 300 mm");
         assert_eq!((by("services.cap.pipe").name(Lang::Nl), by("services.cap.pipe").name(Lang::En)), ("Eindkap leiding, 20 mm".into(), "Pipe cap, 20 mm".into()));
-        for t in [splice, by("steel.base-plate.m24"), by("services.bend.pipe"), by("services.tee.duct"), by("services.transition.pipe")] {
+        assert_eq!((by("services.coupling.pipe").name(Lang::Nl), by("services.coupling.cable-tray").name(Lang::En)), ("Koppeling leiding, 100 mm".into(), "Cable tray coupling, 100 mm".into()));
+        for t in [splice, by("steel.base-plate.m24"), by("services.coupling.duct"), by("services.bend.pipe"), by("services.tee.duct"), by("services.transition.pipe")] {
             assert!(t.check().is_ok(), "{}", t.id);
             for lang in Lang::ALL {
                 assert!(!t.name(lang).trim().is_empty(), "{} {lang:?}", t.id);
@@ -839,6 +869,7 @@ mod tests {
         assert!(Recipe::Bend { radius: 1.0, role: crate::profile::LinearRole::Beam }.check().is_err(), "a fitting of a member");
         assert!(Recipe::Tee { length: 0.0, role: crate::profile::LinearRole::Duct }.check().is_err());
         assert!(Recipe::Transition { length: f64::NAN, role: crate::profile::LinearRole::Duct }.check().is_err());
+        assert!(Recipe::Coupling { length: 0.0, role: crate::profile::LinearRole::Pipe }.check().is_err());
         assert!(Recipe::BasePlate { thickness: 0.02, margin: 0.08, grout: 0.0, bolt: 0.024, hole: 0.03, length: 0.4 }.check().is_err(), "no grout");
         assert!(Recipe::BasePlate { thickness: 0.02, margin: 0.08, grout: 0.03, bolt: 0.024, hole: 0.03, length: 0.0 }.check().is_err(), "anchors that reach nowhere");
         // in a file as its kind, and read back the same
@@ -848,6 +879,40 @@ mod tests {
         let library = crate::Library::starter();
         let file = crate::ifcx::file(&library, "test", "test", "2026-12-03T00:00:00Z");
         assert_eq!(crate::ifcx::read(&file).unwrap().connection_types, library.connection_types);
+    }
+
+    #[test]
+    fn a_fitting_may_have_a_loss_factor_and_an_article_number_and_a_file_without_them_reads() {
+        let mut library = crate::Library::starter();
+        // the catalogue says neither: they are its maker's to say
+        assert!(library.connection_types.iter().all(|t| t.loss_factor.is_none() && t.article.is_none()));
+        let written = |library: &crate::Library| {
+            let file = crate::ifcx::file(library, "test", "test", "2026-12-28T00:00:00Z");
+            let node = file["data"].as_array().unwrap().iter().find(|n| n["path"] == path("services.bend.duct")).unwrap()["attributes"][CONNECTION_TYPE].clone();
+            (node, crate::ifcx::read(&file).unwrap())
+        };
+        // one that says neither is written as before they were there
+        let (plain, read) = written(&library);
+        assert!(plain.get("loss_factor").is_none() && plain.get("article").is_none(), "{plain}");
+        assert_eq!(read.connection_types, library.connection_types);
+        let at = library.connection_types.iter().position(|t| t.id == "services.bend.duct").unwrap();
+        (library.connection_types[at].loss_factor, library.connection_types[at].article) = (Some(0.35), Some("B-300".into()));
+        assert!(library.connection_types[at].check().is_ok());
+        let (said, read) = written(&library);
+        assert_eq!((&said["loss_factor"], &said["article"]), (&json!(0.35), &json!("B-300")));
+        assert_eq!(read.connection_types, library.connection_types);
+        // not of a butt; a cap has a number and no factor; and what is no factor is none
+        let with = |id: &str, factor: Option<f64>, article: Option<&str>| {
+            let t = library.connection_type(id).unwrap().clone();
+            ConnectionType { loss_factor: factor, article: article.map(String::from), ..t }.check()
+        };
+        assert!(with("steel.butt", Some(0.3), None).is_err() && with("steel.butt", None, Some("X")).is_err());
+        assert!(with("services.cap.duct", None, Some("K-300")).is_ok() && with("services.cap.duct", Some(0.3), None).is_err());
+        assert!(with("services.tee.duct", Some(0.0), None).is_ok());
+        for none in [-0.1, f64::NAN, f64::INFINITY] {
+            assert!(with("services.tee.duct", Some(none), None).is_err(), "{none}");
+        }
+        assert!(with("services.tee.duct", None, Some(" ")).is_err());
     }
 
     #[test]

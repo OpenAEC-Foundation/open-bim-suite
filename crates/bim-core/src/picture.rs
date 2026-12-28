@@ -127,7 +127,7 @@ fn pictured(kind: &ConnectionKind, line: LineJoin, steps: &[bim_library::steps::
                 let half = match kind {
                     _ if line.finish.is_some() => 0.55,
                     ConnectionKind::Mitre | ConnectionKind::Butt | ConnectionKind::ButtToProfile => 0.5,
-                    ConnectionKind::Bend(_) | ConnectionKind::Tee(_) | ConnectionKind::Transition(_) | ConnectionKind::Cut => 0.5,
+                    ConnectionKind::Bend(_) | ConnectionKind::Tee(_) | ConnectionKind::Transition(_) | ConnectionKind::Coupling(_) | ConnectionKind::Cut => 0.5,
                     // (one run, and what closes it is thin)
                     ConnectionKind::Cap(_) => 0.3,
                     _ => 0.35 + depth / 2.0,
@@ -151,6 +151,7 @@ fn example(kind: &ConnectionKind, line: LineJoin, steps: &[bim_library::steps::S
         ConnectionKind::Tee(t) => t.role,
         ConnectionKind::Transition(t) => t.role,
         ConnectionKind::Cap(c) => c.role,
+        ConnectionKind::Coupling(c) => c.role,
         _ => LinearRole::Member,
     };
     let run = |by: f64| match role {
@@ -180,6 +181,7 @@ fn example(kind: &ConnectionKind, line: LineJoin, steps: &[bim_library::steps::S
         ConnectionKind::Bend(_) => (member(v(-long, 0.0, 0.0), DVec3::ZERO, &run(1.0), 0.0), Some(member(DVec3::ZERO, v(0.0, long, 0.0), &run(1.0), 0.0))),
         ConnectionKind::Tee(_) => (member(v(-long, 0.0, 0.0), v(long, 0.0, 0.0), &run(1.0), 0.0), Some(member(DVec3::ZERO, v(0.0, -long, 0.0), &run(0.8), 0.0))),
         ConnectionKind::Transition(_) => (member(v(-long, 0.0, 0.0), DVec3::ZERO, &run(1.3), 0.0), Some(member(DVec3::ZERO, v(long, 0.0, 0.0), &run(0.8), 0.0))),
+        ConnectionKind::Coupling(_) => (member(v(-long, 0.0, 0.0), DVec3::ZERO, &run(1.0), 0.0), Some(member(DVec3::ZERO, v(long, 0.0, 0.0), &run(1.0), 0.0))),
         ConnectionKind::Cap(_) => (member(v(-long, 0.0, 0.0), v(0.1, 0.0, 0.0), &run(1.0), 0.0), None),
         ConnectionKind::Mitre => (member(v(-long, 0.0, 0.0), DVec3::ZERO, &beam, 0.0), Some(member(DVec3::ZERO, v(0.0, long, 0.0), &beam, 0.0))),
         ConnectionKind::Splice(_) => (member(v(-long, 0.0, 0.0), DVec3::ZERO, &beam, 0.0), Some(member(DVec3::ZERO, v(long, 0.0, 0.0), &beam, 0.0))),
@@ -223,7 +225,7 @@ mod tests {
 
     #[test]
     fn every_type_of_the_library_has_a_picture_that_shows_its_own_parts() {
-        use crate::join::{BasePlate, Bend, BendMake, Cap, EndPlate, FinPlate, Tee, TeeMake, Transition};
+        use crate::join::{BasePlate, Bend, BendMake, Cap, Coupling, EndPlate, FinPlate, Tee, TeeMake, Transition};
         let plain = LineJoin::default();
         let line = |finish| LineJoin { finish: Some(finish), ..LineJoin::default() };
         let pipe = LinearRole::Pipe;
@@ -242,7 +244,7 @@ mod tests {
             (ConnectionKind::Mitre, line(crate::EdgeFinish::Lap)),
         ];
         for role in [LinearRole::Duct, pipe, LinearRole::CableTray] {
-            kinds.extend([ConnectionKind::Bend(Bend::of(role)), ConnectionKind::Tee(Tee::of(role)), ConnectionKind::Transition(Transition::of(role)), ConnectionKind::Cap(Cap::of(role))].map(|k| (k, plain)));
+            kinds.extend([ConnectionKind::Bend(Bend::of(role)), ConnectionKind::Tee(Tee::of(role)), ConnectionKind::Transition(Transition::of(role)), ConnectionKind::Cap(Cap::of(role)), ConnectionKind::Coupling(Coupling::of(role))].map(|k| (k, plain)));
         }
         kinds.push((ConnectionKind::Bend(Bend { make: BendMake::Mitre, ..Bend::of(pipe) }), plain));
         kinds.extend(TeeMake::ALL.into_iter().skip(1).map(|make| (ConnectionKind::Tee(Tee { make, ..Tee::of(LinearRole::Duct) }), plain)));

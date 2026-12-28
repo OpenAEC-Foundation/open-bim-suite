@@ -1035,6 +1035,9 @@ pub enum Field {
     Radius,
     /// A joint's rotational stiffness in kNm/rad, where it is known.
     Stiffness,
+    /// What a fitting of a service loses, and the number it is ordered by, where they are known.
+    LossFactor,
+    Article,
     /// A size of a connector.
     Size(bim_library::joint::Param),
     /// A size of a step of a type made of steps.

@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod connectors;
+mod couplings;
 #[cfg(test)]
 pub(crate) mod counted;
 mod following;
@@ -762,7 +763,9 @@ impl Model {
                 Shape::Connection(c) if c.kind != ConnectionKind::Cut && touched(c) => {
                     (!c.members().all(|m| self.tilted_alike(c.primary, m)) || matches!(self.join(c), Err(Refusal::NotTouching | Refusal::Parallel | Refusal::Missing | Refusal::NotLinear | Refusal::SystemJoin))
                         // (a transition of runs that turned from each other is none any more)
-                        || matches!(c.kind, ConnectionKind::Transition(_)) && matches!(self.join(c), Err(Refusal::NotInLine))).then_some(e.id)
+                        || matches!(c.kind, ConnectionKind::Transition(_)) && matches!(self.join(c), Err(Refusal::NotInLine))
+                        // (nor a coupling, of runs that got other sizes or have no room for it)
+                        || matches!(c.kind, ConnectionKind::Coupling(_)) && self.join(c).is_err()).then_some(e.id)
                 }
                 // a beam that no longer runs into the block it stops at
                 Shape::Connection(c) if c.kind == ConnectionKind::Cut && touched(c) && self.member(c.primary).is_ok_and(|l| is_block(&l)) => {
@@ -1744,7 +1747,7 @@ impl Model {
             return crate::line_join::connection(self, c);
         }
         match c.kind {
-            ConnectionKind::Butt | ConnectionKind::ButtToProfile | ConnectionKind::Mitre | ConnectionKind::EndPlate(_) | ConnectionKind::FinPlate(_) | ConnectionKind::Bend(_) | ConnectionKind::Tee(_) | ConnectionKind::Transition(_) | ConnectionKind::Splice(_) | ConnectionKind::BasePlate(_) | ConnectionKind::Gusset(_) | ConnectionKind::Steps | ConnectionKind::Apart => self.join(c).map(|_| ()),
+            ConnectionKind::Butt | ConnectionKind::ButtToProfile | ConnectionKind::Mitre | ConnectionKind::EndPlate(_) | ConnectionKind::FinPlate(_) | ConnectionKind::Bend(_) | ConnectionKind::Tee(_) | ConnectionKind::Transition(_) | ConnectionKind::Coupling(_) | ConnectionKind::Splice(_) | ConnectionKind::BasePlate(_) | ConnectionKind::Gusset(_) | ConnectionKind::Steps | ConnectionKind::Apart => self.join(c).map(|_| ()),
             ConnectionKind::Joint(j) => self.connector_join(c, &j).map(|_| ()),
             ConnectionKind::Cap(_) => self.join(c).map(|_| ()),
             ConnectionKind::Cut => {
@@ -1888,6 +1891,7 @@ impl Model {
             ConnectionKind::Bend(b) => JoinKind::Bend(b),
             ConnectionKind::Tee(t) => JoinKind::Tee(t),
             ConnectionKind::Transition(t) => JoinKind::Transition(t),
+            ConnectionKind::Coupling(c) => JoinKind::Coupling(c),
             // two members kept apart: no join
             ConnectionKind::Apart => {
                 self.member(c.primary)?;

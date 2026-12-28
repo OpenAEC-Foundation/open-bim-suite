@@ -1094,6 +1094,96 @@ fn two_ducts_in_one_line_of_different_sizes_get_a_transition_and_a_riser_gets_be
 }
 
 #[test]
+fn two_equal_runs_in_one_line_get_a_coupling_where_they_join_with_a_coupler() {
+    let mut m = Model::new(TileGrid::default());
+    let at = |x: f64, y: f64| DVec3::new(x, y, 2.0);
+    let a = add(&mut m, pipe(at(0.0, 0.0), at(3.0, 0.0)));
+    // (drawn the other way, which makes no difference to a round pipe)
+    let b = add(&mut m, pipe(at(6.0, 0.0), at(3.0, 0.0)));
+    assert!(m.update_joins("Fitting", None).0.is_empty());
+    let alone = [a, b].map(|id| m.evaluate(id).unwrap());
+    // nothing said of how they join, or another way: the model stays as it is
+    let before = m.clone();
+    for says in [None, Some(false)] {
+        assert_eq!(m.update_couplings("Coupling", None, |_| says), (vec![], vec![]));
+        assert!(m == before);
+    }
+    let both = |_: &Element| Some(true);
+    assert!(m.update_couplings("Coupling", None, |e| Some(e.id == a)).0.is_empty(), "both have to take one");
+    let (added, _) = m.update_couplings("Coupling", Some(&[b]), both);
+    let [joint] = added[..] else { panic!("{added:?}") };
+    let e = m.get(joint).unwrap();
+    let Shape::Connection(c) = &e.shape else { panic!() };
+    assert_eq!((c.kind, c.primary, c.secondary, e.class()), (ConnectionKind::Coupling(crate::join::Coupling::of(crate::LinearRole::Pipe)), a, b, "IfcPipeFitting"));
+    // a hollow sleeve of 100 mm round both ends, which stay where they are
+    let parts = m.evaluate(joint).unwrap();
+    let (lo, hi) = parts[0].solid.bounds();
+    assert!(parts.len() == 1 && (lo.x - 2.95).abs() < 1e-9 && (hi.x - 3.05).abs() < 1e-9 && (hi.y - 0.014).abs() < 1e-4, "{lo} {hi}");
+    let ring = 0.1 * std::f64::consts::PI * (0.014 * 0.014 - 0.011 * 0.011);
+    assert!((parts[0].solid.volume() / ring - 1.0).abs() < 0.05, "{}", parts[0].solid.volume());
+    for (id, was) in [a, b].into_iter().zip(&alone) {
+        assert_eq!(m.evaluate(id).unwrap()[0].solid.bounds(), was[0].solid.bounds());
+    }
+    // what runs in them goes on through it
+    let ports = m.service_ports();
+    let mut pairs: Vec<[ElementId; 2]> = ports.pairs.iter().map(|(p, q)| [ports.ports[*p].element, ports.ports[*q].element]).collect();
+    pairs.iter_mut().for_each(|pair| pair.sort_unstable());
+    pairs.sort_unstable();
+    assert_eq!(pairs, [[a, joint], [b, joint]]);
+    // once only, and the joins leave it where it is
+    assert_eq!(m.update_couplings("Coupling", None, both), (vec![], vec![]));
+    assert_eq!(m.update_joins("Fitting", None), (vec![], vec![]));
+
+    // one of them larger: it makes way for a transition; the same again: there is one again
+    let resized = |m: &mut Model, id: ElementId, d: f64| {
+        let mut e = m.get(id).unwrap().clone();
+        let Shape::Linear(l) = &mut e.shape else { panic!() };
+        l.profile = ProfileDef::Catalogue { designation: format!("Ø{}", d * 1000.0), shape: bim_library::ProfileShape::Chs { d, t: 0.001 } };
+        m.replace(e).unwrap();
+    };
+    resized(&mut m, b, 0.028);
+    let (fitted, gone) = m.update_joins("Fitting", Some(&[b]));
+    assert_eq!((fitted.len(), gone), (1, vec![joint]));
+    assert!(m.update_couplings("Coupling", Some(&[b]), both).0.is_empty(), "the transition holds the ends");
+    m.remove(fitted[0]);
+    resized(&mut m, a, 0.028);
+    m.update_joins("Fitting", Some(&[a]));
+    let (added, _) = m.update_couplings("Coupling", Some(&[a]), both);
+    let [joint] = added[..] else { panic!("{added:?}") };
+    // a third that ends where they meet gets a bend, and an end holds one fitting
+    let c = add(&mut m, pipe(at(3.0, 0.0), at(3.0, 2.0)));
+    resized(&mut m, c, 0.028);
+    assert_eq!(m.update_joins("Fitting", Some(&[c])).0.len(), 1);
+    assert_eq!(m.update_couplings("Coupling", Some(&[c]), both), (vec![], vec![joint]));
+    m.remove(c);
+    let (added, _) = m.update_couplings("Coupling", Some(&[a]), both);
+    let [joint] = added[..] else { panic!("{added:?}") };
+    // moved from each other they have none
+    let mut moved = m.get(b).unwrap().clone();
+    moved.translate(&m.grid, DVec3::X);
+    m.replace(moved).unwrap();
+    assert_eq!(m.update_joins("Fitting", Some(&[b])).1, [joint]);
+    assert!(m.update_couplings("Coupling", Some(&[b]), both).0.is_empty());
+}
+
+#[test]
+fn a_coupling_goes_when_a_run_joins_another_way_and_one_put_by_hand_stays() {
+    let mut m = Model::new(TileGrid::default());
+    let a = add(&mut m, duct(DVec3::ZERO, DVec3::X * 3.0));
+    let b = add(&mut m, duct(DVec3::X * 3.0, DVec3::X * 6.0));
+    let coupling = ConnectionKind::Coupling(crate::join::Coupling::of(crate::LinearRole::Duct));
+    let joint = add(&mut m, Shape::Connection(ConnectionDef::new(coupling, a, b)));
+    assert_eq!(m.update_couplings("Coupling", Some(&[a]), |_| None), (vec![], vec![]));
+    assert_eq!(m.update_couplings("Coupling", Some(&[a]), |e| Some(e.id == a)), (vec![], vec![joint]));
+    // runs of another size, or turned on their side, are not in one line as a coupling takes them
+    let Shape::Linear(on) = duct(DVec3::X * 6.0, DVec3::X * 9.0) else { panic!() };
+    let turned = add(&mut m, Shape::Linear(LinearDef { roll: std::f64::consts::FRAC_PI_2, ..on }));
+    let grid = m.grid;
+    let put = Element::in_project(&grid, "e", None, Shape::Connection(ConnectionDef::new(coupling, b, turned)));
+    assert_eq!(m.add(put).unwrap_err(), Refusal::NotInLine);
+}
+
+#[test]
 fn automatic_fittings_do_not_join_unclassified_pipes_to_ducts() {
     let mut m = Model::new(TileGrid::default());
     let a = add(&mut m, duct(DVec3::ZERO, DVec3::X * 5.0));

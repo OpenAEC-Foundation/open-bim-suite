@@ -684,17 +684,20 @@ pub(super) fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core
     }
     if !e.laid_as().is_rigid() { put("Laid", e.laid_as().name().into()); }
     if let (bim_core::Laid::Flexible, "IfcDuctSegment" | "IfcPipeSegment") = (e.laid_as(), e.class()) { put("PredefinedType", "FLEXIBLESEGMENT".into()); }
+    // a coupling is a connector in IFC; not every version has that among the fittings of cable trays
+    if let (Shape::Connection(ConnectionDef { kind: ConnectionKind::Coupling(_), .. }), "IfcDuctFitting" | "IfcPipeFitting") = (&e.shape, e.class()) { put("PredefinedType", "CONNECTOR".into()); }
     if let Some(key) = &e.object_type { put("Object type", key.clone()); }
     if let Some(service) = e.service {
         put("Service", service.name().into());
         put("System type", service.ifc_system().into());
     }
     if let Some(flow) = e.flow { put("Flow", format!("{flow} m³/h")); }
-    if let Some(said) = &e.fitting {
-        if let Some(factor) = said.factor { put("Loss factor", factor.to_string()); }
-        if let Some(pascals) = said.pressure { put("Pressure loss", format!("{pascals} Pa")); }
-        if !said.article.is_empty() { put("Article number", said.article.clone()); }
-    }
+    // (what is not said of a fitting itself, its type may say)
+    let (said, of_type) = (e.fitting.as_deref(), crate::app::joined::type_of_fitting(library, model, e));
+    if let Some(factor) = said.and_then(|f| f.factor).or_else(|| of_type?.loss_factor) { put("Loss factor", factor.to_string()); }
+    if let Some(pascals) = said.and_then(|f| f.pressure) { put("Pressure loss", format!("{pascals} Pa")); }
+    let article = said.map(|f| f.article.clone()).filter(|own| !own.is_empty());
+    if let Some(article) = article.or_else(|| of_type?.article.clone()) { put("Article number", article); }
     put(crate::export::ifcx::DEFINITION, definitions(model, e));
     for (key, value) in bim_core::pile::properties(model, e) { put(key, value); }
     if let Some(mark) = &e.mark { put("Mark", mark.clone()); }

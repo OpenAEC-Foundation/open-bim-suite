@@ -595,7 +595,7 @@ pub impl App {
                             }
                             rows.push(field(l.text("Lengte (m)","Fitting length (m)"),F::FittingLength))
                         }
-                        ConnectionKind::Transition(_)=>rows.push(field(l.text("Lengte (m)","Fitting length (m)"),F::FittingLength)),
+                        ConnectionKind::Transition(_) | ConnectionKind::Coupling(_)=>rows.push(field(l.text("Lengte (m)","Fitting length (m)"),F::FittingLength)),
                         _=>rows
                     }
                 } else {

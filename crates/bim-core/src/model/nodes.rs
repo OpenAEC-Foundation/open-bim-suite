@@ -513,7 +513,7 @@ impl Model {
                 && (!c.others.is_empty()
                     || matches!(
                         c.kind,
-                        ConnectionKind::Transition(_) | ConnectionKind::Splice(_)
+                        ConnectionKind::Transition(_) | ConnectionKind::Coupling(_) | ConnectionKind::Splice(_)
                     ))
             {
                 let axis = (ends(&main)[1 - spine_end] - p).normalize_or_zero();

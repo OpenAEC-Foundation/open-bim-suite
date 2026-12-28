@@ -90,7 +90,7 @@ impl Model {
                 .collect(),
             ConnectionKind::BasePlate(_) => all(Role::Carries, Role::Carried),
             ConnectionKind::Butt | ConnectionKind::ButtToProfile | ConnectionKind::EndPlate(_) | ConnectionKind::FinPlate(_) | ConnectionKind::Gusset(_) | ConnectionKind::Steps | ConnectionKind::Tee(_) => all(Role::RunsThrough, Role::Stops),
-            ConnectionKind::Mitre | ConnectionKind::Splice(_) | ConnectionKind::Bend(_) | ConnectionKind::Transition(_) => all(Role::Stops, Role::Stops),
+            ConnectionKind::Mitre | ConnectionKind::Splice(_) | ConnectionKind::Bend(_) | ConnectionKind::Transition(_) | ConnectionKind::Coupling(_) => all(Role::Stops, Role::Stops),
             ConnectionKind::Cut | ConnectionKind::Cap(_) | ConnectionKind::Apart => Vec::new(),
         }
     }
