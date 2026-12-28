@@ -4435,6 +4435,11 @@
     "Click where its lower left corner comes. Esc stops.": "Sol alt köşesinin geleceği yere tıklayın. Esc durdurur.",
     "Find a component": "Bileşen bul",
     "No component with these words": "Bu sözcükleri içeren bileşen yok",
-    "Places a 2D component of the library on the drawing: choose it on the right and click where it comes.": "Kütüphaneden bir 2B bileşeni çizime yerleştirir: sağdan seçin ve geleceği yere tıklayın."
+    "Places a 2D component of the library on the drawing: choose it on the right and click where it comes.": "Kütüphaneden bir 2B bileşeni çizime yerleştirir: sağdan seçin ve geleceği yere tıklayın.",
+    "Highest friction [Pa/m]": "En yüksek sürtünme [Pa/m]",
+    "Makes a schedule of all ducts and pipes with what flows through them, the speed and the friction.": "Tüm kanal ve boruların debi, hız ve sürtünme değerleriyle bir listesini oluşturur.",
+    "Makes a schedule of the pressure lost on the way to every terminal and what is to be throttled there.": "Her uç elemana kadar olan basınç kaybının ve orada kısılması gerekenin listesini oluşturur.",
+    "Pressure loss per route": "Güzergâh başına basınç kaybı",
+    "Size by speed and friction": "Hıza ve sürtünmeye göre boyut"
   }
 }

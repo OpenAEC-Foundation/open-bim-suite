@@ -8,10 +8,11 @@ use crate::app::kinds::modeller::pressure::{RunColour, RunColours};
 use crate::app::{joined, prop_row, App, Message};
 use crate::ext::modeller::*;
 use crate::theme::Palette;
+use crate::document::own_schedule::{Only, OwnColumn, OwnSchedule, Test};
 use bim_core::flow::loss::{valve_coefficient, FittingData, Route, Routes};
 use bim_core::{ConnectionKind, Element, ElementId, LinearKind, Shape};
 use iced::widget::{column, row, text, Column, Space};
-use iced::{Element as Widget, Length};
+use iced::{Element as Widget, Length, Task};
 use openaec_ui::design::widgets as w;
 use openaec_ui::Language;
 use std::collections::HashMap;
@@ -199,6 +200,33 @@ pub impl App {
         let critical = || self.modeller.routes.iter().filter_map(|all| Some((all, all.critical()?))).max_by(|a, b| a.1.total().total_cmp(&b.1.total()));
         let Some(ids) = on.or_else(critical).map(|(_, way)| way.through.clone()) else { return };
         self.select_modelled_all(&ids);
+    }
+
+    /// Makes the schedule of what is lost on the way to every terminal, with what is to be
+    /// throttled there, or (`runs`) of what flows through every run and what that loses.
+    fn pressure_schedule(&mut self, runs: bool) -> Task<Message> {
+        let Some(level) = self.document.levels().first().map(|l| l.path.clone()) else { return Task::none() };
+        let l = crate::app::generated_language();
+        let column = |heading: &str, says: &str| OwnColumn { heading: heading.to_string(), says: says.to_string() };
+        let mut columns = vec![column(l.text("Naam", "Name"), "Name"), column(l.text("Volumestroom", "Flow"), "Flow")];
+        if runs {
+            columns.extend([
+                column(l.text("Profiel", "Profile"), "Profile"),
+                column(l.text("Snelheid", "Speed"), "Speed"),
+                column(l.text("Wrijving", "Friction"), "Friction"),
+            ]);
+        } else {
+            columns.extend([
+                column(l.text("Verlies route", "Route loss"), "Route loss"),
+                column(l.text("Af te regelen", "To throttle"), "To throttle"),
+                column("Kv", "Kv"),
+                column(l.text("Zonder gegevens", "Without figures"), "Without figures"),
+            ]);
+        }
+        let says = if runs { "Speed" } else { "Route loss" };
+        let own = OwnSchedule { columns, only: vec![Only { says: says.into(), test: Test::Over, than: "0".into() }], ..Default::default() };
+        let word = if runs { l.text("Kanalen en leidingen", "Ducts and pipes") } else { l.text("Drukverlies per route", "Pressure loss per route") };
+        self.add_own_schedule(&level, &own, word)
     }
 
     /// The rows with what is lost in `e` and on the way through it.

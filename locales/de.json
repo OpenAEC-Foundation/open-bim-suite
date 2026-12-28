@@ -4435,6 +4435,11 @@
     "Click where its lower left corner comes. Esc stops.": "Klicken Sie, wo die linke untere Ecke hinkommt. Esc beendet.",
     "Find a component": "Bauteil suchen",
     "No component with these words": "Kein Bauteil mit diesen Wörtern",
-    "Places a 2D component of the library on the drawing: choose it on the right and click where it comes.": "Setzt ein 2D-Bauteil der Bibliothek auf die Zeichnung: rechts wählen und klicken, wo es hinkommt."
+    "Places a 2D component of the library on the drawing: choose it on the right and click where it comes.": "Setzt ein 2D-Bauteil der Bibliothek auf die Zeichnung: rechts wählen und klicken, wo es hinkommt.",
+    "Highest friction [Pa/m]": "Höchste Reibung [Pa/m]",
+    "Makes a schedule of all ducts and pipes with what flows through them, the speed and the friction.": "Erstellt eine Liste aller Kanäle und Rohre mit Volumenstrom, Geschwindigkeit und Reibung.",
+    "Makes a schedule of the pressure lost on the way to every terminal and what is to be throttled there.": "Erstellt eine Liste des Druckverlusts auf dem Weg zu jedem Auslass und dessen, was dort zu drosseln ist.",
+    "Pressure loss per route": "Druckverlust je Weg",
+    "Size by speed and friction": "Größe nach Geschwindigkeit und Reibung"
   }
 }

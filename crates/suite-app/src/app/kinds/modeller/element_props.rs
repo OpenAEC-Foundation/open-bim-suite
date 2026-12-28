@@ -39,6 +39,8 @@ pub enum ElementField {
     Name,
     /// How fast it may flow in a run that is sized by its flow (m/s).
     SpeedLimit,
+    /// How much it may lose to friction there (Pa/m); empty: only the speed counts.
+    FrictionLimit,
     /// How much a terminal of an installation takes or gives (m³/h); empty: not given.
     Flow,
     /// The loss factor of a fitting, and what an appliance loses of the pressure (Pa); empty: not
@@ -220,9 +222,9 @@ pub enum ElementField {
 
 impl ElementField {
     /// Whether what is typed in the field waits until it is done: every size does, or 150 would
-    /// first be 1. A name follows its letters, and the highest speed is no part of the model.
+    /// first be 1. A name follows its letters, and the highest speed and friction are no part of the model.
     pub fn waits(self) -> bool {
-        !matches!(self, ElementField::Name | ElementField::SpeedLimit)
+        !matches!(self, ElementField::Name | ElementField::SpeedLimit | ElementField::FrictionLimit)
     }
 }
 

@@ -4435,6 +4435,11 @@
     "Click where its lower left corner comes. Esc stops.": "Kattintson oda, ahová a bal alsó sarka kerül. Esc: befejezés.",
     "Find a component": "Komponens keresése",
     "No component with these words": "Nincs komponens ezekkel a szavakkal",
-    "Places a 2D component of the library on the drawing: choose it on the right and click where it comes.": "A könyvtár egy 2D komponensét helyezi a rajzra: válassza ki jobb oldalt, és kattintson a helyére."
+    "Places a 2D component of the library on the drawing: choose it on the right and click where it comes.": "A könyvtár egy 2D komponensét helyezi a rajzra: válassza ki jobb oldalt, és kattintson a helyére.",
+    "Highest friction [Pa/m]": "Legnagyobb súrlódás [Pa/m]",
+    "Makes a schedule of all ducts and pipes with what flows through them, the speed and the friction.": "Listát készít minden légcsatornáról és csőről a térfogatárammal, a sebességgel és a súrlódással.",
+    "Makes a schedule of the pressure lost on the way to every terminal and what is to be throttled there.": "Listát készít az egyes végpontokig fellépő nyomásveszteségről és az ott szükséges fojtásról.",
+    "Pressure loss per route": "Nyomásveszteség útvonalanként",
+    "Size by speed and friction": "Méretezés sebesség és súrlódás szerint"
   }
 }

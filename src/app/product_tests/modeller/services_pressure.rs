@@ -212,3 +212,23 @@ fn the_way_that_loses_most_is_selected_and_the_runs_show_their_speed() {
     assert_eq!([n.main, n.unit].map(|id| look(&app, id)), [[0.0; 4]; 2]);
     assert!(app.run_colour_rows(app.theme.palette(), openaec_ui::Language::English).is_none());
 }
+
+#[test]
+fn the_pressure_lost_is_listed_per_route_and_per_run() {
+    let (mut app, net) = net();
+    for (runs, listed, column) in [(false, vec![net.far, net.near], "Route loss"), (true, vec![net.main, net.branch], "Friction")] {
+        let before = app.schedules.len();
+        let _ = app.update(Message::PressureSchedule(runs));
+        assert_eq!(app.schedules.len(), before + 1);
+        let table = app.schedules.last().expect("it is there");
+        let at = table.columns.iter().position(|c| c.starts_with(column)).unwrap_or_else(|| panic!("{:?}", table.columns));
+        // (a run may be cut in two at its branch: what is asked is that each is there with a figure)
+        assert!(table.rows.len() >= listed.len(), "{} rows", table.rows.len());
+        for id in listed {
+            let said = told(&app, id, column).expect("a figure");
+            assert!(table.rows.iter().any(|r| r.cells[at].as_deref() == Some(said.as_str())), "{column}: {said}");
+        }
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.schedules.len(), before, "one step");
+    }
+}

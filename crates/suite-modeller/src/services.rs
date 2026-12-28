@@ -707,24 +707,25 @@ pub impl App {
     }
 
     /// Run `e` in the smallest size of its type in which what it carries flows no faster than the
-    /// limit, or in the largest there is; none when it carries nothing or is of no type.
+    /// limit and, where that is typed, loses no more to friction, or in the largest there is; none when it carries nothing or is of no type.
     fn sized_by_flow(&self, e: &Element) -> Option<Element> {
         let hourly = self.modeller.flows.get(&e.id)?.hourly;
         let series = self.library.service_type(e.service_type.as_deref()?)?;
         let (Shape::Linear(l), Some(kind)) = (&e.shape, e.linear_kind()) else { return None };
         let limit = self.speed_limit(e);
-        let mut sizes: Vec<(f64, bim_core::ProfileDef)> = series
+        let mut sizes: Vec<(f64, bim_core::ProfileDef, bool)> = series
             .sizes
             .iter()
             .map(|size| crate::run_profile(Some(series), kind, series.section == bim_library::service::Section::Round, size.width, size.height, Some(size.wall)))
             .map(|profile| {
                 // (with the lining it has, which takes room in every size)
                 let sized = Element { shape: Shape::Linear(bim_core::LinearDef { profile: profile.clone(), ..l.clone() }), ..e.clone() };
-                (bim_core::flow::clear_area_of(&sized), profile)
+                let fits = self.modeller.friction_limit.is_none_or(|most| self.friction_in(&sized).is_none_or(|lost| lost <= most));
+                (bim_core::flow::clear_area_of(&sized), profile, fits)
             })
             .collect();
         sizes.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let fits = sizes.iter().position(|(area, _)| hourly / 3600.0 <= limit * area).or(sizes.len().checked_sub(1))?;
+        let fits = sizes.iter().position(|(area, _, fits)| *fits && hourly / 3600.0 <= limit * area).or(sizes.len().checked_sub(1))?;
         let profile = sizes.swap_remove(fits).1;
         Some(Element { shape: Shape::Linear(bim_core::LinearDef { profile, ..l.clone() }), ..e.clone() })
     }
@@ -862,9 +863,10 @@ pub impl App {
             // the size it asks for, of the type the run is of
             if self.sized_by_flow(e).is_some() {
                 use crate::app::kinds::modeller::element_props::ElementField;
-                let make = l.text("Maat op snelheid", "Size by speed");
+                let make = l.text("Maat op snelheid en wrijving", "Size by speed and friction");
                 rows = rows
                     .push(crate::element_props::field_row(p, l.text("Hoogste snelheid [m/s]", "Highest speed [m/s]"), self.element_field_text(e, ElementField::SpeedLimit), ElementField::SpeedLimit))
+                    .push(crate::element_props::field_row(p, l.text("Hoogste wrijving [Pa/m]", "Highest friction [Pa/m]"), self.element_field_text(e, ElementField::FrictionLimit), ElementField::FrictionLimit))
                     .push(a11y::named(button(text(make).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::SizeRuns), a11y::Role::Button, make));
             }
         }

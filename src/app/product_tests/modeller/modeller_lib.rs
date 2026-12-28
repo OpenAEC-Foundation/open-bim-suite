@@ -697,6 +697,14 @@ fn a_duct_takes_the_smallest_size_of_its_type_for_the_speed_typed() {
         assert!(speed <= limit && (area / smallest(limit) - 1.0).abs() < 0.03, "{typed}: {area} {speed} {}", smallest(limit));
         assert_eq!(app.modeller.model.get(duct).unwrap().service_type.as_deref(), Some(ty.as_str()));
     }
+    // where a friction is typed it counts too: a larger duct than the speed alone asks for
+    let _ = app.update(Message::ElementField(ElementField::SpeedLimit, "4".into()));
+    let _ = app.update(Message::ElementField(ElementField::FrictionLimit, "0.2".into()));
+    let _ = app.update(Message::SizeRuns);
+    let lost = app.friction_in(app.modeller.model.get(duct).unwrap()).unwrap();
+    assert!(lost <= 0.2 && state(&app).1 < 2.5, "{lost} {:?}", state(&app));
+    let _ = app.update(Message::ElementField(ElementField::FrictionLimit, String::new()));
+    let _ = app.update(Message::Undo);
     // each time one step
     let _ = app.update(Message::Undo);
     assert!(state(&app).1 > 2.5);

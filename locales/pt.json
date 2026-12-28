@@ -4435,6 +4435,11 @@
     "Click where its lower left corner comes. Esc stops.": "Clique onde fica o canto inferior esquerdo. Esc para.",
     "Find a component": "Localizar um componente",
     "No component with these words": "Nenhum componente com estas palavras",
-    "Places a 2D component of the library on the drawing: choose it on the right and click where it comes.": "Coloca um componente 2D da biblioteca no desenho: escolha-o à direita e clique onde fica."
+    "Places a 2D component of the library on the drawing: choose it on the right and click where it comes.": "Coloca um componente 2D da biblioteca no desenho: escolha-o à direita e clique onde fica.",
+    "Highest friction [Pa/m]": "Atrito máximo [Pa/m]",
+    "Makes a schedule of all ducts and pipes with what flows through them, the speed and the friction.": "Cria uma tabela de todas as condutas e tubos com o caudal, a velocidade e o atrito.",
+    "Makes a schedule of the pressure lost on the way to every terminal and what is to be throttled there.": "Cria uma tabela da perda de pressão até cada terminal e do que aí deve ser regulado.",
+    "Pressure loss per route": "Perda de pressão por percurso",
+    "Size by speed and friction": "Tamanho pela velocidade e pelo atrito"
   }
 }

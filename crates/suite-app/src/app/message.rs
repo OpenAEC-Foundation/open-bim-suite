@@ -813,6 +813,8 @@ pub enum Message {
     /// Selects everything on the way from the unit to a terminal through the element selected; the
     /// way that loses most of the pressure when there are more.
     SelectRoute,
+    /// A schedule of what is lost on the way to every terminal, or (true) in every run.
+    PressureSchedule(bool),
     /// Colours the ducts and the pipes by what flows through them; none: by their services.
     ColourRuns(Option<crate::app::kinds::modeller::pressure::RunColour>),
     /// Joins the two runs selected, which lie beside each other, by one fitting.

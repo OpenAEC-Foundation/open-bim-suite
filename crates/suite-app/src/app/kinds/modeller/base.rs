@@ -99,6 +99,8 @@ pub struct Modeller {
     pub beside: Option<f64>,
     /// How fast it may flow in a run that is sized by its flow (m/s); none typed yet: the usual.
     pub speed_limit: Option<f64>,
+    /// How much it may lose to friction there besides (Pa a metre); none: only the speed counts.
+    pub friction_limit: Option<f64>,
     /// The Grid tool is on: two clicks draw a grid line (see `grids`).
     pub grid_tool: bool,
     /// The Ramp tool is on, and the point its ramp starts at once that is clicked.

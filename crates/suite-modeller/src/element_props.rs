@@ -638,6 +638,9 @@ pub impl App {
         if field == ElementField::SpeedLimit {
             return self.speed_limit(e).to_string();
         }
+        if field == ElementField::FrictionLimit {
+            return self.modeller.friction_limit.map_or(String::new(), |v| v.to_string());
+        }
         if field == ElementField::Beside {
             return format!("{:.0}", self.modeller.beside.unwrap_or(crate::services::BESIDE) * 1000.0);
         }
@@ -825,6 +828,14 @@ pub impl App {
         if field == ElementField::SpeedLimit {
             if let Some(speed) = number(&typed).filter(|v| *v >= 0.05 && *v <= 50.0) {
                 self.modeller.speed_limit = Some(speed);
+            }
+            self.modeller.typing = Some((e.id, field, typed));
+            return;
+        }
+        if field == ElementField::FrictionLimit {
+            let limit = number(&typed).filter(|v| *v >= 0.01 && *v <= 10_000.0);
+            if limit.is_some() || typed.trim().is_empty() {
+                self.modeller.friction_limit = limit;
             }
             self.modeller.typing = Some((e.id, field, typed));
             return;
