@@ -84,8 +84,7 @@ fn what_a_kind_may_do_is_asked_of_the_kind() {
     assert_eq!(with(K::may_carry_reinforcement), [K::Beam, K::Column, K::Member, K::Pile]);
     assert_eq!(with(K::may_register_as_pile), [K::Column]);
     assert_eq!(with(K::may_become_reinforcing_bar), [K::Beam, K::Column, K::Member]);
-    assert_eq!(with(K::has_grips).len(), 7);
-    assert!(!K::ReinforcingBar.has_grips());
+    assert_eq!(K::ALL.into_iter().filter(|k| !k.has_grips()).collect::<Vec<_>>(), [K::ReinforcingBar]);
     assert_eq!(with(K::is_pile_candidate), [K::Column, K::Pile]);
 }
 

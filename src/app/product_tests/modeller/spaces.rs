@@ -182,6 +182,7 @@ fn skirting_boards_go_round_a_room_and_stop_at_its_door() {
     app.add_element("Door", None, door).unwrap();
     let window = Shape::Point(PointDef { at: glam::DVec3::new(3.0, 4.0, 0.9), rotation: 0.0, size: glam::DVec3::new(1.2, 0.04, 1.2), opening: Some(OpeningKind::Window), mirrored: false, role: Default::default() });
     app.add_element("Window", None, window).unwrap();
+    app.keep_model_history();
     let before = app.modeller.model.len();
     assert!(!app.takes_skirting(), "nothing is selected that has a foot to lay it along");
     app.select_space(0);
