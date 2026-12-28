@@ -23,7 +23,7 @@
 //! through one of its materials is an outline alone, without a hatch.
 //!
 //! An object can have a drawn view of its own per level, for a floor plan
-//! ([`ObjectType::plan_component_at`]).
+//! ([`ObjectType::plan_component_at`]) and from a side ([`ObjectType::face_component_at`]).
 //!
 //! Not yet: a phase does not choose a level of its own.
 

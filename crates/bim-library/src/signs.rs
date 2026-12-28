@@ -1,10 +1,11 @@
-//! The suite's own plan signs: how a fitting is drawn on a floor plan, seen from above, at its
-//! usual size. They stand beside the 2D components of [`crate::component`] and are used as those
+//! The suite's own signs: how a fitting is drawn on a floor plan, seen from above, and in an
+//! elevation, from its front and from its side, at its usual size. They stand beside the 2D components of [`crate::component`] and are used as those
 //! are: placed on a view, or named by an object type as what a plan draws of it
 //! ([`crate::object::ObjectType::plan_component`]). The generic fittings of the starter library
 //! are drawn by them.
 //!
-//! A sign lies as its object does: its back, which stands to the wall, is at the top.
+//! A sign on a plan lies as its object does: its back, which stands to the wall, is at the top.
+//! One of a side stands on its foot, its front at the left.
 
 use crate::component::{Arc, Component, Drawing, Item, Series};
 use crate::material::Names;
@@ -19,9 +20,14 @@ pub const BASIN: &str = "sign-wastafel-basin";
 pub const SHOWER: &str = "sign-douche-shower";
 pub const BATH: &str = "sign-ligbad-bath";
 pub const SINK: &str = "sign-spoelbak-sink";
+/// What the id of a sign has after it, seen from its front and from its side.
+pub const FRONT: &str = "-voor-front";
+pub const SIDE: &str = "-zij-side";
 
 struct Signs {
-    series: Series,
+    /// Those of a floor plan, and those of an elevation.
+    series: [Series; 2],
+    /// The drawings of each, one after the other.
     drawings: Vec<Drawing>,
 }
 
@@ -99,33 +105,67 @@ fn sink() -> Drawing {
     all(vec![of(vec![rectangle([0.0, 0.0], [900.0, 500.0]), rectangle([635.0, 390.0], [665.0, 480.0])], vec![circle([650.0, 240.0], 40.0)]), rounded([450.0, 60.0], [850.0, 420.0], 50.0), of(ribs, Vec::new())])
 }
 
+/// The bowl on its foot under the seat, from the front and from the side.
+fn toilet_sides() -> [Drawing; 2] {
+    let front = vec![rectangle([0.0, 360.0], [400.0, 400.0]), line(&[[20.0, 360.0], [50.0, 230.0], [110.0, 60.0]]), line(&[[290.0, 60.0], [350.0, 230.0], [380.0, 360.0]]), rectangle([90.0, 0.0], [310.0, 60.0])];
+    let side = vec![rectangle([0.0, 360.0], [550.0, 400.0]), line(&[[20.0, 360.0], [70.0, 230.0], [200.0, 60.0]]), line(&[[530.0, 60.0], [530.0, 360.0]]), rectangle([180.0, 0.0], [550.0, 60.0])];
+    [of(front, Vec::new()), of(side, Vec::new())]
+}
+
+/// The rim and the bowl under it, which runs up to the wall.
+fn basin_sides() -> [Drawing; 2] {
+    let front = vec![rectangle([0.0, 150.0], [600.0, 200.0]), line(&[[40.0, 150.0], [90.0, 50.0], [180.0, 0.0], [420.0, 0.0], [510.0, 50.0], [560.0, 150.0]])];
+    let side = vec![rectangle([0.0, 150.0], [450.0, 200.0]), line(&[[30.0, 150.0], [90.0, 50.0], [200.0, 0.0], [450.0, 0.0], [450.0, 150.0]])];
+    [of(front, Vec::new()), of(side, Vec::new())]
+}
+
+/// The tray, and the rail with the mixer and the head on the wall.
+fn shower_sides() -> [Drawing; 2] {
+    let tray = || rectangle([0.0, 0.0], [900.0, 40.0]);
+    let front = vec![tray(), rectangle([375.0, 1080.0], [525.0, 1120.0]), line(&[[450.0, 1120.0], [450.0, 2060.0]]), rectangle([350.0, 2060.0], [550.0, 2100.0])];
+    let side = vec![tray(), rectangle([840.0, 1080.0], [900.0, 1120.0]), line(&[[870.0, 1120.0], [870.0, 2080.0], [680.0, 2080.0]]), rectangle([480.0, 2060.0], [680.0, 2100.0])];
+    [of(front, Vec::new()), of(side, Vec::new())]
+}
+
 fn signs() -> &'static Signs {
     static SIGNS: OnceLock<Signs> = OnceLock::new();
     SIGNS.get_or_init(|| {
         let made = [(TOILET, "Toilet", toilet()), (BASIN, "Basin", basin()), (SHOWER, "Shower", shower()), (BATH, "Bath", bath()), (SINK, "Sink", sink())];
-        let (components, drawings) = made.into_iter().map(|(id, name, drawing)| (Component { id: id.into(), name: name.into(), size: drawing.size(), dxf: String::new() }, drawing)).unzip();
-        let series = Series {
+        let sides = [(TOILET, "Toilet", toilet_sides()), (BASIN, "Basin", basin_sides()), (SHOWER, "Shower", shower_sides())];
+        let mut drawings = Vec::new();
+        let mut component = |id: String, name: String, drawing: Drawing| {
+            let component = Component { id, name, size: drawing.size(), dxf: String::new() };
+            drawings.push(drawing);
+            component
+        };
+        let plan = made.into_iter().map(|(id, name, drawing)| component(id.into(), name.into(), drawing)).collect();
+        let elevation = sides.into_iter().flat_map(|(id, name, [front, side])| [(format!("{id}{FRONT}"), format!("{name}, front"), front), (format!("{id}{SIDE}"), format!("{name}, side"), side)])
+            .map(|(id, name, drawing)| component(id, name, drawing)).collect();
+        let series = |names: Names, components: Vec<Component>| Series {
             name: NAME.into(),
-            names: Names::new("Sanitair (plattegrond)", "Sanitary fittings (plan)", "Sanitärobjekte (Grundriss)", "Appareils sanitaires (plan)"),
+            names,
             class: "IfcSanitaryTerminal".into(),
             predefined: "NOTDEFINED".into(),
             nlsfb: "74".into(),
             standard: String::new(),
             components,
         };
+        let series = [
+            series(Names::new("Sanitair (plattegrond)", "Sanitary fittings (plan)", "Sanitärobjekte (Grundriss)", "Appareils sanitaires (plan)"), plan),
+            series(Names::new("Sanitair (aanzicht)", "Sanitary fittings (elevation)", "Sanitärobjekte (Ansicht)", "Appareils sanitaires (élévation)"), elevation),
+        ];
         Signs { series, drawings }
     })
 }
 
 /// Every sign, with their series.
 pub fn items() -> impl Iterator<Item = Item<'static>> {
-    let series = &signs().series;
-    series.components.iter().map(move |component| Item { series, component })
+    signs().series.iter().flat_map(|series| series.components.iter().map(move |component| Item { series, component }))
 }
 
 /// The drawing of the sign `id`.
 pub fn drawing(id: &str) -> Option<&'static Drawing> {
-    let at = signs().series.components.iter().position(|c| c.id == id)?;
+    let at = items().position(|item| item.component.id == id)?;
     signs().drawings.get(at)
 }
 
@@ -135,7 +175,7 @@ mod tests {
 
     #[test]
     fn every_sign_is_drawn_within_its_size_with_its_corner_at_the_origin() {
-        assert_eq!(items().count(), 5);
+        assert_eq!(items().count(), 11);
         for item in items() {
             let id = item.component.id.as_str();
             let points: Vec<[f64; 2]> = crate::component::drawing(id).expect("its drawing").runs(5.0).into_iter().flatten().collect();
@@ -157,6 +197,13 @@ mod tests {
             let Some(sign) = t.plan_component.as_deref() else { continue };
             let size = crate::component::item(sign).expect("a sign there is").component.size;
             assert!((size[0] / 1000.0 - t.size[0]).abs() < 1e-6 && (size[1] / 1000.0 - t.size[1]).abs() < 1e-6, "{}: {size:?}", t.id);
+            // seen from a side as wide as it is there, and as high
+            for (face, wide) in [(crate::object::Face::Front, t.size[0]), (crate::object::Face::Side, t.size[1])] {
+                let id = t.face_component_at(face, crate::detail::Detail::D350).expect("a sign of that side");
+                let size = crate::component::item(id).expect("a sign there is").component.size;
+                assert!((size[0] / 1000.0 - wide).abs() < 1e-6 && (size[1] / 1000.0 - t.size[2]).abs() < 1e-6, "{id}: {size:?}");
+            }
+            assert_eq!(t.face_component_at(crate::object::Face::Back, crate::detail::Detail::D350), None);
             drawn += 1;
         }
         assert_eq!(drawn, 3);

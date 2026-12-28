@@ -5,7 +5,7 @@
 
 use crate::app::{App, Message};
 use crate::document::PlanKind;
-use crate::drawing::{ceiling_at, cut_along, face_hatches, isometric_at, plan_at, structural_at, Cut, Ink, Shown};
+use crate::drawing::{ceiling_at, cut_along, face_hatches, isometric_at, plan_at, seen_lines, structural_at, Cut, Ink, Shown};
 use crate::explode::ExplodeIndex;
 use crate::model::Model;
 use iced::Task;
@@ -59,6 +59,8 @@ pub struct CutJob {
     /// What a plan shows over its cut as well, up to what height: the layers of the services, on a
     /// plan of them.
     pub overhead: Option<(Vec<bool>, f64)>,
+    /// The objects a section draws by a 2D component of their type.
+    pub faced: Vec<crate::app::drawings::faces::Faced>,
 }
 
 impl CutJob {
@@ -69,7 +71,7 @@ impl CutJob {
             && Arc::ptr_eq(&self.model, &other.model)
             && self.layers == other.layers && self.units == other.units
             && self.halftone == other.halftone && self.laid == other.laid && self.axes == other.axes && self.members == other.members && self.as_built == other.as_built
-            && self.signs == other.signs && self.bars == other.bars && self.overhead == other.overhead && match (&self.looks, &other.looks) {
+            && self.signs == other.signs && self.bars == other.bars && self.overhead == other.overhead && self.faced == other.faced && match (&self.looks, &other.looks) {
                 (None, None) => true,
                 (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a == b,
                 _ => false,
@@ -86,7 +88,7 @@ impl CutJob {
     fn cut(self) -> Cut {
         // a core smaller than this on paper (metres) is not drawn at a small scale
         const CORE: f64 = 0.0035;
-        let CutJob { axes, members, as_built, model, layers, units, halftone, laid, index, kind, scale, standard, joints, solid, dots, one_piece, whole, looks, signs, bars, overhead } = self;
+        let CutJob { axes, members, as_built, model, layers, units, halftone, laid, index, kind, scale, standard, joints, solid, dots, one_piece, whole, looks, signs, bars, overhead, faced } = self;
         let mut steps = crate::frame_log::steps("a cut");
         let isometric = matches!(kind, CutKind::Isometric(_));
         // the pens the view's filters give the lines of elements: the inks, and per unit which
@@ -103,6 +105,15 @@ impl CutJob {
         };
         let floors = index.clone().filter(|_| laid.contains(&true));
         let floors = floors.as_ref().map(|ix| |l: usize, v: u32| laid.get(ix.unit(l, v)).copied().unwrap_or(false));
+        // the objects drawn by a component: their edges are left out, what they cover stays covered
+        let by_component = index.clone().filter(|_| !faced.is_empty()).map(|ix| {
+            let mut marked = vec![false; ix.len()];
+            for unit in faced.iter().filter_map(|f| ix.element_unit(f.id)) {
+                marked[unit] = true;
+            }
+            (ix, marked)
+        });
+        let bare = by_component.as_ref().map(|(ix, marked)| |l: usize, v: u32| marked.get(ix.unit(l, v)).copied().unwrap_or(false));
         let index = index.clone().filter(|_| units.iter().chain(&halftone).any(|u| *u));
         // reinforcing bars are left out as solids: a section draws signs for those it cuts, and a
         // reinforcement drawing has its own
@@ -115,7 +126,7 @@ impl CutJob {
         steps.done("storeys");
         let pieces = if one_piece { crate::hatching::pieces_alike(&model, standard) } else { crate::hatching::pieces(&model, standard) };
         steps.done("pieces");
-        let shown = Shown { layers: &layers, hidden: &hidden, faint: halftone.iter().any(|h| *h).then_some(&faint as &(dyn Fn(usize, u32) -> bool + Sync)), pieces: (!pieces.is_empty()).then_some(&pieces), inks: (!inks.is_empty()).then_some((&inked as &(dyn Fn(usize, u32) -> Option<usize> + Sync), inks.as_slice())), near: near.as_deref(), floors: floors.as_ref().map(|f| f as &(dyn Fn(usize, u32) -> bool + Sync)), joints };
+        let shown = Shown { layers: &layers, hidden: &hidden, faint: halftone.iter().any(|h| *h).then_some(&faint as &(dyn Fn(usize, u32) -> bool + Sync)), pieces: (!pieces.is_empty()).then_some(&pieces), inks: (!inks.is_empty()).then_some((&inked as &(dyn Fn(usize, u32) -> Option<usize> + Sync), inks.as_slice())), near: near.as_deref(), floors: floors.as_ref().map(|f| f as &(dyn Fn(usize, u32) -> bool + Sync)), joints, bare: bare.as_ref().map(|b| b as &(dyn Fn(usize, u32) -> bool + Sync)) };
         // an opening is seen by the edges of its wall, not by the sides it is shown with in 3D
         let layers: Vec<bool> = layers.iter().zip(&model.layers).map(|(on, l)| *on && !l.name.starts_with("IfcOpeningElement")).collect();
         let shown = Shown { layers: &layers, ..shown };
@@ -142,6 +153,26 @@ impl CutJob {
             cut.inked.extend(over.inked.into_iter().filter(|i| !i.cut));
         }
         steps.done("lines");
+        // and what the objects are drawn by in place of their edges, in the pen of each
+        if let (&CutKind::Section(plane), Some((ix, _))) = (&kind, &by_component) {
+            let mut pens: Vec<((bool, Ink), Vec<[[f32; 3]; 2]>)> = Vec::new();
+            for object in faced {
+                let Some(unit) = ix.element_unit(object.id).filter(|u| !units.get(*u).copied().unwrap_or(false)) else { continue };
+                let pen = (halftone.get(unit).copied().unwrap_or(false), unit_ink.get(unit).copied().flatten().map_or(Ink::default(), |k| inks[k].1));
+                match pens.iter_mut().find(|(of, _)| *of == pen) {
+                    Some((_, lines)) => lines.extend(object.lines),
+                    None => pens.push((pen, object.lines)),
+                }
+            }
+            for ((is_faint, ink), lines) in pens {
+                let lines = seen_lines(&model, shown, plane, &lines);
+                match (is_faint, ink.is_empty()) {
+                    (true, _) => cut.faint_below.extend(lines),
+                    (false, true) => cut.below.extend(lines),
+                    (false, false) => cut.inked.push(crate::drawing::Inked { ink, cut: false, lines }),
+                }
+            }
+        }
         // drawn small, the cores of a slab would run into one black: its thickness alone
         if matches!(kind, CutKind::Section(_)) && scale > crate::app::layers::BARS_TO {
             cut.fill_voids(|f| model.layers.get(f.layer).is_some_and(|l| l.name.rsplit(" / ").next().unwrap_or_default().starts_with("IfcSlab")), (CORE * scale) as f32);

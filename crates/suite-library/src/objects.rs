@@ -287,7 +287,7 @@ pub fn at_level(library: &Library, lod: Lod, lang: Lang, l: Language) -> Vec<(St
 pub impl App {
     fn object_update(&mut self, message: ObjectMessage) {
         self.follow_refused.clear();
-        let of_the_library = matches!(message, ObjectMessage::Pick(_) | ObjectMessage::Take(..) | ObjectMessage::Add(_) | ObjectMessage::Copy | ObjectMessage::Remove | ObjectMessage::PlanLevel(_));
+        let of_the_library = matches!(message, ObjectMessage::Pick(_) | ObjectMessage::Take(..) | ObjectMessage::Add(_) | ObjectMessage::Copy | ObjectMessage::Remove | ObjectMessage::PlanLevel(_) | ObjectMessage::PlanFace(_));
         let pictured = matches!(message, ObjectMessage::Pictured(_));
         self.object_apply(message);
         if of_the_library || self.object_view.refused.is_some() {
@@ -363,19 +363,10 @@ pub impl App {
             ObjectMessage::Bearing(_) => {}
             ObjectMessage::Made(material) => self.object_change(|object| object.material = material),
             ObjectMessage::PlanLevel(level) => self.object_view.plan_level = level,
+            ObjectMessage::PlanFace(face) => (self.object_view.plan_face, self.object_view.plan_level) = (face, None),
             ObjectMessage::Pictured(component) => {
-                let level = self.object_view.plan_level;
-                self.object_change(|object| match (level, component) {
-                    (None, component) => {
-                        // (without one for every level there is none for one of them)
-                        if component.is_none() {
-                            object.plan_at.clear();
-                        }
-                        object.plan_component = component;
-                    }
-                    (Some(level), Some(component)) => drop(object.plan_at.insert(level, component)),
-                    (Some(level), None) => drop(object.plan_at.remove(&level)),
-                });
+                let (face, level) = (self.object_view.plan_face, self.object_view.plan_level);
+                self.object_change(|object| object.set_component(face, level, component));
             }
             ObjectMessage::AddProperty => self.object_change(|object| object.properties.push((String::new(), String::new()))),
             ObjectMessage::RemoveProperty(at) => self.object_change(|object| {
@@ -526,8 +517,8 @@ pub impl App {
         container(column![Element::from(pane).map(Message::Object), self.plan_component_rows(p, l, object), levels].spacing(8)).padding(8).into()
     }
 
-    /// By what a floor plan draws the picked object: its geometry, or a 2D component found by its
-    /// name, which a level of detail can have another in place of. Nothing for what has a symbol of
+    /// By what a floor plan, or an elevation from one side, draws the picked object: its geometry,
+    /// or a 2D component found by its name, which a level of detail can have another in place of. Nothing for what has a symbol of
     /// its own.
     fn plan_component_rows(&self, p: Palette, l: Language, object: &ObjectType) -> Column<'static, Message> {
         use crate::app::drawings::components::{found, ComponentLook};
@@ -541,19 +532,21 @@ pub impl App {
         }
         let lang = crate::explorer_tab::lang(l);
         let pictured = |id: Option<&str>| Message::Object(ObjectMessage::Pictured(id.map(str::to_string)));
-        rows = rows.push(w::note(p.look, l.text("Op een plattegrond getekend als", "Drawn on a floor plan as")));
+        use bim_library::object::Face;
+        rows = rows.push(w::note(p.look, l.text("Getekend als", "Drawn as")));
+        let face = self.object_view.plan_face;
+        let sides = [(None, l.text("Plattegrond", "Plan")), (Some(Face::Front), l.text("Voor", "Front")), (Some(Face::Side), l.text("Zijkant", "Side")), (Some(Face::Back), l.text("Achter", "Back"))].map(|(face, name)| (face, name.to_string()));
+        rows = rows.push(w::choice_bar(p.look, w::ChoiceWeight::Setting, &sides, &[], 4, face, |face| Message::Object(ObjectMessage::PlanFace(face))));
         // (a level is chosen once there is one for every level)
-        let level = self.object_view.plan_level.filter(|_| object.plan_component.is_some());
-        if object.plan_component.is_some() {
+        let every = object.component_set(face, None);
+        let level = self.object_view.plan_level.filter(|_| every.is_some());
+        if every.is_some() {
             use bim_library::detail::Detail;
             let choices: Vec<(Option<Detail>, String)> = std::iter::once((None, l.text("Elk niveau", "Every level").to_string())).chain(Detail::ALL.map(|d| (Some(d), d.name().to_string()))).collect();
             rows = rows.push(w::choice_bar(p.look, w::ChoiceWeight::Setting, &choices, &[], 4, level, |level| Message::Object(ObjectMessage::PlanLevel(level))));
         }
-        let now = match level {
-            Some(level) => object.plan_at.get(&level).map(String::as_str),
-            None => object.plan_component.as_deref(),
-        };
-        let drawn = level.map_or(now, |level| object.plan_component_at(level));
+        let now = object.component_set(face, level);
+        let drawn = now.or(every);
         if let Some((item, drawing)) = drawn.and_then(|id| Some((component::item(id)?, component::drawing(id)?))) {
             rows = rows.push(iced::widget::canvas::Canvas::new(ComponentLook::of(drawing, p.text)).width(Fill).height(90));
             rows = rows.push(w::body(p.look, item.component.name.as_str()));

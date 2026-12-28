@@ -124,6 +124,7 @@ impl App {
                     signs: Default::default(),
                     bars: Default::default(),
                     overhead: None,
+                    faced: Vec::new(),
                 };
                 Sample { view, cut: Arc::new(job.run()), rules, scale }
             })

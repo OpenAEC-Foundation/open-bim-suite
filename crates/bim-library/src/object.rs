@@ -330,6 +330,30 @@ impl TypeConnector {
     }
 }
 
+/// A side an elevation or a section sees an object from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Face {
+    Front,
+    Back,
+    /// Either side: its component is drawn as the right side is seen, with the front at the left.
+    Side,
+}
+
+/// The 2D component an object is drawn by from one side, and the one in place of it at a level of
+/// detail.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FaceComponent {
+    pub every: String,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub at: std::collections::BTreeMap<crate::detail::Detail, String>,
+}
+
+/// The one of `detail` where there is one with a drawing, else the one of every level.
+fn of_level<'a>(every: &'a str, at: &'a std::collections::BTreeMap<crate::detail::Detail, String>, detail: crate::detail::Detail) -> &'a str {
+    at.get(&detail).map(String::as_str).filter(|id| crate::component::drawing(id).is_some()).unwrap_or(every)
+}
+
 /// An object type.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ObjectType {
@@ -380,6 +404,10 @@ pub struct ObjectType {
     /// The component drawn in place of that one where a plan shows this level of detail.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub plan_at: std::collections::BTreeMap<crate::detail::Detail, String>,
+    /// The components an elevation and an upright section draw its objects by, seen straight from
+    /// a side. A side without one is drawn by its shape.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub faces: std::collections::BTreeMap<Face, FaceComponent>,
 }
 
 fn is_zero(value: &f64) -> bool {
@@ -389,7 +417,7 @@ fn is_zero(value: &f64) -> bool {
 impl ObjectType {
     /// An object of `group` at LOD 200: generic, of about `size`.
     pub fn new(id: &str, group: ObjectGroup, names: Names, size: [f64; 3]) -> Self {
-        Self { id: id.into(), group, names, size, base: 0.0, lod: Lod::L200, predefined: None, class: None, material: None, code: None, properties: Vec::new(), delivery: Default::default(), connectors: Vec::new(), most_flow: None, most_pressure: None, plan_component: None, plan_at: Default::default() }
+        Self { id: id.into(), group, names, size, base: 0.0, lod: Lod::L200, predefined: None, class: None, material: None, code: None, properties: Vec::new(), delivery: Default::default(), connectors: Vec::new(), most_flow: None, most_pressure: None, plan_component: None, plan_at: Default::default(), faces: Default::default() }
     }
 
     pub fn name(&self, lang: Lang) -> &str {
@@ -399,8 +427,59 @@ impl ObjectType {
     /// The component a floor plan that shows `detail` draws its objects by: the one of that level
     /// where there is one with a drawing, else the one of every level. None where it has none.
     pub fn plan_component_at(&self, detail: crate::detail::Detail) -> Option<&str> {
-        let every = self.plan_component.as_deref()?;
-        Some(self.plan_at.get(&detail).map(String::as_str).filter(|id| crate::component::drawing(id).is_some()).unwrap_or(every))
+        Some(of_level(self.plan_component.as_deref()?, &self.plan_at, detail))
+    }
+
+    /// The component an elevation that shows `detail` draws its objects by from side `face`. None
+    /// where it has none with a drawing.
+    pub fn face_component_at(&self, face: Face, detail: crate::detail::Detail) -> Option<&str> {
+        let own = self.faces.get(&face)?;
+        Some(of_level(&own.every, &own.at, detail)).filter(|id| crate::component::drawing(id).is_some())
+    }
+
+    /// What is set as its component on a floor plan (no `face`) or from a side: that of every
+    /// level, or that of `level` alone.
+    pub fn component_set(&self, face: Option<Face>, level: Option<crate::detail::Detail>) -> Option<&str> {
+        let (every, at) = match face {
+            None => (self.plan_component.as_ref(), Some(&self.plan_at)),
+            Some(face) => (self.faces.get(&face).map(|f| &f.every), self.faces.get(&face).map(|f| &f.at)),
+        };
+        match level {
+            None => every,
+            Some(level) => at?.get(&level),
+        }
+        .map(String::as_str)
+    }
+
+    /// Sets that component, or takes it away. Without one for every level there is none for one
+    /// of them.
+    pub fn set_component(&mut self, face: Option<Face>, level: Option<crate::detail::Detail>, component: Option<String>) {
+        match (level, component) {
+            (None, component) => match (face, component) {
+                (None, component) => {
+                    if component.is_none() {
+                        self.plan_at.clear();
+                    }
+                    self.plan_component = component;
+                }
+                (Some(face), None) => drop(self.faces.remove(&face)),
+                (Some(face), Some(every)) => {
+                    let at = self.faces.remove(&face).map(|f| f.at).unwrap_or_default();
+                    self.faces.insert(face, FaceComponent { every, at });
+                }
+            },
+            (Some(level), component) => {
+                let at = match face {
+                    None => Some(&mut self.plan_at).filter(|_| self.plan_component.is_some()),
+                    Some(face) => self.faces.get_mut(&face).map(|f| &mut f.at),
+                };
+                let Some(at) = at else { return };
+                match component {
+                    Some(component) => drop(at.insert(level, component)),
+                    None => drop(at.remove(&level)),
+                }
+            }
+        }
     }
 
     /// The IFC class of its objects, the class of its type and its predefined type.
@@ -508,8 +587,12 @@ pub fn starter() -> Vec<ObjectType> {
     let with = |object: ObjectType, connectors: Vec<TypeConnector>| ObjectType { connectors, ..object };
     // one of another IFC class than its group, or that says what kind it is of its class
     let kind = |object: ObjectType, class: &str, predefined: &str| ObjectType { class: (object.group.ifc().0 != class).then(|| class.to_string()), predefined: Some(predefined.into()), ..object };
-    // drawn on a floor plan by a sign of the suite's own
-    let drawn = |object: ObjectType, sign: &str| ObjectType { plan_component: Some(sign.into()), ..object };
+    // drawn by signs of the suite's own: on a floor plan, and from the front and the side
+    let drawn = |object: ObjectType, sign: &str| {
+        let of = |view: &str| FaceComponent { every: format!("{sign}{view}"), at: Default::default() };
+        let faces = [(Face::Front, of(crate::signs::FRONT)), (Face::Side, of(crate::signs::SIDE))].into_iter().collect();
+        ObjectType { plan_component: Some(sign.into()), faces, ..object }
+    };
     // the first of a group is the generic one of that group
     vec![
         of(Door, "door", "deur", "door", "Tür", "porte", [0.93, 0.1, 2.315], 0.0),

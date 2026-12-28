@@ -1,7 +1,8 @@
 //! A 2D component of the library as what a floor plan draws of a placed object: an object type
 //! names the component, and every object of that type is drawn by it on a plan, in place of what
 //! the plan would cut of it or see of it. A plan that draws the class as it stands (see
-//! [`Drawn`]) goes on doing so, and so does a structural plan, a section and the 3D view.
+//! [`Drawn`]) goes on doing so, and so does a structural plan and the 3D view. An elevation and a
+//! section have components of their own (`suite_app`, `drawings/faces.rs`).
 //!
 //! The component is laid at its own size, its middle on the middle of the object, turned and
 //! mirrored with it. It is not stretched to the object: a drawing says a size. A type can have

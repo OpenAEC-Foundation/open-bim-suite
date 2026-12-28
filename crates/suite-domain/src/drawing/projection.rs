@@ -136,7 +136,7 @@ pub fn face_hatches(model: &Model, shown: Shown, plane: CutPlane, scale: f64) ->
             // a face seen edge on would show its hatch as one line
             let (u, v) = (Vec3::from(seen[1]) - Vec3::from(seen[0]), Vec3::from(seen[2]) - Vec3::from(seen[0]));
             let n = u.cross(v);
-            if n.z.abs() <= SIDE * n.length() || shown.faint.is_some_and(|faint| faint(i, t[0])) {
+            if n.z.abs() <= SIDE * n.length() || shown.faint.is_some_and(|faint| faint(i, t[0])) || shown.bare.is_some_and(|bare| bare(i, t[0])) {
                 continue;
             }
             let of = scene.part_at(i, k).map(|part| part as usize).or_else(|| named(layer.element_at(k)?));
@@ -160,6 +160,25 @@ pub fn face_hatches(model: &Model, shown: Shown, plane: CutPlane, scale: f64) ->
         }
     }
     out
+}
+
+/// The parts of `lines` (u, v, depth) an upright section or an elevation along `plane` sees: what
+/// is shown beyond the cut covers the rest.
+pub fn seen_lines(model: &Model, shown: Shown, plane: CutPlane, lines: &[[[f32; 3]; 2]]) -> Vec<Segment> {
+    let map = move |p: [f32; 3]| plane.seen(p.map(f64::from)).map(|v| v as f32);
+    let depth = plane.depth as f32;
+    let scene = scene(model);
+    let mut beyond = Vec::new();
+    for (i, layer) in scene.layers.iter().enumerate().filter(|(i, l)| !l.points && shown.on(*i)) {
+        let corner = |k: u32| layer.positions.get(k as usize * 3..k as usize * 3 + 3).map(|v| map([v[0], v[1], v[2]]));
+        for (_, t) in shown.faces(i, layer).filter(|(_, t)| !(shown.hidden)(i, t[0])) {
+            let (Some(a), Some(b), Some(c)) = (corner(t[0]), corner(t[1]), corner(t[2])) else { continue };
+            if a[2].max(b[2]).max(c[2]) > 0.0 && a[2].min(b[2]).min(c[2]) < depth {
+                beyond.push([a, b, c]);
+            }
+        }
+    }
+    visible(&beyond, lines)
 }
 
 /// The part of a line (u, v, depth) from depth `low` to `high`.

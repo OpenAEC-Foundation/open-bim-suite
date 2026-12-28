@@ -46,11 +46,13 @@ A lower level is made from a higher one where that can be done:
 - The data at a level is the data of the level above, less what that level adds.
 
 Where it cannot be made, it is drawn by hand and kept with the item. An object type names the 2D
-component a floor plan draws it by; the suite has signs of its own for a toilet, a basin, a shower, a
-bath and a sink (`crates/bim-library/src/signs.rs`). A level of detail can have another component
-(*Drawn on a floor plan as*, in the pane of the object): a plan draws the one of the level it shows
-that kind of element at. A simple shape of a detailed object, for the 3D
-view, is not built yet.
+component a floor plan draws it by, and one for its front, its side and its back, which an elevation
+and an upright section draw where they look straight at that side (*Drawn as*, in the pane of the
+object). The suite has signs of its own (`crates/bim-library/src/signs.rs`): on a plan for a toilet, a
+basin, a shower, a bath and a sink, and from the front and the side for the first three. A level of
+detail can have another component: a view draws the one of the level it shows that kind of element
+at. What stands before the object covers its component, and an object that is cut, or seen askew, is
+drawn by its own shape. A simple shape of a detailed object, for the 3D view, is not built yet.
 
 ## Where this comes from
 
@@ -96,5 +98,4 @@ element are its parts and show from 350.
 - A wall of an opened IFC file at 200 is drawn as it is, with the layers the file gives it. A beam, a
   column, a door, a window and an appliance or a piece of furniture are boxes, a round member is a full
   cylinder; the way they lie is read from their faces. A door drawn with its leaf open stays as it is.
-- A drawn view of an object for a section or an elevation: only a floor plan draws a 2D component.
 - How the kernel shows a wall at a level (issue 302, with Quint).

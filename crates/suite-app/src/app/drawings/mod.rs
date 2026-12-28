@@ -20,6 +20,7 @@ pub(crate) mod colour_scheme;
 pub(crate) mod underlays;
 pub mod views_in_3d;
 pub mod element_drawing;
+pub mod faces;
 pub mod core_dimensions;
 pub mod pile_dimensions;
 pub mod assembly_drawing;

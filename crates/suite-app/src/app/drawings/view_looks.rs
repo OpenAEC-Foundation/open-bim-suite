@@ -344,7 +344,8 @@ impl App {
     /// Whether view `path` can draw the elements of a class by a symbol as well as by their
     /// geometry, and which of the two it does by itself; `None` when there is nothing to choose.
     /// A floor plan has the swing of a door and the pane of a window, a structural plan the marks
-    /// of its piles, an object the 2D component of its type; what runs along a line is one line, which a beam on a structural plan is by
+    /// of its piles, an object the 2D component of its type (in a section and an elevation that of
+    /// the side it sees); what runs along a line is one line, which a beam on a structural plan is by
     /// itself at a small scale. Only what is modelled here has these.
     pub fn usually_drawn(&self, path: &str, class: &str) -> Option<Drawn> {
         let is = |kind: Option<bim_core::LinearKind>| kind.is_some_and(|k| k != bim_core::LinearKind::Pile);
@@ -356,6 +357,7 @@ impl App {
         };
         match (class, self.document.plan(path)) {
             (_, Some(plan)) if !plan.kind.structural() && symbolised() => Some(Drawn::Symbol),
+            (_, None) if self.document.section(path).is_some() && self.has_faces(class) => Some(Drawn::Symbol),
             ("IfcPile", Some(plan)) if plan.kind.structural() => Some(if plan.pile_symbols { Drawn::Symbol } else { Drawn::Geometry }),
             _ => self.modeller.model.iter().any(|e| e.class() == class && is(e.linear_kind())).then(|| if self.lined_by_scale(path, class) { Drawn::Symbol } else { Drawn::Geometry }),
         }

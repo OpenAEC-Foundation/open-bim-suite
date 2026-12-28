@@ -294,9 +294,19 @@ impl App {
             }
             CutKind::Plan { .. } => Default::default(),
         };
+        // the objects a section or an elevation draws by a component of their type
+        let faced = match kind {
+            CutKind::Section(plane) if plane.level.is_none() => {
+                let shift = model.origins.get(slot as usize).map_or(glam::DVec3::ZERO, |o| o.shift);
+                let there: std::cell::OnceCell<std::collections::HashSet<u64>> = Default::default();
+                let on = |id: &u64| there.get_or_init(|| model.layers.iter().zip(&layers).filter(|(_, on)| **on).flat_map(|(l, _)| l.elements.iter().map(|e| e.0)).collect()).contains(id);
+                self.faced_objects(path, plane, shift, |source| model.element_with_key(crate::model::ElementKey { model: slot, source }).filter(on))
+            }
+            _ => Vec::new(),
+        };
         // at LOD 200 a beam or an object is the box round it
         let model = self.outlined(model, whole, looks.as_deref(), matches!(kind, CutKind::Plan { .. }));
-        Some(CutJob { axes, members, as_built, model, layers, units, halftone, laid, index: self.explode_index.clone(), kind, scale, standard: crate::hatching::by_kind(&self.library), joints: !spans, solid, dots, one_piece, whole, looks, signs, bars, overhead })
+        Some(CutJob { axes, members, as_built, model, layers, units, halftone, laid, index: self.explode_index.clone(), kind, scale, standard: crate::hatching::by_kind(&self.library), joints: !spans, solid, dots, one_piece, whole, looks, signs, bars, overhead, faced })
     }
 
     /// The drawings of views as the sheet layout takes them (`crate::sheet_layout`): the crop, or

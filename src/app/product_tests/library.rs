@@ -18,3 +18,4 @@ pub mod view_templates;
 pub mod library;
 pub mod whole;
 pub mod explorer_tab_modelled;
+pub mod faces;

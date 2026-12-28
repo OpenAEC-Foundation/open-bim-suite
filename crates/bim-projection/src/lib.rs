@@ -341,6 +341,9 @@ pub struct Shown<'a> {
     pub floors: Option<&'a (dyn Fn(usize, u32) -> bool + Sync)>,
     /// Whether it draws the edges of those floors that are seen: their joints.
     pub joints: bool,
+    /// The triangles, by their layer and first vertex, that cover what lies behind them and whose
+    /// own edges are not drawn: the drawing has a sign in place of them. `None`: none.
+    pub bare: Option<&'a (dyn Fn(usize, u32) -> bool + Sync)>,
 }
 
 /// Hides no triangle.
@@ -351,7 +354,7 @@ fn none_hidden(_: usize, _: u32) -> bool {
 impl<'a> Shown<'a> {
     /// The layers that are on, with no element hidden.
     pub fn layers(layers: &'a [bool]) -> Self {
-        Shown { layers, hidden: &none_hidden, faint: None, pieces: None, inks: None, near: None, floors: None, joints: true }
+        Shown { layers, hidden: &none_hidden, faint: None, pieces: None, inks: None, near: None, floors: None, joints: true, bare: None }
     }
 
     /// Every layer, with no element hidden.
@@ -811,7 +814,7 @@ fn feature_edges_apart(scene: &Scene, shown: Shown, map: impl Fn([f32; 3]) -> [f
     for (i, layer) in scene.layers.iter().enumerate().filter(|(i, l)| !l.points && shown.on(*i)) {
         let p = layer.positions;
         let corner = |k: u32| p.get(k as usize * 3..k as usize * 3 + 3).map(|v| [v[0], v[1], v[2]]);
-        for (_, t) in shown.faces(i, layer).filter(|(_, t)| !(shown.hidden)(i, t[0])) {
+        for (_, t) in shown.faces(i, layer).filter(|(_, t)| !(shown.hidden)(i, t[0]) && !shown.bare.is_some_and(|bare| bare(i, t[0]))) {
             let (Some(c0), Some(c1), Some(c2)) = (corner(t[0]), corner(t[1]), corner(t[2])) else { continue };
             let c = [c0, c1, c2].map(&map);
             let (lo, hi) = (c[0][2].min(c[1][2]).min(c[2][2]), c[0][2].max(c[1][2]).max(c[2][2]));
