@@ -91,6 +91,10 @@ jobs:
       - name: Tests (web/host)
         run: node --test
         working-directory: web/host
+      # The example of a plug-in (docs/architecture/plugins.md)
+      - name: Tests (examples/plugins)
+        run: node --test
+        working-directory: examples/plugins/count
       - name: Web build (wasm32)
         run: |
           cargo check --locked --target wasm32-unknown-unknown --lib --bin open-3d-viewer --bin open-bim-modeller --bin open-bim-validator --bin open-bim-pointcloud

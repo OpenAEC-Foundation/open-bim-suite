@@ -116,14 +116,18 @@ impl Studio {
         Task::none()
     }
 
-    /// The tabs of the ribbon: the product's, and while a sketch is open in the Modeller the
-    /// Sketch tab after them.
+    /// The tabs of the ribbon: the product's, those of the plug-ins that are on, and while a
+    /// sketch is open in the Modeller the Sketch tab after them.
     pub(super) fn ribbon_pages(&self) -> Vec<RibbonPage> {
         let product = self.product();
         let kept = self.prefs.ribbon_order.get(&format!("tabs:{}", product.key())).map_or(&[][..], |o| &o[..]);
         let mut pages = in_order(product.pages().to_vec(), |p| format!("{p:?}"), kept);
         if product == Product::Modeller {
             pages.retain(|p| *p != RibbonPage::Mep || self.discipline_on(Discipline::Mep));
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        pages.extend(self.plugin_pages());
+        if product == Product::Modeller {
             // (a free body is drawn on its own tab, which has the tools and Finish)
             if self.app.modeller.sketch.as_ref().is_some_and(|s| !s.body) {
                 pages.push(RibbonPage::Sketch);
@@ -237,6 +241,10 @@ impl Studio {
         self.app.modeller.angles = self.prefs.angles;
         self.app.mouse_buttons = self.prefs.mouse_buttons;
         self.app.key_navigation = self.prefs.key_navigation;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.plugins = super::plugins::Plugins::read(&dir, self.l());
+        }
         self.prefs_path = Some(prefs);
         #[cfg(not(target_arch = "wasm32"))]
         self.read_agents();

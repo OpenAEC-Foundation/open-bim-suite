@@ -19,6 +19,8 @@ pub mod patterns;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod mcp;
 #[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod pass;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod ui_control;
 
 use crate::app::ext::*;
@@ -239,6 +241,8 @@ fn listen(tx: iced::futures::channel::mpsc::UnboundedSender<RemoteCall>) -> std:
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
     let announcement = Announcement { port: listener.local_addr()?.port(), token: new_token(), pid: std::process::id() };
     remote_link::announce(&announcement)?;
+    #[cfg(not(target_arch = "wasm32"))]
+    pass::listens(announcement.port);
     LISTENING.store(true, Ordering::Relaxed);
     let _ = tx.unbounded_send(RemoteCall::new(LINK_CHANGED, Value::Null).0);
     let token = announcement.token;
@@ -273,6 +277,8 @@ fn serve_client(read: TcpStream, stream: TcpStream, tx: &iced::futures::channel:
         let (answer, close) = match line.map(|line| serde_json::from_str::<Value>(&line)) {
             Err(why) => (Err(why), true),
             Ok(Err(e)) => (Err(format!("bad request: {e}")), false),
+            #[cfg(not(target_arch = "wasm32"))]
+            Ok(Ok(req)) if req["token"].as_str().is_some_and(pass::lets_in) => (pass::carry(&req, tx), false),
             Ok(Ok(req)) if req["token"].as_str() != Some(token) => (Err("wrong token".to_string()), true),
             Ok(Ok(mut req)) => {
                 let cmd = req["cmd"].as_str().unwrap_or("").to_string();

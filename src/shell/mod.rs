@@ -10,6 +10,8 @@ mod commands;
 mod design_studio;
 mod feedback;
 mod keymap;
+#[cfg(not(target_arch = "wasm32"))]
+mod plugins;
 mod prefs;
 mod products;
 mod projects;
@@ -178,6 +180,9 @@ pub enum SettingsPage {
     /// Whether an AI agent may use the app, and which folders.
     #[cfg(not(target_arch = "wasm32"))]
     Agents,
+    /// The plug-ins: installed, switched on and off, removed.
+    #[cfg(not(target_arch = "wasm32"))]
+    Plugins,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -221,6 +226,8 @@ pub enum Msg {
     SettingsPage(SettingsPage),
     #[cfg(not(target_arch = "wasm32"))]
     Agents(agents::AgentsMsg),
+    #[cfg(not(target_arch = "wasm32"))]
+    Plugins(plugins::PluginsMsg),
     Shortcuts(ShortcutsMsg),
     Theme(ThemeId),
     Workspace(WorkspaceSetting),
@@ -359,6 +366,12 @@ pub struct Studio {
     /// The sentence that connects an assistant, as the settings show it.
     #[cfg(not(target_arch = "wasm32"))]
     agents_sentence: String,
+    #[cfg(not(target_arch = "wasm32"))]
+    plugins: plugins::Plugins,
+    /// What is handled now was pressed by an assistant or another program, not by the person at
+    /// the window.
+    #[cfg(not(target_arch = "wasm32"))]
+    pressed_from_outside: bool,
     update: Option<Available>,
     maximized: bool,
     last_title_press: Option<Instant>,
@@ -499,6 +512,10 @@ impl Studio {
             agents: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             agents_sentence: String::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            plugins: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            pressed_from_outside: false,
             update: None,
             maximized: false,
             last_title_press: None,

@@ -9,7 +9,8 @@ From the top of the window down to the data:
 1. `src/platform/`: what differs per host. `desktop.rs`, `web.rs`, `host.rs`, `gpu.rs`, `bench.rs`,
    `managed.rs` and the window helpers.
 2. `src/shell/`: the title bar, product switch, project tabs, Bestand, settings and the ribbon
-   data, one file per concern.
+   data, one file per concern. `plugins.rs` and `plugins/` are the programs of others on the ribbon
+   ([plugins.md](plugins.md)).
 3. `src/app/`: the application. `app.rs` is a short parent; the state, messages, tasks, project,
    update and selecting code live in the files beside it, and `view/` draws the window.
    - `common/`: panels every product shows (layers, views, schedules, grids, IFC tab, structural).

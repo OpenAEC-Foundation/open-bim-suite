@@ -22,7 +22,7 @@ impl Studio {
             return container(view).width(Length::Fill).height(Length::Fill).style(move |_| container::Style { background: Some(c.workspace.into()), ..Default::default() }).into();
         }
         // the ribbon's tabs are the product's
-        let tabs: Vec<&str> = self.ribbon_pages().iter().map(|p| p.label(l)).collect();
+        let tabs: Vec<&str> = self.ribbon_pages().iter().map(|p| self.ribbon_label(*p)).collect();
         let (status_line, status_full) = self.status_line();
         let mut left = vec![status_line];
         let selected = self.app.sel.len() + self.app.structural.selected.len();
@@ -350,6 +350,15 @@ impl Studio {
         self.ribbon_groups_of(self.ribbon_page())
     }
 
+    /// What a ribbon tab is called.
+    fn ribbon_label(&self, page: RibbonPage) -> &'static str {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let RibbonPage::Plugin(id) = page {
+            return self.plugin_label(id);
+        }
+        page.label(self.l())
+    }
+
     /// The groups of a ribbon tab: the tools of the extension it belongs to.
     pub(super) fn ribbon_groups_of(&self, page: RibbonPage) -> Vec<(&'static str, Vec<RibbonPart>)> {
         let l = self.l();
@@ -598,6 +607,10 @@ impl Studio {
                 (l.text("Modellen", "Models"), vec![large("file.open"), smalls(&["file.open-folder", "file.add", "file.save-as"])]),
                 (l.text("Regelset", "Rule set"), vec![smalls(&["collaborate.rules-open", "collaborate.rules-save"])]),
             ],
+            #[cfg(not(target_arch = "wasm32"))]
+            RibbonPage::Plugin(id) => self.plugin_groups(id),
+            #[cfg(target_arch = "wasm32")]
+            RibbonPage::Plugin(_) => Vec::new(),
             // the project's BCF issues: what comes in, what goes out and the issues themselves
             RibbonPage::Bcf => vec![
                 (l.text("Issues", "Issues"), vec![large("bcf.issue"), smalls(&["bcf.open", "bcf.save", "bcf.save-selection"])]),
@@ -1233,7 +1246,9 @@ impl Studio {
                 let tab = |page, label| w::button(look, label, if self.settings_page == page { K::Secondary } else { K::Quiet }, D::Compact, None, Some(Msg::SettingsPage(page)));
                 let tabs = row![tab(SettingsPage::General, l.text("Algemeen", "General")), tab(SettingsPage::Ribbon, l.text("Lint", "Ribbon")), tab(SettingsPage::Shortcuts, l.text("Sneltoetsen", "Shortcuts")), tab(SettingsPage::Extensions, l.text("Extensies", "Extensions"))].spacing(4);
                 #[cfg(not(target_arch = "wasm32"))]
-                let tabs = tabs.push(tab(SettingsPage::Agents, l.text("Verbinden met AI", "Connect with AI")));
+                let tabs = tabs.push(tab(SettingsPage::Agents, l.text("Verbinden met AI", "Connect with AI"))).push(tab(SettingsPage::Plugins, "Plug-ins"));
+                // (in a language of long words they take a second line)
+                let tabs = tabs.wrap();
                 let scale = Scale::ALL.into_iter().find(|s| (s.0 - self.prefs.scale()).abs() < 0.01);
                 let themes = options(&THEMES, l, self.prefs.theme());
                 let workspaces = options(&WORKSPACES, l, self.prefs.workspace());
@@ -1355,6 +1370,8 @@ impl Studio {
                     SettingsPage::Shortcuts => self.shortcuts_page(look),
                     #[cfg(not(target_arch = "wasm32"))]
                     SettingsPage::Agents => settings_scrolled(self.agents_page(look)),
+                    #[cfg(not(target_arch = "wasm32"))]
+                    SettingsPage::Plugins => settings_scrolled(self.plugins_page(look)),
                 };
                 w::dialog(
                     look,
