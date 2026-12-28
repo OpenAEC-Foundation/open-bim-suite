@@ -24,6 +24,16 @@ api export_sheets '{"action": "export", "format": "pdf", "path": "plans.pdf"}'
 api app.screenshot '{"save_to": "view.png"}'
 api file.save '{"path": "house.ifcx"}'
 [[ "$(curl -sf -H "Authorization: Bearer $key" "$url/files/plans.pdf" | head -c 4)" == %PDF ]]
+# the work folder by path: a file in, in a folder of its own, out again and away
+file="$url/v1/files/models/a%20b.txt"
+auth="Authorization: Bearer $key"
+curl -sf -H "$auth" -X PUT --data-binary "a model" "$file" > /dev/null
+[[ "$(curl -sf -H "$auth" "$file")" == "a model" ]]
+[[ "$(curl -s -o /dev/null -w '%{http_code}' -H "$auth" -X DELETE "$url/v1/files/models")" == 409 ]]
+curl -sf -H "$auth" -X DELETE "$file" > /dev/null
+[[ "$(curl -s -o /dev/null -w '%{http_code}' -H "$auth" "$file")" == 404 ]]
+[[ "$(curl -s -o /dev/null -w '%{http_code}' -H "$auth" --path-as-is "$url/v1/files/../etc/passwd")" == 403 ]]
+[[ "$(curl -s -o /dev/null -w '%{http_code}' "$url/v1/files")" == 401 ]]
 # not to be run as root, and an input that is not complete is no fault of the program
 [[ "$(docker inspect -f '{{.Config.User}}' "$id")" == 10001 ]]
 [[ "$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $key" "$url/v1/tools/model.add" -d '{}')" == 422 ]]
