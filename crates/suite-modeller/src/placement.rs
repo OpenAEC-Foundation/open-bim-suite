@@ -289,6 +289,7 @@ pub fn appliance_label(role: bim_core::PointRole, l: Language) -> &'static str {
     use bim_core::PointRole as R;
     match role {
         R::Object => l.text("Object", "Object"),
+        R::Railing => l.text("Leuning", "Railing"),
         R::Radiator => l.text("Radiator", "Radiator"),
         R::Boiler => l.text("Ketel", "Boiler"),
         R::Pump => l.text("Pomp", "Pump"),
@@ -330,6 +331,7 @@ pub(crate) fn takes_object(role: bim_core::PointRole, t: &bim_library::object::O
     let of = match role {
         R::Object => return !matches!(t.group, G::Door | G::Window | G::Stair),
         R::CastIn => return false,
+        R::Railing => Some(G::Railing),
         R::Radiator => Some(G::HeatEmitter),
         R::Boiler | R::HeatPump => Some(G::HeatSource),
         R::FloorDrain => Some(G::Drain),

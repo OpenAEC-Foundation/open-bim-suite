@@ -3,6 +3,11 @@ use super::*;
 /// Where a view keeps the frame of its crop while it shows all there is, in its presentation.
 const CROP_KEPT: &str = "cropKept";
 
+/// Whether a view can be cropped to this: at least 10 cm each way.
+fn wide_enough((lo, hi): &([f64; 2], [f64; 2])) -> bool {
+    lo.iter().chain(hi).all(|v| v.is_finite()) && hi[0] - lo[0] >= 0.1 && hi[1] - lo[1] >= 0.1
+}
+
 impl Document {
     /// The floor plans, in the order they were made.
     pub fn plans(&self) -> &[PlanView] {
@@ -808,7 +813,7 @@ impl Document {
         let kept = &self.view_presentation(path)[CROP_KEPT];
         let corner = |i: usize| Some([kept[i][0].as_f64()?, kept[i][1].as_f64()?]);
         let (lo, hi) = (corner(0)?, corner(1)?);
-        (lo.iter().chain(&hi).all(|v| v.is_finite()) && hi[0] - lo[0] >= 0.1 && hi[1] - lo[1] >= 0.1).then_some((lo, hi))
+        Some((lo, hi)).filter(wide_enough)
     }
 
     fn keep_crop(&mut self, path: &str, kept: Option<([f64; 2], [f64; 2])>) -> bool {
@@ -836,7 +841,10 @@ impl Document {
                 }
                 set
             }
-            (false, Some(crop)) => self.set_crop(path, None) && (self.keep_crop(path, Some(crop)) || true),
+            (false, Some(crop)) => {
+                self.keep_crop(path, Some(crop));
+                self.set_crop(path, None)
+            }
             _ => false,
         }
     }
@@ -844,24 +852,25 @@ impl Document {
     /// Sets the frame of the crop of view `path`: its crop, or the frame it keeps while it
     /// shows all there is.
     pub fn set_crop_region(&mut self, path: &str, region: ([f64; 2], [f64; 2])) -> bool {
-        let (lo, hi) = region;
-        if !(lo.iter().chain(&hi).all(|v| v.is_finite()) && hi[0] - lo[0] >= 0.1 && hi[1] - lo[1] >= 0.1) {
-            return false;
-        }
         match self.view_marks(path) {
             Some((_, Some(_))) => self.set_crop(path, Some(region)),
-            Some((_, None)) => self.keep_crop(path, Some(region)),
-            None => false,
+            Some((_, None)) if wide_enough(&region) => {
+                let was = self.crop_region(path);
+                let changed = self.keep_crop(path, Some(region));
+                if let Some(was) = was.filter(|was| *was != region) {
+                    self.frames_follow(path, was, region);
+                }
+                changed
+            }
+            _ => false,
         }
     }
 
     /// Crops a floor plan to a rectangle in plan (lower left, upper right; at least 10 cm each
     /// way), or shows all of it again (`None`).
     pub fn set_crop(&mut self, plan: &str, crop: Option<([f64; 2], [f64; 2])>) -> bool {
-        if let Some((lo, hi)) = crop {
-            if !(lo.iter().chain(&hi).all(|v| v.is_finite()) && hi[0] - lo[0] >= 0.1 && hi[1] - lo[1] >= 0.1) {
-                return false;
-            }
+        if crop.is_some_and(|crop| !wide_enough(&crop)) {
+            return false;
         }
         let Some((_, own)) = self.marks_mut(plan) else { return false };
         let was = std::mem::replace(own, crop);

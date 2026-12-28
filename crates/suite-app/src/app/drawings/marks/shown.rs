@@ -413,6 +413,7 @@ impl App {
                             ShapeKind::Circle => DrawKind::Circle,
                             ShapeKind::Arc => DrawKind::Arc,
                             ShapeKind::Ellipse => DrawKind::Ellipse,
+                            ShapeKind::Spline if self.document.spline_at(view, k).is_some_and(|(_, s)| s.control) => DrawKind::SplineControl,
                             ShapeKind::Spline => DrawKind::Spline,
                             ShapeKind::Region => DrawKind::Region,
                             ShapeKind::Mask => DrawKind::Mask,
@@ -424,6 +425,9 @@ impl App {
                                 rows = rows.push(text(format!("{}  {:.2} mm",l.text("Straal","Radius"),c.radius*1000.)).size(12));
                                 rows = rows.push(text(format!("{}  {:.2}, {:.2} mm",l.text("Middelpunt","Center"),c.center[0]*1000.,c.center[1]*1000.)).size(12));
                             }
+                        }
+                        if kind == ShapeKind::Spline {
+                            rows = rows.push(hint(l.text("Sleep een greep om een punt te verzetten. Dubbelklik op de kromme: een punt erbij. Dubbelklik op een greep: dat punt weg.", "Drag a grip to move a point. Double click on the curve: a point more. Double click on a grip: that point goes.")));
                         }
                         rows = rows.push(tool(l.text("Vorm verwijderen", "Remove shape"), false, Message::RemoveMark));
                     }

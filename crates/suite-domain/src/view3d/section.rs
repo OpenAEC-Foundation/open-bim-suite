@@ -181,6 +181,24 @@ impl SectionBox {
         self.pivot + Vec3::new(c * d.x + s * d.y, -s * d.x + c * d.y, d.z)
     }
 
+    /// The part of the ray `origin + t·dir` (world) that lies in the box: from and to which t.
+    pub fn along(&self, origin: Vec3, dir: Vec3) -> Option<(f32, f32)> {
+        let from = self.to_local(origin);
+        let way = self.to_local(origin + dir) - from;
+        let (mut start, mut end) = (f32::NEG_INFINITY, f32::INFINITY);
+        for i in 0..3 {
+            if way[i].abs() < 1e-12 {
+                if from[i] < self.min[i] || from[i] > self.max[i] {
+                    return None;
+                }
+                continue;
+            }
+            let (a, b) = ((self.min[i] - from[i]) / way[i], (self.max[i] - from[i]) / way[i]);
+            (start, end) = (start.max(a.min(b)), end.min(a.max(b)));
+        }
+        (start <= end).then_some((start, end))
+    }
+
     pub fn contains(&self, world: Vec3) -> bool {
         let p = self.to_local(world);
         let eps = (self.max - self.min).max_element() * 1e-6;
@@ -560,6 +578,16 @@ impl SectionPlane {
     pub fn flip(&mut self) {
         self.normal = -self.normal;
         self.offset = -self.offset;
+    }
+
+    /// The part of the ray `origin + t·dir` (world) this plane leaves: from and to which t.
+    pub fn along(&self, origin: Vec3, dir: Vec3) -> Option<(f32, f32)> {
+        let (away, way) = (self.offset - self.normal.dot(origin), self.normal.dot(dir));
+        if way.abs() < 1e-12 {
+            return (away >= 0.0).then_some((f32::NEG_INFINITY, f32::INFINITY));
+        }
+        let at = away / way;
+        Some(if way > 0.0 { (f32::NEG_INFINITY, at) } else { (at, f32::INFINITY) })
     }
 
     pub fn cuts(&self, world: Vec3) -> bool {

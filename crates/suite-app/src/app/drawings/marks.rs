@@ -197,6 +197,9 @@ pub enum DrawKind {
     Ellipse,
     /// A smooth curve through every click, until it is ended or closed.
     Spline,
+    /// A smooth curve drawn towards the points clicked: it starts in the first and ends in the
+    /// last, and the others pull it without lying on it.
+    SplineControl,
     /// A closed outline through every click, filled in.
     Region,
     /// A closed outline through every click that hides what the view draws within it.
@@ -206,7 +209,7 @@ pub enum DrawKind {
 }
 
 impl DrawKind {
-    pub const ALL: [DrawKind; 12] = [DrawKind::Line, DrawKind::Polyline, DrawKind::Rectangle, DrawKind::RectangleOnSide, DrawKind::Circle, DrawKind::CircleAcross, DrawKind::CircleThrough, DrawKind::Arc, DrawKind::Ellipse, DrawKind::Spline, DrawKind::Region, DrawKind::Mask];
+    pub const ALL: [DrawKind; 13] = [DrawKind::Line, DrawKind::Polyline, DrawKind::Rectangle, DrawKind::RectangleOnSide, DrawKind::Circle, DrawKind::CircleAcross, DrawKind::CircleThrough, DrawKind::Arc, DrawKind::Ellipse, DrawKind::Spline, DrawKind::SplineControl, DrawKind::Region, DrawKind::Mask];
 
     /// The tools of the signs, in the order of their group.
     pub fn signs() -> impl Iterator<Item = DrawKind> {
@@ -233,6 +236,7 @@ impl DrawKind {
             DrawKind::Arc => l.text("Boog", "Arc"),
             DrawKind::Ellipse => l.text("Ellips", "Ellipse"),
             DrawKind::Spline => l.text("Spline", "Spline"),
+            DrawKind::SplineControl => l.text("Stuurpuntspline", "Control spline"),
             DrawKind::Region => l.text("Gevuld gebied", "Filled region"),
             DrawKind::Mask => l.text("Maskering", "Masking region"),
             DrawKind::Sign(sign) => super::sign_tools::label(sign, l),
@@ -252,6 +256,7 @@ impl DrawKind {
             DrawKind::Arc => "draw.arc",
             DrawKind::Ellipse => "draw.ellipse",
             DrawKind::Spline => "draw.spline",
+            DrawKind::SplineControl => "draw.spline-control",
             DrawKind::Region => "draw.region",
             DrawKind::Mask => "draw.mask",
             DrawKind::Sign(sign) => super::sign_tools::command(sign),
@@ -269,7 +274,7 @@ impl DrawKind {
             DrawKind::Ellipse => "draw.ellipse",
             // an outline, as the polyline and the rectangle are
             DrawKind::Region => "draw.polyline",
-            DrawKind::Spline => "sketch.spline",
+            DrawKind::Spline | DrawKind::SplineControl => "sketch.spline",
             DrawKind::Mask => "draw.rectangle",
             DrawKind::Sign(sign) => super::sign_tools::icon(sign),
         }
@@ -294,6 +299,10 @@ impl DrawKind {
                 "Klik de punten waar de kromme door loopt. Enter of een klik op het laatste punt beëindigt hem, een klik op het eerste punt sluit hem.",
                 "Click the points the curve runs through. Enter or a click on the last point ends it, a click on the first point closes it.",
             ),
+            DrawKind::SplineControl => l.text(
+                "Klik de stuurpunten: de kromme begint in het eerste, eindigt in het laatste en wordt naar de andere getrokken. Enter of een klik op het laatste punt beëindigt hem.",
+                "Click the control points: the curve starts in the first, ends in the last and is pulled towards the others. Enter or a click on the last point ends it.",
+            ),
             DrawKind::Region => l.text(
                 "Klik de hoeken van het gebied. Enter of een klik op het eerste punt sluit het; het wordt gevuld.",
                 "Click the corners of the region. Enter or a click on the first point closes it; it is filled in.",
@@ -311,7 +320,7 @@ impl DrawKind {
         match self {
             DrawKind::Line | DrawKind::Rectangle | DrawKind::Circle | DrawKind::CircleAcross => Some(2),
             DrawKind::Arc | DrawKind::Ellipse | DrawKind::RectangleOnSide | DrawKind::CircleThrough => Some(3),
-            DrawKind::Polyline | DrawKind::Spline | DrawKind::Region | DrawKind::Mask => None,
+            DrawKind::Polyline | DrawKind::Spline | DrawKind::SplineControl | DrawKind::Region | DrawKind::Mask => None,
             DrawKind::Sign(sign) => crate::signs::place::clicks(&sign.template()),
         }
     }
@@ -326,7 +335,7 @@ impl DrawKind {
             DrawKind::Circle | DrawKind::CircleAcross | DrawKind::CircleThrough => Some(ShapeKind::Circle),
             DrawKind::Arc => Some(ShapeKind::Arc),
             DrawKind::Ellipse => Some(ShapeKind::Ellipse),
-            DrawKind::Spline => Some(ShapeKind::Spline),
+            DrawKind::Spline | DrawKind::SplineControl => Some(ShapeKind::Spline),
             DrawKind::Region => Some(ShapeKind::Region),
             DrawKind::Mask => Some(ShapeKind::Mask),
         }
@@ -339,6 +348,7 @@ impl DrawKind {
         match (self, points) {
             (_, [] | [_]) => Vec::new(),
             (DrawKind::Polyline | DrawKind::Region | DrawKind::Mask | DrawKind::Sign(_), points) => chain(points),
+            (DrawKind::SplineControl, points) => chain(&bim_core::curve::towards(&points.iter().map(|q| glam::DVec2::from(*q)).collect::<Vec<_>>()).into_iter().map(|q| q.to_array()).collect::<Vec<_>>()),
             (DrawKind::Spline, points) => {
                 // (clicked on its first point again: it runs on there as smooth)
                 let closed = points.len() > 3 && points[0] == points[points.len() - 1];
@@ -416,7 +426,7 @@ impl DrawKind {
     /// the line between them).
     pub fn lines(self, a: [f64; 2], b: [f64; 2]) -> Vec<[[f64; 2]; 2]> {
         match self {
-            DrawKind::Line | DrawKind::Polyline | DrawKind::RectangleOnSide | DrawKind::CircleThrough | DrawKind::Arc | DrawKind::Ellipse | DrawKind::Spline | DrawKind::Region | DrawKind::Mask | DrawKind::Sign(_) => vec![[a, b]],
+            DrawKind::Line | DrawKind::Polyline | DrawKind::RectangleOnSide | DrawKind::CircleThrough | DrawKind::Arc | DrawKind::Ellipse | DrawKind::Spline | DrawKind::SplineControl | DrawKind::Region | DrawKind::Mask | DrawKind::Sign(_) => vec![[a, b]],
             DrawKind::CircleAcross => DrawKind::Circle.lines([(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0], b),
             DrawKind::Rectangle => {
                 let corners = [a, [b[0], a[1]], b, [a[0], b[1]]];
@@ -712,6 +722,11 @@ pub struct MarksState {
     /// An end of the grid lines picked being dragged on a view with a look of its own: the line
     /// taken, its low end (0) or its high one (1), and how far along the lines that end went.
     pub run_drag: Option<(String, usize, f64)>,
+    /// A point of the spline picked is being dragged: which one, and where it is now.
+    pub spline_drag: Option<(usize, [f64; 2])>,
+    /// The grip of the spline picked that was pressed last, and when: pressed again soon after,
+    /// its point is taken out.
+    pub spline_pressed: Option<(usize, std::time::Instant)>,
     /// What is picked on the drawing being dragged, or a point of it.
     pub mark_drag: Option<super::sign_marks::MarkDrag>,
     /// Where a click last picked a mark, the marks lying there, and which of them Tab went on to.

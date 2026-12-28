@@ -78,7 +78,7 @@ pub struct PointDef {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub mirrored: bool,
     /// What it is: an object, or a terminal or an appliance of the installations.
-    #[serde(default, skip_serializing_if = "PointRole::is_object")]
+    #[serde(default, skip_serializing_if = "PointRole::is_usual")]
     pub role: PointRole,
 }
 
@@ -118,6 +118,8 @@ pub enum PointRole {
     FloorDrain,
     /// A switch of the light on a wall.
     Switch,
+    /// A stretch of a railing.
+    Railing,
     /// Something cast into a concrete element: see [`crate::cast_in`]. Its [`Element::cast_in`]
     /// says which and where; its class is that of the kind.
     CastIn,
@@ -148,8 +150,14 @@ impl PointRole {
         PointRole::Switch,
     ];
 
-    pub fn is_object(&self) -> bool {
+    /// The role a file leaves out.
+    fn is_usual(&self) -> bool {
         *self == PointRole::Object
+    }
+
+    /// Whether it is an object of the building, and not of its installations.
+    pub fn is_object(&self) -> bool {
+        matches!(self, PointRole::Object | PointRole::Railing)
     }
 
     /// Its IFC class (IFC4.3 names).
@@ -176,6 +184,7 @@ impl PointRole {
             PointRole::HeatPump => "IfcEnergyConversionDevice",
             PointRole::FloorDrain => "IfcWasteTerminal",
             PointRole::Switch => "IfcSwitchingDevice",
+            PointRole::Railing => "IfcRailing",
             PointRole::CastIn => "IfcDiscreteAccessory",
         }
     }
@@ -186,6 +195,7 @@ impl PointRole {
             PointRole::FireDamper => Some("FIREDAMPER"),
             PointRole::FloorDrain => Some("FLOORWASTE"),
             PointRole::Switch => Some("TOGGLESWITCH"),
+            PointRole::Railing => Some("BALUSTRADE"),
             _ => None,
         }
     }
@@ -215,6 +225,7 @@ impl PointRole {
             // (its grating is level with the floor)
             PointRole::FloorDrain => (DVec3::new(0.15, 0.15, 0.1), -0.1),
             PointRole::Switch => (DVec3::new(0.08, 0.04, 0.08), 1.05),
+            PointRole::Railing => (DVec3::new(2.0, 0.05, 1.0), 0.0),
             PointRole::CastIn => (DVec3::new(0.15, 0.15, 0.01), 0.0),
         }
     }

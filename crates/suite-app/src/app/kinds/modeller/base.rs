@@ -857,4 +857,6 @@ pub enum PathKind {
 pub struct PathTool {
     pub kind: PathKind,
     pub points: Vec<glam::DVec3>,
+    /// The wall a profile or a groove would come on, and its side: +1 left of the way it runs.
+    pub aim: Option<(bim_core::ElementId, f64)>,
 }

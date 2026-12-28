@@ -84,7 +84,7 @@ impl PointRole {
         const DOWN: [f64; 3] = [0.0, 0.0, -1.0];
         const UP: [f64; 3] = [0.0, 0.0, 1.0];
         match self {
-            PointRole::Object | PointRole::CastIn => &[],
+            PointRole::Object | PointRole::Railing | PointRole::CastIn => &[],
             // a cable comes to an outlet from the wall behind it (power or data: as the outlet
             // is of), to a light from above
             PointRole::Outlet => &[([0.0, 0.5, 0.5], BACK, CableTray, None)],
