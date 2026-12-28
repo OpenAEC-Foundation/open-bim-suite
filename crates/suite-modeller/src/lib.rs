@@ -363,6 +363,10 @@ pub impl App {
                 self.level_added(&path);
             }
         }
+        if self.zero_cube_new {
+            self.zero_cube();
+            self.select_modelled_all(&[]);
+        }
         // the empty project with its first level is where its history starts
         self.settle_modelled();
         self.grid = true;

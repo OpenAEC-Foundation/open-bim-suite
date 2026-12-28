@@ -662,6 +662,20 @@ fn a_cube_stands_with_its_corner_on_the_zero_point_and_goes_along_in_the_ifc() {
 }
 
 #[test]
+fn a_new_model_starts_with_the_cube_when_that_is_chosen() {
+    let mut app = App::default();
+    let _ = app.update(Message::NewModel("Level 0"));
+    assert_eq!(app.modeller.model.iter().count(), 0);
+    let _ = app.update(Message::ToggleZeroCubeNew);
+    let _ = app.update(Message::NewModel("Level 0"));
+    assert_eq!(app.modeller.model.iter().count(), 1);
+    assert!(app.selected_modelled().is_empty(), "nothing is selected in a new model");
+    // it is part of the model as it starts: there is no step to take back, and nothing to save
+    let _ = app.update(Message::Undo);
+    assert_eq!(app.modeller.model.iter().count(), 1);
+}
+
+#[test]
 fn the_lock_button_locks_all_picked_unless_all_are_locked_and_is_a_step_to_take_back() {
     let mut app = three_grid_lines();
     // nothing picked: nothing to lock

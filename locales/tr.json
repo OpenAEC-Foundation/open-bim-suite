@@ -4249,6 +4249,7 @@
     "These lines do not meet.": "Bu çizgiler birleşmiyor.",
     "Makes one line or polyline of the picked lines that meet.": "Birleşen seçili çizgileri tek çizgi veya çoklu çizgi yapar.",
     "Draw a box over the ends that go along · Esc: stop": "Birlikte gidecek uçların üzerine bir kutu çizin · Esc: durdur",
-    "Click a line near the end that gets longer; a distance with a minus makes it shorter · Esc: stop": "Uzayacak uca yakın bir çizgiye tıklayın; eksi bir ölçü onu kısaltır · Esc: durdur"
+    "Click a line near the end that gets longer; a distance with a minus makes it shorter · Esc: stop": "Uzayacak uca yakın bir çizgiye tıklayın; eksi bir ölçü onu kısaltır · Esc: durdur",
+    "New model with a cube of 1 m on the zero point": "Sıfır noktasında 1 m'lik küple yeni model"
   }
 }

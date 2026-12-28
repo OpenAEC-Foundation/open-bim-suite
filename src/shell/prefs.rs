@@ -253,6 +253,8 @@ pub(super) struct Prefs {
     pub(super) sun: suite_domain::view3d::sun::Sun,
     /// A parallel view cuts the model at the eye when zoomed in.
     pub(super) front_cut: bool,
+    /// A new model starts with a cube of 1 m on its zero point.
+    pub(super) zero_cube: bool,
     /// What a drag with each mouse button does in the viewport.
     pub(super) mouse_buttons: MouseButtons,
     /// What W, A, S and D do in the 3D view.
@@ -288,6 +290,7 @@ impl Default for Prefs {
             ambient: false,
             sun: Default::default(),
             front_cut: false,
+            zero_cube: false,
             mouse_buttons: MouseButtons::default(),
             key_navigation: KeyNavigation::default(),
         }

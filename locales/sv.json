@@ -4249,6 +4249,7 @@
     "These lines do not meet.": "De här linjerna möts inte.",
     "Makes one line or polyline of the picked lines that meet.": "Gör en linje eller polylinje av de valda linjer som möts.",
     "Draw a box over the ends that go along · Esc: stop": "Dra en ruta över ändarna som följer med · Esc: sluta",
-    "Click a line near the end that gets longer; a distance with a minus makes it shorter · Esc: stop": "Klicka på en linje nära änden som blir längre; ett mått med minus gör den kortare · Esc: sluta"
+    "Click a line near the end that gets longer; a distance with a minus makes it shorter · Esc: stop": "Klicka på en linje nära änden som blir längre; ett mått med minus gör den kortare · Esc: sluta",
+    "New model with a cube of 1 m on the zero point": "Ny modell med en kub på 1 m i nollpunkten"
   }
 }

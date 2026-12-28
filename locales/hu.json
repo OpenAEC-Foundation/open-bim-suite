@@ -4249,6 +4249,7 @@
     "These lines do not meet.": "Ezek a vonalak nem érnek össze.",
     "Makes one line or polyline of the picked lines that meet.": "A kijelölt, egymáshoz érő vonalakból egy vonalat vagy vonalláncot készít.",
     "Draw a box over the ends that go along · Esc: stop": "Rajzoljon keretet a mozgó végek köré · Esc: leállítás",
-    "Click a line near the end that gets longer; a distance with a minus makes it shorter · Esc: stop": "Kattintson egy vonalra a meghosszabbítandó vége közelében; negatív méret rövidíti · Esc: leállítás"
+    "Click a line near the end that gets longer; a distance with a minus makes it shorter · Esc: stop": "Kattintson egy vonalra a meghosszabbítandó vége közelében; negatív méret rövidíti · Esc: leállítás",
+    "New model with a cube of 1 m on the zero point": "Új modell 1 m-es kockával a nullponton"
   }
 }

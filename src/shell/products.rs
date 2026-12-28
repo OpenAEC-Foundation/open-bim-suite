@@ -228,6 +228,7 @@ impl Studio {
         let prefs = dir.join("preferences.json");
         self.prefs = Prefs::load(&prefs);
         self.apply_extensions();
+        self.app.zero_cube_new = self.prefs.zero_cube;
         (self.app.grid_heads_hidden, self.app.grid_dims, self.app.levels_3d, self.app.ambient) = (self.prefs.grid_heads_hidden, self.prefs.grid_dims, self.prefs.levels_3d, self.prefs.ambient);
         self.app.front_cut = self.prefs.front_cut;
         self.app.sun = self.prefs.sun;

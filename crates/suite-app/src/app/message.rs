@@ -462,6 +462,8 @@ pub enum Message {
     /// The frame of the view's crop stands in its tab, or not.
     ToggleCropShown,
     ToggleLevels3d,
+    /// New models start with a cube on the zero point, or without.
+    ToggleZeroCubeNew,
     /// The drawings show with thin lines, or with the widths they have on paper.
     ToggleThinLines,
     /// The gizmo of a selection, or a part of it, shows or not.

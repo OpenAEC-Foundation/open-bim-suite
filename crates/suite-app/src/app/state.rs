@@ -340,6 +340,8 @@ pub struct App {
     /// The crop a view had when cropping it was switched off: switched on again it has it back.
     pub crop_kept: std::collections::HashMap<String, ([f64; 2], [f64; 2])>,
     pub levels_3d: bool,
+    /// A new model starts with a cube of 1 m with its corner on its zero point.
+    pub zero_cube_new: bool,
     /// Which parts of the gizmo of a selection show.
     pub gizmo_parts: crate::app::kinds::modeller::gizmo::GizmoParts,
     /// A parallel view cuts the model at the eye when zoomed in (`Camera::cut_at_eye`).
@@ -746,6 +748,7 @@ impl Default for App {
             crop_shown: false,
             crop_kept: std::collections::HashMap::new(),
             levels_3d: false,
+            zero_cube_new: false,
             gizmo_parts: Default::default(),
             front_cut: false,
             heads_seen: (None, Vec::new()),
@@ -890,6 +893,7 @@ impl App {
         app.measure.units = self.measure.units.clone();
         // how the 3D view draws is set for the app, not for a project
         (app.ambient, app.grid_heads_hidden, app.grid_dims, app.levels_3d) = (self.ambient, self.grid_heads_hidden, self.grid_dims, self.levels_3d);
+        app.zero_cube_new = self.zero_cube_new;
         app.gizmo_parts = self.gizmo_parts;
         app.sun = self.sun;
         app.front_cut = self.front_cut;

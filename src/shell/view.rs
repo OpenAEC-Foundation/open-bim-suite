@@ -1278,6 +1278,7 @@ impl Studio {
                         w::checkbox(look, l.text("Stramienbollen achter het model verbergen", "Hide grid heads behind the model"), self.app.grid_heads_hidden, Some(|_| Msg::App(Message::ToggleGridHeadsHidden))),
                         w::checkbox(look, l.text("Maten tussen de stramienen tonen", "Show the dimensions between grid lines"), self.app.grid_dims, Some(|_| Msg::App(Message::ToggleGridDims))),
                         w::checkbox(look, l.text("Peilen met peilmaten tonen", "Show the levels with their marks"), self.app.levels_3d, Some(|_| Msg::App(Message::ToggleLevels3d))),
+                        w::checkbox(look, l.text("Nieuw model met een kubus van 1 m op het nulpunt", "New model with a cube of 1 m on the zero point"), self.app.zero_cube_new, Some(|_| Msg::App(Message::ToggleZeroCubeNew))),
                         w::mono_label(look, "Gizmo"),
                         {
                             use crate::app::kinds::modeller::gizmo::GizmoSwitch;

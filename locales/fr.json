@@ -4249,6 +4249,7 @@
     "These lines do not meet.": "Ces lignes ne se rejoignent pas.",
     "Makes one line or polyline of the picked lines that meet.": "Fait une seule ligne ou polyligne des lignes choisies qui se rejoignent.",
     "Draw a box over the ends that go along · Esc: stop": "Tracez un cadre autour des extrémités qui suivent · Échap : arrêter",
-    "Click a line near the end that gets longer; a distance with a minus makes it shorter · Esc: stop": "Cliquez une ligne près de l'extrémité à allonger ; une distance négative la raccourcit · Échap : arrêter"
+    "Click a line near the end that gets longer; a distance with a minus makes it shorter · Esc: stop": "Cliquez une ligne près de l'extrémité à allonger ; une distance négative la raccourcit · Échap : arrêter",
+    "New model with a cube of 1 m on the zero point": "Nouveau modèle avec un cube de 1 m sur le point zéro"
   }
 }

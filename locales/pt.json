@@ -4249,6 +4249,7 @@
     "These lines do not meet.": "Estas linhas não se encontram.",
     "Makes one line or polyline of the picked lines that meet.": "Faz das linhas escolhidas que se encontram uma só linha ou polilinha.",
     "Draw a box over the ends that go along · Esc: stop": "Desenhe uma caixa sobre as pontas que se movem · Esc: parar",
-    "Click a line near the end that gets longer; a distance with a minus makes it shorter · Esc: stop": "Clique numa linha perto da ponta que se alonga; uma medida negativa encurta-a · Esc: parar"
+    "Click a line near the end that gets longer; a distance with a minus makes it shorter · Esc: stop": "Clique numa linha perto da ponta que se alonga; uma medida negativa encurta-a · Esc: parar",
+    "New model with a cube of 1 m on the zero point": "Novo modelo com um cubo de 1 m no ponto zero"
   }
 }
