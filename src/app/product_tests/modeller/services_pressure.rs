@@ -261,10 +261,10 @@ fn the_pieces_a_run_is_cut_of_follow_its_fittings_and_its_type() {
     assert_eq!(app.schedules.len(), before + 1);
     let _ = app.update(Message::Undo);
     assert_eq!(app.schedules.len(), before, "one step");
-    // a hose is cut of no stiff pieces
-    let mut hose = app.modeller.model.get(n.branch).unwrap().clone();
-    hose.laid = bim_core::Laid::Flexible;
-    app.modeller.model.replace(hose).unwrap();
+    // one drawn for the time being is not cut yet
+    let mut later = app.modeller.model.get(n.branch).unwrap().clone();
+    later.laid = bim_core::Laid::Provisional;
+    app.modeller.model.replace(later).unwrap();
     app.show_modelled();
     assert_eq!(told(&app, n.branch, "Cut length"), None);
 }
