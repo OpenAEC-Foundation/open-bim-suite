@@ -4385,6 +4385,7 @@
     "Use in this project": "Använd i det här projektet",
     "Stop using": "Sluta använda",
     "New projects start with": "Nya projekt börjar med",
-    "None chosen. Choose the company's folder with its brand.yaml.": "Ingen vald. Välj företagets mapp med dess brand.yaml."
+    "None chosen. Choose the company's folder with its brand.yaml.": "Ingen vald. Välj företagets mapp med dess brand.yaml.",
+    "Crop region visible": "Beskärningsområde synligt"
   }
 }

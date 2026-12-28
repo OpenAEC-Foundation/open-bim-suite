@@ -4385,6 +4385,7 @@
     "Use in this project": "Használat ebben a projektben",
     "Stop using": "Használat megszüntetése",
     "New projects start with": "Az új projektek ezzel kezdődnek",
-    "None chosen. Choose the company's folder with its brand.yaml.": "Nincs kiválasztva. Válassza ki a cég mappáját a brand.yaml fájllal."
+    "None chosen. Choose the company's folder with its brand.yaml.": "Nincs kiválasztva. Válassza ki a cég mappáját a brand.yaml fájllal.",
+    "Crop region visible": "Vágási tartomány látható"
   }
 }

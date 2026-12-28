@@ -4385,6 +4385,7 @@
     "Use in this project": "Utiliser dans ce projet",
     "Stop using": "Ne plus utiliser",
     "New projects start with": "Les nouveaux projets commencent avec",
-    "None chosen. Choose the company's folder with its brand.yaml.": "Aucune choisie. Choisissez le dossier de l'entreprise avec son brand.yaml."
+    "None chosen. Choose the company's folder with its brand.yaml.": "Aucune choisie. Choisissez le dossier de l'entreprise avec son brand.yaml.",
+    "Crop region visible": "Zone de cadrage visible"
   }
 }

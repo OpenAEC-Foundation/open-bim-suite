@@ -463,6 +463,9 @@ pub enum Message {
     ToggleCropView,
     /// The frame of the view's crop stands in its tab, or not.
     ToggleCropShown,
+    /// The view shown cropped to its frame, or all of it; and its frame shown or not.
+    CropView(bool),
+    CropRegionShown(bool),
     ToggleLevels3d,
     /// New models start with a cube on the zero point, or without.
     ToggleZeroCubeNew,

@@ -392,8 +392,8 @@ impl App {
                 }
             }
             MarkPick::Crop => {
-                if let Some((lo, hi)) = self.document.view_marks(view).and_then(|(_, crop)| crop) {
-                    if self.document.set_crop(view, Some((translate(lo), translate(hi)))) {
+                if let Some((lo, hi)) = self.document.crop_region(view) {
+                    if self.document.set_crop_region(view, (translate(lo), translate(hi))) {
                         self.tag_plans();
                         self.fit_plan_section(view);
                     }
@@ -471,30 +471,33 @@ impl App {
         self.document.view_marks(self.shown_view()?).and_then(|(_, crop)| crop)
     }
 
-    /// Crops the view shown, or shows all of it again. Cropped anew it has the crop it had, or
-    /// else a frame about all it draws, to drag in from there; its frame then stands to be seen.
+    /// The frame of the crop of the view shown: what it is cropped to, or the frame it keeps
+    /// while it shows all there is.
+    pub fn shown_crop_region(&self) -> Option<([f64; 2], [f64; 2])> {
+        self.document.crop_region(self.shown_view()?)
+    }
+
+    /// Crops the view shown, or shows all of it again. Its frame stays with the view either
+    /// way: cropped anew it has the crop it had. A view never cropped gets a frame about all it
+    /// draws, to drag in from there; its frame then stands to be seen.
     pub fn toggle_crop_view(&mut self) {
+        self.crop_view_shown(self.shown_crop().is_none());
+    }
+
+    /// The same, to what is asked: cropped (`on`) or all of it.
+    pub fn crop_view_shown(&mut self, on: bool) {
         let Some(view) = self.shown_view().map(str::to_string) else { return };
-        let next = match self.shown_crop() {
-            Some(crop) => {
-                self.crop_kept.insert(view.clone(), crop);
-                None
-            }
-            None => {
-                // about what its cut draws; a plan not cut yet: about the model
-                let drawn = self.cuts.get(&view).and_then(|c| c.extent).map(|(lo, hi)| (lo.map(f64::from), hi.map(f64::from)));
-                let model = || {
-                    self.document.plan(&view)?;
-                    let b = crate::app::SectionBox::around(&self.world_bounds()?);
-                    Some(([f64::from(b.min.x), f64::from(b.min.y)], [f64::from(b.max.x), f64::from(b.max.y)]))
-                };
-                let about = drawn.or_else(model).map(|(lo, hi)| (lo.map(|v| v - CROP_MARGIN), hi.map(|v| v + CROP_MARGIN)));
-                let Some(crop) = self.crop_kept.get(&view).copied().or(about) else { return };
-                Some(crop)
-            }
+        // about what its cut draws; a plan not cut yet: about the model
+        let drawn = self.cuts.get(&view).and_then(|c| c.extent).map(|(lo, hi)| (lo.map(f64::from), hi.map(f64::from)));
+        let model = || {
+            self.document.plan(&view)?;
+            let b = crate::app::SectionBox::around(&self.world_bounds()?);
+            Some(([f64::from(b.min.x), f64::from(b.min.y)], [f64::from(b.max.x), f64::from(b.max.y)]))
         };
-        if self.document.set_crop(&view, next) {
-            self.crop_shown |= next.is_some();
+        let about = drawn.or_else(model).map(|(lo, hi)| (lo.map(|v| v - CROP_MARGIN), hi.map(|v| v + CROP_MARGIN)));
+        let first = on && self.document.crop_region(&view).is_none();
+        if self.document.crop_view(&view, on, about) {
+            self.crop_shown |= first;
             self.tag_plans();
             self.fit_plan_section(&view);
         }

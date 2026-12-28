@@ -4385,6 +4385,7 @@
     "Use in this project": "Bu projede kullan",
     "Stop using": "Kullanmayı bırak",
     "New projects start with": "Yeni projeler şununla başlar",
-    "None chosen. Choose the company's folder with its brand.yaml.": "Seçilmedi. Şirketin brand.yaml dosyasının bulunduğu klasörü seçin."
+    "None chosen. Choose the company's folder with its brand.yaml.": "Seçilmedi. Şirketin brand.yaml dosyasının bulunduğu klasörü seçin.",
+    "Crop region visible": "Kırpma bölgesi görünür"
   }
 }
