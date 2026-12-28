@@ -14,8 +14,8 @@ pub(super) struct Type {
     pub name: String,
     /// The predefined type of its elements.
     pub kind: &'static str,
-    /// The record of the file it was read from, whose property sets it keeps.
-    pub record: Option<u32>,
+    /// The file of the scene it was read from and its record there, whose property sets it keeps.
+    pub record: Option<(u32, u32)>,
     /// Which of the materials (the build-ups, the profiles) it is made of.
     pub made: Option<Made>,
     /// The diameter and the length of a bolt (metres).

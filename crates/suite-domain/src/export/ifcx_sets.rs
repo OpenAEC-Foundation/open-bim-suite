@@ -1,30 +1,23 @@
 //! What an IFC file says of its elements besides their shape, in an IFCX file: their property
-//! sets and quantities, and the attributes (a tag, a description) the model does not hold as
-//! properties. They are with the file and not with the elements ([`IfcFacts`]), so a writer that
-//! goes by the properties alone would lose them.
+//! sets and quantities, their classes, the layers they are made of, and the attributes (a tag, a
+//! description) the model does not hold as properties. Most are with the file and not with the
+//! elements ([`crate::loaders::ifc_facts::IfcFacts`]), so a writer that goes by the properties
+//! alone would lose them.
 
-use crate::loaders::ifc_facts::{Facet, IfcFacts};
+use super::ifc::read::{class_of, record, told};
+use crate::document::uuid;
+use crate::loaders::ifc_facts::{Class, Facet};
 use crate::model::Model;
 use bim_library::schema::property_value;
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
 
 /// The sets of an element by their names, each with its values by theirs, as they read. The
 /// reader makes a property `Set.Property` of each.
 pub const SETS: &str = "openaec::properties";
+/// What the shared schema has for an element of IFC 4 that is to lose nothing: here its
+/// `classifications`, each with its `system`, `code` and `name`, beside the `globalId` it asks for.
+pub const IFC4_ELEMENT: &str = "openaec::ifc4::element";
 const PROPERTY: &str = "bsi::ifc::prop::";
-
-/// The facts of the IFC file element `id` is from, and its number there.
-fn file(model: &Model, id: u64) -> Option<(&IfcFacts, u32)> {
-    let project = &model.project;
-    if project.facts_of.is_empty() {
-        // (only in an IFC file are the numbers of the elements those of its records; what an IFCX
-        // file says of an element is among its properties)
-        let facts = project.facts.as_deref().filter(|_| model.format == "IFC")?;
-        return Some((facts, u32::try_from(id).ok()?));
-    }
-    let key = model.element_key(id);
-    Some((project.facts_of.get(key.model as usize)?.as_deref()?, u32::try_from(key.source).ok()?))
-}
 
 /// The set and the name a property `Set.Property` is of; a point in a name (`No. of bars`)
 /// makes no set.
@@ -34,8 +27,8 @@ fn of_set(key: &str) -> Option<(&str, &str)> {
 }
 
 /// Puts the properties of sets among the `attributes` of element `id` in their sets, and adds
-/// what its IFC file says that is not among them.
-pub(super) fn tell(model: &Model, id: u64, attributes: &mut Map<String, Value>) {
+/// what its IFC file says that is not among them. `props`: the properties of the element.
+pub(super) fn tell(model: &Model, id: u64, props: &[(String, String)], attributes: &mut Map<String, Value>) {
     let mut sets: Map<String, Value> = Map::new();
     // (what was read from a set goes back there: a property beside it would say it twice, and
     // differently once it is changed)
@@ -46,7 +39,7 @@ pub(super) fn tell(model: &Model, id: u64, attributes: &mut Map<String, Value>) 
             set.insert(name.into(), value);
         }
     }
-    let said = file(model, id).map(|(facts, id)| facts.of(id)).unwrap_or_default();
+    let said = record(model, id).map(|r| r.facts.of(r.id)).unwrap_or_default();
     for said in said {
         match said.facet {
             Facet::Attributes => {
@@ -68,12 +61,46 @@ pub(super) fn tell(model: &Model, id: u64, attributes: &mut Map<String, Value>) 
     if !sets.is_empty() {
         attributes.insert(SETS.into(), sets.into());
     }
+    let classes: Vec<Value> = told(model, id).map(|r| r.facts.codes_of(r.id)).unwrap_or_default().into_iter().filter(|class| !told_apart(class, props)).map(|class| {
+        let parts = [("system", class.system), ("code", class.code), ("name", class.name)];
+        Value::Object(parts.into_iter().filter(|(_, said)| !said.is_empty()).map(|(key, said)| (key.to_string(), said.into())).collect())
+    }).collect();
+    let guid = props.iter().find(|(key, guid)| key == "GlobalId" && !guid.is_empty());
+    if let Some((_, guid)) = guid.filter(|_| !classes.is_empty()) {
+        attributes.insert(IFC4_ELEMENT.into(), json!({"globalId": guid, "classifications": classes}));
+    }
+}
+
+/// Whether an IFCX file gave this class by an attribute of its own (`nlsfb::class`), which is
+/// written as it was.
+fn told_apart(class: &Class, props: &[(String, String)]) -> bool {
+    props.iter().any(|(key, code)| {
+        let system = key.strip_suffix("::code").unwrap_or(key).strip_suffix("::class");
+        system.is_some_and(|s| s == class.system || (s == "nlsfb" && class.system == "NL-SfB")) && code.trim() == class.code
+    })
+}
+
+/// The layer set an element that was read is made of, by its properties: the path of its node,
+/// and that node and those of its materials by their paths. Elements of the same layers share one.
+pub(super) fn layers(props: &[(String, String)], file_name: &str) -> Option<(String, Vec<(String, Value)>)> {
+    class_of(props)?;
+    let said = super::ifc::read_layers(props)?;
+    let mut nodes = Vec::new();
+    let layers: Vec<Value> = said.layers.iter().map(|(material, thickness, _)| {
+        let path = uuid(&format!("{file_name}/material/{material}"));
+        nodes.push((path.clone(), json!({"path": path, "attributes": {"bsi::ifc::prop::Name": material, bim_library::ifcx::MATERIAL: {"name": material}}})));
+        json!({"material": path, "thicknessM": thickness})
+    }).collect();
+    let path = uuid(&format!("{file_name}/materialLayers/{}/{}", said.name, Value::Array(layers.clone())));
+    nodes.push((path.clone(), json!({"path": path, "attributes": {super::ifcx::MATERIAL_LAYERS: {"name": said.name, "layers": layers}}})));
+    Some((path, nodes))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::document::Document;
+    use crate::loaders::ifc_facts::IfcFacts;
     use crate::model::Layer;
     use std::sync::Arc;
 
@@ -124,6 +151,7 @@ mod tests {
     fn what_was_read_from_a_set_goes_back_there() {
         let mut model = Model::clone(&wall("REI 60"));
         model.format = "IFCX".into();
+        model.project.facts = None;
         model.props.insert(7, r#"{"Name":"Wall","IfcType":"IfcWall","Pset_WallCommon.FireRating":"REI 90","No. of bars":"4"}"#.into());
         let all = walls(&model);
         assert_eq!(all[0][SETS], serde_json::json!({"Pset_WallCommon": {"FireRating": "REI 90"}}));

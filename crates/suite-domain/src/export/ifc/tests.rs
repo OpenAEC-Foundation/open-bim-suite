@@ -791,6 +791,77 @@ fn an_ifc_file_that_was_read_is_written_as_what_it_was() {
     assert_eq!(plain(&s), plain(&again));
 }
 
+/// The element with GlobalId `guid`.
+fn of_guid(model: &Model, guid: &str) -> u64 {
+    let own = |id: &u64| model.element_props(*id).iter().any(|(k, v)| k == "GlobalId" && v == guid);
+    *model.props.keys().find(|id| own(id)).unwrap_or_else(|| panic!("no {guid}"))
+}
+
+#[test]
+fn of_a_scene_of_two_files_each_element_is_written_with_what_its_own_file_says() {
+    // two files with the same numbers for other records
+    let other = HOUSE.replace("'0", "'1").replace("('Depth',$,IFCPOSITIVELENGTHMEASURE(40.)", "('Depth',$,IFCPOSITIVELENGTHMEASURE(55.)").replace("'Basin 60'", "'Basin 70'").replace("2.94", "3.5");
+    let scene = Model::combine(&[HOUSE, &other].map(|text| std::sync::Arc::new(read_back(text))));
+    let s = ifc(&scene);
+    sound(&s);
+    let back = read_back(&s);
+    let facts = back.project.facts.as_ref().expect("the facts of the file");
+    let said = |guid: &str, name: &str| facts.property(of_guid(&back, guid) as u32, name).unwrap_or_default();
+    for (file, depth, volume, basin) in [("0", "0.04 m", "2.94", "Basin 60"), ("1", "0.055 m", "3.5", "Basin 70")] {
+        let wall = format!("{file}Wall00000000000000001");
+        assert_eq!((said(&wall, "Maker.Depth").as_str(), said(&wall, "Maker.Count").as_str()), (depth, "3"));
+        assert_eq!((said(&wall, "Qto_WallBaseQuantities.NetVolume").as_str(), said(&wall, "Pset_WallCommon.IsExternal").as_str()), (volume, "true"));
+        assert_eq!(said(&format!("{file}Window000000000000001"), "Maker.Depth"), depth);
+        let basin_type = facts.type_of(of_guid(&back, &format!("{file}Basin0000000000000001")) as u32).expect("its type");
+        assert_eq!(facts.property(basin_type, "Name").as_deref(), Some(basin));
+        // and each hole is in the wall of its own file
+        let hole = s.lines().find(|l| l.contains(&format!("=IFCOPENINGELEMENT('{file}Opening"))).expect("its hole");
+        let host = s.lines().find(|l| l.contains(&format!("=IFCWALL('{wall}'"))).expect("its wall");
+        assert!(s.lines().any(|l| l.contains("=IFCRELVOIDSELEMENT(") && l.ends_with(&format!(",{},{});", number(host), number(hole)))));
+    }
+    // a set two elements of one file share is there once for that file
+    assert_eq!(s.matches(",'Maker',").count(), 2);
+}
+
+#[test]
+fn a_file_kept_as_ifcx_still_says_its_classes_and_its_layers() {
+    let classed = HOUSE.replace(
+        "ENDSEC;\nEND-ISO",
+        "#101=IFCCLASSIFICATION($,$,$,'NL-SfB',$,$,$);\n#102=IFCCLASSIFICATIONREFERENCE($,'21.11','Outer walls',#101,$,$);\n\
+         #103=IFCRELASSOCIATESCLASSIFICATION('0Class0000000000000001',$,$,$,(#36),#102);\nENDSEC;\nEND-ISO",
+    );
+    const WALL: &str = "0Wall00000000000000001";
+    let kept = |model: &Model| crate::export::ifcx::write_value(model, &Document::from_model(model), "house.ifcx", false);
+    let reopen = |file: &serde_json::Value| {
+        let source = crate::loaders::Source::Bytes { name: "house.ifcx".into(), data: std::sync::Arc::new(file.to_string().into_bytes()) };
+        crate::loaders::load_with(&source, &crate::loaders::Progress::default()).expect("a project that can be read")
+    };
+    let classes = |model: &Model| model.project.facts.as_ref().unwrap().classes_of(of_guid(model, WALL) as u32);
+    let layers = |model: &Model| {
+        let all = model.project.facts.as_ref().unwrap().of(of_guid(model, WALL) as u32);
+        let made: Vec<_> = all.into_iter().filter(|f| f.facet == crate::loaders::ifc_facts::Facet::Material).collect();
+        assert_eq!(made.len(), 1, "{made:?}");
+        (made[0].name.clone(), made[0].rows.iter().map(|(k, v)| format!("{k}: {v}")).collect::<Vec<_>>())
+    };
+    let first = read_back(&classed);
+    assert_eq!(classes(&first), [("NL-SfB".to_string(), "21.11 Outer walls".to_string())]);
+    let mut file = kept(&first);
+    for turn in ["first", "second"] {
+        let nodes = file["data"].as_array().unwrap();
+        let wall = &nodes.iter().find(|n| n["attributes"]["bsi::ifc::prop::GlobalId"] == WALL).expect("the wall")["attributes"];
+        assert_eq!(wall["openaec::ifc4::element"], serde_json::json!({"globalId": WALL, "classifications": [{"system": "NL-SfB", "code": "21.11", "name": "Outer walls"}]}), "{turn}");
+        let node = |path: &serde_json::Value| &nodes.iter().find(|n| n["path"] == *path).expect("the node it names")["attributes"];
+        let set = &node(&wall["openaec::materialLayerSet"])["openaec::materialLayers"];
+        let said: Vec<_> = set["layers"].as_array().unwrap().iter().map(|l| (node(&l["material"])["openaec::material"]["name"].as_str().unwrap(), l["thicknessM"].as_f64().unwrap())).collect();
+        assert_eq!((set["name"].as_str(), said), (Some("Outer 300"), vec![("Brick", 0.1), ("Wool", 0.2)]), "{turn}");
+        let read = reopen(&file);
+        assert_eq!(classes(&read), classes(&first), "{turn}");
+        assert_eq!(layers(&read), ("Outer 300".to_string(), vec!["Layer 1: Brick, 0.1 m".to_string(), "Layer 2: Wool, 0.2 m".to_string()]), "{turn}");
+        assert!(!read.element_props(of_guid(&read, WALL)).iter().any(|(k, _)| k.contains("ifc4")), "not a property besides");
+        file = kept(&read);
+    }
+}
+
 #[test]
 fn a_class_the_schema_does_not_have_is_a_proxy_that_names_it() {
     let props = |list: &[(&str, &str)]| list.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<Vec<_>>();

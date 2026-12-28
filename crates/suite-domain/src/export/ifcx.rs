@@ -813,7 +813,7 @@ pub(super) fn graph(model: &Model, document: &Document, file_name: &str, stable:
             for (key, value) in props.iter().filter(|(k, _)| !OWN_KEYS.contains(&k.as_str()) && k != members::SWEEP && !read(k)) {
                 attributes.insert(format!("bsi::ifc::prop::{key}"), property_value(key, value));
             }
-            super::ifcx_sets::tell(model, id, &mut attributes);
+            super::ifcx_sets::tell(model, id, &props, &mut attributes);
             if let Some(said) = model.project.phased.get(&id) {
                 attributes.insert(LIBRARY_PHASE.into(), without_nulls(json!({"made": said.made, "demolished": said.gone})));
             }
@@ -854,6 +854,9 @@ pub(super) fn graph(model: &Model, document: &Document, file_name: &str, stable:
                     attributes.insert(ELEMENT_TYPE.into(), path.into());
                 }
                 attributes.insert(MODEL_ELEMENT.into(), definition);
+            } else if let Some((path, nodes)) = super::ifcx_sets::layers(&props, file_name) {
+                attributes.insert(LAYER_SET.into(), path.into());
+                layer_sets.extend(nodes);
             }
             let share = !stable && attributes.contains_key(MODEL_ELEMENT);
             if let Some(derived) = prop(DERIVED) {
