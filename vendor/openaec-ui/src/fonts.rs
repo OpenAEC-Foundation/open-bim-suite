@@ -4,7 +4,8 @@ use iced::{font::Weight, Font};
 pub const BODY: Font = Font::with_name("Inter");
 pub const MEDIUM: Font = Font { weight: Weight::Medium, ..BODY };
 pub const STRONG: Font = Font { weight: Weight::Semibold, ..BODY };
-pub const HEADING: Font = Font { weight: Weight::Medium, ..Font::with_name("Space Grotesk") };
+/// Headings are bold since the house style of December 2026, as on open-aec.com.
+pub const HEADING: Font = Font { weight: Weight::Bold, ..Font::with_name("Space Grotesk") };
 pub const MONO: Font = Font::with_name("JetBrains Mono");
 /// Numbers in tables, number fields and reports: Inter with digits of one width
 /// and a distinct I and l frozen in (issue #28), as iced applies no OpenType
