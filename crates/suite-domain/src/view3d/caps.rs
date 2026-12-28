@@ -44,6 +44,12 @@ impl CutFaces {
                 self.triangles.push(([world(a, FACE_LIFT), world(b, FACE_LIFT), world(c, FACE_LIFT)], [behind[0], behind[1], behind[2], 255]));
             }
             fill.loops = loops.iter().map(|l| l.iter().map(|p| [p[0] as f32, p[1] as f32]).collect()).collect();
+            // what of the hatch is filled, between the face and its lines
+            for (colour, shape) in crate::hatching::areas(&fill.loops, &pattern) {
+                let shape: Vec<Vec<[f64; 2]>> = shape.iter().map(|l| l.iter().map(|p| p.map(f64::from)).collect()).collect();
+                let lift = (FACE_LIFT + LINE_LIFT) / 2.0;
+                self.triangles.extend(triangulate(&shape).into_iter().map(|t| (t.map(|p| world(p, lift)), [colour[0], colour[1], colour[2], 255])));
+            }
             let (hatch, _) = rows(&fill.loops, &pattern, SCALE);
             let wide = |p: [f32; 2]| world([f64::from(p[0]), f64::from(p[1])], LINE_LIFT);
             self.lines.extend(hatch.into_iter().map(|(_, [a, b])| ([wide(a), wide(b)], [line[0], line[1], line[2], 255])));

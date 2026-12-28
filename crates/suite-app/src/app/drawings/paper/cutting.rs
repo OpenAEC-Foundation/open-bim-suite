@@ -246,7 +246,7 @@ impl App {
             }
             CutKind::Plan { .. } => Default::default(),
         };
-        Some(CutJob { axes, members, as_built, model, layers, units, halftone, laid, index: self.explode_index.clone(), kind, scale, joints: !spans, solid, dots, one_piece, whole, looks, signs, bars })
+        Some(CutJob { axes, members, as_built, model, layers, units, halftone, laid, index: self.explode_index.clone(), kind, scale, standard: crate::hatching::by_kind(&self.library), joints: !spans, solid, dots, one_piece, whole, looks, signs, bars })
     }
 
     /// The drawings of views as the sheet layout takes them (`crate::sheet_layout`): the crop, or

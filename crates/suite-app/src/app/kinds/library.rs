@@ -613,6 +613,8 @@ pub struct MaterialView {
     pub in_use: Option<usize>,
     /// The scale its hatch is drawn from, as it is being typed.
     pub from: Option<String>,
+    /// A part of its own lines, as it is being typed.
+    pub lines: Option<(HatchSide, LineField, String)>,
     /// The name of the chosen hatch standard, as it is being typed.
     pub standard: Option<String>,
     /// Its physics as they are being typed, and why they are not taken yet.
@@ -627,8 +629,35 @@ pub struct MaterialView {
     pub maker_refused: Option<String>,
 }
 
+/// What of a material a hatch is of: a cut through it, or a face of it that is seen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum HatchSide {
+    Cut,
+    Face,
+}
+
+/// A part of the own lines of a material's hatch that is typed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LineField {
+    /// The colour behind the lines ("#f0e6d2"), of a cut alone.
+    Fill,
+    Colour,
+    /// Degrees, anticlockwise from the horizontal.
+    Angle,
+    /// Millimetres on the model, from a line (or a pair) to the next.
+    Spacing,
+    /// Millimetres between the two lines of a pair; empty: single lines.
+    Pair,
+}
+
 #[derive(Debug, Clone)]
 pub enum MaterialMessage {
+    /// Under the chosen standard: lines of its own in place of a hatch of the catalogue.
+    OwnLines(HatchSide),
+    /// Typed as a part of those lines.
+    Lines(HatchSide, LineField, String),
+    /// Whether those lines are crossed.
+    Crossed(HatchSide, bool),
     /// Typed as a part of its maker's data, or as where they are from.
     MakerData(MakerProp, String),
     /// The level of detail the project's drawings show its materials at.

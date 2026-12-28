@@ -15,6 +15,7 @@
 
 use crate::app::{App, Message, FONT_BOLD};
 use crate::theme::Palette;
+use crate::MaterialsExt;
 use crate::document::Tick;
 use bim_library::house::{Colour, DimensionStyle, Field, HouseStyle, SheetFormat, Terminator};
 use bim_library::{Lang, Names};
@@ -359,7 +360,7 @@ pub impl App {
             },
             HouseMessage::HatchStandard(key) => {
                 // (a standard the project does not have is not named)
-                if key.as_deref().is_none_or(|key| self.library.hatch_standards.iter().any(|s| s.key == key)) {
+                if key.as_deref().is_none_or(|key| self.library.hatch_choices().iter().any(|s| s.key == key)) {
                     self.house.hatch_standard = key;
                     self.follow_house_hatches();
                 }
@@ -371,8 +372,8 @@ pub impl App {
     /// drawings hatch by it; a style that names none, or one the library lacks, changes nothing.
     fn follow_house_hatches(&mut self) {
         let Some(key) = self.house.hatch_standard.clone() else { return };
-        if self.library.hatch_standard().is_some_and(|s| s.key != key) && self.library.choose_hatch_standard(&key) && self.modeller.shown.is_some() && self.modeller.model.iter().next().is_some() {
-            self.show_modelled();
+        if self.library.hatch_standard().is_some_and(|s| s.key != key) && self.library.choose_hatch_standard(&key) {
+            self.show_hatches();
         }
     }
 
@@ -513,7 +514,7 @@ pub impl App {
         }
         // the hatch standard the office hatches by: one of the project's, or the library's own choice
         let by_library = Standard(None, l.text("zoals de bibliotheek kiest", "as the library chooses").to_string());
-        let standards: Vec<Standard> = std::iter::once(by_library).chain(self.library.hatch_standards.iter().map(|s| Standard(Some(s.key.clone()), s.name(lang).to_string()))).collect();
+        let standards: Vec<Standard> = std::iter::once(by_library).chain(self.library.hatch_choices().iter().map(|s| Standard(Some(s.key.clone()), s.name(lang).to_string()))).collect();
         let now = standards.iter().find(|s| s.0 == style.hatch_standard).cloned();
         let hatch_name = l.text("Arceringen volgens", "Hatches by");
         let pick = pick_list(standards, now, |s: Standard| HouseMessage::HatchStandard(s.0)).text_size(12).padding([2, 6]).width(Fill);

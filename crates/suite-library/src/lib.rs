@@ -474,8 +474,8 @@ pub impl App {
     fn shown_hatches(&self, lang: bim_library::Lang) -> (DrawingStandard, &str) {
         match self.libraries.source {
             Source::Country => (self.libraries.country.standard(), self.libraries.country.standard_name()),
-            // (what the chosen one has no hatch for is drawn with the Dutch one of its kind)
-            Source::Project => (DrawingStandard::Nen47, self.library.hatch_standard().map_or(Country::Netherlands.standard_name(), |s| s.name(lang))),
+            // (what the chosen one has no hatch for is drawn by its kind)
+            Source::Project => (crate::hatching::by_kind(&self.library), self.library.hatch_standard().map_or(Country::Netherlands.standard_name(), |s| s.name(lang))),
             _ => (DrawingStandard::Iso128, "ISO 128"),
         }
     }

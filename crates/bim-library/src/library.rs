@@ -353,10 +353,18 @@ impl Library {
         self.hatch_standards.iter().find(|s| s.chosen).or_else(|| self.hatch_standards.first())
     }
 
-    /// Chooses the standard with `key`; false when the library has none such.
+    /// The standards that can be chosen: those the library has, then those it is offered.
+    pub fn hatch_choices(&self) -> Vec<HatchStandard> {
+        let has = |key: &str| self.hatch_standards.iter().any(|s| s.key == key);
+        self.hatch_standards.iter().cloned().chain(crate::standard::offered().into_iter().filter(|s| !has(&s.key))).collect()
+    }
+
+    /// Chooses the standard with `key`: one the library has, or one it is offered
+    /// ([`crate::standard::offered`]), which it then has. False when there is none such.
     pub fn choose_hatch_standard(&mut self, key: &str) -> bool {
         if !self.hatch_standards.iter().any(|s| s.key == key) {
-            return false;
+            let Some(offered) = crate::standard::offered().into_iter().find(|s| s.key == key) else { return false };
+            self.hatch_standards.push(offered);
         }
         for s in &mut self.hatch_standards {
             s.chosen = s.key == key;
@@ -380,12 +388,13 @@ impl Library {
     /// what the materials name under `from` they name under the copy too. Its key is made of
     /// its English name, numbered where that is taken; it is returned.
     pub fn copy_hatch_standard(&mut self, from: &str, names: crate::material::Names) -> Result<String, LibraryError> {
-        let set = self.hatch_standards.iter().find(|s| s.key == from).ok_or_else(|| LibraryError::BadHatch(format!("a standard of the library, not \"{from}\"")))?.set;
+        let set = self.hatch_standards.iter().find(|s| s.key == from).ok_or_else(|| LibraryError::BadHatch(format!("a standard of the library, not \"{from}\"")))?;
+        let (set, drawing) = (set.set, set.drawing);
         let slug: String = names.en.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
         let slug = slug.split('-').filter(|part| !part.is_empty()).collect::<Vec<_>>().join("-");
         let slug = if slug.is_empty() { "standard".to_string() } else { slug };
         let key = free_id(&slug, |key| self.hatch_standards.iter().any(|s| s.key == key));
-        self.add_hatch_standard(HatchStandard::new(&key, names, set))?;
+        self.add_hatch_standard(HatchStandard { drawing, ..HatchStandard::new(&key, names, set) })?;
         for m in &mut self.materials {
             if let Some(own) = m.hatches.get(from).cloned() {
                 m.hatches.insert(key.clone(), own);
