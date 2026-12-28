@@ -64,9 +64,7 @@ fn reinforced(app: &mut App, level: &Option<String>) {
     model.replace(said).unwrap();
 }
 
-/// A project with an element of every kind and all that is kept beside the elements: the file
-/// `openaec/check/check_tool.py` asks for as "a document with everything the tool can make" is
-/// the one this gives.
+/// A project with an element of every kind and all that is kept beside the elements.
 fn everything() -> App {
     let mut app = modelling();
     app.modeller.in_modeller = true;
