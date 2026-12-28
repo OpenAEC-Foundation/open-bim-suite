@@ -134,7 +134,7 @@ mod tests {
         layer.normals = vec![0.0; layer.positions.len()];
         let mut model = Model::new("a.ifc".into(), "IFC", vec![layer]);
         let [first, count] = [model.layers[0].elements[2].1, model.layers[0].elements[2].2];
-        model.project.parts = vec![(0, model.layers[0].elements[1].1, 6, 0), (0, first, count, 1)];
+        model.project.parts = vec![(0, model.layers[0].elements[1].1, 36, 0), (0, first, count, 1)];
         let made = outlined(&model, &HashMap::from([(2, [DVec3::X, DVec3::Y, DVec3::Z])]));
         let at = |m: &Model, id: u64| m.layers[0].elements.iter().find(|e| e.0 == id).copied().unwrap();
         assert_eq!((at(&made, 1).2, at(&made, 2).2, at(&made, 3).2), (36, 36, 36));
