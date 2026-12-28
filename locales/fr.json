@@ -4398,7 +4398,7 @@
     "This file is too large for this environment": "Ce fichier est trop volumineux pour cet environnement",
     "You are not allowed to save here": "Vous n'avez pas le droit d'enregistrer ici",
     "{count} elements have less detail here than in the file: a clash can be missing, or be one of the shape shown only.": "{count} éléments ont ici moins de détails que dans le fichier : une collision peut manquer, ou n'exister que dans la forme affichée.",
-    "This folder holds another plug-in:": "Ce dossier contient un autre module :",
-    "Updated. The plug-in is off until you switch it on again.": "Mis à jour. Le module reste désactivé jusqu'à ce que vous le réactiviez."
+    "This folder holds another plug-in:": "Ce dossier contient une autre extension :",
+    "Updated. The plug-in is off until you switch it on again.": "Mise à jour effectuée. L'extension reste désactivée jusqu'à ce que vous la réactiviez."
   }
 }
