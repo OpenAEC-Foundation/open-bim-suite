@@ -4241,6 +4241,14 @@
     "asks for a hollow section": "pide un perfil hueco",
     "End picked: drag an arrow (one way) or the square (freely) · click an arrow: type a distance · G / MV: move · click beside it: let go": "Extremo elegido: arrastre una flecha (una dirección) o el cuadrado (libre) · clic en una flecha: escribir una distancia · G / MV: mover · clic al lado: soltar",
     "Checks on their shape are approximate.": "Las comprobaciones de su forma son aproximadas.",
-    "{count} elements with less detail than in the file": "{count} elementos con menos detalle que en el archivo"
+    "{count} elements with less detail than in the file": "{count} elementos con menos detalle que en el archivo",
+    "Lengthen": "Alargar",
+    "Longer (mm)": "Más largo (mm)",
+    "Rectangle from its middle": "Rectángulo desde su centro",
+    "Click the middle and a corner.": "Haga clic en el centro y en una esquina.",
+    "These lines do not meet.": "Estas líneas no se encuentran.",
+    "Makes one line or polyline of the picked lines that meet.": "Convierte las líneas elegidas que se encuentran en una sola línea o polilínea.",
+    "Draw a box over the ends that go along · Esc: stop": "Dibuje un marco sobre los extremos que se mueven · Esc: terminar",
+    "Click a line near the end that gets longer; a distance with a minus makes it shorter · Esc: stop": "Haga clic en una línea cerca del extremo que se alarga; una distancia negativa la acorta · Esc: terminar"
   }
 }

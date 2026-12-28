@@ -184,6 +184,8 @@ pub enum DrawKind {
     Rectangle,
     /// The first two clicks are one side, the third how far the other reaches: at any angle.
     RectangleOnSide,
+    /// About the first click, with a corner on the second.
+    RectangleFromMiddle,
     /// About the first click, through the second.
     Circle,
     /// The two clicks are the ends of its diameter.
@@ -206,7 +208,7 @@ pub enum DrawKind {
 }
 
 impl DrawKind {
-    pub const ALL: [DrawKind; 12] = [DrawKind::Line, DrawKind::Polyline, DrawKind::Rectangle, DrawKind::RectangleOnSide, DrawKind::Circle, DrawKind::CircleAcross, DrawKind::CircleThrough, DrawKind::Arc, DrawKind::Ellipse, DrawKind::Spline, DrawKind::Region, DrawKind::Mask];
+    pub const ALL: [DrawKind; 13] = [DrawKind::Line, DrawKind::Polyline, DrawKind::Rectangle, DrawKind::RectangleOnSide, DrawKind::RectangleFromMiddle, DrawKind::Circle, DrawKind::CircleAcross, DrawKind::CircleThrough, DrawKind::Arc, DrawKind::Ellipse, DrawKind::Spline, DrawKind::Region, DrawKind::Mask];
 
     /// The tools of the signs, in the order of their group.
     pub fn signs() -> impl Iterator<Item = DrawKind> {
@@ -227,6 +229,7 @@ impl DrawKind {
             DrawKind::Polyline => l.text("Polylijn", "Polyline"),
             DrawKind::Rectangle => l.text("Rechthoek", "Rectangle"),
             DrawKind::RectangleOnSide => l.text("Rechthoek op een zijde", "Rectangle on a side"),
+            DrawKind::RectangleFromMiddle => l.text("Rechthoek vanuit het midden", "Rectangle from its middle"),
             DrawKind::Circle => l.text("Cirkel", "Circle"),
             DrawKind::CircleAcross => l.text("Cirkel op 2 punten", "Circle on 2 points"),
             DrawKind::CircleThrough => l.text("Cirkel door 3 punten", "Circle through 3 points"),
@@ -246,6 +249,7 @@ impl DrawKind {
             DrawKind::Polyline => "draw.polyline",
             DrawKind::Rectangle => "draw.rectangle",
             DrawKind::RectangleOnSide => "draw.rectangle-on-side",
+            DrawKind::RectangleFromMiddle => "draw.rectangle-from-middle",
             DrawKind::Circle => "draw.circle",
             DrawKind::CircleAcross => "draw.circle-across",
             DrawKind::CircleThrough => "draw.circle-through",
@@ -263,7 +267,7 @@ impl DrawKind {
         match self {
             DrawKind::Line => "draw.line",
             DrawKind::Polyline => "draw.polyline",
-            DrawKind::Rectangle | DrawKind::RectangleOnSide => "draw.rectangle",
+            DrawKind::Rectangle | DrawKind::RectangleOnSide | DrawKind::RectangleFromMiddle => "draw.rectangle",
             DrawKind::Circle | DrawKind::CircleAcross | DrawKind::CircleThrough => "draw.circle",
             DrawKind::Arc => "draw.arc",
             DrawKind::Ellipse => "draw.ellipse",
@@ -286,6 +290,7 @@ impl DrawKind {
             DrawKind::Rectangle => l.text("Klik twee tegenoverliggende hoeken.", "Click two opposite corners."),
             DrawKind::Circle => l.text("Klik het middelpunt en een punt op de cirkel.", "Click the centre and a point on the circle."),
             DrawKind::RectangleOnSide => l.text("Klik de twee einden van een zijde en hoe ver de rechthoek reikt.", "Click the two ends of a side and how far the rectangle reaches."),
+            DrawKind::RectangleFromMiddle => l.text("Klik het midden en een hoek.", "Click the middle and a corner."),
             DrawKind::CircleAcross => l.text("Klik twee punten recht tegenover elkaar op de cirkel.", "Click two points right across from each other on the circle."),
             DrawKind::CircleThrough => l.text("Klik drie punten op de cirkel.", "Click three points on the circle."),
             DrawKind::Arc => l.text("Klik het begin, een punt op de boog en het eind.", "Click the start, a point on the arc and the end."),
@@ -309,7 +314,7 @@ impl DrawKind {
     /// How many clicks make one: a polyline takes as many as it is given.
     pub fn clicks(self) -> Option<usize> {
         match self {
-            DrawKind::Line | DrawKind::Rectangle | DrawKind::Circle | DrawKind::CircleAcross => Some(2),
+            DrawKind::Line | DrawKind::Rectangle | DrawKind::RectangleFromMiddle | DrawKind::Circle | DrawKind::CircleAcross => Some(2),
             DrawKind::Arc | DrawKind::Ellipse | DrawKind::RectangleOnSide | DrawKind::CircleThrough => Some(3),
             DrawKind::Polyline | DrawKind::Spline | DrawKind::Region | DrawKind::Mask => None,
             DrawKind::Sign(sign) => crate::signs::place::clicks(&sign.template()),
@@ -322,7 +327,7 @@ impl DrawKind {
         match self {
             DrawKind::Line | DrawKind::Sign(_) => None,
             DrawKind::Polyline => Some(ShapeKind::Polyline),
-            DrawKind::Rectangle | DrawKind::RectangleOnSide => Some(ShapeKind::Rectangle),
+            DrawKind::Rectangle | DrawKind::RectangleOnSide | DrawKind::RectangleFromMiddle => Some(ShapeKind::Rectangle),
             DrawKind::Circle | DrawKind::CircleAcross | DrawKind::CircleThrough => Some(ShapeKind::Circle),
             DrawKind::Arc => Some(ShapeKind::Arc),
             DrawKind::Ellipse => Some(ShapeKind::Ellipse),
@@ -345,7 +350,7 @@ impl DrawKind {
                 let through: Vec<glam::DVec2> = points[..points.len() - usize::from(closed)].iter().map(|q| glam::DVec2::from(*q)).collect();
                 chain(&bim_core::curve::through(&through, closed).into_iter().map(|q| q.to_array()).collect::<Vec<_>>())
             }
-            (DrawKind::Line | DrawKind::Rectangle | DrawKind::Circle | DrawKind::CircleAcross, [a, b, ..]) => self.lines(*a, *b),
+            (DrawKind::Line | DrawKind::Rectangle | DrawKind::RectangleFromMiddle | DrawKind::Circle | DrawKind::CircleAcross, [a, b, ..]) => self.lines(*a, *b),
             (DrawKind::RectangleOnSide | DrawKind::CircleThrough, [a, b]) => vec![[*a, *b]],
             (DrawKind::RectangleOnSide, [a, b, side, ..]) => {
                 let (ux, uy) = (b[0] - a[0], b[1] - a[1]);
@@ -417,6 +422,7 @@ impl DrawKind {
     pub fn lines(self, a: [f64; 2], b: [f64; 2]) -> Vec<[[f64; 2]; 2]> {
         match self {
             DrawKind::Line | DrawKind::Polyline | DrawKind::RectangleOnSide | DrawKind::CircleThrough | DrawKind::Arc | DrawKind::Ellipse | DrawKind::Spline | DrawKind::Region | DrawKind::Mask | DrawKind::Sign(_) => vec![[a, b]],
+            DrawKind::RectangleFromMiddle => DrawKind::Rectangle.lines([2.0 * a[0] - b[0], 2.0 * a[1] - b[1]], b),
             DrawKind::CircleAcross => DrawKind::Circle.lines([(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0], b),
             DrawKind::Rectangle => {
                 let corners = [a, [b[0], a[1]], b, [a[0], b[1]]];

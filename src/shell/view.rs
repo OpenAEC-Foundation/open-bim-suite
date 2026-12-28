@@ -503,11 +503,11 @@ impl Studio {
             // measured on the drawing, and changing what is selected
             RibbonPage::Draw => vec![
                 (l.text("Selectie", "Selection"), vec![large("model.select")]),
-                (l.text("Tekenen", "Draw"), vec![smalls(&["draw.line", "draw.polyline", "draw.rectangle"]), smalls(&["draw.circle", "draw.arc", "draw.ellipse"]), smalls(&["draw.rectangle-on-side", "draw.circle-across", "draw.circle-through"]), smalls(&["draw.spline", "draw.region", "draw.mask"])]),
+                (l.text("Tekenen", "Draw"), vec![smalls(&["draw.line", "draw.polyline", "draw.rectangle"]), smalls(&["draw.circle", "draw.arc", "draw.ellipse"]), smalls(&["draw.rectangle-on-side", "draw.circle-across", "draw.circle-through"]), smalls(&["draw.rectangle-from-middle"]), smalls(&["draw.spline", "draw.region", "draw.mask"])]),
                 (l.text("Tekens", "Signs"), vec![large("sign.leader"), smalls(&["sign.net", "sign.slab", "sign.level"]), smalls(&["sign.section", "sign.callout", "sign.bars"]), smalls(&["sign.pen", "sign.joint", "sign.repeat"]), smalls(&["sign.area", "sign.cloud"]), smalls(&["sign.coordinate", "sign.slope"])]),
                 (l.text("Annoteren", "Annotate"), vec![large("annotate.dimension"), smalls(&["sign.angle", "sign.radius", "sign.arc-length"]), smalls(&["annotate.standard-dimensions", "annotate.text", "annotate.level"]), smalls(&["annotate.label", "annotate.label-all"]), large("annotate.image"), large("schedule.own")]),
                 (l.text("Wijzigen", "Modify"), vec![smalls(&["model.move", "model.copy", "model.rotate"]), smalls(&["model.mirror", "model.scale", "model.array"]), smalls(&["model.edit", "model.delete"])]),
-                (l.text("Bewerken", "Edit"), vec![smalls(&["edit.trim", "edit.extend", "edit.offset"]), smalls(&["edit.fillet", "edit.chamfer", "edit.explode"])]),
+                (l.text("Bewerken", "Edit"), vec![smalls(&["edit.trim", "edit.extend", "edit.offset"]), smalls(&["edit.fillet", "edit.chamfer", "edit.explode"]), smalls(&["edit.stretch", "edit.lengthen", "edit.join-lines"])]),
             ],
             // the clouds of the project, how their points show and the meshes made of them
             RibbonPage::Analysis => vec![

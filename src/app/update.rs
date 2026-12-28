@@ -901,6 +901,11 @@ pub impl App {
             Message::ExplodeDrawn => {
                 self.explode_drawn();
             }
+            Message::JoinDrawn => {
+                if !self.join_drawn() {
+                    self.status = Status::Error(crate::app::generated_language().text("Deze lijnen sluiten niet op elkaar aan.", "These lines do not meet.").to_string());
+                }
+            }
             Message::OffsetTool => self.toggle_offset(),
             Message::PairEdit(kind) => self.toggle_pair_edit(kind),
             Message::PairSize(typed) => {

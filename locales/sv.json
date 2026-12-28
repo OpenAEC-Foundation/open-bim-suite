@@ -4241,6 +4241,14 @@
     "asks for a hollow section": "kräver en hålprofil",
     "End picked: drag an arrow (one way) or the square (freely) · click an arrow: type a distance · G / MV: move · click beside it: let go": "Ände vald: dra en pil (en riktning) eller kvadraten (fritt) · klicka på en pil: skriv ett avstånd · G / MV: flytta · klicka bredvid: släpp",
     "Checks on their shape are approximate.": "Kontroller av deras form är ungefärliga.",
-    "{count} elements with less detail than in the file": "{count} element med mindre detaljer än i filen"
+    "{count} elements with less detail than in the file": "{count} element med mindre detaljer än i filen",
+    "Lengthen": "Förläng",
+    "Longer (mm)": "Längre (mm)",
+    "Rectangle from its middle": "Rektangel från mitten",
+    "Click the middle and a corner.": "Klicka på mitten och ett hörn.",
+    "These lines do not meet.": "De här linjerna möts inte.",
+    "Makes one line or polyline of the picked lines that meet.": "Gör en linje eller polylinje av de valda linjer som möts.",
+    "Draw a box over the ends that go along · Esc: stop": "Dra en ruta över ändarna som följer med · Esc: sluta",
+    "Click a line near the end that gets longer; a distance with a minus makes it shorter · Esc: stop": "Klicka på en linje nära änden som blir längre; ett mått med minus gör den kortare · Esc: sluta"
   }
 }

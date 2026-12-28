@@ -4241,6 +4241,14 @@
     "asks for a hollow section": "zártszelvényt kér",
     "End picked: drag an arrow (one way) or the square (freely) · click an arrow: type a distance · G / MV: move · click beside it: let go": "Végpont kiválasztva: húzzon egy nyilat (egy irány) vagy a négyzetet (szabadon) · kattintás egy nyílra: távolság beírása · G / MV: mozgatás · kattintás mellé: elengedés",
     "Checks on their shape are approximate.": "Az alakjuk ellenőrzése közelítő.",
-    "{count} elements with less detail than in the file": "{count} elem kevesebb részlettel, mint a fájlban"
+    "{count} elements with less detail than in the file": "{count} elem kevesebb részlettel, mint a fájlban",
+    "Lengthen": "Meghosszabbítás",
+    "Longer (mm)": "Hosszabb (mm)",
+    "Rectangle from its middle": "Téglalap a közepétől",
+    "Click the middle and a corner.": "Kattintson a közepére és egy sarokra.",
+    "These lines do not meet.": "Ezek a vonalak nem érnek össze.",
+    "Makes one line or polyline of the picked lines that meet.": "A kijelölt, egymáshoz érő vonalakból egy vonalat vagy vonalláncot készít.",
+    "Draw a box over the ends that go along · Esc: stop": "Rajzoljon keretet a mozgó végek köré · Esc: leállítás",
+    "Click a line near the end that gets longer; a distance with a minus makes it shorter · Esc: stop": "Kattintson egy vonalra a meghosszabbítandó vége közelében; negatív méret rövidíti · Esc: leállítás"
   }
 }

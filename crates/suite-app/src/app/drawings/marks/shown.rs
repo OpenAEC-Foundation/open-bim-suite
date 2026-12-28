@@ -324,7 +324,7 @@ impl App {
         }
         // a fillet's radius or a chamfer's distance, typed here
         if let Some(e) = self.modeller.pair_edit.as_ref().filter(|e| e.kind.sized()) {
-            let name = if e.kind == crate::app::drawn_edit::PairKind::Fillet { l.text("Straal (mm)", "Radius (mm)") } else { l.text("Afstand (mm)", "Distance (mm)") };
+            let name = if e.kind == crate::app::drawn_edit::PairKind::Fillet { l.text("Straal (mm)", "Radius (mm)") } else if e.kind == crate::app::drawn_edit::PairKind::Lengthen { l.text("Langer (mm)", "Longer (mm)") } else { l.text("Afstand (mm)", "Distance (mm)") };
             rows = rows.push(hint(name));
             rows = rows.push(crate::app::view_props::said_field(text_input("100", &e.size).on_input(Message::PairSize).size(12).padding([3, 6]), name, &e.size));
         }

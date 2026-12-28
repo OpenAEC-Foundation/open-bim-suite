@@ -32,7 +32,7 @@ pub impl App {
     /// A move, copy, turn or mirror is under way: what it takes is drawn where it would come.
     fn following(&self) -> bool {
         use crate::transform::TransformKind::*;
-        self.modeller.transform.as_ref().is_some_and(|t| matches!(t.kind, Move | Copy | Rotate | Mirror | Scale))
+        self.modeller.transform.as_ref().is_some_and(|t| matches!(t.kind, Move | Copy | Rotate | Mirror | Scale | Stretch))
     }
 
     fn copy_source_faces(&self, ids: &[bim_core::ElementId], grid: Option<usize>, drawn: Option<&(std::sync::Arc<str>, std::ops::Range<usize>)>) -> Faces {
@@ -197,6 +197,9 @@ pub impl App {
             let mut faces: Faces = map.filter(|_| t.origin.is_none()).map(|map| self.grids_slide(t, &map)).map(|map| {
                 t.copy_faces.iter().map(|face| face.iter().map(|r| r.iter().map(|p| map.point(p.as_dvec3()).as_vec3()).collect()).collect()).collect()
             }).unwrap_or_default();
+            if let Some(stretched) = self.stretched_faces(cursor - base) {
+                faces = stretched;
+            }
             // the line from the base point to the cursor: a move's way, a mirror's axis, a
             // rotation's or a scaling's arm
             faces.push(vec![vec![base.as_vec3(), cursor.as_vec3()]]);

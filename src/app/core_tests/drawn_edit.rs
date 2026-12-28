@@ -138,6 +138,71 @@ pub mod tests {
     }
 
     #[test]
+    fn a_box_and_two_clicks_stretch_what_is_drawn_and_picked_lines_join() {
+        use crate::app::marks::DrawKind;
+        use crate::app::modeller::transform::TransformKind;
+        use crate::app::Message;
+        let mut app = App::default();
+        app.new_model("Level 0");
+        app.viewport_size = (1000.0, 800.0);
+        let _ = app.update(Message::Transform(TransformKind::Stretch));
+        assert!(app.modeller.transform.is_none(), "in 3D there is nothing to stretch");
+        let level = std::sync::Arc::<str>::from(app.document.levels()[0].path.as_str());
+        let _ = app.update(Message::NewPlan(level));
+        app.anim = None;
+        app.camera.set_preset(crate::viewport::camera::ViewPreset::Top);
+        app.camera.ortho = true;
+        app.camera.target = glam::Vec3::ZERO;
+        app.camera.distance = 40.0 / (app.camera.fov_y * 0.5).tan();
+        let plan = std::sync::Arc::<str>::from(app.shown_view().expect("the plan shows"));
+        let _ = app.update(Message::AddShape(plan.clone(), DrawKind::Rectangle, DrawKind::Rectangle.shape_lines(&[[0.0, 0.0], [8.0, 6.0]])));
+        let screen = |app: &App, x: f64, y: f64| app.on_screen(glam::DVec3::new(x, y, 0.0), 1000.0, 800.0).unwrap();
+        let click = |app: &mut App, x: f64, y: f64| {
+            let (x, y) = screen(app, x, y);
+            let _ = app.update(Message::Navigate(crate::viewport::Navigate::Pick { x, y, width: 1000.0, height: 800.0, add: false }));
+        };
+        let boxed = |app: &mut App, a: (f64, f64), b: (f64, f64)| {
+            let ((x0, y0), (x1, y1)) = (screen(app, a.0, a.1), screen(app, b.0, b.1));
+            let _ = app.update(Message::Navigate(crate::viewport::Navigate::Box { x0, y0, x1, y1, width: 1000.0, height: 800.0, done: true, add: false }));
+        };
+        let _ = app.update(Message::Transform(TransformKind::Stretch));
+        // a click before there is a box takes nothing, and a box over nothing waits for another
+        click(&mut app, 20.0, 10.0);
+        boxed(&mut app, (20.0, 10.0), (24.0, 12.0));
+        assert!(app.modeller.transform.as_ref().is_some_and(|t| t.points.is_empty() && t.ends.is_empty()));
+        // the right side: it goes 5 m along, the left side stays
+        boxed(&mut app, (6.0, -2.0), (10.0, 8.0));
+        assert_eq!(app.modeller.transform.as_ref().map(|t| t.ends.len()), Some(4));
+        click(&mut app, 20.0, 10.0);
+        let before = app.document.view_lines(&plan).to_vec();
+        let _ = app.update(Message::Navigate(crate::viewport::Navigate::Hover { x: screen(&app, 25.0, 10.0).0, y: screen(&app, 25.0, 10.0).1, width: 1000.0, height: 800.0 }));
+        assert_eq!(app.placing_overlay(iced::Color::BLACK).map(|o| o.faces.len()), Some(4), "three sides and the way it goes");
+        click(&mut app, 25.0, 10.0);
+        assert!(app.modeller.transform.is_none());
+        let after = app.document.view_lines(&plan).to_vec();
+        assert!((after[0][1][0] - 13.0).abs() < 1e-3 && after[0][0] == before[0][0] && after[3] == before[3], "{after:?}");
+        // one step to take back
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.document.view_lines(&plan), before);
+        // two lines that meet become one thing; with one that does not, nothing changes
+        let _ = app.update(Message::AddShape(plan.clone(), DrawKind::Line, vec![[[20.0, 0.0], [22.0, 0.0]]]));
+        let _ = app.update(Message::AddShape(plan.clone(), DrawKind::Line, vec![[[22.0, 3.0], [22.0, 0.0]]]));
+        let _ = app.update(Message::AddShape(plan.clone(), DrawKind::Line, vec![[[30.0, 3.0], [30.0, 0.0]]]));
+        app.set_lines_picked(vec![4, 6]);
+        let _ = app.update(Message::JoinDrawn);
+        assert!(matches!(app.status, crate::app::Status::Error(_)) && app.document.view_lines(&plan).len() == 7);
+        app.set_lines_picked(vec![4, 5]);
+        let _ = app.update(Message::JoinDrawn);
+        assert_eq!(app.document.view_shapes(&plan).iter().map(|s| s.run()).collect::<Vec<_>>(), [0..4, 5..7]);
+        assert_eq!(app.lines_picked(), [5]);
+        // Lengthen: 500 mm more at the loose end clicked
+        let _ = app.update(Message::PairEdit(PairKind::Lengthen));
+        let _ = app.update(Message::PairSize("500".into()));
+        click(&mut app, 30.0, 2.9);
+        assert_eq!(app.document.view_lines(&plan)[4], [[30.0, 3.5], [30.0, 0.0]]);
+    }
+
+    #[test]
     fn an_offset_keeps_the_shape_and_goes_to_the_side_clicked() {
         let close = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).hypot(a[1] - b[1]) < 1e-9;
         // a line: parallel, on the side of the click

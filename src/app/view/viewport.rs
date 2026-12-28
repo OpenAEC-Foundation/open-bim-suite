@@ -230,7 +230,7 @@ pub impl App {
         } else if self.plane_picking {
             Some(l.text("Klik op een vlak om door te snijden · Esc: annuleren", "Click a face to cut there · Esc: cancel").to_string())
         } else if let Some(t) = &self.modeller.transform {
-            let hint = t.kind.hint(l, t.points.len());
+            let hint = self.stretch_hint(l).unwrap_or_else(|| t.kind.hint(l, t.points.len()));
             Some(match self.modeller.refusal {
                 Some(refusal) => format!("{}: {} · {}", t.kind.label(l), refusal_text(refusal, l), hint),
                 None if self.turns_in_3d() => {

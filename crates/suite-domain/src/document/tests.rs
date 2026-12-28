@@ -629,6 +629,46 @@ fn a_line_drawn_on_a_view_is_cut_in_two_and_its_shape_goes_along() {
 }
 
 #[test]
+fn lines_drawn_on_a_view_are_joined_made_longer_and_stretched() {
+    let mut document = Document::from_model(&model_with(&[("00", 0.0)]));
+    let level = document.levels()[0].path.clone();
+    let plan = document.add_plan(&level).unwrap();
+    document.add_view_lines(&plan, &[[[0.0, 0.0], [1.0, 0.0]], [[3.0, 0.0], [2.0, 0.0]], [[3.0, 2.0], [3.0, 0.0]], [[9.0, 9.0], [8.0, 9.0]]]);
+    // two in line with a gap between them: one line; with a line that meets nothing: no
+    assert_eq!(document.join_view_lines(&plan, 0, &[1]), Some(2));
+    assert_eq!(document.view_lines(&plan), [[[3.0, 2.0], [3.0, 0.0]], [[9.0, 9.0], [8.0, 9.0]], [[0.0, 0.0], [3.0, 0.0]]]);
+    assert_eq!(document.shape_of(&plan, 2), (2..3, None));
+    assert_eq!(document.join_view_lines(&plan, 0, &[1]), None);
+    assert_eq!(document.join_view_lines(&plan, 0, &[]), None);
+    assert_eq!(document.view_lines(&plan).len(), 3, "nothing changed");
+    // two that meet in a corner: a polyline, whichever way each was drawn
+    assert_eq!(document.join_view_lines(&plan, 2, &[0]), Some(1));
+    assert_eq!(document.shape_of(&plan, 1), (1..3, Some(ShapeKind::Polyline)));
+    assert_eq!(document.view_lines(&plan)[1..], [[[0.0, 0.0], [3.0, 0.0]], [[3.0, 0.0], [3.0, 2.0]]]);
+    // longer at the loose end clicked, and shorter; not at the corner, and not to nothing
+    assert!(document.lengthen_view_line(&plan, 1, [0.2, 0.1], 0.5));
+    assert_eq!(document.view_lines(&plan)[1], [[-0.5, 0.0], [3.0, 0.0]]);
+    assert!(!document.lengthen_view_line(&plan, 1, [2.9, 0.0], 0.5));
+    assert!(document.lengthen_view_line(&plan, 0, [8.1, 9.0], -0.25));
+    assert_eq!(document.view_lines(&plan)[0], [[9.0, 9.0], [8.25, 9.0]]);
+    assert!(!document.lengthen_view_line(&plan, 0, [8.1, 9.0], -5.0));
+    // a rectangle and a circle beside each other: a box over the right half of the one
+    let square = [[[10.0, 0.0], [14.0, 0.0]], [[14.0, 0.0], [14.0, 2.0]], [[14.0, 2.0], [10.0, 2.0]], [[10.0, 2.0], [10.0, 0.0]]];
+    document.add_view_shape(&plan, ShapeKind::Rectangle, &square);
+    let ring: Vec<[[f64; 2]; 2]> = [[13.0, 1.0], [15.0, 3.0], [17.0, 1.0]].windows(2).map(|w| [w[0], w[1]]).collect();
+    document.add_view_shape(&plan, ShapeKind::Arc, &ring);
+    let ends = document.ends_to_stretch(&plan, &|p| p[0] > 12.0 && p[0] < 16.0);
+    assert_eq!(ends, [(3, 1), (4, 0), (4, 1), (5, 0)], "of the arc one end lies outside: none of it");
+    assert!(document.stretch_view_lines(&plan, &ends, [1.0, 0.0]));
+    assert_eq!(document.view_lines(&plan)[3..7], [[[10.0, 0.0], [15.0, 0.0]], [[15.0, 0.0], [15.0, 2.0]], [[15.0, 2.0], [10.0, 2.0]], [[10.0, 2.0], [10.0, 0.0]]]);
+    assert_eq!(document.shape_of(&plan, 3).1, Some(ShapeKind::Rectangle));
+    // one corner of it alone: a polyline
+    assert!(document.stretch_view_lines(&plan, &[(4, 1), (5, 0)], [0.0, 1.0]));
+    assert_eq!(document.shape_of(&plan, 3).1, Some(ShapeKind::Polyline));
+    assert!(!document.stretch_view_lines(&plan, &[], [1.0, 0.0]));
+}
+
+#[test]
 fn the_shapes_drawn_on_a_view_are_runs_of_its_lines_and_are_saved_in_ifcx() {
     let mut document = Document::from_model(&model_with(&[("00", 0.0)]));
     let level = document.levels()[0].path.clone();

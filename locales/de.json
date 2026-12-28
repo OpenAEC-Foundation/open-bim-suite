@@ -4241,6 +4241,14 @@
     "asks for a hollow section": "braucht ein Hohlprofil",
     "End picked: drag an arrow (one way) or the square (freely) · click an arrow: type a distance · G / MV: move · click beside it: let go": "Ende gewählt: Pfeil ziehen (eine Richtung) oder Quadrat (frei) · Pfeil anklicken: Abstand eingeben · G / MV: verschieben · daneben klicken: loslassen",
     "Checks on their shape are approximate.": "Prüfungen ihrer Form sind Näherungen.",
-    "{count} elements with less detail than in the file": "{count} Elemente mit weniger Details als in der Datei"
+    "{count} elements with less detail than in the file": "{count} Elemente mit weniger Details als in der Datei",
+    "Lengthen": "Verlängern um Maß",
+    "Longer (mm)": "Länger (mm)",
+    "Rectangle from its middle": "Rechteck von der Mitte aus",
+    "Click the middle and a corner.": "Klicken Sie die Mitte und eine Ecke an.",
+    "These lines do not meet.": "Diese Linien treffen nicht aufeinander.",
+    "Makes one line or polyline of the picked lines that meet.": "Macht aus den gewählten Linien, die aufeinandertreffen, eine Linie oder Polylinie.",
+    "Draw a box over the ends that go along · Esc: stop": "Ziehen Sie einen Rahmen über die Enden, die mitgehen · Esc: beenden",
+    "Click a line near the end that gets longer; a distance with a minus makes it shorter · Esc: stop": "Klicken Sie eine Linie nahe dem Ende an, das länger wird; ein Maß mit Minus kürzt sie · Esc: beenden"
   }
 }

@@ -211,6 +211,9 @@ impl Studio {
                 .toggle(app.modeller.transform.as_ref().is_some_and(|t| t.kind == kind))
                 .enabled(if app.editing_mesh() {
                     kind == crate::app::transform::TransformKind::Move && app.mesh_selection_count() > 0 && !app.edit_follows_cursor()
+                } else if kind == crate::app::transform::TransformKind::Stretch {
+                    // (it takes what a box over the plan says)
+                    app.shown_drawing().is_some_and(|v| app.document.plan(&v).is_some())
                 } else {
                     !app.selected_modelled().is_empty() || app.modeller.transform.is_some() || app.drawn_picked().is_some() || (kind != crate::app::transform::TransformKind::Align && !app.picked_modelled_grids().is_empty())
                         // a dimension, a text or a section line on a drawing; a level; what a file brought
@@ -236,6 +239,12 @@ impl Studio {
                 .enabled(on_plan)
         }));
         list.push(Command::new("edit.explode", l.text("Exploderen", "Explode"), go(Message::ExplodeDrawn)).icon(small("transform.explode"), large("transform.explode")).enabled(app.shape_picked()));
+        list.push(
+            Command::new("edit.join-lines", l.text("Samenvoegen", "Join"), go(Message::JoinDrawn))
+                .icon(small("draw.polyline"), large("draw.polyline"))
+                .detail(l.text("Maakt van de gekozen lijnen die op elkaar aansluiten één lijn of polylijn.", "Makes one line or polyline of the picked lines that meet."))
+                .enabled(app.lines_picked().len() > 1),
+        );
     }
 
     /// The tools that place elements, the building systems, and the stair and drawing dialogs.

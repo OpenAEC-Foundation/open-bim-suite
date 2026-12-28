@@ -385,6 +385,8 @@ pub enum Message {
     RemoveMark,
     /// The shape picked on the floor plan shown becomes loose lines.
     ExplodeDrawn,
+    /// Makes one line or polyline of the lines picked on the drawing shown.
+    JoinDrawn,
     /// Offset on or off, and the distance typed for it.
     OffsetTool,
     OffsetText(String),

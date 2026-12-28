@@ -4241,6 +4241,14 @@
     "asks for a hollow section": "demande un profil creux",
     "End picked: drag an arrow (one way) or the square (freely) · click an arrow: type a distance · G / MV: move · click beside it: let go": "Extrémité choisie : glissez une flèche (une direction) ou le carré (librement) · clic sur une flèche : saisir une distance · G / MV : déplacer · clic à côté : lâcher",
     "Checks on their shape are approximate.": "Les contrôles de leur forme sont approximatifs.",
-    "{count} elements with less detail than in the file": "{count} éléments avec moins de détails que dans le fichier"
+    "{count} elements with less detail than in the file": "{count} éléments avec moins de détails que dans le fichier",
+    "Lengthen": "Allonger",
+    "Longer (mm)": "Plus long (mm)",
+    "Rectangle from its middle": "Rectangle depuis son centre",
+    "Click the middle and a corner.": "Cliquez sur le centre et un coin.",
+    "These lines do not meet.": "Ces lignes ne se rejoignent pas.",
+    "Makes one line or polyline of the picked lines that meet.": "Fait une seule ligne ou polyligne des lignes choisies qui se rejoignent.",
+    "Draw a box over the ends that go along · Esc: stop": "Tracez un cadre autour des extrémités qui suivent · Échap : arrêter",
+    "Click a line near the end that gets longer; a distance with a minus makes it shorter · Esc: stop": "Cliquez une ligne près de l'extrémité à allonger ; une distance négative la raccourcit · Échap : arrêter"
   }
 }

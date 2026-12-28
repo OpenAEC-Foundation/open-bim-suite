@@ -138,7 +138,7 @@ pub impl App {
         let copy_faces = self.copy_source_faces(&members, None, None);
         self.modeller.transform = Some(Transform {
             kind: TransformKind::Move, elements: Vec::new(), grids: Vec::new(), line: None, plane: None, points: vec![at],
-            copy_component: None, copy_faces, drawn: None, mark: None, upright: None, along: None, imported: false, origin: Some(id),
+            copy_component: None, copy_faces, drawn: None, mark: None, upright: None, along: None, imported: false, origin: Some(id), ends: Vec::new(),
         });
     }
 
