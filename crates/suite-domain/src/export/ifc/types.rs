@@ -146,7 +146,7 @@ pub(super) fn quantities(class: &str, element: &Element, volume: Option<f64>) ->
     let name = match (class, &element.shape) {
         ("IFCWALL", Shape::Planar(p)) => {
             let PlanarForm::Wall { start, end, height, .. } = &p.form else { return None };
-            out.extend([Length("Length", start.distance(*end)), Length("Width", p.total_thickness()), Length("Height", *height)]);
+            out.extend([Length("Length", element.arc().map_or(start.distance(*end), |arc| arc.length())), Length("Width", p.total_thickness()), Length("Height", *height)]);
             "Qto_WallBaseQuantities"
         }
         ("IFCSLAB", Shape::Planar(p)) => {

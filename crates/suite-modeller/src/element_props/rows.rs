@@ -140,7 +140,7 @@ pub impl App {
             // a sleeve is as long as its host is thick
             rows = if cast.kind.through() { rows.push(prop_row(p, l.text("Lengte (mm)", "Length (mm)").into(), shown_mm(&self.element_field_text(e, F::Height)))) } else { rows.push(field(l.text("Lengte (m)", "Length (m)"), F::Height)) };
             rows = rows.push(prop_row(p, l.text("Ingestort in", "Cast into").into(), host));
-            return Some(rows.into());
+            return Some(self.stop_rows(e, rows, p, l).into());
         }
         if e.void_form().is_some() {
             return Some(self.void_rows(e, rows, p, l).into());
@@ -261,6 +261,11 @@ pub impl App {
         if crate::openings::OpeningsExt::walled_opening(self).is_some() {
             let (label, on) = if self.modeller.rehosting.is_some() { (l.text("Klik op de wand", "Click the wall"), true) } else { (l.text("Naar andere wand", "To another wall"), false) };
             rows = rows.push(a11y::named(button(text(label).size(12)).padding([3, 10]).style(move |_, s| p.ribbon_button(on, s)).on_press(Message::PickWall), a11y::Role::Button, label));
+        }
+        // a wall along an arc
+        if e.can_bow() {
+            let label = l.text("Pijl van de boog naar buiten (mm)", "Rise of the arc to the outside (mm)");
+            rows = rows.push(crate::element_props::field_row(p, label, self.element_field_text(e, ElementField::Bow), ElementField::Bow));
         }
         // a wall: up to the roof or floor above it, or let go of it
         if matches!(&shape, Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. })) {
@@ -449,7 +454,9 @@ pub impl App {
                 };
                 let name = |id: bim_core::ElementId| self.modeller.model.get(id).map_or_else(String::new, |e| e.name.clone());
                 let systems = [c.primary, c.secondary].iter().any(|id| self.modeller.model.get(*id).is_some_and(|e| e.base() == bim_core::BaseKind::System));
-                let planars = c.members().all(|id| self.modeller.model.get(id).is_some_and(|e| e.base() == bim_core::BaseKind::Planar));
+                // (a framed system meets a wall or a slab as another one does)
+                let of = |base: bim_core::BaseKind| c.members().filter(|id| self.modeller.model.get(*id).is_some_and(|e| e.base() == base)).count();
+                let planars = of(bim_core::BaseKind::Planar) > 0 && of(bim_core::BaseKind::Planar) + of(bim_core::BaseKind::System) == c.members().count();
                 let linear=self.modeller.model.get(c.primary).and_then(|e|e.linear_kind());
                 if linear.is_some() {
                     // what each does in it; members kept apart and a cap (its one run is both
@@ -487,7 +494,7 @@ pub impl App {
                             .style(move |_, s| if on { p.primary_button(s) } else { p.row_button(s) })
                             .on_press(Message::JoinFinish(f))
                     };
-                    let lap = walls.then(|| finish(l.text("Liplas", "Half lap"), bim_core::EdgeFinish::Lap));
+                    let lap = (walls || c.line.gap.is_none()).then(|| finish(l.text("Liplas", "Half lap"), bim_core::EdgeFinish::Lap));
                     let rows = rows
                         .push(text(l.text("Randafwerking", "Edge finish")).size(12).color(p.text_secondary))
                         .push(
@@ -610,7 +617,7 @@ pub impl App {
             }
             // walls and slabs may be kept apart by a joint, as prefab elements are
             let all = |of: fn(&bim_core::Element) -> bool| c.members().all(|id| self.modeller.model.get(id).is_some_and(of));
-            if matches!(c.kind, ConnectionKind::Butt | ConnectionKind::Mitre) && all(|e| e.base() == bim_core::BaseKind::Planar) {
+            if matches!(c.kind, ConnectionKind::Butt | ConnectionKind::Mitre) && all(|e| matches!(e.base(), bim_core::BaseKind::Planar | bim_core::BaseKind::System)) && !all(|e| e.base() == bim_core::BaseKind::System) {
                 let set = |label: &'static str, on: bool, message: Message| {
                     a11y::named(button(text(label).size(12)).padding([3, 10]).style(move |_, s| if on { p.primary_button(s) } else { p.row_button(s) }).on_press(message), a11y::Role::Button, label)
                 };
@@ -636,6 +643,9 @@ pub impl App {
                         );
                     }
                 }
+            }
+            if all(|e| matches!(e.base(), bim_core::BaseKind::Planar | bim_core::BaseKind::System)) && !all(|e| e.base() == bim_core::BaseKind::System) {
+                rows = rows.push(self.join_edge_rows(c, p, l));
             }
             // what it is to the analysis model
             if let Some(fixity) = c.fixity() {

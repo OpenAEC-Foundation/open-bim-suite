@@ -177,6 +177,8 @@ enum Key {
     Assembly(u64, u32),
     /// The reinforcing bars in the concrete of an element, drawn on a layer of their own.
     Bars(u64),
+    /// The fire stop in a sleeve or an opening, drawn on a layer of its own.
+    Stop(u64),
     /// A part of a connection (a plate, a bolt, a weld): the connection and its place in it.
     Piece(u64, usize),
 }
@@ -250,7 +252,9 @@ fn products(model: &Model) -> Vec<Product> {
         }
         let name = base_layer_name(&layer.name);
         // an opening of the Modeller is written with the wall it is in, not as a thing beside it
-        if name == "IfcOpeningElement" && layer.elements.iter().any(|e| model.props.get(&e.0).is_some_and(|p| p.contains(crate::export::ifcx::DEFINITION))) {
+        // (but for the fire stop in it)
+        let stop = layer.name.split_once(" › ").is_some_and(|(_, part)| crate::model::unsplit_layer(part) == bim_core::fire_stop::CLASS);
+        if name == "IfcOpeningElement" && !stop && layer.elements.iter().any(|e| model.props.get(&e.0).is_some_and(|p| p.contains(crate::export::ifcx::DEFINITION))) {
             continue;
         }
         let bars = layer.name.split_once(" › ").is_some_and(|(_, part)| crate::model::unsplit_layer(part) == "IfcReinforcingBar");
@@ -261,7 +265,7 @@ fn products(model: &Model) -> Vec<Product> {
                 add(loose.clone(), (li, covered, first - covered), name, false);
             }
             // (a file that was read has them as elements of their own)
-            let of = if bars && read::class_of(&model.element_props(id)).is_none() { Key::Bars(id) } else { Key::Element(id) };
+            let of = if bars && read::class_of(&model.element_props(id)).is_none() { Key::Bars(id) } else if stop && model.props.get(&id).is_some_and(|p| p.contains(crate::export::ifcx::DEFINITION)) { Key::Stop(id) } else { Key::Element(id) };
             add(of, (li, first, count), name, false);
             // the element's assemblies after it, each with its own part of the element's triangles
             for a in model.project.assemblies_of(li, id).filter(|a| a.first >= first && a.first + a.count <= first + count) {
@@ -741,6 +745,7 @@ fn modelled_class(class: &str) -> &'static str {
         "IfcStair" => "IFCSTAIR",
         "IfcRamp" => "IFCRAMP",
         "IfcPlate" => "IFCPLATE",
+        "IfcBuildingElementPart" => "IFCBUILDINGELEMENTPART",
         "IfcReinforcingBar" => "IFCREINFORCINGBAR",
         "IfcDiscreteAccessory" => "IFCDISCRETEACCESSORY",
         "IfcElementAssembly" => "IFCELEMENTASSEMBLY",
@@ -917,7 +922,7 @@ fn definition(props: &[(String, String)]) -> Option<bim_core::Element> {
 fn frame_of(element: &bim_core::Element, low: glam::DVec3) -> Option<(Frame, Lies)> {
     use bim_core::element::PlanarForm;
     let bim_core::Shape::Planar(p) = element.shape_in_project(&bim_core::TileGrid::default()) else { return None };
-    if element.tilt.is_some() {
+    if element.tilt.is_some() || element.arc().is_some() {
         return None;
     }
     match p.form {
@@ -1226,6 +1231,14 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
                 props.extend(said("Reinforcement").map(|bars| ("Reinforcement".to_string(), bars)));
                 props
             }
+            // the stop is what it is made of and how long it holds
+            (Key::Stop(id), _) => {
+                let of = model.element_props(*id);
+                let said = |k: &str| of.iter().find(|(p, _)| p == k).map(|(_, v)| v.clone());
+                let mut props = vec![("Name".to_string(), format!("Fire stop of {}", said("Name").unwrap_or_default())), ("class".to_string(), bim_core::fire_stop::CLASS.to_string())];
+                props.extend([("level", "level"), ("FireStop", "Material"), ("FireRating", "FireRating"), ("FireStopVolume", "Volume")].into_iter().filter_map(|(from, to)| Some((to.to_string(), said(from)?))));
+                props
+            }
             // on the level of its connection
             (Key::Piece(id, _), _) => {
                 let mut props: Vec<(String, String)> = model.element_props(*id).into_iter().filter(|(k, _)| k == "level").collect();
@@ -1276,6 +1289,7 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
             Key::Layer(name) => format!("layer/{name}"),
             Key::Assembly(id, number) => format!("{}/assembly/{number}", of_element(*id)),
             Key::Bars(id) => format!("{}/bars", of_element(*id)),
+            Key::Stop(id) => format!("{}/stop", of_element(*id)),
             Key::Piece(id, k) => format!("{}/part/{}", of_element(*id), k + 1),
         };
         let told = record.map_or_else(Vec::new, |(f, id)| read::attributes(f, id));

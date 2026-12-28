@@ -48,9 +48,10 @@ pub fn picture(t: &ConnectionType) -> Option<Handle> {
     if made.len() > 500 {
         made.clear();
     }
-    made.entry(format!("{of:?} {:?}", t.recipe))
+    made.entry(format!("{of:?} {:?} {:?}", t.recipe, t.steps))
         .or_insert_with(|| {
-            let pixels = bim_core::picture::connection(&kind(&t.recipe), line(&t.recipe), of, PICTURE as usize).ok()??;
+            let side = PICTURE as usize;
+            let pixels = if t.recipe == Recipe::Steps { bim_core::picture::of_steps(&t.steps, of, side) } else { bim_core::picture::connection(&kind(&t.recipe), line(&t.recipe), of, side) }.ok()??;
             Some(Handle::from_rgba(PICTURE, PICTURE, pixels))
         })
         .clone()

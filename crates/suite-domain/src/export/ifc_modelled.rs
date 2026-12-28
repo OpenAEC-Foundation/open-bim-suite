@@ -220,8 +220,8 @@ impl Modelled {
     /// window standing in it makes, the latter filled by it.
     pub fn voids(&self) -> Vec<Void> {
         let mut out = Vec::new();
-        // (in a tilted wall they stand askew: it is written with its holes in it)
-        for wall in self.model.iter().filter(|e| e.tilt.is_none()) {
+        // (in a tilted wall and one along an arc they stand askew: it is written with its holes in it)
+        for wall in self.model.iter().filter(|e| e.tilt.is_none() && e.arc().is_none()) {
             let Some(&host) = self.shown.get(&wall.id) else { continue };
             let Shape::Planar(p) = wall.shape_in_project(&self.grid) else { continue };
             let PlanarForm::Wall { start, end, base, .. } = p.form else { continue };
@@ -276,8 +276,9 @@ impl Modelled {
                 });
             }
         }
-        // those that go down through a floor
-        for slab in self.model.iter().filter(|e| e.tilt.is_none()) {
+        // those that go down through a level floor (a sloping one is written with its holes in it)
+        let level = |e: &Element| !matches!(&e.shape, Shape::Planar(p) if matches!(&p.form, PlanarForm::Slab { slope: Some(s), .. } if s.angle.abs() > 1e-9));
+        for slab in self.model.iter().filter(|e| e.tilt.is_none() && level(e)) {
             let Some(&host) = self.shown.get(&slab.id) else { continue };
             for id in self.model.floor_voids(slab) {
                 let Some(e) = self.model.get(id) else { continue };
@@ -310,13 +311,17 @@ impl Modelled {
 
     /// The openings of its walls, framed walls and floors, by what they are cut in. An opening
     /// element is told of once, with the first it is cut in, unless it is a plain block, which is
-    /// one in each. Not those of what is tilted or slopes, where they are no blocks.
+    /// one in each. In what is tilted they are tilted with it; in a wall along an arc each is square
+    /// to the arc where it is, and in a sloping floor it reaches from the lowest of the underside to
+    /// the highest of the top there.
     pub fn holes(&self) -> Vec<Hole> {
         let mut out: Vec<Hole> = Vec::new();
         let mut told = std::collections::HashSet::new();
-        let mut hosts: Vec<(u64, &Element)> = self.model.iter().filter(|e| e.tilt.is_none()).filter_map(|e| Some((*self.shown.get(&e.id)?, e))).collect();
+        let mut hosts: Vec<(u64, &Element)> = self.model.iter().filter_map(|e| Some((*self.shown.get(&e.id)?, e))).collect();
         hosts.sort_by_key(|host| host.0);
         for (host, element) in hosts {
+            let tilted = |place: DMat4| element.tilt.map_or(place, |t| DMat4::from_rotation_translation(t.turn, t.shift) * place);
+            let arc = element.arc();
             // whether what is cut by `id` is said by a block of its own, by its element, or not
             let mut said = |id: ElementId| -> Option<Option<u64>> {
                 let Some(form) = self.model.get(id).and_then(|e| e.void_form()) else { return Some(None) };
@@ -330,14 +335,16 @@ impl Modelled {
                     let thickness = p.total_thickness();
                     match p.form {
                         PlanarForm::Wall { start, end, base, .. } => (start, end, base, thickness, p.openings),
-                        PlanarForm::Slab { top, slope: None, .. } => {
+                        PlanarForm::Slab { .. } => {
                             for id in self.model.floor_voids(element) {
-                                let Some(Shape::Point(p)) = self.model.get(id).map(|e| e.shape_in_project(&self.grid)) else { continue };
+                                let Some(void) = self.model.get(id) else { continue };
+                                let (Shape::Point(p), Some((top, thickness))) = (void.shape_in_project(&self.grid), self.model.slab_through(element, void)) else { continue };
+                                let top = top + self.grid.origin(element.tile).z;
                                 let Some(own) = said(id) else { continue };
                                 let (x, y) = (DVec2::from_angle(p.rotation).extend(0.0), DVec3::Z);
                                 let z = x.cross(y);
                                 let at = p.at.truncate().extend(top - thickness) - x * p.size.x / 2.0 - z * p.size.y / 2.0;
-                                out.push(Hole { host, fills: Vec::new(), own, place: DMat4::from_cols(x.extend(0.0), y.extend(0.0), z.extend(0.0), at.extend(1.0)), size: DVec3::new(p.size.x, thickness, p.size.y) });
+                                out.push(Hole { host, fills: Vec::new(), own, place: tilted(DMat4::from_cols(x.extend(0.0), y.extend(0.0), z.extend(0.0), at.extend(1.0))), size: DVec3::new(p.size.x, thickness, p.size.y) });
                             }
                             continue;
                         }
@@ -356,9 +363,14 @@ impl Modelled {
                 let within = |f: &bim_core::element::Opening| f.along > o.along - 1e-6 && f.along + f.width < o.along + o.width + 1e-6 && f.sill > o.sill - 1e-6 && f.sill + f.height < o.sill + o.height + 1e-6;
                 let mut fills: Vec<u64> = standing.iter().filter(|(_, f)| within(f)).filter_map(|(id, _)| self.shown.get(id).copied()).collect();
                 fills.sort_unstable();
+                // (along an arc: in the straight wall that runs there as it does)
+                let (start, along) = arc.map_or((start, along), |arc| {
+                    let (start, along) = arc.line_at(o.along + o.width / 2.0);
+                    (start + self.grid.origin(element.tile).truncate(), along)
+                });
                 let at = (start + along * o.along - along.perp() * thickness / 2.0).extend(base + o.sill);
                 let place = DMat4::from_cols(along.extend(0.0).extend(0.0), along.perp().extend(0.0).extend(0.0), glam::DVec4::Z, at.extend(1.0));
-                out.push(Hole { host, fills, own, place, size: DVec3::new(o.width, thickness, o.height) });
+                out.push(Hole { host, fills, own, place: tilted(place), size: DVec3::new(o.width, thickness, o.height) });
             }
         }
         out
@@ -447,7 +459,7 @@ impl Modelled {
     /// joint, cut or opening: a straight wall, a level slab with straight edges, or a member
     /// (column, beam, brace) of one profile. The writer uses it only when it is what is shown.
     pub fn extrusion(&self, id: u64) -> Option<Extrusion> {
-        let element = self.model.get(*self.of_shown.get(&id)?).filter(|e| e.tilt.is_none())?;
+        let element = self.model.get(*self.of_shown.get(&id)?).filter(|e| e.tilt.is_none() && e.arc().is_none())?;
         match element.shape_in_project(&self.grid) {
             Shape::Planar(p) => match &p.form {
                 PlanarForm::Wall { start, end, base, height } => {

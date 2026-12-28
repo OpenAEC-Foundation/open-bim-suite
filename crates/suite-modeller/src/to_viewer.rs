@@ -452,7 +452,7 @@ pub(super) fn shown_element(model: &bim_core::Model, element: &Element, levels: 
     let finishes = bim_core::paint::Finishes::of(element, &parts);
     for (n, part) in parts.iter().enumerate() {
         let Some(mesh) = bar(part).then(|| bar_mesh(&part.solid)).flatten().or_else(|| Mesh::of(&part.solid).ok()) else { continue };
-        let on = if bar(part) { (bim_core::reinforcement::BAR_CLASS, None) } else { (element.class(), system.then_some(part.class)) };
+        let on = if bar(part) { (bim_core::reinforcement::BAR_CLASS, None) } else { (element.class(), (system || element.is_stop(part)).then_some(part.class)) };
         let at = pieces.iter().position(|s| (s.class, s.part) == on).unwrap_or_else(|| {
             pieces.push(empty(on.0, on.1));
             unit_firsts.push(0);
@@ -644,6 +644,18 @@ pub(super) fn said_anew(model: &bim_core::Model, e: &Element, was: &str) -> Stri
         Some(mark) => { props.insert("Mark".into(), mark.clone().into()); }
         None => { props.remove("Mark"); }
     }
+    // the fire stop in a hole too
+    if let Some(stop) = e.fire_stop.as_deref().filter(|_| e.takes_stop()) {
+        put("FireStop", library.material(&stop.material).map_or(stop.material.as_str(), |m| m.name(bim_library::Lang::En)).to_string());
+        if let Some(rating) = &stop.rating {
+            put("FireRating", rating.clone());
+        }
+        put("FireStopVolume", format!("{:.4} m³", parts.iter().filter(|p| e.is_stop(p)).map(|p| p.solid.volume()).sum::<f64>()));
+    }
+    if let (Some(part), Some(own)) = (inside, e.lined()) {
+        put("Lining", services::insulation_text(own, library, bim_library::Lang::En));
+        put("LiningVolume", format!("{:.4} m³", part.solid.volume()));
+    }
     serde_json::Value::Object(props).to_string()
 }
 
@@ -740,7 +752,7 @@ pub(super) fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core
                 put("Layers", b.layers.iter().map(layer).collect::<Vec<_>>().join(", "));
             }
             if let PlanarForm::Wall { start, end, height, .. } = p.form {
-                put("Length", m((end - start).length()));
+                put("Length", m(e.arc().map_or((end - start).length(), |arc| arc.length())));
                 put("Height", m(height));
             }
             // a stair: its steps, how high each is and, where they are all one depth, its going
@@ -796,6 +808,7 @@ pub(super) fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core
                 ConnectionKind::Splice(_) => "Splice",
                 ConnectionKind::BasePlate(_) => "Base plate",
                 ConnectionKind::Gusset(_) => "Gusset plate",
+                ConnectionKind::Steps => "Made of steps",
                 ConnectionKind::Joint(j) => j.form.names().1,
                 _ => "Apart",
             });
@@ -826,7 +839,7 @@ pub(super) fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core
     }
     // what it is made of, when it is of one material: the cut of it takes that material's hatch
     // (the bars in it apart: concrete with bars is concrete)
-    let body = || parts.iter().filter(|p| p.class != bim_core::reinforcement::BAR_CLASS && !e.is_insulation(p));
+    let body = || parts.iter().filter(|p| p.class != bim_core::reinforcement::BAR_CLASS && !e.is_apart(p));
     if let Some(key) = body().next().and_then(|p| p.material.as_deref()).filter(|key| body().all(|p| p.material.as_deref() == Some(key))) {
         put("Material", library.material(key).map_or(key, |m| m.name(bim_library::Lang::En)).to_string());
     } else if e.reinforcement.is_some() || e.nets.is_some() {
@@ -842,7 +855,8 @@ pub(super) fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core
         put("Volume", format!("{volume:.3} m³"));
     }
     // what lies round a run or a fitting is counted apart, by its own volume
-    let round = || parts.iter().filter(|p| e.is_insulation(p));
+    let inside = e.lining_in(parts);
+    let round = || parts.iter().filter(|p| e.is_insulation(p) && inside.is_none_or(|own| !std::ptr::eq(own, *p)));
     if let Some(key) = round().next().and_then(|p| p.material.as_deref()) {
         put("Insulation", match e.insulated() {
             Some(own) => services::insulation_text(own, library, bim_library::Lang::En),

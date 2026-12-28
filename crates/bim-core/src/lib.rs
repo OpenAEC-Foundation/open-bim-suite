@@ -21,6 +21,7 @@ pub mod cast_in;
 #[cfg(test)]
 mod chance;
 pub mod crossing;
+pub mod fire_stop;
 pub mod recess;
 pub mod void;
 pub mod curve;
@@ -37,6 +38,7 @@ pub mod kind_data;
 mod joins;
 pub mod service_system;
 mod line_join;
+mod steps;
 pub mod massing;
 pub mod mesh;
 pub mod model;
@@ -62,6 +64,7 @@ pub mod system;
 pub mod ties;
 pub mod tile;
 pub mod electric;
+pub mod bowed;
 pub mod tilt;
 
 pub use boolean::{boolean, BooleanOp};
@@ -70,7 +73,7 @@ pub use recess::Neck;
 pub use void::VoidForm;
 pub use datum::{Course, GridDef};
 pub use group::Group;
-pub use element::{Phased, JoinRules, Make, Connector, Fixity, BaseKind, BayPanel, LinearKind, LinearRole, FloorLoad, FloorLoads, OwnGrid, PointRole, Service, StairShape, StairSizes, OpeningKind, SlabRole, Slope, Top, BuildUpDef, ConnectionDef, ConnectionKind, EdgeFinish, LineJoin, Element, ElementId, LayerDef, LinearDef, Opening, OpeningFraming, PlanarDef, PlanarForm, PointDef, Shape, SystemDef, Division};
+pub use element::{Phased, JoinRules, Make, Connector, Fixity, BaseKind, BayPanel, LinearKind, LinearRole, FloorLoad, FloorLoads, OwnGrid, PointRole, Service, StairShape, StairSizes, OpeningKind, SlabRole, Slope, Top, BuildUpDef, ConnectionDef, ConnectionKind, EdgeFinish, EdgePiece, LineJoin, Element, ElementId, LayerDef, LinearDef, Opening, OpeningFraming, PlanarDef, PlanarForm, PointDef, Shape, SystemDef, Division};
 pub use kind_data::{BarInfo, LinearData, PileInfo};
 pub use joins::{WallFinish, WallJoint, WallJointAt};
 pub use mesh::Mesh;
@@ -164,6 +167,10 @@ pub enum Refusal {
     Locked,
     /// Two walls are joined butt, mitre or kept apart.
     WallJoin,
+    /// A join leaves a gap and lets the one into the other, which cannot be both.
+    GapAndRebate,
+    /// What stops would go right through what runs through.
+    TooDeep,
     /// A pile was asked of something that is not a pile (a linear element with a type or a number).
     NotPile,
     /// A driving zone was asked of something that is not one (a slab with a zone's values).
@@ -214,6 +221,8 @@ impl Refusal {
             Refusal::NotConvex => "A sloped roof needs an outline without inward corners: draw each wing as a roof of its own.",
             Refusal::Locked => "The grid line is locked: unlock it to change it.",
             Refusal::WallJoin => "Two walls are joined butt, mitre or kept apart.",
+            Refusal::GapAndRebate => "A join has a gap or lets the one into the other, not both.",
+            Refusal::TooDeep => "The one that stops would go right through the other.",
             Refusal::NotPile => "That is not a pile.",
             Refusal::NotZone => "That is not a driving zone.",
             Refusal::InPlan => "This is drawn in a floor plan or in 3D.",

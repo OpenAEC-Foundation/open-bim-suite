@@ -331,6 +331,11 @@ pub(crate) fn member_tags(model: &Model, laid: impl Fn(&bim_core::Element) -> Ve
                     None => notes.push(note(at, what, Align::Left, 0.0)),
                 }
             }
+            // a member that stands more than it lies: by its foot
+            Some(bim_core::LinearKind::Member) => {
+                let foot = if l.start.z <= l.end.z { l.start } else { l.end };
+                notes.push(note(foot.truncate() + DVec2::splat(side + gap), what, Align::Left, 0.0));
+            }
             _ => {}
         }
         if notes.len() > before { bind(before, e.id); }

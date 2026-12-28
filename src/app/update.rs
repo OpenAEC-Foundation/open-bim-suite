@@ -339,6 +339,7 @@ pub impl App {
             Message::PileZone(zone) => self.set_pile_zone(zone),
             Message::NetworkService(service) => self.set_network_service(service),
             Message::InsulateRuns(cover) => self.insulate_runs(cover.as_deref()),
+            Message::LineRuns(cover) => self.line_runs(cover.as_deref()),
             Message::PileLock(on) => self.lock_pile_to_zone(on),
             Message::AssignToZone => self.assign_selected_to_zone(),
             Message::SurfaceEdit(action) => self.surface_edit(action),
@@ -368,6 +369,8 @@ pub impl App {
             }
             Message::SpaceName(typed) => self.type_space_name(typed),
             Message::SpaceNameDone => self.modeller.space_typing = None,
+            Message::SpaceAir(way, typed) => self.type_space_air(way, typed),
+            Message::SpaceAirDone => self.modeller.air_typing = None,
             Message::Place(message) => self.place_message(message),
             Message::TypeSelect(message) => self.type_select_message(message),
             Message::AddOpening(door) => self.add_opening(door),
@@ -410,7 +413,9 @@ pub impl App {
             Message::JoinKind(kind) => self.set_join_kind(kind),
             Message::SwapJoin => self.swap_join(),
             Message::JoinFinish(finish) => self.set_join_finish(finish),
-            Message::JoinGap(gap) => self.set_join_line(|line| line.gap = gap),
+            Message::JoinGap(gap) => self.set_join_line(|line| line.set_gap(gap)),
+            Message::JoinInto(into) => self.set_join_into(into),
+            Message::JoinEdge(on) => self.set_join_edge(on),
             Message::JoinSquareEnd(on) => self.set_join_line(|line| line.square_end = on),
             Message::JoinFilled(on) => self.set_join_line(|line| line.open = !on),
             Message::JoinPlanes(name) => self.join_planes(name),
@@ -800,6 +805,7 @@ pub impl App {
                 };
             }
             Message::ExportStep => return self.export_step(),
+            Message::ExportAnalysis => return self.export_analysis(),
             Message::RemoveSheet(sheet) => {
                 self.close_doc_sheet(&sheet);
                 self.document.remove_sheet(&sheet);

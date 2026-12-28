@@ -337,3 +337,24 @@ fn a_hollow_core_floor_is_marked_plank_by_plank_and_listed() {
     let _ = app.update(Message::Undo);
     assert_eq!(said(&app).len(), planks.len(), "one step back");
 }
+
+#[test]
+fn the_analysis_model_of_what_is_modelled_has_its_sloping_beams_and_opens_again() {
+    use bim_core::{LinearDef, ProfileDef, Shape};
+    let mut app = App::default();
+    let mut add = |name: &str, a: glam::DVec3, b: glam::DVec3, profile: &str| {
+        app.add_element(name, None, Shape::Linear(LinearDef { role: Default::default(), start: a, end: b, profile: ProfileDef::steel(profile).unwrap(), roll: 0.0 })).unwrap()
+    };
+    let point = glam::DVec3::new;
+    add("Column", point(0.0, 0.0, 0.0), point(0.0, 0.0, 3.0), "HEA 200");
+    add("Column", point(6.0, 0.0, 0.0), point(6.0, 0.0, 5.0), "HEA 200");
+    let rafter = add("Rafter", point(0.0, 0.0, 3.0), point(6.0, 0.0, 5.0), "IPE 200");
+    let text = suite_modeller::exchange::analysis_text(&app.modeller.model, "Frame", &app.library).unwrap();
+    let source = crate::loaders::Source::Bytes { name: "frame.samjson".into(), data: std::sync::Arc::new(text.into_bytes()) };
+    let model = crate::loaders::load_with(&source, &Default::default()).expect("the file opens");
+    let part = &model.structural[0].doc;
+    assert_eq!((part.members.len(), part.nodes.len()), (3, 4));
+    let sloping = part.members.iter().find(|m| m.links == [rafter.0]).expect("the rafter is a member");
+    let (a, b) = part.member_ends(sloping).unwrap();
+    assert_eq!((a, b), (point(0.0, 0.0, 3.0), point(6.0, 0.0, 5.0)));
+}

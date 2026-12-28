@@ -67,6 +67,26 @@ pub impl App {
                 Shape::System(s) if s.system_type.as_ref().is_some_and(|t| t.framing.is_some()) => (s.start, s.end, s.base, s.height, s.member.max_element()),
                 _ => continue,
             };
+            // in a wall along an arc: in the straight one that runs there as the arc does
+            if let Some(arc) = e.arc() {
+                let origin = grid.origin(e.tile).truncate();
+                let points = arc.points(0.0);
+                let step = arc.length() / (points.len() - 1) as f64;
+                let met = points.windows(2).enumerate().filter_map(|(k, pair)| {
+                    let (from, long) = (pair[0] + origin, pair[0].distance(pair[1]));
+                    let way = (pair[1] - pair[0]) / long;
+                    let local = |v: DVec2| DVec2::new(v.dot(way), v.dot(way.perp()));
+                    let (o, dir) = (local(a.truncate() - from).extend(a.z - base), local(d.truncate()).extend(d.z));
+                    let t = enter_box(o, dir, DVec3::new(0.0, -thickness / 2.0, 0.0), DVec3::new(long, thickness / 2.0, height))?;
+                    Some((t, k as f64 * step + (o + dir * t).x))
+                });
+                let Some((t, s)) = met.min_by(|a, b| a.0.total_cmp(&b.0)).filter(|(t, _)| best.as_ref().is_none_or(|(b, _)| t < b)) else { continue };
+                let placed = ((s - w / 2.0).clamp(JAMB, (arc.length() - w - JAMB).max(JAMB)) / ROUND).round() * ROUND;
+                let (start, along) = arc.line_at(placed + w / 2.0);
+                let opening = Opening { along: placed, sill, width: w, height: h, framing: None };
+                best = Some((t, Aim { wall: e.id, opening, hit: a + d * t, start: start + origin, along, across: along.perp(), base, thickness }));
+                continue;
+            }
             let length = start.distance(end);
             if length <= 0.0 {
                 continue;

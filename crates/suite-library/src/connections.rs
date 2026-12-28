@@ -157,7 +157,7 @@ fn put_stiffness(stiffness: &mut Option<f64>, typed: &str) -> bool {
 fn fields(recipe: &Recipe, l: Language) -> Vec<(Field, &'static str, String)> {
     let mm = |v: f64| bim_library::millimetres(v, Lang::En);
     match *recipe {
-        Recipe::Butt | Recipe::Mitre | Recipe::Cut | Recipe::ButtToProfile => Vec::new(),
+        Recipe::Butt | Recipe::Mitre | Recipe::Cut | Recipe::ButtToProfile | Recipe::Steps => Vec::new(),
         // (what is ticked or picked is no field: see [`size_row`])
         Recipe::Joint(_) => Vec::new(),
         Recipe::LineJoin { finish, bevel, gap } => {
@@ -292,8 +292,34 @@ pub impl App {
             ConnectionMessage::Favourite => {
                 self.connection_change(|c| c.favourite = !c.favourite);
             }
+            ConnectionMessage::AddStep(step) => self.change_steps(|steps| steps.push(step)),
+            ConnectionMessage::RemoveStep(k) => self.change_steps(|steps| {
+                if k < steps.len() {
+                    steps.remove(k);
+                }
+            }),
+            ConnectionMessage::StepAct(k, act) => self.change_steps(|steps| {
+                if let Some(bim_library::steps::Step::Block { act: now, .. } | bim_library::steps::Step::Rod { act: now, .. }) = steps.get_mut(k) {
+                    *now = act;
+                }
+            }),
+            ConnectionMessage::StepAlong(k, along) => self.change_steps(|steps| {
+                if let Some(bim_library::steps::Step::Bolt { along: now, .. } | bim_library::steps::Step::Rod { along: now, .. }) = steps.get_mut(k) {
+                    *now = along;
+                }
+            }),
             ConnectionMessage::Coded(code) => self.connection_change(|c| c.code = code),
-            ConnectionMessage::Made(material) => self.connection_change(|c| c.material = material),
+            ConnectionMessage::Made(material) => {
+                self.connection_change(|c| c.material.clone_from(&material));
+                // the blocks among its steps are of it too
+                self.change_steps(|steps| {
+                    for step in steps {
+                        if let bim_library::steps::Step::Block { act: bim_library::steps::Act::Part, material: of, .. } = step {
+                            of.clone_from(&material);
+                        }
+                    }
+                });
+            }
             ConnectionMessage::Find(typed) => self.connection_view.find = typed,
             ConnectionMessage::Follow => {
                 if let Some(id) = self.connection_view.picked.clone() {
@@ -309,6 +335,7 @@ pub impl App {
                         true
                     }
                     Field::Stiffness => put_stiffness(&mut changed.stiffness, &typed),
+                    Field::Step(k, of) => changed.steps.get_mut(k).is_some_and(|step| crate::steps::put(step, of, &typed)),
                     _ => put(&mut changed.recipe, field, &typed),
                 };
                 let checked = changed.check();
@@ -317,7 +344,7 @@ pub impl App {
                 self.connection_view.refused = checked.as_ref().err().filter(|_| took).map(|why| why.to_string());
                 if took && checked.is_ok() {
                     let was = &self.library.connection_types[at];
-                    let other = (was.recipe, was.stiffness) != (changed.recipe, changed.stiffness);
+                    let other = (was.recipe, was.stiffness) != (changed.recipe, changed.stiffness) || was.steps != changed.steps;
                     if other {
                         // a join that does just what the type did is of it, and follows it too
                         let untold = joined::untold(&self.modeller.model, &self.library);
@@ -333,6 +360,23 @@ pub impl App {
                     self.connection_view.draft = Some((field, typed));
                 }
             }
+        }
+    }
+
+    /// The steps of the picked type of the project changed as `to` does, and the joins of that type
+    /// with it; refused where the type no longer holds together.
+    fn change_steps(&mut self, to: impl FnOnce(&mut Vec<bim_library::steps::Step>)) {
+        let Some(at) = self.connection_view.picked.as_deref().and_then(|id| self.library.connection_types.iter().position(|c| c.id == id)) else { return };
+        let mut changed = self.library.connection_types[at].clone();
+        to(&mut changed.steps);
+        self.connection_view.draft = None;
+        self.connection_view.refused = changed.check().err().map(|why| why.to_string());
+        if self.connection_view.refused.is_none() && changed != self.library.connection_types[at] {
+            let untold = joined::untold(&self.modeller.model, &self.library);
+            joined::tell(&mut self.modeller.model, &untold, &changed.id);
+            let id = changed.id.clone();
+            self.library.connection_types[at] = changed;
+            self.joins_follow_type(&id);
         }
     }
 
@@ -409,11 +453,11 @@ pub impl App {
         .spacing(4);
         if shelf == Shelf::Project {
             // a joint with parts may be known to be semi-rigid
-            let stiffness = connection.recipe.has_parts().then(|| (Field::Stiffness, l.text("Rotatiestijfheid (kNm/rad)", "Rotational stiffness (kNm/rad)"), connection.stiffness.map_or(String::new(), |k| k.to_string())));
+            let stiffness = connection.has_parts().then(|| (Field::Stiffness, l.text("Rotatiestijfheid (kNm/rad)", "Rotational stiffness (kNm/rad)"), connection.stiffness.map_or(String::new(), |k| k.to_string())));
             // (without a name of its own the field shows the rule's, which follows the sizes)
             let named = (Field::Name, l.text("Naam", "Name"), connection.names.as_ref().map_or(String::new(), |names| names.get(lang).to_string()));
             let by_rule = connection.recipe.name(lang);
-            for (of, label, value) in std::iter::once(named).chain(fields(&connection.recipe, l)).chain(stiffness) {
+            for (of, label, value) in std::iter::once(named).chain(fields(&connection.recipe, l)).chain(stiffness.filter(|_| connection.recipe != Recipe::Steps)) {
                 let value = view.draft.as_ref().filter(|(field, _)| *field == of).map_or(value, |(_, typed)| typed.clone());
                 let hint = if of == Field::Name { by_rule.as_str() } else { "" };
                 let input = a11y::named(text_input(hint, &value).on_input(move |typed| ConnectionMessage::Typed(of, typed)).size(12).padding([2, 6]), Aria::TextField, label);
@@ -425,7 +469,13 @@ pub impl App {
                     pane = pane.push(size_row(p, l, &j, param, draft));
                 }
             }
+            if connection.recipe == Recipe::Steps {
+                pane = pane.push(crate::steps::rows(p, l, connection, view.draft.as_ref()));
+            }
         } else {
+            for step in &connection.steps {
+                pane = pane.push(line(l.text(step.names().0, step.names().1).to_string(), crate::steps::said(step, lang)));
+            }
             for (label, value) in connection.recipe.sizes(lang) {
                 pane = pane.push(line(label.to_string(), value));
             }
@@ -436,7 +486,7 @@ pub impl App {
         pane = pane.push(line("LOD".to_string(), format!("{} · {}", connection.lod().number(), l.text(says_nl, says_en))));
         if shelf == Shelf::Project {
             pane = pane.push(crate::codes::picker(p, l, library, connection.family.code().unwrap_or_default(), connection.code.as_deref(), ConnectionMessage::Coded));
-            if connection.recipe.has_parts() {
+            if connection.has_parts() {
                 pane = pane.push(crate::objects::material_picker(p, l, library, connection.material.as_deref(), ConnectionMessage::Made));
             }
             pane = pane.push(use_note(p, l, &self.type_use(TypeRef::Connection(&connection.id)), &self.follow_refused, ConnectionMessage::Follow));
@@ -448,7 +498,7 @@ pub impl App {
                 pane = pane.push(line(l.text("Materiaal", "Material").to_string(), library.material(material).map_or(material, |m| m.name(lang)).to_string()));
             }
         }
-        if connection.recipe.has_parts() {
+        if connection.has_parts() {
             pane = pane.push(text(l.text("De maten zijn een begin om te wijzigen, geen gecontroleerd constructief ontwerp.", "The sizes are a start to change, not a checked structural design.")).size(11).color(p.text_muted).wrapping(Wrapping::Word));
         }
         let act = |label: &'static str, message: ConnectionMessage| button(text(label).size(12).color(p.text_secondary)).padding([3, 8]).style(move |_, s| p.row_button(s)).on_press(message);
@@ -502,12 +552,8 @@ pub impl App {
     fn join_type_picker_impl(&self, p: Palette, l: Language, now: &bim_core::ConnectionDef) -> Element<'static, Message> {
         let lang = crate::explorer_tab::lang(l);
         let view = &self.connection_view;
-        let all = |is: fn(&bim_core::Element) -> bool| now.members().all(|id| self.modeller.model.get(id).is_some_and(is));
-        let (types, of): (Vec<&ConnectionType>, _) = if all(|e| e.base() == bim_core::BaseKind::Planar) {
-            // only walls are halved into each other
-            let walls = all(|e| e.shape.is_wall());
-            let lap = |t: &ConnectionType| matches!(t.recipe, Recipe::LineJoin { finish: EdgeFinish::Lap, .. });
-            (for_planars(&self.library).filter(|t| walls || !lap(t)).collect(), joined::type_of_join(&self.library, &self.modeller.model, now))
+        let (types, of): (Vec<&ConnectionType>, _) = if joined::of_planars(&self.modeller.model, now) {
+            (for_planars(&self.library).collect(), joined::type_of_join(&self.library, &self.modeller.model, now))
         } else {
             let of = joined::type_of_join(&self.library, &self.modeller.model, now);
             // (what is typed is looked for among all of them)
@@ -616,8 +662,9 @@ mod tests {
         // a join of service runs lists the fittings; a join of members lists none
         let of = |now: &ConnectionKind| for_join(&library, now).map(|t| t.id.clone()).collect::<Vec<_>>();
         let fittings = of(&ConnectionKind::Tee(Tee::of(Run::Duct)));
-        assert_eq!(fittings.len(), 9);
-        assert!(fittings.iter().all(|k| k.starts_with("services.")));
+        // (and those made of steps, which are for whatever meets)
+        assert_eq!(fittings.iter().filter(|k| k.starts_with("services.")).count(), 9);
+        assert!(fittings.iter().filter_map(|k| library.connection_type(k)).all(|t| t.recipe.is_fitting() || t.recipe == Recipe::Steps));
         let members = of(&ConnectionKind::Butt);
         assert!(members.iter().any(|k| k == "steel.splice.m20-2x2") && members.iter().all(|k| !k.starts_with("services.")));
     }

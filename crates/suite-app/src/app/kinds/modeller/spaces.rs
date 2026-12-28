@@ -12,13 +12,38 @@ pub struct Bound {
     pub reach: f64,
 }
 
-/// A name given to a space: it stands at a point, and the space around that point on its level
-/// carries it, however its walls move.
+/// What is said of a space: it stands at a point, and the space around that point on its level
+/// carries it, however its walls move. Without a name the space keeps its number.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Room {
     pub level: Option<String>,
     pub at: [f64; 2],
     pub name: String,
+    /// The air it needs brought in and taken out (cubic metres an hour), as the designer says it.
+    #[serde(default, skip_serializing_if = "AirNeeded::is_none")]
+    pub needs: AirNeeded,
+}
+
+/// The air a space needs (cubic metres an hour), where it is said.
+#[derive(Debug, Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AirNeeded {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supply: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extract: Option<f64>,
+}
+
+impl AirNeeded {
+    pub fn is_none(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// Which way the air goes that is typed of a space.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AirWay {
+    In,
+    Out,
 }
 
 /// The air the terminals in a space bring in and take out (cubic metres an hour).

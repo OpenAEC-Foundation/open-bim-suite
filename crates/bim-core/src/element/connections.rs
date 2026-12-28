@@ -50,6 +50,9 @@ pub enum ConnectionKind {
     /// A cap on an open end of a run of a building service (see [`crate::join::Cap`]). It has the
     /// one run as its primary and its secondary.
     Cap(crate::join::Cap),
+    /// Made as its steps say ([`ConnectionDef::steps`]), which its type of the library has: the
+    /// one connection for what no kind of its own does, whatever its members are of.
+    Steps,
     /// The two are not joined where they meet: two building systems that would meet at a corner
     /// or a T junction are each made as they are alone, and two linear members get no join.
     Apart,
@@ -156,6 +159,24 @@ pub struct LineJoin {
     /// The gap is left open: nothing fills it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub open: bool,
+    /// How deep the one that stops goes on into the one that runs through, which makes room for it
+    /// (metres, above zero): a floor let into a wall. For a square join, without a gap.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rebate: Option<f64>,
+    /// The layer of the primary's build-up and that of the secondary's that meet each other: the
+    /// secondary's goes on through what the primary has before its own, the other layers of the
+    /// secondary stop at the primary's face. For a square join of two, without a gap.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub core: Option<[u8; 2]>,
+}
+
+/// A profile along the edge where two planar elements meet (a corner post, a ridge beam, an edge
+/// strip): its middle where their middle planes cross. Both make room for it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EdgePiece {
+    pub profile: crate::ProfileDef,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material: Option<String>,
 }
 
 impl LineJoin {
@@ -172,10 +193,26 @@ impl LineJoin {
 
     /// Whether what it sets can be: a bevel distance and a gap set are above zero.
     pub fn check(&self) -> Result<(), crate::Refusal> {
-        if [self.bevel, self.gap].into_iter().flatten().any(|d| !(d.is_finite() && d > crate::LINEAR_TOLERANCE)) {
+        if [self.bevel, self.gap, self.rebate].into_iter().flatten().any(|d| !(d.is_finite() && d > crate::LINEAR_TOLERANCE)) {
             return Err(crate::Refusal::NotPositive);
         }
+        if self.enters() && self.gap.is_some() {
+            return Err(crate::Refusal::GapAndRebate);
+        }
         Ok(())
+    }
+
+    /// Gives it gap `gap`, or none; with one the elements no longer go into each other.
+    pub fn set_gap(&mut self, gap: Option<f64>) {
+        self.gap = gap;
+        if gap.is_some() {
+            (self.rebate, self.core) = (None, None);
+        }
+    }
+
+    /// Whether what stops goes on into what runs through.
+    pub fn enters(&self) -> bool {
+        self.rebate.is_some() || self.core.is_some()
     }
 
     /// Whether its joint is a body of its own: a gap that is filled.
@@ -204,6 +241,13 @@ pub struct ConnectionDef {
     /// How planar elements meeting along a line are finished there; plain for others.
     #[serde(default, skip_serializing_if = "LineJoin::is_plain")]
     pub line: LineJoin,
+    /// A profile along the edge where two planar elements meet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edge: Option<EdgePiece>,
+    /// What a connection of kind [`ConnectionKind::Steps`] does, step by step: a copy of what its
+    /// type says.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<bim_library::steps::Step>,
     /// Its rotational stiffness in kNm/rad, where it is known: as its type has it or as it was
     /// typed, never worked out here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -217,7 +261,7 @@ pub struct ConnectionDef {
 impl ConnectionDef {
     /// A connection of `kind` between `primary` and `secondary`, with plain properties.
     pub fn new(kind: ConnectionKind, primary: ElementId, secondary: ElementId) -> Self {
-        Self { kind, primary, secondary, others: Vec::new(), line: LineJoin::default(), stiffness: None, type_id: None }
+        Self { kind, primary, secondary, others: Vec::new(), line: LineJoin::default(), edge: None, steps: Vec::new(), stiffness: None, type_id: None }
     }
 
     /// Refuses a stiffness that is none: not above zero, or no number.
@@ -241,6 +285,13 @@ impl ConnectionDef {
     /// Its members: the primary, the secondary and the others, in order.
     pub fn members(&self) -> impl Iterator<Item = ElementId> + '_ {
         [self.primary, self.secondary].into_iter().chain(self.others.iter().copied())
+    }
+
+    /// The connection with its first two members turned round: the other runs through. What is said
+    /// of each goes with it.
+    pub fn turned(&self) -> Self {
+        let line = LineJoin { core: self.line.core.map(|[a, b]| [b, a]), ..self.line };
+        Self { primary: self.secondary, secondary: self.primary, line, ..self.clone() }
     }
 
     /// Whether element `id` is one of its members.

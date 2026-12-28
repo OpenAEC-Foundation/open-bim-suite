@@ -73,13 +73,27 @@ impl<'a> Finishes<'a> {
     /// The finish of the face through `p` looking along `normal`: its side, and the key of its
     /// material.
     pub fn at(&self, p: DVec3, normal: DVec3) -> Option<(Side, &'a str)> {
-        let side = Side::at(self.element, normal)?;
+        let side = match self.element.arc() {
+            Some(arc) => return self.on_arc(&arc, p, normal),
+            None => Side::at(self.element, normal)?,
+        };
         let paint = self.element.paint.iter().find(|f| f.side == side)?;
         // the faces between two layers stay bare; a slab with a shape of its own has more than
         // one plane a side, and its edges turn inwards
         let shaped = self.element.surface.is_some() || side == Side::Edge;
         let outermost = || self.corners.iter().all(|q| (*q - p).dot(normal) < FLUSH);
         (shaped || outermost()).then_some((side, paint.material.as_str()))
+    }
+
+    /// As [`Finishes::at`], of a wall along an arc: its two sides are where they are out of its axis.
+    fn on_arc(&self, arc: &crate::bowed::Arc, p: DVec3, normal: DVec3) -> Option<(Side, &'a str)> {
+        let Shape::Planar(wall) = &self.element.shape else { return None };
+        let (along, left) = arc.along(p.truncate())?;
+        let across = normal.truncate().dot(arc.at(along).1.perp());
+        let side = if left < 0.0 { Side::Outside } else { Side::Inside };
+        let faces = across.abs() > 0.9 && (across < 0.0) == (left < 0.0);
+        let paint = self.element.paint.iter().find(|f| f.side == side)?;
+        (faces && left.abs() > wall.total_thickness() / 2.0 - FLUSH).then_some((side, paint.material.as_str()))
     }
 
     /// How much of each side is finished (square metres).

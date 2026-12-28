@@ -986,6 +986,29 @@ pub enum ConnectionMessage {
     Made(Option<String>),
     /// Typed to find a type for the selected join.
     Find(String),
+    /// One more step for the picked type of the project, or one less.
+    AddStep(bim_library::steps::Step),
+    RemoveStep(usize),
+    /// What is done with the body of a step, and which way it runs.
+    StepAct(usize, bim_library::steps::Act),
+    StepAlong(usize, bim_library::steps::Along),
+}
+
+/// A size of a step that is typed into: a place or a size out (0), across (1) or up (2), as
+/// `bim_library::steps::Size` is written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StepField {
+    /// How far before the face the member that stops ends.
+    Gap,
+    At(usize),
+    Size(usize),
+    Diameter,
+    Hole,
+    /// How long a rod is, or how much a bolt holds.
+    Length,
+    /// How often it comes back, and how far apart.
+    Count,
+    By(usize),
 }
 
 /// A size of a plate that is typed into, or the name of its type.
@@ -1014,6 +1037,8 @@ pub enum Field {
     Stiffness,
     /// A size of a connector.
     Size(bim_library::joint::Param),
+    /// A size of a step of a type made of steps.
+    Step(usize, StepField),
 }
 }
 

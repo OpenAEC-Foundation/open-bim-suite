@@ -25,7 +25,7 @@ fn the_library_shows_its_connections_by_family_and_the_pane_the_picked_one() {
     let p = app.theme.palette();
     let l = Language::English;
     let per: Vec<usize> = Family::ALL.iter().map(|family| app.connection_tiles(p, l, &app.library, *family).len()).collect();
-    assert_eq!(per, [26, 2, 5, 1, 5, 4, 6, 13]);
+    assert_eq!(per, [26, 4, 5, 1, 5, 4, 6, 13]);
     app.connection_update(ConnectionMessage::Pick("steel.fin-plate.m20-3".into()));
     // of another library: its sizes, and the way to take it
     let other = Library::starter();
@@ -436,4 +436,45 @@ fn a_connector_of_the_catalogue_is_a_type_of_the_general_library_and_its_sizes_a
     assert!(pane.find("Plate thickness (mm)").is_ok() && pane.find("Bolt class").is_ok() && pane.find("Copy").is_ok());
     // it is none of the types of a plain join of two members
     assert!(for_join(&app.library, &ConnectionKind::Butt).all(|t| t.id != key));
+}
+
+#[test]
+fn a_type_made_of_steps_is_changed_in_the_library_and_its_joins_follow() {
+    use crate::app::kinds::library::connections::StepField;
+    use bim_library::steps::{Act, Repeat, Size, Step};
+    let mut app = App::default();
+    let member = |a: DVec3, b: DVec3| Shape::Linear(LinearDef { role: Default::default(), start: a, end: b, profile: ProfileDef::Rectangle { width: 0.2, height: 0.2 }, roll: 0.0 });
+    let post = app.add_element("Post", None, member(DVec3::ZERO, DVec3::new(0.0, 0.0, 3.0))).unwrap();
+    let beam = app.add_element("Beam", None, member(DVec3::new(0.0, 0.0, 2.0), DVec3::new(2.0, 0.0, 2.0))).unwrap();
+    let existing = app.modeller.model.iter().find(|e| matches!(&e.shape, Shape::Connection(c) if c.joins(beam))).map(|e| e.id);
+    let joint = existing.unwrap_or_else(|| app.add_element("Joint", None, Shape::Connection(ConnectionDef::new(ConnectionKind::Butt, post, beam))).unwrap());
+    let volume = |app: &App, id| app.modeller.model.evaluate(id).unwrap().iter().map(|p| p.solid.volume()).sum::<f64>();
+    let near = |a: f64, b: f64| assert!((a - b).abs() < 1e-9, "{a} {b}");
+    app.select_modelled(joint);
+    app.keep_model_history();
+    let _ = app.update(Message::JoinType("timber.housed".into()));
+    assert!(app.modeller.refusal.is_none(), "{:?}", app.modeller.refusal);
+    near(volume(&app, beam), 1.92 * 0.04);
+    near(volume(&app, post), 0.12 - 0.02 * 0.04);
+    let _ = app.update(Message::Undo);
+    near(volume(&app, beam), 1.9 * 0.04);
+    let _ = app.update(Message::Redo);
+    // the end typed deeper in the library: the beam follows; what is no size stays in the field
+    app.connection_update(ConnectionMessage::Pick("timber.housed".into()));
+    app.connection_update(ConnectionMessage::Typed(Field::Step(0, StepField::Gap), "wide".into()));
+    assert!(app.connection_view.draft.is_some());
+    app.connection_update(ConnectionMessage::Typed(Field::Step(0, StepField::Gap), "-15".into()));
+    near(volume(&app, beam), 1.915 * 0.04);
+    // a block more is a part of the join
+    app.connection_update(ConnectionMessage::AddStep(Step::Block { at: [Size::of(0.05), Size::NONE, Size::high(-0.5, -0.02)], size: [Size::of(0.1), Size::wide(1.0, 0.0), Size::of(0.04)], act: Act::Part, material: None, repeat: Repeat::default() }));
+    near(volume(&app, joint), 0.1 * 0.2 * 0.04);
+    app.connection_update(ConnectionMessage::RemoveStep(2));
+    assert!(app.modeller.model.evaluate(joint).unwrap().is_empty());
+    let library = app.library.connection_type("timber.housed").unwrap();
+    assert_eq!(library.steps.len(), 2);
+    // the pane shows its steps
+    let mut ui = crate::app::test_ui_of(iced::Size::new(340.0, 1200.0), app.connection_pane(app.theme.palette(), Language::English, &app.library, Shelf::Project));
+    for word in ["Steps", "+ Bolt", "taken out of the one running through"] {
+        assert!(ui.find(word).is_ok(), "{word}");
+    }
 }

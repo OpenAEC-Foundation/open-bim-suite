@@ -177,6 +177,8 @@ pub enum Recipe {
     /// A connector: its form, what it is made for and its sizes. (Which end of a member it stands
     /// on is the connection's own.)
     Joint(Joint),
+    /// As the steps of the type say ([`ConnectionType::steps`]): data, no maker of its own.
+    Steps,
 }
 
 /// How the edges of planar elements are finished where they meet along a line: the kernel's own
@@ -272,7 +274,7 @@ impl Recipe {
         let mm = |v: f64| format!("{} mm", millimetres(v, lang));
         let say = |dutch: &'static str, english: &'static str| if nl { dutch } else { english };
         match *self {
-            Recipe::Butt | Recipe::Mitre | Recipe::Cut | Recipe::ButtToProfile => Vec::new(),
+            Recipe::Butt | Recipe::Mitre | Recipe::Cut | Recipe::ButtToProfile | Recipe::Steps => Vec::new(),
             Recipe::Joint(j) => {
                 let named = |(dutch, english): (&'static str, &'static str)| say(dutch, english);
                 let mut sizes = vec![(say("Plaats", "Place"), named(j.place.names()).to_string()), (say("Elementen", "Elements"), j.members.to_string())];
@@ -336,6 +338,7 @@ impl Recipe {
         match *self {
             Recipe::Butt => Meeting::Butt.name(lang),
             Recipe::Mitre => Meeting::Mitre.name(lang),
+            Recipe::Steps => pick("Eigen verbinding", "Connection of its own", "Eigene Verbindung", "Assemblage propre"),
             Recipe::Cut => pick("Sparing", "Cut-out", "Aussparung", "Réservation"),
             Recipe::ButtToProfile => Meeting::ButtToProfile.name(lang),
             Recipe::EndPlate { thickness, bolt, rows, follows_profile, .. } => {
@@ -404,7 +407,7 @@ impl Recipe {
         };
         let service = |role: LinearRole| matches!(role, LinearRole::Pipe | LinearRole::Duct | LinearRole::CableTray);
         match *self {
-            Recipe::Butt | Recipe::Mitre | Recipe::Cut | Recipe::ButtToProfile => Ok(()),
+            Recipe::Butt | Recipe::Mitre | Recipe::Cut | Recipe::ButtToProfile | Recipe::Steps => Ok(()),
             Recipe::Joint(j) => j.check(),
             Recipe::Splice { thickness, margin, bolt, hole, rows } => {
                 plate(thickness, bolt, hole, rows)?;
@@ -483,6 +486,9 @@ pub struct ConnectionType {
     pub family: Family,
     pub between: Between,
     pub recipe: Recipe,
+    /// What it does step by step, where its recipe is [`Recipe::Steps`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<crate::steps::Step>,
     /// Names of its own, in place of the rule's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub names: Option<Names>,
@@ -503,7 +509,17 @@ pub struct ConnectionType {
 
 impl ConnectionType {
     pub fn new(id: &str, family: Family, between: Between, recipe: Recipe) -> Self {
-        Self { id: id.into(), family, between, recipe, names: None, material: None, code: None, favourite: false, stiffness: None }
+        Self { id: id.into(), family, between, recipe, steps: Vec::new(), names: None, material: None, code: None, favourite: false, stiffness: None }
+    }
+
+    /// A type made of `steps`, under names of its own.
+    pub fn of_steps(id: &str, family: Family, steps: Vec<crate::steps::Step>, names: Names) -> Self {
+        Self { steps, names: Some(names), ..Self::new(id, family, Between::Members, Recipe::Steps) }
+    }
+
+    /// Whether it has parts of its own (a plate, bolts, a block).
+    pub fn has_parts(&self) -> bool {
+        self.recipe.has_parts() || self.steps.iter().any(crate::steps::Step::has_part)
     }
 
     /// Its name: its own, else the rule's for its recipe.
@@ -522,7 +538,7 @@ impl ConnectionType {
     /// Its level of development: a connection with its parts worked out is LOD 350; one that
     /// only says how the elements meet LOD 300.
     pub fn lod(&self) -> Lod {
-        if self.recipe.has_parts() || matches!(self.recipe, Recipe::Joint(_)) {
+        if self.has_parts() || matches!(self.recipe, Recipe::Joint(_)) {
             Lod::L350
         } else {
             Lod::L300
@@ -544,6 +560,13 @@ impl ConnectionType {
         }
         if let Err(what) = self.recipe.check() {
             return bad(what);
+        }
+        if self.recipe == Recipe::Steps {
+            if let Err(what) = crate::steps::check(&self.steps) {
+                return bad(what);
+            }
+        } else if !self.steps.is_empty() {
+            return bad("no steps beside its recipe");
         }
         if self.stiffness.is_some_and(|k| !(k.is_finite() && k > 0.0)) {
             return bad("a stiffness above zero");
@@ -568,7 +591,7 @@ pub fn node(connection: &ConnectionType) -> Value {
         "bsi::ifc::prop::Name": connection.name(Lang::En),
         CONNECTION_TYPE: connection,
     });
-    if connection.recipe.has_parts() {
+    if connection.has_parts() {
         attributes["bsi::ifc::class"] = crate::schema::class_value("IfcElementAssemblyType");
         attributes["bsi::ifc::prop::PredefinedType"] = json!("USERDEFINED");
     }
@@ -670,6 +693,10 @@ pub fn starter() -> Vec<ConnectionType> {
     ]);
     let cut = &mut types.last_mut().expect("the penetration").names;
     *cut = Some(Names::new("Doorvoer", "Penetration", "Durchführung", "Traversée"));
+    // made of steps: to use, and to copy for a type of one's own
+    types.push(ConnectionType::of_steps("timber.housed", Family::Timber, crate::steps::housed(), Names::new("Ingelaten, 20 mm", "Housed, 20 mm", "Eingelassen, 20 mm", "Entaillé, 20 mm")));
+    let bearer = ConnectionType::of_steps("timber.bearer", Family::Timber, crate::steps::on_a_bearer(), Names::new("Op een klos", "On a bearer", "Auf einer Knagge", "Sur tasseau"));
+    types.push(ConnectionType { material: Some("timber".into()), ..bearer });
     // the fittings of services, as the kernel makes them with its own defaults
     for (key, role) in [("duct", LinearRole::Duct), ("pipe", LinearRole::Pipe), ("cable-tray", LinearRole::CableTray)] {
         for recipe in [Recipe::Bend { radius: 1.0, role }, Recipe::Tee { length: 0.1, role }, Recipe::Transition { length: 0.3, role }, Recipe::Cap { length: 0.02, role }] {
@@ -694,7 +721,7 @@ mod tests {
     #[test]
     fn the_starter_types_hold_together_under_stable_keys() {
         let types = starter();
-        assert_eq!(types.len(), 62);
+        assert_eq!(types.len(), 64);
         assert_eq!(types.iter().filter(|t| t.family == Family::Planar).map(|t| t.id.as_str()).collect::<Vec<_>>(), ["planar.square", "planar.mitre", "planar.bevel", "planar.lap"]);
         let keys: HashSet<&str> = types.iter().map(|t| t.id.as_str()).collect();
         assert_eq!(keys.len(), types.len(), "every key once");
@@ -703,8 +730,8 @@ mod tests {
             for lang in Lang::ALL {
                 assert!(!t.name(lang).trim().is_empty(), "{} {lang:?}", t.id);
             }
-            assert_eq!(t.lod(), if t.recipe.has_parts() { Lod::L350 } else { Lod::L300 }, "{}", t.id);
-            assert_eq!(t.material.is_some(), t.recipe.has_parts(), "{}", t.id);
+            assert_eq!(t.lod(), if t.has_parts() { Lod::L350 } else { Lod::L300 }, "{}", t.id);
+            assert_eq!(t.material.is_some(), t.has_parts(), "{}", t.id);
         }
         // the kernel's own defaults are types of the catalogue, by their keys
         let by = |key: &str| types.iter().find(|t| t.id == key).unwrap_or_else(|| panic!("{key}"));

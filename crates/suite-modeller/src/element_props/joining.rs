@@ -110,7 +110,7 @@ pub impl App {
         }
         let mut changed = e.clone();
         // (the stiffness was that of the other kind)
-        changed.shape = Shape::Connection(ConnectionDef { kind, stiffness: None, ..c.clone() });
+        changed.shape = Shape::Connection(ConnectionDef { kind, steps: Vec::new(), stiffness: None, ..c.clone() });
         self.modeller.refusal = None;
         self.change_element(changed);
     }
@@ -123,6 +123,9 @@ pub impl App {
         let Shape::Connection(c) = &e.shape else { return };
         let Some(mut made) = joined::retyped(c, joined::of_planars(&self.modeller.model, c), kind, line, stiffness) else { return };
         made.type_id = Some(id.to_string());
+        if kind == ConnectionKind::Steps {
+            made.steps = self.library.connection_type(id).map(|t| t.steps.clone()).unwrap_or_default();
+        }
         if made == *c {
             return;
         }
@@ -137,12 +140,14 @@ pub impl App {
         self.selected_modelled().into_iter().filter(|id| self.modeller.model.get(*id).is_some_and(|e| e.base() != bim_core::BaseKind::Connection)).collect()
     }
 
-    /// Whether two walls or slabs are selected, or more with a slab among them, which a line join
-    /// can join.
+    /// Whether two walls or slabs are selected, or more with a slab among them, or framed systems
+    /// with a wall or a slab, which a line join can join.
     fn selected_planars(&self) -> bool {
-        let planar = |id: bim_core::ElementId| self.modeller.model.get(id).is_some_and(|e| matches!(&e.shape, Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. } | PlanarForm::Slab { .. }, .. })));
+        let shape = |id: &bim_core::ElementId| self.modeller.model.get(*id).map(|e| &e.shape);
+        let planar = |id: &bim_core::ElementId| matches!(shape(id), Some(Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. } | PlanarForm::Slab { .. }, .. })));
+        let system = |id: &bim_core::ElementId| matches!(shape(id), Some(Shape::System(_)));
         let picked = self.selected_bodies_in_order();
-        picked.len() >= 2 && picked.into_iter().all(planar) && !self.selected_wall_node()
+        picked.len() >= 2 && picked.iter().all(|id| planar(id) || system(id)) && picked.iter().any(planar) && !self.selected_wall_node()
     }
 
     /// Joins the wall and the slab, the two slabs (or walls), or the three or more of them,
@@ -213,7 +218,7 @@ pub impl App {
         let members: Vec<_> = std::iter::once(id).chain(c.members().filter(|m| *m != id)).collect();
         let Some(turned) = ConnectionDef::of(c.kind, &members) else { return };
         let mut changed = e.clone();
-        changed.shape = Shape::Connection(ConnectionDef { line: c.line, stiffness: c.stiffness, type_id: c.type_id.clone(), ..turned });
+        changed.shape = Shape::Connection(ConnectionDef { line: c.line, edge: c.edge.clone(), stiffness: c.stiffness, type_id: c.type_id.clone(), ..turned });
         self.modeller.refusal = None;
         self.change_element(changed);
     }
@@ -289,7 +294,7 @@ pub impl App {
         let Some(e) = self.defined().cloned() else { return };
         let Shape::Connection(c) = &e.shape else { return };
         let mut changed = e.clone();
-        changed.shape = Shape::Connection(ConnectionDef { primary: c.secondary, secondary: c.primary, ..c.clone() });
+        changed.shape = Shape::Connection(c.turned());
         self.modeller.refusal = None;
         self.change_element(changed);
     }

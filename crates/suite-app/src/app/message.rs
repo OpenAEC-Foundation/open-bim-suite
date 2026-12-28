@@ -247,6 +247,8 @@ pub enum Message {
     SheetsExported(Option<Result<(PathBuf, usize, f32), String>>),
     /// The modelled elements as one STEP file of their exact solids.
     ExportStep,
+    /// Asks where to write the analysis model of the modelled beams and columns, and writes it.
+    ExportAnalysis,
     RemoveSheet(Arc<str>),
     /// Place a floor plan on a sheet: sheet, plan.
     PlaceOnSheet(Arc<str>, Arc<str>),
@@ -838,6 +840,8 @@ pub enum Message {
     NetworkService(Option<bim_core::Service>),
     /// The runs selected get the insulation of this type of the library round them, or none.
     InsulateRuns(Option<String>),
+    /// The ducts selected get the lining of this type of the library inside them, or none.
+    LineRuns(Option<String>),
     /// The selected pile is locked to its zone (it takes the zone's values and follows them), or not.
     PileLock(bool),
     /// The piles selected are assigned to the driving zone selected with them.
@@ -871,6 +875,9 @@ pub enum Message {
     /// The name typed for the space selected, and Enter in its field.
     SpaceName(String),
     SpaceNameDone,
+    /// The air the space selected needs, one way (m³/h), as it is typed, and typed out.
+    SpaceAir(crate::app::kinds::modeller::spaces::AirWay, String),
+    SpaceAirDone,
     /// Something the type selector at the top of the right pane sends.
     TypeSelect(crate::app::kinds::modeller::type_select::TypeSelectMessage),
     /// Something the placement strip over the view sends.
@@ -976,6 +983,10 @@ pub enum Message {
     JoinFinish(bim_core::EdgeFinish),
     /// Give the selected join of walls a gap of this width, or none.
     JoinGap(Option<f64>),
+    /// How the one that stops goes into the other, in the selected join of planar elements.
+    JoinInto(crate::app::kinds::modeller::element_props::JoinInto),
+    /// Give the selected join of planar elements a profile along its edge, or take it away.
+    JoinEdge(bool),
     /// Whether the end that stops at a gap is square to its own wall.
     JoinSquareEnd(bool),
     /// Whether the gap of the selected join is filled.
