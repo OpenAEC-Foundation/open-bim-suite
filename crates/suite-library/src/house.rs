@@ -554,7 +554,7 @@ pub impl App {
         // the paper of the reports comes with the brand of the office
         if style.letterhead.is_some() {
             fields = fields.push(caption(l.text("Briefpapier", "Letterhead")));
-            fields = fields.push(text(l.text("De bladzijden van een rapport komen op het briefpapier van het bedrijf.", "The pages of a report are printed on the letterhead of the office.")).size(11).color(p.text_muted).wrapping(Wrapping::Word));
+            fields = fields.push(w::note(p.look, l.text("De bladzijden van een rapport komen op het briefpapier van het bedrijf.", "The pages of a report are printed on the letterhead of the office.")));
             fields = fields.push(row![act(l.text("Briefpapier weghalen", "Remove letterhead"), HouseMessage::RemoveLetterhead), Space::new().width(Fill)]);
         }
         fields = fields.push(caption(l.text("Titelblok", "Title block")));
