@@ -8,6 +8,7 @@
 pub mod parallel;
 #[cfg(test)]
 mod properties;
+pub mod sources;
 
 use std::collections::HashMap;
 
