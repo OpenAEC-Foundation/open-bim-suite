@@ -644,18 +644,6 @@ pub(super) fn said_anew(model: &bim_core::Model, e: &Element, was: &str) -> Stri
         Some(mark) => { props.insert("Mark".into(), mark.clone().into()); }
         None => { props.remove("Mark"); }
     }
-    // the fire stop in a hole too
-    if let Some(stop) = e.fire_stop.as_deref().filter(|_| e.takes_stop()) {
-        put("FireStop", library.material(&stop.material).map_or(stop.material.as_str(), |m| m.name(bim_library::Lang::En)).to_string());
-        if let Some(rating) = &stop.rating {
-            put("FireRating", rating.clone());
-        }
-        put("FireStopVolume", format!("{:.4} m³", parts.iter().filter(|p| e.is_stop(p)).map(|p| p.solid.volume()).sum::<f64>()));
-    }
-    if let (Some(part), Some(own)) = (inside, e.lined()) {
-        put("Lining", services::insulation_text(own, library, bim_library::Lang::En));
-        put("LiningVolume", format!("{:.4} m³", part.solid.volume()));
-    }
     serde_json::Value::Object(props).to_string()
 }
 
@@ -863,6 +851,18 @@ pub(super) fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core
             None => library.material(key).map_or(key, |m| m.name(bim_library::Lang::En)).to_string(),
         });
         put("InsulationVolume", format!("{:.4} m³", round().map(|p| p.solid.volume()).sum::<f64>()));
+    }
+    // the fire stop in a hole too
+    if let Some(stop) = e.fire_stop.as_deref().filter(|_| e.takes_stop()) {
+        put("FireStop", library.material(&stop.material).map_or(stop.material.as_str(), |m| m.name(bim_library::Lang::En)).to_string());
+        if let Some(rating) = &stop.rating {
+            put("FireRating", rating.clone());
+        }
+        put("FireStopVolume", format!("{:.4} m³", parts.iter().filter(|p| e.is_stop(p)).map(|p| p.solid.volume()).sum::<f64>()));
+    }
+    if let (Some(part), Some(own)) = (inside, e.lined()) {
+        put("Lining", services::insulation_text(own, library, bim_library::Lang::En));
+        put("LiningVolume", format!("{:.4} m³", part.solid.volume()));
     }
     serde_json::Value::Object(props).to_string()
 }

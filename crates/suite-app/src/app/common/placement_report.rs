@@ -43,12 +43,6 @@ pub struct Lies {
     pub by_base: Vec<(Base, f64)>,
 }
 
-impl Lies {
-    fn middle(&self) -> DVec3 {
-        (self.low + self.high) / 2.0
-    }
-}
-
 /// What a property reads as for one model, and whether it is not as in the other models.
 type Told = (String, bool);
 

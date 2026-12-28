@@ -6,6 +6,7 @@ use super::*;
 use crate::app::kinds::modeller::element_props::JoinInto;
 use bim_core::EdgePiece;
 use bim_library::HatchKind;
+use iced::widget::column;
 
 /// How deep one is let into the other to begin with (metres).
 const REBATE: f64 = 0.05;
