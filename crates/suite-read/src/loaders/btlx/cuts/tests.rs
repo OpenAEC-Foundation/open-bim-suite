@@ -55,16 +55,16 @@ fn a_cut_along_an_end_takes_nothing_and_one_beyond_it_is_not_made() {
 fn a_hole_has_its_depth_and_leans_back_along_the_part() {
     let circle = Profile::circle(20.0 * MM).unwrap().area() / MM / MM;
     // from the side at y = 100 down
-    let (corners, volume) = after(r#"<Drilling ReferencePlaneID="2"><StartX>500</StartX><StartY>25</StartY><Depth>40</Depth><Diameter>20</Diameter></Drilling>"#).unwrap();
+    let (corners, volume) = after(r#"<Drilling ReferencePlaneID="3"><StartX>500</StartX><StartY>25</StartY><Depth>40</Depth><Diameter>20</Diameter></Drilling>"#).unwrap();
     assert!((volume - (WHOLE - 40.0 * circle)).abs() < 1.0, "{volume}");
     assert!(corners.iter().any(|c| (c.y - 60.0).abs() < 1e-3 && (c.x - 500.0).abs() < 10.1));
     // leaning over, its depth is that of the middle of its end
-    let (corners, volume) = after(r#"<Drilling ReferencePlaneID="2"><StartX>500</StartX><StartY>25</StartY><Angle>0</Angle><Inclination>45</Inclination><Depth>40</Depth><Diameter>20</Diameter></Drilling>"#).unwrap();
+    let (corners, volume) = after(r#"<Drilling ReferencePlaneID="3"><StartX>500</StartX><StartY>25</StartY><Angle>0</Angle><Inclination>45</Inclination><Depth>40</Depth><Diameter>20</Diameter></Drilling>"#).unwrap();
     assert!((volume - (WHOLE - 40.0 * 2f64.sqrt() * circle)).abs() < 1.0, "{volume}");
     let deep: Vec<&DVec3> = corners.iter().filter(|c| c.y > 1.0 && c.y < 70.0).collect();
     assert!(!deep.is_empty() && deep.iter().all(|c| (c.x - 460.0).abs() < 10.0 && (c.y - 60.0).abs() < 10.0), "{deep:?}");
     // right through, and into the far end, whose axes run along z and down
-    let (_, volume) = after(r#"<Drilling ReferencePlaneID="2"><StartX>500</StartX><StartY>25</StartY><DepthLimited>no</DepthLimited><Diameter>20</Diameter></Drilling>"#).unwrap();
+    let (_, volume) = after(r#"<Drilling ReferencePlaneID="3"><StartX>500</StartX><StartY>25</StartY><DepthLimited>no</DepthLimited><Diameter>20</Diameter></Drilling>"#).unwrap();
     assert!((volume - (WHOLE - 100.0 * circle)).abs() < 1.0, "{volume}");
     let (corners, volume) = after(r#"<Drilling ReferencePlaneID="6"><StartX>20</StartX><StartY>30</StartY></Drilling>"#).unwrap();
     assert!((volume - (WHOLE - 50.0 * circle)).abs() < 1.0, "{volume}");
@@ -108,7 +108,7 @@ fn slots_and_mortises_lie_about_their_line() {
     let (corners, volume) = after(r#"<Slot ReferencePlaneID="4"><Orientation>start</Orientation><StartX>100</StartX><StartY>50</StartY><Angle>90</Angle><Length>40</Length><Depth>20</Depth><Thickness>10</Thickness></Slot>"#).unwrap();
     assert!((volume - (WHOLE - 8000.0)).abs() < 1.0, "{volume}");
     assert!(has(&corners, 95.0, 50.0, 30.0) && has(&corners, 105.0, 90.0, 30.0));
-    let mortise = |shape: &str| after(&format!(r#"<Mortise ReferencePlaneID="2"><StartX>400</StartX><StartY>25</StartY><Length>80</Length><Width>20</Width><Depth>30</Depth><Shape>{shape}</Shape></Mortise>"#)).unwrap();
+    let mortise = |shape: &str| after(&format!(r#"<Mortise ReferencePlaneID="3"><StartX>400</StartX><StartY>25</StartY><Length>80</Length><Width>20</Width><Depth>30</Depth><Shape>{shape}</Shape></Mortise>"#)).unwrap();
     let (corners, volume) = mortise("square");
     assert!((volume - (WHOLE - 48_000.0)).abs() < 1.0, "{volume}");
     assert!(has(&corners, 400.0, 70.0, 15.0) && has(&corners, 480.0, 70.0, 35.0));

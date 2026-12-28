@@ -19,6 +19,8 @@ mod stl;
 mod rvt;
 #[cfg(not(target_arch = "wasm32"))]
 mod rvt_browser;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod rvt_saves;
 #[cfg(not(target_arch = "wasm32"))]
 mod rvt_drawings;
 #[cfg(not(target_arch = "wasm32"))]
