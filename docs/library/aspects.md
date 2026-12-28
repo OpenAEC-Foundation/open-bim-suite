@@ -11,7 +11,7 @@ issue 314.
   one aspect of a kind.
 - Every aspect has a **source**, a **date** (`YYYY-MM-DD`) and, where it holds in one place
   only, a **region**. Without a source and a date it is refused. (Property sets an office gives a
-  type of its own ask neither.)
+  type of its own, and the mark of a type, ask neither.)
 - Its properties are free: a name and a JSON value. A kind is filled in without the library
   changing its shape. A kind with a shape of its own reads its properties as that (costs:
   `bim_library::cost::Cost`).
@@ -37,6 +37,7 @@ issue 314.
 | Planning | `openaec::aspect::planning` | Production rates: hours per unit, crew | An office's own norms; Open Planner Studio | Frame only |
 | Maintenance | `openaec::aspect::maintenance` | Life span, cycle of upkeep | An office's own data; standards for condition (to be cited) | Frame only |
 | Property sets of its own | `openaec::aspect::propertysets` | Named sets of a name and a value each, free to choose | The office itself | **Built** (`bim_library::sets`; an editor under every type and material of the project). Needs no source and no day. The elements of the type tell them, and an IFC file has them on the type (`IfcTypeObject.HasPropertySets`). Not yet: units, and lists of values to pick from |
+| Mark | `openaec::aspect::mark` | The mark an office gives a type ("W-01") | The office itself | **Built** (`bim_library::mark`; a field under the editor of every type of the project). Needs no source and no day. An IFC file has it as the tag of the type (`IfcTypeProduct.Tag`), where the class of its elements has a type. A copy of a type starts without |
 | Maker | `openaec::aspect::maker` | Article number, GTIN, a link | The maker | **Built** (`bim_library::maker`: name, article number, GTIN with its check digit, link; an editor on a material; no values) |
 
 Costs and the strength classes are the first two, as the issue asks. The order of the others is

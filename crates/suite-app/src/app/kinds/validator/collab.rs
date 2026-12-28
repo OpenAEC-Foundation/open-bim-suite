@@ -253,6 +253,11 @@ pub struct State {
     pub beside: Option<Tab>,
     pub beside_height: Option<f32>,
     pub beside_seen: bool,
+    /// The part shown in a pane under the 3D view, how high it was dragged, and whether that pane
+    /// is there to show it (the window says so).
+    pub below: Option<Tab>,
+    pub below_height: Option<f32>,
+    pub below_seen: bool,
     /// The layout as it was last kept, and the file it is kept in.
     pub layout_kept: Layout,
     pub layout_path: Option<PathBuf>,
@@ -459,6 +464,9 @@ impl Default for State {
             beside: None,
             beside_height: None,
             beside_seen: false,
+            below: None,
+            below_height: None,
+            below_seen: false,
             layout_kept: Default::default(),
             layout_path: layout_file(),
             apart: None,

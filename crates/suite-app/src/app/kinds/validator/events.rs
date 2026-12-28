@@ -295,13 +295,18 @@ pub enum Event {
     Beside(Option<crate::app::kinds::validator::state::Tab>),
     /// How high that part is; none: as it is at first.
     BesideHeight(Option<f32>),
+    /// A part of the panel shown in a pane under the 3D view; or none.
+    Below(Option<crate::app::kinds::validator::state::Tab>),
+    /// How high that pane is; none: as it is at first.
+    BelowHeight(Option<f32>),
     /// An edge that was dragged is let go: the layout is kept as it is now.
     LayoutKept,
-    /// The panel laid out as at first: nothing beside it, no height dragged.
+    /// The panel laid out as at first: nothing beside it or under the 3D view, no height dragged.
     LayoutReset,
     /// A part of the panel in a window of its own, for a second screen; or none.
     Apart(Option<crate::app::kinds::validator::state::Tab>),
-    /// A part shown in the panel, beside it or in its own window, and no longer elsewhere.
+    /// A part shown in the panel, beside it, under the 3D view or in its own window, and no
+    /// longer elsewhere.
     PartTo(crate::app::kinds::validator::state::Tab, crate::app::kinds::validator::layout::Place),
     /// A part dragged by its head out of where it shows, let go at a point of that window.
     PartDropped(crate::app::kinds::validator::layout::Place, crate::app::kinds::validator::state::Tab, [f32; 2]),

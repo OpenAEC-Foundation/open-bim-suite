@@ -1505,6 +1505,8 @@ pub enum SetsMessage {
 /// What is typed into: of the set at the first place, the property at the second.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Field {
+    /// The mark of the type itself, beside its sets (`bim_library::mark`).
+    Mark,
     /// The name of the set.
     Set(usize),
     /// The name of its property.

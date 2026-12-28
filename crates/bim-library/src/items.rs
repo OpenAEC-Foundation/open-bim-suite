@@ -119,9 +119,10 @@ impl Library {
         }
     }
 
-    /// As [`Library::take_aspects`], of an item of this library itself.
+    /// As [`Library::take_aspects`], of an item of this library itself. A mark tells one type of a
+    /// library from another, so a copy beside its original starts without.
     pub fn copy_aspects(&mut self, item: &str, to: &str) {
-        let known: Vec<Aspect> = self.aspects.iter().filter(|a| a.item == item).cloned().collect();
+        let known: Vec<Aspect> = self.aspects.iter().filter(|a| a.item == item && a.kind != crate::aspect::Kind::Mark).cloned().collect();
         self.take_aspects(&Library { aspects: known, ..Library::default() }, item, to);
     }
 

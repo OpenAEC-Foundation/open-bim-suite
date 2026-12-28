@@ -1138,11 +1138,14 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
     // the object types of the project's library, by their ids
     let objects: HashMap<String, bim_library::object::ObjectType> =
         model.project.types.iter().filter_map(|node| serde_json::from_value::<bim_library::object::ObjectType>(node["attributes"].get(bim_library::object::OBJECT_TYPE)?.clone()).ok()).map(|o| (o.id.clone(), o)).collect();
-    // the property sets of its own of the types of that library, and its linear types by the name
-    // an element has them by (as the pane of an element finds them: the first of a name)
+    // the property sets of its own of the types of that library and their marks, and its linear
+    // types by the name an element has them by (as the pane of an element finds them: the first of
+    // a name)
     let own_sets = bim_library::sets::in_nodes(&model.project.types);
+    let marks = bim_library::mark::in_nodes(&model.project.types);
+    let told_of_types = !own_sets.is_empty() || !marks.is_empty();
     let mut linear_types: HashMap<String, String> = HashMap::new();
-    for node in model.project.types.iter().filter(|node| !own_sets.is_empty() && node["attributes"].get(bim_library::ifcx::LINEAR_TYPE).is_some()) {
+    for node in model.project.types.iter().filter(|node| told_of_types && node["attributes"].get(bim_library::ifcx::LINEAR_TYPE).is_some()) {
         if let (Some(name), Some(path)) = (node["attributes"]["bsi::ifc::prop::Name"].as_str(), node["path"].as_str()) {
             linear_types.entry(name.to_string()).or_insert_with(|| path.to_string());
         }
@@ -1473,9 +1476,13 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
             format!("{head}{})", after_tag(who.class, who.predefined, x3, &sizes, &in_units))
         })?;
         // a modelled element's type, by its name, and what of the library has property sets for it
+        // or a mark (that of its service type before that of its profile)
         let bare = annotation || matches!(who.class, "IFCSPACE" | "IFCSPATIALZONE" | "IFCVIRTUALELEMENT");
         let made_type = made.as_ref().filter(|_| !bare && !tekla && record.is_none() && types::has_type(who.class, x3)).and_then(|e| types::type_name(e, &props, object));
-        let (sets_of, typed) = (made.as_ref().map(|e| types::with_sets(e, &own_sets, &linear_types)).unwrap_or_default(), made_type.is_some());
+        let mut sets_of = made.as_ref().filter(|_| told_of_types).map(|e| types::items_of(e, &linear_types)).unwrap_or_default();
+        let mark = sets_of.iter().find_map(|item| marks.get(item)).cloned();
+        sets_of.retain(|item| own_sets.contains_key(item));
+        let typed = made_type.is_some();
         if read::class_of(&props).is_some() {
             // the sets of its file, as they are there; else its properties by the sets they name
             // (those of a site are with the site, where the file written has it)
@@ -1560,7 +1567,7 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
         } else if let (Some((r, of)), None) = (said_type, &made) {
             let said = |k: &str| told.iter().find(|(key, _)| key.strip_prefix("Type.") == Some(k)).map(|(_, v)| v.clone());
             let kind = said("PredefinedType").and_then(|k| classes::class(who.class, x3)?.kind(&k)).unwrap_or("NOTDEFINED");
-            Some(types::Type { class: who.class, name: said("Name").unwrap_or_default(), kind, record: record.map(|_| (r.file, of)), made: of_what, bolt: None, sets_of: Vec::new() })
+            Some(types::Type { class: who.class, name: said("Name").unwrap_or_default(), kind, record: record.map(|_| (r.file, of)), made: of_what, bolt: None, sets_of: Vec::new(), mark: None })
         } else if record.is_some() {
             None
         } else {
@@ -1570,7 +1577,7 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
                 None if piece.is_some_and(|p| p.bolt.is_some()) => Some(who.name.clone()),
                 None => prop("family").zip(prop("type")).map(|(family, ty)| format!("{family}:{ty}")),
             };
-            name.map(|name| types::Type { class: who.class, name, kind: who.predefined, record: None, made: of_what, bolt: piece.and_then(|p| p.bolt_size()), sets_of })
+            name.map(|name| types::Type { class: who.class, name, kind: who.predefined, record: None, made: of_what, bolt: piece.and_then(|p| p.bolt_size()), sets_of, mark })
         };
         if let Some(ty) = of_type {
             match by_type.iter_mut().find(|(t, _)| *t == ty) {

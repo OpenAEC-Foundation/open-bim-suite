@@ -47,6 +47,7 @@ pub mod library;
 pub mod link;
 pub mod lod;
 pub mod maker;
+pub mod mark;
 pub mod meeting;
 pub mod material;
 pub mod nlsfb;

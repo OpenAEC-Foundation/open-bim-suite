@@ -808,6 +808,62 @@ fn a_part_shows_beside_the_panel_and_the_layout_is_there_again_the_next_time() {
 }
 
 #[test]
+fn a_part_docks_under_the_3d_view_and_is_there_again_the_next_time() {
+    use crate::app::kinds::validator::layout::{Layout, Place};
+    let file = std::env::temp_dir().join(format!("o3v-layout-below-{}.json", std::process::id()));
+    let _ = std::fs::remove_file(&file);
+    let mut app = App::default();
+    app.set_model(Arc::new(two_blocks()));
+    app.collab.layout_path = Some(file.clone());
+    app.collab.window = [100.0, 50.0, 1600.0, 1000.0];
+    app.collab.below_seen = true;
+    let shown = |app: &App| (app.collab.tab, app.collab.beside, app.collab.below);
+    let look = openaec_ui::design::Look::new(Default::default(), openaec_ui::design::WorkspaceSetting::Theme, openaec_ui::design::StatusbarSetting::Theme);
+    let below = |app: &App, wording: &str| app.collab_below(look, Language::English, 1000.0).is_some_and(|pane| crate::app::test_ui_of(iced::Size::new(900.0, 1000.0), pane).find(wording).is_ok());
+    // let go low at the left or at the right a part goes where it did; in the middle under the view
+    let _ = app.collab_update(Event::PartDropped(Place::Panel, Tab::Clashes, [1500.0, 950.0]));
+    assert_eq!(shown(&app), (Tab::Checks, Some(Tab::Clashes), None));
+    assert!(!below(&app, "Find clashes"));
+    let _ = app.collab_update(Event::PartDropped(Place::Beside, Tab::Clashes, [800.0, 950.0]));
+    assert_eq!(shown(&app), (Tab::Checks, None, Some(Tab::Clashes)));
+    assert!(below(&app, "Find clashes"));
+    // the panel gives up what it shows: it takes the part that was there
+    let _ = app.collab_update(Event::PartDropped(Place::Panel, Tab::Checks, [800.0, 950.0]));
+    assert_eq!(shown(&app), (Tab::Clashes, None, Some(Tab::Checks)));
+    // chosen for the panel, the two change places; what a run finds shows there already
+    let _ = app.collab_update(Event::Tab(Tab::Checks));
+    assert_eq!(shown(&app), (Tab::Checks, None, Some(Tab::Clashes)));
+    let _ = app.collab_update(Event::Clash);
+    let _ = app.collab_update(Event::Clashed(app.collab.run, vec![row("t", 1, 2, [1.15, 0.1, 1.15])]));
+    assert_eq!((shown(&app), app.collab.clash), ((Tab::Checks, None, Some(Tab::Clashes)), Some(0)));
+    // its edge gives it a height, kept when that is let go, never lower than it can be read
+    let _ = app.collab_update(Event::BelowHeight(Some(-10.0)));
+    assert_eq!(app.collab.below_height, Some(suite_validator::panel::grip::LEAST_BELOW));
+    let _ = app.collab_update(Event::BelowHeight(Some(410.0)));
+    assert_eq!(Layout::load(&file).below_height, None);
+    let _ = app.collab_update(Event::LayoutKept);
+    assert_eq!(Layout::load(&file), Layout { below: Some(Tab::Clashes), below_height: Some(410.0), ..Layout::default() });
+    // the next session, and back to how it was at first
+    let mut next = App::default();
+    next.collab.layout_path = Some(file.clone());
+    next.collab.lay_out(Layout::load(&file));
+    assert_eq!((shown(&next), next.collab.below_height), ((Tab::Checks, None, Some(Tab::Clashes)), Some(410.0)));
+    let _ = next.collab_update(Event::LayoutReset);
+    assert_eq!((shown(&next), next.collab.below_height), ((Tab::Checks, None, None), None));
+    assert_eq!(Layout::load(&file), Layout::default());
+    // a part shows in one place alone, also from a file that says otherwise; one from before the
+    // pane has nothing there
+    std::fs::write(&file, r#"{ "beside": "clashes", "below": "clashes", "apart": "clashes" }"#).unwrap();
+    let twice = Layout::load(&file);
+    assert_eq!((twice.beside, twice.below), (Some(Tab::Clashes), Some(Tab::Clashes)));
+    next.collab.lay_out(twice);
+    assert_eq!((shown(&next), next.collab.apart), ((Tab::Checks, Some(Tab::Clashes), None), None));
+    std::fs::write(&file, r#"{ "beside": "clashes", "beside_height": 300.0 }"#).unwrap();
+    assert_eq!(Layout::load(&file), Layout { beside: Some(Tab::Clashes), beside_height: Some(300.0), ..Layout::default() });
+    let _ = std::fs::remove_file(&file);
+}
+
+#[test]
 fn a_group_of_clashes_is_given_to_someone_and_remarked_on_as_one_and_its_issue_carries_both() {
     let mut app = App::default();
     app.set_model(Arc::new(two_blocks()));
