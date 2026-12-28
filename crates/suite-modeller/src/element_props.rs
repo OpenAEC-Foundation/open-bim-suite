@@ -31,7 +31,7 @@ pub use reinforcing::ElementRebarExt;
 mod joining;
 pub use joining::ElementJoinExt;
 mod line_edge;
-pub use line_edge::{core_layer, JoinEdgeExt};
+pub use line_edge::JoinEdgeExt;
 mod rows;
 pub use rows::ElementRowsExt;
 
