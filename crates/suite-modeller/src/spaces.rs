@@ -206,7 +206,7 @@ pub fn space_layer(spaces: &[Space], sides: &[Around], levels: &[(String, String
         put("Perimeter", crate::document::metres_text(perimeter, 3));
         put("Height", crate::document::metres_text(s.height, 3));
         put("Volume", format!("{:.2} m³", s.area * s.height));
-        for (key, value) in sides.get(k).map(|a| around::told(*a)).unwrap_or_default() {
+        for (key, value) in sides.get(k).map(|a| around::told(a)).unwrap_or_default() {
             put(key, value);
         }
         for (key, value) in s.air.map(|air| air::told(air, s.area)).unwrap_or_default() {
@@ -605,6 +605,41 @@ pub impl App {
     fn sides_of_spaces(&self) -> Vec<Around> {
         let kept = self.modeller.kept.spaces.as_ref().filter(|kept| kept.of == *self.closed_in() && kept.free == self.modeller.closed_in.borrow().free && !around::changed(&self.modeller.model, &kept.model));
         kept.map_or_else(|| around::around(&self.modeller.model, &self.spaces()), |kept| kept.sides.clone())
+    }
+
+    /// The rooms as another program takes them: how large each is, and what closes it in. Each wall
+    /// at its sides is there with what is behind it (the room, or nothing: outside), its area without
+    /// its openings, the area of those, and the resistance to heat of its layers where the library
+    /// says how all of them conduct; its ceiling and its floor with how much lies against other rooms.
+    fn rooms_said(&self) -> serde_json::Value {
+        let round = |v: f64| (v * 1000.0).round() / 1000.0;
+        let resistance = |id: bim_core::ElementId| {
+            let build = match &self.modeller.model.get(id)?.shape {
+                bim_core::Shape::Planar(p) => p.build_up.as_ref()?,
+                _ => return None,
+            };
+            build.layers.iter().map(|layer| self.library.physics(&layer.material).and_then(|(physics, _)| physics.resistance(layer.thickness))).sum::<Option<f64>>().map(round)
+        };
+        let level = |path: &Option<String>| path.as_deref().and_then(|l| self.document.level(l)).map(|l| l.name.clone());
+        let id = |k: usize| SPACE_IDS + k as u64;
+        let spaces = self.spaces();
+        spaces
+            .iter()
+            .zip(self.sides_of_spaces())
+            .enumerate()
+            .map(|(k, (s, around))| {
+                let walls: Vec<serde_json::Value> = around
+                    .walls
+                    .iter()
+                    .map(|w| serde_json::json!({ "element": w.wall.0, "beyond": w.beyond.map(id), "wall": round(w.sides.wall), "openings": round(w.sides.openings), "resistance": resistance(w.wall) }))
+                    .collect();
+                let faces = |[rooms, none]: [f64; 2]| serde_json::json!({ "rooms": round(rooms), "outside": round(none) });
+                serde_json::json!({
+                    "id": id(k), "name": s.name, "level": level(&s.level), "area": round(s.area), "height": round(s.height), "volume": round(s.area * s.height),
+                    "walls": walls, "ceiling": faces(around.over), "floor": faces(around.under),
+                })
+            })
+            .collect()
     }
 
     /// The one space selected: its place in the list.

@@ -30,7 +30,7 @@ const COPIED: usize = 50_000;
 const LISTED: usize = 500;
 
 /// Which parameters each command takes; another one is an error.
-const COMMANDS: [(&str, &[&str]); 9] = [
+const COMMANDS: [(&str, &[&str]); 10] = [
     ("model.level", &["levels"]),
     ("model.grid", &["x", "y", "lines", "past"]),
     ("model.add", &["kind", "at", "closed", "in", "level", "type", "width", "depth", "height", "offset", "sill", "location", "grade", "name", "service", "round", "rotation", "mirrored", "holes", "slope", "edge", "railing", "spiral", "winders", "to_level"]),
@@ -40,6 +40,7 @@ const COMMANDS: [(&str, &[&str]); 9] = [
     ("model.delete", &["elements"]),
     ("model.list", &["kind", "level", "elements", "offset", "limit"]),
     ("model.types", &["kind", "search", "limit"]),
+    ("model.rooms", &["level", "offset", "limit"]),
 ];
 
 /// What a kind of `model.add` places.
@@ -359,6 +360,7 @@ pub impl App {
             "model.grid" => return self.command_grid(p, run),
             "model.list" => return self.command_list(p, run),
             "model.types" => return self.command_types(p),
+            "model.rooms" => return self.command_rooms(p),
             "model.add" => self.command_add(p, run)?,
             "model.copy" => self.command_copy(p, run)?,
             "model.move" => self.command_move(p, run)?,
@@ -1078,6 +1080,17 @@ pub impl App {
             json!([e.id.0, e.class(), e.name, level_name(e), at, size, of.or_else(|| e.object_type.clone())])
         }).collect();
         Ok(out)
+    }
+
+    /// The rooms, with what closes each in.
+    fn command_rooms(&self, p: &Params) -> Answer {
+        let level = word(p, "level")?.map(|l| self.command_level_path(l)).transpose()?.and_then(|l| self.document.level(&l).map(|l| l.name.clone()));
+        let offset = number(p, "offset")?.unwrap_or(0.0).max(0.0) as usize;
+        let limit = number(p, "limit")?.map_or(100, |l| l.max(1.0) as usize).min(LISTED);
+        let mut rooms = self.rooms_said();
+        let rooms = rooms.as_array_mut().map(std::mem::take).unwrap_or_default();
+        let found: Vec<Value> = rooms.into_iter().filter(|r| level.as_deref().is_none_or(|l| r["level"] == l)).collect();
+        Ok(json!({ "total": found.len(), "units": "m, m², m³, m²K/W", "rooms": found.into_iter().skip(offset).take(limit).collect::<Vec<_>>() }))
     }
 
     /// The types of a kind: the id and the name of each.

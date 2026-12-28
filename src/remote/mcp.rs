@@ -59,7 +59,7 @@ Sizes: width is the thickness of a wall or floor and the width of the rest, dept
 (left out: up to the next level). type is a type of the library or a steel profile (HEA200).\n\
 - model.copy {elements, levels: [names]} repeats a storey; {elements, by: [dx,dy,dz], times} repeats a bay\n\
 - model.move {elements, by}, model.change {elements, type, width, depth, height, ...}, model.delete {elements}\n\
-- model.list {} gives levels, grid lines and counts; {kind, level} a row per element; model.types {kind, search} the types\n\
+- model.list {} gives levels, grid lines and counts; {kind, level} a row per element; model.types {kind, search} the types; model.rooms the rooms with their surfaces\n\
 - drawings {action: new_plan, level}, {action: dimensions, view}, {action: new_sheet, name}, {action: place, sheet, view} make drawings\n\
 The user sees agents do this work in the window; app.show sets that and films it. \
 A command may have as: \"name\"; later commands of the same call use its elements as \"$name\" (all) or \"$name.0\" (the first). elements also takes ids, \"12..57\" and \"selection\".\n\
@@ -151,6 +151,7 @@ pub fn model_commands() -> Vec<Value> {
         tool("model.delete", "Delete elements, and the connections they are in.", json!({ "elements": elements }), &["elements"], false),
         tool("model.list", "Without parameters: the levels, the grid lines and how many elements there are per class. With kind, level or elements: a row per element (id, class, name, level, at, size, type).", json!({ "kind": kinds, "level": t("A level's name"), "elements": elements, "offset": { "type": "integer" }, "limit": { "type": "integer", "description": "Default 200, at most 500" } }), &[], true),
         tool("model.types", "The types a kind can be of: id and name.", json!({ "kind": kinds, "search": t("Words in the id or the name"), "limit": { "type": "integer" } }), &["kind"], true),
+        tool("model.rooms", "The rooms with what closes each in: per wall what is behind it (a room's id, or null for outside), its area, that of its openings and the thermal resistance of its layers where the library knows it; of the ceiling and the floor how much lies against other rooms.", json!({ "level": t("A level's name"), "offset": { "type": "integer" }, "limit": { "type": "integer", "description": "Default 100, at most 500" } }), &[], true),
     ]
 }
 

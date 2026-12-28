@@ -145,6 +145,7 @@ const KEYWORDS: &[(&str, &str)] = &[
     ("model.delete", "remove erase"),
     ("model.list", "count inventory read"),
     ("model.types", "library catalogue profile family"),
+    ("model.rooms", "spaces walls outside heat loss surfaces area volume"),
     ("model.run", "batch many building at once script"),
     ("model.reinforce", "rebar bars mesh stirrup concrete"),
     ("file.new", "create blank empty start"),

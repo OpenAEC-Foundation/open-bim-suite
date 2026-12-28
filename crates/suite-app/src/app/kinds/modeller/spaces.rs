@@ -90,11 +90,22 @@ pub struct Sides {
     pub openings: f64,
 }
 
+/// How much of a wall closes a space in, and what is behind it there.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WallSide {
+    pub wall: bim_core::ElementId,
+    /// The space behind it, by its place in the list; none where there is none (outside).
+    pub beyond: Option<usize>,
+    pub sides: Sides,
+}
+
 /// What closes a space in: to the other spaces, and to what is none.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Around {
     pub inner: Sides,
     pub outer: Sides,
+    /// The same per wall that stands at its sides.
+    pub walls: Vec<WallSide>,
     /// Of its ceiling and of its floor (square metres): to the spaces over and under it, and to
     /// what is none.
     pub over: [f64; 2],

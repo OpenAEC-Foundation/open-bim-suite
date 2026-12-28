@@ -100,6 +100,16 @@ fn the_rooms_of_a_zone_are_weighed_together() {
     // what is around the first: three sides outside, one to the other room, each over 2.6 m
     let sides = ["Walls to outside", "Walls to other spaces", "Openings to outside"].map(|key| told(&app, key));
     assert_eq!(sides, [Some(format!("{:.2} m²", (5.8 * 2.0 + 3.8) * 2.6)), Some(format!("{:.2} m²", 3.8 * 2.6)), None]);
+    // and what another program asks of it: which wall it is, and what is behind it
+    let rooms = app.rooms_said();
+    assert_eq!(rooms.as_array().map(Vec::len), Some(2));
+    let walls = rooms[0]["walls"].as_array().unwrap();
+    let shared: Vec<_> = walls.iter().filter(|w| !w["beyond"].is_null()).collect();
+    assert_eq!((walls.len(), shared.len()), (4, 1), "{walls:?}");
+    assert_eq!((&shared[0]["beyond"], shared[0]["wall"].as_f64()), (&rooms[1]["id"], Some(9.88)));
+    let other = rooms[1]["walls"].as_array().unwrap().iter().find(|w| !w["beyond"].is_null()).unwrap();
+    assert_eq!((&other["element"], &other["beyond"]), (&shared[0]["element"], &rooms[0]["id"]), "the same wall from the other side");
+    assert_eq!(rooms[0]["ceiling"]["outside"], rooms[0]["area"]);
     grille(&mut app, [1.0, 1.0, 2.6], Some(Service::SupplyAir), Some(75.0));
     grille(&mut app, [8.0, 2.0, 2.6], Some(Service::ExhaustAir), Some(60.0));
     app.keep_model_history();
