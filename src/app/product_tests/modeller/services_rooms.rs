@@ -147,13 +147,13 @@ fn a_room_is_as_high_as_what_lies_over_it() {
     let high = |height: f64| [metres_text(height, 3), format!("{:.2} m³", area * height)];
     assert_eq!(said(&app), high(2.6), "nothing lies over it: as high as it is taken to be");
     // the floor above, and one on the ground, which is not over it
-    app.add_element("Floor", None, None, slab(over(7.0, 5.0), vec![], 3.4, SlabRole::Floor, None)).unwrap();
-    app.add_element("Floor", None, None, slab(over(7.0, 5.0), vec![], 0.25, SlabRole::Floor, None)).unwrap();
+    app.add_element("Floor", None, slab(over(7.0, 5.0), vec![], 3.4, SlabRole::Floor, None)).unwrap();
+    app.add_element("Floor", None, slab(over(7.0, 5.0), vec![], 0.25, SlabRole::Floor, None)).unwrap();
     app.show_modelled();
     assert_eq!(said(&app), high(3.2));
     assert!((app.spaces()[0].height - 3.2).abs() < 1e-9);
     // a ceiling under it
-    let ceiling = app.add_element("Ceiling", None, None, slab(over(7.0, 5.0), vec![], 2.9, SlabRole::Ceiling, None)).unwrap();
+    let ceiling = app.add_element("Ceiling", None, slab(over(7.0, 5.0), vec![], 2.9, SlabRole::Ceiling, None)).unwrap();
     app.show_modelled();
     assert_eq!(said(&app), high(2.7));
     // with a hole over the middle of the room it is open up to the floor above
