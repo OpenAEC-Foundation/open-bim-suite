@@ -52,6 +52,7 @@ use iced_test::futures::{subscription, Executor, Runtime};
 use iced_test::runtime::{self, task, user_interface, UserInterface};
 use openaec_ui::Language;
 use serde_json::{json, Value};
+use std::io::IsTerminal;
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -713,8 +714,14 @@ pub fn main() {
         println!("{}", crate::shell::VERSION);
         return;
     }
+    let by_hand = args.is_empty() && std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
     if let Err(e) = options(args.into_iter()).and_then(serve) {
         eprintln!("error: {e}");
+        // started with a double click its console closes with it, and nobody reads why
+        if by_hand && cfg!(windows) {
+            eprintln!("Press Enter to close.");
+            let _ = std::io::stdin().read_line(&mut String::new());
+        }
         std::process::exit(2);
     }
 }
@@ -750,6 +757,16 @@ fn listen(config: mcp::HttpConfig, line: Line) -> Result<u16, String> {
         .map_err(|e| e.to_string())
 }
 
+/// What a person reads who started it by hand: it has no window, so nothing else shows it runs.
+fn waiting(port: u16) -> String {
+    format!(
+        "\nOpen BIM Suite runs without a window and waits for commands on port {port}.\n\
+         It is meant for scripts, web services and AI agents; to work with a window, start Open BIM Suite.\n\
+         Leave this window open while it is used. Close it, or press Ctrl+C, to stop.\n\
+         How to use it: headless.md beside this program."
+    )
+}
+
 pub(super) fn serve(o: Options) -> Result<(), String> {
     ready()?;
     // the token leaves the environment before a child process can read it
@@ -778,7 +795,7 @@ pub(super) fn serve(o: Options) -> Result<(), String> {
     let (runner, line) = Runner::new(app, o.size)?;
     #[cfg(unix)]
     super::stop_on_sigterm();
-    let port = listen(config, line).map_err(|e| format!("{}:{}: {e}", o.host, o.port))?;
+    let port = listen(config, line).map_err(|e| format!("{}:{}: {e}\nIs it running already? --port 0 takes a free port.", o.host, o.port))?;
     let mut started = json!({ "url": format!("http://{}", std::net::SocketAddr::new(o.host, port)), "folder": crate::managed::work_folder() });
     if let Some(key) = made {
         // (`token` is what this line called it before)
@@ -786,6 +803,9 @@ pub(super) fn serve(o: Options) -> Result<(), String> {
         started["key"] = json!(key);
     }
     println!("{started}");
+    if std::io::stderr().is_terminal() {
+        eprintln!("{}", waiting(port));
+    }
     runner.run();
     Ok(())
 }

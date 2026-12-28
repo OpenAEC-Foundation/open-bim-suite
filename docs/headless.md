@@ -28,6 +28,10 @@ has. The ones below are this program's own, and stay.
 One process holds one project. For several at once, run one each on a port of its own. The
 connection is not encrypted: outside your own computer, put it behind a server that speaks HTTPS.
 
+The download for Windows needs nothing beside it to start. A build of your own with the GNU toolchain
+does: take the `WebView2Loader.dll` that the build puts next to `open-bim-headless.exe` along when you
+copy it to another folder. Without it Windows refuses to start the program.
+
 ## Requests
 
 Every request but `/health`, `/v1/health` and `/v1/openapi.json` carries `Authorization: Bearer <token>`.

@@ -336,6 +336,15 @@ jobs:
           mkdir -p sign
           cargo build --release --locked -p bim-platform
           cp target/release/open-bim-platform.exe target/release/open-bim-headless.exe target/release/suite-cli.exe target/release/open-3d-viewer.exe target/release/open-3d-viewer-mcp.exe vendor/vertex/vertex.dll sign/
+      # beside nothing but what the download holds, so a library that is missing there shows here
+      - name: A model and a drawing over HTTP, without a window
+        shell: bash
+        run: |
+          mkdir -p headless-test
+          cp sign/open-bim-headless.exe sign/suite-cli.exe sign/vertex.dll headless-test/
+          packaging/linux/headless-api-test.sh headless-test/open-bim-headless.exe
+          headless-test/suite-cli.exe commands > /dev/null
+          rm -r headless-test
       - name: Sign the programs
         continue-on-error: true
         uses: azure/trusted-signing-action@v0.5.0

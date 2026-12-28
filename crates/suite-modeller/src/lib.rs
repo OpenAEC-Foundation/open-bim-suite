@@ -376,7 +376,9 @@ pub impl App {
         }
         if self.zero_cube_new {
             self.zero_cube();
-            self.select_modelled_all(&[]);
+            // (it is there to begin with: nothing was picked)
+            self.sel.set(None);
+            self.selection_changed();
         }
         // the empty project with its first level is where its history starts
         self.settle_modelled();
