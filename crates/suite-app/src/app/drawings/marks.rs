@@ -108,8 +108,6 @@ pub(crate) const OSNAP: Color = Color { r: 0.1, g: 0.72, b: 0.3, a: 1.0 };
 /// How far a dimension line stands off what it measures, on paper (metres): a view's tab draws
 /// its marks at its scale, so they keep their size on the drawing as the view zooms.
 pub(crate) const OFFSET: f64 = 0.006;
-/// The height of a dimension's figures, and of a text being placed, on paper (metres).
-pub(crate) const NOTE_SIZE: f64 = crate::document::NOTE_HEIGHT;
 /// The field a text is typed into where it stands.
 const NOTE_FIELD: &str = "view-note-text";
 /// The smallest a text is drawn (logical pixels).
@@ -652,6 +650,8 @@ pub struct ViewMarks {
     /// How the view's kind of drawing draws those grid lines and levels.
     pub grid: bim_library::drawing::Drawn,
     pub note_height: f64,
+    /// The height of a level mark's letters on paper (metres).
+    pub level_height: f64,
     /// The pens of what it cuts and of what it sees beyond: millimetres on paper, and the least
     /// width on screen (pixels).
     pub pens_of_cut: [(f64, f32); 2],

@@ -173,6 +173,7 @@ impl App {
             open_sections: self.document.sections().iter().enumerate().filter(|(_, s)| self.open_plans.iter().any(|p| p.path == s.path)).map(|(k, _)| k).collect(),
             grid: rules.grid,
             note_height: self.document.view_note_height(view),
+            level_height: self.document.text_types()[0].size,
             // as wide as on paper, as its grid lines and dimensions are; zoomed out no thinner than
             // can be seen, unless the view has weights of its own
             pens_of_cut: [

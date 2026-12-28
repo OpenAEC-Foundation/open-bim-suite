@@ -606,6 +606,33 @@ impl Document {
         self.annotation_types.text.set(ty);
     }
 
+    /// The standard text type and the letters the label types have themselves go along with the text
+    /// styles they are written by: a height (metres on paper) in `heights` becomes the one beside it,
+    /// the first that is it, and with `family` the typeface named first, or none, becomes the
+    /// second. A height or a typeface given by hand is none of these and stays, as the letters
+    /// of a label type with a text type do. Whether anything changed.
+    pub fn follow_text_styles(&mut self, heights: &[(f64, f64)], family: Option<(&str, &str)>) -> bool {
+        let size = |size: f64| heights.iter().find(|(was, _)| (was - size).abs() < 1e-9).map_or(size, |(_, now)| *now);
+        let face = |face: &crate::typeface::Face| match family {
+            Some((was, now)) if face.family.is_empty() || &*face.family == was => crate::typeface::Face { family: now.into(), ..face.clone() },
+            _ => face.clone(),
+        };
+        let standard = &self.text_types()[0];
+        let next = TextType { size: size(standard.size), face: face(&standard.face), ..standard.clone() };
+        let mut changed = next != *standard;
+        if changed {
+            self.set_text_type(next);
+        }
+        for ty in self.label_types().into_iter().filter(|t| t.text_type.is_none()) {
+            let next = LabelType { size: size(ty.size), face: face(&ty.face), ..ty.clone() };
+            if next != ty {
+                self.set_label_type(next);
+                changed = true;
+            }
+        }
+        changed
+    }
+
     /// Names a text type otherwise; the texts that hold it follow.
     pub fn rename_text_type(&mut self, from: &str, to: &str) -> bool {
         if !self.annotation_types.text.rename(from, to.trim()) {
@@ -888,6 +915,36 @@ mod tests {
         assert!(!document.rename_text_type(STANDARD_TYPE, "x") && !document.rename_text_type("Heading", STANDARD_TYPE));
         assert!(document.remove_text_type("Heading") && !document.remove_text_type(STANDARD_TYPE));
         assert_eq!((document.text_type_of(&plan, 0), document.view_notes(&plan).unwrap()[0].size), (None, 0.007));
+    }
+
+    #[test]
+    fn texts_and_labels_go_along_with_their_text_style_and_what_was_given_by_hand_stays() {
+        let (mut document, plan, _) = document();
+        assert!(document.add_note(&plan, [1.0, 1.0], "One"));
+        document.set_text_type(TextType { size: 0.004, ..TextType::standard().named("Head") });
+        let mark = document.label_type("Mark").unwrap();
+        document.set_label_type(LabelType { name: "Large".into(), size: 0.006, ..mark.clone() });
+        document.set_label_type(LabelType { name: "Headed".into(), text_type: Some("Head".into()), ..mark });
+        // nothing to follow: nothing is made the document's own
+        let before = document.annotations();
+        assert!(!document.follow_text_styles(&[(0.0025, 0.0025), (0.0035, 0.005)], None) && document.annotations_are(&before));
+        assert!(document.follow_text_styles(&[(0.0025, 0.003), (0.003, 0.009)], Some(("", "Arial"))));
+        let note = |d: &Document| { let n = d.view_notes(&plan).unwrap().last().unwrap(); (n.size, n.face.family.to_string()) };
+        let label = |d: &Document, name: &str| d.label_type(name).map(|t| (t.size, t.face.family.to_string())).unwrap();
+        assert_eq!((note(&document), label(&document, "Mark")), ((0.003, "Arial".into()), (0.003, "Arial".into())));
+        assert_eq!(label(&document, "Large"), (0.006, "Arial".into()), "its own height, the typeface of the rest");
+        assert_eq!(label(&document, "Headed"), (0.004, String::new()), "as its text type");
+        // a text made now is as the others
+        assert!(document.add_note(&plan, [2.0, 1.0], "Two"));
+        assert_eq!((note(&document), document.text_type_of(&plan, 1).map(|t| t.name.as_str())), ((0.003, "Arial".into()), Some(STANDARD_TYPE)));
+        // another typeface than the style's was given by hand
+        assert!(!document.follow_text_styles(&[], Some(("Georgia", "Verdana"))));
+        // and the file has it all
+        let mut model = Model::new(PathBuf::from("house.rvt"), "Revit", Vec::new());
+        model.project.levels = vec![("00".to_string(), 0.0)];
+        let mut again = Document::from_model(&model);
+        again.adopt_ifcx(&nodes(&document));
+        assert_eq!((note(&again), label(&again, "Mark"), label(&again, "Large")), (note(&document), label(&document, "Mark"), label(&document, "Large")));
     }
 
     #[test]

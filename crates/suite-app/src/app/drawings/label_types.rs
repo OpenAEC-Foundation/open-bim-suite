@@ -81,7 +81,9 @@ pub fn retyped(ty: &LabelType, what: LabelTypeText, typed: &str) -> Option<Label
         LabelTypeText::Size => {
             out.size = crate::document::typed_number(typed).filter(|mm| (0.5..=50.0).contains(mm))? / 1000.0;
             // (a height of its own: no longer that of a text type)
-            (out.text_type, out.face) = (None, Default::default());
+            if out.text_type.take().is_some() {
+                out.face = Default::default();
+            }
         }
     }
     Some(out)
@@ -136,7 +138,13 @@ impl App {
                 let next = retyped(&ty, what, &text);
                 self.modeller.label_type_typed = Some((name.to_string(), what, text));
                 match next {
-                    Some(next) => self.document.set_label_type(next),
+                    Some(mut next) => {
+                        // (no longer the letters of a text type: those of the house style)
+                        if ty.text_type.is_some() && next.text_type.is_none() {
+                            next.face = self.house_face();
+                        }
+                        self.document.set_label_type(next);
+                    }
                     None => return,
                 }
             }
@@ -160,8 +168,8 @@ impl App {
                 self.document.set_label_type(ty);
             }
             C::TextType(of) => {
-                if of.is_none() {
-                    ty.face = Default::default();
+                if of.is_none() && ty.text_type.is_some() {
+                    ty.face = self.house_face();
                 }
                 ty.text_type = of;
                 self.document.set_label_type(ty);

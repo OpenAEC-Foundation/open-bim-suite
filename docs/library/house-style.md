@@ -11,6 +11,9 @@ Company, and saved in IFCX as a node with `openaec::housestyle`.
   another office alone.
 - Drawings write their dimensions as it says, in the pens, line styles and text styles of the
   drawing standard, and hatch by the hatch standard it names.
+- Texts and labels on the drawings have its typeface for running text and the height of their text
+  style; a change of either changes them in the same step. A height or a typeface given to a text
+  type or a label type by hand stays, and a project that is opened keeps the letters it was saved with.
 - Reports have its name, its logo, its colours and its typefaces.
 
 ## In a project and by itself

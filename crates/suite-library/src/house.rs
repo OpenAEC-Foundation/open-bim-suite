@@ -8,7 +8,8 @@
 //! together; otherwise it stays in its field and the pane says why not.
 //!
 //! How the house style writes dimensions is how the project's standard dimension type draws them:
-//! a change of the one changes the other, and a button gives the drawings all of it.
+//! a change of the one changes the other, and a button gives the drawings all of it. Texts and
+//! labels follow its typeface and the text styles of its drawing standard in the same way.
 //!
 //! The house style is kept with the project, in its IFCX file, and a change of it is a step to
 //! take back, as a change of the library or the drawing standard is.
@@ -242,7 +243,7 @@ pub impl App {
             }
             _ => {}
         }
-        let before = self.house.clone();
+        let (before, lettered) = (self.house.clone(), self.lettering());
         let picked = self.selected_modelled();
         // (a style taken whole brings pens and hatches, also where it is the same by itself)
         let whole = matches!(message, HouseMessage::Style(_) | HouseMessage::FileRead(Some(_)) | HouseMessage::Shared(Some(_)));
@@ -251,6 +252,10 @@ pub impl App {
         let (was, now) = (&before.dimensions, &self.house.dimensions);
         if was != now {
             self.document.edit_dimension_style(0, |style| follow_dimensions(was, now, style));
+        }
+        // and so do the letters of its texts and labels
+        if self.follow_lettering(&lettered) {
+            self.tag_plans();
         }
         // the project's file holds its house style: what the model shows is made again
         if (whole || self.house != before) && self.modeller.shown.is_some() {

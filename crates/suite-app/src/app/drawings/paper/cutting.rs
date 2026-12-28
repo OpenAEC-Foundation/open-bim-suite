@@ -187,7 +187,11 @@ impl App {
         }
         // the classes the view draws otherwise than by itself: as they stand, or as one line
         use crate::drawing::view_look::Drawn;
-        let said = |name: &str| Drawn::of(self.document.view_presentation(path), crate::app::drawings::templates::class_of(name));
+        // (what the view says itself stands over what its scale asks)
+        let said = |name: &str| {
+            let class = crate::app::drawings::templates::class_of(name);
+            Drawn::of(self.document.view_presentation(path), class).or_else(|| self.lined_by_scale(path, class).then_some(Drawn::Symbol))
+        };
         let as_built: Vec<bool> = model.layers.iter().map(|layer| said(&layer.name) == Some(Drawn::Geometry)).collect();
         let mut members = Vec::new();
         if let (Some(source), Some(index)) = (self.modeller.shown, self.explode_index.as_ref()) {

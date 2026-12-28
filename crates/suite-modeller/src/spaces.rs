@@ -693,6 +693,9 @@ pub impl App {
             .map(|p| (p.path.clone(), self.phased_elements(&p.path).into_iter().filter(|(_, look)| *look == crate::document::phases::PhaseLook::Hidden).map(|(id, _)| id).chain(of_types(&p.path)).collect::<std::collections::HashSet<_>>()))
             .filter(|(_, ids)| !ids.is_empty())
             .collect();
+        // and a member that has a label of its own is named by that alone
+        let labelled: std::collections::HashMap<String, std::collections::HashSet<bim_core::ElementId>> = self.document.plans().iter()
+            .map(|p| (p.path.clone(), self.members_labelled(&p.path))).filter(|(_, ids)| !ids.is_empty()).collect();
         let top_word = if self.modeller.top_word.is_empty() { "top" } else { self.modeller.top_word };
         let office_style = self.house.key.eq_ignore_ascii_case("3bm");
         let pile_types: Vec<_> = self.document.plans().iter().filter(|p| super::structure::is_pile_legend(p))
@@ -855,12 +858,13 @@ pub impl App {
                 let piles_only = plan.kind.looks_up() && plan.presentation["member_names"] == "piles";
                 let left_out = |e: &bim_core::Element| column(e) || (piles_only && e.linear_kind() != Some(bim_core::LinearKind::Pile));
                 let unnamed: std::collections::BTreeSet<_> = model.iter().filter(|e| left_out(e)).map(|e| e.id).collect();
+                let labelled = labelled.get(&plan.path);
                 let mut bindings = Vec::new();
                 // its floors by their planks, or by the way each field spans
                 let spans = plan.kind == crate::document::PlanKind::Structural && plan.presentation["floor_names"] == "span";
                 let sizes_only = plan.kind == crate::document::PlanKind::Structural && plan.presentation["member_names"] == "size";
                 let (mut tags, leaders) = super::structure::member_tags(model, |e| if spans { Vec::new() } else { super::structure::kept_planks(kept, model, library, e) }, &plan.level, [elevation, super::structure::lowest(levels.iter().map(|(_, e)| *e))], plan.scale, top_word, !plan.marks_piles(), sizes_only.then_some(elevation + plan.cut),
-                    |e| visible(e) && !unnamed.contains(&e.id) && !(e.source.is_some() && (authored || e.level.is_none())) ,
+                    |e| visible(e) && !unnamed.contains(&e.id) && !labelled.is_some_and(|ids| ids.contains(&e.id)) && !(e.source.is_some() && (authored || e.level.is_none())) ,
                     |k, id| bindings.push((k, format!("member.{}", id.0))));
                 let mut span_lines = Vec::new();
                 let lang = if top_word == "b.k." { bim_library::Lang::Nl } else { bim_library::Lang::En };
@@ -970,7 +974,7 @@ pub impl App {
         });
         // what the labels say, of the model as it is
         if self.apply_followed_drawing_sets() {
-            // (a room labelled now says itself no more; the next time round nothing changes)
+            // (a room or a member labelled now is said by that alone; the next time round nothing changes)
             return self.tag_plans_impl();
         }
         self.tag_plan_labels();

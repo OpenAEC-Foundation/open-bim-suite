@@ -60,6 +60,79 @@ fn the_drawings_write_their_dimensions_as_the_house_style_says() {
     assert!(!shown(&app));
 }
 
+/// The height and the typeface of the text last put on `plan`, and those of its first label.
+fn letters(app: &App, plan: &str) -> [(f64, String); 2] {
+    [app.document.view_notes(plan).unwrap().last().unwrap(), &app.document.view_tags(plan)[0]].map(|n| (n.size, n.face.family.to_string()))
+}
+
+#[test]
+fn texts_and_labels_follow_the_text_style_and_the_typeface_of_the_house_style_in_one_step() {
+    use crate::app::kinds::library::standards::{Field, Setting, StandardMessage};
+    let (mut app, plan) = crate::app::product_tests::modeller::dim_refs::dimensioned();
+    assert!(app.document.add_note(&plan, [1.0, 1.0], "Note"));
+    assert!(app.label_element(&plan, bim_core::ElementId(1), "Name and level"));
+    app.tag_plans();
+    app.keep_model_history();
+    let both = |size: f64, family: &str| [(size, family.to_string()), (size, family.to_string())];
+    // by itself, and with a change of the style that is not about letters: as every drawing is
+    assert_eq!(letters(&app, &plan), both(crate::document::NOTE_HEIGHT, ""));
+    let _ = app.update(Message::House(HouseMessage::Typed(Typed::City, "Town".into(), Lang::En)));
+    assert_eq!(letters(&app, &plan), both(crate::document::NOTE_HEIGHT, ""));
+    let written = serde_json::to_string(&app.document.ifcx_drawing_nodes()).unwrap();
+    assert!(!written.contains("annotation_types"), "no letters are made the project's own");
+    // the typeface for running text
+    let _ = app.update(Message::House(HouseMessage::Typed(Typed::TextFont, "Arial".into(), Lang::En)));
+    assert_eq!(letters(&app, &plan), both(0.0025, "Arial"));
+    // the height of the text style, which keeps its name
+    let _ = app.update(Message::Standard(StandardMessage::Pick(Setting::TextStyle("2.5".into()))));
+    let _ = app.update(Message::Standard(StandardMessage::Typed(Field::Height, "3".into(), Lang::En)));
+    let _ = app.update(Message::Standard(StandardMessage::Done));
+    assert_eq!(letters(&app, &plan), both(0.003, "Arial"));
+    // what is put on the drawing now is as the rest
+    assert!(app.document.add_note(&plan, [2.0, 1.0], "Later"));
+    assert_eq!(letters(&app, &plan), both(0.003, "Arial"));
+    assert!(app.document.remove_note(&plan, 1));
+    // each is one step to take back
+    let _ = app.update(Message::Undo);
+    assert_eq!((letters(&app, &plan), app.standard.text_style("2.5").unwrap().height), (both(0.0025, "Arial"), 2.5));
+    let _ = app.update(Message::Undo);
+    assert_eq!((letters(&app, &plan), app.house.fonts.text.as_str()), (both(0.0025, ""), "Inter"));
+    let _ = app.update(Message::Redo);
+    assert_eq!(letters(&app, &plan), both(0.0025, "Arial"));
+}
+
+#[test]
+fn a_label_type_of_a_drawing_set_is_as_high_as_its_text_style_is_and_not_as_it_is_called() {
+    let (mut app, _) = crate::app::product_tests::modeller::dim_refs::dimensioned();
+    let set = app.library.drawing_sets.iter().find(|s| s.labels.iter().any(|l| l.key == "member")).expect("a set with a member label").clone();
+    let member = set.label("member").unwrap();
+    assert_eq!(member.text_style, "2.5");
+    app.standard.text_styles.iter_mut().find(|t| t.key == "2.5").unwrap().height = 1.8;
+    app.house.fonts.text = "Arial".into();
+    assert!(app.use_drawing_set_labels(&set.key, Lang::En) > 0);
+    let ty = app.document.label_type(member.names.get(Lang::En)).unwrap();
+    assert!((ty.size - 0.0018).abs() < 1e-12, "{}", ty.size);
+    assert_eq!(&*ty.face.family, "Arial");
+}
+
+#[test]
+fn a_new_project_starts_with_the_letters_of_the_house_style_and_an_opened_one_keeps_its_own() {
+    let mut app = App::default();
+    app.new_model("Level 0");
+    let _ = app.update(Message::House(HouseMessage::Typed(Typed::TextFont, "Arial".into(), Lang::En)));
+    let _ = app.update(Message::House(HouseMessage::Keep));
+    app.new_model("Level 0");
+    let plan = app.document.plans()[0].path.clone();
+    assert!(app.document.add_note(&plan, [1.0, 1.0], "Note"));
+    let face = |app: &App| app.document.text_types()[0].face.family.to_string();
+    assert_eq!((face(&app), &*app.document.view_notes(&plan).unwrap()[0].face.family), ("Arial".to_string(), "Arial"));
+    // a project of before this: its file says nothing of letters, only what its house style is
+    let mut opened = App::default();
+    opened.new_model("Level 0");
+    opened.adopt_house(&serde_json::to_value(&app.house).unwrap());
+    assert_eq!((opened.house.fonts.text.as_str(), face(&opened)), ("Arial", String::new()));
+}
+
 #[test]
 fn the_house_style_names_the_hatch_standard_and_the_project_hatches_by_it() {
     let mut app = App::default();

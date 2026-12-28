@@ -202,6 +202,49 @@ fn a_beam_is_drawn_as_one_line_when_the_view_says_so_and_a_column_seen_end_on_st
 }
 
 #[test]
+fn a_structural_plan_draws_its_beams_as_a_line_from_1_to_200_unless_the_view_says_otherwise() {
+    use crate::app::common::view_props::ViewField;
+    use crate::drawing::view_look::Drawn;
+    let (mut app, floor, _) = two_types();
+    along(&mut app, "Beam", DVec3::new(0.5, 1.0, 0.6), DVec3::new(3.5, 1.0, 0.6), ProfileDef::Rectangle { width: 0.2, height: 0.2 });
+    app.show_modelled();
+    let level = app.document.levels()[0].path.clone();
+    let _ = app.update(Message::NewPlanOf(level.as_str().into(), PlanKind::Structural, "structure"));
+    let plan: Arc<str> = app.document.plans().iter().find(|p| p.kind == PlanKind::Structural).unwrap().path.as_str().into();
+    let _ = app.update(Message::OpenPlan(plan.clone()));
+    app.settle_modelled();
+    // the beam's line, and nothing of its sides, in the drawing as it was cut last
+    let lined = |app: &mut App, plan: &str| {
+        app.cut_view(plan);
+        app.cuts[plan].inked.iter().filter(|i| i.cut).flat_map(|i| i.lines.iter()).any(|l| l.map(|p| p.map(|v| (v * 1000.0).round())) == [[500.0, 1000.0], [3500.0, 1000.0]])
+    };
+    let scaled = |app: &mut App, scale: &str| {
+        let _ = app.update(Message::ViewField(ViewField::Scale, scale.into()));
+        let _ = app.update(Message::ViewFieldDone);
+    };
+    scaled(&mut app, "100");
+    assert!(!lined(&mut app, &plan));
+    assert_eq!(app.usually_drawn(&plan, "IfcBeam"), Some(Drawn::Geometry));
+    scaled(&mut app, "200");
+    let small = lines(&mut app, &plan);
+    assert!(lined(&mut app, &plan));
+    assert_eq!(app.usually_drawn(&plan, "IfcBeam"), Some(Drawn::Symbol), "the pane says what is usual");
+    // the scale taken back takes the outline back
+    let _ = app.update(Message::Undo);
+    assert!(!lined(&mut app, &plan) && lines(&mut app, &plan) > small);
+    // what the view was told stays, whatever its scale
+    say(&mut app, &plan, Field::Class("IfcBeam".into(), ClassPart::Drawn), "geometry");
+    scaled(&mut app, "200");
+    assert!(!lined(&mut app, &plan));
+    say(&mut app, &plan, Field::Class("IfcBeam".into(), ClassPart::Drawn), "");
+    assert!(lined(&mut app, &plan), "told nothing again");
+    // another kind of plan draws a beam as it is
+    app.document.set_view_scale(&floor, 200.0);
+    app.cuts.clear();
+    assert!(!lined(&mut app, &floor));
+}
+
+#[test]
 fn the_piles_of_a_structural_plan_are_marks_or_what_they_are() {
     let mut app = App::default();
     app.new_model("Foundation");

@@ -2,7 +2,7 @@ use crate::document::Document;
 use crate::drawing2d::{Align, Line2d, Pen, Text2d};
 
 /// The suite's own typeface: a style that names it has its sheets lettered as every drawing is.
-const SUITE_FONT: &str = "Inter";
+pub const SUITE_FONT: &str = "Inter";
 /// How high the capitals of a typeface are to its em, about.
 const CAPITALS: f64 = 0.718;
 
