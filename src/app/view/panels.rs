@@ -910,6 +910,7 @@ pub(crate) fn property_label(key: &str, l: Language) -> String {
         "Route loss" => "Verlies route",
         "To throttle" => "Af te regelen",
         "Without figures" => "Zonder gegevens",
+        "To check" => "Te controleren",
         "Supply air" => "Toevoerlucht",
         "Supply air needed" => "Toevoer nodig",
         "Supply air short" => "Toevoer te kort",

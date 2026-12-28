@@ -4490,6 +4490,16 @@
     "Controllers": "Kontrol cihazları",
     "Thermostat": "Termostat",
     "Sensor": "Sensör",
-    "Controller": "Kontrol cihazı"
+    "Controller": "Kontrol cihazı",
+    "Check of the services": "Tesisat kontrolü",
+    "Check services": "Tesisatı kontrol et",
+    "Makes a schedule of what is not right yet: open ends, what is not connected, overloaded circuits and cable trays that are too full.": "Henüz doğru olmayanların listesini yapar: açık uçlar, bağlı olmayanlar, aşırı yüklü devreler ve fazla dolu kablo tavaları.",
+    "Nothing found in the services": "Tesisatta bir şey bulunmadı",
+    "To check": "Kontrol edilecek",
+    "not connected": "bağlı değil",
+    "nothing feeds it": "hiçbir şeyden beslenmiyor",
+    "on no circuit": "hiçbir devrede değil",
+    "overloaded circuit": "aşırı yüklü devre",
+    "too many cables": "çok fazla kablo"
   }
 }

@@ -85,7 +85,7 @@ fn the_commands_and_their_order_are_as_they_were() {
     ids.extend("project.trace project.register studio.quick-stair stair.place stair.detail stair.export \
          mep.supply mep.return mep.exhaust mep.heat mep.heat-return mep.gas mep.cold mep.hot \
          mep.waste mep.rain mep.fire-water mep.power mep.data mep.network mep.open mep.beside \
-         mep.offset mep.sleeve mep.cap mep.route mep.loss-routes mep.loss-runs mep.colour-flow mep.colour-speed \
+         mep.offset mep.sleeve mep.cap mep.route mep.loss-routes mep.loss-runs mep.check mep.colour-flow mep.colour-speed \
          mep.colour-friction".split_whitespace());
     ids.extend(ModelTool::LINEAR.map(|p| p.id));
     ids.extend("studio.quick-frame model.frame".split_whitespace());

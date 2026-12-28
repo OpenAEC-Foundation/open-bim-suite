@@ -9,6 +9,7 @@ use crate::app::{joined, prop_row, App, Message};
 use crate::ext::modeller::*;
 use crate::theme::Palette;
 use crate::document::own_schedule::{Only, OwnColumn, OwnSchedule, Test};
+use bim_core::flow::check::Fault;
 use bim_core::flow::loss::{valve_coefficient, FittingData, Route, Routes};
 use bim_core::{ConnectionKind, Element, ElementId, LinearKind, Shape};
 use iced::widget::{column, row, text, Column, Space};
@@ -56,6 +57,28 @@ fn said(e: &Element, field: ElementField) -> String {
         ElementField::LossFactor => f.factor.map_or(String::new(), |v| v.to_string()),
         ElementField::PressureLoss => f.pressure.map_or(String::new(), |v| v.to_string()),
         _ => f.article.clone(),
+    }
+}
+
+/// The property that says what is to be looked at of an element of the services.
+const TO_CHECK: &str = "To check";
+
+/// What a fault is called.
+fn fault_name(fault: Fault, l: Language) -> String {
+    let word = match fault {
+        Fault::Open(1) => l.text("open uiteinde", "open end"),
+        Fault::Open(_) => l.text("open uiteinden", "open ends"),
+        Fault::Loose => l.text("nergens op aangesloten", "not connected"),
+        Fault::Unfed => l.text("wordt nergens door gevoed", "nothing feeds it"),
+        Fault::NoCircuit => l.text("staat op geen groep", "on no circuit"),
+        Fault::Overloaded(_) => l.text("overbelaste groep", "overloaded circuit"),
+        Fault::Full(_) => l.text("te veel kabels", "too many cables"),
+    };
+    match fault {
+        Fault::Open(ends) => format!("{ends} {word}"),
+        Fault::Overloaded(number) => format!("{word} {number}"),
+        Fault::Full(part) => format!("{word}: {:.0}%", part * 100.0),
+        _ => word.to_string(),
     }
 }
 
@@ -116,6 +139,15 @@ pub impl App {
                 if unknown > 0 {
                     of.push(("Without figures", unknown.to_string()));
                 }
+            }
+        }
+        let l = crate::app::generated_language();
+        for (id, fault) in self.modeller.model.service_faults() {
+            let of = told.entry(id).or_default();
+            let name = fault_name(fault, l);
+            match of.iter_mut().find(|(key, _)| *key == TO_CHECK) {
+                Some((_, said)) => *said = format!("{said}, {name}"),
+                None => of.push((TO_CHECK, name)),
             }
         }
         told
@@ -227,6 +259,23 @@ pub impl App {
         let own = OwnSchedule { columns, only: vec![Only { says: says.into(), test: Test::Over, than: "0".into() }], ..Default::default() };
         let word = if runs { l.text("Kanalen en leidingen", "Ducts and pipes") } else { l.text("Drukverlies per route", "Pressure loss per route") };
         self.add_own_schedule(&level, &own, word)
+    }
+
+    /// Makes the schedule of what is not right yet in the building services; it goes along with
+    /// what is drawn. Where nothing is wrong it says so, and there is no schedule.
+    fn check_services(&mut self) -> Task<Message> {
+        let l = crate::app::generated_language();
+        if !self.modeller.kept.told.values().flatten().any(|(key, _)| *key == TO_CHECK) {
+            self.status = crate::app::Status::Loaded(l.text("Niets gevonden in de installaties", "Nothing found in the services").to_string());
+            return Task::none();
+        }
+        let Some(level) = self.document.levels().first().map(|l| l.path.clone()) else { return Task::none() };
+        let columns = vec![
+            OwnColumn { heading: l.text("Naam", "Name").into(), says: "Name".into() },
+            OwnColumn { heading: l.text("Te controleren", "To check").into(), says: TO_CHECK.into() },
+        ];
+        let own = OwnSchedule { columns, only: vec![Only { says: TO_CHECK.into(), test: Test::IsNot, than: String::new() }], ..Default::default() };
+        self.add_own_schedule(&level, &own, l.text("Controle van de installaties", "Check of the services"))
     }
 
     /// The rows with what is lost in `e` and on the way through it.

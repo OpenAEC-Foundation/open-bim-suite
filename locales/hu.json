@@ -4490,6 +4490,16 @@
     "Controllers": "Szabályozók",
     "Thermostat": "Termosztát",
     "Sensor": "Érzékelő",
-    "Controller": "Szabályozó"
+    "Controller": "Szabályozó",
+    "Check of the services": "Az épületgépészet ellenőrzése",
+    "Check services": "Épületgépészet ellenőrzése",
+    "Makes a schedule of what is not right yet: open ends, what is not connected, overloaded circuits and cable trays that are too full.": "Kimutatást készít arról, ami még nincs rendben: nyitott végek, nem csatlakoztatott elemek, túlterhelt áramkörök és túl teli kábeltálcák.",
+    "Nothing found in the services": "Az épületgépészetben nincs találat",
+    "To check": "Ellenőrizendő",
+    "not connected": "nincs csatlakoztatva",
+    "nothing feeds it": "semmi sem táplálja",
+    "on no circuit": "nincs áramkörön",
+    "overloaded circuit": "túlterhelt áramkör",
+    "too many cables": "túl sok kábel"
   }
 }

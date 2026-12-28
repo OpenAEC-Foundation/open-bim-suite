@@ -232,3 +232,25 @@ fn the_pressure_lost_is_listed_per_route_and_per_run() {
         assert_eq!(app.schedules.len(), before, "one step");
     }
 }
+
+#[test]
+fn what_is_not_right_in_the_services_is_listed_and_goes_when_it_is_mended() {
+    let (mut app, n) = net();
+    let before = app.schedules.len();
+    // all is joined and fed: there is nothing to list
+    assert_eq!(told(&app, n.far, "To check"), None);
+    let _ = app.update(Message::CheckServices);
+    assert_eq!(app.schedules.len(), before);
+    // without its unit the duct is open there
+    app.select_modelled(n.unit);
+    let _ = app.update(Message::DeletePicked);
+    assert_eq!(told(&app, n.main, "To check").as_deref(), Some("1 open end"));
+    let _ = app.update(Message::CheckServices);
+    let table = app.schedules.last().expect("it is there");
+    assert_eq!((app.schedules.len(), table.rows.len(), table.rows[0].cells[1].as_deref()), (before + 1, 1, Some("1 open end")));
+    // taken back twice: the schedule, and that the unit went
+    let _ = app.update(Message::Undo);
+    assert_eq!(app.schedules.len(), before);
+    let _ = app.update(Message::Undo);
+    assert_eq!(told(&app, n.main, "To check"), None);
+}

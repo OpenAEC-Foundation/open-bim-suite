@@ -4490,6 +4490,16 @@
     "Controllers": "Régulateurs",
     "Thermostat": "Thermostat",
     "Sensor": "Capteur",
-    "Controller": "Régulateur"
+    "Controller": "Régulateur",
+    "Check of the services": "Contrôle des installations",
+    "Check services": "Contrôler les installations",
+    "Makes a schedule of what is not right yet: open ends, what is not connected, overloaded circuits and cable trays that are too full.": "Crée une nomenclature de ce qui n'est pas encore correct : extrémités ouvertes, éléments non raccordés, circuits surchargés et chemins de câbles trop remplis.",
+    "Nothing found in the services": "Rien trouvé dans les installations",
+    "To check": "À vérifier",
+    "not connected": "non raccordé",
+    "nothing feeds it": "alimenté par rien",
+    "on no circuit": "sur aucun circuit",
+    "overloaded circuit": "circuit surchargé",
+    "too many cables": "trop de câbles"
   }
 }

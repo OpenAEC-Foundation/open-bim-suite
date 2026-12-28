@@ -4490,6 +4490,16 @@
     "Controllers": "Regulatorer",
     "Thermostat": "Termostat",
     "Sensor": "Sensor",
-    "Controller": "Regulator"
+    "Controller": "Regulator",
+    "Check of the services": "Kontroll av installationerna",
+    "Check services": "Kontrollera installationer",
+    "Makes a schedule of what is not right yet: open ends, what is not connected, overloaded circuits and cable trays that are too full.": "Skapar en förteckning över det som inte stämmer än: öppna ändar, sådant som inte är anslutet, överbelastade grupper och för fulla kabelrännor.",
+    "Nothing found in the services": "Inget hittades i installationerna",
+    "To check": "Att kontrollera",
+    "not connected": "inte ansluten",
+    "nothing feeds it": "matas inte av något",
+    "on no circuit": "inte på någon grupp",
+    "overloaded circuit": "överbelastad grupp",
+    "too many cables": "för många kablar"
   }
 }

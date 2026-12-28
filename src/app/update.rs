@@ -319,6 +319,7 @@ pub impl App {
             Message::SizeRuns => self.size_runs(),
             Message::SelectRoute => self.select_route(),
             Message::PressureSchedule(runs) => return self.pressure_schedule(runs),
+            Message::CheckServices => return self.check_services(),
             Message::ColourRuns(by) => self.colour_runs(by),
             Message::OffsetRuns => self.offset_runs(),
             Message::StairSketch => self.toggle_stair_sketch(),

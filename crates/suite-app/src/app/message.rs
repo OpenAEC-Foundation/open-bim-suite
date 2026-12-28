@@ -815,6 +815,8 @@ pub enum Message {
     SelectRoute,
     /// A schedule of what is lost on the way to every terminal, or (true) in every run.
     PressureSchedule(bool),
+    /// A schedule of what is not right yet in the building services.
+    CheckServices,
     /// Colours the ducts and the pipes by what flows through them; none: by their services.
     ColourRuns(Option<crate::app::kinds::modeller::pressure::RunColour>),
     /// Joins the two runs selected, which lie beside each other, by one fitting.

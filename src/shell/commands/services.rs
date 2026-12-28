@@ -44,6 +44,10 @@ impl Studio {
                         else { l.text("Maakt een staat van het drukverlies tot elk eindpunt en wat daar af te regelen is.","Makes a schedule of the pressure lost on the way to every terminal and what is to be throttled there.") })
                     .enabled(!app.modeller.flows.is_empty()));
             }
+            list.push(Command::new("mep.check",l.text("Installaties controleren","Check services"),go(Message::CheckServices))
+                .icon(small("panel.schedules"),large("panel.schedules"))
+                .detail(l.text("Maakt een staat van wat nog niet klopt: open uiteinden, wat nergens op aangesloten is, overbelaste groepen en te volle kabelgoten.","Makes a schedule of what is not right yet: open ends, what is not connected, overloaded circuits and cable trays that are too full."))
+                .enabled(loaded));
             for by in suite_app::app::kinds::modeller::pressure::RunColour::ALL {
                 let on=app.modeller.run_colours.by==Some(by);
                 list.push(Command::new(by.command(),by.label(l),go(Message::ColourRuns((!on).then_some(by))))

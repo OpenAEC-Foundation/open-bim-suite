@@ -3,6 +3,7 @@
 //! feeds them. Also the parts that stand in a run: a damper, a valve, a pump. What is lost of the
 //! pressure on the way is worked out in [`loss`].
 
+pub mod check;
 pub mod loss;
 
 use crate::element::{Connector, Service};

@@ -4490,6 +4490,16 @@
     "Controllers": "Regler",
     "Thermostat": "Thermostat",
     "Sensor": "Sensor",
-    "Controller": "Regler"
+    "Controller": "Regler",
+    "Check of the services": "Prüfung der Haustechnik",
+    "Check services": "Haustechnik prüfen",
+    "Makes a schedule of what is not right yet: open ends, what is not connected, overloaded circuits and cable trays that are too full.": "Erstellt eine Liste dessen, was noch nicht stimmt: offene Enden, nicht Angeschlossenes, überlastete Stromkreise und zu volle Kabelrinnen.",
+    "Nothing found in the services": "Nichts in der Haustechnik gefunden",
+    "To check": "Zu prüfen",
+    "not connected": "nicht angeschlossen",
+    "nothing feeds it": "wird von nichts gespeist",
+    "on no circuit": "an keinem Stromkreis",
+    "overloaded circuit": "überlasteter Stromkreis",
+    "too many cables": "zu viele Kabel"
   }
 }
