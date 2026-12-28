@@ -6,14 +6,18 @@ use super::*;
 use iced::window::{Event as Said, Id};
 
 /// How small the second window can be made, and how large it opens the first time.
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 const LEAST: iced::Size = iced::Size::new(360.0, 300.0);
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 const FIRST: [f32; 2] = [560.0, 800.0];
 
 /// The least of a window's title bar that has to lie on a screen to take hold of it.
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 const HOLD: f32 = 80.0;
 
 /// Whether a window at `at` (left, top, width, height) can be taken hold of on `screens`, the
 /// rectangle around all screens: the one it was on last time may be gone.
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 fn within_reach(at: [f32; 4], screens: [f32; 4]) -> bool {
     let [x, y, w, _] = at;
     let [left, top, width, height] = screens;
@@ -22,6 +26,7 @@ fn within_reach(at: [f32; 4], screens: [f32; 4]) -> bool {
 
 /// The rectangle around all screens, as windows count their place; none where the system does not
 /// say, or sees to it itself.
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 fn screens() -> Option<[f32; 4]> {
     #[cfg(windows)]
     {
