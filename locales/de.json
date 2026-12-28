@@ -4397,6 +4397,8 @@
     "This file is read only and this environment allows no copy": "Diese Datei ist schreibgeschützt und diese Umgebung erlaubt keine Kopie",
     "This file is too large for this environment": "Diese Datei ist zu groß für diese Umgebung",
     "You are not allowed to save here": "Sie dürfen hier nicht speichern",
-    "{count} elements have less detail here than in the file: a clash can be missing, or be one of the shape shown only.": "{count} Elemente haben hier weniger Details als in der Datei: Eine Kollision kann fehlen oder nur in der gezeigten Form bestehen."
+    "{count} elements have less detail here than in the file: a clash can be missing, or be one of the shape shown only.": "{count} Elemente haben hier weniger Details als in der Datei: Eine Kollision kann fehlen oder nur in der gezeigten Form bestehen.",
+    "This folder holds another plug-in:": "In diesem Ordner liegt ein anderes Plug-in:",
+    "Updated. The plug-in is off until you switch it on again.": "Aktualisiert. Das Plug-in ist aus, bis Sie es wieder einschalten."
   }
 }

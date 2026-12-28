@@ -4397,6 +4397,8 @@
     "This file is read only and this environment allows no copy": "Filen är skrivskyddad och den här miljön tillåter ingen kopia",
     "This file is too large for this environment": "Filen är för stor för den här miljön",
     "You are not allowed to save here": "Du har inte behörighet att spara här",
-    "{count} elements have less detail here than in the file: a clash can be missing, or be one of the shape shown only.": "{count} element har mindre detalj här än i filen: en kollision kan saknas, eller bara finnas i den form som visas."
+    "{count} elements have less detail here than in the file: a clash can be missing, or be one of the shape shown only.": "{count} element har mindre detalj här än i filen: en kollision kan saknas, eller bara finnas i den form som visas.",
+    "This folder holds another plug-in:": "I den här mappen finns ett annat insticksprogram:",
+    "Updated. The plug-in is off until you switch it on again.": "Uppdaterat. Insticksprogrammet är av tills du slår på det igen."
   }
 }
