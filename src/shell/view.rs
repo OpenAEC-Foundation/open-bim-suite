@@ -776,7 +776,7 @@ impl Studio {
     }
 
     /// Whether something the ribbon's changes work on is selected.
-    fn has_selection(&self) -> bool {
+    pub(super) fn has_selection(&self) -> bool {
         !self.app.selected_modelled().is_empty() || self.app.drawn_picked().is_some() || !self.app.picked_modelled_grids().is_empty() || self.app.mark_to_transform().is_some() || self.app.picked_level_now().is_some()
     }
 
