@@ -146,6 +146,7 @@ fn placed(v: &vwx_read::model::Viewport, view: Option<usize>) -> SheetViewport {
         written: None,
         face: crate::typeface::Face::default(),
         split: None,
+        outline: None,
     }
 }
 

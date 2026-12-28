@@ -1025,6 +1025,7 @@ fn sheets(doc: &rvt_read::Document, view_ids: &[u64], views: &[SavedView], size:
                         turn: anchors.get(&v.view).map_or([1.0, 0.0], |a| a.1),
                         draft: drafts.get(&v.view).copied(),
                         split: split_of(doc, v.view),
+                        outline: None,
                     }
                 })
                 .collect();

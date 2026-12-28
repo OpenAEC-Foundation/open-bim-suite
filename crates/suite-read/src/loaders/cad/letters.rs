@@ -7,7 +7,7 @@
 
 use super::super::polygon;
 use acadrust::entities::mtext_format::{parse_mtext, parse_plain_text, MTextColor, MTextDocument, MTextParagraphAlignment, MTextScalar, SpanProperties};
-use acadrust::entities::{AttributeDefinition, AttributeEntity, MText, MultiLeader, Text};
+use acadrust::entities::{AttributeDefinition, AttributeEntity, MText, MTextColumnData, MultiLeader, Text};
 use acadrust::{CadDocument, Vector3};
 use glam::{DMat4, DVec3};
 use opencaddocument::acadrust;
@@ -208,7 +208,8 @@ pub(super) fn mtext(document: &CadDocument, m: &MText) -> Option<Lettering> {
         crate::underlay::ocs(&DMat4::IDENTITY, m.normal).transform_vector3(DVec3::new(m.rotation.cos(), m.rotation.sin(), 0.0))
     });
     let attached = m.attachment_point as u8 - 1;
-    Block { value: &m.value, style: &m.style, height: m.height, width: m.rectangle_width, spacing: m.line_spacing_factor, across: attached % 3, up: attached / 3 }
+    let columns = Columns::of(&m.column_data, m.rectangle_height.unwrap_or(0.0));
+    Block { value: &m.value, style: &m.style, height: m.height, width: m.rectangle_width, spacing: m.line_spacing_factor, across: attached % 3, up: attached / 3, columns }
         .lettering(document, along(m.insertion_point, x, m.normal)?)
 }
 
@@ -218,8 +219,46 @@ pub(super) fn leader(document: &CadDocument, m: &MultiLeader) -> Option<Letterin
     if !c.has_text_contents { return None; }
     let x = Some(DVec3::new(c.text_direction.x, c.text_direction.y, c.text_direction.z)).filter(|x| x.is_finite() && *x != DVec3::ZERO).unwrap_or(DVec3::X);
     let style = m.text_style_handle.or(c.text_style_handle).and_then(|handle| document.text_styles.iter().find(|style| style.handle == handle)).map_or("", |style| style.name.as_str());
-    Block { value: &c.text_string, style, height: c.text_height, width: c.text_width, spacing: c.line_spacing_factor, across: c.text_attachment_point as u8 - 1, up: 0 }
+    // (how many there are it does not tell: as many as go in its width)
+    let count = ((c.text_width + c.column_gutter) / (c.column_width + c.column_gutter)).round();
+    let columns = Columns::of(&MTextColumnData {
+        column_type: c.column_type, column_count: if count.is_finite() { count.clamp(0.0, 1000.0) as i32 } else { 0 }, flow_reversed: c.column_flow_reversed,
+        auto_height: c.column_sizes.is_empty(), width: c.column_width, gutter: c.column_gutter, heights: c.column_sizes.clone(),
+    }, c.text_boundary_height);
+    Block { value: &c.text_string, style, height: c.text_height, width: c.text_width, spacing: c.line_spacing_factor, across: c.text_attachment_point as u8 - 1, up: 0, columns }
         .lettering(document, along(c.text_location, x, c.text_normal)?)
+}
+
+/// The columns a text is set in, side by side.
+struct Columns {
+    /// How many there are at least.
+    count: usize,
+    width: f64,
+    gutter: f64,
+    /// How high each is, from the first; what does not fit goes on in the next. One without a
+    /// height takes all that is left.
+    heights: Vec<f64>,
+    /// How high those are that have no height of their own.
+    height: f64,
+    /// Whether the first is the one on the right.
+    reversed: bool,
+}
+
+impl Columns {
+    fn of(data: &MTextColumnData, height: f64) -> Option<Self> {
+        let sound = |v: f64| v.is_finite() && v > 0.0;
+        if data.column_type == 0 || !sound(data.width) { return None; }
+        let gutter = if sound(data.gutter) { data.gutter } else { 0.0 };
+        let heights = if data.column_type == 2 && !data.auto_height { data.heights.clone() } else { Vec::new() };
+        let count = usize::try_from(data.column_count).unwrap_or(0).max(heights.len()).clamp(1, 1000);
+        Some(Self { count, width: data.width, gutter, heights, height, reversed: data.flow_reversed })
+    }
+
+    /// How high a column is.
+    fn high(&self, column: usize) -> f64 {
+        let own = if self.heights.is_empty() { self.height } else { self.heights.get(column).copied().unwrap_or(0.0) };
+        if own.is_finite() && own > 0.0 { own } else { f64::INFINITY }
+    }
 }
 
 /// A text of several lines within a width.
@@ -233,6 +272,7 @@ struct Block<'a> {
     /// Which point of its box it hangs from: 0 left or top, 1 middle, 2 right or foot.
     across: u8,
     up: u8,
+    columns: Option<Columns>,
 }
 
 impl Block<'_> {
@@ -249,7 +289,8 @@ impl Block<'_> {
     }
 
     fn pieces(&self, written: &MTextDocument, own: &Look) -> Vec<Piece> {
-        let limit = if self.width.is_finite() && self.width > 0.0 { self.width } else { f64::INFINITY };
+        let width = self.columns.as_ref().map_or(self.width, |columns| columns.width);
+        let limit = if width.is_finite() && width > 0.0 { width } else { f64::INFINITY };
         let mut lines: Vec<Line> = Vec::new();
         for paragraph in &written.paragraphs {
             let align = match paragraph.properties.alignment {
@@ -258,8 +299,8 @@ impl Block<'_> {
                 Some(MTextParagraphAlignment::Center) => 1,
                 Some(_) => 0,
             };
-            let fresh = || Line { pieces: Vec::new(), run: 0.0, align, em: 0.0 };
-            let mut line = fresh();
+            let fresh = || Line { pieces: Vec::new(), run: 0.0, align, em: 0.0, breaks: false };
+            let mut line = Line { breaks: paragraph.starts_column, ..fresh() };
             for span in &paragraph.spans {
                 let look = dressed(own, &span.properties, self.height);
                 let text = span.stacking.as_ref().map_or_else(|| span.text.clone(), |stacked| stacked.to_plain_text());
@@ -279,16 +320,19 @@ impl Block<'_> {
             if line.em == 0.0 { line.em = dressed(own, &paragraph.end_properties, self.height).em; }
             lines.push(line);
         }
-        // the baselines, the first at 0
+        // the column of each line and how far its baseline lies under the top of that
         let capital = font().capital;
         let spacing = if self.spacing.is_finite() && self.spacing > 0.0 { self.spacing } else { 1.0 };
-        let mut down = 0.0;
-        let heights: Vec<f64> = lines.iter().enumerate().map(|(k, line)| {
-            if k > 0 { down -= PITCH * spacing * line.em * capital; }
-            down
+        let (mut column, mut down) = (0, 0.0);
+        let places: Vec<(usize, f64)> = lines.iter().enumerate().map(|(k, line)| {
+            let next = down + PITCH * spacing * line.em * capital;
+            let full = self.columns.as_ref().is_some_and(|columns| line.breaks || next > columns.high(column) * (1.0 + 1e-6));
+            if k > 0 && full { column += 1; }
+            down = if k == 0 || full { line.em * capital } else { next };
+            (column, down)
         }).collect();
-        let (top, foot) = (lines[0].em * capital, down);
-        let shift = match self.up { 0 => -top, 1 => -(top + foot) / 2.0, _ => -foot };
+        let foot = places.iter().map(|(_, down)| *down).fold(0.0, f64::max);
+        let shift = foot * f64::from(self.up.min(2)) / 2.0;
         // the lines within their box, which hangs from the point of the text
         for line in &mut lines {
             if let Some((look, text)) = line.pieces.last_mut() {
@@ -298,11 +342,15 @@ impl Block<'_> {
             }
         }
         let wide = if limit.is_finite() { limit } else { lines.iter().map(|line| line.run).fold(0.0, f64::max) };
-        let part = |k: u8| wide * f64::from(k.min(2)) / 2.0;
+        let part = |k: u8| f64::from(k.min(2)) / 2.0;
+        let (count, step, reversed) = self.columns.as_ref().map_or((1, wide, false), |c| (c.count.max(column + 1), c.width + c.gutter, c.reversed));
+        let whole = wide + (count - 1) as f64 * step;
         let mut out = Vec::new();
-        for (line, height) in lines.into_iter().zip(heights) {
-            let at = part(line.align) - part(self.across);
-            let up = height + shift;
+        for (line, (column, down)) in lines.into_iter().zip(places) {
+            let place = if reversed { count - 1 - column } else { column };
+            let beside = place as f64 * step;
+            let at = beside + wide * part(line.align) - whole * part(self.across);
+            let up = shift - down;
             if let [(look, text)] = &line.pieces[..] {
                 out.push(Piece { text: text.clone(), at: [at, up], align: line.align, look: look.clone() });
                 continue;
@@ -326,6 +374,8 @@ struct Line {
     align: u8,
     /// The largest of its letters.
     em: f64,
+    /// Whether a new column begins with it.
+    breaks: bool,
 }
 
 /// The look of a part of a text: that of the text itself with what the part changes.

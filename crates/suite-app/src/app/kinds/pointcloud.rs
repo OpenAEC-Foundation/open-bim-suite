@@ -243,6 +243,8 @@ pub enum Event {
     /// Draw the points a step larger (true) or smaller.
     PointSize(bool),
     Set(Setting),
+    /// Show the slab a section drawing is made of in a view of its own.
+    DrawingView,
     /// Read what the file of the cloud holds, unless it is known.
     Inspect,
     Inspected(PathBuf, Result<Details, String>),

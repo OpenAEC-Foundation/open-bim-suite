@@ -166,8 +166,17 @@ impl App {
         if self.model.is_none() {
             return;
         }
+        let slot = if self.active_plan.is_none() { self.view_slot() } else { self.model_view.unwrap_or_else(|| self.view_slot()) };
+        self.make_view_3d(word, slot);
+    }
+
+    /// Makes a 3D view with the camera and section box of `slot` and the layers and hidden
+    /// elements of the 3D tab, named `<word> <n>`, and shows it in its tab.
+    pub fn make_view_3d(&mut self, word: &str, slot: ViewSlot) {
+        if self.model.is_none() {
+            return;
+        }
         let in_3d = self.active_plan.is_none();
-        let slot = if in_3d { self.view_slot() } else { self.model_view.unwrap_or_else(|| self.view_slot()) };
         let switches = match (&self.parked_layers, in_3d) {
             (Some((visible, models)), false) => {
                 let mut on = visible.clone();
