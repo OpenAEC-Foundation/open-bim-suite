@@ -4444,6 +4444,20 @@
     "Lay skirting boards": "Colocar rodapés",
     "Lays skirting boards in the room selected, or along the walls selected: mitred in the corners, stopped at doors.": "Coloca rodapés no compartimento selecionado ou ao longo das paredes selecionadas: em meia-esquadria nos cantos, interrompidos nas portas.",
     "Skirting board": "Rodapé",
-    "Skirting boards": "Rodapés"
+    "Skirting boards": "Rodapés",
+    "Ramp with landings": "Rampa com patamares",
+    "Wall sweep": "Perfil de parede",
+    "Wall reveal": "Ranhura de parede",
+    "Click the points of the path: between every two comes a balustrade of the library's railing type. Enter or Esc ends the path.": "Clique nos pontos do percurso: entre cada dois surge um guarda-corpo do tipo da biblioteca. Enter ou Esc termina o percurso.",
+    "Click the path of the ramp: every stretch is a run, every turn a landing. Enter or one more click on the last point makes it; the rise to the next level is shared out over the runs.": "Clique no percurso da rampa: cada troço é um lanço, cada viragem um patamar. Enter ou mais um clique no último ponto cria-a; a subida até ao nível seguinte é repartida pelos lanços.",
+    "Click on the side of a wall: a profile comes there along the whole wall, 900 mm above its base. Its height and section are among its properties afterwards.": "Clique no lado de uma parede: surge aí um perfil ao longo de toda a parede, 900 mm acima da base. A altura e a secção ficam depois nas suas propriedades.",
+    "Click on the side of a wall: a groove comes there in the wall over its whole length, 900 mm above its base.": "Clique no lado de uma parede: surge aí uma ranhura na parede em todo o comprimento, 900 mm acima da base.",
+    "Railing: click where it starts · Esc: stop": "Guarda-corpo: clique onde começa · Esc: parar",
+    "Railing: click the next point · Enter or Esc: done": "Guarda-corpo: clique no ponto seguinte · Enter ou Esc: concluído",
+    "Ramp with landings: click its lower end · Esc: stop": "Rampa com patamares: clique na extremidade inferior · Esc: parar",
+    "Ramp with landings: click the next turn · Enter or click the last point again: make it": "Rampa com patamares: clique na viragem seguinte · Enter ou clique de novo no último ponto: criar",
+    "Wall sweep: click on the side of a wall · Esc: stop": "Perfil de parede: clique no lado de uma parede · Esc: parar",
+    "Wall reveal: click on the side of a wall · Esc: stop": "Ranhura de parede: clique no lado de uma parede · Esc: parar",
+    "steeper than 1:12": "mais inclinada que 1:12"
   }
 }

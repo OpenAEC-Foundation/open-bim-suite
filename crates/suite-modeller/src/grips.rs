@@ -67,7 +67,9 @@ pub impl App {
     /// The grips of the selected element over the viewport: its ends, then its middle. A wall of
     /// an opened file that the Modeller can take over has them too (see `take_over`).
     fn grip_overlay(&self, ink: Color, fill: Color) -> Option<EditOverlay> {
-        if self.copying() || !self.annotates { return None; }
+        // (while a move, a copy, a rotation or a mirror waits for its points the grips are away:
+        // a click where one lies is a point of the command, not a grip taken)
+        if self.copying() || self.modeller.transform.is_some() || !self.annotates { return None; }
         // area reinforcement picked: its outline and its bars, and no grips of its slab
         if self.picked_area().is_some() {
             return Some(EditOverlay { mesh: None, wall_edges: None, arc_grips: Vec::new(), arrows: Vec::new(), ways: Vec::new(), fading: Vec::new(), selected_sketch_line: None, picked: Vec::new(), points: Vec::new(), closed: false, lines: Some(self.area_lines()), view_proj: self.camera.view_proj(self.aspect()) * self.model_matrix(), ink, fill });

@@ -35,6 +35,7 @@ const OFFSETS_WIDTH: u32 = 1024u;
 const UNIT: u32 = 16777215u;
 const UNIT_HIDDEN: u32 = 1u;
 const UNIT_SELECTED: u32 = 2u;
+const UNIT_HOVERED: u32 = 4u;
 // beyond the far plane: a triangle with its vertices here is clipped, so it draws nothing
 const NOWHERE = vec4<f32>(0.0, 0.0, 2.0, 1.0);
 
@@ -185,6 +186,16 @@ fn selected(lit: vec3<f32>) -> vec3<f32> {
     return mix(lit, amber * glow, 0.6);
 }
 
+// The colour of what lies under the cursor (#2F80ED): what a click would select.
+const HOVER = vec3<f32>(0.184, 0.502, 0.929);
+
+// A lit colour pulled towards it, less than the selection is towards its amber.
+fn hovered(lit: vec3<f32>) -> vec3<f32> {
+    let blue = to_linear(HOVER);
+    let glow = 0.7 + 0.3 * clamp(dot(lit, vec3<f32>(0.333)), 0.0, 1.0);
+    return mix(lit, blue * glow, 0.4);
+}
+
 // Lit colour of a surface, in the selection colour when its unit is selected. In hidden lines
 // (eye.w 2) a surface is white and unlit: it only hides what lies behind it.
 fn surface(in: VertexOut) -> vec3<f32> {
@@ -196,6 +207,9 @@ fn surface(in: VertexOut) -> vec3<f32> {
     lit = faint(lit, in.look);
     if ((in.flags & UNIT_SELECTED) != 0u) {
         return selected(lit);
+    }
+    if ((in.flags & UNIT_HOVERED) != 0u) {
+        return hovered(lit);
     }
     return lit;
 }
@@ -248,6 +262,10 @@ fn line(in: VertexOut) -> vec4<f32> {
     // the edges of a selected element in the selection colour, so wireframe shows it too
     if ((in.flags & UNIT_SELECTED) != 0u) {
         return vec4<f32>(encode(to_linear(vec3<f32>(0.851, 0.467, 0.024))), 1.0);
+    }
+    // and those of what lies under the cursor in its colour
+    if ((in.flags & UNIT_HOVERED) != 0u) {
+        return vec4<f32>(encode(to_linear(HOVER)), 1.0);
     }
     if (in.look.y > 0.5) {
         return vec4<f32>(encode(faint(unpacked(in.look.y), in.look)), in.color.a);

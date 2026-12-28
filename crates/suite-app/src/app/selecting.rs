@@ -255,6 +255,16 @@ impl App {
                 *f |= UNIT_SELECTED;
             }
         }
+        // what lies under the cursor, unless it is selected already
+        if let Some(item) = self.hovered {
+            let unit = match item {
+                Pickable::Element(id) => index.element_unit(id),
+                Pickable::Layer(l) => index.layer_rest_unit(l),
+            };
+            if let Some(f) = unit.and_then(|u| flags.get_mut(u)).filter(|f| **f & UNIT_SELECTED == 0) {
+                *f |= crate::units::UNIT_HOVERED;
+            }
+        }
         // what Hide and Isolate left out; revealed, it is drawn all the same, in a colour of its own
         let mut revealed = vec![false; if self.reveal_hidden { index.len() } else { 0 }];
         if !self.hidden.is_empty() {
@@ -723,6 +733,42 @@ impl App {
         // its nearest face that shows, else the one the ray went in by
         let (l, t) = hits[k..].iter().find(|&&(d, l, t)| pickable_at(model, l, t) == Pickable::Element(id) && shown(at(d))).map_or(near, |&(_, l, t)| (l, t));
         Some((l, t, Vec3::ZERO))
+    }
+
+    /// What a click at (x, y) with no tool on would select: the element a plan's symbol stands
+    /// for, the one a drawing view cuts there, else the nearest that shows.
+    pub fn pickable_under(&mut self, x: f32, y: f32, width: f32, height: f32) -> Option<Pickable> {
+        let model = self.model.clone()?;
+        let (width, height) = (width.max(1.0), height.max(1.0));
+        if let Some(id) = self.plan_symbol_at(x, y, width, height) {
+            return Some(Pickable::Element(id));
+        }
+        let (origin, dir, hit) = self.cast(&model, x, y, width, height);
+        let (l, t, _) = self.cut_under(&model, origin, dir).or(hit)?;
+        Some(pickable_at(&model, l, t))
+    }
+
+    /// The cursor rests at (x, y) with no tool on: what a click there would select is drawn in
+    /// the colour of that, so it is seen before the click. Looked up no sooner again than the
+    /// last time took twice, so a model of many elements does not hold the cursor up.
+    pub fn preselect_at(&mut self, x: f32, y: f32, width: f32, height: f32) {
+        if self.hovered_last.is_some_and(|(end, took)| end.elapsed() < 2 * took) {
+            return;
+        }
+        let start = Instant::now();
+        let under = self.pickable_under(x, y, width, height);
+        if under != self.hovered {
+            self.hovered = under;
+            self.update_units();
+        }
+        self.hovered_last = Some((Instant::now(), start.elapsed()));
+    }
+
+    /// The cursor left the view, or something else follows it now: nothing is marked.
+    pub fn preselect_off(&mut self) {
+        if self.hovered.take().is_some() {
+            self.update_units();
+        }
     }
 
     /// What a measure click at (x, y) would take.

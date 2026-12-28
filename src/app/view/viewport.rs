@@ -84,7 +84,9 @@ pub impl App {
             reaches: self.context_menu.is_none() && showing,
             cursor3d: self.has_cursor3d() && !filmed,
             buttons: self.mouse_buttons,
-            hover: (self.modeller.grid_edit.as_ref().is_some_and(|e| e.moving.is_some()) || self.measure.tool.is_some() || self.structural_hover_on() || self.edit_follows_cursor() || self.modeller.sketch.is_some() || self.modeller.grab.is_some() || self.modeller.tool.is_some() || self.modeller.grid_tool || self.copying() || self.modeller.rebar_edit.is_some() || self.modeller.rebar_on.is_some()) && !self.plane_picking,
+            hover: (self.model.is_some() || self.modeller.grid_edit.as_ref().is_some_and(|e| e.moving.is_some()) || self.measure.tool.is_some() || self.structural_hover_on() || self.edit_follows_cursor() || self.modeller.sketch.is_some() || self.modeller.grab.is_some() || self.modeller.tool.is_some() || self.modeller.grid_tool || self.copying() || self.modeller.rebar_edit.is_some() || self.modeller.rebar_on.is_some()) && !self.plane_picking,
+            // a move, copy, rotation or mirror under way shows in the cursor over the view
+            pointer: self.modeller.transform.as_ref().map(|t| t.kind.pointer()),
             crosshair: self.copying() || profile_edit || (self.measure.tool.is_some() && !self.plane_picking) || (self.shown_view().is_some() && (self.dimension_tool || self.note_tool)),
             structural_selected: &self.structural.selected_marks,
             structural_hovered: &self.structural.hovered_marks,
@@ -195,6 +197,11 @@ pub impl App {
             })
         } else if let Some(hint) = self.ramp_hint(l) {
             Some(hint)
+        } else if let Some(hint) = self.path_hint(l) {
+            Some(match self.modeller.refusal {
+                Some(refusal) => format!("{} · {hint}", refusal_text(refusal, l)),
+                None => hint,
+            })
         } else if let Some(hint) = self.grab_hint(l) {
             Some(hint)
         } else if let Some(hint) = self.curtain_hint(l) {
@@ -385,9 +392,6 @@ pub impl App {
             // of a group, or of several elements picked: the arrows that move them
             .or_else(|| self.gizmo_overlay(p.accent).filter(|_| overlay.is_none() && !filmed).map(|o| canvas(o).width(Fill).height(Fill).into()));
         let pin = self.pin_overlay(p.accent, p.surface).filter(|_| overlay.is_none()).map(|o| canvas(o).width(Fill).height(Fill));
-        // a move, copy, rotation or mirror under way shows in the cursor over the view
-        let pointer = self.modeller.transform.as_ref().map(|t| t.kind.pointer()).filter(|_| overlay.is_none());
-        let pointing = pointer.map(|shape| iced::widget::mouse_area(Space::new().width(Fill).height(Fill)).interaction(shape));
         let placing = self.placing_overlay(p.accent).filter(|_| overlay.is_none()).map(|o| canvas(o).width(Fill).height(Fill));
         let joins = (self.modeller.in_modeller && !moving && !builds && overlay.is_none()).then(|| self.join_marks(p.accent, p.surface)).flatten().map(|m| canvas(m).width(Fill).height(Fill));
         // the temporary dimensions of the selected wall: their lines, and a field on each
@@ -418,7 +422,6 @@ pub impl App {
             .push(cursor3d)
             .push(pivot)
             .push(crosshair)
-            .push(pointing)
             .push(placing)
             .push(joins)
             .push(temp_marks)

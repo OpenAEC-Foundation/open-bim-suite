@@ -682,6 +682,10 @@ pub struct ViewMarks {
     pub selected: Vec<u64>,
     /// The whole of each of them as the view sees it, in the drawing: its loops.
     pub outlines: SelectedOutlines,
+    /// The element under the cursor that a click would select, and the whole of it as the view
+    /// sees it: outlined in the colour of that, lighter than the selection.
+    pub hovered: Option<u64>,
+    pub hover_outlines: SelectedOutlines,
     /// The lines picked beside `pick`, each shape by its first line.
     pub more: Vec<usize>,
     /// The dimensions and texts picked, the one a click picked among them.

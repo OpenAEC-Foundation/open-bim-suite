@@ -74,6 +74,9 @@ pub impl App {
         if self.ramp_click(x, y, width, height) {
             return;
         }
+        if self.path_click(x, y, width, height) {
+            return;
+        }
         if self.sketch_click(x, y, width, height, add) {
             return;
         }

@@ -51,6 +51,12 @@ pub(super) impl App {
         Task::none()
     }
 
+    /// Whether what lies under the cursor is marked as what a click would select: with no tool
+    /// on that takes the click or follows the cursor itself.
+    fn preselects(&self) -> bool {
+        self.model.is_some() && self.measure.tool.is_none() && !self.plane_picking && !self.explode_on && (!self.modeller.in_modeller || self.selecting())
+    }
+
     fn on_navigate(&mut self, n: Navigate) -> Task<Message> {
         /// A dragged box no wider or higher than this (pixels) is taken as a click where it ended.
         const SMALL_BOX: f32 = 10.0;
@@ -69,6 +75,10 @@ pub(super) impl App {
         }
         if !matches!(n, Navigate::Hover { .. } | Navigate::HoverOff | Navigate::Resized { .. } | Navigate::Context { .. }) {
             self.context_menu = None;
+        }
+        // another tool's hover took the cursor: what was marked under it is let go
+        if matches!(n, Navigate::Hover { .. }) && !self.preselects() {
+            self.preselect_off();
         }
         match n {
         // the point to orbit about or the depth to pan at, looked up once (`navigation`)
@@ -174,6 +184,12 @@ pub(super) impl App {
         Navigate::Hover { x, y, width, height } if self.edit_hover(x, y, width, height) => {}
         Navigate::Hover { x, y, width, height } if self.model_hover(x, y, width, height) || self.grid_hover(x, y, width, height) => {}
         Navigate::Hover { x, y, width, height } => {
+            // with nothing else following the cursor, what a click would select is marked
+            if self.preselects() {
+                self.preselect_at(x, y, width, height);
+            } else {
+                self.preselect_off();
+            }
             self.hover_request = Some((x, y, width, height));
             self.update_hover();
             if self.measure.tool.is_none() && !self.plane_picking {
@@ -181,6 +197,7 @@ pub(super) impl App {
             }
         }
         Navigate::HoverOff => {
+            self.preselect_off();
             self.modeller.cursor = None;
             self.modeller.rebar_at = None;
             self.modeller.aim = None;

@@ -105,6 +105,8 @@ pub struct Modeller {
     pub grid_tool: bool,
     /// The Ramp tool is on, and the point its ramp starts at once that is clicked.
     pub ramp: Option<Option<glam::DVec3>>,
+    /// A tool that takes its clicks along a path or on a wall is on (see `paths`).
+    pub path: Option<PathTool>,
     /// Automatic ceiling is on: a click in a room gives it a ceiling along the walls around it.
     pub ceiling_room: bool,
     /// Split is on: a click on a wall, a beam or a column cuts it in two there.
@@ -843,3 +845,23 @@ pub const SLAB_THICKNESS: f64 = 0.25;
 
 /// Sizes the tools give what they place (metres).
 pub const WALL_THICKNESS: f64 = 0.2;
+
+/// What a tool that takes its clicks along a path or on a wall makes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PathKind {
+    /// A railing: a balustrade along every stretch between two clicks.
+    Railing,
+    /// A ramp of runs with a landing at every turn, made when its path is ended.
+    Ramp,
+    /// A profile along the side of the wall clicked.
+    Sweep,
+    /// A groove in the side of the wall clicked.
+    Reveal,
+}
+
+/// Such a tool while it is on: what it makes, and the points clicked so far.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PathTool {
+    pub kind: PathKind,
+    pub points: Vec<glam::DVec3>,
+}

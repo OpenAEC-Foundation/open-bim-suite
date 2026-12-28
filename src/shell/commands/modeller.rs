@@ -156,6 +156,38 @@ impl Studio {
         let roofing = app.modeller.sketch.as_ref().is_some_and(|s| s.new.is_some() && !s.stair) && app.modeller.placement.of(crate::app::modeller::ModelTool::Slab).role == bim_core::SlabRole::Roof && !app.roof_system_on();
         list.push(Command::new("model.roof", l.text("Dak", "Roof"), go(Message::RoofTool(l.text("Dak", "Roof")))).icon(small("curtain.new"), large("curtain.new")).mode(roofing).enabled(loaded));
         let ceiling = app.modeller.sketch.as_ref().is_some_and(|s| s.new.is_some() && !s.stair) && app.modeller.placement.of(crate::app::modeller::ModelTool::Slab).role == bim_core::SlabRole::Ceiling;
+        {
+            use crate::app::kinds::modeller::base::PathKind;
+            let on = |kind: PathKind| app.modeller.path.as_ref().is_some_and(|p| p.kind == kind);
+            list.push(
+                Command::new("model.railing", l.text("Leuning", "Railing"), go(Message::PathTool(PathKind::Railing)))
+                    .icon(small("drawing.plan"), large("drawing.plan"))
+                    .detail(l.text("Klik de punten van het pad: tussen elke twee komt een balustrade van het leuningtype uit de bibliotheek. Enter of Esc beëindigt het pad.", "Click the points of the path: between every two comes a balustrade of the library's railing type. Enter or Esc ends the path."))
+                    .toggle(on(PathKind::Railing))
+                    .enabled(loaded),
+            );
+            list.push(
+                Command::new("model.ramp-landings", l.text("Hellingbaan met bordessen", "Ramp with landings"), go(Message::PathTool(PathKind::Ramp)))
+                    .icon(small("drawing.plan"), large("drawing.plan"))
+                    .detail(l.text("Klik het pad van de hellingbaan: elk stuk is een baan, elk knikpunt een bordes. Enter of nog een klik op het laatste punt maakt haar; de stijging naar het volgende niveau wordt over de banen verdeeld.", "Click the path of the ramp: every stretch is a run, every turn a landing. Enter or one more click on the last point makes it; the rise to the next level is shared out over the runs."))
+                    .toggle(on(PathKind::Ramp))
+                    .enabled(loaded),
+            );
+            list.push(
+                Command::new("model.wall-sweep", l.text("Wandprofiel", "Wall sweep"), go(Message::PathTool(PathKind::Sweep)))
+                    .icon(small("transform.offset"), large("transform.offset"))
+                    .detail(l.text("Klik op de zijde van een wand: daar komt een profiel langs de hele wand, 900 mm boven de voet. Hoogte en doorsnede staan daarna bij zijn eigenschappen.", "Click on the side of a wall: a profile comes there along the whole wall, 900 mm above its base. Its height and section are among its properties afterwards."))
+                    .toggle(on(PathKind::Sweep))
+                    .enabled(loaded),
+            );
+            list.push(
+                Command::new("model.wall-reveal", l.text("Wandgroef", "Wall reveal"), go(Message::PathTool(PathKind::Reveal)))
+                    .icon(small("edit.cut"), large("edit.cut"))
+                    .detail(l.text("Klik op de zijde van een wand: daar komt een groef in de wand over zijn hele lengte, 900 mm boven de voet.", "Click on the side of a wall: a groove comes there in the wall over its whole length, 900 mm above its base."))
+                    .toggle(on(PathKind::Reveal))
+                    .enabled(loaded),
+            );
+        }
         list.push(
             Command::new("model.ramp", l.text("Hellingbaan", "Ramp"), go(Message::RampTool))
                 .icon(small("drawing.plan"), large("drawing.plan"))

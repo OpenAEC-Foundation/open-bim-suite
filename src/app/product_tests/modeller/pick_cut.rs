@@ -72,3 +72,37 @@ fn a_click_beside_the_wall_and_under_nothing_that_is_cut_picks_as_before() {
     pick(&mut app, 3.0, 2.5);
     assert_eq!(app.selected_modelled(), [floor]);
 }
+
+#[test]
+fn what_lies_under_the_cursor_is_marked_as_what_a_click_would_select() {
+    use crate::units::{UNIT_HOVERED, UNIT_SELECTED};
+    let (mut app, wall, floor) = wall_through_floor();
+    let flags = |app: &App, id: ElementId| {
+        let scene = app.model.clone().unwrap();
+        let shown = scene.element_with_key(crate::model::ElementKey { model: 0, source: id.0 }).expect("it shows");
+        let unit = app.explode_index.as_ref().unwrap().element_unit(shown).unwrap();
+        app.units[unit][3] as u8
+    };
+    let hover = |app: &mut App, x: f64, y: f64| {
+        app.hovered_last = None;
+        let (sx, sy) = app.on_screen(DVec3::new(x, y, 0.0), 1000.0, 800.0).expect("on screen");
+        let _ = app.update(Message::Navigate(Navigate::Hover { x: sx, y: sy, width: 1000.0, height: 800.0 }));
+    };
+    // over the cut of the wall: the wall, as a click there takes it, and not the floor under it
+    hover(&mut app, 3.0, 1.05);
+    assert_eq!((flags(&app, wall) & UNIT_HOVERED, flags(&app, floor) & UNIT_HOVERED), (UNIT_HOVERED, 0));
+    // on to the floor: the wall is let go
+    hover(&mut app, 3.0, 2.5);
+    assert_eq!((flags(&app, wall) & UNIT_HOVERED, flags(&app, floor) & UNIT_HOVERED), (0, UNIT_HOVERED));
+    // what is selected keeps the colour of the selection
+    pick(&mut app, 3.0, 2.5);
+    hover(&mut app, 3.0, 2.5);
+    assert_eq!(flags(&app, floor) & (UNIT_HOVERED | UNIT_SELECTED), UNIT_SELECTED);
+    // the cursor off the view: nothing is marked; nor while a tool follows the cursor
+    hover(&mut app, 3.0, 1.05);
+    let _ = app.update(Message::Navigate(Navigate::HoverOff));
+    assert!(app.hovered.is_none() && flags(&app, wall) & UNIT_HOVERED == 0);
+    let _ = app.update(Message::SplitTool);
+    hover(&mut app, 3.0, 1.05);
+    assert!(app.hovered.is_none());
+}

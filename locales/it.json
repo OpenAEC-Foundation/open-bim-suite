@@ -4444,6 +4444,20 @@
     "Lay skirting boards": "Posa battiscopa",
     "Lays skirting boards in the room selected, or along the walls selected: mitred in the corners, stopped at doors.": "Posa battiscopa nel locale selezionato o lungo i muri selezionati: a 45° negli angoli, interrotti alle porte.",
     "Skirting board": "Battiscopa",
-    "Skirting boards": "Battiscopa"
+    "Skirting boards": "Battiscopa",
+    "Ramp with landings": "Rampa con pianerottoli",
+    "Wall sweep": "Profilo a parete",
+    "Wall reveal": "Scanalatura a parete",
+    "Click the points of the path: between every two comes a balustrade of the library's railing type. Enter or Esc ends the path.": "Fare clic sui punti del percorso: tra ogni due viene una ringhiera del tipo della libreria. Invio o Esc termina il percorso.",
+    "Click the path of the ramp: every stretch is a run, every turn a landing. Enter or one more click on the last point makes it; the rise to the next level is shared out over the runs.": "Fare clic sul percorso della rampa: ogni tratto è una rampa, ogni svolta un pianerottolo. Invio o un altro clic sull'ultimo punto la crea; il dislivello fino al livello successivo è ripartito sulle rampe.",
+    "Click on the side of a wall: a profile comes there along the whole wall, 900 mm above its base. Its height and section are among its properties afterwards.": "Fare clic sul lato di un muro: lì viene un profilo lungo tutto il muro, 900 mm sopra la base. Altezza e sezione sono poi tra le sue proprietà.",
+    "Click on the side of a wall: a groove comes there in the wall over its whole length, 900 mm above its base.": "Fare clic sul lato di un muro: lì viene una scanalatura nel muro su tutta la lunghezza, 900 mm sopra la base.",
+    "Railing: click where it starts · Esc: stop": "Ringhiera: fare clic dove inizia · Esc: stop",
+    "Railing: click the next point · Enter or Esc: done": "Ringhiera: fare clic sul punto successivo · Invio o Esc: fatto",
+    "Ramp with landings: click its lower end · Esc: stop": "Rampa con pianerottoli: fare clic sull'estremità inferiore · Esc: stop",
+    "Ramp with landings: click the next turn · Enter or click the last point again: make it": "Rampa con pianerottoli: fare clic sulla svolta successiva · Invio o di nuovo clic sull'ultimo punto: crearla",
+    "Wall sweep: click on the side of a wall · Esc: stop": "Profilo a parete: fare clic sul lato di un muro · Esc: stop",
+    "Wall reveal: click on the side of a wall · Esc: stop": "Scanalatura a parete: fare clic sul lato di un muro · Esc: stop",
+    "steeper than 1:12": "più ripida di 1:12"
   }
 }

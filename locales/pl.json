@@ -4444,6 +4444,20 @@
     "Lay skirting boards": "Ułóż listwy przypodłogowe",
     "Lays skirting boards in the room selected, or along the walls selected: mitred in the corners, stopped at doors.": "Układa listwy przypodłogowe w wybranym pomieszczeniu lub wzdłuż wybranych ścian: na ucios w narożach, przerwane przy drzwiach.",
     "Skirting board": "Listwa przypodłogowa",
-    "Skirting boards": "Listwy przypodłogowe"
+    "Skirting boards": "Listwy przypodłogowe",
+    "Ramp with landings": "Rampa ze spocznikami",
+    "Wall sweep": "Profil ścienny",
+    "Wall reveal": "Bruzda ścienna",
+    "Click the points of the path: between every two comes a balustrade of the library's railing type. Enter or Esc ends the path.": "Kliknij punkty ścieżki: między każdymi dwoma powstaje balustrada typu z biblioteki. Enter lub Esc kończy ścieżkę.",
+    "Click the path of the ramp: every stretch is a run, every turn a landing. Enter or one more click on the last point makes it; the rise to the next level is shared out over the runs.": "Kliknij ścieżkę rampy: każdy odcinek to bieg, każdy załom to spocznik. Enter lub jeszcze jedno kliknięcie ostatniego punktu tworzy ją; wzniesienie do następnego poziomu rozkłada się na biegi.",
+    "Click on the side of a wall: a profile comes there along the whole wall, 900 mm above its base. Its height and section are among its properties afterwards.": "Kliknij bok ściany: powstaje tam profil wzdłuż całej ściany, 900 mm nad jej podstawą. Jego wysokość i przekrój są potem wśród właściwości.",
+    "Click on the side of a wall: a groove comes there in the wall over its whole length, 900 mm above its base.": "Kliknij bok ściany: powstaje tam bruzda w ścianie na całej długości, 900 mm nad jej podstawą.",
+    "Railing: click where it starts · Esc: stop": "Balustrada: kliknij początek · Esc: stop",
+    "Railing: click the next point · Enter or Esc: done": "Balustrada: kliknij następny punkt · Enter lub Esc: gotowe",
+    "Ramp with landings: click its lower end · Esc: stop": "Rampa ze spocznikami: kliknij dolny koniec · Esc: stop",
+    "Ramp with landings: click the next turn · Enter or click the last point again: make it": "Rampa ze spocznikami: kliknij następny załom · Enter lub ponownie ostatni punkt: utwórz",
+    "Wall sweep: click on the side of a wall · Esc: stop": "Profil ścienny: kliknij bok ściany · Esc: stop",
+    "Wall reveal: click on the side of a wall · Esc: stop": "Bruzda ścienna: kliknij bok ściany · Esc: stop",
+    "steeper than 1:12": "bardziej strome niż 1:12"
   }
 }

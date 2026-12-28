@@ -826,6 +826,8 @@ pub enum Message {
     SystemTool(bim_library::SystemGroup, &'static str),
     /// The Ramp button: two clicks draw a ramp from the level worked on up to the next.
     RampTool,
+    /// The button of a tool that takes its clicks along a path or on a wall: on, or off again.
+    PathTool(crate::app::kinds::modeller::base::PathKind),
     /// The Ceiling button: the sketch of a new ceiling, named this.
     CeilingTool(&'static str),
     /// Automatic ceiling on or off: a click in a room gives it a ceiling, named this.

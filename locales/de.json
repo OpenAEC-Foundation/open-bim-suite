@@ -4444,6 +4444,20 @@
     "Lay skirting boards": "Sockelleisten verlegen",
     "Lays skirting boards in the room selected, or along the walls selected: mitred in the corners, stopped at doors.": "Verlegt Sockelleisten im gewählten Raum oder entlang der gewählten Wände: in den Ecken auf Gehrung, an Türen unterbrochen.",
     "Skirting board": "Sockelleiste",
-    "Skirting boards": "Sockelleisten"
+    "Skirting boards": "Sockelleisten",
+    "Ramp with landings": "Rampe mit Podesten",
+    "Wall sweep": "Wandprofil",
+    "Wall reveal": "Wandnut",
+    "Click the points of the path: between every two comes a balustrade of the library's railing type. Enter or Esc ends the path.": "Klicken Sie die Punkte des Pfads: zwischen je zwei kommt ein Geländer des Geländertyps der Bibliothek. Enter oder Esc beendet den Pfad.",
+    "Click the path of the ramp: every stretch is a run, every turn a landing. Enter or one more click on the last point makes it; the rise to the next level is shared out over the runs.": "Klicken Sie den Pfad der Rampe: jede Strecke ist ein Lauf, jeder Knick ein Podest. Enter oder ein weiterer Klick auf den letzten Punkt erstellt sie; die Steigung zur nächsten Ebene wird auf die Läufe verteilt.",
+    "Click on the side of a wall: a profile comes there along the whole wall, 900 mm above its base. Its height and section are among its properties afterwards.": "Klicken Sie auf die Seite einer Wand: dort kommt ein Profil entlang der ganzen Wand, 900 mm über ihrem Fuß. Höhe und Querschnitt stehen danach bei seinen Eigenschaften.",
+    "Click on the side of a wall: a groove comes there in the wall over its whole length, 900 mm above its base.": "Klicken Sie auf die Seite einer Wand: dort kommt eine Nut in die Wand über ihre ganze Länge, 900 mm über ihrem Fuß.",
+    "Railing: click where it starts · Esc: stop": "Geländer: Anfang anklicken · Esc: beenden",
+    "Railing: click the next point · Enter or Esc: done": "Geländer: nächsten Punkt anklicken · Enter oder Esc: fertig",
+    "Ramp with landings: click its lower end · Esc: stop": "Rampe mit Podesten: unteres Ende anklicken · Esc: beenden",
+    "Ramp with landings: click the next turn · Enter or click the last point again: make it": "Rampe mit Podesten: nächsten Knick anklicken · Enter oder letzten Punkt erneut anklicken: erstellen",
+    "Wall sweep: click on the side of a wall · Esc: stop": "Wandprofil: auf die Seite einer Wand klicken · Esc: beenden",
+    "Wall reveal: click on the side of a wall · Esc: stop": "Wandnut: auf die Seite einer Wand klicken · Esc: beenden",
+    "steeper than 1:12": "steiler als 1:12"
   }
 }
