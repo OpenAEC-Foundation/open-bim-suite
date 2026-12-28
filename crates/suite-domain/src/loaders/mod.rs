@@ -13,7 +13,7 @@ mod ifc_frames;
 pub mod pointcloud;
 pub mod pcd;
 mod ifcx;
-pub use ifcx::{dutch as ifcx_note_in_dutch, ROW as IFCX_NOTE};
+pub use ifcx::{dutch as ifcx_note_in_dutch, CONTENTS as IFCX_CONTENTS, ROW as IFCX_NOTE};
 pub mod rings;
 
 use crate::model::{Layer, Model, Origin, ProjectData, SavedView};
@@ -268,6 +268,11 @@ pub trait Loader: Send + Sync {
     /// True when files of this format layer over each other into one model (IFCX): a file added
     /// to an open model of this format composes with it, see [`Loader::load_stack`].
     fn composes(&self) -> bool {
+        false
+    }
+    /// True when a file of this format that holds nothing to show opens as an empty project (IFCX,
+    /// which may hold only what other software wrote); the reader refuses a broken one itself.
+    fn opens_empty(&self) -> bool {
         false
     }
     /// Reads several files as one model, the later ones layered over the earlier ones (only
@@ -525,7 +530,7 @@ pub fn load_first(sources: &[Source], progress: &Progress) -> Result<Model, Stri
     // a file of only analysis objects (nodes and members, or only sections, materials or load
     // cases, no triangles) opens too, as does one of only modelled elements (their meshes are
     // made again from their definitions), a project of levels and drawings alone, or one of sheets
-    if model.layers.is_empty() && model.structural_index.is_empty() && model.project.elements.is_empty() && model.project.level_paths.is_empty() && model.project.drawings.is_empty() && model.project.sheets.is_empty() && model.project.drafts.is_empty() {
+    if !loader.opens_empty() && model.layers.is_empty() && model.structural_index.is_empty() && model.project.elements.is_empty() && model.project.level_paths.is_empty() && model.project.drawings.is_empty() && model.project.sheets.is_empty() && model.project.drafts.is_empty() {
         return Err(format!("{}: no geometry found", model.file_name()));
     }
     Ok(model)

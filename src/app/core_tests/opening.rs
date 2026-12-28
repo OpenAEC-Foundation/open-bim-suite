@@ -251,6 +251,26 @@ pub mod tests {
     }
 
     #[test]
+    fn a_file_with_nothing_to_draw_opens_says_what_it_holds_and_is_saved_as_it_was() {
+        let text = r#"{"header": {"ifcxVersion": "ifcx_alpha"}, "imports": [], "schemas": {}, "data": [{"path": "w", "attributes": {"bsi::ifc::class": {"code": "IfcWall"}, "other::cost": 12.50}}]}"#;
+        let mut app = App::default();
+        let _ = app.update(Message::Picked(Some(loaders::Source::Bytes { name: "list.ifcx".into(), data: Arc::new(text.as_bytes().to_vec()) })));
+        read_all(&mut app);
+        assert!(matches!(&app.status, Status::Loaded(said) if said.ends_with("Nothing to draw; nodes in the file: 1 (IfcWall 1)")), "{:?}", app.status);
+        assert!(app.model.as_ref().is_some_and(|m| m.layers.is_empty()) && app.camera.distance.is_finite());
+        let _ = crate::app::test_ui(&app, iced::Size::new(1400.0, 900.0));
+        let opened = app.opened_file();
+        let saved = crate::export::ifcx_keep::bytes(opened.lock().unwrap().as_ref(), app.model.clone().unwrap(), app.document_now(), "list.ifcx").unwrap().0;
+        assert_eq!(String::from_utf8(saved).unwrap(), text);
+        // half of it is no file: it is refused, and what was open stays
+        let half = loaders::Source::Bytes { name: "half.ifcx".into(), data: Arc::new(text.as_bytes()[..text.len() / 2].to_vec()) };
+        let _ = app.update(Message::Picked(Some(half)));
+        read_all(&mut app);
+        assert!(matches!(&app.status, Status::Error(said) if said.contains("cut off")), "{:?}", app.status);
+        assert_eq!(app.model.as_ref().unwrap().file_name(), "list.ifcx");
+    }
+
+    #[test]
     fn a_file_that_is_read_already_is_not_cancelled_any_more() {
         let mut app = App::default();
         let _ = app.update(Message::Picked(Some(file("a.obj", 0.0))));

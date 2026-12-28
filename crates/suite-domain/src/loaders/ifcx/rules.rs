@@ -415,6 +415,36 @@ fn a_file_opened_together_with_what_it_imports_misses_nothing() {
 }
 
 #[test]
+fn a_file_with_nothing_to_draw_opens_and_says_what_it_holds() {
+    let said = |model: &Model| model.project.info.iter().find(|(key, _)| key == CONTENTS).map(|(_, said)| said.clone());
+    let model = stack(&[r#"{"path":"a","attributes":{"bsi::ifc::class":{"code":"IfcWall"}}},{"path":"b","attributes":{"bsi::ifc::class":"IfcWall"}},
+        {"path":"h","children":{"A":"a","B":"b"},"attributes":{"bsi::ifc::class":"IfcBuilding"}},{"path":"t","attributes":{"other::work":3}}"#]).unwrap();
+    assert!(model.layers.is_empty() && faults(&model).is_empty());
+    let found = said(&model).unwrap();
+    assert_eq!(found, "Nothing to draw; nodes in the file: 4 (IfcBuilding 1, IfcWall 2)");
+    assert_eq!(dutch(&found).as_deref(), Some("Niets om te tekenen; knopen in het bestand: 4 (IfcBuilding 1, IfcWall 2)"));
+    assert_eq!(said(&stack(&[""]).unwrap()).as_deref(), Some("Nothing to draw; nodes in the file: 0"));
+    // one with a shape, or with work to go on with, does not say so
+    assert_eq!(said(&open(r#"{"path":"a","attributes":{"T"}}"#)), None);
+    assert_eq!(said(&stack(&[r#"{"path":"s","attributes":{"bsi::ifc::class":"IfcBuildingStorey","bsi::ifc::prop::Elevation":3}}"#]).unwrap()), None);
+}
+
+#[test]
+fn a_file_whose_shapes_were_lost_is_refused_with_why() {
+    let shape = |mesh: &str| stack(&[&format!(r#"{{"path":"w","attributes":{{"bsi::ifc::class":"IfcWall","usd::usdgeom::mesh":{mesh}}}}}"#)]).unwrap_err();
+    let error = shape(r#"{"points":[[0,0,0],[1,0,0],[0,1,0]],"faceVertexIndices":[7,8,9]}"#);
+    assert!(error.contains("Faces name a point that is not there"), "{error}");
+    let alone = file(r#"{"uri":"./base.ifcx"}"#, r#"{"path":"w","attributes":{"bsi::ifc::class":"IfcWall"}}"#);
+    let error = crate::loaders::load_with(&bytes("over.ifcx", &alone), &Progress::default()).unwrap_err();
+    assert!(error.contains("An imported file is not there: ./base.ifcx"), "{error}");
+    // no file, half a file, and one without nodes
+    for broken in ["", "{", "[]", r#"{"header": {}}"#, r#"{"header": {}, "data": [{"path": "w""#] {
+        let error = crate::loaders::load_with(&bytes("broken.ifcx", broken), &Progress::default()).unwrap_err();
+        assert!(error.contains("not an IFCX file") || error.contains("first drafts"), "{broken}: {error}");
+    }
+}
+
+#[test]
 fn a_file_that_only_adds_to_another_says_so() {
     let error = stack(&[r#"{"path":"house/wall","attributes":{"bsi::ifc::prop::FireRating":"R60"}}"#]).unwrap_err();
     assert!(error.contains("open it together with that file"), "{error}");

@@ -116,6 +116,16 @@ impl Graph {
         roots
     }
 
+    /// How many nodes stand by themselves, and how many there are of each class.
+    pub fn count(&self) -> (usize, BTreeMap<String, usize>) {
+        let mut classes: BTreeMap<String, usize> = BTreeMap::new();
+        let own = self.nodes.values().filter_map(|entry| entry.own.as_ref());
+        for class in own.clone().filter_map(|flat| class_in(flat.attributes.get(CLASS)?.value()?)) {
+            *classes.entry(class.to_string()).or_default() += 1;
+        }
+        (own.count(), classes)
+    }
+
     /// Whether no node stands by itself: the files only add to the nodes of another.
     pub fn only_adds(&self) -> bool {
         !self.nodes.is_empty() && self.nodes.values().all(|entry| entry.own.is_none())
@@ -152,9 +162,13 @@ impl Composed {
 
     /// Its IFC class.
     pub fn class(&self) -> Option<&str> {
-        let class = self.attribute(CLASS)?;
-        class.get("code").unwrap_or(class).as_str().map(str::trim).filter(|class| !class.is_empty())
+        class_in(self.attribute(CLASS)?)
     }
+}
+
+/// The class an attribute [`CLASS`] names: by its code, or as earlier files have it by itself.
+fn class_in(class: &Value) -> Option<&str> {
+    class.get("code").unwrap_or(class).as_str().map(str::trim).filter(|class| !class.is_empty())
 }
 
 /// The class of what is of a type (`IfcWall` of `IfcWallType`, `IfcDoor` of `IfcDoorStyle`); none
