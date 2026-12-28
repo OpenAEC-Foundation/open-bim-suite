@@ -1157,6 +1157,8 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
     // which level it is on
     let mut modelled_ids: HashMap<u64, u64> = HashMap::new();
     let mut rooms: Vec<(u64, Vec<(usize, u32, u32)>, bool)> = Vec::new();
+    // the rooms of each zone
+    let mut room_zones: std::collections::BTreeMap<String, Vec<u64>> = Default::default();
     let scale = 10f64.powi(units.decimals as i32);
     // a connection is an assembly of its parts, each an element of its own after it
     let mut pieces: HashMap<u64, Vec<super::ifc_modelled::Piece>> = HashMap::new();
@@ -1633,6 +1635,9 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
             }
             if who.class == "IFCSPACE" && prop(super::ifcx::DERIVED).is_some() {
                 rooms.push((id, product.ranges.clone(), prop("level").is_some()));
+                if let Some(zone) = prop("Zone").map(str::trim).filter(|zone| !zone.is_empty()) {
+                    room_zones.entry(zone.to_string()).or_default().push(element);
+                }
             }
             written.insert(id, Placed { entity: element, storey, reach, placement, frame, key });
         }
@@ -1744,6 +1749,11 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
         }
         let entity = f.add(format!("IFCDISTRIBUTIONSYSTEM({},$,{},$,$,$,.{}.)", text(&ids.get(&format!("system/{}", system.name))), text(&system.name), system.kind))?;
         f.add(format!("IFCRELASSIGNSTOGROUP({},$,$,$,{},$,#{entity})", text(&ids.get(&format!("system/{}/members", system.name))), refs(&members)))?;
+    }
+    // the rooms of a zone, over all storeys
+    for (zone, members) in &room_zones {
+        let entity = f.add(format!("IFCZONE({},$,{},$,$,$)", text(&ids.get(&format!("zone/{zone}"))), text(zone)))?;
+        f.add(format!("IFCRELASSIGNSTOGROUP({},$,$,$,{},$,#{entity})", text(&ids.get(&format!("zone/{zone}/members"))), refs(members)))?;
     }
     // the piles of a driving zone: in their storey, and referenced in the zone they belong to
     for (zone, piles) in modelled.as_ref().map(|m| m.zones()).unwrap_or_default() {

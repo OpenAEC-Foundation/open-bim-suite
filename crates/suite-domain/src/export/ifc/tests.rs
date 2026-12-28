@@ -317,7 +317,12 @@ fn a_label_of_a_room_is_an_annotation_assigned_to_the_space_it_stands_in() {
         layer.positions.extend(positions);
         layer.indices.extend(indices.iter().map(|i| i + base));
         layer.elements.push((id, first, 36));
-        layer.props.push((id, serde_json::json!({"Name": name, "class": "IfcSpace", "level": level, crate::export::ifcx::DERIVED: "space"}).to_string()));
+        // (the kitchen is in no zone)
+        let mut said = serde_json::json!({"Name": name, "class": "IfcSpace", "level": level, crate::export::ifcx::DERIVED: "space"});
+        if name != "Kitchen" {
+            said["Zone"] = "Flat 1".into();
+        }
+        layer.props.push((id, said.to_string()));
     }
     let (positions, normals, indices) = flat_shaded(&layer.positions, &layer.indices);
     let layer = Layer { positions, normals, indices, ..layer };
@@ -340,6 +345,13 @@ fn a_label_of_a_room_is_an_annotation_assigned_to_the_space_it_stands_in() {
             assert!(space.contains("=IFCSPACE(") && space.contains(&format!(",'{room}',")), "{space}");
         }
         assert_eq!(s.matches("=IFCANNOTATION(").count(), 3);
+        // the rooms of a zone, on two levels, are assigned to one IfcZone
+        let zones: Vec<&str> = s.lines().filter(|l| l.contains("=IFCZONE(")).collect();
+        assert_eq!(zones.len(), 1, "{zones:?}");
+        assert!(zones[0].ends_with(",$,'Flat 1',$,$,$);"), "{}", zones[0]);
+        let to = format!(",$,{});", zones[0].split('=').next().unwrap());
+        let members = s.lines().find(|l| l.contains("=IFCRELASSIGNSTOGROUP(") && l.ends_with(&to)).unwrap();
+        assert_eq!(members.matches('#').count(), 4, "itself, two rooms and the zone: {members}");
     }
 }
 
