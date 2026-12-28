@@ -26,7 +26,10 @@
 //!
 //! A drawing of the suite places one as a group of lines (`suite_domain::document::component_piece`).
 //!
-//! Not yet: hatches. There are no texts in Ocondat's own drawings.
+//! - The faces it fills in one tone ([`Drawing::fills`]) come from the solid hatches at the source.
+//!
+//! Not yet: the hatches in a pattern, and the filled faces with a hole. There are no texts in
+//! Ocondat's own drawings.
 
 use crate::material::Names;
 use crate::{nlsfb, uuid, Lang};
@@ -47,11 +50,13 @@ pub struct Arc {
     pub to: f64,
 }
 
-/// The drawing of a component: its lines as runs of points, and its arcs, in millimetres.
+/// The drawing of a component: its lines as runs of points, its arcs, and the outlines of the
+/// faces it fills in one tone (not closed: the last point runs on to the first), in millimetres.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Drawing {
     pub lines: Vec<Vec<[f64; 2]>>,
     pub arcs: Vec<Arc>,
+    pub fills: Vec<Vec<[f64; 2]>>,
 }
 
 impl Arc {
@@ -122,14 +127,18 @@ struct RawDrawing {
     lines: Vec<Vec<f64>>,
     #[serde(default)]
     arcs: Vec<[f64; 5]>,
+    #[serde(default)]
+    fills: Vec<Vec<f64>>,
 }
 
 fn drawings() -> &'static Drawings {
     static READ: OnceLock<Drawings> = OnceLock::new();
     READ.get_or_init(|| {
         let file: DrawingFile = serde_json::from_str(DRAWINGS).expect("the drawings are compiled in");
+        let run = |line: &Vec<f64>| line.chunks_exact(2).map(|p| [p[0], p[1]]).collect();
         let read = |raw: RawDrawing| Drawing {
-            lines: raw.lines.iter().map(|line| line.chunks_exact(2).map(|p| [p[0], p[1]]).collect()).collect(),
+            lines: raw.lines.iter().map(run).collect(),
+            fills: raw.fills.iter().map(run).collect(),
             arcs: raw.arcs.iter().map(|&[x, y, radius, from, to]| Arc { centre: [x, y], radius, from, to }).collect(),
         };
         Drawings { own: file.drawings.into_iter().map(|(id, raw)| (id, read(raw))).collect(), same: file.same, left_out: file.left_out }
@@ -413,6 +422,14 @@ mod tests {
             assert!(d.lines.iter().flatten().all(|p| p[0] >= -0.05 && p[1] >= -0.05), "{id}: its corner is at the origin");
             assert!(d.arcs.iter().all(|a| a.radius > 0.0 && a.sweep() > 0.0 && a.sweep() <= 360.0), "{id}");
         }
+        // what is filled lies within what is drawn, and has a face
+        let filled: Vec<(&String, &Drawing)> = drawings().own.iter().filter(|(_, d)| !d.fills.is_empty()).collect();
+        assert_eq!((filled.len(), filled.iter().map(|(_, d)| d.fills.len()).sum::<usize>()), (290, 479));
+        for (id, d) in filled {
+            let [wide, high] = d.size();
+            assert!(d.fills.iter().all(|f| f.len() > 2 && f.first() != f.last()), "{id}");
+            assert!(d.fills.iter().flatten().all(|p| (-1.0..=wide + 1.0).contains(&p[0]) && (-1.0..=high + 1.0).contains(&p[1])), "{id}: {wide} {high}");
+        }
         // a concrete anchor M10: its axis and its two flanks, 145 by 10 mm as the catalogue says
         let anchor = drawing("gen-betonanker-m10").expect("the anchor's drawing");
         assert_eq!(anchor.lines, [vec![[0.0, 5.0], [145.0, 5.0]], vec![[35.0, 10.0], [125.0, 10.0], [135.0, 0.0]], vec![[35.0, 0.0], [125.0, 0.0], [135.0, 10.0]]]);
@@ -431,7 +448,7 @@ mod tests {
         assert!((points[0][0] - 20.0).abs() < 1e-9 && (points[0][1] - 10.0).abs() < 1e-9 && (points[3][0] - 10.0).abs() < 1e-9 && (points[3][1] - 20.0).abs() < 1e-9);
         // across 0 degrees, and a whole circle
         assert_eq!((Arc { from: 350.0, to: 10.0, ..quarter }.sweep(), Arc { from: 0.0, to: 360.0, ..quarter }.sweep(), Arc { from: 45.0, to: 45.0, ..quarter }.sweep()), (20.0, 360.0, 360.0));
-        let drawing = Drawing { lines: vec![vec![[0.0, 0.0], [5.0, 0.0]]], arcs: vec![quarter] };
+        let drawing = Drawing { lines: vec![vec![[0.0, 0.0], [5.0, 0.0]]], arcs: vec![quarter], ..Drawing::default() };
         assert_eq!((drawing.runs(30.0).len(), drawing.size()), (2, [20.0, 20.0]));
     }
 

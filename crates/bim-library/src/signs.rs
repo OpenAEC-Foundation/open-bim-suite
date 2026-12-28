@@ -64,12 +64,13 @@ fn all(parts: Vec<Drawing>) -> Drawing {
     for part in parts {
         whole.lines.extend(part.lines);
         whole.arcs.extend(part.arcs);
+        whole.fills.extend(part.fills);
     }
     whole
 }
 
 fn of(lines: Vec<Vec<[f64; 2]>>, arcs: Vec<Arc>) -> Drawing {
-    Drawing { lines, arcs }
+    Drawing { lines, arcs, ..Drawing::default() }
 }
 
 /// A cistern against the wall and the bowl before it, with its opening.

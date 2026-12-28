@@ -48,8 +48,21 @@ pub struct Laid {
 }
 
 /// The component `id` of the library as it is laid on a drawing: its lines and arcs in metres, its
-/// lower left corner at the origin, as one group. None without a drawing of it.
+/// lower left corner at the origin, and the faces it fills as regions, as one group. None without
+/// a drawing of it.
 pub fn component_piece(id: &str) -> Option<Piece> {
+    let mut piece = component_outline(id)?;
+    for fill in &bim_library::component::drawing(id)?.fills {
+        let first = piece.lines.len();
+        let metres: Vec<[f64; 2]> = fill.iter().map(|q| q.map(|v| v / 1000.0)).collect();
+        piece.lines.extend((0..metres.len()).map(|k| [metres[k], metres[(k + 1) % metres.len()]]));
+        piece.shapes.push(Shape { kind: ShapeKind::Region, first, count: metres.len() });
+    }
+    Some(piece)
+}
+
+/// A component as [`component_piece`], without the faces it fills: for what draws its lines alone.
+pub fn component_outline(id: &str) -> Option<Piece> {
     let drawing = bim_library::component::drawing(id)?;
     let mut piece = Piece { group: true, of: Some(id.to_string()), ..Piece::default() };
     let mut put = |points: &[[f64; 2]], kind: ShapeKind| {
@@ -468,6 +481,16 @@ mod tests {
         assert_eq!(again(&d).component_of(&view, second.start).as_deref(), Some(id));
         d.explode_view_shape(&view, 0);
         assert_eq!((d.component_of(&view, 0), d.component_of(&view, second.start).as_deref()), (None, Some(id)));
+        // a face it fills lies in the group as a region, closed, and stays one in the file
+        let angle = bim_library::component::items().find(|c| bim_library::component::drawing(&c.component.id).is_some_and(|d| !d.fills.is_empty())).unwrap();
+        let (filled, bare) = (component_piece(&angle.component.id).unwrap(), component_outline(&angle.component.id).unwrap());
+        let regions = |p: &Piece| p.shapes.iter().filter(|s| s.kind == ShapeKind::Region).cloned().collect::<Vec<_>>();
+        assert!(!regions(&filled).is_empty() && regions(&bare).is_empty() && filled.lines.starts_with(&bare.lines));
+        let run = &filled.lines[regions(&filled)[0].run()];
+        assert_eq!(run[0][0], run[run.len() - 1][1]);
+        let third = d.put_piece(&view, &filled, &|q| [q[0], q[1] + 3.0]).unwrap();
+        assert_eq!(again(&d).view_piece(&view, third.start), d.view_piece(&view, third.start));
+        assert_eq!(regions(&again(&d).view_piece(&view, third.start).unwrap()), regions(&filled));
         // every drawing of the library lies as it says: its arcs are arcs
         for c in bim_library::component::items() {
             let Some(piece) = component_piece(&c.component.id) else { continue };

@@ -68,21 +68,27 @@ impl App {
 /// The drawing of a component, fitted in its canvas with its proportions kept, y up.
 pub struct ComponentLook {
     pub runs: Vec<Vec<[f64; 2]>>,
+    /// The outlines of the faces it fills.
+    pub fills: Vec<Vec<[f64; 2]>>,
     pub size: [f64; 2],
     pub line: Color,
 }
 
 impl ComponentLook {
     pub fn of(drawing: &Drawing, line: Color) -> Self {
-        Self { runs: drawing.runs(12.0), size: drawing.size(), line }
+        Self { runs: drawing.runs(12.0), fills: drawing.fills.clone(), size: drawing.size(), line }
     }
 
     /// The points of its runs on a canvas of `bounds`: fitted with a margin of 3, centred, y down.
     pub fn fitted(&self, bounds: Size) -> Vec<Vec<Point>> {
+        self.on_canvas(&self.runs, bounds)
+    }
+
+    fn on_canvas(&self, runs: &[Vec<[f64; 2]>], bounds: Size) -> Vec<Vec<Point>> {
         let (w, h) = (self.size[0].max(1e-6) as f32, self.size[1].max(1e-6) as f32);
         let scale = ((bounds.width - 6.0) / w).min((bounds.height - 6.0) / h).max(0.0);
         let (left, bottom) = ((bounds.width - w * scale) / 2.0, (bounds.height + h * scale) / 2.0);
-        self.runs.iter().map(|run| run.iter().map(|p| Point::new(left + p[0] as f32 * scale, bottom - p[1] as f32 * scale)).collect()).collect()
+        runs.iter().map(|run| run.iter().map(|p| Point::new(left + p[0] as f32 * scale, bottom - p[1] as f32 * scale)).collect()).collect()
     }
 }
 
@@ -92,8 +98,8 @@ impl<M> canvas::Program<M> for ComponentLook {
     fn draw(&self, _state: &(), renderer: &iced::Renderer, _theme: &iced::Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<canvas::Geometry> {
         let _timed = crate::frame_log::canvas("ComponentLook");
         let mut frame = Frame::new(renderer, bounds.size());
-        for run in self.fitted(bounds.size()) {
-            let path = Path::new(|b| {
+        let along = |run: &[Point]| {
+            Path::new(|b| {
                 for (k, point) in run.iter().enumerate() {
                     if k == 0 {
                         b.move_to(*point);
@@ -101,7 +107,14 @@ impl<M> canvas::Program<M> for ComponentLook {
                         b.line_to(*point);
                     }
                 }
-            });
+            })
+        };
+        // (as light as a region on a drawing)
+        for face in self.on_canvas(&self.fills, bounds.size()) {
+            frame.fill(&along(&face), Color { a: 0.32 * self.line.a, ..self.line });
+        }
+        for run in self.fitted(bounds.size()) {
+            let path = along(&run);
             frame.stroke(&path, Stroke::default().with_color(self.line).with_width(1.0));
         }
         vec![frame.into_geometry()]

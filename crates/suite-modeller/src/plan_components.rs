@@ -84,7 +84,7 @@ pub(crate) fn laid(model: &Model, library: &Library) -> Vec<Laid> {
 
 /// The lines of component `id` in metres, round their middle.
 fn centred(id: &str) -> Vec<[DVec2; 2]> {
-    let lines = crate::document::component_piece(id).map(|piece| piece.lines).unwrap_or_default();
+    let lines = crate::document::component_outline(id).map(|piece| piece.lines).unwrap_or_default();
     let (lo, hi) = lines.iter().flatten().map(|q| DVec2::from(*q)).fold((DVec2::INFINITY, DVec2::NEG_INFINITY), |(lo, hi), q| (lo.min(q), hi.max(q)));
     lines.iter().map(|l| l.map(|q| DVec2::from(q) - (lo + hi) / 2.0)).collect()
 }

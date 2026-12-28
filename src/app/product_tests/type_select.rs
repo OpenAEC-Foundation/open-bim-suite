@@ -2023,7 +2023,7 @@ fn a_floor_plan_draws_an_object_by_the_component_of_its_type() {
     let range = |axis: usize| lines.iter().flatten().map(|q| q[axis]).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| (lo.min(v), hi.max(v)));
     let ((x0, x1), (y0, y1)) = (range(0), range(1));
     assert!(((x0 + x1) / 2.0 - 3.0).abs() < 1e-6 && ((y0 + y1) / 2.0 - 2.0).abs() < 1e-6, "{x0} {x1} {y0} {y1}");
-    let piece = crate::document::component_piece(component).unwrap();
+    let piece = crate::document::component_outline(component).unwrap();
     let wide = |axis: usize| piece.lines.iter().flatten().map(|q| q[axis]).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| (lo.min(v), hi.max(v)));
     assert!((x1 - x0 - (wide(1).1 - wide(1).0)).abs() < 1e-6, "a quarter turned with the object");
     // at a level of detail with a component of its own that one is drawn, at the others as before
@@ -2035,7 +2035,7 @@ fn a_floor_plan_draws_an_object_by_the_component_of_its_type() {
     assert_eq!(app.document.view_symbols(&view), lines, "the view shows LOD 350");
     let _ = app.update(Message::ViewLook(view.as_str().into(), Field::Detail, "outline".into()));
     let at_200 = app.document.view_symbols(&view).to_vec();
-    assert_eq!(at_200.len(), crate::document::component_piece(sign).unwrap().lines.len());
+    assert_eq!(at_200.len(), crate::document::component_outline(sign).unwrap().lines.len());
     let class_of = app.modeller.model.get(id).unwrap().class();
     let _ = app.update(Message::ViewLook(view.as_str().into(), Field::Class(class_of.into(), crate::drawing::view_look::ClassPart::Detail), "layers".into()));
     assert_eq!(app.document.view_symbols(&view), lines, "the class at a level of its own");

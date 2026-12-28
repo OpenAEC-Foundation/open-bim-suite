@@ -5,12 +5,14 @@
 
 reads the DXF of every component in `crates/bim-library/data/ocondat-components.json` and
 writes `crates/bim-library/data/ocondat-drawings.json`: per component its lines, as runs of
-points in millimetres, and its arcs. Run it after `extract.py`.
+points in millimetres, its arcs, and the faces it fills in one tone. Run it after `extract.py`.
 
 - A component's DXF holds one block and an insert of it; the block's lines, arcs, circles,
   polylines (a bulge is drawn as its arc), ellipses and splines (through their fit or control
-  points) are taken, and an insert of another block is followed. Hatches, points and texts are
-  left out.
+  points) are taken, and an insert of another block is followed. Points and texts are left out.
+- Of the hatches those in one tone (SOLID) are taken, by the outline of each of their loops. One
+  with a loop within another has a hole, which a filled face of the suite cannot have: it is left
+  out, and so is a hatch in a pattern. `hatches_left_out` counts them.
 - Coordinates are moved so the drawing's lower left corner is at the origin, and rounded to a
   tenth of a millimetre.
 - Only drawings of at most MOST numbers (default 4000) are compiled in, so the catalogue stays
@@ -121,8 +123,92 @@ def outline(points, bulges, closed, runs, arcs):
         runs.append(run)
 
 
-def shapes(blocks, items, depth=0):
-    """The runs of points and the arcs of a list of entities, inserts followed."""
+def edge(tags):
+    """The points along one edge of a hatch's outline."""
+    kind = tags[0][1]
+    if kind == "1":
+        return [(first(tags, "10"), first(tags, "20")), (first(tags, "11"), first(tags, "21"))]
+    # (an edge that runs clockwise has its angles measured clockwise)
+    side = 1 if int(first(tags, "73", 1)) else -1
+    cx, cy, a, b = first(tags, "10"), first(tags, "20"), first(tags, "50"), first(tags, "51")
+    if b <= a:
+        b += 360.0
+    steps = max(1, math.ceil((b - a) / 15.0))
+    turns = [math.radians(side * (a + (b - a) * k / steps)) for k in range(steps + 1)]
+    if kind == "2":
+        r = first(tags, "40")
+        return [(cx + r * math.cos(t), cy + r * math.sin(t)) for t in turns]
+    if kind == "3":
+        mx, my, ratio = first(tags, "11"), first(tags, "21"), first(tags, "40", 1.0)
+        return [(cx + mx * math.cos(t) - my * ratio * math.sin(t), cy + my * math.cos(t) + mx * ratio * math.sin(t)) for t in turns]
+    return None
+
+
+def loops_of(tags):
+    """The outlines of a hatch, each a list of points; none when one of them cannot be read."""
+    start = next((k for k, (code, _) in enumerate(tags) if code == "91"), None)
+    if start is None:
+        return []
+    paths = []
+    for code, value in tags[start + 1:]:
+        if code in ("75", "97"):
+            # the boundary objects of a path, or the end of the paths
+            if code == "75":
+                break
+            continue
+        if code == "92":
+            paths.append((int(value), []))
+        elif paths:
+            paths[-1][1].append((code, value))
+    out = []
+    for flag, path in paths:
+        if flag & 2:
+            points = list(zip(every(path, "10"), every(path, "20")))
+            if any(abs(b) > 1e-9 for b in every(path, "42")):
+                return []
+        else:
+            edges, points = [], []
+            for tag in path:
+                if tag[0] == "72":
+                    edges.append([tag])
+                elif edges:
+                    edges[-1].append(tag)
+            for e in edges:
+                more = edge(e)
+                if more is None:
+                    return []
+                if points and math.dist(points[-1], more[-1]) < math.dist(points[-1], more[0]):
+                    more.reverse()
+                points.extend(more)
+        out.append(points)
+    return out
+
+
+def within(p, outline):
+    """Whether point p lies within an outline."""
+    inside = False
+    for k in range(len(outline)):
+        a, b = outline[k - 1], outline[k]
+        if (a[1] > p[1]) != (b[1] > p[1]) and p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]:
+            inside = not inside
+    return inside
+
+
+def fills_of(tags):
+    """The faces a hatch fills in one tone; none for a pattern or a face with a hole."""
+    if next((v for c, v in tags if c == "2"), "") != "SOLID":
+        return []
+    loops = [loop for loop in loops_of(tags) if len(loop) > 2]
+    for k, a in enumerate(loops):
+        middle = (sum(p[0] for p in a) / len(a), sum(p[1] for p in a) / len(a))
+        if any(j != k and (within(middle, b) or within(a[0], b)) for j, b in enumerate(loops)):
+            return []
+    return loops
+
+
+def shapes(blocks, items, fills, missed, depth=0):
+    """The runs of points and the arcs of a list of entities, inserts followed. The faces filled
+    in one tone go to `fills`, the hatches that are not to `missed`."""
     runs, arcs = [], []
     # the older kind of polyline: its points follow it as entities of their own
     older = None
@@ -138,6 +224,11 @@ def shapes(blocks, items, depth=0):
         elif kind == "SEQEND" and older:
             outline(older[0], older[1], older[2] & 1, runs, arcs)
             older = None
+        elif kind == "HATCH":
+            faces = fills_of(tags)
+            fills.extend(faces)
+            if not faces:
+                missed.append(kind)
         elif kind == "LINE":
             runs.append([(first(tags, "10"), first(tags, "20")), (first(tags, "11"), first(tags, "21"))])
         elif kind == "ARC":
@@ -175,11 +266,13 @@ def shapes(blocks, items, depth=0):
                 continue
             ox, oy = first(tags, "10"), first(tags, "20")
             sx, sy, turn = first(tags, "41", 1.0), first(tags, "42", 1.0), math.radians(first(tags, "50", 0.0))
-            inner_runs, inner_arcs = shapes(blocks, blocks[name], depth + 1)
+            inner_fills = []
+            inner_runs, inner_arcs = shapes(blocks, blocks[name], inner_fills, missed, depth + 1)
             def place(p):
                 x, y = p[0] * sx, p[1] * sy
                 return (ox + x * math.cos(turn) - y * math.sin(turn), oy + x * math.sin(turn) + y * math.cos(turn))
             runs.extend([place(p) for p in run] for run in inner_runs)
+            fills.extend([place(p) for p in face] for face in inner_fills)
             for cx, cy, r, a, b in inner_arcs:
                 # (an arc keeps its shape under one scale only; a mirrored one swaps its ends)
                 if abs(abs(sx) - abs(sy)) > 1e-9:
@@ -194,6 +287,20 @@ def tidy(value: float):
     """A tenth of a millimetre, a whole number written as one."""
     value = round(value, 1)
     return int(value) if value == int(value) else value
+
+
+def face_of(points, x0, y0):
+    """The outline of a filled face from the drawing's corner, no point twice in a row and not
+    closed; none for one without a size."""
+    face = []
+    for p in points:
+        q = [tidy(p[0] - x0), tidy(p[1] - y0)]
+        if not face or face[-1] != q:
+            face.append(q)
+    while len(face) > 1 and face[0] == face[-1]:
+        face.pop()
+    size = sum(face[k - 1][0] * face[k][1] - face[k][0] * face[k - 1][1] for k in range(len(face)))
+    return [v for q in face for v in q] if len(face) > 2 and abs(size) > 0.1 else None
 
 
 def chained(lines):
@@ -211,12 +318,13 @@ def main() -> None:
     root, commit = Path(sys.argv[1]), sys.argv[2]
     most = int(sys.argv[3]) if len(sys.argv) > 3 else 4000
     catalogue = json.loads(Path(CATALOGUE).read_text(encoding="utf-8"))
-    drawings, left_out, empty, same, there = {}, [], [], {}, {}
+    drawings, left_out, empty, same, there, missed = {}, [], [], {}, {}, []
     for series in catalogue["series"]:
         for c in series["components"]:
             path = root / "DXF Library" / "components" / MAKER / series["name"] / c["dxf"]
             blocks, top = blocks_and_inserts(path)
-            runs, arcs = shapes(blocks, top)
+            fills = []
+            runs, arcs = shapes(blocks, top, fills, missed)
             if not runs and not arcs:
                 empty.append(c["id"])
                 continue
@@ -229,6 +337,8 @@ def main() -> None:
                 left_out.append(c["id"])
                 continue
             drawing = {"lines": lines, "arcs": rounds} if rounds else {"lines": lines}
+            if faces := [face for run in fills if (face := face_of(run, x0, y0))]:
+                drawing["fills"] = faces
             earlier = there.setdefault(json.dumps(drawing), c["id"])
             if earlier == c["id"]:
                 drawings[c["id"]] = drawing
@@ -237,10 +347,11 @@ def main() -> None:
     out = {
         "source": f"Project Ocondat of the OpenAEC Foundation (github.com/OpenAEC-Foundation/project-ocondat), commit {commit}: DXF Library/components/{MAKER}",
         "licence": catalogue["licence"],
-        "units": "millimetres; a line is x, y, x, y, ...; an arc is centre x, centre y, radius, from and to in degrees anticlockwise",
+        "units": "millimetres; a line is x, y, x, y, ...; an arc is centre x, centre y, radius, from and to in degrees anticlockwise; a fill is the outline of a face in one tone, x, y, x, y, ...",
         "most": most,
         "left_out": len(left_out),
         "empty": len(empty),
+        "hatches_left_out": len(missed),
         "same": same,
         "drawings": drawings,
     }
@@ -248,7 +359,7 @@ def main() -> None:
     # one drawing a line, so a change of Ocondat shows as the lines that changed
     text = text.replace('"drawings":{', '"drawings":{\n').replace('},"gen-', '},\n"gen-')
     Path(OUT).write_text(text + "\n", encoding="utf-8")
-    print(f"{len(drawings)} drawings, {len(same)} the same as one of them, {len(left_out)} left out (more than {most} numbers), {len(empty)} empty, {len(text) // 1024} kB")
+    print(f"{len(drawings)} drawings, {len(same)} the same as one of them, {len(left_out)} left out (more than {most} numbers), {len(empty)} empty, {len(missed)} hatches left out, {len(text) // 1024} kB")
 
 
 if __name__ == "__main__":

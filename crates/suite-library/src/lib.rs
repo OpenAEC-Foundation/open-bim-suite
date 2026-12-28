@@ -1542,7 +1542,7 @@ mod tests {
     #[test]
     fn a_component_is_drawn_fitted_in_its_tile() {
         let drawing = bim_library::component::drawing("gen-betonanker-m10").expect("the anchor's drawing");
-        let look = ComponentLook { runs: drawing.runs(12.0), size: drawing.size(), line: Color::BLACK };
+        let look = ComponentLook::of(drawing, Color::BLACK);
         let fitted = look.fitted(Size::new(151.0, 52.0));
         // 145 by 10 mm in 145 by 46: one pixel a millimetre, centred, y down
         assert_eq!(fitted.len(), 3);
@@ -1551,7 +1551,7 @@ mod tests {
         // every point of every compiled drawing stays inside its canvas
         for c in bim_library::component::items().filter(|c| bim_library::component::drawing(&c.component.id).is_some()).take(300) {
             let d = bim_library::component::drawing(&c.component.id).unwrap();
-            let look = ComponentLook { runs: d.runs(12.0), size: d.size(), line: Color::BLACK };
+            let look = ComponentLook::of(d, Color::BLACK);
             assert!(look.fitted(Size::new(120.0, 52.0)).iter().flatten().all(|p| p.x >= 2.0 && p.x <= 118.0 && p.y >= 2.0 && p.y <= 50.0), "{}", c.component.id);
         }
     }

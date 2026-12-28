@@ -89,9 +89,9 @@ the one place to change when it has.
 
 ## Not yet
 
-- The hatches of the drawings: 909 of the 1,307 have one or more, 1,317 in all, 534 of them in one tone.
-  A component laid on a drawing is a group of lines, and a group holds no filled faces yet. There are no
-  texts in the generic drawings.
+- The hatches in a pattern, and the filled faces with a hole in them: 827 of the hatches. The faces filled
+  in one tone are taken: 479 faces in 290 drawings, laid as regions in the component's group. On an object
+  drawn by a component they are not filled. There are no texts in the generic drawings.
 - Ten drawings of more than 4,000 numbers each (trees with their shading, a car, a sandwich panel).
   Those of the other 1,296 are in the library (`tools/ocondat-components/drawings.py`: their lines and
   arcs; one is empty at the source).

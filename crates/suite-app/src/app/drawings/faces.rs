@@ -8,7 +8,7 @@
 //! the view draws as it stands.
 
 use crate::app::App;
-use crate::document::{component_piece, CutPlane};
+use crate::document::{component_outline, CutPlane};
 use crate::drawing::view_look::Drawn;
 use bim_core::{Element, Shape};
 use bim_library::object::{Face, ObjectType};
@@ -39,7 +39,7 @@ fn faced<'a>(e: &Element, library: &'a Library) -> Option<&'a ObjectType> {
 
 /// The lines of component `id` in metres: across from its middle, and up from its foot.
 fn standing(id: &str) -> Vec<[DVec2; 2]> {
-    let lines = component_piece(id).map(|piece| piece.lines).unwrap_or_default();
+    let lines = component_outline(id).map(|piece| piece.lines).unwrap_or_default();
     let (lo, hi) = lines.iter().flatten().map(|q| DVec2::from(*q)).fold((DVec2::INFINITY, DVec2::NEG_INFINITY), |(lo, hi), q| (lo.min(q), hi.max(q)));
     let foot = DVec2::new((lo.x + hi.x) / 2.0, lo.y);
     lines.iter().map(|l| l.map(|q| DVec2::from(q) - foot)).collect()
