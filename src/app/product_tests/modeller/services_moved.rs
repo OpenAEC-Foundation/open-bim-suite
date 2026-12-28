@@ -256,7 +256,8 @@ fn a_run_is_laid_flexible_or_provisional_in_one_step_and_its_bend_goes_with_it()
     assert_eq!((bends(&app), app.modeller.model.get(hose).unwrap().laid), (1, Laid::Rigid), "one step");
     let _ = app.update(Message::Redo);
     assert_eq!((bends(&app), said(&app, hose, "Length")), (0, Some(long)));
-    // not worked out yet: a line; and then rigid, with its bend
+    // not worked out yet: a line; and then rigid, with its bend (a step made again selects nothing)
+    app.select_modelled(hose);
     let _ = app.update(Message::LayRuns(Laid::Provisional));
     assert_eq!((bends(&app), said(&app, hose, "Laid").as_deref()), (0, Some("provisional")));
     let _ = app.update(Message::LayRuns(Laid::Rigid));

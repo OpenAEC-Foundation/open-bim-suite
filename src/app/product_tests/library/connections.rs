@@ -474,7 +474,20 @@ fn a_type_made_of_steps_is_changed_in_the_library_and_its_joins_follow() {
     assert_eq!(library.steps.len(), 2);
     // the pane shows its steps
     let mut ui = crate::app::test_ui_of(iced::Size::new(340.0, 1200.0), app.connection_pane(app.theme.palette(), Language::English, &app.library, Shelf::Project));
-    for word in ["Steps", "+ Bolt", "taken out of the one running through"] {
+    for word in ["Steps", "1. End", "Gap to the face", "2. Block", "Size: out, across, up", "+ Bolt"] {
         assert!(ui.find(word).is_ok(), "{word}");
     }
+    drop(ui);
+    // what is done with a block is picked from a list (what a pick list shows is not text a test
+    // finds): taken out of the one that runs through, and then a part of the join instead
+    let act = |app: &App| match &app.library.connection_type("timber.housed").unwrap().steps[1] {
+        Step::Block { act, .. } => *act,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!((act(&app), act(&app).names().1), (Act::TakeThrough, "taken out of the one running through"));
+    near(volume(&app, post), 0.12 - 0.02 * 0.04);
+    app.connection_update(ConnectionMessage::StepAct(1, Act::Part));
+    assert_eq!(act(&app), Act::Part);
+    near(volume(&app, post), 0.12);
+    near(volume(&app, joint), 0.02 * 0.04);
 }

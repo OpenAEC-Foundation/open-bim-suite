@@ -49,10 +49,13 @@ fn a_wall_bowed_in_the_pane_takes_its_window_along_and_is_cut_in_two_arcs() {
     assert!(app.modeller.model.get(WALL).unwrap().bow.is_none());
     assert!(point(&app, id).at.distance(before.at) < 1e-9);
     let _ = app.update(Message::Redo);
-    // cut in two: two arcs of the same circle
+    // cut in two: two arcs of the same circle, each in the frame of its own tile
     let other = app.split_element(WALL, glam::DVec2::new(1.0, 0.0)).expect("a cut");
-    let arcs = [WALL, other].map(|id| app.modeller.model.get(id).unwrap().arc().unwrap());
-    assert!(arcs.iter().all(|a| a.centre.distance(arc.centre) < 1e-6));
+    let model = &app.modeller.model;
+    let origin = |e: &bim_core::Element| model.grid.origin(e.tile).truncate();
+    let arcs = [WALL, other].map(|id| model.get(id).unwrap().arc().unwrap());
+    let centres = [WALL, other].map(|id| model.get(id).unwrap()).map(|e| e.arc().unwrap().centre + origin(e));
+    assert!(centres.iter().all(|c| c.distance(arc.centre + origin(&wall)) < 1e-6), "{centres:?} {arc:?}");
     assert!((arcs[0].length() + arcs[1].length() - arc.length()).abs() < 1e-6);
 }
 

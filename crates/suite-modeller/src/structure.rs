@@ -946,8 +946,13 @@ mod tests {
         // two degrees is a slope too, and a plan of sizes says its size alone
         assert_eq!(said(low, DVec3::new(6.0, 0.0, 3.2), false).len(), 1);
         assert_eq!(said(low, high, true)[0].text, ProfileDef::steel("IPE 300").unwrap().size_text());
-        // a brace that stands more than it lies is not named along its line
-        assert!(said(low, DVec3::new(3.0, 0.0, 6.1), false).is_empty());
+        // a brace that stands more than it lies is not named along its line: by its foot, whichever
+        // way it is drawn, clear of half its flange
+        let steep = DVec3::new(3.0, 0.0, 6.1);
+        for notes in [said(low, steep, false), said(steep, low, false)] {
+            assert_eq!((notes.len(), notes[0].text.as_str(), notes[0].angle), (1, "IPE 300 S235", 0.0));
+            assert!((DVec2::from(notes[0].at) - DVec2::splat(0.075 + 0.05)).length() < 1e-9, "{notes:?}");
+        }
     }
 
     #[test]

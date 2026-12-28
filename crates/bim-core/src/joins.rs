@@ -580,7 +580,8 @@ pub(crate) fn wall_join(model: &Model, element: &Element) -> Option<WallJoin> {
         .collect();
     let joined = [0, 1].map(|k| cut.iter().any(|c| c.2[k].as_ref().is_some_and(|c| c.chain.is_some())));
     if !joined.contains(&true) {
-        return (!joints.is_empty()).then_some(WallJoin { extend: [0.0; 2], bands: Vec::new(), slots, joints, tongues, gaps });
+        // (what goes on into its side leaves a slot in it, though it is no joint of its own)
+        return (!joints.is_empty() || !slots.is_empty()).then_some(WallJoin { extend: [0.0; 2], bands: Vec::new(), slots, joints, tongues, gaps });
     }
     let (d, l) = (me.dir(), me.left() * me.half);
     // an end without a joint in a band is square at the wall's own end there; one without a joint

@@ -293,13 +293,16 @@ pub fn analysis_model(model: &Model, name: &str, material: &dyn Fn(&Element) -> 
             let by = bar.ends[k] - out.nodes[ends[k]].p;
             if by.length() < SAME { DVec3::ZERO } else { by }
         };
+        // (square to the line between its nodes, which an offset turns a little from its own axis)
+        let [from, to] = ends.map(|n| out.nodes[n].p);
+        let up = sam::frame::member_frame(from, to, bar.up).or_else(|_| sam::frame::member_frame(from, to, sam::frame::default_z_ref(to - from))).map_or(bar.up, |f| f.z);
         out.members.push(sam::Member {
             id: member_id(e.id),
             number: e.mark.clone().unwrap_or_else(|| e.name.clone()),
             kind: sam::MemberKind::Beam,
             nodes: on.into_iter().map(|n| out.nodes[n].id).collect(),
             geometry: sam::Curve::Line,
-            z_ref: bar.up,
+            z_ref: up,
             orientation: sam::Orientation::RefVector(bar.up),
             section: Some((section, None)),
             section_rotation: 0.0,

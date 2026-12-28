@@ -71,6 +71,9 @@ const REACH: f64 = 8.0;
 /// plane, the plane's normal, half its thickness, its body before any cut (of a system the room it
 /// takes) and the middle of its body's corners.
 struct Leaf {
+    /// Of a system: which ways its members stand out past that room, and how far. Those on its
+    /// edges lie with their middle on them.
+    out: Vec<(DVec3, f64)>,
     point: DVec3,
     normal: DVec3,
     half: f64,
@@ -180,7 +183,7 @@ fn leaf_of(model: &Model, e: &Element, tile: TileKey) -> Result<Leaf, Refusal> {
         return Err(Refusal::Empty);
     }
     let centre = corners.iter().copied().sum::<DVec3>() / corners.len() as f64;
-    Ok(Leaf { point, normal, half, parts, centre })
+    Ok(Leaf { out: Vec::new(), point, normal, half, parts, centre })
 }
 
 /// System `s` of element `e` as a leaf: the room between its outermost faces, over its outline.
@@ -190,7 +193,8 @@ fn system_leaf(model: &Model, e: &Element, s: &SystemDef, offset: DVec3) -> Resu
     // up its own face: up for one that stands, up its slope for one that lies
     let (up, slant) = if s.lies() { ((along.perp() * s.pitch.cos()).extend(s.pitch.sin()), s.pitch.cos()) } else { (DVec3::Z, 1.0) };
     let normal = x.cross(up);
-    let depths = model.body(e)?.iter().flat_map(|p| p.solid.positions.clone()).map(|q| (q + offset - origin).dot(normal)).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), d| (lo.min(d), hi.max(d)));
+    let corners: Vec<DVec3> = model.body(e)?.iter().flat_map(|p| p.solid.positions.clone()).map(|q| q + offset).collect();
+    let depths = corners.iter().map(|q| (*q - origin).dot(normal)).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), d| (lo.min(d), hi.max(d)));
     if depths.1 - depths.0 <= LINEAR_TOLERANCE {
         return Err(Refusal::Empty);
     }
@@ -202,7 +206,14 @@ fn system_leaf(model: &Model, e: &Element, s: &SystemDef, offset: DVec3) -> Resu
     };
     let room = Solid::extrude(&Profile::new(ring, Vec::new())?, &Axes::new(origin + normal * depths.0, x, normal)?, depths.1 - depths.0)?;
     let centre = room.positions.iter().copied().sum::<DVec3>() / room.positions.len() as f64;
-    Ok(Leaf { point: origin + normal * (depths.0 + depths.1) / 2.0, normal, half: (depths.1 - depths.0) / 2.0, parts: vec![room], centre })
+    let past = |way: DVec3| farthest(&corners, way) - farthest(&room.positions, way);
+    let out = [x, -x, up, -up].into_iter().map(|way| (way, past(way))).filter(|(_, far)| *far > LINEAR_TOLERANCE).collect();
+    Ok(Leaf { out, point: origin + normal * (depths.0 + depths.1) / 2.0, normal, half: (depths.1 - depths.0) / 2.0, parts: vec![room], centre })
+}
+
+/// How far the farthest of `points` lies the way `way` points.
+fn farthest(points: &[DVec3], way: DVec3) -> f64 {
+    points.iter().map(|p| p.dot(way)).fold(f64::NEG_INFINITY, f64::max)
 }
 
 /// The box round solids `parts`.
@@ -480,6 +491,23 @@ fn spaced(mine: &Leaf, theirs: &Leaf, gap: f64) -> Vec<Solid> {
     room
 }
 
+/// What `tools`, which take `theirs` out of the room of `mine`, take of the members that stand out
+/// past that room: where `theirs` ends at an edge of it, or short of the far side of the members on
+/// it, those go with what they lie against. Nothing within the room.
+fn past_edges(mine: &Leaf, theirs: &Leaf, tools: &[Solid]) -> Vec<Solid> {
+    let reach = |l: &Leaf, way: DVec3| l.parts.iter().map(|s| farthest(&s.positions, way)).fold(f64::NEG_INFINITY, f64::max);
+    let ways: Vec<DVec3> = mine
+        .out
+        .iter()
+        .filter(|(way, far)| (-LINEAR_TOLERANCE..*far).contains(&(reach(theirs, *way) - reach(mine, *way))))
+        .map(|(way, far)| *way * *far)
+        .collect();
+    // and round a corner of it, where it ends at both edges
+    let corners = ways.iter().enumerate().flat_map(|(k, a)| ways[k + 1..].iter().filter(move |b| a.dot(**b).abs() < 1e-9).map(move |b| *a + *b));
+    let by: Vec<DVec3> = ways.iter().copied().chain(corners).collect();
+    by.into_iter().flat_map(|by| tools.iter().filter_map(move |t| difference(&t.translated(by), &mine.parts).ok())).collect()
+}
+
 /// What a mitre or a bevel takes of `mine`, `back` metres before the plane it is split along: what
 /// lies on the other's side near the edge, and past the bevel.
 fn mitred(mine: &Leaf, theirs: &Leaf, c: &ConnectionDef, back: f64) -> Result<Vec<Solid>, Refusal> {
@@ -512,19 +540,17 @@ pub(crate) fn removals(model: &Model, c: &ConnectionDef, me: &Element) -> Result
     }
     for id in before(model, c, me.id) {
         let theirs = leaf(model, id, me.tile)?;
-        tools.extend(c.line.gap.map(|gap| spaced(&mine, &theirs, gap)).unwrap_or_default());
+        let mut taken = c.line.gap.map(|gap| spaced(&mine, &theirs, gap)).unwrap_or_default();
         let room = entering(model, c, (me.id, &mine), (id, &theirs))?;
-        if room.is_empty() {
-            tools.extend(theirs.parts);
-            continue;
-        }
         for part in &theirs.parts {
-            match difference(part, &room) {
-                Ok(rest) => tools.push(rest),
+            match if room.is_empty() { Ok(part.clone()) } else { difference(part, &room) } {
+                Ok(rest) => taken.push(rest),
                 Err(Refusal::Empty) => {}
                 Err(why) => return Err(why),
             }
         }
+        tools.extend(past_edges(&mine, &theirs, &taken));
+        tools.extend(taken);
     }
     if c.line.enters() {
         for id in after(model, c, me.id) {
