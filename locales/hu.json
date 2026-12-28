@@ -4465,6 +4465,15 @@
     "Fill": "Kitöltés",
     "Horizontal lines": "Vízszintes vonalak",
     "Shade": "Árnyalat",
-    "Vertical lines": "Függőleges vonalak"
+    "Vertical lines": "Függőleges vonalak",
+    "+ For whom": "+ Kinek",
+    "+ Weld": "+ Varrat",
+    "Throat of the weld": "A varrat gyökmérete",
+    "What follows is for": "Ami következik, ehhez tartozik",
+    "each that stops": "mindegyik, amely véget ér",
+    "the first that stops": "az első, amely véget ér",
+    "the second": "a második",
+    "the third": "a harmadik",
+    "the fourth": "a negyedik"
   }
 }

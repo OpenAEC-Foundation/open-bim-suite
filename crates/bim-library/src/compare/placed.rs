@@ -51,6 +51,8 @@ impl Library {
         let mut said = vec![say(lang, step.names().0, step.names().1).to_string()];
         match step {
             Step::Stop { gap } => said.push(gap.text(lang)),
+            Step::Weld { throat } => said.push(format!("a = {}", millimetres(*throat, lang))),
+            Step::For { member } => said.push(member.to_string()),
             Step::Block { at: place, size, act: does, material, repeat } => {
                 said.extend([three(size), act(does), at(place)]);
                 said.extend(made(material).into_iter().chain(again(repeat)));

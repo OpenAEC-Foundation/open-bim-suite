@@ -7,6 +7,10 @@
 //! the member that stops (over its width) and **up** it (over its height). A size is a number of
 //! metres and shares of three sizes the members give it ([`Measures`]), so a type fits every
 //! section: `50 + 0,5h` is 50 mm more than half the height.
+//!
+//! Where more than one member stops at the one that runs through, every step is done for each of
+//! them, in its own directions, until a step says whom the next ones are for ([`Step::For`]): a
+//! plate they share is made once, for the first.
 
 use crate::{millimetres, Lang};
 use serde::{Deserialize, Serialize};
@@ -242,7 +246,14 @@ pub enum Step {
         #[serde(default, skip_serializing_if = "Repeat::once")]
         repeat: Repeat,
     },
+    /// Fillet welds of this throat round the end of the one that stops, on what it ends at.
+    Weld { throat: f64 },
+    /// What follows is for one of the members that stop, counted from 1; for each of them at 0.
+    For { member: u8 },
 }
+
+/// The most members that a step can be for one by one.
+pub const MEMBERS: u8 = 8;
 
 impl Step {
     /// What it is called in Dutch and in English.
@@ -252,12 +263,14 @@ impl Step {
             Step::Block { .. } => ("Blok", "Block"),
             Step::Rod { .. } => ("Staaf", "Rod"),
             Step::Bolt { .. } => ("Bout", "Bolt"),
+            Step::Weld { .. } => ("Las", "Weld"),
+            Step::For { .. } => ("Voor wie", "For whom"),
         }
     }
 
     /// Whether it makes a part of the connection's own.
     pub fn has_part(&self) -> bool {
-        matches!(self, Step::Bolt { .. } | Step::Block { act: Act::Part, .. } | Step::Rod { act: Act::Part, .. })
+        matches!(self, Step::Bolt { .. } | Step::Weld { .. } | Step::Block { act: Act::Part, .. } | Step::Rod { act: Act::Part, .. })
     }
 
     /// Whether its sizes are ones it can have.
@@ -266,6 +279,8 @@ impl Step {
         let sizes = |of: &[Size]| if of.iter().all(Size::fits) { Ok(()) } else { Err("sizes of at most 5 m") };
         let (at, repeat) = match self {
             Step::Stop { gap } => return sizes(&[*gap]),
+            Step::Weld { throat } => return if throat.is_finite() && (0.002..=0.03).contains(throat) { Ok(()) } else { Err("a weld of 2 to 30 mm") },
+            Step::For { member } => return if *member <= MEMBERS { Ok(()) } else { Err("a member of the first eight") },
             Step::Block { at, size, repeat, .. } => {
                 sizes(size)?;
                 (at, repeat)
@@ -295,10 +310,23 @@ pub fn check(steps: &[Step]) -> Result<(), &'static str> {
     if !(1..=50).contains(&steps.len()) {
         return Err("one to fifty steps");
     }
-    if steps.iter().filter(|s| matches!(s, Step::Stop { .. })).count() > 1 {
+    // (one for each whom the steps are for)
+    if steps.split(|s| matches!(s, Step::For { .. })).any(|of| of.iter().filter(|s| matches!(s, Step::Stop { .. })).count() > 1) {
         return Err("one end for the member that stops");
     }
     steps.iter().try_for_each(Step::check)
+}
+
+/// The steps of `steps` for the member that stops as the `branch`th, counted from 0.
+pub fn of_branch(steps: &[Step], branch: usize) -> impl Iterator<Item = &Step> {
+    let mut on = true;
+    steps.iter().filter(move |step| {
+        if let Step::For { member } = step {
+            on = *member == 0 || usize::from(*member) == branch + 1;
+            return false;
+        }
+        on
+    })
 }
 
 /// The steps of `beam` let 20 mm into the side of a post, over its whole section.

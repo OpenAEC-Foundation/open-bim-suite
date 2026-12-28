@@ -994,6 +994,8 @@ pub enum ConnectionMessage {
     /// What is done with the body of a step, and which way it runs.
     StepAct(usize, bim_library::steps::Act),
     StepAlong(usize, bim_library::steps::Along),
+    /// The steps after this one are for that member, counted from 1; for each at 0.
+    StepFor(usize, u8),
 }
 
 /// A size of a step that is typed into: a place or a size out (0), across (1) or up (2), as
@@ -1006,6 +1008,8 @@ pub enum StepField {
     Size(usize),
     Diameter,
     Hole,
+    /// Of a weld.
+    Throat,
     /// How long a rod is, or how much a bolt holds.
     Length,
     /// How often it comes back, and how far apart.

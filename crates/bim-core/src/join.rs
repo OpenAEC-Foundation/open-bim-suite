@@ -969,7 +969,7 @@ pub(crate) fn end_welds(member: &Member, at: DVec3, into: DVec3, throat: f64, pa
 }
 
 /// Where `member`'s axis meets the plane through `point` square to `n`.
-fn axis_on(member: &Member, which: MemberEnd, point: DVec3, n: DVec3) -> (DVec3, DVec3) {
+pub(crate) fn axis_on(member: &Member, which: MemberEnd, point: DVec3, n: DVec3) -> (DVec3, DVec3) {
     let (end, into) = member.end_of(which);
     let along = into.dot(n);
     let t = if along.abs() > 1e-9 { (point - end).dot(n) / along } else { 0.0 };

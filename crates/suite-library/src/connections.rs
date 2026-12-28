@@ -334,6 +334,11 @@ pub impl App {
                     *now = act;
                 }
             }),
+            ConnectionMessage::StepFor(k, member) => self.change_steps(|steps| {
+                if let Some(bim_library::steps::Step::For { member: now }) = steps.get_mut(k) {
+                    *now = member;
+                }
+            }),
             ConnectionMessage::StepAlong(k, along) => self.change_steps(|steps| {
                 if let Some(bim_library::steps::Step::Bolt { along: now, .. } | bim_library::steps::Step::Rod { along: now, .. }) = steps.get_mut(k) {
                     *now = along;

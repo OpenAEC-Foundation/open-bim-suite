@@ -3,11 +3,11 @@
 
 use crate::boolean::difference;
 use crate::element::PartSolid;
-use crate::join::{butt, JoinResult, Member};
+use crate::join::{axis_on, butt, end_welds, JoinResult, Member};
 use crate::profile::Profile;
 use crate::solid::{Axes, Plane, Solid};
 use crate::{Refusal, LINEAR_TOLERANCE};
-use bim_library::steps::{Act, Along, Measures, Repeat, Size, Step};
+use bim_library::steps::{of_branch, Act, Along, Measures, Repeat, Size, Step};
 use glam::{DVec2, DVec3};
 
 /// The class of a part made by a step.
@@ -65,6 +65,41 @@ fn bounds(profile: &Profile) -> (DVec2, DVec2) {
 
 /// What `steps` do to `first`, which runs through, and `second`, which stops at its face.
 pub(crate) fn make(steps: &[Step], first: &Member, second: &Member) -> Result<JoinResult, Refusal> {
+    let (mut result, made) = branch(steps, 0, first, second)?;
+    result.parts.extend(made.finished()?);
+    Ok(result)
+}
+
+/// The parts that the steps make, and the holes of the bolts, which go through the parts made for
+/// every member of the joint.
+#[derive(Default)]
+pub(crate) struct Made {
+    own: Vec<PartSolid>,
+    holes: Vec<Solid>,
+}
+
+impl Made {
+    pub(crate) fn add(&mut self, other: Made) {
+        self.own.extend(other.own);
+        self.holes.extend(other.holes);
+    }
+
+    /// The parts with the holes in them.
+    pub(crate) fn finished(mut self) -> Result<Vec<PartSolid>, Refusal> {
+        for part in &mut self.own {
+            for hole in &self.holes {
+                if crate::model::overlaps(&part.solid, hole) {
+                    part.solid = difference(&part.solid, std::slice::from_ref(hole))?;
+                }
+            }
+        }
+        Ok(self.own)
+    }
+}
+
+/// What `steps` do to `first`, which runs through, and `second`, which stops at its face as the
+/// `branch`th that does, counted from 0: as members 0 and 1 of the result.
+pub(crate) fn branch(steps: &[Step], branch: usize, first: &Member, second: &Member) -> Result<(JoinResult, Made), Refusal> {
     if steps.is_empty() {
         return Err(Refusal::Empty);
     }
@@ -77,7 +112,12 @@ pub(crate) fn make(steps: &[Step], first: &Member, second: &Member) -> Result<Jo
     let deep = |dir: DVec3| first.profile.support(DVec2::new(dir.dot(first.axes.x), dir.dot(first.axes.y)));
     let joint = Joint { axes: Axes::new(origin, out, up)?, m: Measures { width: hi.x - lo.x, height: hi.y - lo.y, depth: deep(out) + deep(-out) } };
     let mut result = JoinResult::default();
-    let (mut own, mut holes): (Vec<PartSolid>, Vec<Solid>) = Default::default();
+    let Made { mut own, mut holes } = Made::default();
+    // (one of its own takes the place of the one for each)
+    let gap = of_branch(steps, branch).filter_map(|s| if let Step::Stop { gap } = s { Some(gap.at(&joint.m)) } else { None }).last();
+    let end = Plane { point: face.point + out * gap.unwrap_or(0.0), normal: face.normal };
+    result.trims.extend(gap.map(|_| (1, which, end)));
+    let mut welds = Vec::new();
     let mut put = |result: &mut JoinResult, solid: Solid, act: Act, material: &Option<String>| match act {
         Act::Part => own.push(PartSolid { class: PART, solid, material: material.clone() }),
         Act::AddThrough => result.additions.push((0, solid)),
@@ -86,9 +126,13 @@ pub(crate) fn make(steps: &[Step], first: &Member, second: &Member) -> Result<Jo
         Act::TakeStops => result.removals.push((1, solid)),
         Act::TakeBoth => result.removals.extend([(0, solid.clone()), (1, solid)]),
     };
-    for step in steps {
+    for step in of_branch(steps, branch) {
         match step {
-            Step::Stop { gap } => result.trims.push((1, which, Plane { point: face.point + out * gap.at(&joint.m), normal: face.normal })),
+            Step::Stop { .. } | Step::For { .. } => {}
+            Step::Weld { throat } => {
+                let (at, into) = axis_on(second, which, end.point, out);
+                end_welds(second, at, into, *throat, &mut welds)?;
+            }
             Step::Block { at, size, act, material, repeat } => {
                 for place in joint.places(at, repeat) {
                     put(&mut result, joint.block(place, size)?, *act, material);
@@ -109,16 +153,9 @@ pub(crate) fn make(steps: &[Step], first: &Member, second: &Member) -> Result<Jo
             }
         }
     }
-    for hole in holes {
-        for part in &mut own {
-            if crate::model::overlaps(&part.solid, &hole) {
-                part.solid = difference(&part.solid, std::slice::from_ref(&hole))?;
-            }
-        }
-        result.removals.extend([(0, hole.clone()), (1, hole)]);
-    }
-    result.parts.extend(own);
-    Ok(result)
+    result.removals.extend(holes.iter().flat_map(|hole| [(0, hole.clone()), (1, hole.clone())]));
+    result.parts.extend(welds);
+    Ok((result, Made { own, holes }))
 }
 
 #[cfg(test)]
@@ -169,6 +206,42 @@ mod tests {
         let bearer = &parts[0].solid.positions;
         assert!(close(parts[0].solid.volume(), 0.05 * 0.05 * 0.1));
         assert!(bearer.iter().all(|p| (0.1 - 1e-9..=0.15 + 1e-9).contains(&p.x) && (1.8 - 1e-9..=1.85 + 1e-9).contains(&p.z)), "{bearer:?}");
+    }
+
+    #[test]
+    fn a_node_of_three_shares_a_plate_and_each_that_stops_is_welded() {
+        let mut m = Model::new(TileGrid::default());
+        let grid = m.grid;
+        let mut add = |shape| m.add(Element::in_project(&grid, "e", None, shape)).unwrap();
+        let mut member = |start: DVec3, end: DVec3, size: f64| add(Shape::Linear(LinearDef { start, end, profile: ProfileDef::Rectangle { width: size, height: size }, roll: 0.0, role: LinearRole::Member }));
+        let post = member(DVec3::ZERO, DVec3::new(0.0, 0.0, 4.0), 0.2);
+        let ends = [DVec3::new(2.0, 0.0, 2.0), DVec3::new(-2.0, 0.0, 2.0)];
+        let beams = ends.map(|end| member(DVec3::new(0.0, 0.0, 2.0), end, 0.1));
+        // each welded to the post, the second 50 mm from it on a plate through the post that is
+        // made once, for the first, with a bolt of the second through it
+        let steps = vec![
+            Step::Stop { gap: Size::NONE },
+            Step::Weld { throat: 0.005 },
+            Step::For { member: 1 },
+            Step::Block { at: [Size::deep(-0.5, 0.0), Size::wide(0.5, 0.005), Size::NONE], size: [Size::deep(1.0, 0.4), Size::of(0.01), Size::high(1.0, 0.0)], act: Act::Part, material: Some("steel".into()), repeat: Repeat::default() },
+            Step::For { member: 2 },
+            Step::Stop { gap: Size::of(0.05) },
+            Step::Bolt { at: [Size::of(0.12), Size::NONE, Size::NONE], along: Along::Across, diameter: 0.016, hole: 0.018, grip: Size::wide(1.0, 0.02), repeat: Repeat::default() },
+        ];
+        bim_library::steps::check(&steps).unwrap();
+        let def = ConnectionDef { steps, others: vec![beams[1]], ..ConnectionDef::new(ConnectionKind::Steps, post, beams[0]) };
+        let j = add(Shape::Connection(def));
+        let hole = std::f64::consts::PI * 0.009 * 0.009 * 0.1;
+        assert!(close(volume(&m, beams[0]), 1.9 * 0.01), "{}", volume(&m, beams[0]));
+        let short = 1.85 * 0.01 - volume(&m, beams[1]);
+        assert!((short - hole).abs() < 0.05 * hole, "{short}");
+        assert_eq!(m.bolts(j).len(), 1);
+        let parts = m.evaluate(j).unwrap();
+        let plates: Vec<_> = parts.iter().filter(|p| p.class == super::PART).collect();
+        assert_eq!(plates.len(), 1, "one plate for the two");
+        assert!(plates[0].solid.volume() < 0.6 * 0.01 * 0.1 - 1e-7, "with the hole of the bolt of the second");
+        // two along the flanges and two beside the web of each of them
+        assert_eq!(parts.iter().filter(|p| p.class == "IfcFastener").count(), 8);
     }
 
     #[test]

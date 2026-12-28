@@ -4465,6 +4465,15 @@
     "Fill": "Dolgu",
     "Horizontal lines": "Yatay çizgiler",
     "Shade": "Ton",
-    "Vertical lines": "Dikey çizgiler"
+    "Vertical lines": "Dikey çizgiler",
+    "+ For whom": "+ Kimin için",
+    "+ Weld": "+ Kaynak",
+    "Throat of the weld": "Kaynak boğaz kalınlığı",
+    "What follows is for": "Sonrakiler şunun için",
+    "each that stops": "biten her biri",
+    "the first that stops": "biten ilki",
+    "the second": "ikincisi",
+    "the third": "üçüncüsü",
+    "the fourth": "dördüncüsü"
   }
 }

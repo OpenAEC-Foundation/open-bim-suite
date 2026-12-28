@@ -61,6 +61,7 @@ impl Model {
         let mut at: Option<DVec3> = None;
         let mut result = JoinResult::default();
         let mut directions: Vec<DVec3> = vec![];
+        let mut made = crate::steps::Made::default();
         for (i, &id) in ids.iter().enumerate().skip(1) {
             let branch = self.member(id)?;
             let other = self.elements[&id].service;
@@ -93,7 +94,13 @@ impl Model {
                 continue;
             }
             let second = Member::of(&branch)?;
-            let one = if c.kind == ConnectionKind::Steps { crate::steps::make(&c.steps, &first, &second)? } else { join::cuts(kind, &[first.clone(), second])? };
+            let one = if c.kind == ConnectionKind::Steps {
+                let (one, own) = crate::steps::branch(&c.steps, i - 1, &first, &second)?;
+                made.add(own);
+                one
+            } else {
+                join::cuts(kind, &[first.clone(), second])?
+            };
             let index = |k| if k == 0 { 0 } else { i };
             result
                 .trims
@@ -107,6 +114,7 @@ impl Model {
             result.parts.extend(one.parts);
             result.bolts.extend(one.bolts);
         }
+        result.parts.extend(made.finished()?);
         Ok((ids, result))
     }
 

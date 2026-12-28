@@ -4465,6 +4465,15 @@
     "Fill": "Füllung",
     "Horizontal lines": "Horizontale Linien",
     "Shade": "Tönung",
-    "Vertical lines": "Vertikale Linien"
+    "Vertical lines": "Vertikale Linien",
+    "+ For whom": "+ Für wen",
+    "+ Weld": "+ Schweißnaht",
+    "Throat of the weld": "Nahtdicke der Schweißnaht",
+    "What follows is for": "Das Folgende gilt für",
+    "each that stops": "jedes, das endet",
+    "the first that stops": "das erste, das endet",
+    "the second": "das zweite",
+    "the third": "das dritte",
+    "the fourth": "das vierte"
   }
 }

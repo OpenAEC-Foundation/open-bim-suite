@@ -39,16 +39,19 @@ pub(crate) fn said(step: &Step, lang: Lang) -> String {
         Step::Block { size, repeat, .. } => format!("{}{}", times(repeat), three(size, lang)),
         Step::Rod { diameter, length, repeat, .. } => format!("{}Ø{} × {}", times(repeat), mm(*diameter), length.text(lang)),
         Step::Bolt { diameter, repeat, .. } => format!("{}M{}", times(repeat), mm(*diameter)),
+        Step::Weld { throat } => format!("a = {}", mm(*throat)),
+        Step::For { member } => if *member == 0 { "1-n".into() } else { member.to_string() },
     }
 }
 
 /// What is typed into `field` put on `step`; false where it is no size, or the step has none such.
 pub(crate) fn put(step: &mut Step, field: StepField, typed: &str) -> bool {
     use StepField as F;
-    if let F::Diameter | F::Hole = field {
+    if let F::Diameter | F::Hole | F::Throat = field {
         let to = match (step, field) {
             (Step::Rod { diameter, .. } | Step::Bolt { diameter, .. }, F::Diameter) => diameter,
             (Step::Bolt { hole, .. }, F::Hole) => hole,
+            (Step::Weld { throat }, F::Throat) => throat,
             _ => return false,
         };
         return crate::document::typed_number(typed).map(|v| *to = v / 1000.0).is_some();
@@ -77,6 +80,8 @@ fn lines(step: &Step, l: Language) -> Vec<(&'static str, Vec<(StepField, String)
     let mut lines = Vec::new();
     let repeat = match step {
         Step::Stop { gap } => return vec![(l.text("Ruimte tot het vlak", "Gap to the face"), vec![(F::Gap, size(gap))])],
+        Step::Weld { throat } => return vec![(l.text("Keeldoorsnede van de las", "Throat of the weld"), vec![(F::Throat, mm(*throat))])],
+        Step::For { .. } => return lines,
         Step::Block { at, size: of, repeat, .. } => {
             lines.push((l.text("Midden: uit, dwars, op", "Middle: out, across, up"), places(at, F::At)));
             lines.push((l.text("Maat: uit, dwars, op", "Size: out, across, up"), places(of, F::Size)));
@@ -123,6 +128,12 @@ pub(crate) fn rows<'a>(p: Palette, l: Language, connection: &ConnectionType, dra
             let now = ways.iter().find(|n| n.0 == *along).cloned();
             pane = pane.push(w::select_of(p.look, l.text("Richting", "Direction"), None, ways.to_vec(), now, move |n: Named<Along>| ConnectionMessage::StepAlong(k, n.0), D::Compact));
         }
+        if let Step::For { member } = step {
+            let whom = [l.text("elk dat stopt", "each that stops"), l.text("het eerste dat stopt", "the first that stops"), l.text("het tweede", "the second"), l.text("het derde", "the third"), l.text("het vierde", "the fourth")];
+            let whom: Vec<Named<u8>> = (0..).zip(whom).map(|(n, name)| Named(n, name)).collect();
+            let now = whom.iter().find(|n| n.0 == *member).cloned();
+            pane = pane.push(w::select_of(p.look, l.text("Wat volgt is voor", "What follows is for"), None, whom, now, move |n: Named<u8>| ConnectionMessage::StepFor(k, n.0), D::Compact));
+        }
         if let Step::Block { act: now, .. } | Step::Rod { act: now, .. } = step {
             let acts: Vec<Named<Act>> = Act::ALL.iter().map(|a| Named(*a, l.text(a.names().0, a.names().1))).collect();
             let now = acts.iter().find(|n| n.0 == *now).cloned();
@@ -135,8 +146,9 @@ pub(crate) fn rows<'a>(p: Palette, l: Language, connection: &ConnectionType, dra
     let block = Step::Block { at, size: [Size::of(0.1), Size::wide(1.0, 0.0), Size::of(0.01)], act: Act::Part, material: material.clone(), repeat: Repeat::default() };
     let rod = Step::Rod { at, along: Along::Across, diameter: 0.02, length: Size::wide(1.0, 0.0), act: Act::Part, material, repeat: Repeat::default() };
     let bolt = Step::Bolt { at, along: Along::Across, diameter: 0.016, hole: 0.018, grip: Size::wide(1.0, 0.0), repeat: Repeat::default() };
-    let mut add = row![act(l.text("+ Blok", "+ Block"), ConnectionMessage::AddStep(block)), act(l.text("+ Staaf", "+ Rod"), ConnectionMessage::AddStep(rod)), act(l.text("+ Bout", "+ Bolt"), ConnectionMessage::AddStep(bolt))].spacing(4);
-    if !connection.steps.iter().any(|s| matches!(s, Step::Stop { .. })) {
+    let mut add = row![act(l.text("+ Blok", "+ Block"), ConnectionMessage::AddStep(block)), act(l.text("+ Staaf", "+ Rod"), ConnectionMessage::AddStep(rod)), act(l.text("+ Bout", "+ Bolt"), ConnectionMessage::AddStep(bolt)), act(l.text("+ Las", "+ Weld"), ConnectionMessage::AddStep(Step::Weld { throat: 0.005 })), act(l.text("+ Voor wie", "+ For whom"), ConnectionMessage::AddStep(Step::For { member: 1 }))].spacing(4);
+    // (one end for each whom the steps are for)
+    if !connection.steps.iter().rev().take_while(|s| !matches!(s, Step::For { .. })).any(|s| matches!(s, Step::Stop { .. })) {
         add = add.push(act(l.text("+ Eind", "+ End"), ConnectionMessage::AddStep(Step::Stop { gap: Size::NONE })));
     }
     pane.push(add.wrap()).into()
@@ -149,7 +161,7 @@ mod tests {
     #[test]
     fn every_field_of_a_step_takes_what_it_shows() {
         let bolt = Step::Bolt { at: [Size::of(0.05), Size::NONE, Size::high(0.25, 0.0)], along: Along::Up, diameter: 0.016, hole: 0.018, grip: Size::wide(1.0, 0.01), repeat: Repeat::up(2, Size::of(0.08)) };
-        for step in bim_library::steps::on_a_bearer().into_iter().chain([bolt]) {
+        for step in bim_library::steps::on_a_bearer().into_iter().chain([bolt, Step::Weld { throat: 0.005 }]) {
             for (label, fields) in lines(&step, Language::English) {
                 for (field, shown) in fields {
                     let mut again = step.clone();
