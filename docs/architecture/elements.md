@@ -211,7 +211,7 @@ A modelled element is a node with its `bsi::ifc::class`, its mesh and these attr
 | `openaec::derived` | On a node the suite makes from the others and does not read back: `opening` (the hole a door makes), `space`, and `part`: a plate, a bolt, an anchor or a weld under the node of its connection, with its own class and predefined type, its mesh, its material and, for a bolt, `NominalDiameter`, `NominalLength`, `Grade`, `Standard`, `Nuts`, `Washers` and `Weight`. The node of the connection then has no mesh itself. |
 | `openaec::materialLayerSetUsage` | How a wall or slab with a build-up uses its layer set: `layerSet` (the path of its node), `reference` (`axis` for a wall, `top` for a slab), `direction` (`right-to-left` along the axis, exterior on the right; `downward`), `offset` and `thickness`. |
 | `openaec::materialLayers` | On a node of its own: an ordered set of layers (`material`: the path of the material's node, `thicknessM`, `cavity`). Elements of the same build-up and layers share one node. |
-| `openaec::materialLayerSet` | On an element: the path of the node of its layer set. |
+| `openaec::materialLayerSet` | On an element: the path of the node of its layer set. An element read from an IFC file has this alone, with its set in `openaec::materialLayers`. |
 
 `openaec::element` is the name `openaec::obs::modelElement` replaces. It is still read (the new
 name wins where a layer holds both, so a file of an earlier version and a layer over it compose),
@@ -239,6 +239,7 @@ format and saved as IFCX loses none of it (`export/ifcx_beside.rs`, `export/ifcx
 | `openaec::obs::texturing`, `image` | What the points of a mesh show of images, and an image (PNG). |
 | `openaec::obs::splats` | The splats of the points of a cloud. |
 | `openaec::properties` | The property sets and quantities of an element read from an IFC file, by the name of the set and of the property, as they read (with their unit). |
+| `openaec::ifc4::element` | Of an element read from an IFC file with a class of a classification: its `globalId` and its `classifications`, each with `system`, `code` and `name`. |
 | `openaec::obs::readSheet`, `readDrawing`, `readDrawingParts` | The sheets a read file brought with it (those of a Revit file) and the drawings on them, as they were read. |
 
 Other attributes the suite writes, kept under their names until the owner names them:

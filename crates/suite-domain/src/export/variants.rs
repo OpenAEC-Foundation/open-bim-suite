@@ -92,7 +92,7 @@ pub fn option_layer(base_name: &str, id: &str, name: &str, full: &Value, base: &
         }
     }
     // the layer sets they use
-    let sets: BTreeSet<String> = data.iter().filter_map(|n| n["attributes"][super::ifcx::LAYER_SET_USAGE]["layerSet"].as_str().map(str::to_string)).collect();
+    let sets: BTreeSet<String> = data.iter().map(|n| &n["attributes"]).flat_map(|a| [&a[super::ifcx::LAYER_SET_USAGE]["layerSet"], &a[super::ifcx::LAYER_SET]]).filter_map(|path| path.as_str().map(str::to_string)).collect();
     data.extend(full.iter().filter(|n| n["path"].as_str().is_some_and(|p| sets.contains(p))).cloned());
     // and the materials of those the base file has no node of
     let known: BTreeSet<&str> = base.iter().filter_map(|n| n["path"].as_str()).collect();

@@ -70,6 +70,8 @@ pub struct IfcFacts {
     type_of: HashMap<u32, u32>,
     classes: HashMap<u32, Row>,
     classes_of: HashMap<u32, Vec<u32>>,
+    /// The code alone of a class that has one: `21.11` of `21.11 Outer walls`.
+    codes: HashMap<u32, Text>,
     materials: HashMap<u32, Made>,
     material_of: HashMap<u32, Vec<u32>>,
     /// What an object is part of: how, and the record.
@@ -135,11 +137,14 @@ impl Given {
         self.facts.type_of.insert(id, kind);
     }
 
-    /// The `class` of a classification `system` an object has.
-    pub fn class(&mut self, id: u32, system: &str, class: &str) {
-        let row = (self.texts.of(system), self.texts.of(class));
+    /// The class of a classification `system` an object has: its code and its name, or one of them.
+    pub fn class(&mut self, id: u32, system: &str, code: &str, name: &str) {
+        let row = (self.texts.of(system), self.texts.of(format!("{code} {name}").trim()));
         let number = self.number();
         self.facts.classes.insert(number, row);
+        if !code.is_empty() {
+            self.facts.codes.insert(number, self.texts.of(code));
+        }
         self.facts.classes_of.entry(id).or_default().push(number);
     }
 
@@ -147,6 +152,23 @@ impl Given {
         let made = Made::Of(self.texts.of(name));
         let number = self.number();
         self.facts.materials.insert(number, made);
+        self.facts.material_of.entry(id).or_default().push(number);
+    }
+
+    /// The layers an object is made of, in order: the material of each and its thickness in metres.
+    pub fn layers(&mut self, id: u32, name: &str, layers: &[(String, f64)]) {
+        let mut members = Vec::new();
+        for (material, thickness) in layers {
+            let of = (!material.trim().is_empty()).then(|| self.number());
+            if let Some(of) = of {
+                self.facts.materials.insert(of, Made::Of(self.texts.of(material)));
+            }
+            let number = self.number();
+            self.facts.materials.insert(number, Made::Layer { of, thickness: self.texts.of(&format!("{thickness} m")) });
+            members.push(number);
+        }
+        let number = self.number();
+        self.facts.materials.insert(number, Made::Set { name: self.texts.of(name), members });
         self.facts.material_of.entry(id).or_default().push(number);
     }
 
@@ -172,6 +194,15 @@ pub struct Said {
     pub name: String,
     pub value: String,
     pub kind: String,
+}
+
+/// A class of a classification: the system, and its code and its name (empty where the file gives
+/// none).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Class {
+    pub system: String,
+    pub code: String,
+    pub name: String,
 }
 
 /// The texts met so far, each with its number.
@@ -332,6 +363,9 @@ impl IfcFacts {
                 "IFCCLASSIFICATIONREFERENCE" => {
                     let said: Vec<String> = [text(1), text(2)].into_iter().flatten().collect();
                     out.classes.insert(id, (0, texts.of(&said.join(" "))));
+                    if let Some(code) = text(1) {
+                        out.codes.insert(id, texts.of(&code));
+                    }
                     if let Some(source) = args.get(3).and_then(|a| reference(a)) {
                         sources.push((id, source));
                     }
@@ -671,6 +705,25 @@ impl IfcFacts {
         classes
     }
 
+    /// Those classes with the code of each apart from its name.
+    pub fn codes_of(&self, id: u32) -> Vec<Class> {
+        let mut classes: Vec<Class> = Vec::new();
+        for class in std::iter::once(id).chain(self.type_of.get(&id).copied()).filter_map(|of| self.classes_of.get(&of)).flatten() {
+            let Some((system, said)) = self.classes.get(class).map(|row| self.said(row)) else { continue };
+            let code = self.codes.get(class).map(|code| self.texts[*code as usize].to_string()).unwrap_or_default();
+            let class = Class { system, name: said.strip_prefix(&code).unwrap_or(&said).trim().to_string(), code };
+            if !classes.contains(&class) {
+                classes.push(class);
+            }
+        }
+        classes
+    }
+
+    /// Whether the numbers are those of the records of an IFC file, not of [`Given`].
+    pub fn has_records(&self) -> bool {
+        !self.without_sets
+    }
+
     /// The value of the property `name` of the record `id`: `Set.Property` in that set only, else
     /// in the first set or among the attributes that has it, whatever the case.
     pub fn property(&self, id: u32, name: &str) -> Option<String> {
@@ -718,8 +771,9 @@ mod tests {
         given.part_of(7, Part::Contained, 3);
         given.part_of(7, Part::Group, system);
         given.of_type(7, kind);
-        given.class(7, "NL-SfB", "21.11");
+        given.class(7, "NL-SfB", "21.11", "");
         given.material(7, "Brickwork");
+        given.layers(8, "Cavity", &[("Brickwork".into(), 0.1), (String::new(), 0.04)]);
         let facts = given.finish().unwrap();
         assert_eq!(facts.storey_of(7).as_deref(), Some("Ground"));
         assert_eq!(facts.groups_of(7), ["Supply air"]);
@@ -732,6 +786,9 @@ mod tests {
         let of = facts.of(7);
         assert!(of.iter().any(|f| f.facet == Facet::Type && f.rows.contains(&("Name".into(), "Cavity 380".into()))), "{of:?}");
         assert!(of.iter().any(|f| f.facet == Facet::Material && f.rows == [("Material".into(), "Brickwork".into())]), "{of:?}");
+        let layers = facts.of(8);
+        assert_eq!((layers[0].name.as_str(), rows(&layers, Facet::Material)), ("Cavity", vec![("Layer 1", "Brickwork, 0.1 m"), ("Layer 2", "0.04 m")]));
+        assert!(!facts.has_records());
         assert!(Given::default().finish().is_none());
     }
 
@@ -802,6 +859,8 @@ END-ISO-10303-21;
         assert_eq!(wall.iter().filter(|f| f.facet == Facet::PropertySet).map(|f| f.name.as_str()).collect::<Vec<_>>(), ["Pset_WallCommon"]);
         assert_eq!(rows(&wall, Facet::Quantities), [("Length", "5400 mm"), ("NetSideArea", "14.58")]);
         assert_eq!(rows(&wall, Facet::Classification), [("NL-SfB", "21.11 Outer walls")]);
+        assert_eq!(facts.codes_of(1), [Class { system: "NL-SfB".into(), code: "21.11".into(), name: "Outer walls".into() }]);
+        assert!(facts.has_records());
         let mut parts = rows(&wall, Facet::PartOf);
         parts.sort();
         assert_eq!(parts, [("IfcBuilding", "House"), ("IfcBuildingStorey", "Ground"), ("IfcZone", "Zone A")]);

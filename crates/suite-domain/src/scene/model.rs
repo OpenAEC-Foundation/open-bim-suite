@@ -528,7 +528,7 @@ pub struct ProjectData {
     pub drawn_pairs: std::collections::HashMap<u64, String>,
     /// What an IFC file says of its elements besides their shape, by their ids in that file.
     pub facts: Option<std::sync::Arc<crate::loaders::ifc_facts::IfcFacts>>,
-    /// In a scene of several files: those of each that is an IFC file, by the number of the file
+    /// In a scene of several files: those of each that is an IFC or an IFCX file, by the number of the file
     /// ([`ElementKey::model`]). Empty in the model of one file.
     pub facts_of: Vec<Option<std::sync::Arc<crate::loaders::ifc_facts::IfcFacts>>>,
     /// Project information: (key, value). Built-in keys: `number`, `name`, `client`, `status`;
@@ -1410,7 +1410,7 @@ impl Model {
                     ALIGN_LIMIT / 1000.0
                 )));
             }
-            project.facts_of.push(model.project.facts.clone().filter(|_| model.format == "IFC"));
+            project.facts_of.push(model.project.facts.clone().filter(|_| matches!(model.format.as_str(), "IFC" | "IFCX")));
             // the reinforcing bars and what a plan draws by a symbol: with the layers they are of
             let first_layer = layers.len();
             project.bars.extend(model.project.bars.iter().map(|&(l, first, count)| (first_layer + l, first, count)));

@@ -110,9 +110,10 @@ pub fn building(count: usize) -> Vec<u8> {
             false => writeln!(s, "#{}=IFCRECTANGLEPROFILEDEF(.AREA.,$,#11,{}.,200.);", id + 3, 3000 + k % 971),
         };
         let kind = if round { "IFCCOLUMN" } else { "IFCWALL" };
+        // (its GlobalId has 22 letters: without one it is no object to the reader of the facts)
         let _ = writeln!(
             s,
-            "#{}=IFCEXTRUDEDAREASOLID(#{},#4,#2,2800.);\n#{}=IFCSHAPEREPRESENTATION(#5,'Body','SweptSolid',(#{}));\n#{}=IFCPRODUCTDEFINITIONSHAPE($,$,(#{}));\n#{}={kind}('g{k:020}',$,'Element {k}',$,$,#{},#{},'{k}',.NOTDEFINED.);\n#{}=IFCSTYLEDITEM(#{},(#{}),$);",
+            "#{}=IFCEXTRUDEDAREASOLID(#{},#4,#2,2800.);\n#{}=IFCSHAPEREPRESENTATION(#5,'Body','SweptSolid',(#{}));\n#{}=IFCPRODUCTDEFINITIONSHAPE($,$,(#{}));\n#{}={kind}('g{k:021}',$,'Element {k}',$,$,#{},#{},'{k}',.NOTDEFINED.);\n#{}=IFCSTYLEDITEM(#{},(#{}),$);",
             id + 4, id + 3, id + 5, id + 4, id + 6, id + 5, id + 7, id + 2, id + 6, id + 8, id + 4, 60 + k % 8
         );
         let _ = writeln!(s, "#{}=IFCRELASSOCIATESMATERIAL('m{k:020}',$,$,$,(#{}),#{});", id + 9, id + 7, 12 + k % 2);
