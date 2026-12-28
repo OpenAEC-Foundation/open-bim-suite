@@ -4507,6 +4507,10 @@
     "not said": "nincs megadva",
     "room in a living area": "helyiség tartózkodási területen",
     "toilet": "WC",
-    "with a cooking appliance": "főzőkészülékkel"
+    "with a cooking appliance": "főzőkészülékkel",
+    "Highest flow (m³/h)": "Legnagyobb térfogatáram (m³/h)",
+    "Highest pressure (Pa)": "Legnagyobb nyomás (Pa)",
+    "too much flow": "túl nagy térfogatáram",
+    "too little pressure": "túl kevés nyomás"
   }
 }

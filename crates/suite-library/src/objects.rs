@@ -115,6 +115,13 @@ fn put(object: &mut ObjectType, field: Field, typed: &str) -> bool {
             Some(value) => object.base = value,
             None => return false,
         },
+        Field::Flow | Field::Pressure => {
+            let value = crate::document::typed_number(typed);
+            if value.is_none() && !typed.trim().is_empty() {
+                return false;
+            }
+            *(if field == Field::Flow { &mut object.most_flow } else { &mut object.most_pressure }) = value;
+        }
         Field::Predefined => {
             let typed = typed.trim().to_uppercase();
             if !typed.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
@@ -148,6 +155,8 @@ fn shown(object: &ObjectType, field: Field) -> String {
         Field::Name(lang) => object.name(lang).to_string(),
         Field::Size(axis) => object.size.get(axis).copied().map(mm).unwrap_or_default(),
         Field::Base => mm(object.base),
+        Field::Flow => object.most_flow.map_or(String::new(), |v| v.to_string()),
+        Field::Pressure => object.most_pressure.map_or(String::new(), |v| v.to_string()),
         Field::Predefined => object.predefined.clone().unwrap_or_default(),
         Field::Property(at) => object.properties.get(at).map(|p| p.0.clone()).unwrap_or_default(),
         Field::Value(at) => object.properties.get(at).map(|p| p.1.clone()).unwrap_or_default(),
@@ -412,6 +421,14 @@ pub impl App {
         fields = fields.push(input(Field::Size(1), l.text("Diepte (mm)", "Depth (mm)").to_string()));
         fields = fields.push(input(Field::Size(2), l.text("Hoogte (mm)", "Height (mm)").to_string()));
         fields = fields.push(input(Field::Base, l.text("Onderkant boven vloer (mm)", "Underside above floor (mm)").to_string()));
+        // what its maker says it can carry, where a flow goes through it
+        let (flows, gives) = object.group.flow();
+        if flows {
+            fields = fields.push(input(Field::Flow, l.text("Hoogste debiet (m³/h)", "Highest flow (m³/h)").to_string()));
+        }
+        if gives {
+            fields = fields.push(input(Field::Pressure, l.text("Hoogste druk (Pa)", "Highest pressure (Pa)").to_string()));
+        }
         let level = pick_list(Lod::ALL.map(Level), Some(Level(object.lod)), |level: Level| ObjectMessage::Level(level.0)).text_size(12).padding([2, 6]).width(Fill);
         fields = fields.push(field(p, "LOD".to_string(), a11y::named(level, Aria::ComboBox, "LOD")));
         fields = fields.push(crate::codes::picker(p, l, library, object.group.code(), object.code.as_deref(), ObjectMessage::Coded));
@@ -549,6 +566,12 @@ pub impl App {
         .spacing(4);
         if let Some(material) = object.material.as_deref() {
             pane = pane.push(line(l.text("Materiaal", "Material"), library.material(material).map_or(material, |m| m.name(lang)).to_string()));
+        }
+        if let Some(flow) = object.most_flow {
+            pane = pane.push(line(l.text("Hoogste debiet (m³/h)", "Highest flow (m³/h)"), flow.to_string()));
+        }
+        if let Some(pressure) = object.most_pressure {
+            pane = pane.push(line(l.text("Hoogste druk (Pa)", "Highest pressure (Pa)"), pressure.to_string()));
         }
         for (key, value) in &object.properties {
             pane = pane.push(row![text(key.clone()).size(12).color(p.text_secondary).width(iced::Length::FillPortion(2)), text(value.clone()).size(12).color(p.text).width(iced::Length::FillPortion(3))].spacing(8));

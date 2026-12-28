@@ -871,6 +871,9 @@ pub enum Field {
     Size(usize),
     /// How high its underside is above the floor, in millimetres.
     Base,
+    /// The most that may go through it (m³/h), and the most pressure it gives (Pa).
+    Flow,
+    Pressure,
     Predefined,
     /// The name of its property at this place.
     Property(usize),

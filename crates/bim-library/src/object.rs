@@ -106,6 +106,12 @@ pub enum ObjectGroup {
 }
 
 impl ObjectGroup {
+    /// Whether a flow goes through what is of this group, and whether it can give it pressure.
+    pub fn flow(self) -> (bool, bool) {
+        let moves = matches!(self, Self::VentilationUnit | Self::HeatSource | Self::WaterFitting);
+        (moves || matches!(self, Self::AirTerminal | Self::HeatEmitter), moves)
+    }
+
     pub const ALL: [ObjectGroup; 21] = [
         ObjectGroup::Door,
         ObjectGroup::Window,
@@ -361,6 +367,12 @@ pub struct ObjectType {
     /// what it is placed as (a radiator, a boiler).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub connectors: Vec<TypeConnector>,
+    /// The most that may go through it (cubic metres an hour) and the most pressure it gives
+    /// (pascals), as its maker says: what a network asks of it is held to them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub most_flow: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub most_pressure: Option<f64>,
 }
 
 fn is_zero(value: &f64) -> bool {
@@ -370,7 +382,7 @@ fn is_zero(value: &f64) -> bool {
 impl ObjectType {
     /// An object of `group` at LOD 200: generic, of about `size`.
     pub fn new(id: &str, group: ObjectGroup, names: Names, size: [f64; 3]) -> Self {
-        Self { id: id.into(), group, names, size, base: 0.0, lod: Lod::L200, predefined: None, class: None, material: None, code: None, properties: Vec::new(), delivery: Default::default(), connectors: Vec::new() }
+        Self { id: id.into(), group, names, size, base: 0.0, lod: Lod::L200, predefined: None, class: None, material: None, code: None, properties: Vec::new(), delivery: Default::default(), connectors: Vec::new(), most_flow: None, most_pressure: None }
     }
 
     pub fn name(&self, lang: Lang) -> &str {
@@ -425,6 +437,9 @@ impl ObjectType {
         }
         if self.connectors.iter().any(|c| !(c.size.is_finite() && c.size > 0.0)) {
             return bad("connectors of a diameter above zero");
+        }
+        if [self.most_flow, self.most_pressure].into_iter().flatten().any(|v| !(v.is_finite() && v > 0.0)) {
+            return bad("a highest flow and pressure above zero");
         }
         Ok(())
     }

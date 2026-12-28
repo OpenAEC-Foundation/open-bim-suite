@@ -254,3 +254,27 @@ fn what_is_not_right_in_the_services_is_listed_and_goes_when_it_is_mended() {
     let _ = app.update(Message::Undo);
     assert_eq!(told(&app, n.main, "To check"), None);
 }
+
+#[test]
+fn a_type_that_cannot_carry_what_is_asked_of_it_is_to_be_looked_at() {
+    use bim_library::object::ObjectGroup;
+    let (mut app, n) = net();
+    let of = |app: &App, group: ObjectGroup| app.library.object_types.iter().position(|t| t.group == group).expect("the starter library has one");
+    let (grille, unit) = (of(&app, ObjectGroup::AirTerminal), of(&app, ObjectGroup::VentilationUnit));
+    for (id, at) in [(n.far, grille), (n.near, grille), (n.unit, unit)] {
+        let ty = app.library.object_types[at].id.clone();
+        let e = app.modeller.model.get(id).unwrap().clone();
+        app.modeller.model.replace(Element { object_type: Some(ty), ..e }).unwrap();
+    }
+    app.show_modelled();
+    assert!([n.far, n.near, n.unit].iter().all(|id| told(&app, *id, "To check").is_none()), "a type that says no limit has none");
+    // both grilles ask 648 m³/h, the unit has to give the two together
+    (app.library.object_types[grille].most_flow, app.library.object_types[unit].most_flow) = (Some(648.0), Some(1200.0));
+    app.show_modelled();
+    assert_eq!((told(&app, n.far, "To check"), told(&app, n.unit, "To check").as_deref()), (None, Some("too much flow: 1296 > 1200 m³/h")));
+    app.library.object_types[grille].most_flow = Some(600.0);
+    (app.library.object_types[unit].most_flow, app.library.object_types[unit].most_pressure) = (Some(1296.0), Some(0.5));
+    app.show_modelled();
+    assert_eq!(told(&app, n.near, "To check").as_deref(), Some("too much flow: 648 > 600 m³/h"));
+    assert!(told(&app, n.unit, "To check").is_some_and(|said| said.starts_with("too little pressure: ") && said.ends_with(" > 0.5 Pa")));
+}

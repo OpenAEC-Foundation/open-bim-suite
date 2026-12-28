@@ -23,8 +23,9 @@ without saying so.
   and a room says which row it used.
 - **What there is**: the terminals in the room, their flow and their service. There.
 - **Balance**: per room and per zone. There.
-- **Sizing of a terminal**: needs, per size in its type, the highest flow at a noise level and the throw.
-  To add to the type, from its maker.
+- **What a type can carry**: a type of the library says the highest flow and, for a unit or a pump, the
+  highest pressure, as its maker gives them. A terminal or a unit asked more is said to be looked at. There.
+- **Sizing of a terminal**: needs, per size, that flow at a noise level and the throw. To add.
 
 ## Flow and size of a run
 

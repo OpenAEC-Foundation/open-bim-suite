@@ -4507,6 +4507,10 @@
     "not said": "nie podano",
     "room in a living area": "pomieszczenie w strefie pobytu",
     "toilet": "toaleta",
-    "with a cooking appliance": "z urządzeniem kuchennym"
+    "with a cooking appliance": "z urządzeniem kuchennym",
+    "Highest flow (m³/h)": "Największy przepływ (m³/h)",
+    "Highest pressure (Pa)": "Największe ciśnienie (Pa)",
+    "too much flow": "za duży przepływ",
+    "too little pressure": "za małe ciśnienie"
   }
 }

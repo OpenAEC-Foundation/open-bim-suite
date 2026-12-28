@@ -4507,6 +4507,10 @@
     "not said": "inte angivet",
     "room in a living area": "rum i ett vistelseområde",
     "toilet": "toalett",
-    "with a cooking appliance": "med spis"
+    "with a cooking appliance": "med spis",
+    "Highest flow (m³/h)": "Högsta flöde (m³/h)",
+    "Highest pressure (Pa)": "Högsta tryck (Pa)",
+    "too much flow": "för stort flöde",
+    "too little pressure": "för lågt tryck"
   }
 }

@@ -4507,6 +4507,10 @@
     "not said": "sin indicar",
     "room in a living area": "recinto de una zona habitable",
     "toilet": "aseo",
-    "with a cooking appliance": "con aparato de cocción"
+    "with a cooking appliance": "con aparato de cocción",
+    "Highest flow (m³/h)": "Caudal máximo (m³/h)",
+    "Highest pressure (Pa)": "Presión máxima (Pa)",
+    "too much flow": "caudal excesivo",
+    "too little pressure": "presión insuficiente"
   }
 }

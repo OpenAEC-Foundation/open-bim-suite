@@ -142,15 +142,44 @@ pub impl App {
             }
         }
         let l = crate::app::generated_language();
-        for (id, fault) in self.modeller.model.service_faults() {
+        let faults = self.modeller.model.service_faults().into_iter().map(|(id, fault)| (id, fault_name(fault, l)));
+        for (id, name) in faults.chain(self.beyond_types(l)) {
             let of = told.entry(id).or_default();
-            let name = fault_name(fault, l);
             match of.iter_mut().find(|(key, _)| *key == TO_CHECK) {
                 Some((_, said)) => *said = format!("{said}, {name}"),
                 None => of.push((TO_CHECK, name)),
             }
         }
         told
+    }
+
+    /// The terminals and the units that are asked more than their type of the library can carry:
+    /// more air or water than may go through it, or more pressure than it gives.
+    fn beyond_types(&self, l: Language) -> Vec<(ElementId, String)> {
+        let model = &self.modeller.model;
+        let type_of = |id: ElementId| self.library.object_type(model.get(id)?.object_type.as_deref()?);
+        let too_much = |asked: f64, most: Option<f64>| most.filter(|most| asked > most + 1e-6);
+        let mut found = Vec::new();
+        let mut flow = |id: ElementId, hourly: f64| {
+            if let Some(most) = too_much(hourly, type_of(id).and_then(|t| t.most_flow)) {
+                found.push((id, format!("{}: {:.0} > {} m³/h", l.text("te groot debiet", "too much flow"), hourly, figure(most))));
+            }
+        };
+        for e in model.iter().filter(|e| matches!(&e.shape, Shape::Point(p) if p.role.takes_flow())) {
+            flow(e.id, e.flow.unwrap_or(0.0));
+        }
+        for all in &self.modeller.routes {
+            let Some(unit) = all.source else { continue };
+            flow(unit, all.routes.iter().map(|way| way.hourly).sum());
+        }
+        // (what is not known on a way comes on top of it)
+        for all in &self.modeller.routes {
+            let Some((unit, way)) = all.source.zip(all.critical()) else { continue };
+            if let Some(most) = too_much(way.total(), type_of(unit).and_then(|t| t.most_pressure)) {
+                found.push((unit, format!("{}: {:.0} > {} Pa", l.text("te weinig druk", "too little pressure"), way.total(), figure(most))));
+            }
+        }
+        found
     }
 
     /// The elements selected `field` is said of, where nothing else is selected.

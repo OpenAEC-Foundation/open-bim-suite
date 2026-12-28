@@ -4507,6 +4507,10 @@
     "not said": "belirtilmedi",
     "room in a living area": "yaşama alanındaki oda",
     "toilet": "tuvalet",
-    "with a cooking appliance": "pişirme cihazlı"
+    "with a cooking appliance": "pişirme cihazlı",
+    "Highest flow (m³/h)": "En yüksek debi (m³/h)",
+    "Highest pressure (Pa)": "En yüksek basınç (Pa)",
+    "too much flow": "debi çok yüksek",
+    "too little pressure": "basınç yetersiz"
   }
 }
