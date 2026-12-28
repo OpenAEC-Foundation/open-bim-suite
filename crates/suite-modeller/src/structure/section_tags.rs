@@ -67,7 +67,7 @@ pub fn section_tags(model: &Model, s: &SectionView, levels: &[f64], visible: imp
                 }
             }
             Shape::Linear(l) => {
-                let Some(kind) = e.linear_kind().filter(|k| *k == LinearKind::Column || super::named_along(e, &l)) else { continue };
+                let Some(kind) = e.linear_kind().filter(|k| matches!(k, LinearKind::Column | LinearKind::Member) || super::named_along(e, &l)) else { continue };
                 if e.is_pile() {
                     continue;
                 }
@@ -95,6 +95,19 @@ pub fn section_tags(model: &Model, s: &SectionView, levels: &[f64], visible: imp
                 }
                 let run = b - a;
                 let rise = l.end.z - l.start.z;
+                if !super::named_along(e, &l) {
+                    // steeper than it lies: along it, in the middle of what is seen of it, where it
+                    // stands in the section
+                    let (low, high) = (l.start.z.min(l.end.z).max(foot), l.start.z.max(l.end.z).min(head));
+                    if run.y.abs() > 0.2 * l.start.distance(l.end) || a.y.max(b.y) < -half.max_element() || a.y.min(b.y) > s.depth || high - low < short {
+                        continue;
+                    }
+                    let turn = if run.x.abs() < 1e-6 { FRAC_PI_2 } else { (rise / run.x).atan() };
+                    let z = (low + high) / 2.0;
+                    let at = DVec2::new(a.x + run.x * (z - l.start.z) / rise, z);
+                    members.push((((a.y + b.y) / 2.0).max(0.0), at - DVec2::from_angle(turn).perp() * (half.y + gap + NOTE_HEIGHT * s.scale), name, turn));
+                    continue;
+                }
                 // the height its foot has `t` along it: that of a sloping one at that place, its
                 // profile standing square to it (one that lies: under its lower end)
                 let foot_at = |t: f64| match kind {
@@ -243,6 +256,14 @@ mod tests {
             assert_eq!(notes.len(), 1);
             assert!((notes[0].angle - 0.75f64.atan()).abs() < 1e-9, "{notes:?}");
             assert!((notes[0].at[0] - (4.0 + 0.6 * down)).abs() < 1e-9 && (notes[0].at[1] - (4.5 - 0.25 - 0.8 * down)).abs() < 1e-9, "{notes:?}");
+        }
+        // four up over two along: along it too, beside its middle
+        let (low, high) = (DVec3::new(4.0, 1.0, 2.0), DVec3::new(6.0, 1.0, 6.0));
+        for (a, b) in [(low, high), (high, low)] {
+            let notes = said(a, b);
+            assert_eq!(notes.len(), 1, "{notes:?}");
+            let (turn, off) = (2.0f64.atan(), 0.2 + down);
+            assert!((notes[0].angle - turn).abs() < 1e-9 && (notes[0].at[0] - (5.0 + turn.sin() * off)).abs() < 1e-9 && (notes[0].at[1] - (4.0 - turn.cos() * off)).abs() < 1e-9, "{notes:?}");
         }
         // going through the section a quarter of the way up: under where it is cut
         let through = said(DVec3::new(5.0, -1.0, 3.0), DVec3::new(5.0, 3.0, 6.0));

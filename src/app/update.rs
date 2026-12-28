@@ -798,6 +798,7 @@ pub impl App {
                 };
             }
             Message::ExportStep => return self.export_step(),
+            Message::ExportAnalysis => return self.export_analysis(),
             Message::RemoveSheet(sheet) => {
                 self.close_doc_sheet(&sheet);
                 self.document.remove_sheet(&sheet);

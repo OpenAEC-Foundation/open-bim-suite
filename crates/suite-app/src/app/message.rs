@@ -247,6 +247,8 @@ pub enum Message {
     SheetsExported(Option<Result<(PathBuf, usize, f32), String>>),
     /// The modelled elements as one STEP file of their exact solids.
     ExportStep,
+    /// Asks where to write the analysis model of the modelled beams and columns, and writes it.
+    ExportAnalysis,
     RemoveSheet(Arc<str>),
     /// Place a floor plan on a sheet: sheet, plan.
     PlaceOnSheet(Arc<str>, Arc<str>),

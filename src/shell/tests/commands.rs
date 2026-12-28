@@ -38,7 +38,7 @@ fn the_commands_and_their_order_are_as_they_were() {
     let mut ids: Vec<&str> = Vec::new();
     ids.extend("file.new file.open file.open-folder file.add file.save file.save-as file.save-project \
          file.render file.build-film agents.show agents.play agents.film file.export-step \
-         file.export-ifc4x3 view.solid view.wireframe view.edges view.hidden view.rendered view.shadows view.sun \
+         file.export-analysis file.export-ifc4x3 view.solid view.wireframe view.edges view.hidden view.rendered view.shadows view.sun \
          view.grid view.grid-lines view.grid-dims view.crop view.crop-region view.levels-3d \
          view.thin-lines view.gizmo view.3d view.views-3d view.flip-up view.left view.looks \
          view.right camera.fit camera.iso camera.top camera.front camera.right camera.perspective \

@@ -8,6 +8,7 @@
 
 pub mod diagrams;
 pub mod display;
+pub mod of_modelled;
 pub mod pick;
 pub mod solid;
 
