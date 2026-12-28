@@ -26,7 +26,7 @@ pub(crate) mod ext {
     pub(crate) use super::*;
     pub(crate) mod modeller {
         pub(crate) use crate::sketch::{SegmentExt, SketchOfExt};
-        pub(crate) use crate::{CircuitsExt, PressureExt, FallsExt, DormersExt, ExcavationExt, MassingExt, PaintExt, TiesExt, PhasesExt, MatchTypeExt, ModelCommandsExt, ConnectorsExt, FloorLoadsExt, GridNameExt, MeshEditExt, PointMoveExt, StretchExt, StairStudioExt, TraceExt, DrawingSetExt, BarAreasExt, DutchCoverExt, ModelKeyExt, ModellerExt, ModellerSnapExt, ModellerAddExt, ModellerShowExt, ModellerExt3, BrowserExt, DesignOptionsExt, Cursor3dExt, CurtainExt, CurtainPartsExt, DimRefsExt, LabelsExt, EditExt, ElementPropsExt, ElementRebarExt, ElementJoinExt, ElementRowsExt, ExchangeExt, ExplorerExt, GizmoExt, GrabExt, GridsExt, GripsExt, NumberingExt, JoinAlikeExt, JoinMarksExt, KeyActionsExt, LevelsExt, OpeningsExt, VoidsExt, PilePropsExt, ZonePropsExt, PlacementExt, PlacementExt2, PlacingExt, RebarExt, ReinforcementExt, SelectExt, ModellerServicesExt, ShapeHandlesExt, InSectionExt, RuleDimensionsExt, SketchExt, SketchCursorExt, SketchClicksExt, SketchFinishExt, SketchByKindExt, SlabHandlesExt, SnapsExt, SpacesExt, StructureExt, StructureExt2, TakeOverExt, SectionsExt, TempDimsExt, TopsExt, TopsExt2, TransformExt, TrimExt, TypedLengthExt, TypedMoveExt, TypeFollowExt, TypeSelectExt};
+        pub(crate) use crate::{CircuitsExt, PressureExt, FallsExt, DormersExt, ExcavationExt, MassingExt, PaintExt, TiesExt, PhasesExt, MatchTypeExt, ModelCommandsExt, ConnectorsExt, FloorLoadsExt, GridNameExt, MeshEditExt, PointMoveExt, StretchExt, StairStudioExt, TraceExt, DrawingSetExt, BarAreasExt, DutchCoverExt, ModelKeyExt, ModellerExt, ModellerSnapExt, ModellerAddExt, ModellerShowExt, ModellerExt3, BrowserExt, DesignOptionsExt, Cursor3dExt, CurtainExt, CurtainPartsExt, DimRefsExt, LabelsExt, EditExt, ElementPropsExt, ElementRebarExt, ElementJoinExt, JoinEdgeExt, ElementRowsExt, ExchangeExt, ExplorerExt, GizmoExt, GrabExt, GridsExt, GripsExt, NumberingExt, JoinAlikeExt, JoinMarksExt, KeyActionsExt, LevelsExt, OpeningsExt, VoidsExt, PilePropsExt, ZonePropsExt, PlacementExt, PlacementExt2, PlacingExt, RebarExt, ReinforcementExt, SelectExt, ModellerServicesExt, ShapeHandlesExt, InSectionExt, RuleDimensionsExt, SketchExt, SketchCursorExt, SketchClicksExt, SketchFinishExt, SketchByKindExt, SlabHandlesExt, SnapsExt, SpacesExt, StructureExt, StructureExt2, TakeOverExt, SectionsExt, TempDimsExt, TopsExt, TopsExt2, TransformExt, TrimExt, TypedLengthExt, TypedMoveExt, TypeFollowExt, TypeSelectExt};
         pub(crate) use crate::ModellerExt2;
     }
 }
@@ -84,7 +84,7 @@ pub mod dutch_stair;
 mod embedded;
 pub mod element_props;
 pub use dutch_cover::DutchCoverExt;
-pub use element_props::{ElementJoinExt, ElementPropsExt, ElementRebarExt, ElementRowsExt};
+pub use element_props::{ElementJoinExt, JoinEdgeExt, ElementPropsExt, ElementRebarExt, ElementRowsExt};
 pub mod phases;
 pub use phases::PhasesExt;
 pub mod circuits;

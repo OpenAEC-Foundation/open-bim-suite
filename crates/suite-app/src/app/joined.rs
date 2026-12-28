@@ -164,7 +164,13 @@ pub fn retyped(c: &ConnectionDef, planars: bool, kind: ConnectionKind, line: bim
     if c.kind == ConnectionKind::Cut || kind == ConnectionKind::Cut || planars != line.finish.is_some() {
         return None;
     }
-    let line = if planars { bim_core::LineJoin { finish: line.finish, bevel: line.bevel, gap: line.gap.or(c.line.gap), ..c.line } } else { c.line };
+    let line = if planars {
+        let mut made = bim_core::LineJoin { finish: line.finish, bevel: line.bevel, ..c.line };
+        made.set_gap(line.gap.or(c.line.gap));
+        made
+    } else {
+        c.line
+    };
     // a cap stays on the end it is on, which its type does not say; no other join becomes one
     let kind = match (kind, c.kind) {
         (ConnectionKind::Cap(cap), ConnectionKind::Cap(on)) => ConnectionKind::Cap(Cap { at_end: on.at_end, ..cap }),

@@ -1109,6 +1109,11 @@ impl Model {
                     if let Ok(rest) = crate::line_join::removals(self, c, element).and_then(|tools| take_out(&parts, &tools)) {
                         parts = rest;
                     }
+                } else if crate::line_join::has_piece(c) && crate::joins::both_walls(self, c) {
+                    // (walls make their corner in plan, and room for a post on it here)
+                    if let Ok(rest) = crate::line_join::piece(self, c, element.tile).and_then(|post| take_out(&parts, &[post])) {
+                        parts = rest;
+                    }
                 }
             }
         }
@@ -1617,31 +1622,36 @@ impl Model {
     /// thicker one first (of two equally thick, the one with the lower id), as where they cross.
     /// A wall and a slab: square, the slab running through (a floor runs over a wall, a roof over
     /// a wall's head). Two slabs: square, the thicker one running through (of two equally thick,
-    /// the one with the lower id). Refused when either is no wall or slab, or they do not meet.
+    /// the one with the lower id). A framed system (a timber frame wall, a floor of panels) and a wall
+    /// or a slab: square, the system stopping at it. Refused when either is none of these, or they do
+    /// not meet.
     pub fn line_join_default(&self, a: ElementId, b: ElementId) -> Result<ConnectionDef, Refusal> {
         let planar = |id: ElementId| match self.get(id).map(|e| &e.shape) {
-            Some(Shape::Planar(p @ PlanarDef { form: PlanarForm::Wall { .. }, .. })) => Ok((true, p.total_thickness())),
-            Some(Shape::Planar(p @ PlanarDef { form: PlanarForm::Slab { .. }, .. })) => Ok((false, p.total_thickness())),
+            Some(Shape::Planar(p @ PlanarDef { form: PlanarForm::Wall { .. }, .. })) => Ok((1, p.total_thickness())),
+            Some(Shape::Planar(p @ PlanarDef { form: PlanarForm::Slab { .. }, .. })) => Ok((0, p.total_thickness())),
+            Some(Shape::System(_)) => Ok((2, 0.0)),
             Some(_) => Err(Refusal::WallJoin),
             None => Err(Refusal::Missing),
         };
-        let ((wall_a, ta), (wall_b, tb)) = (planar(a)?, planar(b)?);
-        let a_first = match (wall_a, wall_b) {
-            (true, false) => false,
-            (false, true) => true,
+        let ((sort_a, ta), (sort_b, tb)) = (planar(a)?, planar(b)?);
+        if (sort_a, sort_b) == (2, 2) {
+            return Err(Refusal::WallJoin);
+        }
+        let a_first = match (sort_a, sort_b) {
+            _ if sort_a != sort_b => sort_a < sort_b,
             _ if (ta - tb).abs() > crate::LINEAR_TOLERANCE => ta > tb,
             _ => a < b,
         };
         let (primary, secondary) = if a_first { (a, b) } else { (b, a) };
-        let kind = if wall_a && wall_b { ConnectionKind::Mitre } else { ConnectionKind::Butt };
+        let kind = if (sort_a, sort_b) == (1, 1) { ConnectionKind::Mitre } else { ConnectionKind::Butt };
         let c = ConnectionDef::new(kind, primary, secondary);
         self.check_connection(&c)?;
         Ok(c)
     }
 
     /// The line join of the walls and slabs `ids`: of two as [`Model::line_join_default`] says; of
-    /// more with a slab among them one square join, the slabs before the walls and of each the
-    /// thicker first (of equally thick, the lower id); of walls alone a mitre to their centre.
+    /// more with a slab among them one square join, the slabs before the walls and these before the
+    /// framed systems, of each the thicker first (of equally thick, the lower id); of walls alone a mitre to their centre.
     pub fn line_join_of(&self, ids: &[ElementId]) -> Result<ConnectionDef, Refusal> {
         if let [a, b] = ids {
             return self.line_join_default(*a, *b);
@@ -1649,11 +1659,12 @@ impl Model {
         let mut order = Vec::with_capacity(ids.len());
         for id in ids {
             match &self.get(*id).ok_or(Refusal::Missing)?.shape {
-                Shape::Planar(p) if !matches!(p.form, PlanarForm::Stair { .. }) => order.push((matches!(p.form, PlanarForm::Wall { .. }), p.total_thickness(), *id)),
+                Shape::Planar(p) if !matches!(p.form, PlanarForm::Stair { .. }) => order.push((u8::from(matches!(p.form, PlanarForm::Wall { .. })), p.total_thickness(), *id)),
+                Shape::System(_) => order.push((2, 0.0, *id)),
                 _ => return Err(Refusal::WallJoin),
             }
         }
-        let walls = order.iter().all(|o| o.0);
+        let walls = order.iter().all(|o| o.0 == 1);
         order.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.total_cmp(&a.1)).then(a.2.cmp(&b.2)));
         let members: Vec<ElementId> = order.iter().map(|o| o.2).collect();
         let c = ConnectionDef::of(if walls { ConnectionKind::Mitre } else { ConnectionKind::Butt }, &members).ok_or(Refusal::TwoMembers)?;
@@ -1795,7 +1806,8 @@ impl Model {
         // two walls: the connection says how their joint is made (see `crate::joins`)
         if crate::joins::both_walls(self, c) {
             crate::joins::connection(self, c)?;
-            return Ok((Vec::new(), JoinResult { parts: crate::joins::filling(self, c), ..JoinResult::default() }));
+            let parts = crate::joins::filling(self, c).into_iter().chain(crate::line_join::piece_part(self, c)).collect();
+            return Ok((Vec::new(), JoinResult { parts, ..JoinResult::default() }));
         }
         // a wall and a slab, or two slabs: their evaluation takes the join (see `crate::line_join`)
         if crate::line_join::applies(self, c) {
@@ -1990,12 +2002,17 @@ fn joined_parts(p: &crate::element::PlanarDef, rings: &[Vec<DVec2>], join: &crat
         Ok(solid)
     };
     let mut parts = Vec::new();
-    for (material, solid) in profiled_parts(p, rings, join.extend)? {
-        match cut(solid) {
-            Ok(solid) => parts.push((material, solid)),
-            Err(Refusal::Empty) => {}
+    for (k, (material, solid)) in profiled_parts(p, rings, join.extend)?.into_iter().enumerate() {
+        let mut solid = match cut(solid) {
+            Ok(solid) => solid,
+            Err(Refusal::Empty) => continue,
             Err(refused) => return Err(refused),
+        };
+        // what of it goes on into the wall it stops at
+        for (_, tongue) in join.tongues.iter().filter(|(layer, _)| *layer == k) {
+            solid = boolean(&solid, &tongue.solid()?, BooleanOp::Union)?;
         }
+        parts.push((material, solid));
     }
     if parts.is_empty() { Err(Refusal::Empty) } else { Ok(parts) }
 }

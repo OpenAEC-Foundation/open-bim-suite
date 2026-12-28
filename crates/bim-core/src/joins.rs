@@ -27,6 +27,9 @@
 //! - **A gap.** The connection may keep the walls apart ([`crate::LineJoin::gap`]), as prefab
 //!   elements are: the one that stops, stops that far short; two that are mitred or in line each
 //!   give half. What is between them is filled by a body of the connection ([`filling`]).
+//! - **Let into the other.** The wall that stops may go on into the one that runs through, by a depth
+//!   ([`crate::LineJoin::rebate`]) or with its core up to the other's ([`crate::LineJoin::core`]): that
+//!   part of it ([`tongues`]) is added to it and taken out of the other.
 //! - **A sharp corner.** A corner whose mitre would reach farther than eight wall thicknesses
 //!   (`REACH`) from the joint is bevelled: the mitre is cut off square at the bevel distance
 //!   from the joint. A butt connection between the two walls finishes it (and any other
@@ -150,6 +153,13 @@ pub(crate) struct Slot {
 }
 
 impl Slot {
+    /// It, reaching a metre past the base and the top of `me` where it ends there.
+    fn reaching(self, me: &Wall) -> Self {
+        let base = if self.base <= me.base + LINEAR_TOLERANCE { me.base - 1.0 } else { self.base };
+        let top = if self.top >= me.top - LINEAR_TOLERANCE { me.top + 1.0 } else { self.top };
+        Slot { base, top, ..self }
+    }
+
     pub fn solid(&self) -> Result<Solid, Refusal> {
         let outline = Profile::new(self.footprint.to_vec(), Vec::new())?;
         let axes = Axes::new(DVec3::new(0.0, 0.0, self.base), DVec3::X, DVec3::Z)?;
@@ -212,6 +222,8 @@ pub(crate) struct WallJoin {
     pub bands: Vec<Band>,
     pub slots: Vec<Slot>,
     pub joints: Vec<WallJoint>,
+    /// What of it goes on into the walls it stops at: which of its solid layers, and its room.
+    pub tongues: Vec<(usize, Slot)>,
     /// What a gap leaves on this wall's side of its joints.
     pub gaps: Vec<Gap>,
 }
@@ -261,7 +273,7 @@ pub(crate) fn grout(solids: Vec<Solid>) -> Vec<PartSolid> {
 impl WallJoin {
     /// Whether it changes the wall's body at all.
     pub fn cuts(&self) -> bool {
-        !self.bands.is_empty() || !self.slots.is_empty()
+        !self.bands.is_empty() || !self.slots.is_empty() || !self.tongues.is_empty()
     }
 }
 
@@ -337,6 +349,25 @@ pub(crate) fn connection(model: &Model, c: &ConnectionDef) -> Result<(), Refusal
             return Err(Refusal::NotTouching);
         }
     }
+    if c.kind == ConnectionKind::Apart {
+        return Ok(());
+    }
+    if c.line.enters() && c.finish() == EdgeFinish::Square {
+        let [Some(first), Some(second)] = [c.primary, c.secondary].map(|id| model.get(id).and_then(|e| if let Shape::Planar(p) = &e.shape { Some(p) } else { None })) else { return Err(Refusal::Missing) };
+        if !c.others.is_empty() {
+            return Err(Refusal::TwoMembers);
+        }
+        if let Some([a, b]) = c.line.core {
+            crate::line_join::layer_at(first, a)?;
+            crate::line_join::layer_at(second, b)?;
+        }
+        if c.line.rebate.is_some_and(|d| d >= first.total_thickness() - LINEAR_TOLERANCE) {
+            return Err(Refusal::TooDeep);
+        }
+    }
+    if crate::line_join::has_piece(c) {
+        crate::line_join::piece(model, c, TileKey::default())?;
+    }
     Ok(())
 }
 
@@ -406,6 +437,56 @@ fn slot(me: &Wall, o: &Wall, gap: f64) -> Option<Slot> {
     Some(Slot { base, top, footprint: [a - l, b - l, b + l, a + l] })
 }
 
+/// The solid layers of wall `w`: from where to where each lies to the left of its axis.
+fn layers(model: &Model, w: &Wall) -> Vec<(u8, f64, f64)> {
+    let Some(Shape::Planar(p)) = model.get(w.id).map(|e| &e.shape) else { return Vec::new() };
+    let count = p.build_up.as_ref().map_or(1, |b| b.layers.len());
+    (0..count).filter_map(|k| u8::try_from(k).ok()).filter_map(|k| crate::line_join::layer_at(p, k).ok().map(|(a, b)| (k, a - w.half, b - w.half))).collect()
+}
+
+/// How deep the wall that stops at `through` on its side `side` (1 its left) goes into it, as
+/// connection `c` says.
+fn depth_into(model: &Model, c: &ConnectionDef, through: &Wall, side: f64) -> Option<f64> {
+    match c.line.core {
+        None => c.line.rebate,
+        Some([core, _]) => {
+            let (_, right, left) = layers(model, through).into_iter().find(|l| l.0 == core)?;
+            Some(if side > 0.0 { through.half - left } else { through.half + right })
+        }
+    }
+    .filter(|d| *d > LINEAR_TOLERANCE)
+}
+
+/// What of `stops` goes on into `through` past the face it stops at: which of its solid layers, and
+/// the room each takes there. Nothing where their connection does not let it in.
+fn tongues(model: &Model, through: &Wall, stops: &Wall) -> Vec<(usize, Slot)> {
+    let Some(c) = connection_between(model, through.id, stops.id) else { return Vec::new() };
+    if !c.line.enters() || c.finish() != EdgeFinish::Square || c.primary != through.id || c.kind == ConnectionKind::Apart || !c.others.is_empty() || crosses(through, stops) || !shares(stops, through.base, through.top) {
+        return Vec::new();
+    }
+    // the end of it that lies at the other, and the side it comes from
+    let off = |end: bool| crate::predicates::to_segment(stops.at(end), through.start, through.end);
+    let at_end = off(true) < off(false);
+    if off(at_end) > through.half + JOIN_TOLERANCE {
+        return Vec::new();
+    }
+    let side = if (stops.at(!at_end) - through.start).dot(through.left()) > 0.0 { 1.0 } else { -1.0 };
+    let Some(deep) = depth_into(model, c, through, side) else { return Vec::new() };
+    let face = |half: f64| Wall { half, ..*through }.face(side);
+    let (outer, inner) = (face(through.half), face(through.half - deep));
+    let (base, top) = (through.base.max(stops.base), through.top.min(stops.top));
+    layers(model, stops)
+        .into_iter()
+        .enumerate()
+        .filter(|(_, (k, ..))| c.line.core.is_none_or(|core| core[1] == *k))
+        .filter_map(|(place, (_, right, left))| {
+            let line = |by: f64| (stops.start + stops.left() * by, stops.dir());
+            let footprint = [crossing(line(right), outer)?, crossing(line(right), inner)?, crossing(line(left), inner)?, crossing(line(left), outer)?];
+            Some((place, Slot { base, top, footprint }))
+        })
+        .collect()
+}
+
 /// The joints of wall `element` with the other walls of `model`, in its tile's frame; `None` when
 /// it meets none (it is made as it is).
 pub(crate) fn wall_join(model: &Model, element: &Element) -> Option<WallJoin> {
@@ -427,7 +508,9 @@ pub(crate) fn wall_join(model: &Model, element: &Element) -> Option<WallJoin> {
     }
     let gap_of = |o: ElementId| connection_between(model, me.id, o).and_then(|c| c.line.gap).unwrap_or(0.0);
     // the walls that cross it and run through: each takes a slot out of it
-    let slots: Vec<Slot> = others.iter().filter(|o| crosses(&me, o) && runs_through(model, o, &me)).filter_map(|o| slot(&me, o, gap_of(o.id))).collect();
+    let mut slots: Vec<Slot> = others.iter().filter(|o| crosses(&me, o) && runs_through(model, o, &me)).filter_map(|o| slot(&me, o, gap_of(o.id))).collect();
+    // and the walls that stop at it and go on into it
+    slots.extend(others.iter().flat_map(|o| tongues(model, &me, o)).map(|(_, t)| t.reaching(&me)));
     let mut gaps: Vec<Gap> = Vec::new();
     for o in others.iter().filter(|o| gap_of(o.id) > 0.0 && crosses(&me, o) && runs_through(model, o, &me)) {
         for side in [1.0, -1.0] {
@@ -486,9 +569,14 @@ pub(crate) fn wall_join(model: &Model, element: &Element) -> Option<WallJoin> {
         let finish = if runs_through(model, &me, o) { WallFinish::RunsThrough } else { WallFinish::Cut };
         joints.push(WallJoint { other: o.id, at: WallJointAt::Crossing, finish, base: o.base.max(me.base), top: o.top.min(me.top) });
     }
+    let tongues: Vec<(usize, Slot)> = others
+        .iter()
+        .filter(|o| joints.iter().any(|j| j.other == o.id && j.finish == WallFinish::Stops))
+        .flat_map(|o| tongues(model, o, &me))
+        .collect();
     let joined = [0, 1].map(|k| cut.iter().any(|c| c.2[k].as_ref().is_some_and(|c| c.chain.is_some())));
     if !joined.contains(&true) {
-        return (!joints.is_empty()).then_some(WallJoin { extend: [0.0; 2], bands: Vec::new(), slots, joints, gaps });
+        return (!joints.is_empty()).then_some(WallJoin { extend: [0.0; 2], bands: Vec::new(), slots, joints, tongues, gaps });
     }
     let (d, l) = (me.dir(), me.left() * me.half);
     // an end without a joint in a band is square at the wall's own end there; one without a joint
@@ -518,7 +606,7 @@ pub(crate) fn wall_join(model: &Model, element: &Element) -> Option<WallJoin> {
             _ => bands.push(Band { base, top, footprint }),
         }
     }
-    Some(WallJoin { extend, bands, slots, joints, gaps })
+    Some(WallJoin { extend, bands, slots, joints, tongues, gaps })
 }
 
 /// The footprint of `me` between the corners of its `start` and those of its `end`, each from its
@@ -1763,5 +1851,50 @@ mod tests {
         let text = serde_json::to_string(&three).unwrap();
         assert_eq!(text, r#"{"kind":"mitre","primary":1,"secondary":2,"others":[3]}"#);
         assert_eq!(serde_json::from_str::<ConnectionDef>(&text).unwrap(), three);
+    }
+
+    #[test]
+    fn a_wall_that_stops_goes_into_the_other_by_a_depth_or_core_to_core() {
+        use crate::{ConnectionDef, ConnectionKind, LineJoin, Refusal};
+        let layered = |shape: Shape, layers: &[f64]| {
+            let Shape::Planar(mut p) = shape else { unreachable!() };
+            p.build_up = Some(BuildUpDef { id: "b".into(), layers: layers.iter().map(|t| LayerDef { material: "m".into(), thickness: *t, cavity: false }).collect() });
+            Shape::Planar(p)
+        };
+        // a wall along x, and one from its middle to the left of it, whose body begins at y = 0.1
+        let made = |line: LineJoin| {
+            let mut m = Model::new(TileGrid::default());
+            let a = add(&mut m, layered(wall((0.0, 0.0), (5.0, 0.0), 0.2), &[0.03, 0.12, 0.05]));
+            let b = add(&mut m, layered(wall((2.0, 0.0), (2.0, 4.0), 0.2), &[0.05, 0.15]));
+            let grid = m.grid;
+            let c = ConnectionDef { line, ..ConnectionDef::new(ConnectionKind::Butt, a, b) };
+            m.add(Element::in_project(&grid, "j", None, Shape::Connection(c))).map(|_| [volume(&m, a), volume(&m, b)])
+        };
+        let near = |got: [f64; 2], want: [f64; 2]| assert!(close(got[0], want[0]) && close(got[1], want[1]), "{got:?} {want:?}");
+        near(made(LineJoin::default()).unwrap(), [3.0, 3.9 * 0.6]);
+        // 50 mm deep over its whole thickness: 0.05 x 0.2 x 3
+        near(made(LineJoin { rebate: Some(0.05), ..LineJoin::default() }).unwrap(), [3.0 - 0.03, 3.9 * 0.6 + 0.03]);
+        // its second layer (0.15) through the other's last one (0.05) to its core
+        let through = 0.05 * 0.15 * 3.0;
+        near(made(LineJoin { core: Some([1, 1]), ..LineJoin::default() }).unwrap(), [3.0 - through, 3.9 * 0.6 + through]);
+        assert_eq!(made(LineJoin { rebate: Some(0.2), ..LineJoin::default() }), Err(Refusal::TooDeep));
+        assert_eq!(made(LineJoin { core: Some([5, 0]), ..LineJoin::default() }), Err(Refusal::NoLayers));
+        assert_eq!(made(LineJoin { rebate: Some(0.05), gap: Some(0.01), ..LineJoin::default() }), Err(Refusal::GapAndRebate));
+    }
+
+    #[test]
+    fn a_post_in_the_corner_of_two_walls_takes_its_room_from_both() {
+        use crate::{ConnectionDef, ConnectionKind, EdgePiece, ProfileDef};
+        let mut m = Model::new(TileGrid::default());
+        let a = add(&mut m, wall((0.0, 0.0), (5.0, 0.0), 0.2));
+        let b = add(&mut m, wall((5.0, 0.0), (5.0, 4.0), 0.2));
+        let before = volume(&m, a) + volume(&m, b);
+        let grid = m.grid;
+        let edge = Some(EdgePiece { profile: ProfileDef::Rectangle { width: 0.1, height: 0.1 }, material: Some("softwood".into()) });
+        let j = m.add(Element::in_project(&grid, "j", None, Shape::Connection(ConnectionDef { edge, ..ConnectionDef::new(ConnectionKind::Mitre, a, b) }))).unwrap();
+        let post = m.evaluate(j).unwrap();
+        assert_eq!((post.len(), post[0].class, post[0].material.as_deref()), (1, "IfcMember", Some("softwood")));
+        assert!(close(volume(&m, j), 0.1 * 0.1 * 3.0), "{}", volume(&m, j));
+        assert!(close(volume(&m, a) + volume(&m, b) + volume(&m, j), before), "{} {before}", volume(&m, a) + volume(&m, b));
     }
 }

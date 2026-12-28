@@ -974,6 +974,10 @@ pub enum Message {
     JoinFinish(bim_core::EdgeFinish),
     /// Give the selected join of walls a gap of this width, or none.
     JoinGap(Option<f64>),
+    /// How the one that stops goes into the other, in the selected join of planar elements.
+    JoinInto(crate::app::kinds::modeller::element_props::JoinInto),
+    /// Give the selected join of planar elements a profile along its edge, or take it away.
+    JoinEdge(bool),
     /// Whether the end that stops at a gap is square to its own wall.
     JoinSquareEnd(bool),
     /// Whether the gap of the selected join is filled.
