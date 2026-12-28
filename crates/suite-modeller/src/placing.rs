@@ -215,11 +215,10 @@ pub impl App {
                     }
                 }
             }
-            let mut line: Vec<glam::Vec3> = path.points.iter().map(|p| p.as_vec3()).collect();
-            if !line.is_empty() {
-                line.push(cursor.as_vec3());
-                faces.push(vec![line]);
-            }
+            // the path so far and on to the cursor, a stretch at a time (a ring of them would
+            // be drawn as a face)
+            let line: Vec<glam::Vec3> = path.points.iter().chain(std::iter::once(&cursor)).map(|p| p.as_vec3()).collect();
+            faces.extend(line.windows(2).map(|w| vec![w.to_vec()]));
             return Some(PlacingOverlay { faces, points: path.points.iter().map(|p| p.as_vec3()).collect(), cursor: cursor.as_vec3(), view_proj: self.camera.view_proj(self.aspect()) * self.model_matrix(), ink, mark: self.snap_mark(), readout: None });
         }
         // the ramp being drawn: its outline from where it starts to the cursor

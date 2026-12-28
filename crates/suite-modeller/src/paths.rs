@@ -30,6 +30,8 @@ pub const SWEEP_SIZE: [f64; 2] = [0.03, 0.08];
 pub const REVEAL_SIZE: [f64; 2] = [0.015, 0.02];
 /// How near the axis of a wall a click still means that wall, beyond half its thickness (metres).
 const NEAR_WALL: f64 = 0.5;
+/// A ramp this long for every metre it rises is as steep as one to walk or wheel up may be.
+const GENTLEST: f64 = 12.0;
 /// Two clicks this near are one point (metres).
 const SAME: f64 = 0.05;
 /// A stretch that leaves less than this between its landings is all landing (metres).
@@ -386,7 +388,9 @@ pub impl App {
                 let (_, storey, _) = self.work_plane();
                 let rise = if storey > 1e-6 { storey } else { RAMP_RISE };
                 let said = l.text("Hellingbaan met bordessen: klik het volgende knikpunt · Enter of klik het laatste punt nog eens: maken", "Ramp with landings: click the next turn · Enter or click the last point again: make it");
-                if run > SAME { format!("{said} · {rise:.2} m · 1:{:.1} ({:.1}%)", run / rise, 100.0 * rise / run) } else { said.to_string() }
+                // (steeper than 1 : 12 is no ramp to walk or wheel up: it says so)
+                let steep = if run / rise < GENTLEST { format!(" · {}", l.text("steiler dan 1:12", "steeper than 1:12")) } else { String::new() };
+                if run > SAME { format!("{said} · {rise:.2} m · 1:{:.1} ({:.1}%){steep}", run / rise, 100.0 * rise / run) } else { said.to_string() }
             }
             (PathKind::Sweep, _) => l.text("Wandprofiel: klik op de zijde van een wand · Esc: stoppen", "Wall sweep: click on the side of a wall · Esc: stop").to_string(),
             (PathKind::Reveal, _) => l.text("Wandgroef: klik op de zijde van een wand · Esc: stoppen", "Wall reveal: click on the side of a wall · Esc: stop").to_string(),

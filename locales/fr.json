@@ -4253,6 +4253,7 @@
     "Ramp with landings: click its lower end · Esc: stop": "Rampe avec paliers : cliquez son extrémité basse · Échap : arrêter",
     "Ramp with landings: click the next turn · Enter or click the last point again: make it": "Rampe avec paliers : cliquez le coude suivant · Entrée ou recliquez le dernier point : créer",
     "Wall sweep: click on the side of a wall · Esc: stop": "Profil de mur : cliquez sur le côté d'un mur · Échap : arrêter",
-    "Wall reveal: click on the side of a wall · Esc: stop": "Rainure de mur : cliquez sur le côté d'un mur · Échap : arrêter"
+    "Wall reveal: click on the side of a wall · Esc: stop": "Rainure de mur : cliquez sur le côté d'un mur · Échap : arrêter",
+    "steeper than 1:12": "plus raide que 1:12"
   }
 }

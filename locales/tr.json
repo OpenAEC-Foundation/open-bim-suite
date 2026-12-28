@@ -4253,6 +4253,7 @@
     "Ramp with landings: click its lower end · Esc: stop": "Sahanlıklı rampa: alt ucuna tıklayın · Esc: dur",
     "Ramp with landings: click the next turn · Enter or click the last point again: make it": "Sahanlıklı rampa: sonraki dönüşe tıklayın · Enter veya son noktaya yeniden tıklayın: oluştur",
     "Wall sweep: click on the side of a wall · Esc: stop": "Duvar profili: bir duvarın yanına tıklayın · Esc: dur",
-    "Wall reveal: click on the side of a wall · Esc: stop": "Duvar oluğu: bir duvarın yanına tıklayın · Esc: dur"
+    "Wall reveal: click on the side of a wall · Esc: stop": "Duvar oluğu: bir duvarın yanına tıklayın · Esc: dur",
+    "steeper than 1:12": "1:12'den daha dik"
   }
 }
