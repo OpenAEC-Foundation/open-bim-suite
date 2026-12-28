@@ -59,6 +59,18 @@ pub(in crate::app) fn draw_fills(pen: &mut dyn Pen, cut: &Cut, crop: Option<([f6
         let (behind, line) = if fill.faint { (halftone(behind), halftone(line)) } else { (behind, line) };
         let face: Vec<Vec<Point>> = fill.cropped(crop).iter().filter_map(|outline| outline.iter().map(|q| to(*q)).collect()).collect();
         pen.area(&face, rgb(behind));
+        // what of its hatch is filled: the shapes of one colour at once
+        let mut spots: Vec<([u8; 3], Vec<Vec<Point>>)> = Vec::new();
+        for (color, shape) in fill.spots_within(crop) {
+            let shape = shape.iter().filter_map(|outline| outline.iter().map(|q| to(*q)).collect::<Option<Vec<_>>>());
+            match spots.iter_mut().find(|s| s.0 == color) {
+                Some(of) => of.1.extend(shape),
+                None => spots.push((color, shape.collect())),
+            }
+        }
+        for (color, shapes) in spots {
+            pen.area(&shapes, rgb(if fill.faint { halftone(color) } else { color }));
+        }
         if !fill.rows.is_empty() {
             pen.lines(&mut fill.lines(fill.spacing() * per_metre, LEAST).filter_map(on), Line::plain(rgb(line), 0.6f32.max(HATCH_MM * px_per_mm)));
         }

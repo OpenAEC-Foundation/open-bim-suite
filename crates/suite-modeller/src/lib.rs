@@ -348,15 +348,21 @@ pub impl App {
     fn new_model(&mut self, level: &str) {
         // the types and the drawing standard of the project that was open are that project's; what
         // was made in the library before there was a project is what this one starts with
-        if self.modeller.shown.is_some() {
+        let fresh = self.modeller.shown.is_some();
+        if fresh {
             self.library = bim_library::Library::starter();
             self.standard = bim_library::drawing::Standard::netherlands();
         }
         let empty = Arc::new(Model::new(PathBuf::from("model.ifcx"), "IFCX", Vec::new()));
         self.set_model(empty.clone());
         self.modeller = Modeller { shown: Some(empty.id), ..self.modeller.anew() };
-        // the style kept on this machine, not that of the project that was open
-        self.house = crate::app::kinds::library::house::first_style(self.house_styles.clone());
+        // the style kept on this machine, not that of the project that was open; its pens and
+        // hatches too, unless they were set here before there was a project
+        let first = crate::app::kinds::library::house::first_style(self.house_styles.clone());
+        match fresh {
+            true => self.take_house(first),
+            false => self.house = first.apart().0,
+        }
         // the first level, with its floor plan to draw in, as every level added later gets one
         if let Ok(index) = self.document.add_level(level, 0.0) {
             if let Some(path) = self.document.levels().get(index).map(|l| l.path.clone()) {

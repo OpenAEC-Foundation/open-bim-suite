@@ -8,7 +8,8 @@
 //!
 //! The editor also chooses the hatch standard the project hatches by, adds one as a copy of the
 //! chosen one, and sets the material's hatch under it: of a cut, of a face seen, the scale it is
-//! drawn from and what a smaller drawing shows (`bim_library::standard`).
+//! drawn from and what a smaller drawing shows (`bim_library::standard`). In place of a hatch of
+//! the catalogue it can have lines of its own: their colours, angle and spacing are typed.
 //!
 //! A material that a type of any kind is made of is not removed. A material of another library
 //! is edited as a copy in the project, under the key it had.
@@ -22,7 +23,8 @@ use crate::app::{App, Message, FONT_BOLD};
 use crate::theme::Palette;
 use bim_library::items::apart;
 use bim_library::link::LinkKind;
-use bim_library::{Below, DrawingStandard, HatchKind, HatchStandard, Lang, Library, LibraryError, Material, Names};
+use bim_library::{Below, HatchKind, HatchPattern, HatchStandard, Lang, Library, LibraryError, Material, Names};
+use bim_library::class::State;
 use iced::widget::text::Wrapping;
 use openaec_ui::design::a11y::menu::pick_list;
 use iced::widget::{button, column, container, row, slider, text, text_input, Column, Space};
@@ -162,6 +164,8 @@ impl std::fmt::Display for UnitChoice {
 
 pub use crate::app::kinds::library::materials::MaterialMessage;
 
+pub use crate::app::kinds::library::materials::{HatchSide, LineField};
+
 use crate::app::kinds::library::prices::PriceMessage;
 
 pub use crate::app::kinds::library::materials::MaterialView;
@@ -267,9 +271,56 @@ fn own_standard() -> Names {
     Names::new("Eigen standaard", "Own standard", "Eigener Standard", "Norme propre")
 }
 
-/// Whether a standard is one a library starts with: those keep their names.
+/// Whether a standard is one the suite brings: those keep their names.
 fn given(standard: &HatchStandard) -> bool {
-    bim_library::standard::starter().iter().any(|s| s.key == standard.key)
+    bim_library::standard::starter().iter().chain(&bim_library::standard::offered()).any(|s| s.key == standard.key)
+}
+
+/// The lines a material's own hatch starts with: what `standard` draws it with by its kind, or
+/// lines at 45° where that has none.
+fn first_lines(standard: &HatchStandard, m: &Material) -> HatchPattern {
+    let by_kind = standard.pattern(m).unwrap_or_else(|| m.hatch.pattern(standard.drawing.unwrap_or_default()));
+    let lines = HatchPattern { zigzag: false, ..by_kind };
+    if lines.spacing > 0.0 {
+        return lines;
+    }
+    // (a line in the colour behind it would not be seen)
+    HatchPattern { angle: 45.0, spacing: 0.05, line: if lines.line == lines.fill { [0; 3] } else { lines.line }, ..lines }
+}
+
+/// The own lines of one side of a material's hatch.
+fn lines_of(own: &mut bim_library::MaterialHatch, side: HatchSide) -> &mut Option<HatchPattern> {
+    match side {
+        HatchSide::Cut => &mut own.lines,
+        HatchSide::Face => &mut own.face_lines,
+    }
+}
+
+/// `field` of `lines` as it is typed: colours as hexadecimal digits, sizes in millimetres.
+fn line_text(lines: &HatchPattern, field: LineField) -> String {
+    let mm = |v: f64| ((v * 1e4).round() / 10.0).to_string();
+    match field {
+        LineField::Fill => hex(lines.fill),
+        LineField::Colour => hex(lines.line),
+        LineField::Angle => ((lines.angle * 100.0).round() / 100.0).to_string(),
+        LineField::Spacing => mm(lines.spacing),
+        LineField::Pair if lines.pair == 0.0 => String::new(),
+        LineField::Pair => mm(lines.pair),
+    }
+}
+
+/// `lines` with `field` as typed; none when it is no value.
+fn line_typed(mut lines: HatchPattern, field: LineField, typed: &str) -> Option<HatchPattern> {
+    let number = || crate::document::typed_number(typed.trim());
+    match field {
+        LineField::Fill => lines.fill = colour_of(typed)?,
+        LineField::Colour => lines.line = colour_of(typed)?,
+        LineField::Angle => lines.angle = number()?,
+        LineField::Spacing => lines.spacing = number().filter(|v| *v > 0.0)? / 1000.0,
+        LineField::Pair if typed.trim().is_empty() => lines.pair = 0.0,
+        LineField::Pair => lines.pair = number()? / 1000.0,
+    }
+    Some(lines)
 }
 
 /// Changes the hatch of material `key` under the chosen standard of `library`: what it has
@@ -296,10 +347,11 @@ fn labelled<'a>(p: Palette, label: &'static str, control: Element<'a, MaterialMe
     row![text(label).size(12).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph).width(Length::FillPortion(2)), container(control).width(Length::FillPortion(3))].spacing(8).align_y(Center).into()
 }
 
-/// A hatch of the catalogue to pick for a material, or none.
-#[derive(Debug, Clone, PartialEq)]
+/// A hatch of the catalogue to pick for a material, or none, or lines of its own.
+#[derive(Debug, Clone, PartialEq, Default)]
 struct SignChoice {
     key: Option<String>,
+    own: bool,
     label: String,
 }
 
@@ -467,7 +519,7 @@ pub impl App {
             }
             MaterialMessage::Standard(key) => {
                 changed = self.library.hatch_standard().is_some_and(|s| s.key != key) && self.library.choose_hatch_standard(&key);
-                (self.material_view.from, self.material_view.standard) = (None, None);
+                (self.material_view.from, self.material_view.standard, self.material_view.lines) = (None, None, None);
             }
             MaterialMessage::AddStandard => {
                 if self.library.hatch_standards.is_empty() {
@@ -492,12 +544,41 @@ pub impl App {
             }
             MaterialMessage::Cut(cut) => {
                 if let Some(key) = &picked {
-                    changed = rehatch(&mut self.library, key, |own| own.cut = cut);
+                    changed = rehatch(&mut self.library, key, |own| (own.cut, own.lines) = (cut, None));
                 }
+                self.material_view.lines = None;
             }
             MaterialMessage::Face(face) => {
                 if let Some(key) = &picked {
-                    changed = rehatch(&mut self.library, key, |own| own.face = face);
+                    changed = rehatch(&mut self.library, key, |own| (own.face, own.face_lines) = (face, None));
+                }
+                self.material_view.lines = None;
+            }
+            MaterialMessage::OwnLines(side) => {
+                let first = picked.as_deref().and_then(|key| Some(first_lines(self.library.hatch_standard()?, self.library.material(key)?)));
+                if let (Some(key), Some(first)) = (&picked, first) {
+                    changed = rehatch(&mut self.library, key, |own| {
+                        lines_of(own, side).get_or_insert(first);
+                    });
+                }
+                self.material_view.lines = None;
+            }
+            MaterialMessage::Lines(side, field, typed) => {
+                if let Some(key) = &picked {
+                    changed = rehatch(&mut self.library, key, |own| {
+                        let lines = lines_of(own, side);
+                        *lines = lines.map(|now| line_typed(now, field, &typed).unwrap_or(now));
+                    });
+                }
+                self.material_view.lines = Some((side, field, typed));
+            }
+            MaterialMessage::Crossed(side, crossed) => {
+                if let Some(key) = &picked {
+                    changed = rehatch(&mut self.library, key, |own| {
+                        if let Some(lines) = lines_of(own, side) {
+                            lines.crossed = crossed;
+                        }
+                    });
                 }
             }
             MaterialMessage::From(typed) => {
@@ -514,7 +595,7 @@ pub impl App {
             MaterialMessage::Usual => {
                 if let (Some(key), Some(standard)) = (&picked, self.library.hatch_standard().map(|s| s.key.clone())) {
                     changed = self.library.material(key).is_some_and(|m| m.hatches.contains_key(&standard)) && self.library.set_material_hatch(key, &standard, None).is_ok();
-                    self.material_view.from = None;
+                    (self.material_view.from, self.material_view.lines) = (None, None);
                 }
             }
             MaterialMessage::Copy(shelf, key) => {
@@ -529,14 +610,49 @@ pub impl App {
             self.material_view.in_use = None;
             // what the model shows of its materials (their colours, the names of its types) is
             // made again
-            if show && self.modeller.shown.is_some() && self.modeller.model.iter().next().is_some() {
-                self.show_modelled();
+            if show {
+                self.show_hatches();
             }
         }
         if self.material_view.picked.is_some() {
             self.edit_only(Editor::Material);
         }
         Task::none()
+    }
+
+    /// Makes what is drawn of the materials again: the modelled elements with their parts, else
+    /// the cuts of the views, which hatch what is no material of the library by its kind.
+    fn show_hatches(&mut self) {
+        if self.modeller.shown.is_some() && self.modeller.model.iter().next().is_some() {
+            self.show_modelled();
+        } else {
+            self.cuts.clear();
+            self.cut_epoch += 1;
+        }
+    }
+
+    /// The fields of a hatch of its own lines: a look at it, and its colours, angle and spacing.
+    fn line_fields(&self, p: Palette, l: Language, side: HatchSide, lines: HatchPattern) -> Element<'_, MaterialMessage> {
+        let mut fields = Column::new().spacing(6).push(crate::hatch_look(lines, p, 56.0));
+        let of = [
+            (LineField::Fill, l.text("Kleur achter de lijnen", "Colour behind the lines")),
+            (LineField::Colour, l.text("Lijnkleur", "Line colour")),
+            (LineField::Angle, l.text("Hoek (°)", "Angle (°)")),
+            (LineField::Spacing, l.text("Tussenafstand (mm)", "Spacing (mm)")),
+            (LineField::Pair, l.text("Dubbele lijn op (mm)", "Double line at (mm)")),
+        ];
+        for (field, label) in of.into_iter().filter(|(field, _)| side == HatchSide::Cut || *field != LineField::Fill) {
+            let typed = match &self.material_view.lines {
+                Some((s, f, typed)) if (*s, *f) == (side, field) => typed.clone(),
+                _ => line_text(&lines, field),
+            };
+            let input = text_input("", &typed).on_input(move |typed| MaterialMessage::Lines(side, field, typed)).size(12).padding([2, 6]);
+            fields = fields.push(labelled(p, label, a11y::named(input, Aria::TextField, label)));
+        }
+        let crossed = l.text("Gekruist", "Crossed");
+        let on = lines.crossed;
+        let cross = button(text(crossed).size(12).color(if on { p.text } else { p.text_secondary })).padding([3, 8]).style(move |_, s| if on { p.ribbon_button(true, s) } else { p.row_button(s) }).on_press(MaterialMessage::Crossed(side, !on));
+        fields.push(row![a11y::named(cross, Aria::Button, crossed), Space::new().width(Fill)]).into()
     }
 
     /// A material of the project in its editor, on the project's page (from the page or a search).
@@ -589,7 +705,7 @@ pub impl App {
             let on = m.hatch == kind;
             let name = general.material(hatch_material(kind)).map_or("", |named| named.name(lang));
             // (three to a row of the pane; a long name stays inside its tile)
-            let tile = column![crate::hatch_tile(kind.pattern(DrawingStandard::Nen47), p), text(name).size(10).color(if on { p.text } else { p.text_secondary }).wrapping(Wrapping::None)].spacing(2).align_x(Center).width(70);
+            let tile = column![crate::hatch_tile(kind.pattern(crate::hatching::by_kind(library)), p), text(name).size(10).color(if on { p.text } else { p.text_secondary }).wrapping(Wrapping::None)].spacing(2).align_x(Center).width(70);
             button(container(tile).clip(true)).padding(4).style(move |_, s| if on { p.ribbon_button(true, s) } else { p.row_button(s) }).on_press(MaterialMessage::Hatch(kind)).into()
         }))
         .spacing(2)
@@ -617,6 +733,15 @@ pub impl App {
                 let skip = if m.timber_grade().is_some() { lines.len().saturating_sub(2) } else { 0 };
                 for line in lines.into_iter().skip(skip) {
                     fields = fields.push(text(line).size(11).color(p.text_secondary).wrapping(Wrapping::Word));
+                }
+                let state = match class.source.state {
+                    State::Named => l.text("De sterkte volgt uit de naam van de klasse.", "The strength follows from the name of the class."),
+                    State::Derived => l.text("De waarden zijn berekend met de formules van de norm.", "The values are worked out with the formulae of the standard."),
+                    State::Listed => l.text("De waarden zijn overgenomen uit de genoemde bron.", "The values are taken from the source named."),
+                };
+                fields = fields.push(text(state).size(11).color(p.text_muted).wrapping(Wrapping::Word));
+                if !class.source.checked {
+                    fields = fields.push(text(l.text("Niet nagekeken in de norm: controleer ze voor gebruik in een berekening.", "Not checked in the standard: check them before use in a calculation.")).size(11).color(p.text_muted).wrapping(Wrapping::Word));
                 }
             }
             None if m.grade.is_some() => {
@@ -692,9 +817,9 @@ pub impl App {
         }));
         // its own hatch of the catalogue: the sign of its kind of material, in its colour
         let own_hatch = l.text("Eigen arcering", "Hatch of its own");
-        let by_kind = SignChoice { key: None, label: l.text("volgens soort", "by its kind").to_string() };
+        let by_kind = SignChoice { label: l.text("volgens soort", "by its kind").to_string(), ..SignChoice::default() };
         let signs: Vec<SignChoice> = std::iter::once(by_kind)
-            .chain(bim_library::hatch::of(bim_library::HatchSet::OpenAec).map(|h| SignChoice { key: Some(h.key.clone()), label: format!("{} · {}", h.sign, h.name(lang)) }))
+            .chain(bim_library::hatch::of(bim_library::HatchSet::OpenAec).map(|h| SignChoice { key: Some(h.key.clone()), label: format!("{} · {}", h.sign, h.name(lang)), own: false }))
             .collect();
         let now = signs.iter().find(|c| c.key == m.sign).cloned();
         let pick = pick_list(signs, now, |c: SignChoice| MaterialMessage::Sign(c.key)).text_size(12).padding([2, 6]).width(Fill);
@@ -703,7 +828,7 @@ pub impl App {
             fields = fields.push(crate::tile_hatch_look(hatch, p, 56.0, crate::HATCH_LOOK_SCALE));
         }
         // the hatch standard the project hatches by, and the material's hatch under it
-        let standards: Vec<StandardChoice> = library.hatch_standards.iter().map(|s| StandardChoice { key: s.key.clone(), label: s.name(lang).to_string() }).collect();
+        let standards: Vec<StandardChoice> = library.hatch_choices().iter().map(|s| StandardChoice { key: s.key.clone(), label: s.name(lang).to_string() }).collect();
         let chosen = library.hatch_standard();
         let standard_name = l.text("Standaard", "Standard");
         let now = chosen.and_then(|s| standards.iter().find(|c| c.key == s.key).cloned());
@@ -725,25 +850,33 @@ pub impl App {
             }
             let own = standard.of(m);
             let choices = |none: &'static str| -> Vec<SignChoice> {
-                std::iter::once(SignChoice { key: None, label: none.to_string() })
-                    .chain(bim_library::hatch::catalogue().iter().map(|h| SignChoice { key: Some(h.key.clone()), label: format!("{} · {} · {}", h.set.name(), h.sign, h.name(lang)) }))
+                let own = SignChoice { key: None, own: true, label: l.text("eigen lijnen", "lines of its own").to_string() };
+                [SignChoice { label: none.to_string(), ..SignChoice::default() }, own]
+                    .into_iter()
+                    .chain(bim_library::hatch::catalogue().iter().map(|h| SignChoice { key: Some(h.key.clone()), label: format!("{} · {} · {}", h.set.name(), h.sign, h.name(lang)), own: false }))
                     .collect()
             };
             let cut_name = l.text("Doorsnede", "Section");
             let cuts = choices(l.text("volgens soort", "by its kind"));
-            let now = cuts.iter().find(|c| c.key == own.cut).cloned();
-            let pick = pick_list(cuts, now, |c: SignChoice| MaterialMessage::Cut(c.key)).text_size(12).padding([2, 6]).width(Fill);
+            let now = cuts.iter().find(|c| if own.lines.is_some() { c.own } else { !c.own && c.key == own.cut }).cloned();
+            let pick = pick_list(cuts, now, |c: SignChoice| if c.own { MaterialMessage::OwnLines(HatchSide::Cut) } else { MaterialMessage::Cut(c.key) }).text_size(12).padding([2, 6]).width(Fill);
             fields = fields.push(labelled(p, cut_name, a11y::named(pick, Aria::ComboBox, cut_name)));
             if let Some(hatch) = own.cut_hatch() {
                 fields = fields.push(crate::tile_hatch_look(hatch, p, 56.0, crate::HATCH_LOOK_SCALE));
+            } else if let Some(lines) = own.lines {
+                fields = fields.push(self.line_fields(p, l, HatchSide::Cut, lines));
+            } else if let Some(by_kind) = standard.pattern(m) {
+                fields = fields.push(crate::hatch_look(by_kind, p, 56.0));
             }
             let face_name = l.text("Aanzicht", "Face seen");
             let faces = choices(l.text("geen arcering", "no hatch"));
-            let now = faces.iter().find(|c| c.key == own.face).cloned();
-            let pick = pick_list(faces, now, |c: SignChoice| MaterialMessage::Face(c.key)).text_size(12).padding([2, 6]).width(Fill);
+            let now = faces.iter().find(|c| if own.face_lines.is_some() { c.own } else { !c.own && c.key == own.face }).cloned();
+            let pick = pick_list(faces, now, |c: SignChoice| if c.own { MaterialMessage::OwnLines(HatchSide::Face) } else { MaterialMessage::Face(c.key) }).text_size(12).padding([2, 6]).width(Fill);
             fields = fields.push(labelled(p, face_name, a11y::named(pick, Aria::ComboBox, face_name)));
             if let Some(hatch) = own.face_hatch() {
                 fields = fields.push(crate::tile_hatch_look(hatch, p, 56.0, crate::HATCH_LOOK_SCALE));
+            } else if let Some(lines) = own.face_lines {
+                fields = fields.push(self.line_fields(p, l, HatchSide::Face, lines));
             }
             let from_name = l.text("Arceren vanaf schaal 1 :", "Hatched from scale 1 :");
             let typed = view.from.clone().unwrap_or_else(|| if own.from > 0.0 { own.from.to_string() } else { String::new() });

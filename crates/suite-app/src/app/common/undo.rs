@@ -63,6 +63,8 @@ pub enum Typing {
     MaterialGrade(String),
     /// The scale typed from which a material's hatch is drawn (its key).
     MaterialScale(String),
+    /// A part typed of the own lines of a material's hatch (its key).
+    MaterialLines(String, crate::app::kinds::library::materials::HatchSide, crate::app::kinds::library::materials::LineField),
     /// The name typed for a hatch standard (its key).
     HatchStandard(String),
     /// The name of a code in a language.
@@ -144,6 +146,7 @@ impl App {
             Message::Sets(crate::app::kinds::library::sets::SetsMessage::Typed(item, field, _)) => Some(Typing::PropertySet(item.clone(), *field)),
             Message::Material(MaterialMessage::Graded(_)) => Some(Typing::MaterialGrade(self.material_view.picked.clone()?)),
             Message::Material(MaterialMessage::From(_)) => Some(Typing::MaterialScale(self.material_view.picked.clone()?)),
+            Message::Material(MaterialMessage::Lines(side, field, _)) => Some(Typing::MaterialLines(self.material_view.picked.clone()?, *side, *field)),
             Message::Material(MaterialMessage::StandardNamed(_)) => Some(Typing::HatchStandard(self.library.hatch_standard()?.key.clone())),
             Message::Code(crate::app::kinds::library::codes::CodeMessage::Named(lang, _)) => Some(Typing::CodeName(self.code_view.picked.clone()?, *lang)),
             Message::Connection(crate::app::kinds::library::connections::ConnectionMessage::Typed(field, _)) => Some(Typing::Connection(self.connection_view.picked.clone()?, *field)),
@@ -584,7 +587,7 @@ impl App {
         }
         if let Some(house) = step.house.as_ref().filter(|house| ***house != self.house) {
             self.house = (**house).clone();
-            self.house_view = crate::app::kinds::library::house::HouseView { sheet: self.house_view.sheet.take(), ..Default::default() };
+            self.house_view = crate::app::kinds::library::house::HouseView { sheet: self.house_view.sheet.take(), row: self.house_view.row, ..Default::default() };
         }
         if setup {
             self.settle_library_editors();

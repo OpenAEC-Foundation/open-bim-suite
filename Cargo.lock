@@ -6853,7 +6853,6 @@ dependencies = [
  "easy-ext",
  "glam 0.30.10",
  "iced",
- "image",
  "openaec-ui",
  "rfd",
  "serde",

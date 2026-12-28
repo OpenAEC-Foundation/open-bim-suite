@@ -769,6 +769,10 @@ impl Drawing2d {
                         self.polygons.push(Polygon2d { points: points.into_iter().map(to).collect(), color: behind });
                     }
                 }
+                // and what of its hatch is filled, over it
+                for (color, shape) in fill.spots_within(crop) {
+                    self.polygons.extend(filled(&shape, None).into_iter().map(|points| Polygon2d { points: points.into_iter().map(to).collect(), color }));
+                }
                 for [a, b] in fill.lines(fill.spacing() / per_metre as f32, 0.0007) {
                     let (a, b) = (a.map(f64::from), b.map(f64::from));
                     let piece = match crop {

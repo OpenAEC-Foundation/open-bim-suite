@@ -227,3 +227,36 @@ fn the_piles_of_a_structural_plan_are_marks_or_what_they_are() {
     let _ = app.update(Message::Undo);
     assert_eq!((app.document.view_symbols(&plan).len(), cut(&mut app)), (marks, false), "one step");
 }
+
+#[test]
+fn at_lod_200_a_steel_member_is_the_box_its_profile_fits_in_and_at_350_its_profile() {
+    let (mut app, plan, _) = two_types();
+    let steel = bim_library::profile::steel("HEA200").expect("the profile");
+    let profile = ProfileDef::Catalogue { designation: steel.designation.clone(), shape: steel.shape.clone() };
+    let column = along(&mut app, "Column", DVec3::new(1.0, 1.0, 0.0), DVec3::new(1.0, 1.0, 3.0), profile.clone());
+    let pipe = along(&mut app, "Post", DVec3::new(2.0, 1.0, 0.0), DVec3::new(2.0, 1.0, 3.0), ProfileDef::Circle { diameter: 0.2 });
+    app.show_modelled();
+    app.settle_modelled();
+    // the area of the cut through an element, in square millimetres
+    let area = |app: &mut App, id: ElementId| {
+        app.cut_view(&plan);
+        let loops: Vec<Vec<[f64; 2]>> = app.cuts[&*plan].fills.iter().filter(|f| f.element == Some(id.0)).flat_map(|f| &f.loops).map(|l| l.iter().map(|p| p.map(f64::from)).collect()).collect();
+        (crate::caps::filled_area(&loops) * 1e6).round()
+    };
+    let (own, post) = (area(&mut app, column), area(&mut app, pipe));
+    assert!((5000.0..6000.0).contains(&own), "{own}");
+    say(&mut app, &plan, Field::Detail, "outline");
+    let boxed = area(&mut app, column);
+    assert!((boxed - 200.0 * 190.0).abs() < 50.0, "{boxed}");
+    assert_eq!(area(&mut app, pipe), post, "what is round stays round");
+    let kept = app.outlined_model.as_ref().unwrap().2.clone();
+    // the model itself is as it was, and another cut takes the same boxes
+    app.cuts.clear();
+    assert_eq!(area(&mut app, column), boxed);
+    assert!(Arc::ptr_eq(&kept, &app.outlined_model.as_ref().unwrap().2));
+    say(&mut app, &plan, Field::Detail, "layers");
+    assert_eq!(area(&mut app, column), own);
+    // one class alone at 200
+    say(&mut app, &plan, Field::Class("IfcColumn".into(), ClassPart::Detail), "outline");
+    assert_eq!(area(&mut app, column), boxed);
+}

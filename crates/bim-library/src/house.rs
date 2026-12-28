@@ -4,8 +4,9 @@
 //! A house style says how things look in general: who the office is, its logo, its colours and
 //! its typefaces, the sheet formats it draws on, its title block and how it writes dimensions.
 //! It names the drawing standard it follows ([`crate::drawing::Standard`]), which holds the
-//! pens, the line styles, the text styles and the hatches; what a drawing of a kind shows is
-//! that standard's, not the house style's.
+//! pens, the line styles and the text styles, and the hatch standard; what a drawing of a kind
+//! shows is that standard's, not the house style's. Kept for other projects or saved by itself it
+//! carries both ([`carried`]).
 //!
 //! - A colour has a role (`primary`, `accent`, `text`, ...) that sheets and reports ask for; an
 //!   office adds colours of its own under other keys.
@@ -19,6 +20,8 @@
 //! In IFCX a house style is a node with its English name and `openaec::housestyle` (all of it).
 //! A project file holds the house style it follows the same way; a house style file is an IFCX
 //! file of that node alone.
+
+pub mod carried;
 
 use crate::material::Names;
 use crate::{uuid, LibraryError};
@@ -248,6 +251,9 @@ pub struct HouseStyle {
     /// The house style whose drawing frame its sheets have, whole; none: its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame: Option<Box<HouseStyle>>,
+    /// The standards it names, whole; none in a project, whose own they are.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub carried: Option<Box<carried::Carried>>,
 }
 
 /// The key of the office whose sheets have a stamp of its own shape.
@@ -321,6 +327,7 @@ impl HouseStyle {
             dimensions: DimensionStyle { terminator: Terminator::Tick, terminator_size: 2.0, text_height: 2.5, gap: 1.5, overshoot: 1.5 },
             hatch_standard: None,
             frame: None,
+            carried: None,
         }
     }
 
@@ -448,6 +455,9 @@ impl HouseStyle {
                 return bad("a drawing frame has no other frame".into());
             }
             frame.check()?;
+        }
+        if let Some(carried) = &self.carried {
+            carried.check()?;
         }
         let d = &self.dimensions;
         if !positive(d.terminator_size) || !positive(d.text_height) || !d.gap.is_finite() || d.gap < 0.0 || !d.overshoot.is_finite() || d.overshoot < 0.0 {

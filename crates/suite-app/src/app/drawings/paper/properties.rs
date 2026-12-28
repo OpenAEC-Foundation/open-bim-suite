@@ -14,22 +14,6 @@ impl App {
         usual.chain(own).collect()
     }
 
-    /// The house styles to choose from: the suite's, each as it is kept on this machine when it
-    /// is, the others kept, and the project's own when it is none of those.
-    pub fn offered_styles(&self) -> Vec<bim_library::house::HouseStyle> {
-        let mut styles = bim_library::house::HouseStyle::offered();
-        for kept in &self.house_styles {
-            match styles.iter_mut().find(|s| s.key == kept.key) {
-                Some(style) => *style = kept.clone(),
-                None => styles.push(kept.clone()),
-            }
-        }
-        if !styles.iter().any(|s| s.key == self.house.key) {
-            styles.push(bim_library::house::HouseStyle { frame: None, ..self.house.clone() });
-        }
-        styles
-    }
-
     pub fn sheet_type_selector(&self, p: Palette, l: Language) -> Option<Element<'static, Message>> {
         let path = self.active_doc_sheet.as_ref()?;
         if self.sheet_pick == Some(SheetPick::Block) {

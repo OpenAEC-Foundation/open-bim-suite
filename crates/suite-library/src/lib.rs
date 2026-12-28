@@ -51,6 +51,8 @@ pub mod drawing_sets;
 pub use drawing_sets::DrawingSetsExt;
 pub mod house;
 pub use house::HouseExt;
+pub mod house_block;
+pub mod house_sample;
 pub mod materials;
 pub use materials::MaterialsExt;
 pub mod prices;
@@ -174,10 +176,10 @@ pub struct Found {
     pub item: Item,
 }
 
-/// The library every project starts with.
+/// The general library: what every project starts with, and the connectors of the catalogue.
 pub fn general() -> &'static Library {
     static GENERAL: OnceLock<Library> = OnceLock::new();
-    GENERAL.get_or_init(Library::starter)
+    GENERAL.get_or_init(Library::general)
 }
 
 /// The Dutch library: the types of the INB template, with them the materials and the types of
@@ -474,8 +476,8 @@ pub impl App {
     fn shown_hatches(&self, lang: bim_library::Lang) -> (DrawingStandard, &str) {
         match self.libraries.source {
             Source::Country => (self.libraries.country.standard(), self.libraries.country.standard_name()),
-            // (what the chosen one has no hatch for is drawn with the Dutch one of its kind)
-            Source::Project => (DrawingStandard::Nen47, self.library.hatch_standard().map_or(Country::Netherlands.standard_name(), |s| s.name(lang))),
+            // (what the chosen one has no hatch for is drawn by its kind)
+            Source::Project => (crate::hatching::by_kind(&self.library), self.library.hatch_standard().map_or(Country::Netherlands.standard_name(), |s| s.name(lang))),
             _ => (DrawingStandard::Iso128, "ISO 128"),
         }
     }

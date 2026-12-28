@@ -32,8 +32,9 @@
 //! The joins of the model that are of a type follow it: a size that is changed here is changed in
 //! each of them, in one step, as far as the kernel can make it (see `suite_app::app::joined`).
 //!
-//! The joints of the timber and the precast catalogue, and the brackets and the hangers, are no
-//! types of the library: they are picked at the members (see `bim_library::joint`).
+//! The connectors of the catalogue (plates, brackets, tenons, corbels: `bim_library::joint`) are types
+//! of the general library, each with every size it has. A project takes the ones it uses. They are picked
+//! at the elements they join, from the list of connectors, not from a join's list of types.
 
 use crate::{Category, Shelf};
 use crate::ext::library::*;
@@ -42,43 +43,17 @@ use crate::theme::Palette;
 use crate::app::type_follow::{use_note, TypeRef};
 use bim_library::connection::{ConnectionType, EdgeFinish, Family, Recipe};
 use bim_library::items::apart;
-use bim_library::joint::Material;
+use bim_library::joint::{Joint, Param, Unit};
 use bim_library::link::LinkKind;
 use bim_library::{Lang, Library, LibraryError, Names};
-use iced::widget::image::Handle;
-use std::collections::HashMap;
-use std::sync::{LazyLock, Mutex};
 use iced::widget::text::Wrapping;
 use openaec_ui::design::a11y::menu::pick_list;
-use iced::widget::{button, column, container, row, text, text_input, Column, Space};
+use iced::widget::{button, checkbox, column, container, row, text, text_input, Column, Space};
 use iced::{Center, Element, Fill, Length};
 use openaec_ui::design::a11y::{self, Role as Aria};
 use openaec_ui::Language;
 
-/// How many pixels wide the picture of a type is made.
-const PICTURE: u32 = 96;
-
-/// The picture of type `t` as the kernel makes it, made once for each recipe; none where it
-/// cannot be made.
-pub fn picture(t: &ConnectionType) -> Option<Handle> {
-    static MADE: LazyLock<Mutex<HashMap<String, Option<Handle>>>> = LazyLock::new(Mutex::default);
-    let of = match t.family {
-        Family::Timber | Family::TimberFrame | Family::Finish => Material::Timber,
-        Family::Concrete | Family::Masonry => Material::Precast,
-        Family::Steel | Family::Planar | Family::Services => Material::Steel,
-    };
-    let mut made = MADE.lock().unwrap_or_else(|e| e.into_inner());
-    // (sizes that are typed make a picture each)
-    if made.len() > 500 {
-        made.clear();
-    }
-    made.entry(format!("{of:?} {:?}", t.recipe))
-        .or_insert_with(|| {
-            let pixels = bim_core::picture::connection(&kind(&t.recipe), line(&t.recipe), of, PICTURE as usize).ok()??;
-            Some(Handle::from_rgba(PICTURE, PICTURE, pixels))
-        })
-        .clone()
-}
+pub use crate::app::type_picture::picture;
 
 /// The picture of type `t` on a light ground, `side` wide.
 pub(crate) fn shown<'a, M: 'a>(t: &ConnectionType, side: f32) -> Element<'a, M> {
@@ -124,6 +99,15 @@ pub fn copy(library: &mut Library, id: &str) -> Result<String, LibraryError> {
 /// What is typed into `field` put on `recipe`: millimetres, or a count of bolts; false when it
 /// is no number or the recipe has no such size.
 fn put(recipe: &mut Recipe, field: Field, typed: &str) -> bool {
+    if let (Recipe::Joint(j), Field::Size(p)) = (&mut *recipe, field) {
+        let Some(value) = crate::document::typed_number(typed) else { return false };
+        if matches!(p.unit(), Unit::Count | Unit::Choice) && value.fract() != 0.0 {
+            return false;
+        }
+        // (one that cannot be is put on it as it is: the type says why it does not hold together)
+        *j = j.typed(p, value).unwrap_or_else(|| j.with(p, if p.unit() == Unit::Length { value / 1000.0 } else { value }));
+        return true;
+    }
     // a bend's radius is a multiple of the profile's size, typed as a number
     if let (Recipe::Bend { radius, .. }, Field::Radius) = (&mut *recipe, field) {
         return crate::document::typed_number(typed).map(|v| *radius = v).is_some();
@@ -174,6 +158,8 @@ fn fields(recipe: &Recipe, l: Language) -> Vec<(Field, &'static str, String)> {
     let mm = |v: f64| bim_library::millimetres(v, Lang::En);
     match *recipe {
         Recipe::Butt | Recipe::Mitre | Recipe::Cut | Recipe::ButtToProfile => Vec::new(),
+        // (what is ticked or picked is no field: see [`size_row`])
+        Recipe::Joint(_) => Vec::new(),
         Recipe::LineJoin { finish, bevel, gap } => {
             let size = |v: Option<f64>| v.map_or(String::new(), mm);
             let bevel = (finish == EdgeFinish::Bevel).then(|| (Field::Bevel, l.text("Afschuining (mm)", "Bevel (mm)"), size(bevel)));
@@ -213,6 +199,34 @@ fn fields(recipe: &Recipe, l: Language) -> Vec<(Field, &'static str, String)> {
             (Field::Rows, l.text("Aantal bouten", "Number of bolts"), rows.to_string()),
         ],
     }
+}
+
+/// The row of a connector's size `param` in the pane of its type: a tick, a list, or a field to
+/// type in, with what is typed and not taken yet (`draft`).
+fn size_row(p: Palette, l: Language, j: &Joint, param: Param, draft: Option<&str>) -> Element<'static, ConnectionMessage> {
+    let (nl, en) = param.names();
+    let name = l.text(nl, en);
+    let send = move |typed: String| ConnectionMessage::Typed(Field::Size(param), typed);
+    if param.unit() == Unit::Switch {
+        let on = j.on(param);
+        let tick = checkbox(on).label(name).on_toggle(move |on| send(if on { "1" } else { "0" }.into())).size(14).text_size(12);
+        return a11y::node(tick, a11y::Node::new(Aria::CheckBox, name).checked(on)).into();
+    }
+    let label = match param.unit() {
+        Unit::Length => format!("{name} (mm)"),
+        Unit::Degrees => format!("{name} (°)"),
+        _ => name.to_string(),
+    };
+    let choices: Vec<Choice> = j.choices(param).into_iter().map(|(value, nl, en)| Choice { id: value.to_string(), name: if l == Language::Dutch { nl } else { en } }).collect();
+    let input: Element<'static, ConnectionMessage> = if choices.is_empty() {
+        let value = draft.map_or_else(|| ((j.shown(param) * 10.0).round() / 10.0).to_string(), str::to_string);
+        a11y::named(text_input("", &value).on_input(send).size(12).padding([2, 6]), Aria::TextField, label.clone()).into()
+    } else {
+        let now = j.shown(param).to_string();
+        let picked = choices.iter().find(|c| c.id == now).cloned();
+        a11y::named(pick_list(choices, picked, move |c: Choice| send(c.id)).text_size(12).padding([2, 6]).width(Fill), Aria::ComboBox, label.clone()).into()
+    };
+    row![text(label).size(12).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph).width(Length::FillPortion(2)), container(input).width(Length::FillPortion(3))].spacing(8).align_y(Center).into()
 }
 
 /// A type to pick for a join: its key and its name.
@@ -382,9 +396,14 @@ pub impl App {
         };
         let line = |label: String, value: String| -> Element<'a, ConnectionMessage> { row![text(label).size(12).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph).width(Length::FillPortion(2)), text(value).size(12).color(p.text).wrapping(Wrapping::WordOrGlyph).width(Length::FillPortion(3))].spacing(8).into() };
         let (says_nl, says_en) = connection.lod().says();
+        // a connector says itself where it is for
+        let about = match connection.recipe {
+            Recipe::Joint(j) => l.text(j.place.names().0, j.place.names().1),
+            _ => connection.between.name(lang),
+        };
         let mut pane: Column<'_, ConnectionMessage> = column![
             text(connection.name(lang)).size(14).font(FONT_BOLD).color(p.text).wrapping(Wrapping::Word),
-            text(format!("{} · {}", connection.family.name(lang), connection.between.name(lang))).size(11).color(p.text_muted).wrapping(Wrapping::Word),
+            text(format!("{} · {}", connection.family.name(lang), about)).size(11).color(p.text_muted).wrapping(Wrapping::Word),
             line(l.text("Sleutel", "Key").to_string(), connection.id.clone()),
         ]
         .spacing(4);
@@ -399,6 +418,12 @@ pub impl App {
                 let hint = if of == Field::Name { by_rule.as_str() } else { "" };
                 let input = a11y::named(text_input(hint, &value).on_input(move |typed| ConnectionMessage::Typed(of, typed)).size(12).padding([2, 6]), Aria::TextField, label);
                 pane = pane.push(row![text(label).size(12).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph).width(Length::FillPortion(2)), container(input).width(Length::FillPortion(3))].spacing(8).align_y(Center));
+            }
+            if let Recipe::Joint(j) = connection.recipe {
+                for param in j.params().into_iter().filter(|q| !j.idle(*q)) {
+                    let draft = view.draft.as_ref().filter(|(field, _)| *field == Field::Size(param)).map(|(_, typed)| typed.as_str());
+                    pane = pane.push(size_row(p, l, &j, param, draft));
+                }
             }
         } else {
             for (label, value) in connection.recipe.sizes(lang) {

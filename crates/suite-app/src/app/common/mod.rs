@@ -10,6 +10,7 @@ pub mod views;
 pub mod view_props;
 pub mod leaving;
 pub mod navigation;
+pub mod office;
 pub mod sun;
 pub mod walk;
 pub mod undo;

@@ -2334,6 +2334,12 @@ fn material_properties(f: &mut Step<impl Write>, model: &Model, written: &HashMa
         if let Some(standard) = class["source"]["standard"].as_str() {
             let of = class["source"]["year"].as_u64().map_or(standard.to_string(), |year| format!("{standard}:{year}"));
             put("Strength class", f.add(format!("IFCPROPERTYSINGLEVALUE('Standard',$,IFCLABEL({}),$)", text(&of)))?);
+            if let Some(place) = class["source"]["place"].as_str() {
+                put("Strength class", f.add(format!("IFCPROPERTYSINGLEVALUE('Place',$,IFCLABEL({}),$)", text(place)))?);
+            }
+            // (whether someone checked the values against that standard)
+            let checked = if class["source"]["checked"].as_bool() == Some(true) { "T" } else { "F" };
+            put("Strength class", f.add(format!("IFCPROPERTYSINGLEVALUE('Checked',$,IFCBOOLEAN(.{checked}.),$)"))?);
         }
         for (property, measure, set) in [
             ("MassDensity", "IFCMASSDENSITYMEASURE", "Pset_MaterialCommon"),

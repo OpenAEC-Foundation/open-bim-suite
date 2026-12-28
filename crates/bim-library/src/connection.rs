@@ -8,8 +8,9 @@
 //! butt, a mitre, a cut-out, a steel end plate, fin plate, splice and base plate, the fittings of
 //! services (a bend, a tee, a transition), and the line join of two planar elements with its
 //! edge finish. The joints of a timber frame, of masonry and of finishes are line joins with the
-//! joint they leave open, and butts and mitres of members. The joints of timber and precast
-//! members (tenons, dovetails, brackets) are a catalogue of their own ([`crate::joint`]).
+//! joint they leave open, and butts and mitres of members. The connectors (the plates, brackets,
+//! tenons, dovetails and corbels of [`crate::joint`]) are types of the library compiled in, each
+//! with all the sizes it has ([`connectors`]); a project takes the ones it uses.
 //!
 //! A type is named by rule from its recipe ("Fin plate 10 mm, 3 × M20"), in Dutch, English,
 //! German and French, unless it has names of its own.
@@ -21,6 +22,7 @@
 //! (all of it), and its NL-SfB code as `nlsfb::class` where its family has one. A library holds
 //! its connection types ([`crate::Library::connection_types`]).
 
+use crate::joint::{Form, Joint, Param};
 use crate::lod::Lod;
 use crate::meeting::Meeting;
 use crate::material::Names;
@@ -28,6 +30,8 @@ use crate::profile::LinearRole;
 use crate::{millimetres, uuid, Lang, LibraryError};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+
+pub mod connectors;
 
 /// The attribute of a type node with its connection type.
 pub const CONNECTION_TYPE: &str = "openaec::connectiontype";
@@ -170,6 +174,9 @@ pub enum Recipe {
     Transition { length: f64, role: LinearRole },
     /// A fitting that closes the open end of a run, `length` long.
     Cap { length: f64, role: LinearRole },
+    /// A connector: its form, what it is made for and its sizes. (Which end of a member it stands
+    /// on is the connection's own.)
+    Joint(Joint),
 }
 
 /// How the edges of planar elements are finished where they meet along a line: the kernel's own
@@ -233,7 +240,11 @@ fn times(value: f64, lang: Lang) -> String {
 impl Recipe {
     /// Whether it has parts of its own (a plate, bolts).
     pub fn has_parts(&self) -> bool {
-        matches!(self, Recipe::EndPlate { .. } | Recipe::FinPlate { .. } | Recipe::Splice { .. } | Recipe::BasePlate { .. })
+        match self {
+            // (a joint cut into the timber has none, unless a bolt or a peg goes through it)
+            Recipe::Joint(j) => !matches!(j.form, Form::Dovetail | Form::Tenon | Form::Step | Form::Lap) || j.get(Param::Bolt) > 0.0,
+            _ => matches!(self, Recipe::EndPlate { .. } | Recipe::FinPlate { .. } | Recipe::Splice { .. } | Recipe::BasePlate { .. }),
+        }
     }
 
     /// Whether it is a fitting between runs of a service: a bend, a tee or a transition.
@@ -262,6 +273,12 @@ impl Recipe {
         let say = |dutch: &'static str, english: &'static str| if nl { dutch } else { english };
         match *self {
             Recipe::Butt | Recipe::Mitre | Recipe::Cut | Recipe::ButtToProfile => Vec::new(),
+            Recipe::Joint(j) => {
+                let named = |(dutch, english): (&'static str, &'static str)| say(dutch, english);
+                let mut sizes = vec![(say("Plaats", "Place"), named(j.place.names()).to_string()), (say("Elementen", "Elements"), j.members.to_string())];
+                sizes.extend(j.params().into_iter().filter(|p| !j.idle(*p)).map(|p| (named(p.names()), j.says(p, lang))));
+                sizes
+            }
             Recipe::LineJoin { finish, bevel, gap } => {
                 let mut sizes = vec![(say("Afwerking", "Finish"), finish.name(lang).to_string())];
                 sizes.extend(bevel.map(|b| (say("Afschuining", "Bevel"), mm(b))));
@@ -345,6 +362,18 @@ impl Recipe {
                 Meeting::Transition.named_for(lang, role_word(role, lang)),
                 mm(length)
             ),
+            // (named in Dutch and in English, as the catalogue is)
+            Recipe::Joint(j) => {
+                let has = |p: Param| j.params().contains(&p) && j.get(p) > 0.0;
+                let mut name = if lang == Lang::Nl { j.form.names().0 } else { j.form.names().1 }.to_string();
+                if has(Param::Thickness) {
+                    name += &format!(" {} mm", mm(j.get(Param::Thickness)));
+                }
+                if j.bolted() && has(Param::Bolt) {
+                    name += &format!(", M{}", mm(j.get(Param::Bolt)));
+                }
+                name
+            }
             Recipe::Cap { length, role } => format!("{}, {} mm", Meeting::Cap.named_for(lang, role_word(role, lang)), mm(length)),
             Recipe::LineJoin { finish, bevel, gap } => {
                 let mut at = bevel.map_or(String::new(), |b| format!(" {} mm", mm(b)));
@@ -376,6 +405,7 @@ impl Recipe {
         let service = |role: LinearRole| matches!(role, LinearRole::Pipe | LinearRole::Duct | LinearRole::CableTray);
         match *self {
             Recipe::Butt | Recipe::Mitre | Recipe::Cut | Recipe::ButtToProfile => Ok(()),
+            Recipe::Joint(j) => j.check(),
             Recipe::Splice { thickness, margin, bolt, hole, rows } => {
                 plate(thickness, bolt, hole, rows)?;
                 if !(margin.is_finite() && margin >= hole && margin <= 0.5) {
@@ -492,7 +522,7 @@ impl ConnectionType {
     /// Its level of development: a connection with its parts worked out is LOD 350; one that
     /// only says how the elements meet LOD 300.
     pub fn lod(&self) -> Lod {
-        if self.recipe.has_parts() {
+        if self.recipe.has_parts() || matches!(self.recipe, Recipe::Joint(_)) {
             Lod::L350
         } else {
             Lod::L300

@@ -613,6 +613,8 @@ pub struct MaterialView {
     pub in_use: Option<usize>,
     /// The scale its hatch is drawn from, as it is being typed.
     pub from: Option<String>,
+    /// A part of its own lines, as it is being typed.
+    pub lines: Option<(HatchSide, LineField, String)>,
     /// The name of the chosen hatch standard, as it is being typed.
     pub standard: Option<String>,
     /// Its physics as they are being typed, and why they are not taken yet.
@@ -627,8 +629,35 @@ pub struct MaterialView {
     pub maker_refused: Option<String>,
 }
 
+/// What of a material a hatch is of: a cut through it, or a face of it that is seen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum HatchSide {
+    Cut,
+    Face,
+}
+
+/// A part of the own lines of a material's hatch that is typed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LineField {
+    /// The colour behind the lines ("#f0e6d2"), of a cut alone.
+    Fill,
+    Colour,
+    /// Degrees, anticlockwise from the horizontal.
+    Angle,
+    /// Millimetres on the model, from a line (or a pair) to the next.
+    Spacing,
+    /// Millimetres between the two lines of a pair; empty: single lines.
+    Pair,
+}
+
 #[derive(Debug, Clone)]
 pub enum MaterialMessage {
+    /// Under the chosen standard: lines of its own in place of a hatch of the catalogue.
+    OwnLines(HatchSide),
+    /// Typed as a part of those lines.
+    Lines(HatchSide, LineField, String),
+    /// Whether those lines are crossed.
+    Crossed(HatchSide, bool),
     /// Typed as a part of its maker's data, or as where they are from.
     MakerData(MakerProp, String),
     /// The level of detail the project's drawings show its materials at.
@@ -983,6 +1012,8 @@ pub enum Field {
     Radius,
     /// A joint's rotational stiffness in kNm/rad, where it is known.
     Stiffness,
+    /// A size of a connector.
+    Size(bim_library::joint::Param),
 }
 }
 
@@ -1251,7 +1282,7 @@ pub enum Flag {
 }
 
 pub mod house {
-use bim_library::house::{HouseStyle, Terminator};
+use bim_library::house::{Field, HouseStyle, Terminator};
 use bim_library::Lang;
 
 /// Which colour is set, which sheet format the sample shows, what is being typed that was not
@@ -1260,6 +1291,8 @@ use bim_library::Lang;
 pub struct HouseView {
     pub colour: Option<String>,
     pub sheet: Option<String>,
+    /// The row of the title block its fields show, counted from the top.
+    pub row: usize,
     pub draft: Option<(Typed, String)>,
     pub refused: Option<String>,
     /// What the last `brand.yaml` did: how many things were taken from one, or where one was
@@ -1357,6 +1390,24 @@ pub enum HouseMessage {
     AddSheet,
     /// Removes the sheet format the sample shows.
     RemoveSheet,
+    /// Something of the rows of the title block.
+    Block(BlockEdit),
+}
+
+/// What is done to the rows of the title block, to the row its fields show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BlockEdit {
+    /// Show this row.
+    Row(usize),
+    /// A row more, under it.
+    AddRow,
+    RemoveRow,
+    /// One place up, or down.
+    MoveRow(bool),
+    /// This cell shows this field.
+    Field(usize, Field),
+    AddCell,
+    RemoveCell(usize),
 }
 
 /// A field of the house style that is typed.
@@ -1383,6 +1434,10 @@ pub enum Typed {
     Gap,
     Overshoot,
     BlockWidth,
+    /// The height of a row of the title block.
+    RowHeight(usize),
+    /// Of a row, how much of its width a cell has.
+    CellShare(usize, usize),
     /// The name of the sheet format the sample shows, and its sizes.
     SheetKey,
     SheetWidth,
@@ -1499,6 +1554,8 @@ pub enum ProfileMessage {
     Symbol(Option<bim_library::PileSymbol>),
     /// How a pile of it is made, which names it; none: as its material and its shaft say.
     PileKind(Option<bim_library::PileKind>),
+    /// What a member of it does, which names it; none: a member.
+    MemberKind(Option<bim_library::MemberKind>),
     Role(LinearRole),
     /// The material, by its key.
     Material(String),

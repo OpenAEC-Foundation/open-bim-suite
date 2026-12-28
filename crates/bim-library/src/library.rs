@@ -119,6 +119,14 @@ impl Library {
         Self { materials: [material::starter(), material::common()].concat(), buildups: buildup::starter(), linear_types: profile::starter(), system_types: system::starter(), codes: nlsfb::starter(), object_types: object::starter(), connection_types: connection::starter(), service_types: service::starter(), cover_types: service::covers(), hatch_standards: standard::starter(), drawing_sets: annotate::starter(), view_templates: template::starter(), aspects: Vec::new(), detail: None, links: Vec::new() }
     }
 
+    /// The general library compiled in: what a new project starts with, and the connectors of the
+    /// catalogue as connection types ([`connection::connectors`]).
+    pub fn general() -> Self {
+        let mut library = Self::starter();
+        library.connection_types.extend(connection::connectors::types());
+        library
+    }
+
     pub fn material(&self, key: &str) -> Option<&Material> {
         self.materials.iter().find(|m| m.key == key)
     }
@@ -199,9 +207,9 @@ impl Library {
     }
 
     /// The linear type this library already has with the role, material, profile and designation
-    /// of `linear` (the profile within 0.01 mm).
+    /// of `linear` (the profile within 0.01 mm), a member of the same kind.
     pub fn matching_linear(&self, linear: &LinearType) -> Option<&LinearType> {
-        self.linear_types_of(linear.role).find(|t| t.name == linear.name && t.material == linear.material && t.designation == linear.designation && t.profile.same(&linear.profile))
+        self.linear_types_of(linear.role).find(|t| t.name == linear.name && t.member == linear.member && t.material == linear.material && t.designation == linear.designation && t.profile.same(&linear.profile))
     }
 
     pub fn system_type(&self, id: &str) -> Option<&SystemType> {
@@ -353,10 +361,18 @@ impl Library {
         self.hatch_standards.iter().find(|s| s.chosen).or_else(|| self.hatch_standards.first())
     }
 
-    /// Chooses the standard with `key`; false when the library has none such.
+    /// The standards that can be chosen: those the library has, then those it is offered.
+    pub fn hatch_choices(&self) -> Vec<HatchStandard> {
+        let has = |key: &str| self.hatch_standards.iter().any(|s| s.key == key);
+        self.hatch_standards.iter().cloned().chain(crate::standard::offered().into_iter().filter(|s| !has(&s.key))).collect()
+    }
+
+    /// Chooses the standard with `key`: one the library has, or one it is offered
+    /// ([`crate::standard::offered`]), which it then has. False when there is none such.
     pub fn choose_hatch_standard(&mut self, key: &str) -> bool {
         if !self.hatch_standards.iter().any(|s| s.key == key) {
-            return false;
+            let Some(offered) = crate::standard::offered().into_iter().find(|s| s.key == key) else { return false };
+            self.hatch_standards.push(offered);
         }
         for s in &mut self.hatch_standards {
             s.chosen = s.key == key;
@@ -380,12 +396,13 @@ impl Library {
     /// what the materials name under `from` they name under the copy too. Its key is made of
     /// its English name, numbered where that is taken; it is returned.
     pub fn copy_hatch_standard(&mut self, from: &str, names: crate::material::Names) -> Result<String, LibraryError> {
-        let set = self.hatch_standards.iter().find(|s| s.key == from).ok_or_else(|| LibraryError::BadHatch(format!("a standard of the library, not \"{from}\"")))?.set;
+        let set = self.hatch_standards.iter().find(|s| s.key == from).ok_or_else(|| LibraryError::BadHatch(format!("a standard of the library, not \"{from}\"")))?;
+        let (set, drawing) = (set.set, set.drawing);
         let slug: String = names.en.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
         let slug = slug.split('-').filter(|part| !part.is_empty()).collect::<Vec<_>>().join("-");
         let slug = if slug.is_empty() { "standard".to_string() } else { slug };
         let key = free_id(&slug, |key| self.hatch_standards.iter().any(|s| s.key == key));
-        self.add_hatch_standard(HatchStandard::new(&key, names, set))?;
+        self.add_hatch_standard(HatchStandard { drawing, ..HatchStandard::new(&key, names, set) })?;
         for m in &mut self.materials {
             if let Some(own) = m.hatches.get(from).cloned() {
                 m.hatches.insert(key.clone(), own);

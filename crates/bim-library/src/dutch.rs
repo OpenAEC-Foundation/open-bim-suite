@@ -14,6 +14,8 @@
 //! - Its NL-SfB code is the rule's, but for the internal walls the rule takes for external
 //!   ones: a party wall of two leaves with a cavity, and partitions whose studs are filled
 //!   with insulation.
+//! - The rafters, purlins, battens and studs ([`members`]) are the sawn sizes of Project Ocondat's
+//!   table, each with what it does; which of them carries a roof is calculated, not looked up here.
 //! - Its materials are the starter library's and the INB template's, and those of the general
 //!   library that a tiled, a green and a steel roof need besides ([`materials`]).
 
@@ -21,6 +23,7 @@ use crate::buildup::{BuildUp, Layer, Role};
 use crate::lod::Lod;
 use crate::material::{Material, Names};
 use crate::object::{ObjectGroup, ObjectType};
+use crate::profile::{LinearRole, LinearType, MemberKind, ProfileShape};
 
 /// The materials the build-ups and the objects need that the INB template lacks: the general
 /// library's.
@@ -179,13 +182,33 @@ pub fn objects() -> Vec<ObjectType> {
     all
 }
 
+/// The timber members of a roof and of a framed wall: the sizes Ocondat's table has, as what they are
+/// commonly used for. Battens are the small sizes, rafters the ones up to 71 mm wide, purlins those
+/// from 71 mm, studs the planed sizes 38 mm wide.
+pub fn members() -> Vec<LinearType> {
+    use MemberKind::{Batten, Purlin, Rafter, Stud};
+    let sizes: [(MemberKind, &[[u32; 2]]); 4] = [
+        (Rafter, &[[46, 146], [46, 171], [71, 146], [71, 171], [71, 196], [71, 221]]),
+        (Purlin, &[[71, 171], [71, 196], [71, 221], [96, 171], [96, 196], [96, 221]]),
+        (Batten, &[[22, 100], [38, 38], [44, 44], [44, 70]]),
+        (Stud, &[[38, 89], [38, 121], [38, 140], [38, 156], [38, 184], [38, 235]]),
+    ];
+    let metres = |mm: u32| f64::from(mm) / 1000.0;
+    let of = |kind: MemberKind, [width, depth]: [u32; 2]| {
+        let id = format!("nl.member.{}-{width}x{depth}", kind.label(crate::Lang::En).to_lowercase());
+        // (those of a roof are part of it; a stud has the code of the structure, by rule)
+        LinearType { member: Some(kind), code: (kind != Stud).then(|| "27".to_string()), ..LinearType::new(&id, LinearRole::Member, "spruce", ProfileShape::Rectangle { width: metres(width), depth: metres(depth) }) }
+    };
+    sizes.into_iter().flat_map(|(kind, sizes)| sizes.iter().map(move |size| of(kind, *size))).collect()
+}
+
 /// The Dutch library: the types of the INB template, with them the materials and the types of
-/// one material of Project Ocondat that the template lacks, the usual Dutch layered build-ups, and
-/// the usual doors, windows and stairs.
+/// one material of Project Ocondat that the template lacks, the usual Dutch layered build-ups, the
+/// timber members, and the usual doors, windows and stairs.
 pub fn library() -> crate::Library {
     let mut library = crate::inb::library();
     library.merge(&crate::ocondat::library());
-    let own = crate::Library { materials: [library.materials.clone(), materials()].concat(), buildups: buildups(), object_types: objects(), ..crate::Library::default() };
+    let own = crate::Library { materials: [library.materials.clone(), materials()].concat(), buildups: buildups(), linear_types: members(), object_types: objects(), ..crate::Library::default() };
     library.merge(&own);
     library
 }
@@ -213,6 +236,28 @@ mod tests {
             let names: Vec<String> = all.iter().filter(|b| b.role == role).map(|b| b.rule_name(&dutch.materials, Lang::Nl)).collect();
             assert_eq!(names.iter().collect::<HashSet<_>>().len(), names.len(), "{role:?}: {names:?}");
         }
+    }
+
+    #[test]
+    fn a_rafter_a_purlin_and_a_batten_are_sizes_of_the_table_and_say_what_they_do() {
+        let dutch = library();
+        let ocondat = crate::ocondat::library();
+        let all = members();
+        assert_eq!(dutch.linear_types.iter().filter(|t| t.role == LinearRole::Member).count(), all.len(), "each is in the library");
+        for t in &all {
+            assert!(ocondat.linear_types.iter().any(|o| o.material == t.material && o.profile == t.profile), "{} is a size of the table", t.id);
+        }
+        let of = |id: &str| dutch.linear_type(id).unwrap_or_else(|| panic!("{id}"));
+        let rafter = of("nl.member.rafter-71x196");
+        assert_eq!((rafter.ifc(), rafter.nlsfb().as_str()), (("IfcMember", "IfcMemberType", "RAFTER"), "27"));
+        assert_eq!(Lang::ALL.map(|lang| dutch.linear_name(&rafter.id, lang).unwrap()), Lang::ALL.map(|lang| format!("{} 71x196", MemberKind::Rafter.label(lang))));
+        assert_eq!((of("nl.member.purlin-71x196").ifc().2, of("nl.member.batten-38x38").ifc().2, of("nl.member.stud-38x140").nlsfb().as_str()), ("PURLIN", "USERDEFINED", "28"));
+        // it goes to a file as what it is, and comes back
+        let file = crate::ifcx::file(&dutch, "test", "test", "2026-12-28T00:00:00Z");
+        let path = crate::ifcx::linear_type_path(&rafter.id);
+        let node = file["data"].as_array().unwrap().iter().find(|n| n["path"] == path.as_str()).unwrap();
+        assert_eq!(node["attributes"]["bsi::ifc::prop::PredefinedType"], "RAFTER");
+        assert_eq!(crate::ifcx::read(&file).unwrap().linear_type(&rafter.id), Some(rafter));
     }
 
     #[test]

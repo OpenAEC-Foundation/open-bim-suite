@@ -6,7 +6,8 @@
 //!
 //! - **200**, a design element: its outline and no more. Plain and black: no layers, no hatch.
 //! - **350**, as it is built: its layers and its parts, each with the hatch of its material.
-//! - **500**, everything there is: every part, and all that is known of every material.
+//! - **500**, everything there is: every part and what fixes it ([`FIXINGS`]), and all that is
+//!   known of every material.
 //!
 //! A lower level is made from a higher one where that can be done: a build-up at 200 is one band
 //! as thick as its layers together ([`BuildUp::at`]); a linear type at 200 is the box its
@@ -43,6 +44,9 @@ pub enum Detail {
     #[serde(rename = "500")]
     D500,
 }
+
+/// The IFC classes of what holds the parts together: there at 500 alone.
+pub const FIXINGS: [&str; 2] = ["IfcFastener", "IfcMechanicalFastener"];
 
 /// What a section through a material shows of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
