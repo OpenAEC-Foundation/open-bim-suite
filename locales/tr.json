@@ -4399,6 +4399,7 @@
     "You are not allowed to save here": "Buraya kaydetme izniniz yok",
     "{count} elements have less detail here than in the file: a clash can be missing, or be one of the shape shown only.": "{count} ögenin burada dosyadakinden daha az ayrıntısı var: bir çakışma eksik olabilir ya da yalnızca gösterilen biçimde bulunabilir.",
     "This folder holds another plug-in:": "Bu klasörde başka bir eklenti var:",
-    "Updated. The plug-in is off until you switch it on again.": "Güncellendi. Eklenti, siz yeniden açana kadar kapalıdır."
+    "Updated. The plug-in is off until you switch it on again.": "Güncellendi. Eklenti, siz yeniden açana kadar kapalıdır.",
+    "By its type": "Türüne göre"
   }
 }

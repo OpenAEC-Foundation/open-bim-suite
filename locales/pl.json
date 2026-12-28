@@ -4399,6 +4399,7 @@
     "You are not allowed to save here": "Nie masz uprawnień do zapisu w tym miejscu",
     "{count} elements have less detail here than in the file: a clash can be missing, or be one of the shape shown only.": "{count} elementów ma tu mniej szczegółów niż w pliku: kolizji może brakować albo może istnieć tylko w pokazanym kształcie.",
     "This folder holds another plug-in:": "W tym folderze jest inna wtyczka:",
-    "Updated. The plug-in is off until you switch it on again.": "Zaktualizowano. Wtyczka jest wyłączona, dopóki nie włączysz jej ponownie."
+    "Updated. The plug-in is off until you switch it on again.": "Zaktualizowano. Wtyczka jest wyłączona, dopóki nie włączysz jej ponownie.",
+    "By its type": "Według typu"
   }
 }

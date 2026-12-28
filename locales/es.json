@@ -4399,6 +4399,7 @@
     "You are not allowed to save here": "No tiene permiso para guardar aquí",
     "{count} elements have less detail here than in the file: a clash can be missing, or be one of the shape shown only.": "{count} elementos tienen aquí menos detalle que en el archivo: puede faltar una colisión, o existir solo en la forma mostrada.",
     "This folder holds another plug-in:": "Esta carpeta contiene otro complemento:",
-    "Updated. The plug-in is off until you switch it on again.": "Actualizado. El complemento está desactivado hasta que lo vuelva a activar."
+    "Updated. The plug-in is off until you switch it on again.": "Actualizado. El complemento está desactivado hasta que lo vuelva a activar.",
+    "By its type": "Según su tipo"
   }
 }

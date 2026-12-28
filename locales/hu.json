@@ -4399,6 +4399,7 @@
     "You are not allowed to save here": "Itt nincs jogosultsága menteni",
     "{count} elements have less detail here than in the file: a clash can be missing, or be one of the shape shown only.": "{count} elem itt kevésbé részletes, mint a fájlban: egy ütközés hiányozhat, vagy csak a megjelenített alakban létezik.",
     "This folder holds another plug-in:": "Ebben a mappában egy másik bővítmény van:",
-    "Updated. The plug-in is off until you switch it on again.": "Frissítve. A bővítmény ki van kapcsolva, amíg újra be nem kapcsolja."
+    "Updated. The plug-in is off until you switch it on again.": "Frissítve. A bővítmény ki van kapcsolva, amíg újra be nem kapcsolja.",
+    "By its type": "A típusa szerint"
   }
 }

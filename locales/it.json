@@ -4399,6 +4399,7 @@
     "You are not allowed to save here": "Non hai il permesso di salvare qui",
     "{count} elements have less detail here than in the file: a clash can be missing, or be one of the shape shown only.": "{count} elementi hanno qui meno dettagli che nel file: un'interferenza può mancare, o esistere solo nella forma mostrata.",
     "This folder holds another plug-in:": "Questa cartella contiene un altro plug-in:",
-    "Updated. The plug-in is off until you switch it on again.": "Aggiornato. Il plug-in resta disattivato finché non lo riattivi."
+    "Updated. The plug-in is off until you switch it on again.": "Aggiornato. Il plug-in resta disattivato finché non lo riattivi.",
+    "By its type": "Secondo il tipo"
   }
 }
