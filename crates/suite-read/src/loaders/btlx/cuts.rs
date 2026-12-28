@@ -36,7 +36,7 @@ impl Blank {
     }
 
     fn corners(&self) -> impl Iterator<Item = DVec3> + '_ {
-        (0..8).map(|k| DVec3::new(self.kept[k & 1], if k & 2 == 0 { 0.0 } else { self.size.y }, if k & 4 == 0 { 0.0 } else { self.size.z }))
+        (0..8).map(move |k| DVec3::new(self.kept[k & 1], if k & 2 == 0 { 0.0 } else { self.size.y }, if k & 4 == 0 { 0.0 } else { self.size.z }))
     }
 }
 
