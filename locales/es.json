@@ -4500,6 +4500,13 @@
     "nothing feeds it": "nada lo alimenta",
     "on no circuit": "en ningún circuito",
     "overloaded circuit": "circuito sobrecargado",
-    "too many cables": "demasiados cables"
+    "too many cables": "demasiados cables",
+    "Room (Bbl, dwelling)": "Recinto (Bbl, vivienda)",
+    "bathroom": "cuarto de baño",
+    "living area": "zona habitable",
+    "not said": "sin indicar",
+    "room in a living area": "recinto de una zona habitable",
+    "toilet": "aseo",
+    "with a cooking appliance": "con aparato de cocción"
   }
 }

@@ -267,3 +267,29 @@ fn a_room_says_how_much_of_its_ceiling_and_floor_lies_against_other_rooms() {
     assert_eq!(said(&app, "Ceiling to outside"), outside);
     assert_eq!(said(&app, "Floor to the ground or outside"), [area]);
 }
+
+#[test]
+fn what_a_room_of_a_dwelling_is_for_says_the_air_it_needs() {
+    let mut app = room();
+    app.keep_model_history();
+    app.select_space(0);
+    // 22.04 m² at 0.9 dm³/s for each
+    let _ = app.update(Message::SpaceUsage("nl.dwelling.living-area"));
+    assert_eq!((told(&app, "Supply air needed").as_deref(), told(&app, "Extract air needed"), told(&app, "Air needed by").as_deref()), (Some("71.41 m³/h"), None, Some("Bbl 4.122")));
+    // what is typed goes before it; only that is kept, and nothing typed gives it back
+    let _ = app.update(Message::SpaceAir(AirWay::In, "90".into()));
+    let _ = app.update(Message::SpaceAirDone);
+    assert_eq!(told(&app, "Supply air needed").as_deref(), Some("90 m³/h"));
+    let _ = app.update(Message::SpaceAir(AirWay::In, "".into()));
+    let _ = app.update(Message::SpaceAirDone);
+    assert_eq!((told(&app, "Supply air needed").as_deref(), app.modeller.rooms[0].needs), (Some("71.41 m³/h"), AirNeeded::default()));
+    // a bathroom has it taken out
+    let _ = app.update(Message::SpaceUsage("nl.dwelling.bathroom"));
+    assert_eq!((told(&app, "Supply air needed"), told(&app, "Extract air needed").as_deref()), (None, Some("50.4 m³/h")));
+    let _ = app.update(Message::Undo);
+    assert_eq!(told(&app, "Supply air needed").as_deref(), Some("71.41 m³/h"));
+    // and it is taken back
+    app.select_space(0);
+    let _ = app.update(Message::SpaceUsage(""));
+    assert!(told(&app, "Supply air needed").is_none() && app.modeller.rooms.is_empty());
+}

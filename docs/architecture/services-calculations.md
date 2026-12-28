@@ -16,7 +16,8 @@ without saying so.
 
 ## Ventilation
 
-- **Need of a room**: typed as supply and extract (m³/h). To work it out: a table in the library with,
+- **Need of a room**: typed as supply and extract (m³/h), or by what the room is for in a new dwelling in
+  the Netherlands (`bim_nl::air`). For the other uses: a table in the library with,
   per use, the flow per m², per person and the least flow, each with the regulation and the edition it
   comes from. The Dutch table is the first. Its figures are entered by someone who has the text at hand,
   and a room says which row it used.

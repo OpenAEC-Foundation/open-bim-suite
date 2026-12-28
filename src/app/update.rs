@@ -384,6 +384,7 @@ pub impl App {
             Message::SpaceAirDone => self.modeller.air_typing = None,
             Message::SpaceSaid(field, typed) => self.type_space_said(field, typed),
             Message::SpaceSaidDone => self.modeller.zone_typing = None,
+            Message::SpaceUsage(usage) => self.use_space_as(usage),
             Message::Place(message) => self.place_message(message),
             Message::TypeSelect(message) => self.type_select_message(message),
             Message::AddOpening(door) => self.add_opening(door),

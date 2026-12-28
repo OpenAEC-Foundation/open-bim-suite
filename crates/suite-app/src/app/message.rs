@@ -900,6 +900,8 @@ pub enum Message {
     /// The zone or the number of people of the space selected, as it is typed, and typed out.
     SpaceSaid(crate::app::kinds::modeller::spaces::SpaceField, String),
     SpaceSaidDone,
+    /// What the space selected is for, by its key; empty: not said.
+    SpaceUsage(&'static str),
     /// Something the type selector at the top of the right pane sends.
     TypeSelect(crate::app::kinds::modeller::type_select::TypeSelectMessage),
     /// Something the placement strip over the view sends.

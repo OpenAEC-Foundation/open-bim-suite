@@ -4500,6 +4500,13 @@
     "nothing feeds it": "semmi sem táplálja",
     "on no circuit": "nincs áramkörön",
     "overloaded circuit": "túlterhelt áramkör",
-    "too many cables": "túl sok kábel"
+    "too many cables": "túl sok kábel",
+    "Room (Bbl, dwelling)": "Helyiség (Bbl, lakás)",
+    "bathroom": "fürdőszoba",
+    "living area": "tartózkodási terület",
+    "not said": "nincs megadva",
+    "room in a living area": "helyiség tartózkodási területen",
+    "toilet": "WC",
+    "with a cooking appliance": "főzőkészülékkel"
   }
 }

@@ -4500,6 +4500,13 @@
     "nothing feeds it": "matas inte av något",
     "on no circuit": "inte på någon grupp",
     "overloaded circuit": "överbelastad grupp",
-    "too many cables": "för många kablar"
+    "too many cables": "för många kablar",
+    "Room (Bbl, dwelling)": "Rum (Bbl, bostad)",
+    "bathroom": "badrum",
+    "living area": "vistelseområde",
+    "not said": "inte angivet",
+    "room in a living area": "rum i ett vistelseområde",
+    "toilet": "toalett",
+    "with a cooking appliance": "med spis"
   }
 }

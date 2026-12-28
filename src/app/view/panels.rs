@@ -913,6 +913,7 @@ pub(crate) fn property_label(key: &str, l: Language) -> String {
         "To check" => "Te controleren",
         "Supply air" => "Toevoerlucht",
         "Supply air needed" => "Toevoer nodig",
+        "Air needed by" => "Lucht nodig volgens",
         "Supply air short" => "Toevoer te kort",
         "Occupancy" => "Personen",
         "Walls to outside" => "Wanden naar buiten",

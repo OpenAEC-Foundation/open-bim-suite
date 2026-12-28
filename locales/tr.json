@@ -4500,6 +4500,13 @@
     "nothing feeds it": "hiçbir şeyden beslenmiyor",
     "on no circuit": "hiçbir devrede değil",
     "overloaded circuit": "aşırı yüklü devre",
-    "too many cables": "çok fazla kablo"
+    "too many cables": "çok fazla kablo",
+    "Room (Bbl, dwelling)": "Oda (Bbl, konut)",
+    "bathroom": "banyo",
+    "living area": "yaşama alanı",
+    "not said": "belirtilmedi",
+    "room in a living area": "yaşama alanındaki oda",
+    "toilet": "tuvalet",
+    "with a cooking appliance": "pişirme cihazlı"
   }
 }

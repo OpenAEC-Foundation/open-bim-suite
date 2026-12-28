@@ -60,8 +60,11 @@ pub struct Space {
     /// The zone it is said to be in (empty: none), and how many people it is for.
     pub zone: String,
     pub people: Option<f64>,
+    /// What it is said to be for (empty: not said); that says what it needs where nothing is typed.
+    pub usage: String,
 }
 
+use bim_nl::air::DwellingRoom;
 pub use crate::app::kinds::modeller::spaces::{AirNeeded, AirWay, Around, Regions, Room, RoomAir, SpaceField};
 
 impl Space {
@@ -212,6 +215,9 @@ pub fn space_layer(spaces: &[Space], sides: &[Around], levels: &[(String, String
         for (key, value) in air::told_needed(s.needs, s.air) {
             put(key, value);
         }
+        if DwellingRoom::of_key(&s.usage).is_some() {
+            put("Air needed by", bim_nl::air::SOURCE.into());
+        }
         if let Some(people) = s.people {
             put("Occupancy", people.to_string());
         }
@@ -223,6 +229,23 @@ pub fn space_layer(spaces: &[Space], sides: &[Around], levels: &[(String, String
         layer.props.push((id, serde_json::Value::Object(props).to_string()));
     }
     Some(layer)
+}
+
+/// The air a room of `area` square metres needs by what it is said to be for.
+fn asked(said: Option<&Room>, area: f64) -> AirNeeded {
+    let Some(needed) = said.and_then(|r| DwellingRoom::of_key(&r.usage)).map(|r| r.needed(area)) else { return AirNeeded::default() };
+    if needed.out { AirNeeded { supply: None, extract: Some(needed.hourly) } } else { AirNeeded { supply: Some(needed.hourly), extract: None } }
+}
+
+/// What a room of a dwelling is called.
+fn usage_name(room: DwellingRoom, l: openaec_ui::Language) -> &'static str {
+    match room {
+        DwellingRoom::Area => l.text("verblijfsgebied", "living area"),
+        DwellingRoom::Room => l.text("verblijfsruimte", "room in a living area"),
+        DwellingRoom::Cooking => l.text("met kooktoestel", "with a cooking appliance"),
+        DwellingRoom::Toilet => l.text("toiletruimte", "toilet"),
+        DwellingRoom::Bathroom => l.text("badruimte", "bathroom"),
+    }
 }
 
 /// The area inside a ring, above zero when it runs anticlockwise.
@@ -565,7 +588,7 @@ pub impl App {
                 let said = self.modeller.rooms.iter().find(|r| r.level == *level && inside(outline, DVec2::from_array(r.at)));
                 let given = said.map(|r| r.name.clone()).filter(|name| !name.is_empty());
                 let name = given.unwrap_or_else(|| format!("{} {}", if self.modeller.space_word.is_empty() { "Space" } else { self.modeller.space_word }, k + 1));
-                out.push(Space { name, level: level.clone(), outline: outline.clone(), area, z: *z, height: free.unwrap_or(SPACE_HEIGHT), air: None, needs: said.map_or_else(AirNeeded::default, |r| r.needs), zone: said.map_or_else(String::new, |r| r.zone.clone()), people: said.and_then(|r| r.people) });
+                out.push(Space { name, level: level.clone(), outline: outline.clone(), area, z: *z, height: free.unwrap_or(SPACE_HEIGHT), air: None, needs: said.map_or_else(AirNeeded::default, |r| r.needs).or(asked(said, area)), zone: said.map_or_else(String::new, |r| r.zone.clone()), people: said.and_then(|r| r.people), usage: said.map_or_else(String::new, |r| r.usage.clone()) });
             }
         }
         air::say(&self.modeller.model, &mut out);
@@ -650,7 +673,10 @@ pub impl App {
             }
         }
         if needs != space.needs {
-            self.say_of_space(space, |room| room.needs = needs);
+            self.say_of_space(space, |room| match way {
+                AirWay::In => room.needs.supply = needs.supply,
+                AirWay::Out => room.needs.extract = needs.extract,
+            });
             self.show_modelled();
             // the model shown was made again: the space is selected in it as it was
             self.select_space(k);
@@ -687,6 +713,17 @@ pub impl App {
         self.modeller.zone_typing = Some((k, field, typed));
     }
 
+    /// Says what the space selected is for, by its key; an empty one takes it back.
+    fn use_space_as(&mut self, usage: &str) {
+        let Some(k) = self.selected_space() else { return };
+        self.end_typing();
+        let Some(space) = self.spaces().into_iter().nth(k).filter(|s| s.usage != usage) else { return };
+        self.say_of_space(&space, |room| room.usage = usage.to_string());
+        self.modeller.air_typing = None;
+        self.show_modelled();
+        self.select_space(k);
+    }
+
     /// The Definition section for the one space selected: its name, its zone, the people it is for
     /// and the air it needs, typed in.
     fn space_properties(&self, p: crate::theme::Palette, l: openaec_ui::Language) -> Option<iced::Element<'static, crate::app::Message>> {
@@ -706,6 +743,22 @@ pub impl App {
                 _ => said,
             };
             rows = rows.push(openaec_ui::design::widgets::text_row(p.look, label, "", &shown, move |typed| Message::SpaceSaid(field, typed), Some(Message::SpaceSaidDone)));
+        }
+        // what it is for in a dwelling, with the extension for the Netherlands
+        if self.modeller.netherlands || !space.usage.is_empty() {
+            let title = l.text("Ruimte (Bbl, woning)", "Room (Bbl, dwelling)");
+            let names: Vec<&'static str> = std::iter::once(l.text("niet gezegd", "not said")).chain(DwellingRoom::ALL.map(|r| usage_name(r, l))).collect();
+            let now = DwellingRoom::of_key(&space.usage).and_then(|r| DwellingRoom::ALL.iter().position(|a| *a == r)).map_or(0, |i| i + 1);
+            let (shown, all) = (names[now], names.clone());
+            let picked = move |name: &'static str| Message::SpaceUsage(all.iter().position(|n| *n == name).and_then(|i| i.checked_sub(1)).map_or("", |i| DwellingRoom::ALL[i].key()));
+            rows = rows.push(
+                iced::widget::row![
+                    iced::widget::text(title).size(12).color(p.text_muted).width(iced::Length::FillPortion(2)),
+                    openaec_ui::design::a11y::menu::pick_list(names, Some(shown), picked).label(title).text_size(12).padding([2, 6]).width(iced::Length::FillPortion(3)),
+                ]
+                .spacing(8)
+                .align_y(iced::Center),
+            );
         }
         let ways = [(AirWay::In, l.text("Toevoer nodig (m³/h)", "Supply air needed (m³/h)"), space.needs.supply), (AirWay::Out, l.text("Afvoer nodig (m³/h)", "Extract air needed (m³/h)"), space.needs.extract)];
         for (way, label, said) in ways {

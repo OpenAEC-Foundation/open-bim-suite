@@ -28,12 +28,16 @@ pub struct Room {
     /// How many people it is for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub people: Option<f64>,
+    /// What it is for, by the key a regulation gives it (see `bim_nl::air`): that says the air it
+    /// needs where the designer does not. Empty: not said.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub usage: String,
 }
 
 impl Room {
     /// Whether nothing is said of it.
     pub fn is_silent(&self) -> bool {
-        self.name.is_empty() && self.needs.is_none() && self.zone.is_empty() && self.people.is_none()
+        self.name.is_empty() && self.needs.is_none() && self.zone.is_empty() && self.people.is_none() && self.usage.is_empty()
     }
 }
 
@@ -54,6 +58,11 @@ pub struct AirNeeded {
 }
 
 impl AirNeeded {
+    /// Each way as said here, else as `other` has it.
+    pub fn or(self, other: Self) -> Self {
+        Self { supply: self.supply.or(other.supply), extract: self.extract.or(other.extract) }
+    }
+
     pub fn is_none(&self) -> bool {
         *self == Self::default()
     }
