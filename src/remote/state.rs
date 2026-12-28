@@ -148,6 +148,10 @@ pub impl App {
         json!({
             "status": status,
             "message": message,
+            // the file a save goes into, else the one that was opened, and whether something was
+            // changed since it was opened or saved
+            "path": self.saved_into().or_else(|| Some(self.model.as_ref()?.path.clone())).filter(|p| !p.as_os_str().is_empty()).map(|p| p.display().to_string()),
+            "unsaved": self.unsaved(),
             // a part of the file being read shows; its model is not there yet
             "preview": self.preview_shown().is_some(),
             "model": self.model_json(),

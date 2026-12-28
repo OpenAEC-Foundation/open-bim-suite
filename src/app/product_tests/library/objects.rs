@@ -15,10 +15,12 @@ use bim_library::Names;
 fn the_library_shows_its_objects_by_group_and_the_pane_the_picked_one() {
     let mut app = App::default();
     let p = app.theme.palette();
-    // the starter has a generic object of each group
+    // the starter has a generic object of each group, and the kinds of appliance beside it
     for group in ObjectGroup::ALL {
-        assert_eq!(app.object_tiles(p, Language::English, &app.library, group).len(), 1, "{group:?}");
+        assert_eq!(app.object_tiles(p, Language::English, &app.library, group).len(), app.library.object_types_of(group).count(), "{group:?}");
+        assert!(app.library.object_types_of(group).next().is_some(), "{group:?}");
     }
+    assert_eq!(app.library.object_types_of(ObjectGroup::Sanitary).map(|o| o.names.en.as_str()).collect::<Vec<_>>(), ["toilet", "basin", "shower"]);
     assert_eq!(size_text([0.88, 0.04, 2.315]), "880 × 40 × 2315");
     // an object of another library is shown, with the way to take it
     app.object_update(ObjectMessage::Pick("object.luminaire".into()));

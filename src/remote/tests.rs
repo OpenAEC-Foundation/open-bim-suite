@@ -376,8 +376,8 @@ fn saves_only_what_the_viewer_writes() {
     std::fs::write(dir.join("old.ifc"), b"x").unwrap();
     assert!(app.save_target(&json!({ "path": at("old.ifc") })).unwrap_err().contains("overwrite"));
     assert_eq!(app.save_target(&json!({ "path": at("old.ifc"), "overwrite": true })), Ok(dir.join("old.ifc")));
-    // an open IFC gets its IFCX beside it; an open IFCX is not the default target: the
-    // viewer's IFCX goes beside it
+    // an open IFC gets its IFCX beside it; one that is written anew does not take the place of an
+    // open IFCX: it goes beside that
     let mut ifc = App::default();
     ifc.set_model(Arc::new(Model::new(dir.join("a.IFC"), "IFC", vec![])));
     assert_eq!(ifc.save_target(&json!({})), Ok(dir.join("a.ifcx")));

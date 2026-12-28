@@ -13,6 +13,9 @@ pub const MODELS: [&str; 9] = ["ifc", "ifcx", "ifczip", "rvt", "skp", "e57", "la
 /// The largest model the page can take in.
 const LARGEST_MODEL: u64 = 1_500_000_000;
 pub const PROJECT_FILE: &str = ".project.ifcx";
+/// The release of the shared IFCX schema a project file is written by, as its import; the same as
+/// the rest of the suite's (`bim_library::schema`).
+pub const SCHEMA: &str = "https://github.com/OpenAEC-Foundation/ifcx-schema/releases/download/v2026.52.1/openaec.ifcx";
 /// The attribute of the project's node, and the name it had before (as `web/platform/src/schema.js`
 /// has them): both are read, and a project file made here has the first.
 const PROJECT: &str = "o3v::project";
@@ -266,7 +269,7 @@ fn project_of(folder: &Path, title: &str) -> io::Result<Option<Found>> {
     let name = if rest.trim().is_empty() { title } else { rest.trim() };
     let project = json!({
         "header": { "id": "", "ifcxVersion": "ifcx_alpha", "dataVersion": "1.0.0", "author": "Open BIM Platform", "timestamp": format!("{}T00:00:00.000Z", day(SystemTime::now())) },
-        "imports": [],
+        "imports": [{ "uri": SCHEMA }],
         "schemas": {},
         "data": [{ "path": uuid::Uuid::new_v4().to_string(), "attributes": {
             (PROJECT): { "version": 1, "models": held.linked },

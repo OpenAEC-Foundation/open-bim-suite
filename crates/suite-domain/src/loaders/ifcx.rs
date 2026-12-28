@@ -678,6 +678,10 @@ mod tests {
         document.title = "Ground floor plan".into();
         document.link(bim_docs::ElementLink { key: "w1".into(), path: "w1".into(), name: "Wall".into(), model: "base.ifcx".into() });
         assert_eq!(bim_docs::register::SCHEMA, bim_library::schema::import()["uri"], "one release for the whole suite");
+        // (the platform and its page do not know the library, and have the release as text)
+        for writer in [include_str!("../../../bim-platform/src/project.rs"), include_str!("../../../../web/platform/src/schema.js")] {
+            assert!(writer.contains(bim_library::schema::import()["uri"].as_str().unwrap()));
+        }
         let entry = serde_json::to_string(&document.to_ifcx("test", "2026-11-17T09:00:00Z")).unwrap();
         let alone = crate::loaders::load_stack(&[bytes("base.ifcx", BASE)], &Progress::default()).expect("the model");
         let model = crate::loaders::load_stack(&[bytes("base.ifcx", BASE), bytes("entry.ifcx", &entry)], &Progress::default()).expect("the model with the entry over it");

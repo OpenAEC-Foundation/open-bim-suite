@@ -13,6 +13,29 @@ use bim_core::{PointRole, Service};
 use glam::DVec3;
 
 #[test]
+fn a_basin_of_the_library_takes_a_cold_a_hot_and_a_waste_pipe() {
+    let mut app = modelling();
+    app.set_model_tool(Some((ModelTool::Appliance, "Appliance")));
+    app.place_message(PlaceMessage::Appliance(PointRole::Sanitary));
+    let _ = app.update(Message::Place(PlaceMessage::Kind(Some("object.basin".into()))));
+    click(&mut app, 2.0, 3.0);
+    let basin = app.modeller.model.iter().next().unwrap().id;
+    assert_eq!(app.modeller.model.connectors(basin).len(), 3);
+    app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Pipe), "Pipe")));
+    for (service, at, end) in [(Service::ColdWater, DVec3::new(2.08, 3.225, 0.84), [5.0, 7.0]), (Service::HotWater, DVec3::new(1.92, 3.225, 0.84), [-1.0, 7.0]), (Service::Waste, DVec3::new(2.0, 3.225, 0.75), [2.0, 9.0])] {
+        app.modeller.points.clear();
+        app.place_message(PlaceMessage::Service(Some(service)));
+        let open = app.open_connectors(ModelTool::Linear(bim_core::LinearKind::Pipe));
+        assert!(open.len() == 1 && open[0].at.distance(at) < 1e-9, "{service:?}: {open:?}");
+        click(&mut app, at.x, at.y);
+        click(&mut app, end[0], end[1]);
+        let taken = app.modeller.model.connectors(basin).into_iter().find(|(c, _)| c.service == Some(service)).unwrap().1;
+        assert!(taken.is_some(), "{service:?}: {:?}", app.modeller.refusal);
+    }
+    assert!(app.modeller.model.connectors(basin).iter().all(|(_, run)| run.is_some()));
+}
+
+#[test]
 fn a_pipe_lands_on_the_connector_of_its_service_and_gets_a_riser_to_it() {
     let mut app = modelling();
     app.set_model_tool(Some((ModelTool::Appliance, "Appliance")));

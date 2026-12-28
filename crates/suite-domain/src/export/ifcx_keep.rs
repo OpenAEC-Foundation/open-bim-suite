@@ -92,6 +92,11 @@ impl Opened {
         Self { path, text, model, document }
     }
 
+    /// Where the file is.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
     /// The text to save. `current` is what the file holds by now; none for a file of its own
     /// beside the opened one.
     fn merged(&self, model: &Model, document: &Document, current: Option<&str>) -> Result<Merged, Refused> {
