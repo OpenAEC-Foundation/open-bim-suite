@@ -521,7 +521,7 @@ pub impl App {
                         *by_rule.entry(c.rule.as_str()).or_default() += 1;
                     }
                     // at the most kept, the tests after it did not run
-                    Ok(json!({ "clashes": self.collab.clashes.len(), "groups": self.collab.clashes.last().map_or(0, |c| c.group + 1), "compared": self.collab.compared, "new": self.collab.clashes.iter().filter(|c| c.fresh).count(), "solved": self.collab.resolved.len(), "runs": self.collab.clash_history().len(), "by_rule": by_rule, "capped": self.collab.clash_told.lock().unwrap_or_else(|e| e.into_inner()).values().any(|t| !t.whole), "limit": self.collab.most_clashes(), "seconds": started.elapsed().as_secs_f32() }))
+                    Ok(json!({ "clashes": self.collab.clashes.len(), "groups": self.collab.clashes.last().map_or(0, |c| c.group + 1), "compared": self.collab.compared, "new": self.collab.clashes.iter().filter(|c| c.fresh).count(), "solved": self.collab.resolved.len(), "runs": self.collab.clash_history().len(), "by_rule": by_rule, "capped": self.collab.clash_told.lock().unwrap_or_else(|e| e.into_inner()).values().any(|t| !t.whole), "limit": self.collab.most_clashes(), "elements_reduced": self.elements_reduced(), "seconds": started.elapsed().as_secs_f32() }))
                 }
                 "list" => {
                     let offset = a.get("offset").and_then(|v| v.as_u64()).unwrap_or(0) as usize;

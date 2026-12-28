@@ -4396,6 +4396,7 @@
     "This file is read only": "Ez a fájl csak olvasható",
     "This file is read only and this environment allows no copy": "Ez a fájl csak olvasható, és ez a környezet nem engedélyez másolatot",
     "This file is too large for this environment": "Ez a fájl túl nagy ehhez a környezethez",
-    "You are not allowed to save here": "Itt nincs jogosultsága menteni"
+    "You are not allowed to save here": "Itt nincs jogosultsága menteni",
+    "{count} elements have less detail here than in the file: a clash can be missing, or be one of the shape shown only.": "{count} elem itt kevésbé részletes, mint a fájlban: egy ütközés hiányozhat, vagy csak a megjelenített alakban létezik."
   }
 }

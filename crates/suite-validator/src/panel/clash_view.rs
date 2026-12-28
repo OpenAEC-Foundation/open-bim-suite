@@ -573,7 +573,7 @@ pub impl App {
             .spacing(6)
             .align_y(Alignment::Center)
         });
-        let mut head = column![row![w::mono_label(look, l.text("Resultaten", "Results")).width(Length::Fill), grow].spacing(6).align_y(Alignment::Center)].push(stale).push(summary.wrap()).spacing(6);
+        let mut head = column![row![w::mono_label(look, l.text("Resultaten", "Results")).width(Length::Fill), grow].spacing(6).align_y(Alignment::Center)].push(stale).push(summary.wrap()).push(self.shapes_reduced(l).map(|said| w::note(look, &said))).spacing(6);
         if !state.clashes.is_empty() {
             // what to make of them: issues, and the reports in one list of formats
             let mut items = column![].spacing(2);

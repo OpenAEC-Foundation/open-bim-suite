@@ -4396,6 +4396,7 @@
     "This file is read only": "Ce fichier est en lecture seule",
     "This file is read only and this environment allows no copy": "Ce fichier est en lecture seule et cet environnement ne permet pas de copie",
     "This file is too large for this environment": "Ce fichier est trop volumineux pour cet environnement",
-    "You are not allowed to save here": "Vous n'avez pas le droit d'enregistrer ici"
+    "You are not allowed to save here": "Vous n'avez pas le droit d'enregistrer ici",
+    "{count} elements have less detail here than in the file: a clash can be missing, or be one of the shape shown only.": "{count} éléments ont ici moins de détails que dans le fichier : une collision peut manquer, ou n'exister que dans la forme affichée."
   }
 }

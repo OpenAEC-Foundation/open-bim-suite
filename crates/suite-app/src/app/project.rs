@@ -611,9 +611,38 @@ impl App {
     }
 }
 
+impl App {
+    /// What a check on shapes says beside its outcome when elements of the open models have fewer
+    /// triangles than in their files; nothing when all are whole.
+    pub fn shapes_reduced(&self, l: Language) -> Option<String> {
+        let count = self.elements_reduced();
+        (count > 0).then(|| {
+            l.text(
+                "{count} elementen hebben hier minder detail dan in het bestand: een clash kan ontbreken, of alleen in de getoonde vorm zitten.",
+                "{count} elements have less detail here than in the file: a clash can be missing, or be one of the shape shown only.",
+            )
+            .replace("{count}", &format_count(count))
+        })
+    }
+
+    /// The same in a few words, for a report.
+    pub fn shapes_reduced_short(&self, l: Language) -> Option<String> {
+        reduced_words(self.elements_reduced(), l)
+    }
+
+    /// How many elements of the open models have fewer triangles than in their files.
+    pub fn elements_reduced(&self) -> usize {
+        self.models.iter().filter_map(|entry| entry.model.project.coverage).map(|c| c.simplified).sum()
+    }
+}
+
 /// What is said of a model that shows its heaviest elements with fewer triangles than its file
 /// has; nothing of one that is whole.
 pub fn coverage_text(model: &Model, l: Language) -> Option<String> {
-    let c = model.project.coverage.filter(|c| c.simplified > 0)?;
-    Some(l.text("{count} elementen met minder detail dan in het bestand", "{count} elements with less detail than in the file").replace("{count}", &format_count(c.simplified)))
+    model.project.coverage.and_then(|c| reduced_words(c.simplified, l))
+}
+
+/// The same in words for a `count` of elements, nothing for none.
+fn reduced_words(count: usize, l: Language) -> Option<String> {
+    (count > 0).then(|| l.text("{count} elementen met minder detail dan in het bestand", "{count} elements with less detail than in the file").replace("{count}", &format_count(count)))
 }

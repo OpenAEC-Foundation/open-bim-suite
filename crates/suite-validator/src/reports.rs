@@ -179,6 +179,7 @@ pub impl App {
         let models = self.report_models();
         let subtitle = project.clone().unwrap_or_else(|| models.join(", "));
         let mut facts = vec![(l.text("Modellen", "Models").to_string(), models.join(", "))];
+        facts.extend(self.shapes_reduced_short(l).map(|said| (l.text("Detail", "Detail").to_string(), said)));
         if scope == Scope::All {
             // the rule sets the results are of, else the one in use
             let state = &self.collab;
@@ -440,7 +441,8 @@ pub impl App {
     /// The report as sheets for the workbook: the rules, the findings, the clash groups, the
     /// clashes and the issues.
     fn report_sheets(&self, l: Language) -> Vec<Schedule> {
-        let about = format!("{} · {}", self.report_models().join(", "), self.report_date());
+        let mut about = format!("{} · {}", self.report_models().join(", "), self.report_date());
+        about.extend(self.shapes_reduced_short(l).map(|said| format!(" · {said}")));
         let sheet = |name: &str, columns: Vec<&str>, rows: Vec<Vec<String>>| Schedule {
             name: name.to_string(),
             title: format!("{name} · {about}"),

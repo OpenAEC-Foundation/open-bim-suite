@@ -4396,6 +4396,7 @@
     "This file is read only": "Bu dosya salt okunur",
     "This file is read only and this environment allows no copy": "Bu dosya salt okunur ve bu ortam kopyaya izin vermiyor",
     "This file is too large for this environment": "Bu dosya bu ortam için çok büyük",
-    "You are not allowed to save here": "Buraya kaydetme izniniz yok"
+    "You are not allowed to save here": "Buraya kaydetme izniniz yok",
+    "{count} elements have less detail here than in the file: a clash can be missing, or be one of the shape shown only.": "{count} ögenin burada dosyadakinden daha az ayrıntısı var: bir çakışma eksik olabilir ya da yalnızca gösterilen biçimde bulunabilir."
   }
 }

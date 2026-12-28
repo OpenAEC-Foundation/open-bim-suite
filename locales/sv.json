@@ -4396,6 +4396,7 @@
     "This file is read only": "Filen är skrivskyddad",
     "This file is read only and this environment allows no copy": "Filen är skrivskyddad och den här miljön tillåter ingen kopia",
     "This file is too large for this environment": "Filen är för stor för den här miljön",
-    "You are not allowed to save here": "Du har inte behörighet att spara här"
+    "You are not allowed to save here": "Du har inte behörighet att spara här",
+    "{count} elements have less detail here than in the file: a clash can be missing, or be one of the shape shown only.": "{count} element har mindre detalj här än i filen: en kollision kan saknas, eller bara finnas i den form som visas."
   }
 }

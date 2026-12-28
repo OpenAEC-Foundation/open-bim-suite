@@ -4396,6 +4396,7 @@
     "This file is read only": "Diese Datei ist schreibgeschützt",
     "This file is read only and this environment allows no copy": "Diese Datei ist schreibgeschützt und diese Umgebung erlaubt keine Kopie",
     "This file is too large for this environment": "Diese Datei ist zu groß für diese Umgebung",
-    "You are not allowed to save here": "Sie dürfen hier nicht speichern"
+    "You are not allowed to save here": "Sie dürfen hier nicht speichern",
+    "{count} elements have less detail here than in the file: a clash can be missing, or be one of the shape shown only.": "{count} Elemente haben hier weniger Details als in der Datei: Eine Kollision kann fehlen oder nur in der gezeigten Form bestehen."
   }
 }

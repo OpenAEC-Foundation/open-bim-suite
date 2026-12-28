@@ -1013,6 +1013,28 @@ fn a_test_for_room_to_work_finds_what_stands_before_a_device() {
     assert!(ui.find("Free before and behind (else one of the two)").is_ok());
 }
 
+/// Clashes of a model too heavy to show whole are of shapes with fewer triangles: that stands
+/// beside them, in the answer to the command and on the reports. Of a whole model nothing is said.
+#[test]
+fn clashes_of_shapes_with_less_detail_than_the_file_say_so() {
+    let look = openaec_ui::design::Look::new(Default::default(), openaec_ui::design::WorkspaceSetting::Theme, openaec_ui::design::StatusbarSetting::Theme);
+    for (simplified, said) in [(0, false), (1200, true)] {
+        let mut model = blocks(&[(1, [0.0, 0.0, 0.0], [3.0, 1.0, 0.3]), (2, [1.0, 0.4, -0.5], [1.1, 0.5, 0.8])]);
+        model.project.coverage = Some(crate::model::Coverage { shown: 1, models: 1, simplified });
+        let mut app = App::default();
+        app.set_model(Arc::new(model));
+        let _ = app.collab_update(Event::Tab(Tab::Clashes));
+        let told = app.collab_command("collab_clashes", &serde_json::json!({ "action": "run" })).unwrap();
+        assert_eq!((told["clashes"].as_u64(), told["elements_reduced"].as_u64()), (Some(1), Some(simplified as u64)), "{told}");
+        let count = crate::app::widgets::format_count(1200);
+        let words = format!("{count} elements have less detail here than in the file: a clash can be missing, or be one of the shape shown only.");
+        assert_eq!(crate::app::test_ui_of(iced::Size::new(400.0, 1600.0), app.collab_body(look, Language::English)).find(words.as_str()).is_ok(), said);
+        let cover = app.report_cover(suite_validator::reports::Scope::All, Language::English, None);
+        assert_eq!(cover.facts.iter().any(|(k, v)| k == "Detail" && *v == format!("{count} elements with less detail than in the file")), said, "{cover:?}");
+        assert_eq!(app.report_sheets(Language::English)[3].title.ends_with("less detail than in the file"), said);
+    }
+}
+
 #[test]
 fn a_run_keeps_as_many_clashes_as_asked_and_a_test_that_asks_the_same_is_not_run_again() {
     let mut app = App::default();
