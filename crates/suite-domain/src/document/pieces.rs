@@ -444,7 +444,9 @@ mod tests {
     /// The same project, as it comes back from its file.
     fn again(d: &Document) -> Document {
         let nodes: Vec<(String, Value)> = d.ifcx_drawing_nodes().into_iter().map(|n| (n["path"].as_str().unwrap().to_string(), n["attributes"].clone())).collect();
-        let (mut back, _) = drawn();
+        // (with its level alone: a view there already is not read again)
+        let mut back = Document::default();
+        back.add_level("Ground", 0.0).unwrap();
         back.adopt_ifcx(&nodes);
         back
     }
@@ -537,7 +539,8 @@ mod tests {
     fn a_clip_is_laid_beside_what_it_is_of_and_on_another_view() {
         let (mut d, v) = drawn();
         d.add_level("First", 3.0).unwrap();
-        let other = d.plans()[1].path.clone();
+        let above = d.levels()[1].path.clone();
+        let other = d.add_plan(&above).expect("a plan");
         d.add_view_shape(&v, ShapeKind::Rectangle, &square(0.0));
         d.add_note(&v, [0.5, 0.5], "room");
         d.add_dimension(&v, [0.0, 0.0], [1.0, 0.0]);
@@ -564,7 +567,8 @@ mod tests {
         assert_eq!(Find { text: "É".into(), case: false }.replaced("café é", "e"), ("cafe e".into(), 2));
         let (mut d, v) = drawn();
         d.add_level("First", 3.0).unwrap();
-        let other = d.plans()[1].path.clone();
+        let above = d.levels()[1].path.clone();
+        let other = d.add_plan(&above).expect("a plan");
         assert!(d.add_note(&v, [0.0, 0.0], "Wall 100") && d.add_note(&v, [0.0, 1.0], "wall") && d.add_note(&other, [0.0, 0.0], "a wall"));
         assert_eq!((d.texts_with(Some(&v), &find), d.texts_with(None, &find)), (2, 3));
         assert_eq!(d.replace_texts(Some(&v), &find, "Floor"), 2);
