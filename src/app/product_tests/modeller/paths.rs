@@ -42,6 +42,7 @@ fn a_railing_stands_along_every_stretch_of_the_path_clicked() {
     assert!((first.size.x - 4.0).abs() < 1e-6 && first.at.truncate().distance(DVec2::new(2.0, 0.0)) < 1e-6 && first.rotation.abs() < 1e-9);
     assert!((second.size.x - 3.0).abs() < 1e-6 && second.at.truncate().distance(DVec2::new(4.0, 1.5)) < 1e-6 && (second.rotation - std::f64::consts::FRAC_PI_2).abs() < 1e-9);
     assert!(first.size.z > 0.8 && first.size.y < 0.2);
+    assert_eq!(app.modeller.model.get(made[0].0).unwrap().class(), "IfcRailing");
     // Enter ends the path and keeps the tool; Escape then puts it away
     let _ = app.update(Message::MeasureFinish);
     assert!(app.modeller.path.as_ref().is_some_and(|p| p.points.is_empty()));
@@ -112,4 +113,36 @@ fn a_click_beside_a_wall_cuts_a_groove_in_that_side_of_it() {
     // the wall lost what the groove takes out: 6 m long, 20 mm high, 15 mm deep
     let cut = whole - volume(&app);
     assert!((cut - 6.0 * 0.02 * 0.015).abs() < 2e-4, "{cut}");
+}
+
+#[test]
+fn the_right_button_makes_the_ramp_that_was_drawn_so_far() {
+    let mut app = started(PathKind::Ramp);
+    click(&mut app, 0.0, 0.0);
+    click(&mut app, 10.0, 0.0);
+    let _ = app.update(Message::Navigate(crate::viewport::Navigate::Context { x: 500.0, y: 400.0, width: 1000.0, height: 800.0 }));
+    assert_eq!(app.modeller.model.len(), 1, "its path is not thrown away");
+    assert!(app.modeller.path.is_none(), "and the tool is off");
+}
+
+#[test]
+fn a_profile_comes_on_the_face_of_the_wall_that_is_seen_under_the_cursor_in_3d() {
+    let mut app = modelling();
+    app.modeller.in_modeller = true;
+    let wall = wall(&mut app);
+    // from the south, low: the ray through a point high on the south face meets the floor far
+    // behind the wall
+    app.camera.set_preset(crate::viewport::camera::ViewPreset::Front);
+    app.fit();
+    if let Some((_, to, _)) = app.anim.take() { app.camera = to; }
+    app.camera.pitch = 0.3;
+    let _ = app.update(Message::PathTool(PathKind::Sweep));
+    let at = glam::DVec3::new(3.0, -0.1, 2.0);
+    let (x, y) = app.on_screen(at, 1000.0, 800.0).expect("on screen");
+    let _ = app.update(Message::Navigate(crate::viewport::Navigate::Hover { x, y, width: 1000.0, height: 800.0 }));
+    assert_eq!(app.modeller.path.as_ref().and_then(|p| p.aim), Some((wall, -1.0)));
+    let _ = app.update(Message::Navigate(crate::viewport::Navigate::Pick { x, y, width: 1000.0, height: 800.0, add: false }));
+    let sweep = app.modeller.model.iter().find(|e| e.id != wall).expect("a profile").id;
+    let Shape::Linear(l) = shape_of(&app, sweep) else { panic!() };
+    assert!(l.start.y < -0.1, "on the south side: {l:?}");
 }

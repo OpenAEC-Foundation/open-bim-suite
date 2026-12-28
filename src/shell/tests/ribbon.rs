@@ -362,6 +362,27 @@ fn the_status_bar_keeps_room_for_its_message_beside_the_snaps() {
     assert_eq!(studio.status_height(1280.0), STATUSBAR);
 }
 
+/// Under a drawing view stand its scale and two switches, for its crop and for the frame of it;
+/// the 3D view has none.
+#[test]
+fn a_drawing_view_has_its_crop_and_its_frame_in_a_bar_under_it() {
+    let mut studio = modeller();
+    let bar = |studio: &Studio| accessibility(studio).summary().iter().filter(|n| n.contains("ToggleButton: Crop view") || n.contains("ToggleButton: Crop region")).count();
+    assert_eq!(bar(&studio), 0, "no bar under the 3D view");
+    if studio.app.document.levels().is_empty() {
+        studio.app.document.add_level("Ground", 0.0).unwrap();
+    }
+    let level = studio.app.document.levels()[0].path.clone();
+    let plan = studio.app.document.add_plan(&level).expect("a floor plan");
+    let _ = studio.update(Msg::App(Message::OpenPlan(plan.as_str().into())));
+    assert_eq!(bar(&studio), 2, "{:?}", accessibility(&studio).summary());
+    // the frame's switch shows and hides the frame, the crop's crops and shows all again
+    let _ = studio.update(Msg::App(Message::CropRegionShown(true)));
+    assert!(studio.app.crop_shown);
+    let _ = studio.update(Msg::App(Message::CropRegionShown(false)));
+    assert!(!studio.app.crop_shown);
+}
+
 /// Groups that do not fit fold up into one button: that has the group's name too, for a screen
 /// reader and for the Tab key.
 #[test]

@@ -64,6 +64,7 @@ pub(super) impl App {
         }
         self.update_heads_seen();
         self.update_hover();
+        self.preselect_due();
         self.crew_frame()
     }
 

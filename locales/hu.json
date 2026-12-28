@@ -4465,6 +4465,12 @@
     "Fill": "Kitöltés",
     "Horizontal lines": "Vízszintes vonalak",
     "Shade": "Árnyalat",
-    "Vertical lines": "Függőleges vonalak"
+    "Vertical lines": "Függőleges vonalak",
+    "Control spline": "Spline vezérlőpontokkal",
+    "Click the control points: the curve starts in the first, ends in the last and is pulled towards the others. Enter or a click on the last point ends it.": "Kattintson a vezérlőpontokra: a görbe az elsőben kezdődik, az utolsóban végződik, a többi felé húzódik. Az Enter vagy egy kattintás az utolsó pontra befejezi.",
+    "Drag a grip to move a point. Double click on the curve: a point more. Double click on a grip: that point goes.": "Húzzon egy fogót egy pont áthelyezéséhez. Dupla kattintás a görbén: egy ponttal több. Dupla kattintás egy fogón: az a pont eltűnik.",
+    "Crop region": "Vágási tartomány",
+    "Crops the view to its frame, or shows all of it again; the frame is kept": "A nézetet a keretére vágja, vagy újra az egészet mutatja; a keret megmarad",
+    "Shows or hides the frame of the crop; drag a grip to move a side": "Megjeleníti vagy elrejti a vágás keretét; egy fogót húzva egy oldal áthelyezhető"
   }
 }

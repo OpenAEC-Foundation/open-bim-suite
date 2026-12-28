@@ -4465,6 +4465,12 @@
     "Fill": "Preenchimento",
     "Horizontal lines": "Linhas horizontais",
     "Shade": "Tom",
-    "Vertical lines": "Linhas verticais"
+    "Vertical lines": "Linhas verticais",
+    "Control spline": "Spline por pontos de controlo",
+    "Click the control points: the curve starts in the first, ends in the last and is pulled towards the others. Enter or a click on the last point ends it.": "Clique nos pontos de controlo: a curva começa no primeiro, termina no último e é puxada para os outros. Enter ou um clique no último ponto termina-a.",
+    "Drag a grip to move a point. Double click on the curve: a point more. Double click on a grip: that point goes.": "Arraste uma pega para mover um ponto. Duplo clique na curva: mais um ponto. Duplo clique numa pega: esse ponto sai.",
+    "Crop region": "Região de recorte",
+    "Crops the view to its frame, or shows all of it again; the frame is kept": "Recorta a vista à sua moldura ou mostra-a de novo inteira; a moldura mantém-se",
+    "Shows or hides the frame of the crop; drag a grip to move a side": "Mostra ou oculta a moldura do recorte; arraste uma pega para mover um lado"
   }
 }

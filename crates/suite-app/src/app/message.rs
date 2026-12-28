@@ -840,6 +840,8 @@ pub enum Message {
     MatchType,
     /// Cut line `k` drawn on a view in two at this point of its drawing.
     SplitLine(Arc<str>, usize, [f64; 2]),
+    /// The points of the spline picked on a view were changed: the view and a line of it.
+    EditSpline(Arc<str>, usize, crate::document::SplineEdit),
     /// The Driving zone button: sketches the outline of a new driving zone, or stops the sketch.
     ZoneTool,
     /// Draws the face of a free body on the work plane with this tool, or stops it when it is on.

@@ -415,8 +415,8 @@ impl Document {
         // a detail frame that was moved or resized takes the crop of its detail along, as long
         // as that still was what the frame stood round
         if let (Some(was), Some(now), Some(of)) = (frame(&before), frame(&after), after["view"].as_str().filter(|of| before["view"] == *of)) {
-            if !same_frame(was, now) && self.view_marks(of).and_then(|m| m.1).is_some_and(|crop| same_frame(crop, was)) {
-                self.set_crop(of, Some(now));
+            if !same_frame(was, now) && self.crop_region(of).is_some_and(|crop| same_frame(crop, was)) {
+                self.set_crop_region(of, now);
             }
         }
         true
@@ -567,6 +567,12 @@ mod tests {
         assert!(doc.set_crop(&detail, Some(([2.0, 1.0], [5.0, 3.0]))));
         assert_eq!(frame(&doc.view_signs(&plan)[0]), Some(([2.0, 1.0], [5.0, 3.0])));
         assert_eq!(frame(&doc.view_signs(&plan)[1]), Some(([0.0, 0.0], [8.0, 8.0])));
+        // the detail shows all there is for a while: its frame is still the one on the plan
+        assert!(doc.crop_view(&detail, false, None) && doc.set_crop_region(&detail, ([2.0, 1.0], [6.0, 3.0])));
+        assert_eq!(frame(&doc.view_signs(&plan)[0]), Some(([2.0, 1.0], [6.0, 3.0])));
+        assert!(doc.set_sign(&plan, 0, framed([2.0, 1.0], [5.0, 3.0], &detail)) && doc.view_marks(&detail).unwrap().1.is_none());
+        assert!(doc.crop_view(&detail, true, None));
+        assert_eq!(crop(&doc, &detail), ([2.0, 1.0], [5.0, 3.0]));
         // a text typed in the frame moves nothing
         let mut named = doc.view_signs(&plan)[0].clone();
         named["text"] = "A".into();

@@ -125,14 +125,26 @@ pub impl App {
                 "Click: select · Right click: menu · Esc: clear · Middle drag: pan · Shift + middle or left drag: orbit · Wheel: zoom · F: fit · W A S D: walk",
             )
         };
-        let hint = container(
-            text(if clean || filmed { "" } else { hint })
-                .size(look.text.label)
-                .color(p.text_muted),
-        )
-        .padding(8)
-        .align_bottom(Fill)
-        .align_left(Fill);
+        let hint = text(if clean || filmed { "" } else { hint }).size(look.text.label).color(p.text_muted);
+        // under a drawing view, as the bar under a view of the reference modeller: its scale,
+        // and its crop and the frame of that, a click each
+        let view_bar = self.shown_view().filter(|_| overlay.is_none() && !clean && !filmed).map(|path| {
+            let switch = |label, name, on, message| w::chip(look, label, name, on, Some(message));
+            let cropped = self.shown_crop().is_some();
+            let framed = self.crop_shown;
+            let scale = self.document.view_scale(path).map(|scale| format!("1 : {scale}")).unwrap_or_default();
+            row![
+                text(scale).size(look.text.label).color(p.text),
+                w::with_tooltip(look, switch(l.text("Uitsnede", "Crop view"), l.text("Uitsnede", "Crop view"), cropped, Message::CropView(!cropped)), l.text("Snijdt het aanzicht bij tot zijn kader, of toont alles weer; het kader blijft bewaard", "Crops the view to its frame, or shows all of it again; the frame is kept"), None),
+                w::with_tooltip(look, switch(l.text("Kader", "Crop region"), l.text("Kader van de uitsnede", "Crop region"), framed, Message::CropRegionShown(!framed)), l.text("Toont of verbergt het kader van de uitsnede; sleep een greep om het te verzetten", "Shows or hides the frame of the crop; drag a grip to move a side"), None),
+            ]
+            .spacing(6)
+            .align_y(Center)
+        });
+        let hint = container(iced::widget::Column::new().spacing(4).push(view_bar).push(hint))
+            .padding(8)
+            .align_bottom(Fill)
+            .align_left(Fill);
         let cube = (self.model.is_some() && overlay.is_none() && !clean && !filmed && !self.fixed_view()).then(|| {
             canvas(CubeOverlay { yaw: self.camera.yaw, pitch: self.camera.pitch, ortho: self.camera.ortho })
                 .width(Fill)

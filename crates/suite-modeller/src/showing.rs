@@ -301,6 +301,7 @@ pub impl App {
         self.cuts.clear();
         self.cut_epoch += 1;
         let reuse = previous.as_deref().zip(self.explode_index.as_deref());
+        self.hovered = None;
         self.explode_index = Some(Arc::new(crate::explode::ExplodeIndex::rebuild(&model, reuse)));
         self.refresh_surface_patterns();
         self.refresh_finishes();

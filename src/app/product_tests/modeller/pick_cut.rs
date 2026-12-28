@@ -98,6 +98,14 @@ fn what_lies_under_the_cursor_is_marked_as_what_a_click_would_select() {
     pick(&mut app, 3.0, 2.5);
     hover(&mut app, 3.0, 2.5);
     assert_eq!(flags(&app, floor) & (UNIT_HOVERED | UNIT_SELECTED), UNIT_SELECTED);
+    // moved on before the next look-up is due: a frame later it is right where the cursor rests
+    app.hovered_last = Some((std::time::Instant::now(), std::time::Duration::from_secs(60)));
+    let (sx, sy) = app.on_screen(DVec3::new(3.0, 1.05, 0.0), 1000.0, 800.0).expect("on screen");
+    let _ = app.update(Message::Navigate(Navigate::Hover { x: sx, y: sy, width: 1000.0, height: 800.0 }));
+    assert!(app.hover_due.is_some() && flags(&app, wall) & UNIT_HOVERED == 0);
+    app.hovered_last = None;
+    let _ = app.update(Message::Tick);
+    assert!(app.hover_due.is_none() && flags(&app, wall) & UNIT_HOVERED != 0);
     // the cursor off the view: nothing is marked; nor while a tool follows the cursor
     hover(&mut app, 3.0, 1.05);
     let _ = app.update(Message::Navigate(Navigate::HoverOff));
@@ -105,4 +113,26 @@ fn what_lies_under_the_cursor_is_marked_as_what_a_click_would_select() {
     let _ = app.update(Message::SplitTool);
     hover(&mut app, 3.0, 1.05);
     assert!(app.hovered.is_none());
+}
+
+#[test]
+fn a_wall_far_higher_than_the_view_shows_is_picked_by_its_cut() {
+    // from twenty metres under the floor to forty over it, and no floor: no face of it shows in the plan
+    let mut app = modelling();
+    app.modeller.in_modeller = true;
+    let level = app.work_plane().2;
+    let form = PlanarForm::Wall { start: DVec2::new(0.0, 1.0), end: DVec2::new(6.0, 1.0), base: -20.0, height: 60.0 };
+    let wall = app.add_element("Wall", level, Shape::Planar(PlanarDef { form, thickness: 0.3, openings: Vec::new(), build_up: None })).unwrap();
+    let path = app.document.levels()[0].path.clone();
+    let plan = app.document.add_plan(&path).expect("a floor plan");
+    let _ = app.update(Message::OpenPlan(plan.as_str().into()));
+    if let Some((_, to, _)) = app.anim.take() {
+        app.camera = to;
+    }
+    let model = app.model.clone().unwrap();
+    let (x, y) = app.on_screen(DVec3::new(3.0, 1.1, 0.0), 1000.0, 800.0).unwrap();
+    let (origin, dir, _) = app.cast(&model, x, y, 1000.0, 800.0);
+    assert!(app.cut_under(&model, origin, dir).is_some());
+    pick(&mut app, 3.0, 1.1);
+    assert_eq!(app.selected_modelled(), [wall]);
 }

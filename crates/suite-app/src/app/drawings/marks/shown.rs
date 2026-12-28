@@ -418,6 +418,7 @@ impl App {
                             ShapeKind::Circle => DrawKind::Circle.label(l),
                             ShapeKind::Arc => DrawKind::Arc.label(l),
                             ShapeKind::Ellipse => DrawKind::Ellipse.label(l),
+                            ShapeKind::Spline if self.document.spline_at(view, k).is_some_and(|(_, s)| s.control) => DrawKind::SplineControl.label(l),
                             ShapeKind::Spline => DrawKind::Spline.label(l),
                             ShapeKind::Region | ShapeKind::Hatched(_) => DrawKind::Region.label(l),
                             ShapeKind::Mask => DrawKind::Mask.label(l),
@@ -434,6 +435,9 @@ impl App {
                                 rows = rows.push(text(format!("{}  {:.2} mm",l.text("Straal","Radius"),c.radius*1000.)).size(12));
                                 rows = rows.push(text(format!("{}  {:.2}, {:.2} mm",l.text("Middelpunt","Center"),c.center[0]*1000.,c.center[1]*1000.)).size(12));
                             }
+                        }
+                        if kind == ShapeKind::Spline {
+                            rows = rows.push(hint(l.text("Sleep een greep om een punt te verzetten. Dubbelklik op de kromme: een punt erbij. Dubbelklik op een greep: dat punt weg.", "Drag a grip to move a point. Double click on the curve: a point more. Double click on a grip: that point goes.")));
                         }
                         if kind.region() {
                             let fills: Vec<RegionFill> = std::iter::once(ShapeKind::Region).chain(crate::document::Hatch::ALL.map(ShapeKind::Hatched)).map(|kind| RegionFill(kind, l)).collect();

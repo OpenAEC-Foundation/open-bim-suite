@@ -1,6 +1,7 @@
 //! The layer of marks as a canvas: what the mouse and the keyboard do on it, and how it is drawn.
 
 use super::*;
+use crate::document::SplineEdit;
 
 impl App {
     /// Clicks on the drawing shown, one after the other, as the mouse does on its layer of marks:
@@ -111,6 +112,11 @@ impl canvas::Program<Message> for ViewMarks {
                 }
                 if let (Some((name, end, by)), Some(p)) = (state.run_drag.as_mut(), pointer) {
                     *by = self.run_moved_by(&screen, name, *end, p)?;
+                    return Some(canvas::Action::request_redraw().and_capture());
+                }
+                // a point of the spline picked follows the pointer; the curve shows where it comes
+                if let (Some((_, to)), Some(p)) = (state.spline_drag.as_mut(), pointer) {
+                    *to = self.grip_to(&screen, p, self.spline_picked()?.0)?;
                     return Some(canvas::Action::request_redraw().and_capture());
                 }
                 if let (Some(drag), Some(p)) = (state.mark_drag.as_mut(), pointer) {
@@ -276,6 +282,17 @@ impl canvas::Program<Message> for ViewMarks {
                     state.run_drag = Some((name, end, 0.0));
                     return Some(canvas::Action::request_redraw().and_capture());
                 }
+                // a point of the spline picked: it is dragged, and the curve goes through it
+                if let Some(k) = self.spline_grip_at(&screen, p) {
+                    // pressed twice in a row: the point is taken out
+                    let again = state.spline_pressed.take().is_some_and(|(last, when)| last == k && when.elapsed() < std::time::Duration::from_millis(500));
+                    if let (true, Some((first, _))) = (again, self.spline_picked()) {
+                        return Some(canvas::Action::publish(Message::EditSpline(self.view.clone(), first, SplineEdit::Remove(k))).and_capture());
+                    }
+                    state.spline_pressed = Some((k, std::time::Instant::now()));
+                    state.spline_drag = Some((k, self.at(&screen, p)?));
+                    return Some(canvas::Action::request_redraw().and_capture());
+                }
                 // a side of the crop picked, or a point of what else is picked
                 if let Some(side) = self.crop_hold(&screen, p) {
                     state.crop_drag = Some(side);
@@ -306,12 +323,21 @@ impl canvas::Program<Message> for ViewMarks {
                         Some(canvas::Action::publish(Message::PickMark(Some(MarkPick::Section(k)))).and_capture())
                     }
                     Some(pick) => {
-                        let again = state.last_click.is_some_and(|(when, last)| last == pick && when.elapsed() < std::time::Duration::from_millis(500));
+                        let before = state.last_click;
+                        let again = before.is_some_and(|(when, last)| last == pick && when.elapsed() < std::time::Duration::from_millis(500));
                         state.last_click = Some((std::time::Instant::now(), pick));
                         // a double click on a text types into it where it stands
                         if let (true, MarkPick::Note(k)) = (again, pick) {
                             state.last_click = None;
                             return Some(canvas::Action::publish(Message::EditNote(k)).and_capture());
+                        }
+                        // one on the spline picked gives it a point more there
+                        // (by whichever of its lines the two clicks took it)
+                        if let (Some((when, MarkPick::Line(last))), MarkPick::Line(k), Some((first, _)), Some(q)) = (before, pick, self.spline_picked(), self.at(&screen, p)) {
+                            if when.elapsed() < std::time::Duration::from_millis(500) && [last, k].iter().all(|k| self.run_of(*k).start == first) {
+                                state.last_click = None;
+                                return Some(canvas::Action::publish(Message::EditSpline(self.view.clone(), first, SplineEdit::Add(q))).and_capture());
+                            }
                         }
                         // one on the sign of a section or a detail goes to that view
                         if let (true, MarkPick::Sign(_), Some(of)) = (again && self.pick == Some(pick), pick, self.picked_sign.as_ref().and_then(|s| s["view"].as_str())) {
@@ -346,6 +372,12 @@ impl canvas::Program<Message> for ViewMarks {
             iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
                 if let Some((path, right, u)) = state.level_drag.take() {
                     return Some(canvas::Action::publish(Message::LevelEnd(self.view.clone(), path, right, u)).and_capture());
+                }
+                if let Some((k, to)) = state.spline_drag.take() {
+                    return Some(match self.spline_picked() {
+                        Some((first, spline)) if spline.points.get(k).zip(self.px(&screen, to)).is_some_and(|(was, now)| self.px(&screen, *was).is_some_and(|then| then.distance(now) > 1.0)) => canvas::Action::publish(Message::EditSpline(self.view.clone(), first, SplineEdit::Move(k, to))).and_capture(),
+                        _ => canvas::Action::request_redraw().and_capture(),
+                    });
                 }
                 if let Some((_, end, by)) = state.run_drag.take() {
                     return Some(if by == 0.0 { canvas::Action::request_redraw() } else { canvas::Action::publish(Message::GridRun(self.view.clone(), end, by)) }.and_capture());
@@ -555,7 +587,9 @@ impl canvas::Program<Message> for ViewMarks {
         }
         // what lies under the cursor: the whole of it, its cut faces and the lines of its symbol
         // in the colour of what a click would select
-        if let Some(under) = self.hovered {
+        // (not where a click takes a mark of the drawing that lies over it)
+        let over_mark = || cursor.position_in(bounds).is_some_and(|at| !self.marks_at(&screen, at).is_empty());
+        if let Some(under) = self.hovered.filter(|_| !over_mark()) {
             let blue = Color::from_rgb8(0x2F, 0x80, 0xED);
             let ring = |path: &mut canvas::path::Builder, on: &[Point]| {
                 path.move_to(on[0]);
@@ -647,6 +681,38 @@ impl canvas::Program<Message> for ViewMarks {
         draw_detail_lines(&mut frame, &self.lines, &self.shapes, &self.pens, self.marks_crop, ink, &|q| self.px(&screen, q), self.paper(&screen, [0.0, 0.0]) / 1000.0);
         draw_art(&mut frame, &self.art, ink, if !self.on_paper { p.viewport } else if p.dark { Color::from_rgb(0.16, 0.16, 0.18) } else { Color::WHITE }, &|q| self.px(&screen, q), self.paper(&screen, [0.0, 0.0]) / 1000.0);
         self.draw_picked_runs(&mut frame, &screen, state.run_drag.as_ref().map(|(_, end, by)| (*end, *by)));
+        // the spline picked: a grip on every point it goes through, and while one is dragged
+        // the curve as it would run
+        if let Some((_, mut spline)) = self.spline_picked() {
+            let paper = if p.dark { Color::from_rgb(0.16, 0.16, 0.18) } else { Color::WHITE };
+            let through = |points: &[[f64; 2]]| {
+                let on: Vec<Point> = points.iter().filter_map(|q| self.px(&screen, *q)).collect();
+                Path::new(|path| {
+                    if let Some(start) = on.first() {
+                        path.move_to(*start);
+                        for q in &on[1..] {
+                            path.line_to(*q);
+                        }
+                    }
+                })
+            };
+            if let Some((k, to)) = state.spline_drag.filter(|(k, _)| *k < spline.points.len()) {
+                spline.points[k] = to;
+                frame.stroke(&through(&spline.curve()), Stroke::default().with_color(p.accent).with_width(1.5));
+            }
+            // control points do not lie on the curve: the legs between them show whose they are
+            if spline.control {
+                let mut legs = Stroke::default().with_color(Color { a: 0.7, ..p.accent }).with_width(1.0);
+                legs.line_dash = canvas::LineDash { segments: &[5.0, 4.0], offset: 0 };
+                frame.stroke(&through(&spline.points), legs);
+            }
+            let lit = state.spline_drag.map(|(k, _)| k).or_else(|| cursor.position_in(bounds).and_then(|at| self.spline_grip_at(&screen, at)));
+            for (k, at) in spline.points.iter().enumerate().filter_map(|(k, q)| Some((k, self.px(&screen, *q)?))) {
+                let grip = Path::rectangle(Point::new(at.x - 4.0, at.y - 4.0), Size::new(8.0, 8.0));
+                frame.fill(&grip, if lit == Some(k) { p.accent } else { paper });
+                frame.stroke(&grip, Stroke::default().with_color(p.accent).with_width(1.5));
+            }
+        }
         // the line picked, with the shape it is part of, and what a drawing tool would draw to
         // where the pointer is
         let through = |lines: &[[[f64; 2]; 2]]| {
