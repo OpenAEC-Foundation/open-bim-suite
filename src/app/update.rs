@@ -870,11 +870,13 @@ pub impl App {
                 self.document.add_view_lines(&view, &lines);
             }
             Message::AddShape(view, kind, lines) => {
-                match kind.shape() {
-                    _ if matches!(kind, marks::DrawKind::Component(_)) => self.lay_component(&view, kind, lines),
-                    Some(shape) => self.document.add_view_shape(&view, shape, &lines),
-                    None => self.document.add_view_lines(&view, &lines),
-                };
+                if matches!(kind, marks::DrawKind::Component(_)) {
+                    self.lay_component(&view, kind, lines);
+                } else if let Some(shape) = kind.shape() {
+                    self.document.add_view_shape(&view, shape, &lines);
+                } else {
+                    self.document.add_view_lines(&view, &lines);
+                }
             }
             Message::AddSign(view, sign, points) => self.add_sign_at(&view, sign, &points),
             Message::AddLeader => self.add_leader(),
