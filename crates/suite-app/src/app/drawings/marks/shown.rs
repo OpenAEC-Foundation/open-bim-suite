@@ -427,7 +427,7 @@ impl App {
                             }
                         }
                         if kind == ShapeKind::Spline {
-                            rows = rows.push(text(l.text("Sleep een greep om een punt te verzetten. Dubbelklik op de kromme: een punt erbij. Dubbelklik op een greep: dat punt weg.", "Drag a grip to move a point. Double click on the curve: a point more. Double click on a grip: that point goes.")).size(12));
+                            rows = rows.push(hint(l.text("Sleep een greep om een punt te verzetten. Dubbelklik op de kromme: een punt erbij. Dubbelklik op een greep: dat punt weg.", "Drag a grip to move a point. Double click on the curve: a point more. Double click on a grip: that point goes.")));
                         }
                         rows = rows.push(tool(l.text("Vorm verwijderen", "Remove shape"), false, Message::RemoveMark));
                     }

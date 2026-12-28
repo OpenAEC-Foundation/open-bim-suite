@@ -64,7 +64,7 @@ use crate::model::{Bounds, ViewKind};
 use crate::section::{PlaneMove, SectionBox, SectionEvent, SectionPlane};
 use crate::history::History;
 use crate::selection::{Pickable, Selection};
-use crate::units::{unit_state, UnitKey, UnitKeySet, UNIT_HIDDEN, UNIT_SELECTED};
+use crate::units::{unit_state, UnitKey, UnitKeySet, UNIT_HIDDEN, UNIT_HOVERED, UNIT_SELECTED};
 use crate::view_cube::CubeEvent;
 use crate::viewport::Navigate;
 use glam::{Mat4, Vec2, Vec3};

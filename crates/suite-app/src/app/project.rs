@@ -328,6 +328,7 @@ impl App {
         // Linked models keep each unchanged layer's vertex-to-element index.
         let reuse = previous.as_deref().filter(|_| self.modeller.in_modeller && self.models.len() > 1)
             .zip(self.explode_index.as_deref());
+        self.hovered = None;
         self.explode_index = self.model.as_deref().map(|m| Arc::new(ExplodeIndex::rebuild(m, reuse)));
         self.refresh_surface_patterns();
         self.refresh_finishes();

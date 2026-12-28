@@ -66,6 +66,7 @@ pub impl App {
         // an array with its points in stands still while its number is typed
         if self.array_counting() { return true; }
         let (width, height) = (width.max(1.0), height.max(1.0));
+        if self.path_hover(x, y, width, height) { return true; }
         // a part of a run is shown in the run under the cursor
         self.modeller.in_run = self.part_under(x, y, width, height);
         if let Some(part) = &self.modeller.in_run {

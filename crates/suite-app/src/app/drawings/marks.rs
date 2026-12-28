@@ -236,7 +236,7 @@ impl DrawKind {
             DrawKind::Arc => l.text("Boog", "Arc"),
             DrawKind::Ellipse => l.text("Ellips", "Ellipse"),
             DrawKind::Spline => l.text("Spline", "Spline"),
-            DrawKind::SplineControl => l.text("Spline met stuurpunten", "Spline by control points"),
+            DrawKind::SplineControl => l.text("Stuurpuntspline", "Control spline"),
             DrawKind::Region => l.text("Gevuld gebied", "Filled region"),
             DrawKind::Mask => l.text("Maskering", "Masking region"),
             DrawKind::Sign(sign) => super::sign_tools::label(sign, l),

@@ -125,11 +125,7 @@ pub impl App {
         // under a drawing view, as the bar under a view of the reference modeller: its scale,
         // and its crop and the frame of that, a click each
         let view_bar = self.shown_view().filter(|_| overlay.is_none() && !clean && !filmed).map(|path| {
-            use openaec_ui::design::a11y::{self, Role};
-            let switch = |label: &'static str, name: &'static str, on: bool, message: Message| {
-                let press = iced::widget::button(text(label).size(look.text.label)).padding([2, 8]).style(move |_, status| p.ribbon_button(on, status)).on_press(message);
-                a11y::node(press, a11y::Node::new(Role::ToggleButton, name).selected(on))
-            };
+            let switch = |label, name, on, message| w::chip(look, label, name, on, Some(message));
             let cropped = self.shown_crop().is_some();
             let framed = self.crop_shown;
             let scale = self.document.view_scale(path).map(|scale| format!("1 : {scale}")).unwrap_or_default();

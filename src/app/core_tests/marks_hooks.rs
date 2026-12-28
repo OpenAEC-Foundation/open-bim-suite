@@ -628,8 +628,9 @@ pub mod tests {
 
     #[test]
     fn the_points_of_a_spline_picked_are_grips_that_are_dragged() {
-        use crate::document::ShapeKind;
+        use crate::document::{ShapeKind, SplineEdit};
         let (mut app, plan) = plan_shown();
+        let spline_points = |app: &App| app.document.spline_at(&plan, app.document.view_shapes(&plan)[0].first).expect("a spline").1.points;
         let through = |points: &[[f64; 2]]| -> Vec<[[f64; 2]; 2]> {
             let all: Vec<glam::DVec2> = points.iter().map(|q| glam::DVec2::from(*q)).collect();
             bim_core::curve::through(&all, false).windows(2).map(|w| [w[0].to_array(), w[1].to_array()]).collect()
@@ -656,11 +657,11 @@ pub mod tests {
         let _ = canvas::Program::update(&marks, &mut state, &moved, bounds(), mouse::Cursor::Available(on_screen(&app, [3.0, 3.4])));
         let up = iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
         let drop = message(canvas::Program::update(&marks, &mut state, &up, bounds(), mouse::Cursor::Available(on_screen(&app, [3.0, 3.4])))).expect("a point moved");
-        let Message::MoveSplinePoint(_, line, k, to) = &drop else { panic!("{drop:?}") };
+        let Message::EditSpline(_, line, SplineEdit::Move(k, to)) = &drop else { panic!("{drop:?}") };
         assert_eq!((*line, *k), (first, 1));
         assert!((to[0] - 3.0).abs() < 0.05 && (to[1] - 3.4).abs() < 0.05, "{to:?}");
         let _ = app.update(drop);
-        let (_, now, _) = app.document.spline_points(&plan, first).expect("still a spline");
+        let now = spline_points(&app);
         assert!(now.len() == 4 && (now[1][1] - 3.4).abs() < 0.05 && now[0] == drawn[0] && now[3] == drawn[3], "{now:?}");
         // the line after it is still the last one, and still its own
         let last = |app: &App| { let lines = app.document.view_lines(&plan); (lines[lines.len() - 1], app.document.shape_of(&plan, lines.len() - 1).1) };
@@ -673,21 +674,21 @@ pub mod tests {
         let _ = press(&marks, &mut state, on_screen(&app, now[2]));
         let _ = canvas::Program::update(&marks, &mut state, &up, bounds(), mouse::Cursor::Available(on_screen(&app, now[2])));
         let gone = message(press(&marks, &mut state, on_screen(&app, now[2]))).expect("a point taken out");
-        assert!(matches!(gone, Message::RemoveSplinePoint(_, line, 2) if line == first), "{gone:?}");
+        assert!(matches!(gone, Message::EditSpline(_, line, SplineEdit::Remove(2)) if line == first), "{gone:?}");
         let _ = app.update(gone);
-        assert_eq!(app.document.spline_points(&plan, first).map(|s| s.1.len()), Some(3));
-        let _ = app.update(Message::AddSplinePoint(plan.clone(), first, [6.0, 2.2]));
-        let (_, more, _) = app.document.spline_points(&plan, first).unwrap();
+        assert_eq!(spline_points(&app).len(), 3);
+        let _ = app.update(Message::EditSpline(plan.clone(), first, SplineEdit::Add([6.0, 2.2])));
+        let more = spline_points(&app);
         assert!(more.len() == 4 && more[0] == drawn[0] && more[3] == drawn[3], "{more:?}");
         assert!(more[2][0] > more[1][0] && more[2][0] < more[3][0], "the new point lies in the span it was asked on: {more:?}");
-        assert!(!app.document.remove_spline_point(&plan, first, 9));
+        assert!(app.document.edit_spline(&plan, first, SplineEdit::Remove(9)).is_none());
         assert_eq!(last(&app), ([[0.0, 4.0], [8.0, 4.0]], None));
     }
 
     #[test]
     fn a_spline_by_control_points_shows_and_moves_those() {
         use crate::app::marks::DrawKind;
-        use crate::document::ShapeKind;
+        use crate::document::{ShapeKind, SplineEdit};
         let (mut app, plan) = plan_shown();
         let control = [[1.0, 1.0], [2.0, 3.0], [4.0, 3.5], [6.0, 1.0], [7.0, 2.0]];
         let lines = DrawKind::SplineControl.shape_lines(&control);
@@ -698,12 +699,67 @@ pub mod tests {
         let (_, spline) = layer(&app).spline_picked().expect("the spline");
         assert!(spline.control && spline.points.len() == 5 && spline.points.iter().zip(&control).all(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1]) < 1e-6), "{spline:?}");
         // a control point moved, one more on a leg, one out: the curve is drawn towards them
-        assert!(app.document.set_spline_point(&plan, first, 2, [4.0, 5.0]));
-        assert!(app.document.add_spline_point(&plan, first, [1.4, 2.1]));
+        assert_eq!(app.document.edit_spline(&plan, first, SplineEdit::Move(2, [4.0, 5.0])), Some(first));
+        assert_eq!(app.document.edit_spline(&plan, first, SplineEdit::Add([1.4, 2.1])), Some(first));
         let (_, now) = app.document.spline_at(&plan, first).unwrap();
         assert!(now.control && now.points.len() == 6 && (now.points[1][0] - 1.5).abs() < 0.2 && (now.points[3][1] - 5.0).abs() < 1e-6, "{now:?}");
-        assert!(app.document.remove_spline_point(&plan, first, 1));
+        assert_eq!(app.document.edit_spline(&plan, first, SplineEdit::Remove(1)), Some(first));
         assert_eq!(app.document.spline_at(&plan, first).map(|s| (s.1.control, s.1.points.len())), Some((true, 5)));
+    }
+
+    #[test]
+    fn a_rectangle_a_circle_and_an_arc_picked_have_points_to_reshape_them_by() {
+        use crate::app::marks::DrawKind;
+        use crate::document::ShapeKind;
+        let (mut app, plan) = plan_shown();
+        let near = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).hypot(a[1] - b[1]) < 1e-6;
+        let add = |app: &mut App, kind: ShapeKind, lines: Vec<[[f64; 2]; 2]>| {
+            let first = app.document.view_lines(&plan).len();
+            app.document.add_view_shape(&plan, kind, &lines);
+            first
+        };
+        let rectangle = add(&mut app, ShapeKind::Rectangle, DrawKind::Rectangle.lines([0.0, 0.0], [4.0, 2.0]));
+        let circle = add(&mut app, ShapeKind::Circle, DrawKind::Circle.lines([10.0, 0.0], [12.0, 0.0]));
+        let arc = add(&mut app, ShapeKind::Arc, DrawKind::Arc.shape_lines(&[[20.0, 0.0], [22.0, 2.0], [24.0, 0.0]]));
+        let grips = |app: &mut App, first: usize| {
+            let _ = app.update(Message::PickMark(Some(MarkPick::Line(first))));
+            layer(app).picked_points()
+        };
+        // a rectangle: its four corners; one dragged, it stays a rectangle about the one across
+        assert_eq!(grips(&mut app, rectangle).len(), 4);
+        app.drag_mark(&plan, MarkPick::Line(rectangle), Some(2), [1.0, 1.0]);
+        let corners = grips(&mut app, rectangle);
+        assert!(near(corners[0], [0.0, 0.0]) && near(corners[1], [5.0, 0.0]) && near(corners[2], [5.0, 3.0]) && near(corners[3], [0.0, 3.0]), "{corners:?}");
+        assert_eq!(app.document.shape_of(&plan, rectangle), (rectangle..rectangle + 4, Some(ShapeKind::Rectangle)));
+        // a circle: its middle carries it, a point on it sets its radius
+        let round = grips(&mut app, circle);
+        assert!(round.len() == 5 && near(round[0], [10.0, 0.0]) && near(round[1], [12.0, 0.0]), "{round:?}");
+        app.drag_mark(&plan, MarkPick::Line(circle), Some(1), [1.0, 0.0]);
+        app.drag_mark(&plan, MarkPick::Line(circle), Some(0), [0.0, 5.0]);
+        let round = grips(&mut app, circle);
+        assert!(near(round[0], [10.0, 5.0]) && near(round[1], [13.0, 5.0]) && near(round[3], [7.0, 5.0]), "{round:?}");
+        // an arc: its start, its middle and its end; the middle pulled out, it goes through there
+        let bow = grips(&mut app, arc);
+        assert!(bow.len() == 3 && near(bow[0], [20.0, 0.0]) && near(bow[2], [24.0, 0.0]), "{bow:?}");
+        app.drag_mark(&plan, MarkPick::Line(arc), Some(1), [0.0, 1.0]);
+        let bow = grips(&mut app, arc);
+        assert!(near(bow[0], [20.0, 0.0]) && near(bow[2], [24.0, 0.0]) && (bow[1][1] - 3.0).abs() < 0.2, "{bow:?}");
+        assert_eq!(app.document.shape_of(&plan, arc).1, Some(ShapeKind::Arc));
+        // an ellipse: the end of an axis sets that axis, and the other stays
+        let oval = add(&mut app, ShapeKind::Ellipse, DrawKind::Ellipse.shape_lines(&[[30.0, 0.0], [33.0, 0.0], [30.0, 1.0]]));
+        let ends = grips(&mut app, oval);
+        assert!(ends.len() == 5 && near(ends[0], [30.0, 0.0]) && near(ends[1], [33.0, 0.0]) && near(ends[2], [30.0, 1.0]), "{ends:?}");
+        app.drag_mark(&plan, MarkPick::Line(oval), Some(4), [0.5, -1.0]);
+        let ends = grips(&mut app, oval);
+        assert!(near(ends[1], [33.0, 0.0]) && near(ends[2], [30.0, 2.0]) && near(ends[4], [30.0, -2.0]), "{ends:?}");
+        // a loose line: its two ends and its middle, which carries it
+        let line = app.document.view_lines(&plan).len();
+        app.document.add_view_lines(&plan, &[[[0.0, 8.0], [2.0, 8.0]]]);
+        assert_eq!(grips(&mut app, line).len(), 3);
+        app.drag_mark(&plan, MarkPick::Line(line), Some(2), [1.0, 1.0]);
+        assert_eq!(app.document.view_lines(&plan)[line], [[1.0, 9.0], [3.0, 9.0]]);
+        // the shapes before it kept their lines
+        assert_eq!(app.document.shape_of(&plan, circle).1, Some(ShapeKind::Circle));
     }
 
     #[test]

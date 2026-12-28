@@ -59,9 +59,9 @@ fn axis(shape: &Shape) -> Option<(DVec2, DVec2, f64)> {
 #[easy_ext::ext(TempDimsExt)]
 pub impl App {
     /// The wall whose temporary dimensions show: the one element with grips, when nothing of it
-    /// is being dragged.
+    /// is being dragged and no move or copy waits for a point, which a field would lie over.
     fn temp_dimmed(&self) -> Option<ElementId> {
-        if !self.modeller.in_modeller || self.modeller.slab_drag.is_some() {
+        if !self.modeller.in_modeller || self.modeller.slab_drag.is_some() || self.modeller.transform.is_some() {
             return None;
         }
         self.gripped()

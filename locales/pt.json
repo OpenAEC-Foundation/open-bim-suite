@@ -4255,7 +4255,7 @@
     "Wall sweep: click on the side of a wall · Esc: stop": "Perfil de parede: clique no lado de uma parede · Esc: parar",
     "Wall reveal: click on the side of a wall · Esc: stop": "Ranhura de parede: clique no lado de uma parede · Esc: parar",
     "steeper than 1:12": "mais inclinada que 1:12",
-    "Spline by control points": "Spline por pontos de controlo",
+    "Control spline": "Spline por pontos de controlo",
     "Click the control points: the curve starts in the first, ends in the last and is pulled towards the others. Enter or a click on the last point ends it.": "Clique nos pontos de controlo: a curva começa no primeiro, termina no último e é puxada para os outros. Enter ou um clique no último ponto termina-a.",
     "Drag a grip to move a point. Double click on the curve: a point more. Double click on a grip: that point goes.": "Arraste uma pega para mover um ponto. Duplo clique na curva: mais um ponto. Duplo clique numa pega: esse ponto sai.",
     "Crop region": "Região de recorte",

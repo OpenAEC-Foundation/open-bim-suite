@@ -114,27 +114,22 @@ impl SplineForm {
             self.curve().windows(2).map(|w| [w[0].into(), w[1].into()]).collect()
         };
         let Some((leg, on)) = legs.iter().enumerate().map(|(k, [a, b])| (k, near(*a, *b))).min_by(|a, b| a.1.distance(at).total_cmp(&b.1.distance(at))) else { return next };
-        // of a curve through points: the span that chord is of, counted along the points
-        let after = if self.control {
-            leg
-        } else {
-            let n = self.points.len();
-            let spans = if self.closed { n } else { n - 1 };
-            let mut passed = 0;
-            (0..spans).find(|k| {
-                let (a, b) = (glam::DVec2::from(self.points[*k]), glam::DVec2::from(self.points[(*k + 1) % n]));
-                passed += ((a.distance(b) / 0.5).ceil() as usize).clamp(8, 24);
-                leg < passed
-            }).unwrap_or(spans.saturating_sub(1))
-        };
+        // of a curve through points: after the point the span of that chord starts at
+        let after = if self.control { leg } else { bim_core::curve::span_of(&self.points.iter().map(|q| glam::DVec2::from(*q)).collect::<Vec<_>>(), self.closed, leg) };
         next.points.insert(after + 1, on.to_array());
         next
     }
 }
 
-/// The points a spline of these lines was drawn through or towards, and whether it is closed.
-pub fn spline_fit(lines: &[[[f64; 2]; 2]]) -> Option<(Vec<[f64; 2]>, bool)> {
-    SplineForm::of(lines).map(|s| (s.points, s.closed))
+/// A change to a spline drawn on a view, by the grips of its points.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SplineEdit {
+    /// This point of it goes there.
+    Move(usize, [f64; 2]),
+    /// It gets a point more, near here (see [`SplineForm::with_point_at`]).
+    Add([f64; 2]),
+    /// This point of it goes; it keeps two at least.
+    Remove(usize),
 }
 
 impl Document {
@@ -322,21 +317,15 @@ impl Document {
         Some((run.start, SplineForm::of(self.view_lines(view).get(run)?)?))
     }
 
-    /// Its points, with the place of its first line and whether it is closed.
-    pub fn spline_points(&self, view: &str, index: usize) -> Option<(usize, Vec<[f64; 2]>, bool)> {
-        self.spline_at(view, index).map(|(first, s)| (first, s.points, s.closed))
-    }
-
-    /// Draws the spline that line `index` of a view is part of again as `next`, of the line type
-    /// it had. Not when `next` is no spline of as many points as it says (two moved onto each
-    /// other). Whether anything changed.
-    fn redraw_spline(&mut self, view: &str, index: usize, next: &SplineForm) -> bool {
-        let lines = next.lines();
-        if lines.is_empty() || SplineForm::of(&lines).is_none_or(|found| found.points.len() != next.points.len()) {
+    /// Puts `lines` in place of the lines of the shape (or the loose line) that line `index` of
+    /// a view is part of: as many or not, of the line type it had; the shapes after it keep
+    /// their lines. Whether anything changed.
+    pub fn set_shape_lines(&mut self, view: &str, index: usize, lines: Vec<[[f64; 2]; 2]>) -> bool {
+        if lines.is_empty() || !lines.iter().flatten().flatten().all(|v| v.is_finite()) {
             return false;
         }
-        let (run, kind) = self.shape_of(view, index);
-        if kind != Some(ShapeKind::Spline) {
+        let (run, _) = self.shape_of(view, index);
+        if self.view_lines(view).get(run.clone()).is_none_or(|now| now == &lines[..]) {
             return false;
         }
         let (first, was, now) = (run.start, run.len(), lines.len());
@@ -359,32 +348,24 @@ impl Document {
         true
     }
 
-    /// Moves point `k` of the spline that line `index` of a view is part of to `to`.
-    pub fn set_spline_point(&mut self, view: &str, index: usize, k: usize, to: [f64; 2]) -> bool {
-        let Some((_, mut spline)) = self.spline_at(view, index) else { return false };
-        if k >= spline.points.len() || !to.iter().all(|v| v.is_finite()) || spline.points[k] == to {
-            return false;
+    /// Changes the spline that line `index` of a view is part of: it is drawn again through (or
+    /// towards) its points, of the line type it had. The place of its first line; none when
+    /// nothing changed, or what would come is no spline of those points (two on one place).
+    pub fn edit_spline(&mut self, view: &str, index: usize, edit: SplineEdit) -> Option<usize> {
+        let (first, mut spline) = self.spline_at(view, index)?;
+        match edit {
+            SplineEdit::Move(k, to) => *spline.points.get_mut(k)? = to,
+            SplineEdit::Add(at) => spline = spline.with_point_at(at),
+            SplineEdit::Remove(k) if k < spline.points.len() && spline.points.len() > 2 => {
+                spline.points.remove(k);
+                // (two points do not close)
+                spline.closed &= spline.points.len() >= 3;
+            }
+            SplineEdit::Remove(_) => return None,
         }
-        spline.points[k] = to;
-        self.redraw_spline(view, index, &spline)
-    }
-
-    /// Gives that spline a point more near `at` (see [`SplineForm::with_point_at`]).
-    pub fn add_spline_point(&mut self, view: &str, index: usize, at: [f64; 2]) -> bool {
-        let Some((_, spline)) = self.spline_at(view, index) else { return false };
-        at.iter().all(|v| v.is_finite()) && self.redraw_spline(view, index, &spline.with_point_at(at))
-    }
-
-    /// Takes point `k` out of that spline; it keeps two points at least.
-    pub fn remove_spline_point(&mut self, view: &str, index: usize, k: usize) -> bool {
-        let Some((_, mut spline)) = self.spline_at(view, index) else { return false };
-        if k >= spline.points.len() || spline.points.len() <= 2 {
-            return false;
-        }
-        spline.points.remove(k);
-        // (three points do not close)
-        spline.closed &= spline.points.len() >= 3;
-        self.redraw_spline(view, index, &spline)
+        let lines = spline.lines();
+        SplineForm::of(&lines).filter(|made| made.points.len() == spline.points.len())?;
+        self.set_shape_lines(view, index, lines).then_some(first)
     }
 
     /// Cuts line `index` drawn on a view in two at the point of it nearest `at`: it ends there,

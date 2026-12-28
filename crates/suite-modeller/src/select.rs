@@ -1,7 +1,7 @@
 //! The Select tool of the Modeller: selecting is a tool of its own, as in the reference modeller.
 //! It is on when no other tool is.
 
-use crate::{CurtainPartsExt, GroupsExt, MeshEditExt};
+use crate::{CurtainPartsExt, GroupsExt, MeshEditExt, PathsExt};
 use crate::app::App;
 use openaec_ui::Language;
 
@@ -135,6 +135,10 @@ pub impl App {
         let runs = |app: &App| app.commands_on().contains(&true);
         if !self.modeller.in_modeller || !runs(self) {
             return false;
+        }
+        // (a ramp drawn along a path is made of it, as a sketch that closes is)
+        if self.modeller.path.as_ref().is_some_and(|p| p.points.len() > 1) {
+            self.path_enter();
         }
         // Esc steps back one stage at a time (the points of a chain, then the tool)
         for _ in 0..8 {

@@ -325,26 +325,10 @@ pub impl App {
             Message::CeilingRoomTool => self.toggle_ceiling_room(),
             Message::SplitTool => self.toggle_split(),
             Message::MatchType => self.toggle_match_type(),
-            Message::MoveSplinePoint(view, line, k, to) => {
-                // (the curve may have more or fewer lines now: its first one stays picked)
-                if let Some((first, ..)) = self.document.spline_points(&view, line) {
-                    if self.document.set_spline_point(&view, line, k, to) {
-                        self.mark_pick = Some(crate::app::marks::MarkPick::Line(first));
-                    }
-                }
-            }
-            Message::AddSplinePoint(view, line, at) => {
-                if let Some((first, ..)) = self.document.spline_points(&view, line) {
-                    if self.document.add_spline_point(&view, line, at) {
-                        self.mark_pick = Some(crate::app::marks::MarkPick::Line(first));
-                    }
-                }
-            }
-            Message::RemoveSplinePoint(view, line, k) => {
-                if let Some((first, ..)) = self.document.spline_points(&view, line) {
-                    if self.document.remove_spline_point(&view, line, k) {
-                        self.mark_pick = Some(crate::app::marks::MarkPick::Line(first));
-                    }
+            // (the curve may have more or fewer lines now: its first one stays picked)
+            Message::EditSpline(view, line, edit) => {
+                if let Some(first) = self.annotates.then(|| self.document.edit_spline(&view, line, edit)).flatten() {
+                    self.mark_pick = Some(crate::app::marks::MarkPick::Line(first));
                 }
             }
             Message::SplitLine(view, k, at) => {
@@ -1434,6 +1418,7 @@ pub impl App {
             || self.anim.is_some()
             || self.moving_camera.is_some()
             || self.hover_request.is_some()
+            || self.hover_due.is_some()
             || self.heads_stale()
             || self.walking.any()
             || self.crew.runs()

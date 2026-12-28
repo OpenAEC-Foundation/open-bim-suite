@@ -4255,7 +4255,7 @@
     "Wall sweep: click on the side of a wall · Esc: stop": "Falprofil: kattintson egy fal oldalára · Esc: leállítás",
     "Wall reveal: click on the side of a wall · Esc: stop": "Falhorony: kattintson egy fal oldalára · Esc: leállítás",
     "steeper than 1:12": "meredekebb, mint 1:12",
-    "Spline by control points": "Spline vezérlőpontokkal",
+    "Control spline": "Spline vezérlőpontokkal",
     "Click the control points: the curve starts in the first, ends in the last and is pulled towards the others. Enter or a click on the last point ends it.": "Kattintson a vezérlőpontokra: a görbe az elsőben kezdődik, az utolsóban végződik, a többi felé húzódik. Az Enter vagy egy kattintás az utolsó pontra befejezi.",
     "Drag a grip to move a point. Double click on the curve: a point more. Double click on a grip: that point goes.": "Húzzon egy fogót egy pont áthelyezéséhez. Dupla kattintás a görbén: egy ponttal több. Dupla kattintás egy fogón: az a pont eltűnik.",
     "Crop region": "Vágási tartomány",

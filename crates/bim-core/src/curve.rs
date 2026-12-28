@@ -118,54 +118,83 @@ pub fn control_points(curve: &[DVec2]) -> Option<Vec<DVec2>> {
     (again.len() == curve.len() && again.iter().zip(curve).all(|(a, b)| a.distance(*b) < 1e-6)).then_some(points)
 }
 
+/// How many chords the span from `a` to `b` of a curve through points gets: about one to half a
+/// metre, between [`FEWEST`] and [`MOST`].
+fn chords(a: DVec2, b: DVec2) -> usize {
+    ((a.distance(b) / 0.5).ceil() as usize).clamp(FEWEST, MOST)
+}
+
+const FEWEST: usize = 8;
+const MOST: usize = 24;
+
 /// The points a curve made by [`through`] was drawn through, and whether it is closed: found
-/// again from its corners, which hold them at the ends of its spans. A span has as many chords
-/// as its length asks (see `through`), so the next point lies that many corners on; where more
-/// than one count fits, the one is taken that makes this very curve again. None for corners that
-/// no curve through points has.
+/// again from its corners, which hold them at the ends of its spans. How many corners on the
+/// next point lies follows from the length of the span; of a curve that was scaled since, from
+/// the shape of the spans alone. None for corners that no curve through points has.
 pub fn fit_points(curve: &[DVec2]) -> Option<(Vec<DVec2>, bool)> {
-    let n = curve.len();
-    if n < 2 {
-        return None;
-    }
-    let closed = n >= 4 && curve[0].distance(curve[n - 1]) <= MEET;
-    fn walk(curve: &[DVec2], at: usize, found: &mut Vec<usize>, closed: bool) -> bool {
-        let last = curve.len() - 1;
-        if at == last {
-            let mut points: Vec<DVec2> = found.iter().map(|&k| curve[k]).collect();
-            if !closed {
-                points.push(curve[last]);
-            }
-            let again = through(&points, closed);
-            return again.len() == curve.len() && again.iter().zip(curve).all(|(a, b)| a.distance(*b) < 1e-6);
+    let last = curve.len().checked_sub(1).filter(|n| *n > 0)?;
+    let closed = curve.len() >= 4 && curve[0].distance(curve[last]) <= MEET;
+    let near = |a: DVec2, b: DVec2| a.distance(b) < 1e-6;
+    // whether the corners between point `i` of `at` and the next are the curve's there
+    let span_fits = |at: &[usize], i: usize, before: DVec2, after: DVec2| {
+        let (from, to) = (at[i], at[i + 1]);
+        let n = to - from;
+        (1..n).all(|k| near(catmull_rom(before, curve[from], curve[to], after, k as f64 / n as f64), curve[from + k]))
+    };
+    // `at`: the corners that are points so far; every span is looked at as soon as the point
+    // after it is known, so a wrong count is let go at once
+    fn walk(at: &mut Vec<usize>, last: usize, step: &dyn Fn(usize, usize) -> bool, fits: &dyn Fn(&[usize], bool) -> bool) -> bool {
+        let from = at[at.len() - 1];
+        if from == last {
+            return fits(at, true);
         }
-        for chords in 8..=24usize {
-            let next = at + chords;
-            if next > last {
-                break;
-            }
-            // (a length right on a step may have been rounded either way since it was drawn)
-            let asked = |by: f64| ((curve[at].distance(curve[next]) / 0.5 + by).ceil() as usize).clamp(8, 24);
-            if asked(-1e-6) != chords && asked(1e-6) != chords {
+        for next in (from + FEWEST..=(from + MOST).min(last)).rev() {
+            if !step(from, next) {
                 continue;
             }
-            found.push(at);
-            if walk(curve, next, found, closed) {
+            at.push(next);
+            if fits(at, false) && walk(at, last, step, fits) {
                 return true;
             }
-            found.pop();
+            at.pop();
         }
         false
     }
-    let mut found = Vec::new();
-    if !walk(curve, 0, &mut found, closed) {
-        return None;
-    }
-    let mut points: Vec<DVec2> = found.iter().map(|&k| curve[k]).collect();
-    if !closed {
-        points.push(curve[n - 1]);
-    }
+    let fits = |at: &[usize], done: bool| {
+        let (n, p) = (at.len(), |k: usize| curve[at[k]]);
+        if !done {
+            // the last span but one, between points that all are known
+            return n < 4 || span_fits(at, n - 3, p(n - 4), p(n - 1));
+        }
+        let spans = n - 1;
+        if closed && spans < 3 {
+            return false;
+        }
+        let (first, end) = if closed { (p(spans - 1), p(1)) } else { (p(0) * 2.0 - p(1), p(n - 1) * 2.0 - p(n - 2)) };
+        span_fits(at, 0, first, if spans > 1 { p(2) } else { end }) && (spans < 2 || span_fits(at, spans - 1, p(spans - 2), end))
+    };
+    // (a length right on a step may have been rounded either way since it was drawn)
+    let as_drawn = |from: usize, to: usize| {
+        let (a, b) = (curve[from], curve[to]);
+        let (less, more) = (a + (b - a) * (1.0 - 1e-7), a + (b - a) * (1.0 + 1e-7));
+        chords(a, less) == to - from || chords(a, more) == to - from
+    };
+    let any = |_: usize, _: usize| true;
+    let steps: [&dyn Fn(usize, usize) -> bool; 2] = [&as_drawn, &any];
+    let at = steps.into_iter().find_map(|step| {
+        let mut at = vec![0];
+        walk(&mut at, last, step, &fits).then_some(at)
+    })?;
+    let points = at[..at.len() - usize::from(closed)].iter().map(|&k| curve[k]).collect();
     Some((points, closed))
+}
+
+/// Which span of the curve [`through`] these points its chord `k` is of.
+pub fn span_of(points: &[DVec2], closed: bool, k: usize) -> usize {
+    let n = points.len();
+    let spans = if closed { n } else { n.saturating_sub(1) };
+    let mut passed = 0;
+    (0..spans).find(|&s| { passed += chords(points[s], points[(s + 1) % n]); k < passed }).unwrap_or(spans.saturating_sub(1))
 }
 
 /// The curve through `points` as the ends of short straight lines, each point one of them: smooth
@@ -196,10 +225,9 @@ pub fn through(points: &[DVec2], closed: bool) -> Vec<DVec2> {
     let mut curve = vec![through[0]];
     for span in 0..spans as isize {
         let (p0, p1, p2, p3) = (at(span - 1), at(span), at(span + 1), at(span + 2));
-        // a longer span gets more chords: about one to half a metre, between 8 and 24
-        let chords = ((p1.distance(p2) / 0.5).ceil() as usize).clamp(8, 24);
-        for k in 1..chords {
-            curve.push(catmull_rom(p0, p1, p2, p3, k as f64 / chords as f64));
+        let n = chords(p1, p2);
+        for k in 1..n {
+            curve.push(catmull_rom(p0, p1, p2, p3, k as f64 / n as f64));
         }
         curve.push(p2);
     }
@@ -226,6 +254,15 @@ mod tests {
         let ring = vec![p(0.0, 0.0), p(4.0, 0.0), p(5.0, 3.0), p(2.0, 5.0), p(-1.0, 2.5)];
         let (found, closed) = fit_points(&through(&ring, true)).expect("a closed curve");
         assert!(closed && found.len() == ring.len() && found.iter().zip(&ring).all(|(a, b)| a.distance(*b) < 1e-9), "{found:?}");
+        // turned, mirrored and scaled it is the same curve, though its lengths ask other chords
+        for by in [0.1, 0.37, 2.0, 15.0] {
+            for (points, closed) in [(&open, false), (&ring, true)] {
+                let map = |q: &DVec2| DVec2::new(-q.y, q.x) * by + p(3.0, -2.0);
+                let scaled: Vec<DVec2> = through(points, closed).iter().map(map).collect();
+                let (found, shut) = fit_points(&scaled).expect("a scaled curve");
+                assert!(shut == closed && found.len() == points.len() && found.iter().zip(points).all(|(a, b)| a.distance(map(b)) < 1e-6), "{by}: {found:?}");
+            }
+        }
         // a curve drawn towards control points is no curve through points, and the other way
         assert!(fit_points(&towards(&open)).is_none() && control_points(&through(&open, false)).is_none());
         // two points are a straight line of chords; corners of no curve have no points
