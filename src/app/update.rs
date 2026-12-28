@@ -863,11 +863,13 @@ pub impl App {
             Message::EditNote(k) => return self.edit_note(k),
             Message::NoteEditDone => self.note_edit = None,
             Message::DrawTool(kind) => return self.on_draw_tool(kind),
+            Message::ComponentFind(typed) => self.component_find = typed,
             Message::AddLines(view, lines) => {
                 self.document.add_view_lines(&view, &lines);
             }
             Message::AddShape(view, kind, lines) => {
                 match kind.shape() {
+                    _ if matches!(kind, marks::DrawKind::Component(_)) => self.lay_component(&view, kind, lines),
                     Some(shape) => self.document.add_view_shape(&view, shape, &lines),
                     None => self.document.add_view_lines(&view, &lines),
                 };

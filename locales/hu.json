@@ -4430,6 +4430,11 @@
     "Searches the texts on the drawings and replaces what is found.": "Keres a rajzok szövegeiben, és lecseréli a találatokat.",
     "Select all": "Összes kijelölése",
     "Selects all the view shows: elements, grid lines, lines, texts and dimensions.": "Kijelöl mindent, amit a nézet mutat: elemeket, tengelyeket, vonalakat, szövegeket és méreteket.",
-    "replaced": "lecserélve"
+    "replaced": "lecserélve",
+    "2D component": "2D komponens",
+    "Click where its lower left corner comes. Esc stops.": "Kattintson oda, ahová a bal alsó sarka kerül. Esc: befejezés.",
+    "Find a component": "Komponens keresése",
+    "No component with these words": "Nincs komponens ezekkel a szavakkal",
+    "Places a 2D component of the library on the drawing: choose it on the right and click where it comes.": "A könyvtár egy 2D komponensét helyezi a rajzra: válassza ki jobb oldalt, és kattintson a helyére."
   }
 }

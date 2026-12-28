@@ -2,7 +2,8 @@
 //! view and laid on another (copy and paste), broken in two, or kept with others as one group.
 //!
 //! A group is a run of the view's lines, as a shape is; the shapes in it stay what they are. It is
-//! written with the view (`line_groups`: first line, how many), so a program that knows no groups
+//! written with the view (`line_groups`: first line, how many, and the id of the component of the
+//! library it is, where it is one), so a program that knows no groups
 //! still draws every line and shape.
 
 use super::*;
@@ -21,6 +22,8 @@ pub struct Piece {
     pub types: Vec<Option<String>>,
     /// Whether it is a group.
     pub group: bool,
+    /// The component of the library a group is (its id).
+    pub of: Option<String>,
 }
 
 /// What was copied off a drawing, to lay on it again or on another.
@@ -42,6 +45,31 @@ pub struct Laid {
     pub dimensions: Vec<usize>,
     pub signs: Vec<usize>,
     pub fills: Vec<usize>,
+}
+
+/// The component `id` of the library as it is laid on a drawing: its lines and arcs in metres, its
+/// lower left corner at the origin, as one group. None without a drawing of it.
+pub fn component_piece(id: &str) -> Option<Piece> {
+    let drawing = bim_library::component::drawing(id)?;
+    let mut piece = Piece { group: true, of: Some(id.to_string()), ..Piece::default() };
+    let mut put = |points: &[[f64; 2]], kind: ShapeKind| {
+        let first = piece.lines.len();
+        let metres = |q: [f64; 2]| q.map(|v| v / 1000.0);
+        piece.lines.extend(points.windows(2).filter(|w| w[0] != w[1]).map(|w| [metres(w[0]), metres(w[1])]));
+        let count = piece.lines.len() - first;
+        if count > 1 {
+            piece.shapes.push(Shape { kind, first, count });
+        }
+    };
+    for run in &drawing.lines {
+        put(run, ShapeKind::Polyline);
+    }
+    for arc in &drawing.arcs {
+        // (as fine as a circle drawn by hand; the screen draws it round)
+        let sweep = arc.sweep();
+        put(&arc.points((sweep / 2.0).min(7.5)), if sweep >= 360.0 { ShapeKind::Circle } else { ShapeKind::Arc });
+    }
+    (!piece.lines.is_empty()).then_some(piece)
 }
 
 impl DrawnClip {
@@ -100,12 +128,26 @@ impl Document {
 
     /// The groups of a view's lines: the run of each, in no order.
     pub fn line_groups(&self, view: &str) -> Vec<Range<usize>> {
-        let total = self.view_lines(view).len();
-        let read = |g: &Value| Some(g.get(0)?.as_u64()? as usize..(g.get(0)?.as_u64()? + g.get(1)?.as_u64()?) as usize);
-        self.view_presentation(view)[LINE_GROUPS].as_array().into_iter().flatten().filter_map(read).filter(|run| run.len() > 1 && run.end <= total).collect()
+        self.groups_held(view).into_iter().map(|(run, _)| run).collect()
     }
 
-    fn set_line_groups(&mut self, view: &str, groups: &[Range<usize>]) {
+    /// The groups of a view's lines, each with the component it is.
+    fn groups_held(&self, view: &str) -> Vec<(Range<usize>, Option<String>)> {
+        let total = self.view_lines(view).len() as u64;
+        let read = |g: &Value| {
+            let (first, count) = (g.get(0)?.as_u64()?, g.get(1)?.as_u64()?);
+            let end = first.checked_add(count).filter(|end| count > 1 && *end <= total)?;
+            Some((first as usize..end as usize, g.get(2).and_then(Value::as_str).map(str::to_string)))
+        };
+        self.view_presentation(view)[LINE_GROUPS].as_array().into_iter().flatten().filter_map(read).collect()
+    }
+
+    /// The component of the library line `index` of a view is part of: its id.
+    pub fn component_of(&self, view: &str, index: usize) -> Option<String> {
+        self.groups_held(view).into_iter().find(|(run, _)| run.contains(&index))?.1
+    }
+
+    fn set_line_groups(&mut self, view: &str, groups: &[(Range<usize>, Option<String>)]) {
         let mut all = self.view_presentation(view).clone();
         if !all.is_object() {
             all = json!({});
@@ -113,18 +155,18 @@ impl Document {
         if groups.is_empty() {
             all.as_object_mut().map(|all| all.remove(LINE_GROUPS));
         } else {
-            all[LINE_GROUPS] = groups.iter().map(|g| json!([g.start, g.len()])).collect();
+            all[LINE_GROUPS] = groups.iter().map(|(g, of)| of.as_ref().map_or_else(|| json!([g.start, g.len()]), |of| json!([g.start, g.len(), of]))).collect();
         }
         self.set_view_presentation(view, all);
     }
 
     /// The groups after a change of the lines: each goes where `to` says, or away.
     pub(super) fn move_line_groups(&mut self, view: &str, to: impl Fn(Range<usize>) -> Option<Range<usize>>) {
-        let before = self.line_groups(view);
+        let before = self.groups_held(view);
         if before.is_empty() {
             return;
         }
-        let after: Vec<Range<usize>> = before.iter().cloned().filter_map(to).collect();
+        let after: Vec<_> = before.iter().cloned().filter_map(|(run, of)| Some((to(run)?, of))).collect();
         if after != before {
             self.set_line_groups(view, &after);
         }
@@ -149,7 +191,8 @@ impl Document {
         if types.iter().all(Option::is_none) {
             types.clear();
         }
-        Some(Piece { lines, shapes, types, group: kind == Some(ShapeKind::Group) })
+        let group = kind == Some(ShapeKind::Group);
+        Some(Piece { lines, shapes, types, group, of: self.component_of(view, index).filter(|_| group) })
     }
 
     /// Lays `piece` on a view after its other lines, each point where `map` puts it. Gives the run
@@ -170,8 +213,8 @@ impl Document {
             }
         }
         if piece.group {
-            let mut groups = self.line_groups(view);
-            groups.push(run.clone());
+            let mut groups = self.groups_held(view);
+            groups.push((run.clone(), piece.of.clone()));
             self.set_line_groups(view, &groups);
         }
         Some(run)
@@ -264,7 +307,7 @@ impl Document {
             let lines: Vec<[[f64; 2]; 2]> = chain.windows(2).map(|w| [w[0], w[1]]).collect();
             let shapes = if lines.len() > 1 { vec![Shape { kind: ShapeKind::Polyline, first: 0, count: lines.len() }] } else { Vec::new() };
             let types = if ty.is_some() { vec![ty.clone(); lines.len()] } else { Vec::new() };
-            self.put_piece(view, &Piece { lines, shapes, types, group: false }, &|q| q);
+            self.put_piece(view, &Piece { lines, shapes, types, ..Piece::default() }, &|q| q);
         }
         true
     }
@@ -403,6 +446,33 @@ mod tests {
         let (mut back, _) = drawn();
         back.adopt_ifcx(&nodes);
         back
+    }
+
+    #[test]
+    fn a_component_of_the_library_is_laid_as_one_thing_that_knows_what_it_is() {
+        let id = "gen-betonanker-m10";
+        let piece = component_piece(id).expect("the anchor");
+        let (mut d, view) = drawn();
+        let run = d.put_piece(&view, &piece, &|q| [q[0] + 1.0, q[1] + 2.0]).unwrap();
+        // 145 by 10 mm, from where it was put
+        let points: Vec<[f64; 2]> = d.view_lines(&view).iter().flatten().copied().collect();
+        let most = points.iter().fold([f64::MIN; 2], |m, q| [m[0].max(q[0]), m[1].max(q[1])]);
+        assert!((most[0] - 1.145).abs() < 1e-9 && (most[1] - 2.01).abs() < 1e-9, "{most:?}");
+        assert_eq!((d.shape_of(&view, run.end - 1), d.component_of(&view, 0).as_deref()), ((run.clone(), Some(ShapeKind::Group)), Some(id)));
+        // copied, and read back from its file, it is still that component; made loose it is lines
+        let copy = d.view_piece(&view, 0).unwrap();
+        let second = d.put_piece(&view, &copy, &|q| [q[0], q[1] + 1.0]).unwrap();
+        assert_eq!(again(&d).component_of(&view, second.start).as_deref(), Some(id));
+        d.explode_view_shape(&view, 0);
+        assert_eq!((d.component_of(&view, 0), d.component_of(&view, second.start).as_deref()), (None, Some(id)));
+        // every drawing of the library lies as it says: its arcs are arcs
+        for c in bim_library::component::items() {
+            let Some(piece) = component_piece(&c.component.id) else { continue };
+            assert!(piece.lines.iter().flatten().flatten().all(|v| v.is_finite()), "{}", c.component.id);
+            for s in piece.shapes.iter().filter(|s| matches!(s.kind, ShapeKind::Arc | ShapeKind::Circle)) {
+                assert!(Circular::from_edges(&piece.lines[s.run()]).is_some(), "{}", c.component.id);
+            }
+        }
     }
 
     fn square(at: f64) -> Vec<[[f64; 2]; 2]> {

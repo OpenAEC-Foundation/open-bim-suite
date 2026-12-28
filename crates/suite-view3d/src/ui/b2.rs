@@ -82,6 +82,7 @@ const OWN: &[(&str, &str)] = &[
     ("system.roof", include_str!("../../../../assets/icons/system-roof.svg")),
     ("system.ceiling", include_str!("../../../../assets/icons/system-ceiling.svg")),
     ("sketch.copy", include_str!("../../../../assets/icons/sketch-copy.svg")),
+    ("draw.component", include_str!("../../../../assets/icons/draw-component.svg")),
     ("edit.paste", include_str!("../../../../assets/icons/edit-paste.svg")),
     ("edit.find-text", include_str!("../../../../assets/icons/edit-find-text.svg")),
 ];

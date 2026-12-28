@@ -635,7 +635,7 @@ impl canvas::Program<Message> for ViewMarks {
         self.draw_picked_mark(&mut frame, &screen, state.mark_drag.as_ref());
         if let Some(aim) = state.aim.filter(|_| self.sign_ready.is_some()) {
             self.draw_sign_ready(&mut frame, &screen, &state.points, aim);
-        } else if let (Some(kind), Some(aim), false) = (self.drawing, state.aim, state.points.is_empty()) {
+        } else if let (Some(kind), Some(aim), false) = (self.drawing, state.aim, state.points.is_empty() && self.takes() != Some(1)) {
             let mut points = state.points.clone();
             points.push(aim);
             frame.stroke(&through(&kind.shape_lines(&points)), Stroke::default().with_color(p.accent).with_width(1.5));

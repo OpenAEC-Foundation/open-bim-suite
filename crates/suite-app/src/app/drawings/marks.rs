@@ -205,6 +205,8 @@ pub enum DrawKind {
     Mask,
     /// A sign of the drawing: a text with its leader, the mark of a net or a section, bars.
     Sign(SignKind),
+    /// A 2D component of the library (its id), with its lower left corner on the click.
+    Component(&'static str),
 }
 
 impl DrawKind {
@@ -240,6 +242,7 @@ impl DrawKind {
             DrawKind::Region => l.text("Gevuld gebied", "Filled region"),
             DrawKind::Mask => l.text("Maskering", "Masking region"),
             DrawKind::Sign(sign) => super::sign_tools::label(sign, l),
+            DrawKind::Component(_) => l.text("2D-component", "2D component"),
         }
     }
 
@@ -261,6 +264,7 @@ impl DrawKind {
             DrawKind::Region => "draw.region",
             DrawKind::Mask => "draw.mask",
             DrawKind::Sign(sign) => super::sign_tools::command(sign),
+            DrawKind::Component(_) => "annotate.component",
         }
     }
 
@@ -278,6 +282,7 @@ impl DrawKind {
             DrawKind::Spline => "sketch.spline",
             DrawKind::Mask => "draw.rectangle",
             DrawKind::Sign(sign) => super::sign_tools::icon(sign),
+            DrawKind::Component(_) => "draw.component",
         }
     }
 
@@ -311,6 +316,7 @@ impl DrawKind {
                 "Click the corners of the mask. Enter or a click on the first point closes it; what lies under it no longer shows.",
             ),
             DrawKind::Sign(sign) => super::sign_tools::hint(sign, l),
+            DrawKind::Component(_) => l.text("Klik waar de linkeronderhoek komt. Esc stopt.", "Click where its lower left corner comes. Esc stops."),
         }
     }
 
@@ -321,6 +327,7 @@ impl DrawKind {
             DrawKind::Arc | DrawKind::Ellipse | DrawKind::RectangleOnSide | DrawKind::CircleThrough | DrawKind::LShape => Some(3),
             DrawKind::Polyline | DrawKind::Spline | DrawKind::Region | DrawKind::Mask => None,
             DrawKind::Sign(sign) => crate::signs::place::clicks(&sign.template()),
+            DrawKind::Component(_) => Some(1),
         }
     }
 
@@ -328,7 +335,7 @@ impl DrawKind {
     pub fn shape(self) -> Option<crate::document::ShapeKind> {
         use crate::document::ShapeKind;
         match self {
-            DrawKind::Line | DrawKind::Sign(_) => None,
+            DrawKind::Line | DrawKind::Sign(_) | DrawKind::Component(_) => None,
             DrawKind::Polyline | DrawKind::LShape => Some(ShapeKind::Polyline),
             DrawKind::Rectangle | DrawKind::RectangleOnSide | DrawKind::RectangleFromMiddle => Some(ShapeKind::Rectangle),
             DrawKind::Circle | DrawKind::CircleAcross | DrawKind::CircleThrough => Some(ShapeKind::Circle),
@@ -345,6 +352,7 @@ impl DrawKind {
     pub fn shape_lines(self, points: &[[f64; 2]]) -> Vec<[[f64; 2]; 2]> {
         let chain = |points: &[[f64; 2]]| points.windows(2).map(|w| [w[0], w[1]]).collect::<Vec<_>>();
         match (self, points) {
+            (DrawKind::Component(id), [.., at]) => crate::document::component_piece(id).map_or(Vec::new(), |piece| piece.lines.iter().map(|l| l.map(|q| [q[0] + at[0], q[1] + at[1]])).collect()),
             (_, [] | [_]) => Vec::new(),
             (DrawKind::Polyline | DrawKind::Region | DrawKind::Mask | DrawKind::Sign(_), points) => chain(points),
             (DrawKind::Spline, points) => {
@@ -433,7 +441,7 @@ impl DrawKind {
     /// the line between them).
     pub fn lines(self, a: [f64; 2], b: [f64; 2]) -> Vec<[[f64; 2]; 2]> {
         match self {
-            DrawKind::Line | DrawKind::Polyline | DrawKind::RectangleOnSide | DrawKind::CircleThrough | DrawKind::Arc | DrawKind::Ellipse | DrawKind::Spline | DrawKind::LShape | DrawKind::Region | DrawKind::Mask | DrawKind::Sign(_) => vec![[a, b]],
+            DrawKind::Line | DrawKind::Polyline | DrawKind::RectangleOnSide | DrawKind::CircleThrough | DrawKind::Arc | DrawKind::Ellipse | DrawKind::Spline | DrawKind::LShape | DrawKind::Region | DrawKind::Mask | DrawKind::Sign(_) | DrawKind::Component(_) => vec![[a, b]],
             DrawKind::RectangleFromMiddle => DrawKind::Rectangle.lines([2.0 * a[0] - b[0], 2.0 * a[1] - b[1]], b),
             DrawKind::CircleAcross => DrawKind::Circle.lines([(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0], b),
             DrawKind::Rectangle => {

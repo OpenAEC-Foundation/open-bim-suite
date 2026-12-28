@@ -346,6 +346,8 @@ pub enum Message {
     ShiftMark(Arc<str>, marks::MarkPick, [f64; 2]),
     /// A drawing tool on (or off): lines, rectangles and circles drawn on the view shown.
     DrawTool(Option<marks::DrawKind>),
+    /// Typed to find a component of the library to place.
+    ComponentFind(String),
     /// Lines drawn on a view (its own points).
     AddLines(Arc<str>, Vec<[[f64; 2]; 2]>),
     /// What a drawing tool drew on a view: its lines, one shape together.

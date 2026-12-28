@@ -4430,6 +4430,11 @@
     "Searches the texts on the drawings and replaces what is found.": "Busca en los textos de los dibujos y reemplaza lo que se encuentra.",
     "Select all": "Seleccionar todo",
     "Selects all the view shows: elements, grid lines, lines, texts and dimensions.": "Selecciona todo lo que muestra la vista: elementos, ejes, líneas, textos y cotas.",
-    "replaced": "reemplazados"
+    "replaced": "reemplazados",
+    "2D component": "Componente 2D",
+    "Click where its lower left corner comes. Esc stops.": "Haga clic donde va su esquina inferior izquierda. Esc detiene.",
+    "Find a component": "Buscar un componente",
+    "No component with these words": "Ningún componente con estas palabras",
+    "Places a 2D component of the library on the drawing: choose it on the right and click where it comes.": "Coloca un componente 2D de la biblioteca en el dibujo: elíjalo a la derecha y haga clic donde va."
   }
 }

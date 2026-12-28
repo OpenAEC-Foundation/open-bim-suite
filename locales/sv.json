@@ -4430,6 +4430,11 @@
     "Searches the texts on the drawings and replaces what is found.": "Söker i texterna på ritningarna och ersätter det som hittas.",
     "Select all": "Markera allt",
     "Selects all the view shows: elements, grid lines, lines, texts and dimensions.": "Markerar allt som vyn visar: element, rutnätslinjer, linjer, texter och mått.",
-    "replaced": "ersatta"
+    "replaced": "ersatta",
+    "2D component": "2D-komponent",
+    "Click where its lower left corner comes. Esc stops.": "Klicka där det nedre vänstra hörnet ska vara. Esc avslutar.",
+    "Find a component": "Sök en komponent",
+    "No component with these words": "Ingen komponent med dessa ord",
+    "Places a 2D component of the library on the drawing: choose it on the right and click where it comes.": "Placerar en 2D-komponent från biblioteket på ritningen: välj den till höger och klicka där den ska vara."
   }
 }

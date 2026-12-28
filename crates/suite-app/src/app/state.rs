@@ -410,6 +410,9 @@ pub struct App {
     pub marks_drawings: bool,
     /// The drawing tool that is on: lines, rectangles or circles on the view shown.
     pub draw_tool: Option<marks::DrawKind>,
+    /// The component of the library placed last, and what is typed to find one.
+    pub component_last: Option<&'static str>,
+    pub component_find: String,
     /// The wording of the next text placed, or of the picked text.
     pub note_text: String,
     /// What was copied off a drawing, and the search of texts while its window is open.
@@ -788,6 +791,8 @@ impl Default for App {
             coordinate_tool: false,
             marks_drawings: false,
             draw_tool: None,
+            component_last: None,
+            component_find: String::new(),
             note_text: String::new(),
             copied: Default::default(),
             find_text: None,

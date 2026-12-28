@@ -298,6 +298,9 @@ impl App {
             if let DrawKind::Sign(sign) = kind {
                 rows = self.sign_rows(rows, view, &self.sign_draft(sign), p, l);
             }
+            if let DrawKind::Component(id) = kind {
+                rows = self.component_rows(rows, id, p, l);
+            }
         } else if let Some(all) = self.label_tool.filter(|_| self.annotates && self.document.takes_labels(view)) {
             let types: Vec<String> = self.document.label_types().into_iter().map(|t| t.name).collect();
             let chosen = if self.label_type.is_empty() { types.first().cloned().unwrap_or_default() } else { self.label_type.clone() };
@@ -401,6 +404,10 @@ impl App {
                             ShapeKind::Group => l.text("Groep", "Group"),
                         };
                         rows = rows.push(hint(name));
+                        if let Some(c) = self.document.component_of(view, k).and_then(|id| bim_library::component::item(&id)) {
+                            rows = rows.push(text(c.component.name.clone()).size(12).color(p.text));
+                            rows = rows.push(text(format!("{} · {}", bim_library::component::LICENCE, c.source())).size(11).color(p.text_secondary));
+                        }
                         if matches!(kind,ShapeKind::Circle|ShapeKind::Arc) {
                             let run=self.document.shape_of(view,k).0;
                             if let Some(c)=self.document.view_lines(view).get(run).and_then(crate::document::Circular::from_edges) {

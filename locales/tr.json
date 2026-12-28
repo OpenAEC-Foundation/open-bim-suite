@@ -4430,6 +4430,11 @@
     "Searches the texts on the drawings and replaces what is found.": "Çizimlerdeki metinlerde arar ve bulunanı değiştirir.",
     "Select all": "Tümünü seç",
     "Selects all the view shows: elements, grid lines, lines, texts and dimensions.": "Görünümün gösterdiği her şeyi seçer: öğeler, akslar, çizgiler, metinler ve ölçüler.",
-    "replaced": "değiştirildi"
+    "replaced": "değiştirildi",
+    "2D component": "2B bileşen",
+    "Click where its lower left corner comes. Esc stops.": "Sol alt köşesinin geleceği yere tıklayın. Esc durdurur.",
+    "Find a component": "Bileşen bul",
+    "No component with these words": "Bu sözcükleri içeren bileşen yok",
+    "Places a 2D component of the library on the drawing: choose it on the right and click where it comes.": "Kütüphaneden bir 2B bileşeni çizime yerleştirir: sağdan seçin ve geleceği yere tıklayın."
   }
 }

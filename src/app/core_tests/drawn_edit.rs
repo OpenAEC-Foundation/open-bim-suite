@@ -289,6 +289,43 @@ pub mod tests {
     }
 
     #[test]
+    fn a_component_of_the_library_is_chosen_and_laid_on_a_drawing_as_one_step() {
+        use crate::app::marks::DrawKind;
+        use crate::app::Message;
+        let mut app = App::default();
+        app.new_model("Level 0");
+        app.modeller.in_modeller = true;
+        app.viewport_size = (1000.0, 800.0);
+        let level = std::sync::Arc::<str>::from(app.document.levels()[0].path.as_str());
+        let _ = app.update(Message::NewPlan(level));
+        let plan = std::sync::Arc::<str>::from(app.shown_view().expect("the plan shows"));
+        let _ = app.update(Message::DrawTool(app.component_tool()));
+        assert!(matches!(app.draw_tool, Some(DrawKind::Component(_))));
+        // the list in the pane is that of what is typed, and the one pressed is placed
+        let _ = app.update(Message::ComponentFind("betonanker m10".into()));
+        let mut ui = crate::app::tests::test_ui(&app, iced::Size::new(1400.0, 2000.0));
+        let id = "gen-betonanker-m10";
+        let name = bim_library::component::item(id).unwrap().component.name.clone();
+        ui.click(name.as_str()).expect("it is in the list");
+        let messages: Vec<Message> = ui.into_messages().collect();
+        for message in messages {
+            let _ = app.update(message);
+        }
+        assert_eq!(app.draw_tool, Some(DrawKind::Component(id)));
+        // it follows the pointer, and is laid with its lower left corner on the click
+        let kind = DrawKind::Component(id);
+        let lines = kind.shape_lines(&[[2.0, 1.0]]);
+        assert!(kind.clicks() == Some(1) && lines.iter().flatten().all(|q| q[0] >= 2.0 - 1e-9 && q[1] >= 1.0 - 1e-9));
+        let _ = app.update(Message::AddShape(plan.clone(), kind, lines.clone()));
+        assert_eq!((app.document.view_lines(&plan), app.document.component_of(&plan, 0).as_deref()), (&lines[..], Some(id)));
+        // the tool goes on, and starts with the same one when it is taken again
+        let _ = app.update(Message::DrawTool(None));
+        assert_eq!(app.component_tool(), Some(kind));
+        let _ = app.update(Message::Undo);
+        assert!(app.document.view_lines(&plan).is_empty());
+    }
+
+    #[test]
     fn an_offset_keeps_the_shape_and_goes_to_the_side_clicked() {
         let close = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).hypot(a[1] - b[1]) < 1e-9;
         // a line: parallel, on the side of the click
