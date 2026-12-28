@@ -174,7 +174,7 @@ fn a_text_goes_on_in_its_next_column() {
     let mut doc = CadDocument::new();
     doc.header.insertion_units = 4;
     (text.column_data.column_type, text.column_data.column_count, text.column_data.width, text.column_data.gutter) = (1, 2, 50., 10.);
-    doc.add_entity(EntityType::MText(text)).unwrap();
+    doc.add_entity(EntityType::MText(Box::new(text))).unwrap();
     for loaded in both(&doc) {
         let (low, high) = element(&loaded, "CAD entity", "MTEXT").unwrap();
         assert!(high[0] - low[0] > 0.06 && high[0] - low[0] < 0.065 && high[1] - low[1] < 0.01, "{low:?} {high:?}");

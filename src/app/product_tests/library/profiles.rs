@@ -2,7 +2,7 @@
 use suite_library::profiles::*;
 use crate::app::ext::*;
 use suite_library::{LibrariesMessage, Shelf, Source};
-use crate::app::{App};
+use crate::app::{App, Message};
 use bim_library::profile::{steel_profiles};
 use bim_library::{Lang, LinearRole, ProfileShape, Series, SteelProfile};
 use openaec_ui::Language;

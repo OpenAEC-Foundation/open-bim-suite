@@ -140,7 +140,7 @@ mod tests {
     fn joined(steps: Vec<Step>, role: LinearRole) -> Result<(Model, [ElementId; 3]), Refusal> {
         let mut m = Model::new(TileGrid::default());
         let grid = m.grid;
-        let mut add = |m: &mut Model, shape| m.add(Element::in_project(&grid, "e", None, shape));
+        let add = |m: &mut Model, shape| m.add(Element::in_project(&grid, "e", None, shape));
         let member = |start: DVec3, end: DVec3, width: f64, height: f64| Shape::Linear(LinearDef { start, end, profile: ProfileDef::Rectangle { width, height }, roll: 0.0, role });
         let post = add(&mut m, member(DVec3::ZERO, DVec3::new(0.0, 0.0, 3.0), 0.2, 0.2))?;
         let beam = add(&mut m, member(DVec3::new(0.0, 0.0, 2.0), DVec3::new(2.0, 0.0, 2.0), 0.1, 0.3))?;

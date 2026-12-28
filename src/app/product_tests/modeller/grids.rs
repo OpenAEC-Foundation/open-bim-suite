@@ -663,6 +663,7 @@ fn a_cube_stands_with_its_corner_on_the_zero_point_and_goes_along_in_the_ifc() {
 
 #[test]
 fn a_new_model_starts_with_the_cube_when_that_is_chosen() {
+    use crate::app::App;
     let mut app = App::default();
     let _ = app.update(Message::NewModel("Level 0"));
     assert_eq!(app.modeller.model.iter().count(), 0);

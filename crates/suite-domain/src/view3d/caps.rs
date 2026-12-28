@@ -155,7 +155,7 @@ fn area(l: &[[f64; 2]]) -> f64 {
 }
 
 /// The area the outlines fill by the even-odd rule: that of their holes is not in it.
-pub(crate) fn filled_area(loops: &[Vec<[f64; 2]>]) -> f64 {
+pub fn filled_area(loops: &[Vec<[f64; 2]>]) -> f64 {
     loops.iter().zip(round_each(loops)).map(|(l, round)| if round.len() % 2 == 0 { area(l) } else { -area(l) }).sum()
 }
 

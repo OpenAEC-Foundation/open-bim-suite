@@ -2,7 +2,7 @@
 //! `cargo test -p open-3d-viewer --lib how_long_the_clash_tests -- --ignored --nocapture`.
 
 use crate::app::kinds::validator::state::KeptRun;
-use crate::collab::rules::{ClashKind, ClashRule, Selector};
+use crate::collab::rules::{ClashKind, ClashRule, Selector, SelectorExt};
 use crate::model::{Layer, Model};
 use std::ops::Range;
 use std::path::PathBuf;

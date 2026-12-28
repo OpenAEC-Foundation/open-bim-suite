@@ -340,6 +340,7 @@ fn a_hollow_core_floor_is_marked_plank_by_plank_and_listed() {
 
 #[test]
 fn the_analysis_model_of_what_is_modelled_has_its_sloping_beams_and_opens_again() {
+    use crate::app::App;
     use bim_core::{LinearDef, ProfileDef, Shape};
     let mut app = App::default();
     let mut add = |name: &str, a: glam::DVec3, b: glam::DVec3, profile: &str| {

@@ -148,7 +148,7 @@ pub(super) impl App {
                 if done {
                     self.stretch_box(rect, width, height);
                 }
-                return;
+                return Task::none();
             }
             self.leave_ends();
             if done && !self.grid_end_box(rect,width,height,add) {
