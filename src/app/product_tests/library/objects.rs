@@ -188,13 +188,14 @@ fn the_highest_flow_of_a_type_is_typed_and_taken_away() {
     let mut app = App::default();
     let id = suite_library::objects::add(&mut app.library, bim_library::object::ObjectGroup::VentilationUnit).unwrap();
     app.object_view.picked = Some(id.clone());
+    let limits = |app: &App| app.library.object_type(&id).map(|o| (o.most_flow, o.most_pressure)).unwrap();
     app.object_update(ObjectMessage::Typed(Field::Flow, "1200".into()));
     app.object_update(ObjectMessage::Typed(Field::Pressure, "150,5".into()));
-    assert_eq!((object(&app, &id).most_flow, object(&app, &id).most_pressure), (Some(1200.0), Some(150.5)));
+    assert_eq!(limits(&app), (Some(1200.0), Some(150.5)));
     // nothing, a word or below zero: the first takes it away, the others leave it
     app.object_update(ObjectMessage::Typed(Field::Flow, "much".into()));
     app.object_update(ObjectMessage::Typed(Field::Pressure, "-1".into()));
-    assert_eq!((object(&app, &id).most_flow, object(&app, &id).most_pressure), (Some(1200.0), Some(150.5)));
+    assert_eq!(limits(&app), (Some(1200.0), Some(150.5)));
     app.object_update(ObjectMessage::Typed(Field::Flow, String::new()));
-    assert_eq!(object(&app, &id).most_flow, None);
+    assert_eq!(limits(&app), (None, Some(150.5)));
 }
