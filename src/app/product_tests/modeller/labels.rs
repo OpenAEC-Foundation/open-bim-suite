@@ -92,6 +92,74 @@ fn a_label_says_the_top_of_steel_of_a_beam() {
     assert!(said(&app, &plan).iter().any(|(t, _)| t == "b.k.st. +3.100"), "{:?}", said(&app, &plan));
 }
 
+/// A structural plan with a steel beam (HEA 200, S355), a timber one and a pile, and the two beams.
+fn framed_plan() -> (App, String, [ElementId; 2]) {
+    let mut app = super::modeller_lib::modelling();
+    app.modeller.in_modeller = true;
+    let level = app.document.levels()[0].path.clone();
+    let linear = |start: DVec3, end: DVec3, profile: bim_core::ProfileDef| bim_core::Shape::Linear(bim_core::LinearDef { start, end, profile, roll: 0.0, role: Default::default() });
+    let steel = app.add_element("Beam", Some(level.clone()), linear(DVec3::new(0.0, 0.0, 3.0), DVec3::new(6.0, 0.0, 3.0), bim_core::ProfileDef::steel("HEA 200").unwrap())).unwrap();
+    let timber = app.add_element("Joist", Some(level.clone()), linear(DVec3::new(0.0, 4.0, 3.0), DVec3::new(6.0, 4.0, 3.0), bim_core::ProfileDef::Rectangle { width: 0.1, height: 0.25 })).unwrap();
+    app.add_element("Pile", Some(level.clone()), linear(DVec3::new(3.0, 8.0, -18.0), DVec3::new(3.0, 8.0, -1.0), bim_core::ProfileDef::Circle { diameter: 0.3 })).unwrap();
+    let mut e = app.modeller.model.get(steel).unwrap().clone();
+    e.grade = Some("S355".into());
+    app.modeller.model.replace(e).unwrap();
+    app.show_modelled();
+    let plan = app.document.add_plan_of(&level, crate::document::PlanKind::Structural, "structure").unwrap();
+    app.tag_plans();
+    app.keep_model_history();
+    (app, plan, [steel, timber])
+}
+
+/// What plan `plan` says with `part` in it.
+fn saying(app: &App, plan: &str, part: &str) -> Vec<String> {
+    said(app, plan).into_iter().map(|(t, _)| t).filter(|t| t.contains(part)).collect()
+}
+
+#[test]
+fn a_member_with_a_label_is_not_named_by_the_plan_as_well() {
+    let (mut app, plan, [steel, timber]) = framed_plan();
+    let own = saying(&app, &plan, "HEA 200");
+    assert!(own.len() == 1 && saying(&app, &plan, "100×250").len() == 1, "{:?}", said(&app, &plan));
+    // labelled by hand: said once, with the top of its steel; the other beam as it was
+    assert!(app.label_element(&plan, steel, "Profile"));
+    assert_eq!(saying(&app, &plan, "HEA 200"), ["HEA 200 S355 +3.095"]);
+    assert_eq!(saying(&app, &plan, "100×250").len(), 1);
+    // the label taken off: the plan names it again
+    let _ = app.update(Message::ChangeLabel(plan.as_str().into(), 0, crate::app::LabelChange::Remove));
+    assert_eq!(saying(&app, &plan, "HEA 200"), own);
+    // a label with nothing to say of its member leaves that to the plan
+    app.document.set_label_type(LabelType { name: "Top".into(), fields: vec![LabelField::TopOfSteel], ..height_type() });
+    assert!(app.label_element(&plan, timber, "Top"));
+    assert_eq!(saying(&app, &plan, "100×250").len(), 1, "{:?}", said(&app, &plan));
+}
+
+#[test]
+fn a_drawing_set_on_a_structural_plan_says_every_beam_once_and_leaves_the_piles_their_numbers() {
+    use crate::document::AnnotateMode;
+    use crate::drawing::view_look::{ClassPart, Field};
+    let (mut app, plan, _) = framed_plan();
+    // the pile as it is, so that its number is a text among those of the members
+    let _ = app.update(Message::ViewLook(plan.as_str().into(), Field::Class("IfcPile".into(), ClassPart::Drawn), "geometry".into()));
+    let numbers = |app: &App| said(app, &plan).iter().filter(|(t, _)| t == "1").count();
+    assert_eq!(numbers(&app), 1, "{:?}", said(&app, &plan));
+    assert!(app.follow_drawing_set(&plan, Some("structural-plan-100"), AnnotateMode::Auto));
+    let once = |app: &App| {
+        let steel = saying(app, &plan, "HEA 200");
+        assert!(steel.len() == 1 && steel[0].ends_with("HEA 200 S355 +3.095"), "{steel:?}");
+        assert_eq!(saying(app, &plan, "100×250").len(), 1, "{:?}", said(app, &plan));
+        assert_eq!(numbers(app), 1, "{:?}", said(app, &plan));
+    };
+    once(&app);
+    // a beam made later gets its label by itself, and that alone
+    let level = app.document.levels()[0].path.clone();
+    let shape = bim_core::Shape::Linear(bim_core::LinearDef { start: DVec3::new(0.0, 2.0, 3.0), end: DVec3::new(6.0, 2.0, 3.0), profile: bim_core::ProfileDef::steel("IPE 300").unwrap(), roll: 0.0, role: Default::default() });
+    app.add_element("Beam", Some(level), shape).unwrap();
+    app.tag_plans();
+    assert_eq!(saying(&app, &plan, "IPE 300").len(), 1, "{:?}", said(&app, &plan));
+    once(&app);
+}
+
 #[test]
 fn a_picked_label_is_changed_in_the_panel_and_a_value_typed_in_it_changes_its_element() {
     use crate::app::marks::MarkPick;

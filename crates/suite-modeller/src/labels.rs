@@ -973,11 +973,37 @@ pub impl App {
         done
     }
 
+    /// The beams, columns and other members a label on structural plan `view` says something of:
+    /// the plan does not name those by itself. A pile keeps its number, which its schedule goes by.
+    fn members_labelled(&self, view: &str) -> std::collections::HashSet<ElementId> {
+        let Some(plan) = self.document.plan(view).filter(|p| p.kind.structural()) else { return Default::default() };
+        let labels: Vec<&Label> = plan.labels.iter().filter(|l| l.read.is_none() && l.room.is_none()).collect();
+        if labels.is_empty() {
+            return Default::default();
+        }
+        let model = &self.modeller.model;
+        let levels: Vec<(String, String)> = self.document.levels().iter().map(|l| (l.path.clone(), l.name.clone())).collect();
+        let types = self.document.label_types();
+        let marks = self.marks_said(labels.iter().copied(), &types);
+        let from = Said { model, levels: &levels, library: &self.library };
+        let elevation = self.document.level(&plan.level).map_or(0.0, |l| l.elevation);
+        let ground = crate::structure::lowest(self.document.levels().iter().map(|l| l.elevation));
+        let piles: std::collections::HashSet<ElementId> = crate::structure::piles(model, &plan.level, elevation, ground).into_iter().map(|p| p.id).collect();
+        labels.into_iter().filter_map(|label| {
+            let e = model.get(ElementId(label.element)).filter(|e| e.linear_kind().is_some() && !piles.contains(&e.id))?;
+            let ty = types.iter().find(|t| t.name == label.ty)?;
+            (!ty.text(|f| said_of(e, f, from, &marks)).is_empty()).then_some(e.id)
+        }).collect()
+    }
+
     /// What stands on view `view` besides its labels, for a label to keep clear of: the room its
-    /// texts and the figures of its dimensions take, and the lines of those dimensions.
+    /// texts and the figures of its dimensions take, and the lines of those dimensions. Not what
+    /// the plan still says of a member that has a label now: that goes when it is tagged again.
     fn standing_on(&self, view: &str, scale: f64) -> (Vec<crate::annotate::Boxed>, Vec<(DVec2, DVec2)>) {
         let notes = self.document.view_notes(view).unwrap_or(&[]);
-        let tags = self.document.view_tags(view).iter().enumerate().filter(|(k, _)| self.document.label_of_text(view, notes.len() + k).is_none()).map(|(_, n)| n);
+        let going: Vec<String> = self.members_labelled(view).into_iter().map(|id| format!("member.{}", id.0)).collect();
+        let goes = |k: usize| !going.is_empty() && self.document.plan(view).is_some_and(|p| p.tag_targets.iter().any(|(at, target)| *at == k && matches!(target, crate::document::TagTarget::Offset(key) if going.contains(key))));
+        let tags = self.document.view_tags(view).iter().enumerate().filter(|(k, _)| self.document.label_of_text(view, notes.len() + k).is_none() && !goes(*k)).map(|(_, n)| n);
         let mut texts: Vec<_> = notes.iter().chain(tags).filter(|n| !n.text.trim().is_empty()).map(|n| text_box(n, scale)).collect();
         let mut lines = Vec::new();
         for d in self.document.view_dimensions(view) {
@@ -1106,8 +1132,9 @@ pub impl App {
     }
 
     /// Applies, before the labels say what they say, the drawing set of every floor plan that is
-    /// set to follow one automatically (and once: that one is then by hand). Whether a room got
-    /// a label by it or lost one: the plan then says the room by that, or by itself again.
+    /// set to follow one automatically (and once: that one is then by hand). Whether a room, or a
+    /// member on a structural plan, got a label by it or lost one: the plan then says it by that,
+    /// or by itself again.
     fn apply_followed_drawing_sets(&mut self) -> bool {
         let followers: Vec<(String, crate::document::AnnotateMode)> = self
             .document
@@ -1120,19 +1147,19 @@ pub impl App {
                 a.set.is_some().then_some((path.clone(), a.mode)).filter(|(_, mode)| *mode != crate::document::AnnotateMode::Manual)
             })
             .collect();
-        let mut rooms = false;
+        let mut others = false;
         for (view, mode) in followers {
-            let of_rooms = |app: &App| app.document.view_labels(&view).iter().filter_map(|l| l.room).collect::<Vec<_>>();
-            let before = of_rooms(self);
+            let labelled = |app: &App| (app.document.view_labels(&view).iter().filter_map(|l| l.room).collect::<Vec<_>>(), app.members_labelled(&view));
+            let before = labelled(self);
             self.apply_drawing_set(&view);
-            rooms |= before != of_rooms(self);
+            others |= before != labelled(self);
             if mode == crate::document::AnnotateMode::Once {
                 let mut a = self.document.view_annotation(&view);
                 a.mode = crate::document::AnnotateMode::Manual;
                 self.document.set_view_annotation(&view, &a);
             }
         }
-        rooms
+        others
     }
 
     /// Says again what every label of every view says and draws, from the model as it is: added
