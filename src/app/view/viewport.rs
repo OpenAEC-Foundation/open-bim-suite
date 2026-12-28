@@ -125,14 +125,14 @@ pub impl App {
         // under a drawing view, as the bar under a view of the reference modeller: its scale,
         // and its crop and the frame of that, a click each
         let view_bar = self.shown_view().filter(|_| overlay.is_none() && !clean && !filmed).map(|path| {
-            let switch = |label, name, on, message| w::chip(look, label, name, on, Some(message));
+            let switch = |label, on, message| w::toggle_chip(look, label, on, Some(message));
             let cropped = self.shown_crop().is_some();
             let framed = self.crop_shown;
             let scale = self.document.view_scale(path).map(|scale| format!("1 : {scale}")).unwrap_or_default();
             row![
                 text(scale).size(look.text.label).color(p.text),
-                w::with_tooltip(look, switch(l.text("Uitsnede", "Crop view"), l.text("Uitsnede", "Crop view"), cropped, Message::CropView(!cropped)), l.text("Snijdt het aanzicht bij tot zijn kader, of toont alles weer; het kader blijft bewaard", "Crops the view to its frame, or shows all of it again; the frame is kept"), None),
-                w::with_tooltip(look, switch(l.text("Kader", "Crop region"), l.text("Kader van de uitsnede", "Crop region"), framed, Message::CropRegionShown(!framed)), l.text("Toont of verbergt het kader van de uitsnede; sleep een greep om het te verzetten", "Shows or hides the frame of the crop; drag a grip to move a side"), None),
+                w::with_tooltip(look, switch(l.text("Uitsnede", "Crop view"), cropped, Message::CropView(!cropped)), l.text("Snijdt het aanzicht bij tot zijn kader, of toont alles weer; het kader blijft bewaard", "Crops the view to its frame, or shows all of it again; the frame is kept"), None),
+                w::with_tooltip(look, switch(l.text("Kader", "Crop region"), framed, Message::CropRegionShown(!framed)), l.text("Toont of verbergt het kader van de uitsnede; sleep een greep om het te verzetten", "Shows or hides the frame of the crop; drag a grip to move a side"), None),
             ]
             .spacing(6)
             .align_y(Center)

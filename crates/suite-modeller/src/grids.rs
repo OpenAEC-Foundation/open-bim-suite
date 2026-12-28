@@ -800,9 +800,6 @@ pub impl App {
         if let Some((view, pick)) = t.mark.clone() {
             return self.transform_mark(&view, pick, &map);
         }
-        if t.imported {
-            return self.turn_imported(&map);
-        }
         self.transform_picked(&t, &map);
     }
 

@@ -93,20 +93,9 @@ pub impl App {
             return None;
         }
         let [shown] = self.sel.items()[..] else { return None };
-        let scene = self.model.as_ref()?;
-        let (owner, source) = match shown {
-            _ if self.models.is_empty() => (0, shown),
-            Pickable::Element(id) => {
-                let key = scene.element_key(id);
-                (key.model as usize, Pickable::Element(key.source))
-            }
-            Pickable::Layer(i) => {
-                let owner = self.models.iter().position(|m| m.layers.contains(&i))?;
-                (owner, Pickable::Layer(i - self.models[owner].layers.start))
-            }
-        };
-        let file = self.models.get(owner).map_or(scene.id, |e| e.model.id);
-        (Some(file) != self.modeller.shown && !ranges(scene, shown).is_empty()).then_some((shown, owner, source, file))
+        let (owner, source) = self.imported_of(shown)?;
+        let file = self.models.get(owner).map_or(self.model.as_ref()?.id, |e| e.model.id);
+        Some((shown, owner, source, file))
     }
 
     fn editing_mesh(&self) -> bool {
@@ -222,9 +211,14 @@ pub impl App {
         self.modeller.project_file.get_or_insert_with(|| source.path.with_extension("ifcx"));
         let mut changes = self.modeller.mesh_changes.clone();
         Arc::make_mut(&mut changes).entry((file, target)).or_default().moved = Some(Arc::new(moved));
+        self.show_mesh_changes(self.modeller.taken.clone(), changes, &[(owner, target)]);
+    }
+
+    /// Shows the opened files as `changes` and `taken` make them, and selects `picked` of them.
+    fn show_mesh_changes(&mut self, taken: Arc<Vec<(u64, u64)>>, changes: Changes, picked: &[(usize, Pickable)]) {
         self.modeller.edit = None;
         self.modeller.refusal = None;
-        self.show_file_edits(self.modeller.taken.clone(), changes);
+        self.show_file_edits(taken, changes);
         if self.modeller.shown.is_some() {
             self.modeller.touched = true;
             self.recompose_modelled();
@@ -233,16 +227,129 @@ pub impl App {
         } else {
             self.show_modelled();
         }
-        let shown = match target {
-            Pickable::Element(source) => {
-                self.model.as_ref().and_then(|m| m.element_with_key(ElementKey { model: owner as u32, source })).map(Pickable::Element)
-            }
-            Pickable::Layer(i) => self.models.get(owner).map(|m| Pickable::Layer(m.layers.start + i)),
-        };
-        if let Some(shown) = shown {
-            self.sel.set(Some(shown));
-            self.selection_changed();
+        let shown: Vec<Pickable> = picked.iter().filter_map(|&(owner, target)| self.shown_in_scene(owner, target)).collect();
+        self.sel.clear();
+        if let [one] = shown[..] {
+            self.sel.set(Some(one));
+        } else {
+            self.sel.extend(shown);
         }
+        self.selection_changed();
+    }
+
+    /// Object `target` of opened model `owner` as the scene numbers it.
+    fn shown_in_scene(&self, owner: usize, target: Pickable) -> Option<Pickable> {
+        match target {
+            Pickable::Element(source) => self.model.as_ref()?.element_with_key(ElementKey { model: owner as u32, source }).map(Pickable::Element),
+            Pickable::Layer(i) if self.models.is_empty() => Some(Pickable::Layer(i)),
+            Pickable::Layer(i) => self.models.get(owner).map(|m| Pickable::Layer(m.layers.start + i)),
+        }
+    }
+
+    /// The objects of opened files among the selection, as [`Transform::imported`] keeps them.
+    ///
+    /// [`Transform::imported`]: crate::app::kinds::modeller::transform::Transform::imported
+    fn imported_picked(&self) -> Vec<(usize, Pickable)> {
+        self.sel.items().iter().filter_map(|item| self.imported_of(*item)).collect()
+    }
+
+    /// Which object of which opened file `shown` is; none for what is modelled.
+    fn imported_of(&self, shown: Pickable) -> Option<(usize, Pickable)> {
+        if !self.modeller.in_modeller || !self.annotates {
+            return None;
+        }
+        let scene = self.model.as_ref()?;
+        let (owner, source) = match shown {
+            _ if self.models.is_empty() => (0, shown),
+            Pickable::Element(id) => {
+                let key = scene.element_key(id);
+                (key.model as usize, Pickable::Element(key.source))
+            }
+            Pickable::Layer(i) => {
+                let owner = self.models.iter().position(|m| m.layers.contains(&i))?;
+                (owner, Pickable::Layer(i - self.models[owner].layers.start))
+            }
+        };
+        let file = self.models.get(owner).map_or(scene.id, |e| e.model.id);
+        (Some(file) != self.modeller.shown && !ranges(scene, shown).is_empty()).then_some((owner, source))
+    }
+
+    /// The edges of objects of opened files, which show where they come: of many, a part.
+    fn imported_faces(&self, objects: &[(usize, Pickable)]) -> crate::app::kinds::modeller::placing::Faces {
+        let Some(scene) = &self.model else { return Vec::new() };
+        let meshes: Vec<Mesh> = objects.iter().filter_map(|&(owner, source)| Mesh::from_scene(scene, self.shown_in_scene(owner, source)?, owner, source, scene.id)).collect();
+        let every = (meshes.iter().map(|m| m.edges.len()).sum::<usize>() / 4000).max(1);
+        meshes.iter().flat_map(|mesh| mesh.edges.iter().step_by(every).map(|&[a, b]| vec![vec![mesh.points[a].as_vec3(), mesh.points[b].as_vec3()]])).collect()
+    }
+
+    /// Puts objects of opened files through `map`: where they are, or (`copy`) as new ones beside
+    /// them. One step to take back; what came is selected. False, with why, when it cannot be.
+    fn transform_imported(&mut self, objects: &[(usize, Pickable)], map: &crate::transform::Map, copy: bool) -> bool {
+        let Some(scene) = self.model.clone().filter(|_| !objects.is_empty()) else { return true };
+        if self.models.is_empty() {
+            self.models.push(ModelEntry::new(scene.clone(), 0));
+        }
+        let mut changes = self.modeller.mesh_changes.clone();
+        let mut came = Vec::new();
+        for &(owner, source) in objects {
+            let (Some(entry), Some(shown)) = (self.models.get(owner), self.shown_in_scene(owner, source)) else { continue };
+            let (model, turned) = (entry.model.clone(), entry.placed.turned);
+            let moved = Mesh::from_scene(&scene, shown, owner, source, model.id).and_then(|mut mesh| {
+                mesh.points.iter_mut().for_each(|p| *p = map.point(*p));
+                mesh.moved(&model, turned)
+            });
+            let Some(moved) = moved else {
+                self.modeller.refusal = Some(bim_core::Refusal::Degenerate);
+                return false;
+            };
+            let file = self.modeller.files.iter().find(|(_, (_, now))| *now == model.id).map_or(model.id, |(id, _)| *id);
+            self.modeller.files.entry(file).or_insert((model.clone(), model.id));
+            self.modeller.project_file.get_or_insert_with(|| model.path.with_extension("ifcx"));
+            let edits = Arc::make_mut(&mut changes);
+            match (copy, source) {
+                (false, _) => {
+                    edits.entry((file, source)).or_default().moved = Some(Arc::new(moved));
+                    came.push((owner, source));
+                }
+                (true, Pickable::Element(id)) => {
+                    let Some(copied) = Copied::of(&model, id, &moved, map.flips()) else { continue };
+                    // a number no object of the file has, nor had
+                    let there = |id: u64, edits: &HashMap<(u64, Pickable), FileEdit>| edits.contains_key(&(file, Pickable::Element(id)))
+                        || [&model, &self.modeller.files[&file].0].iter().any(|m| m.layers.iter().any(|l| l.elements.iter().chain(&l.line_elements).any(|e| e.0 == id)));
+                    let most = model.layers.iter().flat_map(|l| l.elements.iter().chain(&l.line_elements)).map(|e| e.0).max().unwrap_or(0);
+                    let Some(new) = (most.saturating_add(1)..u64::MAX).chain((1..most).rev()).find(|id| !there(*id, edits)) else { continue };
+                    edits.insert((file, Pickable::Element(new)), FileEdit { copy: Some(Arc::new(copied)), ..Default::default() });
+                    came.push((owner, Pickable::Element(new)));
+                }
+                // (a layer without objects is all there is of its file: it is not copied in it)
+                (true, Pickable::Layer(_)) => {}
+            }
+        }
+        if came.is_empty() {
+            return true;
+        }
+        self.show_mesh_changes(self.modeller.taken.clone(), changes, &came);
+        true
+    }
+
+    /// Takes the selected objects of opened files out of the project, as one step to take back;
+    /// the files themselves stay as they are. False when none is selected.
+    fn delete_imported(&mut self) -> bool {
+        let gone: Vec<(usize, u64)> = self.imported_picked().into_iter().filter_map(|(owner, source)| if let Pickable::Element(id) = source { Some((owner, id)) } else { None }).collect();
+        let Some(scene) = self.model.clone().filter(|_| !gone.is_empty()) else { return false };
+        if self.models.is_empty() {
+            self.models.push(ModelEntry::new(scene, 0));
+        }
+        let mut taken = self.modeller.taken.as_ref().clone();
+        for (owner, id) in gone {
+            let Some(model) = self.models.get(owner).map(|e| e.model.clone()) else { continue };
+            let file = self.modeller.files.iter().find(|(_, (_, now))| *now == model.id).map_or(model.id, |(id, _)| *id);
+            self.modeller.files.entry(file).or_insert((model.clone(), model.id));
+            self.modeller.project_file.get_or_insert_with(|| model.path.with_extension("ifcx"));
+            taken.push((file, id));
+        }
+        self.show_mesh_changes(Arc::new(taken), self.modeller.mesh_changes.clone(), &[]);
+        true
     }
 
     /// What of the mesh is picked, the move and the end of the editing, for the right pane. Each

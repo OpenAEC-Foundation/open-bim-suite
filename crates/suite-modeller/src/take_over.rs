@@ -287,6 +287,13 @@ pub impl App {
                 } else {
                     let mut file = original.without_elements(&ids);
                     if edited {
+                        // (in the order of their numbers: the same every time)
+                        let mut copies: Vec<_> = changes.iter().filter_map(|(&(owner, target), edit)| match (target, &edit.copy) {
+                            (Pickable::Element(key), Some(copy)) if owner == id && !ids.contains(&key) => Some((key, copy)),
+                            _ => None,
+                        }).collect();
+                        copies.sort_by_key(|c| c.0);
+                        copies.into_iter().for_each(|(key, copy)| copy.put(&mut file, key));
                         for (&(_, target), edit) in changes.iter().filter(|((owner, _), _)| *owner == id) {
                             if let (Pickable::Element(key), Some(from)) = (target, edit.prototype) {
                                 crate::file_objects::apply(&mut file, &original, key, from);

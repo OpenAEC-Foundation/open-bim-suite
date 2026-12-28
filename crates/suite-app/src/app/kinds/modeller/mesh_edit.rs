@@ -8,6 +8,121 @@ pub struct FileEdit {
     pub moved: Option<Arc<Vec<Vec3>>>,
     /// An instance of the same family in the original file, supplying this type's geometry.
     pub prototype: Option<u64>,
+    /// The object is no object of the file: a copy of one of its, made here (mirrored, or put
+    /// elsewhere). `moved` is what became of it since.
+    pub copy: Option<Arc<Copied>>,
+}
+
+/// A copy of an object of a file, by itself: what it was copied from may change or go.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Copied {
+    pub parts: Vec<CopiedPart>,
+    /// Its properties, as the model keeps them.
+    pub props: Option<String>,
+}
+
+/// What a copy has on one layer.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CopiedPart {
+    pub layer: String,
+    pub color: [f32; 3],
+    pub positions: Vec<Vec3>,
+    pub colors: Option<Vec<[u8; 4]>>,
+    pub texture: Option<Vec<crate::model::TexVertex>>,
+    pub indices: Vec<u32>,
+}
+
+impl Copied {
+    /// Object `id` of `file` with its corners at `moved` (one per corner of its triangles, in
+    /// their order); mirrored (`flips`), its triangles turn the other way, so they still face
+    /// outward.
+    pub fn of(file: &Model, id: u64, moved: &[Vec3], flips: bool) -> Option<Self> {
+        let mut parts = Vec::new();
+        let mut at = 0;
+        for (k, start, count) in file.element_ranges(id) {
+            let layer = &file.layers[k];
+            let old = layer.indices.get(start as usize..(start + count) as usize)?;
+            let places = moved.get(at..at + old.len())?;
+            at += old.len();
+            let vertices = layer.positions.len() / 3;
+            let mut part = CopiedPart {
+                layer: layer.name.clone(),
+                color: layer.color,
+                positions: Vec::new(),
+                colors: layer.colors.as_ref().filter(|c| c.len() == vertices).map(|_| Vec::new()),
+                texture: layer.texturing.as_ref().filter(|t| t.vertices.len() == vertices).map(|_| Vec::new()),
+                indices: Vec::with_capacity(old.len()),
+            };
+            let mut shared = HashMap::new();
+            for (&i, &place) in old.iter().zip(places) {
+                let i = i as usize;
+                let next = *shared.entry(i).or_insert_with(|| {
+                    part.positions.push(place);
+                    if let (Some(to), Some(from)) = (&mut part.colors, &layer.colors) {
+                        to.push(from[i]);
+                    }
+                    if let (Some(to), Some(from)) = (&mut part.texture, &layer.texturing) {
+                        to.push(from.vertices[i]);
+                    }
+                    part.positions.len() as u32 - 1
+                });
+                part.indices.push(next);
+            }
+            if flips {
+                part.indices.chunks_exact_mut(3).for_each(|t| t.swap(1, 2));
+            }
+            parts.push(part);
+        }
+        // (what tells one object of the file from every other is not the copy's)
+        let props = file.props.get(&id).map(|json| match serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(json) {
+            Ok(mut all) => {
+                for own in ["GlobalId", "UniqueId", "IfcGuid", "SourceElementId", "id"] {
+                    all.remove(own);
+                }
+                serde_json::Value::Object(all).to_string()
+            }
+            Err(_) => json.clone(),
+        });
+        (!parts.is_empty()).then_some(Copied { parts, props })
+    }
+
+    /// Puts the copy in `file` as object `id`.
+    pub fn put(&self, file: &mut Model, id: u64) {
+        for part in &self.parts {
+            // on the layer it came from; one that went with its last object comes back
+            let there = file.layers.iter().position(|l| l.name == part.layer && l.color == part.color && !l.points);
+            let k = there.unwrap_or_else(|| {
+                file.layers.push(crate::model::Layer { name: part.layer.clone(), color: part.color, colors: part.colors.as_ref().map(|_| Vec::new()), ..Default::default() });
+                file.layers.len() - 1
+            });
+            let layer = &mut file.layers[k];
+            let before = layer.positions.len() / 3;
+            let mut normals = vec![Vec3::ZERO; part.positions.len()];
+            for t in part.indices.chunks_exact(3) {
+                let [a, b, c] = [t[0], t[1], t[2]].map(|i| part.positions[i as usize]);
+                t.iter().for_each(|&i| normals[i as usize] += (b - a).cross(c - a));
+            }
+            for (k, (place, normal)) in part.positions.iter().zip(&normals).enumerate() {
+                layer.positions.extend_from_slice(&place.to_array());
+                if layer.normals.len() == 3 * (before + k) {
+                    layer.normals.extend_from_slice(&normal.normalize_or_zero().to_array());
+                }
+                if let Some(colors) = layer.colors.as_mut().filter(|c| c.len() == before + k) {
+                    colors.push(part.colors.as_ref().map_or_else(|| { let [r, g, b] = part.color.map(|v| (v * 255.0).round() as u8); [r, g, b, 255] }, |c| c[k]));
+                }
+                if let Some(t) = layer.texturing.as_mut().filter(|t| t.vertices.len() == before + k) {
+                    t.vertices.push(part.texture.as_ref().map(|t| t[k]).unwrap_or_default());
+                }
+                file.bounds.extend(place.to_array());
+            }
+            let first = layer.indices.len() as u32;
+            layer.indices.extend(part.indices.iter().map(|i| before as u32 + i));
+            layer.elements.push((id, first, part.indices.len() as u32));
+        }
+        if let Some(props) = &self.props {
+            file.props.insert(id, props.clone());
+        }
+    }
 }
 pub type Changes = Arc<HashMap<(u64, Pickable), FileEdit>>;
 
