@@ -638,12 +638,12 @@ impl App {
         }
         // what was drawn on the views as it stood
         if !self.document.drawn_is(&step.drawn) {
-            let ranges = |app: &Self| app.document.plans().iter().map(|p| (p.path.clone(), p.cut, p.depth, p.scale)).collect::<Vec<_>>();
+            let ranges = |app: &Self| app.document.plans().iter().map(|p| (p.path.clone(), p.cut, p.depth, p.scale, p.drawing.clone())).collect::<Vec<_>>();
             let before = ranges(self);
             self.document.set_drawn(&step.drawn);
             self.view_typing = None;
-            // a plan cut at another height shows another part of the model, and one at another scale
-            // may draw it otherwise
+            // a plan cut at another height or of another kind shows another part of the model, and
+            // one at another scale may draw it otherwise
             for (path, ..) in ranges(self).into_iter().filter(|now| !before.contains(now)) {
                 self.view_changed(&path);
             }

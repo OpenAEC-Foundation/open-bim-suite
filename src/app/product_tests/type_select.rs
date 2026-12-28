@@ -1937,6 +1937,19 @@ fn a_plan_of_the_services_shows_what_hangs_over_its_cut() {
     app.document.set_view_drawing(&view, Some(crate::document::SERVICES_PLAN.into()));
     assert_eq!(all(&mut app), [true, false, false, true], "the light and the duct of this storey, not the shelf");
     assert_eq!([light, above, shelf, duct].map(|id| outlined(&mut app, id)), [true, false, false, true]);
+    // chosen in the pane, the drawing that stands there is made anew, and by going back too
+    let stands = |app: &App| crate::drawing::drawn(&app.cuts[&view]).any(|s| s.iter().all(|p| at_light.0.contains(&p[0]) && at_light.1.contains(&p[1])));
+    app.document.set_view_drawing(&view, None);
+    app.cuts.clear();
+    app.cut_view(&view);
+    app.settle_modelled();
+    app.keep_model_history();
+    let _ = app.update(Message::ViewKind(crate::document::SERVICES_PLAN.into()));
+    assert_eq!(app.document.view_drawing(&view), Some(crate::document::SERVICES_PLAN));
+    assert!(stands(&app), "the light is on the plan at once");
+    let _ = app.update(Message::Undo);
+    assert_ne!(app.document.view_drawing(&view), Some(crate::document::SERVICES_PLAN));
+    assert!(!stands(&app), "and gone with the kind of drawing");
 }
 
 #[test]

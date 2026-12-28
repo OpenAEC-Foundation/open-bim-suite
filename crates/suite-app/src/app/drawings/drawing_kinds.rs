@@ -142,6 +142,10 @@ impl App {
         let depth = match key { "structural-section" => FRAME, "structural-detail" => NEAR, _ => f64::INFINITY };
         if self.document.section(&path).is_some_and(|s| s.depth > depth) && self.document.set_view_depth(&path, depth) {
             self.view_changed(&path);
+        } else {
+            // (what the kind shows and its scale are in the drawing: a plan of the services has
+            // what hangs over its cut)
+            self.cut_again(&path);
         }
         self.tag_plans();
         // the kind's own fields, when they stand open under the view's, are those of this kind
