@@ -1158,10 +1158,16 @@ fn two_equal_runs_in_one_line_get_a_coupling_where_they_join_with_a_coupler() {
     m.remove(c);
     let (added, _) = m.update_couplings("Coupling", Some(&[a]), both);
     let [joint] = added[..] else { panic!("{added:?}") };
-    // moved from each other they have none
+    // one moved along the line takes the end of the other along: the coupling stays between them
     let mut moved = m.get(b).unwrap().clone();
     moved.translate(&m.grid, DVec3::X);
     m.replace(moved).unwrap();
+    assert!((m.member(a).unwrap().end.x - 4.0).abs() < 1e-9);
+    assert_eq!((m.update_joins("Fitting", Some(&[b])).1, m.update_couplings("Coupling", Some(&[b]), both)), (vec![], (vec![], vec![])));
+    // apart from each other they have none
+    let mut moved = m.get(b).unwrap().clone();
+    moved.translate(&m.grid, DVec3::X);
+    m.insert(moved);
     assert_eq!(m.update_joins("Fitting", Some(&[b])).1, [joint]);
     assert!(m.update_couplings("Coupling", Some(&[b]), both).0.is_empty());
 }

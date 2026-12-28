@@ -307,6 +307,13 @@ pub impl App {
         let adopt = self.modeller.in_modeller && !composed && self.models.len() == 1;
         let imported = file_members::register(self, model, adopt);
         if plain && !imported {
+            // a project with its levels and views but nothing built yet: it is the one modelled,
+            // so its levels can be changed and the first wall goes in it, not beside it
+            let p = &model.project;
+            if model.format == "IFCX" && model.layers.is_empty() && model.structural.is_empty() && p.drafts.is_empty() && p.dots.is_empty() && p.grids.is_empty() && p.drawn == Default::default() {
+                self.modeller.shown = Some(model.id);
+                self.modeller.file = Some(model.path.clone());
+            }
             // Types read from the file belong to the initial state, so a
             // cancelled sketch does not leave a library change to undo.
             self.settle_modelled();
