@@ -9,19 +9,19 @@ small utility building still misses. Written for issue 307. The numbers are coun
 
 | | General library | Dutch library |
 |---|---|---|
-| Materials | 93 | 139 |
+| Materials | 96 | 140 |
 | Wall build-ups | 21 | 63 |
 | Floor build-ups | 13 | 48 |
 | Roof build-ups | 4 | 12 |
 | Ceiling build-ups | 2 | 6 |
 | Columns | 11 | 24 |
-| Beams | 12 | 42 |
-| Piles | 0 | 2 |
+| Beams | 15 | 42 |
+| Piles | 20 | 2 |
 | Members, mullions, skirting boards | 2 | 22 |
-| System types (frames, stud walls, curtain walls, ceilings) | 38 | 0 |
+| System types (frames, stud walls, curtain walls, cladding, floors, ceilings, roofs) | 94 | 0 |
 | Object types (doors, windows, stairs, fittings, terminals) | 21 | 35 |
-| Connection types (the connectors of the catalogue with them) | 222 | 0 |
-| Service types and their covers | 10 and 12 | 0 |
+| Connection types (the connectors of the catalogue with them) | 224 | 0 |
+| Service types and their covers | 20 and 12 | 0 |
 | 2D components of Ocondat | 0 | 1,307 (1,178 with their drawing) |
 
 The Dutch library is the INB template's types, the types of Project Ocondat, and the usual
