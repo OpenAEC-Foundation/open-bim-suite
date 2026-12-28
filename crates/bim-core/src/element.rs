@@ -1273,6 +1273,10 @@ pub struct Element {
     /// The sides finished in a material of their own (see [`crate::paint`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub paint: Vec<crate::paint::Paint>,
+    /// How far the axis of a wall bows between its ends, as the bulge of an edge of a slab (see
+    /// [`crate::bowed`]); none for a straight one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bow: Option<f64>,
     /// What it is turned by out of its upright place, when it is (see [`crate::tilt`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tilt: Option<crate::tilt::Tilt>,
@@ -1349,7 +1353,7 @@ impl Element {
     pub fn in_project(grid: &TileGrid, name: impl Into<String>, level: Option<String>, mut shape: Shape) -> Self {
         let tile = shape.placement().map_or(TileKey::default(), |p| grid.tile_of(p));
         shape.translate(-grid.origin(tile));
-        Self { id: ElementId(0), name: name.into(), tile, level, top: None, grade: None, service: None, service_type: None, insulation: None, lining: None, fire_stop: None, flow: None, fitting: None, object_type: None, type_connectors: Vec::new(), under: None, on: None, reinforcement: None, nets: None, bar_areas: Vec::new(), cover: None, extras: Vec::new(), kind_data: Default::default(), zone: None, source: None, studio: None, surface: None, fitted: None, wall_profile: Vec::new(), wall_curves: Vec::new(), reinforcement_areas: Vec::new(), cast_in: None, void: None, mark: None, facts: Vec::new(), phase: Phased::default(), electric: None, ties: Vec::new(), paint: Vec::new(), tilt: None, loads: None, shape }
+        Self { id: ElementId(0), name: name.into(), tile, level, top: None, grade: None, service: None, service_type: None, insulation: None, lining: None, fire_stop: None, flow: None, fitting: None, object_type: None, type_connectors: Vec::new(), under: None, on: None, reinforcement: None, nets: None, bar_areas: Vec::new(), cover: None, extras: Vec::new(), kind_data: Default::default(), zone: None, source: None, studio: None, surface: None, fitted: None, wall_profile: Vec::new(), wall_curves: Vec::new(), reinforcement_areas: Vec::new(), cast_in: None, void: None, mark: None, facts: Vec::new(), phase: Phased::default(), electric: None, ties: Vec::new(), paint: Vec::new(), bow: None, tilt: None, loads: None, shape }
     }
 
     /// Where the runs of the building services connect to it, in the frame of its tile: the

@@ -45,6 +45,8 @@ pub use join_alike::JoinAlikeExt;
 pub mod openings;
 pub use openings::OpeningsExt;
 pub mod stopping;
+pub mod bow;
+pub use bow::BowExt;
 pub mod voids;
 pub use stopping::StoppingExt;
 pub use voids::VoidsExt;

@@ -94,6 +94,8 @@ pub enum ElementField {
     /// deep as the hole), and how long it holds, as text.
     StopDepth,
     StopRating,
+    /// How far the axis of a wall rises over the line between its ends (mm); empty: straight.
+    Bow,
     /// Where the middle of an opening element is: along its wall, from the wall's start, or in the
     /// project of one through a floor (metres).
     VoidAlong,

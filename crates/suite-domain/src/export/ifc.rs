@@ -922,7 +922,7 @@ fn definition(props: &[(String, String)]) -> Option<bim_core::Element> {
 fn frame_of(element: &bim_core::Element, low: glam::DVec3) -> Option<(Frame, Lies)> {
     use bim_core::element::PlanarForm;
     let bim_core::Shape::Planar(p) = element.shape_in_project(&bim_core::TileGrid::default()) else { return None };
-    if element.tilt.is_some() {
+    if element.tilt.is_some() || element.arc().is_some() {
         return None;
     }
     match p.form {

@@ -752,7 +752,7 @@ pub(super) fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core
                 put("Layers", b.layers.iter().map(layer).collect::<Vec<_>>().join(", "));
             }
             if let PlanarForm::Wall { start, end, height, .. } = p.form {
-                put("Length", m((end - start).length()));
+                put("Length", m(e.arc().map_or((end - start).length(), |arc| arc.length())));
                 put("Height", m(height));
             }
             // a stair: its steps, how high each is and, where they are all one depth, its going

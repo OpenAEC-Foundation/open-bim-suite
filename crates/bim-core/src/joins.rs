@@ -119,6 +119,10 @@ impl Wall {
 
 /// The wall that element `e` is, in the frame of tile `tile`.
 fn wall_of(model: &Model, e: &Element, tile: TileKey) -> Option<Wall> {
+    // (one along an arc makes no corners in plan)
+    if e.arc().is_some() {
+        return None;
+    }
     let Shape::Planar(p @ PlanarDef { form: PlanarForm::Wall { start, end, base, height }, .. }) = &e.shape else { return None };
     let offset = model.grid.offset(e.tile, tile).truncate();
     let wall = Wall { id: e.id, start: *start + offset, end: *end + offset, base: *base, top: base + height, half: p.total_thickness() / 2.0 };

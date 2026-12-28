@@ -91,7 +91,8 @@ impl Hole {
 
 /// Whether a run can go through `e`: a wall, a slab, or a system of framing or planks.
 fn can_be_crossed(e: &Element) -> bool {
-    matches!(&e.shape, Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. } | PlanarForm::Slab { .. }, .. }) | Shape::System(_))
+    // (a wall along an arc has no one face to go through)
+    e.arc().is_none() && matches!(&e.shape, Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. } | PlanarForm::Slab { .. }, .. }) | Shape::System(_))
 }
 
 /// The outline of run `e` along `line`, with the insulation it has.

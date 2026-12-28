@@ -88,7 +88,7 @@ impl Model {
         }
         // in every floor it goes through
         let floors = self.near_element(Kind::Slab, e, 0.0).into_iter().filter(|s| self.lies_in(s, e)).filter_map(|s| {
-            let (top, thick) = crate::void::slab_of(s)?;
+            let (top, thick) = self.slab_through(s, e)?;
             let top = top + self.grid.offset(s.tile, e.tile).z - p.at.z;
             Some(((top - thick).max(0.0), top.min(through)))
         });

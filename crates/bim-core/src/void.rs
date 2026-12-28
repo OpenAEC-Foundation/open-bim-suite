@@ -252,6 +252,13 @@ fn wall_of(e: &Element) -> Option<(DVec2, DVec2, f64, f64)> {
     }
 }
 
+/// The corners in plan of opening `p`, of `form`, about `at`, as wide as its wide face.
+fn feet(p: &PointDef, form: &VoidForm, at: DVec2) -> [DVec2; 4] {
+    let x = DVec2::from_angle(p.rotation);
+    let half = p.size.truncate() / 2.0 + DVec2::splat(form.draft.max(0.0));
+    [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(a, b)| at + x * (a * half.x) + x.perp() * (b * half.y))
+}
+
 /// The top and the thickness of a level slab.
 pub(crate) fn slab_of(e: &Element) -> Option<(f64, f64)> {
     match &e.shape {
@@ -261,11 +268,28 @@ pub(crate) fn slab_of(e: &Element) -> Option<(f64, f64)> {
 }
 
 impl Model {
-    /// Whether opening `e` goes down through `slab`: a level floor, roof or ceiling, with the
+    /// The top and the thickness of `slab` for opening `e`, in the frame of the slab's tile: of a
+    /// sloping one from the highest of its top to the lowest of its underside where the opening is.
+    pub fn slab_through(&self, slab: &Element, e: &Element) -> Option<(f64, f64)> {
+        if let Some(level) = slab_of(slab) {
+            return Some(level);
+        }
+        let (Shape::Planar(PlanarDef { form: PlanarForm::Slab { .. }, .. }), None, None, Shape::Point(p)) = (&slab.shape, &slab.surface, &slab.fitted, &e.shape) else { return None };
+        let at = (p.at + self.grid.offset(e.tile, slab.tile)).truncate();
+        let corners = feet(p, &e.void_form()?, at);
+        let height = |(point, normal, _): (DVec3, DVec3, Vec<DVec2>), most: fn(f64, f64) -> f64| {
+            let z = |q: &DVec2| point.z - (*q - point.truncate()).dot(normal.truncate()) / normal.z;
+            (normal.z > 0.05).then(|| corners.iter().map(z).reduce(most)).flatten()
+        };
+        let (top, foot) = (height(self.topside(slab, slab)?, f64::max)?, height(self.underside(slab, slab)?, f64::min)?);
+        Some((top, top - foot))
+    }
+
+    /// Whether opening `e` goes down through `slab`: a floor, roof or ceiling, level or sloping, with the
     /// middle of the opening within its outline and the opening at its height.
     pub fn lies_in(&self, slab: &Element, e: &Element) -> bool {
         let Some(form) = e.void_form().filter(|f| f.lying) else { return false };
-        let (Some((top, thickness)), Shape::Point(p)) = (slab_of(slab), &e.shape) else { return false };
+        let (Some((top, thickness)), Shape::Point(p)) = (self.slab_through(slab, e), &e.shape) else { return false };
         let Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, bulges, .. }, .. }) = &slab.shape else { return false };
         if !crate::tilt::same(e.tilt.as_ref(), slab.tilt.as_ref()) {
             return false;
@@ -279,7 +303,7 @@ impl Model {
     pub fn shaft_span(&self, e: &Element) -> Option<(f64, f64)> {
         let Shape::Point(p) = &e.shape else { return None };
         let spans = self.near_element(Kind::Slab, e, 0.0).into_iter().filter_map(|slab| {
-            let (top, thickness) = slab_of(slab)?;
+            let (top, thickness) = self.slab_through(slab, e)?;
             // (an opening as high as this one floor)
             let mut here = e.clone();
             here.void = Some(e.void_form().map(|f| VoidForm { lying: true, ..f })?);
@@ -293,7 +317,7 @@ impl Model {
 
     /// The opening elements that go down through `slab`.
     pub fn floor_voids(&self, slab: &Element) -> Vec<ElementId> {
-        if slab_of(slab).is_none() {
+        if !matches!(slab.shape, Shape::Planar(PlanarDef { form: PlanarForm::Slab { .. }, .. })) {
             return Vec::new();
         }
         self.near_element(Kind::Opening, slab, 0.0).into_iter().filter(|e| self.lies_in(slab, e)).map(|e| e.id).collect()
@@ -319,7 +343,7 @@ impl Model {
         Some(def)
     }
 
-    /// What opening `void` takes out of `wall` (or of the level slab it lies in), in the frame of
+    /// What opening `void` takes out of `wall` (or of the slab it lies in), in the frame of
     /// that element's tile, going on `spare` past either face. `None` when it is no opening, or not
     /// to be made.
     pub fn void_solid(&self, void: ElementId, wall: &Element, spare: f64) -> Option<Solid> {
@@ -328,10 +352,13 @@ impl Model {
         let Shape::Point(p) = &e.shape else { return None };
         let at = p.at + self.grid.offset(e.tile, wall.tile);
         if form.lying {
-            let (top, thickness) = slab_of(wall)?;
+            let (top, thickness) = self.slab_through(wall, e)?;
             return Frustum::new(p, &form, at.truncate().extend(top - thickness), DVec2::from_angle(p.rotation), thickness).solid(spare).ok();
         }
-        let (start, along, base, thickness) = wall_of(wall)?;
+        let (mut start, mut along, base, thickness) = wall_of(wall)?;
+        if let Some(arc) = wall.arc() {
+            (start, along) = arc.line_at(arc.along(at.truncate())?.0);
+        }
         // on the middle of the wall, whichever way it was turned in it
         let foot = start + along * (at.truncate() - start).dot(along);
         let left = form.left ^ (DVec2::from_angle(p.rotation).dot(along) < 0.0);
@@ -407,7 +434,7 @@ impl Model {
             // one in a floor goes from the underside to the top of what it lies in
             if form.lying {
                 let spans = self.near_element(Kind::Slab, &fitted, 0.0).into_iter().filter(|s| self.lies_in(s, &fitted)).filter_map(|s| {
-                    let (top, thickness) = slab_of(s)?;
+                    let (top, thickness) = self.slab_through(s, &fitted)?;
                     let top = top + self.grid.offset(s.tile, fitted.tile).z;
                     Some((top - thickness, top))
                 });

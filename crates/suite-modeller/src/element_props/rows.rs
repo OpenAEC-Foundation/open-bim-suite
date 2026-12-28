@@ -262,6 +262,11 @@ pub impl App {
             let (label, on) = if self.modeller.rehosting.is_some() { (l.text("Klik op de wand", "Click the wall"), true) } else { (l.text("Naar andere wand", "To another wall"), false) };
             rows = rows.push(a11y::named(button(text(label).size(12)).padding([3, 10]).style(move |_, s| p.ribbon_button(on, s)).on_press(Message::PickWall), a11y::Role::Button, label));
         }
+        // a wall along an arc
+        if e.can_bow() {
+            let label = l.text("Pijl van de boog naar buiten (mm)", "Rise of the arc to the outside (mm)");
+            rows = rows.push(crate::element_props::field_row(p, label, self.element_field_text(e, ElementField::Bow), ElementField::Bow));
+        }
         // a wall: up to the roof or floor above it, or let go of it
         if matches!(&shape, Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. })) {
             let press = |label: &'static str, message: Message| a11y::named(button(text(label).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(message), a11y::Role::Button, label);

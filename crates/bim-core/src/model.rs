@@ -1184,9 +1184,16 @@ impl Model {
             Shape::System(s) if !s.lies() && s.system_type.as_ref().is_some_and(|t| t.framing.is_some()) => (s.start, s.end, s.base, s.height, s.member.max_element() / 2.0),
             _ => return None,
         };
-        let length = start.distance(end);
-        let along = (end - start).try_normalize()?;
         let Shape::Point(p @ PointDef { opening: Some(_), .. }) = &e.shape else { return None };
+        // (in one along an arc: as in the straight one that runs there as it does)
+        let (start, along, length) = match target.arc() {
+            Some(arc) => {
+                let (far, _) = arc.along((p.at + self.grid.offset(e.tile, target.tile)).truncate())?;
+                let (start, along) = arc.line_at(far);
+                (start, along, arc.length())
+            }
+            None => (start, (end - start).try_normalize()?, start.distance(end)),
+        };
         // (one that goes down through a floor stands in no wall)
         if e.void_form().is_some_and(|f| f.lying) { return None }
         if !crate::tilt::same(e.tilt.as_ref(), target.tilt.as_ref()) { return None }
@@ -1320,7 +1327,7 @@ impl Model {
     /// wall needs to reach that underside all along. None for what is not a wall.
     pub fn slab_above(&self, wall: &Element) -> Option<(ElementId, f64)> {
         let Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, end, base, .. }, .. }) = &wall.shape else { return None };
-        let middle = (*start + *end) / 2.0;
+        let middle = wall.arc().map_or((*start + *end) / 2.0, |arc| arc.at(arc.length() / 2.0).0);
         let z_at = |point: DVec3, normal: DVec3, q: DVec2| point.z - (normal.x * (q.x - point.x) + normal.y * (q.y - point.y)) / normal.z;
         self.lying_near(wall)
             .into_iter()
@@ -1346,7 +1353,7 @@ impl Model {
     /// foot of the wall must be to reach that top all along. None for what is not a wall.
     pub fn slab_below(&self, wall: &Element) -> Option<(ElementId, f64)> {
         let Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, end, base, height }, .. }) = &wall.shape else { return None };
-        let middle = (*start + *end) / 2.0;
+        let middle = wall.arc().map_or((*start + *end) / 2.0, |arc| arc.at(arc.length() / 2.0).0);
         let z_at = |point: DVec3, normal: DVec3, q: DVec2| point.z - (normal.x * (q.x - point.x) + normal.y * (q.y - point.y)) / normal.z;
         self.lying_near(wall)
             .into_iter()
@@ -1451,6 +1458,9 @@ impl Model {
     /// An element's solids with the openings of the doors and windows standing in it.
     fn body_with_openings(&self, element: &Element) -> Result<Vec<Part>, Refusal> {
         let hosted = self.cutting_openings(element);
+        if let (Some(arc), Shape::Planar(p)) = (element.arc(), &element.shape) {
+            return self.bowed_body(element, p, &arc, &hosted);
+        }
         if hosted.is_empty() {return self.body_as_defined(element);}
         let standing:Vec<_> = hosted.iter().map(|(_,o)|o.clone()).collect();
         if let Shape::Planar(wall @ PlanarDef { form:PlanarForm::Wall {start,end,base,..}, .. }) = &element.shape {
@@ -1513,6 +1523,23 @@ impl Model {
             }
         }
         self.body_as_defined(element)
+    }
+
+    /// The body of wall `element` along `arc`, with its own openings and those `hosted` in it. An
+    /// opening that takes nothing of it is passed over.
+    fn bowed_body(&self, element: &Element, p: &PlanarDef, arc: &crate::bowed::Arc, hosted: &[(ElementId, Opening)]) -> Result<Vec<Part>, Refusal> {
+        let PlanarForm::Wall { base, .. } = p.form else { return Err(Refusal::NoBody) };
+        let class = element.class();
+        let mut parts: Vec<Part> = crate::bowed::layers(p, arc)?.into_iter().map(|(material, solid)| Part { class, tile: element.tile, solid, material }).collect();
+        let shaped = |id: ElementId| self.get(id).and_then(Element::void_form).filter(|f| f.draft > 0.0 || f.round).and_then(|_| self.void_solid(id, element, 0.05));
+        let own = p.openings.iter().map(|o| (None, o));
+        for (id, o) in own.chain(hosted.iter().map(|(id, o)| (Some(*id), o))) {
+            let Some(tool) = id.and_then(shaped).or_else(|| crate::bowed::opening(arc, base, p.total_thickness(), o).ok()) else { continue };
+            if let Ok(rest) = take_out(&parts, &[tool]) {
+                parts = rest;
+            }
+        }
+        Ok(parts)
     }
 
     /// An element's solids as its own definition gives them.

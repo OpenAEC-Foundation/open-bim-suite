@@ -30,7 +30,9 @@ fn reach(model: &Model, e: &Element) -> Option<(DVec3, DVec3)> {
     let (lo, hi) = match &e.shape {
         Shape::Planar(p) => {
             let PlanarForm::Wall { start, end, base, height } = &p.form else { return None };
-            let half = DVec3::new(p.total_thickness() / 2.0, p.total_thickness() / 2.0, 0.0);
+            // (an arc reaches out past the line between its ends)
+            let by = p.total_thickness() / 2.0 + e.arc().map_or(0.0, |_| start.distance(*end) / 2.0);
+            let half = DVec3::new(by, by, 0.0);
             (start.min(*end).extend(*base) - half, start.max(*end).extend(base + height) + half)
         }
         Shape::System(s) => {

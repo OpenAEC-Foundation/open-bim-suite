@@ -649,7 +649,7 @@ pub impl App {
         if let ElementField::FactName(k) | ElementField::FactValue(k) = field {
             return e.facts.get(k).map_or(String::new(), |(name, value)| if matches!(field, ElementField::FactName(_)) { name.clone() } else { value.clone() });
         }
-        if let Some(text) = self.void_field_text(e, field).or_else(|| self.stop_field_text(e, field)).or_else(|| crate::recesses::field_text(e, field)) {
+        if let Some(text) = self.void_field_text(e, field).or_else(|| self.stop_field_text(e, field)).or_else(|| self.bow_field_text(e, field)).or_else(|| crate::recesses::field_text(e, field)) {
             return text;
         }
         if let (ElementField::Joint(p), Shape::Connection(ConnectionDef { kind: ConnectionKind::Joint(j), .. })) = (field, &e.shape) {
@@ -864,6 +864,8 @@ pub impl App {
             }
         } else if matches!(field, ElementField::StopDepth | ElementField::StopRating) {
             self.type_stop_field(&e, field, &typed);
+        } else if field == ElementField::Bow {
+            self.type_bow(&e, &typed);
         } else if crate::voids::is_void_field(field) {
             self.type_void_field(&e, field, &typed);
         } else if crate::pile_props::is_pile_field(field) {

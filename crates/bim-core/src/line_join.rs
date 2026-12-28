@@ -102,6 +102,10 @@ pub(crate) fn applies(model: &Model, c: &ConnectionDef) -> bool {
     if matches!(c.kind, ConnectionKind::Cut | ConnectionKind::Joint(_)) {
         return false;
     }
+    // (a wall along an arc has no straight line to join on)
+    if c.members().filter_map(|id| model.get(id)).any(|e| e.arc().is_some()) {
+        return false;
+    }
     let Some(sorts) = c.members().map(|id| planar(model, id)).collect::<Option<Vec<Sort>>>() else { return false };
     [Sort::Wall, Sort::System].into_iter().all(|alone| sorts.iter().any(|s| *s != alone))
 }
