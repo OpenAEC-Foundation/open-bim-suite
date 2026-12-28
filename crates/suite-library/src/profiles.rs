@@ -30,6 +30,7 @@ use openaec_ui::design::a11y::action::button;
 use iced::widget::{column, container, row, text, text_input, Column, Space};
 use iced::{Center, Element, Fill, Length, Task};
 use openaec_ui::design::a11y::{self, Role as Aria};
+use openaec_ui::design::widgets as w;
 use openaec_ui::Language;
 
 /// Whether an attribute of a profile definition is an angle, typed in degrees; the others are
@@ -516,8 +517,8 @@ pub impl App {
             let plain = Choice { key: String::new(), label: l.text("Niet genoemd", "Not said").into() };
             let kinds: Vec<Choice> = std::iter::once(plain).chain(MemberKind::ALL.map(|k| Choice { key: k.label(Lang::En).into(), label: k.label(lang).into() })).collect();
             let now = kinds.iter().find(|c| c.key == t.member.map_or("", |k| k.label(Lang::En))).cloned();
-            let list = pick_list(kinds, now, |c: Choice| ProfileMessage::MemberKind(MemberKind::ALL.into_iter().find(|k| k.label(Lang::En) == c.key))).text_size(12).padding([2, 6]).width(Fill);
-            fields = fields.push(stacked(p, name, a11y::named(list, Aria::ComboBox, name)));
+            let pick = |c: Choice| ProfileMessage::MemberKind(MemberKind::ALL.into_iter().find(|k| k.label(Lang::En) == c.key));
+            fields = fields.push(stacked(p, name, w::select_of(p.look, name, None, kinds, now, pick, w::Density::Compact)));
         }
         // what a pile plan draws a pile of it with
         if t.role == LinearRole::Pile {

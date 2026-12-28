@@ -10,9 +10,9 @@ use bim_library::house::{DimensionStyle, Terminator};
 use bim_library::HatchKind;
 use iced::mouse;
 use iced::widget::canvas::{self, Frame, Path, Stroke, Text};
-use iced::widget::text::Wrapping;
 use iced::widget::{canvas as canvas_widget, column, row, text, Column, Row};
 use iced::{Center, Color, Element, Fill, Length, Point, Rectangle, Vector};
+use openaec_ui::design::widgets as w;
 use openaec_ui::Language;
 
 /// Pixels per millimetre on paper: as large as the lines and the hatches beside it.
@@ -26,8 +26,8 @@ const HATCHED: [HatchKind; 4] = [HatchKind::Concrete, HatchKind::Brick, HatchKin
 pub(crate) impl App {
     fn house_sample(&self, p: Palette, l: Language) -> Element<'_, Message> {
         let lang = crate::explorer_tab::lang(l);
-        let caption = |label: String| text(label).size(11).color(p.text_muted);
-        let named = |name: String| text(name).size(11).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph).width(Length::FillPortion(2));
+        let caption = |label: String| w::note(p.look, &label).color(p.text_muted);
+        let named = |name: String| w::note(p.look, &name).width(Length::FillPortion(2));
         let mut shown = Column::new().spacing(4).push(caption(format!("{} · 1:{AT}", l.text("Lijnen", "Lines"))));
         for style in &self.standard.line_styles {
             let Some(drawn) = self.standard.drawn(&style.key, AT) else { continue };
@@ -51,7 +51,7 @@ pub(crate) impl App {
                 Some(hatch) => crate::tile_hatch_look(hatch, p, 40.0, crate::HATCH_LOOK_SCALE),
                 None => crate::hatch_look(standard.and_then(|s| s.pattern(material)).unwrap_or_else(|| material.hatch.pattern(crate::hatching::by_kind(&self.library))), p, 40.0),
             };
-            Some(column![look, text(material.name(lang).to_string()).size(10).color(p.text_muted).wrapping(Wrapping::WordOrGlyph)].spacing(2).width(Fill).into())
+            Some(column![look, w::note(p.look, material.name(lang)).color(p.text_muted)].spacing(2).width(Fill).into())
         });
         shown.push(Row::with_children(hatches).spacing(6)).into()
     }

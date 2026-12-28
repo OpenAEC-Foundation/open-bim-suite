@@ -1700,7 +1700,7 @@ pub impl App {
         // shapes with less detail than in their file: what is checked on them is about right
         for said in self.models.iter().filter_map(|entry| suite_app::app::project::coverage_text(&entry.model, l)) {
             let said = format!("{said}. {}", l.text("Controles op hun vorm zijn een benadering.", "Checks on their shape are approximate."));
-            body = body.push(named(text(said.clone()).size(12).color(Tone::Warning.color(look)), Node::new(Role::Label, said)));
+            body = body.push(named(w::body(look, said.clone()).color(Tone::Warning.color(look)), Node::new(Role::Label, said)));
         }
         if state.running {
             body = body.push(

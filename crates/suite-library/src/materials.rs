@@ -30,6 +30,7 @@ use openaec_ui::design::a11y::menu::pick_list;
 use iced::widget::{button, column, container, row, slider, text, text_input, Column, Space};
 use iced::{Center, Color, Element, Fill, Length, Task};
 use openaec_ui::design::a11y::{self, Role as Aria};
+use openaec_ui::design::widgets as w;
 use openaec_ui::Language;
 
 pub use crate::app::kinds::library::materials::{MakerProp, Prop};
@@ -646,13 +647,11 @@ pub impl App {
                 Some((s, f, typed)) if (*s, *f) == (side, field) => typed.clone(),
                 _ => line_text(&lines, field),
             };
-            let input = text_input("", &typed).on_input(move |typed| MaterialMessage::Lines(side, field, typed)).size(12).padding([2, 6]);
-            fields = fields.push(labelled(p, label, a11y::named(input, Aria::TextField, label)));
+            fields = fields.push(w::text_row(p.look, label, "", &typed, move |typed| MaterialMessage::Lines(side, field, typed), None));
         }
-        let crossed = l.text("Gekruist", "Crossed");
         let on = lines.crossed;
-        let cross = button(text(crossed).size(12).color(if on { p.text } else { p.text_secondary })).padding([3, 8]).style(move |_, s| if on { p.ribbon_button(true, s) } else { p.row_button(s) }).on_press(MaterialMessage::Crossed(side, !on));
-        fields.push(row![a11y::named(cross, Aria::Button, crossed), Space::new().width(Fill)]).into()
+        let cross = w::toggle_chip(p.look, l.text("Gekruist", "Crossed"), on, Some(MaterialMessage::Crossed(side, !on)));
+        fields.push(row![cross, Space::new().width(Fill)]).into()
     }
 
     /// A material of the project in its editor, on the project's page (from the page or a search).
@@ -705,7 +704,7 @@ pub impl App {
             let on = m.hatch == kind;
             let name = general.material(hatch_material(kind)).map_or("", |named| named.name(lang));
             // (three to a row of the pane; a long name stays inside its tile)
-            let tile = column![crate::hatch_tile(kind.pattern(crate::hatching::by_kind(library)), p), text(name).size(10).color(if on { p.text } else { p.text_secondary }).wrapping(Wrapping::None)].spacing(2).align_x(Center).width(70);
+            let tile = column![crate::hatch_tile(kind.pattern(crate::hatching::by_kind(library)), p), w::note(p.look, name).color(if on { p.text } else { p.text_secondary }).wrapping(Wrapping::None)].spacing(2).align_x(Center).width(70);
             button(container(tile).clip(true)).padding(4).style(move |_, s| if on { p.ribbon_button(true, s) } else { p.row_button(s) }).on_press(MaterialMessage::Hatch(kind)).into()
         }))
         .spacing(2)
@@ -739,9 +738,9 @@ pub impl App {
                     State::Derived => l.text("De waarden zijn berekend met de formules van de norm.", "The values are worked out with the formulae of the standard."),
                     State::Listed => l.text("De waarden zijn overgenomen uit de genoemde bron.", "The values are taken from the source named."),
                 };
-                fields = fields.push(text(state).size(11).color(p.text_muted).wrapping(Wrapping::Word));
+                fields = fields.push(w::note(p.look, state));
                 if !class.source.checked {
-                    fields = fields.push(text(l.text("Niet nagekeken in de norm: controleer ze voor gebruik in een berekening.", "Not checked in the standard: check them before use in a calculation.")).size(11).color(p.text_muted).wrapping(Wrapping::Word));
+                    fields = fields.push(w::note(p.look, l.text("Niet nagekeken in de norm: controleer ze voor gebruik in een berekening.", "Not checked in the standard: check them before use in a calculation.")));
                 }
             }
             None if m.grade.is_some() => {
@@ -859,8 +858,7 @@ pub impl App {
             let cut_name = l.text("Doorsnede", "Section");
             let cuts = choices(l.text("volgens soort", "by its kind"));
             let now = cuts.iter().find(|c| if own.lines.is_some() { c.own } else { !c.own && c.key == own.cut }).cloned();
-            let pick = pick_list(cuts, now, |c: SignChoice| if c.own { MaterialMessage::OwnLines(HatchSide::Cut) } else { MaterialMessage::Cut(c.key) }).text_size(12).padding([2, 6]).width(Fill);
-            fields = fields.push(labelled(p, cut_name, a11y::named(pick, Aria::ComboBox, cut_name)));
+            fields = fields.push(w::select_row(p.look, cut_name, cuts, now, |c: SignChoice| if c.own { MaterialMessage::OwnLines(HatchSide::Cut) } else { MaterialMessage::Cut(c.key) }));
             if let Some(hatch) = own.cut_hatch() {
                 fields = fields.push(crate::tile_hatch_look(hatch, p, 56.0, crate::HATCH_LOOK_SCALE));
             } else if let Some(lines) = own.lines {
@@ -871,8 +869,7 @@ pub impl App {
             let face_name = l.text("Aanzicht", "Face seen");
             let faces = choices(l.text("geen arcering", "no hatch"));
             let now = faces.iter().find(|c| if own.face_lines.is_some() { c.own } else { !c.own && c.key == own.face }).cloned();
-            let pick = pick_list(faces, now, |c: SignChoice| if c.own { MaterialMessage::OwnLines(HatchSide::Face) } else { MaterialMessage::Face(c.key) }).text_size(12).padding([2, 6]).width(Fill);
-            fields = fields.push(labelled(p, face_name, a11y::named(pick, Aria::ComboBox, face_name)));
+            fields = fields.push(w::select_row(p.look, face_name, faces, now, |c: SignChoice| if c.own { MaterialMessage::OwnLines(HatchSide::Face) } else { MaterialMessage::Face(c.key) }));
             if let Some(hatch) = own.face_hatch() {
                 fields = fields.push(crate::tile_hatch_look(hatch, p, 56.0, crate::HATCH_LOOK_SCALE));
             } else if let Some(lines) = own.face_lines {

@@ -13,7 +13,7 @@
 //! The house style is kept with the project, in its IFCX file, and a change of it is a step to
 //! take back, as a change of the library or the drawing standard is.
 
-use crate::app::{App, Message, FONT_BOLD};
+use crate::app::{App, Message};
 use crate::theme::Palette;
 use crate::house_sample::HouseSampleExt;
 use crate::MaterialsExt;
@@ -28,6 +28,7 @@ use openaec_ui::design::a11y::menu::pick_list;
 use iced::widget::{button, canvas as canvas_widget, column, container, row, text, text_input, Column, Space};
 use iced::{Center, Color, Element, Fill, Length, Point, Rectangle, Size, Task};
 use openaec_ui::design::a11y::{self, Role as Aria};
+use openaec_ui::design::widgets as w;
 use openaec_ui::Language;
 
 pub use crate::app::kinds::library::house::Typed;
@@ -593,7 +594,7 @@ pub impl App {
                 }
                 None => l.text("Geen gekozen. Kies de map met brand.yaml van het bedrijf.", "None chosen. Choose the company's folder with its brand.yaml.").to_string(),
             };
-            fields = fields.push(text(now).size(11).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph)).push(acts.wrap());
+            fields = fields.push(w::note(p.look, &now)).push(acts.wrap());
         }
         let refused = view.refused.as_ref().map(|why| text(format!("{} ({why})", l.text("Niet overgenomen.", "Not taken."))).size(11).color(p.accent).wrapping(Wrapping::Word));
         let sample: Element<'_, Message> = match self.sample_sheet() {
@@ -603,7 +604,7 @@ pub impl App {
             }
             None => Space::new().into(),
         };
-        let pane = column![text(style.company.name.clone()).size(14).font(FONT_BOLD).color(p.text).wrapping(Wrapping::Word), sample, self.house_sample(p, l), Element::from(fields.push(refused)).map(Message::House)].spacing(8);
+        let pane = column![w::heading(p.look, style.company.name.clone(), p.look.text.panel_heading).wrapping(Wrapping::Word), sample, self.house_sample(p, l), Element::from(fields.push(refused)).map(Message::House)].spacing(8);
         container(pane).padding(8).into()
     }
 }

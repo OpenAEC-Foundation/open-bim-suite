@@ -33,6 +33,7 @@ use iced::{Center, Element as Widget, Length};
 use openaec_ui::design::a11y::action::button;
 use openaec_ui::design::a11y::menu::pick_list;
 use openaec_ui::design::a11y::{self, Role};
+use openaec_ui::design::widgets as w;
 use openaec_ui::Language;
 
 /// A connector's picture on a light ground, `side` wide.
@@ -407,12 +408,12 @@ pub impl App {
         if let Some((j, t)) = wanted {
             let ready = joins(&j, count);
             let label = l.text("Verbinding maken", "Make the connection");
-            let make = a11y::named(button(text(label).size(12)).padding([3, 10]).style(move |_, s| p.primary_button(s)).on_press_maybe(ready.then(|| send(ConnectorMessage::Pick(t.id.clone(), l)))), Role::Button, label);
+            let make = w::button(p.look, label, w::ButtonKind::Primary, w::Density::Compact, None, ready.then(|| send(ConnectorMessage::Pick(t.id.clone(), l))));
             let say = if ready && count > usize::from(j.members) {
                 let on = if j.members == 1 { l.text("Op elk van de {n} geselecteerde elementen.", "On each of the {n} selected elements.") } else { l.text("Overal waar de {n} geselecteerde elementen elkaar raken.", "Wherever the {n} selected elements meet.") };
                 on.replace("{n}", &count.to_string())
             } else if ready { l.text("De elementen zijn geselecteerd.", "The elements are selected.").to_string() } else { needs(j.members) };
-            rows = rows.push(row![picture(&t, 72.0), column![text(t.name(lang(l))).size(12).color(p.text).wrapping(Wrapping::WordOrGlyph), small(say), make].spacing(4)].spacing(8));
+            rows = rows.push(row![picture(&t, 72.0), column![w::body(p.look, t.name(lang(l))).wrapping(Wrapping::WordOrGlyph), small(say), make].spacing(4)].spacing(8));
         } else if count == 0 {
             rows = rows.push(small(l.text("Selecteer 1 tot 4 staven, wanden of vloeren en kies een verbinding.", "Select 1 to 4 members, walls or floors and pick a connector.").to_string()));
         }
@@ -438,11 +439,11 @@ pub impl App {
             let n = j.members;
             let about = format!("{n} {} · {}", if n == 1 { l.text("element", "element") } else { l.text("elementen", "elements") }, material(j.of, l).to_lowercase());
             let about = why.map_or(about.clone(), |why| format!("{about} · {}", l.text(why.names().0, why.names().1)));
-            let content = row![picture(t, 56.0), column![text(name.clone()).size(12).color(p.text).wrapping(Wrapping::WordOrGlyph), small(about)].spacing(2).width(Length::Fill)].spacing(8).align_y(Center);
+            let content = row![picture(t, 56.0), column![w::body(p.look, name.clone()).wrapping(Wrapping::WordOrGlyph), small(about)].spacing(2).width(Length::Fill)].spacing(8).align_y(Center);
             a11y::named(button(content).width(Length::Fill).padding(4).style(move |_, s| if on { p.primary_button(s) } else { p.row_button(s) }).on_press(send(ConnectorMessage::Pick(t.id.clone(), l))), Role::Button, name).into()
         };
         if !own.is_empty() {
-            rows = rows.push(text(l.text("Van het project", "Of the project")).size(12).color(p.text_secondary));
+            rows = rows.push(w::secondary(p.look, l.text("Van het project", "Of the project")));
             for (t, j) in own.iter().filter_map(|t| Some((*t, joint_of(t)?))) {
                 rows = rows.push(tile(t, &j, None));
             }

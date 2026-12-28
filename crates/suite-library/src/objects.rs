@@ -470,7 +470,7 @@ pub impl App {
                     connectors = connectors.push(input(Field::Connector(at, k), label.to_string()));
                 }
                 for (_, fault) in faults.iter().filter(|f| f.0 == at) {
-                    connectors = connectors.push(text(fault_text(*fault, l)).size(11).color(p.accent).wrapping(Wrapping::Word));
+                    connectors = connectors.push(openaec_ui::design::widgets::note(p.look, &fault_text(*fault, l)).color(p.accent));
                 }
             }
             connectors = connectors.push(row![act(l.text("+ Aansluiting", "+ Connector"), ObjectMessage::AddConnector), Space::new().width(Fill)]);
