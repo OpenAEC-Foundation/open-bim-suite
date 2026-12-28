@@ -191,6 +191,11 @@ pub impl App {
             })
         } else if let Some(hint) = self.ramp_hint(l) {
             Some(hint)
+        } else if let Some(hint) = self.path_hint(l) {
+            Some(match self.modeller.refusal {
+                Some(refusal) => format!("{} · {hint}", refusal_text(refusal, l)),
+                None => hint,
+            })
         } else if let Some(hint) = self.grab_hint(l) {
             Some(hint)
         } else if let Some(hint) = self.curtain_hint(l) {

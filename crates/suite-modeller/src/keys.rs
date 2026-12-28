@@ -96,6 +96,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("rf", "model.roof"),
     ("cg", "model.ceiling"),
     ("rp", "model.ramp"),
+    ("rl", "model.railing"),
     ("rb", "model.rebar"),
     ("nr", "model.number"),
     ("ek", "sketch.edit"),

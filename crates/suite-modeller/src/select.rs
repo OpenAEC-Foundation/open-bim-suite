@@ -21,7 +21,7 @@ pub impl App {
             m.pair_edit.is_some(),
             m.matching.is_some(),
             m.split,
-            m.ramp.is_some(),
+            m.ramp.is_some() || m.path.is_some(),
             m.rebar_tool.is_some(),
             self.dimension_tool,
             self.note_tool,
@@ -55,7 +55,7 @@ pub impl App {
             4 => m.pair_edit = None,
             5 => m.matching = None,
             6 => m.split = false,
-            7 => m.ramp = None,
+            7 => (m.ramp, m.path) = (None, None),
             8 => (m.rebar_tool, m.rebar_on, m.rebar_at) = (None, None, None),
             9 => self.dimension_tool = false,
             10 => self.note_tool = false,
@@ -94,6 +94,9 @@ pub impl App {
         m.placement.last_wall = None;
         (m.rebar_on, m.rebar_at) = (None, None);
         m.ramp = m.ramp.map(|_| None);
+        if let Some(path) = &mut m.path {
+            path.points.clear();
+        }
         // the lines and marks of a view are its own, and so is the plane something turns in
         m.offset = None;
         m.pair_edit = None;

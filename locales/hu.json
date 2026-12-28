@@ -4240,6 +4240,19 @@
     "asks for a round tube": "kör csövet kér",
     "asks for a hollow section": "zártszelvényt kér",
     "End picked: drag an arrow (one way) or the square (freely) · click an arrow: type a distance · G / MV: move · click beside it: let go": "Végpont kiválasztva: húzzon egy nyilat (egy irány) vagy a négyzetet (szabadon) · kattintás egy nyílra: távolság beírása · G / MV: mozgatás · kattintás mellé: elengedés",
-    "Crop region visible": "Vágási tartomány látható"
+    "Crop region visible": "Vágási tartomány látható",
+    "Ramp with landings": "Rámpa pihenőkkel",
+    "Wall sweep": "Falprofil",
+    "Wall reveal": "Falhorony",
+    "Click the points of the path: between every two comes a balustrade of the library's railing type. Enter or Esc ends the path.": "Kattintson az útvonal pontjaira: minden kettő közé a könyvtár korláttípusa kerül. Az Enter vagy az Esc lezárja az útvonalat.",
+    "Click the path of the ramp: every stretch is a run, every turn a landing. Enter or one more click on the last point makes it; the rise to the next level is shared out over the runs.": "Kattintson a rámpa útvonalára: minden szakasz egy kar, minden törés egy pihenő. Az Enter vagy még egy kattintás az utolsó pontra elkészíti; a következő szintig tartó emelkedés a karok között oszlik el.",
+    "Click on the side of a wall: a profile comes there along the whole wall, 900 mm above its base. Its height and section are among its properties afterwards.": "Kattintson egy fal oldalára: oda profil kerül a teljes fal mentén, 900 mm-rel a talpa fölött. Magassága és keresztmetszete utána a tulajdonságai között áll.",
+    "Click on the side of a wall: a groove comes there in the wall over its whole length, 900 mm above its base.": "Kattintson egy fal oldalára: oda horony kerül a falba teljes hosszában, 900 mm-rel a talpa fölött.",
+    "Railing: click where it starts · Esc: stop": "Korlát: kattintson a kezdetére · Esc: leállítás",
+    "Railing: click the next point · Enter or Esc: done": "Korlát: kattintson a következő pontra · Enter vagy Esc: kész",
+    "Ramp with landings: click its lower end · Esc: stop": "Rámpa pihenőkkel: kattintson az alsó végére · Esc: leállítás",
+    "Ramp with landings: click the next turn · Enter or click the last point again: make it": "Rámpa pihenőkkel: kattintson a következő törésre · Enter vagy ismét az utolsó pontra: elkészítés",
+    "Wall sweep: click on the side of a wall · Esc: stop": "Falprofil: kattintson egy fal oldalára · Esc: leállítás",
+    "Wall reveal: click on the side of a wall · Esc: stop": "Falhorony: kattintson egy fal oldalára · Esc: leállítás"
   }
 }
