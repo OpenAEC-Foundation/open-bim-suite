@@ -146,6 +146,9 @@ pub struct Viewport3D<'a> {
     pub buttons: MouseButtons,
     /// Show the crosshair cursor (measuring) instead of the hand.
     pub crosshair: bool,
+    /// The cursor a command under way shows over the view (a move, a copy), in place of the
+    /// usual one. The view shows it itself: a layer over it that did would take its clicks.
+    pub pointer: Option<mouse::Interaction>,
     /// Structural instances drawn again on top: the selection and the hover.
     pub structural_selected: &'a Arc<crate::structural::display::Marks>,
     pub structural_hovered: &'a Arc<crate::structural::display::Marks>,
@@ -494,6 +497,7 @@ where
             Some((Drag::Orbit | Drag::Look, _)) => mouse::Interaction::Grabbing,
             Some((Drag::Pan, _)) => mouse::Interaction::Move,
             Some((Drag::Box | Drag::Cursor3d, _)) => mouse::Interaction::Crosshair,
+            None if cursor.is_over(bounds) && self.pointer.is_some() => self.pointer.unwrap_or_default(),
             None if cursor.is_over(bounds) && self.crosshair => mouse::Interaction::Crosshair,
             None => mouse::Interaction::default(),
         }
@@ -663,6 +667,7 @@ mod tests {
             cursor3d: true,
             buttons: MouseButtons::default(),
             crosshair: false,
+            pointer: None,
             structural_selected: &marks,
             structural_hovered: &marks,
             structural_shown: None,
