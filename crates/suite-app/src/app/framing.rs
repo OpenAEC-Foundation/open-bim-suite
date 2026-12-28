@@ -270,6 +270,10 @@ impl App {
                     crate::model::ViewStyle::ShadedEdges => RenderMode::SolidEdges,
                 });
             }
+            // and with the shadows of the sun, or without
+            if let Some(shadows) = view.shadows {
+                self.sun.on = shadows;
+            }
         }
     }
 

@@ -418,7 +418,7 @@ impl<'f> Scene<'f> {
                     plan: None,
                     level: None,
                     folder: vec![view.name.clone()],
-                    style: None,
+                    shadows: None, style: None,
                     drawing: None,
                 });
                 // what a metre of the model is on the paper, and where the model's origin lies
@@ -825,7 +825,7 @@ impl<'f> Scene<'f> {
                 plan: None,
                 level: None,
                 folder: Vec::new(),
-                style: None,
+                shadows: None, style: None,
                 drawing: None,
             })
             .collect()

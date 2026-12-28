@@ -73,7 +73,7 @@ impl Loader for RvtLoader {
         }
         // how each 3D view draws the model
         for (view, &id) in views.iter_mut().zip(&view_ids).filter(|(v, _)| v.kind == ViewKind::ThreeD) {
-            view.style = view_style(&doc, id);
+            (view.style, view.shadows) = (view_style(&doc, id), view_shadows(&doc, id));
         }
         let mut project = project_data(&doc, &scene.levels);
         project.walls = walls;
@@ -252,14 +252,19 @@ fn hidden_in_view(doc: &rvt_read::Document, view: u64, by_category: &HashMap<i64
     out
 }
 
+/// What says how view `view` is displayed: its template, when it has one, else the view itself.
+fn display_of(doc: &rvt_read::Document, view: u64) -> Option<rvt_model::ObjectView> {
+    let o = doc.object(view)?;
+    let template = o.get("m_viewTemplateId").and_then(|v| v.element()).filter(|t| *t > 0).and_then(|t| doc.object(t as u64));
+    Some(template.unwrap_or(o))
+}
+
 /// How a 3D view (its template, when it has one) draws the model: its visual style
 /// (`ViewDisplayModel::m_surfaces`: 1 wireframe, 2 hidden line, else shaded or in colours), with
 /// its edges where it shows them.
 fn view_style(doc: &rvt_read::Document, view: u64) -> Option<crate::model::ViewStyle> {
     use crate::model::ViewStyle;
-    let o = doc.object(view)?;
-    let template = o.get("m_viewTemplateId").and_then(|v| v.element()).filter(|t| *t > 0).and_then(|t| doc.object(t as u64));
-    let from = template.as_ref().unwrap_or(&o);
+    let from = display_of(doc, view)?;
     let surfaces = from.path(&["m_pViewDisplayMgr", "m_model", "m_surfaces"])?.as_i64()?;
     let edges = from.path(&["m_pViewDisplayMgr", "m_model", "m_edges"]).and_then(|v| v.as_i64()).unwrap_or(1) != 0;
     Some(match surfaces {
@@ -268,6 +273,11 @@ fn view_style(doc: &rvt_read::Document, view: u64) -> Option<crate::model::ViewS
         _ if edges => ViewStyle::ShadedEdges,
         _ => ViewStyle::Shaded,
     })
+}
+
+/// Whether the sun throws shadows in a 3D view.
+fn view_shadows(doc: &rvt_read::Document, view: u64) -> Option<bool> {
+    display_of(doc, view)?.path(&["m_pViewDisplayMgr", "m_shadows", "m_castShadows"])?.as_i64().map(|on| on != 0)
 }
 
 /// The drawings of the project: its plans, sections and elevations with their tags, texts,
@@ -852,7 +862,7 @@ fn saved_views(infos: &[rvt_export::views::ViewInfo]) -> Vec<(u64, SavedView)> {
                 K::Detail => ViewKind::Detail,
                 _ => return None,
             };
-            let mut out = SavedView { folder: Vec::new(), style: None, drawing: None, name: v.name.clone(), kind, camera: None, clip: None, plan: None, level: v.level_name.clone() };
+            let mut out = SavedView { folder: Vec::new(), shadows: None, style: None, drawing: None, name: v.name.clone(), kind, camera: None, clip: None, plan: None, level: v.level_name.clone() };
             match kind {
                 ViewKind::ThreeD => {
                     out.camera = v.camera.as_ref().map(|c| ViewCamera {

@@ -407,7 +407,7 @@ pub(super) fn sheet(document: &CadDocument, page: &Page, own: &Flat, shown: &Sho
                 camera: Some(ViewCamera {
                     eye: (eye * shown.scale - shown.origin).as_vec3().to_array(), forward: (-look.back).as_vec3().to_array(), perspective: v.status.perspective, fov_y: None,
                 }),
-                clip: None, plan: None, level: None, folder: vec![page.name.clone()], style: None, drawing: None,
+                clip: None, plan: None, level: None, folder: vec![page.name.clone()], shadows: None, style: None, drawing: None,
             }, frozen));
             views.len() - 1
         });

@@ -492,7 +492,7 @@ pub(super) mod tests {
         let mut model = plain();
         let camera = ViewCamera { eye: [1.5, -20.25, 4.1], forward: [0.0, 1.0, 0.0], perspective: true, fov_y: Some(0.7) };
         let clip = SectionBox { min: Vec3::splat(-1.0), max: Vec3::new(4.0, 5.0, 6.5), turn: 0.3, pivot: Vec3::X };
-        let view = |name: &str, kind| SavedView { name: name.into(), kind, camera: None, clip: None, plan: None, level: Some("Ground".into()), folder: vec!["Plans".into()], style: None, drawing: None };
+        let view = |name: &str, kind| SavedView { name: name.into(), kind, camera: None, clip: None, plan: None, level: Some("Ground".into()), folder: vec!["Plans".into()], shadows: None, style: None, drawing: None };
         model.views = vec![
             SavedView { camera: Some(camera), clip: Some(clip), style: Some(ViewStyle::HiddenLine), level: None, ..view("Overview", ViewKind::ThreeD) },
             SavedView { plan: Some(PlanRange { low: 0.0, high: 1.2, from_below: false }), ..view("Ground floor", ViewKind::Plan) },
