@@ -1907,7 +1907,7 @@ fn a_plan_of_the_services_shows_what_hangs_over_its_cut() {
     use glam::DVec3;
     let mut app = model();
     app.modeller.in_modeller = true;
-    app.document.add_level("Upper", 3.0);
+    app.document.add_level("Upper", 3.0).unwrap();
     let point = |app: &mut App, role, at: DVec3| app.add_element("P", None, Shape::Point(PointDef { at, rotation: 0.0, size: DVec3::new(0.6, 0.6, 0.08), opening: None, mirrored: false, role })).unwrap();
     let light = point(&mut app, PointRole::Light, DVec3::new(2.0, 2.0, 2.5));
     let above = point(&mut app, PointRole::Light, DVec3::new(6.0, 2.0, 5.5));
@@ -1926,7 +1926,7 @@ fn a_plan_of_the_services_shows_what_hangs_over_its_cut() {
         crate::drawing::drawn(cut).any(|s| s.iter().all(|p| x.contains(&p[0]) && y.contains(&p[1])))
     };
     let (at_light, at_above, at_shelf, at_duct) = ((1.5..2.5, 1.5..2.5), (5.5..6.5, 1.5..2.5), (3.5..4.5, 1.5..2.5), (-0.1..8.1, 3.8..4.2));
-    let mut all = |app: &mut App| [&at_light, &at_above, &at_shelf, &at_duct].map(|(x, y)| seen(app, x.clone(), y.clone()));
+    let all = |app: &mut App| [&at_light, &at_above, &at_shelf, &at_duct].map(|(x, y)| seen(app, x.clone(), y.clone()));
     assert_eq!(all(&mut app), [false; 4], "a floor plan ends at its cut");
     let outlined = |app: &mut App, id: ElementId| {
         app.sel.clear();
