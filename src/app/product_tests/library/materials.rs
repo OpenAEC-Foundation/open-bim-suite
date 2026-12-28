@@ -315,6 +315,7 @@ fn a_material_has_a_grade_and_a_timber_class_says_what_it_bears() {
     {
         let mut pane = crate::app::test_ui_of(iced::Size::new(340.0, 1200.0), app.material_pane(app.theme.palette(), Language::English));
         assert!(pane.find("γM 1.3").is_ok() && pane.find("EN 338, as Project Ocondat has it").is_ok());
+        assert!(pane.find("The values are taken from the source named.").is_ok() && pane.find("Not checked in the standard: check them before use in a calculation.").is_ok());
     }
     // a class of concrete, of steel: its values, its factor, the standard and the table
     let _ = app.material_update(MaterialMessage::Graded("c20/25".into()));

@@ -24,6 +24,7 @@ use crate::theme::Palette;
 use bim_library::items::apart;
 use bim_library::link::LinkKind;
 use bim_library::{Below, HatchKind, HatchPattern, HatchStandard, Lang, Library, LibraryError, Material, Names};
+use bim_library::class::State;
 use iced::widget::text::Wrapping;
 use openaec_ui::design::a11y::menu::pick_list;
 use iced::widget::{button, column, container, row, slider, text, text_input, Column, Space};
@@ -732,6 +733,15 @@ pub impl App {
                 let skip = if m.timber_grade().is_some() { lines.len().saturating_sub(2) } else { 0 };
                 for line in lines.into_iter().skip(skip) {
                     fields = fields.push(text(line).size(11).color(p.text_secondary).wrapping(Wrapping::Word));
+                }
+                let state = match class.source.state {
+                    State::Named => l.text("De sterkte volgt uit de naam van de klasse.", "The strength follows from the name of the class."),
+                    State::Derived => l.text("De waarden zijn berekend met de formules van de norm.", "The values are worked out with the formulae of the standard."),
+                    State::Listed => l.text("De waarden zijn overgenomen uit de genoemde bron.", "The values are taken from the source named."),
+                };
+                fields = fields.push(text(state).size(11).color(p.text_muted).wrapping(Wrapping::Word));
+                if !class.source.checked {
+                    fields = fields.push(text(l.text("Niet nagekeken in de norm: controleer ze voor gebruik in een berekening.", "Not checked in the standard: check them before use in a calculation.")).size(11).color(p.text_muted).wrapping(Wrapping::Word));
                 }
             }
             None if m.grade.is_some() => {
