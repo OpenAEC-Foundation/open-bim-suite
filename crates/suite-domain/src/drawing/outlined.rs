@@ -16,6 +16,8 @@ pub type Ways = [DVec3; 3];
 pub enum Outline {
     /// The box round it along its ways.
     Box(Ways),
+    /// The full cylinder round it, along the last of its ways: a tube without its hollow.
+    Round(Ways),
     /// A body of its own: its corners, each once, where the model lies, and its triangles.
     Body(Vec<Vec3>, Vec<u32>),
 }
@@ -25,6 +27,7 @@ impl Outline {
     fn corners(&self) -> usize {
         match self {
             Outline::Box(_) => 8,
+            Outline::Round(_) => 2 * SIDES as usize,
             Outline::Body(corners, _) => corners.len(),
         }
     }
@@ -33,6 +36,19 @@ impl Outline {
 /// The corners of a box and its triangles, counter-clockwise seen from outside: corner `k` is on
 /// the far side of way `i` where bit `i` of `k` is set.
 const BOX: [u32; 36] = [0, 2, 3, 0, 3, 1, 4, 5, 7, 4, 7, 6, 0, 1, 5, 0, 5, 4, 2, 6, 7, 2, 7, 3, 0, 4, 6, 0, 6, 2, 1, 3, 7, 1, 7, 5];
+
+/// How many sides a cylinder has.
+const SIDES: u32 = 24;
+
+/// The triangles of a cylinder, counter-clockwise seen from outside: its corners go round its foot
+/// first and then round its top.
+fn cylinder() -> impl Iterator<Item = u32> {
+    let sides = (0..SIDES).flat_map(|k| {
+        let (a, b) = (k, (k + 1) % SIDES);
+        [a, b, b + SIDES, a, b + SIDES, a + SIDES]
+    });
+    sides.chain((2..SIDES).flat_map(|k| [0, k, k - 1, SIDES, SIDES + k - 1, SIDES + k]))
+}
 
 /// The triangles of an element that are no reinforcing bar, as indices into its layer.
 fn own(model: &Model, layer: usize, first: u32, count: u32) -> impl Iterator<Item = &[u32]> {
@@ -102,7 +118,7 @@ pub fn outlined(model: &Model, boxes: &HashMap<u64, Outline>) -> Model {
             for &v in own(model, l, first, count).flatten() {
                 let Some(at) = layer.positions.get(3 * v as usize..3 * v as usize + 3) else { continue };
                 let at = Vec3::from_slice(at).as_dvec3();
-                if let Outline::Box(ways) = shape {
+                if let Outline::Box(ways) | Outline::Round(ways) = shape {
                     for (i, way) in ways.iter().enumerate() {
                         let along = at.dot(*way);
                         (lo[i], hi[i]) = (lo[i].min(along), hi[i].max(along));
@@ -157,6 +173,17 @@ pub fn outlined(model: &Model, boxes: &HashMap<u64, Outline>) -> Model {
                                     let far = [0, 1, 2].map(|i| k >> i & 1 == 1);
                                     let at: DVec3 = (0..3).map(|i| ways[i] * if far[i] { hi[i] } else { lo[i] }).sum();
                                     put(v, at.as_vec3());
+                                }
+                            }
+                            Outline::Round(ways) => {
+                                made.indices.extend(cylinder().map(|k| corners[k as usize]));
+                                let (lo, hi) = &reach[&id];
+                                let [x, y] = [0, 1].map(|i| ways[i] * (lo[i] + hi[i]) / 2.0);
+                                for (k, &v) in corners.iter().enumerate() {
+                                    let (sin, cos) = (std::f64::consts::TAU * k as f64 / f64::from(SIDES)).sin_cos();
+                                    let round = ways[0] * cos * (hi[0] - lo[0]) / 2.0 + ways[1] * sin * (hi[1] - lo[1]) / 2.0;
+                                    let along = if k < SIDES as usize { lo[2] } else { hi[2] };
+                                    put(v, (x + y + round + ways[2] * along).as_vec3());
                                 }
                             }
                             Outline::Body(points, triangles) => {
@@ -269,6 +296,27 @@ mod tests {
         assert_eq!(l.elements.iter().map(|e| (e.0, e.2)).collect::<Vec<_>>(), [(1, 3), (2, 36)]);
         let at: Vec<[f32; 3]> = l.indices[..3].iter().map(|&v| std::array::from_fn(|i| l.positions[3 * v as usize + i])).collect();
         assert_eq!(at, [[0.0, 0.0, 1.0], [1.0, 0.0, 1.0], [2.0, 0.0, 1.0]]);
+    }
+
+    #[test]
+    fn a_tube_is_a_full_cylinder() {
+        let mut layer = Layer { name: "IfcColumn".into(), ..Layer::default() };
+        // the wall of a tube of 32 sides, its outside and its inside
+        let ring = |r: f32| -> Vec<[f32; 2]> { (0..32).map(|k| (glam::Vec2::from_angle(std::f32::consts::TAU * k as f32 / 32.0) * r).to_array()).collect() };
+        prism(&mut layer, 1, &ring(0.1));
+        prism(&mut layer, 1, &ring(0.09).into_iter().rev().collect::<Vec<_>>());
+        layer.normals = vec![0.0; layer.positions.len()];
+        layer.elements = vec![(1, 0, layer.indices.len() as u32)];
+        let model = Model::new("a.ifc".into(), "IFC", vec![layer]);
+        let made = outlined(&model, &HashMap::from([(1, Outline::Round([DVec3::X, DVec3::Y, DVec3::Z]))]));
+        let l = &made.layers[0];
+        let p = |v: u32| Vec3::from_slice(&l.positions[3 * v as usize..3 * v as usize + 3]);
+        let volume: f32 = l.indices.chunks_exact(3).map(|t| p(t[0]).dot(p(t[1]).cross(p(t[2])))).sum::<f32>() / 6.0;
+        // (a little less than the round one: it has 24 sides)
+        let full = std::f32::consts::PI * 0.01 * 3.0;
+        assert!(volume > 0.98 * full && volume < full, "{volume} of {full}, its sides facing out");
+        let cut = cut_at(&made, Shown::all(), 1.0);
+        assert_eq!(cut.fills.iter().map(|f| f.loops.len()).collect::<Vec<_>>(), [1], "no hollow in it");
     }
 
     #[test]

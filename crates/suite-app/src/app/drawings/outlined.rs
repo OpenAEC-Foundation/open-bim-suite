@@ -51,6 +51,11 @@ impl App {
             }
             let Some(element) = self.modeller.model.get(bim_core::ElementId(key.source)) else { continue };
             let ways = match &element.shape {
+                // (a tube is shown without its hollow, as a box is)
+                Shape::Linear(l) if element.linear_kind().is_some_and(bim_core::LinearKind::is_member) && tube(&l.profile) => {
+                    let Ok((axes, _)) = bim_core::element::linear_axes(l) else { continue };
+                    Outline::Round([axes.x, axes.y, axes.z])
+                }
                 // (a bar is a line already, a pile has its mark, and what is round stays round)
                 Shape::Linear(l) if !matches!(element.linear_kind(), Some(LinearKind::Pile | LinearKind::ReinforcingBar)) && !round(&l.profile) => {
                     let Ok((axes, _)) = bim_core::element::linear_axes(l) else { continue };
@@ -123,4 +128,9 @@ impl App {
 fn round(profile: &ProfileDef) -> bool {
     use bim_library::ProfileShape;
     matches!(profile, ProfileDef::Circle { .. } | ProfileDef::Catalogue { shape: ProfileShape::Circle { .. } | ProfileShape::Chs { .. }, .. })
+}
+
+/// Whether a profile is a round tube.
+fn tube(profile: &ProfileDef) -> bool {
+    matches!(profile, ProfileDef::Catalogue { shape: bim_library::ProfileShape::Chs { .. }, .. })
 }

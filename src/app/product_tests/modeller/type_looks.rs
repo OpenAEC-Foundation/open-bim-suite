@@ -278,6 +278,7 @@ fn at_lod_200_a_steel_member_is_the_box_its_profile_fits_in_and_at_350_its_profi
     let profile = ProfileDef::Catalogue { designation: steel.designation.clone(), shape: steel.shape.clone() };
     let column = along(&mut app, "Column", DVec3::new(1.0, 1.0, 0.0), DVec3::new(1.0, 1.0, 3.0), profile.clone());
     let pipe = along(&mut app, "Post", DVec3::new(2.0, 1.0, 0.0), DVec3::new(2.0, 1.0, 3.0), ProfileDef::Circle { diameter: 0.2 });
+    let tube = along(&mut app, "Tube", DVec3::new(3.0, 1.0, 0.0), DVec3::new(3.0, 1.0, 3.0), ProfileDef::steel("CHS 114.3x5").expect("the profile"));
     app.show_modelled();
     app.settle_modelled();
     // the area of the cut through an element, in square millimetres
@@ -292,6 +293,8 @@ fn at_lod_200_a_steel_member_is_the_box_its_profile_fits_in_and_at_350_its_profi
     let boxed = area(&mut app, column);
     assert!((boxed - 200.0 * 190.0).abs() < 50.0, "{boxed}");
     assert_eq!(area(&mut app, pipe), post, "what is round stays round");
+    let full = area(&mut app, tube);
+    assert!((10_000.0..10_270.0).contains(&full), "a tube is full, not hollow: {full}");
     let kept = app.outlined_model.as_ref().unwrap().2.clone();
     // the model itself is as it was, and another cut takes the same boxes
     app.cuts.clear();
