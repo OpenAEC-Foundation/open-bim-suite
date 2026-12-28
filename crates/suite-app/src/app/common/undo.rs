@@ -298,6 +298,10 @@ impl App {
             self.status = crate::app::Status::Error(crate::app::generated_language().text("Dit type is gekoppeld aan de algemene bibliotheek en volgt die: verbreek de koppeling om het te wijzigen.", "This type is linked to the general library and follows it: break the link to change it.").to_string());
             return;
         }
+        // what a block is made of was changed: every place it stands follows, in the same step
+        if !self.document.drawn_is(&self.modeller.base.drawn) {
+            self.document.follow_blocks();
+        }
         // a line drawn on a view, moved or removed: a step as a change of the model is
         let drawn_changed = !self.document.drawn_is(&self.modeller.base.drawn)
             || self.document.dimensions_3d != self.modeller.base.dimensions_3d;

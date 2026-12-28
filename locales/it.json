@@ -4471,6 +4471,17 @@
     "Drag a grip to move a point. Double click on the curve: a point more. Double click on a grip: that point goes.": "Trascinare una maniglia per spostare un punto. Doppio clic sulla curva: un punto in più. Doppio clic su una maniglia: quel punto viene tolto.",
     "Crop region": "Regione di ritaglio",
     "Crops the view to its frame, or shows all of it again; the frame is kept": "Ritaglia la vista alla sua cornice o la mostra di nuovo intera; la cornice resta",
-    "Shows or hides the frame of the crop; drag a grip to move a side": "Mostra o nasconde la cornice del ritaglio; trascinare una maniglia per spostare un lato"
+    "Shows or hides the frame of the crop; drag a grip to move a side": "Mostra o nasconde la cornice del ritaglio; trascinare una maniglia per spostare un lato",
+    "Make block": "Crea blocco",
+    "Insert block": "Inserisci blocco",
+    "Block": "Blocco",
+    "Edit block": "Modifica blocco",
+    "placed": "posizionato",
+    "Click the base point of the block: that is where it is held when it is placed.": "Fare clic sul punto base del blocco: da lì è tenuto quando lo si posiziona.",
+    "Click where the base point of the block comes; every click places one. Esc: done.": "Fare clic dove va il punto base del blocco; ogni clic ne posiziona uno. Esc: fatto.",
+    "Makes a block of the lines and shapes picked: click its base point next. Double click on a block to change it in a tab of its own; every placement follows.": "Crea un blocco dalle linee e forme scelte: poi fare clic sul punto base. Doppio clic su un blocco per modificarlo in una scheda propria; tutti i posizionamenti seguono.",
+    "Places a block at every click; choose which on the right.": "Posiziona un blocco a ogni clic; scegliere quale a destra.",
+    "The drawing of this block was removed": "Il disegno di questo blocco è stato rimosso",
+    "Draw and change the block here. Every change is at once in every place the block stands. (0, 0) is the base point.": "Disegnare e modificare qui il blocco. Ogni modifica è subito in ogni posto in cui il blocco si trova. (0, 0) è il punto base."
   }
 }

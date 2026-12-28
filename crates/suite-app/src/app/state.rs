@@ -410,6 +410,10 @@ pub struct App {
     pub marks_drawings: bool,
     /// The drawing tool that is on: lines, rectangles or circles on the view shown.
     pub draw_tool: Option<marks::DrawKind>,
+    /// What was picked when Make block was chosen: the block is made of it at the next click.
+    pub block_of: Vec<usize>,
+    /// The view a block was opened from, to go back to.
+    pub block_from: Option<String>,
     /// The component of the library placed last, and what is typed to find one.
     pub component_last: Option<&'static str>,
     pub component_find: String,
@@ -801,6 +805,8 @@ impl Default for App {
             coordinate_tool: false,
             marks_drawings: false,
             draw_tool: None,
+            block_of: Vec::new(),
+            block_from: None,
             component_last: None,
             component_find: String::new(),
             note_text: String::new(),

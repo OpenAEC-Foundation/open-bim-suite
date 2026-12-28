@@ -245,6 +245,8 @@ impl App {
     /// Whether view `path` is a drawing the workshop makes an element from: it stands on its sheet
     /// and not between the floor plans.
     pub fn is_workshop_view(&self, path: &str) -> bool {
+        // (what a block is made of is reached by the block, and is no floor plan either)
+        self.document.block_of_view(path).is_some() ||
         matches!(self.document.view_presentation(path)["schedule"]["of"].as_str(), Some("element" | "timber" | "sheets" | "base" | "totals" | "cover"))
     }
 

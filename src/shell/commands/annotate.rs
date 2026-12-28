@@ -43,6 +43,24 @@ impl Studio {
                 .toggle(matches!(app.draw_tool, Some(crate::app::DrawKind::Component(_))) && app.shown_drawing().is_some())
                 .enabled(app.shown_drawing().is_some()),
         );
+        {
+            use crate::app::drawings::blocks::BlockMessage;
+            let placing = matches!(app.draw_tool, Some(crate::app::DrawKind::Block(_)));
+            list.push(
+                Command::new("draw.block", l.text("Blok maken", "Make block"), go(Message::Block(BlockMessage::Begin)))
+                    .icon(small("section.fit-selection"), large("section.fit-selection"))
+                    .detail(l.text("Maakt van de gekozen lijnen en vormen een blok: klik daarna het basispunt. Dubbelklik op een blok om het in een eigen tabblad aan te passen; alle plaatsingen volgen.", "Makes a block of the lines and shapes picked: click its base point next. Double click on a block to change it in a tab of its own; every placement follows."))
+                    .toggle(app.draw_tool == Some(crate::app::DrawKind::BlockBase))
+                    .enabled(app.block_can_begin() || app.draw_tool == Some(crate::app::DrawKind::BlockBase)),
+            );
+            list.push(
+                Command::new("draw.block-insert", l.text("Blok invoegen", "Insert block"), go(Message::Block(BlockMessage::Tool(None))))
+                    .icon(small("view.saved"), large("view.saved"))
+                    .detail(l.text("Plaatst een blok bij elke klik; kies rechts welk.", "Places a block at every click; choose which on the right."))
+                    .toggle(placing)
+                    .enabled(app.shown_drawing().is_some() && !app.document.blocks().is_empty()),
+            );
+        }
         list.push(
             Command::new("annotate.image", l.text("Afbeelding invoegen", "Insert image"), go(Message::InsertImage))
                 .icon(small("view.saved"), large("view.saved"))

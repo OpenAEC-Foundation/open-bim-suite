@@ -331,6 +331,14 @@ impl canvas::Program<Message> for ViewMarks {
                             state.last_click = None;
                             return Some(canvas::Action::publish(Message::EditNote(k)).and_capture());
                         }
+                        // one on a placed block opens the block, to change it
+                        if let (Some((when, MarkPick::Line(last))), MarkPick::Line(k)) = (before, pick) {
+                            let block = self.blocks.iter().find(|(run, _)| run.contains(&k) && run.contains(&last)).map(|(_, n)| *n);
+                            if let Some(n) = block.filter(|_| self.edits && when.elapsed() < std::time::Duration::from_millis(500)) {
+                                state.last_click = None;
+                                return Some(canvas::Action::publish(Message::Block(super::super::blocks::BlockMessage::Edit(n))).and_capture());
+                            }
+                        }
                         // one on the spline picked gives it a point more there
                         // (by whichever of its lines the two clicks took it)
                         if let (Some((when, MarkPick::Line(last))), MarkPick::Line(k), Some((first, _)), Some(q)) = (before, pick, self.spline_picked(), self.at(&screen, p)) {
@@ -752,6 +760,11 @@ impl canvas::Program<Message> for ViewMarks {
             let mut points = state.points.clone();
             points.push(aim);
             frame.stroke(&through(&kind.shape_lines(&points)), Stroke::default().with_color(p.accent).with_width(1.5));
+            // the block that a click there places
+            if let (DrawKind::Block(_), Some([x, y])) = (kind, points.last()) {
+                let there: Vec<[[f64; 2]; 2]> = self.block_ready.iter().map(|l| l.map(|q| [q[0] + x, q[1] + y])).collect();
+                frame.stroke(&through(&there), Stroke::default().with_color(p.accent).with_width(1.5));
+            }
             for a in state.points.iter().filter_map(|q| self.px(&screen, *q)) {
                 frame.fill(&Path::circle(a, 3.0), p.accent);
             }

@@ -4471,6 +4471,17 @@
     "Drag a grip to move a point. Double click on the curve: a point more. Double click on a grip: that point goes.": "Przeciągnij uchwyt, aby przesunąć punkt. Dwukrotne kliknięcie krzywej: jeden punkt więcej. Dwukrotne kliknięcie uchwytu: ten punkt znika.",
     "Crop region": "Obszar przycięcia",
     "Crops the view to its frame, or shows all of it again; the frame is kept": "Przycina widok do ramki albo znów pokazuje całość; ramka zostaje",
-    "Shows or hides the frame of the crop; drag a grip to move a side": "Pokazuje lub ukrywa ramkę przycięcia; przeciągnij uchwyt, aby przesunąć bok"
+    "Shows or hides the frame of the crop; drag a grip to move a side": "Pokazuje lub ukrywa ramkę przycięcia; przeciągnij uchwyt, aby przesunąć bok",
+    "Make block": "Utwórz blok",
+    "Insert block": "Wstaw blok",
+    "Block": "Blok",
+    "Edit block": "Edytuj blok",
+    "placed": "wstawiony",
+    "Click the base point of the block: that is where it is held when it is placed.": "Kliknij punkt bazowy bloku: za niego jest trzymany przy wstawianiu.",
+    "Click where the base point of the block comes; every click places one. Esc: done.": "Kliknij miejsce punktu bazowego bloku; każde kliknięcie wstawia jeden. Esc: gotowe.",
+    "Makes a block of the lines and shapes picked: click its base point next. Double click on a block to change it in a tab of its own; every placement follows.": "Tworzy blok z wybranych linii i kształtów: następnie kliknij punkt bazowy. Dwukrotne kliknięcie bloku otwiera go w osobnej karcie; wszystkie wstawienia podążają.",
+    "Places a block at every click; choose which on the right.": "Wstawia blok przy każdym kliknięciu; wybierz po prawej, który.",
+    "The drawing of this block was removed": "Rysunek tego bloku został usunięty",
+    "Draw and change the block here. Every change is at once in every place the block stands. (0, 0) is the base point.": "Tu rysuj i zmieniaj blok. Każda zmiana jest od razu wszędzie, gdzie blok stoi. (0, 0) to punkt bazowy."
   }
 }

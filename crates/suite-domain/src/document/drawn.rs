@@ -265,6 +265,12 @@ impl Document {
         }
         if !copy {
             own[run.clone()].copy_from_slice(&mapped);
+            // (a placed block goes with its lines: how it stands goes through the same map)
+            let mut groups = self.groups_held(view);
+            if let Some(block) = groups.iter_mut().find(|g| g.run == run).and_then(|g| g.block.as_mut()) {
+                *block = block.mapped(map);
+                self.set_line_groups(view, &groups);
+            }
             return Some(run);
         }
         let first = own.len();
@@ -493,6 +499,8 @@ impl Document {
             return false;
         }
         let (first, was, now) = (run.start, run.len(), lines.len());
+        // (the groups while the lines they count are still there)
+        let mut groups = self.groups_held(view);
         let Some((own, shapes)) = self.drawn_mut(view) else { return false };
         own.splice(run.clone(), lines);
         for s in shapes.iter_mut() {
@@ -509,7 +517,10 @@ impl Document {
                 held.splice(first..end, std::iter::repeat_n(same, now));
             }
         }
-        self.move_line_groups(view, |g| Some(if g.start >= run.end { g.start + now - was..g.end + now - was } else { g }));
+        if groups.iter().any(|g| g.run.start >= run.end) {
+            groups.iter_mut().filter(|g| g.run.start >= run.end).for_each(|g| g.run = g.run.start + now - was..g.run.end + now - was);
+            self.set_line_groups(view, &groups);
+        }
         true
     }
 

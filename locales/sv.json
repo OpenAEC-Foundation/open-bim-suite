@@ -4471,6 +4471,17 @@
     "Drag a grip to move a point. Double click on the curve: a point more. Double click on a grip: that point goes.": "Dra i ett handtag för att flytta en punkt. Dubbelklick på kurvan: en punkt till. Dubbelklick på ett handtag: den punkten tas bort.",
     "Crop region": "Beskärningsområde",
     "Crops the view to its frame, or shows all of it again; the frame is kept": "Beskär vyn till dess ram eller visar allt igen; ramen behålls",
-    "Shows or hides the frame of the crop; drag a grip to move a side": "Visar eller döljer beskärningens ram; dra i ett handtag för att flytta en sida"
+    "Shows or hides the frame of the crop; drag a grip to move a side": "Visar eller döljer beskärningens ram; dra i ett handtag för att flytta en sida",
+    "Make block": "Skapa block",
+    "Insert block": "Infoga block",
+    "Block": "Block",
+    "Edit block": "Redigera block",
+    "placed": "placerat",
+    "Click the base point of the block: that is where it is held when it is placed.": "Klicka på blockets baspunkt: där hålls det när det placeras.",
+    "Click where the base point of the block comes; every click places one. Esc: done.": "Klicka där blockets baspunkt ska hamna; varje klick placerar ett. Esc: klart.",
+    "Makes a block of the lines and shapes picked: click its base point next. Double click on a block to change it in a tab of its own; every placement follows.": "Gör ett block av de valda linjerna och formerna: klicka sedan på baspunkten. Dubbelklicka på ett block för att ändra det i en egen flik; alla placeringar följer med.",
+    "Places a block at every click; choose which on the right.": "Placerar ett block vid varje klick; välj vilket till höger.",
+    "The drawing of this block was removed": "Ritningen till detta block har tagits bort",
+    "Draw and change the block here. Every change is at once in every place the block stands. (0, 0) is the base point.": "Rita och ändra blocket här. Varje ändring finns genast överallt där blocket är placerat. (0, 0) är baspunkten."
   }
 }

@@ -7,6 +7,7 @@
 
 mod annotation_types;
 mod dimensions;
+mod blocks;
 mod drawn;
 mod curves;
 mod dependent;
@@ -30,6 +31,7 @@ mod views;
 
 pub use annotation_types::*;
 pub use dimensions::*;
+pub use blocks::{Block, Placed};
 pub use drawn::*;
 pub use ifcx::*;
 pub use labels::*;

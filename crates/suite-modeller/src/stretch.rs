@@ -23,7 +23,7 @@ pub impl App {
         self.modeller.axis_hold = None;
         self.modeller.transform = Some(Transform {
             kind: TransformKind::Stretch, elements: Vec::new(), grids: Vec::new(), line: None, plane: None, points: Vec::new(),
-            copy_component: None, copy_faces: Vec::new(), drawn: None, mark: None, upright: None, along: None, imported: false, origin: None, ends: Vec::new(),
+            copy_component: None, copy_faces: Vec::new(), drawn: None, mark: None, upright: None, along: None, imported: Vec::new(), origin: None, ends: Vec::new(),
         });
     }
 

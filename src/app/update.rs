@@ -876,6 +876,7 @@ pub impl App {
             Message::AddLines(view, lines) => {
                 self.document.add_view_lines(&view, &lines);
             }
+            Message::Block(message) => self.block_message(message),
             Message::AddShape(view, kind, lines) => {
                 if matches!(kind, marks::DrawKind::Component(_)) {
                     self.lay_component(&view, kind, lines);

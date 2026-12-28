@@ -136,7 +136,7 @@ impl Map {
         self.plan(p.truncate()).extend(p.z + self.lift())
     }
 
-    fn flips(&self) -> bool {
+    pub(crate) fn flips(&self) -> bool {
         matches!(self, Map::Flip { .. })
     }
 
@@ -437,11 +437,8 @@ pub impl App {
         let upright = if kind == TransformKind::Rotate { self.upright_axis() } else { None };
         // the picked grid lines go along: moved, copied, turned or mirrored
         let grids = if drawn.is_none() && mark.is_none() && kind != TransformKind::Align { self.picked_modelled_grids() } else { Vec::new() };
-        // Imported solids have no local parametric id. Reuse whole-mesh movement
-        // so their file identity and undo history survive a move from a drawing.
-        if kind == TransformKind::Move && drawn.is_none() && grids.is_empty() && elements.is_empty()
-            && mark.is_none() && self.selected.is_some() && self.grab_imported() { return self.move_from_base(); }
-        let imported = kind == TransformKind::Rotate && upright.is_none() && drawn.is_none() && mark.is_none() && grids.is_empty() && elements.is_empty() && self.can_edit_mesh();
+        // the objects of opened files among the selection go the same way
+        let imported = if drawn.is_none() && mark.is_none() && !kind.arrays() && !matches!(kind, TransformKind::Align | TransformKind::Stretch) { self.imported_picked() } else { Vec::new() };
         // nothing selected: Align takes the element its second click is on, the others the one
         // their first click is on (which is their base point too)
         if self.modeller.tool.is_some() {
@@ -452,24 +449,27 @@ pub impl App {
         self.modeller.turn_typed.clear();
         self.modeller.length_typed.clear();
         self.modeller.axis_hold = None;
+        // (one wall or member of a file is copied as one that is modelled, when it is known what
+        // it is)
         let copy_component = if kind == TransformKind::Copy && elements.is_empty() && grids.is_empty() && drawn.is_none() {
             self.copy_file_component()
         } else { None };
+        let imported = if copy_component.is_some() { Vec::new() } else { imported };
         self.modeller.gizmo = None;
         let copy_faces = if kind != TransformKind::Align {
             self.modeller.cursor = None;
             self.modeller.snap_mark = None;
             if let Some((view, pick)) = &mark {
                 self.mark_faces(view, *pick)
-            } else if imported {
-                self.imported_faces()
             } else if let Some(e) = copy_component.as_ref() {
                 let mut preview = bim_core::Model::new(grid);
                 let Ok(id) = preview.add((**e).clone()) else { return };
                 let Ok(parts) = preview.evaluate(id) else { return };
                 parts.iter().flat_map(|part| crate::placing::part_faces(&grid,part)).collect()
             } else {
-                self.copy_source_faces(&elements, grids.first().copied(), drawn.as_ref())
+                let mut faces = if imported.is_empty() || !elements.is_empty() || !grids.is_empty() { self.copy_source_faces(&elements, grids.first().copied(), drawn.as_ref()) } else { Vec::new() };
+                faces.extend(self.imported_faces(&imported));
+                faces
             }
         } else {
             Vec::new()
@@ -532,15 +532,6 @@ pub impl App {
         }
     }
 
-    /// The triangles of the imported object picked, which show where it comes.
-    fn imported_faces(&self) -> crate::app::kinds::modeller::placing::Faces {
-        let Some((shown, owner, source, file)) = self.imported_key() else { return Vec::new() };
-        let Some(mesh) = self.model.as_ref().and_then(|scene| crate::mesh_edit::Mesh::from_scene(scene, shown, owner, source, file)) else { return Vec::new() };
-        // (a mesh of many triangles shows its edges by a part of them)
-        let every = (mesh.edges.len() / 4000).max(1);
-        mesh.edges.iter().step_by(every).map(|&[a, b]| vec![vec![mesh.points[a].as_vec3(), mesh.points[b].as_vec3()]]).collect()
-    }
-
     /// The dimensions and texts picked on the view shown, but `done`, go through `map`.
     fn transform_boxed_marks(&mut self, done: Option<crate::app::drawings::marks::MarkPick>, map: &Map) {
         let Some(view) = self.shown_view().map(str::to_string) else { return };
@@ -585,21 +576,6 @@ pub impl App {
                 }
             }
             _ => {}
-        }
-    }
-
-    /// Turns the imported object picked about a point in plan.
-    fn turn_imported(&mut self, map: &Map) {
-        self.open_mesh();
-        let Some(mesh) = self.modeller.edit.as_mut().and_then(|e| e.mesh.as_mut()) else { return };
-        mesh.whole = true;
-        for p in &mut mesh.points {
-            *p = map.point(*p);
-        }
-        self.finish_mesh();
-        // a turn that cannot be made leaves the object as it was
-        if self.modeller.refusal.is_some() {
-            self.modeller.edit = None;
         }
     }
 
@@ -676,8 +652,21 @@ pub impl App {
             return;
         }
         // nothing selected: the first click picks the element it is on, and is the base point
-        if t.points.is_empty() && t.elements.is_empty() && t.grids.is_empty() && t.drawn.is_none() && t.copy_component.is_none() && t.mark.is_none() && !t.imported && t.ends.is_empty() {
-            let Some(anchor) = self.anchor_at(p.truncate().to_array()) else { return };
+        if t.points.is_empty() && t.elements.is_empty() && t.grids.is_empty() && t.drawn.is_none() && t.copy_component.is_none() && t.mark.is_none() && t.imported.is_empty() && t.ends.is_empty() {
+            let kind = t.kind;
+            let Some(anchor) = self.anchor_at(p.truncate().to_array()) else {
+                // an object of an opened file under the cursor
+                let Some(model) = self.model.clone().filter(|_| !kind.arrays()) else { return };
+                let hit = self.hit_under(&model, x, y, width.max(1.0), height.max(1.0)).2;
+                let Some(object) = hit.and_then(|(l, k, _)| self.imported_of(crate::app::selecting::pickable_at(&model, l, k))) else { return };
+                let faces = self.imported_faces(&[object]);
+                if let Some(t) = self.modeller.transform.as_mut() {
+                    (t.imported, t.copy_faces) = (vec![object], faces);
+                    t.points.push(p);
+                    self.modeller.cursor = Some(p);
+                }
+                return;
+            };
             let source = vec![ElementId(anchor.element)];
             let copy_faces = if t.kind != TransformKind::Align { self.copy_source_faces(&source, None, None) } else { Vec::new() };
             if let Some(t) = self.modeller.transform.as_mut() {
@@ -719,7 +708,6 @@ pub impl App {
             Some(map) if done.origin.is_some() => {
                 if let Some(id) = done.origin { self.set_group_origin(id, done.points.first().map(|p| map.point(*p))); }
             }
-            Some(map) if done.imported => self.turn_imported(&map),
             // an array has its points: it stays on for its number
             Some(_) if done.kind.arrays() => {
                 self.modeller.length_typed.clear();
@@ -741,7 +729,7 @@ pub impl App {
                 self.transform_picked(&done, &map);
                 // Copy goes on from the same base point: more copies of what was copied, the
                 // newest of them selected, until the right button or Esc ends it
-                if done.kind == TransformKind::Copy && (!done.elements.is_empty() || done.copy_component.is_some()) && done.grids.is_empty() && self.modeller.refusal.is_none() {
+                if done.kind == TransformKind::Copy && (!done.elements.is_empty() || done.copy_component.is_some() || !done.imported.is_empty()) && done.grids.is_empty() && self.modeller.refusal.is_none() {
                     let base = done.points[0];
                     self.modeller.cursor = Some(base);
                     self.modeller.transform = Some(Transform { points: vec![base], ..done });
@@ -1129,6 +1117,11 @@ pub impl App {
             return;
         }
         let map = &self.grids_slide(done, map);
+        // (objects of files first: the scene is put together anew for them, and what is modelled
+        // is selected after)
+        if !self.transform_imported(&done.imported, map, done.kind.copies()) {
+            return;
+        }
         if !done.elements.is_empty() {
             self.transform_elements(&done.elements, map, done.kind.copies());
         }

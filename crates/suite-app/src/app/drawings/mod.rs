@@ -9,6 +9,7 @@ pub mod marks;
 pub(crate) mod drafts;
 pub mod clip_edit;
 pub mod components;
+pub mod blocks;
 pub mod drawn_edit;
 pub mod drawn_props;
 pub(crate) mod drawing_kinds;
