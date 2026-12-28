@@ -400,3 +400,40 @@ fn a_joins_picker_lists_favourites_and_the_last_used_and_finds_by_words() {
     app.connection_update(ConnectionMessage::Remove);
     assert_eq!(app.connection_view.recent.len(), 2);
 }
+
+#[test]
+fn a_connector_of_the_catalogue_is_a_type_of_the_general_library_and_its_sizes_are_typed_in_the_project() {
+    use bim_library::joint::Param;
+    let mut app = App::default();
+    let (p, l) = (app.theme.palette(), Language::English);
+    let key = "steel.end-plate.flush";
+    let entry = bim_library::joint::entry(key).unwrap();
+    let general = suite_library::general();
+    assert_eq!(app.connection_tiles(p, l, general, Family::Steel).len(), 26 + 110);
+    app.connection_update(ConnectionMessage::Pick(key.into()));
+    {
+        let mut pane = crate::app::test_ui_of(iced::Size::new(340.0, 1600.0), app.connection_pane(p, l, general, Shelf::General));
+        for shown in [entry.en.as_str(), "steel · Beam to column flange", "Plate thickness", "Take into the project"] {
+            assert!(pane.find(shown).is_ok(), "{shown}");
+        }
+    }
+    app.connection_update(ConnectionMessage::Take(Shelf::General, key.into()));
+    let of = |app: &App| match app.library.connection_type(key).expect("taken").recipe {
+        Recipe::Joint(j) => j,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(of(&app), entry.joint);
+    app.connection_update(ConnectionMessage::Typed(Field::Size(Param::Thickness), "25".into()));
+    // the hole follows the bolt, and a class is one of a list
+    app.connection_update(ConnectionMessage::Typed(Field::Size(Param::Bolt), "24".into()));
+    app.connection_update(ConnectionMessage::Typed(Field::Size(Param::BoltGrade), "3".into()));
+    assert_eq!([Param::Thickness, Param::Bolt, Param::Hole].map(|p| of(&app).shown(p)), [25.0, 24.0, 26.0]);
+    assert_eq!(of(&app).says(Param::BoltGrade, Lang::En), "10.9");
+    // what no plate can be stays in the field, with why
+    app.connection_update(ConnectionMessage::Typed(Field::Size(Param::Thickness), "250".into()));
+    assert_eq!((of(&app).shown(Param::Thickness), app.connection_view.draft.clone(), app.connection_view.refused.is_some()), (25.0, Some((Field::Size(Param::Thickness), "250".to_string())), true));
+    let mut pane = crate::app::test_ui_of(iced::Size::new(340.0, 2400.0), app.connection_pane(p, l, &app.library, Shelf::Project));
+    assert!(pane.find("Plate thickness (mm)").is_ok() && pane.find("Bolt class").is_ok() && pane.find("Copy").is_ok());
+    // it is none of the types of a plain join of two members
+    assert!(for_join(&app.library, &ConnectionKind::Butt).all(|t| t.id != key));
+}

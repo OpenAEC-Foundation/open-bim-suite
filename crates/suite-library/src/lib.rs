@@ -176,10 +176,10 @@ pub struct Found {
     pub item: Item,
 }
 
-/// The library every project starts with.
+/// The general library: what every project starts with, and the connectors of the catalogue.
 pub fn general() -> &'static Library {
     static GENERAL: OnceLock<Library> = OnceLock::new();
-    GENERAL.get_or_init(Library::starter)
+    GENERAL.get_or_init(Library::general)
 }
 
 /// The Dutch library: the types of the INB template, with them the materials and the types of

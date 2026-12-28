@@ -1012,6 +1012,8 @@ pub enum Field {
     Radius,
     /// A joint's rotational stiffness in kNm/rad, where it is known.
     Stiffness,
+    /// A size of a connector.
+    Size(bim_library::joint::Param),
 }
 }
 

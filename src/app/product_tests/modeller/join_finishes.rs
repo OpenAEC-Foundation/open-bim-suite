@@ -812,3 +812,42 @@ fn an_end_plate_goes_against_the_web_of_an_i_section_when_asked() {
     let _ = app.update(Message::Undo);
     assert!(!follows(&app));
 }
+
+#[test]
+fn a_connector_is_of_a_type_of_the_project_and_follows_a_change_of_it() {
+    use bim_library::joint::Param;
+    use suite_library::connections::{ConnectionMessage, Field};
+    let (mut app, column, beam) = i_column_and_beam();
+    app.annotates = true;
+    let key = "timber.bracket.beam";
+    let types = app.library.connection_types.len();
+    app.select_modelled_all(&[column, beam]);
+    pick_connector(&mut app, key);
+    let of = |app: &App| app.modeller.model.iter().find_map(|e| match &e.shape {
+        Shape::Connection(ConnectionDef { kind: ConnectionKind::Joint(j), type_id, .. }) => Some((*j, type_id.clone())),
+        _ => None,
+    }).expect("a connector");
+    assert_eq!(of(&app), (bim_library::joint::entry(key).unwrap().joint, Some(key.to_string())), "made as the catalogue has it: {:?}", app.modeller.refusal);
+    assert_eq!((app.library.connection_types.len(), app.library.link_of(key).is_some()), (types + 1, true), "the project has its type now");
+    let shows = |app: &App, what: &str| crate::app::test_ui(app, iced::Size::new(1400.0, 1600.0)).find(what).is_ok();
+    assert!(!shows(&app, "sizes of its own") && !shows(&app, "eigen maten"));
+    // the type changes in the Library: the connector follows, in the same step
+    let _ = app.update(Message::Connection(ConnectionMessage::Pick(key.into())));
+    let _ = app.update(Message::Connection(ConnectionMessage::Typed(Field::Size(Param::Thickness), "8".into())));
+    assert_eq!((of(&app).0.shown(Param::Thickness), of(&app).1.as_deref()), (8.0, Some(key)), "{:?}", app.follow_refused);
+    let _ = app.update(Message::Undo);
+    assert_eq!((of(&app).0.shown(Param::Thickness), of(&app).1.as_deref()), (6.0, Some(key)));
+    let _ = app.update(Message::Redo);
+    // one given a size of its own is of no type
+    let id = connectors(&app)[0].0;
+    app.select_modelled(id);
+    let _ = app.update(Message::ElementField(ElementField::Joint(Param::Thickness), "10".into()));
+    assert_eq!((of(&app).0.shown(Param::Thickness), of(&app).1), (10.0, None));
+    assert!(shows(&app, "sizes of its own") || shows(&app, "eigen maten"));
+    // the project's own type stands first in the list, and is made of it
+    let _ = app.update(Message::Undo);
+    let _ = app.update(Message::Connector(crate::app::kinds::modeller::connectors::ConnectorMessage::Open(true)));
+    assert!(shows(&app, "Of the project") || shows(&app, "Van het project"));
+    pick_connector(&mut app, key);
+    assert_eq!((of(&app).0.shown(Param::Thickness), of(&app).1.as_deref()), (8.0, Some(key)));
+}

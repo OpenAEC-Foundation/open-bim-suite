@@ -12,6 +12,8 @@
 use bim_core::join::{BasePlate, Bend, Cap, EndPlate, FinPlate, Tee, Transition};
 use bim_core::{ConnectionDef, ConnectionKind, Element, ElementId, Model, Shape};
 use bim_library::connection::{Between, ConnectionType, EdgeFinish, Family, Recipe};
+use bim_library::joint::{Form, Param};
+use bim_library::link::{self, LinkKind};
 use bim_library::Library;
 
 /// What the kernel makes of a recipe.
@@ -35,6 +37,7 @@ pub fn kind(recipe: &Recipe) -> ConnectionKind {
         // finish set (see [`line`])
         Recipe::LineJoin { finish: EdgeFinish::Square, .. } => ConnectionKind::Butt,
         Recipe::LineJoin { .. } => ConnectionKind::Mitre,
+        Recipe::Joint(j) => ConnectionKind::Joint(j),
     }
 }
 
@@ -53,9 +56,10 @@ pub fn recipe(kind: &ConnectionKind) -> Option<Recipe> {
         ConnectionKind::Tee(Tee { length, role, .. }) => Recipe::Tee { length, role: role.library_role()? },
         ConnectionKind::Transition(Transition { length, role, .. }) => Recipe::Transition { length, role: role.library_role()? },
         ConnectionKind::Cap(Cap { length, role, .. }) => Recipe::Cap { length, role: role.library_role()? },
-        // (the library has no gusset plates yet: one keeps the sizes it was made with; a connector
-        // is of the catalogue, see `bim_library::joint`)
-        ConnectionKind::Apart | ConnectionKind::Gusset(_) | ConnectionKind::Joint(_) => return None,
+        // (which end of a member it stands on is no part of its type)
+        ConnectionKind::Joint(j) => Recipe::Joint(j.with(Param::AtStart, 0.0)),
+        // (the library has no gusset plates yet: one keeps the sizes it was made with)
+        ConnectionKind::Apart | ConnectionKind::Gusset(_) => return None,
     })
 }
 
@@ -90,14 +94,19 @@ pub fn line_join(recipe: &Recipe, primary: bim_core::ElementId, secondary: bim_c
     bim_core::ConnectionDef { line: line(recipe), ..bim_core::ConnectionDef::new(kind(recipe), primary, secondary) }
 }
 
+/// Whether a type is a connector: it is picked from the list of connectors, at the elements.
+pub fn is_connector(t: &ConnectionType) -> bool {
+    matches!(t.recipe, Recipe::Joint(_))
+}
+
 /// The types of `library` that stand between two planar elements: what a line join can be.
 pub fn for_planars(library: &Library) -> impl Iterator<Item = &ConnectionType> {
-    library.connection_types.iter().filter(|t| t.between == Between::Planars)
+    library.connection_types.iter().filter(|t| t.between == Between::Planars && !is_connector(t))
 }
 
 /// The types of `library` that stand between two members: what a join of two members can be.
 pub fn for_members(library: &Library) -> impl Iterator<Item = &ConnectionType> {
-    library.connection_types.iter().filter(|t| t.between == Between::Members)
+    library.connection_types.iter().filter(|t| t.between == Between::Members && !is_connector(t))
 }
 
 /// The types of `library` a join that does `now` can be of: the caps for a cap, which has one
@@ -149,18 +158,30 @@ pub fn type_of_join<'a>(library: &'a Library, model: &Model, c: &ConnectionDef) 
     if let Some(given) = c.type_id.as_deref().and_then(|id| library.connection_type(id)) {
         return Some(given);
     }
-    if c.kind != ConnectionKind::Cut && of_planars(model, c) {
+    let connector = matches!(c.kind, ConnectionKind::Joint(_));
+    if c.kind != ConnectionKind::Cut && !connector && of_planars(model, c) {
         return line_type_of(library, c);
     }
     let does = recipe(&c.kind)?;
-    library.connection_types.iter().find(|t| t.between != Between::Planars && t.recipe == does && t.stiffness == c.stiffness)
+    library.connection_types.iter().find(|t| (connector || t.between != Between::Planars) && t.recipe == does && t.stiffness == c.stiffness)
 }
 
 /// Join `c` as the recipe of a type makes it, `kind`, `line` and `stiffness`: what the type does
 /// not say (the end a cap is on, how a bend is made, the gap of a line join) stays as the join
 /// has it. None when the recipe is not one for this join: a cut stays a cut, no other join
-/// becomes a cap, and an edge finish is for planar elements (`planars`) and only for those.
+/// becomes a cap, an edge finish is for planar elements (`planars`) and only for those, and a
+/// connector takes that of another for as many elements of the same material.
 pub fn retyped(c: &ConnectionDef, planars: bool, kind: ConnectionKind, line: bim_core::LineJoin, stiffness: Option<f64>) -> Option<ConnectionDef> {
+    match (kind, c.kind) {
+        (ConnectionKind::Joint(made), ConnectionKind::Joint(now)) => {
+            // (a strip on a support takes as many as lie on it)
+            let made = if (made.form, now.form) == (Form::Infill, Form::Infill) { made.joining(now.members) } else { made };
+            let kind = ConnectionKind::Joint(made.with(Param::AtStart, now.get(Param::AtStart)));
+            return ((made.members, made.of) == (now.members, now.of)).then(|| ConnectionDef { kind, stiffness, ..c.clone() });
+        }
+        (ConnectionKind::Joint(_), _) | (_, ConnectionKind::Joint(_)) => return None,
+        _ => {}
+    }
     if c.kind == ConnectionKind::Cut || kind == ConnectionKind::Cut || planars != line.finish.is_some() {
         return None;
     }
@@ -225,6 +246,28 @@ pub fn tell(model: &mut Model, untold: &[(ElementId, String)], id: &str) {
     }
 }
 
+/// Makes connector `join` one of type `t`, when it was made just as the type says: one that was
+/// made smaller, to fit what it joins, has sizes of its own. Whether it is of the type now.
+pub fn give(model: &mut Model, join: ElementId, t: &ConnectionType) -> bool {
+    let Some(mut e) = model.get(join).cloned() else { return false };
+    let Shape::Connection(c) = &mut e.shape else { return false };
+    let Some(made) = as_type_makes(model, c, t).filter(|made| made.kind == c.kind) else { return false };
+    *c = ConnectionDef { type_id: Some(t.id.clone()), ..made };
+    model.replace(e).is_ok()
+}
+
+/// Sees to it that `library`, a project's, has connection type `id`: taken from the general library
+/// with what it is made of, and linked to it. False when neither has it.
+pub fn take_general(library: &mut Library, id: &str) -> bool {
+    if library.connection_type(id).is_some() {
+        return true;
+    }
+    let Some(from) = link::source(link::GENERAL) else { return false };
+    let Some(t) = from.connection_type(id).cloned() else { return false };
+    let taken = library.bring_materials_of(from, LinkKind::Connection, id).and_then(|()| library.add_connection_type(t)).is_ok();
+    taken && library.link_taken(link::GENERAL, from, id, id)
+}
+
 /// What join `e` of `model` is to become to be as type `id` of `library` is now: `None` when it is
 /// not of that type, `Some(None)` when it is and is as the type is, `Some(Some(element))` when it
 /// is to be made again.
@@ -264,6 +307,29 @@ mod tests {
         assert!(retyped(&walls, true, ConnectionKind::Butt, none, None).is_none(), "a type of members between walls");
         assert!(retyped(&join(ConnectionKind::Cut), false, ConnectionKind::Butt, none, None).is_none(), "a cut stays a cut");
         assert!(retyped(&join(ConnectionKind::Butt), false, longer, none, None).is_none(), "no join becomes a cap");
+    }
+
+    #[test]
+    fn a_connector_takes_the_sizes_of_its_type_and_keeps_the_end_it_is_on() {
+        let j = |key: &str| bim_library::joint::entry(key).unwrap().joint;
+        let none = bim_core::LineJoin::default();
+        let flush = j("steel.end-plate.flush");
+        let start = join(ConnectionKind::Joint(flush.with(Param::AtStart, 1.0)));
+        assert_eq!(recipe(&start.kind), Some(Recipe::Joint(flush)));
+        let thick = flush.with(Param::Thickness, 0.025);
+        for planars in [false, true] {
+            let made = retyped(&start, planars, ConnectionKind::Joint(thick), none, None).unwrap();
+            assert_eq!(made.kind, ConnectionKind::Joint(thick.with(Param::AtStart, 1.0)));
+        }
+        assert!(retyped(&start, false, ConnectionKind::Joint(j("timber.tenon.beam")), none, None).is_none(), "of another material");
+        assert!(retyped(&start, false, ConnectionKind::Butt, none, None).is_none() && retyped(&join(ConnectionKind::Butt), false, start.kind, none, None).is_none());
+        // a project gets the type from the general library once, with its link
+        let mut library = Library::starter();
+        let before = library.connection_types.len();
+        assert!(take_general(&mut library, "steel.end-plate.flush") && take_general(&mut library, "steel.end-plate.flush") && !take_general(&mut library, "no.such"));
+        assert_eq!((library.connection_types.len(), library.link_of("steel.end-plate.flush").map(|l| l.broken)), (before + 1, Some(false)));
+        // (it is not offered for a join that is no connector)
+        assert!(for_members(&library).all(|t| !is_connector(t)));
     }
 
     #[test]

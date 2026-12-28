@@ -119,6 +119,14 @@ impl Library {
         Self { materials: [material::starter(), material::common()].concat(), buildups: buildup::starter(), linear_types: profile::starter(), system_types: system::starter(), codes: nlsfb::starter(), object_types: object::starter(), connection_types: connection::starter(), service_types: service::starter(), cover_types: service::covers(), hatch_standards: standard::starter(), drawing_sets: annotate::starter(), view_templates: template::starter(), aspects: Vec::new(), detail: None, links: Vec::new() }
     }
 
+    /// The general library compiled in: what a new project starts with, and the connectors of the
+    /// catalogue as connection types ([`connection::connectors`]).
+    pub fn general() -> Self {
+        let mut library = Self::starter();
+        library.connection_types.extend(connection::connectors::types());
+        library
+    }
+
     pub fn material(&self, key: &str) -> Option<&Material> {
         self.materials.iter().find(|m| m.key == key)
     }
