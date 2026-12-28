@@ -48,6 +48,10 @@ pub enum Message {
     /// Place every model by a coordinate base, also those added later.
     ProjectBase(Base),
     Remove(usize),
+    /// The places of all models side by side in the right pane, open or closed; and that as text on
+    /// the clipboard (see [`super::placement_report`]).
+    Report(bool),
+    CopyReport,
     /// The map of a model (by its id) came, as RGBA rows, or why not.
     Map(u64, Result<Arc<Vec<u8>>, String>),
 }
@@ -342,7 +346,7 @@ impl App {
 
     /// The move and the turn that place model `i` by `base`; `scene` is the one the models were
     /// put together in as they stand now.
-    fn placed_by(&self, scene: &Model, i: usize, base: Base) -> Result<(DVec3, f64), String> {
+    pub(crate) fn placed_by(&self, scene: &Model, i: usize, base: Base) -> Result<(DVec3, f64), String> {
         let entry = self.models.get(i).ok_or_else(|| format!("no model {i}"))?;
         // where the model's internal origin lies in the scene without its move
         let first_origin: usize = self.models[..i].iter().map(|e| e.model.origins.len().max(1)).sum();
@@ -569,6 +573,17 @@ impl App {
         if action == "list" {
             return Ok(json!({ "models": list(self), "base": Base::parse(&self.models_base).unwrap_or(Base::Loaded).key() }));
         }
+        // why a model lies off: the places side by side, and what is not as in the others
+        if action == "report" {
+            use super::placement_report::{as_text, findings};
+            let (numbers, all): (Vec<usize>, Vec<_>) = self.placements().into_iter().unzip();
+            let models: Vec<_> = numbers.iter().zip(&all).enumerate().map(|(k, (i, m))| json!({
+                "index": i, "file": m.file, "unit_metres": m.unit, "world_origin": m.world.map(|p| p.to_array()), "from": m.low.to_array(), "to": m.high.to_array(),
+                "findings": findings(&all, k, Language::English),
+                "distance_by_base": m.by_base.iter().map(|(b, far)| (b.key().to_string(), json!(far))).collect::<serde_json::Map<_, _>>(),
+            })).collect();
+            return Ok(json!({ "models": models, "text": as_text(&all, Language::English) }));
+        }
         let point = |v: Option<&serde_json::Value>| -> Option<DVec3> {
             let p: Vec<f64> = v?.as_array()?.iter().filter_map(|x| x.as_f64()).collect();
             (p.len() == 3).then(|| DVec3::new(p[0], p[1], p[2]))
@@ -669,7 +684,7 @@ fn number(typed: &str) -> Option<f64> {
 }
 
 /// A coordinate as shown: millimetres kept, no trailing zeros.
-fn shown(v: f64) -> String {
+pub(crate) fn shown(v: f64) -> String {
     crate::document::short_number(v, 3)
 }
 
@@ -687,6 +702,14 @@ impl App {
                 };
             }
             return Task::none();
+        }
+        if let Message::Report(open) = message {
+            self.placement_report = open;
+            return Task::none();
+        }
+        if let Message::CopyReport = message {
+            let all: Vec<_> = self.placements().into_iter().map(|(_, lies)| lies).collect();
+            return iced::clipboard::write(super::placement_report::as_text(&all, self.collab.language));
         }
         if let Message::Remove(i) = message {
             if let Err(why) = self.remove_session_model(i) {
@@ -900,13 +923,7 @@ impl App {
         }
         // which point of the file lies at the common zero, and what the file holds to choose by
         let chosen = Base::parse(&entry.placed.base).unwrap_or(Base::Loaded);
-        let base_label = |b: Base| match b {
-            Base::Loaded => l.text("Zoals geladen", "As loaded"),
-            Base::Internal => l.text("Interne oorsprong", "Internal origin"),
-            Base::World => l.text("Wereldcoördinaten", "World coordinates"),
-            Base::Site => l.text("Site-plaatsing", "Site placement"),
-            Base::Map => l.text("Kaartconversie", "Map conversion"),
-        };
+        let base_label = |b: Base| super::placement_report::base_word(b, l);
         rows = rows.push(w::secondary(look, l.text("Coördinatenbasis", "Coordinate base")));
         rows = rows.push(row(Base::ALL.map(|b| chip(base_label(b), b == chosen, AppMessage::Origin(Message::Base(b))))).spacing(4).wrap());
         // every model by one base, also those that are still to come
@@ -928,6 +945,10 @@ impl App {
         }
         if !holds.is_empty() {
             rows = rows.push(w::note(look, &format!("{} {}", l.text("Het bestand bevat:", "The file holds:"), holds.join(" · "))));
+        }
+        // why it lies off, when it does
+        if let Some(report) = self.placement_section(look, l, self.picked_model) {
+            rows = rows.push(report);
         }
         // a new revision of the file in its place, moved and turned as this one
         rows = rows.push(

@@ -159,37 +159,6 @@ fn work<T: Send + 'static>(job: impl FnOnce() -> T + Send + 'static, done: impl 
     Task::done(done(job()))
 }
 
-/// Opens `address` (a web page, or `mailto:` for a new mail) in the program this computer has for
-/// it.
-#[cfg(not(target_arch = "wasm32"))]
-fn visit(address: &str) -> Result<(), String> {
-    use std::process::Command;
-    #[cfg(windows)]
-    let mut command = {
-        let mut command = Command::new("rundll32");
-        command.args(["url.dll,FileProtocolHandler", address]);
-        command
-    };
-    #[cfg(target_os = "macos")]
-    let mut command = {
-        let mut command = Command::new("open");
-        command.arg(address);
-        command
-    };
-    #[cfg(not(any(windows, target_os = "macos")))]
-    let mut command = {
-        let mut command = Command::new("xdg-open");
-        command.arg(address);
-        command
-    };
-    command.spawn().map(|_| ()).map_err(|e| format!("{address}: {e}"))
-}
-
-#[cfg(target_arch = "wasm32")]
-fn visit(_address: &str) -> Result<(), String> {
-    Ok(())
-}
-
 /// Keeps the file at `path` aside before an earlier version takes its place: a copy named after
 /// it and the time, in the temporary folder. Gives where.
 fn keep_aside(path: &std::path::Path) -> Result<PathBuf, String> {
@@ -631,7 +600,7 @@ pub impl App {
                 self.docs.notice = Some(Notice::Copied);
                 return iced::clipboard::write(value);
             }
-            DocsMessage::Visit(address) => self.docs.notice = visit(&address).err().map(Notice::Failed),
+            DocsMessage::Visit(address) => self.docs.notice = suite_app::app::common::visit::visit(&address).err().map(Notice::Failed),
             DocsMessage::Query(query) => {
                 self.docs.query = query;
             }

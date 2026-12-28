@@ -210,6 +210,9 @@ pub enum Event {
     /// here.
     Daily(bool),
     DailyOpen(bool),
+    /// The last summary as text on the clipboard, or as a new mail in the person's own program.
+    DailyCopy,
+    DailyMail,
     /// Whether the issues are written as BCF 3.0 (else 2.1).
     Bcf3(bool),
     /// Who the next BCF file goes to, as typed.

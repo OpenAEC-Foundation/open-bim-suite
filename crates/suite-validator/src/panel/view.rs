@@ -380,6 +380,14 @@ pub impl App {
             list = list.push(w::button(look, &title, K::Quiet, D::Compact, Some(icon), Some(go(Event::DailyOpen(!state.daily_open)))));
             if state.daily_open {
                 list = list.push(w::body(look, summary.as_str()));
+                // (the app sends nothing: the mail opens in the person's own program, to nobody yet)
+                list = list.push(
+                    row![
+                        w::button(look, l.text("Tekst kopiëren", "Copy text"), K::Quiet, D::Compact, None, Some(go(Event::DailyCopy))),
+                        w::button(look, l.text("Als mail openen", "Open as mail"), K::Quiet, D::Compact, None, Some(go(Event::DailyMail))),
+                    ]
+                    .spacing(6),
+                );
             }
         }
         // the project on a BCF server

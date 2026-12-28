@@ -185,6 +185,12 @@ fn the_shared_folder_gets_a_summary_of_the_day_when_the_project_wants_one() {
     let _ = other.collab_update(Event::DailyOpen(true));
     let look = openaec_ui::design::Look::new(Default::default(), openaec_ui::design::WorkspaceSetting::Theme, openaec_ui::design::StatusbarSetting::Theme);
     assert!(crate::app::test_ui_of(iced::Size::new(400.0, 1600.0), other.collab_body(look, Language::English)).find(text.as_str()).is_ok());
+    // as text for the clipboard and as a mail to nobody, with the summary in it
+    let _ = other.collab_update(Event::DailyCopy);
+    assert!(matches!(&other.collab.notice, Some((_, said)) if said.contains("klembord") || said.contains("clipboard")));
+    let mail = other.collab_daily_mail().unwrap();
+    assert!(mail.starts_with(&format!("mailto:?subject=Check%20summary%20{day}%20%C2%B7%20o3v-daily-summary-")) && mail.contains("ifc-wall-opening.ifc") && mail.contains("Clashes%3A%201%20open"), "{mail}");
+    let _ = other.collab_update(Event::DailyMail);
     // nobody wants it any more: a check leaves it as it was
     let _ = other.collab_update(Event::Daily(false));
     std::fs::remove_file(dir.join("summaries").join(format!("{day}.txt"))).unwrap();

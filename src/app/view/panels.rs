@@ -337,6 +337,9 @@ pub impl App {
                         .push(prop(l.text("Model verplaatst (m)", "Model moved (m)"), format!("{:.3}", entry.placed.moved)))
                         .push(prop(l.text("Model gedraaid (°)", "Model turned (°)"), format!("{:.3}", entry.placed.turned)))
                         .push(prop(l.text("Nulpunt in model (m)", "Zero point in model (m)"), format!("{:.3}", entry.placed.zero)));
+                    if let Some(report) = self.placement_section(look, l, self.picked_model) {
+                        content = content.push(report);
+                    }
                 }
                 content = content.push(rule::horizontal(1));
             }
@@ -820,6 +823,7 @@ pub(crate) fn info_label(key: &str, l: Language) -> &str {
     }
     match key {
         "IFC schema" => "IFC-schema",
+        "IFC length unit (metres)" => "IFC-lengte-eenheid (meter)",
         "IFC world origin (metres)" => "IFC-wereldnulpunt (meter)",
         "IFC space/zone elements" => "IFC-ruimten en zones",
         "IFC hidden space/zone elements" => "IFC-ruimten en zones, verborgen",
