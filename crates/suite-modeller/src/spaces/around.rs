@@ -1,9 +1,11 @@
-//! What closes a space in at its sides: how much wall there is between it and the other spaces and
-//! how much between it and what is no space (the outside air), with the openings in each. It is the
+//! What closes a space in: how much wall there is between it and the other spaces and how much
+//! between it and what is no space (the outside air), with the openings in each, and how much of
+//! its ceiling and its floor lies against the spaces over and under it and how much not. It is the
 //! start of what a calculation of the heat loss asks (see `docs/architecture/services-calculations.md`).
 
 use super::{bound, inside, Bound, Space, STRAIGHT};
 use crate::app::kinds::modeller::spaces::Around;
+use bim_core::silhouette::covered;
 use bim_core::{Model, Shape};
 use glam::DVec2;
 
@@ -13,6 +15,9 @@ const ON: f64 = 0.02;
 const PAST: f64 = 0.05;
 /// A stretch of wall is looked through at least once in this length (metres).
 const EVERY: f64 = 0.25;
+
+/// What stands this much higher or lower still belongs to one storey (metres).
+const STOREY: f64 = 1.0;
 
 /// A box in plan: its lowest and its highest corner.
 type Extent = (DVec2, DVec2);
@@ -70,7 +75,27 @@ pub(super) fn changed(model: &Model, before: &Model) -> bool {
     model.grid != before.grid || model.differing(before).into_iter().any(|(now, was)| closes(now) || closes(was))
 }
 
-/// What closes each of `spaces` in at its sides, over its height.
+/// The wall in plan.
+fn foot_of(wall: &Bound) -> Vec<DVec2> {
+    let side = (wall.b - wall.a).normalize_or_zero().perp() * wall.reach;
+    vec![wall.a - side, wall.b - side, wall.b + side, wall.a + side]
+}
+
+/// How much of `space` lies against the spaces of the storey over it (else under it), and how much
+/// against none. The walls of that storey count with its spaces: a wall that divides them makes no
+/// strip that is outside.
+fn against(space: &Space, reach: Extent, spaces: &[Space], boxes: &[Extent], walls: &[Standing], over: bool) -> [f64; 2] {
+    let beyond = |s: &Space| if over { s.z >= space.z + space.height - PAST } else { s.z + s.height <= space.z + PAST };
+    let near: Vec<&Space> = spaces.iter().zip(boxes).filter(|(s, b)| beyond(s) && touch(**b, reach) && covered(&space.outline, std::slice::from_ref(&s.outline)) > ON * ON).map(|(s, _)| s).collect();
+    let floors = near.iter().map(|s| s.z);
+    let Some(floor) = (if over { floors.reduce(f64::min) } else { floors.reduce(f64::max) }) else { return [0.0, space.area] };
+    let mut faces: Vec<Vec<DVec2>> = near.iter().filter(|s| (s.z - floor).abs() < STOREY).map(|s| s.outline.clone()).collect();
+    faces.extend(walls.iter().filter(|w| (w.foot - floor).abs() < STOREY && touch(w.extent, reach)).map(|w| foot_of(&w.wall)));
+    let inner = covered(&space.outline, &faces).min(space.area);
+    [inner, space.area - inner]
+}
+
+/// What closes each of `spaces` in at its sides, over its height, and over and under it.
 pub(super) fn around(model: &Model, spaces: &[Space]) -> Vec<Around> {
     if spaces.is_empty() {
         return Vec::new();
@@ -114,18 +139,24 @@ pub(super) fn around(model: &Model, spaces: &[Space]) -> Vec<Around> {
                 }
             }
         }
+        found.over = against(space, *reach, spaces, &boxes, &walls, true);
+        found.under = against(space, *reach, spaces, &boxes, &walls, false);
         found
     };
     spaces.iter().zip(&boxes).map(of).collect()
 }
 
-/// What is told of the sides of a space, by the names it has among the properties.
+/// What is told of what closes a space in, by the names it has among the properties.
 pub(super) fn told(around: Around) -> Vec<(&'static str, String)> {
     [
         ("Walls to outside", around.outer.wall),
         ("Openings to outside", around.outer.openings),
         ("Walls to other spaces", around.inner.wall),
         ("Openings to other spaces", around.inner.openings),
+        ("Ceiling to outside", around.over[1]),
+        ("Ceiling to other spaces", around.over[0]),
+        ("Floor to the ground or outside", around.under[1]),
+        ("Floor to other spaces", around.under[0]),
     ]
     .into_iter()
     .filter(|(_, area)| *area > 0.005)

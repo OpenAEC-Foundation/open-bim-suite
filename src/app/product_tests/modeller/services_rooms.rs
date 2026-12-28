@@ -233,3 +233,37 @@ fn a_space_boundary_makes_two_rooms_of_one_and_is_no_wall() {
     let _ = app.update(Message::Undo);
     assert_eq!(app.spaces().len(), 1);
 }
+
+#[test]
+fn a_room_says_how_much_of_its_ceiling_and_floor_lies_against_other_rooms() {
+    use bim_core::{element::PlanarForm, PlanarDef};
+    use glam::DVec2;
+    let mut app = room();
+    let said = |app: &App, key: &str| {
+        let mut all: Vec<String> = app.model.as_ref().unwrap().layers.iter().flat_map(|l| &l.props).filter_map(|(_, p)| serde_json::from_str::<serde_json::Value>(p).ok()?[key].as_str().map(str::to_string)).collect();
+        all.sort();
+        all
+    };
+    let area = format!("{:.2} m²", 5.8 * 3.8);
+    assert_eq!((said(&app, "Ceiling to outside"), said(&app, "Floor to the ground or outside")), (vec![area.clone()], vec![area.clone()]));
+    assert!(said(&app, "Ceiling to other spaces").is_empty() && said(&app, "Floor to other spaces").is_empty());
+    // two rooms over the left 4 m of it, on a level of their own, with a wall of 0.2 m between them
+    let wall = |a: (f64, f64), b: (f64, f64)| {
+        Shape::Planar(PlanarDef { form: PlanarForm::Wall { start: DVec2::new(a.0, a.1), end: DVec2::new(b.0, b.1), base: 3.0, height: 2.8 }, thickness: 0.2, openings: Vec::new(), build_up: None })
+    };
+    let first = app.document.add_level("First", 3.0).unwrap();
+    let first = app.document.levels()[first].path.clone();
+    for (a, b) in [((0.0, 0.0), (4.0, 0.0)), ((4.0, 0.0), (4.0, 4.0)), ((4.0, 4.0), (0.0, 4.0)), ((0.0, 4.0), (0.0, 0.0)), ((2.0, 0.0), (2.0, 4.0))] {
+        app.add_element("Wall", Some(first.clone()), wall(a, b)).unwrap();
+    }
+    app.show_modelled();
+    assert_eq!(app.spaces().len(), 3);
+    // the wall between them is no strip that lies outside, nor is what stands at the edge
+    let (under, over) = (format!("{:.2} m²", 4.0 * 3.8), format!("{:.2} m²", 1.8 * 3.8));
+    assert_eq!(said(&app, "Ceiling to other spaces"), [under]);
+    assert_eq!(said(&app, "Floor to other spaces"), [over.clone(), over.clone()]);
+    let mut outside = vec![over.clone(), over, format!("{:.2} m²", (5.8 - 4.0) * 3.8)];
+    outside.sort();
+    assert_eq!(said(&app, "Ceiling to outside"), outside);
+    assert_eq!(said(&app, "Floor to the ground or outside"), [area]);
+}

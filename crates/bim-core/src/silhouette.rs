@@ -35,6 +35,31 @@ pub fn shared(a: &[Vec<[f64; 2]>], b: &[Vec<[f64; 2]>]) -> Vec<Vec<Vec<[f64; 2]>
     vec![a.to_vec()].overlay(&vec![b.to_vec()], OverlayRule::Intersect, FillRule::EvenOdd)
 }
 
+/// How much of the face within `outline` the faces within `over` cover together, where they lie
+/// over each other counted once.
+pub fn covered(outline: &[DVec2], over: &[Vec<DVec2>]) -> f64 {
+    // (all the same way round, so that one never takes away what another covers)
+    let turned = |ring: &[DVec2]| -> Vec<[f64; 2]> {
+        let mut ring: Vec<[f64; 2]> = ring.iter().map(|p| p.to_array()).collect();
+        if signed(&ring) < 0.0 {
+            ring.reverse();
+        }
+        ring
+    };
+    if over.is_empty() {
+        return 0.0;
+    }
+    let all: Vec<Vec<[f64; 2]>> = over.iter().map(|ring| turned(ring)).collect();
+    let shapes: Vec<Vec<Vec<[f64; 2]>>> = vec![turned(outline)].overlay(&all, OverlayRule::Intersect, FillRule::NonZero);
+    shapes.iter().flatten().map(|ring| signed(ring)).sum::<f64>().abs()
+}
+
+/// The area within `ring`, below zero where it runs clockwise.
+fn signed(ring: &[[f64; 2]]) -> f64 {
+    let at = |i: usize| DVec2::from_array(ring[i % ring.len()]);
+    (0..ring.len()).map(|i| at(i).perp_dot(at(i + 1))).sum::<f64>() / 2.0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -58,6 +83,18 @@ mod tests {
         let both = shared(&ring, &[square(2.0, 6.0)]);
         assert!((size(&both) - 3.0).abs() < 1e-6, "{both:?}");
         assert!(shared(&ring, &[square(1.5, 2.5)]).is_empty() && shared(&ring, &[]).is_empty());
+    }
+
+    #[test]
+    fn a_face_is_covered_by_others_once_where_they_overlap() {
+        let square = |lo: f64, hi: f64| [[lo, 0.0], [hi, 0.0], [hi, 2.0], [lo, 2.0]].map(DVec2::from_array).to_vec();
+        let floor = square(0.0, 5.0);
+        assert_eq!(covered(&floor, &[]), 0.0);
+        // from 1 to 3 and from 2 to 4, the second the other way round, and one past its end
+        let mut second = square(2.0, 4.0);
+        second.reverse();
+        assert!((covered(&floor, &[square(1.0, 3.0), second.clone()]) - 6.0).abs() < 1e-6);
+        assert!((covered(&floor, &[square(1.0, 3.0), second, square(4.5, 9.0)]) - 7.0).abs() < 1e-6);
     }
 
     #[test]

@@ -81,11 +81,15 @@ pub struct Sides {
     pub openings: f64,
 }
 
-/// The sides of a space: to the other spaces, and to what is none.
+/// What closes a space in: to the other spaces, and to what is none.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Around {
     pub inner: Sides,
     pub outer: Sides,
+    /// Of its ceiling and of its floor (square metres): to the spaces over and under it, and to
+    /// what is none.
+    pub over: [f64; 2],
+    pub under: [f64; 2],
 }
 
 /// The regions the walls of a level close in: the level (none for the walls on no level), the
