@@ -3,12 +3,12 @@
 //! component, so its source and its licence are still known.
 
 use super::marks::DrawKind;
-use crate::app::kinds::library::lang;
+use crate::app::kinds::library::explorer_tab::lang;
 use crate::app::{App, Message, Palette};
 use bim_library::component::{self, Drawing, Item};
 use iced::widget::canvas::{self, Frame, Path, Stroke};
 use iced::widget::{column, Column};
-use iced::{mouse, Color, Element, Fill, Point, Rectangle, Size};
+use iced::{mouse, Color, Fill, Point, Rectangle, Size};
 use openaec_ui::design::widgets as w;
 use openaec_ui::Language;
 
@@ -41,7 +41,7 @@ impl App {
     }
 
     /// The rows of the right pane while component `id` is placed: how it looks, and the others.
-    pub(crate) fn component_rows<'a>(&'a self, mut rows: Column<'a, Message>, id: &'static str, p: Palette, l: Language) -> Column<'a, Message> {
+    pub(crate) fn component_rows(&self, mut rows: Column<'static, Message>, id: &'static str, p: Palette, l: Language) -> Column<'static, Message> {
         if let (Some(c), Some(drawing)) = (component::item(id), component::drawing(id)) {
             let [wide, high] = c.component.size;
             rows = rows.push(canvas::Canvas::new(ComponentLook::of(drawing, p.text)).width(Fill).height(120));
@@ -52,7 +52,7 @@ impl App {
         let all = found(&self.component_find, l);
         rows = rows.push(w::note(p.look, &match all.len() {
             0 => l.text("Geen component met deze woorden", "No component with these words").to_string(),
-            n if n > SHOWN => format!("{SHOWN} / {}", crate::app::widgets::format_count(n as u64)),
+            n if n > SHOWN => format!("{SHOWN} / {}", crate::app::widgets::format_count(n)),
             n => n.to_string(),
         }));
         for c in all.into_iter().take(SHOWN) {
