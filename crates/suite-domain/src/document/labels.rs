@@ -96,7 +96,7 @@ pub struct LabelType {
     pub size: f64,
     /// The text type its letters are of, by name: its height and its typeface are that one's.
     pub text_type: Option<String>,
-    /// The typeface of its letters, from its text type; the app's own without one.
+    /// The typeface of its letters: its text type's, else its own.
     pub face: crate::typeface::Face,
     pub frame: Frame,
     pub leader: bool,
@@ -143,6 +143,9 @@ impl LabelType {
         if let Some(name) = &self.text_type {
             v["textType"] = json!(name);
         }
+        if let Some(font) = self.face.to_json() {
+            v["font"] = font;
+        }
         v
     }
 
@@ -158,7 +161,7 @@ impl LabelType {
             suffix: text("suffix"),
             size: v.get("size").and_then(Value::as_f64).filter(|s| s.is_finite() && *s > 0.0).unwrap_or(NOTE_HEIGHT),
             text_type: v.get("textType").and_then(Value::as_str).map(str::to_string),
-            face: Default::default(),
+            face: crate::typeface::Face::from_json(v.get("font")),
             frame: v.get("shape").and_then(|s| serde_json::from_value(s.clone()).ok()).unwrap_or(if flag("frame") { Frame::Rectangle } else { Frame::None }),
             leader: flag("leader"),
             place: v.get("place").and_then(|s| serde_json::from_value(s.clone()).ok()).unwrap_or(if flag("along") { Place::Along } else { Place::Above }),

@@ -714,9 +714,11 @@ impl Document {
         true
     }
 
+    /// The height (metres on paper) of a text added to view `path`: the view's own, else that of
+    /// the standard text type.
     pub fn view_note_height(&self, path: &str) -> f64 {
         self.view_presentation(path)["drawingStyle"]["text_mm"].as_f64()
-            .filter(|n| (0.5..=50.0).contains(n)).map_or(NOTE_HEIGHT, |n| n / 1000.0)
+            .filter(|n| (0.5..=50.0).contains(n)).map_or(self.text_types()[0].size, |n| n / 1000.0)
     }
 
     pub fn view_is_schedule(&self, path: &str) -> bool {
