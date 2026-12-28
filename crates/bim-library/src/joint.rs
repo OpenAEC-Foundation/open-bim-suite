@@ -623,7 +623,7 @@ mod tests {
     fn the_catalogue_has_connectors_of_steel_of_timber_and_of_precast_concrete() {
         let all = read(CATALOGUE).unwrap();
         let of = |m: Material| all.iter().filter(|e| e.joint.of == m).count();
-        assert_eq!((of(Material::Steel), of(Material::Timber), of(Material::Precast)), (110, 20, 30));
+        assert_eq!((of(Material::Steel), of(Material::Timber), of(Material::Precast)), (110, 22, 30));
         assert_eq!(all.iter().map(|e| &e.key).collect::<HashSet<_>>().len(), all.len(), "a key once");
         assert_eq!(all.iter().map(|e| &e.nl).collect::<HashSet<_>>().len(), all.len(), "a Dutch name once");
         assert_eq!(all.iter().map(|e| &e.en).collect::<HashSet<_>>().len(), all.len(), "an English name once");
