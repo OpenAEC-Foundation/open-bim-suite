@@ -132,11 +132,11 @@ image = "0.25"
 # Loads the Vertex BD / BTL reader (vertex.dll, shipped in vendor/vertex) at run time (ISC)
 libloading = "0.8"
 # Private standalone Revit library; compiled into the normal desktop application.
-rvt-read = { git = "https://github.com/OpenAEC-Foundation/revit-dll", rev = "d055526424d6c1d8fcff9c3a72613879eaa5df1f" }
-rvt-export = { git = "https://github.com/OpenAEC-Foundation/revit-dll", rev = "d055526424d6c1d8fcff9c3a72613879eaa5df1f", default-features = false }
-rvt-model = { git = "https://github.com/OpenAEC-Foundation/revit-dll", rev = "d055526424d6c1d8fcff9c3a72613879eaa5df1f" }
+rvt-read = { git = "https://github.com/OpenAEC-Foundation/revit-dll", rev = "bbe9d479b7ff34cc062a1d21fee255b3c0baf1b6" }
+rvt-export = { git = "https://github.com/OpenAEC-Foundation/revit-dll", rev = "bbe9d479b7ff34cc062a1d21fee255b3c0baf1b6", default-features = false }
+rvt-model = { git = "https://github.com/OpenAEC-Foundation/revit-dll", rev = "bbe9d479b7ff34cc062a1d21fee255b3c0baf1b6" }
 # The saved graphics of a tag type are read with the library's own graph decoder.
-rvt-core = { git = "https://github.com/OpenAEC-Foundation/revit-dll", rev = "d055526424d6c1d8fcff9c3a72613879eaa5df1f" }
+rvt-core = { git = "https://github.com/OpenAEC-Foundation/revit-dll", rev = "bbe9d479b7ff34cc062a1d21fee255b3c0baf1b6" }
 # The BIM Validator: issues (BCF) and information checks (IDS, model checks, ILS), in this workspace
 bim-bcf = { path = "../bim-bcf" }
 iced = { version = "0.14", default-features = false, features = ["thread-pool"] }

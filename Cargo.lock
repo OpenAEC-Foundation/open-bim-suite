@@ -5959,7 +5959,7 @@ dependencies = [
 [[package]]
 name = "rvt-core"
 version = "0.1.0"
-source = "git+https://github.com/OpenAEC-Foundation/revit-dll?rev=d055526424d6c1d8fcff9c3a72613879eaa5df1f#d055526424d6c1d8fcff9c3a72613879eaa5df1f"
+source = "git+https://github.com/OpenAEC-Foundation/revit-dll?rev=bbe9d479b7ff34cc062a1d21fee255b3c0baf1b6#bbe9d479b7ff34cc062a1d21fee255b3c0baf1b6"
 dependencies = [
  "flate2",
 ]
@@ -5967,7 +5967,7 @@ dependencies = [
 [[package]]
 name = "rvt-export"
 version = "0.1.0"
-source = "git+https://github.com/OpenAEC-Foundation/revit-dll?rev=d055526424d6c1d8fcff9c3a72613879eaa5df1f#d055526424d6c1d8fcff9c3a72613879eaa5df1f"
+source = "git+https://github.com/OpenAEC-Foundation/revit-dll?rev=bbe9d479b7ff34cc062a1d21fee255b3c0baf1b6#bbe9d479b7ff34cc062a1d21fee255b3c0baf1b6"
 dependencies = [
  "delaunator",
  "earcutr",
@@ -5980,7 +5980,7 @@ dependencies = [
 [[package]]
 name = "rvt-model"
 version = "0.1.0"
-source = "git+https://github.com/OpenAEC-Foundation/revit-dll?rev=d055526424d6c1d8fcff9c3a72613879eaa5df1f#d055526424d6c1d8fcff9c3a72613879eaa5df1f"
+source = "git+https://github.com/OpenAEC-Foundation/revit-dll?rev=bbe9d479b7ff34cc062a1d21fee255b3c0baf1b6#bbe9d479b7ff34cc062a1d21fee255b3c0baf1b6"
 dependencies = [
  "serde",
 ]
@@ -5988,7 +5988,7 @@ dependencies = [
 [[package]]
 name = "rvt-read"
 version = "0.1.0"
-source = "git+https://github.com/OpenAEC-Foundation/revit-dll?rev=d055526424d6c1d8fcff9c3a72613879eaa5df1f#d055526424d6c1d8fcff9c3a72613879eaa5df1f"
+source = "git+https://github.com/OpenAEC-Foundation/revit-dll?rev=bbe9d479b7ff34cc062a1d21fee255b3c0baf1b6#bbe9d479b7ff34cc062a1d21fee255b3c0baf1b6"
 dependencies = [
  "flate2",
  "rvt-core",
