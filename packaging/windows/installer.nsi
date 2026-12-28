@@ -1,5 +1,5 @@
 ; Per-user installer of Open BIM Suite; no administrator rights needed.
-; makensis /DNUMBER=2026.44.0 /DSOURCE=<folder with open-3d-viewer.exe and open-3d-viewer-mcp.exe> [/DSIGN=<windows-sign.ps1>] [/DPRODUCT=viewer|modeller|validator|platform] installer.nsi
+; makensis /DNUMBER=2026.44.0 /DSOURCE=<folder with open-3d-viewer.exe and open-3d-viewer-mcp.exe> [/DSIGN=<windows-sign.ps1>] [/DPRODUCT=viewer|modeller|validator|collaborator|platform] installer.nsi
 ;
 ; With PRODUCT it is the installer of one product: the same program, installed in a folder of its
 ; own beside the suite, whose shortcut starts it on that product. The suite and the platform also
@@ -24,14 +24,21 @@ Unicode true
     !define TITLE "Open BIM Modeller"
   !else if "${PRODUCT}" == "validator"
     !define TITLE "Open BIM Validator"
+  !else if "${PRODUCT}" == "collaborator"
+    !define TITLE "Open BIM Collaborator"
+    ; its key: `collaborator` was the Validator's earlier name and still opens that
+    !define KEY "collaborate"
   !else if "${PRODUCT}" == "platform"
     !define TITLE "Open BIM Platform"
     !define PAGE
   !else
-    !error "PRODUCT is viewer, modeller, validator or platform, or left out"
+    !error "PRODUCT is viewer, modeller, validator, collaborator or platform, or left out"
+  !endif
+  !ifndef KEY
+    !define KEY "${PRODUCT}"
   !endif
   !define FOLDER "${TITLE}"
-  !define ARGS "--product ${PRODUCT}"
+  !define ARGS "--product ${KEY}"
   !define SETUP "open-bim-${PRODUCT}_${NUMBER}_x64-setup.exe"
 !else
   !define TITLE "Open BIM Suite"

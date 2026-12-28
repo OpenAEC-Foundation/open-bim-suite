@@ -380,7 +380,7 @@ jobs:
           $sign = @(if ($env:AZURE_CLIENT_SECRET) { "/DSIGN=$env:GITHUB_WORKSPACE\scripts\windows-sign.ps1" })
           # the suite, and one product at a time: the same program in a folder of its own, started
           # on that product
-          foreach ($name in @("", "viewer", "modeller", "validator", "platform")) {
+          foreach ($name in @("", "viewer", "modeller", "validator", "collaborator", "platform")) {
             $product = @(if ($name) { "/DPRODUCT=$name" })
             & $nsis @nsisArgs @product @sign installer.nsi
             if ($LASTEXITCODE -ne 0 -and $sign) {
@@ -431,7 +431,7 @@ jobs:
             "installed uninstall.exe" = "$installed\uninstall.exe"
           }
           if (-not (Test-Path "$installed\platform\index.html")) { throw "the page of the BIM platform was not installed" }
-          foreach ($name in @("viewer", "modeller", "validator", "platform")) {
+          foreach ($name in @("viewer", "modeller", "validator", "collaborator", "platform")) {
             $one = "installer\open-bim-$($name)_$($env:NUMBER)_x64-setup.exe"
             $files[(Split-Path $one -Leaf)] = $one
           }
@@ -685,7 +685,8 @@ jobs:
           | Windows 10/11 x64, opent als Modeller | \`open-bim-modeller_${NUMBER}_x64-setup.exe\` |
           | Windows 10/11 x64, opent als viewer | \`open-bim-viewer_${NUMBER}_x64-setup.exe\` |
           | Windows 10/11 x64, opent als BIM-platform (alfa) | \`open-bim-platform_${NUMBER}_x64-setup.exe\`, of in de browser: \`open-bim-platform_${NUMBER}_windows-x64.zip\` (Linux: \`_linux-x64.tar.gz\`, \`_linux-arm64.tar.gz\`) ([uitleg](https://github.com/OpenAEC-Foundation/open-bim-suite/blob/main/docs/platform.md)) |
-          | Windows 10/11 x64, alleen de BIM Validator | \`open-bim-validator_${NUMBER}_x64-setup.exe\`: hetzelfde programma, dat opent als BIM Validator (eerder de Collaborator) |
+          | Windows 10/11 x64, opent als BIM Validator | \`open-bim-validator_${NUMBER}_x64-setup.exe\` |
+          | Windows 10/11 x64, opent als BIM Collaborator (issues en werkpakketten) | \`open-bim-collaborator_${NUMBER}_x64-setup.exe\` |
           | macOS 11+ (Apple silicon en Intel) | \`open-3d-viewer_${NUMBER}_macos-universal.dmg\` |
           | Ubuntu, Linux Mint | \`open-3d-viewer_${NUMBER}_amd64.deb\` (ARM: \`_arm64.deb\`) |
           | Fedora | \`open-3d-viewer_${NUMBER}_x86_64.rpm\` (ARM: \`_aarch64.rpm\`) |

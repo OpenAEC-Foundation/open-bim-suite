@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 880" font-family="Inter, Segoe UI, sans-serif" role="img" aria-label="Van code op main naar een release en waar die terechtkomt">
+<defs><marker id="p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#36363E"/></marker>
+<style>.d{fill:#fff;stroke:#36363E;stroke-width:1.4}.n{fill:#FFFBEB;stroke:#D97706;stroke-width:2.4}.g{fill:#FAFAF9;stroke:#D4D4D8}.t{fill:#52525B;font-size:14px}.k{fill:#27272A;font-size:15.5px;font-weight:600}.h{fill:#27272A;font-size:18px;font-weight:700}.b{fill:#B45309;font-size:14px;font-weight:600}.l{stroke:#36363E;stroke-width:1.5;fill:none;marker-end:url(#p)}</style></defs>
+<rect width="1200" height="880" fill="#fff"/>
+<text x="24" y="40" class="h" text-anchor="start">Open BIM Suite: hoe een release ontstaat</text>
+<text x="24" y="64" class="t" text-anchor="start">Eén versienummer (jaar.week.volgnummer) voor alles tegelijk. De viewer of de Collaborator apart vrijgeven kan niet: het is één programma.</text>
+<rect x="24" y="90" width="208" height="88" rx="8" class="d"/>
+<text x="38" y="115" class="k" text-anchor="start">Code op main</text>
+<text x="38" y="137" class="t" text-anchor="start">alle wijzigingen</text>
+<text x="38" y="157" class="t" text-anchor="start">samengevoegd</text>
+<path d="M232 134H257" class="l"/>
+<rect x="260" y="90" width="208" height="88" rx="8" class="d"/>
+<text x="274" y="115" class="k" text-anchor="start">Tag v2026.53.1</text>
+<text x="274" y="137" class="t" text-anchor="start">de startknop;</text>
+<text x="274" y="157" class="t" text-anchor="start">pas na een akkoord</text>
+<path d="M468 134H493" class="l"/>
+<rect x="496" y="90" width="208" height="88" rx="8" class="d"/>
+<text x="510" y="115" class="k" text-anchor="start">Tests en controle</text>
+<text x="510" y="137" class="t" text-anchor="start">faalt er één, dan</text>
+<text x="510" y="157" class="t" text-anchor="start">komt er geen release</text>
+<path d="M704 134H729" class="l"/>
+<rect x="732" y="90" width="208" height="88" rx="8" class="d"/>
+<text x="746" y="115" class="k" text-anchor="start">Bouwen en tekenen</text>
+<text x="746" y="137" class="t" text-anchor="start">Windows, macOS,</text>
+<text x="746" y="157" class="t" text-anchor="start">Linux x64 en ARM</text>
+<path d="M940 134H965" class="l"/>
+<rect x="968" y="90" width="208" height="88" rx="8" class="d"/>
+<text x="982" y="115" class="k" text-anchor="start">Publiceren</text>
+<text x="982" y="137" class="t" text-anchor="start">GitHub-release van</text>
+<text x="982" y="157" class="t" text-anchor="start">open-bim-suite</text>
+<path d="M1072 178V206" class="l"/>
+<rect x="24" y="208" width="1152" height="470" rx="10" class="g"/>
+<text x="44" y="238" class="h" text-anchor="start">  Wat er in één release zit</text>
+<text x="1156" y="238" class="t" text-anchor="end">oranje rand: nieuw in 2026.53.1</text>
+<text x="44" y="274" class="b" text-anchor="start">Windows: zes installatiebestanden, hetzelfde programma, elk met een eigen startproduct</text>
+<rect x="44" y="288" width="177" height="88" rx="8" class="d"/>
+<text x="58" y="313" class="k" text-anchor="start">Open BIM Suite</text>
+<text x="58" y="335" class="t" text-anchor="start">open-3d-viewer_…</text>
+<text x="58" y="355" class="t" text-anchor="start">opent waar je was</text>
+<rect x="231" y="288" width="177" height="88" rx="8" class="d"/>
+<text x="245" y="313" class="k" text-anchor="start">Viewer</text>
+<text x="245" y="335" class="t" text-anchor="start">open-bim-viewer_…</text>
+<text x="245" y="355" class="t" text-anchor="start">opent als Viewer</text>
+<rect x="418" y="288" width="177" height="88" rx="8" class="d"/>
+<text x="432" y="313" class="k" text-anchor="start">Modeller</text>
+<text x="432" y="335" class="t" text-anchor="start">open-bim-modeller_…</text>
+<text x="432" y="355" class="t" text-anchor="start">opent als Modeller</text>
+<rect x="605" y="288" width="177" height="88" rx="8" class="d"/>
+<text x="619" y="313" class="k" text-anchor="start">Validator</text>
+<text x="619" y="335" class="t" text-anchor="start">open-bim-validator_…</text>
+<text x="619" y="355" class="t" text-anchor="start">opent als Validator</text>
+<rect x="792" y="288" width="177" height="88" rx="8" class="n"/>
+<text x="806" y="313" class="k" text-anchor="start">Collaborator</text>
+<text x="806" y="335" class="t" text-anchor="start">open-bim-collabora…</text>
+<text x="806" y="355" class="t" text-anchor="start">opent bij de issues</text>
+<rect x="979" y="288" width="177" height="88" rx="8" class="d"/>
+<text x="993" y="313" class="k" text-anchor="start">BIM-platform</text>
+<text x="993" y="335" class="t" text-anchor="start">open-bim-platform_…</text>
+<text x="993" y="355" class="t" text-anchor="start">opent als platform</text>
+<text x="44" y="412" class="b" text-anchor="start">macOS en Linux: de hele suite</text>
+<text x="612" y="412" class="b" text-anchor="start">Zonder venster</text>
+<rect x="44" y="426" width="265" height="88" rx="8" class="d"/>
+<text x="58" y="451" class="k" text-anchor="start">macOS</text>
+<text x="58" y="473" class="t" text-anchor="start">één .dmg voor Apple</text>
+<text x="58" y="493" class="t" text-anchor="start">silicon en Intel</text>
+<rect x="323" y="426" width="265" height="88" rx="8" class="d"/>
+<text x="337" y="451" class="k" text-anchor="start">Linux</text>
+<text x="337" y="473" class="t" text-anchor="start">deb, rpm, AppImage, tar.gz</text>
+<text x="337" y="493" class="t" text-anchor="start">voor x64 en ARM</text>
+<rect x="612" y="426" width="265" height="88" rx="8" class="d"/>
+<text x="626" y="451" class="k" text-anchor="start">open-bim-headless</text>
+<text x="626" y="473" class="t" text-anchor="start">API en opdrachtregel, ook</text>
+<text x="626" y="493" class="t" text-anchor="start">als container-image</text>
+<rect x="891" y="426" width="265" height="88" rx="8" class="d"/>
+<text x="905" y="451" class="k" text-anchor="start">open-bim-platform</text>
+<text x="905" y="473" class="t" text-anchor="start">server met pagina, voor</text>
+<text x="905" y="493" class="t" text-anchor="start">Windows en Linux</text>
+<text x="44" y="550" class="b" text-anchor="start">Hoort erbij</text>
+<rect x="44" y="564" width="1112" height="92" rx="8" class="d"/>
+<text x="58" y="589" class="k" text-anchor="start">Zekerheid</text>
+<text x="58" y="611" class="t" text-anchor="start">Handtekening per bestand, controlesommen (SHA256SUMS) en een bewijs van GitHub waar het gebouwd is.</text>
+<text x="58" y="631" class="t" text-anchor="start">Ontbreekt een handtekening, dan komt de release als proefversie uit en staat dat erbij.</text>
+<path d="M312 678V704" class="l"/>
+<rect x="24" y="706" width="564" height="152" rx="10" class="g"/><rect x="612" y="706" width="564" height="152" rx="10" class="g"/>
+<text x="44" y="736" class="h" text-anchor="start">Volgt op de release</text>
+<text x="44" y="764" class="t" text-anchor="start">Open 3D Viewer Studio: kopie in een eigen repo voor downloads.</text>
+<text x="44" y="786" class="t" text-anchor="start">   Zonder de sleutel voor die repo gaat dat met de hand.</text>
+<text x="44" y="808" class="t" text-anchor="start">Snap-winkel: kijkt elke zes uur naar de nieuwste release.</text>
+<text x="44" y="830" class="t" text-anchor="start">SuperCloud: maakt een eigen image uit de release.</text>
+<text x="632" y="736" class="h" text-anchor="start">Los van de release</text>
+<text x="632" y="764" class="t" text-anchor="start">De website met de viewer: vernieuwt bij elke wijziging op main.</text>
+<text x="632" y="786" class="t" text-anchor="start">Android-app: een schil om die website.</text>
+<text x="632" y="808" class="t" text-anchor="start">Tegel in de SuperCloud-werkplek: gebouwd vanuit de code.</text>
+</svg>
