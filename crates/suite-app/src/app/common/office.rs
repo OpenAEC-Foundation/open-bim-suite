@@ -42,7 +42,7 @@ impl App {
     }
 
     /// The house styles to choose from: the suite's, each as it is kept on this machine when it
-    /// is, the others kept, and the project's own when it is none of those. One that carries no
+    /// is, the others kept, the one chosen for every OpenAEC tool, and the project's own when it is none of those. One that carries no
     /// drawing standard has the suite's.
     pub fn offered_styles(&self) -> Vec<HouseStyle> {
         let mut styles = HouseStyle::offered();
@@ -51,6 +51,9 @@ impl App {
                 Some(style) => *style = kept.clone(),
                 None => styles.push(kept.clone()),
             }
+        }
+        if let Some((_, shared)) = self.shared_house.style.as_ref().filter(|(_, shared)| !styles.iter().any(|s| s.key == shared.key)) {
+            styles.push(shared.clone());
         }
         if !styles.iter().any(|s| s.key == self.house.key) {
             styles.push(HouseStyle { frame: None, ..self.whole_house() });

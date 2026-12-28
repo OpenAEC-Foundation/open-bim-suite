@@ -477,6 +477,8 @@ pub struct App {
     pub house_view: crate::app::kinds::library::house::HouseView,
     /// The house styles kept on this machine, to choose in any project.
     pub house_styles: Vec<bim_library::house::HouseStyle>,
+    /// The house style chosen for every OpenAEC tool on this computer.
+    pub shared_house: crate::app::common::shared_house::SharedHouse,
     /// The linear type edited on the Library page, the role whose types show and what of the
     /// steel table shows.
     pub profile_view: crate::app::kinds::library::profiles::ProfileView,
@@ -823,6 +825,7 @@ impl Default for App {
             house: bim_library::house::HouseStyle::starter(),
             house_view: crate::app::kinds::library::house::HouseView::default(),
             house_styles: crate::app::kinds::library::house::kept_styles(),
+            shared_house: crate::app::common::shared_house::SharedHouse::new(),
             profile_view: crate::app::kinds::library::profiles::ProfileView::default(),
             system_view: crate::app::kinds::library::systems::SystemView::default(),
             follow_refused: Vec::new(),
@@ -871,8 +874,9 @@ impl Default for App {
             structural: Default::default(),
             modeller: Default::default(),
         };
-        // the house style kept last on this machine, with its pens and its hatches
-        app.take_house(crate::app::kinds::library::house::first_style(app.house_styles.clone()));
+        // the house style of this machine, with its pens and its hatches
+        app.shared_house.look(&app.house_styles);
+        app.take_house(app.first_house());
         app
     }
 }
