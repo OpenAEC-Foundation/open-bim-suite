@@ -553,6 +553,53 @@ impl canvas::Program<Message> for ViewMarks {
                 frame.stroke(&Path::circle(c, 4.0), Stroke::default().with_color(p.accent).with_width(1.5));
             }
         }
+        // what lies under the cursor: the whole of it, its cut faces and the lines of its symbol
+        // in the colour of what a click would select
+        if let Some(under) = self.hovered {
+            let blue = Color::from_rgb8(0x2F, 0x80, 0xED);
+            let ring = |path: &mut canvas::path::Builder, on: &[Point]| {
+                path.move_to(on[0]);
+                for q in &on[1..] {
+                    path.line_to(*q);
+                }
+                path.close();
+            };
+            let shape = Path::new(|path| {
+                for points in self.hover_outlines.iter().flat_map(|(_, loops)| loops) {
+                    let points = match self.crop {
+                        Some((lo, hi)) => crate::app::sheets::clip_outline(points, lo, hi),
+                        None => points.clone(),
+                    };
+                    let on: Vec<Point> = points.iter().filter_map(|q| self.px(&screen, *q)).collect();
+                    if on.len() >= 3 && on.len() == points.len() {
+                        ring(path, &on);
+                    }
+                }
+                for fill in self.cut.iter().flat_map(|cut| cut.fills.iter()).filter(|f| f.element == Some(under) && self.hover_outlines.is_empty()) {
+                    for points in &fill.loops {
+                        let on: Vec<Point> = points.iter().filter_map(|q| self.px(&screen, q.map(f64::from))).collect();
+                        if on.len() >= 3 && on.len() == points.len() {
+                            ring(path, &on);
+                        }
+                    }
+                }
+            });
+            frame.fill(&shape, canvas::Fill { style: canvas::Style::Solid(Color { a: 0.22, ..blue }), rule: canvas::fill::Rule::EvenOdd });
+            frame.stroke(&shape, Stroke::default().with_color(blue).with_width(1.5));
+            for hit in self.symbol_hits.iter().filter(|hit| hit.element == under) {
+                if let Some(lines) = self.lines.get(self.own_lines + hit.lines.start..self.own_lines + hit.lines.end) {
+                    let symbol = Path::new(|path| {
+                        for line in lines {
+                            if let (Some(a), Some(b)) = (self.px(&screen, line[0]), self.px(&screen, line[1])) {
+                                path.move_to(a);
+                                path.line_to(b);
+                            }
+                        }
+                    });
+                    frame.stroke(&symbol, Stroke::default().with_color(blue).with_width(2.0));
+                }
+            }
+        }
         // what is selected: the whole of it filled and outlined, whether the view cuts it or not
         for (_, loops) in self.outlines.iter() {
             let whole = Path::new(|path| {

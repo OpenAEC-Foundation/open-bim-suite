@@ -67,6 +67,8 @@ impl Hasher for KeyHasher {
 pub const UNIT_HIDDEN: u8 = 1;
 /// Drawn in the selection colour.
 pub const UNIT_SELECTED: u8 = 2;
+/// Under the cursor: drawn in the colour of what a click would take.
+pub const UNIT_HOVERED: u8 = 4;
 /// Units the texture can hold: 1024 per row and, with WebGL2, at most 2048 rows. Units beyond
 /// keep no offset and no flags.
 pub const MAX_UNITS: usize = 2048 * 1024;
