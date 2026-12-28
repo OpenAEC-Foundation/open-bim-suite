@@ -124,6 +124,18 @@ pub(super) impl App {
                 self.collab_daily(true, self.collab.clash_ran.is_some());
             }
             Event::DailyOpen(open) => self.collab.daily_open = open,
+            Event::DailyCopy => {
+                let Some((_, text)) = self.collab.daily_last.clone() else { return Task::none() };
+                self.collab_note(Tone::Info, l.text("De samenvatting staat op het klembord.", "The summary is on the clipboard."));
+                return iced::clipboard::write(text);
+            }
+            Event::DailyMail => {
+                if let Some(address) = self.collab_daily_mail() {
+                    if let Err(e) = suite_app::app::common::visit::visit(&address) {
+                        self.collab_note(Tone::Error, format!("{}: {e}", l.text("Er opent geen mailprogramma", "No mail program opens")));
+                    }
+                }
+            }
             other => debug_assert!(false, "{other:?} is of another group"),
         }
         Task::none()

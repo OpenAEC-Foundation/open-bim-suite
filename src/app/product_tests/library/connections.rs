@@ -25,7 +25,7 @@ fn the_library_shows_its_connections_by_family_and_the_pane_the_picked_one() {
     let p = app.theme.palette();
     let l = Language::English;
     let per: Vec<usize> = Family::ALL.iter().map(|family| app.connection_tiles(p, l, &app.library, *family).len()).collect();
-    assert_eq!(per, [26, 2, 5, 1, 5, 4, 6, 13]);
+    assert_eq!(per, [26, 4, 5, 1, 5, 4, 6, 16]);
     app.connection_update(ConnectionMessage::Pick("steel.fin-plate.m20-3".into()));
     // of another library: its sizes, and the way to take it
     let other = Library::starter();
@@ -335,10 +335,31 @@ fn a_join_of_two_walls_takes_its_finish_from_a_type_of_the_library() {
     assert_eq!(now(&app).kind, ConnectionKind::Mitre);
     // one that says how far the walls are kept apart gives the join that, and is its type then
     use bim_library::connection::{Between, ConnectionType, EdgeFinish as Finish, Family, Recipe};
-    app.library.add_connection_type(ConnectionType::new("project.prefab", Family::Planar, Between::Planars, Recipe::LineJoin { finish: Finish::Square, bevel: None, gap: Some(0.02) })).unwrap();
+    app.library.add_connection_type(ConnectionType::new("project.prefab", Family::Planar, Between::Planars, Recipe::LineJoin { finish: Finish::Square, bevel: None, gap: Some(0.02), rebate: None, core: false, post: None })).unwrap();
     let _ = app.update(Message::JoinType("project.prefab".into()));
     assert_eq!((now(&app).finish(), now(&app).line.gap), (EdgeFinish::Square, Some(0.02)));
     assert_eq!(line_type_of(&app.library, &now(&app)).map(|t| t.id.as_str()), Some("project.prefab"));
+    // one that lets them into each other core to core, with a post along the edge: the layers that
+    // carry are found in the walls, and a change of the type goes on to the join
+    let into = |post| Recipe::LineJoin { finish: Finish::Square, bevel: None, gap: None, rebate: None, core: true, post: Some([post, post]) };
+    app.library.add_connection_type(ConnectionType::new("project.core", Family::Planar, Between::Planars, into(0.05))).unwrap();
+    app.keep_model_history();
+    let _ = app.update(Message::JoinType("project.core".into()));
+    let side = |app: &App| match now(app).edge.map(|e| e.profile) {
+        Some(bim_core::ProfileDef::Rectangle { width, .. }) => Some(width),
+        _ => None,
+    };
+    assert_eq!((now(&app).line.core, now(&app).line.gap, side(&app)), (Some([0, 0]), None, Some(0.05)), "{:?}", app.modeller.refusal);
+    app.library.connection_types.iter_mut().find(|t| t.id == "project.core").unwrap().recipe = into(0.06);
+    app.follow_type(crate::app::kinds::modeller::type_follow::TypeRef::Connection("project.core"));
+    assert_eq!((side(&app), now(&app).type_id.as_deref()), (Some(0.06), Some("project.core")));
+    // a post of its own lets the type go; back, it is of it again
+    app.keep_model_history();
+    let _ = app.update(Message::JoinEdge(false));
+    assert_eq!((side(&app), now(&app).type_id), (None, None));
+    let _ = app.update(Message::Undo);
+    assert_eq!((side(&app), now(&app).type_id.as_deref()), (Some(0.06), Some("project.core")));
+    app.select_modelled(join);
     // its properties have the picker, and what was used last is a button in it
     let _ = app.update(Message::JoinType("planar.lap".into()));
     assert_eq!(now(&app).finish(), EdgeFinish::Lap);
@@ -399,4 +420,95 @@ fn a_joins_picker_lists_favourites_and_the_last_used_and_finds_by_words() {
     assert!(!app.library.connection_type("steel.end-plate.m20-2x2").unwrap().favourite);
     app.connection_update(ConnectionMessage::Remove);
     assert_eq!(app.connection_view.recent.len(), 2);
+}
+
+#[test]
+fn a_connector_of_the_catalogue_is_a_type_of_the_general_library_and_its_sizes_are_typed_in_the_project() {
+    use bim_library::joint::Param;
+    let mut app = App::default();
+    let (p, l) = (app.theme.palette(), Language::English);
+    let key = "steel.end-plate.flush";
+    let entry = bim_library::joint::entry(key).unwrap();
+    let general = suite_library::general();
+    assert_eq!(app.connection_tiles(p, l, general, Family::Steel).len(), 26 + 110);
+    app.connection_update(ConnectionMessage::Pick(key.into()));
+    {
+        let mut pane = crate::app::test_ui_of(iced::Size::new(340.0, 1600.0), app.connection_pane(p, l, general, Shelf::General));
+        for shown in [entry.en.as_str(), "steel · Beam to column flange", "Plate thickness", "Take into the project"] {
+            assert!(pane.find(shown).is_ok(), "{shown}");
+        }
+    }
+    app.connection_update(ConnectionMessage::Take(Shelf::General, key.into()));
+    let of = |app: &App| match app.library.connection_type(key).expect("taken").recipe {
+        Recipe::Joint(j) => j,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(of(&app), entry.joint);
+    app.connection_update(ConnectionMessage::Typed(Field::Size(Param::Thickness), "25".into()));
+    // the hole follows the bolt, and a class is one of a list
+    app.connection_update(ConnectionMessage::Typed(Field::Size(Param::Bolt), "24".into()));
+    app.connection_update(ConnectionMessage::Typed(Field::Size(Param::BoltGrade), "3".into()));
+    assert_eq!([Param::Thickness, Param::Bolt, Param::Hole].map(|p| of(&app).shown(p)), [25.0, 24.0, 26.0]);
+    assert_eq!(of(&app).says(Param::BoltGrade, Lang::En), "10.9");
+    // what no plate can be stays in the field, with why
+    app.connection_update(ConnectionMessage::Typed(Field::Size(Param::Thickness), "250".into()));
+    assert_eq!((of(&app).shown(Param::Thickness), app.connection_view.draft.clone(), app.connection_view.refused.is_some()), (25.0, Some((Field::Size(Param::Thickness), "250".to_string())), true));
+    let mut pane = crate::app::test_ui_of(iced::Size::new(340.0, 2400.0), app.connection_pane(p, l, &app.library, Shelf::Project));
+    assert!(pane.find("Plate thickness (mm)").is_ok() && pane.find("Bolt class").is_ok() && pane.find("Copy").is_ok());
+    // it is none of the types of a plain join of two members
+    assert!(for_join(&app.library, &ConnectionKind::Butt).all(|t| t.id != key));
+}
+
+#[test]
+fn a_type_made_of_steps_is_changed_in_the_library_and_its_joins_follow() {
+    use crate::app::kinds::library::connections::StepField;
+    use bim_library::steps::{Act, Repeat, Size, Step};
+    let mut app = App::default();
+    let member = |a: DVec3, b: DVec3| Shape::Linear(LinearDef { role: Default::default(), start: a, end: b, profile: ProfileDef::Rectangle { width: 0.2, height: 0.2 }, roll: 0.0 });
+    let post = app.add_element("Post", None, member(DVec3::ZERO, DVec3::new(0.0, 0.0, 3.0))).unwrap();
+    let beam = app.add_element("Beam", None, member(DVec3::new(0.0, 0.0, 2.0), DVec3::new(2.0, 0.0, 2.0))).unwrap();
+    let existing = app.modeller.model.iter().find(|e| matches!(&e.shape, Shape::Connection(c) if c.joins(beam))).map(|e| e.id);
+    let joint = existing.unwrap_or_else(|| app.add_element("Joint", None, Shape::Connection(ConnectionDef::new(ConnectionKind::Butt, post, beam))).unwrap());
+    let volume = |app: &App, id| app.modeller.model.evaluate(id).unwrap().iter().map(|p| p.solid.volume()).sum::<f64>();
+    let near = |a: f64, b: f64| assert!((a - b).abs() < 1e-9, "{a} {b}");
+    app.select_modelled(joint);
+    app.keep_model_history();
+    let _ = app.update(Message::JoinType("timber.housed".into()));
+    assert!(app.modeller.refusal.is_none(), "{:?}", app.modeller.refusal);
+    near(volume(&app, beam), 1.92 * 0.04);
+    near(volume(&app, post), 0.12 - 0.02 * 0.04);
+    let _ = app.update(Message::Undo);
+    near(volume(&app, beam), 1.9 * 0.04);
+    let _ = app.update(Message::Redo);
+    // the end typed deeper in the library: the beam follows; what is no size stays in the field
+    app.connection_update(ConnectionMessage::Pick("timber.housed".into()));
+    app.connection_update(ConnectionMessage::Typed(Field::Step(0, StepField::Gap), "wide".into()));
+    assert!(app.connection_view.draft.is_some());
+    app.connection_update(ConnectionMessage::Typed(Field::Step(0, StepField::Gap), "-15".into()));
+    near(volume(&app, beam), 1.915 * 0.04);
+    // a block more is a part of the join
+    app.connection_update(ConnectionMessage::AddStep(Step::Block { at: [Size::of(0.05), Size::NONE, Size::high(-0.5, -0.02)], size: [Size::of(0.1), Size::wide(1.0, 0.0), Size::of(0.04)], act: Act::Part, material: None, repeat: Repeat::default() }));
+    near(volume(&app, joint), 0.1 * 0.2 * 0.04);
+    app.connection_update(ConnectionMessage::RemoveStep(2));
+    assert!(app.modeller.model.evaluate(joint).unwrap().is_empty());
+    let library = app.library.connection_type("timber.housed").unwrap();
+    assert_eq!(library.steps.len(), 2);
+    // the pane shows its steps
+    let mut ui = crate::app::test_ui_of(iced::Size::new(340.0, 1200.0), app.connection_pane(app.theme.palette(), Language::English, &app.library, Shelf::Project));
+    for word in ["Steps", "1. End", "Gap to the face", "2. Block", "Size: out, across, up", "+ Bolt"] {
+        assert!(ui.find(word).is_ok(), "{word}");
+    }
+    drop(ui);
+    // what is done with a block is picked from a list (what a pick list shows is not text a test
+    // finds): taken out of the one that runs through, and then a part of the join instead
+    let act = |app: &App| match &app.library.connection_type("timber.housed").unwrap().steps[1] {
+        Step::Block { act, .. } => *act,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!((act(&app), act(&app).names().1), (Act::TakeThrough, "taken out of the one running through"));
+    near(volume(&app, post), 0.12 - 0.02 * 0.04);
+    app.connection_update(ConnectionMessage::StepAct(1, Act::Part));
+    assert_eq!(act(&app), Act::Part);
+    near(volume(&app, post), 0.12);
+    near(volume(&app, joint), 0.02 * 0.04);
 }

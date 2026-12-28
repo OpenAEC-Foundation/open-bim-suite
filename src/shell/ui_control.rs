@@ -60,9 +60,18 @@ impl Studio {
     /// A remote command on the window itself: `ui_controls` lists what it shows; `ui_press`
     /// clicks a control, `ui_type` types into a field and `ui_key` presses a key, through the
     /// widgets as a person's mouse and keyboard reach them. The messages they send go on as the
-    /// window's would; with `dry_run` they are only told.
+    /// window's would; with `dry_run` they are only told. Plug-ins are left to the person at the
+    /// window: what is pressed here installs, switches on and starts none.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn ui_command(&mut self, call: crate::remote::RemoteCall) -> Task<Msg> {
+        let before = std::mem::replace(&mut self.pressed_from_outside, true);
+        let task = self.pressed(call);
+        self.pressed_from_outside = before;
+        task
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn pressed(&mut self, call: crate::remote::RemoteCall) -> Task<Msg> {
         use crate::ui_control as ui;
         use serde_json::json;
         if call.cmd == "ui_button" {
@@ -71,7 +80,7 @@ impl Studio {
         // the clicks are laid out at the window's size: asked for first when it is not known
         if !self.sized {
             self.sized = true;
-            return iced::window::latest().and_then(iced::window::size).map(move |size| Msg::SizedFor(size, call.clone()));
+            return iced::window::oldest().and_then(iced::window::size).map(move |size| Msg::SizedFor(size, call.clone()));
         }
         let size = self.layout_size();
         if call.cmd == "ui_wheel" {

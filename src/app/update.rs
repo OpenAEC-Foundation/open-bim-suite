@@ -167,7 +167,10 @@ pub impl App {
             Message::AddDialog => return pick_model_task(true),
             Message::Picked(None) => {}
             Message::AddPicked(None) => {}
-            Message::Picked(Some(source)) => return self.open(source, false),
+            Message::Picked(Some(source)) => {
+                crate::ui::host_io::taken();
+                return self.open(source, false);
+            }
             Message::AddPicked(Some(source)) => return self.open(source, true),
             Message::AddSeveral(mut sources) => {
                 if sources.is_empty() || matches!(self.status, Status::Loading { .. }) {
@@ -195,6 +198,7 @@ pub impl App {
             Message::ClearMeasurements => self.measurements.clear(),
             Message::NewModel(level) => {
                 self.save_target = None;
+                crate::ui::host_io::taken();
                 self.new_model(level);
             }
             Message::Reinforcement(action) => self.rebar_action(action),
@@ -314,6 +318,7 @@ pub impl App {
             Message::RunBeside => self.run_beside(),
             Message::SizeRuns => self.size_runs(),
             Message::SelectRoute => self.select_route(),
+            Message::PressureSchedule(runs) => return self.pressure_schedule(runs),
             Message::ColourRuns(by) => self.colour_runs(by),
             Message::OffsetRuns => self.offset_runs(),
             Message::StairSketch => self.toggle_stair_sketch(),
@@ -323,6 +328,7 @@ pub impl App {
             Message::PathTool(kind) => self.toggle_path_tool(kind),
             Message::CeilingTool(name) => self.start_ceiling_tool(name),
             Message::CeilingRoomTool => self.toggle_ceiling_room(),
+            Message::Skirting => self.lay_skirting(),
             Message::SplitTool => self.toggle_split(),
             Message::MatchType => self.toggle_match_type(),
             // (the curve may have more or fewer lines now: its first one stays picked)
@@ -342,6 +348,8 @@ pub impl App {
             Message::PileZone(zone) => self.set_pile_zone(zone),
             Message::NetworkService(service) => self.set_network_service(service),
             Message::InsulateRuns(cover) => self.insulate_runs(cover.as_deref()),
+            Message::LineRuns(cover) => self.line_runs(cover.as_deref()),
+            Message::LayRuns(laid) => self.lay_runs(laid),
             Message::PileLock(on) => self.lock_pile_to_zone(on),
             Message::AssignToZone => self.assign_selected_to_zone(),
             Message::SurfaceEdit(action) => self.surface_edit(action),
@@ -371,6 +379,8 @@ pub impl App {
             }
             Message::SpaceName(typed) => self.type_space_name(typed),
             Message::SpaceNameDone => self.modeller.space_typing = None,
+            Message::SpaceAir(way, typed) => self.type_space_air(way, typed),
+            Message::SpaceAirDone => self.modeller.air_typing = None,
             Message::Place(message) => self.place_message(message),
             Message::TypeSelect(message) => self.type_select_message(message),
             Message::AddOpening(door) => self.add_opening(door),
@@ -413,7 +423,9 @@ pub impl App {
             Message::JoinKind(kind) => self.set_join_kind(kind),
             Message::SwapJoin => self.swap_join(),
             Message::JoinFinish(finish) => self.set_join_finish(finish),
-            Message::JoinGap(gap) => self.set_join_line(|line| line.gap = gap),
+            Message::JoinGap(gap) => self.set_join_line(|line| line.set_gap(gap)),
+            Message::JoinInto(into) => self.set_join_into(into),
+            Message::JoinEdge(on) => self.set_join_edge(on),
             Message::JoinSquareEnd(on) => self.set_join_line(|line| line.square_end = on),
             Message::JoinFilled(on) => self.set_join_line(|line| line.open = !on),
             Message::JoinPlanes(name) => self.join_planes(name),
@@ -803,6 +815,7 @@ pub impl App {
                 };
             }
             Message::ExportStep => return self.export_step(),
+            Message::ExportAnalysis => return self.export_analysis(),
             Message::RemoveSheet(sheet) => {
                 self.close_doc_sheet(&sheet);
                 self.document.remove_sheet(&sheet);
@@ -859,14 +872,18 @@ pub impl App {
             Message::EditNote(k) => return self.edit_note(k),
             Message::NoteEditDone => self.note_edit = None,
             Message::DrawTool(kind) => return self.on_draw_tool(kind),
+            Message::ComponentFind(typed) => self.component_find = typed,
             Message::AddLines(view, lines) => {
                 self.document.add_view_lines(&view, &lines);
             }
             Message::AddShape(view, kind, lines) => {
-                match kind.shape() {
-                    Some(shape) => self.document.add_view_shape(&view, shape, &lines),
-                    None => self.document.add_view_lines(&view, &lines),
-                };
+                if matches!(kind, marks::DrawKind::Component(_)) {
+                    self.lay_component(&view, kind, lines);
+                } else if let Some(shape) = kind.shape() {
+                    self.document.add_view_shape(&view, shape, &lines);
+                } else {
+                    self.document.add_view_lines(&view, &lines);
+                }
             }
             Message::AddSign(view, sign, points) => self.add_sign_at(&view, sign, &points),
             Message::AddLeader => self.add_leader(),
@@ -908,6 +925,12 @@ pub impl App {
             Message::ExplodeDrawn => {
                 self.explode_drawn();
             }
+            Message::JoinDrawn => {
+                if !self.join_drawn() {
+                    self.status = Status::Error(crate::app::generated_language().text("Deze lijnen sluiten niet op elkaar aan.", "These lines do not meet.").to_string());
+                }
+            }
+            Message::ClipEdit(edit) => self.clip_edit(edit),
             Message::OffsetTool => self.toggle_offset(),
             Message::PairEdit(kind) => self.toggle_pair_edit(kind),
             Message::PairSize(typed) => {
@@ -996,6 +1019,7 @@ pub impl App {
             Message::CropView(on) => self.crop_view_shown(on),
             Message::CropRegionShown(on) => self.crop_shown = on,
             Message::ToggleLevels3d => self.levels_3d = !self.levels_3d,
+            Message::ToggleZeroCubeNew => self.zero_cube_new = !self.zero_cube_new,
             Message::ToggleGizmo(switch) => self.gizmo_parts.toggle(switch),
             Message::ToggleFrontCut => self.front_cut = !self.front_cut,
             Message::ExportMenu(open) => self.export_menu = open,

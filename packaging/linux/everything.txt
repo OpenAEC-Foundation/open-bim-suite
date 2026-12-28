@@ -1,0 +1,27 @@
+# a project with something of every kind that can be made in it: the file the check of saving
+# uses (openaec/check/check_tool.py --file, see ifcx-test.sh)
+model.level={"levels":[{"name":"First","elevation":3},{"name":"Roof","elevation":6}]}
+model.grid={"x":[0,5,10],"y":[0,8]}
+model.add={"kind":"wall","level":"Level 0","width":0.3,"closed":true,"at":[[0,0],[10,0],[10,8],[0,8]],"as":"walls"}
+model.add={"kind":"door","in":"$walls.0","at":[2]}
+model.add={"kind":"window","in":"$walls.2","at":[3],"sill":0.9}
+model.add={"kind":"opening","in":"$walls.1","at":[4],"sill":1}
+model.add={"kind":"floor","level":"First","width":0.2,"at":[[0,0],[10,0],[10,8],[0,8]],"holes":[[1,1,2,2]],"as":"floor"}
+model.add={"kind":"ceiling","level":"Level 0","offset":2.6,"at":[[0,0],[10,0],[10,8],[0,8]]}
+model.add={"kind":"roof","level":"Roof","width":0.25,"slope":30,"edge":0,"at":[[0,0],[10,0],[10,8],[0,8]]}
+model.add={"kind":"beam","level":"First","type":"HEA200","at":[[0,4],[10,4]],"as":"beams"}
+model.add={"kind":"column","level":"Level 0","type":"HEB200","at":[[5,4]],"as":"columns"}
+model.add={"kind":"pile","level":"Level 0","width":0.35,"height":12,"at":[[0,0],[10,0]]}
+model.add={"kind":"stair","level":"Level 0","to_level":"First","width":1,"at":[[7,1],[7,5]]}
+model.add={"kind":"duct","level":"Level 0","width":0.4,"depth":0.2,"height":2.8,"service":"supply_air","at":[[1,2],[6,2],[6,6]]}
+model.add={"kind":"pipe","level":"Level 0","width":0.05,"height":2.5,"service":"cold_water","at":[[1,3],[8,3]]}
+model.add={"kind":"cable_tray","level":"Level 0","width":0.2,"depth":0.06,"height":2.7,"at":[[1,7],[8,7]]}
+drawing.manage={"action":"new_section","from":[-1,4],"to":[11,4]}
+drawing.manage={"action":"dimensions","view":"Level 0"}
+drawing.manage={"action":"new_sheet","name":"Plans"}
+drawing.manage={"action":"place","sheet":"Plans","view":"Level 0"}
+model.reinforce={"elements":[8],"cover":25,"bottom":[10,150],"top":[8,150]}
+opening.manage={"action":"place","floor":8,"x":4,"y":6,"width":400,"height":400}
+group.manage={"action":"make","elements":[11,12],"name":"Middle"}
+option.manage={"action":"add_option","name":"With piles"}
+option.manage={"action":"add_variant","name":"Whole"}

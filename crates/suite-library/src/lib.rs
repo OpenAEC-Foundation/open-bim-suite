@@ -51,6 +51,8 @@ pub mod drawing_sets;
 pub use drawing_sets::DrawingSetsExt;
 pub mod house;
 pub use house::HouseExt;
+pub mod house_block;
+pub mod house_sample;
 pub mod materials;
 pub use materials::MaterialsExt;
 pub mod prices;
@@ -68,6 +70,7 @@ pub use services::LibraryServicesExt;
 pub mod sets;
 pub use sets::SetsExt;
 pub mod standards;
+mod steps;
 pub use standards::StandardsExt;
 pub mod systems;
 pub use systems::SystemsExt;
@@ -174,10 +177,10 @@ pub struct Found {
     pub item: Item,
 }
 
-/// The library every project starts with.
+/// The general library: what every project starts with, and the connectors of the catalogue.
 pub fn general() -> &'static Library {
     static GENERAL: OnceLock<Library> = OnceLock::new();
-    GENERAL.get_or_init(Library::starter)
+    GENERAL.get_or_init(Library::general)
 }
 
 /// The Dutch library: the types of the INB template, with them the materials and the types of
@@ -474,8 +477,8 @@ pub impl App {
     fn shown_hatches(&self, lang: bim_library::Lang) -> (DrawingStandard, &str) {
         match self.libraries.source {
             Source::Country => (self.libraries.country.standard(), self.libraries.country.standard_name()),
-            // (what the chosen one has no hatch for is drawn with the Dutch one of its kind)
-            Source::Project => (DrawingStandard::Nen47, self.library.hatch_standard().map_or(Country::Netherlands.standard_name(), |s| s.name(lang))),
+            // (what the chosen one has no hatch for is drawn by its kind)
+            Source::Project => (crate::hatching::by_kind(&self.library), self.library.hatch_standard().map_or(Country::Netherlands.standard_name(), |s| s.name(lang))),
             _ => (DrawingStandard::Iso128, "ISO 128"),
         }
     }
@@ -1346,6 +1349,7 @@ fn aspects_detail<'a>(p: Palette, l: Language, library: &Library, path: &str) ->
                     lines = lines.push(small(l.text("Niet gecontroleerd: een richtprijs.", "Not verified: a reference price.").to_string()));
                 }
             }
+            (Kind::Mark, _) => lines = lines.push(small(bim_library::mark::of(aspect).unwrap_or_default().trim().to_string())),
             (Kind::Sets, _) => {
                 for set in bim_library::sets::of(aspect) {
                     let Some((name, rows)) = set.told() else { continue };
@@ -1372,11 +1376,12 @@ fn aspects_detail<'a>(p: Palette, l: Language, library: &Library, path: &str) ->
     out
 }
 
-/// The drawing itself is not in the library yet.
+use suite_app::app::drawings::components::ComponentLook;
+
+/// How a component looks: its drawing where the library has it, else a frame of its size.
 fn component_look<'a>(p: Palette, c: bim_library::component::Item<'_>) -> Element<'a, Message> {
-    // its drawing where the library has it, else a frame of its size
     let look: Element<'a, Message> = match bim_library::component::drawing(&c.component.id) {
-        Some(drawing) => canvas_widget(ComponentLook { runs: drawing.runs(12.0), size: drawing.size(), line: p.text }).width(Fill).height(52).into(),
+        Some(drawing) => canvas_widget(ComponentLook::of(drawing, p.text)).width(Fill).height(52).into(),
         None => {
             let [w, h] = c.component.size.map(|v| v.max(1.0) as f32);
             let most = w.max(h);
@@ -1385,45 +1390,6 @@ fn component_look<'a>(p: Palette, c: bim_library::component::Item<'_>) -> Elemen
         }
     };
     column![look, text(c.series.class.clone()).size(10).color(p.text_muted)].spacing(4).align_x(Center).into()
-}
-
-/// The drawing of a component, fitted in its canvas with its proportions kept, y up.
-struct ComponentLook {
-    runs: Vec<Vec<[f64; 2]>>,
-    size: [f64; 2],
-    line: Color,
-}
-
-impl ComponentLook {
-    /// The points of its runs on a canvas of `bounds`: fitted with a margin of 3, centred, y down.
-    fn fitted(&self, bounds: Size) -> Vec<Vec<Point>> {
-        let (w, h) = (self.size[0].max(1e-6) as f32, self.size[1].max(1e-6) as f32);
-        let scale = ((bounds.width - 6.0) / w).min((bounds.height - 6.0) / h).max(0.0);
-        let (left, bottom) = ((bounds.width - w * scale) / 2.0, (bounds.height + h * scale) / 2.0);
-        self.runs.iter().map(|run| run.iter().map(|p| Point::new(left + p[0] as f32 * scale, bottom - p[1] as f32 * scale)).collect()).collect()
-    }
-}
-
-impl<M> canvas::Program<M> for ComponentLook {
-    type State = ();
-
-    fn draw(&self, _state: &(), renderer: &iced::Renderer, _theme: &iced::Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<canvas::Geometry> {
-        let _timed = crate::frame_log::canvas("ComponentLook");
-        let mut frame = Frame::new(renderer, bounds.size());
-        for run in self.fitted(bounds.size()) {
-            let path = Path::new(|b| {
-                for (k, point) in run.iter().enumerate() {
-                    if k == 0 {
-                        b.move_to(*point);
-                    } else {
-                        b.line_to(*point);
-                    }
-                }
-            });
-            frame.stroke(&path, Stroke::default().with_color(self.line).with_width(1.0));
-        }
-        vec![frame.into_geometry()]
-    }
 }
 
 /// A component in the right pane: how it is categorised, its layer, and where it is from.

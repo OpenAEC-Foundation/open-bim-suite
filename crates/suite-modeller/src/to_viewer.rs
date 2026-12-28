@@ -452,7 +452,7 @@ pub(super) fn shown_element(model: &bim_core::Model, element: &Element, levels: 
     let finishes = bim_core::paint::Finishes::of(element, &parts);
     for (n, part) in parts.iter().enumerate() {
         let Some(mesh) = bar(part).then(|| bar_mesh(&part.solid)).flatten().or_else(|| Mesh::of(&part.solid).ok()) else { continue };
-        let on = if bar(part) { (bim_core::reinforcement::BAR_CLASS, None) } else { (element.class(), system.then_some(part.class)) };
+        let on = if bar(part) { (bim_core::reinforcement::BAR_CLASS, None) } else { (element.class(), (system || element.is_stop(part)).then_some(part.class)) };
         let at = pieces.iter().position(|s| (s.class, s.part) == on).unwrap_or_else(|| {
             pieces.push(empty(on.0, on.1));
             unit_firsts.push(0);
@@ -587,21 +587,44 @@ pub(crate) fn grade_of(e: &Element, linear: Option<&bim_library::LinearType>, li
     (!grades.is_empty()).then(|| grades.join(", "))
 }
 
-/// Whether an element is external and its fire rating, by the names IFC has for them, as its
-/// type in the library says; nothing for an element without a type of the library, or of a kind
-/// IFC has no such property for (a pile, a run of the services). A fire rating nobody filled in
-/// is left out. Whether it bears is not among them: that is told of a system alone, as it says
-/// what a structural plan draws.
+/// Whether an element is external, whether it bears, its fire rating and the mark of its type
+/// (`Reference`), by the names IFC has for them, as its type in the library says; nothing for an
+/// element without a type of the library, or of a kind IFC has no such property for (a pile, a run
+/// of the services). A fire rating nobody filled in is left out. Whether it bears says also what a
+/// structural plan draws; of a system it is told apart ([`bears`]).
 pub(super) fn delivery_of(e: &Element, linear: Option<&bim_library::LinearType>, library: &bim_library::Library) -> Vec<(&'static str, String)> {
+    use bim_library::link::LinkKind;
     use bim_library::profile::LinearRole as Role;
-    let asked = match &e.shape {
-        Shape::Planar(p) => p.build_up.as_ref().and_then(|b| library.buildup(&b.id)).map(|b| b.delivery_properties(&library.materials)),
-        Shape::Linear(_) => linear.filter(|t| matches!(t.role, Role::Column | Role::Beam | Role::Member | Role::Mullion)).map(|t| t.delivery_properties()),
-        Shape::System(s) => s.system_type.as_ref().and_then(|t| library.system_type(&t.id)).map(|t| t.delivery_properties()),
-        Shape::Point(_) => e.object_type.as_deref().and_then(|id| library.object_type(id)).map(|o| o.delivery_properties()),
-        _ => None,
+    let (asked, item) = match &e.shape {
+        Shape::Planar(p) => (p.build_up.as_ref().and_then(|b| library.buildup(&b.id)).map(|b| b.delivery_properties(&library.materials)), p.build_up.as_ref().map(|b| (LinkKind::BuildUp, b.id.as_str()))),
+        Shape::Linear(_) => {
+            let t = linear.filter(|t| matches!(t.role, Role::Column | Role::Beam | Role::Member | Role::Mullion));
+            (t.map(|t| t.delivery_properties()), t.map(|t| (LinkKind::Linear, t.id.as_str())))
+        }
+        Shape::System(s) => {
+            let t = s.system_type.as_ref().and_then(|t| library.system_type(&t.id));
+            let mut asked = t.map(|t| t.delivery_properties());
+            asked.iter_mut().for_each(|asked| asked.retain(|(key, _)| *key != "LoadBearing"));
+            (asked, t.map(|t| (LinkKind::System, t.id.as_str())))
+        }
+        Shape::Point(_) => {
+            let o = e.object_type.as_deref().and_then(|id| library.object_type(id));
+            (o.map(|o| o.delivery_properties()), o.map(|o| (LinkKind::Object, o.id.as_str())))
+        }
+        _ => (None, None),
     };
-    asked.unwrap_or_default().into_iter().filter(|(key, _)| *key != "LoadBearing").map(|(key, value)| (key, crate::model::value_text(&value))).collect()
+    let mut told: Vec<(&'static str, String)> = asked.unwrap_or_default().into_iter().map(|(key, value)| (key, crate::model::value_text(&value))).collect();
+    // (the path of a type takes some working out: only where a type has a mark at all)
+    if let Some((kind, id)) = item.filter(|_| !told.is_empty() && !library.aspects.is_empty()) {
+        told.extend(library.mark(&kind.path(id)).map(|mark| ("Reference", mark.trim().to_string())));
+    }
+    told
+}
+
+/// Whether the wall, floor or roof of a building system bears: what its type says itself, else
+/// what its group is for.
+pub(super) fn bears(s: &bim_core::SystemDef, library: &bim_library::Library) -> bool {
+    s.system_type.as_ref().and_then(|t| library.system_type(&t.id)).and_then(|t| t.delivery.load_bearing).unwrap_or(s.group().carries())
 }
 
 /// The properties of the sets of their own that the types of an element have in the library: its
@@ -682,17 +705,23 @@ pub(super) fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core
     if let Shape::Point(PointDef { opening: None, role, .. }) = &e.shape {
         if let Some(kind) = role.predefined() { put("PredefinedType", kind.into()); }
     }
+    if e.linear_kind() == Some(bim_core::LinearKind::Skirting) { put("PredefinedType", "SKIRTINGBOARD".into()); }
+    if !e.laid_as().is_rigid() { put("Laid", e.laid_as().name().into()); }
+    if let (bim_core::Laid::Flexible, "IfcDuctSegment" | "IfcPipeSegment") = (e.laid_as(), e.class()) { put("PredefinedType", "FLEXIBLESEGMENT".into()); }
+    // a coupling is a connector in IFC; not every version has that among the fittings of cable trays
+    if let (Shape::Connection(ConnectionDef { kind: ConnectionKind::Coupling(_), .. }), "IfcDuctFitting" | "IfcPipeFitting") = (&e.shape, e.class()) { put("PredefinedType", "CONNECTOR".into()); }
     if let Some(key) = &e.object_type { put("Object type", key.clone()); }
     if let Some(service) = e.service {
         put("Service", service.name().into());
         put("System type", service.ifc_system().into());
     }
     if let Some(flow) = e.flow { put("Flow", format!("{flow} m³/h")); }
-    if let Some(said) = &e.fitting {
-        if let Some(factor) = said.factor { put("Loss factor", factor.to_string()); }
-        if let Some(pascals) = said.pressure { put("Pressure loss", format!("{pascals} Pa")); }
-        if !said.article.is_empty() { put("Article number", said.article.clone()); }
-    }
+    // (what is not said of a fitting itself, its type may say)
+    let (said, of_type) = (e.fitting.as_deref(), crate::app::joined::type_of_fitting(library, model, e));
+    if let Some(factor) = said.and_then(|f| f.factor).or_else(|| of_type?.loss_factor) { put("Loss factor", factor.to_string()); }
+    if let Some(pascals) = said.and_then(|f| f.pressure) { put("Pressure loss", format!("{pascals} Pa")); }
+    let article = said.map(|f| f.article.clone()).filter(|own| !own.is_empty());
+    if let Some(article) = article.or_else(|| of_type?.article.clone()) { put("Article number", article); }
     put(crate::export::ifcx::DEFINITION, definitions(model, e));
     for (key, value) in bim_core::pile::properties(model, e) { put(key, value); }
     if let Some(mark) = &e.mark { put("Mark", mark.clone()); }
@@ -717,7 +746,8 @@ pub(super) fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core
         }
         Shape::Linear(l) => {
             put("Profile", l.profile.name());
-            let span = l.end.distance(l.start);
+            // (a flexible run along its curve)
+            let span = model.run_length(e.id).unwrap_or(l.end.distance(l.start));
             put("Length", m(e.hairpin_leg().map_or(span, |leg| 2.0 * leg + std::f64::consts::PI * span / 2.0)));
             if let Some(r) = &e.reinforcement {
                 put("Reinforcement", crate::element_props::bars_text(r));
@@ -740,7 +770,7 @@ pub(super) fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core
                 put("Layers", b.layers.iter().map(layer).collect::<Vec<_>>().join(", "));
             }
             if let PlanarForm::Wall { start, end, height, .. } = p.form {
-                put("Length", m((end - start).length()));
+                put("Length", m(e.arc().map_or((end - start).length(), |arc| arc.length())));
                 put("Height", m(height));
             }
             // a stair: its steps, how high each is and, where they are all one depth, its going
@@ -782,8 +812,8 @@ pub(super) fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core
             }
             if let Some(t) = &s.system_type {
                 put("Type", library.system_name(&t.id, bim_library::Lang::En).unwrap_or_else(|| t.id.clone()));
-                // its group says whether it carries, and so whether a structural plan draws it
-                put("LoadBearing", s.group().carries().to_string());
+                // (which says whether a structural plan draws it)
+                put("LoadBearing", bears(&s, library).to_string());
             }
         }
         Shape::Connection(c) => {
@@ -796,6 +826,7 @@ pub(super) fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core
                 ConnectionKind::Splice(_) => "Splice",
                 ConnectionKind::BasePlate(_) => "Base plate",
                 ConnectionKind::Gusset(_) => "Gusset plate",
+                ConnectionKind::Steps => "Made of steps",
                 ConnectionKind::Joint(j) => j.form.names().1,
                 _ => "Apart",
             });
@@ -826,7 +857,7 @@ pub(super) fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core
     }
     // what it is made of, when it is of one material: the cut of it takes that material's hatch
     // (the bars in it apart: concrete with bars is concrete)
-    let body = || parts.iter().filter(|p| p.class != bim_core::reinforcement::BAR_CLASS && !e.is_insulation(p));
+    let body = || parts.iter().filter(|p| p.class != bim_core::reinforcement::BAR_CLASS && !e.is_apart(p));
     if let Some(key) = body().next().and_then(|p| p.material.as_deref()).filter(|key| body().all(|p| p.material.as_deref() == Some(key))) {
         put("Material", library.material(key).map_or(key, |m| m.name(bim_library::Lang::En)).to_string());
     } else if e.reinforcement.is_some() || e.nets.is_some() {
@@ -842,13 +873,26 @@ pub(super) fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core
         put("Volume", format!("{volume:.3} m³"));
     }
     // what lies round a run or a fitting is counted apart, by its own volume
-    let round = || parts.iter().filter(|p| e.is_insulation(p));
+    let inside = e.lining_in(parts);
+    let round = || parts.iter().filter(|p| e.is_insulation(p) && inside.is_none_or(|own| !std::ptr::eq(own, *p)));
     if let Some(key) = round().next().and_then(|p| p.material.as_deref()) {
         put("Insulation", match e.insulated() {
             Some(own) => services::insulation_text(own, library, bim_library::Lang::En),
             None => library.material(key).map_or(key, |m| m.name(bim_library::Lang::En)).to_string(),
         });
         put("InsulationVolume", format!("{:.4} m³", round().map(|p| p.solid.volume()).sum::<f64>()));
+    }
+    // the fire stop in a hole too
+    if let Some(stop) = e.fire_stop.as_deref().filter(|_| e.takes_stop()) {
+        put("FireStop", library.material(&stop.material).map_or(stop.material.as_str(), |m| m.name(bim_library::Lang::En)).to_string());
+        if let Some(rating) = &stop.rating {
+            put("FireRating", rating.clone());
+        }
+        put("FireStopVolume", format!("{:.4} m³", parts.iter().filter(|p| e.is_stop(p)).map(|p| p.solid.volume()).sum::<f64>()));
+    }
+    if let (Some(part), Some(own)) = (inside, e.lined()) {
+        put("Lining", services::insulation_text(own, library, bim_library::Lang::En));
+        put("LiningVolume", format!("{:.4} m³", part.solid.volume()));
     }
     serde_json::Value::Object(props).to_string()
 }

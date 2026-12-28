@@ -22,10 +22,12 @@ pub enum TransformKind {
     /// that length becomes; or the factor is typed. As the scale tool of the reference modeller:
     /// places and lengths follow, the thickness of a wall and the section of a beam stay.
     Scale,
+    /// A box takes the ends of drawn lines, two points say how far they go; the other ends stay.
+    Stretch,
 }
 
 impl TransformKind {
-    pub const ALL: [TransformKind; 8] = [TransformKind::Move, TransformKind::Copy, TransformKind::Rotate, TransformKind::Mirror, TransformKind::Align, TransformKind::Array, TransformKind::ArrayRadial, TransformKind::Scale];
+    pub const ALL: [TransformKind; 9] = [TransformKind::Move, TransformKind::Copy, TransformKind::Rotate, TransformKind::Mirror, TransformKind::Align, TransformKind::Array, TransformKind::ArrayRadial, TransformKind::Scale, TransformKind::Stretch];
 
     /// Its command id.
     pub fn id(self) -> &'static str {
@@ -38,6 +40,7 @@ impl TransformKind {
             TransformKind::Array => "model.array",
             TransformKind::ArrayRadial => "model.array-radial",
             TransformKind::Scale => "model.scale",
+            TransformKind::Stretch => "edit.stretch",
         }
     }
 
@@ -51,6 +54,7 @@ impl TransformKind {
             TransformKind::Array => l.text("Array", "Array"),
             TransformKind::ArrayRadial => l.text("Radiale array", "Radial array"),
             TransformKind::Scale => l.text("Schalen", "Scale"),
+            TransformKind::Stretch => l.text("Rekken", "Stretch"),
         }
     }
 
@@ -64,6 +68,7 @@ impl TransformKind {
             TransformKind::Array => "object.add",
             TransformKind::ArrayRadial => "view.orbit",
             TransformKind::Scale => "view.fit",
+            TransformKind::Stretch => "transform.extend",
         }
     }
 
@@ -155,4 +160,6 @@ pub struct Transform {
     pub imported: Vec<(usize, crate::selection::Pickable)>,
     /// It moves the origin of this group, and nothing else.
     pub origin: Option<u64>,
+    /// The ends of lines drawn on the plan shown that a stretch takes: each a line and which end.
+    pub ends: Vec<(usize, usize)>,
 }

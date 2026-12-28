@@ -202,6 +202,49 @@ fn a_beam_is_drawn_as_one_line_when_the_view_says_so_and_a_column_seen_end_on_st
 }
 
 #[test]
+fn a_structural_plan_draws_its_beams_as_a_line_from_1_to_200_unless_the_view_says_otherwise() {
+    use crate::app::common::view_props::ViewField;
+    use crate::drawing::view_look::Drawn;
+    let (mut app, floor, _) = two_types();
+    along(&mut app, "Beam", DVec3::new(0.5, 1.0, 0.6), DVec3::new(3.5, 1.0, 0.6), ProfileDef::Rectangle { width: 0.2, height: 0.2 });
+    app.show_modelled();
+    let level = app.document.levels()[0].path.clone();
+    let _ = app.update(Message::NewPlanOf(level.as_str().into(), PlanKind::Structural, "structure"));
+    let plan: Arc<str> = app.document.plans().iter().find(|p| p.kind == PlanKind::Structural).unwrap().path.as_str().into();
+    let _ = app.update(Message::OpenPlan(plan.clone()));
+    app.settle_modelled();
+    // the beam's line, and nothing of its sides, in the drawing as it was cut last
+    let lined = |app: &mut App, plan: &str| {
+        app.cut_view(plan);
+        app.cuts[plan].inked.iter().filter(|i| i.cut).flat_map(|i| i.lines.iter()).any(|l| l.map(|p| p.map(|v| (v * 1000.0).round())) == [[500.0, 1000.0], [3500.0, 1000.0]])
+    };
+    let scaled = |app: &mut App, scale: &str| {
+        let _ = app.update(Message::ViewField(ViewField::Scale, scale.into()));
+        let _ = app.update(Message::ViewFieldDone);
+    };
+    scaled(&mut app, "100");
+    assert!(!lined(&mut app, &plan));
+    assert_eq!(app.usually_drawn(&plan, "IfcBeam"), Some(Drawn::Geometry));
+    scaled(&mut app, "200");
+    let small = lines(&mut app, &plan);
+    assert!(lined(&mut app, &plan));
+    assert_eq!(app.usually_drawn(&plan, "IfcBeam"), Some(Drawn::Symbol), "the pane says what is usual");
+    // the scale taken back takes the outline back
+    let _ = app.update(Message::Undo);
+    assert!(!lined(&mut app, &plan) && lines(&mut app, &plan) > small);
+    // what the view was told stays, whatever its scale
+    say(&mut app, &plan, Field::Class("IfcBeam".into(), ClassPart::Drawn), "geometry");
+    scaled(&mut app, "200");
+    assert!(!lined(&mut app, &plan));
+    say(&mut app, &plan, Field::Class("IfcBeam".into(), ClassPart::Drawn), "");
+    assert!(lined(&mut app, &plan), "told nothing again");
+    // another kind of plan draws a beam as it is
+    app.document.set_view_scale(&floor, 200.0);
+    app.cuts.clear();
+    assert!(!lined(&mut app, &floor));
+}
+
+#[test]
 fn the_piles_of_a_structural_plan_are_marks_or_what_they_are() {
     let mut app = App::default();
     app.new_model("Foundation");
@@ -226,4 +269,69 @@ fn the_piles_of_a_structural_plan_are_marks_or_what_they_are() {
     assert!(app.document.view_symbols(&plan).is_empty() && cut(&mut app), "the piles themselves");
     let _ = app.update(Message::Undo);
     assert_eq!((app.document.view_symbols(&plan).len(), cut(&mut app)), (marks, false), "one step");
+}
+
+#[test]
+fn at_lod_200_a_steel_member_is_the_box_its_profile_fits_in_and_at_350_its_profile() {
+    let (mut app, plan, _) = two_types();
+    let steel = bim_library::profile::steel("HEA 200").expect("the profile");
+    let profile = ProfileDef::Catalogue { designation: steel.designation.clone(), shape: steel.shape.clone() };
+    let column = along(&mut app, "Column", DVec3::new(1.0, 1.0, 0.0), DVec3::new(1.0, 1.0, 3.0), profile.clone());
+    let pipe = along(&mut app, "Post", DVec3::new(2.0, 1.0, 0.0), DVec3::new(2.0, 1.0, 3.0), ProfileDef::Circle { diameter: 0.2 });
+    app.show_modelled();
+    app.settle_modelled();
+    // the area of the cut through an element, in square millimetres
+    let area = |app: &mut App, id: ElementId| {
+        app.cut_view(&plan);
+        let loops: Vec<Vec<[f64; 2]>> = app.cuts[&*plan].fills.iter().filter(|f| f.element == Some(id.0)).flat_map(|f| &f.loops).map(|l| l.iter().map(|p| p.map(f64::from)).collect()).collect();
+        (crate::caps::filled_area(&loops) * 1e6).round()
+    };
+    let (own, post) = (area(&mut app, column), area(&mut app, pipe));
+    assert!((5000.0..6000.0).contains(&own), "{own}");
+    say(&mut app, &plan, Field::Detail, "outline");
+    let boxed = area(&mut app, column);
+    assert!((boxed - 200.0 * 190.0).abs() < 50.0, "{boxed}");
+    assert_eq!(area(&mut app, pipe), post, "what is round stays round");
+    let kept = app.outlined_model.as_ref().unwrap().2.clone();
+    // the model itself is as it was, and another cut takes the same boxes
+    app.cuts.clear();
+    assert_eq!(area(&mut app, column), boxed);
+    assert!(Arc::ptr_eq(&kept, &app.outlined_model.as_ref().unwrap().2));
+    say(&mut app, &plan, Field::Detail, "layers");
+    assert_eq!(area(&mut app, column), own);
+    // one class alone at 200
+    say(&mut app, &plan, Field::Class("IfcColumn".into(), ClassPart::Detail), "outline");
+    assert_eq!(area(&mut app, column), boxed);
+}
+
+#[test]
+fn at_lod_200_a_framed_wall_is_one_band_with_its_openings() {
+    use bim_core::{Opening, SystemDef};
+    let (mut app, plan, _) = two_types();
+    let frame = SystemDef { start: glam::DVec2::new(20.0, 0.0), end: glam::DVec2::new(26.0, 0.0), base: 0.0, height: 3.0, spacing: glam::DVec2::ONE, member: glam::DVec2::new(0.05, 0.1), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), division: None, grid: None, pitch: 0.0 };
+    let mut frame = frame.typed_from(&app.library, "system.timber-frame-140").unwrap();
+    frame.openings = vec![Opening { along: 2.0, sill: 0.0, width: 1.0, height: 2.1, framing: None }];
+    let deep = frame.thickness();
+    let grid = app.modeller.model.grid;
+    let id = app.modeller.model.add(bim_core::Element::in_project(&grid, "Frame", None, Shape::System(frame))).unwrap();
+    app.show_modelled();
+    app.settle_modelled();
+    // how many loops the cut through it has, and the area they enclose
+    let cut = |app: &mut App| {
+        app.cut_view(&plan);
+        let loops: Vec<Vec<[f64; 2]>> = app.cuts[&*plan].fills.iter().filter(|f| f.element == Some(id.0)).flat_map(|f| &f.loops).map(|l| l.iter().map(|p| p.map(f64::from)).collect()).collect();
+        (loops.len(), crate::caps::filled_area(&loops))
+    };
+    let parts = cut(&mut app);
+    assert!(parts.0 > 2 && parts.1 < 5.0 * deep, "{parts:?}");
+    say(&mut app, &plan, Field::Detail, "outline");
+    let band = cut(&mut app);
+    // a stretch on either side of the opening
+    assert!(band.0 == 2 && (band.1 - 5.0 * deep).abs() < 1e-3, "{band:?} {deep}");
+    let kept = app.outlined_model.as_ref().unwrap().2.clone();
+    app.cuts.clear();
+    assert_eq!(cut(&mut app), band);
+    assert!(Arc::ptr_eq(&kept, &app.outlined_model.as_ref().unwrap().2), "made once");
+    say(&mut app, &plan, Field::Detail, "layers");
+    assert_eq!(cut(&mut app), parts);
 }

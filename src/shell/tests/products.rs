@@ -38,7 +38,7 @@ fn the_modellers_project_and_annotate_tabs_open_levels_views_and_marks() {
     let _ = studio.update(Msg::RibbonTab(1));
     assert_eq!(studio.ribbon_page(), RibbonPage::Draw);
     let groups = studio.ribbon_groups();
-    assert_eq!(groups.iter().map(|g| g.0).collect::<Vec<_>>(), ["Selection", "Draw", "Signs", "Annotate", "Modify", "Edit"]);
+    assert_eq!(groups.iter().map(|g| g.0).collect::<Vec<_>>(), ["Selection", "Clipboard", "Draw", "Signs", "Annotate", "Modify", "Edit"]);
     let ids: Vec<&str> = groups
         .iter()
         .flat_map(|g| &g.1)
@@ -119,7 +119,7 @@ fn a_door_and_a_window_are_one_frame_button_beside_the_stair_and_the_roof_is_pla
     let mut studio = Studio::new(app);
     studio.set_product(Product::Modeller);
     assert!(studio.command("model.frame").enabled);
-    assert_eq!(model_group_with(&studio, "model.wall"), ["model.wall", "model.slab", "model.roof", "model.ceiling", "model.ceiling-room", "model.ramp", "model.ramp-landings", "model.railing", "model.wall-sweep", "model.wall-reveal"]);
+    assert_eq!(model_group_with(&studio, "model.wall"), ["model.wall", "model.slab", "model.roof", "model.ceiling", "model.ceiling-room", "model.ramp", "model.ramp-landings", "model.railing", "model.wall-sweep", "model.wall-reveal", "model.skirting"]);
     assert_eq!(model_group_with(&studio, "model.frame"), ["model.frame", "model.stair", "model.point", "mep.appliance", "model.void", "model.recess", "model.cast-in", "studio.quick-frame", "studio.quick-stair", "stair.place", "stair.detail", "stair.export"]);
     // the door and window have no buttons of their own; their tools stay for the keys
     let on_ribbon: Vec<&str> = studio.ribbon_groups_of(RibbonPage::Model).iter().flat_map(|g| g.1.iter()).flat_map(RibbonPart::ids).collect();
@@ -422,6 +422,34 @@ fn a_part_of_the_validator_shows_in_the_right_pane_above_the_properties() {
 }
 
 #[test]
+fn a_part_of_the_validator_docks_under_the_3d_view_between_the_side_panes() {
+    use crate::app::collab::Event;
+    use crate::app::kinds::validator::state::Tab;
+    let mut studio = Studio::new(App::default());
+    studio.prefs.language = Language::English;
+    studio.app.set_model(std::sync::Arc::new(crate::app::product_tests::validator::panel::two_blocks()));
+    let _ = studio.update(Msg::Product(Product::Validator));
+    (studio.width, studio.height) = (1600.0, 1000.0);
+    const CLOSE: &str = "No longer show under the 3D view";
+    let close = |studio: &Studio| accessibility(studio).nodes.iter().find(|f| f.node.name == CLOSE).map(|f| f.bounds);
+    assert!(close(&studio).is_none());
+    let _ = studio.update(Msg::App(Message::Collab(Event::Below(Some(Tab::Clashes)))));
+    let at = close(&studio).expect("the pane");
+    assert!(at.x > studio.left_width() && at.x < 1600.0 - studio.right_width() && at.y > 450.0, "{at:?}");
+    // higher: its head comes up
+    let _ = studio.update(Msg::App(Message::Collab(Event::BelowHeight(Some(450.0)))));
+    let higher = close(&studio).expect("the pane");
+    assert!((at.y - higher.y - (450.0 - 1000.0 / 3.0)).abs() < 2.0, "{at:?} {higher:?}");
+    // it is the Validator's, and the way back takes it away
+    let _ = studio.update(Msg::Product(Product::Viewer));
+    assert!(close(&studio).is_none());
+    let _ = studio.update(Msg::Product(Product::Validator));
+    assert!(close(&studio).is_some());
+    let _ = studio.update(Msg::App(Message::Collab(Event::LayoutReset)));
+    assert!(close(&studio).is_none());
+}
+
+#[test]
 fn the_validator_bar_keeps_the_model_quality_and_the_collaborator_bar_the_issues_and_packages() {
     let mut studio = Studio::new(App::default());
     studio.prefs.language = Language::English;
@@ -627,6 +655,28 @@ fn the_sun_of_the_3d_view_is_kept_with_its_day_and_time() {
 }
 
 #[test]
+fn the_properties_of_the_3d_view_have_the_sun_with_its_day_and_time() {
+    let mut app = App::default();
+    app.set_model(crate::app::revit_house());
+    let shows = |app: &App, words: &str| {
+        let part = app.shadow_rows(app.theme.palette().look, Language::English);
+        crate::app::test_ui_of(iced::Size::new(320.0, 600.0), part.into()).find(words).is_ok()
+    };
+    assert!(!app.sun.on && shows(&app, "Show the sun with its shadows") && !shows(&app, "Time of the sun"), "off, there is nothing to set");
+    // the switch in the right pane, with nothing selected
+    let mut ui = crate::app::test_ui(&app, iced::Size::new(1400.0, 1000.0));
+    ui.click("Zon met slagschaduw tonen").or_else(|_| ui.click("Show the sun with its shadows")).expect("the switch stands in the pane");
+    let messages: Vec<Message> = ui.into_messages().collect();
+    assert!(messages.iter().any(|m| matches!(m, Message::ToggleSun)), "{messages:?}");
+    for message in messages {
+        let _ = app.update(message);
+    }
+    assert!(app.sun.on && shows(&app, "Time of the sun") && shows(&app, "21 June") && shows(&app, "14:00") && !shows(&app, "The sun is down at this time."));
+    let _ = app.update(Message::SunTime(30));
+    assert!(shows(&app, "The sun is down at this time."));
+}
+
+#[test]
 fn the_product_chosen_last_shows_at_the_next_start() {
     let dir = std::env::temp_dir().join(format!("o3v-products-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -638,6 +688,46 @@ fn the_product_chosen_last_shows_at_the_next_start() {
     // older preferences have no product: the Viewer
     let prefs: Prefs = serde_json::from_str(r#"{"theme":"light"}"#).unwrap();
     assert_eq!(prefs.product, Product::Viewer);
+}
+
+#[test]
+fn the_environment_around_the_web_app_keeps_the_preferences() {
+    let start = || Studio::new(App::default());
+    // without one that keeps them there are the usual ones, and nothing is handed over
+    let mut studio = start();
+    let usual = serde_json::to_string(&Prefs::default()).unwrap();
+    assert_eq!(serde_json::to_string(&studio.prefs).unwrap(), usual);
+    let _ = studio.update(Msg::Theme(ThemeId::Dark));
+    assert_eq!(studio.to_keep(), None);
+    // one that has none yet changes nothing, and gets them from now on
+    let _ = studio.take_kept(None, false);
+    assert_eq!(studio.prefs.theme(), ThemeId::Dark);
+    let _ = studio.update(Msg::Scale(1.25));
+    let _ = studio.update(Msg::Product(Product::Modeller));
+    let _ = studio.update(Msg::App(Message::ToggleSun));
+    // (as in a file: with the message after the change)
+    let _ = studio.update(Msg::App(Message::Escape));
+    let text = studio.to_keep().unwrap();
+    // the next start has them, in the window as it is
+    let mut again = start();
+    let (width, height) = (again.width, again.height);
+    let _ = again.take_kept(Some(&text), false);
+    assert_eq!(again.to_keep().as_deref(), Some(&text[..]));
+    assert_eq!((again.prefs.theme(), again.product(), again.app.sun.on), (ThemeId::Dark, Product::Modeller, true));
+    assert!(again.app.modeller.in_modeller);
+    assert!((again.width * 1.25 - width).abs() < 0.01 && (again.height * 1.25 - height).abs() < 0.01, "{} x {}", again.width, again.height);
+    // the product the address names stays, and so does one the user went to meanwhile
+    let mut named = start();
+    let _ = named.take_kept(Some(&text), true);
+    assert_eq!((named.product(), named.prefs.theme()), (Product::Viewer, ThemeId::Dark));
+    let mut quick = start();
+    quick.set_product(Product::Validator);
+    let _ = quick.take_kept(Some(&text), false);
+    assert_eq!((quick.product(), quick.prefs.theme()), (Product::Validator, ThemeId::Dark));
+    // what does not read gives the usual ones
+    let mut odd = start();
+    let _ = odd.take_kept(Some("{"), false);
+    assert_eq!(odd.to_keep(), Some(usual));
 }
 
 #[test]

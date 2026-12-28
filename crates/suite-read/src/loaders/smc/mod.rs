@@ -6,10 +6,12 @@
 //! becomes a layer, its elements pickable with their properties. Shapes come from [`mesh`].
 //!
 //! Such a file can hold far more triangles than a window shows at once (a hospital or a town
-//! hall with all its suppliers: over a hundred million). The models are therefore taken from the
-//! lightest up until [`MOST_TRIANGLES`] is reached; the heaviest are left out and named on
-//! standard error. `O3V_SMC_TRIANGLES` sets another limit, `O3V_SMC_MODELS` (names, comma
-//! separated, a part of the source file's name) takes just those models.
+//! hall with all its suppliers: over a hundred million). Of a file of more than
+//! [`MOST_TRIANGLES`] every model shows, its heaviest elements with fewer triangles (see
+//! [`overview`]); how many is told with the model ([`crate::model::Coverage`]).
+//! `O3V_SMC_MODELS` (names, comma separated, a part of the source file's name) takes just those
+//! models, in full. `O3V_SMC_TRIANGLES` sets another limit and takes the models in full from the
+//! lightest up until it is reached; the others are left out and named.
 //!
 //! The slides of the file's presentations are its issues: what the checker's user wrote up to
 //! send round, each with its title, state, camera, cut planes and picture. They are kept for
@@ -18,18 +20,26 @@
 //! shape are drawn uncut.
 
 mod mesh;
+mod overview;
+mod preview;
 mod stream;
 
 use super::{Loaded, Loader, Phase, Progress, Source, DEFAULT_COLOR};
-use crate::model::Layer;
+use crate::model::{Coverage, Layer};
 use bim_bcf::issues::{ClippingPlane, Comment, Issues, Lens, Topic, ViewCamera, Viewpoint};
 use std::collections::HashMap;
 use std::io::{Read, Seek};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use stream::{Data, Elem, Rec, V};
 
-/// The most triangles taken from a file, unless `O3V_SMC_TRIANGLES` says otherwise.
+/// The most triangles taken from a file in full, unless `O3V_SMC_TRIANGLES` says otherwise.
 const MOST_TRIANGLES: usize = 24_000_000;
+/// How many triangles the elements of a heavier file share: fewer than fit, as the smallest
+/// elements keep all they have and the properties of so many take room too.
+const OVERVIEW_TRIANGLES: usize = 14_000_000;
+/// The free memory asked for each of those, with what the window makes of it (bytes).
+const OVERVIEW_BYTES: u64 = 512;
 
 pub struct SmcLoader;
 
@@ -56,9 +66,13 @@ impl Loader for SmcLoader {
             .stack_size(1 << 30)
             .spawn(move || {
                 let started = std::time::Instant::now();
+                let shown = preview::Shown::of(&progress, &source);
                 let data = match &source {
-                    Source::File(path) => read(std::io::BufReader::new(std::fs::File::open(path).map_err(|e| format!("Cannot read {}: {e}", source.name()))?)),
-                    Source::Bytes { data, .. } => read(std::io::Cursor::new(data.as_slice())),
+                    Source::File(path) => {
+                        let file = std::fs::File::open(path).map_err(|e| format!("Cannot read {}: {e}", source.name()))?;
+                        read(std::io::BufReader::new(file), shown)
+                    }
+                    Source::Bytes { data, .. } => read(std::io::Cursor::new(data.as_slice()), shown),
                 }?;
                 eprintln!("TIMING smc read {:?}", started.elapsed());
                 progress.go_on()?;
@@ -71,9 +85,14 @@ impl Loader for SmcLoader {
                 });
                 let found = found.map_err(|_| "The issues of the file could not be read".to_string())?;
                 let loaded = loaded?;
-                let release = std::time::Instant::now();
-                drop(data);
-                eprintln!("TIMING smc release {:?}, total {:?}", release.elapsed(), started.elapsed());
+                // the layers and properties stand by themselves: giving back what was read takes
+                // seconds for a large file, and the scene need not wait for that
+                if data.bytes < RELEASE_ASIDE_FROM {
+                    drop(data);
+                } else {
+                    let _ = std::thread::Builder::new().name("smc-release".into()).spawn(move || drop(data));
+                }
+                eprintln!("TIMING smc total {:?}", started.elapsed());
                 if !found.topics.is_empty() {
                     super::keep_file_issues(source.model_path(), found);
                 }
@@ -86,8 +105,8 @@ impl Loader for SmcLoader {
 }
 
 /// Reads the stream of a file: the largest entry of the zip, or the file itself when it is
-/// the bare stream.
-fn read<R: Read + Seek>(mut file: R) -> Result<Data, String> {
+/// the bare stream. `shown` gets a part of the model while the rest is read.
+fn read<R: Read + Seek>(mut file: R, shown: Option<preview::Shown>) -> Result<Data, String> {
     let mut magic = [0u8; 2];
     file.read_exact(&mut magic).map_err(|e| e.to_string())?;
     file.rewind().map_err(|e| e.to_string())?;
@@ -108,7 +127,9 @@ fn read<R: Read + Seek>(mut file: R) -> Result<Data, String> {
         .stack_size(1 << 30)
         .spawn(move || {
             let start = std::time::Instant::now();
-            let result = stream::Reader::new(Blocks { reader, block: Default::default() }).run();
+            let mut decoder = stream::Reader::new(Blocks { reader, block: Default::default() });
+            decoder.on_elements = shown.map(preview::Shown::hook);
+            let result = decoder.run();
             eprintln!("TIMING smc decode including input waits {:?}", start.elapsed());
             result
         })
@@ -134,6 +155,8 @@ fn read<R: Read + Seek>(mut file: R) -> Result<Data, String> {
     parsed
 }
 
+/// The size of the stream from which what was read of it is given back aside.
+const RELEASE_ASIDE_FROM: u64 = 512 * 1024 * 1024;
 /// The size of the stream from which it is inflated on one thread and decoded on another.
 const OVERLAP_FROM: u64 = 8 * 1024 * 1024;
 /// The size of the blocks the inflated stream is handed over in.
@@ -174,8 +197,9 @@ fn is_space(data: &Data, e: &Elem) -> bool {
     data.text(e.ifc_type).is_some_and(|t| t.eq_ignore_ascii_case("IfcSpace"))
 }
 
-/// One layer per model (and one, switched off, for its spaces), from the lightest model up
-/// while the triangles fit. The models are made on all the processor's cores at once.
+/// One layer per model (and one, switched off, for its spaces): in full, or all with fewer
+/// triangles for their heaviest elements when they are too heavy together. The models are made on
+/// all the processor's cores at once.
 fn layers(data: &Data) -> Result<Loaded, String> {
     let started = std::time::Instant::now();
     let source = mesh::sources(data);
@@ -183,15 +207,19 @@ fn layers(data: &Data) -> Result<Loaded, String> {
     let mut of_model: Vec<Vec<u32>> = vec![Vec::new(); data.models.len()];
     let mut weight = vec![0usize; data.models.len()];
     let mut weigher = mesh::Shapes::new(data, &source);
+    // how many elements have each number of triangles, the last: that many or more
+    let mut by_weight = [0usize; 513];
     for (k, e) in data.elems.iter().enumerate().filter(|(_, e)| !is_void(data, e)) {
         let heavy = weigher.weight(e);
         // (an element outside any model has none to be shown with)
         if let Some(model) = of_model.get_mut(e.model as usize).filter(|_| heavy > 0) {
             model.push(k as u32);
             weight[e.model as usize] = weight[e.model as usize].saturating_add(heavy);
+            by_weight[heavy.min(512)] += 1;
         }
     }
-    let most = std::env::var("O3V_SMC_TRIANGLES").ok().and_then(|v| v.parse().ok()).unwrap_or(MOST_TRIANGLES);
+    let asked: Option<usize> = std::env::var("O3V_SMC_TRIANGLES").ok().and_then(|v| v.parse().ok());
+    let most = asked.unwrap_or(MOST_TRIANGLES);
     let wanted: Vec<String> = std::env::var("O3V_SMC_MODELS").map(|v| v.split(',').map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()).collect()).unwrap_or_default();
     let mut order: Vec<usize> = (0..data.models.len()).filter(|&k| weight[k] > 0).collect();
     order.sort_by_key(|&k| weight[k]);
@@ -200,17 +228,25 @@ fn layers(data: &Data) -> Result<Loaded, String> {
     // what the system has free now: a model that would not fit is left out and named, instead of
     // the allocation failing
     let memory = crate::memory::Budget::free_now();
+    let sum = weight.iter().fold(0usize, |sum, w| sum.saturating_add(*w));
+    let cap = (asked.is_none() && wanted.is_empty() && sum > most).then(|| {
+        let limit = memory.left().map_or(OVERVIEW_TRIANGLES, |free| OVERVIEW_TRIANGLES.min((free / OVERVIEW_BYTES) as usize));
+        let cap = overview::share(&by_weight, limit);
+        eprintln!("TIMING smc overview of {} models, {} elements, about {sum} triangles: at most {cap} for an element", order.len(), by_weight.iter().sum::<usize>());
+        cap
+    });
     let mut memory_skipped = Vec::new();
     let mut triangle_skipped = Vec::new();
     for &k in &order {
         let named = wanted.iter().any(|w| model_name(data, k).to_lowercase().contains(w));
-        let wished = (wanted.is_empty() && weight[k].saturating_add(total) <= most) || named;
-        if wished && !memory.take(crate::memory::mesh_bytes(weight[k] as u64)) {
+        let wished = cap.is_some() || (wanted.is_empty() && weight[k].saturating_add(total) <= most) || named;
+        let drawn = cap.map_or(weight[k], |cap| weight[k].min(of_model[k].len().saturating_mul(cap)));
+        if wished && !memory.take(crate::memory::mesh_bytes(drawn as u64)) {
             eprintln!("left out, not enough free memory: {} (about {} triangles)", model_name(data, k), weight[k]);
             memory_skipped.push(model_name(data, k));
         } else if wished {
             taken.push(k);
-            total += weight[k];
+            total += drawn;
         } else if wanted.is_empty() {
             triangle_skipped.push(model_name(data, k));
             eprintln!("left out, too heavy to show with the rest: {} (about {} triangles)", model_name(data, k), weight[k]);
@@ -222,7 +258,8 @@ fn layers(data: &Data) -> Result<Loaded, String> {
     eprintln!("TIMING smc weighed {:?}", started.elapsed());
     // the heaviest first, so the threads end together; each takes the next model
     taken.sort_by_key(|&k| std::cmp::Reverse(weight[k]));
-    let next = std::sync::atomic::AtomicUsize::new(0);
+    let next = AtomicUsize::new(0);
+    let simplified = AtomicUsize::new(0);
     let made: Mutex<Vec<(usize, Vec<Layer>)>> = Mutex::new(Vec::new());
     let workers = std::thread::available_parallelism().map_or(2, |n| n.get()).clamp(1, 12).min(taken.len().max(1));
     std::thread::scope(|scope| {
@@ -230,8 +267,9 @@ fn layers(data: &Data) -> Result<Loaded, String> {
             scope.spawn(|| {
                 let mut shapes = mesh::Shapes::new(data, &source);
                 loop {
-                    let Some(&model) = taken.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) else { break };
-                    let layers = model_layers(data, &mut shapes, model, &of_model[model]);
+                    let Some(&model) = taken.get(next.fetch_add(1, Ordering::Relaxed)) else { break };
+                    let (layers, fewer) = model_layers(data, &mut shapes, model, &of_model[model], cap);
+                    simplified.fetch_add(fewer, Ordering::Relaxed);
                     made.lock().unwrap_or_else(|e| e.into_inner()).push((model, layers));
                 }
             });
@@ -242,7 +280,12 @@ fn layers(data: &Data) -> Result<Loaded, String> {
     eprintln!("TIMING smc shapes {:?}", started.elapsed());
     let mut project = crate::model::ProjectData::default();
     let count = made.iter().filter(|(_, layers)| !layers.is_empty()).count();
+    let simplified = simplified.into_inner();
+    project.coverage = Some(Coverage { shown: count, models: order.len(), simplified });
     project.info.push(("Models with geometry loaded".into(), format!("{count} of {}", order.len())));
+    if simplified > 0 {
+        project.info.push(("Elements with fewer triangles than in the file".into(), simplified.to_string()));
+    }
     for (reason, omitted) in [("memory limit", memory_skipped), ("triangle limit", triangle_skipped)] {
         if !omitted.is_empty() {
             project.info.push((format!("Models skipped ({reason})"), format!("{} · {}", omitted.len(), omitted.join(", "))));
@@ -252,8 +295,11 @@ fn layers(data: &Data) -> Result<Loaded, String> {
     Ok(Loaded { layers, project, origin: None, views: Vec::new(), structural: Vec::new() })
 }
 
-/// The layer of a model and the one of its spaces, from its elements.
-fn model_layers(data: &Data, shapes: &mut mesh::Shapes, model: usize, elements: &[u32]) -> Vec<Layer> {
+/// The layer of a model and the one of its spaces, from its elements, and how many of these have
+/// fewer triangles than in the file: those of more than `cap`.
+fn model_layers(data: &Data, shapes: &mut mesh::Shapes, model: usize, elements: &[u32], cap: Option<usize>) -> (Vec<Layer>, usize) {
+    let mut overview = overview::Overview::default();
+    let mut simplified = 0;
     let grey = DEFAULT_COLOR.map(|c| (c * 255.0).round() as u8);
     let name = model_name(data, model);
     let mut out: Vec<Layer> = Vec::new();
@@ -266,6 +312,7 @@ fn model_layers(data: &Data, shapes: &mut mesh::Shapes, model: usize, elements: 
         if mesh.triangles() == 0 {
             continue;
         }
+        simplified += usize::from(cap.is_some_and(|cap| overview.reduce(&mut mesh, cap)));
         let space = is_space(data, e);
         let at = *place[space as usize].get_or_insert_with(|| {
             out.push(Layer { name: if space { format!("{name} (IfcSpace)") } else { name.clone() }, color: DEFAULT_COLOR, colors: Some(Vec::new()), hidden: space, ..Layer::default() });
@@ -280,7 +327,7 @@ fn model_layers(data: &Data, shapes: &mut mesh::Shapes, model: usize, elements: 
         layer.elements.push((id, first, count));
         layer.props.push((id, props(data, e, &name)));
     }
-    out
+    (out, simplified)
 }
 
 /// A moment in milliseconds since 1970, as BCF writes its dates.
@@ -464,6 +511,50 @@ mod tests {
         assert!(stream::Reader::new(&b"PK\x03\x04"[..]).run().is_err());
     }
 
+    /// A file of one model: `elements` plates of 1 m, each `faces` times drawn over itself in the
+    /// thickness of a millimetre, a metre apart.
+    pub fn plates(elements: usize, faces: usize) -> Data {
+        let mut data = Data::default();
+        let mut points = Vec::new();
+        for k in 0..faces {
+            let z = if k % 2 == 0 { 0.0 } else { 1.0 };
+            points.extend([0.0, 0.0, z, 1000.0, 0.0, z, 1000.0, 1000.0, z, 0.0, 1000.0, z]);
+        }
+        data.f32s.push(points);
+        data.i32s.push(vec![4; faces]);
+        for k in 0..elements {
+            let mut at = glam::DMat4::IDENTITY.to_cols_array();
+            // (row by row in the file)
+            at[3] = 1000.0 * k as f64;
+            data.mats.push(at);
+            let slots = [V::F32s(0), V::I32s(0), V::Null, V::Null, V::Null];
+            data.geos.push(stream::Geo { kind: stream::GeoKind::Brep, matrix: V::Mat(k as u32), origin: V::Null, color: V::Null, children: V::Null, slots });
+            data.items.push(V::Geo(k as u32));
+            data.lists.push(k..k + 1);
+            data.elems.push(Elem { children: V::List(k as u32), ..Elem::default() });
+        }
+        data.models.push(stream::ModelRec::default());
+        data
+    }
+
+    #[test]
+    fn a_heavy_element_shows_with_fewer_triangles_and_stays_an_element_of_its_own() {
+        let data = plates(3, 40);
+        let source = mesh::sources(&data);
+        let mut shapes = mesh::Shapes::new(&data, &source);
+        let (whole, none) = model_layers(&data, &mut shapes, 0, &[0, 1, 2], None);
+        assert_eq!((whole[0].triangle_count(), none), (240, 0));
+        let (fewer, simplified) = model_layers(&data, &mut shapes, 0, &[0, 1, 2], Some(12));
+        assert_eq!((fewer[0].triangle_count(), simplified), (12, 3));
+        // each keeps its own number, its own triangles and its own place
+        assert_eq!(fewer[0].elements, [(1, 0, 12), (2, 12, 12), (3, 24, 12)]);
+        assert_eq!(fewer[0].props.len(), 3);
+        let left = |layer: &Layer, k: usize| layer.positions.chunks_exact(3).skip(12 * k).take(12).map(|p| p[0]).fold(f32::MAX, f32::min);
+        assert_eq!([0, 1, 2].map(|k| left(&fewer[0], k)), [0.0, 1.0, 2.0]);
+        // one that has no more than its share stays as it is
+        assert_eq!(model_layers(&plates(1, 2), &mut mesh::Shapes::new(&plates(1, 2), &HashMap::new()), 0, &[0], Some(12)).1, 0);
+    }
+
     #[test]
     fn a_moment_reads_as_a_date() {
         assert_eq!(date(0), "1970-01-01T00:00:00Z");
@@ -493,7 +584,7 @@ mod tests {
     fn the_parts_of_compound_shapes_lie_where_their_own_faces_do() {
         let Ok(path) = std::env::var("O3V_SMC") else { return };
         let run = move || {
-            let data = read(std::io::BufReader::new(std::fs::File::open(path).unwrap())).unwrap();
+            let data = read(std::io::BufReader::new(std::fs::File::open(path).unwrap()), None).unwrap();
             let source = mesh::sources(&data);
             let mut shapes = mesh::Shapes::new(&data, &source);
             let bounds = |m: &mesh::Mesh| m.positions.chunks_exact(3).fold(([f32::MAX; 3], [f32::MIN; 3]), |(lo, hi), p| (std::array::from_fn(|a| lo[a].min(p[a])), std::array::from_fn(|a| hi[a].max(p[a]))));

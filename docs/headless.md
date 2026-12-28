@@ -20,6 +20,7 @@ has. The ones below are this program's own, and stay.
 | --- | --- |
 | `FILE` | A model to open at the start. |
 | `--folder DIR` | The work folder (the current one without it). Commands reach no file outside it. |
+| `--max-file MB` | The largest file a client may put there: 1024 at most, and without it. |
 | `--port 8765`, `--host 127.0.0.1` | Where it listens; port 0 takes a free one. |
 | `--product modeller` | The product that is open; the Viewer only reads. |
 | `--language en\|nl`, `--size 1600x1000` | The language of names it gives, and the size of a picture. |
@@ -42,7 +43,7 @@ Every request but `/health`, `/v1/health` and `/v1/openapi.json` carries `Author
 | `GET /api`, `GET /openapi.json` | Every command with what it takes. |
 | `POST /api/<command>` | Runs one command; the body holds its parameters as JSON. |
 | `POST /api/run` | Runs a list: `{"commands": [{"id": "model.add", "as": "walls", "params": {...}}]}`. |
-| `GET /files/<path>`, `PUT /files/<path>` | A file out of the work folder or into it (`?overwrite=true` replaces one). |
+| `GET`, `PUT`, `DELETE /files/<path>` | A file out of the work folder, into it (`?overwrite=true` replaces one) or away; the same as under [`/v1/files`](api.md). |
 | `POST /mcp` | The same commands for an AI agent, over MCP. |
 
 A command that is refused answers with status 422 and `{"error": "...", "error_code": "...", "melding": "...", "remedie": "..."}`. `model.*` commands that

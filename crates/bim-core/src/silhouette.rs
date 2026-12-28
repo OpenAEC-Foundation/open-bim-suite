@@ -1,7 +1,10 @@
 //! The outline of a body as it is seen on a drawing: its triangles laid flat and made one shape.
 
 use glam::DVec2;
-use i_overlay::{core::fill_rule::FillRule, float::simplify::SimplifyShape};
+use i_overlay::{
+    core::{fill_rule::FillRule, overlay_rule::OverlayRule},
+    float::{simplify::SimplifyShape, single::SingleFloatOverlay},
+};
 
 /// With more triangles than this the outline is only the hull about them.
 const MANY: usize = 20_000;
@@ -24,6 +27,14 @@ pub fn silhouette(triangles: &[[DVec2; 3]]) -> Vec<Vec<DVec2>> {
     flat.simplify_shape(FillRule::NonZero).into_iter().flatten().map(|ring| ring.into_iter().map(DVec2::from_array).collect()).collect()
 }
 
+/// What two faces share, both filled even-odd: its shapes, each its outline and its holes.
+pub fn shared(a: &[Vec<[f64; 2]>], b: &[Vec<[f64; 2]>]) -> Vec<Vec<Vec<[f64; 2]>>> {
+    if a.is_empty() || b.is_empty() {
+        return Vec::new();
+    }
+    vec![a.to_vec()].overlay(&vec![b.to_vec()], OverlayRule::Intersect, FillRule::EvenOdd)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -36,6 +47,17 @@ mod tests {
 
     fn area(rings: &[Vec<DVec2>]) -> f64 {
         rings.iter().map(|r| (0..r.len()).map(|i| r[i].perp_dot(r[(i + 1) % r.len()])).sum::<f64>() / 2.0).sum::<f64>().abs()
+    }
+
+    #[test]
+    fn two_faces_share_what_lies_in_both_and_a_hole_stays_open() {
+        let square = |lo: f64, hi: f64| vec![[lo, lo], [hi, lo], [hi, hi], [lo, hi]];
+        let size = |shapes: &[Vec<Vec<[f64; 2]>>]| shapes.iter().map(|rings| area(&rings.iter().map(|r| r.iter().copied().map(DVec2::from_array).collect()).collect::<Vec<_>>())).sum::<f64>();
+        // a square with a hole, and one over its corner and part of the hole
+        let ring = [square(0.0, 4.0), square(1.0, 3.0)];
+        let both = shared(&ring, &[square(2.0, 6.0)]);
+        assert!((size(&both) - 3.0).abs() < 1e-6, "{both:?}");
+        assert!(shared(&ring, &[square(1.5, 2.5)]).is_empty() && shared(&ring, &[]).is_empty());
     }
 
     #[test]

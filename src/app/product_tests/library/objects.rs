@@ -15,10 +15,12 @@ use bim_library::Names;
 fn the_library_shows_its_objects_by_group_and_the_pane_the_picked_one() {
     let mut app = App::default();
     let p = app.theme.palette();
-    // the starter has a generic object of each group
+    // the starter has a generic object of each group, and the kinds of appliance beside it
     for group in ObjectGroup::ALL {
-        assert_eq!(app.object_tiles(p, Language::English, &app.library, group).len(), 1, "{group:?}");
+        assert_eq!(app.object_tiles(p, Language::English, &app.library, group).len(), app.library.object_types_of(group).count(), "{group:?}");
+        assert!(app.library.object_types_of(group).next().is_some(), "{group:?}");
     }
+    assert_eq!(app.library.object_types_of(ObjectGroup::Sanitary).map(|o| o.names.en.as_str()).collect::<Vec<_>>(), ["toilet", "basin", "shower"]);
     assert_eq!(size_text([0.88, 0.04, 2.315]), "880 × 40 × 2315");
     // an object of another library is shown, with the way to take it
     app.object_update(ObjectMessage::Pick("object.luminaire".into()));
@@ -164,6 +166,17 @@ fn a_door_says_whether_it_is_external_and_its_fire_rating_in_its_editor() {
     app.object_update(ObjectMessage::External(None));
     app.object_update(ObjectMessage::FireRating("".into()));
     assert!(of(&app).delivery.is_empty());
+    // a connector that is not right is told in the pane
+    app.object_update(ObjectMessage::Pick(app.library.object_types.iter().find(|t| t.group == ObjectGroup::HeatEmitter).unwrap().id.clone()));
+    app.object_update(ObjectMessage::AddConnector);
+    let picked = |app: &App| app.library.object_type(app.object_view.picked.as_ref().unwrap()).unwrap().clone();
+    let unit = picked(&app);
+    let wide = 2.0 * unit.size[2] * 1000.0;
+    let edge = "The connector stands over the edge of its side.";
+    let pane = |app: &App| crate::app::test_ui_of(iced::Size::new(340.0, 2000.0), app.object_editor(app.theme.palette(), l, &picked(app))).find(edge).is_ok();
+    assert!(!pane(&app));
+    app.object_update(ObjectMessage::Typed(Field::Connector(0, 2), wide.to_string()));
+    assert!(pane(&app));
     // a fitting has no such fields
     let basin = app.library.object_types.iter().find(|t| t.group == ObjectGroup::Sanitary).unwrap().clone();
     let mut pane = crate::app::test_ui_of(iced::Size::new(340.0, 1600.0), app.object_editor(app.theme.palette(), l, &basin));

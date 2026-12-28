@@ -116,14 +116,18 @@ impl Studio {
         Task::none()
     }
 
-    /// The tabs of the ribbon: the product's, and while a sketch is open in the Modeller the
-    /// Sketch tab after them.
+    /// The tabs of the ribbon: the product's, those of the plug-ins that are on, and while a
+    /// sketch is open in the Modeller the Sketch tab after them.
     pub(super) fn ribbon_pages(&self) -> Vec<RibbonPage> {
         let product = self.product();
         let kept = self.prefs.ribbon_order.get(&format!("tabs:{}", product.key())).map_or(&[][..], |o| &o[..]);
         let mut pages = in_order(product.pages().to_vec(), |p| format!("{p:?}"), kept);
         if product == Product::Modeller {
             pages.retain(|p| *p != RibbonPage::Mep || self.discipline_on(Discipline::Mep));
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        pages.extend(self.plugin_pages());
+        if product == Product::Modeller {
             // (a free body is drawn on its own tab, which has the tools and Finish)
             if self.app.modeller.sketch.as_ref().is_some_and(|s| !s.body) {
                 pages.push(RibbonPage::Sketch);
@@ -226,8 +230,29 @@ impl Studio {
     /// Reads the preferences and own shortcuts in `dir`, and keeps them there.
     pub fn with_settings_in(mut self, dir: PathBuf) -> Self {
         let prefs = dir.join("preferences.json");
-        self.prefs = Prefs::load(&prefs);
+        self.use_prefs(Prefs::load(&prefs));
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.plugins = super::plugins::Plugins::read(&dir, self.l());
+        }
+        self.prefs_path = Some(prefs);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.read_agents();
+        let keymap = dir.join("shortcuts.json");
+        self.keymap = Keymap::load(&keymap);
+        self.keymap_path = Some(keymap);
+        self.keys_changed();
+        // the work a crashed run left, offered
+        #[cfg(not(target_arch = "wasm32"))]
+        self.offer_recovery();
+        self
+    }
+
+    /// Works by `prefs` from now on.
+    fn use_prefs(&mut self, prefs: Prefs) {
+        self.prefs = prefs;
         self.apply_extensions();
+        self.app.zero_cube_new = self.prefs.zero_cube;
         (self.app.grid_heads_hidden, self.app.grid_dims, self.app.levels_3d, self.app.ambient) = (self.prefs.grid_heads_hidden, self.prefs.grid_dims, self.prefs.levels_3d, self.prefs.ambient);
         self.app.front_cut = self.prefs.front_cut;
         self.app.sun = self.prefs.sun;
@@ -237,22 +262,42 @@ impl Studio {
         self.app.modeller.angles = self.prefs.angles;
         self.app.mouse_buttons = self.prefs.mouse_buttons;
         self.app.key_navigation = self.prefs.key_navigation;
-        self.prefs_path = Some(prefs);
-        #[cfg(not(target_arch = "wasm32"))]
-        self.read_agents();
-        let keymap = dir.join("shortcuts.json");
-        self.keymap = Keymap::load(&keymap);
-        self.keymap_path = Some(keymap);
-        self.keys_changed();
         // groups switched off under the id of a command that has moved to another tab
         for key in &mut self.prefs.ribbon_hidden {
             *key = crate::product::current_command_id(key).to_string();
         }
         self.prefs.ribbon_hidden.dedup();
-        // the work a crashed run left, offered
-        #[cfg(not(target_arch = "wasm32"))]
-        self.offer_recovery();
-        self
+    }
+
+    /// The environment around the web app answered what it keeps of the preferences (`None`:
+    /// nothing yet). From now on it is handed each change. `named`: the product shown was asked
+    /// for in the page address, and stays.
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    pub(super) fn take_kept(&mut self, text: Option<&str>, named: bool) -> Task<Msg> {
+        let mut task = Task::none();
+        if let Some(text) = text {
+            let (shown, scale) = (self.product(), self.prefs.scale());
+            // (one the user went to meanwhile stays too)
+            let named = named || shown != Prefs::default().product;
+            self.use_prefs(Prefs::read(text.as_bytes()));
+            // the window keeps its size, and iced reports no resize
+            let grown = (scale / self.prefs.scale()) as f32;
+            (self.width, self.height) = (self.width * grown, self.height * grown);
+            let wanted = if named && self.products.contains(&shown) { shown } else { self.product() };
+            // from the product that was shown to that one, as the switch does it
+            self.prefs.product = shown;
+            if wanted != shown {
+                task = self.update(Msg::Product(wanted));
+            }
+        }
+        self.host_keeps = true;
+        task
+    }
+
+    /// The preferences as the environment gets them, once it said that it keeps them.
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    pub(super) fn to_keep(&self) -> Option<String> {
+        self.host_keeps.then(|| serde_json::to_string(&self.prefs).ok()).flatten()
     }
 
     /// Theme and language from the command line, kept until the user changes them; the
@@ -423,12 +468,13 @@ impl Studio {
             // the pages follow the app's theme: dark when its workspace is
             let w = self.look().color.workspace;
             let dark = 0.299 * w.r + 0.587 * w.g + 0.114 * w.b < 0.5;
+            let language = self.l().code();
             return Task::batch([
                 task,
-                iced::window::latest()
+                iced::window::oldest()
                     .and_then(move |id| {
                         let (url, other) = (url.clone(), other.clone());
-                        iced::window::run(id, move |window| crate::planner_frame::place(&window, 0, area, &url, dark).and(crate::planner_frame::place(&window, 1, beside, &other, dark)))
+                        iced::window::run(id, move |window| crate::planner_frame::place(&window, 0, area, &url, dark, language).and(crate::planner_frame::place(&window, 1, beside, &other, dark, language)))
                     })
                     .map(Msg::PlannerFrame),
             ]);

@@ -195,7 +195,7 @@ impl Document {
     }
 
     /// A view's lines and the shapes among them.
-    fn drawn_mut(&mut self, path: &str) -> Option<(&mut Vec<[[f64; 2]; 2]>, &mut Vec<Shape>)> {
+    pub(super) fn drawn_mut(&mut self, path: &str) -> Option<(&mut Vec<[[f64; 2]; 2]>, &mut Vec<Shape>)> {
         // (the line types of the lines go with them: see `copy_line_types` and `remove_view_line`)
         if let Some(p) = self.plans.iter_mut().find(|p| p.path == path) {
             return Some((&mut p.lines, &mut p.shapes));
@@ -225,20 +225,37 @@ impl Document {
         count
     }
 
-    /// The lines of a view that are one thing with its line `index`: the run of its shape and
-    /// what that is, or the line alone.
+    /// The lines of a view that are one thing with its line `index`: the run of its group or its
+    /// shape and what that is, or the line alone.
     pub fn shape_of(&self, view: &str, index: usize) -> (std::ops::Range<usize>, Option<ShapeKind>) {
-        match self.view_shapes(view).iter().find(|s| s.run().contains(&index)) {
+        if let Some(group) = self.line_group_of(view, index) {
+            return (group, Some(ShapeKind::Group));
+        }
+        match self.inner_shape_of(view, index) {
             Some(s) => (s.run(), Some(s.kind)),
             None => (index..index + 1, None),
         }
     }
 
+    /// Fills the region that line `index` of a view is of as `kind` says: in a shade, or with
+    /// lines. False for what is no region, and when it is filled so.
+    pub fn fill_region(&mut self, view: &str, index: usize, kind: ShapeKind) -> bool {
+        let Some(shape) = self.drawn_mut(view).and_then(|(_, shapes)| shapes.iter_mut().find(|s| s.run().contains(&index))) else { return false };
+        let other = shape.kind.region() && kind.region() && shape.kind != kind;
+        if other {
+            shape.kind = kind;
+        }
+        other
+    }
+
     /// Puts the lines `run` of a view's drawing through `map`: where they are, or (`copy`) as new
-    /// lines after the others, a shape again when they were one. The run they are in now.
+    /// lines after the others, a shape or a group again when they were one, of the line types they
+    /// have. The run they are in now.
     pub fn map_view_lines(&mut self, view: &str, run: std::ops::Range<usize>, copy: bool, map: &dyn Fn([f64; 2]) -> [f64; 2]) -> Option<std::ops::Range<usize>> {
-        let kind = self.view_shapes(view).iter().find(|s| s.run() == run).map(|s| s.kind);
-        let (own, shapes) = self.drawn_mut(view)?;
+        if copy && !run.is_empty() && self.shape_of(view, run.start).0 == run {
+            return self.put_piece(view, &self.view_piece(view, run.start)?, map);
+        }
+        let (own, _) = self.drawn_mut(view)?;
         if run.is_empty() || run.end > own.len() {
             return None;
         }
@@ -252,9 +269,6 @@ impl Document {
         }
         let first = own.len();
         own.extend(mapped);
-        if let Some(kind) = kind {
-            shapes.push(Shape { kind, first, count: run.len() });
-        }
         // the copies hold the types of the lines they copy
         if let Some(held) = self.line_types_mut(view) {
             let types: Vec<Option<String>> = run.clone().map(|k| held.get(k).cloned().flatten()).collect();
@@ -276,22 +290,35 @@ impl Document {
         true
     }
 
-    /// Makes the shape that line `index` of a view is part of loose lines again. False when the
-    /// line is of no shape.
+    /// Makes the shape that line `index` of a view is part of loose lines again, or the group it is
+    /// in loose lines and shapes. False when the line is of neither.
     pub fn explode_view_shape(&mut self, view: &str, index: usize) -> bool {
+        if let Some(group) = self.line_group_of(view, index) {
+            self.move_line_groups(view, |g| (g != group).then_some(g));
+            return true;
+        }
         let Some((_, shapes)) = self.drawn_mut(view) else { return false };
         let before = shapes.len();
         shapes.retain(|s| !s.run().contains(&index));
         shapes.len() != before
     }
 
-    /// Removes a line of a view's drawing, with the shape it is part of.
+    /// Removes a line of a view's drawing, with the shape or the group it is part of.
     pub fn remove_view_line(&mut self, view: &str, index: usize) -> bool {
         let (run, _) = self.shape_of(view, index);
         let Some((own, _)) = self.drawn_mut(view) else { return false };
         if run.end > own.len() {
             return false;
         }
+        // (the groups while the lines they count are still there)
+        let by = run.len();
+        let gone = run.clone();
+        self.move_line_groups(view, |g| match g.start {
+            _ if g == gone => None,
+            start if start >= gone.end => Some(start - by..g.end - by),
+            _ => Some(g),
+        });
+        let Some((own, _)) = self.drawn_mut(view) else { return false };
         own.drain(run.clone());
         if let Some(held) = self.line_types_mut(view) {
             if run.start < held.len() {
@@ -299,12 +326,148 @@ impl Document {
             }
         }
         let Some((_, shapes)) = self.drawn_mut(view) else { return false };
-        shapes.retain(|s| s.first != run.start || s.count != run.len());
+        shapes.retain(|s| s.first < run.start || s.first >= run.end);
         // the shapes after it count their lines from where they are now
         for s in shapes.iter_mut().filter(|s| s.first >= run.end) {
             s.first -= run.len();
         }
         true
+    }
+
+    /// Makes one of the lines and open shapes of a view that line `first` and lines `others` are
+    /// part of: two loose lines in line with each other become one line from the one's far end to
+    /// the other's, and what meets end to end becomes a polyline. It is of the line type of
+    /// `first`. Gives its first line; none (and nothing changes) when they do not meet in one chain.
+    pub fn join_view_lines(&mut self, view: &str, first: usize, others: &[usize]) -> Option<usize> {
+        let near = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).hypot(a[1] - b[1]) < 1e-6;
+        let own = self.view_lines(view);
+        let mut runs: Vec<std::ops::Range<usize>> = Vec::new();
+        for k in std::iter::once(first).chain(others.iter().copied()) {
+            let (run, kind) = self.shape_of(view, k);
+            let closed = run.len() > 1 && near(own.get(run.start)?[0], own.get(run.end - 1)?[1]);
+            if closed || kind.is_some_and(|k| k.fills() || k == ShapeKind::Group) {
+                return None;
+            }
+            if !runs.contains(&run) {
+                runs.push(run);
+            }
+        }
+        if runs.len() < 2 {
+            return None;
+        }
+        let mut left: Vec<Vec<[f64; 2]>> = Vec::new();
+        for run in &runs {
+            let lines = own.get(run.clone())?;
+            left.push(std::iter::once(lines[0][0]).chain(lines.iter().map(|l| l[1])).collect());
+        }
+        let points = one_line(&left).or_else(|| {
+            let mut chain = left.remove(0);
+            while !left.is_empty() {
+                let (head, tail) = (chain[0], chain[chain.len() - 1]);
+                let k = left.iter().position(|c| [c[0], c[c.len() - 1]].iter().any(|e| near(*e, head) || near(*e, tail)))?;
+                let mut next = left.remove(k);
+                // (what meets both ends closes the chain, from its tail on)
+                if near(next[0], tail) || near(next[next.len() - 1], tail) {
+                    if !near(next[0], tail) {
+                        next.reverse();
+                    }
+                    chain.extend(next.drain(1..));
+                } else {
+                    if !near(next[next.len() - 1], head) {
+                        next.reverse();
+                    }
+                    next.pop();
+                    next.append(&mut chain);
+                    chain = next;
+                }
+            }
+            Some(chain)
+        })?;
+        let lines: Vec<[[f64; 2]; 2]> = points.windows(2).map(|w| [w[0], w[1]]).collect();
+        let held = self.line_types_mut(view).and_then(|held| held.get(first).cloned().flatten());
+        runs.sort_by_key(|run| std::cmp::Reverse(run.start));
+        for run in runs {
+            self.remove_view_line(view, run.start);
+        }
+        let at = self.view_lines(view).len();
+        self.add_view_shape(view, ShapeKind::Polyline, &lines);
+        if let Some(name) = held {
+            self.set_line_type(view, at, &name);
+        }
+        Some(at)
+    }
+
+    /// Makes the line `index` drawn on a view longer by `by` metres (shorter, when it is less than
+    /// nothing) at the end of it nearest `at`. Of a shape only a loose end can go: false for a side
+    /// between two others or of a closed outline, for a round shape, and when nothing would be left.
+    pub fn lengthen_view_line(&mut self, view: &str, index: usize, at: [f64; 2], by: f64) -> bool {
+        let far = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).hypot(a[1] - b[1]);
+        let Some(mut line) = self.view_lines(view).get(index).copied() else { return false };
+        let (run, kind) = self.shape_of(view, index);
+        let end = usize::from(far(line[1], at) < far(line[0], at));
+        if kind.is_some() {
+            let loose = if end == 0 { index == run.start } else { index + 1 == run.end };
+            let own = self.view_lines(view);
+            if !loose || kind != Some(ShapeKind::Polyline) || far(own[run.start][0], own[run.end - 1][1]) < 1e-6 {
+                return false;
+            }
+        }
+        let length = far(line[0], line[1]);
+        if !by.is_finite() || by == 0.0 || length + by < 1e-6 {
+            return false;
+        }
+        let (from, to) = (line[1 - end], line[end]);
+        line[end] = [0, 1].map(|k| to[k] + (to[k] - from[k]) / length * by);
+        self.set_view_line(view, index, line)
+    }
+
+    /// Which ends of the lines drawn on a view a stretch takes, of those `within` says yes to: a
+    /// line by each of its ends, a round shape whole or not at all.
+    pub fn ends_to_stretch(&self, view: &str, within: &dyn Fn([f64; 2]) -> bool) -> Vec<(usize, usize)> {
+        let lines = self.view_lines(view);
+        let mut ends = Vec::new();
+        let mut k = 0;
+        while k < lines.len() {
+            let shape = self.inner_shape_of(view, k);
+            let (run, kind) = (shape.map_or(k..k + 1, |s| s.run()), shape.map(|s| s.kind));
+            let round = matches!(kind, Some(ShapeKind::Circle | ShapeKind::Arc | ShapeKind::Ellipse | ShapeKind::Spline));
+            let all: Vec<(usize, usize)> = run.clone().flat_map(|k| [(k, 0), (k, 1)]).collect();
+            let taken: Vec<(usize, usize)> = all.iter().copied().filter(|(k, end)| within(lines[*k][*end])).collect();
+            if !round || taken.len() == all.len() {
+                ends.extend(taken);
+            }
+            k = run.end.max(k + 1);
+        }
+        ends
+    }
+
+    /// Moves these ends of lines drawn on a view by `by` metres; the other end of each stays. A
+    /// rectangle that is not one any more is a polyline. False when nothing moved.
+    pub fn stretch_view_lines(&mut self, view: &str, ends: &[(usize, usize)], by: [f64; 2]) -> bool {
+        if by == [0.0, 0.0] || !by.iter().all(|v| v.is_finite()) {
+            return false;
+        }
+        let Some((own, shapes)) = self.drawn_mut(view) else { return false };
+        let mut moved = false;
+        for (k, end) in ends {
+            if let Some(p) = own.get_mut(*k).and_then(|line| line.get_mut(*end)) {
+                *p = [p[0] + by[0], p[1] + by[1]];
+                moved = true;
+            }
+        }
+        for s in shapes.iter_mut().filter(|s| s.kind == ShapeKind::Rectangle) {
+            let square = own.get(s.run()).is_some_and(|sides| {
+                (0..sides.len()).all(|k| {
+                    let way = |l: &[[f64; 2]; 2]| [l[1][0] - l[0][0], l[1][1] - l[0][1]];
+                    let (a, b) = (way(&sides[k]), way(&sides[(k + 1) % sides.len()]));
+                    (a[0] * b[0] + a[1] * b[1]).abs() <= 1e-9 * (a[0].hypot(a[1]) * b[0].hypot(b[1])).max(1e-9)
+                })
+            });
+            if !square {
+                s.kind = ShapeKind::Polyline;
+            }
+        }
+        moved
     }
 
     /// The spline that line `index` of a view is part of, with the place of its first line;
@@ -324,8 +487,9 @@ impl Document {
         if lines.is_empty() || !lines.iter().flatten().flatten().all(|v| v.is_finite()) {
             return false;
         }
-        let (run, _) = self.shape_of(view, index);
-        if self.view_lines(view).get(run.clone()).is_none_or(|now| now == &lines[..]) {
+        let (run, kind) = self.shape_of(view, index);
+        // (in a group there are more shapes than the one)
+        if kind == Some(ShapeKind::Group) || self.view_lines(view).get(run.clone()).is_none_or(|now| now == &lines[..]) {
             return false;
         }
         let (first, was, now) = (run.start, run.len(), lines.len());
@@ -345,6 +509,7 @@ impl Document {
                 held.splice(first..end, std::iter::repeat_n(same, now));
             }
         }
+        self.move_line_groups(view, |g| Some(if g.start >= run.end { g.start + now - was..g.end + now - was } else { g }));
         true
     }
 
@@ -373,8 +538,7 @@ impl Document {
     /// rectangle so cut is a polyline). Gives the place of the new line; none when there is no
     /// such line, the point is at an end of it, or it is a chord of a round shape.
     pub fn split_view_line(&mut self, view: &str, index: usize, at: [f64; 2]) -> Option<usize> {
-        let (run, kind) = self.shape_of(view, index);
-        if matches!(kind, Some(ShapeKind::Circle | ShapeKind::Arc | ShapeKind::Ellipse | ShapeKind::Spline)) {
+        if self.inner_shape_of(view, index).is_some_and(|s| matches!(s.kind, ShapeKind::Circle | ShapeKind::Arc | ShapeKind::Ellipse | ShapeKind::Spline)) {
             return None;
         }
         let [a, b] = *self.view_lines(view).get(index)?;
@@ -395,7 +559,7 @@ impl Document {
         own[index] = [a, cut];
         own.insert(index + 1, [cut, b]);
         for s in shapes.iter_mut() {
-            if s.first == run.start && s.count == run.len() && kind.is_some() {
+            if s.run().contains(&index) {
                 s.count += 1;
                 if s.kind == ShapeKind::Rectangle {
                     s.kind = ShapeKind::Polyline;
@@ -410,6 +574,25 @@ impl Document {
                 held.insert(index + 1, same);
             }
         }
+        self.move_line_groups(view, |g| Some(g.start + usize::from(g.start > index)..g.end + usize::from(g.end > index)));
         Some(index + 1)
     }
+}
+
+/// Two loose lines in line with each other as one, from the one's far end to the other's; none
+/// when there are not two, or they are not in line.
+fn one_line(chains: &[Vec<[f64; 2]>]) -> Option<Vec<[f64; 2]>> {
+    let [a, b] = chains else { return None };
+    let ([p, q], [r, s]) = (&a[..], &b[..]) else { return None };
+    let length = (q[0] - p[0]).hypot(q[1] - p[1]);
+    let way = [(q[0] - p[0]) / length, (q[1] - p[1]) / length];
+    let along = |x: &[f64; 2]| (x[0] - p[0]) * way[0] + (x[1] - p[1]) * way[1];
+    let beside = |x: &[f64; 2]| ((x[0] - p[0]) * way[1] - (x[1] - p[1]) * way[0]).abs();
+    if !length.is_normal() || beside(r) > 1e-6 || beside(s) > 1e-6 {
+        return None;
+    }
+    let ends = [p, q, r, s];
+    let from = ends.iter().min_by(|a, b| along(a).total_cmp(&along(b)))?;
+    let to = ends.iter().max_by(|a, b| along(a).total_cmp(&along(b)))?;
+    Some(vec![**from, **to])
 }

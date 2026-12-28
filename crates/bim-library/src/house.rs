@@ -4,8 +4,9 @@
 //! A house style says how things look in general: who the office is, its logo, its colours and
 //! its typefaces, the sheet formats it draws on, its title block and how it writes dimensions.
 //! It names the drawing standard it follows ([`crate::drawing::Standard`]), which holds the
-//! pens, the line styles, the text styles and the hatches; what a drawing of a kind shows is
-//! that standard's, not the house style's.
+//! pens, the line styles and the text styles, and the hatch standard; what a drawing of a kind
+//! shows is that standard's, not the house style's. Kept for other projects or saved by itself it
+//! carries both ([`carried`]).
 //!
 //! - A colour has a role (`primary`, `accent`, `text`, ...) that sheets and reports ask for; an
 //!   office adds colours of its own under other keys.
@@ -19,6 +20,8 @@
 //! In IFCX a house style is a node with its English name and `openaec::housestyle` (all of it).
 //! A project file holds the house style it follows the same way; a house style file is an IFCX
 //! file of that node alone.
+
+pub mod carried;
 
 use crate::material::Names;
 use crate::{uuid, LibraryError};
@@ -248,6 +251,9 @@ pub struct HouseStyle {
     /// The house style whose drawing frame its sheets have, whole; none: its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame: Option<Box<HouseStyle>>,
+    /// The standards it names, whole; none in a project, whose own they are.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub carried: Option<Box<carried::Carried>>,
 }
 
 /// The key of the office whose sheets have a stamp of its own shape.
@@ -321,6 +327,7 @@ impl HouseStyle {
             dimensions: DimensionStyle { terminator: Terminator::Tick, terminator_size: 2.0, text_height: 2.5, gap: 1.5, overshoot: 1.5 },
             hatch_standard: None,
             frame: None,
+            carried: None,
         }
     }
 
@@ -449,6 +456,9 @@ impl HouseStyle {
             }
             frame.check()?;
         }
+        if let Some(carried) = &self.carried {
+            carried.check()?;
+        }
         let d = &self.dimensions;
         if !positive(d.terminator_size) || !positive(d.text_height) || !d.gap.is_finite() || d.gap < 0.0 || !d.overshoot.is_finite() || d.overshoot < 0.0 {
             return bad("dimensions have a text height and a terminator size".into());
@@ -504,8 +514,12 @@ fn hex_rgb(hex: &str) -> Option<[u8; 3]> {
 
 /// The plain values of a `brand.yaml`: for each `key: value` one level under a section, the
 /// section, the key and the value without its quotes and its comment. Lists and deeper levels
-/// are left out.
+/// are left out. One written as JSON, which YAML reads too, is read as that.
 fn brand_lines(yaml: &str) -> Vec<(String, String, String)> {
+    if let Ok(Value::Object(sections)) = serde_json::from_str(yaml) {
+        let values = sections.iter().filter_map(|(section, held)| Some((section, held.as_object()?)));
+        return values.flat_map(|(section, held)| held.iter().filter_map(move |(key, value)| Some((section.clone(), key.clone(), value.as_str()?.trim().to_string())))).filter(|(.., value)| !value.is_empty()).collect();
+    }
     let mut section = String::new();
     let mut out = Vec::new();
     for line in yaml.lines() {
@@ -633,6 +647,14 @@ mod tests {
         assert_eq!((style.key.as_str(), style.fonts.heading.as_str(), style.colour("accent")), ("3bm", "Gotham", Some([0x56, 0xB4, 0x9B])));
         let c = &style.company;
         assert_eq!((c.address.as_str(), c.postcode.as_str(), c.city.as_str(), c.phone.as_str()), ("Street 1", "1234 AB", "Town", "012 345"));
+    }
+
+    #[test]
+    fn a_brand_file_written_as_json_reads_the_same() {
+        let brand = json!({"brand": {"name": "Example", "slug": "example"}, "colors": {"primary": "#102030"}, "fonts": {"body": "Inter-Regular"}, "contact": {"address": "Street 1  |  1234 AB Town"}, "pages": [1]});
+        let mut style = HouseStyle::starter();
+        assert_eq!(style.take_brand(&serde_json::to_string_pretty(&brand).unwrap()), Ok(4));
+        assert_eq!((style.key.as_str(), style.company.name.as_str(), style.company.city.as_str(), style.colour("primary")), ("example", "Example", "Town", Some([0x10, 0x20, 0x30])));
     }
 
     #[test]

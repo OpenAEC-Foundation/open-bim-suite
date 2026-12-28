@@ -4,20 +4,23 @@
 //! A standard ([`HatchStandard`]) is a name with a stable key ("nen47", "openaec") and, where it
 //! is one of the catalogue's sets, that set. A library has several and one of them is chosen: a
 //! drawing hatches by the chosen one. An office or a project adds its own (ISO 128, a house
-//! standard) as a copy of one it has, and switches between them.
+//! standard) as a copy of one it has, and switches between them. The hatches the standards of
+//! other countries are known for are offered beside them ([`offered`]): a pattern by the kind of
+//! material, drawn by the suite after its own reading of them.
 //!
 //! A material names its hatch per standard ([`MaterialHatch`], in [`Material::hatches`] by the
 //! standard's key): the hatch of a cut through it, the hatch of a face of it that is seen, the
 //! scale from which the hatch is drawn, and what is shown on a smaller drawing (its fill, or
 //! nothing). A material that names nothing under a standard gets what its own sign gives: the
-//! hatch of that sign in the standard's set ([`HatchStandard::usual`]).
+//! hatch of that sign in the standard's set ([`HatchStandard::usual`]), else the standard's
+//! pattern for its kind of material ([`HatchStandard::drawing`]). In place of a hatch of the
+//! catalogue it can have lines of its own under a standard ([`MaterialHatch::lines`]).
 //!
-//! Not yet: a drawing does not hatch a face that is seen; the hatch is kept and shown with the
-//! material. A standard added by a project has no patterns of its own: it names hatches of the
-//! catalogue.
+//! Which of these patterns were checked against the figures of the standards themselves is in
+//! `docs/library/hatches.md`: none were.
 
 use crate::hatch::{self, Hatch, HatchSet};
-use crate::material::{Material, Names};
+use crate::material::{DrawingStandard, HatchPattern, Material, Names};
 use crate::{uuid, Lang, LibraryError};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -35,6 +38,10 @@ pub struct HatchStandard {
     /// hatch under this standard.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub set: Option<HatchSet>,
+    /// The standard whose pattern by the kind of material ([`crate::HatchKind::pattern`]) a cut
+    /// has where neither the material nor the set gives it a hatch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drawing: Option<DrawingStandard>,
     /// The one a drawing hatches by: one of a library's standards.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub chosen: bool,
@@ -60,6 +67,12 @@ pub struct MaterialHatch {
     /// The key of the hatch of a face of it that is seen; none: no hatch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub face: Option<String>,
+    /// Lines of its own for a cut, in place of a hatch of the catalogue: the office's pattern.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lines: Option<HatchPattern>,
+    /// Lines of its own for a face that is seen; their fill is not drawn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub face_lines: Option<HatchPattern>,
     /// The hatch is drawn on drawings at 1 : `from` and larger; 0: at every scale.
     #[serde(default)]
     pub from: f64,
@@ -70,7 +83,7 @@ pub struct MaterialHatch {
 
 impl HatchStandard {
     pub fn new(key: &str, names: Names, set: Option<HatchSet>) -> Self {
-        Self { key: key.into(), names, set, chosen: false }
+        Self { key: key.into(), names, set, drawing: None, chosen: false }
     }
 
     pub fn name(&self, lang: Lang) -> &str {
@@ -86,6 +99,12 @@ impl HatchStandard {
             Some(set) => hatch::sign(set, own.sign),
             None => None,
         }
+    }
+
+    /// The pattern a cut through `material` has where it gets no hatch of the catalogue: its own
+    /// lines under this standard, else the standard's for its kind. None: neither is given.
+    pub fn pattern(&self, material: &Material) -> Option<HatchPattern> {
+        self.of(material).lines.or_else(|| self.drawing.map(|standard| material.hatch.pattern(standard)))
     }
 
     /// The hatch of `material` under this standard: what it names, else what its sign gives.
@@ -106,14 +125,14 @@ impl HatchStandard {
 }
 
 impl MaterialHatch {
-    /// The hatch of a cut, where it names one the catalogue has.
+    /// The hatch of a cut, where it names one the catalogue has and has no lines of its own.
     pub fn cut_hatch(&self) -> Option<&'static Hatch> {
-        self.cut.as_deref().and_then(hatch::hatch)
+        self.cut.as_deref().filter(|_| self.lines.is_none()).and_then(hatch::hatch)
     }
 
-    /// The hatch of a face seen, where it names one the catalogue has.
+    /// The hatch of a face seen, as [`MaterialHatch::cut_hatch`].
     pub fn face_hatch(&self) -> Option<&'static Hatch> {
-        self.face.as_deref().and_then(hatch::hatch)
+        self.face.as_deref().filter(|_| self.face_lines.is_none()).and_then(hatch::hatch)
     }
 
     /// Whether a drawing at 1 : `scale` draws the hatch itself.
@@ -121,7 +140,8 @@ impl MaterialHatch {
         self.from <= 0.0 || scale <= self.from + 1e-9
     }
 
-    /// Refused when it names a hatch the catalogue lacks or a scale that is none.
+    /// Refused when it names a hatch the catalogue lacks, a scale that is none or lines that
+    /// could not be drawn.
     pub fn check(&self) -> Result<(), LibraryError> {
         for key in [&self.cut, &self.face].into_iter().flatten() {
             if hatch::hatch(key).is_none() {
@@ -131,8 +151,25 @@ impl MaterialHatch {
         if !(self.from.is_finite() && self.from >= 0.0) {
             return Err(LibraryError::BadHatch("a scale of 0 or more".into()));
         }
+        for own in [&self.lines, &self.face_lines].into_iter().flatten() {
+            if !own.angle.is_finite() || !(own.spacing == 0.0 || (CLOSEST..=FURTHEST).contains(&own.spacing)) || !(own.pair == 0.0 || (own.pair > 0.0 && own.pair < own.spacing)) {
+                return Err(LibraryError::BadHatch("lines 1 mm to 10 m apart, a pair closer than that".into()));
+            }
+        }
         Ok(())
     }
+}
+
+/// How close and how far apart the lines of a pattern may stand (metres on the model).
+const CLOSEST: f64 = 0.001;
+const FURTHEST: f64 = 10.0;
+
+/// The standards of other countries a library can hatch by, which it holds once one is chosen
+/// ([`crate::Library::choose_hatch_standard`]): their patterns by the kind of material, as the
+/// suite draws them. They are schematic, not taken from the figures of those standards.
+pub fn offered() -> Vec<HatchStandard> {
+    let by = |key: &str, name: &str, drawing| HatchStandard { drawing: Some(drawing), ..HatchStandard::new(key, Names::same(name), None) };
+    vec![by("iso128", "ISO 128", DrawingStandard::Iso128), by("din1356", "DIN 1356", DrawingStandard::Din1356), by("ansi", "ANSI", DrawingStandard::Ansi)]
 }
 
 /// The standards a library starts with: the signs of NEN 47 on a colour (the suite's own set),
@@ -190,7 +227,7 @@ mod tests {
     #[test]
     fn a_material_names_its_own_hatch_under_a_standard() {
         let mut library = Library::starter();
-        let own = MaterialHatch { cut: Some("nen47-13".into()), face: Some("nen47-14".into()), from: 100.0, below: Below::Nothing };
+        let own = MaterialHatch { cut: Some("nen47-13".into()), face: Some("nen47-14".into()), from: 100.0, below: Below::Nothing, ..MaterialHatch::default() };
         library.set_material_hatch("timber", "nen47", Some(own.clone())).unwrap();
         assert_eq!(library.material_hatch("timber"), Some(MaterialHatch { cut: Some("openaec-12".into()), ..MaterialHatch::default() }), "the chosen standard is another");
         assert!(library.choose_hatch_standard("nen47"));
@@ -208,6 +245,44 @@ mod tests {
         library.set_material_hatch("timber", "nen47", None).unwrap();
         assert_eq!(library.material_hatch("timber").and_then(|h| h.cut).as_deref(), Some("nen47-12"));
         assert!(!library.choose_hatch_standard("din"));
+    }
+
+    #[test]
+    fn an_offered_standard_is_held_once_chosen_and_hatches_by_the_kind_of_material() {
+        let mut library = Library::starter();
+        let timber = library.material("timber").unwrap().clone();
+        assert_eq!(library.hatch_standard().unwrap().pattern(&timber), None, "the signs of a set are no patterns by kind");
+        assert!(library.choose_hatch_standard("iso128"));
+        assert_eq!(library.hatch_standards.iter().map(|s| (s.key.as_str(), s.chosen)).collect::<Vec<_>>(), [("openaec", false), ("nen47", false), ("iso128", true)]);
+        let iso = library.hatch_standard().unwrap();
+        assert_eq!((iso.of(&timber).cut_hatch(), iso.pattern(&timber)), (None, Some(timber.hatch.pattern(DrawingStandard::Iso128))));
+        // chosen again it is not held twice, and a copy of it hatches alike
+        assert!(library.choose_hatch_standard("openaec") && library.choose_hatch_standard("iso128"));
+        assert_eq!(library.hatch_standards.len(), 3);
+        let key = library.copy_hatch_standard("iso128", Names::same("House")).unwrap();
+        assert_eq!(library.hatch_standards.iter().find(|s| s.key == key).and_then(|s| s.pattern(&timber)), Some(timber.hatch.pattern(DrawingStandard::Iso128)));
+        // each has a key of its own, that no standard of the start has
+        for s in offered() {
+            assert!(s.check().is_ok() && s.set.is_none() && !s.chosen && starter().iter().all(|of| of.key != s.key), "{}", s.key);
+        }
+    }
+
+    #[test]
+    fn a_material_has_lines_of_its_own_under_a_standard() {
+        let mut library = Library::starter();
+        let lines = HatchPattern { fill: [250, 240, 220], line: [90, 60, 30], angle: 30.0, spacing: 0.08, pair: 0.02, crossed: false, zigzag: false };
+        let own = MaterialHatch { cut: Some("openaec-12".into()), lines: Some(lines), face_lines: Some(lines), ..MaterialHatch::default() };
+        library.set_material_hatch("timber", "openaec", Some(own.clone())).unwrap();
+        let hatch = library.material_hatch("timber").unwrap();
+        assert_eq!((hatch.cut_hatch(), hatch.face_hatch()), (None, None), "its own lines come before the catalogue's");
+        assert_eq!(library.hatch_standard().unwrap().pattern(library.material("timber").unwrap()), Some(lines));
+        // kept in a file
+        let read = crate::ifcx::read(&crate::ifcx::file(&library, "test", "test", "2026-11-20T00:00:00Z")).unwrap();
+        assert_eq!(read.material_hatch("timber"), Some(own));
+        // lines on top of each other, a pair as wide as its spacing and an angle that is none are refused
+        for bad in [HatchPattern { spacing: 0.0001, ..lines }, HatchPattern { pair: 0.08, ..lines }, HatchPattern { angle: f64::NAN, ..lines }, HatchPattern { spacing: -1.0, ..lines }] {
+            assert!(library.set_material_hatch("timber", "openaec", Some(MaterialHatch { lines: Some(bad), ..MaterialHatch::default() })).is_err(), "{bad:?}");
+        }
     }
 
     #[test]

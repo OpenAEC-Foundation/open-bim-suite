@@ -20,6 +20,13 @@ fn a_recipe_is_written_under_the_same_words() {
     assert_eq!(written(&Recipe::Bend { radius: 1.0, role: LinearRole::CableTray }), json!({"kind": "bend", "radius": 1.0, "role": "cable-tray"}));
     assert_eq!(written(&Recipe::Tee { length: 0.1, role: LinearRole::Pipe }), json!({"kind": "tee", "length": 0.1, "role": "pipe"}));
     assert_eq!(written(&Recipe::Transition { length: 0.3, role: LinearRole::Duct }), json!({"kind": "transition", "length": 0.3, "role": "duct"}));
+    assert_eq!(written(&Recipe::Coupling { length: 0.1, role: LinearRole::Pipe }), json!({"kind": "coupling", "length": 0.1, "role": "pipe"}));
+}
+
+#[test]
+fn a_coupling_is_a_starter_type_of_every_service() {
+    let keys: Vec<String> = starter().into_iter().map(|t| t.id).filter(|k| k.contains("coupling")).collect();
+    assert_eq!(keys, ["services.coupling.duct", "services.coupling.pipe", "services.coupling.cable-tray"]);
 }
 
 #[test]

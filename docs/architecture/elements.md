@@ -49,7 +49,7 @@ The Modeller builds everything from the base elements of `bim-core`:
   starts above or below the end of another or over a connector (services); `vertical_run` makes
   it for any kind.
 - How elements meet has one vocabulary: `bim_library::meeting::Meeting` (butt, mitre, butt to
-  profile, bend, tee, transition), in the lowest crate that needs it. Its key word
+  profile, bend, tee, transition, cap, coupling), in the lowest crate that needs it. Its key word
   (`Meeting::id`: the type keys `steel.butt-to-profile`, `services.bend.duct`), its English
   name as data (`Meeting::english`: the exported "Kind" property) and its names in the four
   languages (`Meeting::name`, `Meeting::named_for` for a fitting of a run: "Bocht kanaal") are
@@ -110,6 +110,23 @@ that ends below its level counts as a pile there (`LinearKind::is_pile_candidate
 and rows only some kinds have ask a capability of the kind (`may_register_as_pile`,
 `may_carry_reinforcement`, `takes_grade`), as the rule says. The registration of a pile has one path
 (`Message::DesignatePiles`); the one for reinforcing bars, which no control sent, is gone.
+
+### What an element may say beside its definition
+
+Optional, none of it for most elements, and told from the kind by a capability, never by a class:
+
+| Field of `Element` | Says |
+| --- | --- |
+| `bow` | How far the axis of a wall bows between its ends (`bowed.rs`): its openings are counted along the arc. |
+| `laid` | How a run of a building service is laid (`model/laid.rs`): rigid, flexible (one smooth curve that goes on straight from what its ends are on, without bends or transitions) or provisional (a line, without fittings). `Model::run_length` gives the length along the curve. |
+| `insulation`, `lining` | What lies round a run and against the inside of a duct (`model/insulation.rs`); a fitting takes both from its runs. |
+| `fire_stop` | What closes a sleeve or an opening round the runs through it (`fire_stop.rs`): a part of the penetration, over its whole depth or so far from each face. |
+
+What a join along a line does is on the connection (`ConnectionDef::line`, a `LineJoin`): the edge
+finish, a bevel, a gap or how far the one goes into the other (`rebate`), which layers run through
+and which stop (`core`), and a profile along the edge. A connection made of steps holds those of its
+library type with it (`ConnectionDef::steps`): blocks, rods and bolts placed from the member that
+runs through and the one that stops, of any kind, so a new type of that sort needs no code.
 
 ## The type of an element
 
@@ -188,12 +205,13 @@ A modelled element is a node with its `bsi::ifc::class`, its mesh and these attr
 | Attribute | Holds |
 | --- | --- |
 | `openaec::obs::modelElement` | The suite's own definitions: the element's and those of the connections it is the primary member of. The suite rebuilds the element from this alone. |
-| `openaec::wallDefinition` | A straight wall's axis (`start`, `end`, in the plan), `base`, `height` and `thickness`, in metres (`unit`), in the project's frame (`frame`). |
-| `openaec::slabDefinition` | A slab's `role` (`floor`, `roof`, `ceiling`, `ramp`), its `outline` and `holes` in the plan (rings of points; `bulges` where edges of the outline are arcs), its `top` and `thickness`, and the `slope` it has, with `unit` and `frame` as a wall. |
-| `openaec::opening` | On the node of an opening: the paths of what it is cut in (`host`) and of what stands in it (`fills`). The size is beside it in `bsi::ifc::prop::Width`, `Depth` and `Height`, from the zero of its placement: along the host, through it, up. Such a node has `openaec::derived` and is not read as an element, unless it is an opening element itself. |
+| `openaec::wallDefinition` | A wall's axis (`start`, `end`, in the plan), `base`, `height` and `thickness`, in metres (`unit`), in the project's frame (`frame`). Its `kind` is `straight`, or `arc` with the `bulge` of the axis: the tangent of a quarter of the arc's angle, above zero where it bows to the right of its way. What is turned out of its upright place has a `tilt`: the `turn` (a quaternion, x y z w) about the origin and the `shift` after it that bring the definition to its place. |
+| `openaec::slabDefinition` | A slab's `role` (`floor`, `roof`, `ceiling`, `ramp`), its `outline` and `holes` in the plan (rings of points; `bulges` where edges of the outline are arcs), its `top` and `thickness`, and the `slope` it has, with `unit`, `frame` and `tilt` as a wall. |
+| `openaec::opening` | On the node of an opening: the paths of what it is cut in (`host`) and of what stands in it (`fills`). The size is beside it in `bsi::ifc::prop::Width`, `Depth` and `Height`, from the zero of its placement: along the host, through it, up. In a wall along an arc it stands square to the arc at its middle, in a tilted wall it is tilted with it, and through a sloping floor it reaches from the lowest of the underside to the highest of the top there. Such a node has `openaec::derived` and is not read as an element, unless it is an opening element itself. |
+| `openaec::derived` | On a node the suite makes from the others and does not read back: `opening` (the hole a door makes), `space`, and `part`: a plate, a bolt, an anchor or a weld under the node of its connection, with its own class and predefined type, its mesh, its material and, for a bolt, `NominalDiameter`, `NominalLength`, `Grade`, `Standard`, `Nuts`, `Washers` and `Weight`. The node of the connection then has no mesh itself. |
 | `openaec::materialLayerSetUsage` | How a wall or slab with a build-up uses its layer set: `layerSet` (the path of its node), `reference` (`axis` for a wall, `top` for a slab), `direction` (`right-to-left` along the axis, exterior on the right; `downward`), `offset` and `thickness`. |
 | `openaec::materialLayers` | On a node of its own: an ordered set of layers (`material`: the path of the material's node, `thicknessM`, `cavity`). Elements of the same build-up and layers share one node. |
-| `openaec::materialLayerSet` | On an element: the path of the node of its layer set. |
+| `openaec::materialLayerSet` | On an element: the path of the node of its layer set. An element read from an IFC file has this alone, with its set in `openaec::materialLayers`. |
 
 `openaec::element` is the name `openaec::obs::modelElement` replaces. It is still read (the new
 name wins where a layer holds both, so a file of an earlier version and a layer over it compose),
@@ -220,6 +238,10 @@ format and saved as IFCX loses none of it (`export/ifcx_beside.rs`, `export/ifcx
 | `openaec::obs::analysisModel` | A structural analysis model: `sam-json`, with the zero it is relative to. |
 | `openaec::obs::texturing`, `image` | What the points of a mesh show of images, and an image (PNG). |
 | `openaec::obs::splats` | The splats of the points of a cloud. |
+| `openaec::properties` | The property sets and quantities of an element read from an IFC file, by the name of the set and of the property, as they read (with their unit). |
+| `openaec::ifc4::element` | Of an element read from an IFC file with a class of a classification: its `globalId` and its `classifications`, each with `system`, `code` and `name`, and the location of the class as `uri`. |
+| `openaec::elementType` | The path of the node of an element's type: of a modelled element in the library, of one read from an IFC file a node with the class of the type (`IfcWallType`), its name and its `PredefinedType`. |
+| `openaec::obs::readSheet`, `readDrawing`, `readDrawingParts` | The sheets a read file brought with it (those of a Revit file) and the drawings on them, as they were read. |
 
 Other attributes the suite writes, kept under their names until the owner names them:
 `openaec::derived`, `openaec::grid`, `openaec::rooms`, `openaec::options`, `openaec::option`,

@@ -14,14 +14,16 @@ pub(super) struct Type {
     pub name: String,
     /// The predefined type of its elements.
     pub kind: &'static str,
-    /// The record of the file it was read from, whose property sets it keeps.
-    pub record: Option<u32>,
+    /// The file of the scene it was read from and its record there, whose property sets it keeps.
+    pub record: Option<(u32, u32)>,
     /// Which of the materials (the build-ups, the profiles) it is made of.
     pub made: Option<Made>,
     /// The diameter and the length of a bolt (metres).
     pub bolt: Option<[f64; 2]>,
     /// The items of the library whose property sets it has (the paths of their nodes).
     pub sets_of: Vec<String>,
+    /// The mark the library's type has.
+    pub mark: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -46,6 +48,7 @@ impl Type {
         // one of a kind of its own says which: by its name
         let element_type = if kind == "USERDEFINED" { name.as_str() } else { "$" };
         let kind = enumeration(kind);
+        let tag = self.mark.as_deref().map_or_else(|| "$".to_string(), text);
         let after = match self.class {
             "IFCDOOR" | "IFCWINDOW" => format!("{kind},.NOTDEFINED.,$,$"),
             "IFCFURNITURE" => format!(".NOTDEFINED.,{kind}"),
@@ -56,7 +59,7 @@ impl Type {
             "IFCREINFORCINGBAR" => format!("{kind},$,$,$,$,$,$"),
             _ => kind,
         };
-        f.add(format!("{}TYPE({},$,{name},$,$,{sets},$,$,{element_type},{after})", self.class, text(id)))
+        f.add(format!("{}TYPE({},$,{name},$,$,{sets},$,{tag},{element_type},{after})", self.class, text(id)))
     }
 }
 
@@ -74,14 +77,11 @@ pub(super) fn type_name(element: &Element, props: &[(String, String)], object: O
     }
 }
 
-/// The items of the library a modelled element is of (the paths of their nodes) that have property
-/// sets of their own: its service type, and its build-up, system type, object type, or the linear
-/// type of its profile's name (`linear`, by their names).
-pub(super) fn with_sets(element: &Element, sets: &std::collections::BTreeMap<String, Vec<bim_library::sets::PropertySet>>, linear: &std::collections::HashMap<String, String>) -> Vec<String> {
+/// The items of the library a modelled element is of (the paths of their nodes): its service type,
+/// and its build-up, system type, object type, connection type, or the linear type of its
+/// profile's name (`linear`, by their names).
+pub(super) fn items_of(element: &Element, linear: &std::collections::HashMap<String, String>) -> Vec<String> {
     use bim_library::link::LinkKind;
-    if sets.is_empty() {
-        return Vec::new();
-    }
     let made = match &element.shape {
         Shape::Planar(p) => p.build_up.as_ref().map(|b| LinkKind::BuildUp.path(&b.id)),
         Shape::System(s) => s.system_type.as_ref().map(|t| LinkKind::System.path(&t.id)),
@@ -89,7 +89,7 @@ pub(super) fn with_sets(element: &Element, sets: &std::collections::BTreeMap<Str
         Shape::Linear(l) => linear.get(&l.profile.name()).cloned(),
         Shape::Connection(c) => c.type_id.as_deref().map(|id| LinkKind::Connection.path(id)),
     };
-    element.service_type.as_deref().map(|id| LinkKind::Service.path(id)).into_iter().chain(made).filter(|item| sets.contains_key(item)).collect()
+    element.service_type.as_deref().map(|id| LinkKind::Service.path(id)).into_iter().chain(made).collect()
 }
 
 /// The predefined type of a modelled stair by how it runs: straight, or turning by quarters.
@@ -138,15 +138,16 @@ pub(super) enum Quantity {
 }
 
 /// The base quantities of a modelled element of `class`, in the set IFC has for them: the sizes
-/// its definition gives and `volume`, what its body measures (none when that is not closed).
-pub(super) fn quantities(class: &str, element: &Element, volume: Option<f64>) -> Option<(&'static str, Vec<Quantity>)> {
+/// its definition gives, `volume`, what its body measures (none when that is not closed), and `long`, the length of
+/// a run along the way it goes.
+pub(super) fn quantities(class: &str, element: &Element, volume: Option<f64>, long: Option<f64>) -> Option<(&'static str, Vec<Quantity>)> {
     use Quantity::{Area, Length, Volume};
     let mut out = Vec::new();
     let mut net = volume.filter(|v| *v > 0.0).map(|v| Volume("NetVolume", v));
     let name = match (class, &element.shape) {
         ("IFCWALL", Shape::Planar(p)) => {
             let PlanarForm::Wall { start, end, height, .. } = &p.form else { return None };
-            out.extend([Length("Length", start.distance(*end)), Length("Width", p.total_thickness()), Length("Height", *height)]);
+            out.extend([Length("Length", element.arc().map_or(start.distance(*end), |arc| arc.length())), Length("Width", p.total_thickness()), Length("Height", *height)]);
             "Qto_WallBaseQuantities"
         }
         ("IFCSLAB", Shape::Planar(p)) => {
@@ -184,7 +185,7 @@ pub(super) fn quantities(class: &str, element: &Element, volume: Option<f64>) ->
                 "IFCCABLECARRIERSEGMENT" => ("Qto_CableCarrierSegmentBaseQuantities", false),
                 _ => return None,
             };
-            out.push(Length("Length", l.start.distance(l.end)));
+            out.push(Length("Length", long.unwrap_or(l.start.distance(l.end))));
             if let Some(profile) = l.profile.profile().ok().filter(|_| bears) {
                 out.push(Area("CrossSectionArea", profile.area()));
             }

@@ -339,14 +339,16 @@ pub(crate) fn takes_object(role: bim_core::PointRole, t: &bim_library::object::O
         R::AirTerminal => Some(G::AirTerminal),
         R::Sanitary => Some(G::Sanitary),
         R::Valve => Some(G::WaterFitting),
-        // (a socket and a switch are of one group in the library)
-        R::Outlet | R::Switch => Some(G::Outlet),
+        R::Outlet => Some(G::Outlet),
         R::Light => Some(G::Luminaire),
         R::Board => Some(G::ElectricalEquipment),
         // (no group of their own: by the class the type says)
-        R::Pump | R::Fan | R::Tank | R::Meter | R::Sprinkler | R::Damper | R::FireDamper | R::Silencer => None,
+        R::Pump | R::Fan | R::Tank | R::Meter | R::Sprinkler | R::Damper | R::FireDamper | R::Silencer | R::Switch => None,
     };
-    of == Some(t.group) || t.ifc().0 == role.class()
+    // (one of the group that says a class of its own is another thing: a pump among the heat sources)
+    let (class, _, predefined) = t.ifc();
+    let same = class == role.class() && (role.class() != "IfcDamper" || (predefined == "FIREDAMPER") == (role == R::FireDamper));
+    same || (of == Some(t.group) && (t.class.is_none() || !R::APPLIANCES.iter().any(|other| other.class() == class)))
 }
 
 

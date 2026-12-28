@@ -1,5 +1,5 @@
 //! The pictures of every connector of the catalogue, as one raw RGBA sheet of `columns` wide, on a clear
-//! ground (the Modeller's `assets/connectors.png` is this sheet of 10 columns of 96 pixels):
+//! ground (`crates/suite-app/assets/connectors.png` is this sheet of 10 columns of 96 pixels):
 //!
 //!   cargo run -p bim-core --example connector_pictures -- sheet.rgba [columns] [size]
 //!

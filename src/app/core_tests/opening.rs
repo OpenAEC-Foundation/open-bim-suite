@@ -181,6 +181,95 @@ pub mod tests {
         }
     }
 
+    /// The model of a triangle at `x`, as a reader leaves a part of its file.
+    fn part(x: f32) -> crate::model::Model {
+        loaders::load_stack(&[file("part.obj", x)], &loaders::Progress::default()).unwrap()
+    }
+
+    #[test]
+    fn a_part_of_the_file_shows_while_it_is_read_and_the_view_stays_as_it_was_turned() {
+        for looked_around in [false, true] {
+            let mut app = App::default();
+            let _ = app.update(Message::Picked(Some(file("a.obj", 0.0))));
+            let Status::Loading { progress, .. } = &app.status else { panic!("{:?}", app.status) };
+            let progress = progress.clone();
+            let _ = app.update(Message::Tick);
+            assert!(app.preview_shown().is_none(), "nothing is read yet");
+            progress.show(part(0.0));
+            let _ = app.update(Message::Tick);
+            assert!(app.preview_shown().is_some() && app.model.is_none(), "a part shows, the model is not there");
+            // the view follows the parts as they grow
+            let first = app.camera;
+            progress.show(part(50.0));
+            let _ = app.update(Message::Tick);
+            assert_ne!(app.camera.target, first.target);
+            if looked_around {
+                let _ = app.update(Message::Navigate(crate::viewport::Navigate::Orbit { dx: 80.0, dy: 20.0 }));
+                let turned = app.camera;
+                assert_ne!(turned.yaw, first.yaw);
+                progress.show(part(90.0));
+                let _ = app.update(Message::Tick);
+                assert_eq!(app.camera, turned, "another part leaves the view alone");
+            }
+            let before = app.camera;
+            let read = loaders::load_stack(&app.loading_stack.0, &loaders::Progress::default()).map(Arc::new);
+            let _ = app.update(Message::Loaded(read));
+            assert!(app.preview.is_none());
+            assert_eq!(lefts(&app), [0.0], "the model alone shows");
+            if looked_around {
+                assert_eq!((app.camera.target, app.camera.yaw, app.camera.distance), (before.target, before.yaw, before.distance));
+            } else {
+                assert_ne!(app.camera.target, before.target, "the view fits the model");
+            }
+        }
+    }
+
+    #[test]
+    fn a_part_that_shows_goes_with_a_load_that_is_cancelled() {
+        let mut app = App::default();
+        let _ = app.update(Message::Picked(Some(file("a.obj", 0.0))));
+        let Status::Loading { progress, .. } = &app.status else { panic!("{:?}", app.status) };
+        assert!(progress.wants_preview());
+        progress.show(part(0.0));
+        let _ = app.update(Message::Tick);
+        let _ = app.update(Message::CancelLoad);
+        assert!(app.preview.is_none() && app.model.is_none());
+        // beside a model that is in, no part shows
+        let _ = app.update(Message::Picked(Some(file("a.obj", 0.0))));
+        read_all(&mut app);
+        let _ = app.update(Message::Dropped(PathBuf::from("late.obj")));
+        assert!(matches!(&app.status, Status::Loading { progress, .. } if !progress.wants_preview()));
+    }
+
+    #[test]
+    fn a_model_with_less_detail_than_its_file_says_so() {
+        let mut model = part(0.0);
+        model.project.coverage = Some(crate::model::Coverage { shown: 4, models: 4, simplified: 1200 });
+        let mut app = App::default();
+        let _ = app.update(Message::Loaded(Ok(Arc::new(model))));
+        assert!(matches!(&app.status, Status::Loaded(said) if said.contains("elements with less detail than in the file")), "{:?}", app.status);
+    }
+
+    #[test]
+    fn a_file_with_nothing_to_draw_opens_says_what_it_holds_and_is_saved_as_it_was() {
+        let text = r#"{"header": {"ifcxVersion": "ifcx_alpha"}, "imports": [], "schemas": {}, "data": [{"path": "w", "attributes": {"bsi::ifc::class": {"code": "IfcWall"}, "other::cost": 12.50}}]}"#;
+        let mut app = App::default();
+        let _ = app.update(Message::Picked(Some(loaders::Source::Bytes { name: "list.ifcx".into(), data: Arc::new(text.as_bytes().to_vec()) })));
+        read_all(&mut app);
+        assert!(matches!(&app.status, Status::Loaded(said) if said.ends_with("Nothing to draw; nodes in the file: 1 (IfcWall 1)")), "{:?}", app.status);
+        assert!(app.model.as_ref().is_some_and(|m| m.layers.is_empty()) && app.camera.distance.is_finite());
+        let _ = crate::app::test_ui(&app, iced::Size::new(1400.0, 900.0));
+        let opened = app.opened_file();
+        let saved = crate::export::ifcx_keep::bytes(opened.lock().unwrap().as_ref(), app.model.clone().unwrap(), app.document_now(), "list.ifcx").unwrap().0;
+        assert_eq!(String::from_utf8(saved).unwrap(), text);
+        // half of it is no file: it is refused, and what was open stays
+        let half = loaders::Source::Bytes { name: "half.ifcx".into(), data: Arc::new(text.as_bytes()[..text.len() / 2].to_vec()) };
+        let _ = app.update(Message::Picked(Some(half)));
+        read_all(&mut app);
+        assert!(matches!(&app.status, Status::Error(said) if said.contains("cut off")), "{:?}", app.status);
+        assert_eq!(app.model.as_ref().unwrap().file_name(), "list.ifcx");
+    }
+
     #[test]
     fn a_file_that_is_read_already_is_not_cancelled_any_more() {
         let mut app = App::default();

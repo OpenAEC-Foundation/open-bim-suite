@@ -176,7 +176,7 @@ type Placed = (Kind, DVec2, DVec2);
 pub(super) fn placed(grid: &TileGrid, e: &Element) -> Option<Placed> {
     let around = |points: &mut dyn Iterator<Item = DVec2>| points.fold((DVec2::INFINITY, DVec2::NEG_INFINITY), |(lo, hi), q| (lo.min(q), hi.max(q)));
     let (kind, (lo, hi), by) = match &e.shape {
-        Shape::Planar(p @ PlanarDef { form: PlanarForm::Wall { start, end, .. }, .. }) => (Kind::Wall, (start.min(*end), start.max(*end)), p.total_thickness().abs() / 2.0),
+        Shape::Planar(p @ PlanarDef { form: PlanarForm::Wall { start, end, .. }, .. }) => (Kind::Wall, e.arc().map_or((start.min(*end), start.max(*end)), |arc| around(&mut arc.points(0.0).into_iter())), p.total_thickness().abs() / 2.0),
         Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, bulges, .. }, .. }) => (Kind::Slab, around(&mut crate::element::bowed(outline, bulges).into_iter()), 0.0),
         Shape::System(s) => {
             // (the outline of a standing one is in its own face)
@@ -206,6 +206,14 @@ pub(super) fn placed(grid: &TileGrid, e: &Element) -> Option<Placed> {
     let origin = grid.origin(e.tile).truncate();
     let by = by + 4.0 * JOIN_TOLERANCE;
     Some((kind, lo + origin - by, hi + origin + by))
+}
+
+/// The box in plan a hole with a fire stop is found by, whichever way it goes, in the project's
+/// own coordinates; `None` for what has none.
+pub(super) fn stopped(grid: &TileGrid, e: &Element) -> Option<(DVec2, DVec2)> {
+    let (Some(_), Shape::Point(p)) = (&e.fire_stop, &e.shape) else { return None };
+    let (at, half) = ((p.at + grid.origin(e.tile)).truncate(), DVec2::splat(p.size.max_element().max(0.0)));
+    Some((at - half, at + half))
 }
 
 /// What a name is found by.

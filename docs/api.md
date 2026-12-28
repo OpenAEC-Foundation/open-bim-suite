@@ -9,10 +9,13 @@ The BIM platform has a server of its own, for projects, their versions and check
 
 | Request | What |
 | --- | --- |
-| `GET /v1/health` | `{"status": "ok", "name": "Open BIM Suite", "version": "..."}`. No key needed. |
+| `GET /v1/health` | `{"status": "ok", "name": "Open BIM Suite", "version": "...", "api": "v1", "ifcx_schema": "..."}`; the last is the release of the shared schema IFCX is written by. No key needed. |
 | `GET /v1/openapi.json` | The description in OpenAPI 3.1, made from the list of commands. No key needed. |
 | `GET /v1/tools` | `{"tools": [{"name", "description", "inputSchema"}]}`: every command with what it takes. |
 | `POST /v1/tools/<command>` | Runs a command. The body is its input as JSON, the answer what it gives. |
+| `GET /v1/files`, `GET /v1/files/<path>` | What is in the work folder, or in a folder of it; a file as it is. |
+| `PUT /v1/files/<path>` | Puts a file there, with the folders it stands in; `?overwrite=true` replaces one. |
+| `DELETE /v1/files/<path>` | Takes a file, or an empty folder, away for good. |
 | `POST /mcp` | The same commands for an AI agent, over MCP; several in one request go this way too. |
 
 ## The key
@@ -29,6 +32,10 @@ key=$(openssl rand -hex 32)
 export API_KEY_SHA256=$(printf %s "$key" | sha256sum | cut -d' ' -f1)
 open-bim-headless --folder ./work --port 8765
 ```
+
+To change a key without a moment in which clients are refused, give both, with a comma between:
+the old and the new are taken until the program is started with the new one alone. It takes eight at
+most. All keys may do the same; who may do what is for the server in front of it to hold.
 
 It listens on this computer only (`127.0.0.1`), unless `--host` says otherwise. The connection is not
 encrypted: outside your own computer, put it behind a server that speaks HTTPS.
@@ -51,7 +58,7 @@ api file.save '{"path": "wall.ifcx"}'
 ```
 
 Lengths are metres and angles degrees, x east, y north, z up. Files are in the work folder
-(`--folder`); no command reaches one outside it.
+(`--folder`); no command and no address reaches one outside it.
 
 ## As a service
 
@@ -66,16 +73,23 @@ docker run --rm --read-only --tmpfs /tmp --memory 1g --cpus 2 -p 127.0.0.1:8765:
 
 A request under `/v1` holds at most 2 MB, two are done at a time, and one that takes too long ends
 for whoever asked; it keeps its place until the suite is done with it.
-A larger file goes in with `PUT /files/<path>` ([headless.md](headless.md)). The service only
-calculates and reads: what it makes is in its answer or under `/files`, and nowhere else.
+A larger file goes in with `PUT /v1/files/<path>`: 1 GB at most, or what `--max-file <MB>` says. The
+service only calculates and reads: what it makes is in its answer or under `/v1/files`, and nowhere
+else.
+
+One service has one model open and one work folder, for whoever has a key of it. Environments that
+may not see each other's files each have a service of their own. To keep the files, mount a volume
+and name it: `-v models:/work` with `--folder /work` at the end; the user of the program (10001) has
+to be able to write there.
 
 ## The commands most asked for
 
 | Command | What |
 | --- | --- |
-| `file.new`, `file.open`, `file.save` | A new project, a file opened (IFC, IFCX and the other formats the suite reads), the project saved as IFCX or IFC. This is also how a file becomes one of another format. |
+| `file.new`, `file.open`, `file.save` | A new project, a file opened (IFC, IFCX and the other formats the suite reads), the project saved as IFCX or IFC. This is also how a file becomes one of another format. A save without a path goes into the IFCX file that is open: what others wrote in it stays, also since it was opened. |
 | `document.inspect` | What is open: layers, elements, sizes. |
 | `element.find`, `element.get` | Elements by class or property, and all there is to say of one. |
+| `element.mesh` | The shape of one element, only read: `points` in metres, in the place where the element stands, and `triangles` of three indices into them. A page has 200 triangles (`limit`, at most 5,000) and its own points; `total` says how many there are, and while `truncated` is true the next page starts at `offset` + `returned`. |
 | `ifc.validate` | An IFC held against an IDS, a rule set and the built-in checks, with a report in HTML, PDF, CSV, JSON or XLSX. |
 | `check.run`, `clash.manage`, `takeoff.make` | The checks, the clash tests and the quantities of the open model. |
 | `model.add`, `model.change`, `model.list` and the other `model.*` | Making and changing a model. |
@@ -101,14 +115,15 @@ Every refusal has the same shape: `error_code` for a program, `melding` with wha
 | 403 | `forbidden` | A request from a page in a browser. |
 | 404 | `not_found` | There is no such command or address. |
 | 405 | `method_not_allowed` | `GET` where `POST` is meant, or the other way round. |
+| 409 | `exists` | The file is there already, or the folder to delete is not empty. |
 | 411 | `length_required` | The header `Content-Length` is missing. |
-| 413 | `too_large` | The body is larger than 2 MB. |
+| 413 | `too_large` | The body is larger than 2 MB, or the file larger than the service takes. |
 | 422 | `invalid_input` | The input is not right, or the command was refused. |
 | 503 | `busy` | Two commands are being done already; ask again. |
 | 504 | `timeout` | The command took longer than it may: a minute, and a quarter of an hour for opening, saving, modelling and checking. |
 
-A larger file goes into the work folder first, with `PUT /files/<name>` ([more](headless.md)); a
-command then takes its name.
+A larger file goes into the work folder first, with `PUT /v1/files/<name>`; a command then takes its
+name.
 
 ## The older addresses
 

@@ -170,9 +170,10 @@ fn circles(service: Service) -> bool {
 impl Model {
     /// What is lost of the pressure between every unit and the terminals it feeds, for each network
     /// of which it is known what flows through it ([`Model::flows`]). `roughness`: that of the
-    /// inside of a run (metres), where it is known. The supply and the return of a radiator are one
-    /// way.
-    pub fn pressure_routes(&self, roughness: impl Fn(&Element) -> Option<f64>) -> Vec<Routes> {
+    /// inside of a run (metres), where it is known. `of_type`: the loss factor the type of a fitting
+    /// has, which counts where none is said of the fitting itself. The supply and the return of a
+    /// radiator are one way.
+    pub fn pressure_routes(&self, roughness: impl Fn(&Element) -> Option<f64>, of_type: impl Fn(&Element) -> Option<f64>) -> Vec<Routes> {
         let net = self.flow_networks();
         if net.trees.is_empty() {
             return Vec::new();
@@ -189,7 +190,7 @@ impl Model {
                 }
             }
         }
-        let found: Vec<Routes> = net.trees.iter().filter_map(|tree| self.routes_in(&net, tree, &joints, &roughness)).collect();
+        let found: Vec<Routes> = net.trees.iter().filter_map(|tree| self.routes_in(&net, tree, &joints, &roughness, &of_type)).collect();
         // the supply and the return of one unit, or of one terminal where there is no unit
         let mut all: Vec<Routes> = Vec::new();
         for mut next in found {
@@ -207,7 +208,7 @@ impl Model {
     }
 
     /// The ways through one network, without what is lost in its unit and in its terminals.
-    fn routes_in(&self, net: &Networks, tree: &Tree, joints: &BTreeMap<(usize, usize), Vec<&Element>>, roughness: &impl Fn(&Element) -> Option<f64>) -> Option<Routes> {
+    fn routes_in(&self, net: &Networks, tree: &Tree, joints: &BTreeMap<(usize, usize), Vec<&Element>>, roughness: &impl Fn(&Element) -> Option<f64>, of_type: &impl Fn(&Element) -> Option<f64>) -> Option<Routes> {
         let service = tree.order.iter().find_map(|k| net.runs[*k].service)?;
         let fluid = service.fluid()?;
         // (what it gives comes from the terminals and goes to the unit)
@@ -225,6 +226,9 @@ impl Model {
         for &k in &tree.order {
             let run = &net.runs[k];
             let long = run.line.start.distance(run.line.end);
+            // (a flexible run is longer than from end to end)
+            let bowed = self.run_length(run.id).map_or(1.0, |all| all / long.max(1e-9));
+            let hose = |id: ElementId| self.get(id).is_some_and(|e| e.laid_as() == crate::Laid::Flexible);
             let mut outs: Vec<(f64, f64, Out)> = Vec::new();
             for &c in fed_by.get(&k).into_iter().flatten() {
                 let (here, there) = met(&run.line, &net.runs[c].line);
@@ -247,7 +251,7 @@ impl Model {
                     (source.map_or(open, |(_, _, q)| along(&run.line, *q)), Lost::default())
                 }
             };
-            let section = clear_section(&run.line.profile);
+            let section = run.clear();
             let rough = self.get(run.id).and_then(roughness);
             let way = (run.line.end - run.line.start).normalize_or_zero();
             outs.sort_by(|a, b| (a.0 - enters).abs().total_cmp(&(b.0 - enters).abs()));
@@ -258,9 +262,9 @@ impl Model {
                 for (place, takes, out) in outs.iter().filter(here) {
                     let on = (place - enters).abs();
                     if on > far + 1e-9 {
-                        lost.length += on - far;
+                        lost.length += (on - far) * bowed;
                         match section.zip(rough).and_then(|((area, across), rough)| friction_through(area, across, flowing, fluid, rough)) {
-                            Some(each) => lost.friction += (on - far) * each,
+                            Some(each) => lost.friction += (on - far) * bowed * each,
                             None => {
                                 routes.unknown.insert(run.id);
                             }
@@ -300,7 +304,7 @@ impl Model {
                                 let off = if *there <= TOUCH || (*there < long - TOUCH && on.dot(off) >= 0.0) { off } else { -off };
                                 let turn = on.angle_between(off);
                                 let speed = |section: Option<(f64, f64)>, hourly: f64| section.map(|(area, _)| hourly / 3600.0 / area);
-                                let beyond = clear_section(&next.line.profile);
+                                let beyond = next.clear();
                                 let speeds = speed(section, flowing).zip(speed(beyond, *takes));
                                 let between = joints.get(&pair).map(Vec::as_slice).unwrap_or_default();
                                 over.extend(between.iter().map(|e| e.id));
@@ -328,7 +332,7 @@ impl Model {
                                         }
                                         _ => (sharp(turn), before.max(after)),
                                     };
-                                    let factor = e.fitting.as_ref().and_then(|f| f.factor).unwrap_or(usual);
+                                    let factor = e.fitting.as_ref().and_then(|f| f.factor).or_else(|| of_type(e)).unwrap_or(usual);
                                     let pascals = factor * fluid.density * moves * moves / 2.0;
                                     lost.fittings += pascals;
                                     let most = routes.fitted.entry(e.id).or_insert((factor, pascals));
@@ -336,8 +340,8 @@ impl Model {
                                         *most = (factor, pascals);
                                     }
                                 }
-                                // round a corner that has no fitting
-                                if let (true, Some((before, after))) = (between.is_empty(), speeds) {
+                                // round a corner that has no fitting (a hose has no corners)
+                                if let (true, Some((before, after))) = (between.is_empty() && !hose(run.id) && !hose(next.id), speeds) {
                                     lost.fittings += sharp(turn) * fluid.density * before.max(after).powi(2) / 2.0;
                                 }
                             }
@@ -489,7 +493,7 @@ mod tests {
         let b = run(&mut m, Service::SupplyAir, corner, end, SQUARE);
         m.update_joins("Join", None);
         let grille = grille(&mut m, end, 1296.0, Some(20.0));
-        let all = m.pressure_routes(|_| Some(ROUGH));
+        let all = m.pressure_routes(|_| Some(ROUGH), |_| None);
         let [r] = &all[..] else { panic!("{all:?}") };
         let way = r.critical().unwrap();
         let round = joint(&m, |k| matches!(k, ConnectionKind::Bend(_)));
@@ -503,11 +507,11 @@ mod tests {
         near(way.total(), 32.89);
         // the factor the maker of the bend says goes before the estimate
         say(&mut m, round, Some(0.5));
-        let r = &m.pressure_routes(|_| Some(ROUGH))[0];
+        let r = &m.pressure_routes(|_| Some(ROUGH), |_| None)[0];
         near(r.critical().unwrap().fittings, 4.8);
         assert!((r.fitted[&round].0 - 0.5).abs() < 1e-12 && (r.fitted[&round].1 - 4.8).abs() < 0.03);
         // of a duct of no known wall the friction is not known, and it is said which
-        let r = &m.pressure_routes(|e| (e.id != b).then_some(ROUGH))[0];
+        let r = &m.pressure_routes(|e| (e.id != b).then_some(ROUGH), |_| None)[0];
         near(r.critical().unwrap().friction, 10.0 * 0.671);
         assert_eq!(r.unknown.iter().copied().collect::<Vec<_>>(), [b]);
         assert_eq!(r.unknown_on(r.critical().unwrap()), 1);
@@ -523,7 +527,7 @@ mod tests {
         m.update_joins("Join", None);
         let far = grille(&mut m, end, 648.0, Some(0.0));
         let near_by = grille(&mut m, side, 648.0, Some(0.0));
-        let r = &m.pressure_routes(|_| Some(ROUGH))[0];
+        let r = &m.pressure_routes(|_| Some(ROUGH), |_| None)[0];
         assert_eq!(r.routes.iter().map(|r| r.terminal).collect::<Vec<_>>(), [near_by, far]);
         // Up to the branch 1296 m³/h, 0.671 Pa/m; past it 648 m³/h at 2 m/s: Re = 39 735, 1/√λ =
         // 6.524, λ = 0.0235, 0.0235 / 0.3 × 2.4 = 0.188 Pa/m.
@@ -545,7 +549,16 @@ mod tests {
             c.kind = ConnectionKind::Tee(Tee { make: TeeMake::Wye, ..Tee::of(LinearRole::Duct) });
         }
         m.replace(e).unwrap();
-        near(m.pressure_routes(|_| Some(ROUGH))[0].fitted[&made].0, 0.3648);
+        near(m.pressure_routes(|_| Some(ROUGH), |_| None)[0].fitted[&made].0, 0.3648);
+
+        // what its type says goes before the estimate, and what is said of itself before that
+        let of_type = |e: &Element| (e.id == made).then_some(0.5);
+        let factor = |m: &Model| m.pressure_routes(|_| Some(ROUGH), of_type)[0].fitted[&made].0;
+        near(factor(&m), 0.5);
+        let mut e = m.get(made).unwrap().clone();
+        e.fitting = Some(Box::new(FittingData { factor: Some(0.0), ..FittingData::default() }));
+        m.replace(e).unwrap();
+        assert_eq!(factor(&m), 0.0);
     }
 
     #[test]
@@ -560,7 +573,7 @@ mod tests {
             m.update_joins("Join", None);
             grille(&mut m, end, 1296.0, None);
             // (without a unit it is counted from the largest run, at its open end)
-            let r = &m.pressure_routes(|_| Some(ROUGH))[0];
+            let r = &m.pressure_routes(|_| Some(ROUGH), |_| None)[0];
             let way = r.critical().unwrap();
             near(way.fittings, by_hand);
             assert!((r.source, way.through[0]) == (None, wide) && (way.length - 10.0).abs() < 1e-9);
@@ -576,7 +589,7 @@ mod tests {
         let duct = run(&mut m, Service::SupplyAir, DVec3::ZERO, end, SQUARE);
         grille(&mut m, end, 1296.0, Some(20.0));
         let (damper, beyond) = m.put_in_run(duct, DVec3::new(5.0, 0.0, 0.0), PointRole::Damper, DVec3::new(0.2, 0.3, 0.3), "Damper", "Duct 2").unwrap();
-        let r = &m.pressure_routes(|_| Some(ROUGH))[0];
+        let r = &m.pressure_routes(|_| Some(ROUGH), |_| None)[0];
         let way = r.critical().unwrap();
         assert_eq!((way.parts, r.unknown.iter().copied().collect::<Vec<_>>()), (20.0, vec![damper]));
         assert!(way.through.contains(&damper) && way.through.contains(&beyond));
@@ -584,7 +597,7 @@ mod tests {
         near(way.friction, 9.8 * 0.671);
         let e = Element { fitting: Some(Box::new(FittingData { pressure: Some(15.0), ..Default::default() })), ..m.get(damper).unwrap().clone() };
         m.replace(e).unwrap();
-        let r = &m.pressure_routes(|_| Some(ROUGH))[0];
+        let r = &m.pressure_routes(|_| Some(ROUGH), |_| None)[0];
         assert_eq!((r.critical().unwrap().parts, r.unknown.len()), (35.0, 0));
     }
 
@@ -608,7 +621,7 @@ mod tests {
                 long += a.distance(b);
                 run(&mut m, service, a, b, tube.clone());
             }
-            let all = m.pressure_routes(|_| Some(ROUGH));
+            let all = m.pressure_routes(|_| Some(ROUGH), |_| None);
             let [r] = &all[..] else { panic!("{all:?}") };
             assert_eq!((r.source, r.services.len(), r.routes.len(), r.unknown.len()), (Some(boiler), 2, 1, 0));
             let way = r.critical().unwrap();
@@ -621,7 +634,7 @@ mod tests {
         // a radiator with a supply and no return: that is told
         let (a, b) = (ends(&m, far[0], Service::HeatingSupply), ends(&m, far[1], Service::HeatingSupply));
         run(&mut m, Service::HeatingSupply, a, b, tube);
-        let all = m.pressure_routes(|_| Some(ROUGH));
+        let all = m.pressure_routes(|_| Some(ROUGH), |_| None);
         assert_eq!((all.len(), all[0].routes.len()), (1, 2));
         assert_eq!(all[0].unknown.iter().copied().collect::<Vec<_>>(), [far[1]]);
     }
@@ -632,6 +645,6 @@ mod tests {
         let basin = point(&mut m, PointRole::Sanitary, [0.0, 0.0, 0.0], [0.4, 0.7, 0.4], Some(1.0), None);
         let waste = m.connectors(basin).into_iter().find(|(c, _)| c.service == Some(Service::Waste)).unwrap().0.at;
         run(&mut m, Service::Waste, waste, waste + DVec3::Y * 3.0, ProfileDef::Circle { diameter: 0.05 });
-        assert_eq!((m.flows().len(), m.pressure_routes(|_| Some(ROUGH)).len()), (1, 0));
+        assert_eq!((m.flows().len(), m.pressure_routes(|_| Some(ROUGH), |_| None).len()), (1, 0));
     }
 }

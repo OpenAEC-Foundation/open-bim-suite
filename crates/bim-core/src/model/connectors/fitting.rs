@@ -50,6 +50,12 @@ impl Model {
                         (picked.count, picked.floors) = (picked.count + 1, picked.floors + 1);
                     } else {
                         picked.member(axis, section);
+                        // which way the web of a column runs: the depth of its section
+                        if let (Section::Web, Ok((axes, _))) = (section, crate::element::linear_axes(l)) {
+                            if axes.z.z.abs() > 0.866 {
+                                picked.web(axes.y);
+                            }
+                        }
                     }
                     continue;
                 }
@@ -83,8 +89,8 @@ impl Model {
                 .filter_map(|(k, id)| Some((id, if k > 0 && j.form == Form::Infill && !self.is_floor(id) { Role::RunsThrough } else { j.role(k)? })))
                 .collect(),
             ConnectionKind::BasePlate(_) => all(Role::Carries, Role::Carried),
-            ConnectionKind::Butt | ConnectionKind::ButtToProfile | ConnectionKind::EndPlate(_) | ConnectionKind::FinPlate(_) | ConnectionKind::Gusset(_) | ConnectionKind::Tee(_) => all(Role::RunsThrough, Role::Stops),
-            ConnectionKind::Mitre | ConnectionKind::Splice(_) | ConnectionKind::Bend(_) | ConnectionKind::Transition(_) => all(Role::Stops, Role::Stops),
+            ConnectionKind::Butt | ConnectionKind::ButtToProfile | ConnectionKind::EndPlate(_) | ConnectionKind::FinPlate(_) | ConnectionKind::Gusset(_) | ConnectionKind::Steps | ConnectionKind::Tee(_) => all(Role::RunsThrough, Role::Stops),
+            ConnectionKind::Mitre | ConnectionKind::Splice(_) | ConnectionKind::Bend(_) | ConnectionKind::Transition(_) | ConnectionKind::Coupling(_) => all(Role::Stops, Role::Stops),
             ConnectionKind::Cut | ConnectionKind::Cap(_) | ConnectionKind::Apart => Vec::new(),
         }
     }

@@ -2,13 +2,14 @@
 //! and point clouds placed and coloured, its storeys, and the facts of its elements as an
 //! IFC-SPF file gives them.
 
-use super::super::ifc_facts::{Given, IfcFacts, Part};
+use super::super::ifc_facts::{is_type, Class, Given, IfcFacts, Part};
 use super::super::pcd::PcdLoader;
 use super::super::{Loader, Source, DEFAULT_COLOR};
 use super::compose::{Composed, Tree, CLASS, MATERIAL, NAME};
 use super::notes::{self, Notes};
 use super::read::{Attribute, Shape, CURVES, MESH, POINTS};
 use crate::export::ifcx as names;
+use crate::export::ifcx_sets::IFC4_ELEMENT;
 use crate::export::ifcx_surface as surface;
 use crate::model::{Layer, LevelBranch, TexVertex, TextureImage, Texturing};
 use glam::{DMat3, DMat4, DVec3};
@@ -177,6 +178,21 @@ fn properties(node: &Composed, name: &str, class: &str, tree: &str) -> Map<Strin
             props.insert("Material".into(), text(value.get("code").unwrap_or(value)).into());
             continue;
         }
+        // (its classes are among the facts of the element)
+        if let (IFC4_ELEMENT, Value::Object(fields)) = (key, value) {
+            for (field, v) in fields {
+                match field.as_str() {
+                    "classifications" => {}
+                    "globalId" => {
+                        props.entry("GlobalId").or_insert_with(|| text(v).into());
+                    }
+                    _ => {
+                        props.insert(format!("{key}::{field}"), text(v).into());
+                    }
+                }
+            }
+            continue;
+        }
         // the property sets of an IFC file, as IFCX Explorer keeps them
         if let ("openaec::properties", Value::Object(sets)) = (key, value) {
             for (set, fields) in sets {
@@ -203,6 +219,15 @@ fn properties(node: &Composed, name: &str, class: &str, tree: &str) -> Map<Strin
         }
     }
     props
+}
+
+/// The layer set `set` names: its name, and of each layer the name of its material and its
+/// thickness in metres.
+fn layer_set(tree: &Tree, set: &Value) -> Option<(String, Vec<(String, f64)>)> {
+    let said = tree.node(paths(set).first()?)?.attribute(names::MATERIAL_LAYERS)?;
+    let material = |layer: &Value| material_name(tree.node(paths(layer.get("material")?).first()?)?);
+    let layers: Vec<(String, f64)> = said.get("layers")?.as_array()?.iter().filter_map(|layer| Some((material(layer).unwrap_or_default(), number(layer.get("thicknessM")?)?))).collect();
+    (!layers.is_empty()).then(|| (said.get("name").map(text).unwrap_or_default(), layers))
 }
 
 /// The paths a value names: one, `{ref}`, or a list of either.
@@ -512,6 +537,11 @@ impl<'a> Scene<'a> {
         if node.attribute("openaec::derived").is_some() {
             return None;
         }
+        // a type of elements that shows nothing stands nowhere: its elements say what it is
+        let shows = |key: &str| ["usd::", "points::", "pcd::"].iter().any(|shape| key.starts_with(shape));
+        if node.class().is_some_and(is_type) && node.children.is_empty() && !node.attributes.keys().any(|key| shows(key)) {
+            return None;
+        }
         // a grid line this viewer wrote: its definition comes back under its key
         if let Some(grid) = node.attribute(names::GRID) {
             self.out.definitions.push(serde_json::json!({ names::GRID: grid }));
@@ -627,8 +657,12 @@ impl<'a> Scene<'a> {
     fn facts(&mut self, id: u32, node: &'a Composed, class: &str, props: &mut Map<String, Value>, whole: Option<&Element>) -> Vec<String> {
         let tree = self.tree;
         // its type, by inheritance or by name
-        let named = || tree.node(node.attribute("openaec::elementType")?.as_str()?);
-        if let Some(kind) = node.kind.as_ref().or_else(named) {
+        let named = node.attribute(names::ELEMENT_TYPE).and_then(|path| tree.node(paths(path).first()?));
+        if named.is_some() {
+            // (said by its name)
+            props.remove(names::ELEMENT_TYPE);
+        }
+        if let Some(kind) = node.kind.as_ref().or(named) {
             let said = type_name(kind);
             if let Some(name) = said.as_ref().filter(|_| !["type", "Type", "ObjectType", "family"].iter().any(|key| props.contains_key(*key))) {
                 props.insert("Type".into(), name.as_str().into());
@@ -637,7 +671,7 @@ impl<'a> Scene<'a> {
             let number = *self.kinds.entry(Rc::as_ptr(kind)).or_insert_with(|| {
                 let number = given.number();
                 let other = |key: &str| kind.attribute(&format!("bsi::ifc::prop::{key}")).map(text).unwrap_or_default();
-                let rows = [("Class", kind.class().unwrap_or_default().to_string()), ("Name", said.unwrap_or_default()), ("Description", other("Description")), ("Tag", other("Tag")), ("PredefinedType", other("PredefinedType"))];
+                let rows = [("Class", kind.class().unwrap_or_default().to_string()), ("Name", said.unwrap_or_default()), ("Description", other("Description")), ("Tag", other("Tag")), ("ElementType", other("ElementType")), ("PredefinedType", other("PredefinedType"))];
                 given.object(number, rows.iter().map(|(key, said)| (*key, said.as_str())));
                 number
             });
@@ -653,14 +687,30 @@ impl<'a> Scene<'a> {
             materials.dedup();
             props.entry("Material").or_insert_with(|| materials.join(", ").into());
         }
-        materials.iter().for_each(|material| self.given.material(id, material));
+        // the layers it is made of, else the materials
+        match node.attribute(names::LAYER_SET).and_then(|set| layer_set(tree, set)) {
+            Some((name, layers)) => self.given.layers(id, &name, &layers),
+            None => materials.iter().for_each(|material| self.given.material(id, material)),
+        }
         for (key, value) in node.attributes.iter().filter_map(|(key, value)| Some((&**key, value.value()?))) {
             // a class of another classification than IFC's own: `nlsfb::class`
             if let Some(system) = key.strip_suffix("::class").filter(|_| key != CLASS) {
                 if let Some(code) = value.get("code").unwrap_or(value).as_str().map(str::trim).filter(|code| !code.is_empty()) {
-                    let name = value.get("name").and_then(Value::as_str).unwrap_or_default();
-                    self.given.class(id, if system == "nlsfb" { "NL-SfB" } else { system }, format!("{code} {name}").trim());
+                    let said = |key: &str| value.get(key).and_then(Value::as_str).map(str::trim).unwrap_or_default().to_string();
+                    let system = if system == "nlsfb" { "NL-SfB" } else { system };
+                    self.given.class(id, &Class { system: system.into(), code: code.into(), name: said("name"), uri: said("uri") });
                 }
+            }
+        }
+        // the classes an IFC file gave it
+        for class in node.attribute(IFC4_ELEMENT).and_then(|said| said.get("classifications")?.as_array()).into_iter().flatten() {
+            let said = |key: &str| class.get(key).and_then(Value::as_str).map(str::trim).unwrap_or_default().to_string();
+            let mut class = Class { system: said("system"), code: said("code"), name: said("name"), uri: said("uri") };
+            if class.system.is_empty() {
+                class.system = "Classification".into();
+            }
+            if !(class.code.is_empty() && class.name.is_empty()) {
+                self.given.class(id, &class);
             }
         }
         let value = |key: &str| -> Option<&'a Value> { node.attribute(key) };

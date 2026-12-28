@@ -97,10 +97,25 @@ pub impl App {
         task
     }
 
-    /// Where `save_file` writes: `path` (in the work folder), else next to the open file as IFCX.
-    /// Only formats the viewer writes, and an existing file only with `overwrite`. The default is
-    /// never the open file itself: the viewer's IFCX is a re-export (triangles, the properties it
-    /// shows), so an open `a.ifcx` is saved as `a-viewer.ifcx` beside it.
+    /// The IFCX file that is open, when a save goes into it: what others wrote in it stays, also
+    /// what they wrote since it was opened. None for several files together and for a file that is
+    /// written anew (a packed one, an earlier version of IFCX).
+    fn saved_into(&self) -> Option<PathBuf> {
+        let opened = self.opened_file();
+        // (held while a save is under way)
+        let opened = opened.try_lock().ok()?;
+        opened.as_ref().map(|file| file.path().to_path_buf()).filter(|path| crate::loaders::has_extension(path, &["ifcx"]))
+    }
+
+    /// Whether a call of `save_file` that names no path is to go into the open file.
+    fn saves_in_place(&self, a: &Value, path: &std::path::Path) -> bool {
+        a.get("path").and_then(Value::as_str).is_none_or(|p| p.trim().is_empty()) && self.saved_into().is_some_and(|open| open == path)
+    }
+
+    /// Where `save_file` writes: `path` (in the work folder), else into the open IFCX file, else
+    /// next to the open file as IFCX. Only formats the viewer writes, and another file that exists
+    /// only with `overwrite`. An IFCX file that would be written anew is not replaced by itself:
+    /// `a.ifcx` is then saved as `a-viewer.ifcx` beside it.
     fn save_target(&self, a: &Value) -> Result<PathBuf, String> {
         let model = self.require_model()?;
         if matches!(self.status, Status::Loading { .. } | Status::Saving { .. }) {
@@ -119,6 +134,14 @@ pub impl App {
         let default_ext = crate::export::registry()[0].extensions()[0];
         let mut path = match a.get("path").and_then(Value::as_str).filter(|p| !p.trim().is_empty()) {
             Some(p) => confine(p)?,
+            None if self.saved_into().is_some() => {
+                let path = self.saved_into().unwrap_or_default();
+                #[cfg(not(target_arch = "wasm32"))]
+                choice::may_save(a, &path)?;
+                // (the place as it was opened: a save goes into that file by its path)
+                confine(&path.to_string_lossy())?;
+                path
+            }
             None if model.path.as_os_str().is_empty() => return Err("the model has no file; give a path".into()),
             None => {
                 let mut path = model.path.with_extension(default_ext);
@@ -139,7 +162,7 @@ pub impl App {
         if path.parent().is_some_and(|d| !d.as_os_str().is_empty() && !d.is_dir()) {
             return Err(format!("the folder of {} does not exist", path.display()));
         }
-        if path.exists() && !flag(a, "overwrite").unwrap_or(false) {
+        if path.exists() && !flag(a, "overwrite").unwrap_or(false) && !self.saves_in_place(a, &path) {
             return Err(format!("{} exists; pass overwrite: true to replace it, or another path", path.display()));
         }
         Ok(path)
@@ -172,7 +195,8 @@ pub impl App {
             }
             Ok((path, schema)) => {
                 self.save_schema = schema;
-                let task = self.start_save(path, flag(&call.args, "overwrite").unwrap_or(false));
+                let replace = flag(&call.args, "overwrite").unwrap_or(false) || self.saves_in_place(&call.args, &path);
+                let task = self.start_save(path, replace);
                 self.remote.pending_save.push(call);
                 task
             }

@@ -119,9 +119,9 @@ impl Document {
         if text.is_empty() || !at.iter().all(|v| v.is_finite()) {
             return false;
         }
-        let size = self.view_note_height(view);
+        let (size, face) = (self.view_note_height(view), self.text_types()[0].face.clone());
         let Some(notes) = self.notes_mut(view) else { return false };
-        notes.push(Note { at, text: text.to_string(), size, align: Align::Left, angle: 0.0, face: Default::default(), level: false, ty: None, rule: None });
+        notes.push(Note { at, text: text.to_string(), size, align: Align::Left, angle: 0.0, face, level: false, ty: None, rule: None });
         true
     }
 
@@ -138,8 +138,9 @@ impl Document {
             return false;
         }
         let text = bim_core::nap::level_label(at[1], self.reference_height, basis.unwrap_or(self.level_basis));
+        let (size, face) = (self.text_types()[0].size, self.text_types()[0].face.clone());
         let Some(section) = self.sections.iter_mut().find(|s| s.path == view) else { return false };
-        section.notes.push(Note { at, text, size: NOTE_HEIGHT, align: Align::Left, angle: 0.0, face: Default::default(), level: true, ty: None, rule: None });
+        section.notes.push(Note { at, text, size, align: Align::Left, angle: 0.0, face, level: true, ty: None, rule: None });
         true
     }
 

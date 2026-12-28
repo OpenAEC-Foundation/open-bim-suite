@@ -59,6 +59,9 @@ fn the_drawing_tools_draw_their_shape_through_the_points_clicked() {
     assert!(joined(&turned) && turned[3][1] == [0.0, 0.0]);
     let below = DrawKind::RectangleOnSide.shape_lines(&[[0.0, 0.0], [4.0, 0.0], [9.0, -2.0]]);
     assert_eq!((below[1][1], below[2][1]), ([4.0, -2.0], [0.0, -2.0]));
+    // a rectangle about its middle: the corner clicked, and the one across from it
+    let about = DrawKind::RectangleFromMiddle.shape_lines(&[[1.0, 1.0], [3.0, 2.0]]);
+    assert_eq!((about.len(), about[0][0], about[2][0]), (4, [-1.0, 0.0], [3.0, 2.0]));
     // an ellipse about (1, 1): 2 along x, and 0.5 the other way, whichever side is clicked
     for side in [[1.0, 1.5], [4.0, 0.5]] {
         let ellipse = DrawKind::Ellipse.shape_lines(&[[1.0, 1.0], [3.0, 1.0], side]);

@@ -73,6 +73,7 @@ pub fn every_button() -> Vec<Button> {
 
 impl Studio {
     /// A click on Save writes the open file, which an agent may do only in the folder it is given.
+    /// Plug-ins, which are held to no folder, are left to the person at the window.
     pub(super) fn may_save(&self, messages: &[Msg], args: &Value) -> Result<(), String> {
         for mut message in messages {
             while let Msg::RibbonRun(inner) = message {
@@ -84,6 +85,9 @@ impl Studio {
                 _ => None,
             };
             let message = by_key.as_ref().unwrap_or(message);
+            if matches!(message, Msg::Plugins(_)) {
+                return Err("plug-ins are installed, switched on and started by the person at the window only".into());
+            }
             if let (Msg::App(Message::Save), Some(crate::app::SaveTarget::Model(path, _) | crate::app::SaveTarget::Project(path))) = (message, &self.app.save_target) {
                 crate::remote::choice::may_save(args, path)?;
             }

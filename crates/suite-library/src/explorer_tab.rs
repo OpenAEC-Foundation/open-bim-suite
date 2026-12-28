@@ -1013,7 +1013,7 @@ fn export_task(library: &Library, file_name: &str) -> Task<Message> {
 #[cfg(target_arch = "wasm32")]
 fn export_task(library: &Library, file_name: &str) -> Task<Message> {
     let bytes = library_bytes(library, file_name);
-    Task::done(Message::Library(LibraryMessage::Exported(Some(crate::ui::host_io::download(file_name, &bytes, "application/json").map(|()| file_name.to_string())))))
+    Task::perform(crate::ui::host_io::deliver(file_name.to_string(), bytes, "application/json", crate::app::generated_language()), |done| Message::Library(LibraryMessage::Exported(Some(done))))
 }
 
 #[cfg(test)]

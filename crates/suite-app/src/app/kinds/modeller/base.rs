@@ -99,6 +99,8 @@ pub struct Modeller {
     pub beside: Option<f64>,
     /// How fast it may flow in a run that is sized by its flow (m/s); none typed yet: the usual.
     pub speed_limit: Option<f64>,
+    /// How much it may lose to friction there besides (Pa a metre); none: only the speed counts.
+    pub friction_limit: Option<f64>,
     /// The Grid tool is on: two clicks draw a grid line (see `grids`).
     pub grid_tool: bool,
     /// The Ramp tool is on, and the point its ramp starts at once that is clicked.
@@ -161,7 +163,8 @@ pub struct Modeller {
     pub join_word: &'static str,
     /// What a fitting with branches on more than one side is called.
     pub cross_word: &'static str,
-    /// The words fittings made automatically are named with: a bend, a tee, a transition, a cap.
+    /// The words fittings made automatically are named with: a bend, a tee, a transition, a cap,
+    /// a coupling.
     pub fitting_words: [&'static str; bim_library::meeting::Meeting::FITTINGS.len()],
     /// What the top of a beam is called on a structural plan, in the interface language ("b.k.").
     pub top_word: &'static str,
@@ -239,6 +242,8 @@ pub struct Modeller {
     pub rooms: Vec<crate::app::kinds::modeller::spaces::Room>,
     /// The name being typed for a space: which one, and the text.
     pub space_typing: Option<(usize, String)>,
+    /// The air a space needs as it is being typed, with the space's place in the list.
+    pub air_typing: Option<(usize, super::spaces::AirWay, String)>,
     /// What is being typed for a group: which one, whether it is its mark (else its name), and
     /// the text.
     pub group_typing: Option<(u64, bool, String)>,
@@ -770,6 +775,8 @@ pub struct Step {
     /// Where the open models stand: one moved, turned, aligned or placed by a base is a step too.
     /// `None` until the person placed one.
     pub places: Option<Arc<crate::app::origin::Places>>,
+    /// What is said of the spaces: a name given to one, or the air it needs, is a step too.
+    pub rooms: Arc<Vec<super::spaces::Room>>,
 }
 
 /// What one element shows: its triangles (the indices from its own first vertex), its parts of

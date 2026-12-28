@@ -308,7 +308,7 @@ impl std::fmt::Display for Choice {
 #[easy_ext::ext(StandardsExt)]
 pub impl App {
     fn standard_update(&mut self, message: StandardMessage) -> Task<Message> {
-        let picked = self.standard_view.picked.clone();
+        let (picked, lettered) = (self.standard_view.picked.clone(), self.lettering());
         let typing = matches!(message, StandardMessage::Typed(..));
         let outcome = match message {
             StandardMessage::Pick(setting) => {
@@ -426,6 +426,10 @@ pub impl App {
             // refused: what was typed stays in its field, with the reason under the fields
             Some(Err(why)) => self.standard_view.refused = Some(why.to_string()),
             None => {}
+        }
+        // the texts and the labels of the drawings have the height of their text style
+        if self.follow_lettering(&lettered) {
+            self.tag_plans();
         }
         Task::none()
     }
@@ -691,7 +695,7 @@ fn labelled<'a>(p: Palette, label: &'static str, control: Element<'a, StandardMe
 
 /// A line as a pen and a line style draw it: its width in millimetres on paper as pixels, its
 /// dashes as multiples of that width.
-struct LineSample {
+pub(crate) struct LineSample {
     dashes: Vec<f32>,
     width: f32,
     ink: Color,
@@ -701,7 +705,7 @@ impl LineSample {
     /// Pixels per millimetre on paper, so the widths can be told apart on screen.
     const SCALE: f32 = 4.0;
 
-    fn new(dashes: &[f64], width: f64, ink: Color) -> Self {
+    pub(crate) fn new(dashes: &[f64], width: f64, ink: Color) -> Self {
         let width = (width as f32 * Self::SCALE).max(1.0);
         Self { dashes: dashes.iter().map(|d| (*d as f32 * width).max(1.0)).collect(), width, ink }
     }

@@ -5,13 +5,14 @@
 
 use crate::app::kinds::modeller::element_props::ElementField;
 use crate::app::kinds::modeller::pressure::{RunColour, RunColours};
-use crate::app::{prop_row, App, Message};
+use crate::app::{joined, prop_row, App, Message};
 use crate::ext::modeller::*;
 use crate::theme::Palette;
+use crate::document::own_schedule::{Only, OwnColumn, OwnSchedule, Test};
 use bim_core::flow::loss::{valve_coefficient, FittingData, Route, Routes};
 use bim_core::{ConnectionKind, Element, ElementId, LinearKind, Shape};
 use iced::widget::{column, row, text, Column, Space};
-use iced::{Element as Widget, Length};
+use iced::{Element as Widget, Length, Task};
 use openaec_ui::design::widgets as w;
 use openaec_ui::Language;
 use std::collections::HashMap;
@@ -65,9 +66,20 @@ fn figure(value: f64) -> String {
 
 #[easy_ext::ext(PressureExt)]
 pub impl App {
-    /// Of a run the roughness of its inside, as its type in the library has it (metres).
+    /// Of a run the roughness of its inside, as its type in the library has it (metres). None of
+    /// one with a lining: what flows then goes along that, and how rough it is is not known. None
+    /// of a hose either: its type tells of its stiff pipes.
     fn roughness_of(&self, e: &Element) -> Option<f64> {
+        if e.lined().is_some() || e.laid_as() == bim_core::Laid::Flexible {
+            return None;
+        }
         self.library.service_type(e.service_type.as_deref()?)?.roughness()
+    }
+
+    /// The type of the library fitting `e` is of: what is not said of the fitting itself, its type
+    /// may say.
+    fn type_of_fitting(&self, e: &Element) -> Option<&bim_library::connection::ConnectionType> {
+        joined::type_of_fitting(&self.library, &self.modeller.model, e)
     }
 
     /// Works out again what follows from what the runs carry: what is lost on every way, what is
@@ -75,7 +87,7 @@ pub impl App {
     fn follow_flows(&mut self) {
         self.modeller.routes = match self.modeller.flows.is_empty() {
             true => Vec::new(),
-            false => self.modeller.model.pressure_routes(|e| self.roughness_of(e)),
+            false => self.modeller.model.pressure_routes(|e| self.roughness_of(e), |e| self.type_of_fitting(e)?.loss_factor),
         };
         self.modeller.kept.told = self.told_of_flows();
         self.colour_the_runs();
@@ -126,7 +138,19 @@ pub impl App {
             let shown = typed.unwrap_or_else(|| Some(of(&first)).filter(|own| ids.iter().all(|id| of(id) == *own)).unwrap_or_default());
             Some(crate::element_props::field_row(p, label(field, l), shown, field))
         };
-        FIELDS.into_iter().filter_map(row).collect()
+        let mut rows: Vec<Widget<'static, Message>> = FIELDS.into_iter().filter_map(row).collect();
+        // what the type of the one selected says, which counts where its own field is empty
+        let of = match self.selected_modelled()[..] {
+            [id] => self.modeller.model.get(id).and_then(|e| self.type_of_fitting(e)),
+            _ => None,
+        };
+        if let Some(of) = of {
+            let said = [of.loss_factor.map(|v| format!("ζ {v}")), of.article.clone()].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+            if !said.is_empty() {
+                rows.push(prop_row(p, l.text("Volgens het type", "By its type").to_string(), said));
+            }
+        }
+        rows
     }
 
     /// Gives the elements selected what was typed in `field`; nothing typed takes it away.
@@ -176,6 +200,33 @@ pub impl App {
         let critical = || self.modeller.routes.iter().filter_map(|all| Some((all, all.critical()?))).max_by(|a, b| a.1.total().total_cmp(&b.1.total()));
         let Some(ids) = on.or_else(critical).map(|(_, way)| way.through.clone()) else { return };
         self.select_modelled_all(&ids);
+    }
+
+    /// Makes the schedule of what is lost on the way to every terminal, with what is to be
+    /// throttled there, or (`runs`) of what flows through every run and what that loses.
+    fn pressure_schedule(&mut self, runs: bool) -> Task<Message> {
+        let Some(level) = self.document.levels().first().map(|l| l.path.clone()) else { return Task::none() };
+        let l = crate::app::generated_language();
+        let column = |heading: &str, says: &str| OwnColumn { heading: heading.to_string(), says: says.to_string() };
+        let mut columns = vec![column(l.text("Naam", "Name"), "Name"), column(l.text("Volumestroom", "Flow"), "Flow")];
+        if runs {
+            columns.extend([
+                column(l.text("Profiel", "Profile"), "Profile"),
+                column(l.text("Snelheid", "Speed"), "Speed"),
+                column(l.text("Wrijving", "Friction"), "Friction"),
+            ]);
+        } else {
+            columns.extend([
+                column(l.text("Verlies route", "Route loss"), "Route loss"),
+                column(l.text("Af te regelen", "To throttle"), "To throttle"),
+                column("Kv", "Kv"),
+                column(l.text("Zonder gegevens", "Without figures"), "Without figures"),
+            ]);
+        }
+        let says = if runs { "Speed" } else { "Route loss" };
+        let own = OwnSchedule { columns, only: vec![Only { says: says.into(), test: Test::Over, than: "0".into() }], ..Default::default() };
+        let word = if runs { l.text("Kanalen en leidingen", "Ducts and pipes") } else { l.text("Drukverlies per route", "Pressure loss per route") };
+        self.add_own_schedule(&level, &own, word)
     }
 
     /// The rows with what is lost in `e` and on the way through it.

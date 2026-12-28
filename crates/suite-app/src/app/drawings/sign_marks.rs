@@ -61,7 +61,7 @@ fn fill_moved(fill: &crate::document::Fill, grip: Option<usize>, by: [f64; 2]) -
 /// start, its middle and its end. A spline has grips of its own (`ViewMarks::spline_picked`).
 fn line_points(lines: &[[[f64; 2]; 2]], kind: Option<ShapeKind>) -> Vec<[f64; 2]> {
     match kind {
-        None | Some(ShapeKind::Polyline | ShapeKind::Region | ShapeKind::Mask) => {
+        None | Some(ShapeKind::Polyline | ShapeKind::Region | ShapeKind::Hatched(_) | ShapeKind::Mask) => {
             let mut out: Vec<[f64; 2]> = Vec::new();
             for q in lines.iter().flatten() {
                 if !out.contains(q) {
@@ -106,8 +106,8 @@ fn lines_reshaped(lines: &[[[f64; 2]; 2]], kind: Option<ShapeKind>, grip: usize,
     let held = *points.get(grip)?;
     let to = add(held, by);
     match kind {
-        None | Some(ShapeKind::Polyline | ShapeKind::Region | ShapeKind::Mask) if lines.len() == 1 && grip == 2 => Some(lines.iter().map(|l| l.map(|q| add(q, by))).collect()),
-        None | Some(ShapeKind::Polyline | ShapeKind::Region | ShapeKind::Mask) => Some(lines.iter().map(|l| l.map(|q| if q == held { to } else { q })).collect()),
+        None | Some(ShapeKind::Polyline | ShapeKind::Region | ShapeKind::Hatched(_) | ShapeKind::Mask) if lines.len() == 1 && grip == 2 => Some(lines.iter().map(|l| l.map(|q| add(q, by))).collect()),
+        None | Some(ShapeKind::Polyline | ShapeKind::Region | ShapeKind::Hatched(_) | ShapeKind::Mask) => Some(lines.iter().map(|l| l.map(|q| if q == held { to } else { q })).collect()),
         Some(ShapeKind::Rectangle) => {
             // its own two ways, which a rectangle drawn on a side has askew
             let across = points[(grip + 2) % 4];
@@ -485,6 +485,9 @@ impl ViewMarks {
 
     /// What kind of shape own line `k` is of.
     fn kind_of(&self, k: usize) -> Option<ShapeKind> {
+        if self.groups.iter().any(|g| g.contains(&k)) {
+            return Some(ShapeKind::Group);
+        }
         self.shapes.iter().find(|s| s.run().contains(&k)).map(|s| s.kind)
     }
 

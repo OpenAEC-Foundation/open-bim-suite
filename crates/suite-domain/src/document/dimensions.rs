@@ -156,7 +156,7 @@ impl DimensionStyle {
         format!("{:.*}", decimals, length * self.unit.per_metre())
     }
 
-    pub(super) fn to_ifcx(&self) -> Value {
+    pub(crate) fn to_ifcx(&self) -> Value {
         let mut value = json!({"name": self.name, "size": self.size, "tick": self.tick.key(), "tick_size": self.tick_size, "extension": self.extension, "gap": self.gap, "unit": self.unit.key(), "decimals": self.decimals});
         if let Some(family) = &self.font_family { value["font_family"] = family.as_ref().into(); }
         if let Some(pt) = self.font_size_pt { value["font_size_pt"] = pt.into(); }
@@ -581,6 +581,15 @@ impl Dimension {
         let p = chain.baseline.unwrap_or(self.from);
         chain.baseline = Some([p[0]+delta[0], p[1]+delta[1]]);
         self.touch();
+    }
+
+    /// It holds on to nothing any more and is of no rule: it measures the points it is at.
+    pub fn let_go(&mut self) {
+        self.anchors = [None, None];
+        if let Some(chain) = &mut self.chain {
+            chain.inner.iter_mut().for_each(|(_, anchor)| *anchor = None);
+            (chain.keep, chain.rule) = (None, None);
+        }
     }
 
     /// The rule that placed it, if one did.

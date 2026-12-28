@@ -191,6 +191,7 @@ impl App {
             open_sections: self.document.sections().iter().enumerate().filter(|(_, s)| self.open_plans.iter().any(|p| p.path == s.path)).map(|(k, _)| k).collect(),
             grid: rules.grid,
             note_height: self.document.view_note_height(view),
+            level_height: self.document.text_types()[0].size,
             // as wide as on paper, as its grid lines and dimensions are; zoomed out no thinner than
             // can be seen, unless the view has weights of its own
             pens_of_cut: [
@@ -240,6 +241,7 @@ impl App {
             symbol_hits: self.document.plan(view).map(|p| p.symbol_hits.clone()).unwrap_or_default(),
             pens: self.document.detail_pens(view),
             shapes: self.document.view_shapes(view).to_vec(),
+            groups: self.document.line_groups(view),
             transforming: self.modeller.grab.is_some() || self.modeller.edit.is_some() || self.modeller.transform.is_some() || self.modeller.offset.is_some() || self.modeller.pair_edit.is_some(),
             turnable: match self.mark_pick {
                 // a level mark stays level, and what the program writes itself stands as it does
@@ -316,6 +318,9 @@ impl App {
             if let DrawKind::Sign(sign) = kind {
                 rows = self.sign_rows(rows, view, &self.sign_draft(sign), p, l);
             }
+            if let DrawKind::Component(id) = kind {
+                rows = self.component_rows(rows, id, p, l);
+            }
         } else if let Some(all) = self.label_tool.filter(|_| self.annotates && self.document.takes_labels(view)) {
             let types: Vec<String> = self.document.label_types().into_iter().map(|t| t.name).collect();
             let chosen = if self.label_type.is_empty() { types.first().cloned().unwrap_or_default() } else { self.label_type.clone() };
@@ -345,7 +350,7 @@ impl App {
         }
         // a fillet's radius or a chamfer's distance, typed here
         if let Some(e) = self.modeller.pair_edit.as_ref().filter(|e| e.kind.sized()) {
-            let name = if e.kind == crate::app::drawn_edit::PairKind::Fillet { l.text("Straal (mm)", "Radius (mm)") } else { l.text("Afstand (mm)", "Distance (mm)") };
+            let name = if e.kind == crate::app::drawn_edit::PairKind::Fillet { l.text("Straal (mm)", "Radius (mm)") } else if e.kind == crate::app::drawn_edit::PairKind::Lengthen { l.text("Langer (mm)", "Longer (mm)") } else { l.text("Afstand (mm)", "Distance (mm)") };
             rows = rows.push(hint(name));
             rows = rows.push(crate::app::view_props::said_field(text_input("100", &e.size).on_input(Message::PairSize).size(12).padding([3, 6]), name, &e.size));
         }
@@ -407,18 +412,23 @@ impl App {
                 use crate::document::ShapeKind;
                 match self.document.shape_of(view, k).1 {
                     Some(kind) => {
-                        let drew = match kind {
-                            ShapeKind::Polyline => DrawKind::Polyline,
-                            ShapeKind::Rectangle => DrawKind::Rectangle,
-                            ShapeKind::Circle => DrawKind::Circle,
-                            ShapeKind::Arc => DrawKind::Arc,
-                            ShapeKind::Ellipse => DrawKind::Ellipse,
-                            ShapeKind::Spline if self.document.spline_at(view, k).is_some_and(|(_, s)| s.control) => DrawKind::SplineControl,
-                            ShapeKind::Spline => DrawKind::Spline,
-                            ShapeKind::Region => DrawKind::Region,
-                            ShapeKind::Mask => DrawKind::Mask,
+                        let name = match kind {
+                            ShapeKind::Polyline => DrawKind::Polyline.label(l),
+                            ShapeKind::Rectangle => DrawKind::Rectangle.label(l),
+                            ShapeKind::Circle => DrawKind::Circle.label(l),
+                            ShapeKind::Arc => DrawKind::Arc.label(l),
+                            ShapeKind::Ellipse => DrawKind::Ellipse.label(l),
+                            ShapeKind::Spline if self.document.spline_at(view, k).is_some_and(|(_, s)| s.control) => DrawKind::SplineControl.label(l),
+                            ShapeKind::Spline => DrawKind::Spline.label(l),
+                            ShapeKind::Region | ShapeKind::Hatched(_) => DrawKind::Region.label(l),
+                            ShapeKind::Mask => DrawKind::Mask.label(l),
+                            ShapeKind::Group => l.text("Groep", "Group"),
                         };
-                        rows = rows.push(hint(drew.label(l)));
+                        rows = rows.push(hint(name));
+                        if let Some(c) = self.document.component_of(view, k).and_then(|id| bim_library::component::item(&id)) {
+                            rows = rows.push(openaec_ui::design::widgets::body(p.look, c.component.name.clone()));
+                            rows = rows.push(openaec_ui::design::widgets::note(p.look, &format!("{} · {}", bim_library::component::LICENCE, c.source())));
+                        }
                         if matches!(kind,ShapeKind::Circle|ShapeKind::Arc) {
                             let run=self.document.shape_of(view,k).0;
                             if let Some(c)=self.document.view_lines(view).get(run).and_then(crate::document::Circular::from_edges) {
@@ -429,7 +439,12 @@ impl App {
                         if kind == ShapeKind::Spline {
                             rows = rows.push(hint(l.text("Sleep een greep om een punt te verzetten. Dubbelklik op de kromme: een punt erbij. Dubbelklik op een greep: dat punt weg.", "Drag a grip to move a point. Double click on the curve: a point more. Double click on a grip: that point goes.")));
                         }
-                        rows = rows.push(tool(l.text("Vorm verwijderen", "Remove shape"), false, Message::RemoveMark));
+                        if kind.region() {
+                            let fills: Vec<RegionFill> = std::iter::once(ShapeKind::Region).chain(crate::document::Hatch::ALL.map(ShapeKind::Hatched)).map(|kind| RegionFill(kind, l)).collect();
+                            rows = rows.push(openaec_ui::design::widgets::select_row(p.look, l.text("Vulling", "Fill"), fills, Some(RegionFill(kind, l)), |fill| Message::ClipEdit(crate::app::drawings::clip_edit::ClipEdit::Fill(fill.0))));
+                        }
+                        let remove = if kind == ShapeKind::Group { l.text("Groep verwijderen", "Remove group") } else { l.text("Vorm verwijderen", "Remove shape") };
+                        rows = rows.push(tool(remove, false, Message::RemoveMark));
                     }
                     None => rows = rows.push(tool(l.text("Lijn verwijderen", "Remove line"), false, Message::RemoveMark)),
                 }
@@ -453,5 +468,24 @@ impl App {
             }
         }
         Some(container(rows).padding([2, 8]).into())
+    }
+}
+
+/// How a region can be filled, by its name.
+#[derive(Clone, PartialEq)]
+struct RegionFill(crate::document::ShapeKind, Language);
+
+impl std::fmt::Display for RegionFill {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        use crate::document::{Hatch, ShapeKind::Hatched};
+        let l = self.1;
+        f.write_str(match self.0 {
+            Hatched(Hatch::Diagonal) => l.text("Schuine lijnen", "Diagonal lines"),
+            Hatched(Hatch::Wide) => l.text("Schuine lijnen, wijd", "Diagonal lines, wide"),
+            Hatched(Hatch::Crossed) => l.text("Gekruiste lijnen", "Crossed lines"),
+            Hatched(Hatch::Horizontal) => l.text("Horizontale lijnen", "Horizontal lines"),
+            Hatched(Hatch::Vertical) => l.text("Verticale lijnen", "Vertical lines"),
+            _ => l.text("Tint", "Shade"),
+        })
     }
 }

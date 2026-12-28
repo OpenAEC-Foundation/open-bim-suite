@@ -8,6 +8,7 @@
 pub mod parallel;
 #[cfg(test)]
 mod properties;
+pub mod sources;
 
 use std::collections::HashMap;
 
@@ -229,6 +230,7 @@ impl<S> Cut<S> {
         for fill in &mut self.fills {
             fill.look = Some((color, color));
             fill.rows.clear();
+            fill.spots.clear();
             fill.apart = 0.0;
         }
     }
@@ -299,6 +301,9 @@ pub struct Fill {
     pub look: Option<([u8; 3], [u8; 3])>,
     /// The hatch lines, each with its row: every n-th row draws a coarser hatch.
     pub rows: Vec<(i32, Segment)>,
+    /// What of the hatch is filled (gravel, lead), over the colour and under the lines: shapes in
+    /// their colour, each its outline and its holes.
+    pub spots: Vec<([u8; 3], Vec<Vec<[f32; 2]>>)>,
     /// How far apart the rows are (metres of the drawing); 0 without lines.
     pub apart: f32,
     /// The view draws its element faint (in halftone).
@@ -1898,15 +1903,25 @@ fn within(mut polygon: Vec<[f64; 2]>, lo: [f64; 2], hi: [f64; 2]) -> Vec<[f64; 2
     polygon
 }
 
+/// `loops` within `crop` (all of them without one), each cut back on its own.
+fn cropped(loops: &[Vec<[f32; 2]>], crop: Option<([f64; 2], [f64; 2])>) -> Vec<Vec<[f64; 2]>> {
+    let wide = loops.iter().map(|l| l.iter().map(|p| p.map(f64::from)).collect::<Vec<_>>());
+    match crop {
+        None => wide.collect(),
+        Some((lo, hi)) => wide.map(|l| within(l, lo, hi)).filter(|l| l.len() >= 3).collect(),
+    }
+}
+
 impl Fill {
     /// Its outlines within `crop` (all of them without one), each cut back on its own, which
     /// keeps what the even-odd rule fills.
     pub fn cropped(&self, crop: Option<([f64; 2], [f64; 2])>) -> Vec<Vec<[f64; 2]>> {
-        let wide = self.loops.iter().map(|l| l.iter().map(|p| p.map(f64::from)).collect::<Vec<_>>());
-        match crop {
-            None => wide.collect(),
-            Some((lo, hi)) => wide.map(|l| within(l, lo, hi)).filter(|l| l.len() >= 3).collect(),
-        }
+        cropped(&self.loops, crop)
+    }
+
+    /// The filled shapes of its hatch within `crop`, each in its colour (see [`Fill::spots`]).
+    pub fn spots_within(&self, crop: Option<([f64; 2], [f64; 2])>) -> impl Iterator<Item = ([u8; 3], Vec<Vec<[f64; 2]>>)> + '_ {
+        self.spots.iter().map(move |(colour, loops)| (*colour, cropped(loops, crop))).filter(|(_, loops)| !loops.is_empty())
     }
 
     /// The hatch lines to draw when a row is `apart` on the medium (pixels, or what `least` is

@@ -376,8 +376,8 @@ fn saves_only_what_the_viewer_writes() {
     std::fs::write(dir.join("old.ifc"), b"x").unwrap();
     assert!(app.save_target(&json!({ "path": at("old.ifc") })).unwrap_err().contains("overwrite"));
     assert_eq!(app.save_target(&json!({ "path": at("old.ifc"), "overwrite": true })), Ok(dir.join("old.ifc")));
-    // an open IFC gets its IFCX beside it; an open IFCX is not the default target: the
-    // viewer's IFCX goes beside it
+    // an open IFC gets its IFCX beside it; one that is written anew does not take the place of an
+    // open IFCX: it goes beside that
     let mut ifc = App::default();
     ifc.set_model(Arc::new(Model::new(dir.join("a.IFC"), "IFC", vec![])));
     assert_eq!(ifc.save_target(&json!({})), Ok(dir.join("a.ifcx")));
@@ -665,6 +665,40 @@ fn measures_elements_and_distances() {
     assert_eq!(app.measurements.len(), 3);
     run(&mut app, "clear_measurements", json!({})).unwrap();
     assert!(app.measurements.is_empty());
+}
+
+#[test]
+fn the_mesh_of_an_element_comes_in_pages_in_its_place() {
+    let mut app = app();
+    let at = |v: &Value| [0, 1, 2].map(|k| v[k].as_f64().unwrap());
+    // the corners of each triangle of a page, by the points of that page
+    let corners = |m: &Value| -> Vec<[[f64; 3]; 3]> { m["triangles"].as_array().unwrap().iter().map(|t| [0, 1, 2].map(|k| at(&m["points"][t[k].as_u64().unwrap() as usize]))).collect() };
+    let box_of = run(&mut app, "element_mesh", json!({ "id": 7 })).unwrap();
+    assert_eq!((&box_of["id"], &box_of["total"], &box_of["returned"], &box_of["truncated"]), (&json!(7), &json!(12), &json!(12), &json!(false)));
+    assert_eq!(box_of["points"].as_array().unwrap().len(), 8, "a corner is one point: {box_of}");
+    // twelve triangles that enclose the 2 x 1 x 3 m of the box, as it turns outwards
+    let whole = corners(&box_of);
+    let volume: f64 = whole.iter().map(|[a, b, c]| a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0])).sum::<f64>() / 6.0;
+    assert!((volume - 6.0).abs() < 1e-9, "{volume}");
+    // in its place: the sheet lies 4 m to the right of it
+    let sheet = run(&mut app, "element_mesh", json!({ "id": "8" })).unwrap();
+    assert_eq!(sheet["points"], json!([[6.0, 0.0, 0.0], [7.0, 0.0, 0.0], [7.0, 1.0, 0.0], [6.0, 1.0, 0.0]]));
+    assert_eq!(sheet["triangles"], json!([[0, 1, 2], [0, 2, 3]]));
+    // the pages together are the whole, and each has only its own points
+    let mut read = Vec::new();
+    for (offset, returned, more) in [(0, 5, true), (5, 5, true), (10, 2, false), (15, 0, false)] {
+        let page = run(&mut app, "element_mesh", json!({ "id": 7, "offset": offset, "limit": 5 })).unwrap();
+        assert_eq!((&page["total"], &page["returned"], &page["truncated"]), (&json!(12), &json!(returned), &json!(more)), "{offset}");
+        let used: std::collections::BTreeSet<u64> = page["triangles"].as_array().unwrap().iter().flat_map(|t| t.as_array().unwrap()).map(|k| k.as_u64().unwrap()).collect();
+        assert_eq!(used.len(), page["points"].as_array().unwrap().len());
+        read.extend(corners(&page));
+    }
+    assert_eq!(read, whole);
+    // it reads only, and says what is not there
+    let command = commands::list().into_iter().find(|c| c.id == "element.mesh").unwrap();
+    assert!(!command.changes && command.params["required"] == json!(["id"]));
+    assert_eq!(run(&mut app, "element_mesh", json!({ "id": 99 })), Err("no element 99".into()));
+    assert!(run(&mut app, "element_mesh", json!({})).unwrap_err().contains("id"));
 }
 
 #[test]

@@ -84,6 +84,72 @@ impl Phasing {
     pub fn applies(&self, path: &str) -> bool {
         self.views.contains_key(path) && !self.elements.is_empty()
     }
+
+    /// Adds the phasing of another model, of which `places` says where each of its phases is among
+    /// all of them ([`merged`]) and `ids` the numbers its elements have here.
+    pub fn join(&mut self, other: &Phasing, places: &[u16], ids: impl Fn(u64) -> Option<u64>) {
+        let at = |phase: u16| places.get(usize::from(phase)).copied();
+        if self.views.is_empty() {
+            self.halftone = other.halftone;
+        }
+        self.elements.extend(other.elements.iter().filter_map(|(id, (made, gone))| {
+            let gone = match gone {
+                Some(gone) => Some(at(*gone)?),
+                None => None,
+            };
+            Some((ids(*id)?, (at(*made)?, gone)))
+        }));
+        self.views.extend(other.views.iter().filter_map(|(path, view)| Some((path.clone(), ViewPhase { phase: at(view.phase)?, show: view.show }))));
+    }
+}
+
+/// The phases of models shown together, each given by its name, its phases and whether its views
+/// stand in them; and per model where its own are among them. Phases with one name are one
+/// phase, and every model keeps its order: a name that comes earlier in the others than its order
+/// allows is a phase of its own, under the name of its model. One whose views have no phase, or
+/// that has no phase in common with those before it, has its phases after the others and no
+/// place: its elements are drawn as they are in every view, rather than left out of the views of
+/// the others.
+pub fn merged(models: &[(String, &[String], bool)]) -> (Vec<String>, Vec<Option<Vec<u16>>>) {
+    // each phase with where it stands in each model
+    let mut all: Vec<(String, Vec<(usize, usize)>)> = Vec::new();
+    let mut alone: Vec<usize> = Vec::new();
+    for (m, (source, own, stand)) in models.iter().enumerate() {
+        if !stand || own.is_empty() || !(all.is_empty() || own.iter().any(|name| all.iter().any(|(known, _)| known == name))) {
+            alone.push(m);
+            continue;
+        }
+        let mut from = 0;
+        for (k, name) in own.iter().enumerate() {
+            match all[from..].iter().position(|(known, _)| known == name) {
+                Some(at) => {
+                    all[from + at].1.push((m, k));
+                    from += at + 1;
+                }
+                None => {
+                    let name = if all.iter().any(|(known, _)| known == name) { format!("{source} / {name}") } else { name.clone() };
+                    all.insert(from, (name, vec![(m, k)]));
+                    from += 1;
+                }
+            }
+        }
+    }
+    let mut places: Vec<Option<Vec<u16>>> = models.iter().map(|(_, own, _)| Some(vec![0; own.len()])).collect();
+    for (at, (_, of)) in all.iter().enumerate() {
+        for &(m, k) in of {
+            if let Some(places) = &mut places[m] {
+                places[k] = at as u16;
+            }
+        }
+    }
+    let mut names: Vec<String> = all.into_iter().map(|(name, _)| name).collect();
+    // those whose views have none last: the phases of the project itself, as its document has them
+    alone.sort_by_key(|&m| !models[m].2);
+    for m in alone {
+        places[m] = None;
+        names.extend(models[m].1.iter().cloned());
+    }
+    (names, places)
 }
 
 #[cfg(test)]
@@ -99,6 +165,40 @@ mod tests {
         assert_eq!(Phasing::status(3, 4, None), Status::Future);
         assert_eq!(Phasing::status(3, 1, Some(2)), Status::Past);
         assert_eq!(Phasing::status(3, 2, Some(4)), Status::Existing, "demolished later: still there");
+    }
+
+    #[test]
+    fn the_phases_of_models_shown_together_are_one_order() {
+        let names = |all: &[&str]| all.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        let (one, two, turned, other, document) = (names(&["Existing", "New"]), names(&["Existing", "Demolition", "New", "Later"]), names(&["New", "Existing"]), names(&["Phase A"]), names(&["Existing", "Finish"]));
+        let of = |name: &str, own| (name.to_string(), own, true);
+        let (all, places) = merged(&[of("a", &one[..]), of("b", &two)]);
+        assert_eq!(all, ["Existing", "Demolition", "New", "Later"]);
+        assert_eq!(places, [Some(vec![0, 2]), Some(vec![0, 1, 2, 3])]);
+        // one that has them the other way round keeps its own order
+        let (all, places) = merged(&[of("a", &one[..]), of("c", &turned)]);
+        assert_eq!((all, places[1].clone()), (names(&["Existing", "New", "c / Existing"]), Some(vec![1, 2])));
+        // nothing in common: not left out of the other's views
+        let (all, places) = merged(&[of("a", &one[..]), ("doc".into(), &document, false), of("d", &other)]);
+        assert_eq!((all, places), (names(&["Existing", "New", "Phase A", "Existing", "Finish"]), vec![Some(vec![0, 1]), None, None]));
+        assert_eq!(merged(&[]), (Vec::new(), Vec::new()));
+    }
+
+    #[test]
+    fn the_phasing_of_a_second_model_goes_by_the_shared_phases() {
+        let mut one = Phasing::default();
+        one.elements.insert(1, (1, None));
+        one.views.insert("one".into(), ViewPhase { phase: 1, show: [0, 0, 1, 1, 1, 1, 0] });
+        let mut two = Phasing::default();
+        two.elements.extend([(1, (0, Some(1))), (2, (3, None)), (9, (0, None)), (3, (7, None))]);
+        two.views.insert("two".into(), ViewPhase { phase: 1, show: [0, 0, 1, 1, 1, 1, 0] });
+        let mut both = Phasing::default();
+        both.join(&one, &[0, 2], Some);
+        both.join(&two, &[0, 1, 2, 3], |id| (id != 9).then_some(id + 100));
+        assert_eq!(both.elements, [(1, (2, None)), (101, (0, Some(1))), (102, (3, None))].into());
+        // new in the first model's view; not there yet in the second's
+        assert_eq!((both.look("one", 1), both.look("two", 1)), (Look::Normal, Look::Hidden));
+        assert_eq!((both.look("one", 101), both.look("two", 101)), (Look::Hidden, Look::Normal));
     }
 
     #[test]

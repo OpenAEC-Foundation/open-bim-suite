@@ -149,6 +149,7 @@ pub(super) fn layout_sheets(records: &Records) -> Vec<crate::model::Sheet> {
                     written: None,
                     face: Default::default(),
                     split: None,
+                    outline: None,
                 });
             }
             let drawing = viewports.first().map_or("", |v| v.title.as_str()).to_string();

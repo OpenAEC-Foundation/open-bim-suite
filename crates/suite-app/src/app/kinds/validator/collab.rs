@@ -253,9 +253,23 @@ pub struct State {
     pub beside: Option<Tab>,
     pub beside_height: Option<f32>,
     pub beside_seen: bool,
+    /// The part shown in a pane under the 3D view, how high it was dragged, and whether that pane
+    /// is there to show it (the window says so).
+    pub below: Option<Tab>,
+    pub below_height: Option<f32>,
+    pub below_seen: bool,
     /// The layout as it was last kept, and the file it is kept in.
     pub layout_kept: Layout,
     pub layout_path: Option<PathBuf>,
+    /// The part in a window of its own, and where that window is (left, top, width, height).
+    pub apart: Option<Tab>,
+    pub apart_at: Option<[f32; 4]>,
+    /// Whether the app can open such a window, and where its main window is (the shell says so).
+    pub windows: bool,
+    pub window: [f32; 4],
+    /// The layouts kept under a name, and the name being typed for the one there is now.
+    pub layouts: Vec<crate::app::kinds::validator::layout::Named>,
+    pub layout_name: Option<String>,
     pub finding_page: usize,
     pub clash_cut: Option<crate::section::SectionBox>,
     pub clashing: bool,
@@ -450,8 +464,17 @@ impl Default for State {
             beside: None,
             beside_height: None,
             beside_seen: false,
+            below: None,
+            below_height: None,
+            below_seen: false,
             layout_kept: Default::default(),
             layout_path: layout_file(),
+            apart: None,
+            apart_at: None,
+            windows: false,
+            window: [0.0, 0.0, 1280.0, 800.0],
+            layouts: Vec::new(),
+            layout_name: None,
             finding_page: 0,
             clash_cut: None,
             clashing: false,
@@ -497,6 +520,7 @@ impl Default for State {
         if let Some(path) = &state.layout_path {
             let kept = Layout::load(path);
             state.lay_out(kept);
+            state.read_layouts();
         }
         state
     }

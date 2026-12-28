@@ -47,6 +47,7 @@ pub mod library;
 pub mod link;
 pub mod lod;
 pub mod maker;
+pub mod mark;
 pub mod meeting;
 pub mod material;
 pub mod nlsfb;
@@ -61,6 +62,7 @@ pub mod search;
 pub mod service;
 pub mod sets;
 pub mod standard;
+pub mod steps;
 pub mod system;
 pub mod template;
 
@@ -70,7 +72,7 @@ pub use hatch::{Hatch, HatchSet};
 pub use library::Library;
 pub use material::{DrawingStandard, HatchKind, HatchPattern, Material, Names};
 pub use standard::{Below, HatchStandard, MaterialHatch};
-pub use profile::{LinearRole, LinearType, PileKind, PileSymbol, ProfileShape, Series, SteelProfile};
+pub use profile::{LinearRole, LinearType, MemberKind, PileKind, PileSymbol, ProfileShape, Series, SteelProfile};
 pub use system::{Clearance, Corner, Framing, Gauge, Grid, HeaderBand, StudStart, Members, Panels, Pattern, SystemGroup, SystemLayer, SystemType, Trimmer, Lintel, Cores, Division};
 
 use serde::{Deserialize, Serialize};

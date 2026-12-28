@@ -46,6 +46,8 @@ fn dutch(refusal: Refusal) -> Option<&'static str> {
         Refusal::Locked => "De stramienlijn is vergrendeld: ontgrendel hem om hem te wijzigen.",
         Refusal::WallJoin => "Twee wanden worden stomp of op verstek verbonden, of los gehouden.",
         Refusal::NotPile => "Dat is geen paal.",
+        Refusal::GapAndRebate => "Een verbinding heeft een voeg of laat de een in de ander, niet allebei.",
+        Refusal::TooDeep => "Wat stopt zou dwars door het andere element heen gaan.",
         Refusal::NotZone => "Dat is geen heizone.",
         Refusal::InPlan => "Dit teken je in een plattegrond of in 3D.",
         #[allow(unreachable_patterns)]

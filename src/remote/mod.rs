@@ -19,6 +19,8 @@ pub mod patterns;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod mcp;
 #[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod pass;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod ui_control;
 
 use crate::app::ext::*;
@@ -239,6 +241,8 @@ fn listen(tx: iced::futures::channel::mpsc::UnboundedSender<RemoteCall>) -> std:
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
     let announcement = Announcement { port: listener.local_addr()?.port(), token: new_token(), pid: std::process::id() };
     remote_link::announce(&announcement)?;
+    #[cfg(not(target_arch = "wasm32"))]
+    pass::listens(announcement.port);
     LISTENING.store(true, Ordering::Relaxed);
     let _ = tx.unbounded_send(RemoteCall::new(LINK_CHANGED, Value::Null).0);
     let token = announcement.token;
@@ -273,6 +277,8 @@ fn serve_client(read: TcpStream, stream: TcpStream, tx: &iced::futures::channel:
         let (answer, close) = match line.map(|line| serde_json::from_str::<Value>(&line)) {
             Err(why) => (Err(why), true),
             Ok(Err(e)) => (Err(format!("bad request: {e}")), false),
+            #[cfg(not(target_arch = "wasm32"))]
+            Ok(Ok(req)) if req["token"].as_str().is_some_and(pass::lets_in) => (pass::carry(&req, tx), false),
             Ok(Ok(req)) if req["token"].as_str() != Some(token) => (Err("wrong token".to_string()), true),
             Ok(Ok(mut req)) => {
                 let cmd = req["cmd"].as_str().unwrap_or("").to_string();
@@ -692,6 +698,7 @@ pub impl App {
                 let id = a.get("id").and_then(id_of).ok_or("id is required")?;
                 self.element_json(id)
             }
+            "element_mesh" => self.element_mesh(a),
             "select" => self.remote_select(a),
             "hide_elements" => self.remote_hide(a, Message::HideSelection),
             "isolate_elements" => self.remote_hide(a, Message::IsolateSelection),
@@ -853,12 +860,12 @@ pub impl App {
                 // the hatch standard the project's drawings hatch by: listed, or chosen as the
                 // house style's list does
                 if let Some(wanted) = a.get("standard").and_then(|v| v.as_str()) {
-                    let key = self.library.hatch_standards.iter().find(|s| s.key.eq_ignore_ascii_case(wanted) || s.name(bim_library::Lang::En).eq_ignore_ascii_case(wanted)).map(|s| s.key.clone())
+                    let key = self.library.hatch_choices().iter().find(|s| s.key.eq_ignore_ascii_case(wanted) || s.name(bim_library::Lang::En).eq_ignore_ascii_case(wanted)).map(|s| s.key.clone())
                         .ok_or_else(|| format!("no hatch standard '{wanted}'; call hatch_standard without one to list them"))?;
                     let _ = self.update(Message::House(crate::app::house::HouseMessage::HatchStandard(Some(key))));
                 }
                 let chosen = self.library.hatch_standard().map(|s| s.key.clone());
-                let standards: Vec<_> = self.library.hatch_standards.iter().map(|s| json!({ "key": s.key, "name": s.name(bim_library::Lang::En) })).collect();
+                let standards: Vec<_> = self.library.hatch_choices().iter().map(|s| json!({ "key": s.key, "name": s.name(bim_library::Lang::En) })).collect();
                 Ok(json!({ "chosen": chosen, "standards": standards }))
             }
             "tool_option" => {

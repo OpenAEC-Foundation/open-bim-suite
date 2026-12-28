@@ -174,7 +174,7 @@ fn a_label_type_of_the_project_is_changed() {
     let key = "structural-plan-100".to_string();
     app.drawing_set_update(DrawingSetMessage::Pick(key.clone()));
     let label = |app: &App| app.library.drawing_set(&key).unwrap().label("member").cloned().expect("the member label");
-    assert_eq!(label(&app).fields, [LabelField::Name, LabelField::Profile, LabelField::Grade]);
+    assert_eq!(label(&app).fields, [LabelField::Name, LabelField::Profile, LabelField::Grade, LabelField::TopOfSteel]);
     // what it reads, typed as words; a word that names no field changes nothing and stays typed
     app.drawing_set_update(DrawingSetMessage::Typed(Field::Fields("member".into()), "profile, \"-\", grade, prop:Finish".into()));
     assert_eq!(label(&app).fields, [LabelField::Profile, LabelField::Text("-".into()), LabelField::Grade, LabelField::Property("Finish".into())]);

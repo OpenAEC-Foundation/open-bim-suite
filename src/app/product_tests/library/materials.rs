@@ -2,7 +2,7 @@
 use suite_library::materials::*;
 use crate::app::ext::*;
 use suite_library::{Shelf};
-use crate::app::{App};
+use crate::app::{App, Message};
 use bim_library::{Below, HatchKind, Lang, Library, Material, Names};
 use openaec_ui::Language;
 
@@ -45,7 +45,7 @@ fn a_material_is_hatched_by_the_chosen_standard() {
     let _ = app.material_update(MaterialMessage::Cut(Some("nen47-13".into())));
     let _ = app.material_update(MaterialMessage::Face(Some("nen47-14".into())));
     let _ = app.material_update(MaterialMessage::From("1 : 100".into()));
-    assert_eq!(app.library.material_hatch("timber"), Some(MaterialHatch { cut: Some("nen47-13".into()), face: Some("nen47-14".into()), from: 100.0, below: Below::Fill }));
+    assert_eq!(app.library.material_hatch("timber"), Some(MaterialHatch { cut: Some("nen47-13".into()), face: Some("nen47-14".into()), from: 100.0, below: Below::Fill, ..MaterialHatch::default() }));
     let own = pattern(&app);
     assert_eq!((own.from, own.below), (100.0, Some(app.library.material("timber").unwrap().colour)), "a hatch without a colour leaves the material's");
     assert_eq!((own.clone().at(100.0), own.clone().at(200.0).grids.len(), own.clone().at(200.0).fill), (own.clone(), 0, own.below));
@@ -84,6 +84,52 @@ fn a_material_is_hatched_by_the_chosen_standard() {
     let parts = crate::hatching::part_materials(&app.library);
     let timber = parts.iter().find(|part| part.name == "timber").expect("timber");
     assert_eq!(timber.pattern.as_ref().map(|p| p.from), Some(100.0));
+}
+
+#[test]
+fn a_material_is_hatched_with_lines_of_its_own_and_by_a_standard_of_another_country() {
+    use crate::app::kinds::library::materials::{HatchSide, LineField};
+    let mut app = App::default();
+    let _ = app.update(Message::Material(MaterialMessage::Pick("timber".into())));
+    // ISO 128 is offered, and held once it is chosen
+    assert_eq!(app.library.hatch_standards.len(), 2);
+    let _ = app.update(Message::Material(MaterialMessage::Standard("iso128".into())));
+    assert_eq!(app.library.hatch_standard().map(|s| s.key.as_str()), Some("iso128"));
+    assert_eq!(crate::hatching::by_kind(&app.library), bim_library::DrawingStandard::Iso128);
+    let _ = app.update(Message::Undo);
+    assert_eq!((app.library.hatch_standards.len(), app.library.hatch_standard().map(|s| s.key.as_str())), (2, Some("openaec")));
+    // lines of its own, typed: each field one step
+    let _ = app.update(Message::Material(MaterialMessage::Pick("timber".into())));
+    let _ = app.update(Message::Material(MaterialMessage::OwnLines(HatchSide::Cut)));
+    let own = |app: &App| app.library.material_hatch("timber").and_then(|h| h.lines);
+    let first = own(&app).expect("lines to start with");
+    assert!(first.spacing > 0.0 && first.line != first.fill, "{first:?}");
+    for typed in ["1", "12", "120"] {
+        let _ = app.update(Message::Material(MaterialMessage::Lines(HatchSide::Cut, LineField::Spacing, typed.into())));
+    }
+    let _ = app.update(Message::Material(MaterialMessage::Lines(HatchSide::Cut, LineField::Colour, "#102030".into())));
+    let _ = app.update(Message::Material(MaterialMessage::Lines(HatchSide::Cut, LineField::Pair, "20".into())));
+    let _ = app.update(Message::Material(MaterialMessage::Crossed(HatchSide::Cut, true)));
+    assert_eq!(own(&app).map(|p| (p.spacing, p.line, p.pair, p.crossed)), Some((0.12, [16, 32, 48], 0.02, true)));
+    let drawn = crate::hatching::cut_pattern(&app.library, app.library.material("timber").unwrap()).unwrap();
+    assert_eq!((drawn.line, drawn.grids.len()), ([16, 32, 48], 2));
+    // what is no value stays in its field
+    let _ = app.update(Message::Material(MaterialMessage::Lines(HatchSide::Cut, LineField::Spacing, "wide".into())));
+    assert_eq!((own(&app).map(|p| p.spacing), app.material_view.lines.clone()), (Some(0.12), Some((HatchSide::Cut, LineField::Spacing, "wide".into()))));
+    {
+        let mut pane = crate::app::test_ui_of(iced::Size::new(340.0, 1900.0), app.material_pane(app.theme.palette(), Language::English));
+        assert!(pane.find("Line colour").is_ok() && pane.find("Spacing (mm)").is_ok() && pane.find("Crossed").is_ok());
+    }
+    let _ = app.update(Message::Undo);
+    assert_eq!(own(&app).map(|p| (p.crossed, p.pair)), Some((false, 0.02)));
+    for _ in 0..3 {
+        let _ = app.update(Message::Undo);
+    }
+    assert_eq!(own(&app), Some(first), "what was typed in a field in one go is one step");
+    // a hatch of the catalogue takes their place
+    let _ = app.update(Message::Material(MaterialMessage::Pick("timber".into())));
+    let _ = app.update(Message::Material(MaterialMessage::Cut(Some("nen47-13".into()))));
+    assert_eq!(app.library.material_hatch("timber").map(|h| (h.cut.as_deref() == Some("nen47-13"), h.lines)), Some((true, None)));
 }
 
 #[test]
@@ -269,6 +315,7 @@ fn a_material_has_a_grade_and_a_timber_class_says_what_it_bears() {
     {
         let mut pane = crate::app::test_ui_of(iced::Size::new(340.0, 1200.0), app.material_pane(app.theme.palette(), Language::English));
         assert!(pane.find("γM 1.3").is_ok() && pane.find("EN 338, as Project Ocondat has it").is_ok());
+        assert!(pane.find("The values are taken from the source named.").is_ok() && pane.find("Not checked in the standard: check them before use in a calculation.").is_ok());
     }
     // a class of concrete, of steel: its values, its factor, the standard and the table
     let _ = app.material_update(MaterialMessage::Graded("c20/25".into()));

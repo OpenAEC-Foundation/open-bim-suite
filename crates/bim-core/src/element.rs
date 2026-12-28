@@ -310,6 +310,8 @@ pub enum LinearKind {
     CableTray,
     Pile,
     ReinforcingBar,
+    /// A skirting board along the foot of a wall: no part of the structure.
+    Skirting,
 }
 
 /// What a meeting of two linear elements becomes, per way of meeting (see
@@ -350,7 +352,7 @@ impl Make {
 }
 
 impl LinearKind {
-    pub const ALL: [LinearKind; 8] = [
+    pub const ALL: [LinearKind; 9] = [
         LinearKind::Beam,
         LinearKind::Column,
         LinearKind::Member,
@@ -359,6 +361,7 @@ impl LinearKind {
         LinearKind::CableTray,
         LinearKind::Pile,
         LinearKind::ReinforcingBar,
+        LinearKind::Skirting,
     ];
 
     /// The kind of a member running along `axis`: a column within 1 degree of the vertical, a
@@ -395,6 +398,7 @@ impl LinearKind {
             LinearKind::CableTray => "IfcCableCarrierSegment",
             LinearKind::Pile => "IfcPile",
             LinearKind::ReinforcingBar => "IfcReinforcingBar",
+            LinearKind::Skirting => "IfcCovering",
         }
     }
 
@@ -457,6 +461,11 @@ impl LinearKind {
     /// Whether it can have insulation round it: what carries air or water.
     pub fn takes_insulation(self) -> bool {
         matches!(self, LinearKind::Duct | LinearKind::Pipe)
+    }
+
+    /// Whether it may have a lining inside it: a duct.
+    pub fn takes_lining(self) -> bool {
+        self == LinearKind::Duct
     }
 
     /// Whether the type it is of alone says whether its section is round: what carries cables is
@@ -523,20 +532,22 @@ impl LinearKind {
             LinearKind::Pipe => R::Pipe,
             LinearKind::CableTray => R::CableTray,
             LinearKind::Pile => R::Pile,
+            LinearKind::Skirting => R::Skirting,
             LinearKind::ReinforcingBar => return None,
         })
     }
 }
 
-/// The kind a type of the library makes. The library's mullion and skirting are members of the
-/// kernel: they have no kind of their own (yet).
+/// The kind a type of the library makes. The library's mullion is a member of the kernel: it has
+/// no kind of its own (yet).
 impl From<bim_library::LinearRole> for LinearKind {
     fn from(role: bim_library::LinearRole) -> LinearKind {
         use bim_library::LinearRole as R;
         match role {
             R::Beam => LinearKind::Beam,
             R::Column => LinearKind::Column,
-            R::Member | R::Mullion | R::Skirting => LinearKind::Member,
+            R::Member | R::Mullion => LinearKind::Member,
+            R::Skirting => LinearKind::Skirting,
             R::Duct => LinearKind::Duct,
             R::Pipe => LinearKind::Pipe,
             R::CableTray => LinearKind::CableTray,
@@ -1202,6 +1213,17 @@ pub struct Element {
     /// The insulation round it, on a duct or a pipe that has any (see [`Element::insulated`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub insulation: Option<Box<crate::Insulation>>,
+    /// The lining inside it, on a duct that has any (see [`Element::lined`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lining: Option<Box<crate::Insulation>>,
+    /// How a run of a building service is laid: rigid, flexible, or not worked out yet (see
+    /// [`Element::laid_as`]).
+    #[serde(default, skip_serializing_if = "crate::Laid::is_rigid")]
+    pub laid: crate::Laid,
+    /// What closes it round the runs that go through it, on a sleeve or an opening that is fire
+    /// stopped (see [`crate::fire_stop`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fire_stop: Option<Box<crate::fire_stop::FireStop>>,
     /// How much a terminal of an installation takes or gives (cubic metres an hour), when it is
     /// said: what the runs to it carry follows (see [`crate::Model::flows`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1272,6 +1294,10 @@ pub struct Element {
     /// The sides finished in a material of their own (see [`crate::paint`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub paint: Vec<crate::paint::Paint>,
+    /// How far the axis of a wall bows between its ends, as the bulge of an edge of a slab (see
+    /// [`crate::bowed`]); none for a straight one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bow: Option<f64>,
     /// What it is turned by out of its upright place, when it is (see [`crate::tilt`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tilt: Option<crate::tilt::Tilt>,
@@ -1348,7 +1374,7 @@ impl Element {
     pub fn in_project(grid: &TileGrid, name: impl Into<String>, level: Option<String>, mut shape: Shape) -> Self {
         let tile = shape.placement().map_or(TileKey::default(), |p| grid.tile_of(p));
         shape.translate(-grid.origin(tile));
-        Self { id: ElementId(0), name: name.into(), tile, level, top: None, grade: None, service: None, service_type: None, insulation: None, flow: None, fitting: None, object_type: None, type_connectors: Vec::new(), under: None, on: None, reinforcement: None, nets: None, bar_areas: Vec::new(), cover: None, extras: Vec::new(), kind_data: Default::default(), zone: None, source: None, studio: None, surface: None, fitted: None, wall_profile: Vec::new(), wall_curves: Vec::new(), reinforcement_areas: Vec::new(), cast_in: None, void: None, mark: None, facts: Vec::new(), phase: Phased::default(), electric: None, ties: Vec::new(), paint: Vec::new(), tilt: None, loads: None, shape }
+        Self { id: ElementId(0), name: name.into(), tile, level, top: None, grade: None, service: None, service_type: None, insulation: None, lining: None, laid: Default::default(), fire_stop: None, flow: None, fitting: None, object_type: None, type_connectors: Vec::new(), under: None, on: None, reinforcement: None, nets: None, bar_areas: Vec::new(), cover: None, extras: Vec::new(), kind_data: Default::default(), zone: None, source: None, studio: None, surface: None, fitted: None, wall_profile: Vec::new(), wall_curves: Vec::new(), reinforcement_areas: Vec::new(), cast_in: None, void: None, mark: None, facts: Vec::new(), phase: Phased::default(), electric: None, ties: Vec::new(), paint: Vec::new(), bow: None, tilt: None, loads: None, shape }
     }
 
     /// Where the runs of the building services connect to it, in the frame of its tile: the
@@ -1488,6 +1514,7 @@ impl Element {
             Shape::System(s) => s.group().ifc_class(),
             // a join with parts of its own is an assembly of them; one without is a relation only
             Shape::Connection(ConnectionDef { kind: ConnectionKind::EndPlate(_) | ConnectionKind::FinPlate(_) | ConnectionKind::Splice(_) | ConnectionKind::BasePlate(_) | ConnectionKind::Gusset(_), .. }) => "IfcElementAssembly",
+            Shape::Connection(c) if c.kind == ConnectionKind::Steps && c.steps.iter().any(bim_library::steps::Step::has_part) => "IfcElementAssembly",
             // a connector is one too, but for a joint that is only the shape of its members
             Shape::Connection(ConnectionDef { kind: ConnectionKind::Joint(j), .. }) if j.form != bim_library::joint::Form::Dovetail => "IfcElementAssembly",
             // a fitting of a building service: the bend or the tee itself
@@ -1495,6 +1522,7 @@ impl Element {
             Shape::Connection(ConnectionDef { kind: ConnectionKind::Tee(t), .. }) => t.role.fitting_class(),
             Shape::Connection(ConnectionDef { kind: ConnectionKind::Transition(t), .. }) => t.role.fitting_class(),
             Shape::Connection(ConnectionDef { kind: ConnectionKind::Cap(c), .. }) => c.role.fitting_class(),
+            Shape::Connection(ConnectionDef { kind: ConnectionKind::Coupling(c), .. }) => c.role.fitting_class(),
             // the filled joint between two walls
             Shape::Connection(c) if matches!(c.kind, ConnectionKind::Butt | ConnectionKind::Mitre) && c.line.filled() => "IfcElementAssembly",
             Shape::Connection(_) => "IfcRelConnectsElements",

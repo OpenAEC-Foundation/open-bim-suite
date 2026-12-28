@@ -37,6 +37,13 @@ impl Studio {
                 .icon(small("draw.line"),large("draw.line")).enabled(app.selected_open_runs()));
             list.push(Command::new("mep.route",l.text("Maatgevende route","Critical route"),go(Message::SelectRoute))
                 .icon(small("draw.line"),large("draw.line")).enabled(!app.modeller.routes.is_empty()));
+            for (id, runs, name) in [("mep.loss-routes", false, l.text("Drukverlies per route", "Pressure loss per route")), ("mep.loss-runs", true, l.text("Kanalen en leidingen", "Ducts and pipes"))] {
+                list.push(Command::new(id,name,go(Message::PressureSchedule(runs)))
+                    .icon(small("panel.schedules"),large("panel.schedules"))
+                    .detail(if runs { l.text("Maakt een staat van alle kanalen en leidingen met wat erdoor stroomt, de snelheid en de wrijving.","Makes a schedule of all ducts and pipes with what flows through them, the speed and the friction.") }
+                        else { l.text("Maakt een staat van het drukverlies tot elk eindpunt en wat daar af te regelen is.","Makes a schedule of the pressure lost on the way to every terminal and what is to be throttled there.") })
+                    .enabled(!app.modeller.flows.is_empty()));
+            }
             for by in suite_app::app::kinds::modeller::pressure::RunColour::ALL {
                 let on=app.modeller.run_colours.by==Some(by);
                 list.push(Command::new(by.command(),by.label(l),go(Message::ColourRuns((!on).then_some(by))))

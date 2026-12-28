@@ -9,23 +9,23 @@ small utility building still misses. Written for issue 307. The numbers are coun
 
 | | General library | Dutch library |
 |---|---|---|
-| Materials | 93 | 139 |
+| Materials | 96 | 140 |
 | Wall build-ups | 21 | 63 |
 | Floor build-ups | 13 | 48 |
 | Roof build-ups | 4 | 12 |
 | Ceiling build-ups | 2 | 6 |
 | Columns | 11 | 24 |
-| Beams | 12 | 42 |
-| Piles | 0 | 2 |
-| Members, mullions, skirting boards | 2 | 0 |
-| System types (frames, stud walls, curtain walls, ceilings) | 38 | 0 |
+| Beams | 15 | 42 |
+| Piles | 20 | 2 |
+| Members, mullions, skirting boards | 2 | 22 |
+| System types (frames, stud walls, curtain walls, cladding, floors, ceilings, roofs) | 94 | 0 |
 | Object types (doors, windows, stairs, fittings, terminals) | 21 | 35 |
-| Connection types | 62 | 0 |
-| Service types and their covers | 10 and 12 | 0 |
+| Connection types (the connectors of the catalogue with them) | 224 | 0 |
+| Service types and their covers | 20 and 12 | 0 |
 | 2D components of Ocondat | 0 | 1,307 (1,178 with their drawing) |
 
 The Dutch library is the INB template's types, the types of Project Ocondat, and the usual
-layered build-ups, doors, windows and stairs (`bim_library::dutch`). These last are the suite's own
+layered build-ups, timber members, doors, windows and stairs (`bim_library::dutch`). These last are the suite's own
 examples in sizes that are commonly made, of no maker: a start to change, not a specification. The
 general library is the suite's own start.
 
@@ -39,7 +39,7 @@ Of every build-up, linear type and system type, in both libraries:
 | A name | all, by rule from the layers or the profile, in Dutch and English |
 | A material | all |
 | An NL-SfB code | all, of two digits by rule; **none has four digits** |
-| Whether it bears | columns, beams and piles by their role, and most system types by their group; **no build-up says so** (a code of two digits does not say it), nor a timber frame, a steel frame or masonry |
+| Whether it bears | columns, beams and piles by their role, and most system types by their group; the layered walls, floors and roofs of `bim_library::dutch` say so themselves; the build-ups of the general library, of the INB template and of Ocondat do not (a code of two digits does not say it), nor a timber frame, a steel frame or masonry. Of a ceiling it is not asked |
 | Whether it is external | all, from the code (21 and 27 are external) |
 | A fire rating | **none** |
 
@@ -56,12 +56,15 @@ door, a window, a stair and a railing takes whether it is external and its fire 
   several parts with sections of its own is a frame system of the general library.
 - **Stairs**: a type gives the width of a stair and says its risers; the stair in the model has its
   own number of them.
-- **Timber profiles**: the usual Dutch sawn sizes are among the linear types of Ocondat; rafters,
-  purlins and battens as members with their roles are not.
+- **Timber profiles**: rafters, purlins, battens and studs are members that say what they do
+  (`MemberKind`, IFC's `RAFTER`, `PURLIN` and `STUD`; IFC has none for a batten). Their sizes are
+  those of Ocondat's table; which size serves for what is the suite's own example, not a
+  calculation. The thinner tiling and counter battens are not in that table, so they are not here.
 - **Codes of four digits and fire ratings**: on nothing yet. They are an office's to give; a rule
   could propose the third and fourth digit from a build-up's layers.
-- **Property sets**: only `LoadBearing`, `IsExternal` and `FireRating` are written; a Dutch
-  delivery often also asks `Reference` and, for doors and windows, their sizes.
+- **Property sets**: written are `LoadBearing`, `IsExternal`, `FireRating`, the mark of a
+  type as `Reference` (in an IFC file, where it has one), and the width and height of doors and
+  windows.
 
 ## Sources
 

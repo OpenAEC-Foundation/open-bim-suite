@@ -84,8 +84,7 @@ fn what_a_kind_may_do_is_asked_of_the_kind() {
     assert_eq!(with(K::may_carry_reinforcement), [K::Beam, K::Column, K::Member, K::Pile]);
     assert_eq!(with(K::may_register_as_pile), [K::Column]);
     assert_eq!(with(K::may_become_reinforcing_bar), [K::Beam, K::Column, K::Member]);
-    assert_eq!(with(K::has_grips).len(), 7);
-    assert!(!K::ReinforcingBar.has_grips());
+    assert_eq!(K::ALL.into_iter().filter(|k| !k.has_grips()).collect::<Vec<_>>(), [K::ReinforcingBar]);
     assert_eq!(with(K::is_pile_candidate), [K::Column, K::Pile]);
 }
 
@@ -101,7 +100,7 @@ fn the_library_and_the_kernel_name_a_kind_the_same_way() {
     }
     assert_eq!(K::ReinforcingBar.library_role(), None);
     // a role of the library without a kind of its own is a member, but keeps its class there
-    assert_eq!((K::from(R::Mullion), K::from(R::Skirting)), (K::Member, K::Member));
+    assert_eq!((K::from(R::Mullion), K::from(R::Skirting)), (K::Member, K::Skirting));
     // every role of the library maps, and the services map back to the role they are stored with
     for role in R::ALL {
         assert_eq!(LinearRole::of_library(role).library_role(), if K::from(role).is_service() { Some(role) } else { None });

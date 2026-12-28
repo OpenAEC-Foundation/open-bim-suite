@@ -50,6 +50,7 @@ impl Studio {
         }
         if self.tabs.len() == 1 {
             self.app = self.app.new_project();
+            crate::viewport::render::release_edges();
             return;
         }
         if id == self.project {
@@ -58,6 +59,7 @@ impl Studio {
         }
         self.parked.retain(|(p, _)| *p != id);
         self.tabs.remove(i);
+        crate::viewport::render::release_edges();
     }
 
     /// A dev build: notes the file project `id` opens, and whether that was the last file of the

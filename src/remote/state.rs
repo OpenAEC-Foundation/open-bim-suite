@@ -29,6 +29,15 @@ pub impl App {
             "units": "metres (Revit, SketchUp, glTF); OBJ, STL and PLY keep the file's own units",
             "up_axis": "Z",
         });
+        // of a file too heavy to show in full
+        if let Some(c) = m.project.coverage.or_else(|| self.models.iter().find_map(|e| e.model.project.coverage)) {
+            out["coverage"] = json!({
+                "models_shown": c.shown,
+                "models_in_file": c.models,
+                "simplified_elements": c.simplified,
+                "note": "simplified elements have fewer triangles than in the file: what is measured or checked on their shape is about right",
+            });
+        }
         if !m.structural.is_empty() {
             let count = |f: fn(&bim_structural::AnalysisModel) -> usize| m.structural.iter().map(|p| f(&p.doc)).sum::<usize>();
             out["structural"] = json!({
@@ -139,6 +148,12 @@ pub impl App {
         json!({
             "status": status,
             "message": message,
+            // the file a save goes into, else the one that was opened, and whether something was
+            // changed since it was opened or saved
+            "path": self.saved_into().or_else(|| Some(self.model.as_ref()?.path.clone())).filter(|p| !p.as_os_str().is_empty()).map(|p| p.display().to_string()),
+            "unsaved": self.unsaved(),
+            // a part of the file being read shows; its model is not there yet
+            "preview": self.preview_shown().is_some(),
             "model": self.model_json(),
             "camera": self.camera_json(),
             "display": {

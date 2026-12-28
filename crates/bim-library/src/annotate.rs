@@ -467,7 +467,7 @@ pub fn starter() -> Vec<DrawingSet> {
     let wall_code = || label("wall-code", "wandcode", "wall code", "Wandcode", "code de mur", vec![Code, Thickness], "2.5", Frame::Hexagon, true, Place::Centre);
     let room = || label("room", "ruimte", "room", "Raum", "pièce", vec![Name, Area], "3.5", Frame::None, false, Place::Centre);
     let opening = || label("opening", "kozijnmerk", "opening mark", "Öffnungsnummer", "repère de baie", vec![Name], "2.5", Frame::Circle, false, Place::Centre);
-    let member = || label("member", "profiel", "profile", "Profil", "profilé", vec![Name, Profile, Grade], "2.5", Frame::None, false, Place::Along);
+    let member = || label("member", "profiel", "profile", "Profil", "profilé", vec![Name, Profile, Grade, TopOfSteel], "2.5", Frame::None, false, Place::Along);
     let column = || label("column", "kolom", "column", "Stütze", "poteau", vec![Name, Profile, Grade], "2.5", Frame::None, true, Place::Right);
     let slab = || label("slab", "vloer", "floor", "Decke", "plancher", vec![Type, Text("d=".into()), Thickness], "2.5", Frame::Rectangle, false, Place::Centre);
     let pile = || label("pile", "paal", "pile", "Pfahl", "pieu", vec![Name], "2.5", Frame::Circle, false, Place::Right);
@@ -725,6 +725,10 @@ mod tests {
         let beam = |props: &[(&str, &str)]| Described { class: "IfcBeam".into(), name: "L1".into(), props: props.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), ..Described::default() };
         assert_eq!(set.annotate(&beam(&[("Profile", "HEA 200"), ("Grade", "S355")])).label.map(|l| l.1).as_deref(), Some("L1 HEA 200 S355"));
         assert_eq!(set.annotate(&beam(&[("Profile", "HEA 200")])).label.map(|l| l.1).as_deref(), Some("L1 HEA 200"), "without a grade nothing is written for it");
+        // and how high its steel reaches, on a beam that is steel; a column stands under its floor
+        let steel = beam(&[("Profile", "HEA 200"), ("Grade", "S355"), ("TopOfSteel", "+3.100")]);
+        assert_eq!(set.annotate(&steel).label.map(|l| l.1).as_deref(), Some("L1 HEA 200 S355 +3.100"));
+        assert_eq!(set.annotate(&Described { class: "IfcColumn".into(), ..steel }).label.map(|l| l.1).as_deref(), Some("L1 HEA 200 S355"));
         // as a field it is written and read as the others
         let field = serde_json::to_value(LabelField::Grade).unwrap();
         assert_eq!(serde_json::from_value::<LabelField>(field).unwrap(), LabelField::Grade);

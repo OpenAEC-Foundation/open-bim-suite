@@ -66,7 +66,7 @@ pub fn source(key: &str) -> Option<&'static Library> {
     static GENERAL_LIBRARY: OnceLock<Library> = OnceLock::new();
     static DUTCH_LIBRARY: OnceLock<Library> = OnceLock::new();
     match key {
-        GENERAL => Some(GENERAL_LIBRARY.get_or_init(Library::starter)),
+        GENERAL => Some(GENERAL_LIBRARY.get_or_init(Library::general)),
         NETHERLANDS => Some(DUTCH_LIBRARY.get_or_init(crate::dutch::library)),
         _ => None,
     }

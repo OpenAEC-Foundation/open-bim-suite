@@ -82,12 +82,14 @@ use web_time::Instant;
 
 pub mod framing;
 pub mod message;
+pub mod preview;
 pub mod project;
 pub mod selecting;
 pub mod state;
 pub mod tasks;
 pub mod hooks;
 pub mod joined;
+pub mod type_picture;
 pub mod type_follow;
 pub mod widgets;
 

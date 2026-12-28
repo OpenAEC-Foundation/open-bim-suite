@@ -65,7 +65,8 @@ impl App {
 
     /// The box Fit frames: the models shown, else all there is to frame.
     pub fn fit_bounds(&self) -> Option<Bounds> {
-        self.visible_model_bounds().or_else(|| self.framing_bounds())
+        let part = || self.preview_shown().map(|p| p.model.bounds).filter(|b| b.is_valid());
+        self.visible_model_bounds().or_else(|| self.framing_bounds()).or_else(part)
     }
 
     /// Fit visible source models in their scene positions. Use the source boxes so fitting
@@ -268,6 +269,10 @@ impl App {
                     crate::model::ViewStyle::Shaded => RenderMode::Solid,
                     crate::model::ViewStyle::ShadedEdges => RenderMode::SolidEdges,
                 });
+            }
+            // and with the shadows of the sun, or without
+            if let Some(shadows) = view.shadows {
+                self.sun.on = shadows;
             }
         }
     }

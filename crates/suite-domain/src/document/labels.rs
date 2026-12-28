@@ -96,7 +96,7 @@ pub struct LabelType {
     pub size: f64,
     /// The text type its letters are of, by name: its height and its typeface are that one's.
     pub text_type: Option<String>,
-    /// The typeface of its letters, from its text type; the app's own without one.
+    /// The typeface of its letters: its text type's, else its own.
     pub face: crate::typeface::Face,
     pub frame: Frame,
     pub leader: bool,
@@ -127,7 +127,7 @@ impl LabelType {
             frame: if frame { Frame::Rectangle } else { Frame::None }, leader: false, place: if along { Place::Along } else { Place::Above },
         };
         vec![
-            t("Profile", &[LabelField::Profile, LabelField::Grade], true, false),
+            t("Profile", &[LabelField::Profile, LabelField::Grade, LabelField::TopOfSteel], true, false),
             t("Name and level", &[LabelField::Name, LabelField::Level], false, false),
             t("Mark", &[LabelField::Mark], false, true),
             t(Self::REINFORCEMENT, &[LabelField::Reinforcement], true, false),
@@ -142,6 +142,9 @@ impl LabelType {
             "size": self.size, "frame": self.frame != Frame::None, "shape": self.frame, "leader": self.leader, "along": self.place == Place::Along, "place": self.place});
         if let Some(name) = &self.text_type {
             v["textType"] = json!(name);
+        }
+        if let Some(font) = self.face.to_json() {
+            v["font"] = font;
         }
         v
     }
@@ -158,7 +161,7 @@ impl LabelType {
             suffix: text("suffix"),
             size: v.get("size").and_then(Value::as_f64).filter(|s| s.is_finite() && *s > 0.0).unwrap_or(NOTE_HEIGHT),
             text_type: v.get("textType").and_then(Value::as_str).map(str::to_string),
-            face: Default::default(),
+            face: crate::typeface::Face::from_json(v.get("font")),
             frame: v.get("shape").and_then(|s| serde_json::from_value(s.clone()).ok()).unwrap_or(if flag("frame") { Frame::Rectangle } else { Frame::None }),
             leader: flag("leader"),
             place: v.get("place").and_then(|s| serde_json::from_value(s.clone()).ok()).unwrap_or(if flag("along") { Place::Along } else { Place::Above }),
@@ -416,11 +419,11 @@ impl Document {
         true
     }
 
-    /// Labels the room that holds point `at` on floor plan `view` with label type `ty`; false when
-    /// there is no such plan or type. (Whether the room has one already takes its outline: the
+    /// Labels the room that holds point `at` on floor plan `view`, or in a section that cuts it (a
+    /// point of its drawing), with label type `ty`; false when there is no such view or type. (Whether the room has one already takes its outline: the
     /// caller sees to that.)
     pub fn add_room_label(&mut self, view: &str, at: [f64; 2], ty: &str) -> bool {
-        if self.label_type(ty).is_none() || self.plan(view).is_none() {
+        if self.label_type(ty).is_none() || self.plan(view).is_none() && !self.section(view).is_some_and(|s| s.cuts_rooms()) {
             return false;
         }
         let Some(labels) = self.view_labels_mut(view) else { return false };
@@ -575,6 +578,18 @@ mod tests {
         });
         assert_eq!(said, "<HEA 200 / S235>");
         assert_eq!(ty.text(|_| None), "", "nothing to say, nothing said");
+    }
+
+    #[test]
+    fn the_first_label_of_a_member_says_how_high_its_steel_reaches_where_it_is_steel() {
+        let ty = Document::default().label_type("Profile").expect("a document starts with it");
+        let said = |top: Option<&str>| ty.text(|f| match f {
+            LabelField::Profile => Some("HEA 200".into()),
+            LabelField::Grade => Some("S355".into()),
+            LabelField::TopOfSteel => top.map(str::to_string),
+            _ => None,
+        });
+        assert_eq!((said(Some("+3.100")).as_str(), said(None).as_str()), ("HEA 200 S355 +3.100", "HEA 200 S355"));
     }
 
     #[test]

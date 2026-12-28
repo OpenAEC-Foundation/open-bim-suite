@@ -13,6 +13,29 @@ use bim_core::{PointRole, Service};
 use glam::DVec3;
 
 #[test]
+fn a_basin_of_the_library_takes_a_cold_a_hot_and_a_waste_pipe() {
+    let mut app = modelling();
+    app.set_model_tool(Some((ModelTool::Appliance, "Appliance")));
+    app.place_message(PlaceMessage::Appliance(PointRole::Sanitary));
+    let _ = app.update(Message::Place(PlaceMessage::Kind(Some("object.basin".into()))));
+    click(&mut app, 2.0, 3.0);
+    let basin = app.modeller.model.iter().next().unwrap().id;
+    assert_eq!(app.modeller.model.connectors(basin).len(), 3);
+    app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Pipe), "Pipe")));
+    for (service, at, end) in [(Service::ColdWater, DVec3::new(2.08, 3.225, 0.84), [5.0, 7.0]), (Service::HotWater, DVec3::new(1.92, 3.225, 0.84), [-1.0, 7.0]), (Service::Waste, DVec3::new(2.0, 3.225, 0.75), [2.0, 9.0])] {
+        app.modeller.points.clear();
+        app.place_message(PlaceMessage::Service(Some(service)));
+        let open = app.open_connectors(ModelTool::Linear(bim_core::LinearKind::Pipe));
+        assert!(open.len() == 1 && open[0].at.distance(at) < 1e-9, "{service:?}: {open:?}");
+        click(&mut app, at.x, at.y);
+        click(&mut app, end[0], end[1]);
+        let taken = app.modeller.model.connectors(basin).into_iter().find(|(c, _)| c.service == Some(service)).unwrap().1;
+        assert!(taken.is_some(), "{service:?}: {:?}", app.modeller.refusal);
+    }
+    assert!(app.modeller.model.connectors(basin).iter().all(|(_, run)| run.is_some()));
+}
+
+#[test]
 fn a_pipe_lands_on_the_connector_of_its_service_and_gets_a_riser_to_it() {
     let mut app = modelling();
     app.set_model_tool(Some((ModelTool::Appliance, "Appliance")));
@@ -133,6 +156,62 @@ fn a_bend_has_the_radius_of_the_type_of_its_runs() {
         click(&mut app, x, y);
     }
     assert_eq!(radii(&app), [1.0, 2.5]);
+}
+
+#[test]
+fn runs_that_go_on_from_each_other_get_a_coupling_when_their_type_joins_with_a_coupler() {
+    let mut app = modelling();
+    let plain = app.library.service_types_of(bim_library::service::Carrier::Pipe).next().unwrap().clone();
+    assert!(plain.fittings.joint != bim_library::service::Joint::Coupler);
+    let mut coupled = plain.clone();
+    coupled.id = "service.pipe.coupled".into();
+    coupled.fittings.joint = bim_library::service::Joint::Coupler;
+    app.library.add_service_type(coupled.clone()).unwrap();
+    app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Pipe), "Pipe")));
+    let joints = |app: &App| -> Vec<(String, bool)> {
+        app.modeller.model.iter().filter_map(|e| match &e.shape { Shape::Connection(c) => Some((e.name.clone(), matches!(c.kind, ConnectionKind::Coupling(_)))), _ => None }).collect()
+    };
+    let runs = |app: &App| app.modeller.model.iter().filter(|e| matches!(e.shape, Shape::Linear(_))).map(|e| e.id).collect::<Vec<_>>();
+    // one that joins another way goes on as it did, without a fitting
+    let _ = app.update(Message::Place(PlaceMessage::Kind(Some(plain.id.clone()))));
+    for x in [0.0, 3.0, 6.0] {
+        click(&mut app, x, 0.0);
+    }
+    assert_eq!((runs(&app).len(), joints(&app).len()), (2, 0));
+    app.modeller.points.clear();
+    let _ = app.update(Message::Place(PlaceMessage::Kind(Some(coupled.id.clone()))));
+    for x in [0.0, 3.0] {
+        click(&mut app, x, 10.0);
+    }
+    app.keep_model_history();
+    click(&mut app, 6.0, 10.0);
+    app.keep_model_history();
+    let there = [("Coupling 1".to_string(), true)];
+    assert_eq!((runs(&app).len(), joints(&app)), (4, there.to_vec()));
+    // in IFC a pipe fitting that is a connector
+    let mut out = Vec::new();
+    let shown = app.modeller.shown.and_then(|at| app.models.iter().find(|e| e.model.id == at)).expect("the model shows").model.clone();
+    crate::export::ifc::write(&shown, &app.document, "coupling.ifc", &mut out).unwrap();
+    let ifc = String::from_utf8(out).unwrap();
+    let fittings: Vec<&str> = ifc.lines().filter(|line| line.contains("=IFCPIPEFITTING(")).collect();
+    assert!(fittings.len() == 1 && fittings[0].contains(".CONNECTOR."), "{fittings:?}");
+    // of the type of the library that makes it
+    let joint = app.modeller.model.iter().find(|e| matches!(e.shape, Shape::Connection(_))).unwrap();
+    assert_eq!(crate::app::joined::type_of_fitting(&app.library, &app.modeller.model, joint).map(|t| t.id.as_str()), Some("services.coupling.pipe"));
+    // the run and its coupling are one step
+    let _ = app.update(Message::Undo);
+    assert_eq!((runs(&app).len(), joints(&app).len()), (3, 0));
+    let _ = app.update(Message::Redo);
+    assert_eq!(joints(&app), there);
+    // of another type since, the run has none; and that is one step too
+    use suite_modeller::type_select::TypeSelectMessage;
+    app.set_model_tool(None);
+    app.select_modelled(*runs(&app).last().unwrap());
+    let _ = app.update(Message::TypeSelect(TypeSelectMessage::Pick(Some(plain.id.clone()))));
+    assert!(joints(&app).is_empty());
+    app.keep_model_history();
+    let _ = app.update(Message::Undo);
+    assert_eq!(joints(&app), there);
 }
 
 #[test]
@@ -543,4 +622,65 @@ fn a_waste_pipe_falls_as_it_runs_and_the_next_goes_on_from_where_it_ended() {
     }).unwrap();
     assert!(l.end.distance(next.start) < 1e-9);
     assert_eq!(app.modeller.model.connections_of(first).count(), 1);
+}
+
+#[test]
+fn a_sleeve_and_an_opening_are_fire_stopped_in_one_step_and_keep_it_when_made_anew() {
+    use crate::app::kinds::modeller::element_props::ElementField;
+    use crate::app::kinds::modeller::voids::VoidMessage;
+    use suite_modeller::placement::PlaceField;
+    let mut app = modelling();
+    app.set_model_tool(Some((ModelTool::Wall, "Wall")));
+    click(&mut app, 2.0, -4.0);
+    click(&mut app, 2.0, 4.0);
+    app.modeller.points.clear();
+    app.set_model_tool(None);
+    let mut runs = Vec::new();
+    for (kind, y) in [(bim_core::LinearKind::Pipe, -2.0), (bim_core::LinearKind::Duct, 2.0)] {
+        let _ = app.update(Message::LinearTool(kind, false));
+        app.place_message(PlaceMessage::Field(PlaceField::Height, "1".into()));
+        click(&mut app, 0.0, y);
+        click(&mut app, 5.0, y);
+        app.modeller.points.clear();
+        app.set_model_tool(None);
+        runs.push(app.modeller.model.iter().find(|e| e.linear_kind() == Some(kind)).unwrap().id);
+    }
+    app.select_modelled_all(&runs);
+    let _ = app.update(Message::SleeveRuns);
+    let holes = |app: &App| -> Vec<bim_core::ElementId> { app.modeller.model.iter().filter(|e| e.takes_stop()).map(|e| e.id).collect() };
+    let stopped = |app: &App| -> Vec<bool> {
+        holes(app).into_iter().map(|id| { let e = app.modeller.model.get(id).unwrap(); app.modeller.model.evaluate(id).unwrap().iter().any(|p| e.is_stop(p)) }).collect()
+    };
+    let both = holes(&app);
+    assert_eq!((both.len(), stopped(&app)), (2, vec![false, false]));
+    app.select_modelled_all(&both);
+    let _ = app.update(Message::Void(VoidMessage::Stop(Some("mineral-wool".into()))));
+    assert_eq!(stopped(&app), [true, true]);
+    let _ = app.update(Message::Undo);
+    assert_eq!(stopped(&app), [false, false], "one step");
+    let _ = app.update(Message::Redo);
+    // how long it holds is typed, and goes with the depth into its properties
+    let opening = both.iter().copied().find(|id| app.modeller.model.is_void(*id)).unwrap();
+    app.select_modelled(opening);
+    let _ = app.update(Message::ElementField(ElementField::StopRating, "EI 60".into()));
+    let _ = app.update(Message::ElementFieldDone);
+    let _ = app.update(Message::ElementField(ElementField::StopDepth, "30".into()));
+    let _ = app.update(Message::ElementFieldDone);
+    let stop = app.modeller.model.get(opening).unwrap().fire_stop.clone().unwrap();
+    assert_eq!((stop.depth, stop.rating.as_deref()), (Some(0.03), Some("EI 60")));
+    // in IFC each is a part of its own, that of the opening too
+    let mut out = Vec::new();
+    let shown = app.modeller.shown.and_then(|at| app.models.iter().find(|e| e.model.id == at)).expect("the model shows").model.clone();
+    crate::export::ifc::write(&shown, &app.document, "stops.ifc", &mut out).unwrap();
+    let ifc = String::from_utf8(out).unwrap();
+    assert_eq!(ifc.lines().filter(|line| line.contains("IFCBUILDINGELEMENTPART(")).count(), 2, "{ifc}");
+    assert!(ifc.contains("EI 60"));
+    // the duct larger: its opening is made anew, and closed as it was
+    app.select_modelled(runs[1]);
+    let _ = app.update(Message::ElementField(ElementField::Width, "0.8".into()));
+    let _ = app.update(Message::ElementFieldDone);
+    let _ = app.update(Message::SleeveRuns);
+    assert_eq!(stopped(&app), [true, true]);
+    let opening = holes(&app).into_iter().find(|id| app.modeller.model.is_void(*id)).unwrap();
+    assert_eq!(app.modeller.model.get(opening).unwrap().fire_stop, Some(stop));
 }

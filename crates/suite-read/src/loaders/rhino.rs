@@ -418,7 +418,7 @@ impl<'f> Scene<'f> {
                     plan: None,
                     level: None,
                     folder: vec![view.name.clone()],
-                    style: None,
+                    shadows: None, style: None,
                     drawing: None,
                 });
                 // what a metre of the model is on the paper, and where the model's origin lies
@@ -445,6 +445,7 @@ impl<'f> Scene<'f> {
                     written: None,
                     face: crate::typeface::Face::default(),
                     split: None,
+                    outline: None,
                 });
             }
             let paper = Some(SheetRect { min: [0.0, 0.0], max: [(page.width * 0.001) as f32, (page.height * 0.001) as f32] });
@@ -824,7 +825,7 @@ impl<'f> Scene<'f> {
                 plan: None,
                 level: None,
                 folder: Vec::new(),
-                style: None,
+                shadows: None, style: None,
                 drawing: None,
             })
             .collect()

@@ -357,7 +357,7 @@ pub impl App {
                 None => Task::none(),
                 Some(0) => {
                     film.wait = None;
-                    iced::window::latest().and_then(iced::window::screenshot).map(|s| Message::Crew(CrewMessage::Shot(s)))
+                    iced::window::oldest().and_then(iced::window::screenshot).map(|s| Message::Crew(CrewMessage::Shot(s)))
                 }
                 Some(n) => {
                     film.wait = Some(n - 1);

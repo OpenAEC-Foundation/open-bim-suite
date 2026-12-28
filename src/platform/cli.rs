@@ -79,14 +79,14 @@ fn headless(folders: Folders, file: Option<&str>) -> Result<Box<dyn Host>, Strin
 }
 
 /// The suite without a window, as whatever carries out commands sees it.
-struct Session {
+pub(super) struct Session {
     line: Line,
     folders: Folders,
 }
 
 impl Session {
     #[cfg(test)]
-    fn over(line: Line, folders: Folders) -> Self {
+    pub(super) fn over(line: Line, folders: Folders) -> Self {
         Self { line, folders }
     }
 }
@@ -97,7 +97,7 @@ impl Host for Session {
             return Ok(json!({ "read": self.folders.read, "write": self.folders.write }));
         }
         let (folders, line) = (&self.folders, &self.line);
-        commands::carry(id, params, &|plain, args| choice::placed(folders, plain, args), &mut |plain, args| line.call(plain, args, mcp::timeout_of(plain)))
+        commands::carry(id, params, &|plain, args| choice::within(folders, plain, args), &mut |plain, args| line.call(plain, args, mcp::timeout_of(plain)))
     }
 }
 
@@ -158,6 +158,39 @@ mod tests {
     }
 
     #[test]
+    fn a_save_without_a_path_goes_into_the_open_file_beside_what_someone_else_saved() {
+        let dir = std::env::temp_dir().join(format!("suite-cli-{}-into", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("shared.ifcx");
+        let whole = include_str!("../../openaec/check/shared.ifcx");
+        std::fs::write(&file, whole).unwrap();
+        let read = || std::fs::read_to_string(&file).unwrap();
+        let mut suite = session(Folders::everywhere());
+        let unsaved = |suite: &mut Session| suite.execute("document.inspect", &json!({})).unwrap()["unsaved"].clone();
+        suite.execute("file.open", &json!({ "path": file.to_string_lossy() })).unwrap();
+        // without a change every byte stays
+        suite.execute("file.save", &json!({})).unwrap();
+        assert!(read() == whole && unsaved(&mut suite) == false);
+        // someone else puts a node in the file, and a sheet is made here
+        let theirs = r#"{"path": "of-someone-else", "attributes": {"other::work": 1.50}},"#;
+        std::fs::write(&file, whole.replacen(r#""data": ["#, &format!(r#""data": [{theirs}"#), 1)).unwrap();
+        assert!(read().contains(theirs), "the node is in the file");
+        suite.execute("drawing.manage", &json!({ "action": "new_sheet", "name": "Plans" })).unwrap();
+        assert_eq!(unsaved(&mut suite), true);
+        let saved = suite.execute("file.save", &json!({})).unwrap();
+        assert_eq!(saved["saved"], json!(file.to_string_lossy()));
+        assert!(read().contains("of-someone-else") && read().contains("Plans"));
+        assert_eq!((unsaved(&mut suite), std::fs::read_dir(&dir).unwrap().count()), (json!(false), 1));
+        // and again, now that it was saved before
+        suite.execute("drawing.manage", &json!({ "action": "new_sheet", "name": "Facades" })).unwrap();
+        suite.execute("file.save", &json!({})).unwrap();
+        assert!(read().contains("of-someone-else") && read().contains("Plans") && read().contains("Facades") && unsaved(&mut suite) == false);
+        suite.execute("edit.undo", &json!({})).unwrap();
+        assert_eq!(unsaved(&mut suite), true);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn commands_about_the_screen_work_without_one() {
         let mut suite = session(Folders::everywhere());
         let shown = suite.execute("ui.controls", &json!({})).unwrap();
@@ -187,6 +220,20 @@ mod tests {
         assert!(inside.join("huis.ifcx").is_file() && !dir.join("b.ifcx").exists());
         let folders = suite.execute("app.folders", &json!({})).unwrap();
         assert_eq!(folders["write"][0], json!(inside));
+        // a file it may read alone is not written by a save that names no file
+        let (reads, writes) = (dir.join("reads"), dir.join("writes"));
+        for folder in [&reads, &writes] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        let theirs = reads.join("theirs.ifcx");
+        std::fs::copy(inside.join("huis.ifcx"), &theirs).unwrap();
+        let before = std::fs::read(&theirs).unwrap();
+        let mut suite = session(Folders::new(vec![reads.clone()], vec![writes]));
+        suite.execute("file.open", &json!({ "path": text(&theirs) })).unwrap();
+        suite.execute("model.level", &json!({ "levels": [{ "name": "First", "elevation": 3 }] })).unwrap();
+        let why = suite.execute("file.save", &json!({})).unwrap_err();
+        assert!(why.contains("outside the folders"), "{why}");
+        assert!(std::fs::read(&theirs).unwrap() == before && std::fs::read_dir(&reads).unwrap().count() == 1);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

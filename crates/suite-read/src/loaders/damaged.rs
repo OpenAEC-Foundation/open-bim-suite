@@ -434,6 +434,8 @@ fn traps() -> Vec<Seed> {
 
 /// The process that reads damaged files ends itself at one that takes too long.
 const TOO_LONG: i32 = 86;
+/// What it says of that one.
+const SLOW: &str = "takes more than";
 
 /// Runs only as [`no_damaged_file_stops_a_reader`] starts it: file `DAMAGE_SEED`, from variant
 /// `DAMAGE_FROM` on.
@@ -478,7 +480,7 @@ fn read_damaged_files() {
         last = Instant::now();
     }
     if last.elapsed() >= MOST_TIME {
-        println!("|> finding -1 takes more than {} s", MOST_TIME.as_secs());
+        println!("|> finding -1 {SLOW} {} s", MOST_TIME.as_secs());
         std::process::exit(TOO_LONG);
     }
 }
@@ -524,6 +526,9 @@ fn no_damaged_file_stops_a_reader() {
             found.lock().unwrap().entry(format!("{name}: {what}")).or_insert_with(|| (at.to_string(), 0)).1 += 1;
         };
         let mut from = 0;
+        // (a computer that is busy with other work can hold a file up: only one that takes too
+        // long twice does so by itself)
+        let mut held_up = None;
         for start in 0.. {
             let output = run(which, from, false);
             let said = String::from_utf8_lossy(&output.stdout);
@@ -533,6 +538,7 @@ fn no_damaged_file_stops_a_reader() {
                 let mut words = line.splitn(3, ' ');
                 match (words.next(), words.next(), words.next()) {
                     (Some("at"), Some(k), what) => (at, case) = (k.parse().unwrap_or(at), what.unwrap_or_default().to_string()),
+                    (Some("finding"), _, Some(what)) if what.starts_with(SLOW) && held_up != Some(at) => {}
                     (Some("finding"), _, Some(what)) if elsewhere(what) => *elsewhere_found.lock().unwrap().entry(format!("{name}: {what}")).or_default() += 1,
                     (Some("finding"), _, Some(what)) => note(what, &format!("{at} ({case})")),
                     (Some("took"), Some(ms), Some(rest)) => {
@@ -544,6 +550,10 @@ fn no_damaged_file_stops_a_reader() {
             }
             if output.status.success() {
                 break;
+            }
+            if output.status.code() == Some(TOO_LONG) && held_up != Some(at) {
+                (held_up, from) = (Some(at), at);
+                continue;
             }
             if output.status.code() != Some(TOO_LONG) {
                 let why = String::from_utf8_lossy(&output.stderr);

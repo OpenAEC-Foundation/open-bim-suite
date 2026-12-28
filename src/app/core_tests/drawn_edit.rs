@@ -138,6 +138,194 @@ pub mod tests {
     }
 
     #[test]
+    fn a_box_and_two_clicks_stretch_what_is_drawn_and_picked_lines_join() {
+        use crate::app::marks::DrawKind;
+        use crate::app::modeller::transform::TransformKind;
+        use crate::app::Message;
+        let mut app = App::default();
+        app.new_model("Level 0");
+        app.viewport_size = (1000.0, 800.0);
+        let _ = app.update(Message::Transform(TransformKind::Stretch));
+        assert!(app.modeller.transform.is_none(), "in 3D there is nothing to stretch");
+        let level = std::sync::Arc::<str>::from(app.document.levels()[0].path.as_str());
+        let _ = app.update(Message::NewPlan(level));
+        app.anim = None;
+        app.camera.set_preset(crate::viewport::camera::ViewPreset::Top);
+        app.camera.ortho = true;
+        app.camera.target = glam::Vec3::ZERO;
+        app.camera.distance = 40.0 / (app.camera.fov_y * 0.5).tan();
+        let plan = std::sync::Arc::<str>::from(app.shown_view().expect("the plan shows"));
+        let _ = app.update(Message::AddShape(plan.clone(), DrawKind::Rectangle, DrawKind::Rectangle.shape_lines(&[[0.0, 0.0], [8.0, 6.0]])));
+        let screen = |app: &App, x: f64, y: f64| app.on_screen(glam::DVec3::new(x, y, 0.0), 1000.0, 800.0).unwrap();
+        let click = |app: &mut App, x: f64, y: f64| {
+            let (x, y) = screen(app, x, y);
+            let _ = app.update(Message::Navigate(crate::viewport::Navigate::Pick { x, y, width: 1000.0, height: 800.0, add: false }));
+        };
+        let boxed = |app: &mut App, a: (f64, f64), b: (f64, f64)| {
+            let ((x0, y0), (x1, y1)) = (screen(app, a.0, a.1), screen(app, b.0, b.1));
+            let _ = app.update(Message::Navigate(crate::viewport::Navigate::Box { x0, y0, x1, y1, width: 1000.0, height: 800.0, done: true, add: false }));
+        };
+        let _ = app.update(Message::Transform(TransformKind::Stretch));
+        // a click before there is a box takes nothing, and a box over nothing waits for another
+        click(&mut app, 20.0, 10.0);
+        boxed(&mut app, (20.0, 10.0), (24.0, 12.0));
+        assert!(app.modeller.transform.as_ref().is_some_and(|t| t.points.is_empty() && t.ends.is_empty()));
+        // the right side: it goes 5 m along, the left side stays
+        boxed(&mut app, (6.0, -2.0), (10.0, 8.0));
+        assert_eq!(app.modeller.transform.as_ref().map(|t| t.ends.len()), Some(4));
+        click(&mut app, 20.0, 10.0);
+        let before = app.document.view_lines(&plan).to_vec();
+        let _ = app.update(Message::Navigate(crate::viewport::Navigate::Hover { x: screen(&app, 25.0, 10.0).0, y: screen(&app, 25.0, 10.0).1, width: 1000.0, height: 800.0 }));
+        assert_eq!(app.placing_overlay(iced::Color::BLACK).map(|o| o.faces.len()), Some(4), "three sides and the way it goes");
+        click(&mut app, 25.0, 10.0);
+        assert!(app.modeller.transform.is_none());
+        let after = app.document.view_lines(&plan).to_vec();
+        assert!((after[0][1][0] - 13.0).abs() < 1e-3 && after[0][0] == before[0][0] && after[3] == before[3], "{after:?}");
+        // one step to take back
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.document.view_lines(&plan), before);
+        // two lines that meet become one thing; with one that does not, nothing changes
+        let _ = app.update(Message::AddShape(plan.clone(), DrawKind::Line, vec![[[20.0, 0.0], [22.0, 0.0]]]));
+        let _ = app.update(Message::AddShape(plan.clone(), DrawKind::Line, vec![[[22.0, 3.0], [22.0, 0.0]]]));
+        let _ = app.update(Message::AddShape(plan.clone(), DrawKind::Line, vec![[[30.0, 3.0], [30.0, 0.0]]]));
+        app.set_lines_picked(vec![4, 6]);
+        let _ = app.update(Message::JoinDrawn);
+        assert!(matches!(app.status, crate::app::Status::Error(_)) && app.document.view_lines(&plan).len() == 7);
+        app.set_lines_picked(vec![4, 5]);
+        let _ = app.update(Message::JoinDrawn);
+        assert_eq!(app.document.view_shapes(&plan).iter().map(|s| s.run()).collect::<Vec<_>>(), [0..4, 5..7]);
+        assert_eq!(app.lines_picked(), [5]);
+        // Lengthen: 500 mm more at the loose end clicked
+        let _ = app.update(Message::PairEdit(PairKind::Lengthen));
+        let _ = app.update(Message::PairSize("500".into()));
+        click(&mut app, 30.0, 2.9);
+        assert_eq!(app.document.view_lines(&plan)[4], [[30.0, 3.5], [30.0, 0.0]]);
+    }
+
+    #[test]
+    fn what_is_drawn_is_copied_grouped_broken_and_its_texts_replaced_each_as_one_step() {
+        use crate::app::drawings::clip_edit::{ClipEdit, FindEvent};
+        use crate::app::marks::DrawKind;
+        use crate::app::Message;
+        use crate::document::ShapeKind;
+        let mut app = App::default();
+        app.new_model("Level 0");
+        app.modeller.in_modeller = true;
+        app.viewport_size = (1000.0, 800.0);
+        let level = std::sync::Arc::<str>::from(app.document.levels()[0].path.as_str());
+        let _ = app.update(Message::NewPlan(level));
+        app.anim = None;
+        app.camera.set_preset(crate::viewport::camera::ViewPreset::Top);
+        app.camera.ortho = true;
+        app.camera.target = glam::Vec3::ZERO;
+        app.camera.distance = 40.0 / (app.camera.fov_y * 0.5).tan();
+        let plan = std::sync::Arc::<str>::from(app.shown_view().expect("the plan shows"));
+        let edit = |app: &mut App, e: ClipEdit| {
+            let _ = app.update(Message::ClipEdit(e));
+        };
+        let find = |app: &mut App, e: FindEvent| {
+            let _ = app.update(Message::ClipEdit(ClipEdit::Find(e)));
+        };
+        let _ = app.update(Message::AddShape(plan.clone(), DrawKind::LShape, DrawKind::LShape.shape_lines(&[[0.0, 0.0], [4.0, 3.0], [1.0, 1.0]])));
+        assert_eq!(app.document.shape_of(&plan, 0), (0..6, Some(ShapeKind::Polyline)));
+        assert!(DrawKind::LShape.shape_lines(&[[0.0, 0.0], [4.0, 3.0], [5.0, 1.0]]).is_empty(), "an inner corner outside it");
+        let _ = app.update(Message::AddShape(plan.clone(), DrawKind::Line, vec![[[10.0, 0.0], [14.0, 0.0]]]));
+        let _ = app.update(Message::AddNote(plan.clone(), [2.0, 0.5], "Wall".into()));
+        // all of it picked, and let go again
+        edit(&mut app, ClipEdit::SelectAll);
+        assert_eq!((app.lines_picked(), app.marks_picked()), (vec![0, 6], vec![MarkPick::Note(0)]));
+        edit(&mut app, ClipEdit::Deselect);
+        assert!(app.lines_picked().is_empty() && !app.can_copy_drawn() && !app.can_paste_drawn());
+        // copied and pasted: beside it, picked, one step to take back
+        edit(&mut app, ClipEdit::SelectAll);
+        edit(&mut app, ClipEdit::Copy);
+        edit(&mut app, ClipEdit::Paste);
+        assert_eq!((app.lines_picked(), app.document.view_lines(&plan).len(), app.document.view_notes(&plan).unwrap().len()), (vec![7, 13], 14, 2));
+        let beside = app.document.view_lines(&plan)[7][0];
+        assert!(beside[0] > 0.0 && beside[1] < 0.0, "{beside:?}");
+        let _ = app.update(Message::Undo);
+        assert_eq!((app.document.view_lines(&plan).len(), app.document.view_notes(&plan).unwrap().len()), (7, 1));
+        // a group is picked as one; taken back, it is loose
+        app.set_lines_picked(vec![0, 6]);
+        edit(&mut app, ClipEdit::Group);
+        assert_eq!((app.lines_picked(), app.document.shape_of(&plan, 3)), (vec![0], (0..7, Some(ShapeKind::Group))));
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.document.shape_of(&plan, 6), (6..7, None));
+        let _ = app.update(Message::Redo);
+        assert_eq!(app.document.shape_of(&plan, 6), (0..7, Some(ShapeKind::Group)));
+        app.set_lines_picked(vec![2]);
+        let _ = app.update(Message::ExplodeDrawn);
+        assert_eq!((app.document.shape_of(&plan, 6), app.document.shape_of(&plan, 2)), ((6..7, None), (0..6, Some(ShapeKind::Polyline))));
+        // Break: the line loses what lies between the two clicks
+        let click = |app: &mut App, x: f64, y: f64| {
+            let (x, y) = app.on_screen(glam::DVec3::new(x, y, 0.0), 1000.0, 800.0).unwrap();
+            let _ = app.update(Message::Navigate(crate::viewport::Navigate::Pick { x, y, width: 1000.0, height: 800.0, add: false }));
+        };
+        let _ = app.update(Message::PairEdit(PairKind::Break));
+        click(&mut app, 11.0, 0.0);
+        click(&mut app, 13.0, 0.0);
+        let lines = app.document.view_lines(&plan);
+        assert!(lines.len() == 8 && (lines[6][1][0] - 11.0).abs() < 1e-3 && (lines[7][0][0] - 13.0).abs() < 1e-3, "{lines:?}");
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.document.view_lines(&plan).len(), 7);
+        let _ = app.update(Message::Escape);
+        // cut goes, and comes back on another view where it was
+        app.set_lines_picked(vec![0]);
+        edit(&mut app, ClipEdit::Cut);
+        assert_eq!(app.document.view_lines(&plan).len(), 1);
+        // the texts
+        find(&mut app, FindEvent::Open);
+        find(&mut app, FindEvent::Text("wall".into()));
+        assert_eq!(app.texts_found(), 1);
+        let mut card = crate::app::tests::test_ui_of(iced::Size::new(600.0, 400.0), app.find_text_card(app.theme.palette(), Language::English).expect("open"));
+        assert!(card.find("1 found").is_ok());
+        drop(card);
+        find(&mut app, FindEvent::By("Floor".into()));
+        find(&mut app, FindEvent::Replace);
+        assert_eq!((app.document.view_notes(&plan).unwrap()[0].text.as_str(), app.find_text.as_ref().unwrap().done), ("Floor", Some(1)));
+        find(&mut app, FindEvent::Close);
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.document.view_notes(&plan).unwrap()[0].text, "Wall");
+    }
+
+    #[test]
+    fn a_component_of_the_library_is_chosen_and_laid_on_a_drawing_as_one_step() {
+        use crate::app::marks::DrawKind;
+        use crate::app::Message;
+        let mut app = App::default();
+        app.new_model("Level 0");
+        app.modeller.in_modeller = true;
+        app.viewport_size = (1000.0, 800.0);
+        let level = std::sync::Arc::<str>::from(app.document.levels()[0].path.as_str());
+        let _ = app.update(Message::NewPlan(level));
+        let plan = std::sync::Arc::<str>::from(app.shown_view().expect("the plan shows"));
+        let _ = app.update(Message::DrawTool(app.component_tool()));
+        assert!(matches!(app.draw_tool, Some(DrawKind::Component(_))));
+        // the list in the pane is that of what is typed, and the one pressed is placed
+        let _ = app.update(Message::ComponentFind("betonanker m10".into()));
+        let mut ui = crate::app::tests::test_ui(&app, iced::Size::new(1400.0, 2000.0));
+        let id = "gen-betonanker-m10";
+        let name = bim_library::component::item(id).unwrap().component.name.clone();
+        ui.click(name.as_str()).expect("it is in the list");
+        let messages: Vec<Message> = ui.into_messages().collect();
+        for message in messages {
+            let _ = app.update(message);
+        }
+        assert_eq!(app.draw_tool, Some(DrawKind::Component(id)));
+        // it follows the pointer, and is laid with its lower left corner on the click
+        let kind = DrawKind::Component(id);
+        let lines = kind.shape_lines(&[[2.0, 1.0]]);
+        assert!(kind.clicks() == Some(1) && lines.iter().flatten().all(|q| q[0] >= 2.0 - 1e-9 && q[1] >= 1.0 - 1e-9));
+        let _ = app.update(Message::AddShape(plan.clone(), kind, lines.clone()));
+        assert_eq!((app.document.view_lines(&plan), app.document.component_of(&plan, 0).as_deref()), (&lines[..], Some(id)));
+        // the tool goes on, and starts with the same one when it is taken again
+        let _ = app.update(Message::DrawTool(None));
+        assert_eq!(app.component_tool(), Some(kind));
+        let _ = app.update(Message::Undo);
+        assert!(app.document.view_lines(&plan).is_empty());
+    }
+
+    #[test]
     fn an_offset_keeps_the_shape_and_goes_to_the_side_clicked() {
         let close = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).hypot(a[1] - b[1]) < 1e-9;
         // a line: parallel, on the side of the click

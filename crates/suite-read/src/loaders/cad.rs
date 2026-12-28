@@ -3,17 +3,20 @@
 //!
 //! This importer renders the solids, the polygon geometry, the lines, arcs, polylines and splines,
 //! the texts, hatches, dimensions and leaders of model space; the layouts become sheets, with what
-//! their viewports show. It is not a complete CAD drawing: line types and widths are not drawn, and
-//! what is not read is counted. A drawing that is referred to is not read with it: it is named.
+//! their viewports show. Lines are drawn in the dashes of their line type, on a sheet also as wide
+//! as they are on paper. It is not a complete CAD drawing: what is not read is counted. A drawing that is referred to is not read with it: it is named.
 //!
 //! The objects of AutoCAD Architecture (walls, doors, windows, slabs, roof slabs, curtain walls,
 //! members) are custom objects the codec hands over undecoded; the autocad-dll library reads
 //! them (see its README for what it reads and what not).
 
+mod expansion;
 mod hatches;
+mod leaders;
 mod letters;
 mod sheets;
 mod solids;
+mod strokes;
 
 use super::{Loaded, Loader, Phase, Progress, Source, DEFAULT_COLOR};
 use crate::underlay::metres_per_unit;
@@ -32,6 +35,7 @@ use std::rc::Rc;
 const MAX_ENTITIES: usize = 2_000_000;
 const MAX_TRIANGLES: usize = 2_000_000;
 const MAX_DEPTH: usize = 32;
+const TOO_MANY: &str = "DWG/DXF: expanded entity limit exceeded";
 /// The triangles of the letters and hatches together; past that they are left out and counted.
 const MAX_FLAT: usize = 3_000_000;
 /// The triangles after which round letters are drawn with fewer.
@@ -132,6 +136,8 @@ struct Builder<'a> {
     /// How many of the triangles are flat: letters, hatches and filled quadrangles.
     flat_triangles: usize,
     pattern_lines: usize,
+    /// How many dashes the lines in the model are drawn in.
+    dashes: usize,
     /// The elements that are only flat.
     flat_elements: HashSet<u64>,
     /// What is drawn flat, kept apart for the sheets when there are any.
@@ -152,6 +158,7 @@ struct Item<'a> {
     layer_color: Option<Color>,
     hidden: bool,
     color: [u8; 4],
+    stroke: &'a strokes::Stroke,
 }
 
 /// A triangle in metres, with a normal for each corner when its face is round.
@@ -166,14 +173,17 @@ struct Placement {
     layer: Option<String>,
     color: [u8; 4],
     hidden: bool,
+    /// What its lines are drawn with that take that from their block.
+    stroke: strokes::Stroke,
 }
 
 /// The placement of what lies in model space or on a paper itself.
-const OUTERMOST: Placement = Placement { transform: DMat4::IDENTITY, layer: None, color: [184, 184, 189, 255], hidden: false };
+const OUTERMOST: Placement = Placement { transform: DMat4::IDENTITY, layer: None, color: [184, 184, 189, 255], hidden: false, stroke: strokes::Stroke::PLAIN };
 
 fn convert(document: &CadDocument) -> Result<Loaded, String> {
-    let mut builder = Builder::new(document);
     let pages = sheets::pages(document);
+    if expansion::entities(document, &pages) > MAX_ENTITIES { return Err(TOO_MANY.into()); }
+    let mut builder = Builder::new(document);
     if pages.iter().any(sheets::Page::has_viewports) { builder.flat = Some(sheets::Flat::default()); }
     for entity in document.model_space_entities() {
         builder.entity_or_omit(entity, &mut BTreeSet::new(), 0, &OUTERMOST)?;
@@ -203,7 +213,7 @@ fn convert(document: &CadDocument) -> Result<Loaded, String> {
         return Err(format!("DWG/DXF: nothing to show in model space or on a sheet. Shown are solids, faces and meshes, lines, arcs, circles, polylines and splines, texts, hatches, dimensions and leaders, and AutoCAD Architecture objects.{referred} Omitted: {}", if omitted.is_empty() { "none" } else { &omitted }));
     }
     project.info = vec![
-        ("CAD import scope".into(), "Model-space solids, faces, meshes, lines, arcs, polylines, splines, texts, hatches, dimensions, leaders, blocks and AutoCAD Architecture objects; the layouts as sheets; no line types, line widths or external references".into()),
+        ("CAD import scope".into(), "Model-space solids, faces, meshes, lines, arcs, polylines, splines, texts, hatches, dimensions, leaders, blocks and AutoCAD Architecture objects; the layouts as sheets; line types, on a sheet also line widths; no external references".into()),
         ("CAD insertion units".into(), document.header.insertion_units.to_string()),
         ("CAD metres per file unit".into(), builder.scale.to_string()),
         ("CAD world origin (metres)".into(), format!("{}, {}, {}", origin.x, origin.y, origin.z)),
@@ -221,7 +231,7 @@ impl<'a> Builder<'a> {
             document, layers: BTreeMap::new(), origin: None,
             scale: metres_per_unit(document.header.insertion_units), next_id: 1,
             visited: 0, triangles: 0, omitted: BTreeMap::new(), solids: BTreeMap::new(),
-            letters: letters::Letters::default(), flat_triangles: 0, pattern_lines: 0, flat_elements: HashSet::new(),
+            letters: letters::Letters::default(), flat_triangles: 0, pattern_lines: 0, dashes: 0, flat_elements: HashSet::new(),
             flat: None, paper: false, references: BTreeMap::new(),
         }
     }
@@ -279,12 +289,16 @@ impl<'a> Builder<'a> {
 
     /// The lines of an entity in its layer, an element of their own.
     fn lines(&mut self, lines: Vec<[DVec3; 2]>, item: &Item) -> Result<(), String> {
-        let Item { entity, common, layer: layer_name, hidden, color, .. } = *item;
-        if let Some(flat) = self.flat.as_mut().filter(|_| !hidden) {
-            let layer = flat.layer(layer_name);
-            flat.lines.extend(lines.iter().map(|ends| sheets::FlatLine { ends: *ends, color, layer }));
+        if let Some(flat) = self.flat.as_mut().filter(|_| !item.hidden) {
+            let layer = flat.layer(item.layer);
+            flat.lines.extend(lines.iter().map(|ends| sheets::FlatLine { ends: *ends, color: item.color, layer, width: item.stroke.width }));
         }
-        if self.paper { return Ok(()); }
+        if self.paper { Ok(()) } else { self.modelled(lines, item) }
+    }
+
+    /// The lines of an entity in its layer in the model.
+    fn modelled(&mut self, lines: Vec<[DVec3; 2]>, item: &Item) -> Result<(), String> {
+        let Item { entity, common, layer: layer_name, hidden, color, .. } = *item;
         let lines: Vec<[DVec3; 2]> = lines.into_iter().map(|l| l.map(|p| p * self.scale)).filter(|[a, b]| a.is_finite() && b.is_finite() && a != b).collect();
         let Some(first) = lines.first() else { self.omit("empty line"); return Ok(()) };
         let origin = *self.origin.get_or_insert(first[0]);
@@ -312,16 +326,19 @@ impl<'a> Builder<'a> {
         }
         let count = u32::try_from(layer.lines.len()).map_err(|_| "DWG/DXF: layer line limit exceeded")? - from;
         layer.line_elements.push((id, from, count));
-        layer.props.push((id, serde_json::json!({
+        let mut props = serde_json::json!({
             "CAD handle": common.handle.to_string(), "CAD entity": entity.as_entity().entity_type(),
             "Layer": layer_name, "Import": "Lines"
-        }).to_string()));
+        });
+        if let Some((name, _)) = &item.stroke.kind { props["Line type"] = name.as_ref().into(); }
+        if let Some(width) = item.stroke.width { props["Line weight (mm)"] = width.into(); }
+        layer.props.push((id, props.to_string()));
         Ok(())
     }
 
     fn entity(&mut self, entity: &EntityType, stack: &mut BTreeSet<String>, depth: usize, parent: &Placement) -> Result<(), String> {
         self.visited += 1;
-        if self.visited > MAX_ENTITIES { return Err("DWG/DXF: expanded entity limit exceeded".into()); }
+        if self.visited > MAX_ENTITIES { return Err(TOO_MANY.into()); }
         let common = entity.as_entity().common();
         if common.invisible { self.omit("invisible entity"); return Ok(()); }
         let layer_name = if common.layer == "0" { parent.layer.as_deref().unwrap_or("0") } else { &common.layer };
@@ -334,7 +351,8 @@ impl<'a> Builder<'a> {
             own => 255 - own.explicit_alpha().or_else(|| layer_record?.transparency.explicit_alpha()).unwrap_or(0),
         };
         let layer_color = layer_record.map(|layer| layer.color);
-        let item = Item { entity, common, layer: layer_name, layer_color, hidden, color };
+        let stroke = strokes::Stroke::of(self.document, common, layer_record, &parent.stroke);
+        let item = Item { entity, common, layer: layer_name, layer_color, hidden, color, stroke: &stroke };
         if let EntityType::Insert(insert) = entity {
             let key = insert.block_name.to_uppercase();
             if depth >= MAX_DEPTH || !stack.insert(key.clone()) {
@@ -356,27 +374,16 @@ impl<'a> Builder<'a> {
                 stack.remove(&key);
                 return Ok(());
             }
-            let base = document.get_entity(block.block_entity_handle).and_then(|entity| match entity {
-                EntityType::Block(value) => Some(value.base_point), _ => None,
-            }).unwrap_or(block.base_point);
+            let base = base_point(document, block);
             if block.entity_handles.is_empty() { self.omit("empty INSERT block"); }
             // an array places the block in rows and columns along the turned axes of the insert
             let (sin, cos) = insert.rotation.sin_cos();
             let cells = (0..insert.row_count.max(1)).flat_map(|row| (0..insert.column_count.max(1)).map(move |column| (row, column)));
             for (row, column) in cells.take(if block.entity_handles.is_empty() { 0 } else { usize::MAX }) {
                 self.visited += 1;
-                if self.visited > MAX_ENTITIES { return Err("DWG/DXF: expanded entity limit exceeded".into()); }
+                if self.visited > MAX_ENTITIES { return Err(TOO_MANY.into()); }
                 let (along, up) = (f64::from(column) * insert.column_spacing, f64::from(row) * insert.row_spacing);
-                let mut placed = acadrust::entities::Insert::new("", insert.insert_point);
-                placed.set_scale_unchecked(insert.x_scale(), insert.y_scale(), insert.z_scale());
-                (placed.rotation, placed.normal) = (insert.rotation, insert.normal);
-                placed.insert_point.x += along * cos - up * sin;
-                placed.insert_point.y += along * sin + up * cos;
-                let local = DMat4::from_cols_array_2d(&placed.get_transform().matrix.m).transpose()
-                    * DMat4::from_translation(-DVec3::new(base.x, base.y, base.z));
-                let placement = Placement {
-                    transform: parent.transform * local, layer: Some(layer_name.to_owned()), color, hidden,
-                };
+                let placement = self.beneath(parent.transform * placed(insert, [along * cos - up * sin, along * sin + up * cos], base), &item);
                 for handle in &block.entity_handles {
                     if let Some(child) = document.get_entity(*handle) {
                         self.entity_or_omit(child, stack, depth + 1, &placement)?;
@@ -385,7 +392,7 @@ impl<'a> Builder<'a> {
             }
             stack.remove(&key);
             // the texts filled in where it stands lie beside it, not in the block
-            let beside = Placement { transform: parent.transform, layer: Some(layer_name.to_owned()), color, hidden };
+            let beside = self.beneath(parent.transform, &item);
             for attribute in &insert.attributes {
                 self.entity_or_omit(&EntityType::AttributeEntity(attribute.clone()), stack, depth + 1, &beside)?;
             }
@@ -402,28 +409,11 @@ impl<'a> Builder<'a> {
             }
             EntityType::AttributeDefinition(_) if depth > 0 => return Ok(()),
             EntityType::Hatch(hatch) => return self.hatch(hatch, &parent.transform, &item),
-            EntityType::Leader(leader) => {
-                let points: Vec<DVec3> = leader.vertices.iter().map(|p| parent.transform.transform_point3(DVec3::new(p.x, p.y, p.z))).collect();
-                return self.lines(points.windows(2).map(|pair| [pair[0], pair[1]]).collect(), &item);
-            }
-            EntityType::MultiLeader(leader) => {
-                let at = |p: &Vector3| parent.transform.transform_point3(DVec3::new(p.x, p.y, p.z));
-                let mut lines = Vec::new();
-                for root in &leader.context.leader_roots {
-                    let foot = root.connection_point;
-                    for line in &root.lines {
-                        let points: Vec<DVec3> = line.points.iter().chain([&foot]).map(at).collect();
-                        lines.extend(points.windows(2).map(|pair| [pair[0], pair[1]]));
-                    }
-                    lines.push([at(&foot), at(&(foot + root.direction * root.landing_distance))]);
-                }
-                if leader.context.has_block_contents { self.omit("block at the end of a leader"); }
-                self.lettering(letters::leader(self.document, leader), &parent.transform, parent.color, &item)?;
-                return if lines.is_empty() { Ok(()) } else { self.lines(lines, &item) };
-            }
+            EntityType::Leader(leader) => return self.leader(leader, stack, depth, parent, &item),
+            EntityType::MultiLeader(leader) => return self.multileader(leader, stack, depth, parent, &item),
             // a dimension and a table are drawn by a block the drawing keeps for them
             EntityType::Dimension(dimension) if !dimension.base().block_name.is_empty() => {
-                let inside = Placement { transform: parent.transform, layer: Some(layer_name.to_owned()), color, hidden };
+                let inside = self.beneath(parent.transform, &item);
                 return self.drawn_by(&dimension.base().block_name, stack, depth, &inside, &item);
             }
             EntityType::Table(table) if !table.block_name.is_empty() => {
@@ -431,7 +421,7 @@ impl<'a> Builder<'a> {
                 let up = vector(table.normal).normalize_or(DVec3::Z);
                 let along = vector(table.horizontal_direction).normalize_or(DVec3::X);
                 let place = DMat4::from_cols(along.extend(0.0), up.cross(along).extend(0.0), up.extend(0.0), vector(table.insertion_point).extend(1.0));
-                let inside = Placement { transform: parent.transform * place, layer: Some(layer_name.to_owned()), color, hidden };
+                let inside = self.beneath(parent.transform * place, &item);
                 return self.drawn_by(&table.block_name, stack, depth, &inside, &item);
             }
             // (the points a dimension measures between)
@@ -455,9 +445,7 @@ impl<'a> Builder<'a> {
                 return self.aec(&object, extended, common, layer_name, hidden, color, layer_color, parent);
             }
         }
-        if let Some(lines) = crate::underlay::curves(entity, &parent.transform) {
-            return self.lines(lines, &item);
-        }
+        if self.stroked(entity, &parent.transform, &item)? { return Ok(()); }
         let mut faces = Vec::<(Vec<Vector3>, [u8; 4])>::new();
         match entity {
             EntityType::Face3D(face) => {
@@ -877,6 +865,23 @@ impl Builder<'_> {
     }
 }
 
+/// The point of a block that comes where it is inserted.
+fn base_point(document: &CadDocument, block: &acadrust::tables::BlockRecord) -> Vector3 {
+    document.get_entity(block.block_entity_handle).and_then(|entity| match entity {
+        EntityType::Block(value) => Some(value.base_point), _ => None,
+    }).unwrap_or(block.base_point)
+}
+
+/// From a block with its base point at `base` to where `insert` places it, moved by `by`.
+fn placed(insert: &acadrust::entities::Insert, by: [f64; 2], base: Vector3) -> DMat4 {
+    let mut placed = acadrust::entities::Insert::new("", insert.insert_point);
+    placed.set_scale_unchecked(insert.x_scale(), insert.y_scale(), insert.z_scale());
+    (placed.rotation, placed.normal) = (insert.rotation, insert.normal);
+    placed.insert_point.x += by[0];
+    placed.insert_point.y += by[1];
+    DMat4::from_cols_array_2d(&placed.get_transform().matrix.m).transpose() * DMat4::from_translation(-DVec3::new(base.x, base.y, base.z))
+}
+
 fn with_alpha([r, g, b, _]: [u8; 4], alpha: u8) -> [u8; 4] {
     [r, g, b, alpha]
 }
@@ -894,6 +899,8 @@ fn triangulate(mut points: Vec<DVec3>) -> Vec<[DVec3; 3]> {
 
 #[cfg(test)]
 mod tests {
+    mod drawn;
+
     use super::*;
     use acadrust::{DwgWriter, DxfWriter};
     use acadrust::entities::{Face3D, Insert, Mesh, PolyfaceFace, PolyfaceMesh, PolyfaceVertex, MeshFace};
@@ -1450,6 +1457,46 @@ mod tests {
         let max = positions.chunks_exact(3).fold([f32::NEG_INFINITY;3], |mut a,p| { for k in 0..3 { a[k] = a[k].max(p[k]); } a });
         assert!((max[0] - min[0] - 1.0).abs() < 1e-5);
         assert!((max[1] - min[1] - 2.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn what_blocks_come_to_is_counted_as_it_is_read() {
+        let insert = |name: &str| EntityType::Insert(Insert::new(name, Vector3::ZERO));
+        let more = |doc: &mut CadDocument, name: &str, geometry: EntityType| {
+            let mut geometry = geometry;
+            geometry.as_entity_mut().common_mut().owner_handle = doc.block_records.get(name).unwrap().handle;
+            doc.add_entity(geometry).unwrap();
+        };
+        let visited = |doc: &CadDocument| {
+            let mut builder = Builder::new(doc);
+            for entity in doc.model_space_entities() { builder.entity_or_omit(entity, &mut BTreeSet::new(), 0, &OUTERMOST).unwrap(); }
+            builder.visited
+        };
+        let counted = |doc: &CadDocument| expansion::entities(doc, &[]);
+        // a block with a face and three rows of two of a block with a face; placed twice, beside a
+        // block that is not there
+        let mut doc = CadDocument::new();
+        add_block(&mut doc, "leaf", EntityType::Face3D(face(0.0)));
+        add_block(&mut doc, "row", EntityType::Face3D(face(0.0)));
+        let mut array = Insert::new("LEAF", Vector3::ZERO);
+        (array.row_count, array.column_count) = (3, 2);
+        more(&mut doc, "row", EntityType::Insert(array));
+        for name in ["row", "row", "none"] { doc.add_entity(insert(name)).unwrap(); }
+        assert_eq!((counted(&doc), visited(&doc)), (2 * (2 + 1 + 1 + 6 * 2) + 1, 2 * (2 + 1 + 1 + 6 * 2) + 1));
+        // blocks within themselves, and more of them within each other than are read
+        add_block(&mut doc, "a", insert("b"));
+        add_block(&mut doc, "b", insert("a"));
+        more(&mut doc, "b", EntityType::Face3D(face(0.0)));
+        add_block(&mut doc, "0", EntityType::Face3D(face(0.0)));
+        for k in 1..60 { add_block(&mut doc, &k.to_string(), insert(&(k - 1).to_string())); }
+        for name in ["a", "b", "20", "59"] { doc.add_entity(insert(name)).unwrap(); }
+        assert!(counted(&doc) <= visited(&doc), "{} {}", counted(&doc), visited(&doc));
+        convert(&doc).unwrap();
+        // each twice in the next: more than can be read, and said without reading them
+        for k in 1..30 { more(&mut doc, &k.to_string(), insert(&(k - 1).to_string())); }
+        doc.add_entity(insert("29")).unwrap();
+        assert!(counted(&doc) > 1 << 29);
+        assert_eq!(convert(&doc).err().as_deref(), Some(TOO_MANY));
     }
 
     #[test]

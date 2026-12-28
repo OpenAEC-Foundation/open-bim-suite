@@ -73,9 +73,12 @@ How good the index is:
 | the steel table | `data/ocondat-steel.json` | `tools/ocondat-steel` |
 | the timber strength classes | `data/ocondat-timber-grades.json` | `tools/ocondat-grades` |
 | the generic 2D components | `data/ocondat-components.json` | `tools/ocondat-components/extract.py` |
+| their drawings | `data/ocondat-drawings.json` | `tools/ocondat-components/drawings.py` |
 
-Each tool is run again against a checkout when Ocondat changes; nothing is copied by hand,
-and each data file names its source, its commit and its licence.
+When Ocondat changes, `python3 tools/ocondat.py PATH/TO/project-ocondat` runs them all again
+against a checkout, with the commit it is at; nothing is copied by hand, and each data file names
+its source, its commit and its licence. With `--check` nothing is written and the files that would
+change are named. Run so against `85a78eef1`, it gives the files the library has, unchanged.
 
 A component is categorised by its series: IFC class, predefined type, NL-SfB code, kind
 (a detail for the series of details, else a component) and the maker `generic`. Its layer is

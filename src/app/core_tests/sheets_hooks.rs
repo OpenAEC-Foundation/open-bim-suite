@@ -18,7 +18,7 @@ pub mod tests {
             ..Default::default()
         };
         let mut model = Model::new("house.rvt".into(), "Revit", vec![layer]);
-        model.views = vec![SavedView { folder: Vec::new(), style: None, drawing: None, name: "Level 1".into(), kind: ViewKind::Plan, camera: None, clip: None, plan: None, level: None }];
+        model.views = vec![SavedView { folder: Vec::new(), shadows: None, style: None, drawing: None, name: "Level 1".into(), kind: ViewKind::Plan, camera: None, clip: None, plan: None, level: None }];
         let viewport = |view| SheetViewport {
             title: "Level 1".into(),
             view,
@@ -36,6 +36,7 @@ pub mod tests {
             written: None,
             face: Default::default(),
             split: None,
+            outline: None,
         };
         model.project.sheets = vec![
             Sheet::new("A-1".into(), "Plans".into(), Some(SheetRect { min: [-1.189, 0.0], max: [0.0, 0.841] }), vec![viewport(Some(0))]),

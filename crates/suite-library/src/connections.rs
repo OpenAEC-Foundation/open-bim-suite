@@ -32,8 +32,9 @@
 //! The joins of the model that are of a type follow it: a size that is changed here is changed in
 //! each of them, in one step, as far as the kernel can make it (see `suite_app::app::joined`).
 //!
-//! The joints of the timber and the precast catalogue, and the brackets and the hangers, are no
-//! types of the library: they are picked at the members (see `bim_library::joint`).
+//! The connectors of the catalogue (plates, brackets, tenons, corbels: `bim_library::joint`) are types
+//! of the general library, each with every size it has. A project takes the ones it uses. They are picked
+//! at the elements they join, from the list of connectors, not from a join's list of types.
 
 use crate::{Category, Shelf};
 use crate::ext::library::*;
@@ -42,43 +43,18 @@ use crate::theme::Palette;
 use crate::app::type_follow::{use_note, TypeRef};
 use bim_library::connection::{ConnectionType, EdgeFinish, Family, Recipe};
 use bim_library::items::apart;
-use bim_library::joint::Material;
+use bim_library::joint::{Joint, Param, Unit};
 use bim_library::link::LinkKind;
 use bim_library::{Lang, Library, LibraryError, Names};
-use iced::widget::image::Handle;
-use std::collections::HashMap;
-use std::sync::{LazyLock, Mutex};
 use iced::widget::text::Wrapping;
 use openaec_ui::design::a11y::menu::pick_list;
 use iced::widget::{button, column, container, row, text, text_input, Column, Space};
 use iced::{Center, Element, Fill, Length};
 use openaec_ui::design::a11y::{self, Role as Aria};
+use openaec_ui::design::widgets::{self as w, Density as D};
 use openaec_ui::Language;
 
-/// How many pixels wide the picture of a type is made.
-const PICTURE: u32 = 96;
-
-/// The picture of type `t` as the kernel makes it, made once for each recipe; none where it
-/// cannot be made.
-pub fn picture(t: &ConnectionType) -> Option<Handle> {
-    static MADE: LazyLock<Mutex<HashMap<String, Option<Handle>>>> = LazyLock::new(Mutex::default);
-    let of = match t.family {
-        Family::Timber | Family::TimberFrame | Family::Finish => Material::Timber,
-        Family::Concrete | Family::Masonry => Material::Precast,
-        Family::Steel | Family::Planar | Family::Services => Material::Steel,
-    };
-    let mut made = MADE.lock().unwrap_or_else(|e| e.into_inner());
-    // (sizes that are typed make a picture each)
-    if made.len() > 500 {
-        made.clear();
-    }
-    made.entry(format!("{of:?} {:?}", t.recipe))
-        .or_insert_with(|| {
-            let pixels = bim_core::picture::connection(&kind(&t.recipe), line(&t.recipe), of, PICTURE as usize).ok()??;
-            Some(Handle::from_rgba(PICTURE, PICTURE, pixels))
-        })
-        .clone()
-}
+pub use crate::app::type_picture::picture;
 
 /// The picture of type `t` on a light ground, `side` wide.
 pub(crate) fn shown<'a, M: 'a>(t: &ConnectionType, side: f32) -> Element<'a, M> {
@@ -124,18 +100,37 @@ pub fn copy(library: &mut Library, id: &str) -> Result<String, LibraryError> {
 /// What is typed into `field` put on `recipe`: millimetres, or a count of bolts; false when it
 /// is no number or the recipe has no such size.
 fn put(recipe: &mut Recipe, field: Field, typed: &str) -> bool {
+    if let (Recipe::Joint(j), Field::Size(p)) = (&mut *recipe, field) {
+        let Some(value) = crate::document::typed_number(typed) else { return false };
+        if matches!(p.unit(), Unit::Count | Unit::Choice) && value.fract() != 0.0 {
+            return false;
+        }
+        // (one that cannot be is put on it as it is: the type says why it does not hold together)
+        *j = j.typed(p, value).unwrap_or_else(|| j.with(p, if p.unit() == Unit::Length { value / 1000.0 } else { value }));
+        return true;
+    }
     // a bend's radius is a multiple of the profile's size, typed as a number
     if let (Recipe::Bend { radius, .. }, Field::Radius) = (&mut *recipe, field) {
         return crate::document::typed_number(typed).map(|v| *radius = v).is_some();
     }
     let metres = crate::document::typed_number(typed).map(|mm| mm / 1000.0);
     // a line join may leave its sizes unsaid
-    if let (Recipe::LineJoin { bevel: size, .. }, Field::Bevel) | (Recipe::LineJoin { gap: size, .. }, Field::Gap) = (&mut *recipe, field) {
+    if let (Recipe::LineJoin { bevel: size, .. }, Field::Bevel) | (Recipe::LineJoin { gap: size, .. }, Field::Gap) | (Recipe::LineJoin { rebate: size, .. }, Field::Rebate) = (&mut *recipe, field) {
         let said = metres.is_some() || typed.trim().is_empty();
         if said {
             *size = metres;
         }
         return said;
+    }
+    // a profile along the edge: as high as it is wide until its height is typed, and none without a size
+    if let (Recipe::LineJoin { post, .. }, Field::Post(k @ (0 | 1))) = (&mut *recipe, field) {
+        match (metres, post.as_mut()) {
+            (Some(v), Some(sides)) => sides[k] = v,
+            (Some(v), None) => *post = Some([v, v]),
+            (None, _) if typed.trim().is_empty() => *post = None,
+            (None, _) => return false,
+        }
+        return true;
     }
     let count = typed.trim().parse::<u32>().ok();
     let (size, rows): (Option<&mut f64>, Option<&mut u32>) = match (recipe, field) {
@@ -145,7 +140,7 @@ fn put(recipe: &mut Recipe, field: Field, typed: &str) -> bool {
         (Recipe::FinPlate { gap, .. }, Field::Gap) => (Some(gap), None),
         (Recipe::BasePlate { grout, .. }, Field::Grout) => (Some(grout), None),
         (Recipe::BasePlate { length, .. }, Field::Length) => (Some(length), None),
-        (Recipe::Tee { length, .. } | Recipe::Transition { length, .. } | Recipe::Cap { length, .. }, Field::Length) => (Some(length), None),
+        (Recipe::Tee { length, .. } | Recipe::Transition { length, .. } | Recipe::Cap { length, .. } | Recipe::Coupling { length, .. }, Field::Length) => (Some(length), None),
         (Recipe::EndPlate { bolt, .. } | Recipe::FinPlate { bolt, .. } | Recipe::Splice { bolt, .. } | Recipe::BasePlate { bolt, .. }, Field::Bolt) => (Some(bolt), None),
         (Recipe::EndPlate { hole, .. } | Recipe::FinPlate { hole, .. } | Recipe::Splice { hole, .. } | Recipe::BasePlate { hole, .. }, Field::Hole) => (Some(hole), None),
         (Recipe::EndPlate { rows, .. } | Recipe::FinPlate { rows, .. } | Recipe::Splice { rows, .. }, Field::Rows) => (None, Some(rows)),
@@ -159,25 +154,40 @@ fn put(recipe: &mut Recipe, field: Field, typed: &str) -> bool {
     true
 }
 
-/// What is typed as a joint's rotational stiffness (kNm/rad) put in `stiffness`; nothing typed
-/// is not known. False when it is no number.
-fn put_stiffness(stiffness: &mut Option<f64>, typed: &str) -> bool {
+/// What is typed as a figure that may be known (a joint's rotational stiffness in kNm/rad, a
+/// fitting's loss factor) put in `figure`; nothing typed is not known. False when it is no number.
+fn put_known(figure: &mut Option<f64>, typed: &str) -> bool {
     if typed.trim().is_empty() {
-        *stiffness = None;
+        *figure = None;
         return true;
     }
-    crate::document::typed_number(typed).map(|v| *stiffness = Some(v)).is_some()
+    crate::document::typed_number(typed).map(|v| *figure = Some(v)).is_some()
+}
+
+/// What is known of the fitting of a service `connection` is of, beside its sizes: what it loses
+/// and the number it is ordered by, each with its label and what it says now.
+fn of_fitting(connection: &ConnectionType, l: Language) -> Vec<(Field, &'static str, String)> {
+    let factor = connection.recipe.loses().then(|| (Field::LossFactor, l.text("Weerstandsgetal ζ", "Loss factor ζ"), connection.loss_factor.map_or(String::new(), |v| v.to_string())));
+    let article = connection.recipe.is_fitting().then(|| (Field::Article, l.text("Artikelnummer", "Article number"), connection.article.clone().unwrap_or_default()));
+    factor.into_iter().chain(article).collect()
 }
 
 /// The sizes of `recipe` to type into, each with its label and what it shows.
 fn fields(recipe: &Recipe, l: Language) -> Vec<(Field, &'static str, String)> {
     let mm = |v: f64| bim_library::millimetres(v, Lang::En);
     match *recipe {
-        Recipe::Butt | Recipe::Mitre | Recipe::Cut | Recipe::ButtToProfile => Vec::new(),
-        Recipe::LineJoin { finish, bevel, gap } => {
+        Recipe::Butt | Recipe::Mitre | Recipe::Cut | Recipe::ButtToProfile | Recipe::Steps => Vec::new(),
+        // (what is ticked or picked is no field: see [`size_row`])
+        Recipe::Joint(_) => Vec::new(),
+        Recipe::LineJoin { finish, bevel, gap, rebate, post, .. } => {
             let size = |v: Option<f64>| v.map_or(String::new(), mm);
             let bevel = (finish == EdgeFinish::Bevel).then(|| (Field::Bevel, l.text("Afschuining (mm)", "Bevel (mm)"), size(bevel)));
-            bevel.into_iter().chain([(Field::Gap, l.text("Tussenruimte (mm)", "Gap (mm)"), size(gap))]).collect()
+            let rebate = (finish == EdgeFinish::Square).then(|| (Field::Rebate, l.text("Ingelaten (mm)", "Let in (mm)"), size(rebate)));
+            let post = [
+                (Field::Post(0), l.text("Randprofiel, breedte (mm)", "Edge profile, width (mm)"), size(post.map(|p| p[0]))),
+                (Field::Post(1), l.text("Randprofiel, hoogte (mm)", "Edge profile, height (mm)"), size(post.map(|p| p[1]))),
+            ];
+            bevel.into_iter().chain([(Field::Gap, l.text("Tussenruimte (mm)", "Gap (mm)"), size(gap))]).chain(rebate).chain(post).collect()
         }
         Recipe::Splice { thickness, margin, bolt, hole, rows } => vec![
             (Field::Thickness, l.text("Plaatdikte (mm)", "Plate thickness (mm)"), mm(thickness)),
@@ -195,7 +205,7 @@ fn fields(recipe: &Recipe, l: Language) -> Vec<(Field, &'static str, String)> {
             (Field::Length, l.text("Ankerlengte (mm)", "Anchor length (mm)"), mm(length)),
         ],
         Recipe::Tee { length, .. } => vec![(Field::Length, l.text("Aftak (mm)", "Branch (mm)"), mm(length))],
-        Recipe::Transition { length, .. } | Recipe::Cap { length, .. } => vec![(Field::Length, l.text("Lengte (mm)", "Length (mm)"), mm(length))],
+        Recipe::Transition { length, .. } | Recipe::Cap { length, .. } | Recipe::Coupling { length, .. } => vec![(Field::Length, l.text("Lengte (mm)", "Length (mm)"), mm(length))],
         Recipe::Bend { radius, .. } => vec![(Field::Radius, l.text("Straal (× profiel)", "Radius (× profile)"), radius.to_string())],
         Recipe::EndPlate { thickness, margin, bolt, hole, rows, .. } => vec![
             (Field::Thickness, l.text("Plaatdikte (mm)", "Plate thickness (mm)"), mm(thickness)),
@@ -213,6 +223,33 @@ fn fields(recipe: &Recipe, l: Language) -> Vec<(Field, &'static str, String)> {
             (Field::Rows, l.text("Aantal bouten", "Number of bolts"), rows.to_string()),
         ],
     }
+}
+
+/// The row of a connector's size `param` in the pane of its type: a tick, a list, or a field to
+/// type in, with what is typed and not taken yet (`draft`).
+fn size_row(p: Palette, l: Language, j: &Joint, param: Param, draft: Option<&str>) -> Element<'static, ConnectionMessage> {
+    let (nl, en) = param.names();
+    let name = l.text(nl, en);
+    let send = move |typed: String| ConnectionMessage::Typed(Field::Size(param), typed);
+    if param.unit() == Unit::Switch {
+        let on = j.on(param);
+        return w::checkbox(p.look, name, on, Some(move |on| send(if on { "1" } else { "0" }.into())));
+    }
+    let label = match param.unit() {
+        Unit::Length => format!("{name} (mm)"),
+        Unit::Degrees => format!("{name} (°)"),
+        _ => name.to_string(),
+    };
+    let choices: Vec<Choice> = j.choices(param).into_iter().map(|(value, nl, en)| Choice { id: value.to_string(), name: if l == Language::Dutch { nl } else { en } }).collect();
+    let input: Element<'static, ConnectionMessage> = if choices.is_empty() {
+        let value = draft.map_or_else(|| ((j.shown(param) * 10.0).round() / 10.0).to_string(), str::to_string);
+        w::text_field_named(p.look, &label, "", &value, Some(send), None, D::Compact, None)
+    } else {
+        let now = j.shown(param).to_string();
+        let picked = choices.iter().find(|c| c.id == now).cloned();
+        w::select_of(p.look, label.clone(), None, choices, picked, move |c: Choice| send(c.id), D::Compact)
+    };
+    w::control_row(p.look, &label, input)
 }
 
 /// A type to pick for a join: its key and its name.
@@ -278,8 +315,42 @@ pub impl App {
             ConnectionMessage::Favourite => {
                 self.connection_change(|c| c.favourite = !c.favourite);
             }
+            ConnectionMessage::CoreToCore => self.connection_change(|c| {
+                if let Recipe::LineJoin { finish: EdgeFinish::Square, gap, rebate, core, .. } = &mut c.recipe {
+                    *core = !*core;
+                    if *core {
+                        (*gap, *rebate) = (None, None);
+                    }
+                }
+            }),
+            ConnectionMessage::AddStep(step) => self.change_steps(|steps| steps.push(step)),
+            ConnectionMessage::RemoveStep(k) => self.change_steps(|steps| {
+                if k < steps.len() {
+                    steps.remove(k);
+                }
+            }),
+            ConnectionMessage::StepAct(k, act) => self.change_steps(|steps| {
+                if let Some(bim_library::steps::Step::Block { act: now, .. } | bim_library::steps::Step::Rod { act: now, .. }) = steps.get_mut(k) {
+                    *now = act;
+                }
+            }),
+            ConnectionMessage::StepAlong(k, along) => self.change_steps(|steps| {
+                if let Some(bim_library::steps::Step::Bolt { along: now, .. } | bim_library::steps::Step::Rod { along: now, .. }) = steps.get_mut(k) {
+                    *now = along;
+                }
+            }),
             ConnectionMessage::Coded(code) => self.connection_change(|c| c.code = code),
-            ConnectionMessage::Made(material) => self.connection_change(|c| c.material = material),
+            ConnectionMessage::Made(material) => {
+                self.connection_change(|c| c.material.clone_from(&material));
+                // the blocks among its steps are of it too
+                self.change_steps(|steps| {
+                    for step in steps {
+                        if let bim_library::steps::Step::Block { act: bim_library::steps::Act::Part, material: of, .. } = step {
+                            of.clone_from(&material);
+                        }
+                    }
+                });
+            }
             ConnectionMessage::Find(typed) => self.connection_view.find = typed,
             ConnectionMessage::Follow => {
                 if let Some(id) = self.connection_view.picked.clone() {
@@ -294,7 +365,13 @@ pub impl App {
                         changed.names = Some(typed.trim()).filter(|name| !name.is_empty()).map(Names::same);
                         true
                     }
-                    Field::Stiffness => put_stiffness(&mut changed.stiffness, &typed),
+                    Field::Stiffness => put_known(&mut changed.stiffness, &typed),
+                    Field::LossFactor => put_known(&mut changed.loss_factor, &typed),
+                    Field::Article => {
+                        changed.article = Some(typed.trim()).filter(|article| !article.is_empty()).map(String::from);
+                        true
+                    }
+                    Field::Step(k, of) => changed.steps.get_mut(k).is_some_and(|step| crate::steps::put(step, of, &typed)),
                     _ => put(&mut changed.recipe, field, &typed),
                 };
                 let checked = changed.check();
@@ -303,7 +380,8 @@ pub impl App {
                 self.connection_view.refused = checked.as_ref().err().filter(|_| took).map(|why| why.to_string());
                 if took && checked.is_ok() {
                     let was = &self.library.connection_types[at];
-                    let other = (was.recipe, was.stiffness) != (changed.recipe, changed.stiffness);
+                    let other = (was.recipe, was.stiffness) != (changed.recipe, changed.stiffness) || was.steps != changed.steps;
+                    let said = (was.loss_factor, &was.article) != (changed.loss_factor, &changed.article);
                     if other {
                         // a join that does just what the type did is of it, and follows it too
                         let untold = joined::untold(&self.modeller.model, &self.library);
@@ -314,11 +392,32 @@ pub impl App {
                     if other {
                         self.joins_follow_type(&id);
                     }
-                    self.connection_view.draft = (field == Field::Name && typed.trim() != typed).then_some((field, typed));
+                    // a fitting keeps no copy of these: what is lost and listed is told again
+                    if said && self.modeller.shown.is_some() && !self.type_use(TypeRef::Connection(&id)).elements.is_empty() {
+                        self.show_modelled();
+                    }
+                    self.connection_view.draft = (matches!(field, Field::Name | Field::Article) && typed.trim() != typed).then_some((field, typed));
                 } else {
                     self.connection_view.draft = Some((field, typed));
                 }
             }
+        }
+    }
+
+    /// The steps of the picked type of the project changed as `to` does, and the joins of that type
+    /// with it; refused where the type no longer holds together.
+    fn change_steps(&mut self, to: impl FnOnce(&mut Vec<bim_library::steps::Step>)) {
+        let Some(at) = self.connection_view.picked.as_deref().and_then(|id| self.library.connection_types.iter().position(|c| c.id == id)) else { return };
+        let mut changed = self.library.connection_types[at].clone();
+        to(&mut changed.steps);
+        self.connection_view.draft = None;
+        self.connection_view.refused = changed.check().err().map(|why| why.to_string());
+        if self.connection_view.refused.is_none() && changed != self.library.connection_types[at] {
+            let untold = joined::untold(&self.modeller.model, &self.library);
+            joined::tell(&mut self.modeller.model, &untold, &changed.id);
+            let id = changed.id.clone();
+            self.library.connection_types[at] = changed;
+            self.joins_follow_type(&id);
         }
     }
 
@@ -346,8 +445,10 @@ pub impl App {
     /// The selected join takes the recipe of type `id` of the project's library (a cut stays a
     /// cut, and takes only a cut's type).
     fn set_join_type(&mut self, id: &str) {
-        let Some(connection) = self.library.connection_type(id) else { return };
-        self.set_join_recipe(id, kind(&connection.recipe), line(&connection.recipe), connection.stiffness);
+        if self.library.connection_type(id).is_none() {
+            return;
+        }
+        self.set_join_recipe(id);
         // the last used are listed first the next time
         let recent = &mut self.connection_view.recent;
         recent.retain(|used| used != id);
@@ -382,26 +483,49 @@ pub impl App {
         };
         let line = |label: String, value: String| -> Element<'a, ConnectionMessage> { row![text(label).size(12).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph).width(Length::FillPortion(2)), text(value).size(12).color(p.text).wrapping(Wrapping::WordOrGlyph).width(Length::FillPortion(3))].spacing(8).into() };
         let (says_nl, says_en) = connection.lod().says();
+        // a connector says itself where it is for
+        let about = match connection.recipe {
+            Recipe::Joint(j) => l.text(j.place.names().0, j.place.names().1),
+            _ => connection.between.name(lang),
+        };
         let mut pane: Column<'_, ConnectionMessage> = column![
             text(connection.name(lang)).size(14).font(FONT_BOLD).color(p.text).wrapping(Wrapping::Word),
-            text(format!("{} · {}", connection.family.name(lang), connection.between.name(lang))).size(11).color(p.text_muted).wrapping(Wrapping::Word),
+            w::note(p.look, &format!("{} · {}", connection.family.name(lang), about)),
             line(l.text("Sleutel", "Key").to_string(), connection.id.clone()),
         ]
         .spacing(4);
         if shelf == Shelf::Project {
             // a joint with parts may be known to be semi-rigid
-            let stiffness = connection.recipe.has_parts().then(|| (Field::Stiffness, l.text("Rotatiestijfheid (kNm/rad)", "Rotational stiffness (kNm/rad)"), connection.stiffness.map_or(String::new(), |k| k.to_string())));
+            let stiffness = connection.has_parts().then(|| (Field::Stiffness, l.text("Rotatiestijfheid (kNm/rad)", "Rotational stiffness (kNm/rad)"), connection.stiffness.map_or(String::new(), |k| k.to_string())));
             // (without a name of its own the field shows the rule's, which follows the sizes)
             let named = (Field::Name, l.text("Naam", "Name"), connection.names.as_ref().map_or(String::new(), |names| names.get(lang).to_string()));
             let by_rule = connection.recipe.name(lang);
-            for (of, label, value) in std::iter::once(named).chain(fields(&connection.recipe, l)).chain(stiffness) {
+            for (of, label, value) in std::iter::once(named).chain(fields(&connection.recipe, l)).chain(of_fitting(connection, l)).chain(stiffness.filter(|_| connection.recipe != Recipe::Steps)) {
                 let value = view.draft.as_ref().filter(|(field, _)| *field == of).map_or(value, |(_, typed)| typed.clone());
                 let hint = if of == Field::Name { by_rule.as_str() } else { "" };
                 let input = a11y::named(text_input(hint, &value).on_input(move |typed| ConnectionMessage::Typed(of, typed)).size(12).padding([2, 6]), Aria::TextField, label);
                 pane = pane.push(row![text(label).size(12).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph).width(Length::FillPortion(2)), container(input).width(Length::FillPortion(3))].spacing(8).align_y(Center));
             }
+            if let Recipe::LineJoin { finish: EdgeFinish::Square, core, .. } = connection.recipe {
+                pane = pane.push(w::checkbox(p.look, l.text("Kern op kern", "Core to core"), core, Some(|_| ConnectionMessage::CoreToCore)));
+            }
+            if let Recipe::Joint(j) = connection.recipe {
+                for param in j.params().into_iter().filter(|q| !j.idle(*q)) {
+                    let draft = view.draft.as_ref().filter(|(field, _)| *field == Field::Size(param)).map(|(_, typed)| typed.as_str());
+                    pane = pane.push(size_row(p, l, &j, param, draft));
+                }
+            }
+            if connection.recipe == Recipe::Steps {
+                pane = pane.push(crate::steps::rows(p, l, connection, view.draft.as_ref()));
+            }
         } else {
+            for step in &connection.steps {
+                pane = pane.push(line(l.text(step.names().0, step.names().1).to_string(), crate::steps::said(step, lang)));
+            }
             for (label, value) in connection.recipe.sizes(lang) {
+                pane = pane.push(line(label.to_string(), value));
+            }
+            for (_, label, value) in of_fitting(connection, l).into_iter().filter(|(.., value)| !value.is_empty()) {
                 pane = pane.push(line(label.to_string(), value));
             }
             if let Some(k) = connection.stiffness {
@@ -411,7 +535,7 @@ pub impl App {
         pane = pane.push(line("LOD".to_string(), format!("{} · {}", connection.lod().number(), l.text(says_nl, says_en))));
         if shelf == Shelf::Project {
             pane = pane.push(crate::codes::picker(p, l, library, connection.family.code().unwrap_or_default(), connection.code.as_deref(), ConnectionMessage::Coded));
-            if connection.recipe.has_parts() {
+            if connection.has_parts() {
                 pane = pane.push(crate::objects::material_picker(p, l, library, connection.material.as_deref(), ConnectionMessage::Made));
             }
             pane = pane.push(use_note(p, l, &self.type_use(TypeRef::Connection(&connection.id)), &self.follow_refused, ConnectionMessage::Follow));
@@ -423,7 +547,7 @@ pub impl App {
                 pane = pane.push(line(l.text("Materiaal", "Material").to_string(), library.material(material).map_or(material, |m| m.name(lang)).to_string()));
             }
         }
-        if connection.recipe.has_parts() {
+        if connection.has_parts() {
             pane = pane.push(text(l.text("De maten zijn een begin om te wijzigen, geen gecontroleerd constructief ontwerp.", "The sizes are a start to change, not a checked structural design.")).size(11).color(p.text_muted).wrapping(Wrapping::Word));
         }
         let act = |label: &'static str, message: ConnectionMessage| button(text(label).size(12).color(p.text_secondary)).padding([3, 8]).style(move |_, s| p.row_button(s)).on_press(message);
@@ -477,12 +601,8 @@ pub impl App {
     fn join_type_picker_impl(&self, p: Palette, l: Language, now: &bim_core::ConnectionDef) -> Element<'static, Message> {
         let lang = crate::explorer_tab::lang(l);
         let view = &self.connection_view;
-        let all = |is: fn(&bim_core::Element) -> bool| now.members().all(|id| self.modeller.model.get(id).is_some_and(is));
-        let (types, of): (Vec<&ConnectionType>, _) = if all(|e| e.base() == bim_core::BaseKind::Planar) {
-            // only walls are halved into each other
-            let walls = all(|e| e.shape.is_wall());
-            let lap = |t: &ConnectionType| matches!(t.recipe, Recipe::LineJoin { finish: EdgeFinish::Lap, .. });
-            (for_planars(&self.library).filter(|t| walls || !lap(t)).collect(), joined::type_of_join(&self.library, &self.modeller.model, now))
+        let (types, of): (Vec<&ConnectionType>, _) = if joined::of_planars(&self.modeller.model, now) {
+            (for_planars(&self.library).collect(), joined::type_of_join(&self.library, &self.modeller.model, now))
         } else {
             let of = joined::type_of_join(&self.library, &self.modeller.model, now);
             // (what is typed is looked for among all of them)
@@ -564,6 +684,7 @@ mod tests {
                 ConnectionKind::Bend(b) => Some(bim_core::join::JoinKind::Bend(b)),
                 ConnectionKind::Tee(t) => Some(bim_core::join::JoinKind::Tee(t)),
                 ConnectionKind::Transition(t) => Some(bim_core::join::JoinKind::Transition(t)),
+                ConnectionKind::Coupling(c) => Some(bim_core::join::JoinKind::Coupling(c)),
                 _ => None,
             };
             assert_eq!(join.and_then(|j| j.meeting()), t.recipe.meeting().filter(|_| join.is_some()), "{}", t.id);
@@ -581,6 +702,7 @@ mod tests {
         assert_eq!(id(&ConnectionKind::Bend(Bend::of(Run::Duct))).as_deref(), Some("services.bend.duct"));
         assert_eq!(id(&ConnectionKind::Tee(Tee::of(Run::Pipe))).as_deref(), Some("services.tee.pipe"));
         assert_eq!(id(&ConnectionKind::Transition(Transition::of(Run::CableTray))).as_deref(), Some("services.transition.cable-tray"));
+        assert_eq!(id(&ConnectionKind::Coupling(bim_core::join::Coupling::of(Run::Pipe))).as_deref(), Some("services.coupling.pipe"));
         // a cap is of its type whichever end it closes, and is offered caps only
         let start = ConnectionKind::Cap(Cap { at_end: false, ..Cap::of(Run::Duct) });
         assert_eq!(id(&start).as_deref(), Some("services.cap.duct"));
@@ -591,8 +713,9 @@ mod tests {
         // a join of service runs lists the fittings; a join of members lists none
         let of = |now: &ConnectionKind| for_join(&library, now).map(|t| t.id.clone()).collect::<Vec<_>>();
         let fittings = of(&ConnectionKind::Tee(Tee::of(Run::Duct)));
-        assert_eq!(fittings.len(), 9);
-        assert!(fittings.iter().all(|k| k.starts_with("services.")));
+        // (and those made of steps, which are for whatever meets)
+        assert_eq!(fittings.iter().filter(|k| k.starts_with("services.")).count(), 12);
+        assert!(fittings.iter().filter_map(|k| library.connection_type(k)).all(|t| t.recipe.is_fitting() || t.recipe == Recipe::Steps));
         let members = of(&ConnectionKind::Butt);
         assert!(members.iter().any(|k| k == "steel.splice.m20-2x2") && members.iter().all(|k| !k.starts_with("services.")));
     }
@@ -619,32 +742,51 @@ mod tests {
     }
 
     #[test]
+    fn a_fitting_has_fields_for_what_it_loses_and_its_number_and_other_types_have_none() {
+        let library = Library::starter();
+        let of = |id: &str| of_fitting(library.connection_type(id).unwrap(), Language::English).into_iter().map(|(field, _, value)| (field, value)).collect::<Vec<_>>();
+        assert_eq!(of("services.bend.pipe"), [(Field::LossFactor, String::new()), (Field::Article, String::new())]);
+        assert_eq!(of("services.cap.pipe"), [(Field::Article, String::new())], "nothing flows through a cap");
+        assert!(of("steel.fin-plate.m20-3").is_empty() && of("services.penetration").is_empty());
+        let mut factor = None;
+        assert!(put_known(&mut factor, "0,35") && factor == Some(0.35));
+        assert!(!put_known(&mut factor, "much") && factor == Some(0.35));
+        assert!(put_known(&mut factor, " ") && factor.is_none());
+    }
+
+    #[test]
     fn a_line_join_recipe_makes_the_connection_with_its_finish_and_back() {
         let (a, b) = (bim_core::ElementId(1), bim_core::ElementId(2));
         for finish in [EdgeFinish::Square, EdgeFinish::Mitre, EdgeFinish::Bevel] {
-            let recipe = Recipe::LineJoin { finish, bevel: None, gap: None };
+            let recipe = Recipe::LineJoin { finish, bevel: None, gap: None, rebate: None, core: false, post: None };
             let c = line_join(&recipe, a, b);
             assert_eq!((c.primary, c.secondary), (a, b));
             assert_eq!(line_recipe(&c), recipe, "{finish:?}");
         }
         // square is the butt, its first running through; the others are mitres with the finish set
-        assert_eq!(line_join(&Recipe::LineJoin { finish: EdgeFinish::Square, bevel: None, gap: None }, a, b).kind, ConnectionKind::Butt);
-        let bevel = line_join(&Recipe::LineJoin { finish: EdgeFinish::Bevel, bevel: None, gap: None }, a, b);
+        assert_eq!(line_join(&Recipe::LineJoin { finish: EdgeFinish::Square, bevel: None, gap: None, rebate: None, core: false, post: None }, a, b).kind, ConnectionKind::Butt);
+        let bevel = line_join(&Recipe::LineJoin { finish: EdgeFinish::Bevel, bevel: None, gap: None, rebate: None, core: false, post: None }, a, b);
         assert_eq!((bevel.kind, bevel.finish()), (ConnectionKind::Mitre, bim_core::EdgeFinish::Bevel));
         // a plain butt or mitre between two walls reads as the line join it makes
-        assert_eq!(line_recipe(&bim_core::ConnectionDef::new(ConnectionKind::Butt, a, b)), Recipe::LineJoin { finish: EdgeFinish::Square, bevel: None, gap: None });
-        assert_eq!(line_recipe(&bim_core::ConnectionDef::new(ConnectionKind::Mitre, a, b)), Recipe::LineJoin { finish: EdgeFinish::Mitre, bevel: None, gap: None });
+        assert_eq!(line_recipe(&bim_core::ConnectionDef::new(ConnectionKind::Butt, a, b)), Recipe::LineJoin { finish: EdgeFinish::Square, bevel: None, gap: None, rebate: None, core: false, post: None });
+        assert_eq!(line_recipe(&bim_core::ConnectionDef::new(ConnectionKind::Mitre, a, b)), Recipe::LineJoin { finish: EdgeFinish::Mitre, bevel: None, gap: None, rebate: None, core: false, post: None });
         // a bevel distance of its own goes with it, both ways
-        let at = Recipe::LineJoin { finish: EdgeFinish::Bevel, bevel: Some(0.05), gap: None };
+        let at = Recipe::LineJoin { finish: EdgeFinish::Bevel, bevel: Some(0.05), gap: None, rebate: None, core: false, post: None };
         let c = line_join(&at, a, b);
         assert_eq!((c.finish(), c.line.bevel), (bim_core::EdgeFinish::Bevel, Some(0.05)));
         assert_eq!(line_recipe(&c), at);
         // and so does a gap; left empty the type says nothing of it
-        let mut apart = Recipe::LineJoin { finish: EdgeFinish::Square, bevel: None, gap: None };
-        assert_eq!(fields(&apart, Language::English).iter().map(|(field, ..)| *field).collect::<Vec<_>>(), [Field::Gap]);
+        let mut apart = Recipe::LineJoin { finish: EdgeFinish::Square, bevel: None, gap: None, rebate: None, core: false, post: None };
+        assert_eq!(fields(&apart, Language::English).iter().map(|(field, ..)| *field).collect::<Vec<_>>(), [Field::Gap, Field::Rebate, Field::Post(0), Field::Post(1)]);
         assert!(put(&mut apart, Field::Gap, "10") && line_join(&apart, a, b).line.gap == Some(0.01));
         assert_eq!(line_recipe(&line_join(&apart, a, b)), apart);
         assert!(!put(&mut apart, Field::Gap, "wide") && put(&mut apart, Field::Gap, "") && line(&apart).gap.is_none());
         assert!(line(&Recipe::Butt).is_plain());
+        // a depth let in and a profile along the edge go with it as well; one size gives both sides
+        assert!(put(&mut apart, Field::Rebate, "50") && put(&mut apart, Field::Post(0), "100") && put(&mut apart, Field::Post(1), "120"));
+        let c = line_join(&apart, a, b);
+        assert_eq!((c.line.rebate, c.edge.as_ref().map(|e| &e.profile)), (Some(0.05), Some(&bim_core::ProfileDef::Rectangle { width: 0.1, height: 0.12 })));
+        assert_eq!(line_recipe(&c), apart);
+        assert!(!put(&mut apart, Field::Post(1), "high") && put(&mut apart, Field::Post(1), " ") && line_join(&apart, a, b).edge.is_none());
     }
 }

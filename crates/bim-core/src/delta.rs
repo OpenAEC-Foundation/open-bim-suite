@@ -8,6 +8,8 @@
 //!   window cuts every wall it stands in, a system ends at the system it meets.
 //! - **Any element** from the connections it is a member of, and from the other member of each: a
 //!   butt gives a beam its end plane, a cut takes the cutter's body out of its target.
+//! - **A sleeve or an opening that is fire stopped** from the runs that go through it.
+//! - **A flexible run** from what its ends are on.
 //!
 //! Nothing else: a floor, a roof, a stair, a column or an object away from any connection is made
 //! from its own definition alone.
@@ -29,7 +31,9 @@ fn reach(model: &Model, e: &Element) -> Option<(DVec3, DVec3)> {
     let (lo, hi) = match &e.shape {
         Shape::Planar(p) => {
             let PlanarForm::Wall { start, end, base, height } = &p.form else { return None };
-            let half = DVec3::new(p.total_thickness() / 2.0, p.total_thickness() / 2.0, 0.0);
+            // (an arc reaches out past the line between its ends)
+            let by = p.total_thickness() / 2.0 + e.arc().map_or(0.0, |_| start.distance(*end) / 2.0);
+            let half = DVec3::new(by, by, 0.0);
             (start.min(*end).extend(*base) - half, start.max(*end).extend(base + height) + half)
         }
         Shape::System(s) => {
@@ -139,6 +143,17 @@ impl Model {
                 touched.extend(near_it.into_iter().filter(|e| reach(self, e).is_some_and(|b| near(&b, around))).map(|e| e.id));
             }
         }
+        // the fire stop in a hole leaves out the runs that go through it, and lies in the floors a
+        // shaft goes through
+        for (e, model) in changed.iter().flat_map(|(now, was)| [(now, self), (was, before)]) {
+            let through = e.as_ref().filter(|e| matches!(&e.shape, Shape::Linear(_)) || matches!(&e.shape, Shape::Planar(p) if matches!(p.form, PlanarForm::Slab { .. })));
+            if let Some((lo, hi)) = through.and_then(|e| model.place_of(e)) {
+                touched.extend(self.stopped_near(lo, hi));
+            }
+        }
+        // a flexible run follows what its ends are on
+        let sides: Vec<(Option<&Element>, &Model)> = changed.iter().flat_map(|(now, was)| [(*now, self), (*was, before)]).collect();
+        touched.extend(self.hoses_on(&sides));
         // the starters of a wall lie in the floors it meets: they go with a floor that changed
         let starters = |e: &Element| e.extras.iter().any(|x| matches!(x, crate::reinforcement::Extra::Starters { .. }));
         let moved = |e: &Element| self.footings_of(e) != before.footings_of(e);

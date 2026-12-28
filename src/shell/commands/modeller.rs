@@ -209,6 +209,12 @@ impl Studio {
                 .toggle(app.modeller.ceiling_room)
                 .enabled(loaded),
         );
+        list.push(
+            Command::new("model.skirting", l.text("Plinten", "Skirting boards"), go(Message::Skirting))
+                .icon(small("draw.line"), large("draw.line"))
+                .detail(l.text("Legt plinten in de gekozen ruimte, of langs de gekozen wanden: in verstek in de hoeken, onderbroken bij deuren.", "Lays skirting boards in the room selected, or along the walls selected: mitred in the corners, stopped at doors."))
+                .enabled(app.takes_skirting()),
+        );
     }
 
     /// The grid of curtain walls, splitting, matching types, and what is selected moved, copied,
@@ -243,6 +249,9 @@ impl Studio {
                 .toggle(app.modeller.transform.as_ref().is_some_and(|t| t.kind == kind))
                 .enabled(if app.editing_mesh() {
                     kind == crate::app::transform::TransformKind::Move && app.mesh_selection_count() > 0 && !app.edit_follows_cursor()
+                } else if kind == crate::app::transform::TransformKind::Stretch {
+                    // (it takes what a box over the plan says)
+                    app.shown_drawing().is_some_and(|v| app.document.plan(&v).is_some())
                 } else {
                     !app.selected_modelled().is_empty() || app.modeller.transform.is_some() || app.drawn_picked().is_some() || (kind != crate::app::transform::TransformKind::Align && !app.picked_modelled_grids().is_empty())
                         // a dimension, a text or a section line on a drawing; a level; what a file brought
@@ -268,6 +277,41 @@ impl Studio {
                 .enabled(on_plan)
         }));
         list.push(Command::new("edit.explode", l.text("Exploderen", "Explode"), go(Message::ExplodeDrawn)).icon(small("transform.explode"), large("transform.explode")).enabled(app.shape_picked()));
+        list.push(
+            Command::new("edit.join-lines", l.text("Samenvoegen", "Join"), go(Message::JoinDrawn))
+                .icon(small("draw.polyline"), large("draw.polyline"))
+                .detail(l.text("Maakt van de gekozen lijnen die op elkaar aansluiten één lijn of polylijn.", "Makes one line or polyline of the picked lines that meet."))
+                .enabled(app.lines_picked().len() > 1),
+        );
+        // what is picked on the drawing cut, copied, pasted, kept together; its texts searched
+        use crate::app::drawings::clip_edit::{ClipEdit, FindEvent};
+        let edit = |e: ClipEdit| go(Message::ClipEdit(e));
+        let copy = app.can_copy_drawn();
+        let more = app.lines_picked().len() > 1;
+        let some = app.has_selection() || app.mark_pick.is_some() || !app.picked_modelled_grids().is_empty();
+        list.extend([
+            Command::new("edit.select-all", l.text("Alles selecteren", "Select all"), edit(ClipEdit::SelectAll))
+                .icon(small("view.fit-selection"), large("view.fit-selection"))
+                .detail(l.text("Selecteert alles wat de weergave toont: elementen, stramienen, lijnen, teksten en maten.", "Selects all the view shows: elements, grid lines, lines, texts and dimensions."))
+                .enabled(loaded),
+            Command::new("edit.deselect", l.text("Deselecteren", "Deselect"), edit(ClipEdit::Deselect)).icon(small("section.clear"), large("section.clear")).enabled(some),
+            Command::new("edit.cut", l.text("Knippen", "Cut to clipboard"), edit(ClipEdit::Cut)).icon(small("edit.cut"), large("edit.cut")).shortcut(Shortcut::ctrl('x')).enabled(copy),
+            Command::new("edit.copy", l.text("Kopiëren", "Copy"), edit(ClipEdit::Copy)).icon(small("sketch.copy"), large("sketch.copy")).shortcut(Shortcut::ctrl('c')).enabled(copy),
+            Command::new("edit.paste", l.text("Plakken", "Paste"), edit(ClipEdit::Paste))
+                .icon(small("edit.paste"), large("edit.paste"))
+                .detail(l.text("Legt wat gekopieerd is op de tekening die openstaat: op een andere tekening op dezelfde plek, op dezelfde ernaast.", "Lays what was copied on the drawing shown: on another drawing in the same place, on the same one beside it."))
+                .shortcut(Shortcut::ctrl('v'))
+                .enabled(app.can_paste_drawn()),
+            Command::new("edit.group-lines", l.text("Lijnen groeperen", "Group lines"), edit(ClipEdit::Group))
+                .icon(small("section.fit-selection"), large("section.fit-selection"))
+                .detail(l.text("Houdt de gekozen lijnen en vormen bij elkaar tot ze weer los gemaakt worden.", "Keeps the picked lines and shapes together until they are made loose again."))
+                .enabled(more),
+            Command::new("edit.find-text", l.text("Zoeken en vervangen", "Find and replace"), edit(ClipEdit::Find(FindEvent::Open)))
+                .icon(small("edit.find-text"), large("edit.find-text"))
+                .detail(l.text("Zoekt in de teksten op de tekeningen en vervangt wat gevonden is.", "Searches the texts on the drawings and replaces what is found."))
+                .enabled(loaded)
+                .dialog(),
+        ]);
     }
 
     /// The tools that place elements, the building systems, and the stair and drawing dialogs.

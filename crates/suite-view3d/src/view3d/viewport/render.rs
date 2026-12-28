@@ -983,6 +983,12 @@ impl ScenePipeline {
         (model, self.hidden.as_ref().map_or(0, hidden::Hidden::questions))
     }
 
+    /// What the shadows of the sun take: the pixels a side of the depth seen from it (1 until they
+    /// are first asked for), and how many draws the last frame gave for it.
+    pub fn sun_work(&self) -> (u32, usize) {
+        (self.targets.as_ref().map_or(1, |t| t.sun_texels), self.sun_draws.len())
+    }
+
     /// Whether the last frame was the picture of the one before it, not drawn again.
     pub fn kept(&self) -> bool {
         self.kept
@@ -2314,6 +2320,20 @@ fn edge_slots(model: &Model) -> Vec<Arc<LayerEdges>> {
     made
 }
 
+/// Whether every layer whose edges are kept in `slots` is gone.
+fn all_gone(slots: &[(std::sync::Weak<crate::model::Layer>, Arc<LayerEdges>)]) -> bool {
+    slots.iter().all(|(layer, _)| layer.strong_count() == 0)
+}
+
+/// Lets go of the edges kept of a model that is closed: nothing asks for them any more, and they
+/// would stay until another model is shown.
+pub fn release_edges() {
+    let mut kept = EDGES.lock().unwrap_or_else(|e| e.into_inner());
+    if kept.as_ref().is_some_and(|(_, slots)| all_gone(slots)) {
+        *kept = None;
+    }
+}
+
 /// Whether two states of the units (`crate::units`) hide the same ones: a selection hides nothing,
 /// and leaves standing what is known to lie behind something.
 fn hides_alike(a: &Arc<Vec<[f32; 4]>>, b: &Arc<Vec<[f32; 4]>>) -> bool {
@@ -2330,24 +2350,30 @@ fn same_mesh_buffers(a: &crate::model::Layer, b: &crate::model::Layer) -> bool {
 }
 
 /// Finds the feature edges of a model's layers ahead, on a thread of its own (in the browser
-/// they are found when first drawn).
+/// they are found when first drawn). The thread holds a layer only while it is at it: a project
+/// that is closed meanwhile is let go of, and what is left of it is not looked for.
 pub fn precompute_edges(model: &Arc<Model>, pick: Option<Arc<std::sync::OnceLock<crate::scene::pick::PickIndex>>>) {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let model = model.clone();
         // the slots now, so a model that came in later is not overtaken by this one
-        let slots = edge_slots(&model);
+        let slots = edge_slots(model);
         slots.iter().for_each(|s| {
             s.ask(true);
         });
+        let layers: Vec<_> = model.layers.shared().map(Arc::downgrade).collect();
+        let pick = pick.map(|slot| (slot, model.clone()));
         std::thread::spawn(move || {
             crate::units::work_in_background();
-            if let Some(slot) = pick {
+            if let Some((slot, model)) = pick {
                 slot.get_or_init(|| crate::scene::pick::PickIndex::new(&model));
             }
-            for (slot, layer) in slots.iter().zip(&model.layers) {
-                slot.find(layer, true);
+            for (slot, layer) in slots.iter().zip(&layers) {
+                if let Some(layer) = layer.upgrade() {
+                    slot.find(&layer, true);
+                }
             }
+            // (closed while it was at the last of them)
+            release_edges();
         });
     }
     #[cfg(target_arch = "wasm32")]
@@ -2537,6 +2563,12 @@ mod tests {
         assert!(slots.iter().zip(&same).all(|(a, b)| Arc::ptr_eq(&a.1, &b.1)));
         let other = slots_for(&crate::model::Layers::from(vec![layer(1.0)]), &slots);
         assert!(!Arc::ptr_eq(&other[0].1, &slots[0].1), "another layer, however alike");
+        // while one of them is held somewhere the edges stay, and after that they go
+        let held = before.shared().next().unwrap().clone();
+        drop(before);
+        assert!(!all_gone(&slots));
+        drop(held);
+        assert!(all_gone(&slots));
     }
 
     #[test]

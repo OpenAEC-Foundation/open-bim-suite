@@ -114,6 +114,7 @@ impl App {
                     members: Vec::new(),
                     as_built: Vec::new(),
                     scale,
+                    standard: crate::hatching::by_kind(&self.library),
                     joints: true,
                     solid: None,
                     dots: false,

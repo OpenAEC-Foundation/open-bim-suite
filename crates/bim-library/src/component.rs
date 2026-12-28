@@ -24,7 +24,9 @@
 //!   corner at the origin. The drawings of at most 400 numbers are compiled in (1178 of 1307);
 //!   the larger ones stay in Ocondat, where the catalogue points at their DXF.
 //!
-//! Not yet: a view placing a component; hatches, texts and the larger drawings.
+//! A drawing of the suite places one as a group of lines (`suite_domain::document::component_piece`).
+//!
+//! Not yet: hatches, texts and the larger drawings.
 
 use crate::material::Names;
 use crate::{nlsfb, uuid, Lang};

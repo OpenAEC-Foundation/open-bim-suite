@@ -59,6 +59,8 @@ impl Studio {
         self.field_commands(&mut list);
         self.cloud_color_commands(&mut list);
         self.validator_commands(&mut list);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.plugin_commands(&mut list);
         list
     }
 
@@ -77,7 +79,7 @@ impl Studio {
         commands
     }
 
-    pub(super) fn command(&self, id: &str) -> Command<Msg> {
+    pub(crate) fn command(&self, id: &str) -> Command<Msg> {
         let mut kept = self.commands_kept.lock().unwrap_or_else(|e| e.into_inner());
         if kept.is_none() {
             // (made with the lock let go: the list asks for nothing of it)

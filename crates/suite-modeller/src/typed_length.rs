@@ -95,7 +95,7 @@ pub impl App {
             Array | ArrayRadial => return None,
             _ => {}
         }
-        matches!(t.kind, Move | Copy | Rotate).then_some(t.kind)
+        matches!(t.kind, Move | Copy | Rotate | Stretch).then_some(t.kind)
     }
 
     /// The point a typed distance is counted from: the last point of a tool, the base point of a

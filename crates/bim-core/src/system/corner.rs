@@ -417,7 +417,7 @@ pub(super) fn applied<'a>(model: &'a Model, me: &Framed<'a>, tile: TileKey) -> J
 
 /// The ends of the faces of system `s` of `element` at what it meets in `model`; `None` when it
 /// meets nothing.
-fn joined_ends(model: &Model, element: &Element, s: &SystemDef) -> Option<Ends> {
+pub(super) fn joined_ends(model: &Model, element: &Element, s: &SystemDef) -> Option<Ends> {
     let me = Framed::new(model, element.id, element.tile, s, element.tile)?;
     let joins = applied(model, &me, element.tile);
     if joins.is_empty() {

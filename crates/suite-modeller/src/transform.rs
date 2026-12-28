@@ -78,7 +78,7 @@ impl Map {
     /// points of an axis in one place).
     pub(crate) fn of(kind: TransformKind, points: &[DVec3]) -> Option<Map> {
         match (kind, points) {
-            (TransformKind::Move | TransformKind::Copy | TransformKind::Array, [from, to]) => Some(Map::Shift(*to - *from)),
+            (TransformKind::Move | TransformKind::Copy | TransformKind::Array | TransformKind::Stretch, [from, to]) => Some(Map::Shift(*to - *from)),
             (TransformKind::Rotate | TransformKind::ArrayRadial, [about, from, to]) => {
                 let (a, b) = ((*from - *about).truncate(), (*to - *about).truncate());
                 (a.length() > 1e-9 && b.length() > 1e-9).then(|| Map::Turn { about: about.truncate(), angle: b.y.atan2(b.x) - a.y.atan2(a.x) })
@@ -420,6 +420,9 @@ pub impl App {
             self.modeller.transform = None;
             return;
         }
+        if kind == TransformKind::Stretch {
+            return self.begin_stretch();
+        }
         let grid = self.modeller.model.grid;
         let elements: Vec<ElementId> = self
             .selected_modelled()
@@ -435,7 +438,7 @@ pub impl App {
         // the picked grid lines go along: moved, copied, turned or mirrored
         let grids = if drawn.is_none() && mark.is_none() && kind != TransformKind::Align { self.picked_modelled_grids() } else { Vec::new() };
         // the objects of opened files among the selection go the same way
-        let imported = if drawn.is_none() && mark.is_none() && !kind.arrays() && kind != TransformKind::Align { self.imported_picked() } else { Vec::new() };
+        let imported = if drawn.is_none() && mark.is_none() && !kind.arrays() && !matches!(kind, TransformKind::Align | TransformKind::Stretch) { self.imported_picked() } else { Vec::new() };
         // nothing selected: Align takes the element its second click is on, the others the one
         // their first click is on (which is their base point too)
         if self.modeller.tool.is_some() {
@@ -471,7 +474,7 @@ pub impl App {
         } else {
             Vec::new()
         };
-        self.modeller.transform = Some(Transform { kind, elements, grids, line: None, plane: None, points: Vec::new(), drawn, copy_component, copy_faces, mark, upright, along: None, imported, origin: None });
+        self.modeller.transform = Some(Transform { kind, elements, grids, line: None, plane: None, points: Vec::new(), drawn, copy_component, copy_faces, mark, upright, along: None, imported, origin: None, ends: Vec::new() });
     }
 
     /// The line or shape picked on the floor plan shown, to move, copy, turn or mirror: the plan
@@ -644,8 +647,12 @@ pub impl App {
             return;
         }
         let Some(t) = self.modeller.transform.as_ref() else { return };
+        // a stretch waits for its box
+        if t.kind == TransformKind::Stretch && t.ends.is_empty() {
+            return;
+        }
         // nothing selected: the first click picks the element it is on, and is the base point
-        if t.points.is_empty() && t.elements.is_empty() && t.grids.is_empty() && t.drawn.is_none() && t.copy_component.is_none() && t.mark.is_none() && t.imported.is_empty() {
+        if t.points.is_empty() && t.elements.is_empty() && t.grids.is_empty() && t.drawn.is_none() && t.copy_component.is_none() && t.mark.is_none() && t.imported.is_empty() && t.ends.is_empty() {
             let kind = t.kind;
             let Some(anchor) = self.anchor_at(p.truncate().to_array()) else {
                 // an object of an opened file under the cursor
@@ -692,6 +699,7 @@ pub impl App {
     /// where they say. A copy of elements stays on, with its base point, for the next copy.
     fn finish_transform(&mut self, done: Transform) {
         match map_of(&done, &done.points) {
+            Some(Map::Shift(by)) if done.kind == TransformKind::Stretch => self.finish_stretch(&done.ends, by),
             Some(map) if done.mark.is_some() => {
                 let Some((view, pick)) = done.mark else { return };
                 self.transform_mark(&view, pick, &map);
@@ -918,6 +926,7 @@ pub impl App {
             Some((first, second.into_iter().map(|mut o| { o.along -= d; o }).collect::<Vec<_>>()))
         };
         let (mut first, mut second) = (shape.clone(), shape.clone());
+        let mut bows = [e.bow; 2];
         match (&mut first, &mut second) {
             (Shape::Linear(a), Shape::Linear(b)) => {
                 let (_, part) = along(a.start, a.end)?;
@@ -926,8 +935,15 @@ pub impl App {
             }
             (Shape::Planar(a), Shape::Planar(b)) => {
                 let (PlanarForm::Wall { start, end, base, .. }, PlanarForm::Wall { start: from, .. }) = (&mut a.form, &mut b.form) else { return None };
-                let (d, part) = along(start.extend(*base), end.extend(*base))?;
-                let cut = *start + (*end - *start) * part;
+                let (mut d, part) = along(start.extend(*base), end.extend(*base))?;
+                let mut cut = *start + (*end - *start) * part;
+                // along an arc: over that place of the line between its ends, in two arcs
+                if let Some(arc) = e.arc() {
+                    let origin = grid.origin(e.tile).truncate();
+                    d = arc.over_chord(cut - origin)?;
+                    cut = arc.at(d).0 + origin;
+                    bows = [d, arc.length() - d].map(|long| Some(arc.bulge_of(long / arc.length())));
+                }
                 (a.openings, b.openings) = parted(&a.openings, d)?;
                 (*end, *from) = (cut, cut);
             }
@@ -959,6 +975,7 @@ pub impl App {
         made.name = self.modeller.model.free_name(base, number);
         made.source = None;
         made.reinforcement_areas.clear();
+        [kept.bow, made.bow] = bows;
         let result = match line_cut {
             Some(cut) => self.modeller.model.part_in_two(id, cut, cut, &made.name).and_then(|new| {
                 let Some(mut upper) = self.modeller.model.get(new).filter(|_| level.is_some()).cloned() else { return Ok(new) };

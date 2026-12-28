@@ -18,6 +18,12 @@ impl App {
                 if layer.name == "IfcPile" { *shown = false; }
             }
         }
+        // a view that says itself it shows less than all there is has no fixings
+        if crate::drawing::view_look::detail(self.document.view_presentation(path)).is_some_and(|d| d.level() < bim_library::detail::Detail::D500) {
+            for (shown, layer) in layers.iter_mut().zip(&model.layers) {
+                *shown &= !bim_library::detail::FIXINGS.contains(&crate::app::drawings::templates::class_of(&layer.name));
+            }
+        }
         // the elements hidden in the view, by the unit of a triangle's first vertex
         let mut units = self.document.view_hidden(path).map(|h| self.hidden_units(h)).unwrap_or_default();
         // a structural plan leaves out what carries nothing
@@ -181,7 +187,11 @@ impl App {
         }
         // the classes the view draws otherwise than by itself: as they stand, or as one line
         use crate::drawing::view_look::Drawn;
-        let said = |name: &str| Drawn::of(self.document.view_presentation(path), crate::app::drawings::templates::class_of(name));
+        // (what the view says itself stands over what its scale asks)
+        let said = |name: &str| {
+            let class = crate::app::drawings::templates::class_of(name);
+            Drawn::of(self.document.view_presentation(path), class).or_else(|| self.lined_by_scale(path, class).then_some(Drawn::Symbol))
+        };
         let as_built: Vec<bool> = model.layers.iter().map(|layer| said(&layer.name) == Some(Drawn::Geometry)).collect();
         let mut members = Vec::new();
         if let (Some(source), Some(index)) = (self.modeller.shown, self.explode_index.as_ref()) {
@@ -246,7 +256,9 @@ impl App {
             }
             CutKind::Plan { .. } => Default::default(),
         };
-        Some(CutJob { axes, members, as_built, model, layers, units, halftone, laid, index: self.explode_index.clone(), kind, scale, joints: !spans, solid, dots, one_piece, whole, looks, signs, bars })
+        // at LOD 200 a beam or an object is the box round it
+        let model = self.outlined(model, whole, looks.as_deref(), matches!(kind, CutKind::Plan { .. }));
+        Some(CutJob { axes, members, as_built, model, layers, units, halftone, laid, index: self.explode_index.clone(), kind, scale, standard: crate::hatching::by_kind(&self.library), joints: !spans, solid, dots, one_piece, whole, looks, signs, bars })
     }
 
     /// The drawings of views as the sheet layout takes them (`crate::sheet_layout`): the crop, or

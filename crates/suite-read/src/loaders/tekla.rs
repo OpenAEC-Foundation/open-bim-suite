@@ -154,7 +154,7 @@ fn saved_view(v: &ModelView, levels: &[(String, f32)]) -> Option<SavedView> {
     let (min, max) = (Vec3::new(lo.x, lo.y, z0), Vec3::new(hi.x, hi.y, z1));
     let clip = SectionBox::from_frame(origin, basis, min, max);
     let name = v.name.trim().to_string();
-    let mut out = SavedView { folder: Vec::new(), style: None, drawing: None, name, kind: ViewKind::ThreeD, camera: None, clip: None, plan: None, level: None };
+    let mut out = SavedView { folder: Vec::new(), shadows: None, style: None, drawing: None, name, kind: ViewKind::ThreeD, camera: None, clip: None, plan: None, level: None };
     // the middle of what it shows, in the world
     let middle = origin + basis[0] * (min.x + max.x) / 2.0 + basis[1] * (min.y + max.y) / 2.0 + basis[2] * (min.z + max.z) / 2.0;
     if toward.z > 0.999 && basis[2].z.abs() > 0.999 {

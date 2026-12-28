@@ -276,7 +276,7 @@ fn how_long_an_edit_of_many_walls_takes() {
             ("move one", Box::new(|app: &mut App| drop(app.transform_elements(&some[..1], &by, false)))),
             ("take it back", Box::new(|app: &mut App| drop(app.update(Message::Undo)))),
             ("do it again", Box::new(|app: &mut App| drop(app.update(Message::Redo)))),
-            ("add one", Box::new(|app: &mut App| drop(app.add_element("Wall", Some(level.clone()), wall(DVec2::new(-9.0, 0.0), DVec2::new(-9.0, 4.0)))))),
+            ("add one", Box::new(|app: &mut App| { let _ = app.add_element("Wall", Some(level.clone()), wall(DVec2::new(-9.0, 0.0), DVec2::new(-9.0, 4.0))); })),
             ("move a hundred", Box::new(|app: &mut App| drop(app.transform_elements(&some, &by, false)))),
             ("the explorer's rows", Box::new(|app: &mut App| drop(app.explorer_rows(openaec_ui::Language::English)))),
             ("the spaces asked for", Box::new(|app: &mut App| drop(app.spaces()))),
@@ -295,6 +295,55 @@ fn how_long_an_edit_of_many_walls_takes() {
         for ((what, _), mut times) in steps.into_iter().zip(times) {
             times.sort_by(f64::total_cmp);
             println!("{name}, {what}: {:.1} ms", times[2]);
+        }
+    }
+}
+
+/// What typing a value in the properties of one wall takes in a town of many: a character of it,
+/// the value taken with Enter, and the same taken back; of a height and of the spacing of bars.
+#[test]
+#[ignore = "a measurement; run it by name"]
+fn how_long_a_typed_value_takes_in_a_large_model() {
+    use suite_modeller::element_props::*;
+    suite_app::testing::measure();
+    for n in [18, 54] {
+        let mut app = town(n);
+        let wall = part(n * n / 2, 0);
+        let mut barred = app.modeller.model.get(wall).unwrap().clone();
+        barred.nets = Some(Default::default());
+        app.modeller.model.replace(barred).unwrap();
+        app.show_modelled();
+        app.keep_model_history();
+        app.select_modelled(wall);
+        let elements = app.modeller.model.len();
+        for (what, field, values) in [("a height", ElementField::Height, ["2.75", "3.25"]), ("a bar spacing", ElementField::BottomSpacing, ["0.125", "0.175"])] {
+            let mut times = [Vec::new(), Vec::new(), Vec::new(), Vec::new()];
+            let mut took = |which: usize, app: &mut App, message: Message| {
+                let start = std::time::Instant::now();
+                let _ = app.update(message);
+                app.keep_model_history();
+                times[which].push(start.elapsed().as_secs_f64() * 1000.0);
+            };
+            for round in 0..6 {
+                let value = values[round % 2];
+                for typed in 1..=value.len() {
+                    took(0, &mut app, Message::ElementTyping(field, value[..typed].into()));
+                }
+                let before = app.modeller.model.clone();
+                took(1, &mut app, Message::ElementFieldDone);
+                assert!(app.modeller.model != before, "{what} {value} is taken");
+                took(2, &mut app, Message::Undo);
+                assert!(app.modeller.model == before, "{what}: one step");
+                app.select_modelled(wall);
+                // as it was before a value waited: used at every character
+                took(3, &mut app, Message::ElementField(field, value.into()));
+                let _ = app.update(Message::ElementFieldDone);
+            }
+            let [typing, taken, back, at_once] = times.map(|mut t| {
+                t.sort_by(f64::total_cmp);
+                t[t.len() / 2]
+            });
+            println!("{elements} elements, {what}: a character {typing:.2} ms, taken with Enter {taken:.1} ms, taken back {back:.1} ms, used at once {at_once:.1} ms");
         }
     }
 }

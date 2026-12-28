@@ -70,12 +70,14 @@ pub impl App {
                 .collect::<Vec<_>>(),
         );
         let profile_edit = self.editing_mesh() || self.modeller.sketch.is_some() || self.modeller.grid_edit.is_some();
+        // of a file being read: the part that is in
+        let part = self.preview_shown();
         let scene = shader(Viewport3D {
-            model: self.model.as_ref(),
-            visible: &self.visible,
+            model: part.map(|p| &p.model).or(self.model.as_ref()),
+            visible: part.map_or(&self.visible, |p| &p.visible),
             camera: self.camera,
             settings,
-            explode: self.explode_index.as_ref(),
+            explode: self.explode_index.as_ref().filter(|_| part.is_none()),
             offsets: &self.units,
             looks: &self.unit_looks,
             drag_selects: self.drag_selects() || self.cloud_picking(),
@@ -102,7 +104,9 @@ pub impl App {
 
         let overlay: Option<Element<'_, Message>> = match (&self.model, &self.status) {
             (_, Status::Loading { file, since, progress }) => {
-                Some(center(loading_card(p, l, file, *since, progress, self.add_queue.len())).into())
+                let card = loading_card(p, l, file, *since, progress, self.add_queue.len());
+                // beside the part that shows already, not over it
+                Some(if part.is_some() { container(card).padding(16).align_right(Fill).align_bottom(Fill).into() } else { center(card).into() })
             }
             (None, _) => Some(center(self.welcome(p)).into()),
             _ => None,
@@ -245,7 +249,7 @@ pub impl App {
         } else if self.plane_picking {
             Some(l.text("Klik op een vlak om door te snijden · Esc: annuleren", "Click a face to cut there · Esc: cancel").to_string())
         } else if let Some(t) = &self.modeller.transform {
-            let hint = t.kind.hint(l, t.points.len());
+            let hint = self.stretch_hint(l).unwrap_or_else(|| t.kind.hint(l, t.points.len()));
             Some(match self.modeller.refusal {
                 Some(refusal) => format!("{}: {} · {}", t.kind.label(l), refusal_text(refusal, l), hint),
                 None if self.turns_in_3d() => {

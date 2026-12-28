@@ -1,6 +1,7 @@
 //! The shared IFCX schema of OpenAEC (github.com/OpenAEC-Foundation/ifcx-schema), which every
 //! IFCX file of the suite names in its `imports`: a fixed weekly release, that of the week
-//! before. A new release is taken over by changing [`RELEASE`] (and that of `bim-docs`).
+//! before. A new release is taken over by changing [`RELEASE`], and that of `bim-docs`,
+//! `bim-platform` and its page (`web/platform/src/schema.js`).
 
 use serde_json::{json, Map, Value};
 

@@ -71,6 +71,36 @@ impl PlanKind {
     }
 }
 
+/// The lines a filled region is hatched with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Hatch {
+    Diagonal,
+    /// Diagonal lines twice as far apart.
+    Wide,
+    Crossed,
+    Horizontal,
+    Vertical,
+}
+
+impl Hatch {
+    pub const ALL: [Hatch; 5] = [Hatch::Diagonal, Hatch::Wide, Hatch::Crossed, Hatch::Horizontal, Hatch::Vertical];
+
+    /// The ways its lines run (degrees, anticlockwise from x).
+    pub fn directions(self) -> &'static [f64] {
+        match self {
+            Hatch::Diagonal | Hatch::Wide => &[45.0],
+            Hatch::Crossed => &[45.0, 135.0],
+            Hatch::Horizontal => &[0.0],
+            Hatch::Vertical => &[90.0],
+        }
+    }
+
+    /// How far apart its lines lie, against the usual distance.
+    pub fn spacing(self) -> f64 {
+        if self == Hatch::Wide { 2.0 } else { 1.0 }
+    }
+}
+
 /// What the lines of a shape drawn on a view are together.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ShapeKind {
@@ -84,16 +114,27 @@ pub enum ShapeKind {
     Spline,
     /// A closed outline filled in: a region of the drawing shown as one thing.
     Region,
+    /// A region hatched with lines in place of filled in.
+    Hatched(Hatch),
     /// A closed outline that hides what the view draws within it.
     Mask,
+    /// Lines and shapes kept together by hand (see [`Document::line_groups`]): never one of the
+    /// view's shapes, what is in it stays what it is.
+    Group,
 }
 
 impl ShapeKind {
-    pub const ALL: [ShapeKind; 8] = [ShapeKind::Polyline, ShapeKind::Rectangle, ShapeKind::Circle, ShapeKind::Arc, ShapeKind::Ellipse, ShapeKind::Spline, ShapeKind::Region, ShapeKind::Mask];
+    /// The kinds a shape of a view can be.
+    pub const ALL: [ShapeKind; 13] = [ShapeKind::Polyline, ShapeKind::Rectangle, ShapeKind::Circle, ShapeKind::Arc, ShapeKind::Ellipse, ShapeKind::Spline, ShapeKind::Region, ShapeKind::Mask, ShapeKind::Hatched(Hatch::Diagonal), ShapeKind::Hatched(Hatch::Wide), ShapeKind::Hatched(Hatch::Crossed), ShapeKind::Hatched(Hatch::Horizontal), ShapeKind::Hatched(Hatch::Vertical)];
 
     /// Whether its outline is filled: in the drawing's ink, or to hide what lies under it.
     pub fn fills(self) -> bool {
-        matches!(self, ShapeKind::Region | ShapeKind::Mask)
+        self == ShapeKind::Mask || self.region()
+    }
+
+    /// Whether it is a region of the drawing: filled in or hatched.
+    pub fn region(self) -> bool {
+        matches!(self, ShapeKind::Region | ShapeKind::Hatched(_))
     }
 
     /// Its name in IFCX (`shapes` of a view).
@@ -106,7 +147,13 @@ impl ShapeKind {
             ShapeKind::Ellipse => "ellipse",
             ShapeKind::Spline => "spline",
             ShapeKind::Region => "region",
+            ShapeKind::Hatched(Hatch::Diagonal) => "hatch-diagonal",
+            ShapeKind::Hatched(Hatch::Wide) => "hatch-wide",
+            ShapeKind::Hatched(Hatch::Crossed) => "hatch-crossed",
+            ShapeKind::Hatched(Hatch::Horizontal) => "hatch-horizontal",
+            ShapeKind::Hatched(Hatch::Vertical) => "hatch-vertical",
             ShapeKind::Mask => "mask",
+            ShapeKind::Group => "group",
         }
     }
 
@@ -388,6 +435,12 @@ impl SectionView {
     /// Whether it stands upright on its line: no isometric view and no level section.
     pub fn is_upright(&self) -> bool {
         !self.is_isometric() && self.level().is_none()
+    }
+
+    /// Whether it cuts the rooms upright: they are labelled in it as on a floor plan, a label's
+    /// room being the one at its point of the drawing.
+    pub fn cuts_rooms(&self) -> bool {
+        self.kind == SectionKind::Section && self.level().is_none()
     }
 
     /// The plane it is cut along, and how far it looks beyond that.

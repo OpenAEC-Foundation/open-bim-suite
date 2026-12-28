@@ -71,6 +71,11 @@ pub impl App {
                 // a column or a pile stands upright: in plan its ends are its centre
                 Shape::Linear(l) if (l.end - l.start).truncate().length() < 1e-9 => centres.extend([l.start, l.end]),
                 Shape::Linear(l) => line(l.start, l.end),
+                // (along an arc: its ends, and the middle of the arc)
+                Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, end, base, .. }, .. }) if e.arc().is_some() => {
+                    corners.extend([start.extend(base), end.extend(base)]);
+                    middles.extend(e.arc().map(|arc| (arc.at(arc.length() / 2.0).0 + grid.origin(e.tile).truncate()).extend(base)));
+                }
                 Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, end, base, .. }, .. }) => line(start.extend(base), end.extend(base)),
                 // a stair: the ends of its line, or the corners of its outline
                 Shape::Planar(PlanarDef { form: PlanarForm::Stair { base, mut shape, .. }, .. }) => corners.extend(shape.points_mut().map(|p| p.extend(base))),
@@ -159,6 +164,11 @@ pub impl App {
             let mut lines: Vec<(DVec3, DVec3)> = Vec::new();
             match e.shape_in_project(&grid) {
                 Shape::Linear(l) => lines.push((l.start, l.end)),
+                Shape::Planar(PlanarDef { form: PlanarForm::Wall { base, height, .. }, .. }) if e.arc().is_some() => {
+                    let origin = grid.origin(e.tile).truncate();
+                    let points = e.arc().map_or(Vec::new(), |arc| arc.points(0.0));
+                    lines.extend(points.windows(2).flat_map(|pair| [base, base + height].map(|z| ((pair[0] + origin).extend(z), (pair[1] + origin).extend(z)))));
+                }
                 Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, end, base, height }, .. }) => lines.extend([(start.extend(base), end.extend(base)), (start.extend(base + height), end.extend(base + height))]),
                 Shape::System(s) if !s.lies() => lines.extend([(s.start.extend(s.base), s.end.extend(s.base)), (s.start.extend(s.base + s.height), s.end.extend(s.base + s.height))]),
                 Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, top, .. }, .. }) => {
@@ -192,6 +202,12 @@ pub impl App {
         let mut edges = Vec::new();
         for e in self.modeller.model.iter().filter(|e| e.id != except) {
             match e.shape_in_project(&grid) {
+                Shape::Planar(p @ PlanarDef { form: PlanarForm::Wall { base, .. }, .. }) if e.arc().is_some() => {
+                    let origin = grid.origin(e.tile).truncate();
+                    let half = p.total_thickness() / 2.0;
+                    let sides = e.arc().map_or(Vec::new(), |arc| [0.0, half, -half].map(|left| arc.points(left)).to_vec());
+                    edges.extend(sides.iter().flat_map(|side| side.windows(2)).map(|pair| (pair[0] + origin, pair[1] + origin, base)));
+                }
                 Shape::Planar(p @ PlanarDef { form: PlanarForm::Wall { start, end, base, .. }, .. }) => band(start, end, p.total_thickness() / 2.0, base),
                 Shape::System(s) if !s.lies() => band(s.start, s.end, s.member.max_element() / 2.0, s.base),
                 Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, top, .. }, .. }) => {

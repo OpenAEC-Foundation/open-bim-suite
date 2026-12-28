@@ -182,6 +182,10 @@ fn an_element_says_what_its_type_says_for_a_delivery_and_the_file_has_it_in_ifcs
     let _ = app.update(Message::BuildUp(BuildUpMessage::Pick(id.into())));
     let _ = app.update(Message::BuildUp(BuildUpMessage::FireRating("60".into())));
     assert_eq!(said(&app, "FireRating").as_deref(), Some("60"));
+    // whether it bears once its type says so, and the mark of its type as the reference
+    assert_eq!((said(&app, "LoadBearing"), said(&app, "Reference")), (None, None));
+    app.library.buildups.iter_mut().find(|b| b.id == id).unwrap().delivery.load_bearing = Some(false);
+    app.library.set_mark(&bim_library::link::LinkKind::BuildUp.path(id), " W-01 ").unwrap();
     // the strength classes of its layers, each once
     let layer = app.library.buildup(id).unwrap().layers[0].material.clone();
     app.library.materials.iter_mut().find(|m| m.key == layer).unwrap().grade = Some("C20/25".into());
@@ -190,7 +194,8 @@ fn an_element_says_what_its_type_says_for_a_delivery_and_the_file_has_it_in_ifcs
     let mut out = Vec::new();
     crate::export::ifc::write(&shown(&app), &app.document, "delivery.ifc", &mut out).unwrap();
     let step = String::from_utf8(out).unwrap();
-    for line in ["'IsExternal',$,IFCBOOLEAN(.T.),$", "'FireRating',$,IFCLABEL('60'),$", "'Pset_WallCommon'", "'Pset_MaterialConcrete'"] {
+    assert_eq!((said(&app, "LoadBearing").as_deref(), said(&app, "Reference").as_deref()), (Some("false"), Some("W-01")));
+    for line in ["'LoadBearing',$,IFCBOOLEAN(.F.),$", "'Reference',$,IFCIDENTIFIER('W-01'),$", "'IsExternal',$,IFCBOOLEAN(.T.),$", "'FireRating',$,IFCLABEL('60'),$", "'Pset_WallCommon'", "'Pset_MaterialConcrete'"] {
         assert!(step.contains(line), "{line}");
     }
     assert_eq!(step.matches("'IsExternal'").count(), 1, "not twice");
@@ -232,6 +237,38 @@ fn an_element_says_the_property_sets_of_its_type_and_an_ifc_file_has_them_on_the
         assert!(!step.lines().any(|line| line.contains("=IFCRELDEFINESBYPROPERTIES(") && line.ends_with(&format!(",{entity});"))), "{entity} is of no element");
     }
     assert!(step.contains("'Reusable',$,IFCBOOLEAN(.T.),$") && step.contains("'Number',$,IFCLABEL('W-12'),$") && !step.contains("'Office.Number'"));
+}
+
+#[test]
+fn an_ifc_file_has_the_mark_of_a_type_as_its_tag() {
+    use bim_library::link::LinkKind;
+    use suite_library::sets::{Field, SetsMessage};
+    let mut app = project();
+    let post = app.library.linear_types_of(LinearRole::Column).next().expect("a column type").id.clone();
+    let _ = app.add_element("Wall", None, wall(&app, 0.0, "wall.cavity-pir-360")).unwrap();
+    let _ = app.add_element("Wall", None, wall(&app, 6.0, "wall.metal-stud-75")).unwrap();
+    let _ = app.add_element("Column", None, column(&app, 12.0, &post)).unwrap();
+    let types = |app: &App| -> Vec<String> {
+        let shown = app.modeller.shown.and_then(|at| app.models.iter().find(|e| e.model.id == at)).expect("the model shows").model.clone();
+        let mut out = Vec::new();
+        crate::export::ifc::write(&shown, &app.document, "marks.ifc", &mut out).unwrap();
+        String::from_utf8(out).unwrap().lines().filter(|line| line.contains("=IFCWALLTYPE(") || line.contains("=IFCCOLUMNTYPE(")).map(str::to_string).collect()
+    };
+    let before = types(&app);
+    assert_eq!(before.len(), 3, "{before:?}");
+    for (item, mark) in [(LinkKind::BuildUp.path("wall.cavity-pir-360"), " W-01 "), (LinkKind::Linear.path(&post), "K-02")] {
+        let _ = app.update(Message::Sets(SetsMessage::Typed(item, Field::Mark, mark.into())));
+    }
+    // after its name: no description, no occurrence, no property sets, no shape, then the tag;
+    // the type without a mark has none, and each keeps the GlobalId it had
+    let after = types(&app);
+    let tagged = |class: &str, mark: &str| after.iter().filter(|line| line.contains(class) && line.contains(&format!("',$,$,$,$,'{mark}',$,"))).count();
+    assert_eq!((tagged("=IFCWALLTYPE(", "W-01"), tagged("=IFCCOLUMNTYPE(", "K-02")), (1, 1), "{after:?}");
+    // (the number of a line says nothing: what is written before it moves it)
+    let said = |line: &String| line.split_once('=').map(|(_, said)| said.to_string());
+    assert_eq!(after.iter().filter(|line| before.iter().any(|b| said(b) == said(line))).count(), 1, "{after:?}");
+    let guid = |line: &String| line.split('\'').nth(1).map(str::to_string);
+    assert_eq!(after.iter().map(guid).collect::<Vec<_>>(), before.iter().map(guid).collect::<Vec<_>>());
 }
 
 #[test]

@@ -70,7 +70,7 @@ fn view(view: &vwx_read::model::View) -> SavedView {
         plan: None,
         level: None,
         folder: Vec::new(),
-        style: None,
+        shadows: None, style: None,
         drawing: None,
     }
 }
@@ -113,7 +113,7 @@ fn sheet(sheet: &vwx_read::model::Sheet, views: &mut Vec<SavedView>) -> Sheet {
                 plan: None,
                 level: None,
                 folder: vec![sheet.number.clone()],
-                style: None,
+                shadows: None, style: None,
                 drawing: None,
             });
             placed(v, Some(views.len() - 1))
@@ -146,6 +146,7 @@ fn placed(v: &vwx_read::model::Viewport, view: Option<usize>) -> SheetViewport {
         written: None,
         face: crate::typeface::Face::default(),
         split: None,
+        outline: None,
     }
 }
 

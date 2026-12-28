@@ -30,6 +30,7 @@ fn side(kind: ConnectionKind) -> bool {
             | ConnectionKind::EndPlate(_)
             | ConnectionKind::FinPlate(_)
             | ConnectionKind::Gusset(_)
+            | ConnectionKind::Steps
             | ConnectionKind::Joint(_)
             | ConnectionKind::Tee(_)
     )
@@ -53,7 +54,7 @@ impl Model {
         let main = self.member(c.primary)?;
         let first = Member::of(&main)?;
         let base = self.kind_of(c.primary).ok_or(Refusal::NotLinear)?;
-        if base.is_service() != c.kind.is_fitting() {
+        if c.kind != ConnectionKind::Steps && base.is_service() != c.kind.is_fitting() {
             return Err(Refusal::NotLinear);
         }
         let mut service = self.elements[&c.primary].service;
@@ -91,7 +92,8 @@ impl Model {
                 }
                 continue;
             }
-            let one = join::cuts(kind, &[first.clone(), Member::of(&branch)?])?;
+            let second = Member::of(&branch)?;
+            let one = if c.kind == ConnectionKind::Steps { crate::steps::make(&c.steps, &first, &second)? } else { join::cuts(kind, &[first.clone(), second])? };
             let index = |k| if k == 0 { 0 } else { i };
             result
                 .trims
@@ -511,7 +513,7 @@ impl Model {
                 && (!c.others.is_empty()
                     || matches!(
                         c.kind,
-                        ConnectionKind::Transition(_) | ConnectionKind::Splice(_)
+                        ConnectionKind::Transition(_) | ConnectionKind::Coupling(_) | ConnectionKind::Splice(_)
                     ))
             {
                 let axis = (ends(&main)[1 - spine_end] - p).normalize_or_zero();
@@ -603,7 +605,12 @@ impl Model {
             }
         }
         for &id in &affected {
-            let parts = next.evaluate(id)?;
+            let parts = match next.evaluate(id) {
+                // a coupling holds runs of one size: of another it makes way for a transition when
+                // the joins are kept up, so it does not hold the size back
+                Err(Refusal::NotInLine) if matches!(&next.elements[&id].shape, Shape::Connection(c) if matches!(c.kind, ConnectionKind::Coupling(_))) => continue,
+                parts => parts?,
+            };
             if parts.is_empty() && next.kind_of(id).is_some() {
                 return Err(Refusal::TooShortForFitting);
             }

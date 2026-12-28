@@ -2,7 +2,7 @@
 use suite_library::profiles::*;
 use crate::app::ext::*;
 use suite_library::{LibrariesMessage, Shelf, Source};
-use crate::app::{App};
+use crate::app::{App, Message};
 use bim_library::profile::{steel_profiles};
 use bim_library::{Lang, LinearRole, ProfileShape, Series, SteelProfile};
 use openaec_ui::Language;
@@ -226,4 +226,23 @@ fn a_linear_type_says_what_a_delivery_asks_in_its_editor() {
     let _ = app.profile_update(ProfileMessage::External(None));
     let _ = app.profile_update(ProfileMessage::FireRating("".into()));
     assert!(of(&app).delivery.is_empty());
+}
+
+#[test]
+fn what_a_member_does_names_its_type_and_is_one_step() {
+    use bim_library::MemberKind;
+    let mut app = App::default();
+    let _ = app.update(Message::Profile(ProfileMessage::Open(LinearRole::Member)));
+    let _ = app.update(Message::Profile(ProfileMessage::Add));
+    let id = app.profile_view.picked.clone().expect("the new member is picked");
+    let before = app.library.linear_name(&id, Lang::En).unwrap();
+    let _ = app.update(Message::Profile(ProfileMessage::MemberKind(Some(MemberKind::Rafter))));
+    assert!(app.library.linear_name(&id, Lang::En).unwrap().starts_with("Rafter "));
+    assert_eq!(app.library.linear_type(&id).unwrap().ifc().2, "RAFTER");
+    {
+        let mut pane = crate::app::test_ui_of(iced::Size::new(340.0, 2000.0), suite_library::profiles::ProfilesExt::profile_pane(&app, app.theme.palette(), Language::English));
+        assert!(pane.find("Kind of member").is_ok());
+    }
+    let _ = app.update(Message::Undo);
+    assert_eq!((app.library.linear_type(&id).unwrap().member, app.library.linear_name(&id, Lang::En).unwrap()), (None, before));
 }

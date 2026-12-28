@@ -517,6 +517,7 @@ fn an_object_type_has_connectors_of_its_own_and_its_elements_follow_them() {
     // one of its own takes the place of that one, on the side and of the service picked
     let send = |app: &mut App, message: ObjectMessage| drop(app.update(Message::Object(message)));
     send(&mut app, ObjectMessage::Pick("object.luminaire".into()));
+    send(&mut app, ObjectMessage::RemoveConnector(0));
     send(&mut app, ObjectMessage::AddConnector);
     at_only(connectors(&app, first), DVec3::new(2.0, 3.3, 2.56));
     send(&mut app, ObjectMessage::ConnectorSide(0, Side::Left));
@@ -552,7 +553,7 @@ fn a_heat_pump_a_floor_drain_and_a_switch_are_placed_as_what_they_are_and_take_t
     use suite_modeller::placement::PlaceMessage;
     let mut app = modelling();
     app.set_model_tool(Some((ModelTool::Appliance, "Appliance")));
-    for (k, (role, class, kind, z)) in [(PointRole::HeatPump, "IfcEnergyConversionDevice", "object.heat-source", 0.0), (PointRole::FloorDrain, "IfcWasteTerminal", "object.floor-gully", -0.1), (PointRole::Switch, "IfcSwitchingDevice", "object.socket", 1.05)].into_iter().enumerate() {
+    for (k, (role, class, kind, z)) in [(PointRole::HeatPump, "IfcEnergyConversionDevice", "object.heat-source", 0.0), (PointRole::FloorDrain, "IfcWasteTerminal", "object.floor-gully", -0.1), (PointRole::Switch, "IfcSwitchingDevice", "object.switch", 1.05)].into_iter().enumerate() {
         app.place_message(PlaceMessage::Appliance(role));
         let offered: Vec<String> = app.type_choices(Language::English).unwrap().options.into_iter().filter_map(|c| c.id).collect();
         assert!(offered.iter().any(|id| id == kind), "{role:?}: {offered:?}");
@@ -696,6 +697,14 @@ fn a_duct_takes_the_smallest_size_of_its_type_for_the_speed_typed() {
         assert!(speed <= limit && (area / smallest(limit) - 1.0).abs() < 0.03, "{typed}: {area} {speed} {}", smallest(limit));
         assert_eq!(app.modeller.model.get(duct).unwrap().service_type.as_deref(), Some(ty.as_str()));
     }
+    // where a friction is typed it counts too: a larger duct than the speed alone asks for
+    let _ = app.update(Message::ElementField(ElementField::SpeedLimit, "4".into()));
+    let _ = app.update(Message::ElementField(ElementField::FrictionLimit, "0.2".into()));
+    let _ = app.update(Message::SizeRuns);
+    let lost = app.friction_in(app.modeller.model.get(duct).unwrap()).unwrap();
+    assert!(lost <= 0.2 && state(&app).1 < 2.5, "{lost} {:?}", state(&app));
+    let _ = app.update(Message::ElementField(ElementField::FrictionLimit, String::new()));
+    let _ = app.update(Message::Undo);
     // each time one step
     let _ = app.update(Message::Undo);
     assert!(state(&app).1 > 2.5);

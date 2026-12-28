@@ -31,9 +31,9 @@ impl Studio {
             self.save_prefs();
         }
         // how the 3D view draws its grids and levels is kept between sessions
-        let kept = (self.app.grid_heads_hidden, self.app.grid_dims, self.app.levels_3d, self.app.ambient, self.app.front_cut);
-        if kept != (self.prefs.grid_heads_hidden, self.prefs.grid_dims, self.prefs.levels_3d, self.prefs.ambient, self.prefs.front_cut) {
-            (self.prefs.grid_heads_hidden, self.prefs.grid_dims, self.prefs.levels_3d, self.prefs.ambient, self.prefs.front_cut) = kept;
+        let kept = (self.app.grid_heads_hidden, self.app.grid_dims, self.app.levels_3d, self.app.ambient, self.app.front_cut, self.app.zero_cube_new);
+        if kept != (self.prefs.grid_heads_hidden, self.prefs.grid_dims, self.prefs.levels_3d, self.prefs.ambient, self.prefs.front_cut, self.prefs.zero_cube) {
+            (self.prefs.grid_heads_hidden, self.prefs.grid_dims, self.prefs.levels_3d, self.prefs.ambient, self.prefs.front_cut, self.prefs.zero_cube) = kept;
             self.save_prefs();
         }
         if self.app.sun != self.prefs.sun {
@@ -71,7 +71,7 @@ impl Studio {
         }
         // joins made automatically are named in the interface language
         self.app.modeller.join_word = self.l().text("Verbinding", "Connection");
-        self.app.modeller.fitting_words = [self.l().text("Bocht", "Bend"), self.l().text("T-stuk", "Tee"), self.l().text("Verloop", "Transition"), self.l().text("Eindkap", "Cap")];
+        self.app.modeller.fitting_words = [self.l().text("Bocht", "Bend"), self.l().text("T-stuk", "Tee"), self.l().text("Verloop", "Transition"), self.l().text("Eindkap", "Cap"), self.l().text("Koppeling", "Coupling")];
         self.app.modeller.cross_word = self.l().text("Kruisstuk", "Cross");
         self.app.modeller.space_word = self.l().text("Ruimte", "Space");
         self.app.modeller.top_word = self.l().text("b.k.", "top");

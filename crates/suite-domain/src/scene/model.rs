@@ -442,10 +442,24 @@ impl ProjectData {
     }
 }
 
+/// How much of the geometry of a file is in the model, for a file that can be too heavy to show
+/// in full.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Coverage {
+    /// How many of the models in the file show, and how many there are.
+    pub shown: usize,
+    pub models: usize,
+    /// How many elements have fewer triangles than in the file: openings and small details of
+    /// them may be missing, and what is measured or checked on their shape is about right.
+    pub simplified: usize,
+}
+
 /// Project data besides geometry (Revit): project information, levels, phases, grids, rooms,
 /// sheets.
 #[derive(Debug, Clone, Default)]
 pub struct ProjectData {
+    /// How much of the geometry of a file too heavy to show in full is in the model.
+    pub coverage: Option<Coverage>,
     /// The text of the IFCX file it was read from, to save into (see `export::ifcx_keep`).
     pub source_text: Option<std::sync::Arc<crate::export::ifcx_keep::Packed>>,
     /// IFCX node paths of editable elements, keyed by their numeric kernel IDs.
@@ -514,6 +528,9 @@ pub struct ProjectData {
     pub drawn_pairs: std::collections::HashMap<u64, String>,
     /// What an IFC file says of its elements besides their shape, by their ids in that file.
     pub facts: Option<std::sync::Arc<crate::loaders::ifc_facts::IfcFacts>>,
+    /// In a scene of several files: those of each that is an IFC or an IFCX file, by the number of the file
+    /// ([`ElementKey::model`]). Empty in the model of one file.
+    pub facts_of: Vec<Option<std::sync::Arc<crate::loaders::ifc_facts::IfcFacts>>>,
     /// Project information: (key, value). Built-in keys: `number`, `name`, `client`, `status`;
     /// other keys are the captions of the project's own parameters.
     pub info: Vec<(String, String)>,
@@ -875,6 +892,9 @@ pub struct Sheet {
     /// The colour of each line of its title block that has one of its own: as many as `lines`,
     /// or none.
     pub line_colors: Vec<Option<[u8; 3]>>,
+    /// How wide each of those lines is on the paper (metres) that has a width of its own: as many
+    /// as `lines`, or none.
+    pub line_widths: Vec<Option<f32>>,
 }
 
 /// A label on a point of the model (see [`ProjectData::dots`]).
@@ -899,8 +919,17 @@ pub struct SheetImage {
 
 impl Sheet {
     pub fn new(number: String, name: String, paper: Option<SheetRect>, viewports: Vec<SheetViewport>) -> Self {
-        let title = [number.as_str(), name.as_str()].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" ");
-        Self { number, name, title, paper, viewports, lines: Vec::new(), texts: Vec::new(), tables: Vec::new(), images: Vec::new(), fills: Vec::new(), line_colors: Vec::new() }
+        let title = Self::title_of(&number, &name);
+        Self { number, name, title, paper, viewports, lines: Vec::new(), texts: Vec::new(), tables: Vec::new(), images: Vec::new(), fills: Vec::new(), line_colors: Vec::new(), line_widths: Vec::new() }
+    }
+
+    /// How wide line `k` of its title block is on the paper (metres), when it has a width of its own.
+    pub fn line_width(&self, k: usize) -> Option<f32> {
+        if self.line_widths.len() == self.lines.len() { self.line_widths[k] } else { None }
+    }
+
+    fn title_of(number: &str, name: &str) -> String {
+        [number, name].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" ")
     }
 
     /// What the sheet covers: the paper, every viewport and every schedule, and what its title
@@ -1082,6 +1111,8 @@ pub struct SheetViewport {
     pub face: crate::typeface::Face,
     /// Its crop split in pieces, when the view's is: parts left out and the pieces moved together.
     pub split: Option<CropSplit>,
+    /// The outline it shows its view within (sheet metres), when that is no box.
+    pub outline: Option<Vec<[f32; 2]>>,
 }
 
 /// A crop split in pieces along one of the drawing's axes (0: across, 1: up): per piece the part
@@ -1226,6 +1257,9 @@ pub struct SavedView {
     pub folder: Vec<String>,
     /// How it draws the model, where its file says (a 3D view's visual style).
     pub style: Option<ViewStyle>,
+    /// Whether the sun throws shadows in it, where its file says (a 3D view).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shadows: Option<bool>,
     /// Its drawing in the project document, where the file's drawings are read: a floor plan,
     /// section, elevation or detail then opens as that drawing, as its sheets show it.
     pub drawing: Option<String>,
@@ -1316,6 +1350,9 @@ impl Model {
         let mut props = HashMap::new();
         let mut views = Vec::new();
         let mut project = ProjectData::default();
+        let phased: Vec<_> = models.iter().map(|m| (m.file_name(), &m.project.phases[..], !m.project.phasing.views.is_empty())).collect();
+        let (phases, places) = crate::phasing::merged(&phased);
+        project.phases = phases;
         let mut origins = Vec::new();
         let mut parts = Vec::new();
         let mut next_id = 1u64;
@@ -1376,6 +1413,7 @@ impl Model {
                     ALIGN_LIMIT / 1000.0
                 )));
             }
+            project.facts_of.push(model.project.facts.clone().filter(|_| matches!(model.format.as_str(), "IFC" | "IFCX")));
             // the reinforcing bars and what a plan draws by a symbol: with the layers they are of
             let first_layer = layers.len();
             project.bars.extend(model.project.bars.iter().map(|&(l, first, count)| (first_layer + l, first, count)));
@@ -1439,11 +1477,28 @@ impl Model {
                 }
             }
             parts.extend(model.structural.iter().map(|part| part.renumbered(first_origin + part.model, |id| remap[&id])));
-            let first_view = views.len();
+            let (first_view, first_draft) = (views.len(), project.drafts.len());
             project.sheets.extend(model.project.sheets.iter().cloned().map(|mut sheet| {
-                sheet.viewports.iter_mut().for_each(|v| v.view = v.view.map(|i| i + first_view));
-                Sheet::new(format!("{source} / {}", sheet.number), sheet.name, sheet.paper, sheet.viewports)
+                for v in &mut sheet.viewports {
+                    v.view = v.view.map(|i| i + first_view);
+                    v.draft = v.draft.map(|i| i + first_draft);
+                }
+                sheet.number = format!("{source} / {}", sheet.number);
+                sheet.title = Sheet::title_of(&sheet.number, &sheet.name);
+                sheet
             }));
+            // the phases its elements have in its views, and what else its views say of them
+            if let Some(places) = &places[m] {
+                project.phasing.join(&model.project.phasing, places, |id| remap.get(&id).copied());
+            }
+            if m > 0 {
+                let own = &model.project;
+                project.switched_off.extend(own.switched_off.iter().map(|(view, off)| (view.clone(), off.iter().filter_map(|id| remap.get(id).copied()).collect())));
+                project.looks.extend(own.looks.iter().map(|(view, looks)| (view.clone(), Arc::new(looks.iter().filter_map(|(id, look)| Some((*remap.get(id)?, look.clone()))).collect()))));
+                project.joins.extend(own.joins.iter().filter_map(|(a, b)| Some((*remap.get(a)?, *remap.get(b)?))).map(|(a, b)| (a.min(b), a.max(b))));
+            } else {
+                (project.switched_off, project.looks, project.joins) = (model.project.switched_off.clone(), model.project.looks.clone(), model.project.joins.clone());
+            }
             let t = moved.map_or(glam::Vec3::ZERO, |t| t.as_vec3());
             views.extend(model.views.iter().cloned().map(|mut view| {
                 view.name = format!("{source} / {}", view.name);
@@ -1463,7 +1518,6 @@ impl Model {
             }));
             project.info.extend(model.project.info.iter().map(|(key, value)| (format!("{source} / {key}"), value.clone())));
             project.levels.extend(model.project.levels.iter().map(|(name, z)| (name.clone(), z + t.z)));
-            project.phases.extend(model.project.phases.iter().cloned());
             project.grids.extend(model.project.grids.iter().cloned().map(|mut g| {
                 if let Some(((sin, cos), pivot)) = turn {
                     turn_about(&mut g.a, &mut [], sin, cos, pivot);
@@ -1505,21 +1559,23 @@ impl Model {
             project.switched_off = first.switched_off.clone();
             project.looks = first.looks.clone();
             project.drawn = first.drawn.clone();
+            project.drawn_pairs = first.drawn_pairs.clone();
             project.joins = first.joins.clone();
             project.earth = first.earth.clone();
             views = models[0].views.clone();
-        } else if let Some((first, others)) = models.split_first().filter(|(_, others)| others.iter().all(|m| m.project.phasing.views.is_empty() && m.project.schedules.is_none())) {
+        } else if let Some((first, others)) = models.split_first() {
             // What only the first says of its elements, which keep their ids, and of its drawings
             // stays said beside models that say nothing of the kind.
             if !others.is_empty() {
                 let first = &first.project;
-                project.schedules = first.schedules.clone();
-                if !first.phasing.views.is_empty() {
-                    project.phasing = first.phasing.clone();
+                if others.iter().all(|m| m.project.schedules.is_none()) {
+                    project.schedules = first.schedules.clone();
                 }
-                project.switched_off = first.switched_off.clone();
-                project.looks = first.looks.clone();
-                project.joins = first.joins.clone();
+                // (the parts of a drawing go by the numbers of their own file)
+                if others.iter().all(|m| m.project.drafts.is_empty()) {
+                    project.drawn = first.drawn.clone();
+                    project.drawn_pairs = first.drawn_pairs.clone();
+                }
                 project.earth = first.earth.clone();
                 if others.iter().all(|m| m.views.is_empty()) {
                     project.view_orders = first.view_orders.clone();

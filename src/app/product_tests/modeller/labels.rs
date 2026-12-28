@@ -92,6 +92,74 @@ fn a_label_says_the_top_of_steel_of_a_beam() {
     assert!(said(&app, &plan).iter().any(|(t, _)| t == "b.k.st. +3.100"), "{:?}", said(&app, &plan));
 }
 
+/// A structural plan with a steel beam (HEA 200, S355), a timber one and a pile, and the two beams.
+fn framed_plan() -> (App, String, [ElementId; 2]) {
+    let mut app = super::modeller_lib::modelling();
+    app.modeller.in_modeller = true;
+    let level = app.document.levels()[0].path.clone();
+    let linear = |start: DVec3, end: DVec3, profile: bim_core::ProfileDef| bim_core::Shape::Linear(bim_core::LinearDef { start, end, profile, roll: 0.0, role: Default::default() });
+    let steel = app.add_element("Beam", Some(level.clone()), linear(DVec3::new(0.0, 0.0, 3.0), DVec3::new(6.0, 0.0, 3.0), bim_core::ProfileDef::steel("HEA 200").unwrap())).unwrap();
+    let timber = app.add_element("Joist", Some(level.clone()), linear(DVec3::new(0.0, 4.0, 3.0), DVec3::new(6.0, 4.0, 3.0), bim_core::ProfileDef::Rectangle { width: 0.1, height: 0.25 })).unwrap();
+    app.add_element("Pile", Some(level.clone()), linear(DVec3::new(3.0, 8.0, -18.0), DVec3::new(3.0, 8.0, -1.0), bim_core::ProfileDef::Circle { diameter: 0.3 })).unwrap();
+    let mut e = app.modeller.model.get(steel).unwrap().clone();
+    e.grade = Some("S355".into());
+    app.modeller.model.replace(e).unwrap();
+    app.show_modelled();
+    let plan = app.document.add_plan_of(&level, crate::document::PlanKind::Structural, "structure").unwrap();
+    app.tag_plans();
+    app.keep_model_history();
+    (app, plan, [steel, timber])
+}
+
+/// What plan `plan` says with `part` in it.
+fn saying(app: &App, plan: &str, part: &str) -> Vec<String> {
+    said(app, plan).into_iter().map(|(t, _)| t).filter(|t| t.contains(part)).collect()
+}
+
+#[test]
+fn a_member_with_a_label_is_not_named_by_the_plan_as_well() {
+    let (mut app, plan, [steel, timber]) = framed_plan();
+    let own = saying(&app, &plan, "HEA 200");
+    assert!(own.len() == 1 && saying(&app, &plan, "100×250").len() == 1, "{:?}", said(&app, &plan));
+    // labelled by hand: said once, with the top of its steel; the other beam as it was
+    assert!(app.label_element(&plan, steel, "Profile"));
+    assert_eq!(saying(&app, &plan, "HEA 200"), ["HEA 200 S355 +3.095"]);
+    assert_eq!(saying(&app, &plan, "100×250").len(), 1);
+    // the label taken off: the plan names it again
+    let _ = app.update(Message::ChangeLabel(plan.as_str().into(), 0, crate::app::LabelChange::Remove));
+    assert_eq!(saying(&app, &plan, "HEA 200"), own);
+    // a label with nothing to say of its member leaves that to the plan
+    app.document.set_label_type(LabelType { name: "Top".into(), fields: vec![LabelField::TopOfSteel], ..height_type() });
+    assert!(app.label_element(&plan, timber, "Top"));
+    assert_eq!(saying(&app, &plan, "100×250").len(), 1, "{:?}", said(&app, &plan));
+}
+
+#[test]
+fn a_drawing_set_on_a_structural_plan_says_every_beam_once_and_leaves_the_piles_their_numbers() {
+    use crate::document::AnnotateMode;
+    use crate::drawing::view_look::{ClassPart, Field};
+    let (mut app, plan, _) = framed_plan();
+    // the pile as it is, so that its number is a text among those of the members
+    let _ = app.update(Message::ViewLook(plan.as_str().into(), Field::Class("IfcPile".into(), ClassPart::Drawn), "geometry".into()));
+    let numbers = |app: &App| said(app, &plan).iter().filter(|(t, _)| t == "1").count();
+    assert_eq!(numbers(&app), 1, "{:?}", said(&app, &plan));
+    assert!(app.follow_drawing_set(&plan, Some("structural-plan-100"), AnnotateMode::Auto));
+    let once = |app: &App| {
+        let steel = saying(app, &plan, "HEA 200");
+        assert!(steel.len() == 1 && steel[0].ends_with("HEA 200 S355 +3.095"), "{steel:?}");
+        assert_eq!(saying(app, &plan, "100×250").len(), 1, "{:?}", said(app, &plan));
+        assert_eq!(numbers(app), 1, "{:?}", said(app, &plan));
+    };
+    once(&app);
+    // a beam made later gets its label by itself, and that alone
+    let level = app.document.levels()[0].path.clone();
+    let shape = bim_core::Shape::Linear(bim_core::LinearDef { start: DVec3::new(0.0, 2.0, 3.0), end: DVec3::new(6.0, 2.0, 3.0), profile: bim_core::ProfileDef::steel("IPE 300").unwrap(), roll: 0.0, role: Default::default() });
+    app.add_element("Beam", Some(level), shape).unwrap();
+    app.tag_plans();
+    assert_eq!(saying(&app, &plan, "IPE 300").len(), 1, "{:?}", said(&app, &plan));
+    once(&app);
+}
+
 #[test]
 fn a_picked_label_is_changed_in_the_panel_and_a_value_typed_in_it_changes_its_element() {
     use crate::app::marks::MarkPick;
@@ -635,11 +703,11 @@ fn a_view_set_to_follow_automatically_is_annotated_again_after_a_change_and_once
 #[test]
 fn the_label_types_of_a_drawing_set_of_the_library_become_the_documents() {
     let (mut app, plan) = super::dim_refs::dimensioned();
-    // the structural set of the library: its member label says name, profile and grade, along the member
+    // the structural set of the library: its member label says name, profile, grade and top of steel, along the member
     let set = app.library.drawing_sets.iter().find(|s| s.labels.iter().any(|l| l.key == "member")).expect("a set with a member label").key.clone();
     assert!(app.use_drawing_set_labels(&set, bim_library::Lang::En) > 0);
     let ty = app.document.label_type("profile").expect("named after the set's own name for it");
-    assert_eq!(ty.fields, [LabelField::Name, LabelField::Profile, LabelField::Grade]);
+    assert_eq!(ty.fields, [LabelField::Name, LabelField::Profile, LabelField::Grade, LabelField::TopOfSteel]);
     assert_eq!((ty.place, ty.frame, ty.leader), (bim_library::annotate::Place::Along, bim_library::annotate::Frame::None, false));
     assert!((ty.size - 0.0025).abs() < 1e-12);
     // a wall's type and thickness with a fixed text read from the wall
@@ -766,6 +834,37 @@ fn the_rule_for_rooms_of_a_drawing_set_labels_the_rooms_its_walls_close_in() {
     app.tag_plans();
     assert!(of_rooms(&app).is_empty());
     assert_eq!(said(&app, &plan).iter().filter(|(t, _)| t.ends_with(" m²")).count(), 3, "the plan says its rooms by itself: {:?}", said(&app, &plan));
+}
+
+#[test]
+fn the_rule_for_rooms_labels_those_a_section_cuts() {
+    use crate::document::AnnotateMode;
+    let (mut app, _) = two_rooms();
+    let section = app.document.add_section("Section A", [-1.0, 2.0], [9.0, 2.0], 5.0).unwrap();
+    let outside = app.document.add_section("Section B", [-1.0, 9.0], [9.0, 9.0], 5.0).unwrap();
+    let of_rooms = |app: &App, view: &str| app.document.view_labels(view).iter().filter(|l| l.room.is_some()).map(|l| l.last.clone()).collect::<Vec<_>>();
+    for view in [&section, &outside] {
+        assert!(app.follow_drawing_set(view, Some("architectural-section-50"), AnnotateMode::Auto));
+    }
+    assert_eq!(of_rooms(&app, &section), ["Space 1 14.44 m²", "Space 2 14.44 m²"]);
+    assert!(of_rooms(&app, &outside).is_empty(), "it cuts no room");
+    // each in the middle of its room as the section shows it: along the line, and up
+    let stands: Vec<_> = app.document.view_labels(&section).iter().filter_map(|l| l.room).collect();
+    let middle = suite_modeller::spaces::SPACE_HEIGHT / 2.0;
+    assert!(stands.iter().zip([[3.0, middle], [7.0, middle]]).all(|(a, b)| (a[0] - b[0]).abs() < 1e-6 && (a[1] - b[1]).abs() < 1e-6), "{stands:?}");
+    // a name typed in it is the room's, and the file says the label of its space
+    let at = |app: &App, name: &str| app.document.view_labels(&section).iter().position(|l| l.last.starts_with(name)).unwrap();
+    let second = at(&app, "Space 2");
+    let _ = app.update(Message::ChangeLabel(section.as_str().into(), second, crate::app::LabelChange::Value(LabelField::Name, "Kitchen".into())));
+    assert_eq!((app.spaces()[1].name.as_str(), of_rooms(&app, &section)[1].as_str()), ("Kitchen", "Kitchen 14.44 m²"));
+    let ifc = String::from_utf8(crate::export::to_bytes(app.model.as_ref().unwrap(), &app.document, "house.ifc").unwrap()).unwrap();
+    let said = ifc.lines().find(|l| l.contains("=IFCANNOTATION(") && l.contains(",'Kitchen")).expect("the label is in the file").split('=').next().unwrap().to_string();
+    assert!(ifc.lines().any(|l| l.contains("=IFCRELASSIGNSTOPRODUCT(") && l.contains(&format!("({said})"))), "it is assigned to its space");
+    // one taken off stays off
+    let first = at(&app, "Space 1");
+    let _ = app.update(Message::ChangeLabel(section.as_str().into(), first, crate::app::LabelChange::Remove));
+    app.tag_plans();
+    assert_eq!(of_rooms(&app, &section), ["Kitchen 14.44 m²"]);
 }
 
 #[test]

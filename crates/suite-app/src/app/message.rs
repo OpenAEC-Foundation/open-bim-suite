@@ -247,6 +247,8 @@ pub enum Message {
     SheetsExported(Option<Result<(PathBuf, usize, f32), String>>),
     /// The modelled elements as one STEP file of their exact solids.
     ExportStep,
+    /// Asks where to write the analysis model of the modelled beams and columns, and writes it.
+    ExportAnalysis,
     RemoveSheet(Arc<str>),
     /// Place a floor plan on a sheet: sheet, plan.
     PlaceOnSheet(Arc<str>, Arc<str>),
@@ -344,6 +346,8 @@ pub enum Message {
     ShiftMark(Arc<str>, marks::MarkPick, [f64; 2]),
     /// A drawing tool on (or off): lines, rectangles and circles drawn on the view shown.
     DrawTool(Option<marks::DrawKind>),
+    /// Typed to find a component of the library to place.
+    ComponentFind(String),
     /// Lines drawn on a view (its own points).
     AddLines(Arc<str>, Vec<[[f64; 2]; 2]>),
     /// What a drawing tool drew on a view: its lines, one shape together.
@@ -385,6 +389,10 @@ pub enum Message {
     RemoveMark,
     /// The shape picked on the floor plan shown becomes loose lines.
     ExplodeDrawn,
+    /// Makes one line or polyline of the lines picked on the drawing shown.
+    JoinDrawn,
+    /// Select all, cut, copy, paste, group, or the search of texts.
+    ClipEdit(crate::app::drawings::clip_edit::ClipEdit),
     /// Offset on or off, and the distance typed for it.
     OffsetTool,
     OffsetText(String),
@@ -463,6 +471,8 @@ pub enum Message {
     CropView(bool),
     CropRegionShown(bool),
     ToggleLevels3d,
+    /// New models start with a cube on the zero point, or without.
+    ToggleZeroCubeNew,
     /// The drawings show with thin lines, or with the widths they have on paper.
     ToggleThinLines,
     /// The gizmo of a selection, or a part of it, shows or not.
@@ -803,6 +813,8 @@ pub enum Message {
     /// Selects everything on the way from the unit to a terminal through the element selected; the
     /// way that loses most of the pressure when there are more.
     SelectRoute,
+    /// A schedule of what is lost on the way to every terminal, or (true) in every run.
+    PressureSchedule(bool),
     /// Colours the ducts and the pipes by what flows through them; none: by their services.
     ColourRuns(Option<crate::app::kinds::modeller::pressure::RunColour>),
     /// Joins the two runs selected, which lie beside each other, by one fitting.
@@ -820,6 +832,8 @@ pub enum Message {
     CeilingTool(&'static str),
     /// Automatic ceiling on or off: a click in a room gives it a ceiling, named this.
     CeilingRoomTool,
+    /// Skirting boards in the room selected, or along the walls selected.
+    Skirting,
     /// Split on or off: a click on a wall, a beam or a column cuts it in two there.
     SplitTool,
     /// Match type on or off: the type of the element picked first goes to those picked after it.
@@ -841,6 +855,10 @@ pub enum Message {
     NetworkService(Option<bim_core::Service>),
     /// The runs selected get the insulation of this type of the library round them, or none.
     InsulateRuns(Option<String>),
+    /// The ducts selected get the lining of this type of the library inside them, or none.
+    LineRuns(Option<String>),
+    /// The runs selected are laid like this: rigid, flexible or provisional.
+    LayRuns(bim_core::Laid),
     /// The selected pile is locked to its zone (it takes the zone's values and follows them), or not.
     PileLock(bool),
     /// The piles selected are assigned to the driving zone selected with them.
@@ -874,6 +892,9 @@ pub enum Message {
     /// The name typed for the space selected, and Enter in its field.
     SpaceName(String),
     SpaceNameDone,
+    /// The air the space selected needs, one way (m³/h), as it is typed, and typed out.
+    SpaceAir(crate::app::kinds::modeller::spaces::AirWay, String),
+    SpaceAirDone,
     /// Something the type selector at the top of the right pane sends.
     TypeSelect(crate::app::kinds::modeller::type_select::TypeSelectMessage),
     /// Something the placement strip over the view sends.
@@ -979,6 +1000,10 @@ pub enum Message {
     JoinFinish(bim_core::EdgeFinish),
     /// Give the selected join of walls a gap of this width, or none.
     JoinGap(Option<f64>),
+    /// How the one that stops goes into the other, in the selected join of planar elements.
+    JoinInto(crate::app::kinds::modeller::element_props::JoinInto),
+    /// Give the selected join of planar elements a profile along its edge, or take it away.
+    JoinEdge(bool),
     /// Whether the end that stops at a gap is square to its own wall.
     JoinSquareEnd(bool),
     /// Whether the gap of the selected join is filled.

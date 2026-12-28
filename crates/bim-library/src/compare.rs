@@ -1,12 +1,14 @@
 //! Two items of a library side by side, and the types made of a material.
 //!
-//! Two materials, two build-ups, two linear types or two system types are compared by what is
-//! known of them ([`Library::compare`]): a row for each thing one of the two says, with what the
-//! other says of it. Nothing is worked out for it that an item does not say itself.
+//! Two materials or two types of one kind are compared by what is known of them
+//! ([`Library::compare`]): a row for each thing one of the two says, with what the other says of
+//! it. Nothing is worked out for it that an item does not say itself.
 
 use crate::detail::{Datum, Detail};
 use crate::link::LinkKind;
 use crate::{ifcx, millimetres, Lang, Library};
+
+mod placed;
 
 /// What kind of item is compared, or is made of a material.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -15,6 +17,24 @@ pub enum Kind {
     BuildUp,
     Linear,
     System,
+    Object,
+    Connection,
+    Service,
+    Cover,
+}
+
+impl From<LinkKind> for Kind {
+    fn from(kind: LinkKind) -> Kind {
+        match kind {
+            LinkKind::BuildUp => Kind::BuildUp,
+            LinkKind::Linear => Kind::Linear,
+            LinkKind::System => Kind::System,
+            LinkKind::Object => Kind::Object,
+            LinkKind::Connection => Kind::Connection,
+            LinkKind::Service => Kind::Service,
+            LinkKind::Cover => Kind::Cover,
+        }
+    }
 }
 
 /// One thing known of two items: what it is called, and what each of them says; none where it
@@ -50,8 +70,8 @@ impl Library {
         rows
     }
 
-    /// The items `a` can be compared with: those of its kind and, of types, of its role or
-    /// group; each with its name in `lang`.
+    /// The items `a` can be compared with: those of its kind and, of types, of its role, group,
+    /// family, carrier or place; each with its name in `lang`.
     pub fn comparable(&self, kind: Kind, a: &str, lang: Lang) -> Vec<(String, String)> {
         let owned = |all: Vec<(&str, String)>| all.into_iter().filter(|(id, _)| *id != a).map(|(id, name)| (id.to_string(), name)).collect();
         match kind {
@@ -59,6 +79,10 @@ impl Library {
             Kind::BuildUp => self.buildup(a).map_or_else(Vec::new, |t| owned(self.names(t.role, lang))),
             Kind::Linear => self.linear_type(a).map_or_else(Vec::new, |t| owned(self.linear_names(t.role, lang))),
             Kind::System => self.system_type(a).map_or_else(Vec::new, |t| owned(self.system_names(t.group, lang))),
+            Kind::Object => self.object_type(a).map_or_else(Vec::new, |t| owned(self.object_types.iter().filter(|o| o.group == t.group).map(|o| (o.id.as_str(), o.name(lang).to_string())).collect())),
+            Kind::Connection => self.connection_type(a).map_or_else(Vec::new, |t| owned(self.connection_types.iter().filter(|c| c.family == t.family).map(|c| (c.id.as_str(), c.name(lang))).collect())),
+            Kind::Service => self.service_type(a).map_or_else(Vec::new, |t| owned(self.service_types.iter().filter(|s| s.carrier == t.carrier).map(|s| (s.id.as_str(), s.name(lang).to_string())).collect())),
+            Kind::Cover => self.cover_type(a).map_or_else(Vec::new, |t| owned(self.cover_types.iter().filter(|c| c.place == t.place).map(|c| (c.id.as_str(), c.name(&self.materials, lang))).collect())),
         }
     }
 
@@ -98,6 +122,17 @@ impl Library {
                 }
                 (rows, t.delivery_properties(&self.materials), ifcx::buildup_path(id))
             }
+            // (its external and its fire rating are among its data)
+            Kind::Object => {
+                let t = self.object_type(id)?;
+                let mut rows = of(t.data(&self.materials, lang).into_iter().filter(|d| d.en != "Property").collect());
+                // a property is a row under its own name
+                rows.extend(t.properties.iter().filter(|(name, value)| !name.trim().is_empty() && !value.trim().is_empty()).cloned());
+                (rows, Vec::new(), LinkKind::Object.path(id))
+            }
+            Kind::Connection => (self.rows_of_connection(self.connection_type(id)?, lang), Vec::new(), LinkKind::Connection.path(id)),
+            Kind::Service => (self.rows_of_service(self.service_type(id)?, lang), Vec::new(), LinkKind::Service.path(id)),
+            Kind::Cover => (self.rows_of_cover(self.cover_type(id)?, lang), Vec::new(), LinkKind::Cover.path(id)),
         };
         for (name, value) in delivery {
             let label = match name {
@@ -113,6 +148,9 @@ impl Library {
                 other => other.to_string(),
             };
             rows.push((label.to_string(), value));
+        }
+        if let Some(mark) = self.mark(&path) {
+            rows.push((say(lang, "Merk", "Mark").to_string(), mark.trim().to_string()));
         }
         if let Some((cost, _)) = self.cost(&path) {
             rows.push((say(lang, "Prijs", "Price").to_string(), cost.label()));

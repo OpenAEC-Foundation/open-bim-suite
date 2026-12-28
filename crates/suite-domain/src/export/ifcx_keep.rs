@@ -92,6 +92,11 @@ impl Opened {
         Self { path, text, model, document }
     }
 
+    /// Where the file is.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
     /// The text to save. `current` is what the file holds by now; none for a file of its own
     /// beside the opened one.
     fn merged(&self, model: &Model, document: &Document, current: Option<&str>) -> Result<Merged, Refused> {
@@ -839,10 +844,14 @@ mod tests {
         assert_eq!((again.model.point_count(), again.model.triangle_count()), (0, opened.model.triangle_count()));
     }
 
-    /// The file the programs that write IFCX check their saving with, with a storey in it: the
-    /// suite opens no file it finds nothing in.
+    /// The file the programs that write IFCX check their saving with, as it is.
     fn shared() -> String {
-        let text = include_str!("../../../../openaec/check/shared.ifcx").replace("\r\n", "\n");
+        include_str!("../../../../openaec/check/shared.ifcx").replace("\r\n", "\n")
+    }
+
+    /// The same with a storey in it.
+    fn shared_with_a_storey() -> String {
+        let text = shared();
         let with = text.replacen("\"data\": [", "\"data\": [\n    { \"path\": \"storey\", \"attributes\": { \"bsi::ifc::class\": { \"code\": \"IfcBuildingStorey\" }, \"bsi::ifc::prop::Name\": \"Ground\", \"bsi::ifc::prop::Elevation\": 0 } },", 1);
         assert_ne!(with, text);
         with
@@ -892,13 +901,19 @@ mod tests {
 
     #[test]
     fn the_file_all_programs_check_their_saving_with_loses_nothing() {
-        let text = shared();
+        keeps_all_of(shared(), 0);
+        keeps_all_of(shared_with_a_storey(), 1);
+    }
+
+    /// Opens `text`, one of the two above with `levels` levels in it, and saves it in every way.
+    fn keeps_all_of(text: String, levels: usize) {
         // (the check itself sees what is lost)
         assert_eq!(lost(&text, &text), Vec::<String>::new());
         for (was, now) in [("9007199254740993123", "9007199254740993000"), ("[1, 2.0, 3]", "[1, 2.0]"), ("\"type\": \"wall\"", ""), (", \"integrity\": \"x\"", ""), ("a field of the file", "a field")] {
             assert!(text.contains(was) && !lost(&text, &text.replacen(was, now, 1)).is_empty(), "{was}");
         }
         let opened = open(&text);
+        assert_eq!(opened.document.levels().len(), levels);
         assert_eq!(opened.merged(&opened.model, &opened.document, Some(&text)).unwrap().file, text, "without a change");
         // a level, a plan with a dimension and a sheet
         let mut document = opened.document.clone();
@@ -912,7 +927,7 @@ mod tests {
         assert!(saved.file.contains("First floor") && saved.file.contains("o3v::sheet"));
         // and once more, from what was saved
         let again = open(&saved.file);
-        assert_eq!((again.document.levels().len(), again.document.plans().len(), again.document.sheets().len()), (2, 1, 1));
+        assert_eq!((again.document.levels().len(), again.document.plans().len(), again.document.sheets().len()), (levels + 1, 1, 1));
         let mut document = again.document.clone();
         assert!(document.add_note(&plan, [1.0, 1.0], "Text"));
         let second = again.merged(&again.model, &document, Some(&saved.file)).unwrap().file;
@@ -923,6 +938,29 @@ mod tests {
         let both = opened.merged(&opened.model, &again.document, Some(&meanwhile)).unwrap().file;
         assert_eq!(lost(&meanwhile, &both), Vec::<String>::new());
         assert!(both.contains("First floor"));
+    }
+
+    #[test]
+    fn a_file_without_any_shape_opens_and_loses_nothing() {
+        // elements without a shape, what the suite knows nothing of, and a file with no node
+        let head = r#"{ "header": { "id": "other/list.ifcx", "ifcxVersion": "ifcx_alpha", "author": "someone", "timestamp": "2026-01-01" },
+  "imports": [], "schemas": {}, "other::top": [1.0, 2.00],
+  "data": ["#;
+        let full = format!(r#"{head}
+    {{ "path": "w", "attributes": {{ "bsi::ifc::class": {{ "code": "IfcWall" }}, "bsi::ifc::prop::Name": "Wall", "other::cost": 12.50 }} }},
+    {{ "path": "task", "children": {{ "of": "w" }}, "attributes": {{ "other::work": {{ "days": 3 }}, "z": null }} }}
+  ] }}"#);
+        for text in [full, format!("{head}] }}")] {
+            let opened = open(&text);
+            assert!(opened.model.layers.is_empty() && opened.document.levels().is_empty());
+            assert_eq!(opened.merged(&opened.model, &opened.document, Some(&text)).unwrap().file, text, "without a change");
+            assert_eq!(opened.merged(&opened.model, &opened.document, None).unwrap().file, text, "nor under another name");
+            let mut document = opened.document.clone();
+            document.add_level("First floor", 3.0).unwrap();
+            let saved = opened.merged(&opened.model, &document, Some(&text)).unwrap().file;
+            assert_eq!(lost(&text, &saved), Vec::<String>::new());
+            assert_eq!(open(&saved).document.levels().len(), 1, "{saved}");
+        }
     }
 
     #[test]

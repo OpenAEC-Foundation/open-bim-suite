@@ -16,6 +16,7 @@
 //! | `GET /v1/openapi.json` | The commands as an OpenAPI description; without a key. |
 //! | `GET /v1/tools` | The commands, each with what it takes. |
 //! | `POST /v1/tools/<command>` | Runs one command; the body holds its parameters. |
+//! | `GET`, `PUT`, `DELETE /v1/files/<path>` | The work folder: a listing, a file out, in or away. |
 //! | `GET /health` | The same as `/v1/health`. |
 //! | `GET /api` | The commands, each with what it takes. |
 //! | `GET /openapi.json` | The same as an OpenAPI description. |
@@ -220,12 +221,17 @@ impl Runner {
                 }
             }
             frame = Instant::now();
-            self.runtime.broadcast(subscription::Event::Interaction {
-                window: self.window,
-                event: iced::Event::Window(window::Event::RedrawRequested(frame)),
-                status: iced::event::Status::Ignored,
-            });
+            self.frame(frame);
         }
+    }
+
+    /// Tells the app that a frame is due, as a window does.
+    fn frame(&mut self, at: Instant) {
+        self.runtime.broadcast(subscription::Event::Interaction {
+            window: self.window,
+            event: iced::Event::Window(window::Event::RedrawRequested(at)),
+            status: iced::event::Status::Ignored,
+        });
     }
 
     fn perform(&mut self, action: runtime::Action<Msg>) -> bool {
@@ -370,11 +376,12 @@ fn run_one(call: &mut mcp::Call, command: &str, args: Value) -> Result<Value, (u
     Ok(result)
 }
 
-/// The addresses under `/v1`, as every calculation service of the SuperCloud has them. (Whether
-/// the program runs is answered before a request comes here.)
-fn answer_v1(line: &Line, method: &str, path: &str, body: &[u8]) -> Reply {
+/// The addresses under `/v1`, as every calculation service of the SuperCloud has them.
+fn answer_v1(line: &Line, method: &str, path: &str, query: &str, body: &[u8]) -> Reply {
     let refuse = |status: u16, why: &str| Reply::refusal(path, status, why);
     match (method, path) {
+        ("GET", "/v1/health") => Reply::json(200, &json!({ "status": "ok", "name": "Open BIM Suite", "version": crate::shell::VERSION, "api": "v1", "ifcx_schema": bim_library::schema::RELEASE })),
+        (_, p) if p == "/v1/files" || p.starts_with("/v1/files/") => work_files(path, "/v1/files", method, query, body),
         ("GET", "/v1/openapi.json") => Reply::json(200, &openapi_v1()),
         ("GET", "/v1/tools") => {
             let tools: Vec<Value> = mcp::described()
@@ -404,7 +411,7 @@ fn answer_v1(line: &Line, method: &str, path: &str, body: &[u8]) -> Reply {
                 Err((status, why)) => refuse(status, &why),
             }
         }
-        _ => refuse(404, "there is /v1/health, /v1/openapi.json, /v1/tools and /v1/tools/<command>"),
+        _ => refuse(404, "there is /v1/health, /v1/openapi.json, /v1/tools, /v1/tools/<command> and /v1/files/<path>"),
     }
 }
 
@@ -412,7 +419,7 @@ fn answer(line: &Line, method: &str, target: &str, body: &[u8]) -> Reply {
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
     let Some(path) = decoded(path) else { return Reply::refusal(path, 400, "the path is not well encoded") };
     if path == "/v1" || path.starts_with("/v1/") {
-        return answer_v1(line, method, path.trim_end_matches('/'), body);
+        return answer_v1(line, method, path.trim_end_matches('/'), query, body);
     }
     let mut call = |cmd: &str, args: &Value, timeout: Duration| line.call(cmd, args, timeout);
     let params = || -> Result<Value, Reply> {
@@ -448,22 +455,55 @@ fn answer(line: &Line, method: &str, target: &str, body: &[u8]) -> Reply {
                 },
             }
         }
-        (_, p) if p == "/files" || p.starts_with("/files/") => {
-            let name = p.strip_prefix("/files").unwrap_or_default().trim_start_matches('/');
-            let overwrite = query.split('&').any(|q| q == "overwrite=true");
-            // (on Windows a name with a colon is a hidden part of a file, or another disk)
-            if name.contains(':') {
-                return error(400, "a name in the work folder has no colon");
-            }
-            match crate::managed::confine(Path::new(if name.is_empty() { "." } else { name })) {
-                Err(why) => error(403, without_folder(&why, crate::managed::work_folder().as_deref())),
-                Ok(file) => files(method, name, &file, body, overwrite),
-            }
-        }
+        (_, p) if p == "/files" || p.starts_with("/files/") => work_files(p, "/files", method, query, body),
         (_, "/api" | "/openapi.json") => error(405, "only GET"),
         (_, p) if p.starts_with("/api/") => error(405, "only POST"),
         _ => error(404, "there is /v1/tools, /v1/tools/<command>, /v1/openapi.json, /v1/health, /api, /api/<command>, /api/run, /files/<path>, /openapi.json, /mcp and /health"),
     }
+}
+
+/// A request for a file of the work folder: the part of `path` after `under`.
+fn work_files(path: &str, under: &str, method: &str, query: &str, body: &[u8]) -> Reply {
+    files_in(crate::managed::work_folder().as_deref(), &crate::managed::confine, path, under, method, query, body)
+}
+
+/// [`work_files`] in the folder `work`, with `confine` to say which file a name in it is.
+fn files_in(work: Option<&Path>, confine: &dyn Fn(&Path) -> Result<PathBuf, String>, path: &str, under: &str, method: &str, query: &str, body: &[u8]) -> Reply {
+    let name = path.strip_prefix(under).unwrap_or_default().trim_start_matches('/');
+    let overwrite = query.split('&').any(|q| q == "overwrite=true");
+    // (on Windows a name with a colon is a hidden part of a file, or another disk)
+    if name.contains(':') {
+        return Reply::refusal(path, 400, "a name in the work folder has no colon");
+    }
+    let reach = |name: &str| confine(Path::new(if name.is_empty() { "." } else { name }));
+    // the folders a new file stands in come with it, each looked at before it is made
+    let made = match name.rsplit_once('/').filter(|_| method == "PUT") {
+        Some((folders, _)) => make_folders(folders, &reach),
+        None => Ok(()),
+    };
+    match made.and_then(|()| reach(name)) {
+        Err(why) => Reply::refusal(path, 403, &without_folder(&why, work)),
+        // (`.` and `a/..` are names of the work folder too)
+        Ok(file) if method == "DELETE" && work.is_some_and(|work| same_place(&file, work)) => Reply::refusal(path, 403, "the work folder itself stays"),
+        Ok(file) => files(path, method, name, &file, body, overwrite),
+    }
+}
+
+/// Whether two paths lead to one place, however they are written.
+fn same_place(a: &Path, b: &Path) -> bool {
+    a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
+}
+
+fn make_folders(folders: &str, reach: &dyn Fn(&str) -> Result<PathBuf, String>) -> Result<(), String> {
+    let ends = folders.match_indices('/').map(|(at, _)| at).chain([folders.len()]);
+    for end in ends {
+        let part = &folders[..end];
+        let folder = reach(part)?;
+        if !folder.is_dir() {
+            std::fs::create_dir(&folder).map_err(|e| format!("the folder {part}: {e}"))?;
+        }
+    }
+    Ok(())
 }
 
 /// Why a file is not reached, without where the work folder is on this computer.
@@ -471,8 +511,9 @@ fn without_folder(why: &str, work: Option<&Path>) -> String {
     work.map_or_else(|| why.to_string(), |work| why.replace(&format!(" {}", work.display()), ""))
 }
 
-/// The work folder over HTTP: a listing, a file out, a file in.
-fn files(method: &str, name: &str, file: &Path, body: &[u8], overwrite: bool) -> Reply {
+/// The work folder over HTTP: a listing, a file out, in or away.
+fn files(path: &str, method: &str, name: &str, file: &Path, body: &[u8], overwrite: bool) -> Reply {
+    let error = |status: u16, why: String| Reply::refusal(path, status, &why);
     match method {
         "GET" if file.is_dir() => {
             let mut list: Vec<Value> = std::fs::read_dir(file)
@@ -493,7 +534,7 @@ fn files(method: &str, name: &str, file: &Path, body: &[u8], overwrite: bool) ->
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => error(404, format!("there is no file {name}")),
             Err(e) => error(500, format!("{name}: {e}")),
         },
-        "PUT" if file.is_dir() => error(400, "give the file a name"),
+        "PUT" if file.is_dir() => error(400, "give the file a name".into()),
         "PUT" if file.exists() && !overwrite => error(409, format!("{name} exists; ?overwrite=true replaces it")),
         "PUT" => match crate::export::write_file(file, overwrite, |out| std::io::Write::write_all(out, body)) {
             Ok(_) => Reply::json(200, &json!({ "file": name, "size": body.len() })),
@@ -501,7 +542,14 @@ fn files(method: &str, name: &str, file: &Path, body: &[u8], overwrite: bool) ->
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => error(409, format!("{name} exists; ?overwrite=true replaces it")),
             Err(e) => error(500, format!("{name}: {e}")),
         },
-        _ => error(405, "GET or PUT"),
+        "DELETE" if name.is_empty() => error(403, "the work folder itself stays".into()),
+        "DELETE" => match if file.is_dir() { std::fs::remove_dir(file) } else { std::fs::remove_file(file) } {
+            Ok(()) => Reply::json(200, &json!({ "deleted": name })),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => error(404, format!("there is no file {name}")),
+            Err(e) if e.kind() == std::io::ErrorKind::DirectoryNotEmpty => error(409, format!("the folder {name} is not empty")),
+            Err(e) => error(500, format!("{name}: {e}")),
+        },
+        _ => error(405, "GET, PUT or DELETE".into()),
     }
 }
 
@@ -542,6 +590,7 @@ fn openapi() -> Value {
     paths.insert("/files/{path}".into(), json!({
         "get": { "operationId": "getFile", "summary": "A file of the work folder, or what is in a folder of it", "parameters": path, "responses": { "200": { "description": "The file" } } },
         "put": { "operationId": "putFile", "summary": "Puts a file in the work folder", "parameters": path, "requestBody": { "content": { "application/octet-stream": {} } }, "responses": { "200": { "description": "Written" }, "409": { "description": "It exists" } } },
+        "delete": { "operationId": "deleteFile", "summary": "Takes a file, or an empty folder, out of the work folder", "parameters": path, "responses": { "200": { "description": "Gone" }, "404": { "description": "There is no such file" } } },
     }));
     json!({
         "openapi": "3.1.0",
@@ -557,7 +606,7 @@ fn openapi_v1() -> Value {
     let whole = |about: &str| json!({ "description": about, "content": { "application/json": { "schema": { "type": "object" } } } });
     let refused = |about: &str| json!({ "description": about, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Refusal" } } } });
     let mut paths = serde_json::Map::new();
-    paths.insert("/v1/health".into(), json!({ "get": { "operationId": "health", "summary": "Whether the service runs, and its version", "security": [], "responses": { "200": whole("status, name and version") } } }));
+    paths.insert("/v1/health".into(), json!({ "get": { "operationId": "health", "summary": "Whether the service runs, and its version", "security": [], "responses": { "200": whole("status, name, version, api, and ifcx_schema: the release of the shared schema IFCX is written by") } } }));
     paths.insert("/v1/openapi.json".into(), json!({ "get": { "operationId": "description", "summary": "This description", "security": [], "responses": { "200": whole("An OpenAPI 3.1 description") } } }));
     paths.insert("/v1/tools".into(), json!({ "get": { "operationId": "tools", "summary": "Every command with what it takes", "responses": { "200": whole("tools: name, description and inputSchema of each"), "401": refused("No key, or a wrong one") } } }));
     for c in mcp::described() {
@@ -579,6 +628,14 @@ fn openapi_v1() -> Value {
         );
     }
     let text = json!({ "type": "string" });
+    let at = json!({ "name": "path", "in": "path", "required": true, "schema": text });
+    let replace = json!({ "name": "overwrite", "in": "query", "schema": { "type": "boolean" }, "description": "Replaces a file that is there" });
+    paths.insert("/v1/files".into(), json!({ "get": { "operationId": "listFiles", "summary": "What is in the work folder", "responses": { "200": whole("files: name and size, or folder"), "401": refused("No key, or a wrong one") } } }));
+    paths.insert("/v1/files/{path}".into(), json!({
+        "get": { "operationId": "getFile", "summary": "A file of the work folder, or what is in a folder of it", "parameters": [at], "responses": { "200": { "description": "The file", "content": { "application/octet-stream": {} } }, "403": refused("Outside the work folder"), "404": refused("There is no such file") } },
+        "put": { "operationId": "putFile", "summary": "Puts a file in the work folder, with the folders it stands in", "parameters": [at, replace], "requestBody": { "required": true, "content": { "application/octet-stream": {} } }, "responses": { "200": whole("file and size"), "403": refused("Outside the work folder"), "409": refused("It exists"), "413": refused("Larger than this service takes") } },
+        "delete": { "operationId": "deleteFile", "summary": "Takes a file, or an empty folder, out of the work folder", "parameters": [at], "responses": { "200": whole("deleted: its path"), "404": refused("There is no such file"), "409": refused("The folder is not empty") } },
+    }));
     json!({
         "openapi": "3.1.0",
         "info": { "title": "Open BIM Suite", "version": crate::shell::VERSION },
@@ -601,10 +658,12 @@ pub(super) struct Options {
     product: Product,
     language: Option<Language>,
     size: Size,
+    /// The largest file a client may put (bytes); without it that of the server.
+    max_file: Option<usize>,
 }
 
-const USAGE: &str = "open-bim-headless [FILE] [--port 8765] [--host 127.0.0.1] [--folder DIR] [--product modeller] [--language en|nl] [--size 1600x1000]\n\
-The key clients send is one made at the start, or your own: its SHA-256 in API_KEY_SHA256, or itself in OPEN_BIM_TOKEN.";
+const USAGE: &str = "open-bim-headless [FILE] [--port 8765] [--host 127.0.0.1] [--folder DIR] [--product modeller] [--language en|nl] [--size 1600x1000] [--max-file MB]\n\
+The key clients send is one made at the start, or your own: its SHA-256 in API_KEY_SHA256 (two with a comma while you change it), or itself in OPEN_BIM_TOKEN.";
 
 pub(super) fn options(args: impl Iterator<Item = String>) -> Result<Options, String> {
     let mut o = Options {
@@ -615,6 +674,7 @@ pub(super) fn options(args: impl Iterator<Item = String>) -> Result<Options, Str
         product: Product::Modeller,
         language: None,
         size: Size::new(1600.0, 1000.0),
+        max_file: None,
     };
     let mut args = args;
     while let Some(a) = args.next() {
@@ -623,6 +683,7 @@ pub(super) fn options(args: impl Iterator<Item = String>) -> Result<Options, Str
             "--port" => o.port = value()?.parse().map_err(|_| "--port is a number up to 65535 (0: a free one)")?,
             "--host" => o.host = value()?.parse().map_err(|_| "--host is an IP address, such as 0.0.0.0")?,
             "--folder" => o.folder = PathBuf::from(value()?),
+            "--max-file" => o.max_file = Some(value()?.parse::<usize>().ok().filter(|mb| (1..=1024).contains(mb)).ok_or("--max-file is a number of megabytes from 1 to 1024")? << 20),
             "--product" => o.product = value().map(|v| Product::parse(&v))?.filter(|p| p.built()).ok_or("this build has no such product")?,
             "--language" => o.language = Some(value().map(|v| Language::from_code(&v))?.ok_or("--language en|nl")?),
             "--size" => {
@@ -730,6 +791,10 @@ pub(super) fn serve(o: Options) -> Result<(), String> {
         (Some(hash), _) => mcp::HttpConfig::of_hash(o.host, o.port, &hash, sha256_hex).map_err(|e| format!("API_KEY_SHA256: {e}"))?,
         (None, key) => mcp::HttpConfig::new(o.host, o.port, key.unwrap_or_default())?.hashed(sha256_hex),
     };
+    let config = match o.max_file {
+        Some(most) => config.with_files_of(most),
+        None => config,
+    };
     let mut app = studio(o.product, o.language);
     app.app.pending_open = file;
     let (runner, line) = Runner::new(app, o.size)?;
@@ -764,6 +829,10 @@ pub(super) fn started_here() -> Line {
         .unwrap();
     line.recv_timeout(Duration::from_secs(60)).unwrap()
 }
+
+#[cfg(all(test, feature = "validator"))]
+#[path = "four_ways.rs"]
+mod four_ways;
 
 #[cfg(test)]
 mod tests {
@@ -903,17 +972,58 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("headless-files-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("a b.txt");
-        assert_eq!(files("GET", "a b.txt", &file, b"", false).status, 404);
-        assert_eq!(files("PUT", "a b.txt", &file, b"one", false).status, 200);
-        assert_eq!(files("PUT", "a b.txt", &file, b"two", false).status, 409);
-        assert_eq!(files("GET", "a b.txt", &file, b"", false).body, b"one");
-        assert_eq!(files("PUT", "a b.txt", &file, b"two", true).status, 200);
-        assert_eq!(files("GET", "a b.txt", &file, b"", false).body, b"two");
-        assert_eq!(files("DELETE", "a b.txt", &file, b"", false).status, 405);
-        let list: Value = serde_json::from_slice(&files("GET", "", &dir, b"", false).body).unwrap();
+        assert_eq!(files("/files", "GET", "a b.txt", &file, b"", false).status, 404);
+        assert_eq!(files("/files", "PUT", "a b.txt", &file, b"one", false).status, 200);
+        assert_eq!(files("/files", "PUT", "a b.txt", &file, b"two", false).status, 409);
+        assert_eq!(files("/files", "GET", "a b.txt", &file, b"", false).body, b"one");
+        assert_eq!(files("/files", "PUT", "a b.txt", &file, b"two", true).status, 200);
+        assert_eq!(files("/files", "GET", "a b.txt", &file, b"", false).body, b"two");
+        assert_eq!(files("/files", "POST", "a b.txt", &file, b"", false).status, 405);
+        let list: Value = serde_json::from_slice(&files("/files", "GET", "", &dir, b"", false).body).unwrap();
         assert_eq!(list["files"], json!([{ "name": "a b.txt", "size": 3 }]));
-        std::fs::remove_dir_all(&dir).unwrap();
+        // away: a file, then the empty folder; never the work folder itself
+        assert_eq!(files("/v1/files", "DELETE", "x", &dir, b"", false).status, 409);
+        assert_eq!(files("/v1/files", "DELETE", "a b.txt", &file, b"", false).status, 200);
+        let gone = files("/v1/files/a b.txt", "DELETE", "a b.txt", &file, b"", false);
+        let said: Value = serde_json::from_slice(&gone.body).unwrap();
+        assert_eq!((gone.status, said["error_code"].as_str(), said.as_object().unwrap().len()), (404, Some("not_found"), 3));
+        assert_eq!(files("/v1/files", "DELETE", "", &dir, b"", false).status, 403);
+        assert_eq!(files("/v1/files", "DELETE", "x", &dir, b"", false).status, 200);
+        assert!(!dir.exists());
         assert_eq!(decoded("/files/a%20b.txt").as_deref(), Some("/files/a b.txt"));
+    }
+
+    #[test]
+    fn the_folders_of_a_file_come_with_it_and_none_outside() {
+        // (in a folder of its own: what is beside the work folder is this test's too)
+        let whole = std::env::temp_dir().join(format!("headless-folders-{}", std::process::id()));
+        let dir = whole.join("work");
+        std::fs::create_dir_all(&dir).unwrap();
+        let reach = |name: &str| crate::managed::confine_to(Path::new(name), Some(&dir));
+        assert_eq!(make_folders("a/b", &reach), Ok(()));
+        assert_eq!(make_folders("a/b", &reach), Ok(()), "they are there");
+        assert!(dir.join("a/b").is_dir());
+        for outside in ["../x", "a/../../x"] {
+            assert!(make_folders(outside, &reach).is_err(), "{outside}");
+        }
+        assert!(!dir.with_file_name("x").exists());
+        // the work folder itself is not taken away, whatever it is called and however empty it is
+        let confine = |path: &Path| crate::managed::confine_to(path, Some(&dir));
+        let delete = |name: &str| files_in(Some(&dir), &confine, &format!("/v1/files/{name}"), "/v1/files", "DELETE", "", b"").status;
+        assert_eq!((delete("a/b"), delete("a")), (200, 200));
+        for itself in ["", ".", "./", "a/..", "a/../."] {
+            assert_eq!(delete(itself), 403, "{itself}");
+            assert!(dir.is_dir(), "{itself}");
+        }
+        assert_eq!(delete("../x"), 403);
+        std::fs::remove_dir_all(&whole).unwrap();
+    }
+
+    #[test]
+    fn health_says_which_schema_the_service_writes() {
+        let reply = answer(&started(), "GET", "/v1/health", b"");
+        let said: Value = serde_json::from_slice(&reply.body).unwrap();
+        assert_eq!((reply.status, &said["status"], &said["version"], &said["ifcx_schema"]), (200, &json!("ok"), &json!(crate::shell::VERSION), &json!(bim_library::schema::RELEASE)));
     }
 
     #[test]
@@ -921,7 +1031,7 @@ mod tests {
         let read = |list: &[&str]| options(list.iter().map(|s| s.to_string()));
         let o = read(&["--port", "0", "--host", "0.0.0.0", "--size", "800x600", "--language", "nl", "house.ifcx"]).unwrap();
         assert_eq!((o.port, o.host.to_string(), o.size, o.file), (0, "0.0.0.0".into(), Size::new(800.0, 600.0), Some(PathBuf::from("house.ifcx"))));
-        for bad in [&["--port", "x"][..], &["--size", "9x9"], &["--folder", "/no/such/folder"], &["--what"], &["--port"]] {
+        for bad in [&["--port", "x"][..], &["--size", "9x9"], &["--folder", "/no/such/folder"], &["--what"], &["--port"], &["--max-file", "0"], &["--max-file", "9999"]] {
             assert!(read(bad).is_err(), "{bad:?}");
         }
     }

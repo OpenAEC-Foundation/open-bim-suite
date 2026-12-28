@@ -76,6 +76,9 @@ pub(super) impl App {
         // the same tool again switches it off
         self.draw_tool = kind.filter(|k| self.draw_tool != Some(*k));
         self.modeller.mark_typed = None;
+        if let Some(marks::DrawKind::Component(id)) = self.draw_tool {
+            self.component_last = Some(id);
+        }
         if self.draw_tool.is_some() {
             self.dimension_tool = false;
             self.section_tool = false;

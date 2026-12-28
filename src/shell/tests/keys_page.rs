@@ -324,7 +324,7 @@ fn the_user_chooses_whether_an_ai_agent_may_use_the_app_and_where() {
 fn every_control_has_a_name_in_every_view() {
     let mut studio = Studio::new(App::default());
     studio.update = Some(Available { app: studio.edition.app_id().into(), current: VERSION.into(), latest: "2099.1.0".into(), page_url: None, installer: None });
-    for (backstage, dialog, page) in [(false, None, SettingsPage::General), (true, None, SettingsPage::General), (false, Some(Dialog::Settings), SettingsPage::General), (false, Some(Dialog::Settings), SettingsPage::Shortcuts), (false, Some(Dialog::Settings), SettingsPage::Agents), (false, Some(Dialog::DesktopOnly("Revit")), SettingsPage::General)] {
+    for (backstage, dialog, page) in [(false, None, SettingsPage::General), (true, None, SettingsPage::General), (false, Some(Dialog::Settings), SettingsPage::General), (false, Some(Dialog::Settings), SettingsPage::Shortcuts), (false, Some(Dialog::Settings), SettingsPage::Agents), (false, Some(Dialog::Settings), SettingsPage::Plugins), (false, Some(Dialog::DesktopOnly("Revit")), SettingsPage::General)] {
         studio.backstage = backstage;
         studio.dialog = dialog;
         studio.settings_page = page;

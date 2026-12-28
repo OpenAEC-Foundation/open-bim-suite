@@ -70,6 +70,10 @@ pub struct IfcFacts {
     type_of: HashMap<u32, u32>,
     classes: HashMap<u32, Row>,
     classes_of: HashMap<u32, Vec<u32>>,
+    /// The code alone of a class that has one: `21.11` of `21.11 Outer walls`.
+    codes: HashMap<u32, Text>,
+    /// Where a class that says so is described: its address on the web, mostly.
+    locations: HashMap<u32, Text>,
     materials: HashMap<u32, Made>,
     material_of: HashMap<u32, Vec<u32>>,
     /// What an object is part of: how, and the record.
@@ -135,11 +139,17 @@ impl Given {
         self.facts.type_of.insert(id, kind);
     }
 
-    /// The `class` of a classification `system` an object has.
-    pub fn class(&mut self, id: u32, system: &str, class: &str) {
-        let row = (self.texts.of(system), self.texts.of(class));
+    /// The class of a classification an object has: its code and its name, or one of them.
+    pub fn class(&mut self, id: u32, Class { system, code, name, uri }: &Class) {
+        let row = (self.texts.of(system), self.texts.of(format!("{code} {name}").trim()));
         let number = self.number();
         self.facts.classes.insert(number, row);
+        if !code.is_empty() {
+            self.facts.codes.insert(number, self.texts.of(code));
+        }
+        if !uri.is_empty() {
+            self.facts.locations.insert(number, self.texts.of(uri));
+        }
         self.facts.classes_of.entry(id).or_default().push(number);
     }
 
@@ -147,6 +157,23 @@ impl Given {
         let made = Made::Of(self.texts.of(name));
         let number = self.number();
         self.facts.materials.insert(number, made);
+        self.facts.material_of.entry(id).or_default().push(number);
+    }
+
+    /// The layers an object is made of, in order: the material of each and its thickness in metres.
+    pub fn layers(&mut self, id: u32, name: &str, layers: &[(String, f64)]) {
+        let mut members = Vec::new();
+        for (material, thickness) in layers {
+            let of = (!material.trim().is_empty()).then(|| self.number());
+            if let Some(of) = of {
+                self.facts.materials.insert(of, Made::Of(self.texts.of(material)));
+            }
+            let number = self.number();
+            self.facts.materials.insert(number, Made::Layer { of, thickness: self.texts.of(&format!("{thickness} m")) });
+            members.push(number);
+        }
+        let number = self.number();
+        self.facts.materials.insert(number, Made::Set { name: self.texts.of(name), members });
         self.facts.material_of.entry(id).or_default().push(number);
     }
 
@@ -168,10 +195,21 @@ impl Given {
 
 /// A property or a quantity of a set: its name, what it says and the IFC type of its value
 /// (empty for a label).
+#[derive(Debug, Clone, PartialEq)]
 pub struct Said {
     pub name: String,
     pub value: String,
     pub kind: String,
+}
+
+/// A class of a classification: the system, its code and its name, and where it is described
+/// (`Location` in IFC); empty where the file gives none.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Class {
+    pub system: String,
+    pub code: String,
+    pub name: String,
+    pub uri: String,
 }
 
 /// The texts met so far, each with its number.
@@ -284,6 +322,8 @@ impl IfcFacts {
         // the classification systems, which a reference names after its own record as often as before
         let mut systems: HashMap<u32, String> = HashMap::new();
         let mut sources: Vec<(u32, u32)> = Vec::new();
+        // whether a class met is one of what has an identity
+        let mut with_identity: HashMap<String, bool> = HashMap::new();
         let mut scanner = ifc_lite_core::EntityScanner::new(content);
         while let Some((id, keyword, start, end)) = scanner.next_entity() {
             let kind = keyword.to_ascii_uppercase();
@@ -291,8 +331,13 @@ impl IfcFacts {
             let property = kind.starts_with("IFCPROPERTY") || kind.starts_with("IFCQUANTITY") || kind == "IFCCOMPLEXPROPERTY" || kind == "IFCPHYSICALCOMPLEXQUANTITY";
             let known = relation || property || matches!(kind.as_str(), "IFCSIUNIT" | "IFCELEMENTQUANTITY" | "IFCCLASSIFICATIONREFERENCE" | "IFCCLASSIFICATION") || kind.starts_with("IFCMATERIAL");
             let bytes = &content[start..end];
-            // anything else that counts has an identity: a text of 22 letters first
-            if !known && !rooted(bytes) {
+            // anything else that counts has an identity: a text of 22 letters first. Where that is
+            // no good, or not there, its class says that it should have one
+            let counts = known || rooted(bytes) || opens_with_text(bytes) && match with_identity.get(&kind) {
+                Some(&counts) => counts,
+                None => *with_identity.entry(kind.clone()).or_insert(ifc_lite_core::IfcType::from_str(&kind).is_subtype_of(ifc_lite_core::IfcType::IfcRoot)),
+            };
+            if !counts {
                 continue;
             }
             let record = String::from_utf8_lossy(bytes);
@@ -332,6 +377,12 @@ impl IfcFacts {
                 "IFCCLASSIFICATIONREFERENCE" => {
                     let said: Vec<String> = [text(1), text(2)].into_iter().flatten().collect();
                     out.classes.insert(id, (0, texts.of(&said.join(" "))));
+                    if let Some(code) = text(1) {
+                        out.codes.insert(id, texts.of(&code));
+                    }
+                    if let Some(uri) = text(0) {
+                        out.locations.insert(id, texts.of(&uri));
+                    }
                     if let Some(source) = args.get(3).and_then(|a| reference(a)) {
                         sources.push((id, source));
                     }
@@ -671,14 +722,39 @@ impl IfcFacts {
         classes
     }
 
+    /// Those classes with the code of each apart from its name, and where it is described.
+    pub fn codes_of(&self, id: u32) -> Vec<Class> {
+        let mut classes: Vec<Class> = Vec::new();
+        for class in std::iter::once(id).chain(self.type_of.get(&id).copied()).filter_map(|of| self.classes_of.get(&of)).flatten() {
+            let Some((system, said)) = self.classes.get(class).map(|row| self.said(row)) else { continue };
+            let of = |all: &HashMap<u32, Text>| all.get(class).map(|text| self.texts[*text as usize].to_string()).unwrap_or_default();
+            let (code, uri) = (of(&self.codes), of(&self.locations));
+            let class = Class { system, name: said.strip_prefix(&code).unwrap_or(&said).trim().to_string(), code, uri };
+            // (told once with its location, once without: that is one class)
+            match classes.iter_mut().find(|c| (&c.system, &c.code, &c.name) == (&class.system, &class.code, &class.name) && (c.uri == class.uri || c.uri.is_empty() || class.uri.is_empty())) {
+                Some(known) if known.uri.is_empty() => known.uri = class.uri,
+                Some(_) => {}
+                None => classes.push(class),
+            }
+        }
+        classes
+    }
+
+    /// Whether the numbers are those of the records of an IFC file, not of [`Given`].
+    pub fn has_records(&self) -> bool {
+        !self.without_sets
+    }
+
     /// The value of the property `name` of the record `id`: `Set.Property` in that set only, else
     /// in the first set or among the attributes that has it, whatever the case.
     pub fn property(&self, id: u32, name: &str) -> Option<String> {
         let (set, key) = name.split_once('.').map_or((None, name), |(set, key)| (Some(set.trim()), key.trim()));
         let all = self.of(id);
         let find = |set: Option<&str>, key: &str| all.iter().filter(|f| set.is_none_or(|set| f.name.eq_ignore_ascii_case(set))).flat_map(|f| &f.rows).find(|(k, _)| k.eq_ignore_ascii_case(key)).map(|(_, v)| v.clone());
+        // (a property of a set an IFC file had is there as `Set.Property`)
+        let of_any_set = || all.iter().flat_map(|f| &f.rows).find(|(k, _)| k.split_once('.').is_some_and(|(_, k)| k.eq_ignore_ascii_case(key))).map(|(_, v)| v.clone());
         // (IFCX has a property by its name alone, whichever set IFC has it in)
-        find(set, key).or_else(|| find(None, name)).or_else(|| if self.without_sets { find(None, key) } else { None })
+        find(set, key).or_else(|| find(None, name)).or_else(|| if self.without_sets { find(None, key) } else { None }).or_else(|| if self.without_sets && set.is_none() { of_any_set() } else { None })
     }
 
     /// Whether the file says nothing beyond the shapes.
@@ -694,6 +770,18 @@ fn rooted(record: &[u8]) -> bool {
     first.len() > 23 && first[0] == b'\'' && first[23] == b'\'' && !first[1..23].contains(&b'\'')
 }
 
+/// Whether a record starts with a text, or with nothing where one may be.
+fn opens_with_text(record: &[u8]) -> bool {
+    let first = record.iter().position(|b| *b == b'(').and_then(|open| record[open + 1..].trim_ascii_start().first());
+    matches!(first, Some(b'\'' | b'$'))
+}
+
+/// Whether `class` is that of a type (`IfcWallType`, `IfcDoorStyle`), not of an element.
+pub fn is_type(class: &str) -> bool {
+    let class = class.to_ascii_uppercase();
+    class.len() > 7 && class.starts_with("IFC") && ["TYPE", "STYLE"].iter().any(|end| class.ends_with(end)) || matches!(class.as_str(), "IFCTYPEOBJECT" | "IFCTYPEPRODUCT")
+}
+
 /// The class as IFC writes it (`IfcWall`), where the schema knows the record's name.
 fn proper(keyword: &str) -> String {
     let known = ifc_lite_core::IfcType::from_str(keyword);
@@ -706,28 +794,48 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_object_without_a_good_identity_keeps_its_facts_and_nothing_else_becomes_one() {
+        let facts = IfcFacts::read(
+            b"ISO-10303-21;\nDATA;\n#1=IFCWALL('wall-1',$,'Wall',$,$,$,$,'W-01',$);\n#2=IFCDOORSTYLE($,$,'Flush',$,$,$,$,$,.SINGLE_SWING_LEFT.,.WOOD.,.F.,.F.);\n\
+              #3=IFCPERSON('me','Name','First',$,$,$,$,$);\n#4=IFCSURFACESTYLE('Grey',.BOTH.,(#5));\n#6=IFCLOCALPLACEMENT($,#7);\n\
+              #8=IFCBUILDINGSTOREY('',$,'Ground',$,$,$,$,$,.ELEMENT.,0.);\nENDSEC;\n",
+            1.0,
+        );
+        assert_eq!((facts.property(1, "Name").as_deref(), facts.property(1, "Tag").as_deref()), (Some("Wall"), Some("W-01")));
+        assert_eq!(facts.property(2, "Name").as_deref(), Some("Flush"));
+        assert_eq!(facts.spatial_ids("IfcBuildingStorey"), [(8, String::new())]);
+        assert!([3, 4, 6].iter().all(|id| facts.of(*id).is_empty()));
+    }
+
+    #[test]
     fn facts_given_one_by_one_answer_as_those_of_a_file() {
         let mut given = Given::default();
         let (system, kind) = (given.number(), given.number());
         given.object(system, [("Class", "IfcSystem"), ("Name", "Supply air")]);
         given.object(kind, [("Class", "IfcWallType"), ("Name", "Cavity 380")]);
         given.object(3, [("Class", "IfcBuildingStorey"), ("Name", "Ground")]);
-        given.object(7, [("Class", "IfcWall"), ("Name", "W1"), ("FireRating", "REI 60"), ("Tag", " ")]);
+        given.object(7, [("Class", "IfcWall"), ("Name", "W1"), ("FireRating", "REI 60"), ("Pset_WallCommon.LoadBearing", "true"), ("Tag", " ")]);
         given.part_of(7, Part::Contained, 3);
         given.part_of(7, Part::Group, system);
         given.of_type(7, kind);
-        given.class(7, "NL-SfB", "21.11");
+        given.class(7, &Class { system: "NL-SfB".into(), code: "21.11".into(), ..Class::default() });
         given.material(7, "Brickwork");
+        given.layers(8, "Cavity", &[("Brickwork".into(), 0.1), (String::new(), 0.04)]);
         let facts = given.finish().unwrap();
         assert_eq!(facts.storey_of(7).as_deref(), Some("Ground"));
         assert_eq!(facts.groups_of(7), ["Supply air"]);
         assert_eq!(facts.classes_of(7), [("NL-SfB".to_string(), "21.11".to_string())]);
         // a property asked for in its set is found, though the file names no sets
         assert_eq!(facts.property(7, "Pset_WallCommon.FireRating").as_deref(), Some("REI 60"));
+        assert_eq!(facts.property(7, "LoadBearing").as_deref(), Some("true"), "of a set, asked for by its name alone");
+        assert_eq!(facts.property(7, "Pset_Other.LoadBearing"), None, "that is another set");
         assert_eq!(facts.property(7, "Tag"), None, "what says nothing is no fact");
         let of = facts.of(7);
         assert!(of.iter().any(|f| f.facet == Facet::Type && f.rows.contains(&("Name".into(), "Cavity 380".into()))), "{of:?}");
         assert!(of.iter().any(|f| f.facet == Facet::Material && f.rows == [("Material".into(), "Brickwork".into())]), "{of:?}");
+        let layers = facts.of(8);
+        assert_eq!((layers[0].name.as_str(), rows(&layers, Facet::Material)), ("Cavity", vec![("Layer 1", "Brickwork, 0.1 m"), ("Layer 2", "0.04 m")]));
+        assert!(!facts.has_records());
         assert!(Given::default().finish().is_none());
     }
 
@@ -765,7 +873,7 @@ DATA;
 #37=IFCRELREFERENCEDINSPATIALSTRUCTURE('iabcdefghijklmnopqrstu',$,$,$,(#7),#6);
 #38=IFCRELREFERENCEDINSPATIALSTRUCTURE('jabcdefghijklmnopqrstu',$,$,$,(#7),#8);
 #39=IFCRELAGGREGATES('kabcdefghijklmnopqrstu',$,$,$,#3,(#7));
-#40=IFCCLASSIFICATIONREFERENCE($,'21.11','Outer walls',#41,$,$);
+#40=IFCCLASSIFICATIONREFERENCE('https://example.org/21.11','21.11','Outer walls',#41,$,$);
 #41=IFCCLASSIFICATION($,$,$,'NL-SfB',$,$,$);
 #50=IFCMATERIAL('Brickwork',$,$);
 #51=IFCMATERIAL('Mineral wool',$,$);
@@ -798,6 +906,8 @@ END-ISO-10303-21;
         assert_eq!(wall.iter().filter(|f| f.facet == Facet::PropertySet).map(|f| f.name.as_str()).collect::<Vec<_>>(), ["Pset_WallCommon"]);
         assert_eq!(rows(&wall, Facet::Quantities), [("Length", "5400 mm"), ("NetSideArea", "14.58")]);
         assert_eq!(rows(&wall, Facet::Classification), [("NL-SfB", "21.11 Outer walls")]);
+        assert_eq!(facts.codes_of(1), [Class { system: "NL-SfB".into(), code: "21.11".into(), name: "Outer walls".into(), uri: "https://example.org/21.11".into() }]);
+        assert!(facts.has_records());
         let mut parts = rows(&wall, Facet::PartOf);
         parts.sort();
         assert_eq!(parts, [("IfcBuilding", "House"), ("IfcBuildingStorey", "Ground"), ("IfcZone", "Zone A")]);

@@ -59,6 +59,7 @@ use serde::{Deserialize, Serialize};
 use std::iter::once;
 
 mod assembly;
+mod band;
 mod corner;
 mod face;
 mod kept;
@@ -70,6 +71,7 @@ pub(crate) use corner::{connection, connection_node, joined_parts};
 pub use lying::{deck, planks, slab_seams};
 pub use lying::{in_place_of, turned};
 pub(crate) use lying::slab_side;
+pub(crate) use band::body as band;
 pub use assembly::{assemblies, mark, Assembly};
 pub use corner::{corners, joined_frame, joined_units, Meeting};
 pub use tee::{tees, Abutment, Tees};

@@ -882,7 +882,19 @@ mod tests {
         fn new(model: Arc<Model>, size: (u32, u32), power_preference: wgpu::PowerPreference) -> Self {
             let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::from_env_or_default());
             let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions { power_preference, ..Default::default() })).expect("adapter");
-            let (device, queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).expect("device");
+            Self::of(model, size, block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).expect("device"))
+        }
+
+        /// One held to what the browser gives (WebGL2), on this computer's OpenGL; none without it.
+        fn as_in_the_browser(model: Arc<Model>, size: (u32, u32)) -> Option<Self> {
+            let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor { backends: wgpu::Backends::GL, ..Default::default() });
+            let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())).ok()?;
+            let limits = wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits());
+            let device = block_on(adapter.request_device(&wgpu::DeviceDescriptor { required_limits: limits, ..Default::default() })).ok()?;
+            Some(Self::of(model, size, device))
+        }
+
+        fn of(model: Arc<Model>, size: (u32, u32), (device, queue): (wgpu::Device, wgpu::Queue)) -> Self {
             let format = wgpu::TextureFormat::Rgba8UnormSrgb;
             let target = device.create_texture(&wgpu::TextureDescriptor {
                 label: None,
@@ -1215,6 +1227,70 @@ mod tests {
         // it fades: outside the ledge there is one step into it, at its edge, and no more
         let steps = left.windows(2).filter(|w| (w[1] - w[0]).abs() > 8.0).count();
         assert!(steps <= 4, "{steps} steps: {left:?}");
+    }
+
+    /// A post of 6 m on a floor, seen from above with the sun in the east at 45 degrees: its shadow lies
+    /// as long as it is high to the west, and nowhere else. Off, the picture is what it was.
+    fn a_post_throws_its_shadow_away_from_the_sun(mut easel: Easel) {
+        let mut camera = Camera::default();
+        camera.set_preset(ViewPreset::Top);
+        camera.ortho = true;
+        camera.fit(&easel.model.bounds, 800.0 / 600.0);
+        let mut scene = easel.scene(camera, &Arc::new(unit_state(&[], &[0, 0, 0])), false, None);
+        scene.settings.mode = RenderMode::Solid;
+        easel.settle(&scene);
+        let bare = easel.picture();
+        assert_eq!(easel.pipeline.sun_work(), (1, 0), "no depth from the sun is kept until it is asked for");
+        // how light the picture is around a place on the floor
+        let light = |picture: &[u8], x: f32, y: f32| {
+            let c = camera.view_proj(800.0 / 600.0).project_point3(glam::Vec3::new(x, y, 0.0));
+            let (px, py) = (((c.x * 0.5 + 0.5) * 800.0) as usize, ((0.5 - c.y * 0.5) * 600.0) as usize);
+            (0..25).map(|k| f32::from(picture[((py + k / 5 - 2) * 800 + px + k % 5 - 2) * 4])).sum::<f32>() / 25.0
+        };
+        scene.settings.sun = Some(glam::Vec3::new(1.0, 0.0, 1.0).normalize());
+        easel.settle(&scene);
+        let sunny = easel.picture();
+        assert!(easel.pipeline.sun_work().0 > 1 && easel.pipeline.sun_work().1 > 0);
+        let open = light(&sunny, 4.0, 0.0);
+        for x in [-1.5, -3.0, -5.5] {
+            assert!(light(&sunny, x, 0.0) < 0.85 * open, "{x} m west lies in the shadow: {} beside {open}", light(&sunny, x, 0.0));
+        }
+        for (x, y) in [(-7.5, 0.0), (1.5, 0.0), (-3.0, 2.0), (-3.0, -2.0), (0.0, 3.0)] {
+            assert!((light(&sunny, x, y) - open).abs() < 3.0, "{x}, {y} lies in the sun: {} beside {open}", light(&sunny, x, y));
+        }
+        // turned to the south, the shadow turns with it to the north
+        scene.settings.sun = Some(glam::Vec3::new(0.0, -1.0, 1.0).normalize());
+        easel.settle(&scene);
+        let south = easel.picture();
+        assert!(light(&south, 0.0, 3.0) < 0.85 * light(&south, -3.0, 0.0));
+        scene.settings.sun = None;
+        easel.settle(&scene);
+        assert!(easel.picture() == bare, "off, the picture is what it was");
+        assert_eq!(easel.pipeline.sun_work().1, 0, "and nothing is drawn for the sun");
+    }
+
+    fn post() -> Arc<Model> {
+        let mut layer = Layer { name: "Post".into(), ..Layer::default() };
+        block(&mut layer, [-9.0, -7.0, -0.2], [9.0, 7.0, 0.0], 1);
+        block(&mut layer, [-0.5, -0.5, 0.0], [0.5, 0.5, 6.0], 2);
+        // (one colour, so only the light tells places apart)
+        layer.colors = None;
+        Arc::new(Model::new("post".into(), "Test", vec![layer]))
+    }
+
+    #[test]
+    #[ignore = "needs a GPU"]
+    fn the_sun_throws_a_shadow_away_from_it_and_costs_nothing_when_off() {
+        a_post_throws_its_shadow_away_from_the_sun(Easel::new(post(), (800, 600), Default::default()));
+    }
+
+    #[test]
+    #[ignore = "needs a GPU"]
+    fn the_sun_throws_its_shadow_in_the_browser_too() {
+        match Easel::as_in_the_browser(post(), (800, 600)) {
+            Some(easel) => a_post_throws_its_shadow_away_from_the_sun(easel),
+            None => println!("no OpenGL on this computer: not measured in ms, nothing tested"),
+        }
     }
 
     #[test]

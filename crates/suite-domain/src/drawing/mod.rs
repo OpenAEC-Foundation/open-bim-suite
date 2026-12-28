@@ -16,7 +16,11 @@ pub mod colour_fill;
 pub mod bars;
 pub mod signs;
 pub mod shade;
+pub mod outlined;
+pub mod region_hatch;
 pub mod view_look;
 
 pub mod projection;
+#[cfg(test)]
+mod projection_trial;
 pub use projection::*;

@@ -150,6 +150,12 @@ pub(super) impl App {
                 rect = (rect.1, rect.0);
             }
             self.box_select = (!done).then_some(rect);
+            if self.stretch_boxes() {
+                if done {
+                    self.stretch_box(rect, width, height);
+                }
+                return Task::none();
+            }
             // a click during which the hand moved a few pixels is a click still, not a box too
             // small to hold anything
             if done && (x1 - x0).abs().max((y1 - y0).abs()) < SMALL_BOX {

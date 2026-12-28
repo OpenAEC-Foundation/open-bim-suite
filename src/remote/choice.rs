@@ -81,11 +81,15 @@ pub fn admit(choice: &Choice, command: &str, args: &mut Value) -> Result<(), Str
     if crate::managed::confined() {
         return held(crate::managed::work_folder().as_deref(), command, args);
     }
-    let folders = choice.settings.folders();
-    placed(&folders, command, args)?;
+    within(&choice.settings.folders(), command, args)
+}
+
+/// [`placed`], and a save that names no file is told which folders it may go to ([`may_save`]).
+pub fn within(folders: &Folders, command: &str, args: &mut Value) -> Result<(), String> {
+    placed(folders, command, args)?;
     if let Some(args) = args.as_object_mut() {
         args.remove(ONLY_IN);
-        if command == "save_file" || command.starts_with("ui_") {
+        if *folders != Folders::everywhere() && (command == "save_file" || command.starts_with("ui_")) {
             args.insert(ONLY_IN.to_string(), serde_json::json!(folders.write));
         }
     }

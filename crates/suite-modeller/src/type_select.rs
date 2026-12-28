@@ -292,7 +292,7 @@ impl Family {
             let round = !kind.has_section_of_type() && matches!(&l.profile, ProfileDef::Catalogue { shape: ProfileShape::Chs { .. }, .. });
             return Some(Family::Service(carrier, if round { Section::Round } else { Section::Rectangular }));
         }
-        (kind.is_member() || kind == bim_core::LinearKind::Pile).then(|| kind.library_role()).flatten().map(Family::Member)
+        (kind.is_member() || matches!(kind, bim_core::LinearKind::Pile | bim_core::LinearKind::Skirting)).then(|| kind.library_role()).flatten().map(Family::Member)
     }
 
     /// Its name, which is the category the selector keeps.
@@ -764,6 +764,7 @@ fn name_of(app: &App, s: &Subject, l: Language) -> String {
             Some(bim_core::LinearKind::CableTray) => l.text("Kabelgoot", "Cable tray"),
             Some(bim_core::LinearKind::Pile) => l.text("Paal", "Pile"),
             Some(bim_core::LinearKind::ReinforcingBar) => l.text("Wapeningsstaaf", "Reinforcing bar"),
+            Some(bim_core::LinearKind::Skirting) => l.text("Plint", "Skirting"),
             None => l.text("Lijnvormig element", "Linear element"),
         },
         Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. }) => l.text("Wand", "Wall"),

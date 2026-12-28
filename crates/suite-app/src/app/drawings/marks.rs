@@ -108,8 +108,6 @@ pub(crate) const OSNAP: Color = Color { r: 0.1, g: 0.72, b: 0.3, a: 1.0 };
 /// How far a dimension line stands off what it measures, on paper (metres): a view's tab draws
 /// its marks at its scale, so they keep their size on the drawing as the view zooms.
 pub(crate) const OFFSET: f64 = 0.006;
-/// The height of a dimension's figures, and of a text being placed, on paper (metres).
-pub(crate) const NOTE_SIZE: f64 = crate::document::NOTE_HEIGHT;
 /// The field a text is typed into where it stands.
 const NOTE_FIELD: &str = "view-note-text";
 /// The smallest a text is drawn (logical pixels).
@@ -184,6 +182,8 @@ pub enum DrawKind {
     Rectangle,
     /// The first two clicks are one side, the third how far the other reaches: at any angle.
     RectangleOnSide,
+    /// About the first click, with a corner on the second.
+    RectangleFromMiddle,
     /// About the first click, through the second.
     Circle,
     /// The two clicks are the ends of its diameter.
@@ -197,6 +197,8 @@ pub enum DrawKind {
     Ellipse,
     /// A smooth curve through every click, until it is ended or closed.
     Spline,
+    /// Two opposite corners and the inner corner: an L as wide and high as the first two say.
+    LShape,
     /// A smooth curve drawn towards the points clicked: it starts in the first and ends in the
     /// last, and the others pull it without lying on it.
     SplineControl,
@@ -206,10 +208,12 @@ pub enum DrawKind {
     Mask,
     /// A sign of the drawing: a text with its leader, the mark of a net or a section, bars.
     Sign(SignKind),
+    /// A 2D component of the library (its id), with its lower left corner on the click.
+    Component(&'static str),
 }
 
 impl DrawKind {
-    pub const ALL: [DrawKind; 13] = [DrawKind::Line, DrawKind::Polyline, DrawKind::Rectangle, DrawKind::RectangleOnSide, DrawKind::Circle, DrawKind::CircleAcross, DrawKind::CircleThrough, DrawKind::Arc, DrawKind::Ellipse, DrawKind::Spline, DrawKind::SplineControl, DrawKind::Region, DrawKind::Mask];
+    pub const ALL: [DrawKind; 15] = [DrawKind::Line, DrawKind::Polyline, DrawKind::Rectangle, DrawKind::RectangleOnSide, DrawKind::RectangleFromMiddle, DrawKind::Circle, DrawKind::CircleAcross, DrawKind::CircleThrough, DrawKind::Arc, DrawKind::Ellipse, DrawKind::Spline, DrawKind::SplineControl, DrawKind::LShape, DrawKind::Region, DrawKind::Mask];
 
     /// The tools of the signs, in the order of their group.
     pub fn signs() -> impl Iterator<Item = DrawKind> {
@@ -230,16 +234,19 @@ impl DrawKind {
             DrawKind::Polyline => l.text("Polylijn", "Polyline"),
             DrawKind::Rectangle => l.text("Rechthoek", "Rectangle"),
             DrawKind::RectangleOnSide => l.text("Rechthoek op een zijde", "Rectangle on a side"),
+            DrawKind::RectangleFromMiddle => l.text("Rechthoek vanuit het midden", "Rectangle from its middle"),
             DrawKind::Circle => l.text("Cirkel", "Circle"),
             DrawKind::CircleAcross => l.text("Cirkel op 2 punten", "Circle on 2 points"),
             DrawKind::CircleThrough => l.text("Cirkel door 3 punten", "Circle through 3 points"),
             DrawKind::Arc => l.text("Boog", "Arc"),
             DrawKind::Ellipse => l.text("Ellips", "Ellipse"),
             DrawKind::Spline => l.text("Spline", "Spline"),
+            DrawKind::LShape => l.text("L-vorm", "L-shape"),
             DrawKind::SplineControl => l.text("Stuurpuntspline", "Control spline"),
             DrawKind::Region => l.text("Gevuld gebied", "Filled region"),
             DrawKind::Mask => l.text("Maskering", "Masking region"),
             DrawKind::Sign(sign) => super::sign_tools::label(sign, l),
+            DrawKind::Component(_) => l.text("2D-component", "2D component"),
         }
     }
 
@@ -250,16 +257,19 @@ impl DrawKind {
             DrawKind::Polyline => "draw.polyline",
             DrawKind::Rectangle => "draw.rectangle",
             DrawKind::RectangleOnSide => "draw.rectangle-on-side",
+            DrawKind::RectangleFromMiddle => "draw.rectangle-from-middle",
             DrawKind::Circle => "draw.circle",
             DrawKind::CircleAcross => "draw.circle-across",
             DrawKind::CircleThrough => "draw.circle-through",
             DrawKind::Arc => "draw.arc",
             DrawKind::Ellipse => "draw.ellipse",
             DrawKind::Spline => "draw.spline",
+            DrawKind::LShape => "draw.l-shape",
             DrawKind::SplineControl => "draw.spline-control",
             DrawKind::Region => "draw.region",
             DrawKind::Mask => "draw.mask",
             DrawKind::Sign(sign) => super::sign_tools::command(sign),
+            DrawKind::Component(_) => "annotate.component",
         }
     }
 
@@ -268,15 +278,16 @@ impl DrawKind {
         match self {
             DrawKind::Line => "draw.line",
             DrawKind::Polyline => "draw.polyline",
-            DrawKind::Rectangle | DrawKind::RectangleOnSide => "draw.rectangle",
+            DrawKind::Rectangle | DrawKind::RectangleOnSide | DrawKind::RectangleFromMiddle => "draw.rectangle",
             DrawKind::Circle | DrawKind::CircleAcross | DrawKind::CircleThrough => "draw.circle",
             DrawKind::Arc => "draw.arc",
             DrawKind::Ellipse => "draw.ellipse",
             // an outline, as the polyline and the rectangle are
-            DrawKind::Region => "draw.polyline",
+            DrawKind::LShape | DrawKind::Region => "draw.polyline",
             DrawKind::Spline | DrawKind::SplineControl => "sketch.spline",
             DrawKind::Mask => "draw.rectangle",
             DrawKind::Sign(sign) => super::sign_tools::icon(sign),
+            DrawKind::Component(_) => "draw.component",
         }
     }
 
@@ -291,6 +302,7 @@ impl DrawKind {
             DrawKind::Rectangle => l.text("Klik twee tegenoverliggende hoeken.", "Click two opposite corners."),
             DrawKind::Circle => l.text("Klik het middelpunt en een punt op de cirkel.", "Click the centre and a point on the circle."),
             DrawKind::RectangleOnSide => l.text("Klik de twee einden van een zijde en hoe ver de rechthoek reikt.", "Click the two ends of a side and how far the rectangle reaches."),
+            DrawKind::RectangleFromMiddle => l.text("Klik het midden en een hoek.", "Click the middle and a corner."),
             DrawKind::CircleAcross => l.text("Klik twee punten recht tegenover elkaar op de cirkel.", "Click two points right across from each other on the circle."),
             DrawKind::CircleThrough => l.text("Klik drie punten op de cirkel.", "Click three points on the circle."),
             DrawKind::Arc => l.text("Klik het begin, een punt op de boog en het eind.", "Click the start, a point on the arc and the end."),
@@ -299,6 +311,7 @@ impl DrawKind {
                 "Klik de punten waar de kromme door loopt. Enter of een klik op het laatste punt beëindigt hem, een klik op het eerste punt sluit hem.",
                 "Click the points the curve runs through. Enter or a click on the last point ends it, a click on the first point closes it.",
             ),
+            DrawKind::LShape => l.text("Klik de buitenhoek, de hoek daartegenover en de binnenhoek.", "Click the outer corner, the corner across from it and the inner corner."),
             DrawKind::SplineControl => l.text(
                 "Klik de stuurpunten: de kromme begint in het eerste, eindigt in het laatste en wordt naar de andere getrokken. Enter of een klik op het laatste punt beëindigt hem.",
                 "Click the control points: the curve starts in the first, ends in the last and is pulled towards the others. Enter or a click on the last point ends it.",
@@ -312,16 +325,18 @@ impl DrawKind {
                 "Click the corners of the mask. Enter or a click on the first point closes it; what lies under it no longer shows.",
             ),
             DrawKind::Sign(sign) => super::sign_tools::hint(sign, l),
+            DrawKind::Component(_) => l.text("Klik waar de linkeronderhoek komt. Esc stopt.", "Click where its lower left corner comes. Esc stops."),
         }
     }
 
     /// How many clicks make one: a polyline takes as many as it is given.
     pub fn clicks(self) -> Option<usize> {
         match self {
-            DrawKind::Line | DrawKind::Rectangle | DrawKind::Circle | DrawKind::CircleAcross => Some(2),
-            DrawKind::Arc | DrawKind::Ellipse | DrawKind::RectangleOnSide | DrawKind::CircleThrough => Some(3),
+            DrawKind::Line | DrawKind::Rectangle | DrawKind::RectangleFromMiddle | DrawKind::Circle | DrawKind::CircleAcross => Some(2),
+            DrawKind::Arc | DrawKind::Ellipse | DrawKind::RectangleOnSide | DrawKind::CircleThrough | DrawKind::LShape => Some(3),
             DrawKind::Polyline | DrawKind::Spline | DrawKind::SplineControl | DrawKind::Region | DrawKind::Mask => None,
             DrawKind::Sign(sign) => crate::signs::place::clicks(&sign.template()),
+            DrawKind::Component(_) => Some(1),
         }
     }
 
@@ -329,9 +344,9 @@ impl DrawKind {
     pub fn shape(self) -> Option<crate::document::ShapeKind> {
         use crate::document::ShapeKind;
         match self {
-            DrawKind::Line | DrawKind::Sign(_) => None,
-            DrawKind::Polyline => Some(ShapeKind::Polyline),
-            DrawKind::Rectangle | DrawKind::RectangleOnSide => Some(ShapeKind::Rectangle),
+            DrawKind::Line | DrawKind::Sign(_) | DrawKind::Component(_) => None,
+            DrawKind::Polyline | DrawKind::LShape => Some(ShapeKind::Polyline),
+            DrawKind::Rectangle | DrawKind::RectangleOnSide | DrawKind::RectangleFromMiddle => Some(ShapeKind::Rectangle),
             DrawKind::Circle | DrawKind::CircleAcross | DrawKind::CircleThrough => Some(ShapeKind::Circle),
             DrawKind::Arc => Some(ShapeKind::Arc),
             DrawKind::Ellipse => Some(ShapeKind::Ellipse),
@@ -346,6 +361,7 @@ impl DrawKind {
     pub fn shape_lines(self, points: &[[f64; 2]]) -> Vec<[[f64; 2]; 2]> {
         let chain = |points: &[[f64; 2]]| points.windows(2).map(|w| [w[0], w[1]]).collect::<Vec<_>>();
         match (self, points) {
+            (DrawKind::Component(id), [.., at]) => crate::document::component_piece(id).map_or(Vec::new(), |piece| piece.lines.iter().map(|l| l.map(|q| [q[0] + at[0], q[1] + at[1]])).collect()),
             (_, [] | [_]) => Vec::new(),
             (DrawKind::Polyline | DrawKind::Region | DrawKind::Mask | DrawKind::Sign(_), points) => chain(points),
             (DrawKind::SplineControl, points) => chain(&bim_core::curve::towards(&points.iter().map(|q| glam::DVec2::from(*q)).collect::<Vec<_>>()).into_iter().map(|q| q.to_array()).collect::<Vec<_>>()),
@@ -355,7 +371,7 @@ impl DrawKind {
                 let through: Vec<glam::DVec2> = points[..points.len() - usize::from(closed)].iter().map(|q| glam::DVec2::from(*q)).collect();
                 chain(&bim_core::curve::through(&through, closed).into_iter().map(|q| q.to_array()).collect::<Vec<_>>())
             }
-            (DrawKind::Line | DrawKind::Rectangle | DrawKind::Circle | DrawKind::CircleAcross, [a, b, ..]) => self.lines(*a, *b),
+            (DrawKind::Line | DrawKind::Rectangle | DrawKind::RectangleFromMiddle | DrawKind::Circle | DrawKind::CircleAcross, [a, b, ..]) => self.lines(*a, *b),
             (DrawKind::RectangleOnSide | DrawKind::CircleThrough, [a, b]) => vec![[*a, *b]],
             (DrawKind::RectangleOnSide, [a, b, side, ..]) => {
                 let (ux, uy) = (b[0] - a[0], b[1] - a[1]);
@@ -371,6 +387,15 @@ impl DrawKind {
             }
             // (three in a line lie on no circle)
             (DrawKind::CircleThrough, [a, b, c, ..]) => circumcentre(*a, *b, *c).map_or(Vec::new(), |centre| DrawKind::Circle.lines(centre, *a)),
+            (DrawKind::LShape, [a, b]) => DrawKind::Rectangle.lines(*a, *b),
+            // (an inner corner that is not within the two gives no L)
+            (DrawKind::LShape, [a, b, inner, ..]) => {
+                if (0..2).any(|k| (inner[k] - a[k]) * (b[k] - inner[k]) <= 0.0) {
+                    return Vec::new();
+                }
+                let corners = [*a, [b[0], a[1]], [b[0], inner[1]], *inner, [inner[0], b[1]], [a[0], b[1]]];
+                (0..6).map(|k| [corners[k], corners[(k + 1) % 6]]).collect()
+            }
             (DrawKind::Arc, [a, b]) => vec![[*a, *b]],
             (DrawKind::Arc, [a, through, b, ..]) => {
                 // the circle through the three; three in a line are a line
@@ -426,7 +451,8 @@ impl DrawKind {
     /// the line between them).
     pub fn lines(self, a: [f64; 2], b: [f64; 2]) -> Vec<[[f64; 2]; 2]> {
         match self {
-            DrawKind::Line | DrawKind::Polyline | DrawKind::RectangleOnSide | DrawKind::CircleThrough | DrawKind::Arc | DrawKind::Ellipse | DrawKind::Spline | DrawKind::SplineControl | DrawKind::Region | DrawKind::Mask | DrawKind::Sign(_) => vec![[a, b]],
+            DrawKind::Line | DrawKind::Polyline | DrawKind::RectangleOnSide | DrawKind::CircleThrough | DrawKind::Arc | DrawKind::Ellipse | DrawKind::Spline | DrawKind::SplineControl | DrawKind::LShape | DrawKind::Region | DrawKind::Mask | DrawKind::Sign(_) | DrawKind::Component(_) => vec![[a, b]],
+            DrawKind::RectangleFromMiddle => DrawKind::Rectangle.lines([2.0 * a[0] - b[0], 2.0 * a[1] - b[1]], b),
             DrawKind::CircleAcross => DrawKind::Circle.lines([(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0], b),
             DrawKind::Rectangle => {
                 let corners = [a, [b[0], a[1]], b, [a[0], b[1]]];
@@ -656,6 +682,8 @@ pub struct ViewMarks {
     /// How the view's kind of drawing draws those grid lines and levels.
     pub grid: bim_library::drawing::Drawn,
     pub note_height: f64,
+    /// The height of a level mark's letters on paper (metres).
+    pub level_height: f64,
     /// The pens of what it cuts and of what it sees beyond: millimetres on paper, and the least
     /// width on screen (pixels).
     pub pens_of_cut: [(f64, f32); 2],
@@ -686,6 +714,8 @@ pub struct ViewMarks {
     pub pens: Vec<(std::ops::Range<usize>, [u8; 3], f64)>,
     /// The shapes among the view's own lines: a click on a line of one picks all of it.
     pub shapes: Vec<crate::document::Shape>,
+    /// The groups of those lines: a click on a line of one picks the group.
+    pub groups: Vec<std::ops::Range<usize>>,
     /// A move, copy, turn or mirror is under way: its clicks are points, and pick nothing here.
     pub transforming: bool,
     /// The text or label picked that can be turned by its grip.

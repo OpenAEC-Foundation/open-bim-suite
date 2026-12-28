@@ -37,10 +37,25 @@ impl Studio {
             list.push(Command::new(kind.command(), kind.label(l), go(Message::DrawTool(Some(kind)))).icon(small(icon), large(icon)).toggle(on && drawable).enabled(drawable));
         }
         list.push(
+            Command::new("annotate.component", l.text("2D-component", "2D component"), app.component_tool().map_or(Msg::Dialog(None), |kind| go(Message::DrawTool(Some(kind)))))
+                .icon(small("draw.component"), large("draw.component"))
+                .detail(l.text("Plaatst een 2D-component uit de bibliotheek op de tekening: kies hem rechts en klik waar hij komt.", "Places a 2D component of the library on the drawing: choose it on the right and click where it comes."))
+                .toggle(matches!(app.draw_tool, Some(crate::app::DrawKind::Component(_))) && app.shown_drawing().is_some())
+                .enabled(app.shown_drawing().is_some()),
+        );
+        list.push(
             Command::new("annotate.image", l.text("Afbeelding invoegen", "Insert image"), go(Message::InsertImage))
                 .icon(small("view.saved"), large("view.saved"))
                 .detail(l.text("Legt een PNG of JPEG op de plattegrond: sleep hem op zijn plek, een hoek maakt hem groter of kleiner. Een PDF, DWG of DXF komt als onderlegger op het niveau.", "Lays a PNG or JPEG on the floor plan: drag it into place, a corner sizes it. A PDF, DWG or DXF goes under the level as an underlay."))
                 .enabled(app.shown_view().is_some_and(|v| app.document.plan(v).is_some())),
+        );
+        let level = app.shown_view().and_then(|v| app.document.plan(v)).map(|v| std::sync::Arc::<str>::from(v.level.as_str()));
+        list.push(
+            Command::new("annotate.underlay", l.text("Onderlegger", "Underlay"), level.clone().map_or(Msg::Dialog(None), |level| go(Message::AddUnderlay(level))))
+                .icon(small("file.import"), large("file.import"))
+                .detail(l.text("Legt een PDF, DWG of DXF onder de plattegrond, op zijn niveau.", "Lays a PDF, DWG or DXF under the floor plan, on its level."))
+                .enabled(level.is_some())
+                .dialog(),
         );
         list.push(
             Command::new("annotate.text", l.text("Tekst", "Text"), go(Message::NoteTool(!app.note_tool)))

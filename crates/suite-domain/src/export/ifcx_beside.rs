@@ -1,6 +1,7 @@
 //! What a model holds beside its elements, its drawings and its library, in an IFCX file: the
 //! information of its project (with where it lies in the world), its phases, spaces, schedules and
-//! saved views, how its views draw its elements, and its structural analysis models. A model that
+//! saved views, how its views draw its elements, its structural analysis models, and the sheets and
+//! drawings of the file it came from ([`ifcx_sheets`]). A model that
 //! was read from another format is saved as IFCX with all of it, and has it again when that file
 //! is opened.
 //!
@@ -10,6 +11,7 @@
 //! into its own numbers ([`put_back`]).
 
 use super::ifcx::made_here;
+use super::ifcx_sheets;
 use crate::document::{uuid, Document, SITE_REFERENCE_KEY};
 use crate::hatching::{Look, Whole};
 use crate::model::{Later, Model, ProjectData, SavedView, Schedule, ScheduleRow};
@@ -112,6 +114,7 @@ pub(super) fn nodes(model: &Model, document: &Document, file_name: &str, path: &
         nodes.push(json!({ "path": uuid(&format!("{file_name}/beside")), "attributes": own }));
     }
     nodes.extend(analysis(model, file_name, &named));
+    nodes.extend(ifcx_sheets::nodes(model, file_name));
     nodes
 }
 
@@ -123,7 +126,7 @@ fn some<T: serde::Serialize>(all: Vec<T>) -> Option<Value> {
 /// How many bytes of each of `names` say what file it came from, where they all came from one:
 /// models that are shown together have the name of their file before what they say, and a file of
 /// one of them, saved time after time, would have it once more every time.
-fn one_source<'a>(model: &Model, mut names: impl Iterator<Item = &'a str>) -> Option<usize> {
+pub(super) fn one_source<'a>(model: &Model, mut names: impl Iterator<Item = &'a str>) -> Option<usize> {
     const SPLIT: &str = " / ";
     if !model.is_combined() {
         return None;
@@ -325,11 +328,17 @@ pub struct Back {
 pub fn put_back(held: Vec<(&'static str, Value)>, elements: &HashMap<Rc<str>, Vec<u64>>, project: &mut ProjectData) -> Back {
     let mut back = Back::default();
     let mut parts: Vec<(u64, DVec3, AnalysisModel)> = Vec::new();
+    let mut sheets = ifcx_sheets::Read::default();
     for (name, value) in held {
-        if take(name, value, elements, project, &mut back.views, &mut parts).is_none() {
+        let taken = match ifcx_sheets::Read::takes(name) {
+            true => sheets.take(name, &value),
+            false => take(name, value, elements, project, &mut back.views, &mut parts),
+        };
+        if taken.is_none() && !back.wrong.contains(&name) {
             back.wrong.push(name);
         }
     }
+    sheets.put_into(project);
     parts.sort_by_key(|part| part.0);
     for (_, zero, part) in parts {
         project.structural_zeros.push(zero);
@@ -340,7 +349,7 @@ pub fn put_back(held: Vec<(&'static str, Value)>, elements: &HashMap<Rc<str>, Ve
 
 /// The name [`put_back`] has an attribute by; none for one it does not take.
 pub fn own_name(name: &str) -> Option<&'static str> {
-    [INFORMATION, PHASES, PHASING, SPACES, SCHEDULES, VIEWS, DRAWN, ANALYSIS].into_iter().find(|own| *own == name)
+    [INFORMATION, PHASES, PHASING, SPACES, SCHEDULES, VIEWS, DRAWN, ANALYSIS, ifcx_sheets::SHEET, ifcx_sheets::DRAWING, ifcx_sheets::PARTS].into_iter().find(|own| *own == name)
 }
 
 fn take(name: &str, mut value: Value, elements: &HashMap<Rc<str>, Vec<u64>>, project: &mut ProjectData, views: &mut Vec<SavedView>, parts: &mut Vec<(u64, DVec3, AnalysisModel)>) -> Option<()> {
@@ -422,7 +431,7 @@ fn take(name: &str, mut value: Value, elements: &HashMap<Rc<str>, Vec<u64>>, pro
 }
 
 /// The image of a text of [`schedules`].
-fn picture(text: &str) -> Option<Handle> {
+pub(super) fn picture(text: &str) -> Option<Handle> {
     let pixels = image::load_from_memory(&STANDARD.decode(text).ok()?).ok()?.to_rgba8();
     Some(Handle::from_rgba(pixels.width(), pixels.height(), pixels.into_raw()))
 }
@@ -483,7 +492,7 @@ pub(super) mod tests {
         let mut model = plain();
         let camera = ViewCamera { eye: [1.5, -20.25, 4.1], forward: [0.0, 1.0, 0.0], perspective: true, fov_y: Some(0.7) };
         let clip = SectionBox { min: Vec3::splat(-1.0), max: Vec3::new(4.0, 5.0, 6.5), turn: 0.3, pivot: Vec3::X };
-        let view = |name: &str, kind| SavedView { name: name.into(), kind, camera: None, clip: None, plan: None, level: Some("Ground".into()), folder: vec!["Plans".into()], style: None, drawing: None };
+        let view = |name: &str, kind| SavedView { name: name.into(), kind, camera: None, clip: None, plan: None, level: Some("Ground".into()), folder: vec!["Plans".into()], shadows: None, style: None, drawing: None };
         model.views = vec![
             SavedView { camera: Some(camera), clip: Some(clip), style: Some(ViewStyle::HiddenLine), level: None, ..view("Overview", ViewKind::ThreeD) },
             SavedView { plan: Some(PlanRange { low: 0.0, high: 1.2, from_below: false }), ..view("Ground floor", ViewKind::Plan) },
@@ -570,6 +579,17 @@ pub(super) mod tests {
         assert_eq!(back.project.phasing.elements.len(), 3);
         assert_eq!(back.project.schedules.get().map(Vec::len), Some(1));
         assert_eq!(back.project.view_orders, model.project.view_orders);
+    }
+
+    #[test]
+    fn the_phases_of_a_second_model_go_along_with_the_first() {
+        let model = Arc::new(full());
+        let both = Model::combine(&[model.clone(), Arc::new(full())]);
+        assert_eq!(both.project.phases, model.project.phases, "one list");
+        assert_eq!(both.project.phasing.elements.len(), 2 * model.project.phasing.elements.len());
+        assert_eq!(both.project.joins.len(), 2 * model.project.joins.len());
+        let back = read(&written(&both));
+        assert_eq!((back.project.phasing.elements.len(), &back.project.phases), (both.project.phasing.elements.len(), &both.project.phases));
     }
 
     #[test]

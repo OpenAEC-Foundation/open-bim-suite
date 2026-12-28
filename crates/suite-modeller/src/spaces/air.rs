@@ -1,8 +1,9 @@
 //! The ventilation of a space: what the air terminals in it bring in and take out, as each says it
-//! itself. Nothing is asked of a space here; what it needs is for a standard and its maker to say.
+//! itself, and beside it what the designer says it needs. No need is worked out here: that is for
+//! a standard and its maker to say.
 
 use super::{inside, Space};
-use crate::app::kinds::modeller::spaces::RoomAir;
+use crate::app::kinds::modeller::spaces::{AirNeeded, RoomAir};
 use bim_core::{Element, Model, PointDef, PointRole, Service, Shape};
 use glam::DVec3;
 
@@ -38,6 +39,25 @@ pub(super) fn say(model: &Model, spaces: &mut [Space]) {
     }
 }
 
+fn figure(v: f64) -> String {
+    ((v * 100.0).round() / 100.0 + 0.0).to_string()
+}
+
+/// What is told of the air a space needs: how much each way, and how much of it `air` leaves short.
+pub(super) fn told_needed(needs: AirNeeded, air: Option<RoomAir>) -> Vec<(&'static str, String)> {
+    let air = air.unwrap_or_default();
+    let ways = [("Supply air needed", "Supply air short", needs.supply, air.supplied), ("Extract air needed", "Extract air short", needs.extract, air.extracted)];
+    let mut told = Vec::new();
+    for (key, short, needed, there) in ways {
+        let Some(needed) = needed else { continue };
+        told.push((key, format!("{} m³/h", figure(needed))));
+        if needed - there > 0.005 {
+            told.push((short, format!("{} m³/h", figure(needed - there))));
+        }
+    }
+    told
+}
+
 /// Whether any terminal says how much goes through it.
 pub(crate) fn any(model: &Model) -> bool {
     model.iter().any(|e| e.flow.is_some() && matches!(e.shape, Shape::Point(PointDef { opening: None, role: PointRole::AirTerminal, .. })))
@@ -47,7 +67,6 @@ pub(crate) fn any(model: &Model) -> bool {
 /// properties: what comes in, what goes out, what is left over of it (below zero what is short),
 /// and the larger of the two by the area.
 pub(super) fn told(air: RoomAir, area: f64) -> Vec<(&'static str, String)> {
-    let figure = |v: f64| ((v * 100.0).round() / 100.0 + 0.0).to_string();
     let mut told = vec![
         ("Supply air", format!("{} m³/h", figure(air.supplied))),
         ("Extract air", format!("{} m³/h", figure(air.extracted))),

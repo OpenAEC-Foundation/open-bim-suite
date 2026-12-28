@@ -17,10 +17,14 @@ pub enum PairKind {
     Fillet,
     /// The two lines meet in a bevel, the distance typed back along each.
     Chamfer,
+    /// One click: the line gets longer at the end clicked, by the distance typed.
+    Lengthen,
+    /// The line loses the part between the two points clicked on it.
+    Break,
 }
 
 impl PairKind {
-    pub const ALL: [PairKind; 4] = [PairKind::Trim, PairKind::Extend, PairKind::Fillet, PairKind::Chamfer];
+    pub const ALL: [PairKind; 6] = [PairKind::Trim, PairKind::Extend, PairKind::Fillet, PairKind::Chamfer, PairKind::Lengthen, PairKind::Break];
 
     pub fn id(self) -> &'static str {
         match self {
@@ -28,6 +32,8 @@ impl PairKind {
             PairKind::Extend => "edit.extend",
             PairKind::Fillet => "edit.fillet",
             PairKind::Chamfer => "edit.chamfer",
+            PairKind::Lengthen => "edit.lengthen",
+            PairKind::Break => "edit.break",
         }
     }
 
@@ -37,6 +43,8 @@ impl PairKind {
             PairKind::Extend => "transform.extend",
             PairKind::Fillet => "transform.fillet",
             PairKind::Chamfer => "transform.chamfer",
+            PairKind::Lengthen => "transform.extend",
+            PairKind::Break => "edit.cut",
         }
     }
 
@@ -46,12 +54,14 @@ impl PairKind {
             PairKind::Extend => l.text("Verlengen", "Extend"),
             PairKind::Fillet => l.text("Afronden", "Fillet"),
             PairKind::Chamfer => l.text("Afschuinen", "Chamfer"),
+            PairKind::Lengthen => l.text("Langer maken", "Lengthen"),
+            PairKind::Break => l.text("Onderbreken", "Break"),
         }
     }
 
-    /// Whether a size is typed for it: a fillet's radius, a chamfer's distance.
+    /// Whether a size is typed for it: a fillet's radius, a chamfer's distance, how much longer.
     pub fn sized(self) -> bool {
-        matches!(self, PairKind::Fillet | PairKind::Chamfer)
+        matches!(self, PairKind::Fillet | PairKind::Chamfer | PairKind::Lengthen)
     }
 
     /// What to click next: the first line, or the second.
@@ -61,6 +71,9 @@ impl PairKind {
             (PairKind::Trim, false) => l.text("Klik het deel van een lijn dat weg moet · Esc: opnieuw", "Click the part of a line that goes · Esc: start again"),
             (PairKind::Extend, true) => l.text("Klik de lijn waar naartoe verlengd wordt · Esc: stoppen", "Click the line to extend to · Esc: stop"),
             (PairKind::Extend, false) => l.text("Klik de lijn die verlengd wordt · Esc: opnieuw", "Click the line that is extended · Esc: start again"),
+            (PairKind::Lengthen, _) => l.text("Klik een lijn bij het eind dat langer wordt; een maat met een min maakt hem korter · Esc: stoppen", "Click a line near the end that gets longer; a distance with a minus makes it shorter · Esc: stop"),
+            (PairKind::Break, true) => l.text("Klik een lijn waar de onderbreking begint · Esc: stoppen", "Click a line where the gap starts · Esc: stop"),
+            (PairKind::Break, false) => l.text("Klik op dezelfde lijn waar de onderbreking eindigt · Esc: opnieuw", "Click the same line where the gap ends · Esc: start again"),
             (_, true) => l.text("Klik de eerste lijn, aan de kant die blijft · Esc: stoppen", "Click the first line, on the side that stays · Esc: stop"),
             (_, false) => l.text("Klik de tweede lijn, aan de kant die blijft · Esc: opnieuw", "Click the second line, on the side that stays · Esc: start again"),
         }
@@ -149,6 +162,8 @@ pub fn pair_edit(kind: PairKind, a: [[f64; 2]; 2], pa: [f64; 2], b: [[f64; 2]; 2
             };
             Some(([Some([ka, ta]), Some([kb, tb])], between))
         }
+        // (of one line: see `Document::lengthen_view_line` and `Document::break_view_line`)
+        PairKind::Lengthen | PairKind::Break => None,
     }
 }
 
@@ -211,6 +226,17 @@ impl App {
     pub fn explode_drawn(&mut self) -> bool {
         let Some((view, run)) = self.drawn_picked() else { return false };
         self.document.explode_view_shape(&view, run.start)
+    }
+
+    /// Makes one line, or one polyline, of the lines drawn on the view shown that are picked. False
+    /// when they do not meet.
+    pub fn join_drawn(&mut self) -> bool {
+        let (Some(view), [first, others @ ..]) = (self.shown_view().map(str::to_string), &self.lines_picked()[..]) else { return false };
+        let joined = self.document.join_view_lines(&view, *first, others);
+        if let Some(at) = joined {
+            self.set_lines_picked(vec![at]);
+        }
+        joined.is_some()
     }
 
     /// Whether the picked thing on the floor plan is a shape (to explode).
@@ -316,6 +342,23 @@ impl App {
 
     /// Line `k` of `view`, clicked at `p`, is the first of a tool of two clicks, or its second.
     fn pair_line(&mut self, edit: PairEdit, view: &str, k: usize, p: [f64; 2]) {
+        if edit.kind == PairKind::Lengthen {
+            if crate::document::typed_number(&edit.size).is_some_and(|mm| self.document.lengthen_view_line(view, k, p, mm / 1000.0)) {
+                self.mark_pick = Some(MarkPick::Line(k));
+            }
+            return;
+        }
+        if let (PairKind::Break, Some((first, at))) = (edit.kind, edit.first) {
+            // (the click that ends the gap may be past the end of the line)
+            let same = first == k || self.document.shape_of(view, first).0.contains(&k);
+            if same && self.document.break_view_line(view, first, at, p) {
+                self.mark_pick = None;
+                if let Some(e) = self.modeller.pair_edit.as_mut() {
+                    e.first = None;
+                }
+            }
+            return;
+        }
         let Some((first, at)) = edit.first.filter(|(first, _)| *first != k) else {
             if let Some(e) = self.modeller.pair_edit.as_mut() {
                 e.first = Some((k, p));
@@ -329,7 +372,7 @@ impl App {
         // a line of a shape changed is a line of its own from here on
         for (index, line) in [first, k].into_iter().zip(changed) {
             if let Some(line) = line {
-                self.document.explode_view_shape(view, index);
+                while self.document.explode_view_shape(view, index) {}
                 self.document.set_view_line(view, index, line);
             }
         }

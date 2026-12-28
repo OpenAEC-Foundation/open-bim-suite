@@ -45,6 +45,8 @@ pub fn field_value(element: &Element, field: LabelField, levels: &[(String, Stri
         LabelField::Mark => element.pile_mark().map(str::to_string).or_else(|| element.pile_number().map(|n| n.to_string())),
         LabelField::Level => element.level.as_ref().and_then(|l| levels.iter().find(|(path, _)| path == l)).map(|(_, name)| name.clone()),
         LabelField::Length => match &shape {
+            // (how long a hose is follows from what it is on)
+            Shape::Linear(_) if element.laid_as() == bim_core::Laid::Flexible => None,
             Shape::Linear(l) => Some(format!("{:.2}", (l.end - l.start).length())),
             _ => edit_points(&shape).0.windows(2).next().map(|w| format!("{:.2}", (w[1] - w[0]).truncate().length())),
         },
@@ -254,7 +256,8 @@ pub fn from_drawing_set(label: &bim_library::annotate::LabelType, name: &str) ->
         Lib::TopOfSteel => LabelField::TopOfSteel,
         Lib::Property(name) => LabelField::Property(name.clone()),
     });
-    // the text style of the standard names the letter height in millimetres on paper ("2.5")
+    // the text style of the standard names the letter height in millimetres on paper ("2.5"); who
+    // has the standard at hand takes the height of the style itself
     let size = label.text_style.parse::<f64>().ok().filter(|mm| *mm > 0.0).map_or(crate::document::NOTE_HEIGHT, |mm| mm / 1000.0);
     LabelType { name: name.into(), fields: fields.collect(), separator: label.separator.clone(), prefix: String::new(), suffix: String::new(), size, text_type: None, face: Default::default(), frame: label.frame, leader: label.leader, place: label.place }
 }
@@ -475,7 +478,9 @@ pub fn described(element: &Element, grid: &bim_core::TileGrid, levels: &[(String
         Shape::Linear(l) => {
             type_name = l.profile.name();
             props.push(("Profile".into(), type_name.clone()));
-            props.push(("Length".into(), crate::document::metres_text((l.end - l.start).length(), 3)));
+            if element.laid_as() != bim_core::Laid::Flexible {
+                props.push(("Length".into(), crate::document::metres_text((l.end - l.start).length(), 3)));
+            }
             if let Some(top) = crate::structure::top_of_steel(element) {
                 props.push(("TopOfSteel".into(), crate::document::level_text(top)));
             }
@@ -494,7 +499,7 @@ pub fn described(element: &Element, grid: &bim_core::TileGrid, levels: &[(String
             }
             props.push(("Thickness".into(), crate::document::metres_text(s.thickness(), 3)));
             props.push(("Length".into(), crate::document::metres_text(s.start.distance(s.end), 3)));
-            props.push(("LoadBearing".into(), s.group().carries().to_string()));
+            props.push(("LoadBearing".into(), crate::to_viewer::bears(s, library).to_string()));
             props.push(("Building system".into(), s.group().name(bim_library::Lang::En).into()));
         }
         _ => {}
@@ -531,7 +536,14 @@ pub impl App {
     fn use_drawing_set_labels(&mut self, set: &str, lang: bim_library::Lang) -> usize {
         let Some(set) = self.library.drawing_set(set).cloned() else { return 0 };
         for label in &set.labels {
-            let ty = from_drawing_set(label, label.names.get(lang));
+            let mut ty = from_drawing_set(label, label.names.get(lang));
+            // (as high as the text style is, whatever it is called)
+            if let Some(style) = self.standard.text_style(&label.text_style) {
+                ty.size = style.height / 1000.0;
+            }
+            // in the typeface it had, or else that of the house style
+            let had = self.document.label_type(&ty.name).filter(|t| t.text_type.is_none());
+            ty.face = had.map_or_else(|| self.house_face(), |t| t.face);
             self.document.set_label_type(ty);
         }
         set.labels.len()
@@ -769,20 +781,35 @@ pub impl App {
         }
     }
 
-    /// The rooms on the level of floor plan `view`; none on another view.
+    /// The rooms that view `view` shows, their outlines in the coordinates of its drawing: those
+    /// on the level of a floor plan, those a section cuts; none on another view.
     fn rooms_on(&self, view: &str) -> Vec<crate::spaces::Space> {
-        let Some(plan) = self.document.plan(view) else { return Vec::new() };
-        crate::spaces::SpacesExt::spaces(self).into_iter().filter(|s| s.on(&plan.level)).collect()
+        self.numbered_rooms_on(view).into_iter().map(|(_, room)| room).collect()
+    }
+
+    /// As [`Self::rooms_on`], each with its place among all the rooms.
+    fn numbered_rooms_on(&self, view: &str) -> Vec<(usize, crate::spaces::Space)> {
+        let all = || crate::spaces::SpacesExt::spaces(self).into_iter().enumerate();
+        match (self.document.plan(view), self.document.section(view)) {
+            (Some(plan), _) => all().filter(|(_, s)| s.on(&plan.level)).collect(),
+            (None, Some(section)) if section.cuts_rooms() => all().flat_map(|(k, s)| s.cut_along(section.from.into(), section.to.into()).into_iter().map(move |cut| (k, cut))).collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The name of the level of `room` on view `view`: that of the plan, in a section its own.
+    fn level_of_room<'a>(&self, view: &str, room: &crate::spaces::Space, levels: &'a [(String, String)]) -> Option<&'a str> {
+        let path = self.document.plan(view).map(|p| &p.level).or(room.level.as_ref())?;
+        levels.iter().find(|(level, _)| level == path).map(|(_, name)| name.as_str())
     }
 
     /// The room that label `index` of view `view` is of: its place among all the rooms.
     fn room_labelled(&self, view: &str, index: usize) -> Option<usize> {
         let at = DVec2::from(self.document.view_labels(view).get(index)?.room?);
-        let level = &self.document.plan(view)?.level;
-        crate::spaces::SpacesExt::spaces(self).iter().position(|s| s.on(level) && crate::spaces::inside(&s.outline, at))
+        self.numbered_rooms_on(view).into_iter().find(|(_, s)| crate::spaces::inside(&s.outline, at)).map(|(k, _)| k)
     }
 
-    /// Labels `rooms` on floor plan `view` with the type the label tool makes, or with the type
+    /// Labels `rooms` on floor plan or section `view` with the type the label tool makes, or with the type
     /// for rooms where that one says nothing of a room; how many had no such label yet.
     fn label_rooms(&mut self, view: &str, rooms: &[crate::spaces::Space]) -> usize {
         let chosen = self.document.label_type(&self.label_type);
@@ -856,7 +883,7 @@ pub impl App {
         let is_room = |id: u64| own(id).is_some_and(|source| source >= crate::spaces::SPACE_IDS);
         let hit = boxes.iter().filter(|(id, b)| covers(b) && !is_room(**id)).min_by(|a, b| area(a.1).total_cmp(&area(b.1)).then(a.0.cmp(b.0))).map(|(id, b)| (*id, area(b)));
         let rooms = self.rooms_on(view);
-        if let Some(room) = rooms.iter().find(|r| crate::spaces::inside(&r.outline, DVec2::from(q))).filter(|r| hit.is_none_or(|(_, area)| r.area <= f64::from(area) * 1.01)) {
+        if let Some(room) = rooms.iter().find(|r| crate::spaces::inside(&r.outline, DVec2::from(q))).filter(|r| hit.is_none_or(|(_, area)| crate::spaces::signed_area(&r.outline) <= f64::from(area) * 1.01)) {
             return if all { self.label_rooms(view, &rooms) } else { self.label_rooms(view, std::slice::from_ref(room)) };
         }
         let Some((id, _)) = hit else { return 0 };
@@ -917,12 +944,11 @@ pub impl App {
                 wanted.push((e.id.0, ty, rule));
             }
         }
-        // and of the rooms its walls close in, which are no elements; not where the plan leaves
+        // and of the rooms its walls close in, which are no elements; not where the view leaves
         // the rooms out
-        let level = self.document.plan(view).filter(|p| p.layers.get("IfcSpace") != Some(&false)).map(|p| p.level.clone());
-        let level_name = level.as_ref().and_then(|l| levels.iter().find(|(path, _)| path == l)).map(|(_, name)| name.as_str());
-        let rooms = if level.is_some() { self.rooms_on(view) } else { Vec::new() };
-        let of_rooms: Vec<(&crate::spaces::Space, String, String)> = rooms.iter().filter_map(|room| asked(&room.described(level_name)).map(|(ty, rule)| (room, ty, rule))).collect();
+        let layers = self.document.plan(view).map(|p| &p.layers).or_else(|| self.document.section(view).map(|s| &s.layers));
+        let rooms = if layers.is_some_and(|layers| layers.get("IfcSpace") != Some(&false)) { self.rooms_on(view) } else { Vec::new() };
+        let of_rooms: Vec<(&crate::spaces::Space, String, String)> = rooms.iter().filter_map(|room| asked(&room.described(self.level_of_room(view, room, &levels))).map(|(ty, rule)| (room, ty, rule))).collect();
         let mut done = Applied::default();
         if let Some(labels) = self.document.view_labels_mut(view) {
             let before = labels.len();
@@ -955,11 +981,37 @@ pub impl App {
         done
     }
 
+    /// The beams, columns and other members a label on structural plan `view` says something of:
+    /// the plan does not name those by itself. A pile keeps its number, which its schedule goes by.
+    fn members_labelled(&self, view: &str) -> std::collections::HashSet<ElementId> {
+        let Some(plan) = self.document.plan(view).filter(|p| p.kind.structural()) else { return Default::default() };
+        let labels: Vec<&Label> = plan.labels.iter().filter(|l| l.read.is_none() && l.room.is_none()).collect();
+        if labels.is_empty() {
+            return Default::default();
+        }
+        let model = &self.modeller.model;
+        let levels: Vec<(String, String)> = self.document.levels().iter().map(|l| (l.path.clone(), l.name.clone())).collect();
+        let types = self.document.label_types();
+        let marks = self.marks_said(labels.iter().copied(), &types);
+        let from = Said { model, levels: &levels, library: &self.library };
+        let elevation = self.document.level(&plan.level).map_or(0.0, |l| l.elevation);
+        let ground = crate::structure::lowest(self.document.levels().iter().map(|l| l.elevation));
+        let piles: std::collections::HashSet<ElementId> = crate::structure::piles(model, &plan.level, elevation, ground).into_iter().map(|p| p.id).collect();
+        labels.into_iter().filter_map(|label| {
+            let e = model.get(ElementId(label.element)).filter(|e| e.linear_kind().is_some() && !piles.contains(&e.id))?;
+            let ty = types.iter().find(|t| t.name == label.ty)?;
+            (!ty.text(|f| said_of(e, f, from, &marks)).is_empty()).then_some(e.id)
+        }).collect()
+    }
+
     /// What stands on view `view` besides its labels, for a label to keep clear of: the room its
-    /// texts and the figures of its dimensions take, and the lines of those dimensions.
+    /// texts and the figures of its dimensions take, and the lines of those dimensions. Not what
+    /// the plan still says of a member that has a label now: that goes when it is tagged again.
     fn standing_on(&self, view: &str, scale: f64) -> (Vec<crate::annotate::Boxed>, Vec<(DVec2, DVec2)>) {
         let notes = self.document.view_notes(view).unwrap_or(&[]);
-        let tags = self.document.view_tags(view).iter().enumerate().filter(|(k, _)| self.document.label_of_text(view, notes.len() + k).is_none()).map(|(_, n)| n);
+        let going: Vec<String> = self.members_labelled(view).into_iter().map(|id| format!("member.{}", id.0)).collect();
+        let goes = |k: usize| !going.is_empty() && self.document.plan(view).is_some_and(|p| p.tag_targets.iter().any(|(at, target)| *at == k && matches!(target, crate::document::TagTarget::Offset(key) if going.contains(key))));
+        let tags = self.document.view_tags(view).iter().enumerate().filter(|(k, _)| self.document.label_of_text(view, notes.len() + k).is_none() && !goes(*k)).map(|(_, n)| n);
         let mut texts: Vec<_> = notes.iter().chain(tags).filter(|n| !n.text.trim().is_empty()).map(|n| text_box(n, scale)).collect();
         let mut lines = Vec::new();
         for d in self.document.view_dimensions(view) {
@@ -1005,7 +1057,6 @@ pub impl App {
         let types = self.document.label_types();
         let marks = self.marks_said(self.document.view_labels(view), &types);
         let rooms = if self.document.view_labels(view).iter().any(|l| l.room.is_some()) { self.rooms_on(view) } else { Vec::new() };
-        let level_name = self.document.plan(view).and_then(|p| levels.iter().find(|(path, _)| *path == p.level)).map(|(_, name)| name.as_str());
         // each label as it would stand with no nudge: its box, and whether the rules may move it
         let mut boxes: Vec<(Boxed, bool)> = Vec::new();
         for label in self.document.view_labels(view) {
@@ -1013,7 +1064,7 @@ pub impl App {
             let (text, anchor) = match label.room {
                 Some(at) => {
                     let room = rooms.iter().find(|r| crate::spaces::inside(&r.outline, at));
-                    (room.map(|r| ty.text(|f| r.says(f, level_name))), room.map(|r| (r.middle(), None)))
+                    (room.map(|r| ty.text(|f| r.says(f, self.level_of_room(view, r, &levels)))), room.map(|r| (r.middle(), None)))
                 }
                 None => {
                     let element = self.modeller.model.get(ElementId(label.element));
@@ -1089,8 +1140,9 @@ pub impl App {
     }
 
     /// Applies, before the labels say what they say, the drawing set of every floor plan that is
-    /// set to follow one automatically (and once: that one is then by hand). Whether a room got
-    /// a label by it or lost one: the plan then says the room by that, or by itself again.
+    /// set to follow one automatically (and once: that one is then by hand). Whether a room, or a
+    /// member on a structural plan, got a label by it or lost one: the plan then says it by that,
+    /// or by itself again.
     fn apply_followed_drawing_sets(&mut self) -> bool {
         let followers: Vec<(String, crate::document::AnnotateMode)> = self
             .document
@@ -1103,19 +1155,19 @@ pub impl App {
                 a.set.is_some().then_some((path.clone(), a.mode)).filter(|(_, mode)| *mode != crate::document::AnnotateMode::Manual)
             })
             .collect();
-        let mut rooms = false;
+        let mut others = false;
         for (view, mode) in followers {
-            let of_rooms = |app: &App| app.document.view_labels(&view).iter().filter_map(|l| l.room).collect::<Vec<_>>();
-            let before = of_rooms(self);
+            let labelled = |app: &App| (app.document.view_labels(&view).iter().filter_map(|l| l.room).collect::<Vec<_>>(), app.members_labelled(&view));
+            let before = labelled(self);
             self.apply_drawing_set(&view);
-            rooms |= before != of_rooms(self);
+            others |= before != labelled(self);
             if mode == crate::document::AnnotateMode::Once {
                 let mut a = self.document.view_annotation(&view);
                 a.mode = crate::document::AnnotateMode::Manual;
                 self.document.set_view_annotation(&view, &a);
             }
         }
-        rooms
+        others
     }
 
     /// Says again what every label of every view says and draws, from the model as it is: added
@@ -1131,11 +1183,14 @@ pub impl App {
         let from = Said { model, levels: &levels, library: &self.library };
         let views: std::collections::BTreeSet<&str> = self.document.all_labels().map(|(view, _)| view).collect();
         let seen: std::collections::HashMap<String, Seen> = views.into_iter().filter_map(|view| Some((view.to_string(), self.labels_seen(view)?))).collect();
-        // the rooms of each plan that labels one, with the name of its level
+        // the rooms of each view that labels one, each with the name of its level
         let labelled: std::collections::BTreeSet<&str> = self.document.all_labels().filter(|(_, l)| l.room.is_some()).map(|(view, _)| view).collect();
-        let rooms: std::collections::HashMap<String, (Vec<crate::spaces::Space>, Option<String>)> = labelled.into_iter().map(|view| {
-            let level = self.document.plan(view).and_then(|p| levels.iter().find(|(path, _)| *path == p.level)).map(|(_, name)| name.clone());
-            (view.to_string(), (self.rooms_on(view), level))
+        let rooms: std::collections::HashMap<String, Vec<(crate::spaces::Space, Option<String>)>> = labelled.into_iter().map(|view| {
+            let named = |room: crate::spaces::Space| {
+                let level = self.level_of_room(view, &room, &levels).map(str::to_string);
+                (room, level)
+            };
+            (view.to_string(), self.rooms_on(view).into_iter().map(named).collect())
         }).collect();
         self.document.add_label_tags(|path, scale, labels| {
             let Some(seen) = seen.get(path) else { return LabelsSaid::default() };
@@ -1169,8 +1224,8 @@ pub impl App {
                     continue;
                 }
                 let room = label.room.and_then(|at| {
-                    let (rooms, level) = rooms.get(path)?;
-                    Some((rooms.iter().find(|r| crate::spaces::inside(&r.outline, at))?, level.as_deref()))
+                    let (room, level) = rooms.get(path)?.iter().find(|(r, _)| crate::spaces::inside(&r.outline, at))?;
+                    Some((room, level.as_deref()))
                 });
                 let element = if label.room.is_none() { model.get(ElementId(label.element)) } else { None };
                 let text = element.map(|e| ty.text(|f| said_of(e, f, from, &marks))).or_else(|| room.map(|(r, level)| ty.text(|f| r.says(f, level))));

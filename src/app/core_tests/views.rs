@@ -37,6 +37,21 @@ pub mod tests {
     }
 
     #[test]
+    fn a_view_of_the_file_shows_with_the_shadows_it_has_there() {
+        use crate::model::{SavedView, ViewKind};
+        let view = |name: &str, shadows| SavedView { name: name.into(), kind: ViewKind::ThreeD, camera: None, clip: None, plan: None, level: None, folder: Vec::new(), style: None, shadows, drawing: None };
+        let mut model = Arc::unwrap_or_clone(tower());
+        model.views = vec![view("With", Some(true)), view("Not said", None), view("Without", Some(false))];
+        let mut app = App::default();
+        app.set_model(Arc::new(model));
+        let mut on = |i: usize| {
+            app.apply_view(i);
+            app.sun.on
+        };
+        assert_eq!([on(0), on(1), on(2), on(1)], [true, true, false, false]);
+    }
+
+    #[test]
     fn makes_a_floor_plan_of_a_level_and_shows_it_from_above_cut_at_its_height() {
         let mut app = App::default();
         app.set_model(tower());

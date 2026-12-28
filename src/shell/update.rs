@@ -27,12 +27,12 @@ fn leaves_field(message: &Msg) -> bool {
 
 impl Studio {
     pub fn update(&mut self, message: Msg) -> Task<Msg> {
-        // Camera motion leaves the command set intact. Invalidate on any
+        // Camera motion, and a window that is moved, leave the command set intact. Invalidate on any
         // other input and whenever navigation changes the projection.
         use crate::viewport::Navigate;
         let moving = matches!(&message, Msg::App(m) | Msg::Project(_, m) if matches!(m,
             Message::Tick | Message::NavigateSheet { .. } | Message::Navigate(Navigate::Orbit { .. } | Navigate::Pan { .. } | Navigate::Zoom { .. } | Navigate::Look { .. })
-        ));
+        )) || matches!(message, Msg::Window(_, iced::window::Event::Moved(_)));
         self.tell_keys();
         // what is typed for an element or a view is used before a key or the shell does something
         // else (the messages of the app see to it themselves; Escape drops it)
@@ -67,6 +67,8 @@ impl Studio {
         {
             self.app.collab.language = self.l();
             self.app.collab.beside_seen = self.product() == Product::Validator && self.prefs.right && !self.compact();
+            self.app.collab.below_seen = self.product() == Product::Validator && !self.compact();
+            self.tell_windows();
             self.app.collab.refresh();
             self.app.collab_refresh_sides();
         }
@@ -90,7 +92,15 @@ impl Studio {
             self.prefs.right = true;
             self.save_prefs();
         }
+        // a part dragged to the right half shows in the right pane too
+        #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+        let beside = self.app.collab.beside;
         let task = self.handle(message);
+        #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+        if self.product() == Product::Validator && self.app.collab.beside.is_some() && self.app.collab.beside != beside && !self.prefs.right {
+            self.prefs.right = true;
+            self.save_prefs();
+        }
         #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
         if making_issues && self.app.collab.tab == crate::app::kinds::validator::state::Tab::Issues {
             self.set_product(Product::Collaborator);
@@ -117,13 +127,17 @@ impl Studio {
         match self.dialog {
             None if numbering => self.dialog = Some(Dialog::Numbering),
             Some(Dialog::Numbering) if !numbering => self.dialog = None,
+            // so is the search of texts
+            None if self.app.find_text.is_some() => self.dialog = Some(Dialog::FindText),
+            Some(Dialog::FindText) if self.app.find_text.is_none() => self.dialog = None,
             _ => {}
         }
         let docs = self.docs_follow_product();
         let ifcx = self.ifcx_follow_product();
         self.follow_sketch_tab();
         self.keep_dev_session();
-        Task::batch([task, docs, ifcx])
+        let apart = self.apart_follow();
+        Task::batch([task, docs, ifcx, apart])
     }
 
     fn handle(&mut self, message: Msg) -> Task<Msg> {
@@ -200,10 +214,24 @@ impl Studio {
                 self.settings_page = page;
                 #[cfg(not(target_arch = "wasm32"))]
                 self.read_agents();
+                #[cfg(not(target_arch = "wasm32"))]
+                self.read_plugins();
             }
             #[cfg(not(target_arch = "wasm32"))]
             Msg::Agents(message) => return self.agents_message(message),
+            #[cfg(not(target_arch = "wasm32"))]
+            Msg::Plugins(message) => return self.plugins_message(message),
             Msg::Shortcuts(message) => return self.shortcuts_message(message),
+            #[cfg(target_arch = "wasm32")]
+            Msg::HostLook((language, theme)) => self.set_look(theme, language),
+            #[cfg(target_arch = "wasm32")]
+            Msg::HostKept(text) => {
+                let task = self.take_kept(text.as_deref(), crate::web::named_product().is_some());
+                // what the environment asks for goes before what was kept
+                let (language, theme) = crate::host::preferences(None);
+                self.set_look(theme, language);
+                return task;
+            }
             Msg::Theme(theme) => {
                 self.prefs.theme = theme.key().into();
                 self.save_prefs();
@@ -373,12 +401,13 @@ impl Studio {
             Msg::TitlePress | Msg::ResizeEdge(_) | Msg::Maximize | Msg::Minimize
                 if std::env::var_os("O3V_MCP_BACKGROUND").is_some() => return Task::none(),
             Msg::TitlePress => return self.on_title_press(),
-            Msg::Minimize => return iced::window::latest().and_then(|id| iced::window::minimize(id, true)),
+            Msg::Minimize => return iced::window::oldest().and_then(|id| iced::window::minimize(id, true)),
             Msg::Maximize => {
                 self.maximized = !self.maximized;
-                return iced::window::latest().and_then(iced::window::toggle_maximize);
+                return iced::window::oldest().and_then(iced::window::toggle_maximize);
             }
-            Msg::ResizeEdge(direction) => return iced::window::latest().and_then(move |id| iced::window::drag_resize(id, direction)),
+            Msg::ResizeEdge(direction) => return iced::window::oldest().and_then(move |id| iced::window::drag_resize(id, direction)),
+            Msg::Window(id, said) => return self.window_said(id, said),
             Msg::WindowOpened(id) => {
                 self.window_open = true;
                 return iced::window::raw_id::<Msg>(id).map(Msg::NativeWindow);
@@ -393,12 +422,16 @@ impl Studio {
             }
             Msg::CloseWindow => return self.on_close_window(),
             Msg::CloseAnyway(None) => {
+                self.keep_windows();
                 #[cfg(not(target_arch = "wasm32"))]
                 self.clear_recovery();
                 return iced::exit();
             }
             #[cfg(not(target_arch = "wasm32"))]
-            Msg::Autosave => self.autosave(),
+            Msg::Autosave => {
+                self.warn_of_little_memory(suite_domain::memory::available_bytes());
+                self.autosave();
+            }
             #[cfg(not(target_arch = "wasm32"))]
             Msg::Recover(recover) => return self.recover(recover),
             #[cfg(target_arch = "wasm32")]
@@ -433,7 +466,7 @@ impl Studio {
             Msg::PlannerPress => {
                 #[cfg(all(feature = "planner", windows))]
                 if self.planner_shown.is_some() {
-                    return iced::window::latest().and_then(|id| iced::window::run(id, |_| crate::planner_frame::release_keyboard())).map(Msg::PlannerDone);
+                    return iced::window::oldest().and_then(|id| iced::window::run(id, |_| crate::planner_frame::release_keyboard())).map(Msg::PlannerDone);
                 }
             }
             Msg::PlannerBrowser => {
@@ -489,14 +522,8 @@ impl Studio {
         } else {
             Subscription::none()
         };
-        let resized = iced::event::listen_with(|event, _, _| match event {
-            iced::Event::Window(iced::window::Event::Opened { size, .. } | iced::window::Event::Resized(size)) => Some(Msg::Sized(size)),
-            _ => None,
-        });
-        let opened = iced::event::listen_with(|event, _, id| match event {
-            iced::Event::Window(iced::window::Event::Opened { .. }) => Some(Msg::WindowOpened(id)),
-            _ => None,
-        });
+        // (which window it is decides what it means: see `apart`)
+        let windows = iced::event::listen_with(super::apart::said);
         // the Planner's web frame is a window of the system: the shell follows the pointer over
         // its own drawing to make room for a tip, and takes the keyboard back on a press
         #[cfg(all(feature = "planner", windows))]
@@ -515,19 +542,28 @@ impl Studio {
         } else {
             Subscription::none()
         };
+        #[cfg(target_arch = "wasm32")]
+        let look = Subscription::run(crate::host::looks).map(Msg::HostLook);
+        #[cfg(not(target_arch = "wasm32"))]
+        let look = Subscription::none();
+        // (a page that brings its own interface has no use for the preferences of this one)
+        #[cfg(target_arch = "wasm32")]
+        let kept = if self.embedded { Subscription::none() } else { Subscription::run(crate::host::kept).map(Msg::HostKept) };
+        #[cfg(not(target_arch = "wasm32"))]
+        let kept = Subscription::none();
         Subscription::batch([
             asked,
+            look,
+            kept,
             self.app.subscription().map(Msg::App),
             planner,
-            resized,
-            opened,
+            windows,
             open.map(Msg::App),
             drag,
             openaec_ui::keyboard::presses().map(Msg::KeyDown),
             // while a letter waits for its pair, the time is looked at every frame
             if self.keys.pending().is_some() || !self.movement_keys.is_empty() { iced::window::frames().map(|_| Msg::KeyWindow) } else { Subscription::none() },
             openaec_ui::keyboard::navigation().map(Msg::Navigate),
-            iced::window::close_requests().map(|_| Msg::CloseWindow),
             // a copy of the work not saved, every minute
             autosave_ticks(),
         ])

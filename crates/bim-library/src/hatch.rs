@@ -22,8 +22,8 @@
 //!
 //! An element of several layers is cut a face per layer, each with its material's hatch.
 //!
-//! Not yet: a drawing does not draw a hatch's filled areas and dots (lead, sealant, sand,
-//! gravel, water show as their colour).
+//! What a tile has beside its lines, a drawing takes from [`Hatch::spots`]: the filled areas of
+//! lead, gravel and water, and the dots of sand and sealant.
 
 use crate::material::Names;
 use crate::{uuid, Lang};
@@ -466,7 +466,60 @@ pub struct Rows {
 /// the model (1:50).
 pub const DRAWN_FOR: f64 = 50.0 / 1000.0;
 
+/// What the tiles of a hatch have on them beside lines, as a drawing repeats it over a cut:
+/// filled areas and dots, laid again a step of the first and of the second kind on. Metres on the
+/// model, y up.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct Spots {
+    /// From a tile to the next one across, and to the next one down.
+    pub steps: [[f64; 2]; 2],
+    pub areas: Vec<(Vec<[f64; 2]>, [u8; 3])>,
+    pub dots: Vec<[f64; 2]>,
+    /// How wide a dot is.
+    pub width: f64,
+}
+
+impl Spots {
+    /// The surface of one tile.
+    pub fn tile(&self) -> f64 {
+        let [a, b] = self.steps;
+        (a[0] * b[1] - a[1] * b[0]).abs()
+    }
+}
+
 impl Hatch {
+    /// Its filled areas and its dots, at the scale the catalogue is drawn for; `None` for a hatch
+    /// of lines alone.
+    pub fn spots(&self) -> Option<Spots> {
+        // a point of the paper, whose y runs down, on the model
+        let on_model = |p: [f64; 2]| {
+            let [x, y] = self.on_paper(p);
+            [x * DRAWN_FOR, -y * DRAWN_FOR]
+        };
+        let wider = (self.scale[0] * self.scale[1]).abs().sqrt() * DRAWN_FOR;
+        let mut spots = Spots { steps: [on_model([self.tile[0], 0.0]), on_model([0.0, self.tile[1]])], ..Spots::default() };
+        for mark in &self.marks {
+            match mark {
+                Mark::Line { .. } => {}
+                Mark::Area { points, colour } => spots.areas.push((points.iter().copied().map(on_model).collect(), *colour)),
+                Mark::Dots { points, width, .. } => {
+                    spots.dots.extend(points.iter().copied().map(on_model));
+                    spots.width = spots.width.max(width * wider);
+                }
+            }
+        }
+        (spots.tile() > 0.0 && !(spots.areas.is_empty() && spots.dots.is_empty())).then_some(spots)
+    }
+
+    /// The colour of its lines, else of its dots, else of its areas; black for a fill alone.
+    pub fn ink(&self) -> [u8; 3] {
+        let of = |pick: fn(&Mark) -> Option<[u8; 3]>| self.marks.iter().find_map(pick);
+        let line = |m: &Mark| if let Mark::Line { colour, .. } = m { Some(*colour) } else { None };
+        let dot = |m: &Mark| if let Mark::Dots { colour, .. } = m { Some(*colour) } else { None };
+        let area = |m: &Mark| if let Mark::Area { colour, .. } = m { Some(*colour) } else { None };
+        of(line).or_else(|| of(dot)).or_else(|| of(area)).unwrap_or_default()
+    }
+
     /// Its lines as rows a drawing hatches with, in metres on the model at the scale the
     /// catalogue is drawn for. A straight piece of a line that runs along the tiles (across,
     /// down, or from a corner of a tile to a corner some tiles on) repeats as a row: a full
@@ -539,6 +592,10 @@ fn gcd(a: i32, b: i32) -> i32 {
 mod rows_tests {
     use super::*;
 
+    fn surface(points: &[[f64; 2]]) -> f64 {
+        (0..points.len()).map(|k| (points[k], points[(k + 1) % points.len()])).map(|(a, b)| a[0] * b[1] - b[0] * a[1]).sum::<f64>().abs() / 2.0
+    }
+
     fn of(key: &str) -> (Vec<Rows>, bool) {
         hatch(key).unwrap_or_else(|| panic!("{key}")).rows()
     }
@@ -590,6 +647,20 @@ mod rows_tests {
             let (rows, whole) = of(key);
             assert!(rows.is_empty() && !whole, "{key}");
         }
+        // they are its spots: of lead the left half of a tile of 6 by 3, at 0.75 and 1:50
+        let lead = hatch("nen47-20").and_then(Hatch::spots).expect("lead");
+        assert_eq!((lead.areas.len(), lead.dots.len()), (1, 0));
+        assert!((lead.tile() - 0.225 * 0.1125).abs() < 1e-12 && (surface(&lead.areas[0].0) - lead.tile() / 2.0).abs() < 1e-12, "{lead:?}");
+        let sand = hatch("nen47-26").and_then(Hatch::spots).expect("sand");
+        assert_eq!((sand.areas.len(), sand.dots.len()), (0, 531));
+        assert!((sand.width - 0.35 * 0.75 * DRAWN_FOR).abs() < 1e-12 && hatch("nen47-26").unwrap().ink() == [0, 0, 0]);
+        // water has two areas; its wavy line runs along no tiles, so it gives no rows. A hatch of
+        // lines alone has no spots
+        let water = hatch("nen47-28").expect("water");
+        assert_eq!(water.spots().map(|s| (s.areas.len(), s.dots.len())), Some((2, 0)));
+        assert!(water.marks.iter().any(|m| matches!(m, Mark::Line { .. })));
+        assert_eq!(water.rows(), (Vec::new(), false));
+        assert_eq!(hatch("nen47-1").and_then(Hatch::spots), None);
         // a solid sign has no rows and lacks none: it is its fill
         let steel = hatch("openaec-18").expect("steel");
         assert_eq!((steel.rows(), steel.fill, steel.name(Lang::En)), ((Vec::new(), true), Some([0, 0, 0]), "steel"));

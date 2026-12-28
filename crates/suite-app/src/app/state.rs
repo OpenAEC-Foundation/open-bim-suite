@@ -75,6 +75,8 @@ pub struct App {
     pub theme: ThemeKind,
     pub model: Option<Arc<Model>>,
     pub models: Vec<ModelEntry>,
+    /// A part of the file being read, shown until the model itself is in.
+    pub preview: Option<super::preview::Preview>,
     pub adding_model: bool,
     /// The files still to add after the one loading, when several are added at once: each is
     /// read, and the scene is built once, after the last.
@@ -94,6 +96,8 @@ pub struct App {
     /// The coordinate base every model of the project is placed by (see `origin::Base`), also one
     /// that is added; empty: as loaded, or laid on the first by their grids.
     pub models_base: String,
+    /// The right pane shows the places of all models side by side.
+    pub placement_report: bool,
     /// The person placed a model (see `App::note_placing`): the history looks at where they stand.
     pub placing: bool,
     /// An embedded project manages each link (including IFCX) with its own visibility and placement.
@@ -337,6 +341,8 @@ pub struct App {
     pub crop_shown: bool,
     /// The crop a view had when cropping it was switched off: switched on again it has it back.
     pub levels_3d: bool,
+    /// A new model starts with a cube of 1 m with its corner on its zero point.
+    pub zero_cube_new: bool,
     /// Which parts of the gizmo of a selection show.
     pub gizmo_parts: crate::app::kinds::modeller::gizmo::GizmoParts,
     /// A parallel view cuts the model at the eye when zoomed in (`Camera::cut_at_eye`).
@@ -404,8 +410,14 @@ pub struct App {
     pub marks_drawings: bool,
     /// The drawing tool that is on: lines, rectangles or circles on the view shown.
     pub draw_tool: Option<marks::DrawKind>,
+    /// The component of the library placed last, and what is typed to find one.
+    pub component_last: Option<&'static str>,
+    pub component_find: String,
     /// The wording of the next text placed, or of the picked text.
     pub note_text: String,
+    /// What was copied off a drawing, and the search of texts while its window is open.
+    pub copied: crate::app::drawings::clip_edit::Copied,
+    pub find_text: Option<crate::app::drawings::clip_edit::FindText>,
     /// The text of the view shown that is typed into where it stands (its index): a double click
     /// on it began that.
     pub note_edit: Option<usize>,
@@ -472,6 +484,8 @@ pub struct App {
     pub house_view: crate::app::kinds::library::house::HouseView,
     /// The house styles kept on this machine, to choose in any project.
     pub house_styles: Vec<bim_library::house::HouseStyle>,
+    /// The house style chosen for every OpenAEC tool on this computer.
+    pub shared_house: crate::app::common::shared_house::SharedHouse,
     /// The linear type edited on the Library page, the role whose types show and what of the
     /// steel table shows.
     pub profile_view: crate::app::kinds::library::profiles::ProfileView,
@@ -500,6 +514,8 @@ pub struct App {
     pub cut_queue: std::collections::VecDeque<String>,
     pub cutting: std::collections::HashSet<String>,
     pub cut_epoch: u64,
+    /// The model as the views at LOD 200 draw it (see `drawings::outlined`).
+    pub outlined_model: crate::app::drawings::outlined::Kept,
     /// The views being cut that changed since by themselves: they alone are cut again.
     pub cut_stale: std::collections::HashSet<String>,
     /// Measurements shown in the viewport (made through remote control).
@@ -621,7 +637,7 @@ pub const ANIM_SECONDS: f32 = 0.45;
 impl Default for App {
     fn default() -> Self {
         crate::i18n::install();
-        Self {
+        let mut app = Self {
             theme: ThemeKind::Light,
             model: None,
             models: Vec::new(),
@@ -634,6 +650,7 @@ impl Default for App {
             scene_stale: false,
             aligned: Vec::new(),
             models_base: String::new(),
+            placement_report: false,
             placing: false,
             independent_links: false,
             show_model_origins: true,
@@ -643,6 +660,7 @@ impl Default for App {
             placing_added: Default::default(),
             hiding_added: Default::default(),
             layer_bounds: Default::default(),
+            preview: None,
             loading_stack: (Vec::new(), false),
             visible: Vec::new(),
             camera: Camera::default(),
@@ -751,6 +769,7 @@ impl Default for App {
             grid_dims: true,
             crop_shown: false,
             levels_3d: false,
+            zero_cube_new: false,
             gizmo_parts: Default::default(),
             front_cut: false,
             heads_seen: (None, Vec::new()),
@@ -782,7 +801,11 @@ impl Default for App {
             coordinate_tool: false,
             marks_drawings: false,
             draw_tool: None,
+            component_last: None,
+            component_find: String::new(),
             note_text: String::new(),
+            copied: Default::default(),
+            find_text: None,
             note_edit: None,
             mark_pick: None,
             more_marks: Vec::new(),
@@ -818,9 +841,10 @@ impl Default for App {
             drawing_set_view: crate::app::kinds::library::drawing_sets::DrawingSetView::default(),
             view_template_view: crate::app::kinds::library::view_templates::ViewTemplateView::default(),
             template_samples: Default::default(),
-            house: crate::app::kinds::library::house::first_style(crate::app::kinds::library::house::kept_styles()),
+            house: bim_library::house::HouseStyle::starter(),
             house_view: crate::app::kinds::library::house::HouseView::default(),
             house_styles: crate::app::kinds::library::house::kept_styles(),
+            shared_house: crate::app::common::shared_house::SharedHouse::new(),
             profile_view: crate::app::kinds::library::profiles::ProfileView::default(),
             system_view: crate::app::kinds::library::systems::SystemView::default(),
             follow_refused: Vec::new(),
@@ -833,6 +857,7 @@ impl Default for App {
             cut_queue: Default::default(),
             cutting: Default::default(),
             cut_epoch: 0,
+            outlined_model: None,
             cut_stale: Default::default(),
             measurements: Vec::new(),
             remarks: Vec::new(),
@@ -870,7 +895,11 @@ impl Default for App {
             picked_row: None,
             structural: Default::default(),
             modeller: Default::default(),
-        }
+        };
+        // the house style of this machine, with its pens and its hatches
+        app.shared_house.look(&app.house_styles);
+        app.take_house(app.first_house());
+        app
     }
 }
 
@@ -899,6 +928,7 @@ impl App {
         app.measure.units = self.measure.units.clone();
         // how the 3D view draws is set for the app, not for a project
         (app.ambient, app.grid_heads_hidden, app.grid_dims, app.levels_3d) = (self.ambient, self.grid_heads_hidden, self.grid_dims, self.levels_3d);
+        app.zero_cube_new = self.zero_cube_new;
         app.gizmo_parts = self.gizmo_parts;
         app.sun = self.sun;
         app.front_cut = self.front_cut;

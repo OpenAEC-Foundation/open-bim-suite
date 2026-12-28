@@ -185,6 +185,12 @@ fn the_shared_folder_gets_a_summary_of_the_day_when_the_project_wants_one() {
     let _ = other.collab_update(Event::DailyOpen(true));
     let look = openaec_ui::design::Look::new(Default::default(), openaec_ui::design::WorkspaceSetting::Theme, openaec_ui::design::StatusbarSetting::Theme);
     assert!(crate::app::test_ui_of(iced::Size::new(400.0, 1600.0), other.collab_body(look, Language::English)).find(text.as_str()).is_ok());
+    // as text for the clipboard and as a mail to nobody, with the summary in it
+    let _ = other.collab_update(Event::DailyCopy);
+    assert!(matches!(&other.collab.notice, Some((_, said)) if said.contains("klembord") || said.contains("clipboard")));
+    let mail = other.collab_daily_mail().unwrap();
+    assert!(mail.starts_with(&format!("mailto:?subject=Check%20summary%20{day}%20%C2%B7%20o3v-daily-summary-")) && mail.contains("ifc-wall-opening.ifc") && mail.contains("Clashes%3A%201%20open"), "{mail}");
+    let _ = other.collab_update(Event::DailyMail);
     // nobody wants it any more: a check leaves it as it was
     let _ = other.collab_update(Event::Daily(false));
     std::fs::remove_file(dir.join("summaries").join(format!("{day}.txt"))).unwrap();
@@ -730,7 +736,7 @@ fn a_part_shows_beside_the_panel_and_the_layout_is_there_again_the_next_time() {
     assert_eq!(Layout::load(&file).beside_height, None);
     let _ = app.collab_update(Event::LayoutKept);
     let kept = Layout::load(&file);
-    assert_eq!(kept, Layout { tab: Tab::Colours, beside: Some(Tab::Clashes), beside_height: Some(420.0), models_height: None });
+    assert_eq!(kept, Layout { tab: Tab::Colours, beside: Some(Tab::Clashes), beside_height: Some(420.0), ..Layout::default() });
     // the Collaborator's issues over the same state are not what the Validator opens on
     let _ = app.collab_update(Event::Tab(Tab::Issues));
     assert_eq!(Layout::load(&file).tab, Tab::Colours);
@@ -750,9 +756,110 @@ fn a_part_shows_beside_the_panel_and_the_layout_is_there_again_the_next_time() {
     let _ = next.collab_update(Event::LayoutReset);
     assert_eq!(Layout::load(&file), Layout { tab: Tab::Colours, ..Layout::default() });
     assert!(next.collab_beside(look, Language::English, 900.0).is_none());
+    // the layouts with a name have a file beside it
+    let named = file.with_file_name(format!("{}s.json", file.file_stem().unwrap().to_str().unwrap()));
+    let _ = std::fs::remove_file(&named);
+    let click = |app: &mut App, wording: &str| {
+        let events = {
+            let mut ui = crate::app::test_ui_of(iced::Size::new(400.0, 1600.0), app.collab_body(look, Language::English));
+            ui.click(wording).unwrap_or_else(|e| panic!("{wording}: {e}"));
+            ui.into_messages().collect::<Vec<_>>()
+        };
+        for event in events {
+            let Message::Collab(event) = event else { continue };
+            let _ = app.collab_update(event);
+        }
+    };
+    let mut meeting = next;
+    let _ = meeting.collab_update(Event::Tab(Tab::Checks));
+    let _ = meeting.collab_update(Event::Beside(Some(Tab::Clashes)));
+    let _ = meeting.collab_update(Event::BesideHeight(Some(420.0)));
+    click(&mut meeting, "Keep as…");
+    let _ = meeting.collab_update(Event::LayoutTyped(Some(" Clash review ".into())));
+    click(&mut meeting, "Keep");
+    assert_eq!(meeting.collab.layouts.iter().map(|k| k.name.as_str()).collect::<Vec<_>>(), ["Clash review"]);
+    assert_eq!((meeting.collab.layout_now(), meeting.collab.layout_name.clone()), (Some(0), None));
+    // another one, by which the parts lie otherwise; the names are there in the next session
+    let _ = meeting.collab_update(Event::LayoutReset);
+    let _ = meeting.collab_update(Event::Tab(Tab::Colours));
+    assert_eq!(meeting.collab.layout_now(), None);
+    let _ = meeting.collab_update(Event::LayoutTyped(Some("Meeting".into())));
+    let _ = meeting.collab_update(Event::LayoutSave);
+    let mut later = App::default();
+    later.collab.layout_path = Some(file.clone());
+    later.collab.read_layouts();
+    assert_eq!(later.collab.layouts.len(), 2);
+    let _ = later.collab_update(Event::LayoutPick("Clash review".into()));
+    assert_eq!((shown(&later), later.collab.beside_height), ((Tab::Checks, Some(Tab::Clashes)), Some(420.0)));
+    assert_eq!(Layout::load(&file).beside, Some(Tab::Clashes), "the panel opens on it the next time");
+    // kept again under the name, whatever the letters: it takes the place of the first
+    let _ = later.collab_update(Event::BesideHeight(Some(300.0)));
+    let _ = later.collab_update(Event::LayoutTyped(Some("clash review".into())));
+    let _ = later.collab_update(Event::LayoutSave);
+    assert_eq!((later.collab.layouts.len(), later.collab.layouts[0].layout.beside_height), (2, Some(300.0)));
+    let _ = later.collab_update(Event::LayoutDelete("Meeting".into()));
+    meeting.collab.read_layouts();
+    assert_eq!(meeting.collab.layouts.iter().map(|k| k.name.as_str()).collect::<Vec<_>>(), ["clash review"]);
+    let _ = std::fs::remove_file(&named);
     // a file that cannot be read is the usual layout
     std::fs::write(&file, "{ \"tab\": \"gone\" }").unwrap();
     assert_eq!(Layout::load(&file), Layout::default());
+    let _ = std::fs::remove_file(&file);
+}
+
+#[test]
+fn a_part_docks_under_the_3d_view_and_is_there_again_the_next_time() {
+    use crate::app::kinds::validator::layout::{Layout, Place};
+    let file = std::env::temp_dir().join(format!("o3v-layout-below-{}.json", std::process::id()));
+    let _ = std::fs::remove_file(&file);
+    let mut app = App::default();
+    app.set_model(Arc::new(two_blocks()));
+    app.collab.layout_path = Some(file.clone());
+    app.collab.window = [100.0, 50.0, 1600.0, 1000.0];
+    app.collab.below_seen = true;
+    let shown = |app: &App| (app.collab.tab, app.collab.beside, app.collab.below);
+    let look = openaec_ui::design::Look::new(Default::default(), openaec_ui::design::WorkspaceSetting::Theme, openaec_ui::design::StatusbarSetting::Theme);
+    let below = |app: &App, wording: &str| app.collab_below(look, Language::English, 1000.0).is_some_and(|pane| crate::app::test_ui_of(iced::Size::new(900.0, 1000.0), pane).find(wording).is_ok());
+    // let go low at the left or at the right a part goes where it did; in the middle under the view
+    let _ = app.collab_update(Event::PartDropped(Place::Panel, Tab::Clashes, [1500.0, 950.0]));
+    assert_eq!(shown(&app), (Tab::Checks, Some(Tab::Clashes), None));
+    assert!(!below(&app, "Find clashes"));
+    let _ = app.collab_update(Event::PartDropped(Place::Beside, Tab::Clashes, [800.0, 950.0]));
+    assert_eq!(shown(&app), (Tab::Checks, None, Some(Tab::Clashes)));
+    assert!(below(&app, "Find clashes"));
+    // the panel gives up what it shows: it takes the part that was there
+    let _ = app.collab_update(Event::PartDropped(Place::Panel, Tab::Checks, [800.0, 950.0]));
+    assert_eq!(shown(&app), (Tab::Clashes, None, Some(Tab::Checks)));
+    // chosen for the panel, the two change places; what a run finds shows there already
+    let _ = app.collab_update(Event::Tab(Tab::Checks));
+    assert_eq!(shown(&app), (Tab::Checks, None, Some(Tab::Clashes)));
+    let _ = app.collab_update(Event::Clash);
+    let _ = app.collab_update(Event::Clashed(app.collab.run, vec![row("t", 1, 2, [1.15, 0.1, 1.15])]));
+    assert_eq!((shown(&app), app.collab.clash), ((Tab::Checks, None, Some(Tab::Clashes)), Some(0)));
+    // its edge gives it a height, kept when that is let go, never lower than it can be read
+    let _ = app.collab_update(Event::BelowHeight(Some(-10.0)));
+    assert_eq!(app.collab.below_height, Some(suite_validator::panel::grip::LEAST_BELOW));
+    let _ = app.collab_update(Event::BelowHeight(Some(410.0)));
+    assert_eq!(Layout::load(&file).below_height, None);
+    let _ = app.collab_update(Event::LayoutKept);
+    assert_eq!(Layout::load(&file), Layout { below: Some(Tab::Clashes), below_height: Some(410.0), ..Layout::default() });
+    // the next session, and back to how it was at first
+    let mut next = App::default();
+    next.collab.layout_path = Some(file.clone());
+    next.collab.lay_out(Layout::load(&file));
+    assert_eq!((shown(&next), next.collab.below_height), ((Tab::Checks, None, Some(Tab::Clashes)), Some(410.0)));
+    let _ = next.collab_update(Event::LayoutReset);
+    assert_eq!((shown(&next), next.collab.below_height), ((Tab::Checks, None, None), None));
+    assert_eq!(Layout::load(&file), Layout::default());
+    // a part shows in one place alone, also from a file that says otherwise; one from before the
+    // pane has nothing there
+    std::fs::write(&file, r#"{ "beside": "clashes", "below": "clashes", "apart": "clashes" }"#).unwrap();
+    let twice = Layout::load(&file);
+    assert_eq!((twice.beside, twice.below), (Some(Tab::Clashes), Some(Tab::Clashes)));
+    next.collab.lay_out(twice);
+    assert_eq!((shown(&next), next.collab.apart), ((Tab::Checks, Some(Tab::Clashes), None), None));
+    std::fs::write(&file, r#"{ "beside": "clashes", "beside_height": 300.0 }"#).unwrap();
+    assert_eq!(Layout::load(&file), Layout { beside: Some(Tab::Clashes), beside_height: Some(300.0), ..Layout::default() });
     let _ = std::fs::remove_file(&file);
 }
 
@@ -960,6 +1067,28 @@ fn a_test_for_room_to_work_finds_what_stands_before_a_device() {
     let look = openaec_ui::design::Look::new(Default::default(), openaec_ui::design::WorkspaceSetting::Theme, openaec_ui::design::StatusbarSetting::Theme);
     let mut ui = crate::app::test_ui_of(iced::Size::new(900.0, 6000.0), app.clash_advanced(look, Language::English, ""));
     assert!(ui.find("Free before and behind (else one of the two)").is_ok());
+}
+
+/// Clashes of a model too heavy to show whole are of shapes with fewer triangles: that stands
+/// beside them, in the answer to the command and on the reports. Of a whole model nothing is said.
+#[test]
+fn clashes_of_shapes_with_less_detail_than_the_file_say_so() {
+    let look = openaec_ui::design::Look::new(Default::default(), openaec_ui::design::WorkspaceSetting::Theme, openaec_ui::design::StatusbarSetting::Theme);
+    for (simplified, said) in [(0, false), (1200, true)] {
+        let mut model = blocks(&[(1, [0.0, 0.0, 0.0], [3.0, 1.0, 0.3]), (2, [1.0, 0.4, -0.5], [1.1, 0.5, 0.8])]);
+        model.project.coverage = Some(crate::model::Coverage { shown: 1, models: 1, simplified });
+        let mut app = App::default();
+        app.set_model(Arc::new(model));
+        let _ = app.collab_update(Event::Tab(Tab::Clashes));
+        let told = app.collab_command("collab_clashes", &serde_json::json!({ "action": "run" })).unwrap();
+        assert_eq!((told["clashes"].as_u64(), told["elements_reduced"].as_u64()), (Some(1), Some(simplified as u64)), "{told}");
+        let count = crate::app::widgets::format_count(1200);
+        let words = format!("{count} elements have less detail here than in the file: a clash can be missing, or be one of the shape shown only.");
+        assert_eq!(crate::app::test_ui_of(iced::Size::new(400.0, 1600.0), app.collab_body(look, Language::English)).find(words.as_str()).is_ok(), said);
+        let cover = app.report_cover(suite_validator::reports::Scope::All, Language::English, None);
+        assert_eq!(cover.facts.iter().any(|(k, v)| k == "Detail" && *v == format!("{count} elements with less detail than in the file")), said, "{cover:?}");
+        assert_eq!(app.report_sheets(Language::English)[3].title.ends_with("less detail than in the file"), said);
+    }
 }
 
 #[test]

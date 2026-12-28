@@ -22,7 +22,7 @@ impl Studio {
             return container(view).width(Length::Fill).height(Length::Fill).style(move |_| container::Style { background: Some(c.workspace.into()), ..Default::default() }).into();
         }
         // the ribbon's tabs are the product's
-        let tabs: Vec<&str> = self.ribbon_pages().iter().map(|p| p.label(l)).collect();
+        let tabs: Vec<&str> = self.ribbon_pages().iter().map(|p| self.ribbon_label(*p)).collect();
         let (status_line, status_full) = self.status_line();
         let mut left = vec![status_line];
         let selected = self.app.sel.len() + self.app.structural.selected.len();
@@ -350,6 +350,15 @@ impl Studio {
         self.ribbon_groups_of(self.ribbon_page())
     }
 
+    /// What a ribbon tab is called.
+    fn ribbon_label(&self, page: RibbonPage) -> &'static str {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let RibbonPage::Plugin(id) = page {
+            return self.plugin_label(id);
+        }
+        page.label(self.l())
+    }
+
     /// The groups of a ribbon tab: the tools of the extension it belongs to.
     pub(super) fn ribbon_groups_of(&self, page: RibbonPage) -> Vec<(&'static str, Vec<RibbonPart>)> {
         let l = self.l();
@@ -425,7 +434,7 @@ impl Studio {
             // two selected elements, and changes. New, open and save are on the File page and in
             // the title bar, as in other BIM modellers.
             RibbonPage::Model => vec![
-                (l.text("Vlak", "Planar"), vec![large("model.wall"), large("model.slab"), large("model.roof"), other("planar.more", &["model.ceiling", "model.ceiling-room", "model.ramp", "model.ramp-landings", "model.railing", "model.wall-sweep", "model.wall-reveal"])]),
+                (l.text("Vlak", "Planar"), vec![large("model.wall"), large("model.slab"), large("model.roof"), other("planar.more", &["model.ceiling", "model.ceiling-room", "model.ramp", "model.ramp-landings", "model.railing", "model.wall-sweep", "model.wall-reveal", "model.skirting"])]),
                 // every other linear element is the same tool with another kind
                 (l.text("Lijnvormig", "Linear"), vec![large("model.beam"), large("model.column"), other("linear.more", &["mep.duct", "mep.round-duct", "mep.pipe", "mep.cable-tray"])]),
                 // a door and a window are one button, the Frame; the stair is an object too, and so
@@ -481,7 +490,7 @@ impl Studio {
                 (l.text("Elektra", "Electrical"), vec![large("mep.cable-tray"), smalls(&["mep.power","mep.data"])]),
                 (l.text("Toestellen", "Equipment"), vec![large("mep.appliance")]),
                 (l.text("Netwerk","Network"), vec![smalls(&["mep.network","mep.open","mep.beside","mep.offset","mep.cap","mep.sleeve"])]),
-                (l.text("Berekening","Calculation"), vec![smalls(&["mep.route","mep.colour-flow","mep.colour-speed","mep.colour-friction"])]),
+                (l.text("Berekening","Calculation"), vec![smalls(&["mep.route","mep.colour-flow","mep.colour-speed","mep.colour-friction"]), smalls(&["mep.loss-routes","mep.loss-runs"])]),
                 connection(),
                 modify(true),
             ],
@@ -502,12 +511,13 @@ impl Studio {
             // first tab: selecting, the lines and shapes that are no model, what is written and
             // measured on the drawing, and changing what is selected
             RibbonPage::Draw => vec![
-                (l.text("Selectie", "Selection"), vec![large("model.select")]),
-                (l.text("Tekenen", "Draw"), vec![smalls(&["draw.line", "draw.polyline", "draw.rectangle"]), smalls(&["draw.circle", "draw.arc", "draw.ellipse"]), smalls(&["draw.rectangle-on-side", "draw.circle-across", "draw.circle-through"]), smalls(&["draw.spline", "draw.spline-control", "draw.region"])]),
+                (l.text("Selectie", "Selection"), vec![large("model.select"), smalls(&["edit.select-all", "edit.deselect", "edit.find-text"])]),
+                (l.text("Klembord", "Clipboard"), vec![large("edit.paste"), smalls(&["edit.cut", "edit.copy"])]),
+                (l.text("Tekenen", "Draw"), vec![smalls(&["draw.line", "draw.polyline", "draw.rectangle"]), smalls(&["draw.circle", "draw.arc", "draw.ellipse"]), smalls(&["draw.rectangle-on-side", "draw.circle-across", "draw.circle-through"]), smalls(&["draw.rectangle-from-middle", "draw.l-shape", "draw.spline-control"]), smalls(&["draw.spline", "draw.region"])]),
                 (l.text("Tekens", "Signs"), vec![large("sign.leader"), smalls(&["sign.net", "sign.slab", "sign.level"]), smalls(&["sign.section", "sign.callout", "sign.bars"]), smalls(&["sign.pen", "sign.joint", "sign.repeat"]), smalls(&["sign.area", "draw.mask", "sign.cloud"]), smalls(&["sign.coordinate", "sign.slope"])]),
-                (l.text("Annoteren", "Annotate"), vec![large("annotate.dimension"), smalls(&["sign.angle", "sign.radius", "sign.arc-length"]), smalls(&["annotate.standard-dimensions", "annotate.text", "annotate.level"]), smalls(&["annotate.label", "annotate.label-all"]), large("annotate.image"), large("schedule.own")]),
+                (l.text("Annoteren", "Annotate"), vec![large("annotate.dimension"), smalls(&["sign.angle", "sign.radius", "sign.arc-length"]), smalls(&["annotate.standard-dimensions", "annotate.text", "annotate.level"]), smalls(&["annotate.label", "annotate.label-all"]), large("annotate.component"), large("annotate.image"), large("annotate.underlay"), large("schedule.own")]),
                 (l.text("Wijzigen", "Modify"), vec![smalls(&["model.move", "model.copy", "model.rotate"]), smalls(&["model.mirror", "model.scale", "model.array"]), smalls(&["model.edit", "model.delete"])]),
-                (l.text("Bewerken", "Edit"), vec![smalls(&["edit.trim", "edit.extend", "edit.offset"]), smalls(&["edit.fillet", "edit.chamfer", "edit.explode"])]),
+                (l.text("Bewerken", "Edit"), vec![smalls(&["edit.trim", "edit.extend", "edit.offset"]), smalls(&["edit.fillet", "edit.chamfer", "edit.explode"]), smalls(&["edit.stretch", "edit.lengthen", "edit.join-lines"]), smalls(&["model.split", "edit.break", "edit.group-lines"])]),
             ],
             // the clouds of the project, how their points show and the meshes made of them
             RibbonPage::Analysis => vec![
@@ -581,7 +591,7 @@ impl Studio {
                 (l.text("Puntenwolken", "Point clouds"), vec![large("file.open"), smalls(&["file.open-folder", "file.add", "file.save-as"]), large("cloud.details")]),
                 (l.text("Punten", "Points"), vec![smalls(&["cloud.points-smaller", "cloud.points-larger", "cloud.depth"])]),
                 (l.text("Kleur", "Colour"), vec![smalls(&["cloud.color-stored", "cloud.color-elevation"]), smalls(&["cloud.color-intensity", "cloud.color-class"])]),
-                (l.text("Doorsnede", "Section"), vec![large("section.box"), large("cloud.drawing")]),
+                (l.text("Doorsnede", "Section"), vec![large("section.box"), large("cloud.drawing-view"), large("cloud.drawing")]),
                 (l.text("Punten kiezen", "Pick points"), vec![large("cloud.pick"), smalls(&["cloud.pick-all", "cloud.pick-none", "cloud.delete"]), smalls(&["cloud.thin"])]),
                 (l.text("Mesh", "Mesh"), vec![large("cloud.mesh-terrain"), large("cloud.mesh-surface"), large("cloud.mesh-closed"), large("cloud.faces"), smalls(&["cloud.cancel"])]),
                 (l.text("Exporteren", "Export"), vec![large("cloud.export-points"), large("cloud.export-mesh"), large("cloud.export-faces")]),
@@ -598,6 +608,10 @@ impl Studio {
                 (l.text("Modellen", "Models"), vec![large("file.open"), smalls(&["file.open-folder", "file.add", "file.save-as"])]),
                 (l.text("Regelset", "Rule set"), vec![smalls(&["collaborate.rules-open", "collaborate.rules-save"])]),
             ],
+            #[cfg(not(target_arch = "wasm32"))]
+            RibbonPage::Plugin(id) => self.plugin_groups(id),
+            #[cfg(target_arch = "wasm32")]
+            RibbonPage::Plugin(_) => Vec::new(),
             // the project's BCF issues: what comes in, what goes out and the issues themselves
             RibbonPage::Bcf => vec![
                 (l.text("Issues", "Issues"), vec![large("bcf.issue"), smalls(&["bcf.open", "bcf.save", "bcf.save-selection"])]),
@@ -763,7 +777,7 @@ impl Studio {
     }
 
     /// Whether something the ribbon's changes work on is selected.
-    fn has_selection(&self) -> bool {
+    pub(super) fn has_selection(&self) -> bool {
         !self.app.selected_modelled().is_empty() || self.app.drawn_picked().is_some() || !self.app.picked_modelled_grids().is_empty() || self.app.mark_to_transform().is_some() || self.app.picked_level_now().is_some()
     }
 
@@ -788,15 +802,17 @@ impl Studio {
         let c = look.color;
         let writable = self.product() != Product::Viewer;
         let loaded = writable && self.app.model.is_some();
+        // what the environment around the web app does not allow is not offered
+        let (stored, exported) = (loaded && crate::ui::host_io::may_save(), crate::ui::host_io::may_export());
         let mut nav = column![
             t::file_nav_row(look, small("file.new"), l.text("Nieuw", "New"), false, writable.then_some(Msg::App(Message::NewModel(l.text("Niveau 0", "Level 0"))))),
             t::file_nav_row(look, small("file.open"), l.text("Openen", "Open"), false, Some(Msg::App(Message::OpenDialog))),
             t::file_nav_row(look, small("file.open"), l.text("Map openen", "Open folder"), false, Some(Msg::App(Message::OpenFolderDialog))),
             t::file_nav_row(look, small("file.import"), l.text("Toevoegen", "Add"), false, Some(Msg::App(Message::AddDialog))),
-            t::file_nav_row(look, small("file.save-as"), l.text("Opslaan", "Save"), false, loaded.then_some(Msg::App(Message::Save))),
-            t::file_nav_row(look, small("file.save-as"), if self.app.modeller.project_file.is_some() { l.text("Opslaan als Studio-IFCX", "Save as Studio IFCX") } else if self.app.models.len() > 1 { l.text("Opslaan als samengevoegd model", "Save as merged model") } else { l.text("Opslaan als", "Save as") }, false, loaded.then_some(Msg::App(Message::SaveDialog))),
-            t::file_nav_row(look, small("file.save-as"), if self.app.models.len() > 1 { l.text("Opslaan als federatief project", "Save as federated project") } else { l.text("Project opslaan", "Save project") }, false, loaded.then_some(Msg::App(Message::SaveProjectDialog))),
-            t::file_nav_row(look, small("file.save-as"), l.text("Exporteren als IFC 4x3", "Export IFC 4x3"), false, loaded.then_some(Msg::App(Message::SaveIfcDialog(crate::export::IfcSchema::Ifc4x3)))),
+            t::file_nav_row(look, small("file.save-as"), l.text("Opslaan", "Save"), false, stored.then_some(Msg::App(Message::Save))),
+            t::file_nav_row(look, small("file.save-as"), if self.app.modeller.project_file.is_some() { l.text("Opslaan als Studio-IFCX", "Save as Studio IFCX") } else if self.app.models.len() > 1 { l.text("Opslaan als samengevoegd model", "Save as merged model") } else { l.text("Opslaan als", "Save as") }, false, stored.then_some(Msg::App(Message::SaveDialog))),
+            t::file_nav_row(look, small("file.save-as"), if self.app.models.len() > 1 { l.text("Opslaan als federatief project", "Save as federated project") } else { l.text("Project opslaan", "Save project") }, false, stored.then_some(Msg::App(Message::SaveProjectDialog))),
+            t::file_nav_row(look, small("file.save-as"), l.text("Exporteren als IFC 4x3", "Export IFC 4x3"), false, (loaded && exported).then_some(Msg::App(Message::SaveIfcDialog(crate::export::IfcSchema::Ifc4x3)))),
         ]
         .width(260);
         #[cfg(not(target_arch = "wasm32"))]
@@ -806,7 +822,8 @@ impl Studio {
         }
         // the Modeller's elements out to CAD, as exact solids
         if self.product() == Product::Modeller {
-            nav = nav.push(t::file_nav_row(look, small("file.save-as"), l.text("Exporteren als STEP", "Export STEP"), false, (!self.app.modeller.model.is_empty()).then_some(Msg::App(Message::ExportStep))));
+            nav = nav.push(t::file_nav_row(look, small("file.save-as"), l.text("Exporteren als STEP", "Export STEP"), false, (exported && !self.app.modeller.model.is_empty()).then_some(Msg::App(Message::ExportStep))));
+            nav = nav.push(t::file_nav_row(look, small("file.save-as"), l.text("Rekenmodel exporteren", "Export the analysis model"), false, (exported && !self.app.modeller.model.is_empty()).then_some(Msg::App(Message::ExportAnalysis))));
         }
         nav = nav.push(t::file_nav_row(look, small("ui.settings"), l.text("Instellingen", "Settings"), false, Some(Msg::Dialog(Some(Dialog::Settings)))));
         #[cfg(target_arch = "wasm32")]
@@ -1091,6 +1108,18 @@ impl Studio {
                 None => middle.into(),
             };
         }
+        // the Validator: another part of its panel in a pane under the 3D view, when one is asked for
+        #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+        let middle = {
+            let below = (self.product() == Product::Validator).then(|| app.collab_below(look, l, self.height)).flatten();
+            middle.push(below.map(|part| {
+                let c = look.color;
+                container(part.map(Msg::App))
+                    .padding(iced::Padding { top: 0.0, right: 8.0, bottom: 4.0, left: 8.0 })
+                    .width(Length::Fill)
+                    .style(move |_| container::Style { background: Some(c.panel.into()), ..Default::default() })
+            }))
+        };
         let dragging = |side| self.drag.is_some_and(|(s, ..)| s == side);
         let mut body = row![].height(Length::Fill);
         if self.prefs.left {
@@ -1219,7 +1248,7 @@ impl Studio {
         container(self.kept(make)).width(Length::Fill).height(Length::Fill).into()
     }
 
-    fn pane(content: Element<'_, Message>) -> Element<'_, Msg> {
+    pub(super) fn pane(content: Element<'_, Message>) -> Element<'_, Msg> {
         container(content.map(Msg::App)).padding([4, 8]).width(Length::Fill).height(Length::Fill).into()
     }
 
@@ -1231,7 +1260,9 @@ impl Studio {
                 let tab = |page, label| w::button(look, label, if self.settings_page == page { K::Secondary } else { K::Quiet }, D::Compact, None, Some(Msg::SettingsPage(page)));
                 let tabs = row![tab(SettingsPage::General, l.text("Algemeen", "General")), tab(SettingsPage::Ribbon, l.text("Lint", "Ribbon")), tab(SettingsPage::Shortcuts, l.text("Sneltoetsen", "Shortcuts")), tab(SettingsPage::Extensions, l.text("Extensies", "Extensions"))].spacing(4);
                 #[cfg(not(target_arch = "wasm32"))]
-                let tabs = tabs.push(tab(SettingsPage::Agents, l.text("Verbinden met AI", "Connect with AI")));
+                let tabs = tabs.push(tab(SettingsPage::Agents, l.text("Verbinden met AI", "Connect with AI"))).push(tab(SettingsPage::Plugins, "Plug-ins"));
+                // (in a language of long words they take a second line)
+                let tabs = tabs.wrap();
                 let scale = Scale::ALL.into_iter().find(|s| (s.0 - self.prefs.scale()).abs() < 0.01);
                 let themes = options(&THEMES, l, self.prefs.theme());
                 let workspaces = options(&WORKSPACES, l, self.prefs.workspace());
@@ -1269,15 +1300,16 @@ impl Studio {
                         w::checkbox(look, l.text("Zon met slagschaduw tonen", "Show the sun with its shadows"), self.app.sun.on, Some(|_| Msg::App(Message::ToggleSun))),
                         {
                             let (day, time) = crate::app::common::sun::said(self.app.sun, l);
-                            let dated = w::slider(look, 1.0..=365.0, f32::from(self.app.sun.day), |v| Msg::App(Message::SunDay(v as u16)), day);
+                            let dated = w::slider_named(look, l.text("Datum van de zon", "Date of the sun"), 1.0..=365.0, f32::from(self.app.sun.day), |v| Msg::App(Message::SunDay(v as u16)), day);
                             // by the quarter of an hour
-                            let timed = w::slider(look, 0.0..=95.0, f32::from(self.app.sun.minutes / 15), |v| Msg::App(Message::SunTime(v as u16 * 15)), time);
+                            let timed = w::slider_named(look, l.text("Tijd van de zon", "Time of the sun"), 0.0..=95.0, f32::from(self.app.sun.minutes / 15), |v| Msg::App(Message::SunTime(v as u16 * 15)), time);
                             column![w::property_row(look, l.text("Datum van de zon", "Date of the sun"), dated), w::property_row(look, l.text("Tijd van de zon", "Time of the sun"), timed)].spacing(6)
                         },
                         w::checkbox(look, l.text("Model afsnijden bij inzoomen (parallelle weergave)", "Cut the model when zooming in (parallel view)"), self.app.front_cut, Some(|_| Msg::App(Message::ToggleFrontCut))),
                         w::checkbox(look, l.text("Stramienbollen achter het model verbergen", "Hide grid heads behind the model"), self.app.grid_heads_hidden, Some(|_| Msg::App(Message::ToggleGridHeadsHidden))),
                         w::checkbox(look, l.text("Maten tussen de stramienen tonen", "Show the dimensions between grid lines"), self.app.grid_dims, Some(|_| Msg::App(Message::ToggleGridDims))),
                         w::checkbox(look, l.text("Peilen met peilmaten tonen", "Show the levels with their marks"), self.app.levels_3d, Some(|_| Msg::App(Message::ToggleLevels3d))),
+                        w::checkbox(look, l.text("Nieuw model met een kubus van 1 m op het nulpunt", "New model with a cube of 1 m on the zero point"), self.app.zero_cube_new, Some(|_| Msg::App(Message::ToggleZeroCubeNew))),
                         w::mono_label(look, "Gizmo"),
                         {
                             use crate::app::kinds::modeller::gizmo::GizmoSwitch;
@@ -1353,6 +1385,8 @@ impl Studio {
                     SettingsPage::Shortcuts => self.shortcuts_page(look),
                     #[cfg(not(target_arch = "wasm32"))]
                     SettingsPage::Agents => settings_scrolled(self.agents_page(look)),
+                    #[cfg(not(target_arch = "wasm32"))]
+                    SettingsPage::Plugins => settings_scrolled(self.plugins_page(look)),
                 };
                 w::dialog(
                     look,
@@ -1448,6 +1482,23 @@ impl Studio {
                 Vec::new(),
                 true,
             ),
+            Dialog::FindText => {
+                let send = |e| Msg::App(Message::ClipEdit(crate::app::drawings::clip_edit::ClipEdit::Find(e)));
+                let found = self.app.texts_found() > 0;
+                w::dialog(
+                    look,
+                    l.text("Zoeken en vervangen", "Find and replace"),
+                    close_icon,
+                    Some(Msg::Dialog(None)),
+                    self.app.find_text_card(viewport_kind(look.theme).palette(), l).map_or_else(|| Space::new().into(), |card| card.map(Msg::App)),
+                    None,
+                    vec![
+                        w::button(look, l.text("Sluiten", "Close"), K::Quiet, D::Regular, None, Some(Msg::Dialog(None))),
+                        w::button(look, l.text("Alles vervangen", "Replace all"), K::Primary, D::Regular, None, found.then(|| send(crate::app::drawings::clip_edit::FindEvent::Replace))),
+                    ],
+                    true,
+                )
+            }
             Dialog::SheetsExport => {
                 let can = !self.app.picked_sheets().is_empty() && !self.app.sheets_not_ready();
                 w::dialog(

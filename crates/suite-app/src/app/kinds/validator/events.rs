@@ -210,6 +210,9 @@ pub enum Event {
     /// here.
     Daily(bool),
     DailyOpen(bool),
+    /// The last summary as text on the clipboard, or as a new mail in the person's own program.
+    DailyCopy,
+    DailyMail,
     /// Whether the issues are written as BCF 3.0 (else 2.1).
     Bcf3(bool),
     /// Who the next BCF file goes to, as typed.
@@ -292,10 +295,27 @@ pub enum Event {
     Beside(Option<crate::app::kinds::validator::state::Tab>),
     /// How high that part is; none: as it is at first.
     BesideHeight(Option<f32>),
+    /// A part of the panel shown in a pane under the 3D view; or none.
+    Below(Option<crate::app::kinds::validator::state::Tab>),
+    /// How high that pane is; none: as it is at first.
+    BelowHeight(Option<f32>),
     /// An edge that was dragged is let go: the layout is kept as it is now.
     LayoutKept,
-    /// The panel laid out as at first: nothing beside it, no height dragged.
+    /// The panel laid out as at first: nothing beside it or under the 3D view, no height dragged.
     LayoutReset,
+    /// A part of the panel in a window of its own, for a second screen; or none.
+    Apart(Option<crate::app::kinds::validator::state::Tab>),
+    /// A part shown in the panel, beside it, under the 3D view or in its own window, and no
+    /// longer elsewhere.
+    PartTo(crate::app::kinds::validator::state::Tab, crate::app::kinds::validator::layout::Place),
+    /// A part dragged by its head out of where it shows, let go at a point of that window.
+    PartDropped(crate::app::kinds::validator::layout::Place, crate::app::kinds::validator::state::Tab, [f32; 2]),
+    /// The name to keep the layout under, as typed; none: not asked for.
+    LayoutTyped(Option<String>),
+    LayoutSave,
+    /// The layout with this name laid out, or no longer kept.
+    LayoutPick(String),
+    LayoutDelete(String),
     /// The width of the picked column, as typed.
     MatrixColumnWidth(String),
     MatrixAmount(String),

@@ -471,9 +471,9 @@ pub fn run_list(call: &mut Call, args: &Value) -> Value {
 
 /// The tools, under their names without a prefix (the viewer's command names).
 pub fn tools() -> Vec<Value> {
-    let mut save = tool("save_file", "Use a .project.ifcx path to save a linked federation, keeping source files separate. Other .ifcx paths merge the open models. Save the open model as IFCX (IFC5, the viewer's project file with the model, its levels and drawings) or, with a .ifc path, as IFC 4 (IFC 4x3 with schema IFC4X3, as File > Export IFC 4x3 does), as File > Save as does, and wait until it is written. Without a path it goes next to the open file, with the same name and .ifcx; an open .ifcx is not replaced but saved beside it as <name>-viewer.ifcx, as the viewer's file is a re-export (triangles and the properties it shows). A file that exists is only replaced with overwrite: true. Returns the path written.",
+    let mut save = tool("save_file", "Use a .project.ifcx path to save a linked federation, keeping source files separate. Other .ifcx paths merge the open models. Save the open model as IFCX (IFC5, the viewer's project file with the model, its levels and drawings) or, with a .ifc path, as IFC 4 (IFC 4x3 with schema IFC4X3, as File > Export IFC 4x3 does), as File > Save as does, and wait until it is written. Without a path the changes go into the open .ifcx: what other software or someone else wrote in it stays, also since it was opened, and a clash is refused and named. Of another open file the .ifcx goes next to it, with the same name. Another file that exists is only replaced with overwrite: true. Returns the path written.",
         json!({
-            "path": { "type": "string", "description": "Where to save: absolute, or relative to the work folder (OPENAEC_MAP) when there is one; the extension picks the format (.ifcx or .ifc). Default: next to the open file, as .ifcx (<name>-viewer.ifcx when the open file is an IFCX)" },
+            "path": { "type": "string", "description": "Where to save: absolute, or relative to the work folder (OPENAEC_MAP) when there is one; the extension picks the format (.ifcx or .ifc). Default: the open .ifcx itself, or an .ifcx next to the open file of another format (<name>-viewer.ifcx for an .ifcx that can only be written anew, such as several models as one)" },
             "overwrite": { "type": "boolean", "description": "Replace the file when it exists (default false)" },
             "schema": { "type": "string", "enum": ["IFC4", "IFC4X3"], "description": "The IFC schema of a .ifc: IFC4 (default) or IFC4X3 (IFC 4x3 ADD2)" }
         }), &[], false);
@@ -500,7 +500,7 @@ pub fn tools() -> Vec<Value> {
         properties
     };
     vec![
-        tool("get_state", "What the viewer shows now: the open model (file, counts, bounds), camera, render mode, section box and plane, selection, active saved view, viewport size and measurements.", json!({}), &[], true),
+        tool("get_state", "What the viewer shows now: the open model (file, counts, bounds, and for a file too heavy to show in full its coverage), whether only a preview of a file being read shows, camera, render mode, section box and plane, selection, active saved view, viewport size and measurements.", json!({}), &[], true),
         tool("open_file", "Open a model file in the viewer (as File > Open) and wait until it is loaded. Formats: IFC (.ifc .ifczip), IFC5 (.ifcx), STEP (.stp .step .stpz), Revit (.rvt .rfa), SketchUp (.skp), Blender (.blend), FreeCAD (.fcstd), Archicad (.pln .pla), Inventor (.ipt .iam), Allplan (.ndw .prj), Tekla (.db1, or the model folder), SolidWorks (.sldprt .sldasm), Solid Edge (.par .psm .asm), Vectorworks (.vwx .sta), Vertex BD (.vxz .vxm) and Hundegger BTL (.btl), BTLx (.btlx), coordination files of a model checker with their issues (.smc), project packages of several placed IFC models (.tbp), DWG/DXF/DGN (.dwg .dxf .dgn), CityJSON (.json .cityjson .jsonl .cityjsonl), CityGML (.gml .citygml), GeoJSON (.geojson), Shapefile (.shp), LandXML (.xml .landxml), glTF (.gltf .glb), 3D Tiles and terrain (.b3dm .i3dm .pnts .cmpt .terrain .zip), Voyager scenes (.svx .svx.json), Gaussian splats (.spz), USD (.usd .usda .usdc .usdz), Rhino (.3dm, Rhino 1 to 9), structural analysis models in sam-json (.samjson) in a text format (.e2k) and with their results in IFC (.ifcfemresults .ifcfem), VTK meshes and simulation results with their fields (.vtk .vtu .vtp .vts .vtr .vti .pvtu .pvtp .pvts .pvtr .pvti .vtm .pvd), FEM input decks (.inp), FEM bulk data (.bdf .nas .dat .blk .bulk), finite element meshes (.msh), structural analysis text models (.s2k .$2k), SAF structural analysis workbooks (.xlsx), COLLADA (.dae), VRML/X3D (.wrl .wrz .x3d .x3dv .x3dz .x3dvz), 3MF (.3mf), AMF (.amf), FBX (.fbx), 3DS (.3ds), .obj, .off, .stl, .ply, DICOM files with an embedded STL or OBJ model (.dcm .dicom), OpenDRIVE road networks (.xodr), URDF robots (.urdf), MagicaVoxel (.vox), point clouds LAS/LAZ (.las .laz), E57 (.e57), Leica PTS/PTX (.pts .ptx), PCD (.pcd), ASCII XYZ (.xyz .txt .csv .asc), also ESRI ASCII elevation grids (.asc), and OBJ/PLY/glTF point clouds. Returns the model summary.",
             json!({ "path": { "type": "string", "description": "Path of the file: absolute, or relative to the work folder (OPENAEC_MAP) when there is one" }, "paths": { "type": "array", "items": { "type": "string" }, "description": "Several files at once, instead of path: all are read and shown together (much faster than one call per file)" }, "add": { "type": "boolean", "description": "Add beside the models open (as Add does), instead of opening in their place" } }), &[], false),
         save,
@@ -543,6 +543,8 @@ pub fn tools() -> Vec<Value> {
             }), 50, 100), &[], true),
         tool("get_element", "All properties of an element plus its measurements: bounding box (min, max, size, centre), surface area, and volume when its mesh is closed. Structural nodes, members and the other analysis objects are elements too (properties built from the analysis model, bounds from their nodes).",
             json!({ "id": { "type": ["integer", "string"] } }), &["id"], true),
+        tool("element_mesh", "The shape of an element as triangles, a page at a time: points ([x, y, z] in metres, in the place get_element gives its bounds in) and triangles (three indices into the points of the same page). total is the number of triangles of the element; while truncated is true, ask again with offset. The analysis objects have no triangles.",
+            paging(json!({ "id": { "type": ["integer", "string"] } }), 200, 5000), &["id"], true),
         tool("list_structural", "The structural analysis models in the open model (from .samjson files): per model its name, kind (analytical or physical axes), source, origin (world metres) and counts of nodes, members, surfaces, line supports, sections, load cases, combinations, actions, result sets and supports, and how many model notes (diagnostics) it has.",
             json!({}), &[], true),
         tool("get_structural_issues", "The model notes (diagnostics) of a structural analysis model: everything the importer skipped, guessed or converted (named supports expanded, default local axes, unknown profiles, ...), with the element id, kind and number of the object each is about, a page at a time.",
@@ -700,9 +702,9 @@ pub fn tools() -> Vec<Value> {
         tool("color_elements", "Draws elements in colours of their own, as when a value over them is shown in a gradient: colors is a list of { ids, color: [r, g, b] } (0 to 255) and replaces what was painted before; ghost ({ keep: [ids], opacity }, the selection without keep) draws everything but those elements faint, so they stand out while the rest stays in sight; reset: true alone gives every element its own colours back.", json!({ "colors": { "type": "array", "items": { "type": "object", "properties": { "ids": { "type": "array", "items": { "type": "integer" } }, "color": { "type": "array", "items": { "type": "number" } } }, "required": ["ids", "color"] } }, "ghost": { "type": "object", "properties": { "keep": { "type": "array", "items": { "type": "integer" } }, "opacity": { "type": "number" } } }, "reset": { "type": "boolean" } }), &[], false),
         tool("model_opacity", "How see-through an open model is drawn (with layer, a part of a layer name: only those layers of it): opacity from 1 (solid) down to 0.05, so that what lies in or under it shows through (a subsurface under a building). Without an opacity: what each model has.",
             json!({ "model": { "type": ["integer", "string"], "description": "Index or file name" }, "opacity": { "type": "number", "description": "1 solid, down to 0.05" }, "layer": { "type": "string", "description": "Part of a layer name: only those layers" } }), &[], false),
-        tool("place_model", "Where the open models lie, each moved, turned about Z and with its zero point as the project keeps them (the files are not changed). list gives each model's place; set gives a model (index or file name) a move [x, y, z] (metres), a turn (degrees, anticlockwise from above, about its zero point) or a zero point; align turns and moves it so two of its points land on two others (pairs: [{from: [x,y,z], to: [x,y,z]}, {from, to}], in the coordinates the viewport and measure_distance use); base chooses an origin (loaded, internal, world, site or map). remove detaches one external model from a federation, keeping its source file. Set pattern to match revisions by file name. replace puts a new revision of its file (path) in its place, moved and turned as before.",
+        tool("place_model", "Where the open models lie, each moved, turned about Z and with its zero point as the project keeps them (the files are not changed). list gives each model's place; set gives a model (index or file name) a move [x, y, z] (metres), a turn (degrees, anticlockwise from above, about its zero point) or a zero point; align turns and moves it so two of its points land on two others (pairs: [{from: [x,y,z], to: [x,y,z]}, {from, to}], in the coordinates the viewport and measure_distance use); base chooses an origin (loaded, internal, world, site or map). remove detaches one external model from a federation, keeping its source file. Set pattern to match revisions by file name. replace puts a new revision of its file (path) in its place, moved and turned as before. report says why a model lies off: the unit, origin, site, map conversion and north of each file side by side, what is not as in the others, and how near each base brings it.",
             json!({
-                "action": { "type": "string", "enum": ["list", "set", "base", "align", "replace", "remove", "next"] },
+                "action": { "type": "string", "enum": ["list", "report", "set", "base", "align", "replace", "remove", "next"] },
                 "placed": { "type": "array", "description": "next: where the models added after this stand, { moved, turned } or null each" },
                 "hidden": { "type": "array", "items": { "type": "boolean" }, "description": "next: which of those start switched off" },
                 "base": { "type": "string", "enum": ["loaded", "internal", "world", "site", "map"] },
@@ -765,7 +767,7 @@ pub fn tools() -> Vec<Value> {
                 "value": { "type": "string", "description": "What to pick: its name" },
                 "language": { "type": "string", "description": "The language of the names shown: en, nl, de or fr" }
             }), &[], false),
-        tool("hatch_standard", "The Modeller: the hatch standard the project's drawings hatch what is cut by: NEN 47 in colour (key openaec: the signs of NEN 47 on a colour, and more kinds of material; the one a project starts with) or NEN 47 (key nen47: the signs in black on the paper). Without a standard it lists them and says which is chosen; with one (its key or its name) it chooses that, as the list of the house style does, and the drawings follow.",
+        tool("hatch_standard", "The Modeller: the hatch standard the project's drawings hatch what is cut by: NEN 47 in colour (key openaec: the signs of NEN 47 on a colour, and more kinds of material; the one a project starts with) or NEN 47 (key nen47: the signs in black on the paper), or the pattern by the kind of material of ISO 128 (iso128), DIN 1356 (din1356) or ANSI (ansi), drawn schematically. Without a standard it lists them and says which is chosen; with one (its key or its name) it chooses that, as the list of the house style does, and the drawings follow.",
             json!({ "standard": { "type": "string", "description": "The standard to choose: nen47, openaec, or one of the project's own" } }), &[], false),
         tool("element_drawings", "The Modeller: write the element drawings of the framed systems (timber frames, steel frames, metal stud walls) into a folder, as the Element drawings button of the properties panel does: for every prefab unit the drawing of its frame with its dimensions and the list of its members, then one of every layer with boards or battens. Of every framed system, or of the selected ones with selection: true. Returns the files written. With sheets: true they are put on sheets of the project instead, one per prefab unit, and follow the model; with set: true as well the whole drawing set of the building is made: the list of drawings, elevations, façade fragments and a section, the building in space with its timber list, details, floor plans and the units.",
             json!({
@@ -1113,14 +1115,19 @@ enum Secret {
     /// The token itself.
     Token(Arc<str>),
     /// Only its SHA-256: who reads the memory or the settings of the program cannot ask with it.
-    Hash(Arc<str>, Digest),
+    /// More than one while a key is replaced by the next: both are taken then.
+    Hash(Arc<[String]>, Digest),
 }
 
 impl Secret {
     fn fits(&self, token: &str) -> bool {
         match self {
             Self::Token(own) => same(token.as_bytes(), own.as_bytes()),
-            Self::Hash(own, digest) => same(digest(token.as_bytes()).as_bytes(), own.as_bytes()),
+            Self::Hash(own, digest) => {
+                let asked = digest(token.as_bytes());
+                // (all of them, so the time says nothing of which it was)
+                own.iter().fold(false, |fits, own| fits | same(asked.as_bytes(), own.as_bytes()))
+            }
         }
     }
 }
@@ -1138,6 +1145,8 @@ pub struct HttpConfig {
     pub addr: IpAddr,
     pub port: u16,
     secret: Secret,
+    /// The largest file a client may put (bytes).
+    largest_file: usize,
 }
 
 impl std::fmt::Debug for HttpConfig {
@@ -1153,24 +1162,34 @@ impl HttpConfig {
         if secret.chars().count() < MIN_SECRET || !secret.bytes().all(|b| b.is_ascii_graphic()) {
             return Err(format!("the token is at least {MIN_SECRET} letters, digits and signs, without spaces"));
         }
-        Ok(Self { addr, port, secret: secret.as_str().into() })
+        Ok(Self { addr, port, secret: secret.as_str().into(), largest_file: MAX_FILE })
     }
 
     /// The same endpoint, which keeps only the SHA-256 of its token.
     pub fn hashed(mut self, digest: Digest) -> Self {
         if let Secret::Token(token) = &self.secret {
-            self.secret = Secret::Hash(digest(token.as_bytes()).into(), digest);
+            self.secret = Secret::Hash([digest(token.as_bytes())].into(), digest);
         }
         self
     }
 
-    /// An endpoint for the token with this SHA-256, which the program itself never knows.
+    /// An endpoint for the token with this SHA-256, which the program itself never knows; for each
+    /// of them where there are more, with a comma or a space between.
     pub fn of_hash(addr: IpAddr, port: u16, sha256: &str, digest: Digest) -> Result<Self, String> {
-        let sha256 = sha256.trim().to_ascii_lowercase();
-        if sha256.len() != 64 || !sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
+        let all: Vec<String> = sha256.split(|c: char| c == ',' || c.is_whitespace()).filter(|one| !one.is_empty()).map(str::to_ascii_lowercase).collect();
+        if all.is_empty() || all.iter().any(|one| one.len() != 64 || !one.bytes().all(|b| b.is_ascii_hexdigit())) {
             return Err("the SHA-256 of the key is 64 hexadecimal digits".into());
         }
-        Ok(Self { addr, port, secret: Secret::Hash(sha256.as_str().into(), digest) })
+        if all.len() > MAX_KEYS {
+            return Err(format!("at most {MAX_KEYS} keys at once"));
+        }
+        Ok(Self { addr, port, secret: Secret::Hash(all.into(), digest), largest_file: MAX_FILE })
+    }
+
+    /// The same endpoint, which takes no file of more than `bytes`.
+    pub fn with_files_of(mut self, bytes: usize) -> Self {
+        self.largest_file = bytes.min(MAX_FILE);
+        self
     }
 
     /// From the variables `var` gives: `None` when neither port nor secret is set, an error when
@@ -1193,7 +1212,7 @@ impl HttpConfig {
                 None if managed => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
                 None => IpAddr::V4(Ipv4Addr::LOCALHOST),
             };
-            Ok(Self { addr, port, secret: secret.as_str().into() })
+            Ok(Self { addr, port, secret: secret.as_str().into(), largest_file: MAX_FILE })
         })())
     }
 
@@ -1213,7 +1232,7 @@ impl HttpConfig {
         let listener = TcpListener::bind((self.addr, self.port))?;
         let port = listener.local_addr()?.port();
         eprintln!("MCP server listening on http://{}:{port}/mcp", self.addr);
-        let secret = self.secret;
+        let (secret, largest) = (self.secret, self.largest_file);
         let handler = Arc::new(handler);
         let active = Arc::new(AtomicUsize::new(0));
         std::thread::Builder::new().name("mcp-http".into()).spawn(move || {
@@ -1238,7 +1257,7 @@ impl HttpConfig {
                 let (secret, handler, api) = (secret.clone(), handler.clone(), api.clone());
                 let spawned = std::thread::Builder::new().spawn(move || {
                     let _slot = slot;
-                    let _ = http_connection(stream, &secret, &*handler, api.as_deref());
+                    let _ = http_connection(stream, &secret, &*handler, api.as_deref(), largest);
                 });
                 // no thread to be had: the connection closes (and its slot comes free)
                 if spawned.is_err() {
@@ -1274,6 +1293,8 @@ impl Reply {
             400 => ("bad_request", "Send a well-formed address, and a JSON object as the body."),
             401 => ("unauthorized", "Send the header Authorization: Bearer <key>, with the key this service was started with."),
             403 => ("forbidden", "Ask from a program instead of a browser, and stay within the work folder."),
+            404 if path.contains("/files") => ("not_found", "GET /v1/files lists the work folder."),
+            413 if path.contains("/files") => ("too_large", "Put a smaller file, or start the service with a larger --max-file."),
             404 => ("not_found", "GET /v1/tools lists the commands."),
             405 => ("method_not_allowed", "GET /v1/openapi.json says which method each address takes."),
             409 => ("exists", "Choose another name, or say that it may be replaced."),
@@ -1295,6 +1316,8 @@ impl Reply {
 /// The largest file a client puts, and the time it has for it.
 const MAX_FILE: usize = 1 << 30;
 const FILE_TIME: Duration = Duration::from_secs(600);
+/// The most keys a service takes at the same time.
+const MAX_KEYS: usize = 8;
 
 /// Connections served at the same time; the next ones are refused at once.
 const MAX_CONNECTIONS: usize = 32;
@@ -1440,7 +1463,7 @@ fn respond(stream: &mut TcpStream, status: u16, content_type: Option<&str>, body
 }
 
 /// One request per connection: admit it, read the body, answer, close.
-fn http_connection(stream: TcpStream, secret: &Secret, handler: &dyn Fn(&str) -> Option<String>, api: Option<&Api>) -> std::io::Result<()> {
+fn http_connection(stream: TcpStream, secret: &Secret, handler: &dyn Fn(&str) -> Option<String>, api: Option<&Api>, largest: usize) -> std::io::Result<()> {
     let mut write = stream.try_clone()?;
     // a client that does not take its answer does not hold the connection either
     write.set_write_timeout(Some(REQUEST_TIME))?;
@@ -1449,7 +1472,7 @@ fn http_connection(stream: TcpStream, secret: &Secret, handler: &dyn Fn(&str) ->
         Ok(None) => Ok(()),
         Err(e) => Err(e),
         Ok(Some(req)) => match api.filter(|_| req.path.split('?').next() != Some("/mcp")) {
-            Some(api) => answer_api(&req, &mut reader, &mut write, secret, api),
+            Some(api) => answer_api(&req, &mut reader, &mut write, secret, api, largest),
             None => answer_request(&req, &mut reader, &mut write, secret, handler),
         },
     };
@@ -1466,10 +1489,13 @@ fn send(write: &mut TcpStream, r: Reply) -> std::io::Result<()> {
 }
 
 /// A request that is not MCP: whether the program runs, or one for `api` of a client that is known.
-fn answer_api(req: &Request, reader: &mut BufReader<Deadline>, write: &mut TcpStream, secret: &Secret, api: &Api) -> std::io::Result<()> {
+fn answer_api(req: &Request, reader: &mut BufReader<Deadline>, write: &mut TcpStream, secret: &Secret, api: &Api, largest: usize) -> std::io::Result<()> {
     let refuse = |status: u16, why: &str| Reply::refusal(&req.path, status, why);
     if req.method == "GET" && HEALTH.contains(&req.path.as_str()) {
-        return send(write, Reply::json(200, &json!({ "status": "ok", "name": "Open BIM Suite", "version": env!("CARGO_PKG_VERSION") })));
+        // (a service that has more to say of itself says it)
+        let own = api("GET", HEALTH[1], b"");
+        let own = Some(own).filter(|own| own.status == 200 && serde_json::from_slice::<Value>(&own.body).is_ok_and(|said| said["status"] == "ok"));
+        return send(write, own.unwrap_or_else(|| Reply::json(200, &json!({ "status": "ok", "name": "Open BIM Suite", "version": env!("CARGO_PKG_VERSION") }))));
     }
     // what the service can do is no secret: a client reads it before it has a key
     if req.method == "GET" && req.path == DESCRIPTION {
@@ -1488,7 +1514,7 @@ fn answer_api(req: &Request, reader: &mut BufReader<Deadline>, write: &mut TcpSt
         Some(Err(_)) => return send(write, refuse(400, "Content-Length is not a number")),
     };
     let file = req.method == "PUT";
-    let most = if file { MAX_FILE } else if req.path.starts_with("/v1/") { MAX_INPUT } else { MAX_BODY };
+    let most = if file { largest } else if req.path.starts_with("/v1/") { MAX_INPUT } else { MAX_BODY };
     if length > most {
         return send(write, refuse(413, "the request is too large"));
     }
@@ -1789,7 +1815,7 @@ mod tests {
     fn other_paths_go_to_the_api_of_a_known_client_only() {
         let config = HttpConfig::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0, "0123456789abcdef".into()).unwrap();
         let api: Arc<Api> = Arc::new(|method: &str, path: &str, body: &[u8]| Reply::json(200, &json!({ "asked": format!("{method} {path} {}", body.len()) })));
-        let port = config.serve_with(|_| None, Some(api)).unwrap();
+        let port = config.with_files_of(1000).serve_with(|_| None, Some(api)).unwrap();
         let ask = |head: &str, body: &str| {
             let mut s = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
             write!(s, "{head}\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
@@ -1819,6 +1845,8 @@ mod tests {
         let mut answer = String::new();
         s.read_to_string(&mut answer).unwrap();
         assert!(answer.starts_with("HTTP/1.1 413") && answer.contains("too_large"), "{answer}");
+        let large = ask(&format!("PUT /v1/files/a HTTP/1.1\r\n{auth}"), &"x".repeat(1001));
+        assert!(large.starts_with("HTTP/1.1 413") && large.contains("--max-file"), "{large}");
     }
 
     #[test]
@@ -1831,18 +1859,23 @@ mod tests {
         let at = (IpAddr::V4(Ipv4Addr::LOCALHOST), 0);
         let fits = |c: &HttpConfig, k: &str| c.secret.fits(k);
         let made = HttpConfig::new(at.0, at.1, key.into()).unwrap().hashed(turned);
-        assert!(matches!(&made.secret, Secret::Hash(kept, _) if !kept.contains("0123")));
+        assert!(matches!(&made.secret, Secret::Hash(kept, _) if !kept.concat().contains("0123")));
         assert!(fits(&made, key) && !fits(&made, "0123456789abcdef0123456789abcdeX") && !fits(&made, &turned(key.as_bytes())));
         let given = HttpConfig::of_hash(at.0, at.1, &format!(" {} ", turned(key.as_bytes()).to_uppercase()), turned).unwrap();
         assert!(fits(&given, key) && !fits(&given, "other"));
-        for bad in ["", "abc", key, &"g".repeat(64)] {
+        // the old key and the new one, while clients change over
+        let next = "fedcba9876543210fedcba9876543210";
+        let both = HttpConfig::of_hash(at.0, at.1, &format!("{}, {}", turned(key.as_bytes()), turned(next.as_bytes())), turned).unwrap();
+        assert!(fits(&both, key) && fits(&both, next) && !fits(&both, "other"));
+        assert!(HttpConfig::of_hash(at.0, at.1, &vec!["a".repeat(64); MAX_KEYS + 1].join(" "), turned).is_err());
+        for bad in ["", " , ", "abc", key, &"g".repeat(64), &format!("{} abc", "a".repeat(64))] {
             assert!(HttpConfig::of_hash(at.0, at.1, bad, turned).is_err(), "{bad}");
         }
     }
 
     #[test]
     fn serves_mcp_over_http() {
-        let config = HttpConfig { addr: IpAddr::V4(Ipv4Addr::LOCALHOST), port: 0, secret: "0123456789abcdef".into() };
+        let config = HttpConfig { addr: IpAddr::V4(Ipv4Addr::LOCALHOST), port: 0, secret: "0123456789abcdef".into(), largest_file: MAX_FILE };
         // bind on a free port ourselves, then serve it as `serve` does
         let listener = TcpListener::bind((config.addr, 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -1851,7 +1884,7 @@ mod tests {
             for stream in listener.incoming().flatten() {
                 let secret = secret.clone();
                 std::thread::spawn(move || {
-                    let _ = http_connection(stream, &secret, &|body| handle_text(body, Names::Prefixed, &mut no_viewer()), None);
+                    let _ = http_connection(stream, &secret, &|body| handle_text(body, Names::Prefixed, &mut no_viewer()), None, MAX_FILE);
                 });
             }
         });

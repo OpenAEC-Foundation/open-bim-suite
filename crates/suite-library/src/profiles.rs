@@ -23,13 +23,14 @@ use crate::free_shape;
 use glam::DVec2;
 use bim_library::link::LinkKind;
 use bim_library::profile::{steel, steel_profiles};
-use bim_library::{Lang, Library, LibraryError, LinearRole, LinearType, PileKind, PileSymbol, ProfileShape, Series, SteelProfile};
+use bim_library::{Lang, Library, LibraryError, LinearRole, LinearType, MemberKind, PileKind, PileSymbol, ProfileShape, Series, SteelProfile};
 use iced::widget::text::Wrapping;
 use openaec_ui::design::a11y::menu::pick_list;
 use openaec_ui::design::a11y::action::button;
 use iced::widget::{column, container, row, text, text_input, Column, Space};
 use iced::{Center, Element, Fill, Length, Task};
 use openaec_ui::design::a11y::{self, Role as Aria};
+use openaec_ui::design::widgets as w;
 use openaec_ui::Language;
 
 /// Whether an attribute of a profile definition is an angle, typed in degrees; the others are
@@ -305,6 +306,7 @@ pub impl App {
             ProfileMessage::External(external) => picked.as_deref().map(|id| change(&mut self.library, id, |t| t.delivery.is_external = external)),
             ProfileMessage::FireRating(typed) => picked.as_deref().map(|id| change(&mut self.library, id, |t| t.delivery.fire_rating = Some(typed.trim().to_string()).filter(|rating| !rating.is_empty()))),
             ProfileMessage::PileKind(kind) => picked.as_deref().map(|id| change(&mut self.library, id, |t| t.pile = kind)),
+            ProfileMessage::MemberKind(kind) => picked.as_deref().map(|id| change(&mut self.library, id, |t| t.member = kind)),
             ProfileMessage::Symbol(symbol) => picked.as_deref().map(|id| change(&mut self.library, id, |t| t.symbol = symbol)),
             ProfileMessage::Named(name) => picked.as_deref().map(|id| change(&mut self.library, id, |t| t.name = (!name.trim().is_empty()).then_some(name))),
             ProfileMessage::Role(role) => picked.as_deref().map(|id| change(&mut self.library, id, |t| t.role = role).map(|()| {
@@ -510,6 +512,14 @@ pub impl App {
             .push(stacked(p, role_name, a11y::named(role, Aria::ComboBox, role_name)))
             .push(stacked(p, material_name, a11y::named(material, Aria::ComboBox, material_name)))
             .push(stacked(p, profile_name, a11y::named(profile, Aria::ComboBox, profile_name)));
+        if t.role == LinearRole::Member {
+            let name = l.text("Soort staaf", "Kind of member");
+            let plain = Choice { key: String::new(), label: l.text("Niet genoemd", "Not said").into() };
+            let kinds: Vec<Choice> = std::iter::once(plain).chain(MemberKind::ALL.map(|k| Choice { key: k.label(Lang::En).into(), label: k.label(lang).into() })).collect();
+            let now = kinds.iter().find(|c| c.key == t.member.map_or("", |k| k.label(Lang::En))).cloned();
+            let pick = |c: Choice| ProfileMessage::MemberKind(MemberKind::ALL.into_iter().find(|k| k.label(Lang::En) == c.key));
+            fields = fields.push(stacked(p, name, w::select_of(p.look, name, None, kinds, now, pick, w::Density::Compact)));
+        }
         // what a pile plan draws a pile of it with
         if t.role == LinearRole::Pile {
             let name = l.text("Soort paal", "Kind of pile");

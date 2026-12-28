@@ -1,6 +1,7 @@
 //! The commands on files.
 
 use super::*;
+use crate::ui::host_io;
 
 impl Studio {
     /// The project's files: new, open, add, save and export, and what is made of the model as a
@@ -23,16 +24,16 @@ impl Studio {
             Command::new("file.save", l.text("Opslaan", "Save"), go(Message::Save))
                 .icon(small("file.save-as"), large("file.save-as"))
                 .shortcut(Shortcut::ctrl('s'))
-                .enabled(loaded),
+                .enabled(loaded && host_io::may_save()),
             Command::new("file.save-as", if app.models.len() > 1 { l.text("Opslaan als samengevoegd model…", "Save as merged model…") } else { l.text("Opslaan als…", "Save as…") }, go(Message::SaveDialog))
                 .icon(small("file.save-as"), large("file.save-as"))
                 .shortcut(Shortcut::ctrl_shift('s'))
-                .enabled(loaded)
+                .enabled(loaded && host_io::may_save())
                 .detail(if app.models.len() > 1 { l.text("Schrijft alle modellen als één model; de bronmodellen blijven alleen herkenbaar aan de eigenschap SourceModel van elk element", "Writes all models as one model; the source models stay known only by the SourceModel property of each element") } else { "" })
                 .dialog(),
             Command::new("file.save-project", if app.models.len() > 1 { l.text("Opslaan als federatief project…", "Save as federated project…") } else { l.text("Project opslaan…", "Save project…") }, go(Message::SaveProjectDialog))
                 .icon(small("file.save-as"), large("file.save-as"))
-                .enabled(loaded)
+                .enabled(loaded && host_io::may_save())
                 .detail(l.text("Houdt elk bronmodel apart: het projectbestand noemt de bestanden en bewaart plaats, zichtbaarheid, discipline, regels en kaarten, en kopieert niets", "Keeps every source model apart: the project file names the files and keeps their place, visibility, discipline, rules and cards, and copies nothing"))
                 .dialog(),
             Command::new("file.render", l.text("Renderen…", "Render…"), go(Message::RenderDialog))
@@ -60,12 +61,17 @@ impl Studio {
                 .dialog(),
             Command::new("file.export-step", l.text("Exporteren als STEP…", "Export STEP…"), go(Message::ExportStep))
                 .icon(small("file.save-as"), large("file.save-as"))
-                .enabled(self.product() == Product::Modeller && !self.app.modeller.model.is_empty())
+                .enabled(self.product() == Product::Modeller && !self.app.modeller.model.is_empty() && host_io::may_export())
                 .detail(l.text("Schrijft de gemodelleerde elementen als exacte solids voor CAD: ronde kolommen en gebogen randen als echte cilinders en bogen", "Writes the modelled elements as exact solids for CAD: round columns and bowed edges as true cylinders and arcs"))
+                .dialog(),
+            Command::new("file.export-analysis", l.text("Rekenmodel exporteren…", "Export the analysis model…"), go(Message::ExportAnalysis))
+                .icon(small("file.save-as"), large("file.save-as"))
+                .enabled(self.product() == Product::Modeller && !self.app.modeller.model.is_empty())
+                .detail(l.text("Schrijft de assen van de balken, kolommen en schuine staven met hun knopen, scharnieren en opleggingen als sam-json; er zitten geen belastingen in", "Writes the axes of the beams, columns and sloping members with their nodes, hinges and supports as sam-json; there are no loads in it"))
                 .dialog(),
             Command::new("file.export-ifc4x3", l.text("Exporteren als IFC 4x3…", "Export IFC 4x3…"), go(Message::SaveIfcDialog(crate::export::IfcSchema::Ifc4x3)))
                 .icon(small("file.save-as"), large("file.save-as"))
-                .enabled(loaded)
+                .enabled(loaded && host_io::may_export())
                 .dialog(),
         ]);
     }

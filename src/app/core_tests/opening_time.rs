@@ -58,9 +58,19 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static COUNTING: Counting = Counting;
 
+/// Counts from here what is held: a test that asks runs on its own in its process.
+pub fn count_from_here() {
+    (HELD.store(0, Relaxed), MOST.store(0, Relaxed), COUNTS.store(true, Relaxed));
+}
+
+/// The bytes held more than where the count began.
+pub fn held() -> isize {
+    HELD.load(Relaxed)
+}
+
 /// What `work` gives, the shortest time of `times` in milliseconds, and the most it held at once
 /// and what it left, in megabytes.
-fn measured<T>(times: usize, work: impl Fn() -> T) -> (T, f64, f64, f64) {
+pub fn measured<T>(times: usize, work: impl Fn() -> T) -> (T, f64, f64, f64) {
     let mut best = f64::MAX;
     for _ in 1..times {
         let start = std::time::Instant::now();
@@ -100,9 +110,10 @@ pub fn building(count: usize) -> Vec<u8> {
             false => writeln!(s, "#{}=IFCRECTANGLEPROFILEDEF(.AREA.,$,#11,{}.,200.);", id + 3, 3000 + k % 971),
         };
         let kind = if round { "IFCCOLUMN" } else { "IFCWALL" };
+        // (its GlobalId has 22 letters: without one it is no object to the reader of the facts)
         let _ = writeln!(
             s,
-            "#{}=IFCEXTRUDEDAREASOLID(#{},#4,#2,2800.);\n#{}=IFCSHAPEREPRESENTATION(#5,'Body','SweptSolid',(#{}));\n#{}=IFCPRODUCTDEFINITIONSHAPE($,$,(#{}));\n#{}={kind}('g{k:020}',$,'Element {k}',$,$,#{},#{},'{k}',.NOTDEFINED.);\n#{}=IFCSTYLEDITEM(#{},(#{}),$);",
+            "#{}=IFCEXTRUDEDAREASOLID(#{},#4,#2,2800.);\n#{}=IFCSHAPEREPRESENTATION(#5,'Body','SweptSolid',(#{}));\n#{}=IFCPRODUCTDEFINITIONSHAPE($,$,(#{}));\n#{}={kind}('g{k:021}',$,'Element {k}',$,$,#{},#{},'{k}',.NOTDEFINED.);\n#{}=IFCSTYLEDITEM(#{},(#{}),$);",
             id + 4, id + 3, id + 5, id + 4, id + 6, id + 5, id + 7, id + 2, id + 6, id + 8, id + 4, 60 + k % 8
         );
         let _ = writeln!(s, "#{}=IFCRELASSOCIATESMATERIAL('m{k:020}',$,$,$,(#{}),#{});", id + 9, id + 7, 12 + k % 2);

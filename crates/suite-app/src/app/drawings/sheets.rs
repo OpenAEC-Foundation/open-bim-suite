@@ -468,6 +468,9 @@ impl crate::kept_canvas::Drawing for SheetUnder {
     }
 }
 
+/// How thin a line with a width of its own is drawn on screen at least (pixels).
+const THINNEST: f32 = 0.6;
+
 /// The pieces a placed view shows in: each its part of the drawing, how far it is moved, and
 /// whether the crop is split. A crop split in pieces has parts of the view left out and the
 /// pieces moved together (`SheetViewport::split`); any other is one piece.
@@ -539,10 +542,10 @@ impl SheetDrawing {
             pen.area(&loops, if f.color == [0, 0, 0] { paper } else { rgb(f.color) });
         }
         // the title block's lines, each in its own colour where it has one; a line count that
-        // does not match gives them all the ink
+        // does not match gives them all the ink. A width of its own is that on the paper
         let own = |k: usize| if sheet.line_colors.len() == sheet.lines.len() { sheet.line_colors[k].filter(|c| *c != [0, 0, 0]) } else { None };
         for (k, l) in sheet.lines.iter().enumerate() {
-            pen.lines(&mut std::iter::once((fit.point(l[0]), fit.point(l[1]))), Line::plain(own(k).map_or(ink, rgb), 0.9));
+            pen.lines(&mut std::iter::once((fit.point(l[0]), fit.point(l[1]))), Line::plain(own(k).map_or(ink, rgb), sheet.line_width(k).map_or(0.9, |w| (w * fit.scale).max(THINNEST))));
         }
         for (i, v) in sheet.viewports.iter().enumerate() {
             match self.placed.get(i) {
@@ -567,10 +570,11 @@ impl SheetDrawing {
                 }
                 Some(Placed::View { cut, crop, lines, fills, .. }) => {
                     let Some(whole) = laid(v, cut.as_deref(), *crop, fit) else { continue };
+                    let frame: Option<Vec<[f64; 2]>> = v.outline.as_ref().map(|o| o.iter().map(|p| fit.point(*p)).map(|p| [f64::from(p.x), f64::from(p.y)]).collect());
                     for (crop, shift, split) in pieces(v, *crop) {
                         let on = |q: [f64; 2]| whole([q[0] + shift[0], q[1] + shift[1]]);
                         let draw = |pen: &mut dyn Pen, segments: &[[[f32; 2]; 2]], color: Color, width: f32| {
-                            let mut lines = segments.iter().filter_map(|[a, z]| {
+                            let lines = segments.iter().filter_map(|[a, z]| {
                                 let (a, z) = (a.map(f64::from), z.map(f64::from));
                                 let (a, z) = match crop {
                                     Some((lo, hi)) => crate::drawing2d::clip(a, z, lo, hi)?,
@@ -578,6 +582,10 @@ impl SheetDrawing {
                                 };
                                 Some((on(a), on(z)))
                             });
+                            let Some(frame) = &frame else { return pen.lines(&mut { lines }, Line::plain(color, width)) };
+                            // within an outline that is no box
+                            let mut lines = lines.flat_map(|(a, z)| bim_core::within::line(frame, [a.x.into(), a.y.into()], [z.x.into(), z.y.into()]))
+                                .map(|[a, z]| (Point::new(a[0] as f32, a[1] as f32), Point::new(z[0] as f32, z[1] as f32)));
                             pen.lines(&mut lines, Line::plain(color, width));
                         };
                         if let Some(cut) = cut {
@@ -969,7 +977,7 @@ mod tests {
         use crate::model::{SheetRect, SheetViewport};
         let mut v = SheetViewport {
             title: String::new(), view: Some(0), rect: SheetRect::around([0.5, 0.5], [0.2, 0.1]), estimated: false, scale: String::new(), detail: None, label: None,
-            origin: [0.5, 0.5], ratio: 0.01, drawing: None, anchor: Some([100.0, 50.0]), turn: [1.0, 0.0], draft: None, written: None, face: Default::default(), split: None,
+            origin: [0.5, 0.5], ratio: 0.01, drawing: None, anchor: Some([100.0, 50.0]), turn: [1.0, 0.0], draft: None, written: None, face: Default::default(), split: None, outline: None,
         };
         let near = |crop: Option<([f64; 2], [f64; 2])>, low: [f64; 2], high: [f64; 2]| {
             let (a, b) = crop.unwrap();

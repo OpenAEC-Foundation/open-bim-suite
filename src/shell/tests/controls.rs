@@ -24,7 +24,7 @@ fn every_defined_command_is_reachable() {
         let named = views.contains(&format!("\"{}\"", command.id));
         // by design not on a ribbon: the backstage's own rows, the product tabs made from a
         // list, and the door and window that the Frame button replaces
-        let elsewhere = ["file.save-project", "file.export-step", "file.export-ifc4x3", "model.door", "model.window"].contains(&command.id) || command.id.starts_with("product.");
+        let elsewhere = ["file.save-project", "file.export-step", "file.export-analysis", "file.export-ifc4x3", "model.door", "model.window"].contains(&command.id) || command.id.starts_with("product.");
         if !on_ribbon.contains(command.id) && command.shortcut_label().is_none() && !named && !elsewhere {
             unreachable.push(command.id);
         }
@@ -305,6 +305,18 @@ fn the_pile_controls_of_the_properties_have_a_name() {
     studio.prefs.language = Language::Dutch;
     studio.app.select_modelled(column);
     assert!(accessibility(&studio).summary().contains(&"Button: Opnemen in paalstaat".to_string()));
+}
+
+/// The two sliders of the sun on the settings page say what they set, also to a screen reader.
+#[test]
+fn the_sun_sliders_of_the_settings_have_a_name() {
+    let mut studio = Studio::new(App::default());
+    studio.prefs.language = Language::English;
+    studio.dialog = Some(Dialog::Settings);
+    let names = accessibility(&studio).summary();
+    for name in ["Slider: Date of the sun", "Slider: Time of the sun"] {
+        assert!(names.iter().any(|said| said.starts_with(name)), "{name}: {names:?}");
+    }
 }
 
 /// The wall tool with its first point set: digits typed on the keyboard make the preview that long

@@ -43,7 +43,12 @@ pub impl App {
 
     /// Where the picked material is used, and the picked item beside another.
     fn compare_pane(&self, p: Palette, l: Language) -> Element<'_, Message> {
-        let Some((kind, id)) = self.compared() else { return Column::new().into() };
+        self.compare_pane_of(p, l, self.compared())
+    }
+
+    /// As [`CompareExt::compare_pane`], of an item of the project by its kind and its key.
+    fn compare_pane_of(&self, p: Palette, l: Language, item: Option<(Kind, String)>) -> Element<'_, Message> {
+        let Some((kind, id)) = item else { return Column::new().into() };
         let lang = crate::explorer_tab::lang(l);
         let mut pane = Column::new().spacing(6);
         if kind == Kind::Material {
@@ -82,8 +87,9 @@ pub impl App {
         container(pane).padding(8).into()
     }
 
-    /// `pane` with the price, the property sets and the comparison under it.
+    /// `pane` with the mark, the price, the property sets and the comparison under it.
     fn with_more<'a>(&'a self, p: Palette, l: Language, pane: Element<'a, Message>) -> Element<'a, Message> {
-        column![pane, self.price_pane(p, l), self.sets_pane(p, l, self.edited_item()), self.compare_pane(p, l)].into()
+        let item = self.edited_item();
+        column![pane, self.mark_pane(p, l, item.as_deref()), self.price_pane(p, l), self.sets_pane(p, l, item), self.compare_pane(p, l)].into()
     }
 }

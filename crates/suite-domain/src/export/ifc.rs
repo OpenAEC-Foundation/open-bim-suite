@@ -48,10 +48,11 @@
 //!   be in millimetres.
 
 mod classes;
-mod read;
+pub(super) mod read;
 mod types;
 
 use crate::document::Document;
+use crate::loaders::ifc_facts::Class;
 use crate::model::Model;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
@@ -177,6 +178,8 @@ enum Key {
     Assembly(u64, u32),
     /// The reinforcing bars in the concrete of an element, drawn on a layer of their own.
     Bars(u64),
+    /// The fire stop in a sleeve or an opening, drawn on a layer of its own.
+    Stop(u64),
     /// A part of a connection (a plate, a bolt, a weld): the connection and its place in it.
     Piece(u64, usize),
 }
@@ -250,7 +253,9 @@ fn products(model: &Model) -> Vec<Product> {
         }
         let name = base_layer_name(&layer.name);
         // an opening of the Modeller is written with the wall it is in, not as a thing beside it
-        if name == "IfcOpeningElement" && layer.elements.iter().any(|e| model.props.get(&e.0).is_some_and(|p| p.contains(crate::export::ifcx::DEFINITION))) {
+        // (but for the fire stop in it)
+        let stop = layer.name.split_once(" › ").is_some_and(|(_, part)| crate::model::unsplit_layer(part) == bim_core::fire_stop::CLASS);
+        if name == "IfcOpeningElement" && !stop && layer.elements.iter().any(|e| model.props.get(&e.0).is_some_and(|p| p.contains(crate::export::ifcx::DEFINITION))) {
             continue;
         }
         let bars = layer.name.split_once(" › ").is_some_and(|(_, part)| crate::model::unsplit_layer(part) == "IfcReinforcingBar");
@@ -261,7 +266,7 @@ fn products(model: &Model) -> Vec<Product> {
                 add(loose.clone(), (li, covered, first - covered), name, false);
             }
             // (a file that was read has them as elements of their own)
-            let of = if bars && read::class_of(&model.element_props(id)).is_none() { Key::Bars(id) } else { Key::Element(id) };
+            let of = if bars && read::class_of(&model.element_props(id)).is_none() { Key::Bars(id) } else if stop && model.props.get(&id).is_some_and(|p| p.contains(crate::export::ifcx::DEFINITION)) { Key::Stop(id) } else { Key::Element(id) };
             add(of, (li, first, count), name, false);
             // the element's assemblies after it, each with its own part of the element's triangles
             for a in model.project.assemblies_of(li, id).filter(|a| a.first >= first && a.first + a.count <= first + count) {
@@ -285,32 +290,13 @@ fn products(model: &Model) -> Vec<Product> {
 /// The parts of the connection `product` is, each with the triangles of it that are the part's;
 /// none for what is no connection of several parts, or when its definition is not what is shown.
 fn taken_apart(model: &Model, product: &Product, modelled: &super::ifc_modelled::Modelled) -> Vec<(super::ifc_modelled::Piece, (usize, u32, u32))> {
-    // in a file it is a millimetre or so off, by the single precision of what is drawn
-    const NEAR: f64 = 0.002;
     let (Key::Element(id), &[(li, first, count)], true) = (&product.key, &product.ranges[..], product.lines.is_empty()) else { return Vec::new() };
-    let pieces = modelled.pieces(*id);
-    if pieces.iter().map(|p| p.count).sum::<u32>() != count {
-        return Vec::new();
-    }
-    let layer = &model.layers[li];
-    let mut at = first;
-    let mut out = Vec::with_capacity(pieces.len());
-    for piece in pieces {
-        let corners = layer.indices.get(at as usize..(at + piece.count) as usize).unwrap_or_default().iter().filter_map(|i| layer.positions.get(3 * *i as usize..3 * *i as usize + 3));
-        let (lo, hi) = corners.map(|p| glam::DVec3::new(p[0] as f64, p[1] as f64, p[2] as f64)).fold((glam::DVec3::INFINITY, glam::DVec3::NEG_INFINITY), |(lo, hi), p| (lo.min(p), hi.max(p)));
-        if !(hi - lo).abs_diff_eq(piece.size, NEAR) {
-            return Vec::new();
-        }
-        let count = piece.count;
-        out.push((piece, (li, at, count)));
-        at += count;
-    }
-    out
+    modelled.pieces_drawn(&model.layers[li], *id, first, count).into_iter().map(|(piece, first, count)| (piece, (li, first, count))).collect()
 }
 
 /// The name of the material with this `key` in the library of the project; the key as words for
 /// one it lacks.
-fn material_name(model: &Model, key: &str) -> String {
+pub(super) fn material_name(model: &Model, key: &str) -> String {
     let own = model.project.types.iter().map(|node| &node["attributes"]).find(|a| a[bim_library::ifcx::MATERIAL]["key"] == key).and_then(|a| a["bsi::ifc::prop::Name"].as_str());
     own.map_or_else(|| {
         let words = key.replace('-', " ");
@@ -741,6 +727,7 @@ fn modelled_class(class: &str) -> &'static str {
         "IfcStair" => "IFCSTAIR",
         "IfcRamp" => "IFCRAMP",
         "IfcPlate" => "IFCPLATE",
+        "IfcBuildingElementPart" => "IFCBUILDINGELEMENTPART",
         "IfcReinforcingBar" => "IFCREINFORCINGBAR",
         "IfcDiscreteAccessory" => "IFCDISCRETEACCESSORY",
         "IfcElementAssembly" => "IFCELEMENTASSEMBLY",
@@ -886,12 +873,12 @@ fn materials(props: &[(String, String)]) -> Vec<String> {
 
 /// The build-up of a wall or slab, for its material layer set.
 #[derive(Clone, PartialEq)]
-struct Layered {
+pub(super) struct Layered {
     /// Its type's name.
-    name: String,
+    pub name: String,
     /// Each layer: its material's name, its thickness in metres, and whether it is a cavity,
     /// where that is known.
-    layers: Vec<(String, f64, Option<bool>)>,
+    pub layers: Vec<(String, f64, Option<bool>)>,
 }
 
 /// How the layers of a build-up lie in an element, against its placement.
@@ -917,7 +904,7 @@ fn definition(props: &[(String, String)]) -> Option<bim_core::Element> {
 fn frame_of(element: &bim_core::Element, low: glam::DVec3) -> Option<(Frame, Lies)> {
     use bim_core::element::PlanarForm;
     let bim_core::Shape::Planar(p) = element.shape_in_project(&bim_core::TileGrid::default()) else { return None };
-    if element.tilt.is_some() {
+    if element.tilt.is_some() || element.arc().is_some() {
         return None;
     }
     match p.form {
@@ -928,7 +915,7 @@ fn frame_of(element: &bim_core::Element, low: glam::DVec3) -> Option<(Frame, Lie
 }
 
 /// The build-up of an element read from a file, as its properties say it: "brick 100, wool 140".
-fn read_layers(props: &[(String, String)]) -> Option<Layered> {
+pub(super) fn read_layers(props: &[(String, String)]) -> Option<Layered> {
     let get = |k: &str| props.iter().find(|(p, _)| p == k).map(|(_, v)| v.as_str()).filter(|v| !v.is_empty());
     let layers: Option<Vec<_>> = get("Layers")?.split(", ").map(|part| part.rsplit_once(' ').and_then(|(name, mm)| Some((name.trim().to_string(), mm.parse::<f64>().ok()? / 1000.0, None)))).collect();
     Some(Layered { name: get("Type").unwrap_or_default().to_string(), layers: layers? })
@@ -1017,17 +1004,10 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
     // project, site, building
     let tekla = model.format == "Tekla Structures";
     let stem = Path::new(file_name).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    // the project, the site and the building of a file that was read, where it has one of each
-    let spatial = |class: &str| {
-        let facts = facts?;
-        let all = facts.spatial_ids(class);
-        let [(record, guid)] = &all[..] else { return None };
-        let name = read::attributes(facts, *record as u64).into_iter().find(|(k, _)| k == "Name").map(|(_, v)| v);
-        Some((*record as u64, guid.clone(), name.filter(|n| !n.trim().is_empty())))
-    };
-    let (read_project, read_site, read_building) = (spatial("IfcProject"), spatial("IfcSite"), spatial("IfcBuilding"));
-    let given = |of: &Option<(u64, String, Option<String>)>, key: &str| of.as_ref().and_then(|(_, guid, _)| ids.own(guid)).unwrap_or_else(|| ids.get(key));
-    let read_name = |of: &Option<(u64, String, Option<String>)>| of.as_ref().and_then(|(_, _, name)| name.clone());
+    // the project, the site and the building of the files that were read, where each has one
+    let [read_project, read_site, read_building] = ["IfcProject", "IfcSite", "IfcBuilding"].map(|class| read::Place::of(model, class));
+    let given = |of: &read::Place, key: &str| of.guid.as_ref().and_then(|guid| ids.own(guid)).unwrap_or_else(|| ids.get(key));
+    let read_name = |of: &read::Place| of.name.clone();
     let project_name = info("name").or(info("Project name")).map(str::to_string).or(read_name(&read_project)).unwrap_or(stem);
     let project = f.add(format!(
         "IFCPROJECT({},$,{},$,$,{},$,(#{context}),#{unit_assignment})",
@@ -1076,12 +1056,8 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
         text(&given(&read_building, "building")),
         text(&building_name)
     ))?;
-    if let Some(facts) = facts {
-        for (of, entity) in [(&read_project, project), (&read_site, site), (&read_building, building)] {
-            if let Some((record, ..)) = of {
-                read_sets.of_element(&mut f, &ids, facts, *record, entity)?;
-            }
-        }
+    for (of, entity) in [(&read_project, project), (&read_site, site), (&read_building, building)] {
+        read_sets.of_place(&mut f, &ids, model, &of.records, entity)?;
     }
     f.add(format!("IFCRELAGGREGATES({},$,$,$,#{project},(#{site}))", text(&ids.get("aggregates/project"))))?;
     f.add(format!("IFCRELAGGREGATES({},$,$,$,#{site},(#{building}))", text(&ids.get("aggregates/site"))))?;
@@ -1113,8 +1089,7 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
     if levels.is_empty() {
         levels.push(("Level 0".to_string(), 0.0, "Level 0".to_string()));
     }
-    // the storeys of a file that was read, by the paths its reader gives their levels
-    let read_storeys: HashMap<String, (u32, String)> = facts.map_or_else(HashMap::new, |f| f.spatial_ids("IfcBuildingStorey").into_iter().map(|(id, guid)| (crate::document::uuid(&format!("storey/{id}/{guid}")), (id, guid))).collect());
+    let read_storeys = read::storeys(model);
     let mut storeys: Vec<Storey> = Vec::new();
     for (name, z, path) in &levels {
         let elevation = units.quantise(*z);
@@ -1127,8 +1102,8 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
             text(name),
             fixed(elevation, units.decimals),
         ))?;
-        if let (Some(facts), Some((record, _))) = (facts, read_storeys.get(path)) {
-            read_sets.of_element(&mut f, &ids, facts, *record as u64, storey)?;
+        if let Some((records, _)) = read_storeys.get(path) {
+            read_sets.of_place(&mut f, &ids, model, records, storey)?;
         }
         storeys.push(Storey { entity: storey, placement, elevation, key: path.clone() });
     }
@@ -1153,7 +1128,7 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
     let mut by_layer: Vec<(String, Vec<u64>)> = Vec::new();
     // the elements of each NL-SfB code, and of each class of another system
     let mut by_code: Vec<(String, Vec<u64>)> = Vec::new();
-    let mut by_class: Vec<((String, String), Vec<u64>)> = Vec::new();
+    let mut by_class: Vec<(Class, Vec<u64>)> = Vec::new();
     let mut material_ids: HashMap<String, u64> = HashMap::new();
     // the elements written as their assemblies: the assemblies of each, and each one's own entity
     let mut assembled: Vec<(u64, u64, Vec<u64>)> = Vec::new();
@@ -1163,11 +1138,14 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
     // the object types of the project's library, by their ids
     let objects: HashMap<String, bim_library::object::ObjectType> =
         model.project.types.iter().filter_map(|node| serde_json::from_value::<bim_library::object::ObjectType>(node["attributes"].get(bim_library::object::OBJECT_TYPE)?.clone()).ok()).map(|o| (o.id.clone(), o)).collect();
-    // the property sets of its own of the types of that library, and its linear types by the name
-    // an element has them by (as the pane of an element finds them: the first of a name)
+    // the property sets of its own of the types of that library and their marks, and its linear
+    // types by the name an element has them by (as the pane of an element finds them: the first of
+    // a name)
     let own_sets = bim_library::sets::in_nodes(&model.project.types);
+    let marks = bim_library::mark::in_nodes(&model.project.types);
+    let told_of_types = !own_sets.is_empty() || !marks.is_empty();
     let mut linear_types: HashMap<String, String> = HashMap::new();
-    for node in model.project.types.iter().filter(|node| !own_sets.is_empty() && node["attributes"].get(bim_library::ifcx::LINEAR_TYPE).is_some()) {
+    for node in model.project.types.iter().filter(|node| told_of_types && node["attributes"].get(bim_library::ifcx::LINEAR_TYPE).is_some()) {
         if let (Some(name), Some(path)) = (node["attributes"]["bsi::ifc::prop::Name"].as_str(), node["path"].as_str()) {
             linear_types.entry(name.to_string()).or_insert_with(|| path.to_string());
         }
@@ -1226,6 +1204,14 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
                 props.extend(said("Reinforcement").map(|bars| ("Reinforcement".to_string(), bars)));
                 props
             }
+            // the stop is what it is made of and how long it holds
+            (Key::Stop(id), _) => {
+                let of = model.element_props(*id);
+                let said = |k: &str| of.iter().find(|(p, _)| p == k).map(|(_, v)| v.clone());
+                let mut props = vec![("Name".to_string(), format!("Fire stop of {}", said("Name").unwrap_or_default())), ("class".to_string(), bim_core::fire_stop::CLASS.to_string())];
+                props.extend([("level", "level"), ("FireStop", "Material"), ("FireRating", "FireRating"), ("FireStopVolume", "Volume")].into_iter().filter_map(|(from, to)| Some((to.to_string(), said(from)?))));
+                props
+            }
             // on the level of its connection
             (Key::Piece(id, _), _) => {
                 let mut props: Vec<(String, String)> = model.element_props(*id).into_iter().filter(|(k, _)| k == "level").collect();
@@ -1247,13 +1233,19 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
             }
             _ => Vec::new(),
         };
-        let record = match product.key {
-            Key::Element(id) => facts.map(|f| (f, id)),
+        // what its file says of it, and its record there when that is an IFC file
+        let source = match product.key {
+            Key::Element(id) => read::told(model, id),
             _ => None,
         };
+        let record = source.filter(|r| r.facts.has_records());
         // an opening is written with what it is in: the file says what that is
         let opening = read::is_opening(&props);
-        let (host, filler) = record.filter(|_| opening).and_then(|(f, id)| Some(f.opening(u32::try_from(id).ok()?))).map_or((None, None), |(host, filler)| (host.and_then(|h| written.get(&(h as u64))), filler.and_then(|f| written.get(&(f as u64)))));
+        let (host, filler) = record.filter(|_| opening).map_or((None, None), |r| {
+            let (host, filler) = r.facts.opening(r.id);
+            let there = |id: Option<u32>| written.get(&r.beside(model, id?)?);
+            (there(host), there(filler))
+        });
         if opening && host.is_none() {
             continue;
         }
@@ -1276,9 +1268,12 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
             Key::Layer(name) => format!("layer/{name}"),
             Key::Assembly(id, number) => format!("{}/assembly/{number}", of_element(*id)),
             Key::Bars(id) => format!("{}/bars", of_element(*id)),
+            Key::Stop(id) => format!("{}/stop", of_element(*id)),
             Key::Piece(id, k) => format!("{}/part/{}", of_element(*id), k + 1),
         };
-        let told = record.map_or_else(Vec::new, |(f, id)| read::attributes(f, id));
+        // (what an IFCX file says of the element itself is among its properties)
+        let mut told = source.map_or_else(Vec::new, |r| read::attributes(r.facts, r.id));
+        told.retain(|(key, _)| record.is_some() || key.starts_with("Type."));
         let mut who = identity(&model.format, &product.key, &product.layer, &props, if tekla { run(&body) } else { None }, &told, x3);
         let object = made.as_ref().and_then(|e| objects.get(e.object_type.as_ref()?));
         if let (Some(e), None) = (&made, prop("PredefinedType")) {
@@ -1311,11 +1306,13 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
         } else {
             // (a file that was read may have two storeys of one name: it says which by its path)
             let named = |name: &str| levels.iter().position(|(n, _, _)| n == name);
+            // (by the numbers of the one file; in a scene of several they say nothing)
             record
-                .and_then(|(_, id)| model.project.spatial_containment.get(&id.to_string()))
+                .filter(|_| facts.is_some())
+                .and_then(|r| model.project.spatial_containment.get(&r.id.to_string()))
                 .and_then(|path| levels.iter().position(|(_, _, p)| p == path))
                 .or_else(|| prop("level").and_then(named))
-                .or_else(|| record.and_then(|(f, id)| f.storey_of(u32::try_from(id).ok()?)).and_then(|name| named(&name)))
+                .or_else(|| record.and_then(|r| r.facts.storey_of(r.id)).and_then(|name| named(&name)))
                 .unwrap_or_else(|| levels.iter().rposition(|(_, z, _)| *z <= body.min_z + 0.01).unwrap_or(0))
         };
         let Storey { placement: storey_placement, elevation, .. } = storeys[storey];
@@ -1444,8 +1441,8 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
             let (host, filler) = (host.entity, filler.map(|p| p.entity));
             let kind = told.iter().find(|(k, _)| k == "PredefinedType").map(|(_, v)| v.as_str()).filter(|v| ["OPENING", "RECESS"].contains(v)).unwrap_or("NOTDEFINED");
             let opening = f.add(format!("IFCOPENINGELEMENT({},$,{},{},{},#{placement},{shape},{},.{kind}.)", text(&global_id), text(&who.name), opt(who.description.as_deref()), opt(who.object_type.as_deref().filter(|t| !t.starts_with("IfcOpening"))), opt(who.tag.as_deref())))?;
-            if let Some((facts, id)) = record {
-                read_sets.of_element(&mut f, &ids, facts, id, opening)?;
+            if let Some(record) = record {
+                read_sets.of_element(&mut f, &ids, record, opening)?;
             }
             f.add(format!("IFCRELVOIDSELEMENT({},$,$,$,#{host},#{opening})", text(&ids.get(&format!("voids/{key}")))))?;
             if let Some(filler) = filler {
@@ -1479,14 +1476,18 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
             format!("{head}{})", after_tag(who.class, who.predefined, x3, &sizes, &in_units))
         })?;
         // a modelled element's type, by its name, and what of the library has property sets for it
+        // or a mark (that of its service type before that of its profile)
         let bare = annotation || matches!(who.class, "IFCSPACE" | "IFCSPATIALZONE" | "IFCVIRTUALELEMENT");
         let made_type = made.as_ref().filter(|_| !bare && !tekla && record.is_none() && types::has_type(who.class, x3)).and_then(|e| types::type_name(e, &props, object));
-        let (sets_of, typed) = (made.as_ref().map(|e| types::with_sets(e, &own_sets, &linear_types)).unwrap_or_default(), made_type.is_some());
-        if let Some(said) = read::class_of(&props) {
+        let mut sets_of = made.as_ref().filter(|_| told_of_types).map(|e| types::items_of(e, &linear_types)).unwrap_or_default();
+        let mark = sets_of.iter().find_map(|item| marks.get(item)).cloned();
+        sets_of.retain(|item| own_sets.contains_key(item));
+        let typed = made_type.is_some();
+        if read::class_of(&props).is_some() {
             // the sets of its file, as they are there; else its properties by the sets they name
-            // (those of a site are with the site)
-            if let Some((facts, id)) = record.filter(|_| !said.eq_ignore_ascii_case("IfcSite")) {
-                read_sets.of_element(&mut f, &ids, facts, id, element)?;
+            // (those of a site are with the site, where the file written has it)
+            if let Some(record) = record.filter(|record| !read_site.is(record)) {
+                read_sets.of_element(&mut f, &ids, record, element)?;
             }
             for (set, rows) in read::grouped(&model.format, who.class, &props, record.is_some()) {
                 read_set(&mut f, &ids, &format!("{key}/{set}"), &set, &rows, element)?;
@@ -1509,7 +1510,7 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
             common_set(&mut f, &ids, &key, who.class, &common, element)?;
             property_set(&mut f, &ids, &key, &model.format, &props_own, element)?;
         }
-        if let Some(quantities) = made.as_ref().and_then(|e| types::quantities(who.class, e, volume)) {
+        if let Some(quantities) = made.as_ref().and_then(|e| types::quantities(who.class, e, volume, modelled.as_ref().and_then(|m| m.run_length(e.id)))) {
             types::write_quantities(&mut f, &ids, &key, &quantities, element)?;
         }
         if let (true, Key::Element(id)) = (whole, &product.key) {
@@ -1560,14 +1561,15 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
             by_profile[at].push(element);
         }
         // its type: that of its file, that of its definition, or the family type it is one of
+        let said_type = source.and_then(|r| Some((r, r.facts.type_of(r.id)?)));
         let of_type = if bare || tekla || !types::has_type(who.class, x3) {
             None
-        } else if let Some((facts, id)) = record {
-            u32::try_from(id).ok().and_then(|id| facts.type_of(id)).map(|of| {
-                let said = |k: &str| told.iter().find(|(key, _)| key.strip_prefix("Type.") == Some(k)).map(|(_, v)| v.clone());
-                let kind = said("PredefinedType").and_then(|k| classes::class(who.class, x3)?.kind(&k)).unwrap_or("NOTDEFINED");
-                types::Type { class: who.class, name: said("Name").unwrap_or_default(), kind, record: Some(of), made: of_what, bolt: None, sets_of: Vec::new() }
-            })
+        } else if let (Some((r, of)), None) = (said_type, &made) {
+            let said = |k: &str| told.iter().find(|(key, _)| key.strip_prefix("Type.") == Some(k)).map(|(_, v)| v.clone());
+            let kind = said("PredefinedType").and_then(|k| classes::class(who.class, x3)?.kind(&k)).unwrap_or("NOTDEFINED");
+            Some(types::Type { class: who.class, name: said("Name").unwrap_or_default(), kind, record: record.map(|_| (r.file, of)), made: of_what, bolt: None, sets_of: Vec::new(), mark: None })
+        } else if record.is_some() {
+            None
         } else {
             let name = match &made {
                 Some(_) => made_type,
@@ -1575,7 +1577,7 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
                 None if piece.is_some_and(|p| p.bolt.is_some()) => Some(who.name.clone()),
                 None => prop("family").zip(prop("type")).map(|(family, ty)| format!("{family}:{ty}")),
             };
-            name.map(|name| types::Type { class: who.class, name, kind: who.predefined, record: None, made: of_what, bolt: piece.and_then(|p| p.bolt_size()), sets_of })
+            name.map(|name| types::Type { class: who.class, name, kind: who.predefined, record: None, made: of_what, bolt: piece.and_then(|p| p.bolt_size()), sets_of, mark })
         };
         if let Some(ty) = of_type {
             match by_type.iter_mut().find(|(t, _)| *t == ty) {
@@ -1584,20 +1586,24 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
             }
         }
         // the classes its file gives it
-        for (system, class) in record.map_or_else(Vec::new, |(f, id)| u32::try_from(id).map(|id| f.classes_of(id)).unwrap_or_default()) {
-            let code = class.split(' ').next().unwrap_or_default();
-            if system.to_ascii_uppercase().replace(['-', ' '], "").contains("NLSFB") && bim_library::nlsfb::valid(code) {
+        for class in source.map_or_else(Vec::new, |r| r.facts.codes_of(r.id)) {
+            // (a file that has no code apart has it before the name)
+            let said = if class.code.is_empty() { &class.name } else { &class.code };
+            let code = said.split(' ').next().unwrap_or_default();
+            // (one that is described elsewhere than the suite has it is written as its file has it)
+            let known = || bim_library::nlsfb::valid(code) && (class.uri.is_empty() || class.uri == bim_library::nlsfb::uri(code));
+            if class.system.to_ascii_uppercase().replace(['-', ' '], "").contains("NLSFB") && known() {
                 match by_code.iter_mut().find(|(c, _)| c == code) {
                     Some((_, list)) if list.last() == Some(&element) => {}
                     Some((_, list)) => list.push(element),
                     None => by_code.push((code.to_string(), vec![element])),
                 }
             } else {
-                match by_class.iter_mut().find(|(c, _)| c.0 == system && c.1 == class) {
+                match by_class.iter_mut().find(|(c, _)| *c == class) {
                     // (of the element and of its type both)
                     Some((_, list)) if list.last() == Some(&element) => {}
                     Some((_, list)) => list.push(element),
-                    None => by_class.push(((system, class), vec![element])),
+                    None => by_class.push((class, vec![element])),
                 }
             }
         }
@@ -1609,6 +1615,8 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
         }
         if let Some(code) = props.iter().find(|(k, _)| k == NLSFB).map(|(_, v)| v.trim()).filter(|code| bim_library::nlsfb::valid(code)) {
             match by_code.iter_mut().find(|(c, _)| c == code) {
+                // (of the file and of a property both)
+                Some((_, list)) if list.last() == Some(&element) => {}
                 Some((_, list)) => list.push(element),
                 None => by_code.push((code.to_string(), vec![element])),
             }
@@ -1750,7 +1758,18 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
     for (view, label) in document.all_labels() {
         let id = match (label.room, &label.read) {
             (Some(at), _) => {
-                let Some(level) = document.plan(view).map(|p| &p.level) else { continue };
+                // (in a section the point is one of its drawing: the level is the one under it)
+                let (level, at) = match (document.plan(view), document.section(view)) {
+                    (Some(plan), _) => (&plan.level, at),
+                    (None, Some(section)) => {
+                        let [origin, u, v] = section.frame();
+                        let point: [f64; 3] = std::array::from_fn(|i| origin[i] + u[i] * at[0] + v[i] * at[1]);
+                        let under = document.levels().iter().filter(|l| l.elevation <= point[2] + 1e-6).max_by(|a, b| a.elevation.total_cmp(&b.elevation));
+                        let Some(level) = under else { continue };
+                        (&level.path, [point[0], point[1]])
+                    }
+                    _ => continue,
+                };
                 let on = |id: &u64| written.get(id).and_then(|p| levels.get(p.storey)).is_some_and(|(_, _, path)| path == level);
                 rooms.iter().find(|(id, ranges, says)| (!says || on(id)) && covers(model, ranges, at)).map(|(id, ..)| *id)
             }
@@ -1834,7 +1853,7 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
     }
     // the other classifications a file that was read has, by their names
     let mut systems: HashMap<&str, u64> = HashMap::new();
-    for ((system, class), elements) in &by_class {
+    for (Class { system, code, name, uri }, elements) in &by_class {
         let classification = match systems.get(system.as_str()) {
             Some(&id) => id,
             None => {
@@ -1843,9 +1862,10 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
                 id
             }
         };
-        let (code, name) = class.split_once(' ').map_or((class.as_str(), None), |(code, name)| (code, Some(name)));
-        let reference = f.add(format!("IFCCLASSIFICATIONREFERENCE($,{},{},#{classification},$,$)", text(code), opt(name)))?;
-        f.add(format!("IFCRELASSOCIATESCLASSIFICATION({},$,$,$,{},#{reference})", text(&ids.get(&format!("class/{system}/{class}"))), refs(elements)))?;
+        let given = |of: &str| if of.is_empty() { "$".to_string() } else { text(of) };
+        let reference = f.add(format!("IFCCLASSIFICATIONREFERENCE({},{},{},#{classification},$,$)", given(uri), given(code), given(name)))?;
+        let class = format!("{code} {name}");
+        f.add(format!("IFCRELASSOCIATESCLASSIFICATION({},$,$,$,{},#{reference})", text(&ids.get(&format!("class/{system}/{}", class.trim()))), refs(elements)))?;
     }
     for (mats, elements) in &by_material {
         let mut one = Vec::new();
@@ -1925,9 +1945,9 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
     }
     // the types, with what all of a type are made of
     for (ty, elements) in &by_type {
-        let sets = match (facts, ty.record) {
-            (Some(facts), Some(record)) => read_sets.of_type(&mut f, &ids, facts, record)?,
-            _ => {
+        let sets = match ty.record.and_then(|record| Some((read::of_file(model, record.0)?, record))) {
+            Some((facts, record)) => read_sets.of_type(&mut f, &ids, facts, record)?,
+            None => {
                 let mut sets = Vec::new();
                 for (item, set) in ty.sets_of.iter().flat_map(|item| own_sets[item].iter().map(move |set| (item, set))) {
                     let Some((name, rows)) = set.told() else { continue };
@@ -1939,7 +1959,7 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
             }
         };
         let of_library: String = ty.sets_of.iter().map(|item| format!("/{item}")).collect();
-        let key = format!("type/{}/{}/{}/{}{of_library}", ty.class, ty.kind, ty.name, ty.record.map(|r| r.to_string()).unwrap_or_default());
+        let key = format!("type/{}/{}/{}/{}{of_library}", ty.class, ty.kind, ty.name, ty.record.map(read::seed).unwrap_or_default());
         let entity = ty.write(&mut f, &ids.get(&key), &sets)?;
         f.add(format!("IFCRELDEFINESBYTYPE({},$,$,$,{},#{entity})", text(&ids.get(&format!("{key}/of"))), refs(elements)))?;
         if let Some(made) = ty.made {
@@ -2209,8 +2229,8 @@ fn curve_style(f: &mut Step<impl Write>, c: [u8; 4]) -> io::Result<u64> {
 /// The property set IFC has for what elements of `class` have in common, and which of the
 /// properties a delivery asks for it holds.
 fn common_set_of(class: &str) -> Option<(&'static str, &'static [&'static str])> {
-    const ALL: &[&str] = &["IsExternal", "LoadBearing", "FireRating"];
-    const CLOSING: &[&str] = &["IsExternal", "FireRating"];
+    const ALL: &[&str] = &["Reference", "IsExternal", "LoadBearing", "FireRating"];
+    const CLOSING: &[&str] = &["Reference", "IsExternal", "FireRating"];
     Some(match class {
         "IFCWALL" => ("Pset_WallCommon", ALL),
         "IFCSLAB" => ("Pset_SlabCommon", ALL),
@@ -2223,7 +2243,7 @@ fn common_set_of(class: &str) -> Option<(&'static str, &'static [&'static str])>
         "IFCWINDOW" => ("Pset_WindowCommon", CLOSING),
         "IFCCURTAINWALL" => ("Pset_CurtainWallCommon", CLOSING),
         "IFCSTAIR" => ("Pset_StairCommon", CLOSING),
-        "IFCRAILING" => ("Pset_RailingCommon", &["IsExternal"]),
+        "IFCRAILING" => ("Pset_RailingCommon", &["Reference", "IsExternal"]),
         _ => return None,
     })
 }
@@ -2237,7 +2257,7 @@ fn common_properties(class: &str, props: &[(String, String)]) -> (Vec<(String, S
     for (k, v) in props {
         let value = match k.as_str() {
             _ if !names.contains(&k.as_str()) => None,
-            "FireRating" => Some(v.trim()).filter(|v| !v.is_empty() && v.chars().count() <= 255).map(|v| format!("IFCLABEL({})", text(v))),
+            "FireRating" | "Reference" => Some(v.trim()).filter(|v| !v.is_empty() && v.chars().count() <= 255).map(|v| format!("{}({})", if k == "Reference" { "IFCIDENTIFIER" } else { "IFCLABEL" }, text(v))),
             _ if v.trim().eq_ignore_ascii_case("true") => Some("IFCBOOLEAN(.T.)".to_string()),
             _ if v.trim().eq_ignore_ascii_case("false") => Some("IFCBOOLEAN(.F.)".to_string()),
             _ => None,
@@ -2334,6 +2354,12 @@ fn material_properties(f: &mut Step<impl Write>, model: &Model, written: &HashMa
         if let Some(standard) = class["source"]["standard"].as_str() {
             let of = class["source"]["year"].as_u64().map_or(standard.to_string(), |year| format!("{standard}:{year}"));
             put("Strength class", f.add(format!("IFCPROPERTYSINGLEVALUE('Standard',$,IFCLABEL({}),$)", text(&of)))?);
+            if let Some(place) = class["source"]["place"].as_str() {
+                put("Strength class", f.add(format!("IFCPROPERTYSINGLEVALUE('Place',$,IFCLABEL({}),$)", text(place)))?);
+            }
+            // (whether someone checked the values against that standard)
+            let checked = if class["source"]["checked"].as_bool() == Some(true) { "T" } else { "F" };
+            put("Strength class", f.add(format!("IFCPROPERTYSINGLEVALUE('Checked',$,IFCBOOLEAN(.{checked}.),$)"))?);
         }
         for (property, measure, set) in [
             ("MassDensity", "IFCMASSDENSITYMEASURE", "Pset_MaterialCommon"),
@@ -2453,9 +2479,10 @@ struct Guids {
 }
 
 impl Guids {
-    /// The GlobalId something already has, unless it was given before.
+    /// The GlobalId something already has, unless it was given before or is none: IFC has them of
+    /// 22 letters.
     fn own(&self, id: &str) -> Option<String> {
-        self.given.borrow_mut().insert(id.to_string()).then(|| id.to_string())
+        (id.len() == 22 && self.given.borrow_mut().insert(id.to_string())).then(|| id.to_string())
     }
 
     /// The GlobalId of `key`; asked for once more, another.

@@ -25,7 +25,9 @@
 //! ([`crate::export::ifcx_beside`]).
 //!
 //! A file with a fault opens without what is wrong, and says so in the project's information
-//! ([`notes`]). Reading is in [`read`], the composition in [`compose`], what is drawn in [`scene`].
+//! ([`notes`]). One that holds nothing to draw opens as an empty project that says what it does
+//! hold, so it can be looked at, added to and saved; only where a fault may have cost the shapes
+//! is it refused, with that fault. Reading is in [`read`], the composition in [`compose`], what is drawn in [`scene`].
 
 mod compose;
 mod notes;
@@ -34,7 +36,7 @@ mod read;
 mod rules;
 mod scene;
 
-pub use notes::{dutch, ROW};
+pub use notes::{dutch, CONTENTS, ROW};
 
 use super::{Loaded, Loader, Phase, Progress, Source};
 use crate::export::ifcx as names;
@@ -71,6 +73,10 @@ impl Loader for IfcxLoader {
     }
 
     fn composes(&self) -> bool {
+        true
+    }
+
+    fn opens_empty(&self) -> bool {
         true
     }
 
@@ -334,6 +340,7 @@ fn convert(files: Vec<(String, File)>, mut notes: Notes) -> Result<Loaded, Strin
     let beside: Vec<(&'static str, Value)> = kept.iter().filter_map(|path| graph.flat(path)).flat_map(|node| {
         node.attributes.iter().filter_map(|(key, value)| Some((beside::own_name(key)?, value.value()?.clone())))
     }).collect();
+    let (nodes, classes) = if layers.is_empty() { graph.count() } else { Default::default() };
     drop(graph);
     let mut project = ProjectData::default();
     let mut back = beside::Back::default();
@@ -347,9 +354,13 @@ fn convert(files: Vec<(String, File)>, mut notes: Notes) -> Result<Loaded, Strin
         back.wrong.iter().for_each(|name| notes.say(&notes::BESIDE, name));
     }
     // (levels and drawings alone are work too: a project of which no element is drawn yet opens)
-    if layers.is_empty() && definitions.is_empty() && levels.is_empty() && drawings.is_empty() && back.structural.is_empty() {
-        let why: Vec<String> = notes.rows().map(|(_, said)| said).collect();
-        return Err(if why.is_empty() { "IFCX: no meshes found".into() } else { format!("IFCX: no meshes found. {}", why.join(". ")) });
+    if layers.is_empty() && definitions.is_empty() && levels.is_empty() && drawings.is_empty() && back.structural.is_empty() && project.sheets.is_empty() && project.drafts.is_empty() {
+        // (what is not there cannot be told from what was left out: then the file is refused)
+        if notes.left_out() {
+            let why: Vec<String> = notes.rows().map(|(_, said)| said).collect();
+            return Err(format!("IFCX: no meshes found. {}", why.join(". ")));
+        }
+        info.push((notes::CONTENTS.into(), notes::contents(nodes, &classes)));
     }
     info.append(&mut project.info);
     info.extend(notes.rows());
@@ -654,9 +665,11 @@ mod tests {
         assert!(props.contains("\"FireRating\":\"R60\""), "{props}");
         assert!(model.file_name().starts_with("base"));
         assert!(model.project.info.iter().any(|(k, v)| k == "IFCX files" && v == "base.ifcx, overlay.ifcx"));
-        // the overlay alone has nothing to draw
-        let error = crate::loaders::load_with(&bytes("overlay.ifcx", OVERLAY), &Progress::default()).unwrap_err();
-        assert!(error.contains("no geometry") || error.contains("no meshes"), "{error}");
+        // the overlay alone is a whole file with nothing to draw: it opens and says what it holds
+        let alone = crate::loaders::load_with(&bytes("overlay.ifcx", OVERLAY), &Progress::default()).expect("the overlay alone");
+        assert!(alone.layers.is_empty() && alone.project.levels.is_empty());
+        assert!(alone.project.info.iter().any(|(k, v)| k == CONTENTS && v == "Nothing to draw; nodes in the file: 2"), "{:?}", alone.project.info);
+        assert!(!model.project.info.iter().any(|(k, _)| k == CONTENTS), "a model with shapes does not say so");
     }
 
     #[test]
@@ -665,6 +678,10 @@ mod tests {
         document.title = "Ground floor plan".into();
         document.link(bim_docs::ElementLink { key: "w1".into(), path: "w1".into(), name: "Wall".into(), model: "base.ifcx".into() });
         assert_eq!(bim_docs::register::SCHEMA, bim_library::schema::import()["uri"], "one release for the whole suite");
+        // (the platform and its page do not know the library, and have the release as text)
+        for writer in [include_str!("../../../bim-platform/src/project.rs"), include_str!("../../../../web/platform/src/schema.js")] {
+            assert!(writer.contains(bim_library::schema::import()["uri"].as_str().unwrap()));
+        }
         let entry = serde_json::to_string(&document.to_ifcx("test", "2026-11-17T09:00:00Z")).unwrap();
         let alone = crate::loaders::load_stack(&[bytes("base.ifcx", BASE)], &Progress::default()).expect("the model");
         let model = crate::loaders::load_stack(&[bytes("base.ifcx", BASE), bytes("entry.ifcx", &entry)], &Progress::default()).expect("the model with the entry over it");

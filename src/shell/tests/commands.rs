@@ -38,7 +38,7 @@ fn the_commands_and_their_order_are_as_they_were() {
     let mut ids: Vec<&str> = Vec::new();
     ids.extend("file.new file.open file.open-folder file.add file.save file.save-as file.save-project \
          file.render file.build-film agents.show agents.play agents.film file.export-step \
-         file.export-ifc4x3 view.solid view.wireframe view.edges view.hidden view.rendered view.shadows view.sun \
+         file.export-analysis file.export-ifc4x3 view.solid view.wireframe view.edges view.hidden view.rendered view.shadows view.sun \
          view.grid view.grid-lines view.grid-dims view.crop view.crop-region view.levels-3d \
          view.thin-lines view.gizmo view.3d view.views-3d view.flip-up view.left view.looks \
          view.right camera.fit camera.iso camera.top camera.front camera.right camera.perspective \
@@ -60,7 +60,7 @@ fn the_commands_and_their_order_are_as_they_were() {
          model.group model.ungroup model.number model.delete".split_whitespace());
     #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
     ids.extend(["clash.next", "clash.previous", "clash.accept", "clash.reject", "clash.issue"]);
-    ids.extend("model.roof model.railing model.ramp-landings model.wall-sweep model.wall-reveal model.ramp model.ceiling model.ceiling-room sketch.pick sketch.line \
+    ids.extend("model.roof model.railing model.ramp-landings model.wall-sweep model.wall-reveal model.ramp model.ceiling model.ceiling-room model.skirting sketch.pick sketch.line \
          sketch.rectangle sketch.circle sketch.arc sketch.ellipse sketch.spline sketch.trace \
          sketch.trim sketch.copy sketch.path sketch.finish sketch.cancel sketch.edit free.line \
          free.rectangle free.circle free.arc free.push model.zone model.assign-zone".split_whitespace());
@@ -69,14 +69,15 @@ fn the_commands_and_their_order_are_as_they_were() {
     ids.extend(TransformKind::ALL.map(|k| k.id()));
     ids.extend("edit.offset".split_whitespace());
     ids.extend(PairKind::ALL.map(|k| k.id()));
-    ids.extend("edit.explode".split_whitespace());
+    ids.extend("edit.explode edit.join-lines edit.select-all edit.deselect edit.cut edit.copy edit.paste \
+         edit.group-lines edit.find-text".split_whitespace());
     ids.extend(crate::app::IfcView::ALL.map(|v| v.command()));
     ids.extend("project.level grid.select-all grid.lock project.grid project.zero-cube project.floor-plan \
          project.structural-plan project.pile-plan project.ceiling-plan project.sheet project.booklet \
          sheets.export project.booklet-pdf project.library annotate.dimension \
          annotate.standard-dimensions".split_whitespace());
     ids.extend(DrawKind::ALL.into_iter().chain(DrawKind::signs()).map(|k| k.command()));
-    ids.extend("annotate.image annotate.text annotate.label annotate.label-all annotate.level \
+    ids.extend("annotate.component annotate.image annotate.underlay annotate.text annotate.label annotate.label-all annotate.level \
          project.isometric project.empty-view schedule.own project.lap-table annotate.section \
          annotate.camera project.dependent-view".split_whitespace());
     ids.extend(ModelTool::ALL.into_iter().chain(ModelTool::OPENINGS).chain(ModelTool::VOIDS).chain(ModelTool::APPLIANCES).chain(ModelTool::CAST_INS).map(|t| t.id()));
@@ -84,7 +85,7 @@ fn the_commands_and_their_order_are_as_they_were() {
     ids.extend("project.trace project.register studio.quick-stair stair.place stair.detail stair.export \
          mep.supply mep.return mep.exhaust mep.heat mep.heat-return mep.gas mep.cold mep.hot \
          mep.waste mep.rain mep.fire-water mep.power mep.data mep.network mep.open mep.beside \
-         mep.offset mep.sleeve mep.cap mep.route mep.colour-flow mep.colour-speed \
+         mep.offset mep.sleeve mep.cap mep.route mep.loss-routes mep.loss-runs mep.colour-flow mep.colour-speed \
          mep.colour-friction".split_whitespace());
     ids.extend(ModelTool::LINEAR.map(|p| p.id));
     ids.extend("studio.quick-frame model.frame".split_whitespace());
@@ -93,7 +94,7 @@ fn the_commands_and_their_order_are_as_they_were() {
     ids.extend(crate::app::libraries::Source::ALL.map(|s| s.command()));
     ids.extend("library.purge cloud.mesh-terrain cloud.mesh-surface cloud.mesh-closed cloud.faces \
          cloud.points-smaller cloud.points-larger cloud.export-points cloud.export-mesh \
-         cloud.export-faces cloud.drawing cloud.cancel cloud.pick cloud.pick-all cloud.pick-none \
+         cloud.export-faces cloud.drawing-view cloud.drawing cloud.cancel cloud.pick cloud.pick-all cloud.pick-none \
          cloud.delete cloud.thin cloud.details cloud.depth analysis.n analysis.vy analysis.vz \
          analysis.mx analysis.my analysis.mz analysis.deformed analysis.reactions analysis.supports \
          analysis.loads analysis.case-next analysis.case-previous analysis.set-next \

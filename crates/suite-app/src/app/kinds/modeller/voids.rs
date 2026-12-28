@@ -19,4 +19,7 @@ pub enum VoidMessage {
     /// The opening selected in a floor is a shaft through every floor over and under it, or goes
     /// through one floor again.
     Shaft(bool),
+    /// The sleeves and openings selected are closed with a fire stop of this material of the
+    /// library, or with none.
+    Stop(Option<String>),
 }

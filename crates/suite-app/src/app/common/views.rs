@@ -166,8 +166,17 @@ impl App {
         if self.model.is_none() {
             return;
         }
+        let slot = if self.active_plan.is_none() { self.view_slot() } else { self.model_view.unwrap_or_else(|| self.view_slot()) };
+        self.make_view_3d(word, slot);
+    }
+
+    /// Makes a 3D view with the camera and section box of `slot` and the layers and hidden
+    /// elements of the 3D tab, named `<word> <n>`, and shows it in its tab.
+    pub fn make_view_3d(&mut self, word: &str, slot: ViewSlot) {
+        if self.model.is_none() {
+            return;
+        }
         let in_3d = self.active_plan.is_none();
-        let slot = if in_3d { self.view_slot() } else { self.model_view.unwrap_or_else(|| self.view_slot()) };
         let switches = match (&self.parked_layers, in_3d) {
             (Some((visible, models)), false) => {
                 let mut on = visible.clone();
@@ -231,7 +240,7 @@ impl App {
         if let Some(plan) = self.document.plan(path) {
             let (low, high) = self.document.plan_range(plan)?;
             return Some(SavedView {
-                folder: Vec::new(), style: None, drawing: None,
+                folder: Vec::new(), shadows: None, style: None, drawing: None,
                 name: plan.name.clone(),
                 kind: ViewKind::Plan,
                 camera: None,
@@ -251,7 +260,7 @@ impl App {
             perspective: false,
             fov_y: None,
         };
-        Some(SavedView { folder: Vec::new(), style: None, drawing: None, name: section.name.clone(), kind: ViewKind::Section, camera: Some(camera), clip: self.section_box(path), plan: None, level: None })
+        Some(SavedView { folder: Vec::new(), shadows: None, style: None, drawing: None, name: section.name.clone(), kind: ViewKind::Section, camera: Some(camera), clip: self.section_box(path), plan: None, level: None })
     }
 
     /// The box a section or elevation shows: beyond its line up to its depth, within its crop

@@ -25,6 +25,18 @@
 //! the order they go in: each stops at the faces of all that are named before it. Two walls among
 //! them make their own corner or T, as without the connection.
 //!
+//! - **Lap**: a half lap of two: what they have in common is parted along the primary's middle
+//!   plane. The primary keeps the half away from the secondary (of two that run parallel, the upper
+//!   half), the secondary the other.
+//!
+//! A square join may let the one that stops into the one that runs through, which makes room for it:
+//! by a depth ([`crate::LineJoin::rebate`]), or with one layer of its build-up up to one layer of the
+//! other's ([`crate::LineJoin::core`]: core meets core, the finishes stop at the face). A profile may
+//! lie along the edge ([`crate::EdgePiece`]: a corner post, a ridge beam), for which both make room.
+//!
+//! A framed system (a timber frame wall, a floor of panels) joins a wall or a slab as one of them:
+//! by the room it takes, its members cut at the other's face.
+//!
 //! A gap ([`crate::LineJoin::gap`], the joint of prefab elements) keeps them apart: square, who
 //! stops does so that much before the other's face; in a mitre or a bevel each stands back half
 //! of it. It is a body of its own, unless it is left open.
@@ -39,25 +51,29 @@
 //! A join is made with the bodies the two have before any cut or line join (their wall corners
 //! included), so joins never depend on each other.
 //!
-//! Per layer (a core running through while finishes stop) is not made: a layer of a build-up
-//! does not say what it is (a core, an insulation, a finish), nor a priority.
+//! A layer of a build-up does not say what it is (a core, an insulation, a finish), so which layer
+//! is the core is a setting of the join.
 
 use crate::boolean::{boolean, difference, BooleanOp};
-use crate::element::{ConnectionDef, ConnectionKind, EdgeFinish, Element, ElementId, PartSolid, PlanarDef, PlanarForm, Shape};
+use crate::element::{ConnectionDef, ConnectionKind, EdgeFinish, Element, ElementId, PartSolid, PlanarDef, PlanarForm, Shape, SystemDef};
 use crate::model::{Model, JOIN_TOLERANCE};
 use crate::profile::Profile;
 use crate::solid::{Axes, Solid};
 use crate::tile::TileKey;
 use crate::{Refusal, LINEAR_TOLERANCE};
-use glam::{DMat3, DVec3};
+use glam::{DMat3, DVec2, DVec3};
 
 /// A corner whose outer corner lies farther from the joint than this many times the two
 /// thicknesses together is bevelled (as for walls).
 const REACH: f64 = 8.0;
 
-/// A planar element in a join, in one tile's frame: a point of its middle plane, the plane's
-/// normal, half its thickness, its body before any cut and the middle of its body's corners.
+/// A planar element (or a framed system) in a join, in one tile's frame: a point of its middle
+/// plane, the plane's normal, half its thickness, its body before any cut (of a system the room it
+/// takes) and the middle of its body's corners.
 struct Leaf {
+    /// Of a system: which ways its members stand out past that room, and how far. Those on its
+    /// edges lie with their middle on them.
+    out: Vec<(DVec3, f64)>,
     point: DVec3,
     normal: DVec3,
     half: f64,
@@ -65,35 +81,54 @@ struct Leaf {
     centre: DVec3,
 }
 
-/// Whether element `id` of `model` is a wall or a slab (not a stair); `Some(true)` for a wall.
-fn planar(model: &Model, id: ElementId) -> Option<bool> {
+/// What a member of a line join is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Sort {
+    Wall,
+    Slab,
+    System,
+}
+
+/// What element `id` of `model` is in a line join; none for what takes no part in one (a stair).
+fn planar(model: &Model, id: ElementId) -> Option<Sort> {
     match &model.get(id)?.shape {
-        Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. }) => Some(true),
-        Shape::Planar(PlanarDef { form: PlanarForm::Slab { .. }, .. }) => Some(false),
+        Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. }) => Some(Sort::Wall),
+        Shape::Planar(PlanarDef { form: PlanarForm::Slab { .. }, .. }) => Some(Sort::Slab),
+        Shape::System(_) => Some(Sort::System),
         _ => None,
     }
 }
 
-/// Whether connection `c` is a line join this module makes: between planar elements, at least one
-/// a slab, and no cut (a cut says what becomes of them).
+/// Whether connection `c` is a line join this module makes: between walls, slabs and framed
+/// systems, not of walls or of systems alone, and no cut (a cut says what becomes of them).
 pub(crate) fn applies(model: &Model, c: &ConnectionDef) -> bool {
-    let mut walls_only = true;
-    !matches!(c.kind, ConnectionKind::Cut | ConnectionKind::Joint(_))
-        && c.members().all(|id| match planar(model, id) {
-            Some(wall) => {
-                walls_only &= wall;
-                true
-            }
-            None => false,
-        })
-        && !walls_only
+    if matches!(c.kind, ConnectionKind::Cut | ConnectionKind::Joint(_)) {
+        return false;
+    }
+    // (a wall along an arc has no straight line to join on)
+    if c.members().filter_map(|id| model.get(id)).any(|e| e.arc().is_some()) {
+        return false;
+    }
+    let Some(sorts) = c.members().map(|id| planar(model, id)).collect::<Option<Vec<Sort>>>() else { return false };
+    [Sort::Wall, Sort::System].into_iter().all(|alone| sorts.iter().any(|s| *s != alone))
 }
 
 /// The members of square join `c` that go before `me`, whose faces it stops at. Two walls make
 /// their corner in plan (see `joins`).
 fn before<'a>(model: &'a Model, c: &'a ConnectionDef, me: ElementId) -> impl Iterator<Item = ElementId> + 'a {
-    let wall = planar(model, me) == Some(true);
-    c.members().take_while(move |id| *id != me).filter(move |id| !(wall && planar(model, *id) == Some(true)))
+    c.members().take_while(move |id| *id != me).filter(move |id| meets_here(model, me, *id))
+}
+
+/// The members of square join `c` that go after `me`, which stop at its faces.
+fn after<'a>(model: &'a Model, c: &'a ConnectionDef, me: ElementId) -> impl Iterator<Item = ElementId> + 'a {
+    c.members().skip_while(move |id| *id != me).skip(1).filter(move |id| meets_here(model, me, *id))
+}
+
+/// Whether two members of a join are cut at each other here: not two walls, nor two systems, which
+/// make their own corner.
+fn meets_here(model: &Model, a: ElementId, b: ElementId) -> bool {
+    let (a, b) = (planar(model, a), planar(model, b));
+    a != b || a == Some(Sort::Slab)
 }
 
 /// The middle plane of planar element `p` (a point, its unit normal) and half its thickness, its
@@ -136,8 +171,11 @@ fn leaf(model: &Model, id: ElementId, tile: TileKey) -> Result<Leaf, Refusal> {
 
 /// As [`leaf`], of the element as it is given.
 fn leaf_of(model: &Model, e: &Element, tile: TileKey) -> Result<Leaf, Refusal> {
-    let Shape::Planar(p) = &e.shape else { return Err(Refusal::WallJoin) };
     let offset = model.grid.offset(e.tile, tile);
+    if let Shape::System(s) = &e.shape {
+        return system_leaf(model, e, s, offset);
+    }
+    let Shape::Planar(p) = &e.shape else { return Err(Refusal::WallJoin) };
     let (point, normal, half) = middle(p, offset).ok_or(Refusal::WallJoin)?;
     let parts: Vec<Solid> = model.body(e)?.into_iter().map(|part| part.solid.translated(offset)).collect();
     let corners: Vec<DVec3> = parts.iter().flat_map(|s| s.positions.iter().copied()).collect();
@@ -145,7 +183,37 @@ fn leaf_of(model: &Model, e: &Element, tile: TileKey) -> Result<Leaf, Refusal> {
         return Err(Refusal::Empty);
     }
     let centre = corners.iter().copied().sum::<DVec3>() / corners.len() as f64;
-    Ok(Leaf { point, normal, half, parts, centre })
+    Ok(Leaf { out: Vec::new(), point, normal, half, parts, centre })
+}
+
+/// System `s` of element `e` as a leaf: the room between its outermost faces, over its outline.
+fn system_leaf(model: &Model, e: &Element, s: &SystemDef, offset: DVec3) -> Result<Leaf, Refusal> {
+    let along = (s.end - s.start).try_normalize().ok_or(Refusal::ZeroLength)?;
+    let (x, origin) = (along.extend(0.0), s.start.extend(s.base) + offset);
+    // up its own face: up for one that stands, up its slope for one that lies
+    let (up, slant) = if s.lies() { ((along.perp() * s.pitch.cos()).extend(s.pitch.sin()), s.pitch.cos()) } else { (DVec3::Z, 1.0) };
+    let normal = x.cross(up);
+    let corners: Vec<DVec3> = model.body(e)?.iter().flat_map(|p| p.solid.positions.clone()).map(|q| q + offset).collect();
+    let depths = corners.iter().map(|q| (*q - origin).dot(normal)).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), d| (lo.min(d), hi.max(d)));
+    if depths.1 - depths.0 <= LINEAR_TOLERANCE {
+        return Err(Refusal::Empty);
+    }
+    let length = (s.end - s.start).length();
+    let ring: Vec<DVec2> = match s.outline.len() {
+        0 => [(0.0, 0.0), (length, 0.0), (length, s.height), (0.0, s.height)].map(|(u, v)| DVec2::new(u, v / slant)).to_vec(),
+        _ if s.lies() => s.outline.iter().map(|q| DVec2::new((*q - s.start).dot(along), (*q - s.start).dot(along.perp()) / slant)).collect(),
+        _ => s.outline.clone(),
+    };
+    let room = Solid::extrude(&Profile::new(ring, Vec::new())?, &Axes::new(origin + normal * depths.0, x, normal)?, depths.1 - depths.0)?;
+    let centre = room.positions.iter().copied().sum::<DVec3>() / room.positions.len() as f64;
+    let past = |way: DVec3| farthest(&corners, way) - farthest(&room.positions, way);
+    let out = [x, -x, up, -up].into_iter().map(|way| (way, past(way))).filter(|(_, far)| *far > LINEAR_TOLERANCE).collect();
+    Ok(Leaf { out, point: origin + normal * (depths.0 + depths.1) / 2.0, normal, half: (depths.1 - depths.0) / 2.0, parts: vec![room], centre })
+}
+
+/// How far the farthest of `points` lies the way `way` points.
+fn farthest(points: &[DVec3], way: DVec3) -> f64 {
+    points.iter().map(|p| p.dot(way)).fold(f64::NEG_INFINITY, f64::max)
 }
 
 /// The box round solids `parts`.
@@ -168,19 +236,33 @@ pub(crate) fn connection(model: &Model, c: &ConnectionDef) -> Result<(), Refusal
     if (1..members.len()).any(|i| members[..i].contains(&members[i])) {
         return Err(Refusal::SameMember);
     }
-    // a half lap is made between walls only
-    if !matches!(c.kind, ConnectionKind::Butt | ConnectionKind::Mitre | ConnectionKind::Apart) || c.finish() == EdgeFinish::Lap {
+    // a half lap has no gap
+    if !matches!(c.kind, ConnectionKind::Butt | ConnectionKind::Mitre | ConnectionKind::Apart) || c.finish() == EdgeFinish::Lap && c.line.gap.is_some() {
         return Err(Refusal::WallJoin);
     }
-    if c.kind != ConnectionKind::Apart && c.finish() != EdgeFinish::Square && members.len() > 2 {
+    if c.kind != ConnectionKind::Apart && members.len() > 2 && (c.finish() != EdgeFinish::Square || c.line.core.is_some() || c.edge.is_some()) {
         return Err(Refusal::TwoMembers);
     }
     let leaves = members.iter().map(|id| leaf(model, *id, TileKey::default())).collect::<Result<Vec<Leaf>, Refusal>>()?;
     if (1..leaves.len()).any(|k| !leaves[..k].iter().any(|before| meet(before, &leaves[k]))) {
         return Err(Refusal::NotTouching);
     }
-    if c.kind != ConnectionKind::Apart && c.finish() != EdgeFinish::Square {
+    if c.kind != ConnectionKind::Apart && matches!(c.finish(), EdgeFinish::Mitre | EdgeFinish::Bevel) {
         mitre(&leaves[0], &leaves[1], c)?;
+    }
+    if c.kind != ConnectionKind::Apart && c.edge.is_some() {
+        piece(model, c, TileKey::default())?;
+    }
+    if c.kind != ConnectionKind::Apart && c.finish() == EdgeFinish::Square && c.line.enters() {
+        for (k, me) in members.iter().enumerate() {
+            for id in before(model, c, *me) {
+                let theirs = &leaves[members.iter().position(|m| *m == id).unwrap_or(0)];
+                if depths(model, c, id, theirs)?.into_iter().any(|d| d >= 2.0 * theirs.half - LINEAR_TOLERANCE) {
+                    return Err(Refusal::TooDeep);
+                }
+                layer_of(model, c, *me, &leaves[k])?;
+            }
+        }
     }
     // (only what lies wholly within the others can lose all it has to them)
     let slack = DVec3::splat(LINEAR_TOLERANCE + c.line.gap.unwrap_or(0.0));
@@ -199,6 +281,155 @@ pub(crate) fn connection(model: &Model, c: &ConnectionDef) -> Result<(), Refusal
     Ok(())
 }
 
+/// How deep what stops goes into `theirs`, member `id` of join `c`, from its face on the side its
+/// normal points to and from the other.
+fn depths(model: &Model, c: &ConnectionDef, id: ElementId, theirs: &Leaf) -> Result<[f64; 2], Refusal> {
+    let Some(core) = c.line.core else { return Ok([c.line.rebate.unwrap_or(0.0); 2]) };
+    let Some(Shape::Planar(p)) = model.get(id).map(|e| &e.shape) else { return Err(Refusal::NoLayers) };
+    let (from, to) = layer_at(p, core[usize::from(id != c.primary)])?;
+    // the layers of a slab run down from its top, those of a wall from its right to its left
+    Ok(if matches!(p.form, PlanarForm::Wall { .. }) { [2.0 * theirs.half - to, from] } else { [from, 2.0 * theirs.half - to] })
+}
+
+/// From where to where layer `k` of `p` lies in it, from its first face; none that is a cavity.
+pub(crate) fn layer_at(p: &PlanarDef, k: u8) -> Result<(f64, f64), Refusal> {
+    let Some(b) = &p.build_up else { return if k == 0 { Ok((0.0, p.total_thickness())) } else { Err(Refusal::NoLayers) } };
+    let layer = b.layers.get(usize::from(k)).filter(|l| !l.cavity).ok_or(Refusal::NoLayers)?;
+    let from: f64 = b.layers[..usize::from(k)].iter().map(|l| l.thickness).sum();
+    Ok((from, from + layer.thickness))
+}
+
+/// What of `mine`, member `id` of join `c`, goes on into what runs through: its core, or all of it.
+fn layer_of<'a>(model: &Model, c: &ConnectionDef, id: ElementId, mine: &'a Leaf) -> Result<&'a [Solid], Refusal> {
+    let Some(core) = c.line.core else { return Ok(&mine.parts) };
+    let Some(Shape::Planar(p)) = model.get(id).map(|e| &e.shape) else { return Err(Refusal::NoLayers) };
+    let k = core[usize::from(id != c.primary)];
+    layer_at(p, k)?;
+    let layers = p.build_up.as_ref().map_or(1, |b| b.layers.len());
+    // (a layer of which nothing is left cannot be told from the others)
+    if mine.parts.len() != layers { Err(Refusal::NoLayers) } else { Ok(&mine.parts[usize::from(k)..=usize::from(k)]) }
+}
+
+/// The room `mine`, member `me` of square join `c`, takes in `theirs`, member `id` before it.
+fn entering(model: &Model, c: &ConnectionDef, (me, mine): (ElementId, &Leaf), (id, theirs): (ElementId, &Leaf)) -> Result<Vec<Solid>, Refusal> {
+    if !c.line.enters() {
+        return Ok(Vec::new());
+    }
+    let deep = depths(model, c, id, theirs)?;
+    let mut room = Vec::new();
+    for (side, deep) in [1.0, -1.0].into_iter().zip(deep) {
+        if deep <= LINEAR_TOLERANCE || !reaches_past(mine, theirs, side) {
+            continue;
+        }
+        let strip = beyond(theirs.point + theirs.normal * (side * (theirs.half - deep)), theirs.normal * side, mine, theirs)?;
+        for part in layer_of(model, c, me, mine)? {
+            let Some(part) = common(part, &strip)? else { continue };
+            for other in &theirs.parts {
+                room.extend(common(&part, other)?);
+            }
+        }
+    }
+    Ok(room)
+}
+
+/// What two solids have in common; none where that is nothing.
+fn common(a: &Solid, b: &Solid) -> Result<Option<Solid>, Refusal> {
+    match boolean(a, b, BooleanOp::Intersection) {
+        Ok(both) => Ok(Some(both)),
+        Err(Refusal::Empty) => Ok(None),
+        Err(why) => Err(why),
+    }
+}
+
+/// Whether `mine` reaches past the face of `theirs` its normal points out of (`side` 1), or past
+/// the other (-1).
+fn reaches_past(mine: &Leaf, theirs: &Leaf, side: f64) -> bool {
+    mine.parts.iter().flat_map(|s| &s.positions).any(|p| (*p - theirs.point).dot(theirs.normal) * side > theirs.half + LINEAR_TOLERANCE)
+}
+
+/// All of `a` and `b` that lies on the side `normal` points to of the plane through `point`, as a block.
+fn beyond(point: DVec3, normal: DVec3, a: &Leaf, b: &Leaf) -> Result<Solid, Refusal> {
+    let ((alo, ahi), (blo, bhi)) = (bounds(&a.parts), bounds(&b.parts));
+    let around = (alo.min(blo), ahi.max(bhi));
+    past(point, normal, normal.any_orthonormal_vector(), (around.1 - around.0).length() + (point - around.0).length() + 1.0, around)
+}
+
+/// What a half lap takes of `me`: the half of what it shares with `theirs` that the other keeps.
+fn lapped(c: &ConnectionDef, me: ElementId, mine: &Leaf, theirs: &Leaf) -> Result<Vec<Solid>, Refusal> {
+    let first = me == c.primary;
+    let (a, b) = if first { (mine, theirs) } else { (theirs, mine) };
+    // away from the secondary; the upper half where they run parallel
+    let away = if a.normal.cross(b.normal).length() < 1e-6 { a.normal.z >= 0.0 } else { (b.centre - a.point).dot(a.normal) < 0.0 };
+    let out = if away == first { -a.normal } else { a.normal };
+    let half = beyond(a.point, out, a, b)?;
+    let mut tools = Vec::new();
+    for part in &theirs.parts {
+        tools.extend(common(part, &half)?);
+    }
+    Ok(tools)
+}
+
+/// Whether join `c` has a profile along its edge.
+pub(crate) fn has_piece(c: &ConnectionDef) -> bool {
+    c.edge.is_some() && c.kind != ConnectionKind::Apart
+}
+
+/// The profile along the edge of join `c`, in the frame of tile `tile`: along the line where the
+/// middle planes of its two members cross, as far as both reach. Its height is square to the
+/// primary; between two that slope it stands in the plane that halves them.
+pub(crate) fn piece(model: &Model, c: &ConnectionDef, tile: TileKey) -> Result<Solid, Refusal> {
+    let of = c.edge.as_ref().ok_or(Refusal::Empty)?;
+    if !c.others.is_empty() {
+        return Err(Refusal::TwoMembers);
+    }
+    let (a, b) = (leaf(model, c.primary, tile)?, leaf(model, c.secondary, tile)?);
+    let Corner { edge, joint, inner, outer } = corner(&a, &b)?;
+    let slopes = |l: &Leaf| (0.01..0.99).contains(&l.normal.z.abs());
+    let bisector = (outer - inner).try_normalize().filter(|_| slopes(&a) && slopes(&b));
+    let up = bisector.unwrap_or(a.normal);
+    let up = if up.z < -1e-9 { -up } else { up };
+    let reach = |l: &Leaf| l.parts.iter().flat_map(|s| &s.positions).map(|p| (*p - joint).dot(edge)).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), t| (lo.min(t), hi.max(t)));
+    let ((alo, ahi), (blo, bhi)) = (reach(&a), reach(&b));
+    let (lo, hi) = (alo.max(blo), ahi.min(bhi));
+    if hi - lo <= LINEAR_TOLERANCE {
+        return Err(Refusal::NotTouching);
+    }
+    Solid::extrude(&of.profile.profile()?, &Axes::new(joint + edge * lo, up.cross(edge), edge)?, hi - lo)
+}
+
+/// The profile along the edge as a part of the connection; none where it has none or it cannot be
+/// made.
+pub(crate) fn piece_part(model: &Model, c: &ConnectionDef) -> Option<PartSolid> {
+    let solid = piece(model, c, TileKey::default()).ok().filter(|_| has_piece(c))?;
+    Some(PartSolid { class: "IfcMember", solid, material: c.edge.as_ref().and_then(|e| e.material.clone()) })
+}
+
+/// Where two leaves that do not run parallel meet: the direction of their edge, and in the section
+/// through the middle of the two bodies the point where their middle planes cross, the one where
+/// their faces towards each other do and the one where their faces away from each other do.
+struct Corner {
+    edge: DVec3,
+    joint: DVec3,
+    inner: DVec3,
+    outer: DVec3,
+}
+
+fn corner(a: &Leaf, b: &Leaf) -> Result<Corner, Refusal> {
+    let e = a.normal.cross(b.normal).try_normalize().ok_or(Refusal::Parallel)?;
+    // on which side of the other's middle plane each body lies
+    let side = |l: &Leaf, of: &Leaf| if (l.centre - of.point).dot(of.normal) < 0.0 { -1.0 } else { 1.0 };
+    let (side_a, side_b) = (side(a, b), side(b, a));
+    // the point on both middle planes offset by `oa` and `ob`
+    let c0 = (a.centre + b.centre) / 2.0;
+    let rows = DMat3::from_cols(a.normal, b.normal, e).transpose();
+    if rows.determinant().abs() < 1e-12 {
+        return Err(Refusal::Parallel);
+    }
+    let inverse = rows.inverse();
+    let at = |oa: f64, ob: f64| inverse * DVec3::new(a.normal.dot(a.point) + oa, b.normal.dot(b.point) + ob, e.dot(c0));
+    Ok(Corner { edge: e, joint: at(0.0, 0.0), inner: at(side_b * a.half, side_a * b.half), outer: at(-side_b * a.half, -side_a * b.half) })
+}
+
 /// Where two leaves are split: the direction of the edge they meet at, a point of the plane
 /// through their inner and outer corners, and its normal, pointing to the side of `b`; where it is
 /// bevelled, a point of the bevel's plane and its normal, pointing away from the joint; and how
@@ -213,23 +444,7 @@ struct Split {
 
 /// The mitre between leaves `a` and `b` as connection `c` asks for it.
 fn mitre(a: &Leaf, b: &Leaf, c: &ConnectionDef) -> Result<Split, Refusal> {
-    let e = a.normal.cross(b.normal).try_normalize().ok_or(Refusal::Parallel)?;
-    // on which side of the other's middle plane each body lies
-    let side = |l: &Leaf, of: &Leaf| if (l.centre - of.point).dot(of.normal) < 0.0 { -1.0 } else { 1.0 };
-    let (side_a, side_b) = (side(a, b), side(b, a));
-    // the point on both middle planes offset by `oa` and `ob`, in the section through the middle
-    // of the two bodies
-    let c0 = (a.centre + b.centre) / 2.0;
-    let rows = DMat3::from_cols(a.normal, b.normal, e).transpose();
-    if rows.determinant().abs() < 1e-12 {
-        return Err(Refusal::Parallel);
-    }
-    let inverse = rows.inverse();
-    let at = |oa: f64, ob: f64| inverse * DVec3::new(a.normal.dot(a.point) + oa, b.normal.dot(b.point) + ob, e.dot(c0));
-    let joint = at(0.0, 0.0);
-    // the inner corner: each one's face towards the other; the outer: each one's face away
-    let inner = at(side_b * a.half, side_a * b.half);
-    let outer = at(-side_b * a.half, -side_a * b.half);
+    let Corner { edge: e, joint, inner, outer } = corner(a, b)?;
     let span = outer - inner;
     let m = span.try_normalize().ok_or(Refusal::Degenerate)?;
     let mut normal = e.cross(m).try_normalize().ok_or(Refusal::Degenerate)?;
@@ -265,8 +480,7 @@ fn spaced(mine: &Leaf, theirs: &Leaf, gap: f64) -> Vec<Solid> {
     let steps = (gap / (2.0 * theirs.half)).ceil().clamp(1.0, 64.0) as usize;
     let mut room = Vec::new();
     for side in [1.0, -1.0] {
-        let past = |p: &DVec3| (*p - theirs.point).dot(theirs.normal) * side > theirs.half + LINEAR_TOLERANCE;
-        if !mine.parts.iter().flat_map(|s| &s.positions).any(past) {
+        if !reaches_past(mine, theirs, side) {
             continue;
         }
         for k in 1..=steps {
@@ -275,6 +489,23 @@ fn spaced(mine: &Leaf, theirs: &Leaf, gap: f64) -> Vec<Solid> {
         }
     }
     room
+}
+
+/// What `tools`, which take `theirs` out of the room of `mine`, take of the members that stand out
+/// past that room: where `theirs` ends at an edge of it, or short of the far side of the members on
+/// it, those go with what they lie against. Nothing within the room.
+fn past_edges(mine: &Leaf, theirs: &Leaf, tools: &[Solid]) -> Vec<Solid> {
+    let reach = |l: &Leaf, way: DVec3| l.parts.iter().map(|s| farthest(&s.positions, way)).fold(f64::NEG_INFINITY, f64::max);
+    let ways: Vec<DVec3> = mine
+        .out
+        .iter()
+        .filter(|(way, far)| (-LINEAR_TOLERANCE..*far).contains(&(reach(theirs, *way) - reach(mine, *way))))
+        .map(|(way, far)| *way * *far)
+        .collect();
+    // and round a corner of it, where it ends at both edges
+    let corners = ways.iter().enumerate().flat_map(|(k, a)| ways[k + 1..].iter().filter(move |b| a.dot(**b).abs() < 1e-9).map(move |b| *a + *b));
+    let by: Vec<DVec3> = ways.iter().copied().chain(corners).collect();
+    by.into_iter().flat_map(|by| tools.iter().filter_map(move |t| difference(&t.translated(by), &mine.parts).ok())).collect()
 }
 
 /// What a mitre or a bevel takes of `mine`, `back` metres before the plane it is split along: what
@@ -294,19 +525,38 @@ fn mitred(mine: &Leaf, theirs: &Leaf, c: &ConnectionDef, back: f64) -> Result<Ve
 /// What line join `c` takes out of its member `me`, in the frame of `me`'s tile.
 pub(crate) fn removals(model: &Model, c: &ConnectionDef, me: &Element) -> Result<Vec<Solid>, Refusal> {
     let square = c.finish() == EdgeFinish::Square;
-    if c.kind == ConnectionKind::Apart || !c.joins(me.id) || (square && me.id == c.primary) {
+    if c.kind == ConnectionKind::Apart || !c.joins(me.id) {
         return Ok(Vec::new());
+    }
+    let mut tools: Vec<Solid> = if has_piece(c) { vec![piece(model, c, me.tile)?] } else { Vec::new() };
+    if square && me.id == c.primary && !c.line.enters() {
+        return Ok(tools);
     }
     let mine = leaf(model, me.id, me.tile)?;
     if !square {
         let theirs = leaf(model, if me.id == c.primary { c.secondary } else { c.primary }, me.tile)?;
-        return mitred(&mine, &theirs, c, c.line.gap.unwrap_or(0.0) / 2.0);
+        tools.extend(if c.finish() == EdgeFinish::Lap { lapped(c, me.id, &mine, &theirs)? } else { mitred(&mine, &theirs, c, c.line.gap.unwrap_or(0.0) / 2.0)? });
+        return Ok(tools);
     }
-    let mut tools = Vec::new();
     for id in before(model, c, me.id) {
         let theirs = leaf(model, id, me.tile)?;
-        tools.extend(c.line.gap.map(|gap| spaced(&mine, &theirs, gap)).unwrap_or_default());
-        tools.extend(theirs.parts);
+        let mut taken = c.line.gap.map(|gap| spaced(&mine, &theirs, gap)).unwrap_or_default();
+        let room = entering(model, c, (me.id, &mine), (id, &theirs))?;
+        for part in &theirs.parts {
+            match if room.is_empty() { Ok(part.clone()) } else { difference(part, &room) } {
+                Ok(rest) => taken.push(rest),
+                Err(Refusal::Empty) => {}
+                Err(why) => return Err(why),
+            }
+        }
+        tools.extend(past_edges(&mine, &theirs, &taken));
+        tools.extend(taken);
+    }
+    if c.line.enters() {
+        for id in after(model, c, me.id) {
+            let theirs = leaf(model, id, me.tile)?;
+            tools.extend(entering(model, c, (id, &theirs), (me.id, &mine))?);
+        }
     }
     Ok(tools)
 }
@@ -315,7 +565,8 @@ pub(crate) fn removals(model: &Model, c: &ConnectionDef, me: &Element) -> Result
 /// what the gap takes of each beyond what a join without one does. Nothing without a gap, or with
 /// one left open.
 pub(crate) fn filling(model: &Model, c: &ConnectionDef) -> Vec<PartSolid> {
-    let Some(gap) = c.line.gap.filter(|_| c.line.filled() && c.kind != ConnectionKind::Apart) else { return Vec::new() };
+    let edge = piece_part(model, c);
+    let Some(gap) = c.line.gap.filter(|_| c.line.filled() && c.kind != ConnectionKind::Apart) else { return edge.into_iter().collect() };
     let tile = TileKey::default();
     let square = c.finish() == EdgeFinish::Square;
     let mut made: Vec<Solid> = Vec::new();
@@ -348,7 +599,11 @@ pub(crate) fn filling(model: &Model, c: &ConnectionDef) -> Vec<PartSolid> {
             }
         }
     }
-    crate::joins::grout(made)
+    // (the profile along the edge lies in it)
+    if let Some(edge) = &edge {
+        made = made.into_iter().filter_map(|s| difference(&s, std::slice::from_ref(&edge.solid)).ok()).collect();
+    }
+    crate::joins::grout(made).into_iter().chain(edge).collect()
 }
 
 #[cfg(test)]
@@ -671,5 +926,85 @@ mod tests {
         // apart: both as they are
         join(&mut m, ConnectionKind::Apart, f, w, None).unwrap();
         assert!(close(volume(&m, w), 2.4) && close(volume(&m, f), 4.16));
+    }
+
+    #[test]
+    fn a_floor_let_into_a_wall_takes_that_room_from_it() {
+        use crate::element::{BuildUpDef, LayerDef};
+        let layers = |t: &[f64]| Some(BuildUpDef { id: "b".into(), layers: t.iter().map(|t| LayerDef { material: "m".into(), thickness: *t, cavity: false }).collect() });
+        let made = |line: LineJoin| {
+            let mut m = Model::new(TileGrid::default());
+            // the layers of the wall run from its right (x = 0.1, where the floor lies) to its left
+            let Shape::Planar(w) = wall() else { unreachable!() };
+            let w = add(&mut m, Shape::Planar(PlanarDef { build_up: layers(&[0.03, 0.12, 0.05]), ..w }));
+            let Shape::Planar(f) = slab((-0.1, 0.0), (5.1, 4.0), 2.0, 0.2) else { unreachable!() };
+            let f = add(&mut m, Shape::Planar(PlanarDef { build_up: layers(&[0.05, 0.15]), ..f }));
+            let grid = m.grid;
+            m.add(Element::in_project(&grid, "j", None, Shape::Connection(ConnectionDef { line, ..ConnectionDef::new(ConnectionKind::Butt, w, f) })))?;
+            assert!(common(&m, w, f) < 1e-9);
+            Ok::<_, crate::Refusal>((volume(&m, w), volume(&m, f)))
+        };
+        let near = |got: Result<(f64, f64), crate::Refusal>, room: f64| assert!(got.is_ok_and(|(w, f)| close(w, 2.4 - room) && close(f, 4.0 + room)), "{got:?} {room}");
+        near(made(LineJoin::default()), 0.0);
+        near(made(LineJoin { rebate: Some(0.05), ..Default::default() }), 0.05 * 0.2 * 4.0);
+        // its lower layer, 0.15 thick, through the wall's first one to its core
+        near(made(LineJoin { core: Some([1, 1]), ..Default::default() }), 0.03 * 0.15 * 4.0);
+        assert_eq!(made(LineJoin { rebate: Some(0.2), ..Default::default() }), Err(crate::Refusal::TooDeep));
+        assert_eq!(made(LineJoin { core: Some([1, 7]), ..Default::default() }), Err(crate::Refusal::NoLayers));
+    }
+
+    #[test]
+    fn two_floors_that_overlap_are_half_lapped() {
+        let mut m = Model::new(TileGrid::default());
+        let a = add(&mut m, slab((0.0, 0.0), (3.0, 4.0), 3.0, 0.2));
+        let b = add(&mut m, slab((2.8, 0.0), (6.0, 4.0), 3.0, 0.2));
+        join(&mut m, ConnectionKind::Butt, a, b, Some(EdgeFinish::Lap)).unwrap();
+        // of the 0.2 x 4 x 0.2 they share each keeps half: the first the upper one
+        assert!(close(volume(&m, a), 2.4 - 0.08) && close(volume(&m, b), 2.56 - 0.08), "{} {}", volume(&m, a), volume(&m, b));
+        assert!(common(&m, a, b) < 1e-9);
+        let lowest = |id| m.evaluate(id).unwrap()[0].solid.positions.iter().filter(|p| p.x > 2.9).map(|p| p.z).fold(f64::INFINITY, f64::min);
+        assert!(close(lowest(a), 2.9), "{}", lowest(a));
+    }
+
+    #[test]
+    fn a_profile_along_the_edge_lies_between_a_floor_and_a_wall() {
+        use crate::{EdgePiece, ProfileDef};
+        let mut m = Model::new(TileGrid::default());
+        let w = add(&mut m, wall());
+        let f = add(&mut m, slab((-0.1, 0.0), (5.1, 4.0), 3.0, 0.2));
+        let edge = Some(EdgePiece { profile: ProfileDef::Rectangle { width: 0.1, height: 0.1 }, material: None });
+        let grid = m.grid;
+        let j = m.add(Element::in_project(&grid, "j", None, Shape::Connection(ConnectionDef { edge, ..ConnectionDef::new(ConnectionKind::Butt, f, w) }))).unwrap();
+        // along the line both middle planes share: x = 0, z = 2.9, 4 m long, all of it in the floor
+        assert!(close(volume(&m, j), 0.04) && close(volume(&m, f), 4.16 - 0.04) && close(volume(&m, w), 2.24), "{} {} {}", volume(&m, j), volume(&m, f), volume(&m, w));
+        assert!(common(&m, f, j) < 1e-9 && common(&m, w, j) < 1e-9);
+    }
+
+    #[test]
+    fn a_framed_wall_stops_under_a_floor_and_a_wall_at_a_framed_one() {
+        let framed = || {
+            let s = crate::SystemDef { start: DVec2::ZERO, end: DVec2::new(0.0, 4.0), base: 0.0, height: 3.0, spacing: DVec2::new(1.0, 1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None, pitch: 0.0 };
+            Shape::System(s)
+        };
+        let mut m = Model::new(TileGrid::default());
+        let s = add(&mut m, framed());
+        let f = add(&mut m, slab((-0.1, 0.0), (5.1, 4.0), 3.0, 0.2));
+        let whole = volume(&m, s);
+        let c = m.line_join_default(s, f).unwrap();
+        assert_eq!((c.kind, c.primary, c.secondary), (ConnectionKind::Butt, f, s), "the floor runs over it");
+        let grid = m.grid;
+        m.add(Element::in_project(&grid, "j", None, Shape::Connection(c))).unwrap();
+        assert!(volume(&m, s) < whole - 1e-6 && close(volume(&m, f), 4.16));
+        assert!(m.evaluate(s).unwrap().iter().flat_map(|p| &p.solid.positions).all(|p| p.z <= 2.8 + 1e-9));
+        // a wall square to a framed one, through which its axis runs on: it stops at both faces
+        let mut m = Model::new(TileGrid::default());
+        let s = add(&mut m, framed());
+        let w = add(&mut m, Shape::Planar(PlanarDef { form: PlanarForm::Wall { start: DVec2::new(0.0, 2.0), end: DVec2::new(5.0, 2.0), base: 0.0, height: 3.0 }, thickness: 0.2, openings: Vec::new(), build_up: None }));
+        let whole = volume(&m, s);
+        join(&mut m, ConnectionKind::Butt, s, w, None).unwrap();
+        assert!(close(volume(&m, w), (5.0 - 0.075) * 0.6) && close(volume(&m, s), whole), "{}", volume(&m, w));
+        // two framed ones make their own corner
+        let other = add(&mut m, framed());
+        assert_eq!(m.line_join_default(s, other), Err(crate::Refusal::WallJoin));
     }
 }

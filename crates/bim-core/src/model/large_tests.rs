@@ -146,6 +146,27 @@ fn an_edit_looks_at_what_it_touches_however_large_the_model_is() {
 }
 
 #[test]
+fn the_fire_stops_a_run_passes_are_found_by_where_they_lie() {
+    let stopped = |n: usize| {
+        let mut m = town(n);
+        for k in 0..n * n {
+            let mut e = m.get(part(k, "shaft")).unwrap().clone();
+            e.fire_stop = Some(Box::new(crate::fire_stop::FireStop { material: "mineral-wool".into(), ..Default::default() }));
+            m.replace(e).unwrap();
+        }
+        m
+    };
+    // the duct ends beside the shaft of its house
+    let edit = |m: &mut Model| {
+        let e = moved(m, part(0, "duct on"), DVec3::X * 0.5);
+        m.edit_connected(vec![e], &[]).unwrap()
+    };
+    let ((few, _, touched), (many, ..)) = (cost(&mut stopped(4), edit), cost(&mut stopped(16), edit));
+    assert!(touched.contains(&part(0, "shaft")) && !touched.contains(&part(1, "shaft")), "{touched:?}");
+    assert!(many <= few + 8 * (shafts(16) - shafts(4)), "{few} looked at in the small model, {many} in the large one");
+}
+
+#[test]
 fn moving_a_hundred_walls_is_one_pass() {
     let mut of = Vec::new();
     for n in [8, 16] {

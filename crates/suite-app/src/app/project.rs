@@ -276,7 +276,8 @@ impl App {
         self.visible = model.layers.iter().map(|l| !l.hidden).collect();
         let (file, secs) = (model.file_name(), seconds_text(model.load_time.as_secs_f32()));
         self.status = Status::Loaded(
-            generated_language().text("{file} geladen in {secs} s", "Loaded {file} in {secs} s").replace("{file}", &file).replace("{secs}", &secs),
+            generated_language().text("{file} geladen in {secs} s", "Loaded {file} in {secs} s").replace("{file}", &file).replace("{secs}", &secs)
+                + &coverage_text(&model, generated_language()).or_else(|| contents_text(&model, generated_language())).map_or_else(String::new, |said| format!(" · {said}")),
         );
         self.document.recognise(&model);
         self.settle_pile_phases(&model);
@@ -336,8 +337,7 @@ impl App {
         self.explode_on = false;
         self.explode = [0.0; 3];
         self.update_explode();
-        self.camera.set_preset(self.initial_view.take().unwrap_or(ViewPreset::Iso));
-        self.fit();
+        self.first_view();
         // a drawing with nothing but sheets shows its first (there is nothing in 3D to look at)
         if self.model.as_ref().is_some_and(|m| m.layers.is_empty() && !m.project.sheets.is_empty()) {
             self.open_sheets.push(0);
@@ -402,7 +402,9 @@ impl App {
         sources.push(source.clone());
         self.loading_stack = (sources.clone(), restack);
         self.adding_model = add;
-        let progress = Arc::new(loaders::Progress::default());
+        // (a part of it may show while it is read where nothing shows yet)
+        self.preview = None;
+        let progress = Arc::new(if self.model.is_none() && !add { loaders::Progress::with_preview() } else { loaders::Progress::default() });
         self.status = Status::Loading { file: source.name(), since: Instant::now(), progress: progress.clone() };
         load_task(sources, progress)
     }
@@ -432,6 +434,7 @@ impl App {
     /// A file did not open: what was kept for it goes with it, and the files opened with it still
     /// come. The task that opens the next of them, or `None` when this was the last.
     pub fn not_opened(&mut self, why: String) -> Option<Task<Message>> {
+        self.preview = None;
         let (stack, restack) = std::mem::take(&mut self.loading_stack);
         // a new revision that does not read leaves the model it was for as it is
         let revision = self.replacing.take().is_some();
@@ -607,4 +610,47 @@ impl App {
             changes.added.len(), changes.removed.len(), changes.changed.len(), changes.same, changes.unmatched
         ));
     }
+}
+
+impl App {
+    /// What a check on shapes says beside its outcome when elements of the open models have fewer
+    /// triangles than in their files; nothing when all are whole.
+    pub fn shapes_reduced(&self, l: Language) -> Option<String> {
+        let count = self.elements_reduced();
+        (count > 0).then(|| {
+            l.text(
+                "{count} elementen hebben hier minder detail dan in het bestand: een clash kan ontbreken, of alleen in de getoonde vorm zitten.",
+                "{count} elements have less detail here than in the file: a clash can be missing, or be one of the shape shown only.",
+            )
+            .replace("{count}", &format_count(count))
+        })
+    }
+
+    /// The same in a few words, for a report.
+    pub fn shapes_reduced_short(&self, l: Language) -> Option<String> {
+        reduced_words(self.elements_reduced(), l)
+    }
+
+    /// How many elements of the open models have fewer triangles than in their files.
+    pub fn elements_reduced(&self) -> usize {
+        self.models.iter().filter_map(|entry| entry.model.project.coverage).map(|c| c.simplified).sum()
+    }
+}
+
+/// What is said of a model that shows its heaviest elements with fewer triangles than its file
+/// has; nothing of one that is whole.
+pub fn coverage_text(model: &Model, l: Language) -> Option<String> {
+    model.project.coverage.and_then(|c| reduced_words(c.simplified, l))
+}
+
+/// The same in words for a `count` of elements, nothing for none.
+fn reduced_words(count: usize, l: Language) -> Option<String> {
+    (count > 0).then(|| l.text("{count} elementen met minder detail dan in het bestand", "{count} elements with less detail than in the file").replace("{count}", &format_count(count)))
+}
+
+/// What a file that holds nothing to draw does hold, as its reader says it.
+fn contents_text(model: &Model, l: Language) -> Option<String> {
+    let (_, said) = model.project.info.iter().find(|(key, _)| key == loaders::IFCX_CONTENTS)?;
+    let dutch = (l == Language::Dutch).then(|| loaders::ifcx_note_in_dutch(said)).flatten();
+    Some(dutch.unwrap_or_else(|| said.clone()))
 }

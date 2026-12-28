@@ -293,6 +293,8 @@ jobs:
           packaging/linux/suite-cli-test.sh open-bim-headless_*/suite-cli
       - name: The command line, the MCP server and the API, as every OpenAEC tool has them
         run: python3 openaec/check/check_tool.py open-bim-headless_*/suite-cli --commands-only
+      - name: Nothing of an IFCX file is lost by saving it, also when someone else saved it too
+        run: packaging/linux/ifcx-test.sh open-bim-headless_*/suite-cli
       - name: The image of the service, as a service runs it
         run: |
           arch=$(dpkg --print-architecture)

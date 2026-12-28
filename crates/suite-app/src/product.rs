@@ -543,6 +543,8 @@ pub enum RibbonPage {
     /// The Modeller's open sketch: its tools, Finish and Cancel. No product lists it; the tab
     /// shows while a sketch is open and goes with it.
     Sketch,
+    /// The tab of a plug-in, by its id. No product lists it: it shows while the plug-in is on.
+    Plugin(&'static str),
 }
 
 impl RibbonPage {
@@ -580,6 +582,8 @@ impl RibbonPage {
             RibbonPage::Rail => "Rail",
             RibbonPage::Library => l.text("Bibliotheek", "Library"),
             RibbonPage::Sketch => l.text("Schets", "Sketch"),
+            // (the shell knows what the plug-in calls it)
+            RibbonPage::Plugin(id) => id,
         }
     }
 }

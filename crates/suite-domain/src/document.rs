@@ -17,6 +17,7 @@ mod levels;
 mod notes;
 pub mod own_schedule;
 pub mod parameters;
+mod pieces;
 pub mod phases;
 mod sheets;
 
@@ -34,6 +35,7 @@ pub use ifcx::*;
 pub use labels::*;
 pub use levels::*;
 pub use notes::*;
+pub use pieces::*;
 pub use sheets::*;
 pub use views::*;
 

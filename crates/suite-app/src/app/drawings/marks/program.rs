@@ -473,7 +473,7 @@ impl canvas::Program<Message> for ViewMarks {
         let mut frame = Frame::new(renderer, bounds.size());
         // the regions and masks drawn on the view, under all its marks: a mask in the colour of
         // what the view stands on, so what lies under it no longer shows; a region in its ink
-        draw_shape_fills(&mut frame, &self.lines, &self.shapes, ink, if self.on_paper { Color::WHITE } else { p.viewport }, &|q| self.px(&screen, q));
+        draw_shape_fills(&mut frame, &self.lines, &self.shapes, self.scale, ink, if self.on_paper { Color::WHITE } else { p.viewport }, &|q| self.px(&screen, q));
         // the sections drawn on the plan
         for ((name, from, to), k) in self.sections.iter().zip(&self.section_marks) {
             let letter = name.rsplit(' ').next().unwrap_or(name).to_string();
@@ -733,7 +733,7 @@ impl canvas::Program<Message> for ViewMarks {
         let first = self.pick.and_then(|pick| if let MarkPick::Line(k) = pick { Some(k) } else { None });
         for k in first.into_iter().chain(self.more.iter().copied().filter(|k| Some(*k) != first)).filter(|k| *k < self.own_lines.min(self.lines.len())) {
             let run = self.run_of(k);
-            let path = self.shapes.iter().find(|s| s.first==run.start)
+            let path = self.shapes.iter().find(|s| s.run()==run)
                 .and_then(|s| curve_path(s,&self.lines,self.crop,&|q| self.px(&screen,q)))
                 .unwrap_or_else(|| {
                     // no further than the view shows them
@@ -748,7 +748,7 @@ impl canvas::Program<Message> for ViewMarks {
         self.draw_picked_mark(&mut frame, &screen, state.mark_drag.as_ref());
         if let Some(aim) = state.aim.filter(|_| self.sign_ready.is_some()) {
             self.draw_sign_ready(&mut frame, &screen, &state.points, aim);
-        } else if let (Some(kind), Some(aim), false) = (self.drawing, state.aim, state.points.is_empty()) {
+        } else if let (Some(kind), Some(aim), false) = (self.drawing, state.aim, state.points.is_empty() && self.takes() != Some(1)) {
             let mut points = state.points.clone();
             points.push(aim);
             frame.stroke(&through(&kind.shape_lines(&points)), Stroke::default().with_color(p.accent).with_width(1.5));
@@ -835,7 +835,7 @@ impl canvas::Program<Message> for ViewMarks {
             let (aim, c) = q;
             match (&self.noting, state.first) {
                 (Some(_), _) if self.levelling => {
-                    let (size, ink) = (self.note_size(&screen, aim, NOTE_SIZE), Color { a: 0.6, ..p.accent });
+                    let (size, ink) = (self.note_size(&screen, aim, self.level_height), Color { a: 0.6, ..p.accent });
                     let at = draw_level_mark(&mut frame, c, size, ink);
                     draw_note(&mut frame, at, &bim_core::nap::level_label(aim[1], self.heights.0, self.spot_basis.unwrap_or(self.heights.1)), size, ink, Align::Left, 0.0);
                 }

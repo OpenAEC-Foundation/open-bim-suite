@@ -203,6 +203,17 @@ fn connector_text(c: &TypeConnector, l: Language) -> String {
     format!("{} · {}{service} · {} mm", side_name(c.side, l), run_name(c.role, l), bim_library::millimetres(c.size, Lang::En))
 }
 
+/// What is wrong with a connector, in the interface language.
+fn fault_text(fault: bim_core::connector_check::Fault, l: Language) -> String {
+    use bim_core::connector_check::Fault;
+    match fault {
+        Fault::NoService => l.text("Deze dienst bestaat niet.", "There is no such service.").to_string(),
+        Fault::OtherRun => l.text("Deze dienst loopt niet door dit soort leiding.", "This service does not run in this kind of run.").to_string(),
+        Fault::OverEdge => l.text("De aansluiting steekt over de rand van de zijde.", "The connector stands over the edge of its side.").to_string(),
+        Fault::InAnother(other) => format!("{} {}.", l.text("De aansluiting zit op de plaats van aansluiting", "The connector stands in the place of connector"), other + 1),
+    }
+}
+
 pub use crate::app::kinds::library::objects::Level;
 
 pub use crate::app::kinds::library::objects::Made;
@@ -430,6 +441,7 @@ pub impl App {
                 let usual = l.text("Geen eigen aansluitingen: die van het soort waarvoor het object geplaatst wordt.", "No connectors of its own: those of the kind of thing it is placed as.");
                 connectors = connectors.push(text(usual).size(11).color(p.text_muted).wrapping(Wrapping::Word));
             }
+            let faults = bim_core::connector_check::faults(object.size, &object.connectors);
             for (at, c) in object.connectors.iter().enumerate() {
                 let side = l.text("Zijde", "Side");
                 let sides = pick_list(Side::ALL.map(|side| Named(side, side_name(side, l))), Some(Named(c.side, side_name(c.side, l))), move |side: Named<Side>| ObjectMessage::ConnectorSide(at, side.0)).text_size(12).padding([2, 6]).width(Fill);
@@ -456,6 +468,9 @@ pub impl App {
                 };
                 for (k, label) in [across, up, l.text("Diameter (mm)", "Diameter (mm)")].into_iter().enumerate() {
                     connectors = connectors.push(input(Field::Connector(at, k), label.to_string()));
+                }
+                for (_, fault) in faults.iter().filter(|f| f.0 == at) {
+                    connectors = connectors.push(openaec_ui::design::widgets::note(p.look, &fault_text(*fault, l)).color(p.accent));
                 }
             }
             connectors = connectors.push(row![act(l.text("+ Aansluiting", "+ Connector"), ObjectMessage::AddConnector), Space::new().width(Fill)]);
@@ -485,7 +500,11 @@ pub impl App {
             .object_types_of(group)
             .map(|object| {
                 let look = container(text(size_text(object.size)).size(13).color(p.text)).width(Fill).align_x(Center);
-                let about = format!("{} · {}", object.lod.name(), object.ifc().0);
+                let mut about = format!("{} · {}", object.lod.name(), object.ifc().0);
+                // (so that one with a wrong connector is seen among the others)
+                if !bim_core::connector_check::faults(object.size, &object.connectors).is_empty() {
+                    about = format!("{about} · {}", l.text("aansluiting klopt niet", "a connector is wrong"));
+                }
                 let on = self.object_view.picked.as_deref() == Some(object.id.as_str());
                 crate::tile(p, look.into(), object.name(lang).to_string(), about, on, Some(Message::Object(ObjectMessage::Pick(object.id.clone()))))
             })

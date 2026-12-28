@@ -19,6 +19,10 @@ use std::sync::Arc;
 pub const LOOKS: iced::widget::Id = iced::widget::Id::new("view-looks");
 pub const PANE: iced::widget::Id = iced::widget::Id::new("properties");
 
+/// The scale (1 : this) from which a structural plan draws a beam as its line: one of 200 mm wide
+/// is a millimetre on paper there. The suite's own choice; no standard says it.
+const LINED_FROM: f64 = 200.0;
+
 /// Scrolls the pane at the right to the rows of [`App::look_rows`]; nothing when it has none.
 #[derive(Default)]
 pub struct ToLooks {
@@ -331,10 +335,17 @@ impl App {
         self.type_looks(path).into_iter().filter(|(_, look)| look.hidden).map(|(id, _)| id).collect()
     }
 
+    /// Whether view `path` draws the elements of a class as one line by itself: the beams of a
+    /// structural plan at a scale where their two sides would run into one.
+    pub(crate) fn lined_by_scale(&self, path: &str, class: &str) -> bool {
+        class == "IfcBeam" && self.document.plan(path).is_some_and(|p| p.kind == crate::document::PlanKind::Structural && p.scale >= LINED_FROM)
+    }
+
     /// Whether view `path` can draw the elements of a class by a symbol as well as by their
     /// geometry, and which of the two it does by itself; `None` when there is nothing to choose.
     /// A floor plan has the swing of a door and the pane of a window, a structural plan the marks
-    /// of its piles; what runs along a line is one line. Only what is modelled here has these.
+    /// of its piles; what runs along a line is one line, which a beam on a structural plan is by
+    /// itself at a small scale. Only what is modelled here has these.
     pub fn usually_drawn(&self, path: &str, class: &str) -> Option<Drawn> {
         let is = |kind: Option<bim_core::LinearKind>| kind.is_some_and(|k| k != bim_core::LinearKind::Pile);
         match (class, self.document.plan(path)) {
@@ -344,7 +355,7 @@ impl App {
                 model.project.symbolised.iter().any(|s| layer(s.0)).then_some(Drawn::Symbol)
             }
             ("IfcPile", Some(plan)) if plan.kind.structural() => Some(if plan.pile_symbols { Drawn::Symbol } else { Drawn::Geometry }),
-            _ => self.modeller.model.iter().any(|e| e.class() == class && is(e.linear_kind())).then_some(Drawn::Geometry),
+            _ => self.modeller.model.iter().any(|e| e.class() == class && is(e.linear_kind())).then(|| if self.lined_by_scale(path, class) { Drawn::Symbol } else { Drawn::Geometry }),
         }
     }
 

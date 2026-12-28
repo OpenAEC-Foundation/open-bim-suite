@@ -121,6 +121,8 @@ pub enum JoinKind {
     /// Two members in one line with different profiles both stop short of where they meet; a
     /// fitting goes from the one profile over into the other.
     Transition(Transition),
+    /// Two members in one line with one profile, end to end: a fitting goes round both ends.
+    Coupling(Coupling),
     /// Two members in one line, end to end: each stops a plate's thickness short of where they
     /// meet, and the two plates on their ends are bolted to each other.
     Splice(EndPlate),
@@ -142,6 +144,7 @@ impl JoinKind {
             JoinKind::Bend(_) => Some(Meeting::Bend),
             JoinKind::Tee(_) => Some(Meeting::Tee),
             JoinKind::Transition(_) => Some(Meeting::Transition),
+            JoinKind::Coupling(_) => Some(Meeting::Coupling),
             _ => None,
         }
     }
@@ -450,6 +453,21 @@ pub(crate) fn cap(run: &Member, c: &Cap) -> Result<JoinResult, Refusal> {
     Ok(result)
 }
 
+/// A coupling between two runs of a building service in one line with one profile (metres). It
+/// goes round the ends of both, half its length over each, and takes nothing of them.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Coupling {
+    pub length: f64,
+    pub role: crate::element::LinearRole,
+}
+
+impl Coupling {
+    /// A coupling 100 mm long: a size to start from, no maker's.
+    pub fn of(role: crate::element::LinearRole) -> Self {
+        Self { length: 0.1, role }
+    }
+}
+
 /// The most a bend turns from one section of its body to the next (radians): 15°.
 pub const BEND_STEP: f64 = std::f64::consts::PI / 12.0;
 
@@ -561,7 +579,7 @@ impl JoinResult {
 
     /// A bolt of diameter `d` through what is between `from` and `to`, of the usual class; a
     /// plain rod for a diameter no bolt has.
-    fn bolted(&mut self, d: f64, at: DVec3, dir: DVec3, from: f64, to: f64) -> Result<(), Refusal> {
+    pub(crate) fn bolted(&mut self, d: f64, at: DVec3, dir: DVec3, from: f64, to: f64) -> Result<(), Refusal> {
         match Bolt::for_grip(d, to - from, Grade::default(), (true, true), None) {
             Some(bolt) => self.fasten(bolt, at, dir, from, to),
             None => self.rod(d, at, dir, from - BOLT_OUT, to + BOLT_OUT),
@@ -603,6 +621,7 @@ pub fn cuts(kind: JoinKind, members: &[Member]) -> Result<JoinResult, Refusal> {
         JoinKind::Bend(b) => bend(first, second, &b, [&first.profile, &second.profile], &mut result)?,
         JoinKind::Tee(t) => tee(first, second, &t, &mut result)?,
         JoinKind::Transition(t) => transition(first, second, &t, &mut result)?,
+        JoinKind::Coupling(c) => coupling(first, second, &c, &mut result)?,
     }
     Ok(result)
 }
@@ -624,13 +643,23 @@ pub(crate) fn grown(ring: &[DVec2], by: f64) -> Vec<DVec2> {
 }
 
 /// `member` as the insulation `thick` thick round it: hollow, its hole the outline of the member.
+/// Less than nothing: as the lining so thick inside it, against its wall. Refused where that has
+/// no room, or where the member is not hollow.
 pub(crate) fn wrapped(member: &Member, thick: f64) -> Result<Member, Refusal> {
+    if thick < 0.0 {
+        let [bore] = member.profile.holes() else { return Err(Refusal::NotPositive) };
+        let (lo, hi) = bore.iter().fold((bore[0], bore[0]), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
+        if (hi - lo).min_element() + 2.0 * thick < crate::LINEAR_TOLERANCE {
+            return Err(Refusal::NotPositive);
+        }
+        return Ok(Member { profile: Profile::new(bore.clone(), vec![grown(bore, thick)])?, ..member.clone() });
+    }
     let outer = member.profile.outer();
     Ok(Member { profile: Profile::new(grown(outer, thick), vec![outer.to_vec()])?, ..member.clone() })
 }
 
 /// The insulation round the fitting that joins two runs of a building service as `kind` says,
-/// `thick` thick round each of them. A tee takes that of its branch, as its main runs through; the
+/// `thick` thick round each of them (inside it where less than nothing, see [`wrapped`]). A tee takes that of its branch, as its main runs through; the
 /// main may have none (0). Refused where the fitting has no room for it: a bend too sharp to have
 /// it at its inner side, a tee whose branch lies wholly in that of the main.
 pub(crate) fn wrapping(kind: JoinKind, first: &Member, second: &Member, thick: [f64; 2]) -> Result<Vec<Solid>, Refusal> {
@@ -641,7 +670,7 @@ pub(crate) fn wrapping(kind: JoinKind, first: &Member, second: &Member, thick: [
         JoinKind::Transition(t) => transition(&wrapped(first, thick[0])?, &round, &t, &mut made)?,
         JoinKind::Tee(t) => {
             let main = if thick[0] > 0.0 { wrapped(first, thick[0])? } else { first.clone() };
-            tee(&main, &round, &Tee { length: t.length - thick[0], ..t }, &mut made)?;
+            tee(&main, &round, &Tee { length: t.length - thick[0].max(0.0), ..t }, &mut made)?;
         }
         _ => {}
     }
@@ -1410,6 +1439,55 @@ fn transition(first: &Member, second: &Member, t: &Transition, result: &mut Join
     transition_body(first, second, (t0, t1, along), &Offset::sections(None), t.role, result)
 }
 
+/// A coupling: a sleeve round the ends of two members that lie in one line and have one outline
+/// there. Each member is cut where it ends already, so it stays as long as it is drawn and its
+/// end is one that a fitting holds.
+fn coupling(first: &Member, second: &Member, c: &Coupling, result: &mut JoinResult) -> Result<(), Refusal> {
+    if !(c.length.is_finite() && c.length > crate::LINEAR_TOLERANCE) {
+        return Err(Refusal::NotPositive);
+    }
+    let (e0, e1) = nearest_ends(first, second);
+    let ((q0, into0), (q1, into1)) = (first.end_of(e0), second.end_of(e1));
+    if q0.distance(q1) > JOIN_TOLERANCE {
+        return Err(Refusal::NotTouching);
+    }
+    // in one line, running away from each other
+    if into0.cross(into1).length() > 1e-6 || into0.dot(into1) > 0.0 || !one_outline(first, second) {
+        return Err(Refusal::NotInLine);
+    }
+    let half = c.length / 2.0;
+    if half >= first.length - crate::LINEAR_TOLERANCE || half >= second.length - crate::LINEAR_TOLERANCE {
+        return Err(Refusal::TooShortForFitting);
+    }
+    result.trims.push((0, e0, first.square_end(e0)));
+    result.trims.push((1, e1, second.square_end(e1)));
+    let (sleeve, along) = (wrapped(first, COLLAR.1)?, first.axes.z);
+    let solid = Solid::sweep_between(&sleeve.profile, &first.axes, Plane { point: q0 - along * half, normal: -along }, Plane { point: q0 + along * half, normal: along })?;
+    result.parts.push(PartSolid { class: c.role.fitting_class(), solid, material: None });
+    Ok(())
+}
+
+/// The ends of `first` and `second` that lie nearest each other.
+fn nearest_ends(first: &Member, second: &Member) -> (MemberEnd, MemberEnd) {
+    let apart = |p: MemberEnd, s: MemberEnd| first.end_of(p).0.distance(second.end_of(s).0);
+    let mut nearest = (MemberEnd::Start, MemberEnd::Start);
+    for (p, s) in [(MemberEnd::Start, MemberEnd::End), (MemberEnd::End, MemberEnd::Start), (MemberEnd::End, MemberEnd::End)] {
+        if apart(p, s) < apart(nearest.0, nearest.1) {
+            nearest = (p, s);
+        }
+    }
+    nearest
+}
+
+/// Whether two members in one line show the same outline across it, however each of them is drawn
+/// and turned: the corners of the one lie on the outline of the other.
+fn one_outline(first: &Member, second: &Member) -> bool {
+    let ring = |m: &Member| m.profile.outer().iter().map(|q| m.axes.x * q.x + m.axes.y * q.y).collect::<Vec<DVec3>>();
+    let on = |corners: &[DVec3], of: &[DVec3]| corners.iter().all(|q| (0..of.len()).any(|i| to_segment(*q, of[i], of[(i + 1) % of.len()]) <= JOIN_TOLERANCE));
+    let (a, b) = (ring(first), ring(second));
+    on(&a, &b) && on(&b, &a)
+}
+
 /// A transition between two runs beside each other: it bridges what lies between their ends, and
 /// takes a piece of each where that is less than its length. Its length is never less than how
 /// far aside it goes, so it slants 45° at most.
@@ -1600,7 +1678,7 @@ pub use crate::predicates::to_segment;
 
 /// A butt joint: the end of `secondary` nearest `primary` stops at the primary's face, the plane
 /// along the primary at the reach of its profile towards the secondary.
-fn butt(primary: &Member, secondary: &Member) -> Result<(MemberEnd, Plane), Refusal> {
+pub(crate) fn butt(primary: &Member, secondary: &Member) -> Result<(MemberEnd, Plane), Refusal> {
     let (which, foot, n) = butt_frame(primary, secondary)?;
     let axes = &primary.axes;
     let reach = primary.profile.support(DVec2::new(n.dot(axes.x), n.dot(axes.y)));
