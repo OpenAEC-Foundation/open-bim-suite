@@ -1722,6 +1722,13 @@ impl Model {
         Ok(c)
     }
 
+    /// The line joins the walls, slabs and framed systems `ids` have yet to get: with each other
+    /// one they stand into and are not joined to, as [`Model::line_join_default`] makes it. Two
+    /// walls are left out: they make their corner by themselves.
+    pub fn line_joins_wanted(&self, ids: &[ElementId]) -> Vec<ConnectionDef> {
+        crate::line_join::wanted(self, ids)
+    }
+
     /// The line join of the walls and slabs `ids`: of two as [`Model::line_join_default`] says; of
     /// more with a slab among them one square join, the slabs before the walls and these before the
     /// framed systems, of each the thicker first (of equally thick, the lower id); of walls alone a mitre to their centre.

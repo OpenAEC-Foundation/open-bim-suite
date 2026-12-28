@@ -3848,7 +3848,6 @@
     "Heights": "Hauteurs",
     "Imposed (kN/m²)": "Exploitation (kN/m²)",
     "Join again": "Joindre à nouveau",
-    "Joins the selected members with all they meet; a pile cap stays whole and the beam stops at it": "Joint les éléments sélectionnés à tout ce qu’ils rencontrent ; une semelle sur pieux reste entière et la poutre s’y arrête",
     "Kind and thickness": "Type et épaisseur",
     "Laying plan": "Plan de pose",
     "Load": "Charge",
@@ -4515,6 +4514,7 @@
     "Smallest type that can carry it": "Plus petit type suffisant",
     "No type of the library can carry this": "Aucun type de la bibliothèque ne suffit",
     "Drawn on a floor plan as": "Représenté en plan comme",
-    "Its own shape": "Sa propre forme"
+    "Its own shape": "Sa propre forme",
+    "Joins the selected members with all they meet, and walls, floors and roofs with all they stand into": "Joint les barres sélectionnées à tout ce qu’elles rencontrent, et les murs, planchers et toits à tout ce qu’ils pénètrent"
   }
 }

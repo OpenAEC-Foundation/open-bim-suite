@@ -103,8 +103,8 @@ impl Studio {
                 .enabled(app.selected_bodies() == 2),
             Command::new("model.join-again", l.text("Opnieuw verbinden", "Join again"), go(Message::JoinAgain))
                 .icon(small("grid.end-couple"), large("grid.end-couple"))
-                .enabled(app.selected_linear() > 0)
-                .detail(l.text("Verbindt de geselecteerde staven met alles waar ze op aansluiten; een poer blijft heel en de balk stopt ertegen", "Joins the selected members with all they meet; a pile cap stays whole and the beam stops at it")),
+                .enabled(app.selected_linear() > 0 || !app.selected_faces().is_empty())
+                .detail(l.text("Verbindt de geselecteerde staven met alles waar ze op aansluiten, en wanden, vloeren en daken met alles waar ze in steken", "Joins the selected members with all they meet, and walls, floors and roofs with all they stand into")),
             Command::new("model.mitre", l.text("Verstek", "Mitre"), go(Message::Connect(bim_core::ConnectionKind::Mitre, l.text("Verbinding", "Connection"))))
                 .icon(small("draw.l-shape"), large("draw.l-shape"))
                 .enabled(app.selected_linear() == 2),

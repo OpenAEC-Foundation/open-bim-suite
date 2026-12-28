@@ -56,7 +56,7 @@
 
 use crate::boolean::{boolean, difference, BooleanOp};
 use crate::element::{ConnectionDef, ConnectionKind, EdgeFinish, Element, ElementId, PartSolid, PlanarDef, PlanarForm, Shape, SystemDef};
-use crate::model::{Model, JOIN_TOLERANCE};
+use crate::model::{Kind, Model, JOIN_TOLERANCE};
 use crate::profile::Profile;
 use crate::solid::{Axes, Solid};
 use crate::tile::TileKey;
@@ -66,6 +66,9 @@ use glam::{DMat3, DVec2, DVec3};
 /// A corner whose outer corner lies farther from the joint than this many times the two
 /// thicknesses together is bevelled (as for walls).
 const REACH: f64 = 8.0;
+
+/// Two that have less than this in common (m³) only touch.
+const SHARED: f64 = 1e-6;
 
 /// A planar element (or a framed system) in a join, in one tile's frame: a point of its middle
 /// plane, the plane's normal, half its thickness, its body before any cut (of a system the room it
@@ -226,6 +229,46 @@ fn meet(a: &Leaf, b: &Leaf) -> bool {
     let ((alo, ahi), (blo, bhi)) = (bounds(&a.parts), bounds(&b.parts));
     let reach = DVec3::splat(JOIN_TOLERANCE);
     (alo - reach).cmplt(bhi).all() && (blo - reach).cmplt(ahi).all()
+}
+
+/// The joins the walls, slabs and framed systems `ids` of `model` have yet to get: one with each
+/// other they share room with now and no connection joins them to, in the order and of the kind
+/// [`Model::line_join_default`] gives. Two walls make their corner without one.
+pub(crate) fn wanted(model: &Model, ids: &[ElementId]) -> Vec<ConnectionDef> {
+    let mut bodies: std::collections::BTreeMap<ElementId, Vec<PartSolid>> = Default::default();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut found = Vec::new();
+    for id in ids {
+        let Some((e, sort)) = model.get(*id).zip(planar(model, *id)) else { continue };
+        for other in [Kind::Wall, Kind::Slab, Kind::System].into_iter().flat_map(|kind| model.near_element(kind, e, 0.0)) {
+            let pair = (e.id.min(other.id), e.id.max(other.id));
+            if other.id == e.id || !seen.insert(pair) || (sort, planar(model, other.id)) == (Sort::Wall, Some(Sort::Wall)) {
+                continue;
+            }
+            if model.connections_of(e.id).any(|j| matches!(&j.shape, Shape::Connection(c) if c.joins(other.id))) {
+                continue;
+            }
+            for id in [e.id, other.id] {
+                bodies.entry(id).or_insert_with(|| model.evaluate(id).unwrap_or_default());
+            }
+            if share(model, &bodies[&e.id], &bodies[&other.id]) {
+                found.extend(model.line_join_default(e.id, other.id));
+            }
+        }
+    }
+    found
+}
+
+/// Whether bodies `a` and `b` have room in common, more than where they only touch.
+fn share(model: &Model, a: &[PartSolid], b: &[PartSolid]) -> bool {
+    a.iter().any(|x| {
+        let (lo, hi) = x.solid.bounds();
+        b.iter().any(|y| {
+            let y = y.solid.translated(model.grid.offset(y.tile, x.tile));
+            let (from, to) = y.bounds();
+            (hi.min(to) - lo.max(from)).min_element() > LINEAR_TOLERANCE && boolean(&x.solid, &y, BooleanOp::Intersection).is_ok_and(|s| s.volume() > SHARED)
+        })
+    })
 }
 
 /// Whether connection `c` (one [`applies`] to) can be made: butt, mitre or apart between
@@ -660,6 +703,29 @@ mod tests {
         let grid = m.grid;
         let c = ConnectionDef { line: LineJoin { finish, bevel: None, ..Default::default() }, ..ConnectionDef::new(kind, primary, secondary) };
         m.add(Element::in_project(&grid, "j", None, Shape::Connection(c)))
+    }
+
+    #[test]
+    fn what_shares_room_and_is_not_joined_yet_is_found() {
+        let mut m = Model::new(TileGrid::default());
+        let w = add(&mut m, wall());
+        // a wall across its end, which makes its corner by itself
+        let across = add(&mut m, Shape::Planar(PlanarDef { form: PlanarForm::Wall { start: DVec2::ZERO, end: DVec2::new(5.0, 0.0), base: 0.0, height: 3.0 }, thickness: 0.2, openings: Vec::new(), build_up: None }));
+        let over = add(&mut m, slab((-0.1, -0.1), (5.1, 4.0), 3.0, 0.2));
+        // under the walls, which stand on it: nothing in common
+        let under = add(&mut m, slab((-0.1, -0.1), (5.1, 4.0), 0.0, 0.2));
+        let far = add(&mut m, slab((20.0, 0.0), (25.0, 4.0), 3.0, 0.2));
+        let pairs = |m: &Model, ids: &[ElementId]| m.line_joins_wanted(ids).iter().map(|c| (c.primary, c.secondary)).collect::<Vec<_>>();
+        assert_eq!(pairs(&m, &[w]), [(over, w)]);
+        assert_eq!(pairs(&m, &[w, across, over, under, far]), [(over, w), (over, across)]);
+        assert!(pairs(&m, &[under, far]).is_empty());
+        // made, they have nothing in common and are not found again
+        let grid = m.grid;
+        for c in m.line_joins_wanted(&[over]) {
+            m.add(Element::in_project(&grid, "j", None, Shape::Connection(c))).unwrap();
+        }
+        assert!(close(common(&m, w, over), 0.0) && close(common(&m, across, over), 0.0));
+        assert!(pairs(&m, &[w, across, over, under, far]).is_empty());
     }
 
     #[test]

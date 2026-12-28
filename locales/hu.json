@@ -3848,7 +3848,6 @@
     "Heights": "Magasságok",
     "Imposed (kN/m²)": "Hasznos teher (kN/m²)",
     "Join again": "Újbóli összekapcsolás",
-    "Joins the selected members with all they meet; a pile cap stays whole and the beam stops at it": "A kijelölt tartóelemeket összekapcsolja mindennel, amivel találkoznak; a cölöpfej egyben marad, a gerenda pedig megáll nála",
     "Kind and thickness": "Fajta és vastagság",
     "Laying plan": "Fektetési terv",
     "Load": "Teher",
@@ -4515,6 +4514,7 @@
     "Smallest type that can carry it": "Legkisebb elegendő típus",
     "No type of the library can carry this": "A könyvtár egyik típusa sem elegendő",
     "Drawn on a floor plan as": "Megjelenítés az alaprajzon",
-    "Its own shape": "Saját alakja"
+    "Its own shape": "Saját alakja",
+    "Joins the selected members with all they meet, and walls, floors and roofs with all they stand into": "A kijelölt rudakat összekapcsolja mindennel, amivel találkoznak, a falakat, födémeket és tetőket pedig mindennel, amibe belenyúlnak"
   }
 }

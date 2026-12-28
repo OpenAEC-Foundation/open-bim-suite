@@ -648,6 +648,32 @@ fn a_wall_and_a_slab_or_two_slabs_are_joined_from_the_selection() {
 }
 
 #[test]
+fn a_floor_is_joined_in_one_step_with_every_wall_it_stands_into() {
+    let mut app = App::default();
+    app.new_model("Level 0");
+    let along = app.add_element("Along", None, wall(DVec2::ZERO, DVec2::new(5.0, 0.0))).unwrap();
+    let across = app.add_element("Across", None, wall(DVec2::ZERO, DVec2::new(0.0, 4.0))).unwrap();
+    let floor = app.add_element("Slab", None, slab([(0.0, 0.0), (6.0, 0.0), (6.0, 5.0), (0.0, 5.0)], 0.1)).unwrap();
+    app.settle_modelled();
+    app.keep_model_history();
+    app.select_modelled(floor);
+    let _ = app.update(Message::JoinAgain);
+    let joined = |app: &App| {
+        let mut to: Vec<_> = app.modeller.model.connections_of(floor).flat_map(|e| match &e.shape { Shape::Connection(c) => c.members().filter(|m| *m != floor).collect::<Vec<_>>(), _ => Vec::new() }).collect();
+        to.sort();
+        to
+    };
+    assert_eq!(joined(&app), [along, across]);
+    assert!(app.modeller.refusal.is_none(), "{:?}", app.modeller.refusal);
+    // asked again, there is nothing left to join
+    app.select_modelled_all(&[floor, along, across]);
+    let _ = app.update(Message::JoinAgain);
+    assert_eq!(joins(&app).len(), 2);
+    let _ = app.update(Message::Undo);
+    assert!(joins(&app).is_empty(), "one step back");
+}
+
+#[test]
 fn a_floor_and_the_walls_at_its_edge_are_one_join_that_takes_a_gap_and_undoes_in_one_step() {
     let mut app = App::default();
     app.new_model("Level 0");

@@ -3848,7 +3848,6 @@
     "Heights": "Alturas",
     "Imposed (kN/m²)": "Sobrecarga (kN/m²)",
     "Join again": "Unir de novo",
-    "Joins the selected members with all they meet; a pile cap stays whole and the beam stops at it": "Une os elementos selecionados a tudo o que encontram; um maciço de estacas fica inteiro e a viga termina nele",
     "Kind and thickness": "Tipo e espessura",
     "Laying plan": "Plano de colocação",
     "Load": "Carga",
@@ -4515,6 +4514,7 @@
     "Smallest type that can carry it": "Menor tipo suficiente",
     "No type of the library can carry this": "Nenhum tipo da biblioteca é suficiente",
     "Drawn on a floor plan as": "Representado em planta como",
-    "Its own shape": "A sua própria forma"
+    "Its own shape": "A sua própria forma",
+    "Joins the selected members with all they meet, and walls, floors and roofs with all they stand into": "Une as barras selecionadas a tudo o que encontram, e paredes, lajes e telhados a tudo aquilo em que penetram"
   }
 }

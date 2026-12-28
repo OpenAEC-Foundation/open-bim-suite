@@ -3848,7 +3848,6 @@
     "Heights": "Höjder",
     "Imposed (kN/m²)": "Nyttig last (kN/m²)",
     "Join again": "Förena igen",
-    "Joins the selected members with all they meet; a pile cap stays whole and the beam stops at it": "Förenar valda element med allt de möter; ett pålfundament förblir helt och balken slutar vid det",
     "Kind and thickness": "Slag och tjocklek",
     "Laying plan": "Läggningsplan",
     "Load": "Last",
@@ -4515,6 +4514,7 @@
     "Smallest type that can carry it": "Minsta typ som räcker",
     "No type of the library can carry this": "Ingen typ i biblioteket räcker till",
     "Drawn on a floor plan as": "Ritas i plan som",
-    "Its own shape": "Egen form"
+    "Its own shape": "Egen form",
+    "Joins the selected members with all they meet, and walls, floors and roofs with all they stand into": "Förenar valda stänger med allt de möter, och väggar, bjälklag och tak med allt de går in i"
   }
 }

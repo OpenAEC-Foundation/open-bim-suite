@@ -3848,7 +3848,6 @@
     "Heights": "Altezze",
     "Imposed (kN/m²)": "Carico variabile (kN/m²)",
     "Join again": "Unisci di nuovo",
-    "Joins the selected members with all they meet; a pile cap stays whole and the beam stops at it": "Unisce gli elementi selezionati a tutto ciò che incontrano; un plinto su pali resta intero e la trave si ferma lì",
     "Kind and thickness": "Tipo e spessore",
     "Laying plan": "Piano di posa",
     "Load": "Carico",
@@ -4515,6 +4514,7 @@
     "Smallest type that can carry it": "Tipo più piccolo sufficiente",
     "No type of the library can carry this": "Nessun tipo della libreria è sufficiente",
     "Drawn on a floor plan as": "Rappresentato in pianta come",
-    "Its own shape": "La propria forma"
+    "Its own shape": "La propria forma",
+    "Joins the selected members with all they meet, and walls, floors and roofs with all they stand into": "Unisce le aste selezionate a tutto ciò che incontrano, e muri, solai e tetti a tutto ciò in cui penetrano"
   }
 }

@@ -125,11 +125,37 @@ pub impl App {
         }
     }
 
+    /// The walls, floors, roofs and framed systems selected, which are joined along a line.
+    fn selected_faces(&self) -> Vec<ElementId> {
+        let face = |e: &Element| match &e.shape {
+            Shape::Planar(p) => !matches!(p.form, bim_core::PlanarForm::Stair { .. }),
+            shape => matches!(shape, Shape::System(_)),
+        };
+        self.selected_modelled().into_iter().filter(|id| self.modeller.model.get(*id).is_some_and(face)).collect()
+    }
+
+    /// Joins the walls, floors, roofs and systems `ids` with each they stand into and are not
+    /// joined to. What cannot be joined is left as it is.
+    fn join_faces(&mut self, ids: &[ElementId]) {
+        let word = if self.modeller.join_word.is_empty() { "Connection" } else { self.modeller.join_word };
+        let (grid, made) = (self.modeller.model.grid, self.phase_drawn_in());
+        for c in self.modeller.model.line_joins_wanted(ids) {
+            let level = self.modeller.model.get(c.primary).and_then(|e| e.level.clone());
+            let mut join = Element::in_project(&grid, word, level, Shape::Connection(c));
+            join.phase.made = made.clone();
+            if let Err(refusal) = self.modeller.model.add(join) {
+                self.modeller.refusal = Some(refusal);
+            }
+        }
+    }
+
     /// Joins the selected members with all they meet, as when they are drawn now: also where a
-    /// join was taken away, and a pile cap that a beam sawed off is whole again.
+    /// join was taken away, and a pile cap that a beam sawed off is whole again. A wall, a floor or
+    /// a roof is joined with those it stands into.
     fn join_again(&mut self) {
         let ids: Vec<ElementId> = self.selected_modelled().into_iter().filter(|id| self.modeller.model.get(*id).is_some_and(|e| e.base() == bim_core::BaseKind::Linear)).collect();
-        if ids.is_empty() {
+        let faces = self.selected_faces();
+        if ids.is_empty() && faces.is_empty() {
             self.modeller.refusal = Some(Refusal::NotLinear);
             return;
         }
@@ -143,6 +169,7 @@ pub impl App {
         self.modeller.model.remove_all(&sawed);
         self.modeller.refusal = None;
         self.joins_follow(&ids);
+        self.join_faces(&faces);
         self.show_modelled();
     }
 
