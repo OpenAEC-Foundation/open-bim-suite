@@ -54,6 +54,26 @@ pub fn frame(app: &App) -> bim_core::SystemDef {
     s
 }
 
+
+/// The pane of an element is about that element: the section box, the file, its geometry and its
+/// bounds are the model's, and stand there when nothing is picked and no tool places anything.
+#[test]
+fn the_pane_of_an_element_has_nothing_of_the_file_or_the_section_box() {
+    let mut app = wall_selected();
+    app.side_tab = crate::app::SideTab::Properties;
+    if !app.section_on {
+        let _ = app.update(Message::ToggleSection);
+    }
+    let shows = |app: &App| ["Z max", "Format", "Vertices", "Up axis"].map(|row| crate::app::test_ui(app, iced::Size::new(1400.0, 3000.0)).find(row).is_ok());
+    app.select_modelled(ElementId(1));
+    assert!(app.section_on && app.has_selection());
+    assert_eq!(shows(&app), [false; 4], "a wall is selected");
+    let _ = app.update(Message::Escape);
+    assert!(!app.has_selection());
+    assert_eq!(shows(&app), [true; 4], "nothing is selected");
+    app.set_model_tool(Some((ModelTool::Wall, "Wall")));
+    assert_eq!(shows(&app), [false; 4], "a wall is about to be placed");
+}
 #[test]
 fn a_thickness_typed_changes_nothing_its_type_gives_it_and_a_height_typed_changes_the_wall() {
     let mut app = wall_selected();

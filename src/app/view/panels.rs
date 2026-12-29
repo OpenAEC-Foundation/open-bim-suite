@@ -231,10 +231,10 @@ pub impl App {
         panel(p, header, self.properties_body(p, standalone_language()), 290)
     }
 
-    /// The right pane's Properties tab: the view shown and project data (nothing selected) or the
-    /// selection, the section box, then file, geometry and bounds. Labels and values share the
-    /// width 2 : 3 and wrap, so long words never run into each other. `sketch_on_ribbon`: the
-    /// ribbon has the tools of the open sketch, else they stand here.
+    /// The right pane's Properties tab: the view shown, project data, the section box, the file,
+    /// its geometry and its bounds when nothing is selected, else what is selected or placed alone.
+    /// Labels and values share the width 2 : 3 and wrap, so long words never run into each other.
+    /// `sketch_on_ribbon`: the ribbon has the tools of the open sketch, else they stand here.
     fn properties_tab(&self, p: Palette, l: Language, sketch_on_ribbon: bool) -> Element<'static, Message> {
         // Docs shown: the project folder and the picked document, also without a model
         if let Some(docs) = self.docs_properties(p, l) {
@@ -250,18 +250,6 @@ pub impl App {
             let none = w::empty_note(look, l.text("Open een model om de eigenschappen te zien", "Open a model to see its properties"));
             return sketch.map_or(none, Into::into);
         };
-        let b = transform_bounds(&model.bounds, &self.model_matrix());
-        let size = b.size();
-        let visible_tris: usize = model
-            .layers
-            .iter()
-            .zip(&self.visible)
-            .filter(|(_, v)| **v)
-            .map(|(l, _)| l.triangle_count())
-            .sum();
-        // point clouds count points: shown instead of triangles when the model has no triangles
-        let (triangles, points) = (model.triangle_count(), model.point_count());
-        let visible_points: usize = model.layers.iter().zip(&self.visible).filter(|(_, v)| **v).map(|(l, _)| l.point_count()).sum();
         let mut content = column![].spacing(5).padding(Padding { top: 0.0, right: 6.0, bottom: 8.0, left: 0.0 });
         let section = |title: &str| -> Element<'static, Message> {
             w::section_title(look, title)
@@ -315,7 +303,11 @@ pub impl App {
             content = content.push(section(name)).push(rows).push(rule::horizontal(1));
         }
         if let Some(rows) = self.rebar_bar(l) { content = content.push(rows); }
-        if self.selected.is_none() && self.structural.selected.is_empty() && self.picked_grid.is_none() && drawn.is_none() && self.mark_pick.is_none() {
+        // something picked, or a tool on that places something: the pane is about that alone, and
+        // what is of the view or the whole model stands there when nothing is
+        let picks = self.selected.is_some() || !self.structural.selected.is_empty() || self.picked_grid.is_some() || drawn.is_some() || self.mark_pick.is_some();
+        let places = self.modeller.tool.is_some() || self.modeller.grid_tool || self.modeller.sketch.is_some() || self.modeller.edit.is_some();
+        if !picks {
             if let Some(view) = self.view_properties(p, l) {
                 content = content.push(section(l.text("Weergave", "View"))).push(view).push(rule::horizontal(1));
             }
@@ -619,7 +611,7 @@ pub impl App {
         }
 
         // the section box
-        if let (Some(s), true, Some(world)) = (self.section, self.section_on, self.world_bounds()) {
+        if let (Some(s), true, Some(world)) = (self.section, self.section_on && !picks && !places, self.world_bounds()) {
             let r = s.local_bounds(&world);
             content = content.push(section(l.text("Doorsnedebox", "Section box")));
             for (axis, name) in ["X", "Y", "Z"].into_iter().enumerate() {
@@ -673,10 +665,35 @@ pub impl App {
             content = content.push(rule::horizontal(1));
         }
 
+        // the file, its geometry and its bounds are the model's
+        if !picks && !places {
+            content = self.model_rows(p, l, model, content);
+        }
+        // the scrollbar gets its own strip next to the text
+        let id = crate::app::drawings::view_looks::PANE;
+        crate::swipe::swipe(id.clone(), false, scrollable(content).id(id).height(Fill).spacing(4))
+    }
+
+    /// The rows of the whole model under `content`: its file, its geometry and its bounds.
+    fn model_rows<'a>(&self, p: Palette, l: Language, model: &crate::model::Model, content: iced::widget::Column<'a, Message>) -> iced::widget::Column<'a, Message> {
+        let section = |title: &str| -> Element<'static, Message> { w::section_title(p.look, title) };
+        let prop = |k: &str, v: String| prop_row(p, k.to_string(), v);
+        let b = transform_bounds(&model.bounds, &self.model_matrix());
+        let size = b.size();
+        let visible_tris: usize = model
+            .layers
+            .iter()
+            .zip(&self.visible)
+            .filter(|(_, v)| **v)
+            .map(|(l, _)| l.triangle_count())
+            .sum();
+        // point clouds count points: shown instead of triangles when the model has no triangles
+        let (triangles, points) = (model.triangle_count(), model.point_count());
+        let visible_points: usize = model.layers.iter().zip(&self.visible).filter(|(_, v)| **v).map(|(l, _)| l.point_count()).sum();
         // models put together have no file of their own
         let together = model.format == "Multiple models";
         let name = if together && l == Language::Dutch { model.file_name().replace(" models", " modellen") } else { model.file_name() };
-        content = content
+        content
             .push(section(l.text("Bestand", "File")))
             .push(prop(l.text("Naam", "Name"), name))
             .push(prop(l.text("Formaat", "Format"), if together { l.text("Meerdere modellen", "Multiple models").to_string() } else { model.format.to_string() }))
@@ -701,10 +718,7 @@ pub impl App {
             .push(prop(
                 l.text("Opwaartse as", "Up axis"),
                 if model.source_y_up != self.flip_up { l.text("Y (omgezet)", "Y (converted)").into() } else { "Z".into() },
-            ));
-        // the scrollbar gets its own strip next to the text
-        let id = crate::app::drawings::view_looks::PANE;
-        crate::swipe::swipe(id.clone(), false, scrollable(content).id(id).height(Fill).spacing(4))
+            ))
     }
 
     /// The measurements in the properties pane: each result with its details and a delete button,
