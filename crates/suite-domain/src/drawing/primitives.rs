@@ -1149,11 +1149,18 @@ pub fn model_sheet_drawing(doc: &Document, sheet: &crate::model::Sheet, cut: &dy
             2 => Align::Right,
             _ => Align::Left,
         };
-        // each of its lines, the first at the top of its box
-        let leading = f64::from(t.size) * 1.3;
+        // each of its lines, the last on the foot of its box, as the tab of the sheet has them: from
+        // the left, the middle or the right of the box, and turned about its foot where they start
+        let (size, foot) = (f64::from(t.size), on_paper(t.at));
+        let across = [0.0, 0.5, 1.0][t.align.min(2) as usize] * f64::from(t.width);
+        let (sin, cos) = f64::from(t.angle).sin_cos();
+        let below = t.text.lines().count();
         for (k, row) in t.text.lines().enumerate() {
-            let at = on_paper(t.at);
-            d.texts.push(Text2d { family: None, bold: false, italic: false, color: None, pen: Pen::Text, at: [at[0], at[1] - k as f64 * leading], height: f64::from(t.size) * 0.7, text: row.to_string(), align, angle: 0.0 });
+            // (under the letters there is room for the tail of a g)
+            let up = (below - 1 - k) as f64 * size * 1.3 + size * 0.25;
+            let start = if t.angle == 0.0 { [foot[0] + across, foot[1]] } else { [foot[0] + across * cos, foot[1] + across * sin] };
+            let at = [start[0] - sin * up, start[1] + cos * up];
+            d.texts.push(Text2d { family: Some(t.face.family.clone()), bold: t.face.bold, italic: t.face.italic, color: None, pen: Pen::Text, at, height: size * 0.7, text: row.to_string(), align, angle: f64::from(t.angle) });
         }
     }
     for v in &sheet.viewports {
@@ -1224,7 +1231,13 @@ mod tests {
         assert!(d.lines.iter().any(|l| l.pen == Pen::Frame && l.a[0].abs() < 1e-6 && l.a[1].abs() < 1e-6 && (l.b[0] - 0.1).abs() < 1e-6));
         let texts: Vec<&str> = d.texts.iter().map(|t| t.text.as_str()).collect();
         assert_eq!(texts, ["Project", "Number"]);
-        assert!(d.texts[1].at[1] < d.texts[0].at[1]);
+        // the last line on the foot of its box (0.05 up the paper), the other above it
+        assert!((d.texts[1].at[1] - 0.051).abs() < 1e-6 && (d.texts[0].at[1] - 0.0562).abs() < 1e-6, "{:?}", d.texts);
+        // one in the middle of its box, and one up the paper
+        sheet.texts = vec![DraftText { align: 1, text: "A".into(), ..sheet.texts[0].clone() }, DraftText { angle: std::f32::consts::FRAC_PI_2, text: "B".into(), ..sheet.texts[0].clone() }];
+        let d = model_sheet_drawing(&Document::default(), &sheet, &|_| None);
+        assert!((d.texts[0].at[0] - 0.15).abs() < 1e-6 && d.texts[0].align == Align::Center, "{:?}", d.texts[0]);
+        assert!((d.texts[1].at[0] - 0.099).abs() < 1e-6 && (d.texts[1].angle - std::f64::consts::FRAC_PI_2).abs() < 1e-6, "{:?}", d.texts[1]);
     }
     use crate::document::A3_LANDSCAPE;
 
