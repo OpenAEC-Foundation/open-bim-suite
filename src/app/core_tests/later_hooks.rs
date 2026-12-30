@@ -32,6 +32,28 @@ pub mod tests {
         assert_eq!(app.model.as_ref().map(|m| m.id), Some(first.id));
     }
 
+    /// A plan that comes in with the drawings has its pile symbols tied to the piles at once, not
+    /// only after the first change of the model, and that is no work to save.
+    #[test]
+    fn the_pile_symbols_of_drawings_that_come_in_are_tied_to_their_piles() {
+        let mut app = App::default();
+        let pile = Layer { name: "Structural foundations".into(), positions: vec![0.0, 0.0, -9.0, 0.25, 0.0, -9.0, 0.25, 0.25, -1.0], normals: [0.0, 0.0, 1.0].repeat(3), indices: vec![0, 1, 2], elements: vec![(21, 0, 3)],
+            props: vec![(21, serde_json::json!({ "category": "Structural foundations", "family": "NL_funderingspaal", "type": "P1", "SourceDocument": "doc", "SourceElementId": "21" }).to_string())], ..Default::default() };
+        let first = Arc::new(Model::new("a.rvt".into(), "Revit", vec![pile]));
+        app.set_model(first.clone());
+        app.document.add_level("A", 0.0).unwrap();
+        let level = app.document.levels()[0].path.clone();
+        let view = app.document.add_plan_of(&level, crate::document::PlanKind::StructuralUp, "Piles").unwrap();
+        // a cross on the head of the pile and a square around it
+        let (lo, hi, c) = (0.0, 0.25, 0.125);
+        app.document.add_view_lines(&view, &[[[c - 0.25, c], [c + 0.25, c]], [[c, c - 0.25], [c, c + 0.25]], [[lo, lo], [hi, lo]], [[hi, lo], [hi, hi]], [[hi, hi], [lo, hi]], [[lo, hi], [lo, lo]], [[5.0, 5.0], [9.0, 5.0]]]);
+        app.drawings_pending.insert(first.id);
+        let _ = app.take_drawings(first.id, Drawings::default());
+        let plan = app.document.plan(&view).unwrap();
+        assert_eq!((plan.lines.len(), plan.symbols.len()), (1, 6));
+        assert_eq!(plan.symbol_hits.iter().map(|h| h.element).collect::<Vec<_>>(), [21]);
+    }
+
     /// With a second model beside it, the sheets land in the scene of both.
     #[test]
     fn drawings_of_one_of_two_models_come_into_the_scene() {

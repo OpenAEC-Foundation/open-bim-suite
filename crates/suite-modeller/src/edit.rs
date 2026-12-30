@@ -304,7 +304,15 @@ pub impl App {
                         [index @ 0..=1] if (edit.grips || way.is_some()) && edit.grab.as_ref().is_some_and(|g| g.delta == DVec3::ZERO && g.typed.is_empty()) => Some((edit.element, index)),
                         _ => None,
                     };
+                    // (the arrow of a pile or a column on a plan moves the whole: that goes on too)
+                    let whole = edit.grab.as_ref().filter(|g| edit.grips && edit.picked[..] == [0, 1] && g.delta == DVec3::ZERO && g.typed.is_empty())
+                        .and_then(|g| g.way).map(|way| (edit.element, way));
                     self.put_down();
+                    if let Some((element, way)) = whole {
+                        self.modeller.edit = Some(Edit { element, mesh: None, picked: vec![0, 1], grab: None, grips: true, ends: false });
+                        self.begin_grab(2, true);
+                        self.hold_way(way);
+                    }
                     if let Some((element, index)) = clicked.filter(|(id, _)| self.modeller.model.movable_node(*id).is_none()) {
                         self.pick_end(element, index);
                         if let Some(way) = way {

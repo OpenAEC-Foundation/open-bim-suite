@@ -89,6 +89,8 @@ impl App {
         self.cuts.clear();
         self.cut_epoch += 1;
         self.model = Some(scene);
+        // what the plans hold of the model: the symbols in their linework are those of its piles
+        self.tag_plans();
         // a sheet opened meanwhile showed the frames of its views alone: drawn again, with them
         let shown = match self.active_sheet {
             Some(i) => self.open_sheet(i),

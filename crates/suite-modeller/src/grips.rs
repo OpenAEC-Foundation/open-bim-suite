@@ -5,6 +5,9 @@
 //! it go. The move snaps and is rounded as in edit mode, X and Y hold it to an axis,
 //! and Esc drops it.
 //!
+//! On a plan the ends of an upright pile or column lie on one spot: its grip and its arrows move
+//! the whole of it there.
+//!
 //! When the middle is put down (the whole element moved), the walls and curtain walls joined to it
 //! follow:
 //! - an end that met a moved end (a corner) moves with it;
@@ -138,6 +141,10 @@ pub impl App {
         if index == crate::shape_handles::TOP_GRIP || index == crate::shape_handles::BASE_GRIP {
             return self.begin_stand_drag(element, index == crate::shape_handles::BASE_GRIP);
         }
+        // a pile or a column on a plan: its ends lie on one spot, and what is pulled there is the whole
+        if index < 2 && self.ends_on_one_spot(element) {
+            index = 2;
+        }
         // the middle grip seen from aside stands at half the height: the move is held there
         let shown = self.modeller.model.get(element).map(|e| e.shape_in_project(&self.modeller.model.grid)).and_then(|s| self.standing_grips(&s)).map(|g| g[0]);
         let picked = if index < 2 { vec![index] } else { vec![0, 1] };
@@ -146,6 +153,15 @@ pub impl App {
         if let (false, Some(held), Some(grab)) = (index < 2, shown, self.modeller.edit.as_mut().and_then(|e| e.grab.as_mut())) {
             grab.origin = held;
         }
+    }
+
+    /// Whether the drawing shown looks along linear element `id`, so that both its ends lie on one
+    /// spot of it: an upright pile or column on a plan. (In 3D each end can be told apart.)
+    fn ends_on_one_spot(&self, id: ElementId) -> bool {
+        let Some(frame) = self.shown_view().and_then(|view| self.drawing_frame(view)) else { return false };
+        let Some(Shape::Linear(l)) = self.modeller.model.get(id).map(|e| e.shape_in_project(&self.modeller.model.grid)) else { return false };
+        let run = l.end - l.start;
+        run.dot(frame.u.as_dvec3()).hypot(run.dot(frame.v.as_dvec3())) < MEET
     }
 
     /// Puts a grip's move down, the element's points now at `points`: it and the walls joined to

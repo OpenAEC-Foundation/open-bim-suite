@@ -330,6 +330,51 @@ fn the_end_of_a_wall_has_arrows_that_hold_it_along_the_wall_and_across_it() {
     assert_eq!((plain.ways.len(), plain.arrows.len()), (0, 2));
 }
 
+/// On a plan the ends of a pile lie on one spot: its grip and its arrows take the whole of it, so
+/// it stays upright. In 3D an end still goes alone.
+#[test]
+fn a_pile_on_a_plan_is_moved_whole_by_the_grip_and_the_arrows_of_its_ends() {
+    let mut app = modelling();
+    let pile = bim_core::Shape::Linear(bim_core::LinearDef { start: DVec3::new(1.0, 1.0, -9.0), end: DVec3::new(1.0, 1.0, -1.0), profile: bim_core::ProfileDef::Circle { diameter: 0.3 }, roll: 0.0, role: Default::default() });
+    let id = app.add_element("Pile", None, pile).unwrap();
+    let axis = |app: &App| {
+        let e = app.modeller.model.get(id).unwrap();
+        let bim_core::Shape::Linear(l) = e.shape_in_project(&app.modeller.model.grid) else { panic!() };
+        [l.start, l.end]
+    };
+    let level = app.document.levels()[0].path.clone();
+    let view = app.document.add_plan_of(&level, crate::document::PlanKind::StructuralUp, "Piles").unwrap();
+    let camera = app.camera.clone();
+    let _ = app.update(Message::OpenPlan(view.as_str().into()));
+    if let Some((_, to, _)) = app.anim.take() {
+        app.camera = to;
+    }
+    assert!(app.shown_view().is_some());
+    app.select_modelled(id);
+    app.keep_model_history();
+    for end in 0..2 {
+        drag_way(&mut app, end, DVec3::X, DVec3::new(3.0, 1.0, -1.0));
+        let [a, b] = axis(&app);
+        assert!(a.distance(DVec3::new(3.0, 1.0, -9.0)) < 0.02 && b.distance(DVec3::new(3.0, 1.0, -1.0)) < 0.02, "end {end}: {a} {b}");
+        let _ = app.update(Message::Undo);
+        assert_eq!(axis(&app), [DVec3::new(1.0, 1.0, -9.0), DVec3::new(1.0, 1.0, -1.0)], "one step");
+        app.select_modelled(id);
+    }
+    // a click on an arrow waits for a distance, for the whole as well
+    let _ = app.update(Message::Edit(EditEvent::PressWay { index: 1, way: DVec3::Y }));
+    let _ = app.update(Message::Edit(EditEvent::Release));
+    "500".chars().for_each(|c| app.edit_type(c));
+    assert!(app.edit_enter());
+    assert!(axis(&app)[0].distance(DVec3::new(1.0, 1.5, -9.0)) < 1e-9 && axis(&app)[1].distance(DVec3::new(1.0, 1.5, -1.0)) < 1e-9, "{:?}", axis(&app));
+    // in 3D the end alone
+    app.active_plan = None;
+    app.camera = camera;
+    app.select_modelled(id);
+    drag_way(&mut app, 1, DVec3::X, DVec3::new(3.0, 1.5, -1.0));
+    let [a, b] = axis(&app);
+    assert!(a.distance(DVec3::new(1.0, 1.5, -9.0)) < 1e-9 && b.x > 2.9, "{a} {b}");
+}
+
 #[test]
 fn a_click_on_an_arrow_of_an_end_goes_on_along_it_and_takes_a_typed_distance() {
     let mut app = modelling();
