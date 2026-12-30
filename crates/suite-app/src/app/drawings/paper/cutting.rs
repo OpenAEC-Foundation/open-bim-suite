@@ -384,7 +384,7 @@ impl App {
                 reaches.extend([a, b].map(|at| Reach { at, paper }));
             }
         }
-        for (_, a, b) in crate::drawing2d::plan_sections(&self.document, view) {
+        for (_, a, b) in crate::drawing2d::sheet_sections(&self.document, view, self.cuts.get(view).and_then(|c| c.extent)) {
             reaches.extend([a, b].map(|at| Reach { at, paper: [LETTER; 4] }));
         }
         reaches

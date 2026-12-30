@@ -42,7 +42,7 @@ impl App {
                     shapes: self.document.view_shapes(&v.plan).to_vec(),
                     is_plan: self.document.plan(&v.plan).is_some(),
                     clears_texts: self.document.clears_texts(&v.plan),
-                    sections: crate::drawing2d::plan_sections(&self.document, &v.plan),
+                    sections: crate::drawing2d::sheet_sections(&self.document, &v.plan, self.cuts.get(&v.plan).and_then(|c| c.extent)),
                     rules: self.view_rules_at(&v.plan, v.scale),
                 }
             })

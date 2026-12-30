@@ -929,6 +929,22 @@ pub fn plan_sections(doc: &Document, path: &str) -> Vec<(String, [f64; 2], [f64;
     plan_section_marks(doc, path).into_iter().map(|(_, mark, a, b)| (mark, a, b)).collect()
 }
 
+/// The same as a sheet has them: without those that stand far from all the view draws (`extent`,
+/// its whole cut). A file can have the marks of its elevations well away from the building; a
+/// view placed with them would get the scale of a site plan, and they would stand on what is beside
+/// it. A view with a crop has what is within that.
+pub fn sheet_sections(doc: &Document, path: &str, extent: Option<([f32; 2], [f32; 2])>) -> Vec<(String, [f64; 2], [f64; 2])> {
+    let mut all = plan_sections(doc, path);
+    let cropped = doc.view_marks(path).is_some_and(|(_, crop)| crop.is_some());
+    if let Some((lo, hi)) = extent.filter(|_| !cropped) {
+        let (lo, hi) = (lo.map(f64::from), hi.map(f64::from));
+        // (half the building away, and at a small one what an elevation is commonly looked at from)
+        let near = (0.5 * (hi[0] - lo[0]).max(hi[1] - lo[1])).max(5.0);
+        all.retain(|(_, a, b)| clip(*a, *b, lo.map(|x| x - near), hi.map(|x| x + near)).is_some());
+    }
+    all
+}
+
 /// What the drawings of elements are called before the element's name: a view of an older version
 /// says only by this that it is one.
 pub const DRAWING_WORDS: [&str; 4] = ["Wapeningstekening", "Reinforcement drawing", "Elementtekening", "Element drawing"];
@@ -1091,7 +1107,7 @@ pub fn sheet_drawing_with_style(doc: &Document, style: &bim_library::house::Hous
         if if drawn { crop.is_some() && doc.view_has_sheet_frame(&v.plan) } else { doc.view_has_sheet_caption(&v.plan) } {
             d.rectangle(Pen::Frame, lo, hi);
         }
-        for (label, a, b) in plan_sections(doc, &v.plan) {
+        for (label, a, b) in sheet_sections(doc, &v.plan, extent) {
             section_mark(&mut d, to(a), to(b), label, &rules.section);
         }
         if !doc.placed_view_has_title(v) { continue; }
@@ -1521,6 +1537,23 @@ mod tests {
         let (label,a,b) = &marks[0];
         assert_eq!(label,"A");
         assert!((a[1]).abs() < 1e-9 && (b[1]-5.).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_sheet_leaves_out_the_marks_that_stand_far_from_the_building() {
+        let (mut doc, path) = plan();
+        // through a building of 12 by 8 m, beside it, and of an elevation 40 m away
+        doc.add_section("Section A", [2., -3.], [2., 11.], 10.).unwrap();
+        doc.add_section("Section B", [4., -5.], [8., -5.], 10.).unwrap();
+        doc.add_section("Section C", [4., -40.], [8., -40.], 60.).unwrap();
+        let extent = Some(([0.0, 0.0], [12.0, 8.0]));
+        let said = |doc: &Document| sheet_sections(doc, &path, extent).into_iter().map(|(mark, ..)| mark).collect::<Vec<_>>();
+        assert_eq!(said(&doc), ["A", "B"]);
+        assert_eq!(plan_sections(&doc, &path).len(), 3, "the plan itself has them all");
+        assert_eq!(sheet_sections(&doc, &path, None).len(), 3);
+        // a crop says itself what is shown
+        doc.set_crop(&path, Some(([0., -45.], [12., 8.])));
+        assert_eq!(said(&doc), ["A", "B", "C"]);
     }
 
     #[test]
