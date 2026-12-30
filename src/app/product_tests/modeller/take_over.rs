@@ -533,3 +533,51 @@ fn create_similar_reads_a_reference_wall_without_removing_it() {
         assert!(!app.model.as_ref().unwrap().element_ranges(id).is_empty());
     }
 }
+
+#[test]
+fn a_view_of_the_file_leaves_out_a_beam_that_was_taken_over_once_the_project_is_saved_and_opened() {
+    use crate::phasing::{Look, ViewPhase};
+    // a view of the state before: the beam comes in the phase after it, and is joined to the column
+    let view = "b7f0c3de-0000-8000-8000-000000000001".to_string();
+    let mut file = Arc::try_unwrap(frame()).ok().unwrap();
+    // (as a Revit file says of its elements which they are)
+    file.props.get_mut(&21).unwrap().insert_str(1, r#""SourceDocument":"frame","SourceElementId":"21","#);
+    file.project.phases = vec!["Existing".into(), "New".into()];
+    file.project.phasing.elements = [(21, (1, None)), (22, (0, None))].into();
+    file.project.phasing.views = [(view.clone(), ViewPhase { phase: 0, show: [0, 0, 1, 0, 0, 0, 0] })].into();
+    file.project.joins = [(21, 22)].into_iter().collect();
+    file.project.switched_off = [(view.clone(), [21, 23].into_iter().collect())].into();
+    let mut app = App::default();
+    app.set_model(Arc::new(file));
+    app.modeller.in_modeller = true;
+    app.viewport_size = (1000.0, 800.0);
+    if app.modeller.model.is_empty() {
+        select(&mut app, 21);
+        let source = app.source_gripped().expect("the beam of the file");
+        app.take_over(source).expect("the beam");
+        app.show_modelled();
+    }
+    // the beam as the scene shows it, found by what it is
+    let beam = |app: &App| {
+        let scene = app.model.clone().unwrap();
+        let id = *scene.props.iter().find(|(_, said)| said.contains(crate::export::ifcx::DEFINITION) && said.contains("IfcBeam")).expect("the modelled beam").0;
+        (scene, id)
+    };
+    let holds = |app: &App, when: &str| {
+        let (scene, id) = beam(app);
+        assert_eq!(scene.project.phasing.look(&view, id), Look::Hidden, "{when}: by its phase");
+        assert!(scene.project.switched_off[&view].contains(&id), "{when}: switched off");
+        assert!(scene.project.joins.iter().any(|(a, b)| *a == id || *b == id), "{when}: joined");
+    };
+    holds(&app, "taken over");
+    for when in ["opened again", "opened a second time"] {
+        let scene = app.model.clone().unwrap();
+        let data = crate::export::to_bytes(&scene, &app.document, "frame.ifcx").unwrap();
+        let read = crate::loaders::load_with(&crate::loaders::Source::Bytes { name: "frame.ifcx".into(), data: Arc::new(data) }, &crate::loaders::Progress::default()).unwrap();
+        app = App::default();
+        app.set_model(Arc::new(read));
+        app.modeller.in_modeller = true;
+        assert_eq!(app.modeller.model.iter().filter(|e| matches!(e.shape, Shape::Linear(_))).count(), 1, "{when}");
+        holds(&app, when);
+    }
+}

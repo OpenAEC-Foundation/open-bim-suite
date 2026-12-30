@@ -1374,7 +1374,11 @@ impl Model {
             // so far, so no id changes when another model is added and the new ids stay compact
             let remap: FastHashMap<u64, u64> = sources.into_iter().map(|id| {
                 let mapped = if m == 0 { id } else {
-                    model.project.source_ids.get(&id).copied()
+                    // (an element that came back from the project's own file goes by the number
+                    // that file's views and joins name it by, one just taken over by its own there)
+                    let path = model.project.authored_paths.get(&id);
+                    let own = path.filter(|path| models[0].project.authored_paths.get(&id) == Some(*path)).map(|_| id);
+                    own.filter(|_| m == 1).or_else(|| model.project.source_ids.get(&id).copied())
                         .filter(|k| m == 1 && !keys.contains_key(k) && *k <= crate::structural::MAX_SAFE_ID)
                         .unwrap_or(next_id)
                 };

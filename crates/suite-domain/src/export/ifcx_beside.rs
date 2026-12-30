@@ -88,8 +88,10 @@ pub(super) fn nodes(model: &Model, document: &Document, file_name: &str, path: &
         }
     };
     keep(INFORMATION, some(information(model)));
-    // (the phases of what the Modeller made are the document's, and its elements say theirs)
-    let mut phased: Vec<(u64, (u16, Option<u16>))> = project.phasing.elements.iter().filter(|(id, _)| !made_here(model, **id)).map(|(id, said)| (*id, *said)).collect();
+    // (the phases of what the Modeller made are the document's, and its elements say theirs; what
+    // it took over of a file has them from there, as the views of that file ask them)
+    let of_file = !project.phasing.views.is_empty();
+    let mut phased: Vec<(u64, (u16, Option<u16>))> = project.phasing.elements.iter().filter(|(id, _)| of_file || !made_here(model, **id)).map(|(id, said)| (*id, *said)).collect();
     phased.sort_unstable();
     let phasing = !(phased.is_empty() && project.phasing.views.is_empty());
     let phases = project.phases.strip_suffix(document.phases()).filter(|own| !(phasing && own.is_empty())).unwrap_or(&project.phases);
