@@ -544,7 +544,7 @@ fn a_view_of_the_file_leaves_out_a_beam_that_was_taken_over_once_the_project_is_
     file.props.get_mut(&21).unwrap().insert_str(1, r#""SourceDocument":"frame","SourceElementId":"21","#);
     file.project.phases = vec!["Existing".into(), "New".into()];
     file.project.phasing.elements = [(21, (1, None)), (22, (0, None))].into();
-    file.project.phasing.views = [(view.clone(), ViewPhase { phase: 0, show: [0, 0, 1, 0, 0, 0, 0] })].into();
+    file.project.phasing.views = [(view.clone(), ViewPhase { phase: 0, show: [1; 7] })].into();
     file.project.joins = [(21, 22)].into_iter().collect();
     file.project.switched_off = [(view.clone(), [21, 23].into_iter().collect())].into();
     let mut app = App::default();
@@ -568,6 +568,9 @@ fn a_view_of_the_file_leaves_out_a_beam_that_was_taken_over_once_the_project_is_
         assert_eq!(scene.project.phasing.look(&view, id), Look::Hidden, "{when}: by its phase");
         assert!(scene.project.switched_off[&view].contains(&id), "{when}: switched off");
         assert!(scene.project.joins.iter().any(|(a, b)| *a == id || *b == id), "{when}: joined");
+        // and of no other element: the numbers of the file's own are not those of the project
+        let hidden: Vec<u64> = scene.props.keys().copied().filter(|other| scene.project.phasing.look(&view, *other) == Look::Hidden).collect();
+        assert_eq!(hidden, [id], "{when}: only the beam");
     };
     holds(&app, "taken over");
     for when in ["opened again", "opened a second time"] {
@@ -580,4 +583,41 @@ fn a_view_of_the_file_leaves_out_a_beam_that_was_taken_over_once_the_project_is_
         assert_eq!(app.modeller.model.iter().filter(|e| matches!(e.shape, Shape::Linear(_))).count(), 1, "{when}");
         holds(&app, when);
     }
+}
+
+#[test]
+fn a_window_placed_in_a_wall_of_the_file_takes_that_wall_over_and_is_one_step() {
+    let mut app = opened();
+    let before = app.model.as_ref().unwrap().triangle_count();
+    let at = |app: &App, x: f64, y: f64| app.on_screen(DVec3::new(x, y, 3.0), 1000.0, 800.0).unwrap();
+    app.set_model_tool(Some((ModelTool::Window, "Window")));
+    let click = |app: &mut App, (x, y): (f32, f32)| { let _ = app.update(Message::Navigate(crate::viewport::Navigate::Pick { x, y, width: 1000.0, height: 800.0, add: false })); };
+    let p = at(&app, 4.0, 0.15);
+    click(&mut app, p);
+    assert_eq!(app.modeller.refusal, None);
+    let made: Vec<Element> = app.modeller.model.iter().cloned().collect();
+    let window = made.iter().find_map(|e| match &e.shape { Shape::Point(p) => Some(p.clone()), _ => None }).expect("the window");
+    assert!(made.iter().any(|e| matches!(e.shape, Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. }))), "its wall is the project's now");
+    assert_eq!(made.len(), 2);
+    assert!(window.rotation.sin().abs() < 1e-9, "it runs along the wall: {}", window.rotation);
+    assert_eq!(app.modeller.taken.len(), 1);
+    app.undo_step();
+    assert!(app.modeller.model.is_empty() && app.modeller.taken.is_empty(), "one step takes both back");
+    assert_eq!(app.model.as_ref().unwrap().triangle_count(), before);
+    // a wall that is only a mesh stays as it is, and the program says so
+    app.set_model_tool(None);
+    app.set_model_tool(Some((ModelTool::Window, "Window")));
+    let p = at(&app, 0.15, 2.5);
+    click(&mut app, p);
+    assert_eq!(app.modeller.refusal, Some(bim_core::Refusal::OfFile));
+    assert!(app.modeller.model.is_empty());
+    // beside the walls it still goes where it is clicked
+    let p = at(&app, 9.0, 9.0);
+    click(&mut app, p);
+    assert_eq!(app.modeller.model.iter().count(), 1);
+    // and with it the file is a project of its name; taken back, it is the file again
+    assert_eq!(app.modeller.project_file, Some(PathBuf::from("C:/work/house.ifcx")));
+    assert_eq!(app.model.as_ref().unwrap().file_name(), "house.ifcx");
+    app.undo_step();
+    assert_eq!(app.modeller.project_file, None);
 }

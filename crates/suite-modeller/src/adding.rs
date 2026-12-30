@@ -467,6 +467,17 @@ pub impl App {
         element.name = self.modeller.model.free_name(name, number);
         let mut steps = crate::frame_log::steps("an element more");
         let id = self.modeller.model.add(element)?;
+        // the first element beside one opened file: together they are a project, named after it, as
+        // when a wall of that file is taken over
+        if self.modeller.project_file.is_none() {
+            let mut files = self.models.iter().map(|entry| &entry.model).filter(|m| Some(m.id) != self.modeller.shown);
+            let file = match (files.next(), files.next()) {
+                (Some(one), None) => Some(one.path.clone()),
+                (None, _) if self.modeller.shown.is_none() => self.model.as_ref().map(|m| m.path.clone()),
+                _ => None,
+            };
+            self.modeller.project_file = file.filter(|path| path.file_stem().is_some()).map(|path| path.with_extension("ifcx"));
+        }
         steps.done("add");
         self.joins_follow(&[id]);
         steps.done("joins");
