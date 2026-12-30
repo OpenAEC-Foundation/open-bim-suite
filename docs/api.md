@@ -94,6 +94,7 @@ to be able to write there.
 | `check.run`, `clash.manage`, `takeoff.make` | The checks, the clash tests and the quantities of the open model. |
 | `model.add`, `model.change`, `model.list` and the other `model.*` | Making and changing a model. |
 | `model.rooms` | The rooms with what closes each in, as a calculation of the heat loss asks it: per wall what is behind it, its area, that of its openings and the thermal resistance of its layers; the ceiling and the floor the same, with how steep each part lies. |
+| `energy.model` | The energy model of the rooms: per room what goes through its surfaces a degree of difference (W/K), by what is behind them, whether it is `complete` and what is `missing`. With `path` it is saved as IFCX for Open Heatloss Studio. |
 | `drawing.manage`, `sheet.export` | Views on sheets, and the sheets as PDF, DXF or DWG. |
 | `document.preview` | A picture of the project: the drawing or sheet that is open, else the model; this one needs a graphics adapter. |
 

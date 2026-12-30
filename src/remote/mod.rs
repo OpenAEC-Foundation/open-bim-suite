@@ -513,7 +513,7 @@ pub impl App {
     /// Runs a remote command. Most answer at once; `open_file` answers when the model is in and
     /// `screenshot` when the window is captured.
     fn remote(&mut self, call: RemoteCall) -> Task<Message> {
-        if !self.annotates && (matches!(call.cmd.as_str(), "save_file" | "new_project" | "place_service_points" | "place_service_runs" | "pressure_report" | "model_run" | "place_model_point" | "drag_handle" | "tool_type" | "click_drawing" | "element_drawings" | "modeller_options") || call.cmd.starts_with("collab_")) {
+        if !self.annotates && (matches!(call.cmd.as_str(), "save_file" | "new_project" | "place_service_points" | "place_service_runs" | "pressure_report" | "energy_model" | "model_run" | "place_model_point" | "drag_handle" | "tool_type" | "click_drawing" | "element_drawings" | "modeller_options") || call.cmd.starts_with("collab_")) {
             call.answer(Err("The Viewer is read-only.".into()));
             return Task::none();
         }
@@ -718,6 +718,7 @@ pub impl App {
             "place_service_points" => self.place_service_points(a),
             "place_service_runs" => self.place_service_runs(a),
             "pressure_report" => self.pressure_command(a),
+            "energy_model" => self.energy_command(a),
             "new_project" => {
                 if self.unsaved() && !flag(a, "discard").unwrap_or(false) {
                     return Err("The open project has changes that are not saved: save it (file.save), or pass discard: true if the user says they may go".into());

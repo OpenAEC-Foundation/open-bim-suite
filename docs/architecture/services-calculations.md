@@ -12,7 +12,7 @@ without saying so.
 | Height, volume | from its floor up to the lowest ceiling, floor or roof over its middle; 2.6 m where nothing lies over it | there; one height for the whole room |
 | Name, zone, number of people | said of the room | there |
 | Use | said of the room, by the key of a regulation | there for the Netherlands |
-| Temperature asked for | — | to add, by use |
+| Temperature asked for, heated or not | said of the room | there |
 
 ## Ventilation
 
@@ -52,18 +52,43 @@ than one piece from a length, and splitting a run on the drawing where two lengt
 
 ## Heat loss of a room
 
-| Data | Where it is | State |
-|---|---|---|
-| Layers of walls, floors and roofs with their conductivity | build-up and material of the library | there where the library has the conductivity |
-| Which surfaces close a room in, and what is behind each | worked out from the walls | the areas of its walls and openings, its ceiling and its floor are there, to the outside and to other rooms; the command `model.rooms` gives each wall, floor and roof with its element, what is behind it and how steep it lies. The ground is told apart from the outside air once the project says how high it lies (*Levels*): of the walls what is under it, and a floor no more than 0.5 m over it |
-| Windows and doors in those surfaces, with their U-value | openings of the walls; U-value | area there, U-value to add to the type |
-| Linear losses at the edges | the joins of the elements | to add to the type of the join |
-| Temperature outside, of the ground, of rooms not heated | — | to add to the project's location |
-| Air through gaps and by ventilation | room | the ventilation is there, the airtightness is to add to the project |
+The suite does not work out the heat loss. It hands over an energy model of the rooms, and Open Heatloss
+Studio does the sum. The model is an IFCX file (*File > Export the energy model*, or the command
+`energy.model`), which that program opens as a project (`crates/suite-modeller/src/energy.rs`).
 
-The model can hand over all of this whichever program does the sum. **To decide**: whether the heat
-loss is calculated in this suite or by another OpenAEC program that gets these surfaces. The surfaces
-per room are needed either way and come first.
+What is in it, per room: its net area, height and volume, whether it is heated, the temperature asked for,
+the air it needs, and every surface that closes it in, once:
+
+| Data | Where it is from |
+|---|---|
+| What is behind it | The outside air, the ground, another room, or a room that is not heated. The ground counts once the project says how high it lies (*Levels*). |
+| Area | Measured inside the room, along its slope, without the openings in it. A door or a window is a surface of its own. |
+| The way it looks and how steep it is | Its normal, turned to true north |
+| Transmittance (U) | `ThermalTransmittance` in a property set of its type. Otherwise 1 / (Rsi + R + Rse): R is its layers together, with the surface resistances of ISO 6946. |
+| Solar transmittance (g) of a window | `SolarHeatGainTransmittance` in a property set of its type |
+
+Choices made:
+
+- **Between two rooms** both surfaces count as level (0.13 m²K/W each). A floor then has one U-value,
+  the same from above and from below.
+- **A cavity** counts as an air layer that is not ventilated (ISO 6946, table 8), unless its material says
+  how it conducts. The file says so.
+- **A frame** is worked out by the combined method of ISO 6946: the mean of an upper and a lower limit. How
+  much of it is timber is counted from the studs, plates and headers the system is made of. Where the two
+  limits lie more than a factor 1.5 apart, or steel leads through the insulation, that method does not
+  hold: the U-value has to be said on the type, as for a curtain wall.
+- **Behind cladding on battens and under tiles** the air moves: what lies outside that does not count.
+- **Against the ground** the equivalent U-value of ISSO 51 and 53 goes along, from the area and the outer
+  girth of the ground floor and its depth. Heatloss Studio counts a floor without it for nothing.
+- **A model that lacks something says so.** What is missing is a list in the file and in the answer of the
+  command: a material without conductivity, a window without a U-value, a room without a temperature,
+  the ground, the north, sides of a room closed by nothing known. A surface without a U-value is written
+  with 0 and has that in its name. The name proposed for such a file has *not complete* in it.
+
+Not in it yet:
+
+- two floors laid on each other as elements of their own: the nearest counts;
+- losses along the edges of surfaces, and the airtightness of the building.
 
 ## Air handling unit
 
@@ -76,5 +101,5 @@ per room are needed either way and come first.
 1. Surfaces per room, with what is behind them.
 2. Use of a room and the table of ventilation needs.
 3. The limits of speed and friction with the type of a run, and the report of the pressure loss.
-4. Heat loss, once it is decided where.
+4. The energy model for Open Heatloss Studio. There.
 5. Selecting a terminal and an air handling unit, once types carry the figures of their makers.

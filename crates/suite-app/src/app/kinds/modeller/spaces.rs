@@ -32,12 +32,18 @@ pub struct Room {
     /// needs where the designer does not. Empty: not said.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub usage: String,
+    /// The temperature asked for in it (degrees Celsius).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temperature: Option<f64>,
+    /// It is not heated: what lies between it and a heated room loses heat.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unheated: bool,
 }
 
 impl Room {
     /// Whether nothing is said of it.
     pub fn is_silent(&self) -> bool {
-        self.name.is_empty() && self.needs.is_none() && self.zone.is_empty() && self.people.is_none() && self.usage.is_empty()
+        self.name.is_empty() && self.needs.is_none() && self.zone.is_empty() && self.people.is_none() && self.usage.is_empty() && self.temperature.is_none() && !self.unheated
     }
 }
 
@@ -46,6 +52,7 @@ impl Room {
 pub enum SpaceField {
     Zone,
     People,
+    Temperature,
 }
 
 /// The air a space needs (cubic metres an hour), where it is said.
@@ -91,14 +98,19 @@ pub struct Sides {
 }
 
 /// How much of a wall closes a space in, and what is behind it there.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct WallSide {
     pub wall: bim_core::ElementId,
     /// The space behind it, by its place in the list; none where there is none (outside).
     pub beyond: Option<usize>,
     pub sides: Sides,
-    /// How much of that, its openings with it, lies under the ground (square metres).
-    pub ground: f64,
+    /// How much of that lies under the ground.
+    pub ground: Sides,
+    /// Which way the wall looks out of the space, in plan (of length 1).
+    pub out: DVec2,
+    /// The openings one by one: the door, the window or the opening element that makes it (none:
+    /// an opening of the wall's own), and how much of it lies here (square metres).
+    pub filled: Vec<(Option<ElementId>, f64)>,
 }
 
 /// What of a space lies against the ground, where the project says how high that is.

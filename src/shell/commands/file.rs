@@ -69,6 +69,11 @@ impl Studio {
                 .enabled(self.product() == Product::Modeller && !self.app.modeller.model.is_empty())
                 .detail(l.text("Schrijft de assen van de balken, kolommen en schuine staven met hun knopen, scharnieren en opleggingen als sam-json; er zitten geen belastingen in", "Writes the axes of the beams, columns and sloping members with their nodes, hinges and supports as sam-json; there are no loads in it"))
                 .dialog(),
+            Command::new("file.export-energy", l.text("Energiemodel exporteren…", "Export the energy model…"), go(Message::EnergyModel))
+                .icon(small("file.save-as"), large("file.save-as"))
+                .enabled(self.product() == Product::Modeller && !self.app.modeller.model.is_empty() && host_io::may_export())
+                .detail(l.text("Schrijft de ruimten met al hun vlakken, wat erachter ligt en hun U-waarde als IFCX, voor een warmteverliesberekening", "Writes the rooms with all their surfaces, what is behind them and their U-value as IFCX, for a calculation of the heat loss"))
+                .dialog(),
             Command::new("file.export-ifc4x3", l.text("Exporteren als IFC 4x3…", "Export IFC 4x3…"), go(Message::SaveIfcDialog(crate::export::IfcSchema::Ifc4x3)))
                 .icon(small("file.save-as"), large("file.save-as"))
                 .enabled(loaded && host_io::may_export())

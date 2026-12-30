@@ -24,7 +24,7 @@ fn every_defined_command_is_reachable() {
         let named = views.contains(&format!("\"{}\"", command.id));
         // by design not on a ribbon: the backstage's own rows, the product tabs made from a
         // list, and the door and window that the Frame button replaces
-        let elsewhere = ["file.save-project", "file.export-step", "file.export-analysis", "file.export-ifc4x3", "model.door", "model.window"].contains(&command.id) || command.id.starts_with("product.");
+        let elsewhere = ["file.save-project", "file.export-step", "file.export-analysis", "file.export-energy", "file.export-ifc4x3", "model.door", "model.window"].contains(&command.id) || command.id.starts_with("product.");
         if !on_ribbon.contains(command.id) && command.shortcut_label().is_none() && !named && !elsewhere {
             unreachable.push(command.id);
         }

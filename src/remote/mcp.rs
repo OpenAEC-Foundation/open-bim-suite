@@ -734,6 +734,12 @@ pub fn tools() -> Vec<Value> {
                 "points":{"type":"array","minItems":1,"maxItems":512,"items":{"type":"object","required":["at"],"properties":{
                     "at":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},"rotation":{"type":"number"},"name":{"type":"string"}
                 }}}}), &["points","size"], false),
+        tool("energy_model", "The Modeller: the energy model of the rooms. Returns per room what goes through its surfaces a degree of difference (W/K), by what is behind them (exterior, ground, adjacent_room, unheated_space), whether the model is complete, and what it does not say (a material without conductivity, a window without a U-value, a room without a temperature). With path it is saved as IFCX as well, which Open Heatloss Studio opens. A surface without a U-value counts as 0: do not use the figures while complete is false.",
+            json!({
+                "path": { "type": "string", "description": "The .ifcx to write (absolute); left out: the figures alone" },
+                "overwrite": { "type": "boolean", "description": "Write over a file that is there" },
+                "language": { "type": "string", "description": "The language of what is missing: nl, en, …" }
+            }), &[], false),
         tool("pressure_report", "The Modeller: the pressure lost in the ducts and the pipes. Returns per network its terminals and the way that loses most: to which terminal, its length in metres, its loss in Pa and how many places on it say no figure (the loss is then at least that much). With path it is saved as a PDF in the style of the office as well, as the Pressure loss report button does.",
             json!({
                 "path": { "type": "string", "description": "The PDF to write (absolute); left out: the figures alone" },

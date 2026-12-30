@@ -911,6 +911,10 @@ pub enum Message {
     SpaceSaidDone,
     /// What the space selected is for, by its key; empty: not said.
     SpaceUsage(&'static str),
+    /// The space selected is heated, or is not.
+    SpaceHeated(bool),
+    /// Saves the energy model of the rooms where the dialog says.
+    EnergyModel,
     /// Something the type selector at the top of the right pane sends.
     TypeSelect(crate::app::kinds::modeller::type_select::TypeSelectMessage),
     /// Something the placement strip over the view sends.

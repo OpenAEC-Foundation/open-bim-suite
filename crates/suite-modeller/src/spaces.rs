@@ -24,7 +24,7 @@ use iced::widget::canvas::{self, Frame};
 use iced::{alignment, mouse, Color, Point, Rectangle};
 
 pub(crate) mod air;
-mod around;
+pub(crate) mod around;
 mod kept;
 
 /// Points this close are one (metres).
@@ -62,6 +62,9 @@ pub struct Space {
     pub people: Option<f64>,
     /// What it is said to be for (empty: not said); that says what it needs where nothing is typed.
     pub usage: String,
+    /// The temperature asked for in it (degrees Celsius), and whether it is not heated at all.
+    pub temperature: Option<f64>,
+    pub unheated: bool,
 }
 
 use bim_nl::air::RoomUse;
@@ -221,6 +224,11 @@ pub fn space_layer(spaces: &[Space], sides: &[Around], levels: &[(String, String
         }
         if let Some(people) = s.people {
             put("Occupancy", people.to_string());
+        }
+        if s.unheated {
+            put("Heated", "no".into());
+        } else if let Some(temperature) = s.temperature {
+            put("Temperature", format!("{temperature} °C"));
         }
         for (key, value) in air::told_of_zone(spaces, &s.zone) {
             put(key, value);
@@ -602,7 +610,7 @@ pub impl App {
                 let said = self.modeller.rooms.iter().find(|r| r.level == *level && inside(outline, DVec2::from_array(r.at)));
                 let given = said.map(|r| r.name.clone()).filter(|name| !name.is_empty());
                 let name = given.unwrap_or_else(|| format!("{} {}", if self.modeller.space_word.is_empty() { "Space" } else { self.modeller.space_word }, k + 1));
-                out.push(Space { name, level: level.clone(), outline: outline.clone(), area, z: *z, height: free.unwrap_or(SPACE_HEIGHT), air: None, needs: said.map_or_else(AirNeeded::default, |r| r.needs).or(asked(said, area)), zone: said.map_or_else(String::new, |r| r.zone.clone()), people: said.and_then(|r| r.people), usage: said.map_or_else(String::new, |r| r.usage.clone()) });
+                out.push(Space { name, level: level.clone(), outline: outline.clone(), area, z: *z, height: free.unwrap_or(SPACE_HEIGHT), air: None, needs: said.map_or_else(AirNeeded::default, |r| r.needs).or(asked(said, area)), zone: said.map_or_else(String::new, |r| r.zone.clone()), people: said.and_then(|r| r.people), usage: said.map_or_else(String::new, |r| r.usage.clone()), temperature: said.and_then(|r| r.temperature), unheated: said.is_some_and(|r| r.unheated) });
             }
         }
         air::say(&self.modeller.model, &mut out);
@@ -646,7 +654,7 @@ pub impl App {
                 let walls: Vec<serde_json::Value> = around
                     .walls
                     .iter()
-                    .map(|w| serde_json::json!({ "element": w.wall.0, "beyond": w.beyond.map(id), "wall": round(w.sides.wall), "openings": round(w.sides.openings), "ground": ground.map(|_| round(w.ground)), "resistance": resistance(w.wall) }))
+                    .map(|w| serde_json::json!({ "element": w.wall.0, "beyond": w.beyond.map(id), "wall": round(w.sides.wall), "openings": round(w.sides.openings), "ground": ground.map(|_| round(w.ground.wall + w.ground.openings)), "resistance": resistance(w.wall) }))
                     .collect();
                 let lids = |over: bool| -> Vec<serde_json::Value> {
                     let grounded = |lid: &around::Lid| around::on_ground(s, ground).map(|on| if on && !over && lid.beyond.is_none() { round(lid.area) } else { 0.0 });
@@ -740,7 +748,7 @@ pub impl App {
         self.modeller.air_typing = Some((k, way, typed));
     }
 
-    /// The zone or the number of people typed for the space selected: in use at once; nothing
+    /// The zone, the number of people or the temperature typed for the space selected: in use at once; nothing
     /// typed: it is not said.
     fn type_space_said(&mut self, field: SpaceField, typed: String) {
         let Some(k) = self.selected_space() else { return };
@@ -750,7 +758,7 @@ pub impl App {
         }
         let before = self.spaces();
         let Some(space) = before.get(k) else { return };
-        let (mut zone, mut people) = (space.zone.clone(), space.people);
+        let (mut zone, mut people, mut temperature) = (space.zone.clone(), space.people, space.temperature);
         match field {
             SpaceField::Zone => zone = typed.trim().to_string(),
             SpaceField::People => {
@@ -759,9 +767,15 @@ pub impl App {
                     people = number;
                 }
             }
+            SpaceField::Temperature => {
+                let number = crate::element_props::number(&typed);
+                if number.is_some() || typed.trim().is_empty() {
+                    temperature = number;
+                }
+            }
         }
-        if (&zone, people) != (&space.zone, space.people) {
-            self.say_of_space(space, |room| (room.zone, room.people) = (zone, people));
+        if (&zone, people, temperature) != (&space.zone, space.people, space.temperature) {
+            self.say_of_space(space, |room| (room.zone, room.people, room.temperature) = (zone, people, temperature));
             self.show_modelled();
             // the model shown was made again: the space is selected in it as it was
             self.select_space(k);
@@ -780,6 +794,16 @@ pub impl App {
         self.select_space(k);
     }
 
+    /// Says whether the space selected is heated.
+    fn heat_space(&mut self, heated: bool) {
+        let Some(k) = self.selected_space() else { return };
+        self.end_typing();
+        let Some(space) = self.spaces().into_iter().nth(k).filter(|s| s.unheated == heated) else { return };
+        self.say_of_space(&space, |room| room.unheated = !heated);
+        self.show_modelled();
+        self.select_space(k);
+    }
+
     /// The Definition section for the one space selected: its name, its zone, the people it is for
     /// and the air it needs, typed in.
     fn space_properties(&self, p: crate::theme::Palette, l: openaec_ui::Language) -> Option<iced::Element<'static, crate::app::Message>> {
@@ -792,7 +816,7 @@ pub impl App {
         };
         use crate::app::Message;
         let mut rows = iced::widget::Column::new().spacing(4).push(openaec_ui::design::widgets::text_row(p.look, l.text("Naam", "Name"), "", &shown, Message::SpaceName, Some(Message::SpaceNameDone)));
-        let fields = [(SpaceField::Zone, l.text("Zone", "Zone"), space.zone), (SpaceField::People, l.text("Personen", "People"), space.people.map_or(String::new(), |v| v.to_string()))];
+        let fields = [(SpaceField::Zone, l.text("Zone", "Zone"), space.zone), (SpaceField::People, l.text("Personen", "People"), space.people.map_or(String::new(), |v| v.to_string())), (SpaceField::Temperature, l.text("Temperatuur (°C)", "Temperature (°C)"), space.temperature.map_or(String::new(), |v| v.to_string()))];
         for (field, label, said) in fields {
             let shown = match &self.modeller.zone_typing {
                 Some((of, typing, typed)) if (*of, *typing) == (k, field) => typed.clone(),
@@ -800,6 +824,7 @@ pub impl App {
             };
             rows = rows.push(openaec_ui::design::widgets::text_row(p.look, label, "", &shown, move |typed| Message::SpaceSaid(field, typed), Some(Message::SpaceSaidDone)));
         }
+        rows = rows.push(openaec_ui::design::widgets::checkbox(p.look, l.text("Verwarmd", "Heated"), !space.unheated, Some(Message::SpaceHeated)));
         // what it is for, with the extension for the Netherlands
         if self.modeller.netherlands || !space.usage.is_empty() {
             let title = l.text("Gebruik (Bbl)", "Use (Bbl)");

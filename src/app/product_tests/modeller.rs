@@ -39,6 +39,7 @@ pub mod grids_more2;
 pub mod services_more2;
 pub mod services_moved;
 pub mod services_pressure;
+pub mod energy;
 pub mod services_rooms;
 pub mod snaps_more2;
 pub mod tops_more2;

@@ -24,7 +24,7 @@ const STOREY: f64 = 1.0;
 const RAISED: f64 = 0.5;
 
 /// Whether the floor of `space` lies on the ground at `ground`, where no space is under it.
-pub(super) fn on_ground(space: &Space, ground: Option<f64>) -> Option<bool> {
+pub(crate) fn on_ground(space: &Space, ground: Option<f64>) -> Option<bool> {
     ground.map(|ground| space.z <= ground + RAISED)
 }
 
@@ -40,7 +40,7 @@ struct Standing {
     level: Option<String>,
     /// The wall in plan, over its whole thickness and what is just past it.
     extent: Extent,
-    openings: Vec<[f64; 4]>,
+    openings: Vec<([f64; 4], Option<bim_core::ElementId>)>,
 }
 
 fn standing(model: &Model) -> Vec<Standing> {
@@ -57,7 +57,11 @@ fn standing(model: &Model) -> Vec<Standing> {
             _ => return None,
         };
         let (wall, foot) = bound(&model.grid, e)?;
-        let openings = model.openings_of(e.id).into_iter().map(|o| [o.along, o.along + o.width, foot + o.sill, foot + o.sill + o.height]).collect();
+        let hosted = model.hosted_openings(e);
+        let openings = model.openings_of(e.id).into_iter().map(|o| {
+            let by = hosted.iter().find(|(_, h)| [h.along - o.along, h.sill - o.sill, h.width - o.width, h.height - o.height].iter().all(|d| d.abs() < ON)).map(|(id, _)| *id);
+            ([o.along, o.along + o.width, foot + o.sill, foot + o.sill + o.height], by)
+        }).collect();
         let (lo, hi) = extent(&[wall.a, wall.b]);
         let past = wall.reach + 2.0 * PAST;
         Some(Standing { id: e.id, wall, foot, top: foot + height, level: e.level.clone(), extent: (lo - past, hi + past), openings })
@@ -107,7 +111,7 @@ fn against(space: &Space, reach: Extent, spaces: &[Space], boxes: &[Extent], wal
 
 /// A part of the ceiling or the floor of a space: what lies there, and what is behind that.
 #[derive(Debug, Clone, PartialEq)]
-pub(super) struct Lid {
+pub(crate) struct Lid {
     /// The floor, the roof or the system; none where nothing is modelled.
     pub element: Option<bim_core::ElementId>,
     /// The space behind it, by its place in the list; none where there is none.
@@ -116,12 +120,14 @@ pub(super) struct Lid {
     pub area: f64,
     /// How steep it lies (radians).
     pub slope: f64,
+    /// Which way it falls, in plan (of length 1); nothing where it lies flat.
+    pub falls: DVec2,
 }
 
 /// What lies over space `k` (else under it), part by part. Looked at in points a quarter of a
 /// metre apart, as its walls are; a ceiling hung in it is passed over, the floor or the roof over
 /// that is meant.
-pub(super) fn lids(model: &Model, spaces: &[Space], k: usize, over: bool) -> Vec<Lid> {
+pub(crate) fn lids(model: &Model, spaces: &[Space], k: usize, over: bool) -> Vec<Lid> {
     // (the floor of a room may lie a little over the foot of its walls)
     const SUNK: f64 = 0.3;
     let space = &spaces[k];
@@ -137,7 +143,7 @@ pub(super) fn lids(model: &Model, spaces: &[Space], k: usize, over: bool) -> Vec
     let (lo, hi) = reach;
     let count = ((hi - lo) / EVERY).ceil().max(DVec2::ONE);
     let step = (hi - lo) / count;
-    let mut parts: Vec<(Option<bim_core::ElementId>, Option<usize>, f64, usize)> = Vec::new();
+    let mut parts: Vec<(Option<bim_core::ElementId>, Option<usize>, f64, usize, DVec2)> = Vec::new();
     for i in 0..count.x as usize {
         for j in 0..count.y as usize {
             let at = lo + step * DVec2::new(i as f64 + 0.5, j as f64 + 0.5);
@@ -147,15 +153,19 @@ pub(super) fn lids(model: &Model, spaces: &[Space], k: usize, over: bool) -> Vec
             let faces = model.lying_at(at.extend(space.z), over).into_iter().filter(|(id, z, _)| !hung(*id) && if over { *z > space.z + 1.0 } else { *z <= space.z + SUNK });
             let face = if over { faces.min_by(|a, b| a.1.total_cmp(&b.1)) } else { faces.max_by(|a, b| a.1.total_cmp(&b.1)) };
             let behind = near.iter().filter(|(_, s)| storey.is_some_and(|floor| (s.z - floor).abs() < STOREY)).find(|(_, s)| inside(&s.outline, at)).map(|(k, _)| *k);
-            let (id, slope) = face.map_or((None, 0.0), |(id, _, normal)| (Some(id), (normal.z / normal.length()).clamp(0.0, 1.0).acos()));
-            match parts.iter_mut().find(|p| p.0 == id && p.1 == behind) {
+            let (id, slope, falls) = face.map_or((None, 0.0, DVec2::ZERO), |(id, _, normal)| {
+                let slope = (normal.z.abs() / normal.length()).clamp(0.0, 1.0).acos();
+                (Some(id), slope, if slope > 1e-3 { (normal.truncate() * normal.z.signum()).normalize_or_zero() } else { DVec2::ZERO })
+            });
+            // (the two sides of one roof are two parts)
+            match parts.iter_mut().find(|p| p.0 == id && p.1 == behind && (p.2 - slope).abs() < 0.01 && p.4.distance(falls) < 0.05) {
                 Some(part) => part.3 += 1,
-                None => parts.push((id, behind, slope, 1)),
+                None => parts.push((id, behind, slope, 1, falls)),
             }
         }
     }
     let all: usize = parts.iter().map(|p| p.3).sum();
-    parts.into_iter().map(|(element, beyond, slope, points)| Lid { element, beyond, area: space.area * points as f64 / all as f64 / slope.cos(), slope }).collect()
+    parts.into_iter().map(|(element, beyond, slope, points, falls)| Lid { element, beyond, area: space.area * points as f64 / all as f64 / slope.cos(), slope, falls }).collect()
 }
 
 /// What closes each of `spaces` in at its sides, over its height, and over and under it, the
@@ -198,7 +208,7 @@ pub(super) fn around(model: &Model, spaces: &[Space], ground: Option<f64>) -> Ve
                 let long = (to - from) / pieces as f64;
                 for i in 0..pieces {
                     let (a, b) = (from + long * i as f64, from + long * (i + 1) as f64);
-                    let opened = |heights: (f64, f64)| -> f64 { w.openings.iter().map(|o| shared((a, b), (o[0], o[1])) * shared(heights, (o[2], o[3]))).sum() };
+                    let opened = |heights: (f64, f64)| -> f64 { w.openings.iter().map(|(o, _)| shared((a, b), (o[0], o[1])) * shared(heights, (o[2], o[3]))).sum() };
                     let sides = |heights: (f64, f64)| {
                         let open = opened(heights);
                         Sides { wall: (long * shared(heights, (w.foot, w.top)) - open).max(0.0), openings: open }
@@ -206,7 +216,7 @@ pub(super) fn around(model: &Model, spaces: &[Space], ground: Option<f64>) -> Ve
                     let whole = sides(heights);
                     let behind = beyond.iter().find(|(_, s)| inside(&s.outline, past((a + b) / 2.0))).map(|(k, _)| *k);
                     let mine = found.walls.iter().position(|f| f.wall == w.id && f.beyond == behind).unwrap_or_else(|| {
-                        found.walls.push(WallSide { wall: w.id, beyond: behind, sides: Sides::default(), ground: 0.0 });
+                        found.walls.push(WallSide { wall: w.id, beyond: behind, sides: Sides::default(), ground: Sides::default(), out, filled: Vec::new() });
                         found.walls.len() - 1
                     });
                     let under = sunk.filter(|_| behind.is_none()).map(sides).unwrap_or_default();
@@ -215,7 +225,17 @@ pub(super) fn around(model: &Model, spaces: &[Space], ground: Option<f64>) -> Ve
                         side.wall += sign * more.wall;
                     };
                     add(&mut found.walls[mine].sides, whole, 1.0);
-                    found.walls[mine].ground += under.wall + under.openings;
+                    add(&mut found.walls[mine].ground, under, 1.0);
+                    for (o, by) in &w.openings {
+                        let here = shared((a, b), (o[0], o[1])) * shared(heights, (o[2], o[3]));
+                        if here > 0.0 {
+                            let filled = &mut found.walls[mine].filled;
+                            match filled.iter_mut().find(|(one, _)| one == by) {
+                                Some(one) => one.1 += here,
+                                None => filled.push((*by, here)),
+                            }
+                        }
+                    }
                     add(if behind.is_some() { &mut found.inner } else { &mut found.outer }, whole, 1.0);
                     add(&mut found.outer, under, -1.0);
                     if let Some(grounded) = &mut found.ground {

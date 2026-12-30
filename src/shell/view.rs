@@ -824,6 +824,7 @@ impl Studio {
         if self.product() == Product::Modeller {
             nav = nav.push(t::file_nav_row(look, small("file.save-as"), l.text("Exporteren als STEP", "Export STEP"), false, (exported && !self.app.modeller.model.is_empty()).then_some(Msg::App(Message::ExportStep))));
             nav = nav.push(t::file_nav_row(look, small("file.save-as"), l.text("Rekenmodel exporteren", "Export the analysis model"), false, (exported && !self.app.modeller.model.is_empty()).then_some(Msg::App(Message::ExportAnalysis))));
+            nav = nav.push(t::file_nav_row(look, small("file.save-as"), l.text("Energiemodel exporteren", "Export the energy model"), false, (exported && !self.app.modeller.model.is_empty()).then_some(Msg::App(Message::EnergyModel))));
         }
         nav = nav.push(t::file_nav_row(look, small("ui.settings"), l.text("Instellingen", "Settings"), false, Some(Msg::Dialog(Some(Dialog::Settings)))));
         #[cfg(target_arch = "wasm32")]
