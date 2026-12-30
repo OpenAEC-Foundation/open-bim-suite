@@ -1439,13 +1439,15 @@ impl Studio {
                         selection: iced::Color { a: 0.35, ..c.accent },
                     });
                 let interface = self.prefs.scale();
-                let count = form.sent(interface).chars().count();
+                let count = form.wording().chars().count();
+                // the line on the computer takes its part of what the service takes
+                let most = FEEDBACK_LONGEST - (form.sent(interface).chars().count() - count);
                 let mut body = column![
                     w::property_row(look, l.text("E-mail", "E-mail"), w::text_field(look, "naam@voorbeeld.nl", &form.email, Some(|e| Msg::Feedback(FeedbackMsg::Email(e))), D::Regular, wrong_email)),
                     w::property_row(look, l.text("Naam", "Name"), w::text_field(look, l.text("Je naam (hoeft niet)", "Your name (optional)"), &form.name, Some(|n| Msg::Feedback(FeedbackMsg::Name(n))), D::Regular, None)),
                     w::property_row(look, l.text("Soort", "Kind"), kinds.into()),
                     message,
-                    w::secondary(look, format!("{count} / {FEEDBACK_LONGEST}")),
+                    w::secondary(look, format!("{count} / {most}")),
                     w::property_row(look, l.text("Hoe bevalt het?", "How is it going?"), moods.into()),
                     w::secondary(look, l.text(
                         "Verzonden worden: wat je hier invult en de versie van het programma. Niets van je model.",

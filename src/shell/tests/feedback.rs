@@ -23,6 +23,10 @@ fn feedback_sends_the_line_on_the_computer_it_shows_unless_it_is_taken_off() {
     let shown = studio.feedback.system(studio.prefs.scale());
     assert!(iced_test::simulator(studio.view()).find(shown.as_str()).is_ok(), "the form shows what it sends: {shown}");
 
+    // it counts what is written, and what there is room for beside the line
+    let room = FEEDBACK_LONGEST - shown.chars().count() - 2;
+    assert!(iced_test::simulator(studio.view()).find(format!("33 / {room}").as_str()).is_ok());
+
     let _ = studio.update(Msg::Feedback(FeedbackMsg::System(false)));
     assert_eq!(studio.feedback.payload(1.25)["message"], "The click lands under the button.");
     // the next message keeps the choice

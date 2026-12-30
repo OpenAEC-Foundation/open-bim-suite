@@ -150,3 +150,22 @@ fn how_long_the_window_takes_the_clashes_of_a_run() {
     let (ms, clashes) = run(&mut app);
     println!("a run on elements modelled anew, with its list: {ms:.0} ms ({clashes} clashes)");
 }
+
+/// The same on a file: `O3V_CLASH_FILE` names it (skipped without it). The run is the one the
+/// window starts, with the tests a new project has.
+#[test]
+#[ignore = "reads a file"]
+fn how_long_the_clash_run_of_a_file_takes() {
+    use crate::app::ext::*;
+    let Some(file) = std::env::var_os("O3V_CLASH_FILE").map(PathBuf::from) else { return };
+    let start = Instant::now();
+    let model = crate::loaders::load(&file).unwrap();
+    println!("read in {:.1} s: {} layers, {} triangles", start.elapsed().as_secs_f64(), model.layers.len(), model.triangle_count());
+    let mut app = crate::app::App::default();
+    app.set_model(std::sync::Arc::new(model));
+    for what in ["the first run", "the same run again"] {
+        let start = Instant::now();
+        let said = app.collab_command("collab_clashes", &serde_json::json!({ "action": "run" })).unwrap();
+        println!("{what}: {:.1} s, {} clashes", start.elapsed().as_secs_f64(), said["clashes"]);
+    }
+}
