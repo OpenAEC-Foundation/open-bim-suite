@@ -156,7 +156,11 @@ pub fn place(folders: &Folders, path: &str, writes: bool) -> Result<String, Stri
         return found.map(|p| text(p.parent().map(Path::to_path_buf).unwrap_or(p)));
     }
     if writes {
-        let kind = given.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
+        let Some(kind) = given.extension().map(|e| e.to_string_lossy().into_owned()) else {
+            // a folder that is not there yet: it may be made where a file may
+            let beside = given.with_extension("openaec");
+            return folders.writing(&text(beside), "openaec", true).map(|p| text(p.with_extension("")));
+        };
         // (whether a file that is there is replaced is the command's own to say)
         folders.writing(&text(given), &kind, true).map(text)
     } else {
@@ -244,9 +248,14 @@ mod tests {
         assert_eq!(ask("open_file", json!({ "path": "a.ifc" })).unwrap()["path"], known(&read.join("a.ifc")));
         assert_eq!(ask("open_file", json!({ "paths": ["a.ifc", text(&write.join("b.ifcx"))] })).unwrap()["paths"][1], known(&write.join("b.ifcx")));
         assert_eq!(ask("save_file", json!({ "path": "c.ifcx" })).unwrap()["path"], known(&write.join("c.ifcx")));
+        // a folder to write in may still have to be made
+        assert_eq!(ask("export_sheets", json!({ "folder": "sheets" })).unwrap()["folder"], known(&write.join("sheets")));
+        assert_eq!(ask("export_sheets", json!({ "folder": text(&write.join("sheets")) })).unwrap()["folder"], known(&write.join("sheets")));
         for (command, args) in [
             ("save_file", json!({ "path": text(&read.join("a.ifcx")) })),
             ("screenshot", json!({ "save_to": "../x.png" })),
+            ("export_sheets", json!({ "folder": "../sheets" })),
+            ("export_sheets", json!({ "folder": text(&read.join("sheets")) })),
             ("preview", json!({ "save_to": "../x.png" })),
             ("open_file", json!({ "path": text(&root.join("c.ifc")) })),
             ("open_file", json!({ "paths": ["a.ifc", "../../c.ifc"] })),
