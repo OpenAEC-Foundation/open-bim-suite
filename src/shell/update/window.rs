@@ -47,6 +47,11 @@ impl Studio {
         };
         #[cfg(not(all(feature = "pointcloud", not(target_arch = "wasm32"))))]
         let read: Task<Msg> = Task::none();
+        // feedback says what window it is written in, asked anew: it may have moved to another display
+        let read = match self.main_window {
+            Some(id) if dialog == Some(Dialog::Feedback) => Task::batch([read, Screen::ask(id).map(|s| Msg::Feedback(FeedbackMsg::Screen(s)))]),
+            _ => read,
+        };
         if dialog.is_none() {
             self.shortcuts = Default::default();
         } else {

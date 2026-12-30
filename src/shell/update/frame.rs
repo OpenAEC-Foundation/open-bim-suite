@@ -34,6 +34,7 @@ impl Studio {
     }
 
     pub(super) fn on_feedback(&mut self, step: FeedbackMsg) -> Task<Msg> {
+        let interface = self.prefs.scale();
         let form = &mut self.feedback;
         match step {
             FeedbackMsg::Email(e) => form.email = e,
@@ -41,19 +42,21 @@ impl Studio {
             FeedbackMsg::Kind(k) => form.kind = k,
             FeedbackMsg::Message(action) => form.message.perform(action),
             FeedbackMsg::Mood(m) => form.mood = if form.mood == Some(m) { None } else { Some(m) },
+            FeedbackMsg::Screen(screen) => form.screen = Some(screen),
+            FeedbackMsg::System(along) => form.without_system = !along,
             // another one: who writes stays filled in
-            FeedbackMsg::Again => *form = Feedback { email: std::mem::take(&mut form.email), name: std::mem::take(&mut form.name), ..Feedback::default() },
+            FeedbackMsg::Again => *form = Feedback { email: std::mem::take(&mut form.email), name: std::mem::take(&mut form.name), screen: form.screen, without_system: form.without_system, ..Feedback::default() },
             FeedbackMsg::Done(result) => {
                 form.state = match result {
                     Ok(()) => FeedbackState::Sent,
                     Err(e) => FeedbackState::Failed(e),
                 }
             }
-            FeedbackMsg::Send if form.ready() => {
+            FeedbackMsg::Send if form.ready(interface) => {
                 form.state = FeedbackState::Sending;
                 #[cfg(not(target_arch = "wasm32"))]
                 {
-                    let payload = form.payload();
+                    let payload = form.payload(interface);
                     let (tx, rx) = iced::futures::channel::oneshot::channel();
                     std::thread::spawn(move || {
                         let _ = tx.send(send_feedback(payload));

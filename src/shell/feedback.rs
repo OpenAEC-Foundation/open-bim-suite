@@ -10,7 +10,28 @@ pub struct Feedback {
     pub(super) message: iced::widget::text_editor::Content,
     /// How the writer feels (an index into [`FEEDBACK_MOODS`]), if said.
     pub(super) mood: Option<usize>,
+    /// The window it is written in, asked when the form opens.
+    pub(super) screen: Option<Screen>,
+    /// The writer keeps the computer and the window to themselves.
+    pub(super) without_system: bool,
     pub(super) state: FeedbackState,
+}
+
+/// The window as the system has it: a click that lands beside its button hangs on these.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Screen {
+    /// The scale of the display, apart from the size of the interface.
+    pub(super) scale: f32,
+    /// The size of the window in the units of the interface.
+    pub(super) size: iced::Size,
+    pub(super) maximized: bool,
+}
+
+impl Screen {
+    pub(super) fn ask(id: iced::window::Id) -> Task<Screen> {
+        use iced::window;
+        window::scale_factor(id).then(move |scale| window::size(id).then(move |size| window::is_maximized(id).map(move |maximized| Screen { scale, size, maximized })))
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -30,6 +51,10 @@ pub enum FeedbackMsg {
     Kind(usize),
     Message(iced::widget::text_editor::Action),
     Mood(usize),
+    /// What the window is like, as the system answers.
+    Screen(Screen),
+    /// Send the computer and the window along, or not.
+    System(bool),
     Send,
     Done(Result<(), String>),
     Again,
@@ -59,19 +84,40 @@ impl Feedback {
         !e.contains(char::is_whitespace) && e.split_once('@').is_some_and(|(name, host)| !name.is_empty() && host.contains('.') && !host.starts_with('.') && !host.ends_with('.'))
     }
 
-    pub(super) fn ready(&self) -> bool {
-        let n = self.wording().chars().count();
-        self.email_ok() && (FEEDBACK_SHORTEST..=FEEDBACK_LONGEST).contains(&n) && self.state != FeedbackState::Sending
+    /// The computer and the window in one line, for whoever reads the message: in English, and
+    /// nothing in it says whose computer it is. `interface` is the size of the interface chosen.
+    pub(super) fn system(&self, interface: f64) -> String {
+        let mut parts = vec![format!("{} {}", std::env::consts::OS, std::env::consts::ARCH)];
+        // on Linux the kind of session decides how a window is placed and scaled
+        #[cfg(target_os = "linux")]
+        parts.extend(["XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP"].iter().filter_map(|name| std::env::var(name).ok()).filter(|v| !v.is_empty()));
+        if let Some(s) = self.screen {
+            parts.push(format!("display {:.0}%", s.scale * 100.0));
+            parts.push(format!("window {:.0} x {:.0}{}", s.size.width, s.size.height, if s.maximized { ", maximised" } else { "" }));
+        }
+        parts.push(format!("interface {:.0}%", interface * 100.0));
+        parts.join(" | ")
     }
 
-    /// What is sent: only what the writer filled in, and the version of the app.
+    /// The message as it is sent: with the line on the computer under it, if the writer leaves it on.
+    pub(super) fn sent(&self, interface: f64) -> String {
+        let wording = self.wording();
+        if self.without_system { wording } else { format!("{wording}\n\n{}", self.system(interface)) }
+    }
+
+    pub(super) fn ready(&self, interface: f64) -> bool {
+        self.email_ok() && self.wording().chars().count() >= FEEDBACK_SHORTEST && self.sent(interface).chars().count() <= FEEDBACK_LONGEST && self.state != FeedbackState::Sending
+    }
+
+    /// What is sent: only what the writer filled in, the version of the app and, unless the writer
+    /// takes it off, the line on the computer the form shows.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-    pub(super) fn payload(&self) -> serde_json::Value {
+    pub(super) fn payload(&self, interface: f64) -> serde_json::Value {
         let mut out = serde_json::json!({
             "app": FEEDBACK_APP,
             "email": self.email.trim(),
             "category": FEEDBACK_KINDS[self.kind.min(2)].0,
-            "message": self.wording(),
+            "message": self.sent(interface),
             "appVersion": env!("O3V_BUILD_VERSION"),
         });
         if !self.name.trim().is_empty() {

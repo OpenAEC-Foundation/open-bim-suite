@@ -1438,7 +1438,8 @@ impl Studio {
                         value: c.text,
                         selection: iced::Color { a: 0.35, ..c.accent },
                     });
-                let count = form.wording().chars().count();
+                let interface = self.prefs.scale();
+                let count = form.sent(interface).chars().count();
                 let mut body = column![
                     w::property_row(look, l.text("E-mail", "E-mail"), w::text_field(look, "naam@voorbeeld.nl", &form.email, Some(|e| Msg::Feedback(FeedbackMsg::Email(e))), D::Regular, wrong_email)),
                     w::property_row(look, l.text("Naam", "Name"), w::text_field(look, l.text("Je naam (hoeft niet)", "Your name (optional)"), &form.name, Some(|n| Msg::Feedback(FeedbackMsg::Name(n))), D::Regular, None)),
@@ -1450,6 +1451,8 @@ impl Studio {
                         "Verzonden worden: wat je hier invult en de versie van het programma. Niets van je model.",
                         "Sent are: what you fill in here and the version of the app. Nothing of your model.",
                     )),
+                    w::checkbox(look, l.text("Stuur deze regel over je computer en het venster mee:", "Send this line on your computer and the window along:"), !form.without_system, Some(|on| Msg::Feedback(FeedbackMsg::System(on)))),
+                    w::secondary(look, form.system(interface)),
                 ]
                 .spacing(10);
                 if let FeedbackState::Failed(why) = &form.state {
@@ -1464,7 +1467,7 @@ impl Studio {
                     None,
                     vec![
                         w::button(look, l.text("Annuleren", "Cancel"), K::Quiet, D::Regular, None, Some(Msg::Dialog(None))),
-                        w::button(look, if sending { l.text("Bezig met verzenden…", "Sending…") } else { l.text("Verzenden", "Send") }, K::Primary, D::Regular, None, form.ready().then(|| send(FeedbackMsg::Send))),
+                        w::button(look, if sending { l.text("Bezig met verzenden…", "Sending…") } else { l.text("Verzenden", "Send") }, K::Primary, D::Regular, None, form.ready(interface).then(|| send(FeedbackMsg::Send))),
                     ],
                     true,
                 )
