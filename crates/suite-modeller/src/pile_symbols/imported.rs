@@ -17,7 +17,8 @@ pub(crate) fn from_scene(model: &crate::model::Model) -> BTreeMap<String, Head> 
     let mut result = BTreeMap::new();
     let mut ambiguous = BTreeSet::new();
     for (&id, raw) in &model.props {
-        if !raw.contains("IfcPile") {
+        // (read whole only where a pile can be: a scene has many elements)
+        if !["Pile", "pile", "Paal", "paal", "PILE", "PAAL"].iter().any(|word| raw.contains(word)) {
             continue;
         }
         let props = model.element_props(id);
@@ -27,7 +28,9 @@ pub(crate) fn from_scene(model: &crate::model::Model) -> BTreeMap<String, Head> 
                 .find(|(k, _)| k == key)
                 .map(|(_, v)| v.as_str())
         };
-        if !props.iter().any(|(_, v)| v == "IfcPile") {
+        // (a file that knows no classes says it by the category and the name of the type)
+        let by_type = || crate::scene::members::SourceType::read(&props).is_some_and(|t| t.role == Some(bim_library::LinearRole::Pile));
+        if !props.iter().any(|(_, v)| v == "IfcPile") && !by_type() {
             continue;
         }
         let Some(source) = field("SourceElementId").or_else(|| field("Id")) else {
@@ -643,6 +646,28 @@ mod tests {
             assert_eq!(p.symbols[0], [[0.875, 1.875], [1.125, 1.875]]);
             assert!(DVec2::from(p.tags[0].at).distance(DVec2::new(1.19, 2.16)) < 1e-6);
         }
+    }
+
+    /// The piles of a file that knows no IFC classes are found by their category and type, and a
+    /// foundation of another kind is none.
+    #[test]
+    fn the_piles_of_a_file_without_classes_are_found() {
+        let props = |id: u64, family: &str| (id, serde_json::json!({ "category": "Structural foundations", "class": "FamilyInstance",
+            "family": family, "type": "Type 1", "SourceDocument": "doc", "SourceElementId": id.to_string() }).to_string());
+        let layer = crate::model::Layer {
+            name: "Structural foundations".into(),
+            positions: vec![1.0, 2.0, -3.0, 1.5, 2.0, -3.0, 1.5, 2.5, -1.0, 6.0, 2.0, -3.0, 6.5, 2.0, -3.0, 6.5, 2.5, -1.0],
+            normals: [0.0, 0.0, 1.0].repeat(6),
+            indices: (0..6).collect(),
+            elements: vec![(21, 0, 3), (22, 3, 3)],
+            props: vec![props(21, "NL_funderingspaal"), props(22, "NL_poer")],
+            ..Default::default()
+        };
+        let model = crate::model::Model::new("house.rvt".into(), "Revit", vec![layer]);
+        let heads = from_scene(&model);
+        assert_eq!(heads.keys().collect::<Vec<_>>(), ["doc:21"]);
+        let head = &heads["doc:21"];
+        assert!(head.id == 21 && head.centre.distance(DVec2::new(1.25, 2.25)) < 1e-6 && (head.radius - 0.25).abs() < 1e-6);
     }
 
     #[test]
