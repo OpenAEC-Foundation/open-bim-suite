@@ -343,6 +343,18 @@ pub(super) fn remove_graphics(plan: &mut PlanView, lines: BTreeSet<usize>, fills
         }
         pens = Some(Value::Array(remapped.into_values().collect()));
     }
+    // the lines grouped by hand are kept by their places as well
+    let groups = plan.presentation.get("line_groups").and_then(Value::as_array).map(|groups| {
+        let moved = |g: &Value| {
+            let first = usize::try_from(g.get(0)?.as_u64()?).ok()?;
+            let end = first.checked_add(usize::try_from(g.get(1)?.as_u64()?).ok()?)?;
+            let (from, to) = (*kept.get(first)?, *kept.get(end)?);
+            let mut group = g.clone();
+            (group[0], group[1]) = (json!(from), json!(to - from));
+            (to - from > 1).then_some(group)
+        };
+        Value::Array(groups.iter().filter_map(moved).collect())
+    });
     fn remove<T>(values: &mut Vec<T>, removed: &BTreeSet<usize>) {
         let mut index = 0;
         values.retain(|_| {
@@ -358,6 +370,9 @@ pub(super) fn remove_graphics(plan: &mut PlanView, lines: BTreeSet<usize>, fills
     plan.shapes = shapes;
     if let Some(pens) = pens {
         plan.presentation["pens"] = pens;
+    }
+    if let Some(groups) = groups {
+        plan.presentation["line_groups"] = groups;
     }
     Some(())
 }

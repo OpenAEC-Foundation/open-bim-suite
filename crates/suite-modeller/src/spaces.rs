@@ -948,7 +948,7 @@ pub impl App {
             .filter_map(|id| id.as_u64().map(bim_core::ElementId)).collect();
         let library = &self.library;
         let kept = &self.modeller.kept.shown;
-        let imported = self.model.as_deref().filter(|_| self.document.plans().iter().any(|p| p.kind.looks_up()))
+        let imported = self.model.as_deref().filter(|_| self.document.plans().iter().any(|p| p.kind.structural()))
             .map(super::pile_symbols::from_scene).unwrap_or_default();
         // the objects a floor plan draws by a 2D component, and between what heights each plan shows
         let pictured = super::plan_components::laid(model, library);
