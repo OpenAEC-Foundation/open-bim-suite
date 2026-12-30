@@ -78,7 +78,7 @@ pub fn clashes(first: &[Solid], second: &[Solid], within: bool, test: Test, canc
 /// before they are tested: elements of one model, say, in a test between models.
 pub fn clashes_but(first: &[Solid], second: &[Solid], within: bool, test: Test, skip: &(dyn Fn(usize, usize) -> bool + Sync), cancel: &AtomicBool) -> Vec<Clash> {
     let mut out = Vec::new();
-    clashes_in_batches(first, second, within, test, skip, &|_, _| None, cancel, &mut |found| {
+    clashes_in_batches(first, second, within, 0, test, skip, &|_, _| None, cancel, &mut |found, _| {
         out.extend(found);
         true
     });
@@ -209,11 +209,12 @@ const BATCH: usize = 64;
 
 /// As [`clashes_but`], handing the clashes over a batch of the first set at a time, in the order
 /// of that set; `take` answers whether to go on, so a run that keeps only so many clashes stops
-/// when it has them. The elements of a batch are tested on all the processor's cores at once:
+/// when it has them. `take` is told how many of the first set are tested by then, and a run that
+/// begins at that many (`from`) goes on where it stopped. The elements of a batch are tested on all the processor's cores at once:
 /// what is handed over and its order are the same as on one. A pair `known` answers for (by its
 /// places in the two sets) is not tested again.
 #[allow(clippy::too_many_arguments)]
-pub fn clashes_in_batches(first: &[Solid], second: &[Solid], within: bool, test: Test, skip: &(dyn Fn(usize, usize) -> bool + Sync), known: &(dyn Fn(usize, usize) -> Option<Option<Answer>> + Sync), cancel: &AtomicBool, take: &mut dyn FnMut(Vec<Clash>) -> bool) {
+pub fn clashes_in_batches(first: &[Solid], second: &[Solid], within: bool, from: usize, test: Test, skip: &(dyn Fn(usize, usize) -> bool + Sync), known: &(dyn Fn(usize, usize) -> Option<Option<Answer>> + Sync), cancel: &AtomicBool, take: &mut dyn FnMut(Vec<Clash>, usize) -> bool) {
     let reach = match test {
         Test::Hard { .. } => 0.0,
         Test::Clearance { distance } | Test::Above { distance } => distance.max(0.0),
@@ -237,7 +238,7 @@ pub fn clashes_in_batches(first: &[Solid], second: &[Solid], within: bool, test:
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(32);
     #[cfg(target_arch = "wasm32")]
     let threads = 1;
-    let mut start = 0;
+    let mut start = from;
     while start < first.len() && !cancel.load(Ordering::Relaxed) {
         let end = (start + BATCH * threads).min(first.len());
         let found: Vec<Clash> = if threads > 1 && end - start > BATCH {
@@ -250,7 +251,7 @@ pub fn clashes_in_batches(first: &[Solid], second: &[Solid], within: bool, test:
         } else {
             (start..end).flat_map(&of).collect()
         };
-        if !take(found) {
+        if !take(found, end) {
             return;
         }
         start = end;
@@ -808,7 +809,7 @@ mod tests {
         assert!(found.iter().enumerate().all(|(k, c)| (c.a, c.b) == (k, k + 1)), "{:?}", &found[..3]);
         // asked to stop at a hundred: no more than the batch that reached it is tested
         let (mut kept, mut batches) = (0, 0);
-        clashes_in_batches(&posts, &posts, true, hard, &|_, _| false, &|_, _| None, &AtomicBool::new(false), &mut |found| {
+        clashes_in_batches(&posts, &posts, true, 0, hard, &|_, _| false, &|_, _| None, &AtomicBool::new(false), &mut |found, _| {
             kept += found.len();
             batches += 1;
             kept < 100

@@ -1156,6 +1156,28 @@ fn a_run_after_a_change_finds_what_a_first_run_on_the_changed_model_finds() {
 }
 
 #[test]
+fn a_run_that_stopped_at_its_limit_goes_on_where_it_stopped() {
+    use crate::app::kinds::validator::state::KeptRun;
+    type Boxes = Vec<(u64, [f32; 3], [f32; 3])>;
+    // 3000 floors, each with a pipe through it: more than the cores take in one go
+    let first: Boxes = (0..3000u64).flat_map(|k| { let x = k as f32 * 5.0; [(2 * k + 1, [x, 0.0, 0.0], [x + 3.0, 1.0, 0.3]), (2 * k + 2, [x + 1.0, 0.4, -0.5], [x + 1.1, 0.5, 0.8])] }).collect();
+    let moved: Boxes = first.iter().copied().filter(|b| b.0 != 7).map(|b| if b.0 == 12 { (12, [26.0, 0.6, -0.5], [26.1, 0.7, 0.9]) } else { b }).collect();
+    let models = vec![("house.ifc".to_string(), 0..1)];
+    let all = ClashRule { name: "all".into(), ..ClashRule::default() };
+    let pipes = ClashRule { name: "pipes".into(), a: Selector::classes(&["IfcPipeSegment"]), ..ClashRule::default() };
+    let told = |rows: Vec<ClashRow>| -> Vec<_> { rows.into_iter().map(|c| (c.rule, c.a, c.b, c.kind, c.at, c.distance)).collect() };
+    let go = AtomicBool::new(false);
+    let kept = KeptRun::default();
+    let (one, two) = (blocks(&first), blocks(&moved));
+    // few, the same again, more, few again, all; then on the changed model; each as a first run
+    for (model, most, rules) in [(&one, 10, vec![all.clone()]), (&one, 10, vec![all.clone()]), (&one, 1500, vec![all.clone()]), (&one, 10, vec![all.clone()]), (&one, 10, vec![pipes.clone(), all.clone()]), (&two, 40, vec![all.clone()]), (&two, 5000, vec![all.clone()]), (&one, 5000, vec![all.clone(), pipes.clone()])] {
+        let fresh = told(run_clashes_kept(model, &models, &rules, &go, most, &KeptRun::default()));
+        assert_eq!(told(run_clashes_kept(model, &models, &rules, &go, most, &kept)), fresh, "{most}");
+        assert!(fresh.len() >= most.min(2900), "{} of {most}", fresh.len());
+    }
+}
+
+#[test]
 fn a_measure_test_is_set_in_the_editor_and_finds_the_elements_outside_its_bounds_in_the_run_and_the_tools() {
     use crate::collab::rules::{ClashKind, Measure};
     let mut app = App::default();

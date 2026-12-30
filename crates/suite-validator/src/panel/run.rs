@@ -77,8 +77,12 @@ struct Kept {
 }
 
 /// What a test found, by the places of the elements in the run, and the elements it was between.
+#[derive(Clone)]
 struct Found {
     clashes: Vec<clash::Clash>,
+    /// How many elements of the first side it tested, in their order: all of them, unless it
+    /// had as many clashes as it keeps before that or was stopped.
+    tested: usize,
     a: Vec<usize>,
     b: Vec<usize>,
     /// Whether it left the pairs of one model out, and whether both its sides are one set.
@@ -94,6 +98,8 @@ struct Past {
     /// The elements of each side, with the first place each had in it.
     a: HashMap<u64, usize>,
     b: HashMap<u64, usize>,
+    /// How many places of the first side it got to.
+    tested: usize,
     clashes: HashMap<(u64, u64), clash::Answer>,
 }
 
@@ -113,7 +119,7 @@ impl Past {
             let (first, second) = if turned { (c.b, c.a) } else { (c.a, c.b) };
             ((prints[first], prints[second]), (turned, c.kind, c.at, c.distance, c.nearest))
         });
-        Past { apart: found.apart, within: found.within, a: places(&found.a), b: if found.within { HashMap::new() } else { places(&found.b) }, clashes: clashes.collect() }
+        Past { apart: found.apart, within: found.within, tested: found.tested, a: places(&found.a), b: if found.within { HashMap::new() } else { places(&found.b) }, clashes: clashes.collect() }
     }
 
     /// What the test found of the elements with prints `a` and `b`, tested in that order; none
@@ -121,7 +127,7 @@ impl Past {
     fn known(&self, a: u64, b: u64) -> Option<Option<clash::Answer>> {
         let first = self.a.get(&a)?;
         let second = if self.within { self.a.get(&b)? } else { self.b.get(&b)? };
-        if self.within && first >= second {
+        if first >= &self.tested || self.within && first >= second {
             return None;
         }
         Some(self.clashes.get(&(a, b)).copied())
@@ -700,25 +706,24 @@ fn run_tests(model: &Model, models: &[(String, std::ops::Range<usize>)], left: &
         };
         let key = test_key(rule);
         let known = key.as_ref().and_then(|key| kept.found.lock().unwrap_or_else(|e| e.into_inner()).get(key).cloned());
-        if let Some(known) = known {
-            take(&known.clashes);
-        } else {
+        // (what it kept of a run that stopped on its way is the first part of what it finds)
+        let room = known.as_ref().is_none_or(|known| take(&known.clashes));
+        if room && known.as_ref().is_none_or(|known| known.tested < a.len()) {
             let (sa, sb) = (solids(&a), if rule.within() { Vec::new() } else { solids(&b) });
             // a batch at a time, so the run stops when it has as many clashes as it keeps
-            let mut all: Vec<clash::Clash> = Vec::new();
-            let mut whole = true;
+            let (mut all, mut tested) = known.map_or((Vec::new(), 0), |known| (known.clashes.clone(), known.tested));
+            let begin = tested;
             // what it found of the elements that are as they were before the model changed
             let past = key.as_ref().and_then(|key| kept.past.get(key)).filter(|p| p.apart == apart && p.within == rule.within());
             let known = |i: usize, j: usize| past.and_then(|p| p.known(kept.prints[a[i]], kept.prints[b[j]]));
-            clash::clashes_in_batches(&sa, if rule.within() { &sa } else { &sb }, rule.within(), rule.test(), &skip, &known, cancel, &mut |found| {
+            clash::clashes_in_batches(&sa, if rule.within() { &sa } else { &sb }, rule.within(), begin, rule.test(), &skip, &known, cancel, &mut |found, upto| {
                 let from = all.len();
                 all.extend(found.into_iter().map(|c| clash::Clash { a: a[c.a], b: b[c.b], ..c }));
-                whole = take(&all[from..]);
-                whole
+                tested = upto;
+                take(&all[from..])
             });
-            // only what a test found to its end says what it finds
-            if let (Some(key), true, false) = (key, whole, cancel.load(Ordering::Relaxed)) {
-                kept.found.lock().unwrap_or_else(|e| e.into_inner()).insert(key, Arc::new(Found { clashes: all, a: a.clone(), b: b.clone(), apart, within: rule.within() }));
+            if let Some(key) = key {
+                kept.found.lock().unwrap_or_else(|e| e.into_inner()).insert(key, Arc::new(Found { clashes: all, tested, a: a.clone(), b: b.clone(), apart, within: rule.within() }));
             }
         }
         told.insert(rule.name.clone(), ClashTold { elsewhere, whole: !full });
@@ -1493,14 +1498,17 @@ mod tests {
         assert_ne!(before, prints(&[item(1, 0.0), item(2, 1.0), item(3, 2.0)], &[("other.ifc".to_string(), 0..1)]), "of another model");
         let clash = |a, b| clash::Clash { a, b, kind: Kind::Crossing, at: Vec3::ZERO, distance: 0.1, nearest: None };
         // one set, in which the third element came first of its clash with the first
-        let one = Past::of(&Found { clashes: vec![clash(2, 0)], a: vec![0, 1, 2], b: vec![0, 1, 2], apart: false, within: true }, &before);
+        let one = Past::of(&Found { clashes: vec![clash(2, 0)], tested: 3, a: vec![0, 1, 2], b: vec![0, 1, 2], apart: false, within: true }, &before);
         assert_eq!(one.known(after[0], after[2]), Some(Some((true, Kind::Crossing, Vec3::ZERO, 0.1, None))));
         assert_eq!(one.known(after[2], after[0]), None, "not tested in that order");
         assert_eq!(one.known(before[0], before[1]), Some(None), "tested, and they do not clash");
         assert!(one.known(after[0], after[1]).is_none() && one.known(after[1], after[2]).is_none(), "the moved one is tested");
         // two sets: an element that was in neither is not known, nor one that was in the other alone
-        let two = Past::of(&Found { clashes: vec![clash(0, 2)], a: vec![0], b: vec![2], apart: false, within: false }, &before);
+        let two = Past::of(&Found { clashes: vec![clash(0, 2)], tested: 1, a: vec![0], b: vec![2], apart: false, within: false }, &before);
         assert_eq!(two.known(before[0], before[2]), Some(Some((false, Kind::Crossing, Vec3::ZERO, 0.1, None))));
         assert!(two.known(before[0], before[1]).is_none() && two.known(before[2], before[0]).is_none());
+        // a test that stopped after its first element says nothing of the pairs that begin with the next
+        let short = Past::of(&Found { clashes: vec![clash(0, 1)], tested: 1, a: vec![0, 1, 2], b: vec![0, 1, 2], apart: false, within: true }, &before);
+        assert_eq!((short.known(before[0], before[2]), short.known(before[1], before[2])), (Some(None), None));
     }
 }
