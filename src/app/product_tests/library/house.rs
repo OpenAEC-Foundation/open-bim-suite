@@ -175,6 +175,22 @@ fn a_new_project_starts_with_the_kept_house_style_not_that_of_the_project_before
 }
 
 #[test]
+fn a_file_opened_after_the_project_of_an_office_has_not_the_house_style_of_that_office() {
+    let mut app = App::default();
+    let usual = app.house.company.name.clone();
+    app.new_model("Level 0");
+    let _ = app.house_update(HouseMessage::Typed(Typed::Name, "Another office".into(), Lang::En));
+    let materials = app.library.materials.len();
+    app.library.materials.pop();
+    let model = |name: &str| std::sync::Arc::new(crate::model::Model::new(std::path::PathBuf::from(name), "IFC", vec![suite_modeller::take_over::boxed(7, [0.0; 3], [6.0, 0.3, 3.0])]));
+    // a file beside it is of the same project
+    app.add_model(model("beside.ifc"));
+    assert_eq!(app.house.company.name, "Another office");
+    app.set_model(model("other.ifc"));
+    assert_eq!((app.house.company.name.as_str(), app.library.materials.len()), (usual.as_str(), materials));
+}
+
+#[test]
 fn a_whole_house_style_is_chosen_and_the_drawing_frame_apart() {
     let mut app = App::default();
     app.new_model("Level 0");

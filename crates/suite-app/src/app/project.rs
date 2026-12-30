@@ -54,6 +54,20 @@ impl App {
     }
 
     pub fn set_model(&mut self, model: Arc<Model>) {
+        // the types, the drawing standard and the house style of the project that was open are that
+        // project's: another file starts with the usual ones, and may hold its own
+        if self.modeller.shown.is_some() {
+            self.library = bim_library::Library::starter();
+            self.standard = bim_library::drawing::Standard::netherlands();
+        }
+        if self.model.is_some() {
+            self.take_house(self.first_house());
+        }
+        self.put_model(model);
+    }
+
+    /// Shows `model` alone, in the library and the house style there are.
+    fn put_model(&mut self, model: Arc<Model>) {
         self.work_packages = Default::default();
         self.fm.register = Default::default();
         self.fm.touched = true;
@@ -479,9 +493,9 @@ impl App {
     /// Puts a model in the place of the last one (an IFCX stack with a file added).
     pub fn replace_last_model(&mut self, model: Arc<Model>) {
         if self.models.len() <= 1 {
-            // the same project: the levels added stay
+            // the same project: the levels added stay, and its library and house style
             let document = std::mem::take(&mut self.document);
-            self.set_model(model.clone());
+            self.put_model(model.clone());
             self.document = document;
             self.document.recognise(&model);
             self.settle_pile_phases(&model);
