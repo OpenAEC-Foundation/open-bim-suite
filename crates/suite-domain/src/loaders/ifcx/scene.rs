@@ -407,6 +407,15 @@ impl<'a> Scene<'a> {
         }
     }
 
+    /// Numbers what is drawn after `highest`, the highest number a modelled element of the file has:
+    /// those keep theirs, and no two elements have one number.
+    pub fn number_after(&mut self, highest: u64) {
+        // (the numbers of what is drawn are kept in four bytes here)
+        if highest < u64::from(u32::MAX / 2) {
+            self.next_id = highest;
+        }
+    }
+
     /// Draws what follows relative to `anchor`, a point of the file.
     pub fn draw_from(&mut self, anchor: DVec3) {
         self.start = DMat4::from_translation(-anchor);

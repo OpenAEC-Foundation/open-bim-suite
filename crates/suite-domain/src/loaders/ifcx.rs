@@ -250,6 +250,8 @@ fn convert(files: Vec<(String, File)>, mut notes: Notes) -> Result<Loaded, Strin
     // ("wall (2)"), which its elements are found by
     let mut kept: Vec<Rc<str>> = Vec::new();
     let mut held: HashSet<Rc<str>> = HashSet::new();
+    // the highest number of a modelled element
+    let mut highest = 0u64;
     let mut count = 0;
     for node in files.into_iter().flat_map(|(_, file)| file.nodes) {
         count += 1;
@@ -267,6 +269,10 @@ fn convert(files: Vec<(String, File)>, mut notes: Notes) -> Result<Loaded, Strin
         if node.attributes.iter().any(|(key, _)| of_project(key)) && held.insert(node.path.clone()) {
             kept.push(node.path.clone());
         }
+        for (_, value) in node.attributes.iter().filter(|(key, _)| [names::MODEL_ELEMENT, names::LEGACY_ELEMENT].contains(&&**key)) {
+            let said = value.value().map(|said| said.as_array().map_or(std::slice::from_ref(said), Vec::as_slice)).unwrap_or(&[]);
+            highest = said.iter().filter_map(|element| element["id"].as_u64()).fold(highest, u64::max);
+        }
         graph.lay(node, &mut notes);
     }
     drop(drawing_of);
@@ -281,6 +287,8 @@ fn convert(files: Vec<(String, File)>, mut notes: Notes) -> Result<Loaded, Strin
     }
     // (a node that many hold is drawn as often as it is held; without end is a fault)
     let mut scene = Scene::new(&tree, 1_000_000 + 8 * count, &mut notes);
+    // (what the file has beside its modelled elements names both by their numbers)
+    scene.number_after(highest);
     // the point its coordinates are drawn from: as it says, else one near what lies far from zero.
     // (the views in a file are drawn about the zero it was written with)
     let said = kept.iter().find_map(|path| names::point(graph.flat(path)?.attributes.get(names::ANCHOR)?.value()?));
