@@ -27,6 +27,9 @@ const TITLE_SCALE: f64 = 0.0025;
 /// A line of text to its em, and the room under its letters for the tail of a g.
 const LEADING: f64 = 1.3;
 const TAIL: f64 = 0.25;
+/// How far apart tab stops are where a text does not say, and about how wide a letter is (ems).
+const TAB: f32 = 4.0;
+const LETTER: f64 = 0.5;
 const WHITE: [u8; 3] = [255; 3];
 
 /// The typeface and the height of letters with this em: a typeface of its own is set by its em, the
@@ -57,8 +60,19 @@ impl Drawing2d {
         let rows = t.text.lines().count();
         for (k, row) in t.text.lines().enumerate().filter(|(_, row)| !row.trim().is_empty()) {
             let up = (rows - 1 - k) as f64 * em * LEADING + em * TAIL;
-            let at = [foot[0] + across * cos - sin * up, foot[1] + across * sin + cos * up];
-            self.worded(at, em, row.to_string(), &t.face, color, align, f64::from(t.angle));
+            // (a line with tabs in the pieces between them, each from the stop its tab runs to)
+            let align = if row.contains('\t') { Align::Left } else { align };
+            let (mut along, stop) = (if row.contains('\t') { 0.0 } else { across }, f64::from(if t.face.tab > 0.0 { t.face.tab } else { TAB }) * em);
+            for (i, piece) in row.split('\t').enumerate() {
+                if i > 0 {
+                    along = ((along / stop).floor() + 1.0) * stop;
+                }
+                if !piece.trim().is_empty() {
+                    let at = [foot[0] + along * cos - sin * up, foot[1] + along * sin + cos * up];
+                    self.worded(at, em, piece.to_string(), &t.face, color, align, f64::from(t.angle));
+                }
+                along += piece.chars().count() as f64 * em * LETTER;
+            }
         }
     }
 
@@ -341,7 +355,7 @@ mod tests {
         sheet.lines = vec![[[0.3, 0.3], [0.4, 0.3]], [[0.3, 0.2], [0.4, 0.2]]];
         sheet.line_colors = vec![Some([69, 182, 168]), None];
         let text = |at: [f32; 2], said: &str| DraftText { element: 1, at, width: 0.05, height: 0.0052, size: 0.004, align: 0, angle: 0.0, text: said.into(), face: Default::default() };
-        sheet.texts = vec![text([0.32, 0.35], "On the bar"), text([0.02, 0.02], "On the paper")];
+        sheet.texts = vec![text([0.32, 0.35], "On the bar"), text([0.02, 0.02], "On the paper"), text([0.02, 0.05], "Before\tafter")];
         let pixel = iced::widget::image::Handle::from_rgba(1, 1, vec![255, 0, 0, 255]);
         sheet.images = vec![SheetImage { center: [0.2, 0.2], size: [0.04, 0.02], angle: 0.0, image: pixel.clone() }];
         // a legend at 1:50 with a region, a line in a colour of its own, a dimension and a text
@@ -377,6 +391,9 @@ mod tests {
         // the schedule: the borders of its three cells, its texts, and the image of its cell beside that of the title block
         assert_eq!((said("Piles").text.as_str(), said("12").text.as_str(), d.images.len()), ("Piles", "12", 2));
         assert!(d.lines.iter().filter(|l| l.pen == Pen::Detail && l.color.is_none()).count() >= 12);
+        // what stands after a tab starts at its stop, four letters of 4 mm on
+        let after = said("after");
+        assert!((after.at[0] - said("Before").at[0] - 0.016).abs() < 1e-6 && !d.texts.iter().any(|t| t.text.contains('\t')), "{after:?}");
         // and the title of the view under its box, with its scale
         assert!(said("Plan").at[1] < 0.1 && said("1:50").at[1] < said("Plan").at[1]);
     }
