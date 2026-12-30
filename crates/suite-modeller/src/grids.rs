@@ -43,7 +43,8 @@
 //!   `3*5400` for a count and a spacing): every grid line picked is copied once per distance, each
 //!   that far from the copy before, to the side the cursor is on. It is one step to take back.
 //!   A copy gets the next free name; the properties pane has a Name field to change it.
-//! - **Dragging.** A drag moves a grid line square to its own direction only, and a drag by a
+//! - **Dragging.** A drag along a grid line slides it in its own direction, with the length it has,
+//!   and every other drag moves it square to that: one of the two, never both. A drag by a
 //!   bubble changes its length along its own direction only.
 //! - **Zero-point cube.** An element of 1 m with its corner on the zero point, for a file that is
 //!   exchanged ([`GridsExt::zero_cube`]).
@@ -67,6 +68,10 @@ const PLUS_PAST: f32 = 56.0;
 
 /// A drag of grid lines is rounded to this (metres).
 const DRAG_ROUND: f64 = 0.01;
+
+/// How many times as far along a grid line as away from it a drag goes for the line to slide in its
+/// own direction: a drag to the side seldom goes straight, and must not take the line along.
+const ALONG: f64 = 3.0;
 
 pub use crate::app::kinds::modeller::grids::GridDrag;
 
@@ -651,24 +656,30 @@ pub impl App {
         if let Some(at) = self.plane_point(to.0, to.1, width, height, z) {
             match drag.end {
                 None => {
-                    // a grid line slides sideways as a whole: only what is square to its own
-                    // direction of the cursor's way counts, rounded to 10 mm, so it neither shears
-                    // nor drifts along its length
+                    // a grid line slides as a whole one way at a time: along itself when the cursor
+                    // clearly follows the line, else sideways, by what is square to its own direction;
+                    // rounded to 10 mm, so it neither shears nor drifts the other way
                     let raw = at.truncate() - drag.origin;
                     let across = |line: &bim_core::GridDef| (line.end - line.start).normalize_or_zero().perp();
                     let held = drag.before.get(drag.held).cloned();
                     let held_across = held.as_ref().map_or(DVec2::ZERO, across);
+                    let along = -held_across.perp();
+                    let lengthwise = raw.dot(along).abs() > ALONG * raw.dot(held_across).abs();
+                    let slid = along * ((raw.dot(along) / DRAG_ROUND).round() * DRAG_ROUND);
                     let mut held_by = (raw.dot(held_across) / DRAG_ROUND).round() * DRAG_ROUND;
                     // near the axis or a side of a wall that runs its way (or the edge of a floor), the
                     // line held lands on it
-                    if let Some(line) = &held {
+                    if let Some(line) = held.as_ref().filter(|_| !lengthwise) {
                         held_by += self.onto_parallel(line, held_across * held_by, width, height, z).dot(held_across);
                     }
                     for &(index, shown) in &drag.indices {
                         let Some(line) = drag.before.get(index).cloned() else { continue };
                         let own = across(&line);
                         // the lines that run as the one held keep its distance, the others their own
-                        let by = if own.perp_dot(held_across).abs() < 1e-9 { own * (held_by * own.dot(held_across)) } else { own * ((raw.dot(own) / DRAG_ROUND).round() * DRAG_ROUND) };
+                        let by = if lengthwise {
+                            // (those that run another way go sideways as far as that takes them)
+                            if own.perp_dot(held_across).abs() < 1e-9 { slid } else { own * slid.dot(own) }
+                        } else if own.perp_dot(held_across).abs() < 1e-9 { own * (held_by * own.dot(held_across)) } else { own * ((raw.dot(own) / DRAG_ROUND).round() * DRAG_ROUND) };
                         drag.preview.insert(shown, bim_core::GridDef { start: line.start + by, end: line.end + by, ..line });
                     }
                 }

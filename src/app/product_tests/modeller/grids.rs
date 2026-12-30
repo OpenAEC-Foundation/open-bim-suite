@@ -575,6 +575,32 @@ fn a_dragged_grid_line_slides_sideways_only_and_does_not_drift_along_its_length(
 }
 
 #[test]
+fn a_grid_line_dragged_along_itself_slides_in_its_own_direction() {
+    let mut app = three_grid_lines();
+    let (w, h) = app.viewport_size;
+    let at = |app: &crate::app::App, x: f64, y: f64| app.on_screen(glam::DVec3::new(x, y, 0.0), w, h).unwrap();
+    app.pick_grid(None);
+    let before = app.modeller.model.grids().to_vec();
+    // the cursor goes 2 m up along the line, and 0.2 m beside it: the line goes 2 m up, as long as it was
+    let (from, to) = (at(&app, 5.0, 1.0), at(&app, 5.2, 3.0));
+    drag(&mut app, from, to);
+    let by = DVec2::new(0.0, 2.0);
+    let line = app.modeller.model.grids()[1].clone();
+    assert!((line.start - before[1].start - by).length() < 0.011 && (line.end - before[1].end - by).length() < 0.011, "{line:?}");
+    assert_eq!(line.start.x, before[1].start.x, "it does not go sideways");
+    assert_eq!(app.modeller.model.grids()[0], before[0]);
+    // the lines picked with it go along, and it is one step to take back
+    app.set_picked_grids(vec![0, 1, 2]);
+    let (from, to) = (at(&app, 5.0, 2.0), at(&app, 5.0, 1.0));
+    drag(&mut app, from, to);
+    for (line, was) in app.modeller.model.grids().iter().zip([&before[0], &line, &before[2]]) {
+        assert!((line.start - was.start - DVec2::new(0.0, -1.0)).length() < 0.011, "{line:?} {was:?}");
+    }
+    app.undo_step();
+    assert_eq!(app.modeller.model.grids(), [before[0].clone(), line, before[2].clone()]);
+}
+
+#[test]
 fn a_click_move_of_a_grid_line_goes_square_to_it_only() {
     use suite_modeller::transform::TransformKind;
     let mut app = three_grid_lines();
