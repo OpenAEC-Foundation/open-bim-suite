@@ -181,6 +181,12 @@ pub impl App {
             return None;
         }
         let [Pickable::Element(shown)] = self.sel.items()[..] else { return None };
+        self.source_of(shown)
+    }
+
+    /// Element `shown` of the scene as it would be taken over; `None` for what the Modeller made
+    /// and for what it cannot make.
+    fn source_of(&self, shown: u64) -> Option<Source> {
         let scene = self.model.as_ref()?;
         let (entry, id, file) = if self.models.is_empty() {
             (None, shown, scene.clone())

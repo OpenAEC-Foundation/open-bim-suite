@@ -509,6 +509,7 @@
     "The elevation is not a number.": "La elevación no es un número.",
     "The ends cross inside the member.": "Los extremos se cruzan dentro de la barra.",
     "The members do not meet.": "Las barras no se encuentran.",
+    "This wall belongs to the opened file and cannot be changed here.": "Este muro pertenece al archivo abierto y no se puede modificar aquí.",
     "The opening does not fit in the wall.": "El hueco no cabe en el muro.",
     "The outline crosses itself.": "El contorno se cruza consigo mismo.",
     "The solid is not closed.": "El sólido no está cerrado.",

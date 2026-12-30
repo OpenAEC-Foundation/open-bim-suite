@@ -508,6 +508,7 @@
     "The elevation is not a number.": "A magasság nem szám.",
     "The ends cross inside the member.": "A végek a tartóelemen belül keresztezik egymást.",
     "The members do not meet.": "A tartóelemek nem találkoznak.",
+    "This wall belongs to the opened file and cannot be changed here.": "Ez a fal a megnyitott fájlhoz tartozik, itt nem módosítható.",
     "The opening does not fit in the wall.": "A nyílás nem fér el a falban.",
     "The outline crosses itself.": "A körvonal önmagát metszi.",
     "The solid is not closed.": "A test nem zárt.",

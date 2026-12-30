@@ -14,6 +14,7 @@ fn dutch(refusal: Refusal) -> Option<&'static str> {
         Refusal::NotPositive => "Maten moeten groter zijn dan nul.",
         Refusal::ZeroLength => "Beide einden zijn hetzelfde punt.",
         Refusal::OpeningOutside => "De opening past niet in de wand.",
+        Refusal::OfFile => "Deze wand hoort bij het geopende bestand en is hier niet te wijzigen.",
         Refusal::OpeningsOverlap => "Twee openingen overlappen elkaar.",
         Refusal::EndParallel => "Een eind loopt langs het element.",
         Refusal::EndsCross => "De einden kruisen elkaar in het element.",
@@ -72,7 +73,7 @@ mod tests {
         assert_eq!(refusal_text(Refusal::WallJoin, Language::Dutch), "Twee wanden worden stomp of op verstek verbonden, of los gehouden.");
         assert_eq!(refusal_text(Refusal::WallJoin, Language::English), Refusal::WallJoin.reason());
         // none of the reasons that a person meets stays English in Dutch
-        for r in [Refusal::TooFewPoints, Refusal::ZeroLength, Refusal::NotPositive, Refusal::OpeningsOverlap, Refusal::Locked, Refusal::NotPile, Refusal::NotZone, Refusal::NoLayers, Refusal::BarsDoNotFit, Refusal::NoTopping, Refusal::InPlan] {
+        for r in [Refusal::TooFewPoints, Refusal::ZeroLength, Refusal::NotPositive, Refusal::OpeningsOverlap, Refusal::Locked, Refusal::NotPile, Refusal::NotZone, Refusal::NoLayers, Refusal::BarsDoNotFit, Refusal::NoTopping, Refusal::InPlan, Refusal::OfFile] {
             assert_ne!(refusal_text(r, Language::Dutch), r.reason(), "{r:?}");
         }
     }

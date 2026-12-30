@@ -180,6 +180,8 @@ pub enum Refusal {
     NotZone,
     /// What is drawn in plan was drawn in a section, or anything in an elevation.
     InPlan,
+    /// A door or a window in a wall of an opened file that is only a mesh here.
+    OfFile,
 }
 
 impl Refusal {
@@ -229,6 +231,7 @@ impl Refusal {
             Refusal::NotPile => "That is not a pile.",
             Refusal::NotZone => "That is not a driving zone.",
             Refusal::InPlan => "This is drawn in a floor plan or in 3D.",
+            Refusal::OfFile => "This wall belongs to the opened file and cannot be changed here.",
         }
     }
 }

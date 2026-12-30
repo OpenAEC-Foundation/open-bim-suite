@@ -509,6 +509,7 @@
     "The elevation is not a number.": "Plushöjden är inget tal.",
     "The ends cross inside the member.": "Ändarna korsar varandra inuti stången.",
     "The members do not meet.": "Stängerna möts inte.",
+    "This wall belongs to the opened file and cannot be changed here.": "Väggen hör till den öppnade filen och kan inte ändras här.",
     "The opening does not fit in the wall.": "Öppningen får inte plats i väggen.",
     "The outline crosses itself.": "Konturen korsar sig själv.",
     "The solid is not closed.": "Solidkroppen är inte sluten.",

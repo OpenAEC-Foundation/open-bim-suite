@@ -509,6 +509,7 @@
     "The elevation is not a number.": "L'altitude n'est pas un nombre.",
     "The ends cross inside the member.": "Les extrémités se croisent dans l'élément.",
     "The members do not meet.": "Les éléments ne se rejoignent pas.",
+    "This wall belongs to the opened file and cannot be changed here.": "Ce mur appartient au fichier ouvert et ne peut pas être modifié ici.",
     "The opening does not fit in the wall.": "L'ouverture ne tient pas dans le mur.",
     "The outline crosses itself.": "Le contour se croise lui-même.",
     "The solid is not closed.": "Le solide n'est pas fermé.",

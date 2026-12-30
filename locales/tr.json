@@ -509,6 +509,7 @@
     "The elevation is not a number.": "Kot bir sayı değil.",
     "The ends cross inside the member.": "Uçlar çubuğun içinde kesişiyor.",
     "The members do not meet.": "Çubuklar buluşmuyor.",
+    "This wall belongs to the opened file and cannot be changed here.": "Bu duvar açılan dosyaya ait ve burada değiştirilemez.",
     "The opening does not fit in the wall.": "Boşluk duvara sığmıyor.",
     "The outline crosses itself.": "Dış hat kendini kesiyor.",
     "The solid is not closed.": "Katı cisim kapalı değil.",

@@ -206,8 +206,29 @@ pub impl App {
             }
             return;
         }
+        let mut aim = self.opening_at(tool, x, y, width, height);
+        // in a wall of an opened file: that one becomes the project's, as when it is dragged
+        if let Some(wall) = self.wall_of_file(x, y, width, height).filter(|_| aim.is_none()) {
+            let taken = self.source_of(wall).filter(|s| matches!(s.shape, Shape::Planar(_))).ok_or(bim_core::Refusal::OfFile);
+            let source = match taken {
+                Ok(source) => source,
+                Err(refusal) => {
+                    self.modeller.refusal = Some(refusal);
+                    return;
+                }
+            };
+            // (what the kernel could not make of it is said already)
+            if self.take_over(source).is_none() {
+                return;
+            }
+            aim = self.opening_at(tool, x, y, width, height);
+            if aim.is_none() {
+                self.modeller.refusal = Some(bim_core::Refusal::OpeningOutside);
+                return;
+            }
+        }
         let (z, _, level) = self.work_plane();
-        let def = match self.opening_at(tool, x, y, width, height) {
+        let def = match aim {
             Some(aim) => {
                 let o = aim.opening;
                 let foot = (aim.start + aim.along * (o.along + o.width / 2.0)).extend(aim.base + o.sill);
@@ -226,6 +247,19 @@ pub impl App {
             Ok(_) => self.modeller.refusal = None,
             Err(refusal) => self.modeller.refusal = Some(refusal),
         }
+    }
+
+    /// The wall of an opened file under the cursor, by its number in the scene.
+    fn wall_of_file(&mut self, x: f32, y: f32, width: f32, height: f32) -> Option<u64> {
+        let scene = self.model.clone()?;
+        let (layer, triangle, _) = self.hit_under(&scene, x, y, width.max(1.0), height.max(1.0)).2?;
+        let id = scene.layers[layer].element_at(triangle)?;
+        let own = self.models.get(scene.element_key(id).model as usize).is_some_and(|m| Some(m.model.id) == self.modeller.shown);
+        let props = scene.element_props(id);
+        let is = |word: &str| word.trim().to_ascii_lowercase().starts_with("ifcwall") || word.trim().eq_ignore_ascii_case("walls");
+        let of_layer = scene.layers[layer].name.rsplit('/').next().unwrap_or("").to_string();
+        let wall = scene.project.walls.contains_key(&id) || is(&of_layer) || props.iter().any(|(k, v)| matches!(k.as_str(), "IfcType" | "IfcClass" | "class" | "category") && is(v));
+        (wall && !own).then_some(id)
     }
 
     /// The face a click of the Cast-in tool at (x, y) lands on: the first face of a wall or a slab
