@@ -345,7 +345,8 @@ impl Window {
         }
         say(&mut window.output, &json!({ "proof": proof(&token, "client", &ours, theirs) })).ok()?;
         // Making a report of a large model takes as long as it takes.
-        window.output.set_read_timeout(None).ok()?;
+        // (on the handle that reads: Windows keeps the time per handle, and the other half is another one)
+        window.input.get_ref().set_read_timeout(None).ok()?;
         Some(window)
     }
 }
@@ -478,6 +479,18 @@ mod tests {
         drop(server);
         assert!(Window::open(&dir).is_none(), "the app closed");
         assert!(window.execute("a.b", &Value::Null).is_err(), "a stopped link carries out nothing");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_answer_may_take_longer_than_the_two_had_to_show_the_token() {
+        let dir = dir("slow");
+        let server = Server::start(&dir, "1", |request| {
+            std::thread::sleep(HANDSHAKE + Duration::from_millis(300));
+            request.answer(Ok("done".into()));
+        }).unwrap();
+        assert_eq!(Window::open(&dir).unwrap().execute("file.open", &Value::Null), Ok("done".into()));
+        drop(server);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
