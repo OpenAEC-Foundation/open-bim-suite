@@ -192,3 +192,18 @@ debug build, while another program was being compiled on the same computer:
 
 Measured with `O3V_FRAME_LOG=zoom` and the sheet open. Wheel steps sent through the remote control show fewer frames:
 each of them builds the window once more to find what lies under the point, which a real wheel does not.
+
+## Clash runs, 2026-12-30
+
+The run the Validator starts with the tests of a new project (`how_long_the_clash_run_of_a_file_takes`, `fast` profile, with
+other work on the computer). Both projects stop at the 5 000 clashes a test keeps. "Before" is the figure the issue
+was opened with; "kept" is after a test that stops at that limit keeps what it found.
+
+| Project | Before | First run | The same again, not kept | The same again, kept |
+|---|---:|---:|---:|---:|
+| Coordination file, 118 models, 574 384 elements, shown with 15.7 million triangles | 160 to 213 s | 14.5 s | 7.4 s | 1.3 s |
+| IFC of a school, 1.5 million triangles | 1.8 s | 1.0 s | 0.8 s | under 0.05 s |
+| Generated, 100 000 elements, one test (12 403 clashes, no limit) | | 0.17 s | | 0.04 s |
+
+What is left of the second run of the coordination file is making the solids of its elements again: a project of more than
+12 million triangles does not keep them between runs, to leave the memory to the project.
