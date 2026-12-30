@@ -935,9 +935,66 @@ fn frame_origin(frame: &rvt_export::views::OrientedBox, forward: [f64; 3]) -> [f
     [p.dot(glam::DVec3::from(Vec3::from(right))), p.dot(glam::DVec3::from(Vec3::from(up)))]
 }
 
-/// The sheets (beta) in sheet metres. The paper comes from the title block's size: its
-/// insertion point is the paper's lower right corner (3077 R26), else another corner or the
-/// centre, whichever holds the most viewports. `bare` leaves out what takes long to read (the title
+/// Widths and heights of the A sizes, upright (metres).
+const A_SIZES: [[f32; 2]; 5] = [[0.841, 1.189], [0.594, 0.841], [0.420, 0.594], [0.297, 0.420], [0.210, 0.297]];
+
+/// The paper of a sheet, from its title block: the size its type says (`size`), where it is
+/// placed (`origin`), the lines and texts it draws, and the middles of the views on the sheet.
+///
+/// - A closed rectangle round all its lines that is an A size is the edge of the paper, whatever
+///   size its type says: a type can be one size and draw another.
+/// - Else the paper has the size of the type, or the A size the frame it draws leaves a margin on,
+///   and lies along each way where it holds all the block draws: from its origin to either side or
+///   round it, and in the middle of what is drawn where none of those does. What draws nothing
+///   lies where most of the views are, with its lower right corner on its origin to begin with.
+/// - Without a size it goes round what is drawn.
+fn sheet_paper(size: Option<[f32; 2]>, origin: [f32; 2], lines: &[[[f32; 2]; 2]], texts: &[crate::model::DraftText], views: &[[f32; 2]]) -> Option<SheetRect> {
+    let round = |points: &mut dyn Iterator<Item = [f32; 2]>| {
+        let (lo, hi) = points.fold(([f32::INFINITY; 2], [f32::NEG_INFINITY; 2]), |(lo, hi), p| ([lo[0].min(p[0]), lo[1].min(p[1])], [hi[0].max(p[0]), hi[1].max(p[1])]));
+        lo[0].is_finite().then_some(SheetRect { min: lo, max: hi })
+    };
+    let extent = |r: &SheetRect| [r.max[0] - r.min[0], r.max[1] - r.min[1]];
+    let frame = round(&mut lines.iter().flatten().copied());
+    let drawn = round(&mut lines.iter().flatten().copied().chain(texts.iter().flat_map(|t| [t.at, [t.at[0] + t.width, t.at[1] + t.height]])));
+    let near = |a: f32, b: f32| (a - b).abs() < 0.001;
+    if let Some(edge) = frame {
+        // a line along each of its sides, over the whole of it
+        let side = |k: usize, at: f32| {
+            let of = 1 - k;
+            lines.iter().any(|[a, b]| near(a[k], at) && near(b[k], at) && near(a[of].min(b[of]), edge.min[of]) && near(a[of].max(b[of]), edge.max[of]))
+        };
+        let closed = [0, 1].iter().all(|&k| side(k, edge.min[k]) && side(k, edge.max[k]));
+        let [w, h] = extent(&edge);
+        let of_a = A_SIZES.iter().any(|&[short, long]| (w.min(h) / short - 1.0).abs() < 0.01 && (w.max(h) / long - 1.0).abs() < 0.01);
+        // (one of another size, such as 24 by 36 inches, where the type does not say it)
+        if closed && (of_a || size.is_none() && w.min(h) > 0.2) {
+            return Some(edge);
+        }
+    }
+    let size = size.or_else(|| {
+        // the smallest that holds the frame, when it leaves no more than a margin round it
+        let [w, h] = extent(&frame?);
+        let lying = A_SIZES.iter().rev().flat_map(|&[short, long]| [[short, long], [long, short]]);
+        lying.into_iter().find(|&[pw, ph]| (w..w * 1.15).contains(&pw) && (h..h * 1.15).contains(&ph))
+    });
+    let Some(size) = size else {
+        const MARGIN: f32 = 0.01;
+        return drawn.map(|r| SheetRect { min: r.min.map(|x| x - MARGIN), max: r.max.map(|x| x + MARGIN) });
+    };
+    let mut min = [0.0; 2];
+    for k in 0..2 {
+        // from the origin to the left or up, the other way, or round it
+        let places = if k == 0 { [origin[k] - size[k], origin[k], origin[k] - size[k] / 2.0] } else { [origin[k], origin[k] - size[k], origin[k] - size[k] / 2.0] };
+        let fits = |from: f32| drawn.as_ref().is_none_or(|d| d.min[k] >= from - 0.001 && d.max[k] <= from + size[k] + 0.001);
+        let held = |from: f32| views.iter().filter(|v| (from..=from + size[k]).contains(&v[k])).count();
+        // (the first of those that hold as many)
+        let best = places.into_iter().filter(|&from| fits(from)).rev().max_by_key(|&from| held(from));
+        min[k] = best.or_else(|| drawn.as_ref().map(|d| (d.min[k] + d.max[k] - size[k]) / 2.0))?;
+    }
+    Some(SheetRect { min, max: [min[0] + size[0], min[1] + size[1]] })
+}
+
+/// The sheets (beta) in sheet metres, each on the paper its title block draws ([`sheet_paper`]). `bare` leaves out what takes long to read (the title
 /// blocks, the placed schedules and the titles of the views): the list of sheets right after opening. A viewport without an active crop region gets the
 /// size of the building as its view sees it (`estimated`, centred on its position).
 fn sheets(doc: &rvt_read::Document, view_ids: &[u64], views: &[SavedView], size: [f32; 3], file: &str, project: &ProjectData, infos: &[rvt_export::views::ViewInfo], bare: bool) -> Vec<Sheet> {
@@ -1039,20 +1096,8 @@ fn sheets(doc: &rvt_read::Document, view_ids: &[u64], views: &[SavedView], size:
                     }
                 })
                 .collect();
-            let paper = s.title_block.as_ref().and_then(|t| {
-                let [w, h] = t.size?.map(|x| x as f32 * FT);
-                let [ox, oy] = t.origin.map(|x| x as f32 * FT);
-                let corners = [[ox - w, oy], [ox, oy], [ox - w, oy - h], [ox, oy - h], [ox - w / 2.0, oy - h / 2.0]];
-                let held = |min: [f32; 2]| {
-                    let r = SheetRect { min, max: [min[0] + w, min[1] + h] };
-                    viewports.iter().filter(|v| r.contains(v.rect.center())).count()
-                };
-                // the first corner wins a tie: the observed lower right insertion point
-                let min = corners.into_iter().rev().max_by_key(|&c| held(c))?;
-                Some(SheetRect { min, max: [min[0] + w, min[1] + h] })
-            });
             // the title block as its family draws it, from where it is placed
-            let block = s.title_block.as_ref().filter(|_| !bare).and_then(|t| Some((t, block_kind(t)?))).map(|(t, kind)| {
+            let block: Option<(Vec<[[f32; 2]; 2]>, Vec<crate::model::DraftText>)> = s.title_block.as_ref().filter(|_| !bare).and_then(|t| Some((t, block_kind(t)?))).map(|(t, kind)| {
                 let (lines, texts) = super::rvt_tags::title_block(doc, &mut types, kind, s.id, &s.number, &s.name);
                 let on = |p: [f64; 2]| [(t.origin[0] * 0.3048 + p[0]) as f32, (t.origin[1] * 0.3048 + p[1]) as f32];
                 let texts = texts.into_iter().map(|x| {
@@ -1062,25 +1107,10 @@ fn sheets(doc: &rvt_read::Document, view_ids: &[u64], views: &[SavedView], size:
                 });
                 (lines.into_iter().map(|l| [on(l[0]), on(l[1])]).collect(), texts.collect())
             });
-            // the paper where the title block draws its border, when its lines span the paper's
-            // size: a family has its origin at the lower right or at the lower left corner
-            let paper = paper.map(|chosen| {
-                let Some((lines, _)) = block.as_ref() else { return chosen };
-                let lines: &Vec<[[f32; 2]; 2]> = lines;
-                let (mut lo, mut hi) = ([f32::INFINITY; 2], [f32::NEG_INFINITY; 2]);
-                for p in lines.iter().flatten() {
-                    lo = [lo[0].min(p[0]), lo[1].min(p[1])];
-                    hi = [hi[0].max(p[0]), hi[1].max(p[1])];
-                }
-                let (w, h) = (chosen.max[0] - chosen.min[0], chosen.max[1] - chosen.min[1]);
-                let spans = |got: f32, want: f32| got <= want * 1.001 && got >= want * 0.9;
-                if lo[0].is_finite() && spans(hi[0] - lo[0], w) && spans(hi[1] - lo[1], h) {
-                    // centred on the border the block draws
-                    let min = [(lo[0] + hi[0] - w) / 2.0, (lo[1] + hi[1] - h) / 2.0];
-                    SheetRect { min, max: [min[0] + w, min[1] + h] }
-                } else {
-                    chosen
-                }
+            let paper = s.title_block.as_ref().and_then(|t| {
+                let (lines, texts): (&[[[f32; 2]; 2]], &[crate::model::DraftText]) = block.as_ref().map_or((&[], &[]), |(lines, texts)| (lines, texts));
+                let seen: Vec<[f32; 2]> = viewports.iter().map(|v| v.rect.center()).collect();
+                sheet_paper(t.size.map(|size| size.map(|x| x as f32 * FT)), t.origin.map(|x| x as f32 * FT), lines, texts, &seen)
             });
             let mut sheet = Sheet::new(s.number, s.name, paper, viewports);
             if let Some((lines, texts)) = block {
@@ -1135,6 +1165,37 @@ fn with_bearing(props: String, bearing: bool) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_paper_of_a_sheet_is_where_its_title_block_draws() {
+        use super::{sheet_paper, SheetRect};
+        let near = |paper: Option<SheetRect>, min: [f32; 2], size: [f32; 2]| {
+            let p = paper.expect("a paper");
+            let off = |a: f32, b: f32| (a - b).abs() < 0.0015;
+            assert!((0..2).all(|k| off(p.min[k], min[k]) && off(p.max[k] - p.min[k], size[k])), "{p:?}, not {min:?} {size:?}");
+        };
+        let closed = |[x0, y0]: [f32; 2], [x1, y1]: [f32; 2]| vec![[[x0, y0], [x1, y0]], [[x1, y1], [x0, y1]], [[x0, y1], [x0, y0]], [[x1, y1], [x1, y0]]];
+        // a frame with round corners: its sides stop short of them
+        let rounded = |[x0, y0]: [f32; 2], [x1, y1]: [f32; 2]| vec![[[x0 + 0.003, y0], [x1 - 0.003, y0]], [[x0 + 0.003, y1], [x1 - 0.003, y1]], [[x0, y0 + 0.003], [x0, y1 - 0.003]], [[x1, y0 + 0.003], [x1, y1 - 0.003]]];
+        let text = |at: [f32; 2]| crate::model::DraftText { element: 1, at, width: 0.02, height: 0.004, size: 0.003, align: 0, angle: 0.0, face: Default::default(), text: "Text".into() };
+        // the edge it draws is A2, though its type says A0; views lie beside it
+        near(sheet_paper(Some([1.189, 0.841]), [0.0; 2], &closed([-0.597, 0.0], [0.0, 0.42]), &[text([-0.2, 0.01])], &[[0.3, 0.3], [0.5, 0.2], [-0.2, 0.1]]), [-0.597, 0.0], [0.597, 0.42]);
+        // its edge is what its type says
+        near(sheet_paper(Some([1.189, 0.841]), [0.0; 2], &closed([-1.189, 0.0], [0.0, 0.841]), &[], &[]), [-1.189, 0.0], [1.189, 0.841]);
+        // a frame round the origin, and a text under it
+        near(sheet_paper(Some([0.42, 0.297]), [0.0; 2], &rounded([-0.1105, 0.0398], [0.2895, 0.285]), &[text([-0.1, 0.0038])], &[]), [-0.1205, 0.0], [0.42, 0.297]);
+        // the same without a size: a margin round it on A3
+        near(sheet_paper(None, [0.0; 2], &rounded([-0.1105, 0.0072], [0.2895, 0.285]), &[text([-0.1, 0.0059])], &[]), [-0.1205, 0.0], [0.42, 0.297]);
+        // no lines: where its texts are
+        near(sheet_paper(Some([0.294, 0.21]), [0.0; 2], &[], &[text([0.012, 0.171]), text([0.115, 0.19])], &[]), [0.0, 0.0], [0.294, 0.21]);
+        // nothing drawn: its lower right corner on the origin, or where the views are
+        near(sheet_paper(Some([0.42, 0.297]), [0.0; 2], &[], &[], &[]), [-0.42, 0.0], [0.42, 0.297]);
+        near(sheet_paper(Some([0.42, 0.297]), [0.0; 2], &[], &[], &[[0.2, 0.1], [0.3, 0.2]]), [0.0, 0.0], [0.42, 0.297]);
+        near(sheet_paper(None, [0.0; 2], &closed([0.0, 0.0], [0.914, 0.61]), &[], &[]), [0.0, 0.0], [0.914, 0.61]);
+        // a card of no A size and no size: round what it draws
+        near(sheet_paper(None, [0.0; 2], &closed([0.09, 0.143], [0.266, 0.295]), &[text([0.1, 0.15])], &[]), [0.08, 0.133], [0.196, 0.172]);
+        assert_eq!(sheet_paper(None, [0.0; 2], &[], &[], &[]), None);
+    }
+
     #[test]
     fn load_bearing_is_added_to_an_elements_properties() {
         use super::with_bearing;
