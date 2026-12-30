@@ -134,11 +134,7 @@ impl App {
     /// The drawing of a sheet, the views on it cut first where they are not yet.
     pub fn sheet_drawing(&mut self, sheet: &SheetRef) -> Option<Drawing2d> {
         match sheet {
-            SheetRef::File(i) => {
-                let sheet = self.sheets().get(*i).cloned()?;
-                self.cut_sheet_views(sheet.viewports.iter().filter_map(|v| v.drawing.clone()).collect());
-                Some(crate::drawing2d::model_sheet_drawing(&self.document, &sheet, &|path| self.cuts.get(path).cloned()))
-            }
+            SheetRef::File(i) => self.file_sheet_drawing(*i),
             SheetRef::Doc(path) => {
                 let views: Vec<String> = self.document.sheet(path)?.views.iter().map(|v| v.plan.clone()).collect();
                 self.cut_sheet_views(views);

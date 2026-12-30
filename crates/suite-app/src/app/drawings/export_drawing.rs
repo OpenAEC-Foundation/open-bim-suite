@@ -39,10 +39,8 @@ impl App {
             return sheet_drawing_with_style(&self.document, &self.house, &sheet, &|path| self.cuts.get(path).cloned(), &|path| self.view_datums(path), &|path, scale| self.view_rules_at(path, scale));
         }
         // a sheet read from the file, with the views it places cut first
-        if let Some(sheet) = self.active_sheet.and_then(|i| self.sheets().get(i).cloned()) {
-            let views: Vec<String> = sheet.viewports.iter().filter_map(|v| v.drawing.clone()).collect();
-            self.cut_sheet_views(views);
-            return Some(crate::drawing2d::model_sheet_drawing(&self.document, &sheet, &|path| self.cuts.get(path).cloned()));
+        if let Some(i) = self.active_sheet.filter(|i| *i < self.sheets().len()) {
+            return self.file_sheet_drawing(i);
         }
         let view = self.shown_view()?.to_string();
         self.cut_view(&view);

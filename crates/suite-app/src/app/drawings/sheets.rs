@@ -97,6 +97,19 @@ impl App {
         self.cuts.insert(key, Arc::new(cut));
     }
 
+    /// Sheet `i` of the file as a drawing to export, with all its tab shows; its views are cut first.
+    pub(crate) fn file_sheet_drawing(&mut self, i: usize) -> Option<crate::drawing2d::Drawing2d> {
+        let sheet = self.sheets().get(i).cloned()?;
+        self.cut_sheet_views(sheet.viewports.iter().filter_map(|v| v.drawing.clone()).collect());
+        for view in sheet.viewports.iter().filter(|v| v.drawing.is_none() && v.draft.is_none()).filter_map(|v| v.view) {
+            self.cut_view_3d(view);
+        }
+        let model = self.model.clone()?;
+        let tables = sheet.tables.iter().map(|t| t.filled(self.schedules.iter().find(|s| s.name == t.schedule))).collect();
+        let parts = crate::drawing2d::SheetParts { drafts: &model.project.drafts, tables };
+        Some(crate::drawing2d::model_sheet_drawing(&self.document, &sheet, &parts, &|path| self.cuts.get(path).cloned()))
+    }
+
     /// Closes a sheet's tab; when it was shown, the sheet before it (or the 3D view) shows.
     pub fn close_sheet(&mut self, i: usize) -> Task<Message> {
         let Some(k) = self.open_sheets.iter().position(|&s| s == i) else { return Task::none() };
@@ -245,6 +258,7 @@ impl App {
     }
 }
 
+use crate::drawing2d::{box_crop, pieces, shows};
 use crate::model::view3d_key;
 
 /// What a placed view shows on its sheet.
@@ -471,39 +485,6 @@ impl crate::kept_canvas::Drawing for SheetUnder {
 /// How thin a line with a width of its own is drawn on screen at least (pixels).
 const THINNEST: f32 = 0.6;
 
-/// The pieces a placed view shows in: each its part of the drawing, how far it is moved, and
-/// whether the crop is split. A crop split in pieces has parts of the view left out and the
-/// pieces moved together (`SheetViewport::split`); any other is one piece.
-fn pieces(v: &crate::model::SheetViewport, crop: Option<([f64; 2], [f64; 2])>) -> Vec<(Option<([f64; 2], [f64; 2])>, [f64; 2], bool)> {
-    match (&v.split, crop) {
-        (Some(split), Some((lo, hi))) => split
-            .pieces
-            .iter()
-            .map(|p| {
-                let k = usize::from(split.axis.min(1));
-                let (mut low, mut high, mut shift) = (lo, hi, [0.0; 2]);
-                let span = hi[k] - lo[k];
-                (low[k], high[k], shift[k]) = (lo[k] + p[0] * span, lo[k] + p[1] * span, p[2]);
-                (Some((low, high)), shift, true)
-            })
-            .collect(),
-        _ => vec![(crop, [0.0, 0.0], false)],
-    }
-}
-
-/// What the box of a viewport shows of its view's own drawing, measured from the point of the
-/// drawing at its position; for a view that is turned on the sheet the box round that.
-fn box_crop(v: &crate::model::SheetViewport) -> Option<([f64; 2], [f64; 2])> {
-    let at = v.anchor.filter(|_| !v.estimated && v.ratio > 0.0)?;
-    let [cx, cy] = v.turn;
-    let corners = [[v.rect.min[0], v.rect.min[1]], [v.rect.max[0], v.rect.min[1]], v.rect.max, [v.rect.min[0], v.rect.max[1]]].map(|p| {
-        let [x, y] = [0, 1].map(|k| f64::from((p[k] - v.origin[k]) / v.ratio));
-        [at[0] + x * cx - y * cy, at[1] + x * cy + y * cx]
-    });
-    let of = |pick: fn(f64, f64) -> f64| [0, 1].map(|k| corners.iter().map(|c| c[k]).reduce(pick).unwrap_or_default());
-    Some((of(f64::min), of(f64::max)))
-}
-
 /// Where a placed view's drawing lies on the canvas: its own origin where the viewport has it,
 /// else its crop in the viewport's box, else the middle of what it cuts in the middle of that;
 /// along the view's own axes, so a turned view lies turned on the sheet.
@@ -626,12 +607,6 @@ impl SheetDrawing {
     fn paper(&self) -> Color {
         if self.palette.dark { Color::from_rgb(0.16, 0.16, 0.18) } else { Color::WHITE }
     }
-}
-
-/// Whether a piece of a view shows an annotation that stands at `q`: of a split view only the
-/// piece it is in does.
-fn shows(crop: Option<([f64; 2], [f64; 2])>, split: bool, q: [f64; 2]) -> bool {
-    !split || crop.is_some_and(|(lo, hi)| (0..2).all(|k| q[k] >= lo[k] && q[k] <= hi[k]))
 }
 
 impl canvas::Program<Message> for SheetDrawing {

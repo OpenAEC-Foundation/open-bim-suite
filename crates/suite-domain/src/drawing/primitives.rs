@@ -8,6 +8,9 @@ use crate::drawing::Cut;
 use bim_library::drawing::{Drawn, Line};
 use std::sync::Arc;
 
+mod file_sheet;
+pub use file_sheet::{box_crop, model_sheet_drawing, pieces, shows, SheetParts};
+
 /// Text on paper: 2.5 mm capitals (metres).
 const TEXT: f64 = 0.0025;
 /// Space between a placed view's lines and its frame (paper metres), as on a sheet.
@@ -1126,77 +1129,6 @@ pub fn sheet_drawing_with_style(doc: &Document, style: &bim_library::house::Hous
     Some(d)
 }
 
-/// The drawing of a sheet read from a file (a Revit sheet), on its paper in metres from the
-/// paper's lower left corner: its title block (lines and texts), and each viewport that shows a
-/// view of the document with that view's lines, its own detail lines, dimensions and texts, where
-/// the sheet has it, turned as it lies. Legends, drafting views, schedules and images are left
-/// out. `cut` gives a view's cut by its path.
-pub fn model_sheet_drawing(doc: &Document, sheet: &crate::model::Sheet, cut: &dyn Fn(&str) -> Option<Arc<Cut>>) -> Drawing2d {
-    let covers = sheet.paper.or_else(|| sheet.extent()).unwrap_or(crate::model::SheetRect { min: [0.0, 0.0], max: [0.42, 0.297] });
-    let zero = [f64::from(covers.min[0]), f64::from(covers.min[1])];
-    let size = [f64::from(covers.max[0]) - zero[0], f64::from(covers.max[1]) - zero[1]];
-    let on_paper = |p: [f32; 2]| [f64::from(p[0]) - zero[0], f64::from(p[1]) - zero[1]];
-    let mut d = Drawing2d { polygons: Vec::new(), images: Vec::new(), name: sheet.title.clone(), space: Space::Paper, paper: Some(size), lines: Vec::new(), texts: Vec::new(), dimensions: Vec::new() };
-    d.rectangle(Pen::Frame, [0.0, 0.0], size);
-    for (k, line) in sheet.lines.iter().enumerate() {
-        let usual = Line2d::new(Pen::Frame, on_paper(line[0]), on_paper(line[1]));
-        // (one of no width is as thin as it can be drawn)
-        d.lines.push(Line2d { width: sheet.line_width(k).map_or(usual.width, |w| (f64::from(w) * 1000.0).max(0.05)), ..usual });
-    }
-    for t in sheet.texts.iter().filter(|t| !t.text.trim().is_empty()) {
-        let align = match t.align {
-            1 => Align::Center,
-            2 => Align::Right,
-            _ => Align::Left,
-        };
-        // each of its lines, the last on the foot of its box, as the tab of the sheet has them: from
-        // the left, the middle or the right of the box, and turned about its foot where they start
-        let (size, foot) = (f64::from(t.size), on_paper(t.at));
-        let across = [0.0, 0.5, 1.0][t.align.min(2) as usize] * f64::from(t.width);
-        let (sin, cos) = f64::from(t.angle).sin_cos();
-        let below = t.text.lines().count();
-        for (k, row) in t.text.lines().enumerate() {
-            // (under the letters there is room for the tail of a g)
-            let up = (below - 1 - k) as f64 * size * 1.3 + size * 0.25;
-            let start = if t.angle == 0.0 { [foot[0] + across, foot[1]] } else { [foot[0] + across * cos, foot[1] + across * sin] };
-            let at = [start[0] - sin * up, start[1] + cos * up];
-            d.texts.push(Text2d { family: Some(t.face.family.clone()), bold: t.face.bold, italic: t.face.italic, color: None, pen: Pen::Text, at, height: size * 0.7, text: row.to_string(), align, angle: f64::from(t.angle) });
-        }
-    }
-    for v in &sheet.viewports {
-        let Some(path) = v.drawing.as_deref() else { continue };
-        let c = cut(path);
-        let (dimensions, notes, crop) = marks(doc, path);
-        let extent = c.as_ref().and_then(|c| c.extent).map(|(lo, hi)| (lo.map(f64::from), hi.map(f64::from)));
-        // the point of the view's drawing that the sheet holds, and where: as the sheet's tab
-        let anchor = match (v.anchor, crop, extent) {
-            (Some(anchor), ..) => Some((anchor, v.origin)),
-            (None, Some((lo, _)), _) => Some((lo, v.rect.min)),
-            (None, None, Some((lo, hi))) => Some(([(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0], v.rect.center())),
-            (None, None, None) => None,
-        };
-        let Some((from, at)) = anchor else { continue };
-        let (ratio, [cx, cy]) = (f64::from(v.ratio), v.turn);
-        let at = on_paper(at);
-        let to = |q: [f64; 2]| {
-            let (dx, dy) = (q[0] - from[0], q[1] - from[1]);
-            [at[0] + (dx * cx + dy * cy) * ratio, at[1] + (dy * cx - dx * cy) * ratio]
-        };
-        let per_metre = if ratio > 0.0 { 1.0 / ratio } else { SHEET_SCALE };
-        d.view_fills(doc, path, &to);
-        d.view(c.as_deref(), crop, (dimensions, &notes, crop), doc, &to, 1.0, per_metre, &Rules::default());
-        d.view_details(doc, path, &to);
-        // its title, where the sheet has it
-        if let Some(label) = v.label {
-            let title = v.written.clone().unwrap_or_else(|| format!("{}  {}", v.title, v.scale));
-            if !title.trim().is_empty() {
-                d.text(on_paper(label), 0.0025, title, Align::Left);
-            }
-        }
-    }
-    d
-}
-
 /// A section's mark on a floor plan (paper): its line as `stroke` draws it, an arrow at each end
 /// the way it looks and its letter past them.
 fn section_mark(d: &mut Drawing2d, from: [f64; 2], to: [f64; 2], letter: String, stroke: &Drawn) {
@@ -1224,7 +1156,7 @@ mod tests {
         let mut sheet = Sheet::new("A-01".into(), "Plans".into(), Some(SheetRect { min: [-0.5, 0.25], max: [-0.08, 0.547] }), Vec::new());
         sheet.lines.push([[-0.5, 0.25], [-0.4, 0.25]]);
         sheet.texts.push(DraftText { element: 1, at: [-0.4, 0.3], width: 0.1, height: 0.01, size: 0.004, align: 0, angle: 0.0, text: "Project\nNumber".into(), face: Default::default() });
-        let d = model_sheet_drawing(&Document::default(), &sheet, &|_| None);
+        let d = model_sheet_drawing(&Document::default(), &sheet, &SheetParts::default(), &|_| None);
         let paper = d.paper.expect("a paper");
         assert!((paper[0] - 0.42).abs() < 1e-6 && (paper[1] - 0.297).abs() < 1e-6, "{paper:?}");
         // the title block's line starts at the paper's corner, and its text is written line by line
@@ -1235,7 +1167,7 @@ mod tests {
         assert!((d.texts[1].at[1] - 0.051).abs() < 1e-6 && (d.texts[0].at[1] - 0.0562).abs() < 1e-6, "{:?}", d.texts);
         // one in the middle of its box, and one up the paper
         sheet.texts = vec![DraftText { align: 1, text: "A".into(), ..sheet.texts[0].clone() }, DraftText { angle: std::f32::consts::FRAC_PI_2, text: "B".into(), ..sheet.texts[0].clone() }];
-        let d = model_sheet_drawing(&Document::default(), &sheet, &|_| None);
+        let d = model_sheet_drawing(&Document::default(), &sheet, &SheetParts::default(), &|_| None);
         assert!((d.texts[0].at[0] - 0.15).abs() < 1e-6 && d.texts[0].align == Align::Center, "{:?}", d.texts[0]);
         assert!((d.texts[1].at[0] - 0.099).abs() < 1e-6 && (d.texts[1].angle - std::f64::consts::FRAC_PI_2).abs() < 1e-6, "{:?}", d.texts[1]);
     }

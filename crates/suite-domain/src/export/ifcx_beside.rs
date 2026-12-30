@@ -185,7 +185,7 @@ fn schedules(all: &[Schedule], named: &Named) -> Value {
 }
 
 /// An image as the bytes of a file: one of pixels as PNG.
-pub(super) fn encoded(image: &Handle) -> Option<Vec<u8>> {
+pub(crate) fn encoded(image: &Handle) -> Option<Vec<u8>> {
     match image {
         Handle::Path(_, path) => std::fs::read(path).ok(),
         Handle::Bytes(_, bytes) => Some(bytes.to_vec()),
