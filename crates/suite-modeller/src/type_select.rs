@@ -1250,7 +1250,8 @@ pub impl App {
 
     /// The selector for the right pane: at its top, whatever is selected or placed.
     fn type_selector(&self, p: Palette, l: Language) -> Option<Widget<'static, Message>> {
-        if !self.annotates {
+        // (a room is not made of a type)
+        if !self.annotates || crate::spaces::SpacesExt::selected_space(self).is_some() {
             return None;
         }
         let choices = self.type_choices(l)?;

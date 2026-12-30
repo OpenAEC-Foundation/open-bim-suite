@@ -227,6 +227,16 @@ impl Document {
         true
     }
 
+    /// What plan `view` keeps the place of its text `index` by, where it wrote that text itself.
+    pub fn text_key(&self, view: &str, index: usize) -> Option<&str> {
+        let p = self.plan(view)?;
+        let i = index.checked_sub(p.notes.len())?;
+        p.tag_targets.iter().find(|(k, _)| *k == i).and_then(|(_, target)| match target {
+            TagTarget::Offset(key) => Some(key.as_str()),
+            TagTarget::Label(_) => None,
+        })
+    }
+
     /// The texts a plan writes itself go by another name now, as pairs of the old and the new one
     /// that `renamed` gives of each plan: one that was dragged stays where it was put.
     pub fn rename_plan_tags(&mut self, renamed: impl Fn(&PlanView) -> Vec<(String, String)>) {

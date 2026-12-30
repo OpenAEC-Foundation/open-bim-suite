@@ -932,7 +932,10 @@ pub impl App {
                     self.document.move_note(&view, k, at);
                 }
             }
-            Message::PickMark(pick) => self.pick_mark(pick),
+            Message::PickMark(pick) => {
+                self.pick_mark(pick);
+                self.select_space_of_text();
+            }
             Message::PickUnder { x, y, width, height } => {
                 self.pick_mark(None);
                 return self.update(Message::from(crate::viewport::Navigate::Pick { x, y, width, height, add: false }));

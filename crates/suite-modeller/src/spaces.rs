@@ -691,6 +691,20 @@ pub impl App {
         self.selection_changed();
     }
 
+    /// The name or the area of a room clicked on a plan: the room is selected with it. A floor
+    /// under the rooms takes every click beside those two.
+    fn select_space_of_text(&mut self) {
+        let Some(crate::app::drawings::marks::MarkPick::Note(text)) = self.mark_pick else { return };
+        let Some(view) = self.shown_view() else { return };
+        let (Some(plan), Some(key)) = (self.document.plan(view), self.document.text_key(view, text).filter(|key| key.starts_with("space."))) else { return };
+        let spaces = self.spaces();
+        let (places, here): (Vec<usize>, Vec<&Space>) = spaces.iter().enumerate().filter(|(_, s)| s.on(&plan.level)).unzip();
+        let Some(k) = tag_keys(&here).iter().position(|of| of == key).map(|k| places[k]) else { return };
+        let pick = self.mark_pick;
+        self.select_space(k);
+        self.mark_pick = pick;
+    }
+
     /// Gives space `k` a name of its own; an empty one gives it its number back.
     fn name_space(&mut self, k: usize, name: &str) {
         let before = self.spaces();

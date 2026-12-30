@@ -330,7 +330,7 @@ fn compass(azimuth: f64) -> &'static str {
 }
 
 /// What the layers of an element come to, seen from one side.
-struct Built {
+pub struct Built {
     /// Its layers as heat finds them; none while one of them does not say how it conducts.
     sheets: Option<Vec<Sheet>>,
     /// Said on the type: it goes before what follows from the layers.
@@ -667,7 +667,7 @@ pub impl App {
         };
         let of = e.and_then(|e| e.object_type.as_deref());
         let named = of.and_then(|t| self.library.object_type(t)).map(|t| t.name(tongue()).to_string());
-        let name = named.or_else(|| e.map(|e| e.name.clone())).unwrap_or_else(|| crate::app::generated_language().text("opening", "opening").to_string());
+        let name = named.or_else(|| e.map(|e| e.name.clone())).unwrap_or_else(|| crate::app::generated_language().text("Sparing", "Opening").to_string());
         let says = |what: &str| of.and_then(|t| self.said_on_type(&bim_library::object::path(t), what));
         let transmittance = says("ThermalTransmittance");
         if transmittance.is_none() {

@@ -261,3 +261,30 @@ fn cladding_on_battens_does_not_insulate_and_studs_of_steel_ask_for_a_figure() {
     assert_eq!(wall(&model).transmittance, Some(0.35));
     assert!(!model.missing.iter().any(|m| matches!(m, Missing::Bridged(_) | Missing::Conductivity(_))), "{:?}", model.missing);
 }
+
+#[test]
+fn a_click_on_the_name_of_a_room_selects_it() {
+    use crate::app::drawings::marks::MarkPick;
+    let (mut app, _) = two_rooms();
+    let level = app.document.levels()[0].path.clone();
+    let plan = app.document.add_plan(&level).unwrap();
+    app.tag_plans();
+    let _ = app.update(Message::OpenPlan(plan.as_str().into()));
+    let texts: Vec<String> = app.document.view_tags(&plan).iter().map(|n| n.text.clone()).collect();
+    assert_eq!(texts.len(), 4, "{texts:?}");
+    let p = crate::theme::ThemeKind::Light.palette();
+    // its name and its area both do, and the text stays picked: it can be dragged
+    for k in 0..4 {
+        let _ = app.update(Message::PickMark(Some(MarkPick::Note(k))));
+        let room = app.selected_space().expect("the room");
+        assert_eq!(app.spaces()[room].name, texts[k / 2 * 2]);
+        assert_eq!(app.mark_pick, Some(MarkPick::Note(k)));
+        assert!(app.space_properties(p, openaec_ui::Language::English).is_some());
+        // and a room has no type to choose
+        assert!(app.type_selector(p, openaec_ui::Language::English).is_none());
+    }
+    // a text put there by hand is no name of a room
+    app.document.add_note(&plan, [1.0, 1.0], &texts[0]);
+    let _ = app.update(Message::PickMark(Some(MarkPick::Note(0))));
+    assert_eq!(app.selected_space(), None);
+}
