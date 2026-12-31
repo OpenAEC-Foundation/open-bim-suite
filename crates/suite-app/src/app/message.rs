@@ -524,6 +524,10 @@ pub enum Message {
     AddDimension(Arc<str>, [f64; 2], [f64; 2]),
     /// Show a document tab ([`App::doc_tabs`]).
     SelectTab(usize),
+    /// Another open view beside the one shown, or that one alone again (WT).
+    TileViews(openaec_ui::Language),
+    /// The view beside is worked in from now on: it was clicked.
+    WorkBeside,
     /// Close a document tab; the 3D view's stays.
     CloseTab(usize),
     /// Remove a section or elevation (its path).

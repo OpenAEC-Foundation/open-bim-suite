@@ -40,7 +40,7 @@ fn the_commands_and_their_order_are_as_they_were() {
          file.render file.build-film agents.show agents.play agents.film file.export-step \
          file.export-analysis file.export-energy file.export-ifc4x3 view.solid view.wireframe view.edges view.hidden view.rendered view.shadows view.sun \
          view.grid view.grid-lines view.grid-dims view.crop view.crop-region view.levels-3d \
-         view.thin-lines view.gizmo view.3d view.views-3d view.flip-up view.left view.looks \
+         view.thin-lines view.gizmo view.3d view.tile view.views-3d view.flip-up view.left view.looks \
          view.right camera.fit camera.iso camera.top camera.front camera.right camera.perspective \
          camera.ortho section.box section.plane section.flip edit.undo edit.redo selection.layer \
          selection.instances selection.instances-view frames.select frames.take-over object.hide \

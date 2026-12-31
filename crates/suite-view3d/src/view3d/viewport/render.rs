@@ -152,6 +152,18 @@ struct Uniforms {
     sun: [f32; 4],
 }
 
+/// Which picture of the scene a frame draws.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Half {
+    /// The only one in the window.
+    #[default]
+    Whole,
+    /// The one worked in, with another view beside it.
+    Worked,
+    /// The view beside it.
+    Beside,
+}
+
 /// One frame of the viewport, created by the widget's `draw`.
 #[derive(Debug, Clone)]
 pub struct ScenePrimitive {
@@ -193,6 +205,7 @@ pub struct ScenePrimitive {
     pub caps: Arc<crate::caps::CutFaces>,
     /// The view moved since the frame before: elements too small to show are left out.
     pub moving: bool,
+    pub half: Half,
 }
 
 impl ScenePrimitive {
@@ -202,7 +215,7 @@ impl ScenePrimitive {
         fn alike<T>(a: &Arc<T>, b: &Arc<T>, empty: impl Fn(&T) -> bool) -> bool {
             Arc::ptr_eq(a, b) || (empty(a) && empty(b))
         }
-        let Self { model, visible, camera, settings, explode, offsets, looks, structural_selected, structural_hovered, structural_shown, datum, overlay, through, patterns, finishes, faces, caps, moving } = self;
+        let Self { model, visible, camera, settings, explode, offsets, looks, structural_selected, structural_hovered, structural_shown, datum, overlay, through, patterns, finishes, faces, caps, moving, half: _ } = self;
         let pointer = |p: &Option<Arc<ExplodeIndex>>| p.as_ref().map(Arc::as_ptr);
         *moving == other.moving
             && *camera == other.camera
@@ -239,7 +252,13 @@ impl shader::Primitive for ScenePrimitive {
         bounds: &Rectangle,
         viewport: &Viewport,
     ) {
-        crate::frame_log::time(crate::frame_log::Phase::Prepare, String::new, || pipeline.prepare(self, device, queue, bounds, viewport));
+        crate::frame_log::time(crate::frame_log::Phase::Prepare, String::new, || match self.half {
+            Half::Whole => {
+                pipeline.beside = None;
+                pipeline.prepare(self, device, queue, bounds, viewport);
+            }
+            half => pipeline.prepare_half(self, half == Half::Beside, device, queue, bounds, viewport),
+        });
     }
 
     fn render(
@@ -282,6 +301,25 @@ struct Solid {
     bodies: Vec<crate::model::SolidBody>,
     /// With what lies within closed bodies.
     all: bool,
+}
+
+/// What the picture of one view has of its own: where it is drawn and lies in the window, and
+/// what it was drawn from. The model, its buffers and all else are one for both halves.
+struct Picture {
+    targets: Option<Targets>,
+    blit_uniforms: wgpu::Buffer,
+    rect: (u32, u32, u32, u32),
+    last: Option<(ScenePrimitive, f32)>,
+    drawn: bool,
+}
+
+fn blit_uniforms(device: &wgpu::Device) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("o3v.blit.uniforms"),
+        size: 224,
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
 }
 
 struct Targets {
@@ -356,6 +394,8 @@ pub struct ScenePipeline {
     /// The section box or plane cuts this frame.
     cuts: bool,
     targets: Option<Targets>,
+    /// The picture of the view beside the one worked in, once two are shown.
+    beside: Option<Picture>,
     model_id: u64,
     uploaded_units: Option<Arc<ExplodeIndex>>,
     /// How the points of the uploaded model are coloured.
@@ -863,12 +903,7 @@ impl ScenePipeline {
             multiview: None,
             cache: None,
         });
-        let blit_uniforms = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("o3v.blit.uniforms"),
-            size: 224,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let blit_uniforms = blit_uniforms(device);
 
         Self {
             format,
@@ -910,6 +945,7 @@ impl ScenePipeline {
             see_through: false,
             cuts: false,
             targets: None,
+            beside: None,
             model_id: 0,
             uploaded_units: None,
             cloud_color: Default::default(),
@@ -1384,6 +1420,40 @@ impl ScenePipeline {
         self.grid = Some((buffer, vertices.len() as u32, key));
     }
 
+    /// Trades the picture drawn now for the one of the view beside it, or back.
+    fn trade(&mut self, other: &mut Picture) {
+        std::mem::swap(&mut self.targets, &mut other.targets);
+        std::mem::swap(&mut self.blit_uniforms, &mut other.blit_uniforms);
+        std::mem::swap(&mut self.rect, &mut other.rect);
+        std::mem::swap(&mut self.last, &mut other.last);
+        std::mem::swap(self.drawn.get_mut(), &mut other.drawn);
+    }
+
+    /// Prepares one of two pictures and draws it at once, in a submission of its own: both are
+    /// drawn from the same buffers, which hold what the last one prepared wrote.
+    fn prepare_half(&mut self, primitive: &ScenePrimitive, beside: bool, device: &wgpu::Device, queue: &wgpu::Queue, bounds: &Rectangle, viewport: &Viewport) {
+        let mut other = beside.then(|| self.beside.take().unwrap_or_else(|| Picture { targets: None, blit_uniforms: blit_uniforms(device), rect: (0, 0, 1, 1), last: None, drawn: false }));
+        // (what the graphics card said is hidden is of the view worked in)
+        let hidden = other.as_mut().and_then(|other| {
+            self.trade(other);
+            self.hidden.take()
+        });
+        self.prepare(primitive, device, queue, bounds, viewport);
+        if !self.kept && !primitive.settings.covered {
+            if let Some(targets) = &self.targets {
+                let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("o3v.half") });
+                self.draw_scene(primitive, &mut encoder, targets);
+                queue.submit([encoder.finish()]);
+            }
+            *self.drawn.get_mut() = true;
+        }
+        if let Some(mut other) = other {
+            self.trade(&mut other);
+            self.beside = Some(other);
+            self.hidden = hidden;
+        }
+    }
+
     fn prepare(
         &mut self,
         primitive: &ScenePrimitive,
@@ -1779,14 +1849,19 @@ impl ScenePipeline {
         if primitive.settings.covered {
             return;
         }
-        let Some(targets) = &self.targets else { return };
-        if !self.kept {
+        let (targets, rect) = match (&self.beside, primitive.half) {
+            (Some(beside), Half::Beside) => (&beside.targets, beside.rect),
+            _ => (&self.targets, self.rect),
+        };
+        let Some(targets) = targets else { return };
+        // (one of two was drawn when it was prepared)
+        if primitive.half == Half::Whole && !self.kept {
             self.draw_scene(primitive, encoder, targets);
             self.drawn.store(true, std::sync::atomic::Ordering::Relaxed);
         }
 
         // Copy into iced's frame
-        let (x, y, w, h) = self.rect;
+        let (x, y, w, h) = rect;
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("o3v.blit.pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {

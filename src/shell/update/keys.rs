@@ -43,6 +43,14 @@ impl Studio {
                 return self.run_key(id);
             }
         }
+        // WT lays two views beside each other outside the Modeller too, where W alone walks
+        if let (Key::Character(c), Some(at)) = (&press.key, self.walked.take()) {
+            if c.eq_ignore_ascii_case("t") && press.modifiers.is_empty() && at.elapsed() <= crate::app::modeller::keys::WINDOW && self.has_pair("view.tile", "wt") {
+                self.keys.clear();
+                let _ = self.update(Msg::App(Message::WalkStop));
+                return self.run_key("view.tile");
+            }
+        }
         // W, A, S and D walk through the model in the 3D view, Q and E go down and up,
         // running with Shift (`app::walk`): outside the Modeller whenever the 3D view
         // shows, and in the Modeller, whose letters are its tools, while the right button
@@ -50,6 +58,7 @@ impl Studio {
         if self.dialog.is_none() && !self.backstage && !press.modifiers.control() && !press.modifiers.alt() {
             if let Key::Character(c) = &press.key {
                 let walks = self.app.can_walk() && self.app.key_navigation != KeyNavigation::Off && (self.app.looking() || !matches!(self.product(), Product::Modeller | Product::Docs | Product::Library | Product::Planner | Product::Geotechnics | Product::Calc | Product::Fem | Product::CalcSheet | Product::Energy | Product::PilePlan | Product::Pdf));
+                self.walked = (walks && c.eq_ignore_ascii_case("w")).then(Instant::now);
                 if let Some(walk) = c.chars().next().filter(|_| walks).and_then(|c| Message::walk(c, true, press.modifiers.shift())) {
                     self.keys.clear();
                     return self.update(Msg::App(walk));

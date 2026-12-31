@@ -31,6 +31,7 @@ pub impl App {
             return Task::batch([used, self.run_update(message)]);
         }
         self.show_waiting_before(&message);
+        let (side, quiet) = (self.side_now(), crate::app::beside::leaves_beside(&message));
         let mut steps = crate::frame_log::steps("a message");
         let before = changes_visibility(&message).then(|| self.view_state());
         let shown = before.is_some() || matches!(message, Message::Undo | Message::Redo);
@@ -103,6 +104,8 @@ pub impl App {
         steps.done("cut views");
         self.refresh_hover();
         steps.done("hover");
+        self.keep_beside(side, quiet);
+        steps.done("the view beside");
         // the structural hover goes when the camera moves (it no longer lies under the cursor) and
         // while measuring or placing a section plane
         if self.structural.note_camera(self.camera) || self.measure.tool.is_some() || self.plane_picking {
@@ -1148,6 +1151,8 @@ pub impl App {
             Message::DimensionValue(text) => self.modeller.dimension_value = Some(text),
             Message::DimensionValueApply => self.apply_dimension_value(),
             Message::SelectTab(i) => return self.select_tab(i),
+            Message::TileViews(l) => self.tile_views(l),
+            Message::WorkBeside => self.work_beside(),
             Message::RemoveSection(path) => {
                 self.close_plan(&path);
                 self.document.remove_section(&path);

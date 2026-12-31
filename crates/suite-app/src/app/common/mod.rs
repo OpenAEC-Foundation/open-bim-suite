@@ -7,6 +7,7 @@ pub mod crew_film;
 pub mod frames;
 pub mod levels;
 pub mod views;
+pub mod beside;
 pub mod view_props;
 pub mod leaving;
 pub mod navigation;

@@ -652,6 +652,11 @@ impl Studio {
         message.map_or_else(Task::none, |m| self.update(m))
     }
 
+    /// Whether function `id` has these two letters.
+    pub(super) fn has_pair(&self, id: &str, letters: &str) -> bool {
+        self.key_entries().iter().any(|e| e.id == id && self.keymap.of(e).iter().any(|k| matches!(k, Keys::Letters(l) if l == letters)))
+    }
+
     /// Whether letters outside the Modeller can be a pair the user made.
     pub(super) fn has_app_pairs(&self) -> bool {
         self.key_cache().letters[1].is_some()

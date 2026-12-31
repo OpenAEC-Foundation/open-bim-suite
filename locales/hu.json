@@ -4612,6 +4612,11 @@
     "Angle bracket on one side, beam to beam": "Szögvas egy oldalon, gerenda gerendához",
     "Angle brackets under and over, beam to post": "Szögvasak alul és felül, gerenda oszlophoz",
     "Pick another below.": "Alább választhat másikat.",
-    "Select one connection to pick another.": "Másik választásához jelöljön ki egyetlen kapcsolatot."
+    "Select one connection to pick another.": "Másik választásához jelöljön ki egyetlen kapcsolatot.",
+    "Side by side": "Egymás mellett",
+    "Lays a second open view of this model beside this one, such as the floor plan beside 3D (WT). Click in a half to work there; WT again shows one.": "A modell egy második nyitott nézetét e mellé teszi, például az alaprajzot a 3D mellé (WT). Kattintson az egyik félbe, hogy ott dolgozzon; a WT ismét egyet mutat.",
+    "Open a 3D view, a drawing or a sheet first.": "Előbb nyisson meg egy 3D nézetet, rajzot vagy tervlapot.",
+    "Only one view is open. Open a second one in the explorer, such as a floor plan.": "Csak egy nézet van nyitva. Nyisson meg egy másodikat a böngészőben, például egy alaprajzot.",
+    "click to work here": "kattintson, hogy itt dolgozzon"
   }
 }

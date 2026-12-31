@@ -253,6 +253,10 @@ pub struct App {
     pub active_plan: Option<String>,
     /// Floor plans open in a document tab, in tab order, each with its own camera and section.
     pub open_plans: Vec<views::OpenPlan>,
+    /// The view that stands beside the one worked in, while two are shown.
+    pub beside: Option<super::common::beside::Beside>,
+    /// The view worked in before the one shown now.
+    pub(in crate::app) side_before: Option<super::common::beside::Side>,
     /// The kind of plan whose New in the Views tab lists the levels to make one of.
     pub views_picker: Option<crate::document::PlanKind>,
     /// Per unit, whether a structural plan leaves it out, and the explode index it was worked
@@ -726,6 +730,8 @@ impl Default for App {
             reference_draft: None,
             ground_draft: None,
             active_plan: None,
+            beside: None,
+            side_before: None,
             open_plans: Vec::new(),
             views_picker: None,
             structure_units: None,

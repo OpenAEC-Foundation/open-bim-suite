@@ -205,7 +205,24 @@ pub impl App {
 
     /// The workspace: the shown sheet, or the viewport with the table of the shown schedule
     /// under it.
+    /// What the workspace shows: the view worked in, and beside it another one when two are asked
+    /// for (WT). A frame in the accent colour says which of the two is worked in.
     fn workspace_view(&self, p: Palette, l: Language) -> Element<'_, Message> {
+        use super::viewport::ViewportExt;
+        let one = self.workspace_page(p, l);
+        // (the documents of the project fill the workspace)
+        let Some(beside) = self.beside.as_ref().filter(|_| self.model.is_some() && !self.docs.shown && !matches!(self.status, Status::Loading { .. })) else { return one };
+        let frame = container(iced::widget::Space::new().width(iced::Fill).height(iced::Fill)).width(iced::Fill).height(iced::Fill).style(move |_| container::Style { border: iced::Border { color: p.accent, width: 1.5, radius: 0.0.into() }, ..Default::default() });
+        fn half<'a>(view: Element<'a, Message>) -> container::Container<'a, Message> {
+            container(view).width(FillPortion(1)).height(iced::Fill).clip(true)
+        }
+        let worked = half(iced::widget::stack![one, frame].width(iced::Fill).height(iced::Fill).into());
+        let other = half(self.view_beside(p, l, beside));
+        let line = rule::vertical(1);
+        if beside.right { iced::widget::row![other, line, worked].into() } else { iced::widget::row![worked, line, other].into() }
+    }
+
+    fn workspace_page(&self, p: Palette, l: Language) -> Element<'_, Message> {
         // Docs: the project folder fills the workspace, also without a model
         if self.docs.shown {
             return self.docs_page(p, l);

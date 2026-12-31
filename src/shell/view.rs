@@ -391,7 +391,7 @@ impl Studio {
                 (l.text("Tonen", "Show"), vec![smalls(&["view.grid", "view.grid-lines", "view.grid-dims"]), smalls(&["view.levels-3d", "view.views-3d", "view.flip-up"]), smalls(&["view.gizmo"]), smalls(&["view.crop", "view.crop-region"])]),
                 (l.text("Zichtbaar", "Visible"), vec![large("view.models")]),
                 ("IFC", vec![large("view.ifc")]),
-                (l.text("Camera", "Camera"), vec![large("view.3d"), large("camera.fit"), smalls(&["camera.iso", "camera.top", "camera.front"]), smalls(&["camera.right", "camera.perspective", "camera.ortho"])]),
+                (l.text("Camera", "Camera"), vec![large("view.3d"), large("view.tile"), large("camera.fit"), smalls(&["camera.iso", "camera.top", "camera.front"]), smalls(&["camera.right", "camera.perspective", "camera.ortho"])]),
                 (l.text("Selectie", "Selection"), vec![smalls(&["object.hide", "object.isolate", "object.show-all"]), smalls(&["object.reveal-hidden", "object.unhide"]), smalls(&["selection.layer", "selection.instances", "selection.instances-view"]), smalls(&["frames.select", "frames.take-over"])]),
                 // (the section that is drawn as a view first: two clicks in the plan or the model)
                 (l.text("Doorsnede", "Section"), vec![large("annotate.section"), large("section.box"), large("section.plane"), smalls(&["section.flip", "section.selection", "section.fill"]), smalls(&["section.reset"])]),

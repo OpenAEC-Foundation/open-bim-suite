@@ -8,6 +8,7 @@ pub mod drawing_kinds;
 pub mod navigation;
 pub mod levels;
 pub mod views;
+pub mod beside;
 pub mod grids;
 pub mod fields;
 pub mod analysis_props;

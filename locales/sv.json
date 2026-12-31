@@ -4612,6 +4612,11 @@
     "Angle bracket on one side, beam to beam": "Vinkelbeslag på ena sidan, balk mot balk",
     "Angle brackets under and over, beam to post": "Vinkelbeslag under och över, balk mot stolpe",
     "Pick another below.": "Välj en annan nedan.",
-    "Select one connection to pick another.": "Markera en enda anslutning för att välja en annan."
+    "Select one connection to pick another.": "Markera en enda anslutning för att välja en annan.",
+    "Side by side": "Sida vid sida",
+    "Lays a second open view of this model beside this one, such as the floor plan beside 3D (WT). Click in a half to work there; WT again shows one.": "Lägger en andra öppen vy av modellen bredvid denna, till exempel planen bredvid 3D (WT). Klicka i en halva för att arbeta där; WT igen visar en.",
+    "Open a 3D view, a drawing or a sheet first.": "Öppna först en 3D-vy, en ritning eller ett blad.",
+    "Only one view is open. Open a second one in the explorer, such as a floor plan.": "Bara en vy är öppen. Öppna en till i utforskaren, till exempel en plan.",
+    "click to work here": "klicka för att arbeta här"
   }
 }

@@ -168,6 +168,9 @@ pub struct Viewport3D<'a> {
     pub faces: Arc<Vec<crate::structural::diagrams::Face>>,
     /// The cut faces of the section box and plane in their hatches.
     pub caps: Arc<crate::caps::CutFaces>,
+    /// Which of the pictures in the window this is. The one beside the view worked in only
+    /// shows: it reports nothing.
+    pub half: render::Half,
 }
 
 #[derive(Default)]
@@ -240,6 +243,14 @@ where
         bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> Option<shader::Action<Message>> {
+        if self.half == render::Half::Beside {
+            // (as new, so it says where it lies once it is the one worked in)
+            *state = State { seen: Some(self.camera), ..State::default() };
+            return match event {
+                Event::Window(iced::window::Event::RedrawRequested(now)) if render::edges_to_come() => Some(shader::Action::request_redraw_at(*now + Duration::from_millis(100))),
+                _ => None,
+            };
+        }
         let publish = |n: Navigate| Some(shader::Action::publish(Message::from(n)).and_capture());
         let hover_off = |state: &mut State| {
             state.hover = None;
@@ -488,6 +499,7 @@ where
             faces: self.faces.clone(),
             caps: self.caps.clone(),
             moving: state.settle_at.is_some(),
+            half: self.half,
         }
     }
 
@@ -678,6 +690,7 @@ mod tests {
             finishes: Default::default(),
             faces: Default::default(),
             caps: Default::default(),
+            half: Default::default(),
         };
         shader::Program::<Navigate>::update(&view, state, &Event::Mouse(event), bounds(), cursor)?.into_inner().0
     }

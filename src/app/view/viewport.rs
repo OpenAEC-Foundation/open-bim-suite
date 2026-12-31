@@ -1,6 +1,28 @@
 use super::*;
 use openaec_ui::design::widgets as w;
 use super::column;
+use crate::viewport::render::Half;
+
+/// The lines of grid lines and levels, as the scene draws them: a grid line runs on past its ends
+/// to its bubbles; a level as it is.
+fn datum_segments(datums: &[crate::annotations::Datum]) -> Arc<Vec<crate::viewport::render::DatumSegment>> {
+    Arc::new(
+        datums
+            .iter()
+            .flat_map(|d| {
+                let line = d.drawn();
+                if !line.is_curved() {
+                    return vec![[line.a, line.b]];
+                }
+                // a curve in its own dashes: each is short enough to be drawn whole
+                let points: Vec<glam::Vec3> = line.points().into_iter().map(glam::Vec3::from_array).collect();
+                let mut dashes = Vec::new();
+                crate::annotations::path_strokes(&points, |a, b| dashes.push([a.to_array(), b.to_array()]));
+                dashes
+            })
+            .collect::<Vec<_>>(),
+    )
+}
 
 #[easy_ext::ext(ViewportExt)]
 pub impl App {
@@ -24,25 +46,7 @@ pub impl App {
             let _timing = crate::frame_log::canvas("viewport marks");
             self.marks_layer(p, l).filter(|_| showing)
         };
-        let settings = RenderSettings {
-            covered: self.on_paper() && marks.is_some(),
-            mode: self.mode,
-            grid: self.grid && !clean,
-            background: srgb3(p.viewport),
-            grid_minor: srgb4(p.grid_minor),
-            grid_major: srgb4(p.grid_major),
-            model_matrix: self.model_matrix(),
-            section: self.active_section(),
-            plane: self.plane.zip(self.world_bounds()).map(|(p, w)| p.uniform(&w)),
-            caps: self.section_fill,
-            grids: (self.grids_shown() || self.levels_3d || self.picked_level_now().is_some()) && !clean,
-            ambient: self.ambient,
-            sun: self.sun_towards(),
-            point_size: self.point_size,
-            cloud_depth: self.cloud_depth,
-            cloud_color: self.cloud_color,
-            bounds: self.world_bounds(),
-        };
+        let settings = RenderSettings { covered: self.on_paper() && marks.is_some(), section: self.active_section(), ..self.scene_settings(p, clean) };
         // the grid lines and levels where the view shown draws them
         let paper_view = self.on_paper() && self.shown_view().is_some();
         // (a view that says itself how they look draws them with its marks)
@@ -52,23 +56,7 @@ pub impl App {
         if builds {
             datums.retain(|d| !matches!(d.kind, crate::annotations::DatumKind::Grid(i) if self.crew.grid_shown(i) < 1.0));
         }
-        // a grid line runs on past its ends to its bubbles; a level as it is
-        let segments = Arc::new(
-            datums
-                .iter()
-                .flat_map(|d| {
-                    let line = d.drawn();
-                    if !line.is_curved() {
-                        return vec![[line.a, line.b]];
-                    }
-                    // a curve in its own dashes: each is short enough to be drawn whole
-                    let points: Vec<glam::Vec3> = line.points().into_iter().map(glam::Vec3::from_array).collect();
-                    let mut dashes = Vec::new();
-                    crate::annotations::path_strokes(&points, |a, b| dashes.push([a.to_array(), b.to_array()]));
-                    dashes
-                })
-                .collect::<Vec<_>>(),
-        );
+        let segments = datum_segments(&datums);
         let profile_edit = self.editing_mesh() || self.modeller.sketch.is_some() || self.modeller.grid_edit.is_some();
         // of a file being read: the part that is in
         let part = self.preview_shown();
@@ -98,6 +86,7 @@ pub impl App {
             finishes: self.finishes.clone(),
             faces: self.mesh_preview().unwrap_or_else(|| self.overlay_faces.clone()),
             caps: self.cut_faces.clone(),
+            half: if self.beside.is_some() { Half::Worked } else { Half::Whole },
         })
             .width(Fill)
             .height(Fill);
@@ -331,7 +320,9 @@ pub impl App {
             .width(Fill)
             .height(Fill)
         });
-        let picking = banner.filter(|_| overlay.is_none()).map(|banner| {
+        // (in a narrow half the words of plain selecting would cover the drawing)
+        let narrow = self.beside.is_some() && self.viewport_size.0 < 480.0 && self.selecting();
+        let picking = banner.filter(|_| overlay.is_none() && !narrow).map(|banner| {
             let over = container(text(banner).size(look.text.body).color(Color::WHITE))
                 .padding([6, 12])
                 .style(|_| container::Style {
@@ -465,6 +456,109 @@ pub impl App {
             .width(Fill)
             .height(Fill)
             .into()
+    }
+
+    /// How the scene is drawn, whichever view it is of: its section and whether something covers
+    /// it are the view's own.
+    fn scene_settings(&self, p: Palette, clean: bool) -> RenderSettings {
+        RenderSettings {
+            covered: false,
+            mode: self.mode,
+            grid: self.grid && !clean,
+            background: srgb3(p.viewport),
+            grid_minor: srgb4(p.grid_minor),
+            grid_major: srgb4(p.grid_major),
+            model_matrix: self.model_matrix(),
+            section: None,
+            plane: self.plane.zip(self.world_bounds()).map(|(p, w)| p.uniform(&w)),
+            caps: self.section_fill,
+            grids: (self.grids_shown() || self.levels_3d || self.picked_level_now().is_some()) && !clean,
+            ambient: self.ambient,
+            sun: self.sun_towards(),
+            point_size: self.point_size,
+            cloud_depth: self.cloud_depth,
+            cloud_color: self.cloud_color,
+            bounds: self.world_bounds(),
+        }
+    }
+
+    /// The view beside the one worked in: what it shows, and its name at the bottom. A click on
+    /// it, or the wheel, makes it the one worked in.
+    fn view_beside<'a>(&'a self, p: Palette, l: Language, beside: &'a crate::app::beside::Beside) -> Element<'a, Message> {
+        use crate::app::beside::Seen;
+        let _timing = crate::frame_log::canvas("view beside");
+        let look = p.look;
+        let shows: Element<'a, Message> = match &beside.seen {
+            None => Space::new().width(Fill).height(Fill).into(),
+            Some(Seen::Sheet(drawing)) => crate::app::beside::sheet_canvas(drawing.clone(), p),
+            Some(Seen::Scene(seen)) => {
+                let size = self.viewport_size;
+                let view_proj = seen.camera.view_proj(size.0 / size.1.max(1.0));
+                let settings = RenderSettings { covered: seen.on_paper && seen.marks.is_some(), section: seen.section, ..self.scene_settings(p, false) };
+                let scene = shader(Viewport3D {
+                    model: self.model.as_ref(),
+                    visible: &seen.visible,
+                    camera: seen.camera,
+                    settings,
+                    explode: self.explode_index.as_ref(),
+                    offsets: &seen.units,
+                    looks: &seen.looks,
+                    drag_selects: false,
+                    reaches: false,
+                    cursor3d: false,
+                    buttons: self.mouse_buttons,
+                    hover: false,
+                    pointer: None,
+                    crosshair: false,
+                    structural_selected: &self.structural.selected_marks,
+                    structural_hovered: &self.structural.hovered_marks,
+                    structural_shown: self.structural.shown_marks.as_ref(),
+                    datum: Some(datum_segments(&seen.datums)),
+                    overlay: seen.overlay.clone(),
+                    through: self.through_lines.clone(),
+                    patterns: self.surface_pattern_lines.clone(),
+                    finishes: self.finishes.clone(),
+                    faces: seen.faces.clone(),
+                    caps: seen.caps.clone(),
+                    half: Half::Beside,
+                })
+                .width(Fill)
+                .height(Fill);
+                let grids = (!seen.datums.is_empty()).then(|| {
+                    canvas(crate::annotations::GridOverlay {
+                        datums: seen.datums.clone(),
+                        view_proj,
+                        fill: p.surface,
+                        ink: p.text_secondary,
+                        picked: self.grids_picked(),
+                        edit_ends: false,
+                        selected_ends: Default::default(),
+                        locked: self.locked_shown_grids(),
+                        accent: p.accent,
+                        seen: seen.heads.clone(),
+                        areas: Vec::new(),
+                        dims: Vec::new(),
+                        dims_seen: Vec::new(),
+                        levels_seen: Vec::new(),
+                    })
+                    .width(Fill)
+                    .height(Fill)
+                });
+                let labels = (!seen.labels.is_empty()).then(|| canvas(views_in_3d::ViewLabels { labels: seen.labels.clone(), view_proj, ink: p.text }).width(Fill).height(Fill));
+                let marks = seen.marks.clone().map(|marks| crate::app::marks::ViewMarks { palette: p, ..marks }.widget());
+                stack![scene].push(grids).push(labels).push(marks).width(Fill).height(Fill).into()
+            }
+        };
+        let name = self.side_name(&beside.side, "3D");
+        let says = format!("{name} · {}", l.text("klik om hier te werken", "click to work here"));
+        let says = container(text(says).size(look.text.label).color(p.text_muted)).padding(8).align_bottom(Fill).align_left(Fill);
+        let over = iced::widget::mouse_area(Space::new().width(Fill).height(Fill))
+            .on_press(Message::WorkBeside)
+            .on_right_press(Message::WorkBeside)
+            .on_middle_press(Message::WorkBeside)
+            .on_scroll(|_| Message::WorkBeside)
+            .interaction(iced::mouse::Interaction::Pointer);
+        stack![shows, says, over].width(Fill).height(Fill).into()
     }
 
     /// The right-click menu at viewport point `at`, kept inside the viewport; a click beside it

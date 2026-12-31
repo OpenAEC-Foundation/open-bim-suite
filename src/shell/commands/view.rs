@@ -65,6 +65,11 @@ impl Studio {
                 .detail(l.text("De pijlen en ringen van een groep of een selectie tonen. De onderdelen gaan apart aan en uit in de instellingen en rechts bij een groep.", "Show the arrows and rings of a group or a selection. Its parts are switched in the settings and at the right with a group."))
                 .toggle(app.gizmo_parts.shown),
             Command::new("view.3d", "3D", Msg::ShowModel3d).icon(small("view.isometric"), large("view.isometric")).detail(l.text("Open de 3D-weergave van het huidige project.", "Open the current project’s 3D view.")),
+            Command::new("view.tile", l.text("Naast elkaar", "Side by side"), go(Message::TileViews(l)))
+                .icon(small("view.tile"), large("view.tile"))
+                .detail(l.text("Zet een tweede open weergave van dit model naast deze, zoals de plattegrond naast 3D (WT). Klik in een helft om daar te werken; nog een keer WT toont er weer één.", "Lays a second open view of this model beside this one, such as the floor plan beside 3D (WT). Click in a half to work there; WT again shows one."))
+                .toggle(app.beside.is_some())
+                .enabled(loaded && !self.compact()),
             Command::new("view.views-3d", l.text("Weergaven in 3D", "Views in 3D"), go(Message::ToggleViewsIn3d))
                 .icon(small("view.saved"), large("view.saved"))
                 .toggle(app.views_in_3d || !app.projected.is_empty())

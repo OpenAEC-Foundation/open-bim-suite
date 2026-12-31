@@ -4612,6 +4612,11 @@
     "Angle bracket on one side, beam to beam": "Kątownik po jednej stronie, belka do belki",
     "Angle brackets under and over, beam to post": "Kątowniki pod i nad belką, belka do słupa",
     "Pick another below.": "Wybierz inne poniżej.",
-    "Select one connection to pick another.": "Zaznacz jedno połączenie, aby wybrać inne."
+    "Select one connection to pick another.": "Zaznacz jedno połączenie, aby wybrać inne.",
+    "Side by side": "Obok siebie",
+    "Lays a second open view of this model beside this one, such as the floor plan beside 3D (WT). Click in a half to work there; WT again shows one.": "Ustawia drugi otwarty widok tego modelu obok tego, na przykład rzut obok 3D (WT). Kliknij w połowę, aby w niej pracować; ponowne WT pokazuje jeden.",
+    "Open a 3D view, a drawing or a sheet first.": "Najpierw otwórz widok 3D, rysunek lub arkusz.",
+    "Only one view is open. Open a second one in the explorer, such as a floor plan.": "Otwarty jest tylko jeden widok. Otwórz drugi w eksploratorze, na przykład rzut.",
+    "click to work here": "kliknij, aby tu pracować"
   }
 }

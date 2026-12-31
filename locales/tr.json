@@ -4612,6 +4612,11 @@
     "Angle bracket on one side, beam to beam": "Tek yanda köşebent, kiriş kirişe",
     "Angle brackets under and over, beam to post": "Altta ve üstte köşebent, kiriş dikmeye",
     "Pick another below.": "Aşağıdan başka birini seçin.",
-    "Select one connection to pick another.": "Başka birini seçmek için tek bir bağlantı seçin."
+    "Select one connection to pick another.": "Başka birini seçmek için tek bir bağlantı seçin.",
+    "Side by side": "Yan yana",
+    "Lays a second open view of this model beside this one, such as the floor plan beside 3D (WT). Click in a half to work there; WT again shows one.": "Bu modelin açık ikinci bir görünümünü bunun yanına koyar, örneğin 3B yanında kat planı (WT). Çalışmak için bir yarıya tıklayın; yeniden WT tek görünüm gösterir.",
+    "Open a 3D view, a drawing or a sheet first.": "Önce bir 3B görünüm, çizim veya pafta açın.",
+    "Only one view is open. Open a second one in the explorer, such as a floor plan.": "Yalnızca bir görünüm açık. Gezginde ikincisini açın, örneğin bir kat planı.",
+    "click to work here": "burada çalışmak için tıklayın"
   }
 }

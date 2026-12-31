@@ -169,6 +169,24 @@ fn tl_shows_the_drawings_with_thin_lines_and_back_and_is_kept() {
 }
 
 #[test]
+fn wt_lays_two_views_beside_each_other_and_one_again() {
+    for product in [Product::Modeller, Product::Viewer] {
+        let mut studio = modeller();
+        let level = studio.app.document.levels()[0].path.clone();
+        let _ = studio.app.update(Message::NewPlan(level.as_str().into()));
+        let _ = studio.app.update(Message::SelectTab(0));
+        studio.set_product(product);
+        for on in [true, false] {
+            letter(&mut studio, 'w');
+            letter(&mut studio, 't');
+            let _ = studio.app.update(Message::WalkStop);
+            let _ = studio.view();
+            assert_eq!((studio.app.beside.is_some(), studio.app.modeller.tool.is_none()), (on, true), "{product:?}");
+        }
+    }
+}
+
+#[test]
 fn vv_and_vg_show_what_the_view_shows_with_nothing_picked() {
     for second in ['v', 'g'] {
         let mut studio = modeller();

@@ -4612,6 +4612,11 @@
     "Angle bracket on one side, beam to beam": "Winkelverbinder einseitig, Träger an Träger",
     "Angle brackets under and over, beam to post": "Winkelverbinder oben und unten, Träger an Stütze",
     "Pick another below.": "Eine andere wählen Sie unten.",
-    "Select one connection to pick another.": "Wählen Sie eine einzelne Verbindung aus, um eine andere zu wählen."
+    "Select one connection to pick another.": "Wählen Sie eine einzelne Verbindung aus, um eine andere zu wählen.",
+    "Side by side": "Nebeneinander",
+    "Lays a second open view of this model beside this one, such as the floor plan beside 3D (WT). Click in a half to work there; WT again shows one.": "Legt eine zweite offene Ansicht dieses Modells neben diese, etwa den Grundriss neben 3D (WT). Klicken Sie in eine Hälfte, um dort zu arbeiten; noch einmal WT zeigt wieder eine.",
+    "Open a 3D view, a drawing or a sheet first.": "Öffnen Sie zuerst eine 3D-Ansicht, eine Zeichnung oder ein Blatt.",
+    "Only one view is open. Open a second one in the explorer, such as a floor plan.": "Es ist nur eine Ansicht offen. Öffnen Sie im Explorer eine zweite, etwa einen Grundriss.",
+    "click to work here": "klicken, um hier zu arbeiten"
   }
 }

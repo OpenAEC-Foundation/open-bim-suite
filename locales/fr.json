@@ -4612,6 +4612,11 @@
     "Angle bracket on one side, beam to beam": "Équerre d'un seul côté, poutre sur poutre",
     "Angle brackets under and over, beam to post": "Équerres dessous et dessus, poutre sur poteau",
     "Pick another below.": "Choisissez-en un autre ci-dessous.",
-    "Select one connection to pick another.": "Sélectionnez un seul assemblage pour en choisir un autre."
+    "Select one connection to pick another.": "Sélectionnez un seul assemblage pour en choisir un autre.",
+    "Side by side": "Côte à côte",
+    "Lays a second open view of this model beside this one, such as the floor plan beside 3D (WT). Click in a half to work there; WT again shows one.": "Place une deuxième vue ouverte de ce modèle à côté de celle-ci, comme le plan à côté de la 3D (WT). Cliquez dans une moitié pour y travailler ; WT à nouveau n’en montre qu’une.",
+    "Open a 3D view, a drawing or a sheet first.": "Ouvrez d’abord une vue 3D, un dessin ou une feuille.",
+    "Only one view is open. Open a second one in the explorer, such as a floor plan.": "Une seule vue est ouverte. Ouvrez-en une deuxième dans l’explorateur, par exemple un plan.",
+    "click to work here": "cliquez pour travailler ici"
   }
 }

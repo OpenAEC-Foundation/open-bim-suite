@@ -386,6 +386,8 @@ pub struct Studio {
     update: Option<Available>,
     maximized: bool,
     last_title_press: Option<Instant>,
+    /// When W was typed last where it walks: a T right after it makes the pair WT.
+    walked: Option<Instant>,
     /// The splitter being dragged, with the cursor and panel width where it started.
     drag: Option<(Side, Option<f32>, f32)>,
     /// The window's width in layout units: iced reports it already divided by the interface size.
@@ -544,6 +546,7 @@ impl Studio {
             update: None,
             maximized: false,
             last_title_press: None,
+            walked: None,
             drag: None,
             width: 1280.0,
             height: 800.0,

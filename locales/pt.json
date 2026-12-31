@@ -4612,6 +4612,11 @@
     "Angle bracket on one side, beam to beam": "Cantoneira de um lado, viga com viga",
     "Angle brackets under and over, beam to post": "Cantoneiras por baixo e por cima, viga com pilar",
     "Pick another below.": "Escolha outra abaixo.",
-    "Select one connection to pick another.": "Selecione uma única ligação para escolher outra."
+    "Select one connection to pick another.": "Selecione uma única ligação para escolher outra.",
+    "Side by side": "Lado a lado",
+    "Lays a second open view of this model beside this one, such as the floor plan beside 3D (WT). Click in a half to work there; WT again shows one.": "Coloca uma segunda vista aberta deste modelo ao lado desta, como a planta ao lado do 3D (WT). Clique numa metade para trabalhar nela; WT de novo mostra só uma.",
+    "Open a 3D view, a drawing or a sheet first.": "Abra primeiro uma vista 3D, um desenho ou uma folha.",
+    "Only one view is open. Open a second one in the explorer, such as a floor plan.": "Só há uma vista aberta. Abra uma segunda no explorador, por exemplo uma planta.",
+    "click to work here": "clique para trabalhar aqui"
   }
 }

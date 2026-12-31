@@ -297,6 +297,7 @@ pub fn run(file: &Path, frames: u32, throughput: bool) -> Result<(), String> {
                 faces: Default::default(),
                 caps: Default::default(),
                 moving: std::env::var_os("O3V_BENCH_STILL").is_none(),
+                half: Default::default(),
             };
             primitive.prepare(pipeline, &device, &queue, &bounds, &viewport);
             let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
@@ -464,6 +465,7 @@ pub fn run(file: &Path, frames: u32, throughput: bool) -> Result<(), String> {
                 faces: Default::default(),
                 caps: Default::default(),
                 moving: std::env::var_os("O3V_BENCH_STILL").is_none(),
+                half: Default::default(),
             };
             primitive.prepare(pipeline, &device, &queue, &bounds, &viewport);
             let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
@@ -802,6 +804,7 @@ mod tests {
             faces: Default::default(),
             caps: Default::default(),
             moving: false,
+            half: Default::default(),
         };
         let bounds = iced::Rectangle::new(iced::Point::ORIGIN, iced::Size::new(w as f32, h as f32));
         primitive.prepare(&mut pipeline, &device, &queue, &bounds, &Viewport::with_physical_size(iced::Size::new(w, h), 1.0));
@@ -951,6 +954,7 @@ mod tests {
                 faces: Default::default(),
                 caps: Default::default(),
                 moving,
+                half: Default::default(),
             }
         }
 
@@ -1052,6 +1056,64 @@ mod tests {
             easel.draw(&moving);
             assert!(!easel.pipeline.kept());
         }
+    }
+
+    #[test]
+    #[ignore = "needs a GPU"]
+    fn two_views_of_one_model_beside_each_other_are_each_as_drawn_alone() {
+        use crate::viewport::render::Half;
+        let model = building();
+        let mut easel = Easel::new(model.clone(), (800, 600), Default::default());
+        let camera = |preset| {
+            let mut camera = Camera::default();
+            camera.set_preset(preset);
+            camera.fit(&model.bounds, 400.0 / 600.0);
+            camera
+        };
+        let units = |flag: u8| Arc::new(unit_state(&[], &[0, flag, 0, 0, 0]));
+        let cut = Cutting { section: Some(SectionBox { max: glam::Vec3::new(20.0, 9.0, 12.0), ..SectionBox::around(&model.bounds) }), plane: None, caps: true };
+        let (plain, picked) = (units(0), units(UNIT_SELECTED));
+        let worked = ScenePrimitive { half: Half::Worked, ..easel.scene(camera(ViewPreset::Iso), &plain, false, None) };
+        let beside = ScenePrimitive { half: Half::Beside, ..easel.scene(camera(ViewPreset::Top), &picked, false, Some(cut)) };
+        // both prepared, then both drawn, as the window does it: each in its half
+        let both = |easel: &mut Easel, scenes: [&ScenePrimitive; 2]| {
+            let port = Viewport::with_physical_size(iced::Size::new(800, 600), 1.0);
+            let bounds = |k: usize| iced::Rectangle::new(iced::Point::new(400.0 * k as f32, 0.0), iced::Size::new(400.0, 600.0));
+            for (k, scene) in scenes.iter().enumerate() {
+                scene.prepare(&mut easel.pipeline, &easel.device, &easel.queue, &bounds(k), &port);
+            }
+            let mut encoder = easel.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            for (k, scene) in scenes.iter().enumerate() {
+                scene.render(&easel.pipeline, &mut encoder, &easel.target.create_view(&Default::default()), &iced::Rectangle { x: 400 * k as u32, y: 0, width: 400, height: 600 });
+            }
+            easel.queue.submit([encoder.finish()]);
+            easel.device.poll(wgpu::PollType::wait_indefinitely()).expect("drawn");
+            easel.picture()
+        };
+        let alone = |scene: &ScenePrimitive, k: usize| {
+            let mut easel = Easel::new(model.clone(), (800, 600), Default::default());
+            let port = Viewport::with_physical_size(iced::Size::new(800, 600), 1.0);
+            let whole = ScenePrimitive { half: Half::Whole, ..scene.clone() };
+            whole.prepare(&mut easel.pipeline, &easel.device, &easel.queue, &iced::Rectangle::new(iced::Point::new(400.0 * k as f32, 0.0), iced::Size::new(400.0, 600.0)), &port);
+            let mut encoder = easel.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            whole.render(&easel.pipeline, &mut encoder, &easel.target.create_view(&Default::default()), &iced::Rectangle { x: 400 * k as u32, y: 0, width: 400, height: 600 });
+            easel.queue.submit([encoder.finish()]);
+            easel.device.poll(wgpu::PollType::wait_indefinitely()).expect("drawn");
+            easel.picture()
+        };
+        let half = |picture: &[u8], k: usize| -> Vec<u8> { picture.chunks_exact(800 * 4).flat_map(|row| row[k * 1600..(k + 1) * 1600].to_vec()).collect() };
+        for round in 0..4 {
+            let picture = both(&mut easel, [&worked, &beside]);
+            assert!(half(&picture, 0) == half(&alone(&worked, 0), 0), "the one worked in, round {round}");
+            assert!(half(&picture, 1) == half(&alone(&beside, 1), 1), "the one beside it, round {round}");
+        }
+        // the one worked in turns: the other stays, and is the same when the halves trade places
+        let turned = ScenePrimitive { camera: Camera { yaw: 1.0, ..worked.camera }, ..worked.clone() };
+        let picture = both(&mut easel, [&turned, &beside]);
+        assert!(half(&picture, 0) == half(&alone(&turned, 0), 0) && half(&picture, 1) == half(&alone(&beside, 1), 1));
+        let (left, right) = (ScenePrimitive { half: Half::Beside, ..turned.clone() }, ScenePrimitive { half: Half::Worked, ..beside.clone() });
+        let picture = both(&mut easel, [&left, &right]);
+        assert!(half(&picture, 0) == half(&alone(&turned, 0), 0) && half(&picture, 1) == half(&alone(&beside, 1), 1));
     }
 
     #[test]
@@ -1611,6 +1673,7 @@ mod tests {
                 faces: Default::default(),
                 caps: Default::default(),
                 moving: false,
+                half: Default::default(),
             };
             primitive.prepare(&mut pipeline, &device, &queue, &bounds, &viewport);
             let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());

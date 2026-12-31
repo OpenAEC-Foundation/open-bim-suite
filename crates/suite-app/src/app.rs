@@ -45,6 +45,7 @@ pub use layers::SideTab;
 pub use view_props::ViewField;
 pub use levels::{ExplorerTab, LevelForm};
 pub use views::{DocTab, OpenPlan, ViewSlot};
+pub use common::beside;
 
 pub use schedules::{tab_id, tab_schedule, VIEW_3D};
 
