@@ -544,7 +544,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--theme-accent);
 .views2d.folded { display: none; }
 .views2d-new { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 6px; }
 .views2d-new select, .views2d .place-view { flex: 1; min-width: 96px; height: 26px; border: 1px solid var(--theme-border); border-radius: 6px; background: var(--theme-bg); color: var(--theme-text); font-size: 12px; }
-.views2d .viewlist li.on > button:first-child { font-weight: 600; color: var(--theme-accent); }
+.views2d .viewlist li.on > button:first-child { font-weight: 600; color: var(--theme-accent-tint); }
 .views2d .viewlist li.sheet { flex-wrap: wrap; }
 .note { cursor: pointer; }
 .note.info { color: var(--theme-text); border-color: var(--theme-border); }
@@ -758,17 +758,18 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--theme-accent);
 
 /* Platform's light palette keeps navigation distinct from the white tool surface. */
 :root[data-oa-theme="light"] {
-  --platform-header: #292a32;
-  --platform-header-text: #f0f1f5;
-  --platform-header-hover: #42454e;
-  --theme-bg: #f5f6f8;
-  --theme-text: #282b34;
-  --theme-text-secondary: #606879;
-  --theme-border: #dbdee4;
-  --theme-border-subtle: #ebedf1;
-  --theme-accent: #dd790e;
-  --theme-accent-tint: #9e4800;
-  --theme-accent-soft: #fff1df;
+  --platform-header: #1C1917;
+  --platform-header-text: #EDE4D8;
+  --platform-header-hover: #35302C;
+  --theme-bg: #FAF4EA;
+  --theme-text: #1C1917;
+  --theme-text-secondary: #5C534B;
+  --theme-border: #E6D6BE;
+  --theme-border-subtle: #EFE4D3;
+  --theme-accent: #F08C0A;
+  --theme-accent-text: #1C1917;
+  --theme-accent-tint: #B45309;
+  --theme-accent-soft: #FEF1DC;
   --theme-ribbon-group-label: var(--theme-text-secondary);
   --theme-ribbon-group-separator: var(--theme-border);
   --theme-ribbon-btn-active-bg: var(--theme-accent-soft);
@@ -786,7 +787,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--theme-accent);
   color-scheme: dark;
   background: var(--platform-header);
   color: var(--platform-header-text);
-  border-color: #828692;
+  border-color: #8A7B69;
 }
 [data-oa-theme="light"] .titlebar .who select:hover,
 [data-oa-theme="light"] .ribbon-tab:not(.active):hover {

@@ -139,7 +139,7 @@ pub fn step_bar<'a, M: Clone + 'a>(look: Look, steps: &[Section<'a>], active: us
             .color(if on { c.text } else { c.text_secondary });
         let tab = stack![
             container(row![step_circle(look, i + 1, finished, on, check), label].spacing(8).align_y(Alignment::Center)).height(Length::Fill).align_y(Vertical::Center).padding([0, 10]),
-            container(bar(if on { c.accent } else { Color::TRANSPARENT }, Length::Fill, 2.0)).height(Length::Fill).align_y(Vertical::Bottom),
+            container(bar(if on { c.selected_bar } else { Color::TRANSPARENT }, Length::Fill, 2.0)).height(Length::Fill).align_y(Vertical::Bottom),
         ];
         let node = Node::new(Role::Tab, step.label).current(on).selected(on).description(if finished { format!("Stap {}, klaar", i + 1) } else { format!("Stap {}", i + 1) });
         line = line.push(a11y::node(focusable(

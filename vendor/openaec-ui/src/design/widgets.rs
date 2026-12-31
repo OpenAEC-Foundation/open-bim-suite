@@ -146,9 +146,10 @@ pub fn secondary<'a>(look: Look, content: impl text::IntoFragment<'a>) -> text::
     text(content).size(look.text.body).font(fonts::BODY).color(look.color.text_secondary)
 }
 
-/// Mono label: JetBrains Mono, 11 px, uppercase. iced 0.14 has no letter spacing.
+/// Small label: a plain sentence in Inter SemiBold, 11 px. It was mono uppercase
+/// before the house style of December 2026 and keeps its name for the apps.
 pub fn mono_label<'a>(look: Look, content: &str) -> text::Text<'a> {
-    text(content.to_uppercase()).size(look.text.label).font(fonts::MONO).color(look.color.text_secondary)
+    text(content.to_string()).size(look.text.label).font(fonts::STRONG).color(look.color.text_secondary)
 }
 
 /// Heading in Space Grotesk, for dialogs (16 px) and pages (22 px).
@@ -212,7 +213,7 @@ pub fn button_style(look: Look, kind: ButtonKind, status: iced_button::Status) -
     use iced_button::Status as S;
     let c = look.color;
     let hc = look.high_contrast();
-    let r = radius::MEDIUM;
+    let r = radius::FULL;
     if status == S::Disabled {
         return iced_button::Style { snap: false,
             background: match kind {
@@ -309,7 +310,7 @@ pub fn button_named<'a, M: Clone + 'a>(
         .padding(Padding::from([0.0, density.pad_x()]))
         .on_press_maybe(on_press)
         .style(move |_, status| button_style(look, kind, status));
-    a11y::node(focusable(look, control, enabled, radius::MEDIUM), Node::new(Role::Button, name).disabled(!enabled))
+    a11y::node(focusable(look, control, enabled, radius::FULL), Node::new(Role::Button, name).disabled(!enabled))
 }
 
 /// A small button that stays on, such as a filter or a switch in a bar: tinted and edged while
@@ -1184,7 +1185,7 @@ pub fn ribbon_tabs<'a, M: Clone + 'a>(look: Look, file_label: &'a str, on_file: 
         // The label sets the size; the 2 px accent bar is a second layer at its bottom.
         let tab = stack![
             container(label).height(Length::Fill).align_y(Vertical::Center).padding([0, 12]),
-            container(bar(if on { c.accent } else { Color::TRANSPARENT }, Length::Fill, 2.0)).height(Length::Fill).align_y(Vertical::Bottom),
+            container(bar(if on { c.selected_bar } else { Color::TRANSPARENT }, Length::Fill, 2.0)).height(Length::Fill).align_y(Vertical::Bottom),
         ];
         let tab = focusable(look, iced_button(tab).padding(0).height(Length::Fill).on_press(on_select(i)).style(move |_, status| iced_button::Style { snap: false,
             background: if status == iced_button::Status::Hovered && !on && !look.high_contrast() { fill(c.hover) } else { None },

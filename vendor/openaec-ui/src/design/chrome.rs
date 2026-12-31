@@ -180,7 +180,7 @@ pub fn menu<'a, M: Clone + 'a>(look: Look, items: Vec<MenuItem<'a, M>>, check_ic
                 list = list.push(container(container(Space::new().width(Length::Fill).height(1)).style(move |_| container::Style { background: fill(c.border), ..Default::default() })).padding([4, 0]));
             }
             MenuItem::Heading(label) => {
-                list = list.push(container(text(label.to_uppercase()).size(look.text.label).font(fonts::MONO).color(c.text_secondary)).height(24).padding([0, 10]).align_y(Vertical::Center));
+                list = list.push(container(text(label.to_string()).size(look.text.label).font(fonts::STRONG).color(c.text_secondary)).height(24).padding([0, 10]).align_y(Vertical::Center));
             }
             MenuItem::Action { icon, label, shortcut, checked, danger, on_press } => {
                 let disabled = on_press.is_none();
