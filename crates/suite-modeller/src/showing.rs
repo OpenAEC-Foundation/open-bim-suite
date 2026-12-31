@@ -337,6 +337,11 @@ pub impl App {
         if let Some(b) = self.world_bounds() {
             self.camera.scene_radius = self.camera.scene_radius.max(b.radius());
         }
+        // a view without a crop shows all of the model: also what came beside what there was
+        // when its tab was opened (unless its box was switched off)
+        let boxed = |open: &crate::app::OpenPlan| if self.active_plan.as_deref() == Some(open.path.as_str()) { self.section_on } else { open.slot.section_on };
+        let views: Vec<String> = self.open_plans.iter().filter(|open| boxed(open)).map(|open| open.path.clone()).collect();
+        views.iter().for_each(|view| self.fit_plan_section(view));
     }
 
     /// The viewer model of the modelled project, its elements' layers being `made`: with its

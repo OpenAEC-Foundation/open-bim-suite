@@ -125,7 +125,7 @@ pub(super) impl App {
             // a line of a curtain wall picked: that goes, its wall stays
         } else if self.modeller.edit.is_some() {
             // in edit mode Delete takes nothing: the element stays
-        } else if self.delete_modelled() | self.delete_picked_grid() | self.remove_marks_picked() | self.remove_lines_picked() {
+        } else if self.delete_imported() | self.delete_modelled() | self.delete_picked_grid() | self.remove_marks_picked() | self.remove_lines_picked() {
             // modelled elements selected, the picked grid lines of the modelled project
             // and the picked lines drawn on the view: they go
         } else if let Some(path) = self.picked_level_now().filter(|l| l.added).map(|l| l.path.clone()) {

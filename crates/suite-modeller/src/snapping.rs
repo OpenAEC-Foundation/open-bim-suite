@@ -286,6 +286,21 @@ pub impl App {
         }
     }
 
+    /// The end or the middle of a line the floor plan shown draws, within reach of the cursor at
+    /// `p` (seen at (x, y)).
+    fn drawn_snap(&self, p: DVec2, x: f32, y: f32, width: f32, height: f32) -> Option<(DVec2, snaps::Snap)> {
+        let snaps = self.modeller.snaps;
+        let view = self.shown_view().filter(|view| (snaps.end || snaps.middle) && self.document.plan(view).is_some())?;
+        let cut = self.cuts.get(view)?;
+        let reach = self.plane_point(x + SNAP_PIXELS, y, width, height, self.work_plane().0)?.truncate().distance(p);
+        let px = |d: f64| (d / reach) as f32 * SNAP_PIXELS;
+        let near = |q: DVec2| Some(q.distance(p)).filter(|d| *d <= reach);
+        snaps::best_snap(crate::drawing::drawn(cut).flat_map(|[a, b]| {
+            let [a, b] = [a, b].map(|q| DVec2::new(q[0].into(), q[1].into()));
+            [(a, snaps::Snap::End, snaps.end), (b, snaps::Snap::End, snaps.end), ((a + b) / 2.0, snaps::Snap::Middle, snaps.middle)]
+        }).filter(|c| c.2).filter_map(|(q, kind, _)| near(q).map(|d| (q.extend(0.0), kind, px(d))))).map(|(q, kind, _)| (q.truncate(), kind))
+    }
+
     /// Whether the tool on lays its element in the rectangle between its two clicks (a slab, a
     /// lying system, the Wall tool's four walls), whose second click is the far corner: Ortho
     /// does not hold that one to an axis.
@@ -339,6 +354,11 @@ pub impl App {
             (Some((q, kind, _)), _) => return (DVec3::new(q.x, q.y, p.z), Some(kind)),
             (None, Some((q, kind, _))) => return (DVec3::new(q.x, q.y, p.z), Some(kind)),
             (None, None) => {}
+        }
+        // what a floor plan draws of the objects of opened files: they have no axes or faces here,
+        // only the lines of their cut
+        if let Some(found) = self.drawn_snap(p.truncate(), x, y, width, height) {
+            return (found.0.extend(p.z), Some(found.1));
         }
         // the lines to land on: the axes and edges, and the faces of the elements
         // (an axis or an edge about as near as a face goes first: a wall drawn to a wall still

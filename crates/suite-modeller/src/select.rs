@@ -101,7 +101,7 @@ pub impl App {
         m.offset = None;
         m.pair_edit = None;
         m.gizmo = None;
-        if m.transform.as_ref().is_some_and(|t| t.drawn.is_some() || t.mark.is_some() || t.upright.is_some() || t.origin.is_some() || t.imported || t.kind == crate::transform::TransformKind::Rotate) {
+        if m.transform.as_ref().is_some_and(|t| t.drawn.is_some() || t.mark.is_some() || t.upright.is_some() || t.origin.is_some() || t.kind == crate::transform::TransformKind::Rotate) {
             m.transform = None;
         }
         if let Some(t) = m.transform.as_mut() {

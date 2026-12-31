@@ -156,8 +156,8 @@ pub struct Transform {
     pub upright: Option<DVec3>,
     /// The one axis (a unit vector in plan) a scaling goes along; none for the whole plan.
     pub along: Option<DVec2>,
-    /// It turns the imported object picked.
-    pub imported: bool,
+    /// The objects of opened files it takes too: the model each is of, and which it is there.
+    pub imported: Vec<(usize, crate::selection::Pickable)>,
     /// It moves the origin of this group, and nothing else.
     pub origin: Option<u64>,
     /// The ends of lines drawn on the plan shown that a stretch takes: each a line and which end.

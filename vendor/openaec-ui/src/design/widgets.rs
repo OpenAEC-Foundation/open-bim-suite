@@ -312,17 +312,6 @@ pub fn button_named<'a, M: Clone + 'a>(
     a11y::node(focusable(look, control, enabled, radius::MEDIUM), Node::new(Role::Button, name).disabled(!enabled))
 }
 
-/// A small button that stays on, such as a filter or a switch in a bar: tinted and edged while
-/// `on` is so. `name` is what a screen reader says.
-pub fn chip<'a, M: Clone + 'a>(look: Look, label: &str, name: &str, on: bool, on_press: Option<M>) -> Element<'a, M> {
-    let enabled = on_press.is_some();
-    let control = iced_button(text(label.to_string()).size(look.text.label))
-        .padding(Padding::from([2.0, 8.0]))
-        .on_press_maybe(on_press)
-        .style(move |_, status| chip_style(look, on, status));
-    a11y::node(focusable(look, control, enabled, radius::MEDIUM), Node::new(Role::ToggleButton, name).selected(on).disabled(!enabled))
-}
-
 /// A square icon button: 28 px, or 20 px in a panel header. The icon is 16 px.
 /// `selected` is the on state of a toggle. `name` is what a screen reader says,
 /// as the button has no text (issue #3); show it as a tooltip with `with_tooltip`.
