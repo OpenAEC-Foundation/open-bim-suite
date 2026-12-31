@@ -465,6 +465,53 @@ impl App {
         self.modeller.saved = Some(self.modeller.base.clone());
     }
 
+    /// The drawings of an opened file came in, some time after the file showed: they are of the file
+    /// and no change to take back or to save, and going back to before a change made meanwhile
+    /// keeps them. `before`: the project before they came, and whether it had changes to save.
+    pub fn settle_drawings(&mut self, (before, unsaved): (Step, bool)) {
+        // each view as it is now, but one changed since the step as it was then
+        fn views<T: PartialEq + Clone>(step: &[T], before: &[T], now: &[T], path: impl Fn(&T) -> &str) -> Vec<T> {
+            let of = |all: &[T], view: &T| all.iter().find(|v| path(v) == path(view)).cloned();
+            let kept = now.iter().filter_map(|view| match (of(before, view), of(step, view)) {
+                (Some(was), then) if Some(&was) != then.as_ref() => then,
+                _ => Some(view.clone()),
+            });
+            kept.chain(step.iter().filter(|view| of(now, view).is_none()).cloned()).collect()
+        }
+        let now = self.modelled_step();
+        let there = |step: &mut Step| {
+            step.drawn = if step.drawn == before.drawn { now.drawn.clone() } else { Arc::new(views(&step.drawn, &before.drawn, &now.drawn, |v| &v.0)) };
+            if step.annotations == before.annotations {
+                step.annotations = now.annotations.clone();
+            } else if let (Some(then), Some(was), Some(is)) = (&mut step.annotations, &before.annotations, &now.annotations) {
+                let merged = views(&then.views, &was.views, &is.views, |v| &v.path);
+                Arc::make_mut(then).views = merged;
+            }
+            if step.sheets == before.sheets {
+                step.sheets = now.sheets.clone();
+            }
+            if step.levels == before.levels {
+                step.levels = now.levels.clone();
+            }
+            if step.heights == before.heights {
+                step.heights = now.heights;
+            }
+        };
+        self.modeller.history.each_mut().for_each(there);
+        self.modeller.saved.as_mut().map(there);
+        self.modeller.base = now;
+        if !unsaved {
+            self.modeller.saved = Some(self.modeller.base.clone());
+        }
+    }
+
+    /// The project as it is just before the drawings of a file come in, for
+    /// [`App::settle_drawings`].
+    pub fn before_drawings(&mut self) -> (Step, bool) {
+        self.look_at_setup();
+        (self.modelled_step(), self.unsaved())
+    }
+
     /// The register of a project file just opened: what later changes are measured against has it.
     pub(crate) fn settle_register(&mut self, register: crate::app::kinds::fm::Register) {
         self.fm.register = register;

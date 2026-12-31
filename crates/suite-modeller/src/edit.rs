@@ -381,12 +381,23 @@ pub impl App {
     /// Keep the grabbed point's offset from the mouse, including for a keyboard move.
     fn mesh_anchor(&mut self, x: f32, y: f32, width: f32, height: f32) {
         if let Some(mesh) = self.modeller.edit.as_mut().and_then(|e| e.mesh.as_mut()) { mesh.anchor_pending = false; }
-        let vp = self.camera.view_proj(width / height) * self.model_matrix();
-        let inv = vp.inverse();
+        let Some(origin) = self.modeller.edit.as_ref().and_then(|e| e.grab.as_ref()).map(|g| g.origin) else { return };
+        let at = self.mesh_point(x, y, width, height, origin);
         if let Some(g) = self.modeller.edit.as_mut().and_then(|e| e.grab.as_mut()) {
-            let z = vp.project_point3(g.origin.as_vec3()).z;
-            g.origin = inv.project_point3(Vec3::new(2.0*x/width-1.0, 1.0-2.0*y/height, z)).as_dvec3();
+            g.origin = at;
         }
+    }
+
+    /// Where the cursor takes point `through` of the mesh being changed: a part of an opened file
+    /// that moves whole goes over the floor, as the project's own elements do, and keeps its
+    /// height; a point, an edge or a face of it goes with the screen.
+    fn mesh_point(&self, x: f32, y: f32, width: f32, height: f32, through: DVec3) -> DVec3 {
+        let over_the_floor = self.moving_imported().then(|| self.drag_plane_point(x, y, width, height, through)).flatten();
+        over_the_floor.unwrap_or_else(|| {
+            let vp = self.camera.view_proj(width / height) * self.model_matrix();
+            let z = vp.project_point3(through.as_vec3()).z;
+            vp.inverse().project_point3(Vec3::new(2.0 * x / width - 1.0, 1.0 - 2.0 * y / height, z)).as_dvec3()
+        })
     }
 
     /// A key in edit mode: G grabs the picked points, X, Y and Z hold the move to an axis, A picks
@@ -524,7 +535,7 @@ pub impl App {
         let dir = inv.project_point3(Vec3::new(nx, ny, 0.5)).as_dvec3() - a;
         let mut mark = None;
         let target = if edit.mesh.is_some() {
-            // Drag in the screen plane, or on an explicit axis. No scene-wide snap search.
+            // Over the floor or in the screen plane, or on an explicit axis. No scene-wide snap search.
             let axis = match g.axis { Some(Axis::X) => Some(DVec3::X), Some(Axis::Y) => Some(DVec3::Y), Some(Axis::Z) => Some(DVec3::Z), None => None };
             if let Some(axis) = axis {
                 let b = dir.dot(axis);
@@ -533,8 +544,9 @@ pub impl App {
                 if c - b*b < 1e-14 { return; }
                 anchor + axis * ((c * axis.dot(r) - b * dir.dot(r)) / (c - b*b))
             } else {
-                let z = (self.camera.view_proj(width / height) * mm).project_point3(anchor.as_vec3()).z;
-                inv.project_point3(Vec3::new(nx,ny,z)).as_dvec3()
+                let to = self.mesh_point(x, y, width, height, anchor);
+                // (in whole centimetres, as the project's own elements go)
+                if self.moving_imported() { anchor + ((to - anchor) / ROUND).round() * ROUND } else { to }
             }
         } else if let Some(way) = g.way.filter(|_| base != GrabBase::Asked) {
             // the point of the line along the arrow nearest the cursor's ray, or beside the point

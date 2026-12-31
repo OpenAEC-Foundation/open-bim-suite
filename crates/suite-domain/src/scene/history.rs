@@ -62,6 +62,11 @@ impl<T> History<T> {
         (self.undo.len() > kept).then(|| self.undo.split_off(kept).swap_remove(0))
     }
 
+    /// Every state kept, those to go back to and those undone: for what belongs in all of them.
+    pub fn each_mut(&mut self) -> impl Iterator<Item = &mut T> {
+        self.undo.iter_mut().chain(self.redo.iter_mut())
+    }
+
     /// Forgets what was undone: after a change elsewhere it can no longer be made again.
     pub fn clear_redo(&mut self) {
         self.redo.clear();

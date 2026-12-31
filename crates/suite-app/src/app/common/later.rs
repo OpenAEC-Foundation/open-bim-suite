@@ -42,12 +42,27 @@ impl App {
         self.drawings_pending.contains(&model.id)
     }
 
+    /// The file the scene of the open models goes by, and its format: the project they are, or
+    /// the one file that is open while nothing is modelled beside it (what was, was taken back).
+    /// None for several files: the scene then says how many.
+    pub fn scene_named(&self) -> Option<(std::path::PathBuf, String)> {
+        if let Some(path) = &self.modeller.project_file {
+            return Some((path.clone(), "IFCX".into()));
+        }
+        let mut files = self.models.iter().map(|entry| &entry.model).filter(|m| Some(m.id) != self.modeller.shown);
+        match (files.next(), files.next()) {
+            (Some(one), None) if self.modeller.model.is_empty() => Some((one.path.clone(), one.format.clone())),
+            _ => None,
+        }
+    }
+
     /// Puts the drawings that were read into their model (by its id) and shows it again as it
     /// was shown: the camera, the selection and the open tabs stay.
     pub fn take_drawings(&mut self, id: u64, drawings: Drawings) -> Task<Message> {
         if !self.drawings_pending.remove(&id) {
             return Task::none();
         }
+        let before = self.before_drawings();
         let with = |model: &Model| {
             let mut model = model.clone();
             model.project.take_over(drawings.clone());
@@ -70,9 +85,8 @@ impl App {
                         // the same scene as before: it keeps its id, so nothing is uploaded again
                         let mut scene = self.compose_files(&sources, &moves, &turns);
                         scene.id = self.model.as_ref().map_or(scene.id, |shown| shown.id);
-                        if let Some(path) = &self.modeller.project_file {
-                            scene.path = path.clone();
-                            scene.format = "IFCX".into();
+                        if let Some(named) = self.scene_named() {
+                            (scene.path, scene.format) = named;
                         }
                         Arc::new(scene)
                     }
@@ -91,6 +105,7 @@ impl App {
         self.model = Some(scene);
         // what the plans hold of the model: the symbols in their linework are those of its piles
         self.tag_plans();
+        self.settle_drawings(before);
         // a sheet opened meanwhile showed the frames of its views alone: drawn again, with them
         let shown = match self.active_sheet {
             Some(i) => self.open_sheet(i),

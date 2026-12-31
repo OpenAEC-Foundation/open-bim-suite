@@ -266,10 +266,10 @@ fn near_line(reach: f32, a: Point, za: f32, b: Point, zb: f32, wa: Vec3, wb: Vec
 }
 
 /// The grid (of the model) under screen point `cursor` among the datum lines drawn: inside one of
-/// its bubbles (always seen: they are drawn on top), or within `PICK` pixels of its line where
+/// its bubbles (drawn on top; `heads`: per grid which of its ends show one, all where it says nothing), or within `PICK` pixels of its line where
 /// `seen` keeps the world point of the line there (something in front of it hides it). A bubble
 /// goes before a line, then the nearest. Levels are not picked.
-pub fn grid_at(view_proj: &Mat4, size: (f32, f32), datums: &[Datum], cursor: Point, reach: f32, seen: impl Fn(Vec3) -> bool) -> Option<usize> {
+pub fn grid_at(view_proj: &Mat4, size: (f32, f32), datums: &[Datum], cursor: Point, reach: f32, heads: &[[bool; 2]], seen: impl Fn(Vec3) -> bool) -> Option<usize> {
     let mut best: Option<((u8, f32), usize)> = None;
     for datum in datums {
         let (DatumKind::Grid(i), grid) = (datum.kind, &datum.line) else { continue };
@@ -277,7 +277,7 @@ pub fn grid_at(view_proj: &Mat4, size: (f32, f32), datums: &[Datum], cursor: Poi
         let drawn = datum.drawn().points();
         let foot = usize::from(upright(grid));
         // (a small bubble is still picked within a few pixels of it)
-        let bubble = datum.bubbles(view_proj, size).and_then(|ends| ends.iter().zip(grid.bare).skip(foot).filter(|(_, bare)| !bare).map(|(head, _)| head).filter(|(c, r)| c.distance(cursor) <= r.max(reach)).map(|(c, _)| c.distance(cursor)).min_by(f32::total_cmp));
+        let bubble = datum.bubbles(view_proj, size).and_then(|ends| ends.iter().zip(grid.bare).enumerate().skip(foot).filter(|(end, (_, bare))| !bare && heads.get(i).is_none_or(|h| h[*end])).map(|(_, (head, _))| head).filter(|(c, r)| c.distance(cursor) <= r.max(reach)).map(|(c, _)| c.distance(cursor)).min_by(f32::total_cmp));
         let rank = match bubble {
             Some(d) => (0, d),
             None => {
@@ -1048,7 +1048,7 @@ mod tests {
                 assert!(h.radius > base && h.font > 0.0 && h.font <= base);
                 assert!(h.radius > h.font * (0.5 * grid_text_width(name) + 0.15));
                 let edge = Point::new(h.centre.x, h.centre.y + h.radius - 0.5);
-                assert_eq!(grid_at(&vp, size, std::slice::from_ref(&datum), edge, PICK, |_| false), Some(7));
+                assert_eq!(grid_at(&vp, size, std::slice::from_ref(&datum), edge, PICK, &[], |_| false), Some(7));
             }
         }
     }
@@ -1074,23 +1074,25 @@ mod tests {
         let near = |p: Point, dx: f32, dy: f32| Point::new(p.x + dx, p.y + dy);
         let all = |_: Vec3| true;
         // on the line, a few pixels beside it, too far beside it
-        assert_eq!(grid_at(&vp, size, &grids, at(-5.0, 0.0), PICK, all), Some(0));
-        assert_eq!(grid_at(&vp, size, &grids, near(at(-5.0, 0.0), 0.0, PICK - 1.0), PICK, all), Some(0));
-        assert_eq!(grid_at(&vp, size, &grids, near(at(-5.0, 0.0), 0.0, PICK + 3.0), PICK, all), None);
-        assert_eq!(grid_at(&vp, size, &grids, near(at(0.0, 6.0), 2.0, 0.0), PICK, all), Some(1));
+        assert_eq!(grid_at(&vp, size, &grids, at(-5.0, 0.0), PICK, &[], all), Some(0));
+        assert_eq!(grid_at(&vp, size, &grids, near(at(-5.0, 0.0), 0.0, PICK - 1.0), PICK, &[], all), Some(0));
+        assert_eq!(grid_at(&vp, size, &grids, near(at(-5.0, 0.0), 0.0, PICK + 3.0), PICK, &[], all), None);
+        assert_eq!(grid_at(&vp, size, &grids, near(at(0.0, 6.0), 2.0, 0.0), PICK, &[], all), Some(1));
         // where they cross the nearer one wins
-        assert_eq!(grid_at(&vp, size, &grids, near(at(0.0, 0.0), 1.0, 3.0), PICK, all), Some(1));
+        assert_eq!(grid_at(&vp, size, &grids, near(at(0.0, 0.0), 1.0, 3.0), PICK, &[], all), Some(1));
         // the line is hidden where something lies in front of it; its bubble is not
-        assert_eq!(grid_at(&vp, size, &grids, at(-5.0, 4.0), PICK, all), None);
+        assert_eq!(grid_at(&vp, size, &grids, at(-5.0, 4.0), PICK, &[], all), None);
         let [_, end] = bubble_centres(&vp, size, &lines[0]).unwrap();
         let hidden = |_: Vec3| false;
-        assert_eq!(grid_at(&vp, size, &grids, at(-5.0, 0.0), PICK, hidden), None);
-        assert_eq!(grid_at(&vp, size, &grids, end, PICK, hidden), Some(0));
+        assert_eq!(grid_at(&vp, size, &grids, at(-5.0, 0.0), PICK, &[], hidden), None);
+        assert_eq!(grid_at(&vp, size, &grids, end, PICK, &[], hidden), Some(0));
+        // a bubble that is left out, as the model stands before it, is not there to click
+        assert_eq!(grid_at(&vp, size, &grids, end, PICK, &[[false; 2]], hidden), None);
         let radius = bubbles(&vp, size, &lines[0]).unwrap()[1].1;
-        assert_eq!(grid_at(&vp, size, &grids, near(end, radius.max(PICK) - 2.0, 0.0), PICK, hidden), Some(0));
+        assert_eq!(grid_at(&vp, size, &grids, near(end, radius.max(PICK) - 2.0, 0.0), PICK, &[], hidden), Some(0));
         // the point tested is where the pointer is on the line, in the world
         let left = |w: Vec3| w.x < 0.0;
-        assert_eq!(grid_at(&vp, size, &grids, at(-5.0, 0.0), PICK, left), Some(0));
-        assert_eq!(grid_at(&vp, size, &grids, at(5.0, 0.0), PICK, left), None);
+        assert_eq!(grid_at(&vp, size, &grids, at(-5.0, 0.0), PICK, &[], left), Some(0));
+        assert_eq!(grid_at(&vp, size, &grids, at(5.0, 0.0), PICK, &[], left), None);
     }
 }

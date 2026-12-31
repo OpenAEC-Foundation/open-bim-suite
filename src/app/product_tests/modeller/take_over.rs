@@ -620,4 +620,5 @@ fn a_window_placed_in_a_wall_of_the_file_takes_that_wall_over_and_is_one_step() 
     assert_eq!(app.model.as_ref().unwrap().file_name(), "house.ifcx");
     app.undo_step();
     assert_eq!(app.modeller.project_file, None);
+    assert_eq!(app.model.as_ref().unwrap().file_name(), "house.rvt");
 }

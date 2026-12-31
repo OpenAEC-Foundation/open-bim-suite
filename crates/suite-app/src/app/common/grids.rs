@@ -635,7 +635,9 @@ impl App {
         }
         let datums = self.datums();
         let view_proj = self.camera.view_proj(width / height);
-        crate::annotations::grid_at(&view_proj, (width, height), &datums, Point::new(x, y), reach, self.not_behind(triangle))
+        // (a bubble the model stands before is not drawn: a click there means the model)
+        let heads: &[[bool; 2]] = if self.heads_stale() { &[] } else { &self.heads_seen.1 };
+        crate::annotations::grid_at(&view_proj, (width, height), &datums, Point::new(x, y), reach, heads, self.not_behind(triangle))
     }
 
     /// The level (its path) whose line a click on viewport point (x, y) takes in a section: the

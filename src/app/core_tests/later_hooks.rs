@@ -54,6 +54,42 @@ pub mod tests {
         assert_eq!(plan.symbol_hits.iter().map(|h| h.element).collect::<Vec<_>>(), [21]);
     }
 
+    /// The drawings of a file are no step of the person: opening alone is nothing to take back or
+    /// to save, and taking back what was done before they came in leaves them as the file has them.
+    #[test]
+    fn drawings_that_come_in_are_no_step_and_stay_when_one_is_taken_back() {
+        for changed in [false, true] {
+            let mut app = App::default();
+            app.modeller.in_modeller = true;
+            let mut first = Model::new("a.rvt".into(), "Revit", vec![Layer { name: "Walls".into(), positions: vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0], indices: vec![0, 1, 2], elements: vec![(1, 0, 3)], ..Default::default() }]);
+            first.project.levels = vec![("00 ground".into(), 0.0)];
+            let first = Arc::new(first);
+            app.set_model(first.clone());
+            let level = app.document.levels()[0].path.clone();
+            let view = app.document.add_plan(&level).unwrap();
+            let own = app.document.add_plan(&level).unwrap();
+            app.settle_modelled();
+            if changed {
+                app.document.add_view_lines(&own, &[[[0.0, 0.0], [1.0, 0.0]]]);
+                let _ = app.update(crate::app::Message::CloseContextMenu);
+                assert!(app.can_undo() && app.unsaved());
+            }
+            // what the file draws on the view comes in, as `recognise` lays it there
+            app.drawings_pending.insert(first.id);
+            let before = app.before_drawings();
+            app.document.add_view_lines(&view, &[[[0.0, 0.0], [4.0, 0.0]]]);
+            app.settle_drawings(before);
+            let _ = app.update(crate::app::Message::CloseContextMenu);
+            assert_eq!((app.can_undo(), app.unsaved()), (changed, changed));
+            if changed {
+                let _ = app.update(crate::app::Message::Undo);
+            }
+            let lines = |view: &str| app.document.plan(view).unwrap().lines.len();
+            assert_eq!((lines(&own), lines(&view)), (0, 1));
+            assert!(!app.unsaved());
+        }
+    }
+
     /// With a second model beside it, the sheets land in the scene of both.
     #[test]
     fn drawings_of_one_of_two_models_come_into_the_scene() {

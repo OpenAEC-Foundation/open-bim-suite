@@ -305,9 +305,8 @@ pub impl App {
             let turns: Vec<_> = self.models.iter().map(|e| e.placed.turned).collect();
             let mut combined = Model::combine_edited(&sources, &moves, &turns, &self.model_labels(), &mut self.modeller.kept.properties);
             // a project that took over an opened file's walls is an IFCX document of its own
-            if let Some(file) = &self.modeller.project_file {
-                combined.path = file.clone();
-                combined.format = "IFCX".into();
+            if let Some(named) = self.scene_named() {
+                (combined.path, combined.format) = named;
             }
             Arc::new(combined)
         };
